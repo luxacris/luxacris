@@ -161,7 +161,8 @@ DATA_FOLDERS = ('luxacris/shaders', 'luxacris/assets',
                 'luxacris/rca/weights', 'luxacris/doubler/weights')
 # The user guide the player shows (luxacris.about), at its repository paths beside the core's modules: the guide,
 # its pages and images, the plugin pages and the root pages it links. INSTALLER.md and CONTRIBUTING.md stay out.
-GUIDE_FILES = ('docs/user-guide.md', 'docs/user-guide', 'docs/plugins', 'PRIVACY.md', 'README.md', 'COMPATIBILITY.md')
+GUIDE_FILES = ('docs/user-guide.md', 'docs/user-guide', 'docs/plugins', 'PRIVACY.md', 'README.md', 'COMPATIBILITY.md',
+               'docs/deck/slides')            # the README's pictures
 EXTENSION_FOLDER = 'edge-extension'
 # Never in the bundle's extension or the release's zip: what packs or signs an extension (a .crx's key) and any
 # private key (key_files).

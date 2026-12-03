@@ -17,6 +17,14 @@ It comes as two players that look and work alike:
   window, while the page keeps its comments and recommendations. On other sites the extension
   processes the picture in the page itself.
 
+[![More detail from low-resolution video: the same crop with usual scaling, with Double Max and in the 4K original](docs/deck/slides/double.png)](https://github.com/luxacris/luxacris/blob/main/docs/deck/lux-acris.pdf)
+
+[![Smooth skies instead of steps: a low-bitrate encode, the same with Deband, and the original. HDR as it was mastered: as mastered, scene by scene, your room](docs/deck/slides/deband-hdr.png)](https://github.com/luxacris/luxacris/blob/main/docs/deck/lux-acris.pdf)
+
+Three of ten slides; the rest are in [the deck](https://github.com/luxacris/luxacris/blob/main/docs/deck/lux-acris.pdf) (PDF). Film pictures:
+Tears of Steel (CC) Blender Foundation | mango.blender.org, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/),
+cropped, scaled and processed as each slide says.
+
 ![The local player with its Post-processing menu](docs/user-guide/post-processing.png)
 
 ## Picture, HDR and sound

@@ -2,7 +2,7 @@
 
 Everything from outside the project that the installer, the frozen player and the browser
 extension carry: version, licence (SPDX), where its licence text ships, and the attribution it
-asks for. Also: which tracked pictures could show third-party content (none) and the gaps the build
+asks for. Also: which tracked pictures show third-party content (the deck's, one open film) and the gaps the build
 leaves open. A factual inventory, **not legal advice**.
 
 Taken from the source tree and from a frozen build (its
@@ -245,8 +245,11 @@ them is missing there or differs (`mpv_sources`), and puts them, with `correspon
 
 ## Images and clips
 
-No tracked picture shows a film. `tests/test_shipped_images.py` fails when a tracked image or video
-appears outside the folders whose pictures the project draws or renders from synthetic input:
+No tracked picture shows a film, but the deck's: its slides show frames of one openly licensed film,
+Tears of Steel (CC) Blender Foundation | mango.blender.org, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/),
+cropped, scaled and processed as each slide says, with that credit on every slide that shows one.
+`tests/test_shipped_images.py` fails when a tracked image, video or PDF is not one of the deck's three
+files and lies outside the folders whose pictures the project draws or renders from synthetic input:
 
 | Folder | Made by |
 |---|---|
@@ -256,13 +259,14 @@ appears outside the folders whose pictures the project draws or renders from syn
 | `edge-extension/icons/` (others) | Material Design Icons through QtAwesome |
 | `tests/data/golden/inputs/` | `scripts/golden_frames.py`, from synthetic scenes |
 | `luxacris/calibration/` | `scripts/make_calibration.py` |
+| `docs/deck/lux-acris.pdf`, `docs/deck/slides/double.png` and `deband-hdr.png` | the deck's own export to PDF, and three of its pages rendered and scaled (the README's pictures, which the installed guide carries too): the only pictures of a film, the one named above |
 
 A folder alone does not vouch for a picture: each one is listed with its SHA-256 in
 `tests/data/pictures.json`, and a new or changed picture fails the test until it is listed
 (`python tests/test_shipped_images.py --update`, run after its generator, once each new picture has been looked
 at). Pictures embedded as `data:` URIs are read in pages, Markdown, SVG, CSS, JavaScript, JSON and Python.
 
-Outputs that show films (look frames, measurement captures) are kept outside the repository.
+Outputs that show other films (look frames, measurement captures) are kept outside the repository.
 
 ## Source offer
 

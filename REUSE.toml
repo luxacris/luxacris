@@ -26,6 +26,20 @@ path = ["**/*.md", "docs/user-guide/*.png", "docs/brand/mock-frame.png", "docs/d
 SPDX-FileCopyrightText = "2026 The Lux Acris authors"
 SPDX-License-Identifier = "CC-BY-4.0"
 
+# The deck and the README's pictures of three of its slides: documentation too. Its film pictures are
+# frames of Tears of Steel, (CC) Blender Foundation, mango.blender.org, used under CC BY 3.0
+# (https://creativecommons.org/licenses/by/3.0/) and credited on every slide that shows one. The deck's
+# first and last slide carry the logo, which stays a trademark (LICENSES/LicenseRef-LuxAcris-Logo.txt).
+[[annotations]]
+path = "docs/deck/slides/*.png"
+SPDX-FileCopyrightText = ["2026 The Lux Acris authors", "Blender Foundation (the frames of Tears of Steel)"]
+SPDX-License-Identifier = "CC-BY-4.0"
+
+[[annotations]]
+path = "docs/deck/lux-acris.pdf"
+SPDX-FileCopyrightText = ["2026 The Lux Acris authors", "Blender Foundation (the frames of Tears of Steel)"]
+SPDX-License-Identifier = "CC-BY-4.0 AND LicenseRef-LuxAcris-Logo"
+
 # The CI workflows: GPL-3.0-or-later, as the tooling they run.
 [[annotations]]
 path = ".github/workflows/*.yml"
