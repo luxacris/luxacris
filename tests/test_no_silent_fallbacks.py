@@ -100,7 +100,7 @@ def test_frames_faster_than_the_refreshes_without_the_players_mpv_build_are_skip
     player._scaling_timer.timeout.emit()
     assert not any('motion' in str(s) for s in player.props['glsl-shaders'])     # off, nothing in its place
     assert player.motion_status == 'Off · frames skipped: this mpv build does not pass every frame to Motion'
-    assert player.picture_values()['motion'] == 'Off · frames skipped'
+    assert player.picture_values()['motion'] == 'Off · not with this mpv build'      # its cause, in short
     assert player.motion_sync_mode() is None and player.props.get('video-sync', 'audio') == 'audio'
 
 

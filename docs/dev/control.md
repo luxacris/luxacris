@@ -70,7 +70,7 @@ has `ok`; a refusal has `error`, in the player's words.
 | `compare` | `on` (optional) | `compare`: on or off after |
 | `speed` | `value` (0.25 to 4; 1 is Normal) | `speed`: as set (the Video page's Playback speed) |
 | `window` | `size`: `"maximized"`, or 0.25 to 1 (that fraction of the screen's free area on each side; the window's minimum size at the least) | `window`: `width`, `height`, `maximized`, `full_screen`. Refused in full screen |
-| `state` | | `file`, `title`, `loaded`, `loading`, `time`, `duration`, `paused`, `compare`, `speed`, `window` (as `window` answers), `subtitles` (the Subtitles Track row's value), `renderer` (the I overlay's Renderer line), `display_rate`, `refresh_rate` (the Video page's Refresh rate row), `fit` (Fit to this GPU's line), `motion` (`row`: Post-processing's Motion row; `status`: the Motion page's lines), `error` (the error banner's message, or ''), `busy` (what owns the window, or '') |
+| `state` | | `file`, `title`, `loaded`, `loading`, `time`, `duration`, `paused`, `compare`, `speed`, `window` (as `window` answers), `subtitles` (the Subtitles Track row's value), `renderer` (the I overlay's Renderer line), `display_rate`, `refresh_rate` (the Video page's Refresh rate row), `fit` (Fit to this GPU's line), `motion` (`row`: Post-processing's Motion row, its `title`, `value` and `checked`; `status`: the Motion page's lines), `error` (the error banner's message, or ''), `busy` (what owns the window, or '') |
 
 A row: `title`, `value`, `kind` (`switch` with `on`, `choice` with `marked`, `link` with the `page` it opens,
 `control` for an inline control such as Playback speed, `slider` with its `steps`, each with `title`, `label`, `marked`,

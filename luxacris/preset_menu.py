@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from . import presets as ps
 from . import quality_tiers
+from .picture_status import Reason
 
 RULE_PAGES = tuple(f'preset_rule_{key}' for key in ps.CONDITIONS)
 STEP_PAGES = tuple(f'fit_step_{step}' for step in quality_tiers.LADDER)
@@ -43,8 +44,8 @@ LADDER_NOTE = ('The steps Fit to this GPU may take where frames would drop, in o
                'place of Deband, are on as shipped and come last in this order. The other candidate steps are '
                'never ranked by themselves (none has a measured quality cost to rank it by) and are off until you '
                'turn them on; on, they come after the shipped steps, unless you move them.')
-MOTION_ROW = (f'Motion steps first: fewer pictures a second, down to {quality_tiers.MOTION_FLOOR:g} fps; its '
-              'own rule: Remove judder, then off.')  # 11.17
+MOTION_ROW = Reason(f'Motion steps first: fewer pictures a second, down to {quality_tiers.MOTION_FLOOR:g} fps; its '
+                    'own rule: Remove judder, then off.', 'Steps first, no lock')  # 11.17
 NOT_RANKED = 'Not ranked by itself: no measured quality cost to rank it by.'
 # What each step gives up and saves, shown on its page: plain words, no metric names, dates or GPU models
 # (docs/dev/names.md). The figures and their sources: design 11.20 (the shipped steps' table, and "Presets" for
@@ -187,9 +188,7 @@ def rows(presets, page, desktop=True):
             on = stage in locks
             out.append(_toggle(ps.STAGE_NAMES[stage], 'Locked' if on else 'May step down', on,
                                {'op': 'lock', 'stage': stage, 'on': not on}, nxt='preset_locks'))
-        motion = _choice(MOTION_ROW, None)
-        motion['enabled'] = False
-        out.append(motion)
+        out.append({**_choice('Motion', None), **MOTION_ROW.row()})      # no lock: greyed, saying why
     elif page == 'preset_rules':
         out.append(_note(RULES_NOTE))
         names = {p.id: p.name for p in presets.all()}

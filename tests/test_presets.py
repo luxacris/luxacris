@@ -962,6 +962,26 @@ def test_the_post_processing_page_leads_with_the_preset_and_its_pages_render(tmp
         window.close()
 
 
+def test_motions_row_on_never_step_down_is_greyed_saying_why(tmp_path, monkeypatch):
+    """Motion has no lock (it steps first, by its own rule): its row on Never step down is greyed and says so itself,
+    in short beside it and whole as its tip (design 10 R6), in the data the browser renders and the gear menu."""
+    from PySide6.QtWidgets import QPushButton
+    from luxacris import preset_menu
+    window = youtube(tmp_path, monkeypatch)
+    try:
+        row = preset_menu.rows(window.presets, 'preset_locks')[-1]
+        assert (row['title'], row['enabled'], row['value'], row['tip']) == (
+            'Motion', False, 'Steps first, no lock', preset_menu.MOTION_ROW)
+        menu = window.settings_menu
+        menu.open_page('preset_locks')
+        button = next(b for b in menu.page_widgets(QPushButton) if b.property('title') == 'Motion')
+        assert (button.isEnabled(), button.toolTip(), button.accessibleName()) == (
+            False, preset_menu.MOTION_ROW, 'Motion Steps first, no lock')
+        menu.hide()
+    finally:
+        window.close()
+
+
 def test_the_browser_asks_for_a_presets_page_and_sends_its_commands(tmp_path, monkeypatch):
     import os
     from luxacris.browser_bridge import BrowserBridge

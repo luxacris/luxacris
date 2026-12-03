@@ -15,16 +15,14 @@ from PySide6.QtCore import QTimer
 from . import motion, motion_rate, picture_status, quality_tiers
 from . import sharpen as sharpener
 from .config import DEFAULT_MOTION, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES, MOTION_RATE_SETTING, PIPELINE
+from .picture_status import Reason
 
-# Motion (luxacris.motion): its status before the video and the rendered size are known, and the
-# short row values of its reasons.
+# Motion (luxacris.motion): its status before the video and the rendered size are known. Why Motion does not run
+# is a Reason, its short form the row's (PlayerWindow._motion_setting).
 MOTION_WAITING = "Off · waiting for the picture size"
-# frames faster than the refreshes, neither form fits this GPU: the level's name, then this, as status and row
-# value
-FASTER_SLOW = "frames skipped: faster than this GPU"
-MOTION_SHORT = {"waiting for the picture size": "Off · …", "Motion failed on this GPU": "Off · failed on this GPU",
-                "did not run at the output size": "Off · did not run",
-                "too slow on this GPU at this size": "Off · too slow on this GPU"}
+WAITING = Reason("waiting for the picture size", "…")
+# frames faster than the refreshes, neither form fits this GPU: the level's name, then this, as status
+FASTER_SLOW = Reason("frames skipped: faster than this GPU", "faster than this GPU")
 MOTION_NAMES = {level: name for name, level in MOTION_LEVELS.items()}
 STEPPED = ("partial", "smooth")           # the modes with pictures per second (motion_rate)
 # Auto in this player, which reads no display modes (the Local Player's: local_refresh.AUTO_RULE and its lines): the
@@ -37,6 +35,11 @@ MOTION_DEFAULT_TIP = "Off by default."
 NOT_FASTER = "the display is not faster than the video"
 NOT_15 = "the display is not 1.5 times the video's rate"
 EVEN_ALREADY = "every frame is already shown for the same time"
+# Why a mode cannot help for this video, as its greyed choice on the Motion page says it (design 10 R6)
+EVEN_DONE = Reason(f"Not needed: {EVEN_ALREADY}", "Frames already even")
+DISPLAY_NOT_FASTER = Reason(f"Not needed: {NOT_FASTER}", "Display not faster")
+DISPLAY_UNDER_15 = Reason(f"Not needed: {NOT_15}", "Display under 1.5× the video")
+OVER_4_FRAMES = Reason("Frames skipped: more than 4 frames a refresh", "Over 4 frames a refresh")
 # Frames faster than the refreshes (docs/plugins/motion.md, "Frames faster than the refreshes"): between
 # motion.FASTER[0] and [1] video frames a refresh Partial and Smooth show one picture a refresh, every frame used
 # (EVERY_FRAME), the lighter form where the full one does not fit this GPU (LIGHTER); in motion.OVER's ranges
@@ -46,9 +49,9 @@ EVEN_ALREADY = "every frame is already shown for the same time"
 EVERY_FRAME = "every frame used"
 OVER_SHOWN = "evened out, some frames not shown"
 LIGHTER = "lighter for this GPU"
-OVER_4 = "frames skipped: more than 4 frames a refresh"
-NO_NEXT = "frames skipped: this mpv build does not pass every frame to Motion"
-OVER_SIZE_OFF = "frames skipped: not above 3840×2160 at over 2 frames a refresh"
+OVER_4 = Reason("frames skipped: more than 4 frames a refresh", "over 4 frames a refresh")
+NO_NEXT = Reason("frames skipped: this mpv build does not pass every frame to Motion", "not with this mpv build")
+OVER_SIZE_OFF = Reason("frames skipped: not above 3840×2160 at over 2 frames a refresh", "not above 3840×2160")
 EVERY_FRAME_PATCH = "libplacebo-0021"     # mpv_build.MARKS: the frames ahead rendered through the stages before Motion
 # The frames after the picture libplacebo renders and mpv maps at most (PL_MAX_FRAMES_AHEAD): Motion's form's
 # (FORM_AHEAD), and after each of them those the stages before Motion read themselves (frames_read_ahead). Where
@@ -118,7 +121,7 @@ def faster_off(params):
     (`params`, mpv's video-params), else '': libplacebo renders no frame ahead for a picture turned by 90°."""
     params = params if isinstance(params, dict) else {}
     if str(params.get("rotate") or 0) in ("90", "270"):
-        return "frames skipped: not for a video turned by 90° yet"
+        return Reason("frames skipped: not for a video turned by 90° yet", "not for a turned video")
     return ""
 
 
@@ -361,10 +364,9 @@ class MotionMixin:
         return f"{MOTION_TIP} {MOTION_DEFAULT_TIP}"
 
     def motion_switch_on(self):
-        """Whether the menus' Motion switch is on: the level in effect is not Off. Following Auto with nothing
-        playing it is off, the row reading Auto alone: the level Auto gave last, kept for a queue's next video
-        (_motion_follow_default), runs nothing and is no state of the switch."""
-        return self._motion_level() != "off" and not (self.motion_auto and not self.video_params)
+        """Whether the menus' Motion switch is on: it shows the setting (design 10 R2), Auto or a mode; its row's
+        value says what runs. Turned off, Auto ends (set_motion_choice)."""
+        return self.motion_auto or self._motion_level() != "off"
 
     # -- pictures per second (luxacris.motion_rate)
     def motion_cap(self):
@@ -476,13 +478,13 @@ class MotionMixin:
         if known:
             if hz is not None and not motion.has_new_pictures("even", hz, fps, speed):
                 faster = motion.vsyncs_per_frame(hz, fps, speed) > 1.01
-                why[MOTION_NAMES["even"]] = EVEN_ALREADY if faster else NOT_FASTER
+                why[MOTION_NAMES["even"]] = EVEN_DONE if faster else DISPLAY_NOT_FASTER
             if not offered:
                 faster = motion.vsyncs_per_frame(target, fps, speed) > 1.01
                 frames = motion.frames_per_refresh(target, fps, speed)
                 over = frames >= motion.FASTER[1] and abs(frames - round(frames)) > 0.02
                 why[MOTION_NAMES["partial"]] = why[MOTION_NAMES["smooth"]] = (
-                    "more than 4 frames a refresh" if over else NOT_15 if faster else NOT_FASTER)
+                    OVER_4_FRAMES if over else DISPLAY_UNDER_15 if faster else DISPLAY_NOT_FASTER)
         cap = self.motion_cap()
         chosen = motion_rate.resolve(offered, cap)
         slow = self.motion_too_slow()
@@ -505,8 +507,7 @@ class MotionMixin:
         if not known:
             line = "The steps show while a video plays."
         elif not offered:
-            reason = why[MOTION_NAMES["smooth"]]
-            line = ("Off · frames skipped: " if reason.startswith("more than 4") else "Not needed · ") + reason
+            line = f"Off · {OVER_4}" if over else "Not needed · " + (NOT_15 if faster else NOT_FASTER)
         elif motion.faster_runs(target, fps, speed):
             made = ("evened out, some frames not shown" if motion.faster_form(target, fps, speed)[0] in motion.OVER
                     else "every frame used")
@@ -546,8 +547,9 @@ class MotionMixin:
             cap = self.motion_cap()
             step = motion_rate.resolve(offered, cap)
             if step is None:
-                return MotionPlan(level, off=f"capped at {motion_rate.rate_text(cap)} fps, below this video's "
-                                             f"lowest step ({motion_rate.rate_text(offered[-1].rate)} fps)")
+                capped = f"capped at {motion_rate.rate_text(cap)} fps"
+                return MotionPlan(level, off=Reason(f"{capped}, below this video's lowest step "
+                                                    f"({motion_rate.rate_text(offered[-1].rate)} fps)", capped))
             if motion.faster_runs(hz, fps, speed):
                 return self._motion_faster_plan(level, step, size, hz, fps, speed)
             if slow is None:
@@ -660,7 +662,7 @@ class MotionMixin:
             if n and name not in names:
                 names.append(name)
         listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-        return f"frames skipped: not with {listed} yet"
+        return Reason(f"frames skipped: not with {listed} yet", f"not with {listed} yet")
 
     def _motion_target_matters(self, before, after):
         """Whether the output target changing from `before` to `after` changes Motion's picture: its shader takes
@@ -836,19 +838,27 @@ class MotionMixin:
 
     def _motion_value(self):
         """The Post-processing row value: the level that runs, or why it does not; while Motion follows Auto,
-        'Auto' before a video, 'Auto · …' while what it gives is not known, else 'Auto · ' and that value."""
+        'Auto' before a video and in Compare, 'Auto · …' while what it gives is not known, else 'Auto · ' and that
+        value, 'Auto · off' where Auto gives Off (with what the forms for faster frames do at Match's mode: 'Auto ·
+        off · every frame used', in the words the row has with Motion off)."""
         value = self._motion_level_value()
         if not self.motion_auto:
             return value
-        if not self.video_params:
+        if not self.video_params or self.compare.isChecked():
             return MOTION_AUTO
-        return f"{MOTION_AUTO} · {'…' if self.motion_default() is None else value}"
+        if self.motion_default() is None:
+            return f"{MOTION_AUTO} · …"
+        if self._motion_level() == "off":
+            return f"{MOTION_AUTO} · off" + ("" if value in ("", "Off") else f" · {value[:1].lower()}{value[1:]}")
+        return f"{MOTION_AUTO} · {value}"
 
     def _motion_level_value(self):
         """_motion_value for the level in effect."""
         name = self.motion.currentText()
-        if self.compare.isChecked() or self._motion_level() == "off" and not self._motion_matched():
+        if self._motion_level() == "off" and not self._motion_matched():
             return "Off"
+        if self.compare.isChecked():
+            return name         # the setting, as the other rows show theirs in Compare
         plan = self.motion_runs
         if self.motion_running and plan is not None and plan.faster:
             return faster_shown(plan)
@@ -857,18 +867,8 @@ class MotionMixin:
             return shown + (f" ({plan.why})" if plan.why else "")
         if self.motion_running or not self.video_params:
             return name
-        status = self.motion_status
-        if status.startswith("Not needed"):
-            return "Not needed" + (f" ({status.rpartition(' (')[2]}" if status.endswith("too slow on this GPU)")
-                                   else "")
-        reason = status.removeprefix("Off · ")
-        if reason.startswith("shader could not be written"):
-            return "Off · shader could not be written"
-        if reason.startswith("capped at"):
-            return "Off · " + reason.partition(",")[0]
-        if reason.startswith("frames skipped: ") and reason not in MOTION_SHORT:
-            return "Off · frames skipped"
-        return MOTION_SHORT.get(reason, status)
+        # nothing runs: the row's words the decision gave with its status (_motion_setting); none before it
+        return getattr(self.motion_status, "short", "")
 
     def _motion_follow(self):
         """The rendered size became known or changed: Motion's shader is made for it."""

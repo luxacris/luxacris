@@ -76,6 +76,7 @@ import math
 import os
 
 from . import mpv_build
+from .picture_status import Reason
 from .display_probe import SUBSAMPLED_LINKS
 from .room import PEAKS as ROOM_PEAKS
 
@@ -198,8 +199,9 @@ MPV_DEFAULTS = {
 }
 HDR_MODES = ('hdr10', 'hdr-p3')
 P3_D65 = (0.680, 0.320, 0.265, 0.690, 0.150, 0.060, 0.3127, 0.3290)
-DV_OUTPUT_REASON = ("This PC's graphics output cannot send Dolby Vision; the player converts it to "
-                    "HDR10 (or SDR) itself, using the Dolby Vision metadata for tone mapping.")
+DV_OUTPUT_REASON = Reason("This PC's graphics output cannot send Dolby Vision; the player converts it to "
+                          "HDR10 (or SDR) itself, using the Dolby Vision metadata for tone mapping.",
+                          'This PC cannot send it')
 SDR_DESKTOP_WARNING = ("HDR output requested, but the display is in SDR mode: turn on "
                        "'Use HDR' in Windows display settings")
 NO_HDR_WARNING = "HDR output requested, but this display does not support HDR"

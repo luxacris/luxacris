@@ -43,10 +43,11 @@ from . import dither
 from .doubler import ACTIVATE as DOUBLER_ACTIVATE
 from .downscale import R_MIN
 
-__all__ = ['DOUBLER_NAMES', 'INDENT', 'Scaling', 'Stage', 'SCALER_NAMES', 'SHARPEN_HDR', 'WIDTH', 'chroma_line', 'chroma_value', 'doubled', 'downscaling', 'enlarger', 'fit', 'keeps_up', 'render_cost',
+__all__ = ['DOUBLER_NAMES', 'INDENT', 'Reason', 'Scaling', 'Stage', 'SCALER_NAMES', 'SHARPEN_HDR', 'WIDTH', 'chroma_line', 'chroma_value', 'doubled', 'downscaling', 'enlarger', 'fit', 'keeps_up', 'render_cost',
            'depth_label', 'input_line', 'rescale', 'shrinker',
            'output_line', 'pixel_layout', 'refresh_text', 'scaling', 'scaling_light', 'shader_hooks', 'sharpening', 'sigmoid_in_passes', 'sigmoid_rule', 'sigmoid_upscaling', 'source_peak', 'source_rect',
-           'swapchain_label', 'gamut_exceeds', 'gamut_line', 'tone_line', 'tone_metadata', 'upscale_runs', 'upscaling', 'video_rect']
+           'swapchain_label', 'gamut_exceeds', 'gamut_line', 'switch_value', 'tone_line', 'tone_metadata', 'upscale_runs',
+           'upscaling', 'video_rect']
 
 # mpv scaler names as the menus and the overlay say them (config.SCALERS keys plus mpv's plain ones).
 SCALER_NAMES = {'ewa_lanczossharp': 'Lanczos', 'spline36': 'Spline36', 'bilinear': 'bilinear',
@@ -55,6 +56,29 @@ SCALER_NAMES = {'ewa_lanczossharp': 'Lanczos', 'spline36': 'Spline36', 'bilinear
 # The doubler's models (doubler.MODELS) as the menus and the overlay name the one that runs.
 DOUBLER_NAMES = {'clean': 'Double Movie', 'streamed': 'Double Stream', 'max': 'Double Max'}
 DOUBLER_THEN = 'ewa_lanczossharp'   # config.RESCALE_SCALER: mpv's scale with Rescale on, where Upscale cannot
+
+
+class Reason(str):
+    """Why a choice, a switch or a step cannot be taken now, or a step that is on does not run (design 10 R6, R2),
+    raised with both its forms: the whole reason (the string itself: the row's tip, the status line, the Playback
+    log, a refusal) and `short`, said beside it on its own row (the whole where it is short already)."""
+
+    def __new__(cls, whole, short=None):
+        reason = super().__new__(cls, whole)
+        reason.short = whole if short is None else short
+        return reason
+
+    def __getnewargs__(self):
+        return str(self), self.short
+
+    def row(self):
+        """The one form of a greyed row: both desktop players' menus and the browser's render it."""
+        return {'enabled': False, 'value': self.short, 'tip': str(self)}
+
+
+def switch_value(checked, value):
+    """A switch row's value (design 10 R2): what its step does, never the switch's own word alone again."""
+    return '' if str(value).strip().lower() == ('on' if checked else 'off') else value
 
 
 def _int(value):
@@ -379,9 +403,11 @@ def sharpening(on, video, strength=None, reason='', auto=False, trc='sdr', hdr=F
         signal = {'pq': 'PQ', 'hlg': 'HLG'}.get(trc, 'SDR')
         why = f' · auto, {reason}' if auto and reason else ''
         return Stage(True, f'{prefix}{name}', f'{name}{why} · at output size, {signal} signal')
-    # a shader that could not be written or failed is no choice of Auto's
+    # a cause that is no choice of Auto's says itself (design 10 R2): Auto · off is Auto's own decision (R1)
     for cause, value in (('shader could not be written', 'Off · shader could not be written'),
-                         ('shader failed on this GPU', 'Off · failed on this GPU')):
+                         ('shader failed on this GPU', 'Off · failed on this GPU'),
+                         ('too slow on this GPU', 'Off · too slow on this GPU'),
+                         ('linear-light output', 'Off · linear-light output')):
         if (reason or '').startswith(cause):
             return Stage(False, value, f'off · {reason}')
     return Stage(False, f'{prefix}off' if auto else 'Off for this video',

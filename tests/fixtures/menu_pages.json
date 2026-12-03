@@ -20,7 +20,6 @@
    {
     "kind": "toggle",
     "title": "Noise reduction",
-    "value": "Denoise · keeps grain",
     "change": {
      "denoise": true
     },
@@ -30,7 +29,7 @@
    {
     "kind": "toggle",
     "title": "Artifact removal",
-    "value": "Auto · off",
+    "value": "Off · no video",
     "checked": true,
     "change": {
      "artifacts": false
@@ -52,7 +51,6 @@
    {
     "kind": "toggle",
     "title": "Rescale",
-    "value": "On",
     "checked": true,
     "change": {
      "rescale": false
@@ -156,7 +154,6 @@
    {
     "kind": "toggle",
     "title": "Temporal",
-    "value": "Off",
     "change": {
      "denoiseTemporal": true
     },
@@ -175,7 +172,6 @@
    {
     "kind": "choice",
     "title": "Auto",
-    "value": "off",
     "checked": true,
     "change": {
      "artifacts": true,
@@ -291,7 +287,7 @@
    {
     "kind": "choice",
     "title": "Remove judder",
-    "value": "Not needed",
+    "value": "Frames already even",
     "change": {
      "motion": "Remove judder"
     },
@@ -672,11 +668,9 @@
      "rescaleShrink": "plain"
     },
     "next": "pipeline",
-    "enabled": false
-   },
-   {
-    "kind": "section",
-    "text": "Mitchell can be chosen only when Double starts at 2× or more, or with Double off: Downscale also shrinks the doubled picture"
+    "enabled": false,
+    "value": "Needs Double from 2× or more, or off",
+    "tip": "Mitchell can be chosen only when Double starts at 2× or more, or with Double off: Downscale also shrinks the doubled picture"
    }
   ]
  },
@@ -701,11 +695,9 @@
      "rescaleEnlarge": "plain"
     },
     "next": "pipeline",
-    "enabled": false
-   },
-   {
-    "kind": "section",
-    "text": "Lanczos can be chosen only with Double off: Upscale also enlarges the doubled picture"
+    "enabled": false,
+    "value": "Needs Double off",
+    "tip": "Lanczos can be chosen only with Double off: Upscale also enlarges the doubled picture"
    }
   ]
  },
@@ -1058,16 +1050,12 @@
    {
     "kind": "choice",
     "title": "Dolby Vision",
+    "value": "This PC cannot send it",
     "change": null,
     "next": "display_mode",
     "glyph": null,
     "enabled": false,
     "tip": "This PC's graphics output cannot send Dolby Vision; the player converts it to HDR10 (or SDR) itself, using the Dolby Vision metadata for tone mapping."
-   },
-   {
-    "kind": "note",
-    "text": "This PC's graphics output cannot send Dolby Vision; the player converts it to HDR10 (or SDR) itself, using the Dolby Vision metadata for tone mapping.",
-    "tone": "muted"
    }
   ]
  },

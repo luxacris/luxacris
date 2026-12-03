@@ -44,6 +44,7 @@ import re
 from PySide6.QtCore import QTimer
 
 from . import display_hdr
+from .picture_status import Reason
 from .display_mode import clear_marker, owner_running, read_marker, write_marker
 from .local_features import LOCAL_DATA, Feature
 
@@ -61,6 +62,7 @@ FOLLOW_AT_MS = (2000, 4000, 7000)
 FOLLOW_MS = FOLLOW_AT_MS[0]
 BOOT_SLACK = 5.0            # seconds: the boot time read from the tick count may be this far off
 TITLE = 'Turn on Windows HDR for HDR video'
+OFF_WINDOWS = Reason('The player turns Windows HDR on and off only on Windows.', 'Windows only')
 LEFT_ON = ('Windows HDR may have been left on by the player before Windows restarted or you signed out · '
            'Settings > Display > Use HDR turns it off')
 TAKEN_OVER = 'turned off in Windows: not turned on again for this video'
@@ -451,8 +453,6 @@ class HdrSwitchFeature(Feature):
 
     # -- UI
     def row_value(self):
-        if SYSTEM is None:
-            return 'Windows only'
         if not self.enabled:
             return ''
         if self.switched is not None:
@@ -466,7 +466,7 @@ class HdrSwitchFeature(Feature):
         menu.section('Windows HDR')
         menu.toggle_row(TITLE, self.row_value(), self.enabled,
                         menu._stay('display', lambda: self.set_enabled(not self.enabled), TITLE),
-                        enabled=SYSTEM is not None, glyph='monitor-shimmer')
+                        glyph='monitor-shimmer', reason=OFF_WINDOWS if SYSTEM is None else None)
         menu.note('When an HDR video plays and Windows HDR is off on this display, it is turned on, and off '
                   'again when the video ends or you close it. Many TVs show a black screen for a moment '
                   'while they switch.', 'muted')

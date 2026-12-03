@@ -4688,9 +4688,15 @@ test('Firefox: the in-page Playback location shows In the page off, saying why',
     location.click();
     const inPage = rows().find(b => b.textContent.includes('In the page'));
     assert.equal(inPage.disabled, true);
+    // greyed, saying why on its own row: in short beside it, whole as its tip; no note of its own repeats it
+    assert.equal(inPage.querySelector('.luxacris-value').textContent, 'Needs Edge or Chrome');
     assert.equal(inPage.title, IN_PAGE_OFF);
-    assert.equal(rows().find(b => b.textContent.includes('Detached window')).disabled, false);
-    assert.match(p.w.document.querySelector('.luxacris-menu').textContent, /Note: In the page needs Edge or Chrome/);
+    const detached = rows().find(b => b.textContent.includes('Detached window'));
+    assert.equal(detached.disabled, false);
+    assert.doesNotMatch(p.w.document.querySelector('.luxacris-menu').textContent, /Note:/);
+    // a greyed row's value wraps, so no reason is cut; the others keep one line
+    assert.equal(p.w.getComputedStyle(inPage.querySelector('.luxacris-value')).whiteSpace, 'normal');
+    assert.equal(p.w.getComputedStyle(detached.querySelector('.luxacris-value')).whiteSpace, 'nowrap');
     inPage.click();await settle();
     assert.equal(p.calls.filter(m => ['mode', 'preference'].includes(m.type)).length, 0);
   } finally { p.dom.window.close(); }

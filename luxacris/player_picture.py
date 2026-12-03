@@ -232,7 +232,8 @@ class PictureMixin:
             names = [name for name, on in (("Denoise", self.denoise.isChecked()),
                                            ("Restore", self.artifacts.isChecked()), ("Deband", self.deband.isChecked()),
                                            ("Rescale", self.rescale.isChecked()),   # no picture: no plugin named
-                                           ("Motion", self.motion_switch_on()),
+                                           # Auto gives nothing before a video: a mode chosen
+                                           ("Motion", not self.motion_auto and self._motion_level() != "off"),
                                            ("Sharpen", self.sharpen.isChecked())) if on]
             return " · ".join(names) or "Off"
         return " · ".join(self.active_stages()) or "Nothing needed for this video"
@@ -466,7 +467,6 @@ class PictureMixin:
         if bypass:
             debander, self.deband_status = None, "Debanding off"
         self.deband_active = debander
-        pmp_active = debander not in (None, "builtin")
         self.artifact_status = self._artifact_status(restore, bypass)
         # Ours by the stage each shader was added at, never by file name: a user shader named
         # rca-*.glsl or double-*.glsl is "custom" and is never taken for Restore or Double.
@@ -524,11 +524,8 @@ class PictureMixin:
                                                     or self.motion_status != "Off" else ""))
         self.dither.setEnabled(not bypass)
         self.dither.setToolTip(PICTURE_TIPS["Dithering"] + f"\nNow: {self.dither_status}")
-        builtin = debander == "builtin"
-        for widget in (self.deband_strength, self.strength, self.grain):
-            widget.setEnabled(builtin)
-            widget.setToolTip("Deband uses its own settings; mpv's strength and grain do not apply."
-                              if pmp_active else '')
+        self.deband_strength.setEnabled(debander == "builtin")
+        self.mpv_deband_runs(debander == "builtin")
         self.deband.setText('Debanding')   # what runs (the Deband shader or mpv's) is in the tooltip
         self.deband.setToolTip(self.deband_status)
         self._say_preparing()

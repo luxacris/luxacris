@@ -1454,7 +1454,7 @@ def test_denoise_reports_the_format_after_a_video_track_change(player):
     player._event({'event': 'property-change', 'name': 'video-params', 'data': {**HD, 'pixelformat': 'gbrp'}})
     assert player.tier_steps == ('denoise',) and not player._tier_in_effect()
     assert player.denoise_format.reason in player.denoise_status
-    assert player._denoise_value() == 'Off for this video'
+    assert player._denoise_value() == f'Off · {player.denoise_format.reason}'
 
 
 def test_static_dither_keeps_each_output_depths_reading(player):

@@ -18,7 +18,7 @@ from luxacris import backend, display_menu, local_hdr
 from luxacris.backend import MpvBackend
 from luxacris.browser_protocol import DISPLAY, PAGE_KEY_ACTIONS, validate, validate_display
 from luxacris.display_menu import DISPLAY_PAGES, GLYPHS, display_rows
-from luxacris.display_output import SDR_PROPERTIES, DisplaySetup
+from luxacris.display_output import DV_OUTPUT_REASON, SDR_PROPERTIES, DisplaySetup
 from luxacris.display_probe import DisplayInfo
 from luxacris.player_ui import KEY_TABLE, YOUTUBE_ACTIONS, MenuRow, key_bindings
 from step_sliders import pick, sliders
@@ -132,14 +132,18 @@ def test_youtube_sends_the_local_players_display_properties(tmp_path, monkeypatc
 
 
 def test_the_youtube_status_line_and_values_say_what_runs(tmp_path, monkeypatch):
-    """Off means off on YouTube too: Dolby Vision output cannot be picked (and says why), a
-    Display tone-mapper on SDR output says the player tone-maps, a curve says when it is unused."""
+    """Off means off on YouTube too: Dolby Vision output cannot be picked and its row says why (in short as its
+    value, whole as its tip; no line of its own repeats it), a Display tone-mapper on SDR output says the player
+    tone-maps, a curve says when it is unused."""
     window = make_youtube(tmp_path, monkeypatch)
     try:
         window.display.info = DisplayInfo(device=r'\\.\DISPLAY1', hdr_enabled=False, hdr_supported=True)
-        modes = {r['title']: r for r in display_rows(window, 'display_mode') if r['kind'] == 'choice'}
+        page = display_rows(window, 'display_mode')
+        modes = {r['title']: r for r in page if r['kind'] == 'choice'}
         vision = next(r for title, r in modes.items() if 'Dolby Vision' in title)
-        assert vision['enabled'] is False and vision['change'] is None and vision['tip']
+        assert vision['enabled'] is False and vision['change'] is None
+        assert (vision['value'], vision['tip']) == ('This PC cannot send it', DV_OUTPUT_REASON)
+        assert not [r for r in page if r['kind'] == 'note' and DV_OUTPUT_REASON in r['text']]
         window.set_display_setup(tone_mapper='display')
         assert window.settings_menu.tone_mapper_value() == 'Player · SDR output'
         window.set_display_setup(mode='hdr10')

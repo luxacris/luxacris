@@ -409,6 +409,65 @@ def test_output_target_is_forgotten_between_files(window, monkeypatch):
     assert held == []                                       # RCA is never held off by the reset
 
 
+SWITCH_ROWS = ('Noise reduction', 'Artifact removal', 'Debanding', 'Rescale', 'Motion', 'Sharpening')
+ALL_ON = {'denoise': True, 'artifacts': True, 'deband': True, 'rescale': True, 'motion': 'Remove judder',
+          'sharpen': True}
+
+
+def switch_rows(window):
+    from luxacris.player_ui import picture_rows
+    return {r['title']: (r['checked'], r['value']) for r in picture_rows(window, 'post') if r['kind'] == 'toggle'}
+
+
+def test_a_switch_row_says_what_runs_and_nothing_while_off(window):
+    """Post-processing's six switch rows follow one rule (design 10 R2): on, the value says what runs or why it
+    does not; off, nothing runs and the row has no value, as the switch says it (its page keeps the choice
+    ticked: test_menu_rules). One definition, picture_rows, for every menu."""
+    load(window, window.fake, window.files['Ep 1.mkv'])
+    prop(window, 'video-params', SDR_VIDEO)
+    prop(window, 'osd-dimensions', {'w': 3840, 'h': 2160})
+    window._scaling_changed()
+    window.set_picture(ALL_ON)
+    on = switch_rows(window)
+    assert list(on) == list(SWITCH_ROWS) and all(checked and value for checked, value in on.values()), on
+    window.set_picture({key: 'Off' if key == 'motion' else False for key in ALL_ON})
+    assert switch_rows(window) == {title: (False, '') for title in SWITCH_ROWS}
+
+
+RGB_VIDEO = {**SDR_VIDEO, 'pixelformat': 'rgb24', 'colormatrix': 'rgb', 'colorlevels': 'full', 'gamma': 'srgb'}
+
+
+@pytest.mark.parametrize('picks', [{'restorer': 'Auto', 'debander': 'Auto'},
+                                   {'restorer': 'Restore · compressed video', 'debander': 'Deband · compressed video'}],
+                         ids=['Auto', 'chosen'])
+def test_a_switch_that_is_on_says_why_its_step_does_not_run(window, picks):
+    """An RGB picture (a PNG): Noise reduction, Artifact removal and Debanding are on and cannot run, and each row
+    says why (design 10 R2), not "Off for this video", nor "Auto · off" for a picture Auto never judged."""
+    load(window, window.fake, window.files['Ep 1.mkv'])
+    window.set_picture({'denoise': True, 'artifacts': True, 'deband': True, **picks})
+    prop(window, 'video-params', RGB_VIDEO)
+    rows = switch_rows(window)
+    assert [rows[title] for title in SWITCH_ROWS[:3]] == [
+        (True, 'Off · pixel format rgb24 not supported'), (True, 'Off · pixel format rgb24 is not supported by Restore'),
+        (True, 'Off · pixel format rgb24 is not supported by Deband')]
+
+
+def test_in_compare_a_switch_row_shows_its_setting(window):
+    """Compare original runs nothing: each switch row that is on says its setting (Motion's mode or Auto too, never
+    Off beside a switch that is on); Rescale has no choice to name."""
+    load(window, window.fake, window.files['Ep 1.mkv'])
+    prop(window, 'video-params', SDR_VIDEO)
+    window.set_picture(ALL_ON)
+    window.compare.setChecked(True)
+    assert switch_rows(window) == {'Noise reduction': (True, window.denoiser.currentText()),
+                                   'Artifact removal': (True, 'Auto'), 'Debanding': (True, 'Auto'),
+                                   'Rescale': (True, ''), 'Motion': (True, 'Remove judder'),
+                                   'Sharpening': (True, 'Auto')}
+    window.set_picture({'motion': 'Auto'})          # a choice ends Compare
+    window.compare.setChecked(True)
+    assert window.motion_auto and switch_rows(window)['Motion'][1] == 'Auto'
+
+
 def test_post_processing_reads_as_settings_once_the_video_is_closed(window):
     """Close file: the home page's Post-processing rows say the settings, not the last video's statuses."""
     from luxacris.player_ui import picture_rows

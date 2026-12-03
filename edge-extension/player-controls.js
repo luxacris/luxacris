@@ -31,7 +31,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
       font:14px Arial;cursor:pointer;gap:16px}
     .luxacris-row:hover,.luxacris-row:focus-visible{background:#ffffff1a;outline:none}
     .luxacris-row:focus-visible{box-shadow:inset 0 0 0 2px white}
-    .luxacris-row:disabled{opacity:.5;cursor:default}
+    .luxacris-row:disabled{opacity:.5;cursor:default;height:auto;padding-top:6px;padding-bottom:6px}
+    .luxacris-row:disabled .luxacris-value{white-space:normal}
     .luxacris-icon{width:24px;height:24px;flex:none;display:flex;align-items:center;justify-content:center}
     .luxacris-icon svg{width:24px;height:24px;fill:white}
     .luxacris-icon img{width:24px;height:24px}
@@ -506,17 +507,16 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
         ()=>show(model ? pageIds[model.parent] || model.parent : parents[page] || 'main'),'back'));
       if(page==='mode') {
         for(const [mode,name] of [['attached','In the page'],['detached','Detached window']]) {
-          const option=row(name,'',async()=>{
+          const off=mode==='attached' && !LuxAcris.inPage;      // Firefox: greyed, saying why (design 10 R6)
+          const option=row(name,off ? LuxAcris.IN_PAGE_NEEDS : '',async()=>{
             const revision=menuRevision;
             await control('mode',mode);
             if(!menu.hidden && revision===menuRevision) show('main');
           },null,getState().mode===mode);
           option.setAttribute('role','menuitemradio');option.setAttribute('aria-checked',String(getState().mode===mode));
-          // Off in Firefox, saying why (LuxAcris.inPage).
-          if(mode==='attached' && !LuxAcris.inPage) {option.disabled=true;option.title=LuxAcris.IN_PAGE_OFF;}
+          if(off) {option.disabled=true;option.title=LuxAcris.IN_PAGE_OFF;}
           menu.appendChild(option);
         }
-        if(!LuxAcris.inPage) menu.appendChild(pageNote(LuxAcris.IN_PAGE_OFF,'info'));
       } else if (!active) {
         menu.appendChild(row('Play in the desktop player to use GPU settings','',async()=>{
           const revision=menuRevision;

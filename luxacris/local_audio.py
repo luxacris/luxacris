@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .local_media import channel_label, codec_label
+from .picture_status import Reason
 
 
 PASSTHROUGH = {'ac3': 'Dolby Digital (AC3)', 'eac3': 'Dolby Digital Plus (E-AC3)', 'dts': 'DTS',
@@ -46,14 +47,16 @@ class AudioSetup:
 
     @property
     def exclusive_reason(self):
-        """Why exclusive mode is on whatever the switch says ('' when it is not
-        forced): passthrough (HBR for TrueHD/DTS-HD MA), Dolby Digital encoding
-        (WASAPI sends a bitstream only exclusively) or a chosen speaker layout."""
-        if self.passthrough:
-            return 'passthrough'
-        if self.encode_ac3:
-            return 'Dolby Digital encoding'
-        return 'speaker layout' if self.channels in EXCLUSIVE_CHANNELS else ''
+        """Why exclusive mode is on whatever the switch says, as its greyed row says it (a Reason, design 10 R6;
+        '' when it is not forced): passthrough (HBR for TrueHD/DTS-HD MA), Dolby Digital encoding (WASAPI
+        sends a bitstream only exclusively) or a chosen speaker layout."""
+        cause, short = (('passthrough', 'Required for passthrough') if self.passthrough else
+                        ('Dolby Digital encoding', 'Required for Dolby Digital') if self.encode_ac3 else
+                        ('speaker layout', 'Required for the speaker layout') if self.channels in EXCLUSIVE_CHANNELS
+                        else ('', ''))
+        if not cause:
+            return ''
+        return Reason(f'Required by the {cause}: other apps are silent while the player plays.', short)
 
     @property
     def exclusive_mode(self):

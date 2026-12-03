@@ -155,7 +155,8 @@ def test_double_max_is_offered_only_where_its_weights_ship(monkeypatch, ships):
     # a saved Double Max (another build) is named only in its reason, and cannot be chosen again
     saved = RescalePolicy(double=DOUBLER_MAX)
     assert [(o.label, o.reason) for o in RP.options(saved, 'double')] == [
-        ('Double Movie', ''), ('Double off · Double Max is not in this build', RP.NOT_IN_BUILD)]
+        ('Double Movie', ''), ('Double Max', RP.NOT_IN_BUILD)]
+    assert RP.options(saved, 'double')[1].reason.short == 'Not in this build'
     assert RP.change(saved, 'double', DOUBLER).double == DOUBLER
 
 
@@ -181,15 +182,17 @@ def test_double_stream_is_an_opt_in_choice_of_the_editor_window_only(monkeypatch
     page = RP.menu_rows(chosen, {}, 'pipeline_double')
     row = next(r for r in page if r.get('change') == {'rescaleDouble': DOUBLER_STREAM})
     assert row['checked'] and row['enabled'] is False
-    assert {'kind': 'section', 'text': 'Double Stream is chosen in the desktop player'} in page
+    assert (row['value'], row['tip']) == ('Chosen in the desktop player',
+                                          'Double Stream is chosen in the desktop player')
+    assert [r for r in page if r['kind'] != 'choice'] == []        # said on its row, not in a line of its own
     # a build without b.json: a saved Double Stream is named only in its reason
     monkeypatch.delitem(SCALERS, DOUBLER_STREAM)
     assert DOUBLER_STREAM not in [o.value for o in RP.options(DEFAULT, 'double')]
     with pytest.raises(ValueError, match='Double Stream is not in this build'):
         RP.change(DEFAULT, 'double', DOUBLER_STREAM)
     missing = next(o for o in RP.options(chosen, 'double') if o.value == DOUBLER_STREAM)
-    assert (missing.label, missing.reason) == ('Double off · Double Stream is not in this build',
-                                               'Double Stream is not in this build')
+    assert (missing.label, missing.reason, missing.reason.short) == (
+        'Double Stream', 'Double Stream is not in this build', 'Not in this build')
 
 
 @pytest.mark.parametrize('bands', [
@@ -398,9 +401,9 @@ def gate_lines(rows):
 
 
 def test_the_browser_pages_offer_what_the_model_offers(tmp_path, monkeypatch):
-    """Every pipeline page's choices are rescale_pipeline.options, a blocked one disabled, each
-    returning to the pipeline page, and the page says each reason once; the main page links every
-    field."""
+    """Every pipeline page's choices are rescale_pipeline.options, a blocked one disabled with its reason as its
+    tip, each returning to the pipeline page; the main page links every field and says each reason a threshold
+    of Double from cannot be chosen once, under its slider."""
     from luxacris.player_ui import picture_menu
     window = _window(tmp_path, monkeypatch)
     try:
@@ -431,12 +434,35 @@ def test_the_browser_pages_offer_what_the_model_offers(tmp_path, monkeypatch):
             choices = [r for r in rows if r['kind'] == 'choice']
             model = RP.options(window.rescale_policy, key, window.pipeline_state()['doubleMax'],
                                RP.BROWSER_DOUBLERS)     # the browser's pages: not Double Stream
-            assert [(r['title'], r.get('enabled', True)) for r in choices] == [
-                (o.label, not o.reason) for o in model], page
-            assert not any('tip' in r for r in choices), page       # a reason is said once, in its line
+            assert [(r['title'], r.get('enabled', True), r.get('tip', '')) for r in choices] == [
+                (o.label, not o.reason, o.reason) for o in model], page
             assert all(r['next'] == 'pipeline' and list(r['change']) == [picture_key] for r in choices)
-            lines = [r['text'] for r in rows if r['kind'] == 'section']
-            assert lines == RP.explanations(model)[0] and len(set(lines)) == len(lines), page
+            assert not [r for r in rows if r['kind'] == 'section'], page       # a reason is said on its choice
+    finally:
+        window.close()
+
+
+def test_a_greyed_choice_says_why_on_its_own_row(tmp_path, monkeypatch):
+    """With the defaults (Double from 1.6×) Mitchell below 1× cannot be chosen, and the choice itself says why: in
+    short beside its name, whole as its tip, on the browser's page and in the editor window's list alike; no line
+    of its own under the choices says it (one there was not taken as the reason). From 1×'s Lanczos the same."""
+    from PySide6.QtWidgets import QLabel
+    window = _window(tmp_path, monkeypatch)
+    try:
+        editor = window.pipeline_editor
+        editor.refresh()
+        for page, combo, label, short, reason in (
+                ('pipeline_shrink', editor.shrink, "Mitchell · mpv's scaler", 'Needs Double from 2× or more, or off',
+                 RP.NEEDS_GATE_2),
+                ('pipeline_enlarge', editor.enlarge, "Lanczos · mpv's scaler", 'Needs Double off', RP.NEEDS_NO_DOUBLE)):
+            rows = RP.menu_rows(window.rescale_policy, window.pipeline_state(), page)
+            assert [r for r in rows if r['kind'] != 'choice'] == [], page
+            row = next(r for r in rows if r['title'] == label)
+            assert (row['enabled'], row['value'], row['tip']) == (False, short, reason)
+            item = combo.model().item(combo.findData('plain'))
+            assert (item.text(), item.isEnabled(), item.toolTip()) == (f'{label} · {RP.lower_first(short)}', False,
+                                                                       reason)
+            assert not [text.text() for text in editor.findChildren(QLabel) if reason in text.text()], page
     finally:
         window.close()
 
@@ -556,12 +582,15 @@ def test_the_editor_window_offers_what_the_pages_offer(tmp_path, monkeypatch, lo
                 window.change_rescale(key, value)
             editor.refresh()
             menu = picture_menu(window)
-            for combo, reason, page in ((editor.shrink, editor.shrink_reason, 'pipeline_shrink'),
-                                        (editor.enlarge, editor.enlarge_reason, 'pipeline_enlarge'),
+            for combo, reason, page in ((editor.shrink, None, 'pipeline_shrink'),
+                                        (editor.enlarge, None, 'pipeline_enlarge'),
                                         (editor.chroma, None, 'pipeline_chroma'),
                                         (editor.double, editor.double_reason, 'pipeline_double')):
                 rows = menu[page]['rows']
-                items = [(r['title'], r.get('enabled', True)) for r in rows if r['kind'] == 'choice']
+                # a greyed choice says why after its name, as the page's row says it beside it
+                items = [(f"{r['title']} · {RP.lower_first(r['value'])}" if r.get('enabled', True) is False
+                          and r.get('value') else r['title'], r.get('enabled', True))
+                         for r in rows if r['kind'] == 'choice']
                 lines = [r['text'] for r in rows if r['kind'] in ('section', 'note')]
                 if page == 'pipeline_double' and DOUBLER_STREAM in SCALERS:
                     # the window offers Double Stream too, with its note (opt-in; not on the browser's pages)

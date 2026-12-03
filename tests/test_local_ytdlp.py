@@ -90,6 +90,34 @@ def mpvs_own(window, fake):
     return found
 
 
+def test_while_a_job_runs_every_action_it_holds_says_so(tmp_path, monkeypatch, copies):
+    """While a job of the page runs (a check, a download), every action it greys says why on its own row (design 10
+    R6): the job's own row its own word, every other the job, the whole as the tip. A row that cannot run at all (a
+    checkout: only in the installed player) has its reason as its tip too."""
+    window, fake = make_window(tmp_path, monkeypatch)
+    f, menu = feature(window), window.settings_menu
+
+    def said(title):
+        row = rows(menu)[title]
+        return row.isEnabled(), row.accessibleName().removeprefix(title).strip(), row.toolTip()
+    try:
+        menu.options('ytdlp')
+        assert said('Check for updates')[0] and said('Download yt-dlp…') == (
+            False, 'only in the installed player', 'only in the installed player')
+        for job, check, deno in (('deno', 'Downloading Deno…', 'Downloading…'),
+                                 ('check', 'Checking…', 'Checking for updates…'),
+                                 ('update', 'Downloading yt-dlp…', 'Downloading yt-dlp…')):
+            f.busy = job
+            menu.options('ytdlp')
+            reason = local_ytdlp.JOBS[job]
+            assert [said('Check for updates'), said(ytdlp.DENO_TITLE + '…')] == [(False, check, reason),
+                                                                                (False, deno, reason)], job
+    finally:
+        f.busy = ''
+        menu.hide()
+        window.close()
+
+
 def test_the_video_page_has_addresses_with_the_copy_in_use(tmp_path, monkeypatch, copies):
     window, fake = make_window(tmp_path, monkeypatch)
     try:

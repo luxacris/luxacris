@@ -143,25 +143,29 @@ def test_smooth_and_partial_use_every_frame_and_say_so(tmp_path, monkeypatch):
         window.close()
 
 
-@pytest.mark.parametrize('change, status', [
-    ({'fps': 520.0}, 'Off · frames skipped: more than 4 frames a refresh'),
-    ({'params': {**NV12, 'rotate': 90}}, 'Off · frames skipped: not for a video turned by 90° yet'),
+@pytest.mark.parametrize('change, status, row', [
+    ({'fps': 520.0}, 'Off · frames skipped: more than 4 frames a refresh', 'Off · over 4 frames a refresh'),
+    ({'params': {**NV12, 'rotate': 90}}, 'Off · frames skipped: not for a video turned by 90° yet',
+     'Off · not for a turned video'),
     ({'fps': 300.0, 'dims': {**FULL_2160, 'w': 5120, 'h': 2880}},
-     'Off · frames skipped: not above 3840×2160 at over 2 frames a refresh'),
-    ({'build': False}, 'Off · frames skipped: this mpv build does not pass every frame to Motion'),
-    ({'build': False, 'fps': 300.0}, 'Off · frames skipped: this mpv build does not pass every frame to Motion')])
-def test_where_it_cannot_run_motion_is_off_and_says_why(tmp_path, monkeypatch, change, status):
+     'Off · frames skipped: not above 3840×2160 at over 2 frames a refresh', 'Off · not above 3840×2160'),
+    ({'build': False}, 'Off · frames skipped: this mpv build does not pass every frame to Motion',
+     'Off · not with this mpv build'),
+    ({'build': False, 'fps': 300.0}, 'Off · frames skipped: this mpv build does not pass every frame to Motion',
+     'Off · not with this mpv build')])
+def test_where_it_cannot_run_motion_is_off_and_says_why(tmp_path, monkeypatch, change, status, row):
     """Off means off: frames are skipped as mpv skips them, nothing else runs in Motion's place."""
     window, props = faster_player(tmp_path, monkeypatch, build=change.pop('build', True))
     try:
         window.set_picture({'motion': 'Smooth'})
         playing(window, **change)
         assert not ours(props) and window.motion_status == status
-        assert window.picture_values()['motion'] == 'Off · frames skipped'
+        assert window.picture_values()['motion'] == row        # the switch is on: Off, and why in short
         assert props['video-sync'] == 'audio'          # the viewer's sync, as for every other off
         assert props.get('audio-delay', 0.0) == 0.0 and window.motion_lag() == 0.0
         if change.get('fps') == 520.0:
-            assert window.motion_menu()['why']['Smooth'] == 'more than 4 frames a refresh'
+            why = window.motion_menu()['why']['Smooth']        # a limit, not "not needed"
+            assert (why, why.short) == ('Frames skipped: more than 4 frames a refresh', 'Over 4 frames a refresh')
             assert window.motion_menu()['rateLine'] == 'Off · frames skipped: more than 4 frames a refresh'
     finally:
         window.close()
@@ -273,6 +277,7 @@ def test_a_stage_that_reads_the_next_frame_itself_counts_in_the_frames_ahead(tmp
             assert sets.count(('hwdec-extra-frames', pool)) == 1
         else:
             assert not ours(props) and window.motion_status == 'Off · frames skipped: not with Denoise yet'
+            assert window.picture_values()['motion'] == 'Off · not with Denoise yet'       # the row says why too
         window.set_picture({'denoiseTemporal': False})
         assert ours(props) == [motion.shader_name(1920, 1080, faster=form)]
     finally:
@@ -442,7 +447,7 @@ def test_motions_too_slow_rule_steps_the_form_down(tmp_path, monkeypatch):
             assert (window.motion_runs.faster if window.motion_running else 0) == form
             said = window.notes[-1]
         assert window.motion_status == 'Smooth · frames skipped: faster than this GPU'
-        assert window.picture_values()['motion'] == window.motion_status and not ours(props)
+        assert window.picture_values()['motion'] == 'Off · faster than this GPU' and not ours(props)
         assert said.startswith('Motion: mpv showed 91.2 of 120 refreshes a second and frames paced to them at')
         assert any(n.startswith('Motion: mpv showed 91.2 of 120 refreshes a second and late frames at')
                    for n in window.notes)
@@ -1022,20 +1027,46 @@ def test_without_matchs_hold_motion_off_stays_off(tmp_path, monkeypatch):
         window.close()
 
 
-@pytest.mark.parametrize('change, status', [
-    ({'params': {**NV12, 'rotate': 270}}, 'Off · frames skipped: not for a video turned by 90° yet'),
-    ({'build': False}, 'Off · frames skipped: this mpv build does not pass every frame to Motion')])
+@pytest.mark.parametrize('change, status, row', [
+    ({'params': {**NV12, 'rotate': 270}}, 'Off · frames skipped: not for a video turned by 90° yet',
+     'Frames skipped · not for a turned video'),
+    ({'build': False}, 'Off · frames skipped: this mpv build does not pass every frame to Motion',
+     'Frames skipped · not with this mpv build')])
 def test_at_matchs_mode_where_it_cannot_run_frames_are_skipped_and_it_says_why(tmp_path, monkeypatch, change,
-                                                                               status):
+                                                                               status, row):
     """Off means off: nothing runs in its place; the Motion row says why and Refresh rate keeps saying frames are
     skipped (tests/test_refresh_rate.py)."""
     window, props = matched_player(tmp_path, monkeypatch, build=change.pop('build', True))
     try:
         at_speed(window, 1.5, **change)
         assert not ours(props) and window.motion_status == status
-        assert window.picture_values()['motion'] == 'Off · frames skipped'
+        assert window.picture_values()['motion'] == row
         assert props.get('video-sync', 'audio') == 'audio' and window.motion_lag() == 0.0
         assert window.motion_faster_key() is None
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('change, value', [({}, 'Every frame used'),
+                                           ({'params': {**NV12, 'rotate': 270}},
+                                            'Frames skipped · not for a turned video')], ids=['runs', 'cannot'])
+@pytest.mark.parametrize('auto', [False, True], ids=['off', 'Auto'])
+def test_at_matchs_mode_the_motion_row_says_what_its_forms_do(tmp_path, monkeypatch, change, value, auto):
+    """Motion off, or following Auto, which gives Off here, at Match's mode with the video sped up past the display:
+    the row says what the forms for faster frames do, run or not, in one form, beside a switch that shows the setting
+    (design 10 R2): no "Off" beside an off switch, and Auto, on, is not credited with what it did not choose (its
+    choice on the Motion page says its own answer first)."""
+    from luxacris.player_ui import picture_rows
+    window, props = matched_player(tmp_path, monkeypatch)
+    try:
+        if auto:
+            window.set_picture({'motion': 'Auto'})
+        at_speed(window, 1.5, **change)
+        said = f'Auto · off · {value[:1].lower()}{value[1:]}' if auto else value
+        row = next(r for r in picture_rows(window, 'post') if r.get('title') == 'Motion')
+        assert (row['checked'], row['value']) == (auto, said)
+        choice = next(r for r in picture_rows(window, 'motion') if r.get('title') == 'Auto')
+        assert choice['value'] == (said.removeprefix('Auto · ') if auto else '')
     finally:
         window.close()
 

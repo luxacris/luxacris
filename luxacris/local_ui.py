@@ -1672,13 +1672,10 @@ class LocalSettingsMenu(SettingsMenu):
                 'Sends sources with more than two channels as Dolby Digital 5.1 (640 kb/s), for a TV that '
                 'mishandles multichannel PCM. Stereo stays PCM; passthrough formats are sent untouched. '
                 'Uses exclusive mode.')
-            forced = setup.exclusive_reason
-            row = self.toggle_row('Exclusive mode', 'Required' if forced else '', setup.exclusive_mode,
-                                  self._stay(page, lambda: p.set_audio_setup(exclusive=not setup.exclusive),
-                                             'Exclusive mode'),
-                                  enabled=not forced, glyph='lock-outline')
-            if forced:
-                row.setToolTip(f'Required by the {forced}: other apps are silent while the player plays.')
+            self.toggle_row('Exclusive mode', '', setup.exclusive_mode,
+                            self._stay(page, lambda: p.set_audio_setup(exclusive=not setup.exclusive),
+                                       'Exclusive mode'),
+                            glyph='lock-outline', reason=setup.exclusive_reason or None)
             self.row('Audio delay', delay_text(p.audio_delay()), 'timer-outline',
                      lambda: self.options('delay'), arrow=True)
             extras = p.audio_extras
