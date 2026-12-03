@@ -1252,6 +1252,77 @@ def test_which_timeouts_a_job_was_on_the_gpu_at(lr):
     assert lr.OnGpu(started=1000.0).timeout(1080.0) == "spare"
 
 
+# ---- a time limit (--limit) counts the time this wrapper saw the job run
+class Clock:
+    """time as run() reads it, on a fake clock from 1000 s: sleep() advances monotonic() by the time asked, and the
+    first sleep at or after `held_at` by `held` more (this wrapper itself held: its whole tree suspended from
+    outside); the rest is time's own."""
+
+    def __init__(self, held_at=None, held=0.0):
+        self.now, self.held_at, self.held = 1000.0, held_at, held
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        if self.held_at is not None and self.now >= self.held_at:
+            self.now, self.held_at = self.now + self.held, None
+        self.now += seconds
+
+    def __getattr__(self, name):
+        import time
+        return getattr(time, name)
+
+
+def test_the_limit_counts_the_time_the_job_was_seen_running(lr, monkeypatch, capsys):
+    """Not counted: a pause for a player (1001-1004, and the 0.5 s before the resume), this wrapper held itself (5 s
+    in one wait: the user's pause of the whole tree), the lock given up at a yield point (1010.5-1012). The job is
+    ended once it has been seen running its 2.5 s, within a poll."""
+    clock = Clock(held_at=1005.0, held=5.0)
+    monkeypatch.setattr(lr, "time", clock)
+    monkeypatch.setattr(lr, "POLL", 0.25)
+    monkeypatch.setattr(lr, "RESUME_AFTER", 0.5)
+    monkeypatch.setattr(lr, "player_in_front", lambda: 1001.0 <= clock.now < 1004.0)
+    monkeypatch.setattr(lr, "during_run", lambda job: setattr(job, "lock_given_up", 1010.5 <= clock.now < 1012.0))
+    calls, real = [], lr._set_suspended
+    monkeypatch.setattr(lr, "_set_suspended", lambda procs, on: calls.append((on, clock.now)) or real(procs, on))
+    assert lr.run([sys.executable, "-c", "import time; time.sleep(30)"], "test", limit=2.5) == 124
+    paused, resumed = next(t for on, t in calls if on), next(t for on, t in calls if not on)
+    seen = clock.now - 1000.0 - (resumed - paused) - 5.0 - (1012.0 - 1010.5)
+    assert 2.5 <= seen < 2.5 + lr.POLL
+    assert "seen running 2.5 s" in capsys.readouterr().err
+
+
+def test_the_limit_is_read_from_the_command_line_and_the_whole_tree_ended_at_it(lr, monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(lr, "POLL", 0.05)
+    monkeypatch.setattr(lr, "player_in_front", lambda: False)
+    seen = _seen_tree(lr, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["locked_run.py", "--limit", "1.5", "limited", "--", sys.executable, "-c", JOB,
+                                      str(tmp_path / "child.pid")])
+    assert lr.main() == 124 and not lr.LOCK.exists()
+    assert _all_gone(seen) and len(seen) >= 2
+    err = capsys.readouterr().err
+    assert "time limit 1.5 s" in err and "left running" not in err
+
+
+@pytest.mark.parametrize("head", [["--limit", "0", "x"], ["--limit", "-1", "x"], ["--limit", "nan", "x"],
+                                  ["--limit", "inf", "x"], ["--limit=abc", "x"], ["x", "--limit"]])
+def test_a_limit_that_is_no_positive_number_of_seconds_is_refused_before_the_lock(lr, monkeypatch, head):
+    monkeypatch.setattr(sys, "argv", ["locked_run.py", *head, "--", sys.executable, "-c", "raise SystemExit(5)"])
+    with pytest.raises(SystemExit) as refused:
+        lr.main()
+    assert "[--limit S] <name>" in str(refused.value.code) and not lr.LOCK.exists()
+
+
+def test_a_timeout_seen_on_the_poll_the_limit_runs_out_is_what_stops_the_job(lr, monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr(lr, "time", clock)
+    monkeypatch.setattr(lr, "POLL", 0.25)
+    monkeypatch.setattr(lr, "player_in_front", lambda: False)
+    monkeypatch.setattr(lr, "last_gpu_reset", Resets(lambda r: clock.now >= 1001.0))
+    assert lr.run([sys.executable, "-c", "import time; time.sleep(30)"], "test", limit=1.0) == lr.RESET_STOP
+
+
 class Kill(FakeProc):
     def __init__(self, pid):
         super().__init__()

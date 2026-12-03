@@ -108,8 +108,11 @@ def test_the_class_comes_from_the_flag_or_the_command(lr):
                            '--integration', '--impact', 'main..x']) == 'gate'
     assert lr.infer_class([PY, 'fgwatch.py', '--', 'pytest.exe', '-q']) == 'gate'
     assert lr.infer_class(['sh', 'scratch/batch3.sh']) == 'probe'          # a script: say --class gate
-    assert lr._split_args(['--class', 'gate', 'n', '--', 'a', '--class', 'b']) == ('gate', ['n'], ['a', '--class', 'b'])
-    assert lr._split_args(['n', '--class=probe', '--', 'a']) == ('probe', ['n'], ['a'])
+    assert lr._split_args(['--class', 'gate', 'n', '--', 'a', '--class', 'b', '--limit', '9']) == (
+        {'--class': 'gate'}, ['n'], ['a', '--class', 'b', '--limit', '9'])
+    assert lr._split_args(['n', '--class=probe', '--limit', '60', '--', 'a']) == (
+        {'--class': 'probe', '--limit': '60'}, ['n'], ['a'])
+    assert lr._split_args(['--limit=1.5', 'n', '--', 'a']) == ({'--limit': '1.5'}, ['n'], ['a'])
 
 
 # ------------------------------------------------------------------ tickets and the process scan
