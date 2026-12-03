@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
 """GUI-thread costs that the stall tests leave out: the
-shader worker's first submit, and the window at close. Restore's naming and a warm-up
-job's start: tests/test_shader_warmup.py; kept shader names: tests/test_shader_names.py."""
+shader worker's first submit, the window at close, and Python's collections, which run there only.
+Restore's naming and a warm-up job's start: tests/test_shader_warmup.py; kept shader names:
+tests/test_shader_names.py."""
 import os
 import time
 
@@ -105,3 +106,69 @@ def test_the_playback_log_says_what_a_warm_up_job_could_not_write(make, monkeypa
     window._rca_warmed(('a job', ()), False, shader_warmup.NO_FILE)
     assert [line for line in said if 'RuntimeError: generator broke' in line and 'not warmed' in line]
     window.rca_warmup = None
+
+
+def test_a_collection_due_in_another_thread_frees_qt_objects_on_the_gui_thread(make, monkeypatch):
+    """Python's collector frees what it finds in the thread it runs in. One that ran in a thread of ours
+    destroyed a window's objects there, holding a Qt lock and waiting for the GIL, while the GUI thread held
+    the GIL and waited for that lock: the player hung. Here the window's own threads start with the automatic
+    collector off, a collection is made due in another thread, with a Qt object in a cycle, and the object is
+    freed on the GUI thread (app.collect_on_gui_thread)."""
+    import gc
+    import threading
+    import weakref
+    from PySide6.QtCore import QObject
+    from PySide6.QtTest import QTest
+    monkeypatch.setattr(PlayerWindow, 'SHADER_WORKER', True)       # a thread the window starts as it is made
+    collector_on = []
+
+    def start(thread, start=threading.Thread.start):
+        collector_on.append(gc.isenabled())
+        start(thread)
+    monkeypatch.setattr(threading.Thread, 'start', start)
+    gc.enable()                             # as in a new process: the first window hands the collector over
+    make()
+    assert collector_on and not any(collector_on), collector_on
+    gc.collect()                            # earlier tests' garbage: the next collection is the one made due
+    freed_in = []
+    garbage = QObject()
+    garbage.cycle = garbage
+    watch = weakref.ref(garbage, lambda _: freed_in.append(threading.current_thread().name))
+    del garbage
+    kept = []                               # what the thread allocates stays, so the collection stays due
+    worker = threading.Thread(target=lambda: kept.append([[] for _ in range(2 * gc.get_threshold()[0])]),
+                              name='worker')
+    worker.start()
+    worker.join()
+    for _ in range(50):
+        if freed_in:
+            break
+        QTest.qWait(20)
+    assert freed_in == ['MainThread'], watch
+
+
+def test_the_windows_of_a_process_share_one_collection_timer(make):
+    from PySide6.QtCore import QTimer
+    make()
+    timers = QApplication.instance().findChildren(QTimer)
+    make()
+    assert timers and QApplication.instance().findChildren(QTimer) == timers
+
+
+@pytest.mark.parametrize('counts, made', [
+    ((700, 11, 11), []),            # the youngest generation is not over its threshold: nothing is due
+    ((701, 10, 10), [(0,)]),
+    ((701, 11, 10), [(1,)]),
+    ((701, 11, 11), [(2,)]),
+    ((701, 0, 11), [(2,)]),
+])
+def test_the_gui_thread_makes_the_collection_the_automatic_collector_would(monkeypatch, counts, made):
+    """Once the youngest generation is over its threshold, the oldest over its own (app._collect_due)."""
+    import gc
+    from luxacris import app
+    collected = []
+    monkeypatch.setattr(gc, 'get_count', lambda: counts)
+    monkeypatch.setattr(gc, 'get_threshold', lambda: (700, 10, 10))
+    monkeypatch.setattr(gc, 'collect', lambda *generation: collected.append(generation))
+    app._collect_due()
+    assert collected == made
