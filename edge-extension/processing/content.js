@@ -527,25 +527,10 @@
     session?.stop();
     session = null;
   }
-  // The hosts of large frames from other sites (embedded players): their videos are processed
-  // only where processing is on for that site, so the popup names them.
-  function embedded() {
-    const hosts = new Set();
-    for (const frame of document.querySelectorAll('iframe')) {
-      const r = frame.getBoundingClientRect();
-      if (Math.max(0, r.width) * Math.max(0, r.height) < 320 * 180) continue;
-      try {
-        const u = new URL(frame.src, location.href);
-        if (/^https?:$/.test(u.protocol) && u.origin !== location.origin) hosts.add(u.host);
-      } catch {}
-    }
-    return [...hosts].slice(0, 3);
-  }
   function report() {
     const out = {host: location.host, on: settings.on, videos: document.querySelectorAll('video').length,
       video: session ? session.report() : null, adapter: gpu?.info?.description || gpu?.info?.architecture || null,
-      canvas: gpu?.format || null,
-      embedded: session ? [] : embedded()};
+      canvas: gpu?.format || null};
     globalThis.LuxAcrisProcessing.last = out;
     return out;
   }

@@ -3920,19 +3920,33 @@ test('the gate times a chain at the size asked for, the picture drawn at it', as
 });
 
 // `allSites`: the user gave the extension access to every site in the browser (getAll then lists
-// https://*/* instead of each site).
+// https://*/* instead of each site). `frames`: the tab's documents (tabDocument), the page first.
 function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.example/watch', allow = true,
-  allSites = false, reports = [], apis = []} = {}) {
+  allSites = false, apis = [], frames = []} = {}) {
   const local = {sites}, session = {};
   const log = [];
+  // What the scripts listen to: storage's changes, access given and taken back, messages to the worker.
+  const on = {changed: [], added: [], removed: [], message: []};
+  const tell = (listeners, ...args) => { for (const fn of listeners) try { fn(...args); } catch {} };
+  const copy = o => JSON.parse(JSON.stringify(o));
   let registered = [];
+  // A script reaches the page (the toolbar click opens it to the extension) and the documents of a
+  // site whose access is held.
+  const own = url => { const u = new URL(url); return `${u.protocol}//${u.hostname}/*`; };
+  const held = origin => allSites || granted.includes(own(origin));
+  const reach = d => d === frames[0] || held(d.location.origin);
   const chrome = {
     storage: {local: {get: async k => {
       const out = {};
-      for (const key of [].concat(k)) if (key in local) out[key] = JSON.parse(JSON.stringify(local[key]));
+      for (const key of [].concat(k)) if (key in local) out[key] = copy(local[key]);
       return out;
-    }, set: async o => Object.assign(local, JSON.parse(JSON.stringify(o)))},
-    session: {get: async () => ({...session}), set: async o => Object.assign(session, o)}},
+    }, set: async o => {
+      Object.assign(local, copy(o));
+      tell(on.changed, Object.fromEntries(Object.entries(copy(o)).map(([k, v]) => [k, {newValue: v}])), 'local');
+    }},
+    session: {get: async () => ({...session}), set: async o => Object.assign(session, o),
+      remove: async k => { for (const key of [].concat(k)) delete session[key]; }},
+    onChanged: {addListener: fn => on.changed.push(fn)}},
     // Sites (origins) and API permissions (the optional cookies) apart, as the browser keeps them.
     permissions: {getAll: async () => ({origins: allSites ? ['https://*/*', 'http://*/*'] : [...granted],
       permissions: [...apis]}),
@@ -3942,25 +3956,29 @@ function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.exa
         if (query.permissions) {
           log.push(['remove-permissions', query.permissions]);
           for (const p of query.permissions) if (apis.includes(p)) apis.splice(apis.indexOf(p), 1);
-          return true;
+        } else {
+          log.push(['remove', query.origins]);
+          for (const o of query.origins) if (granted.includes(o)) granted.splice(granted.indexOf(o), 1);
         }
-        log.push(['remove', query.origins]);
-        for (const o of query.origins) if (granted.includes(o)) granted.splice(granted.indexOf(o), 1);
+        tell(on.removed, query);
         return true;
       },
       request: query => {
         if (query.permissions) {
           log.push(['request-permissions', query.permissions]);
           if (allow) apis.push(...query.permissions);
-          return Promise.resolve(allow);
+        } else {
+          log.push(['request', query.origins]);
+          if (allow) granted.push(...query.origins);
         }
-        log.push(['request', query.origins]);
-        if (allow) granted.push(...query.origins);
+        if (allow) tell(on.added, query);
         return Promise.resolve(allow);
-      }},
-    runtime: {id: 'ext', sendMessage: async message => {
-      log.push(['message', message.type, message.tabId]);
-      return {ok: true};
+      },
+      onAdded: {addListener: fn => on.added.push(fn)}, onRemoved: {addListener: fn => on.removed.push(fn)}},
+    // A message goes to the service worker where one runs (processingWorker).
+    runtime: {id: 'ext', onMessage: {addListener: fn => on.message.push(fn)}, sendMessage: async message => {
+      log.push(['message', message.type, message.site]);
+      return on.message.length ? new Promise(resolve => on.message[0](message, {id: 'ext'}, resolve)) : {ok: true};
     }},
     scripting: {
       getRegisteredContentScripts: async () => registered.map(s => ({...s})),
@@ -3977,14 +3995,32 @@ function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.exa
         registered = s;
       },
       unregisterContentScripts: async () => { log.push(['unregister']); registered = []; },
+      // The documents targeted (the page alone unless allFrames, then those reached): a function runs in
+      // each, and the content script's files leave it running there.
       executeScript: async details => {
         log.push(['execute', details.files ? details.files.join() : 'func', details.target]);
-        return details.func ? reports.map(result => ({result})) : [];
+        const {allFrames, documentIds} = details.target;
+        const docs = frames.filter(documentIds ? d => documentIds.includes(d.documentId) : allFrames ? reach : d => d === frames[0]);
+        if (details.files) {
+          for (const d of docs) d.LuxAcrisProcessing ??= {report: () => null};
+          return [];
+        }
+        return docs.map(d => ({documentId: d.documentId, result: vm.runInContext(`(${details.func})()`, vm.createContext(d))}));
       },
     },
-    tabs: {query: async q => (q.active ? [{id: 5, url: tabUrl}] : [{id: 7}])},
+    // The tab the popup is opened on (5); a query by address finds it where its site's pattern is asked.
+    tabs: {query: async q => [{id: 5, url: tabUrl}].filter(t => q.active || q.url?.includes(own(t.url)))},
   };
-  return {chrome, local, log, registered: () => registered};
+  return {chrome, local, log, on, registered: () => registered};
+}
+
+// A document of the tab: its site, its frames ([src, width, height]) and, where processing runs in
+// it, its report.
+function tabDocument(documentId, origin, {iframes = [], report = null} = {}) {
+  return {documentId, location: {origin}, URL,
+    document: {querySelectorAll: selector => selector !== 'iframe' ? []
+      : iframes.map(([src, width, height]) => ({src, getBoundingClientRect: () => ({width, height})}))},
+    ...(report ? {LuxAcrisProcessing: {report: () => report}} : {})};
 }
 
 test('the content script is registered for the sites that are on and still allowed', async () => {
@@ -4025,33 +4061,34 @@ test('a site stays on when the browser gives the extension access to all sites',
 
 function processingWorker(options) {
   const c = processingChrome(options);
-  const added = [], messages = [];
   const chrome = {...c.chrome,
-    permissions: {...c.chrome.permissions, onAdded: {addListener: fn => added.push(fn)}, onRemoved: {addListener() {}}},
-    runtime: {id: 'ext', onMessage: {addListener: fn => messages.push(fn)}, onInstalled: {addListener() {}},
-      onStartup: {addListener() {}}, ...(options?.firefox ? {getURL: path => 'moz-extension://uuid/' + path} : {})},
+    runtime: {...c.chrome.runtime, onInstalled: {addListener() {}}, onStartup: {addListener() {}},
+      ...(options?.firefox ? {getURL: path => 'moz-extension://uuid/' + path} : {})},
     tabs: {...c.chrome.tabs, onRemoved: {addListener() {}}}};
   const context = vm.createContext({chrome, URL, setTimeout, clearTimeout, console, crypto: require('node:crypto')});
   runBackground(context, options?.firefox);
-  const send = (message, sender) => new Promise(resolve => messages[0](message, {id: 'ext', ...sender}, resolve));
-  return {...c, added, send};
+  const send = (message, sender) => new Promise(resolve => c.on.message[0](message, {id: 'ext', ...sender}, resolve));
+  return {...c, send};
 }
 
 test('the service worker starts processing in open tabs of a site the user just allowed, once', async () => {
-  const c = processingWorker({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*']});
-  c.added[0]({origins: ['https://a.example/*']});
+  const c = processingWorker({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*'],
+    tabUrl: 'https://a.example/watch', frames: [tabDocument('doc-1', 'https://a.example')]});
+  c.on.added[0]({origins: ['https://a.example/*']});
   await flush();
-  assert.deepEqual(c.log.map(e => e[0]), ['register', 'execute']);
-  assert.equal(c.log[1][1], 'processing/logic.js,processing/chain.js,processing/content.js');
-  // The popup asks for the same tab: it was just started.
-  assert.equal((await c.send({type: 'processing-start', tabId: 7}, {})).ok, true);
-  assert.equal(c.log.filter(e => e[0] === 'execute').length, 1);
+  assert.deepEqual(c.log.map(e => e[0]), ['register', 'execute', 'execute']);
+  assert.equal(c.log[2][1], 'processing/logic.js,processing/chain.js,processing/content.js');
+  assert.equal(c.log[2][2].tabId, 5, 'the tab at that address');
+  // The popup's switch for the same site and tab: its document runs the script already.
+  assert.equal((await c.send({type: 'processing-on', site: 'https://a.example', tabId: 5}, {})).ok, true);
+  assert.equal(c.log.filter(e => e[0] === 'execute' && e[1] !== 'func').length, 1);
 });
 
 test('the service worker registers before it starts a tab, and two contexts syncing at once both succeed', async () => {
-  const c = processingWorker({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*']});
-  assert.equal((await c.send({type: 'processing-start', tabId: 7}, {})).ok, true);
-  assert.deepEqual(c.log.map(e => e[0]), ['register', 'execute']);
+  const c = processingWorker({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*'],
+    frames: [tabDocument('doc-1', 'https://a.example')]});
+  assert.equal((await c.send({type: 'processing-on', site: 'https://a.example', tabId: 7}, {})).ok, true);
+  assert.deepEqual(c.log.map(e => e[0]), ['register', 'execute', 'execute']);
   // The popup's copy of sites.js and the worker's sync at the same time (a permission just added).
   const d = processingChrome({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*']});
   const contexts = [0, 1].map(() => vm.createContext({chrome: d.chrome, URL}));
@@ -4062,8 +4099,8 @@ test('the service worker registers before it starts a tab, and two contexts sync
 });
 
 test('the service worker injects a stage script into the asking frame of an allowed site only', async () => {
-  const c = processingWorker({sites: {'https://a.example': {on: true}, 'https://b.example': {on: false}},
-    granted: ['https://a.example/*', 'https://b.example/*']});
+  const c = processingWorker({sites: {'https://a.example': {on: true}, 'https://b.example': {on: false},
+    'https://d.example': {on: true}}, granted: ['https://a.example/*', 'https://b.example/*']});
   const frame = {tab: {id: 3}, frameId: 2, documentId: 'doc-2', url: 'https://a.example/watch'};
   assert.equal((await c.send({type: 'processing-stage', stage: 'double'}, frame)).ok, true);
   const run = c.log.find(e => e[0] === 'execute');
@@ -4074,6 +4111,8 @@ test('the service worker injects a stage script into the asking frame of an allo
   for (const [message, sender] of [
     [{type: 'processing-stage', stage: 'double'}, {...frame, url: 'https://b.example/'}],
     [{type: 'processing-stage', stage: 'double'}, {...frame, url: 'https://c.example/'}],
+    // On, but its access taken back in the browser.
+    [{type: 'processing-stage', stage: 'double'}, {...frame, url: 'https://d.example/'}],
     [{type: 'processing-stage', stage: '../background'}, frame],
     [{type: 'processing-stage', stage: 'deband'}, {...frame, id: 'other'}],
     [{type: 'processing-stage', stage: 'deband'}, {...frame, documentId: undefined}],
@@ -4081,8 +4120,67 @@ test('the service worker injects a stage script into the asking frame of an allo
   assert.equal(c.log.filter(e => e[0] === 'execute').length, 1);
 });
 
-function processingPopup(options) {
-  const c = processingChrome(options);
+test('the switch turns a site on in the worker once its access is held, and starts only its documents, once', async () => {
+  // The page's own site is off (the toolbar click lets the extension reach it), the player's site is
+  // turned on there, and an ad's site is allowed in the browser but off.
+  const granted = ['https://ads.example/*'];
+  const docs = [tabDocument('page', 'https://video.example'), tabDocument('player', 'https://player.example'),
+    tabDocument('ad', 'https://ads.example')];
+  const c = processingWorker({granted, frames: docs});
+  const started = () => docs.filter(d => d.LuxAcrisProcessing).map(d => d.documentId);
+  // Asked for, not given yet: nothing is saved or started; a grant of another site leaves it waiting.
+  await c.send({type: 'processing-on', site: 'https://player.example', tabId: 5}, {});
+  assert.deepEqual({...c.local.sites}, {});
+  assert.deepEqual(started(), []);
+  granted.push('https://other.example/*');
+  c.on.added[0]({origins: ['https://other.example/*']});
+  await flush();
+  assert.deepEqual({...c.local.sites}, {});
+  // Its grant: saved on, and its documents started in the click's tab.
+  granted.push('https://player.example/*');
+  c.on.added[0]({origins: ['https://player.example/*']});
+  await flush();
+  assert.equal(c.local.sites['https://player.example'].on, true);
+  assert.deepEqual(started(), ['player']);
+  // Its access taken back in the browser, then given again there: that grant is not the click's.
+  await c.chrome.permissions.remove({origins: ['https://player.example/*']});
+  await flush();
+  granted.push('https://player.example/*');
+  c.on.added[0]({origins: ['https://player.example/*']});
+  await flush();
+  assert.equal('https://player.example' in c.local.sites, false);
+  // The page's own site turned on a moment later, its access held already: its document starts too.
+  granted.push('https://video.example/*');
+  await c.send({type: 'processing-on', site: 'https://video.example', tabId: 5}, {});
+  assert.deepEqual(started(), ['page', 'player']);
+  assert.equal(c.log.filter(e => e[1] === 'processing/logic.js,processing/chain.js,processing/content.js').length, 2);
+});
+
+test('the worker changes one site at a time, and an Off does not wait for a tab that is slow to start', async () => {
+  const a = 'https://a.example', b = 'https://b.example';
+  // On of one site and Off of another at the same moment, storage slow to answer what it read: both
+  // hold (the site turned off keeps its access: another port of its host is on).
+  const c = processingWorker({sites: {'http://b.example:8080': {on: true}, 'http://b.example:3000': {on: true}},
+    granted: [`${a}/*`, 'http://b.example/*']});
+  const get = c.chrome.storage.local.get;
+  c.chrome.storage.local.get = async k => { const read = await get(k); await new Promise(r => setTimeout(r, 5)); return read; };
+  await Promise.all([c.send({type: 'processing-on', site: a, tabId: 5}, {}),
+    c.send({type: 'processing-off', site: 'http://b.example:8080'}, {})]);
+  assert.deepEqual(Object.keys(c.local.sites).sort(), ['http://b.example:3000', a]);
+  // A tab whose documents do not answer (still loading): an Off meanwhile is answered and done.
+  const d = processingWorker({sites: {[b]: {on: true}}, granted: [`${a}/*`, `${b}/*`],
+    frames: [tabDocument('doc-1', a)]});
+  d.chrome.scripting.executeScript = () => new Promise(() => {});
+  d.send({type: 'processing-on', site: a, tabId: 5}, {});
+  await flush();
+  const off = d.send({type: 'processing-off', site: b}, {}).then(() => 'answered');
+  assert.equal(await Promise.race([off, new Promise(r => setTimeout(() => r('waiting'), 200))]), 'answered');
+  assert.equal(b in d.local.sites, false);
+  assert.ok(d.log.some(e => e[0] === 'remove' && e[1].includes(`${b}/*`)), 'its access given back');
+});
+
+// `c`: the browser of a popup opened earlier (its worker, storage and access), for a popup opened again.
+function processingPopup(options, c = options?.worker ? processingWorker(options) : processingChrome(options)) {
   const scheme = options?.firefox ? 'moz-extension' : 'chrome-extension';
   const dom = new JSDOM(read('popup.html'), {url: `${scheme}://id/popup.html`, runScripts: 'outside-only'});
   dom.window.chrome = {...c.chrome, runtime: {...c.chrome.runtime, getURL: path => `${scheme}://id/${path}`}};
@@ -4091,34 +4189,286 @@ function processingPopup(options) {
   return {...c, dom, $: id => dom.window.document.getElementById(id)};
 }
 
-test('the popup names the site of an embedded player whose video it cannot reach', async () => {
-  const on = {sites: {'https://video.example': {on: true}}, granted: ['https://video.example/*']};
-  const p = processingPopup({...on, reports: [{host: 'video.example', on: true, video: null, embedded: ['player.example']}]});
+// The popup on a page whose video may play in a frame of another site (an embedded player).
+const pick = (p, site) => { p.$('sites').value = site; p.$('sites').dispatchEvent(new p.dom.window.Event('change')); };
+const playing = (width, height) => ({video: {width, height, fps: 24, status: null, stages: {}}});
+
+test("the popup lists the other sites of the tab's frames, the largest first, and chooses none of them", async () => {
+  const docs = [tabDocument('page', 'https://video.example', {iframes: [
+    ['https://ads.example/slot', 970, 250],              // a billboard ad, larger than the player
+    ['https://player.example/embed/1', 640, 360],
+    ['https://cdn.example/f', 400, 300],
+    ['https://tiny.example/x', 300, 50],                 // too small for a video
+    ['https://www.youtube.com/embed/x', 1920, 1080],     // never: YouTube plays in the desktop player
+    ['https://video.example/other', 1920, 1080],         // the page's own site
+    ['about:blank', 1920, 1080], ['', 1920, 1080]]}),
+    // A frame whose site's access is held shows a frame larger than any of the page's.
+    tabDocument('cdn', 'https://cdn.example', {iframes: [['https://deep.example/v', 1280, 720]]}),
+    // Documents reached that no frame names by its address: one that went on to another site, and
+    // YouTube's (its access comes with the extension).
+    tabDocument('moved', 'https://moved.example'), tabDocument('yt', 'https://www.youtube.com')];
+  const p = processingPopup({worker: true, granted: ['https://cdn.example/*', 'https://moved.example/*',
+    'https://www.youtube.com/*'], frames: docs});
   try {
+    await flush();
+    assert.deepEqual([...p.$('sites').options].map(o => [o.value, o.textContent]), [
+      ['https://video.example', 'video.example · this page'], ['https://deep.example', 'deep.example · embedded'],
+      ['https://ads.example', 'ads.example · embedded'], ['https://player.example', 'player.example · embedded'],
+      ['https://cdn.example', 'cdn.example · embedded'], ['https://moved.example', 'moved.example · embedded']]);
+    assert.equal(p.$('sites').value, 'https://video.example', "the page's own site, until the person chooses");
+    assert.equal(p.$('sites').hidden, false);
+    assert.equal(p.$('sites-note').hidden, false);
+    assert.equal(p.$('host').hidden, true);
+    assert.equal(p.$('status').textContent, 'Off');
+    assert.equal(p.log.some(e => e[0] === 'request'), false);
+  } finally { p.dom.window.close(); }
+});
+
+test("first use with an embedded player: its site picked, turned on and allowed; the rows change its video", async () => {
+  const page = 'https://video.example', player = 'https://player.example';
+  const iframes = [['https://player.example/embed/1', 640, 360]];
+  const docs = [tabDocument('page', page, {iframes}), tabDocument('player', player)];
+  const p = processingPopup({worker: true, frames: docs});
+  try {
+    await flush();
+    pick(p, player);
+    assert.equal(p.$('power').getAttribute('aria-checked'), 'false');
+    assert.equal(p.$('status').textContent, 'Off');
+    const before = p.log.length;
+    p.$('power').click();
+    assert.equal(p.log[before][0], 'request', 'asked first, inside the click');
+    assert.deepEqual([...p.log[before][1]], ['https://player.example/*'], "the player's site alone");
+    await flush();
+    assert.equal(p.local.sites[player].on, true);
+    assert.equal(page in p.local.sites, false, "the page's site stays off");
+    assert.equal(p.$('power').getAttribute('aria-checked'), 'true');
+    assert.equal(p.$('controls').hidden, false);
+    assert.ok(docs[1].LuxAcrisProcessing, "processing runs in the player's document");
+    assert.equal(docs[0].LuxAcrisProcessing, undefined, 'and not in the page');
+    assert.deepEqual(p.log.filter(e => e[0] === 'execute' && e[1] !== 'func').map(e => e[2].tabId), [5],
+      'started once, in the tab the click was made in');
+    docs[1].LuxAcrisProcessing.report = () => playing(1280, 720);
+    const option = p.$('sites').options[1];
+    p.$('saturation').value = '150';
+    p.$('saturation').dispatchEvent(new p.dom.window.Event('change'));
+    await flush();
+    assert.equal(p.local.sites[player].saturation, 150, "the row changes the player's site");
+    assert.equal(p.$('status').textContent, '1280×720 · 24 fps · nothing chosen');
+    assert.equal(p.$('sites').options[1], option, 'the same sites: the list is not made again (an open list stays open)');
+    // Another frame comes: the list is made again, the player's site still in view.
+    iframes.push(['https://more.example/x', 1280, 720]);
+    p.$('retime').click();
+    await flush();
+    assert.deepEqual([...p.$('sites').options].map(o => o.value), [page, 'https://more.example', player]);
+    assert.equal(p.$('sites').value, player);
+    // Turned off: the player's site is forgotten and its access given back, the page's untouched.
+    p.$('power').click();
+    await flush();
+    assert.equal(player in p.local.sites, false);
+    assert.deepEqual(p.log.filter(e => e[0] === 'remove').map(e => [...e[1]]), [['https://player.example/*']]);
+    assert.equal(p.$('power').getAttribute('aria-checked'), 'false');
+    assert.equal(p.$('controls').hidden, true);
+  } finally { p.dom.window.close(); }
+});
+
+test("until the person chooses, the popup shows the site of the largest video it sees, else the page's", async () => {
+  const page = 'https://video.example', player = 'https://player.example';
+  const frame = [['https://player.example/embed/1', 1280, 720]];
+  for (const [label, docs, site, sites, size] of [
+    ['a video in the page and one in a frame', [tabDocument('page', page, {iframes: frame, report: playing(1920, 1080)}),
+      tabDocument('player', player, {report: playing(640, 360)})], page, [page, player], '1920×1080'],
+    ["the frame's the larger", [tabDocument('page', page, {iframes: frame, report: playing(640, 360)}),
+      tabDocument('player', player, {report: playing(1920, 1080)})], player, [page, player], '1920×1080'],
+    ['a small video in the page beside a large frame whose video is not seen', [
+      tabDocument('page', page, {iframes: frame, report: playing(400, 225)}), tabDocument('player', player)], page,
+      [page, player], '400×225'],
+    ["the frame's video, none in the page", [tabDocument('page', page, {iframes: frame}),
+      tabDocument('player', player, {report: playing(640, 360)})], player, [page, player], '640×360'],
+    ['the page alone', [tabDocument('page', page, {report: playing(640, 360)})], page, [page], '640×360'],
+    // Inside a frame whose site's access is not held: known by their own reports alone.
+    ['frames inside a frame the popup cannot reach', [tabDocument('page', page, {iframes: [['https://mid.example/', 1280, 720]]}),
+      tabDocument('player', player, {report: playing(640, 360)}),
+      tabDocument('other', 'https://other.example', {report: {video: null}})], player,
+      [page, 'https://mid.example', player, 'https://other.example'], '640×360'],
+  ]) {
+    const p = processingPopup({sites: {[page]: {on: true}, [player]: {on: true}},
+      granted: [`${page}/*`, `${player}/*`, 'https://other.example/*'], frames: docs});
+    try {
+      await flush();
+      assert.equal(p.$('sites').value, site, label);
+      assert.deepEqual([...p.$('sites').options].map(o => o.value), sites, label);
+      assert.equal(p.$('sites').hidden, sites.length < 2, label);
+      assert.equal(p.$('sites-note').hidden, sites.length < 2, label);
+      assert.equal(p.$('host').hidden, sites.length > 1, label);
+      assert.equal(p.$('status').textContent, `${size} · 24 fps · nothing chosen`, label);
+    } finally { p.dom.window.close(); }
+  }
+});
+
+test('the site the person chose stays the view: a click acts on it while a poll is slow, and its status is its own', async () => {
+  const page = 'https://video.example', player = 'https://player.example';
+  const iframes = [['https://player.example/embed/1', 1280, 720]];
+  const docs = [tabDocument('page', page, {iframes}), tabDocument('player', player, {report: playing(1280, 720)})];
+  const p = processingPopup({worker: true, sites: {[page]: {on: true}, [player]: {on: true}},
+    granted: [`${page}/*`, `${player}/*`], frames: docs});
+  try {
+    await flush();
+    assert.equal(p.$('sites').value, player);
+    // The tab's frames answer slowly (a heavy page): a poll runs while the person picks the page and
+    // clicks its switch.
+    const run = p.chrome.scripting.executeScript;
+    p.chrome.scripting.executeScript = async d => { await new Promise(r => setTimeout(r, 150)); return run(d); };
+    p.$('retime').click();
+    await settle();
+    pick(p, page);
+    assert.equal(p.$('power').getAttribute('aria-checked'), 'true', "the page's view at once");
+    assert.equal(p.$('status').textContent, 'Reload the page to start.', 'no processing runs in the page: its own status');
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(p.$('sites').value, page, 'the poll that ran meanwhile leaves the pick');
+    p.$('retime').click();
+    await settle();
+    p.$('power').click();
+    await new Promise(r => setTimeout(r, 400));
+    await flush();
+    assert.equal(page in p.local.sites, false, "the page's site is turned off");
+    assert.equal(p.local.sites[player].on, true, "the player's stays on");
+    assert.equal(p.$('sites').value, page, 'the view stays the one chosen');
+    // A site that is on with no document of it running processing: a frame may have moved on.
+    p.chrome.scripting.executeScript = run;
+    pick(p, player);
+    delete docs[1].LuxAcrisProcessing;
+    p.$('retime').click();
     await flush();
     assert.equal(p.$('status').textContent,
-      'The video plays in a frame from player.example: it is processed only where processing is on for that site.');
+      'Reload the page to start. A frame that has moved on to another site follows that site.');
+    // Its frame gone from the page: the site chosen stays in view and in the list, and says so.
+    iframes.length = 0;
+    docs.splice(1, 1);
+    p.$('retime').click();
+    await flush();
+    assert.deepEqual([...p.$('sites').options].map(o => o.value), [page, player]);
+    assert.equal(p.$('sites').value, player);
+    assert.equal(p.$('status').textContent, 'No frame of this site is on this page now.');
+    // Its access taken back in the browser while the popup is open: the view follows.
+    await p.chrome.permissions.remove({origins: ['https://player.example/*']});
+    await flush();
+    assert.equal(player in p.local.sites, false);
+    assert.equal(p.$('power').getAttribute('aria-checked'), 'false');
   } finally { p.dom.window.close(); }
-  const q = processingPopup({...on, reports: [{host: 'video.example', on: true, video: null, embedded: []}]});
-  try { await flush(); assert.equal(q.$('status').textContent, 'No video on this page yet.'); }
-  finally { q.dom.window.close(); }
-  // The page's own report lists the large frames from other sites while it has no video of its own.
-  const page = processingPage({rect: [10, 10]});
+});
+
+test('a site the person turned on or changed a row of stays the view when a larger video shows elsewhere', async () => {
+  const page = 'https://video.example', player = 'https://player.example';
+  for (const act of ['switch', 'row']) {
+    const docs = [tabDocument('page', page, {iframes: [['https://player.example/embed/1', 640, 360]]}),
+      tabDocument('player', player)];
+    const p = processingPopup({worker: true, sites: {[player]: {on: true}, ...(act === 'row' ? {[page]: {on: true}} : {})},
+      granted: [`${player}/*`], frames: docs});
+    try {
+      await flush();
+      assert.equal(p.$('sites').value, page, act);
+      if (act === 'switch') p.$('power').click();
+      else { p.$('contrast').value = '120'; p.$('contrast').dispatchEvent(new p.dom.window.Event('change')); }
+      await flush();
+      docs[1].LuxAcrisProcessing = {report: () => playing(1280, 720)};
+      p.$('retime').click();
+      await flush();
+      assert.equal(p.$('sites').value, page, act);
+    } finally { p.dom.window.close(); }
+  }
+});
+
+test("the browser's answer belongs to the view it was asked in, and a site is saved on only with its access", async () => {
+  const page = 'https://video.example', player = 'https://player.example';
+  const docs = [tabDocument('page', page, {iframes: [['https://player.example/embed/1', 640, 360]]}),
+    tabDocument('player', player)];
+  // Refused after the person moved to another site: not said there, and nothing is kept.
+  const granted = [];
+  const p = processingPopup({worker: true, allow: false, granted, frames: docs});
   try {
     await flush();
-    const frame = page.w.document.createElement('iframe');
-    frame.src = 'https://player.example/embed/1';
-    frame.getBoundingClientRect = () => ({left: 0, top: 0, width: 640, height: 360, right: 640, bottom: 360});
-    const tiny = page.w.document.createElement('iframe');
-    tiny.src = 'https://ads.example/x';
-    tiny.getBoundingClientRect = () => ({left: 0, top: 0, width: 300, height: 50, right: 300, bottom: 50});
-    page.w.document.body.append(frame, tiny);
-    assert.deepEqual([...page.report().embedded], ['player.example']);
-  } finally { page.dom.window.close(); }
+    let answer;
+    const ask = p.chrome.permissions.request;
+    p.chrome.permissions.request = query => new Promise(r => { answer = () => ask(query).then(r); });
+    p.$('power').click();
+    pick(p, player);
+    answer();
+    await flush();
+    assert.equal(p.$('status').textContent, 'Off', "the page's refusal is not said on the player's view");
+    pick(p, page);
+    assert.equal(p.$('status').textContent, 'Off');
+    // Refused on the view it was asked in: said there; a later grant of that site in the browser turns
+    // nothing on.
+    p.chrome.permissions.request = ask;
+    p.$('power').click();
+    await flush();
+    assert.equal(p.$('status').textContent, 'Allow access to this site to process its video.');
+    p.$('retime').click();
+    await flush();
+    assert.equal(p.$('status').textContent, 'Allow access to this site to process its video.', 'a poll keeps the note');
+    assert.deepEqual({...p.local.sites}, {});
+    granted.push(`${page}/*`);
+    p.on.added[0]({origins: [`${page}/*`]});
+    await flush();
+    assert.deepEqual({...p.local.sites}, {});
+  } finally { p.dom.window.close(); }
+  // A request that fails turns nothing on either.
+  const q = processingPopup({worker: true, frames: docs});
+  try {
+    await flush();
+    q.chrome.permissions.request = () => Promise.reject(new Error('the request failed'));
+    q.$('power').click();
+    await flush();
+    assert.deepEqual({...q.local.sites}, {});
+    assert.equal(q.$('status').textContent, 'Allow access to this site to process its video.');
+  } finally { q.dom.window.close(); }
+});
+
+test("one click and Allow turn a site on in the click's tab, the popup open or closed by the browser; a no leaves nothing", async () => {
+  const page = 'https://video.example', player = 'https://player.example';
+  for (const site of [page, player]) for (const closed of [false, true]) for (const yes of [true, false]) {
+    const label = JSON.stringify({site, closed, yes});
+    const granted = [];
+    const docs = [tabDocument('page', page, {iframes: [['https://player.example/embed/1', 640, 360]]}),
+      tabDocument('player', player)];
+    const doc = docs[site === page ? 0 : 1];
+    const p = processingPopup({worker: true, allow: yes, granted, frames: docs});
+    let q;
+    try {
+      await flush();
+      if (site === player) pick(p, player);
+      // The browser closes the popup while it asks; the person answers after.
+      const ask = p.chrome.permissions.request;
+      if (closed) p.chrome.permissions.request = query => {
+        setTimeout(() => { p.dom.window.close(); ask(query); }, 10);
+        return new Promise(() => {});
+      };
+      p.$('power').click();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      await flush();
+      if (yes) {
+        assert.equal(p.local.sites[site].on, true, label);
+        assert.ok(doc.LuxAcrisProcessing, label);
+        assert.deepEqual([...new Set(p.log.filter(e => e[0] === 'execute' && e[1] !== 'func').map(e => e[2].tabId))], [5],
+          label);
+        continue;
+      }
+      assert.deepEqual({...p.local.sites}, {}, label);
+      // Later that site is given access in the browser's own menu: after the popup that heard the no,
+      // or after the popup was opened again, nothing kept meets that grant.
+      if (closed) { q = processingPopup({}, p); await flush(); }
+      granted.push(`${site}/*`);
+      p.on.added[0]({origins: [`${site}/*`]});
+      await flush();
+      assert.deepEqual({...p.local.sites}, {}, label);
+      assert.equal(doc.LuxAcrisProcessing, undefined, label);
+    } finally { p.dom.window.close(); q?.dom.window.close(); }
+  }
 });
 
 test('the popup asks for the site permission in the click, then starts processing there', async () => {
-  const p = processingPopup();
+  const top = tabDocument('page', 'https://video.example');
+  const p = processingPopup({worker: true, frames: [top]});
   try {
     await flush();
     assert.equal(p.$('site').hidden, false);
@@ -4140,10 +4490,8 @@ test('the popup asks for the site permission in the click, then starts processin
     assert.equal(p.local.sites['https://video.example'].on, true);
     assert.equal(p.$('power').getAttribute('aria-checked'), 'true');
     assert.equal(p.$('controls').hidden, false);
-    assert.equal(p.log.some(e => e[0] === 'register'), false, 'the service worker registers, not the popup');
-    assert.ok(p.log.some(e => e[0] === 'message' && e[1] === 'processing-start' && e[2] === 5),
-      'the service worker starts the tab');
-    assert.equal(p.log.some(e => e[0] === 'execute' && e[1] !== 'func'), false, 'the popup injects nothing itself');
+    assert.ok(p.log.some(e => e[0] === 'message' && e[1] === 'processing-on' && e[2] === 'https://video.example'));
+    assert.ok(top.LuxAcrisProcessing, 'the service worker starts the tab');
     p.$('deband').value = 'quality';
     p.$('deband').dispatchEvent(new p.dom.window.Event('change'));
     await flush();
@@ -4159,10 +4507,10 @@ test('the popup asks for the site permission in the click, then starts processin
     assert.equal(p.$('power').getAttribute('aria-checked'), 'false');
     assert.equal(p.$('deband').value, p.dom.window.LuxAcrisLogic.DEFAULTS.deband);
     assert.deepEqual([...p.log.find(e => e[0] === 'remove')[1]], ['https://video.example/*'], 'off gives the access back');
-    assert.ok(p.log.some(e => e[0] === 'message' && e[1] === 'processing-sync'));
+    assert.ok(p.log.some(e => e[0] === 'message' && e[1] === 'processing-off'));
   } finally { p.dom.window.close(); }
   // Another port of the same host is still on: its permission (per host) stays.
-  const q = processingPopup({tabUrl: 'http://localhost:8080/watch', granted: ['http://localhost/*'],
+  const q = processingPopup({worker: true, tabUrl: 'http://localhost:8080/watch', granted: ['http://localhost/*'],
     sites: {'http://localhost:8080': {on: true}, 'http://localhost:3000': {on: true}}});
   try {
     await flush();
@@ -4174,7 +4522,7 @@ test('the popup asks for the site permission in the click, then starts processin
 });
 
 test('the popup keeps a site off when the permission is refused, and points YouTube to the player', async () => {
-  const p = processingPopup({allow: false});
+  const p = processingPopup({worker: true, allow: false});
   try {
     await flush();
     p.$('power').click();

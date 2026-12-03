@@ -80,8 +80,15 @@ storage (its settings), scripting, the active tab, and access to YouTube's pages
 `www.youtube.com`, `m.youtube.com`). Cookies is an optional permission, for
 **Use my browser sign-in** alone: the extension holds it only after you allow **Browser sign-in** in
 its toolbar menu, and gives it back when you turn that off, or turn the sign-in off in every kind of
-window that had it on. It runs on YouTube pages. On another site it runs only after you turn on **Picture processing** for that site,
-which asks the browser for access to that site alone; you can take the access back at any time.
+window that had it on. It runs on YouTube pages. On any other page where picture processing is not on, it
+does nothing until you open its toolbar menu. Opening the menu reads, in that page and in its frames
+from sites the extension already has access to: which site each comes from, the sites and sizes of
+the frames it shows, and how picture processing is running there. Turning picture processing on
+reads those sites once more, to start it only where it is on. None of this is kept or sent. Picture
+processing runs on a site only after you turn it on for that site, which asks the browser for access
+to that site alone. While the browser asks, the extension remembers that site and the tab, so that
+your yes turns it on even if the browser closes the menu meanwhile. You can take the access back at
+any time.
 
 The extension makes no network requests of its own, apart from the seek-bar preview pictures above.
 What it keeps stays in the browser on this PC, in the extension's own storage; it is not synced to
@@ -89,6 +96,9 @@ your browser account, and removing the extension deletes it:
 
 - whether **Use my browser sign-in** is on (for normal and for InPrivate or incognito windows), and,
   until the browser closes, the playback location and which tab plays in the player;
+- while the browser asks for a site's access after you turned on **Picture processing**, that site and
+  the tab: until the browser's yes, until the menu hears its no, or until you open the menu again,
+  and never after the browser closes;
 - the sites where **Picture processing** is on now, each with its choices. Turning it off for a site,
   or taking the site's access back in the browser, removes the site and its choices from the list,
   so the list is no record of the sites you have visited;
