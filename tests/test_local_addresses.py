@@ -342,6 +342,17 @@ def expanded(window, current=0, page=ENTRIES):
     window._event({'event': 'property-change', 'name': 'track-list', 'data': AUDIO})
 
 
+def redirect(parent, first, count):
+    return {'event': 'end-file', 'reason': 'redirect', 'playlist_entry_id': parent,
+            'playlist_insert_id': first, 'playlist_insert_num_entries': count}
+
+
+def dispatch(backend, *messages):
+    for message in messages:
+        backend.lines.append(json.dumps(message).encode())
+    backend._dispatch()
+
+
 def test_the_backend_follows_the_entries_mpv_expands_a_page_into():
     qapp()
     backend = MpvBackend()
@@ -349,23 +360,19 @@ def test_the_backend_follows_the_entries_mpv_expands_a_page_into():
     backend.event.connect(seen.append)
     backend.load_request, backend.load_entry = None, 2
 
-    def feed(*messages):
-        for message in messages:
-            backend.lines.append(json.dumps(message).encode())
-        backend._dispatch()
-    feed({'event': 'start-file', 'playlist_entry_id': 2},
-         {'event': 'end-file', 'reason': 'redirect', 'playlist_entry_id': 2, 'playlist_insert_id': 3,
-          'playlist_insert_num_entries': 3},
-         {'event': 'start-file', 'playlist_entry_id': 3}, {'event': 'file-loaded'})
+    dispatch(backend, {'event': 'start-file', 'playlist_entry_id': 2},
+             redirect(2, 3, 3),
+             {'event': 'start-file', 'playlist_entry_id': 3}, {'event': 'file-loaded'})
+    assert seen[1]['inserted_ids'] == [3, 4, 5]
     assert backend.expanded == {3, 4, 5} and backend.load_entry == 3
     assert [m['event'] for m in seen] == ['start-file', 'end-file', 'start-file', 'file-loaded']
     # Next (mpv's own, or the window's playlist-play-index): its events are the open address's too.
-    feed({'event': 'end-file', 'reason': 'stop', 'playlist_entry_id': 3},
-         {'event': 'start-file', 'playlist_entry_id': 5}, {'event': 'file-loaded'})
+    dispatch(backend, {'event': 'end-file', 'reason': 'stop', 'playlist_entry_id': 3},
+             {'event': 'start-file', 'playlist_entry_id': 5}, {'event': 'file-loaded'})
     assert backend.load_entry == 5 and seen[-1]['event'] == 'file-loaded'
     # Another address: what was expanded is forgotten; a late event of an entry is stale again.
     backend.expanded, backend.load_entry = set(), 9
-    feed({'event': 'start-file', 'playlist_entry_id': 4}, {'event': 'file-loaded'})
+    dispatch(backend, {'event': 'start-file', 'playlist_entry_id': 4}, {'event': 'file-loaded'})
     assert backend.load_entry == 9 and seen[-1]['event'] == 'start-file'
 
 
@@ -836,29 +843,64 @@ def test_up_next_counts_down_to_the_pages_next_entry(tmp_path, monkeypatch):
         window.close()
 
 
-def test_an_entry_that_fails_says_why_and_the_next_one_plays(tmp_path, monkeypatch):
+@pytest.mark.parametrize('snapshot', ['before failure', 'between failure and start', 'after start'])
+def test_an_entry_that_fails_says_why_and_the_next_one_plays(tmp_path, monkeypatch, snapshot):
     window, fake = make_window(tmp_path, monkeypatch)
     shown = []
     try:
         window.open_stream(PAGE)
-        expanded(window)
+        backend = window.backend
+        dispatch(backend, {'event': 'start-file', 'playlist_entry_id': 2},
+                 {'event': 'property-change', 'name': 'playlist', 'data': [{'id': 2, 'filename': PAGE}]},
+                 redirect(2, 3, 2), {'event': 'start-file', 'playlist_entry_id': 3},
+                 {'event': 'client-message', 'args': ['luxacris-opening', ENTRIES[0]['filename']]})
+        assert not streams(window).page_entries()
+        backend.last_log += '\n[ytdl_hook] ERROR: [youtube] e1: Private video.'
         monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
-        local_ytdlp.feature_of(window).used = (ENTRIES[0]['filename'], local_ytdlp.feature_of(window).copy(), '', '')
-        window.backend.last_log += ("\n[ytdl_hook] ERROR: [youtube] e1: Private video. Sign in if you've been "
-                                    'granted access to this video')
-        window._event({'event': 'end-file', 'reason': 'error', 'playlist_entry_id': 3, 'file_error': 'loading failed'})
-        assert window.stack.currentWidget() is window.video and window.stream_url == PAGE
-        assert window.error_banner.isHidden()
+        fake.clear()
+        if snapshot == 'before failure':
+            dispatch(backend, {'event': 'property-change', 'name': 'playlist', 'data': ENTRIES[:2]})
+        dispatch(backend, {'event': 'end-file', 'reason': 'error', 'playlist_entry_id': 3,
+                           'file_error': 'loading failed'})
+        assert window.stack.currentWidget() is window.video and window.error_banner.isHidden()
+        if snapshot == 'between failure and start':
+            dispatch(backend, {'event': 'property-change', 'name': 'playlist',
+                               'data': [dict(ENTRIES[0], playing=False), ENTRIES[1]]})
+        dispatch(backend, {'event': 'start-file', 'playlist_entry_id': 4},
+                 {'event': 'property-change', 'name': 'playlist',
+                  'data': [dict(ENTRIES[0], current=False, playing=False),
+                           dict(ENTRIES[1], current=True, playing=True)]},
+                 {'event': 'file-loaded'})
+        assert window.loaded and window.stack.currentWidget() is window.video and window.stream_url == PAGE
+        assert not asked(fake) and not fake.named('stop')
         assert 'Could not open this entry: The video is private. · the next one opens' in shown
         assert 'Player: playlist entry not opened: The video is private.' in window.log_window.text()
-        expanded(window, 1)
         window.settings_menu.options('queue')
         assert 'Entry 1 Failed · The video is private.' in values(window.settings_menu)
-        # The last entry failing ends the address as any failure does (mpv has no next entry to open).
-        expanded(window, 2)
+        assert ('Playlist', '2/2', 'playlist-play', 'queue') in window.settings_menu.main_rows()
+    finally:
+        window.close()
+
+
+def test_the_last_entry_to_fail_ends_the_page(tmp_path, monkeypatch):
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        window.open_stream(PAGE)
+        backend = window.backend
+        dispatch(backend, {'event': 'start-file', 'playlist_entry_id': 2}, redirect(2, 3, 2))
         fake.clear()
-        window._event({'event': 'end-file', 'reason': 'error', 'playlist_entry_id': 5, 'file_error': 'loading failed'})
-        assert window.stack.currentWidget() is window.home and 'stop' not in [call[0] for call in fake.calls]
+        for row in ENTRIES[:2]:
+            dispatch(backend, {'event': 'start-file', 'playlist_entry_id': row['id']},
+                     {'event': 'client-message', 'args': ['luxacris-opening', row['filename']]})
+            backend.last_log += '\n[ytdl_hook] ERROR: [youtube] entry: Private video.'
+            dispatch(backend, {'event': 'end-file', 'reason': 'error', 'playlist_entry_id': row['id'],
+                               'file_error': 'loading failed'})
+            if row is ENTRIES[0]:
+                assert window.stack.currentWidget() is window.video and window.error_banner.isHidden()
+        dispatch(backend, {'event': 'property-change', 'name': 'playlist',
+                           'data': [dict(ENTRIES[0], current=False, playing=False), ENTRIES[1]]})
+        assert window.stack.currentWidget() is window.home and 'The video is private.' in window.error_banner.message()
+        assert not asked(fake) and not fake.named('stop')
     finally:
         window.close()
 
@@ -932,6 +974,32 @@ def test_shuffle_plays_a_pages_playlist_in_an_order_of_its_own(tmp_path, monkeyp
         window.close()
 
 
+@pytest.mark.parametrize(('seed', 'continues'), [(0, True), (1, False)])
+def test_shuffle_uses_the_first_start_when_the_second_entry_fails(tmp_path, monkeypatch, seed, continues):
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        queue = local_queue.queue_of(window)
+        queue.shuffler.seed(seed)
+        queue.set_shuffle(True)
+        window.open_stream(PAGE)
+        fake.clear()
+        dispatch(window.backend, {'event': 'start-file', 'playlist_entry_id': 1}, redirect(1, 2, 3),
+                 {'event': 'start-file', 'playlist_entry_id': 2}, {'event': 'file-loaded'},
+                 {'event': 'end-file', 'playlist_entry_id': 2, 'reason': 'eof'},
+                 {'event': 'start-file', 'playlist_entry_id': 3},
+                 {'event': 'end-file', 'playlist_entry_id': 3, 'reason': 'error', 'file_error': 'loading failed'},
+                 {'event': 'start-file', 'playlist_entry_id': 4}, {'event': 'file-loaded'})
+        assert not asked(fake)                         # mpv starts the third entry itself
+        if continues:
+            assert window.loaded and window.stack.currentWidget() is window.video and window.error_banner.isHidden()
+            assert not fake.named('stop')
+        else:
+            assert window.stack.currentWidget() is window.home and not window.error_banner.isHidden()
+            assert fake.named('stop') == [('stop',)]   # the failed entry was last in Shuffle order
+    finally:
+        window.close()
+
+
 def test_with_shuffle_an_entry_that_fails_goes_on_in_its_order(tmp_path, monkeypatch):
     """A failed entry: the next in the shuffled order opens (asked for unless it is the page's next, which mpv
     opens itself), the list's last entry too; the order's last ends the address as any failure does."""
@@ -968,9 +1036,6 @@ def test_with_shuffle_an_entry_that_fails_goes_on_in_its_order(tmp_path, monkeyp
         fail(1)                                        # the entry asked for wins
         assert window.stack.currentWidget() is window.video and asked(fake) == []
         expanded(window, 5, SIX)                       # mpv starts it
-        expanded(window, 2, SIX)                       # mpv went on to 2 itself; 1's failure arrives after
-        fail(1)
-        assert asked(fake) == [4]
         expanded(window, 2, SIX)
         fail(2)                                        # its next in the order is the page's next: mpv's own
         assert window.stack.currentWidget() is window.video and asked(fake) == []
@@ -1037,6 +1102,52 @@ def test_the_pages_last_fails_while_previous_is_on_its_way(tmp_path, monkeypatch
                        'file_error': 'loading failed'})
         assert window.stack.currentWidget() is window.video and asked(fake) == []
         assert 'stop' not in [call[0] for call in fake.calls]
+    finally:
+        window.close()
+
+
+def test_a_failure_after_an_entry_expands_keeps_its_sibling(tmp_path, monkeypatch):
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        window.open_stream(PAGE)
+        backend = window.backend
+        sibling = dict(ENTRIES[1], id=3)
+        dispatch(backend, {'event': 'start-file', 'playlist_entry_id': 1}, redirect(1, 2, 2),
+                 {'event': 'start-file', 'playlist_entry_id': 2},
+                 {'event': 'property-change', 'name': 'playlist',
+                  'data': [{'id': 2, 'filename': f'{HOST}/inner.m3u', 'current': True}, sibling]})
+        assert window.next_button.isEnabled()
+        dispatch(backend, redirect(2, 4, 1))
+        assert not window.next_button.isEnabled() and streams(window).neighbor(1) is None
+        fake.clear()
+        dispatch(backend, {'event': 'start-file', 'playlist_entry_id': 4},
+                 {'event': 'end-file', 'reason': 'error', 'playlist_entry_id': 4, 'file_error': 'loading failed'},
+                 {'event': 'start-file', 'playlist_entry_id': 3},
+                 {'event': 'property-change', 'name': 'playlist',
+                  'data': [dict(ENTRIES[2], id=4), dict(sibling, current=True, playing=True)]},
+                 {'event': 'file-loaded'})
+        assert window.loaded and window.stack.currentWidget() is window.video and window.error_banner.isHidden()
+        assert [row.id for row in streams(window).page_entries()] == [4, 3]
+        assert window.previous_button.isEnabled() and not window.next_button.isEnabled()
+        assert not asked(fake) and not fake.named('stop')
+    finally:
+        window.close()
+
+
+def test_a_new_address_has_no_rows_from_the_page_that_was_playing(tmp_path, monkeypatch):
+    from concurrent.futures import Future
+    monkeypatch.setattr(manifests, 'read_async', lambda url, headers: (Future(), lambda *_: None))
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        window.open_stream(PAGE)
+        expanded(window, 0, SIX)
+        assert streams(window).playlist_label() == '1/6' and window.next_button.isEnabled()
+        fake.clear()
+        window.open_stream(MASTER)
+        assert window.stream_url == MASTER and not fake.named('loadfile')
+        assert not streams(window).page_entries() and not window.next_button.isEnabled()
+        window.play_neighbor(1)
+        assert not asked(fake)
     finally:
         window.close()
 
@@ -1348,11 +1459,9 @@ def test_what_the_manifest_said_ends_when_mpv_replaces_the_address_by_entries(tm
     window, fake = make_window(tmp_path, monkeypatch)
     try:
         window.open_stream(MASTER)
-        started(window)
+        dispatch(window.backend, {'event': 'start-file', 'playlist_entry_id': 1})
         assert local_addresses.is_live(window)
-        # mpv replaced the address by entries (end-file reason redirect): file_closed is not called.
-        window._event({'event': 'end-file', 'reason': 'redirect', 'playlist_entry_id': 1,
-                       'playlist_insert_id': 3, 'playlist_insert_num_entries': 2})
+        dispatch(window.backend, redirect(1, 3, 2))
         assert not local_addresses.is_live(window) and streams(window).follow is None
         window._event({'event': 'property-change', 'name': 'duration', 'data': 30.0})
         window._event({'event': 'property-change', 'name': 'time-pos', 'data': 25.5})

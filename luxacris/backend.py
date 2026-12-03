@@ -518,10 +518,12 @@ class MpvBackend(QObject):
 
     def _expand(self, message):
         """The loaded address (or an entry of it) was replaced by a playlist: mpv's
-        playlist_insert_id and playlist_insert_num_entries name the entries it inserted."""
+        playlist_insert_id and playlist_insert_num_entries name the entries it inserted. Pass their ids in order."""
         first, count = message.get("playlist_insert_id"), message.get("playlist_insert_num_entries")
         if isinstance(first, int) and isinstance(count, int) and 0 < count <= 100000:
-            self.expanded |= set(range(first, first + count))
+            inserted = list(range(first, first + count))
+            self.expanded.update(inserted)
+            message["inserted_ids"] = inserted
 
     def _stale(self, message):
         # mpv answers loadfile before emitting the new file's events, so an
