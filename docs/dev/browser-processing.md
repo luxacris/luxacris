@@ -10,8 +10,10 @@ chain. A site with DRM cannot be processed at all.
 
 ## Turning it on
 
-The popup shows a **Picture processing** switch for the current tab's site. Turning it on asks
-for that site's host permission (an `optional_host_permissions` grant, asked inside the click).
+The popup shows a **Picture processing** switch for one site of the current tab: the page's own,
+or that of a frame in it, such as a video host's embedded player ("The popup's site", below).
+Turning it on asks for that site's host permission (an `optional_host_permissions` grant, asked
+inside the click).
 `processing/sites.js` keeps the per-site settings in `chrome.storage.local` `sites`
 (`{origin: settings}`) and registers one content script (`luxacris-processing`: `logic.js`,
 `chain.js`, `content.js`) for every site that is on and still granted
@@ -21,12 +23,54 @@ popup gives its permission back (`LuxAcrisSites.release`, `permissions.remove`).
 off, either way, is removed from `sites` with its settings (`LuxAcrisSites.remove`, `sync`): the
 list holds only the sites that are on, and no record of the others (PRIVACY.md). A permission is
 per host (`scheme://host/*`), so it stays while another site of the same host on another port
-is still on. Only the service worker registers the content script: it re-syncs on install,
-start-up, permission changes and when the popup asks (`processing-start` registers, then starts
-the tab; `processing-sync` after a site is turned off), and starts the script in the open tabs
-of a site just allowed. The popup never registers or injects, so the two never race; a sync that
-finds the script registered (or gone) meanwhile updates (or registers) it instead. A tab started
-in the last 10 s is not started twice. Nothing runs on a site that was never turned on.
+is still on. Only the service worker turns a site on or off, registers the content script and
+starts it: it re-syncs on install, start-up and permission changes, and starts the script in the
+open tabs of a site just allowed. The browser may close the popup while it asks for a site's access,
+so the grant's work is the worker's. Right after the click's request the popup sends `processing-on`
+(`{site, tabId}`), which the worker keeps in `storage.session` (`asked`) until the browser's answer:
+its grant (at once where the access is held already, else on `permissions.onAdded`) saves the site on,
+syncs and starts the tab the click was made in, whether the popup outlived the prompt or not. The
+popup's own "no" (a refusal or a failed request, where the popup hears it) sends `processing-off`, the
+next popup's open sends `processing-open`, and another click replaces it: each drops it, and the end of
+the browser's session clears it. Left: a refusal the popup did not see, then that site granted in the
+browser's own menu with no popup opened between, turns the site on and starts the click's tab.
+`processing-off` (the switch turned off) forgets the site, gives its access back and syncs. These steps
+and the syncs change the sites and the registration one at a time
+(`inTurn`); a sync that finds the script registered (or gone) by another context updates (or
+registers) it instead. Tabs are started after the step, outside it. Starting a tab puts the script
+only into its documents whose site is on and allowed and that do not run it yet (an injected function
+first returns each reachable document's `location.origin`, or nothing where the script runs; then
+`documentIds`): never into the page around a frame that was turned on, which the popup's click lets
+the extension reach (`activeTab`). Two starts at once can inject twice; the script's own guard keeps
+one copy.
+
+Processing runs only on a site that is on. While it is open, the popup reads once a second, in the
+tab's documents it can reach (the page, through the toolbar click's `activeTab`, and the frames of a
+site whose access is held), their sites, their processing reports and their frames' sites and sizes;
+nothing of it is kept or sent (PRIVACY.md).
+
+### The popup's site
+
+The popup shows one view: a site, its settings and a note (`view` in `popup.js`), shown together.
+The switch, the rows, the access asked for and the status line read it; a click, a row's change and
+the browser's answer act on the view they were made in (an answer that comes after the person moved to
+another site is not shown there). The settings are storage's and follow its changes
+(`storage.onChanged`). The poll's function returns, for each document it reaches, its site
+(`location.origin`: the URL's origin, the key of the content script's settings, the registration and
+the start), its processing report where the content script runs, and its frames' sites (the origin of
+each `src`) and sizes. The list holds the page's own site, the sites of other sites' frames of at least
+320×180 in all those documents (the largest frame first), those of the documents it reaches, and the
+site in view; never YouTube's, nor a document's of no site (`about:blank`). Until the person picks a
+site in the list or uses the switch or a row, the view is the site of
+the largest video reported, else the page's own; from then on it stays theirs. A frame is never chosen
+for the person nor said to hold the video: the popup sees a frame's video only once its site is on, and
+does not see the frames inside a frame whose site is off. With more than one site the host line is the
+list (`<host> · this page`, `<host> · embedded`), with the note `A video in a frame from another site
+follows that site's switch and settings: choose the site in the list.` A site that is on with no
+document of it running processing reads `Reload the page to start.`; a frame's site that the poll still
+finds adds `A frame that has moved on to another site follows that site.` (a frame is listed by its
+`src`, and one that has moved on is listed under its first site, whose access does not reach it), and
+one it no longer finds reads `No frame of this site is on this page now.`
 
 A plugin's script is injected only when a video in that frame needs it: the content script
 sends `processing-stage`, and the service worker injects `processing/<plugin>.js` into that tab
@@ -49,7 +93,8 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 
 The content script (`processing/content.js`) picks the page's main video: the largest
 `<video>` whose area is at least 64×36 CSS pixels (2304; the sides are not checked one by one). Cross-origin
-iframes get their own copy of the script (`allFrames`); the popup shows the frame whose video is largest.
+iframes get their own copy of the script (`allFrames`), which reads its own site's settings
+(`location.origin`); the popup shows the site of the largest video until the person chooses ("The popup's site").
 A page back from the back/forward cache reads its site's settings and the gates again before it draws
 (the changes made while it was away never reached it). Before any canvas exists it
 checks, in this order, and stays off with the reason in the popup:
@@ -314,12 +359,8 @@ again from scratch after a change of playback rate.
   letterbox kept), a BT.2020 SDR clip's colour space was empty too, and `adapter.info` was empty, so
   Firefox's gate entries would be told apart only by the browser and its version, not by the GPU.
 - Cross-origin iframes run their own copy and are processed only when the user turned on
-  that frame's own site. While no frame reports a video, the page's report lists the hosts of
-  its frames from other sites of at least 320×180 (`embedded`), and the popup names the first:
-  `The video plays in a frame from <host>: it is processed only where processing is on for that site.`
-  A frame's copy reads its own site's settings (`location.origin`), and the popup edits the tab's site
-  (`tab.url`): on the embedding page the popup shows the frame's video but its rows do not change it, and
-  it offers no way to turn the frame's site on (the user opens that site in a tab).
+  that frame's own site ("The popup's site"). A frame is listed by its `src`: one that went on to
+  another site is listed under the first, whose access does not reach it, and stays off.
 - The whole path was measured on 8-bit video; the stages alone also on 10-bit planes. 12-bit
   video uses the same code with scaled code units, not measured.
 - On the test GPU (RX 9070 XT, Chrome) the chain costs 0.17–0.28 ms with Deband at 1920×1080, and

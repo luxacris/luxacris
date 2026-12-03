@@ -21,8 +21,9 @@ input[type=range]{accent-color:#ffd60a;width:120px}
 </style>
 <h2>Lux Acris for the browser</h2>
 <section id="site" hidden>
-  <div class="row"><span><b>Picture processing</b><br><span id="host" class="secondary"></span></span>
+  <div class="row"><span><b>Picture processing</b><br><span id="host" class="secondary"></span><select id="sites" aria-label="Site" hidden></select></span>
     <button id="power" class="switch" role="switch" aria-checked="false" aria-label="Picture processing on this site"></button></div>
+  <p id="sites-note" class="secondary" hidden>A video in a frame from another site follows that site's switch and settings: choose the site in the list.</p>
   <p id="status"></p>
   <div id="controls" hidden>
     <div class="stage"><div class="row"><label for="restore">Artifact removal</label><select id="restore"></select></div><span class="state" id="restore-state"></span></div>

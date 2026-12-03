@@ -1069,15 +1069,25 @@ HDR video; a browser without WebGPU; a video with non-square pixels; and a
 site that puts the video element alone in full screen. Processing also stays
 off while it would cover the browser's own video controls or subtitles, while
 the site turns or mirrors the video, and while the video plays in
-picture-in-picture. A video inside an embedded player from another site is
-processed only if picture processing is on for that other site too; until then
-the popup names that site. To turn it on, open the player's own address (the
-named site) in a tab and use the popup there. Such a video keeps that site's
-settings: the rows of the popup on the page that embeds it do not change it;
-change them with the popup on a tab of the player's site.
+picture-in-picture.
 
-Turning the switch off also gives the site's access back; turning it on again
-asks for it again.
+A video inside an embedded player from another site follows that site: it is
+processed only where picture processing is on for the player's site, with that
+site's settings. On such a page the popup lists the page's own site
+(`· this page`) and the sites of the large frames from other sites in it
+(`· embedded`), the largest first. To process the player's video, choose its
+site in the list, turn on **Picture processing** and allow access to that site:
+the video is processed, and the rows change it. Until you choose, the popup
+shows the page's own site, or the site of the largest video being processed. It
+does not list a player inside a frame from a site that is off, and lists a
+player whose frame went on from its first address to another site under that
+first site, which does not reach it. Allowing turns the site on in that tab,
+also if the browser closes the popup while it asks.
+
+Turning the switch off also gives back the access it asked for that site (not
+while another site of the same host, on another port, is on, nor access you
+gave the extension for all sites in the browser); turning it on again asks for
+it again.
 
 ## New versions
 
