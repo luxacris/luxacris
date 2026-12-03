@@ -21,7 +21,10 @@
   const overlay=LuxAcrisOverlay();
   const held=new Map();
   const ui=LuxAcrisControls({getState:()=>({active,busy,switching,state,mode:state?.mode || preferredMode}),connect,disconnect,control});
-  const render=message=>ui.render(message);
+  // Who wrote the note last: a return writes its later lines (say) only while the note is still its own; any
+  // other message, the page navigating or leaving ends that.
+  let noteOwner=null;
+  const render=message=>{if(message) noteOwner=null;ui.render(message);};
   const mount=()=>ui.mount();
   const observer=new MutationObserver(()=>{mount();scheduleOverlay();});
   observer.observe(document.documentElement,{subtree:true,childList:true});
@@ -34,9 +37,10 @@
     const response=await send({type:'disconnect'});
     if(operation!==revision || suspended) return;
     active=false;busy=false;switching=false;
-    release(true,response?.ok?response:state);
     ui.close();
-    render(pendingReturn ? 'Restoring browser playback…' : 'Browser playback restored.');
+    // A release the desktop player refused (it has another video now) says why; the page returns at the
+    // last time it knew.
+    release(true,response?.ok?response:state,response?.ok?'':response?.error);
   }
   async function send(message) {
     try { return await chrome.runtime.sendMessage(message); }
@@ -76,7 +80,10 @@
       if (!video.paused) video.pause();
     }
   }
-  function release(resume = false, playback = null) {
+  // A session's end: the page's videos go on as they were, and the one the desktop player played returns at
+  // its time (restorePlayback, while it waits for the video). The return owns the note (say); with nothing to
+  // return, the note says why the session ended, or that the switch is off.
+  function release(resume = false, playback = null, reason = '') {
     suppress = false;
     for (const [video, previous] of held) {
       if ((resume === "previous" || (resume === true && playback?.video!==LuxAcris.videoId(location.href)))
@@ -86,14 +93,22 @@
     }
     held.clear();
     if(resume === true && playback?.video === LuxAcris.videoId(location.href)) {
-      pendingReturn={...playback};restoreSince=Date.now();
+      const ending=noteOwner=pendingReturn={...playback,reason};restoreSince=Date.now();
+      say(ending,'Restoring browser playback…');
       const video=document.querySelector('#movie_player video.html5-main-video');
       if(otherTimeline()) {
-        // The page's own player resumes as it is; the saved position waits for the video.
-        video?.play().catch(()=>render('Press play in the page to return to your saved position.'));
+        // The page's own player resumes as it is; the saved position waits for the video. A refusal is
+        // the waiting restore's: said while it still waits.
+        video?.play().catch(()=>pendingReturn===ending &&
+          say(ending,'','Press play in the page to return to your saved position.'));
       }
       restorePlayback();
-    }
+    } else if(resume === true || reason) render(reason || 'Disconnected from the desktop player.');
+  }
+  // A return's line while it owns the note: why its session ended, else how the return goes; then what the
+  // viewer is to do, if anything.
+  function say(ending,text,action='') {
+    if(noteOwner===ending) ui.render([ending.reason || text,action].filter(Boolean).join(' '));
   }
   function restorePlayback() {
     watchStall();
@@ -107,10 +122,7 @@
     const late=Date.now()-restoreSince>=RESTORE_LIMIT;
     if(!video || video.readyState<1) {if(late) reloadAt(pendingReturn);return;}
     // A live stream has no time to return to: the page's player goes on at its own.
-    if(video.duration===Infinity) {
-      if(!pendingReturn.paused) video.play().catch(()=>{});
-      pendingReturn=null;render('Browser playback restored.');return;
-    }
+    if(video.duration===Infinity) {finishRestore(video,'');return;}
     if(!Number.isFinite(video.duration)) {if(late) reloadAt(pendingReturn);return;}
     // The player's mark can go before the video's own metadata arrives.
     if(pendingReturn.duration && Math.abs(video.duration-pendingReturn.duration)>Math.max(10,pendingReturn.duration*.02)) {
@@ -118,9 +130,17 @@
       return;
     }
     try {video.currentTime=pendingReturn.position || 0;video.playbackRate=pendingReturn.speed || 1;} catch {return;}
-    if(pendingReturn.paused) video.pause();
-    else {video.play().catch(()=>{});watching={video,playback:pendingReturn,since:Date.now()};}
-    pendingReturn=null;render('Browser playback restored where the desktop player was.');
+    if(!pendingReturn.paused) watching={video,playback:pendingReturn,since:Date.now()};
+    finishRestore(video,' where the desktop player was');
+  }
+  // The return's end: applied, the page's own time is the truth from here (pendingReturn goes); then paused
+  // as the desktop player was, or playing once the page's video plays, or paused there where the browser
+  // refuses the play.
+  function finishRestore(video,where) {
+    const ending=pendingReturn,done=`Browser playback restored${where}`;
+    pendingReturn=null;
+    if(ending.paused) {video.pause();say(ending,`${done}, paused.`);return;}
+    video.play().then(()=>say(ending,`${done}.`),()=>say(ending,`${done}.`,'Press play in the page to go on.'));
   }
   // After the restore: in error, or still at the restored time STALL_LIMIT later while not paused,
   // the page reloads at that time. A pause, a second of play, a seek either way or the switch ends
@@ -219,9 +239,9 @@
     if (!response?.ok || response.error) {
       active = false;
       ++revision;
-      release(!response?.released,response?.ok && response.video===state?.video ? response : state);
       ui.close();
-      render(response?.error || "Player disconnected.");
+      release(!response?.released,response?.ok && response.video===state?.video ? response : state,
+        response?.error || "Player disconnected.");
       return;
     }
     state = response;
@@ -344,7 +364,7 @@
   const startedVideo=document.querySelector('#movie_player video.html5-main-video');
   if(startedVideo && !startedVideo.paused) holdReloadedPause(startedVideo);
   document.addEventListener("playing", hold, true);
-  document.addEventListener("yt-navigate-start", () => { navigating = true;syncOverlay(true); });
+  document.addEventListener("yt-navigate-start", () => { navigating = true;noteOwner=null;syncOverlay(true); });
   document.addEventListener("yt-navigate-finish", () => { navigating = false; });
   chrome.runtime.onMessage.addListener(message => {
     if (message.type === "released") {
@@ -378,7 +398,7 @@
   let timer=setInterval(tick,200);
   window.addEventListener("pagehide", () => {
     syncOverlay(true);
-    suspended=true;++revision;active=false;busy=false;switching=false;pendingReturn=null;
+    suspended=true;++revision;active=false;busy=false;switching=false;pendingReturn=null;noteOwner=null;
     clearInterval(timer);observer.disconnect();release();render();
   });
   window.addEventListener('pageshow',event=>{

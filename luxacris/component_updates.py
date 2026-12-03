@@ -339,15 +339,17 @@ IN_USE_ELSEWHERE = ('another player, or a page that is opening, runs it; close t
 
 def remove(folder):
     """Remove the copy the player downloaded (its active version, then its staged update, with their records),
-    at the user's request; this process's own hold on it is let go first. A version that cannot be deleted
-    stops the removal there: it and what is left keep their records (a copy in use changes nothing), this
-    process holds again what it held and keeps its copy (a staged update is not promoted), and the reason is
-    returned: IN_USE_ELSEWHERE when Windows refuses (another player or a page opening runs it), the file
-    error's otherwise; '' when nothing is left, and then the check's record goes too (the next Download starts
-    afresh). Deno's copy is not touched. Raises OSError (Busy too) when the folder cannot be used."""
+    at the user's request; this process's own hold on it is let go first. Returns what it did: (the versions
+    deleted, the version that stopped it or '', why). A version that cannot be deleted stops the removal there:
+    it and what is left keep their records (a copy in use changes nothing), this process holds again what it
+    held and keeps its copy (a staged update is not promoted), and why is IN_USE_ELSEWHERE when Windows refuses
+    (another player or a page opening runs it), the file error's otherwise. With nothing left the check's
+    record goes too (the next Download starts afresh). A state that cannot be saved afterwards gives why too,
+    the deletions standing. Deno's copy is not touched. Raises OSError (Busy too) when the folder cannot be
+    used, before anything is deleted."""
     if not (folder / 'state.json').is_file():
-        return ''
-    why, held, touched = '', [], False
+        return [], '', ''
+    why, held, touched, removed, left = '', [], False, [], ''
     try:
         with locked(folder, wait=2):
             touched = True              # Busy before this: nothing changed, this process keeps its copy
@@ -364,12 +366,12 @@ def remove(folder):
                     (folder / record['version'] / 'yt-dlp.exe').unlink(missing_ok=True)
                 except (KeyError, TypeError, ValueError):
                     pass                # not a record of a copy: nothing to delete
-                except PermissionError:
-                    why = IN_USE_ELSEWHERE      # running: Windows refuses
+                except OSError as error:    # running: Windows refuses (PermissionError); else a file error
+                    why = IN_USE_ELSEWHERE if isinstance(error, PermissionError) else file_error(error)
+                    left = record['version']
                     break
-                except OSError as error:
-                    why = file_error(error)
-                    break
+                else:
+                    removed.append(record['version'])
                 state.pop(key, None)
             if 'active' not in state and 'pending' not in state:
                 for key in ('status', 'last_check', 'next_check', 'checking_since'):
@@ -377,12 +379,15 @@ def remove(folder):
             for path in held if why else ():    # what this process ran stays its own, held again
                 with suppress(OSError):
                     _IN_USE.append(path.open('rb'))
-            save_state(folder, state)
-            prune(folder, state)
+            try:
+                save_state(folder, state)
+                prune(folder, state)
+            except OSError as error:    # what was deleted stays deleted: the report says why
+                why = why or reason(error, 'yt-dlp')
     finally:
         if touched and (not why or not all(path.is_file() for path in held)):
             selected_extractor.cache_clear()    # also when saving failed after a delete
-    return why
+    return removed, left, why
 
 
 def downloaded_record():

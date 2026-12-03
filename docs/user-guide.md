@@ -41,7 +41,7 @@ When something goes wrong: [Diagnostics and troubleshooting](user-guide/troubles
 - [Videos from the browser](#videos-from-the-browser): [Where the video plays](#where-the-video-plays) ·
   [Controls](#controls) · [Subtitles/CC](#subtitlescc) · [Switching](#switching) ·
   [If the display driver resets](#if-the-display-driver-resets) · [Tabs and windows](#tabs-and-windows) ·
-  [Use my browser sign-in](#use-my-browser-sign-in-premium-quality) · [Limits](#limits)
+  [Use my browser sign-in](#use-my-browser-sign-in) · [Limits](#limits)
 - [Picture processing on other sites](#picture-processing-on-other-sites)
 - [New versions](#new-versions)
 - [Keyboard controls](#keyboard-controls): [Local Player](#local-player) · [Browser player](#browser-player) ·
@@ -859,8 +859,9 @@ the video's subtitle languages under **Subtitles/CC**, and plays the stream's au
   scaler always fills the window. Only the resolutions the video offers are
   listed, named as YouTube names them (a vertical 1080p video is 1080p). Auto
   plays the best stream and shows what is playing, for example
-  "Auto · 1080p". **1080p Premium** appears as its own choice when YouTube lists
-  its enhanced-bitrate stream for you (see [Use my browser sign-in](#use-my-browser-sign-in-premium-quality)). A choice reloads
+  "Auto · 1080p". **1080p Premium** appears as its own choice when the formats
+  the player received include YouTube's enhanced-bitrate stream (see
+  [Use my browser sign-in](#use-my-browser-sign-in)). A choice reloads
   the stream at the same time, keeping pause and speed, and is remembered as a
   ceiling for later videos. Local files keep their own resolution.
 - **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
@@ -997,13 +998,13 @@ top of its window (a Note when another of its windows has it). Another program
 that runs as you outside a sandbox is not told apart: it already has your access
 to your files and browser profile.
 
-### Use my browser sign-in (Premium quality)
+### Use my browser sign-in
 
-YouTube offers its enhanced-bitrate
-**1080p Premium** stream only to signed-in Premium accounts, and the desktop
-player normally fetches streams anonymously. Turn on **Quality → Use my
-browser sign-in** to use your account: the video reloads at the same time, and
-the quality list shows what your account can play.
+The desktop player fetches streams without your YouTube account, and the
+quality list shows the formats it received: **1080p Premium** can appear
+with the sign-in off. Turn on **Quality → Use my browser sign-in** to use your
+account: the video reloads with the browser's sign-in, and the quality list
+shows the streams your account may play.
 
 - It is off by default and remembered per browser profile; private windows
   have their own switch.
@@ -1016,12 +1017,11 @@ the quality list shows what your account can play.
 - Only that tab's youtube.com cookies are shared, only with the desktop
   player on this PC, and fresh with each video. They are kept in a file in your
   Windows temporary folder for yt-dlp and deleted when sign-in is turned off or
-  the player closes (after a crash, at the next start). They are never logged.
-- If Premium still does not appear, YouTube is not offering it for that video
-  or account. If the switch turns itself off, the Quality page says why. "Sign
-  in to YouTube in this browser first" means the extension could not see
-  account cookies: sign in on youtube.com and check that the extension's site
-  access includes youtube.com.
+  the player closes (failing that, at the next start). They are never logged.
+- If the switch turns itself off, the Quality page says why. "Sign in to
+  YouTube in this browser first" means the extension could not see account
+  cookies: sign in on youtube.com and check that the extension's site access
+  includes youtube.com.
 
 ### Limits
 

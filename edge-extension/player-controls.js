@@ -562,14 +562,11 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
           menu.appendChild(option);
         }
         if(page==='quality') {
-          // Opt-in: yt-dlp then requests the streams this account may play, such as 1080p Premium.
-          const premium=(state.qualities || []).some(q=>q.value==='premium');
-          const signin=toggleRow('Use my browser sign-in',state.signedIn ? (premium ? 'Premium available' : '') : 'For Premium',
-            !!state.signedIn,apply('signin',!state.signedIn,'quality'));
-          signin.firstChild.title='Shares this browser\u2019s YouTube sign-in with the desktop player on this PC, so it can play streams your account can, such as 1080p Premium. The player deletes it when it closes.';
+          // Opt-in: yt-dlp then requests the streams this account may play.
+          const signin=toggleRow('Use my browser sign-in','',!!state.signedIn,apply('signin',!state.signedIn,'quality'));
+          signin.firstChild.title='Shares this browser\u2019s YouTube sign-in with the desktop player on this PC, for the streams your account may play. It is deleted when you turn this off or the player closes, failing that at its next start.';
           menu.appendChild(signin);
           if(signinError) menu.appendChild(section(signinError));
-          else if(state.signedIn && !premium) menu.appendChild(section('No Premium stream for this video or account'));
         }
         if(page==='subtitle' && state.subtitleMenu?.more?.length)
           menu.appendChild(row('More languages',String(state.subtitleMenu.more.length),()=>show('subtitleMore'),null,false,true));

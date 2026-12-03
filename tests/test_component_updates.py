@@ -383,8 +383,8 @@ def test_superseded_versions_are_pruned_unless_another_instance_uses_them(tmp_pa
 
 def test_remove_deletes_the_downloaded_copy_with_its_records_and_leaves_deno(tmp_path, monkeypatch, release_handles):
     """Remove downloaded yt-dlp: this player lets go of its copy, the active and the staged version go with their
-    records and the check's dates (the next Download starts afresh); Deno's copy and the state's other keys stay.
-    Nothing downloaded: nothing to do, nothing created."""
+    records and the check's dates (the next Download starts afresh), and the report names both; Deno's copy and
+    the state's other keys stay. Nothing downloaded: nothing to do, nothing created."""
     active, pending = stage(tmp_path, '2026.08.01', b'active'), stage(tmp_path, '2026.09.29', b'staged')
     deno = tmp_path / 'deno' / '2.9.7' / 'deno.exe'
     deno.parent.mkdir(parents=True)
@@ -395,7 +395,7 @@ def test_remove_deletes_the_downloaded_copy_with_its_records_and_leaves_deno(tmp
     monkeypatch.setattr(updates.sys, 'frozen', True, raising=False)
     monkeypatch.setattr(updates, 'cache_root', lambda: tmp_path)
     try:
-        assert updates.remove(tmp_path) == ''
+        assert updates.remove(tmp_path) == (['2026.08.01', '2026.09.29'], '', '')
         assert updates.read_state(tmp_path) == {}
         assert not list(tmp_path.rglob('yt-dlp*')) and not updates._IN_USE
         assert sorted(p.name for p in tmp_path.iterdir()) == ['deno', 'state.json', 'update.lock']
@@ -403,26 +403,27 @@ def test_remove_deletes_the_downloaded_copy_with_its_records_and_leaves_deno(tmp
         assert updates.selected_extractor() is None and not updates.downloaded_record()
     finally:
         updates.selected_extractor.cache_clear()
-    assert updates.remove(tmp_path / 'never') == '' and not (tmp_path / 'never').exists()
+    assert updates.remove(tmp_path / 'never') == ([], '', '') and not (tmp_path / 'never').exists()
     # A record that names no version is dropped, and nothing outside the folder is deleted.
     outside = tmp_path / 'outside' / 'yt-dlp.exe'
     outside.parent.mkdir()
     outside.write_bytes(b'not ours')
     (tmp_path / 'odd').mkdir()
     updates.save_state(tmp_path / 'odd', {'active': {'version': '../outside'}, 'pending': ['no record']})
-    assert updates.remove(tmp_path / 'odd') == '' and updates.read_state(tmp_path / 'odd') == {}
+    assert updates.remove(tmp_path / 'odd') == ([], '', '') and updates.read_state(tmp_path / 'odd') == {}
     assert outside.read_bytes() == b'not ours'
     # A record whose copy is already gone is dropped too.
     gone = stage(tmp_path / 'gone', '2026.09.29')
     (tmp_path / 'gone' / '2026.09.29' / 'yt-dlp.exe').unlink()
     updates.save_state(tmp_path / 'gone', {'active': gone, 'status': 'ready'})
-    assert updates.remove(tmp_path / 'gone') == '' and updates.read_state(tmp_path / 'gone') == {}
+    assert updates.remove(tmp_path / 'gone') == (['2026.09.29'], '', '') and updates.read_state(tmp_path / 'gone') == {}
 
 
 def test_remove_keeps_a_copy_another_player_runs_and_holds_it_again(tmp_path, monkeypatch, release_handles):
     """Windows refuses to delete a copy another player (or a page opening there) runs: nothing changes (an update
     staged meanwhile and the check's record stay too), this player holds its copy again and keeps it (the staged
-    update is not promoted), and the reason is returned; once that player is closed, Remove removes both."""
+    update is not promoted), and the report says the copy stays and why; once that player is closed, Remove removes
+    both."""
     active, pending = stage(tmp_path, '2026.09.29'), stage(tmp_path, '2026.10.06', b'staged')
     updates.save_state(tmp_path, {'active': active})
     monkeypatch.setattr(updates.sys, 'frozen', True, raising=False)
@@ -434,7 +435,7 @@ def test_remove_keeps_a_copy_another_player_runs_and_holds_it_again(tmp_path, mo
         updates.save_state(tmp_path, state)                                 # a check staged an update since
         other = path.open('rb')                                             # another player's
         try:
-            assert updates.remove(tmp_path) == updates.IN_USE_ELSEWHERE
+            assert updates.remove(tmp_path) == ([], '2026.09.29', updates.IN_USE_ELSEWHERE)
         finally:
             other.close()
         assert updates.read_state(tmp_path) == state and path.is_file()
@@ -442,7 +443,8 @@ def test_remove_keeps_a_copy_another_player_runs_and_holds_it_again(tmp_path, mo
         assert len(updates._IN_USE) == 1 and Path(updates.selected_extractor()) == path
         with pytest.raises(PermissionError):
             path.unlink()
-        assert updates.remove(tmp_path) == '' and not path.exists() and updates.read_state(tmp_path) == {}
+        assert updates.remove(tmp_path) == (['2026.09.29', '2026.10.06'], '', '')
+        assert not path.exists() and updates.read_state(tmp_path) == {}
         assert not list(tmp_path.rglob('yt-dlp*'))
         assert updates.selected_extractor() is None             # the copy this player had chosen is gone
     finally:
@@ -472,7 +474,8 @@ def test_a_busy_remove_changes_nothing_and_this_player_keeps_its_copy(tmp_path, 
 
 def test_a_removal_stopped_at_the_staged_update_lets_go_of_the_deleted_copy(tmp_path, monkeypatch, release_handles):
     """The copy this player ran is deleted, then the staged update cannot be: its record stays with the check's
-    dates, and this player no longer gives the deleted file (the next lookup takes the staged update)."""
+    dates, the report names both, and this player no longer gives the deleted file (the next lookup takes the
+    staged update)."""
     active, pending = stage(tmp_path, '2026.09.29'), stage(tmp_path, '2026.10.06', b'staged')
     updates.save_state(tmp_path, {'active': active})
     monkeypatch.setattr(updates.sys, 'frozen', True, raising=False)
@@ -485,7 +488,7 @@ def test_a_removal_stopped_at_the_staged_update_lets_go_of_the_deleted_copy(tmp_
         staged = tmp_path / '2026.10.06' / 'yt-dlp.exe'
         other = staged.open('rb')
         try:
-            assert updates.remove(tmp_path) == updates.IN_USE_ELSEWHERE
+            assert updates.remove(tmp_path) == (['2026.09.29'], '2026.10.06', updates.IN_USE_ELSEWHERE)
         finally:
             other.close()
         assert not path.exists() and updates.read_state(tmp_path) == {'pending': pending, **dates}
@@ -494,10 +497,26 @@ def test_a_removal_stopped_at_the_staged_update_lets_go_of_the_deleted_copy(tmp_
         updates.selected_extractor.cache_clear()
 
 
+def test_a_stop_keeps_its_reason_where_the_state_cannot_be_saved_either(tmp_path, monkeypatch, release_handles):
+    """A removal stopped at the staged update whose state then cannot be saved reports the stop's reason: that is
+    why the staged update stays."""
+    active, pending = stage(tmp_path, '2026.09.29'), stage(tmp_path, '2026.10.06', b'staged')
+    updates.save_state(tmp_path, {'active': active, 'pending': pending})
+
+    def save_state(folder, state):
+        raise PermissionError(13, 'Access is denied', str(folder / 'state.json'))
+    monkeypatch.setattr(updates, 'save_state', save_state)
+    try:
+        with (tmp_path / '2026.10.06' / 'yt-dlp.exe').open('rb'):         # another player's
+            assert updates.remove(tmp_path) == (['2026.09.29'], '2026.10.06', updates.IN_USE_ELSEWHERE)
+    finally:
+        updates.selected_extractor.cache_clear()
+
+
 def test_remove_says_a_file_error_and_lets_go_of_a_copy_it_deleted(tmp_path, monkeypatch, release_handles):
     """A delete refused for another reason gives that file error, nothing changed. A removal that deleted the copy
-    but could not save its record raises, and this player no longer gives the deleted file; Remove again drops the
-    record of a copy already gone."""
+    but could not save its record reports the deletion and why, and this player no longer gives the deleted file;
+    Remove again drops the record of a copy already gone."""
     active = stage(tmp_path, '2026.09.29')
     updates.save_state(tmp_path, {'active': active, 'status': 'ready'})
     monkeypatch.setattr(updates.sys, 'frozen', True, raising=False)
@@ -511,18 +530,17 @@ def test_remove_says_a_file_error_and_lets_go_of_a_copy_it_deleted(tmp_path, mon
         path = Path(updates.selected_extractor())
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(Path, 'unlink', unlink)
-            assert updates.remove(tmp_path) == 'The device is not ready'
+            assert updates.remove(tmp_path) == ([], '2026.09.29', 'The device is not ready')
         assert updates.read_state(tmp_path) == {'active': active, 'status': 'ready'} and path.is_file()
 
         def save_state(folder, state):
             raise PermissionError(13, 'Access is denied', str(folder / 'state.json'))
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(updates, 'save_state', save_state)
-            with pytest.raises(PermissionError):
-                updates.remove(tmp_path)
+            assert updates.remove(tmp_path) == (['2026.09.29'], '', updates.FOLDER_ERROR.format('Access is denied'))
         assert not path.exists() and updates.selected_extractor() is None
         assert deleting is Path.unlink and saving is updates.save_state
-        assert updates.remove(tmp_path) == '' and updates.read_state(tmp_path) == {}
+        assert updates.remove(tmp_path) == (['2026.09.29'], '', '') and updates.read_state(tmp_path) == {}
     finally:
         updates.selected_extractor.cache_clear()
 
@@ -539,7 +557,8 @@ def test_a_removed_copy_another_player_ran_goes_at_the_next_start_after_it(tmp_p
     try:
         other = (tmp_path / '2026.08.01' / 'yt-dlp.exe').open('rb')        # another player's older copy
         try:
-            assert updates.remove(tmp_path) == '' and (tmp_path / '2026.08.01' / 'yt-dlp.exe').is_file()
+            assert updates.remove(tmp_path) == (['2026.09.29'], '', '')
+            assert (tmp_path / '2026.08.01' / 'yt-dlp.exe').is_file()
         finally:
             other.close()
         updates.selected_extractor.cache_clear()                            # the next start
@@ -557,7 +576,7 @@ def test_a_weekly_check_stages_nothing_for_a_copy_removed_while_it_ran(tmp_path,
 
     def fetch(url, limit):
         if url == updates.API:
-            assert updates.remove(tmp_path) == ''
+            assert updates.remove(tmp_path) == (['2026.08.01'], '', '')
             return json.dumps(release(payload)).encode()
         return payload
     monkeypatch.setattr(updates, 'fetch', signed(fetch, payload))
