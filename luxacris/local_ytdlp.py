@@ -981,22 +981,26 @@ class AddressesFeature(Feature):
     def _remove():
         try:
             return updates.remove(updates.cache_root())
-        except OSError as error:      # another update running (Busy), or the update folder's own error
-            return updates.reason(error, 'yt-dlp')
+        except OSError as error:      # another update running (Busy), or the update folder's own: nothing deleted
+            return [], '', updates.reason(error, 'yt-dlp')
 
-    def _removed(self, why, version):
+    def _removed(self, report, version):
+        """The outcome as updates.remove reports it: what it deleted, the staged update it left, why."""
         self.busy = ''
-        if isinstance(why, Exception):
-            why = updates.describe(why)
-        if why:
+        removed, left, why = ([], '', updates.describe(report)) if isinstance(report, Exception) else report
+        if why and not removed:         # nothing deleted: this player keeps its copy
             self.remove_text = 'Not removed'
             self.window.show_text(f'yt-dlp {version} not removed: {why}', 6000)
             self.backend.note(f'Player: yt-dlp {version} not removed: {why}')
         else:                           # remove() cleared remove_text
+            if left:
+                self.remove_text = 'Not removed'
             now = self.copy()
             then = f'the next address uses {copy_words(now.origin)}' if now.path else NO_COPY_LEFT
-            self.window.show_text(f'yt-dlp {version} removed · {then}', 6000)
-            self.backend.note(f'Player: yt-dlp {version} removed; {then}')
+            done = f'yt-dlp {version} removed' + (f' · yt-dlp {left} not removed: {why}' if left else '')
+            self.window.show_text(f'{done} · {then}', 6000)
+            # An error after the copies were deleted (their record could not be saved) is the log's only.
+            self.backend.note(f'Player: {done}; {then}' + (f'; afterwards {why}' if why and not left else ''))
         self._send_path()               # also after a failure: a removal can delete the copy, then fail to save
         self._refresh()
 

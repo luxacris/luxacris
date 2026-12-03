@@ -939,7 +939,7 @@ def test_remove_asks_first_and_the_next_address_uses_the_next_copy_found(tmp_pat
             removed.append((folder, 'Remove downloaded yt-dlp… Removing…' in values(menu),
                             rows(menu)['Remove downloaded yt-dlp…'].isEnabled(), rows(menu)['Update'].isEnabled()))
             installed['copy'] = None
-            return ''
+            return ['2026.08.19'], '', ''
         monkeypatch.setattr(updates, 'remove', remove)
         answers = [local_ytdlp.QMessageBox.StandardButton.No, local_ytdlp.QMessageBox.StandardButton.Yes]
 
@@ -980,13 +980,14 @@ def test_remove_says_why_a_copy_stays_and_a_removed_choice_leaves_pages_off(tmp_
         shown = []
         monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
         monkeypatch.setattr(local_ytdlp.AddressesFeature, 'ask_remove', lambda self, version: True)
-        results = [updates.IN_USE_ELSEWHERE, updates.Busy('held'), ValueError(), '']
+        results = [([], '2026.08.19', updates.IN_USE_ELSEWHERE), updates.Busy('held'), ValueError(),
+                   (['2026.08.19'], '', '')]
 
         def remove(folder):
             result = results.pop(0)
             if isinstance(result, Exception):
                 raise result
-            if not result:
+            if result[0]:
                 installed['copy'] = None
             return result
         monkeypatch.setattr(updates, 'remove', remove)
@@ -1056,7 +1057,7 @@ def test_remove_names_what_pages_run_without_the_downloaded_copy(tmp_path, monke
         f = feature(window)
         shown, asked = [], []
         monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
-        monkeypatch.setattr(updates, 'remove', lambda folder: installed.update(copy=None) or '')
+        monkeypatch.setattr(updates, 'remove', lambda folder: installed.update(copy=None) or (['2026.08.19'], '', ''))
         monkeypatch.setattr(local_ytdlp.QMessageBox, 'question', lambda parent, title, text, buttons, default: (
             asked.append(text) or local_ytdlp.QMessageBox.StandardButton.Yes))
         f.remove()
@@ -1075,16 +1076,54 @@ def test_a_copy_downloaded_again_meanwhile_is_named_by_its_origin(tmp_path, monk
         shown = []
         monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
         monkeypatch.setattr(local_ytdlp.AddressesFeature, 'ask_remove', lambda self, version: True)
-        monkeypatch.setattr(updates, 'remove', lambda folder: '')
+        monkeypatch.setattr(updates, 'remove', lambda folder: (['2026.08.19'], '', ''))
         f.remove()
         assert shown == ['yt-dlp 2026.08.19 removed · the next address uses yt-dlp downloaded by the player']
     finally:
         window.close()
 
 
+@pytest.mark.parametrize('case', ['downloaded again', 'staged update stays', 'gone already'])
+def test_the_outcome_is_what_the_removal_reports_not_the_copy_found_after_it(tmp_path, monkeypatch, installed, case):
+    """The removal's report decides: a deletion whose record could not be saved still says removed (the
+    Playback log adds why) where another player has downloaded the same version again; a removal stopped at the
+    staged update, which the next lookup takes, says that it stays and why, and the row says Not removed; a copy
+    another player removed first (nothing left to delete) is removed."""
+    unsaved = updates.FOLDER_ERROR.format('Access is denied')
+    then = 'the next address uses yt-dlp downloaded by the player'
+    staying = f'yt-dlp 2026.08.19 removed · yt-dlp 2026.09.29 not removed: {updates.IN_USE_ELSEWHERE}'
+    staged = Copy('downloaded', DOWNLOADED.format('2026.09.29'), 'downloaded', '2026.09.29')
+    found, report, text, row, log = {
+        'downloaded again': (installed['copy'], (['2026.08.19'], '', unsaved), f'yt-dlp 2026.08.19 removed · {then}',
+                             '', f'Player: yt-dlp 2026.08.19 removed; {then}; afterwards {unsaved}'),
+        'staged update stays': (staged, (['2026.08.19'], '2026.09.29', updates.IN_USE_ELSEWHERE),
+                                f'{staying} · {then}', 'Not removed', f'Player: {staying}; {then}'),
+        'gone already': (None, ([], '', ''), f'yt-dlp 2026.08.19 removed · {local_ytdlp.NO_COPY_LEFT}', '',
+                         f'Player: yt-dlp 2026.08.19 removed; {local_ytdlp.NO_COPY_LEFT}'),
+    }[case]
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        f = feature(window)
+        shown = []
+        monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
+        monkeypatch.setattr(local_ytdlp.AddressesFeature, 'ask_remove', lambda self, version: True)
+
+        def remove(folder):
+            installed['copy'] = found       # what the next lookup finds
+            return report
+        monkeypatch.setattr(updates, 'remove', remove)
+        f.remove()
+        assert shown == [text] and f.remove_text == row
+        assert log in window.log_window.text()
+        assert ('afterwards' in window.log_window.text()) == (case == 'downloaded again')
+    finally:
+        window.close()
+
+
 def test_a_removal_that_deleted_the_copy_but_failed_gives_mpv_the_copy_now_found(tmp_path, monkeypatch, installed):
-    """A removal that deleted the copy, then could not save its record, says why, and mpv's hook gets the copy
-    now found (none for Downloaded by the player): the next page never runs the deleted file."""
+    """A removal that deleted the copy, then could not save its record, says the copy was removed (the Playback
+    log adds why), and mpv's hook gets the copy now found (none for Downloaded by the player): the next page
+    never runs the deleted file."""
     window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/source': 'downloaded'})
     try:
         f = feature(window)
@@ -1094,13 +1133,16 @@ def test_a_removal_that_deleted_the_copy_but_failed_gives_mpv_the_copy_now_found
 
         def remove(folder):
             installed['copy'] = None
-            raise PermissionError(13, 'Access is denied')
+            return ['2026.08.19'], '', updates.FOLDER_ERROR.format('Access is denied')
         monkeypatch.setattr(updates, 'remove', remove)
         f.hook_path()
         fake.clear()
         f.remove()
-        assert shown == ['yt-dlp 2026.08.19 not removed: the update folder could not be used (Access is denied)']
-        assert f.remove_text == 'Not removed'
+        then = 'pages cannot open until you download yt-dlp again or choose another copy'
+        assert shown == [f'yt-dlp 2026.08.19 removed · {then}']
+        assert (f'Player: yt-dlp 2026.08.19 removed; {then}; afterwards the update folder could not be used '
+                '(Access is denied)') in window.log_window.text()
+        assert f.remove_text == ''
         assert fake.named('change-list') == [('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={ytdlp.NO_COPY}')]
     finally:
         window.close()

@@ -4,7 +4,7 @@
 
 When the user turns on "Use my browser sign-in" in the browser menu, the
 extension sends that browser's youtube.com cookies with each open. yt-dlp then
-requests the streams the account may play, such as 1080p Premium. Cookies are
+requests the streams the account may play. Cookies are
 validated, kept only in a per-player file in the user's temporary folder, never
 logged, and deleted when sign-in is turned off or the player closes.
 """

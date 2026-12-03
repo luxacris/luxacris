@@ -808,6 +808,164 @@ test('a live stream goes on where the page held it: no restore, no reload; pause
   }
 });
 
+test('switching back says how the restore ended: playing once the video plays, paused as the player was, or press play',async()=>{
+  for(const [live,where] of [[false,' where the desktop player was'],[true,'']])
+    for(const [name,paused,refused,end] of [['plays',false,false,'.'],['paused',true,false,', paused.'],
+                                            ['refused',false,true,'. Press play in the page to go on.']]) {
+      const p=page();await settle();
+      if(live) Object.defineProperty(p.video,'duration',{value:Infinity,configurable:true});
+      p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused,speed:1});
+      p.el('connect').click();await settle();
+      // The browser's play settles later: it plays, or it refuses and the video stays paused.
+      const play=p.video.play;let settlePlay=null;
+      p.video.play=()=>{play();return new Promise((resolve,reject)=>{
+        settlePlay=refused ? ()=>{p.video.pause();reject(new Error('refused'));} : resolve;});};
+      p.el('back').click();await settle();
+      if(paused) assert.equal(settlePlay,null,name);
+      else {
+        assert.equal(p.el('note').textContent,'Restoring browser playback…',`${name}, live ${live}: before the play settles`);
+        settlePlay();await settle();
+      }
+      assert.equal(p.el('note').textContent,`Browser playback restored${where}${end}`,`${name}, live ${live}`);
+      assert.equal(p.playing(),name==='plays',name);
+      p.dom.window.close();
+    }
+});
+
+test('a return that something else ended leaves the note to it, however its play settles',async()=>{
+  const playing={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:1};
+  for(const [name,ad,end,note] of [
+    ['the switch on again',false,async r=>{r.p.el('connect').click();await settle();},'Connected to the desktop player.'],
+    ['the switch on again during an ad',true,async r=>{r.p.el('connect').click();await settle();},
+      'Connected to the desktop player.'],
+    ['another tab',false,async r=>{r.p.deliver({type:'released'});await settle();},'Playback moved to another tab.'],
+    ['the reload',false,async r=>{r.later(10000);await r.p.tick();await settle();},
+      "The page's video did not play. Reloading the page at 1:13…"],
+    // YouTube's navigation starts before the address changes; the play settles before a tick sees the next video.
+    ['the next video',false,async r=>{r.p.w.document.dispatchEvent(new r.p.w.Event('yt-navigate-start'));
+      r.p.w.history.pushState({},'',URL_B);},null],
+    ['the page hidden',false,async r=>{r.p.w.dispatchEvent(new r.p.w.Event('pagehide'));},null]])
+    for(const refused of [false,true]) {
+      const r=restoring(),{p}=r;await settle();
+      p.setResponse(playing);p.el('connect').click();await settle();
+      if(ad) p.w.document.querySelector('#movie_player').classList.add('ad-showing');
+      const play=p.video.play;let settlePlay=null;
+      p.video.play=()=>{play();return new Promise((resolve,reject)=>{settlePlay=refused ? reject : resolve;});};
+      p.el('back').click();await settle();
+      assert.equal(p.el('note').textContent,'Restoring browser playback…',name);
+      await end(r);
+      settlePlay(new Error('settled after the end'));await settle();
+      if(note) assert.equal(p.el('note').textContent,note,`${name}, refused ${refused}`);
+      assert.doesNotMatch(p.el('note').textContent,/restored|Press play/,`${name}, refused ${refused}`);
+      p.dom.window.close();
+    }
+});
+
+test('why a session ended stays the note through the return, with the press a refused play needs',async()=>{
+  const playing={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:1};
+  const error='yt-dlp is not installed, so this video cannot play here.';
+  const refused='This browser video is no longer playing in the desktop player.';
+  for(const [reason,end] of [
+    [error,p=>{p.setResponse({...playing,loaded:false,error});return p.tick();}],
+    ['The desktop player is closed.',p=>{p.setResponse({ok:false,error:'The desktop player is closed.'});return p.tick();}],
+    ['Extension reloaded. Refresh this YouTube tab.',p=>{p.setHook(()=>{throw new Error('Extension context invalidated.');});return p.tick();}],
+    [refused,p=>{p.setHook(msg=>msg.type==='disconnect' ? {ok:false,error:refused} : {...playing});p.el('back').click();}]])
+    for(const wait of [false,true]) for(const blocked of [false,true]) {
+      const name=`${reason}, wait ${wait}, play refused ${blocked}`;
+      const p=page();await settle();
+      p.setResponse(playing);p.el('connect').click();await settle();
+      const play=p.video.play;let settlePlay=null;
+      p.video.play=()=>{play();return new Promise((resolve,reject)=>{
+        settlePlay=blocked ? ()=>{p.video.pause();reject(new Error('refused'));} : resolve;});};
+      if(wait) Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
+      await end(p);await settle();
+      assert.equal(p.el('note').textContent,reason,name);
+      if(wait) {Object.defineProperty(p.video,'readyState',{value:1,configurable:true});await p.tick();await settle();}
+      settlePlay();await settle();
+      assert.equal(p.el('note').textContent,blocked ? `${reason} Press play in the page to go on.` : reason,name);
+      assert.equal(p.video.currentTime,73,name);assert.equal(p.playing(),!blocked,name);
+      p.dom.window.close();
+    }
+});
+
+test("a switch-on sends the return's time while it waits for the video, the page's own once it is applied",async()=>{
+  for(const live of [false,true]) for(const phase of ['waiting','applied','played']) {
+    const p=page();await settle();
+    if(live) Object.defineProperty(p.video,'duration',{value:Infinity,configurable:true});
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:2});
+    p.el('connect').click();await settle();
+    const play=p.video.play;let started=null;
+    p.video.play=()=>{play();return new Promise(resolve=>{started=resolve;});};
+    if(phase==='waiting') Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
+    p.el('back').click();await settle();
+    if(phase==='played') {started();await settle();}
+    p.video.currentTime=20;p.video.playbackRate=1.25;p.video.pause();     // the viewer's seek, speed and pause
+    p.el('connect').click();await settle();
+    const sent=p.calls.filter(m=>m.type==='connect').at(-1);
+    assert.deepEqual([sent.position,sent.speed,sent.paused],phase==='waiting' ? [73,2,false] : [20,1.25,true],
+      `live ${live}, ${phase}`);
+    p.dom.window.close();
+  }
+});
+
+test("a second return before the first one's play settles: the first settles into nothing, the second says how",async()=>{
+  for(const first of ['reject','resolve']) {
+    const p=page();await settle();
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:1});
+    p.el('connect').click();await settle();
+    const play=p.video.play,plays=[];
+    p.video.play=()=>{play();return new Promise((resolve,reject)=>plays.push({resolve,reject}));};
+    p.el('back').click();await settle();
+    p.el('connect').click();await settle();
+    p.el('back').click();await settle();
+    assert.equal(plays.length,2,first);
+    plays[0][first](new Error('interrupted by a pause'));await settle();
+    assert.equal(p.el('note').textContent,'Restoring browser playback…',first);
+    plays[1].resolve();await settle();
+    assert.equal(p.el('note').textContent,'Browser playback restored where the desktop player was.',first);
+    p.dom.window.close();
+  }
+});
+
+test('with nothing of the page to return, the note says why the session ended, or that it is disconnected',async()=>{
+  const tab='Another tab is playing in the desktop player. Turn on the switch to play this video there.';
+  for(const [note,playing,end] of [
+    // The switch off where the desktop player had another video: the page's video goes on as it was.
+    ['Disconnected from the desktop player.',true,p=>{
+      p.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7',position:12,duration:100,paused:false,speed:1});
+      p.el('back').click();}],
+    // Another tab has the desktop player: the page's video stays held.
+    [tab,false,p=>{p.setResponse({ok:false,released:true,error:tab});return p.tick();}]]) {
+    const p=page();await settle();
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:1});
+    p.el('connect').click();await settle();
+    await end(p);await settle();
+    assert.equal(p.el('note').textContent,note);
+    assert.equal(p.video.currentTime,42,note);assert.equal(p.playing(),playing,note);
+    p.dom.window.close();
+  }
+});
+
+test('an ad the browser will not play asks for a press, after the reason, while the restore still waits',async()=>{
+  const press='Press play in the page to return to your saved position.',closed='The desktop player is closed.';
+  for(const [reason,end] of [['',p=>p.el('back').click()],[closed,p=>{p.setResponse({ok:false,error:closed});return p.tick();}]])
+    for(const late of [false,true]) {
+      const p=page();await settle();
+      p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:1});
+      p.el('connect').click();await settle();
+      const player=p.w.document.querySelector('#movie_player');player.classList.add('ad-showing');
+      let refuse=null;
+      p.video.play=()=>new Promise((resolve,reject)=>{refuse=refuse || reject;});     // the ad's play first
+      await end(p);await settle();
+      // Late: the ad is over and the restore applied before the ad's refusal arrives.
+      if(late) {player.classList.remove('ad-showing');await p.tick();await settle();}
+      refuse(new Error('refused'));await settle();
+      assert.equal(p.el('note').textContent,
+        late ? reason || 'Restoring browser playback…' : reason ? `${reason} ${press}` : press,`${reason}, late ${late}`);
+      p.dom.window.close();
+    }
+});
+
 test('a paused video whose page reloads stays paused there, once, unless the user plays it',async()=>{
   const r=restoring(73,true),{p,reloads}=r;await settle();
   Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
@@ -1457,7 +1615,7 @@ test('quality lists only the source resolutions, with Premium as its own choice'
   p.dom.window.close();
 });
 
-test('quality page offers the sign-in switch and explains a missing Premium stream',async()=>{
+test('the quality page\'s sign-in switch names no stream it gives: the list is what YouTube lists',async()=>{
   const p=page();
   const state={ok:true,loaded:true,video:'aqz-KE-bpKQ',quality:0,signedIn:false,qualities:[{value:0,label:'Auto'},{value:1080,label:'1080p'}]};
   p.setResponse(state);await settle();p.el('connect').click();await settle();
@@ -1465,8 +1623,10 @@ test('quality page offers the sign-in switch and explains a missing Premium stre
   p.w.document.querySelector('.ytp-settings-button').click();
   menu.querySelector('[data-setting=quality]').click();
   const row=()=>[...menu.querySelectorAll('.luxacris-toggle-row')].find(b=>b.textContent.includes('Use my browser sign-in'));
-  assert.equal(row().getAttribute('aria-checked'),'false');assert.match(row().textContent,/For Premium/);
-  assert.match(row().title,/deletes it when it closes/);
+  assert.equal(row().getAttribute('aria-checked'),'false');assert.equal(row().textContent,'Use my browser sign-in');
+  assert.equal(row().title,'Shares this browser\u2019s YouTube sign-in with the desktop player on this PC, '+
+    'for the streams your account may play. It is deleted when you turn this off or the player closes, '+
+    'failing that at its next start.');
   // A refusal (no account cookies) turns the switch back off and says why, on this page.
   p.setHook(msg=>msg.type==='signin' ? {ok:false,error:'Sign in to YouTube in this browser first.'} : {...state});
   row().click();await settle();
@@ -1477,11 +1637,11 @@ test('quality page offers the sign-in switch and explains a missing Premium stre
   assert.doesNotMatch(menu.textContent,/Sign in to YouTube/);
   assert.equal(p.calls.find(m=>m.type==='signin').value,true);
   assert.equal(row().getAttribute('aria-checked'),'true');
-  assert.match(menu.textContent,/No Premium stream/);
+  assert.doesNotMatch(menu.textContent,/Premium/);
   // The reload's quality list arrives later and refreshes the open page.
   p.setResponse({...state,signedIn:true,qualities:[{value:0,label:'Auto'},{value:'premium',label:'1080p Premium'},{value:1080,label:'1080p'}]});
   await p.tick();await settle();
-  assert.match(menu.textContent,/1080p Premium/);assert.match(row().textContent,/Premium available/);
+  assert.match(menu.textContent,/1080p Premium/);assert.equal(row().textContent,'Use my browser sign-in');
   p.dom.window.close();
 });
 
