@@ -1750,6 +1750,20 @@ def test_a_calibration_clip_plays_quietly_beneath_the_screen(window):
     assert not window.loaded and window.local_path == ''
 
 
+def test_close_file_during_calibration_moves_on_to_the_next_clip(window):
+    first, second = prepare_screen.CALIBRATIONS[:2]
+    prep = window.preparation = prepare_screen.Preparation(window, [], [first, second])
+    prep.start()
+    window._event({'event': 'file-loaded'})
+    window.key_action(Qt.Key.Key_W, Qt.KeyboardModifier.ControlModifier)()
+
+    assert prep.measured == [(first, False)]
+    assert not window.calibrating() and not window.loaded and window.closes == 1
+    assert window.fake.named('stop') == [('stop',)]
+    settle()
+    assert window.fake.named('loadfile')[-1][1] == str(second.path)
+
+
 def rates_known(window):
     """What a playing clip makes known: its rate, the display's (one refresh a frame), and that mpv renews its
     redraw list (FitMixin._redraw_live): a reading counts at the output stages' renders then."""

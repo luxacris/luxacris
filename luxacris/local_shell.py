@@ -151,7 +151,9 @@ class ShellFeature(Feature):
 
     # -- media controls
     def _controls(self):
-        """The media session, created with the first file (None when off or failed)."""
+        """The session for the viewer's open video, created on its first load."""
+        if not self.window.opened:
+            return None
         if self.controls is None and SMTC_ENABLED and not self.smtc_failed and os.name == 'nt':
             try:
                 self.controls = media_controls(int(self.window.winId()))
@@ -166,8 +168,8 @@ class ShellFeature(Feature):
                 QApplication.instance().installEventFilter(self.key_filter)
         return self.controls
 
-    def _apply(self, *steps):
-        controls = self._controls()
+    def _apply(self, *steps, closing=False):
+        controls = self.controls if closing else self._controls()
         if controls is None:
             return
         try:
@@ -205,9 +207,8 @@ class ShellFeature(Feature):
         return title, path.parent.name
 
     def file_loaded(self):
-        title, subtitle = self._title()
         self._apply(lambda c: c.set_enabled(True),
-                    lambda c: c.set_title(title, subtitle),
+                    lambda c: c.set_title(*self._title()),
                     lambda c: c.set_status(self._status()),
                     self._buttons)
         self.saved = False
@@ -215,7 +216,7 @@ class ShellFeature(Feature):
 
     def neighbors_changed(self):
         """Previous/next availability changed (another file, the queue, seasons)."""
-        if self.controls is not None and (self.window.local_path or getattr(self.window, 'stream_url', '')):
+        if self.controls is not None:
             self._apply(self._buttons)
 
     def _saved(self):
@@ -234,8 +235,7 @@ class ShellFeature(Feature):
             self._apply(lambda c: c.set_title(title, subtitle))
 
     def file_closed(self):
-        if self.controls is not None:
-            self._apply(lambda c: c.set_status('closed'), lambda c: c.set_enabled(False))
+        self._apply(lambda c: c.set_status('closed'), lambda c: c.set_enabled(False), closing=True)
         self.schedule_jumplist()
 
     def button(self, name):
