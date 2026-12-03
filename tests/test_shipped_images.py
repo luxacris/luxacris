@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""The pictures guard: no film frame in the repository's pictures; every tracked image or video is one the
-project draws, or renders from synthetic input (docs/dev/third-party.md, "Images and clips").
+"""The pictures guard: no film frame in the repository's pictures but the deck's (docs/deck/: one openly
+licensed film, credited on each slide); every other tracked image, video or PDF is one the project draws,
+or renders from synthetic input (docs/dev/third-party.md, "Images and clips").
 
 Each tracked picture lies in a folder whose generator makes it (GENERATED) and is listed, with its SHA-256,
 in tests/data/pictures.json: a new picture, or a changed one, fails until it is listed. After a generator
@@ -38,6 +39,10 @@ GENERATED = {
     'tests/data/golden/inputs/': 'scripts/golden_frames.py --inputs, from synthetic scenes',
     'luxacris/calibration/': 'scripts/make_calibration.py, from ffmpeg testsrc2',
     'luxacris/shaders/luxacris-bluenoise128.r16': 'luxacris/dither.py (a generated blue-noise texture)',
+    # the one open film, credited (third-party.md): these three files and no folder
+    'docs/deck/lux-acris.pdf': 'the deck, as its own export to PDF',
+    'docs/deck/slides/double.png': 'a page of the deck, rendered and scaled',
+    'docs/deck/slides/deband-hdr.png': 'two pages of the deck, rendered and scaled, side by side',
 }
 # Documents that may embed pictures as data: URIs, and the sheet's one photo-like picture.
 EMBEDS = {'docs/brand/concepts.html'}
@@ -79,6 +84,8 @@ def picture_kind(data):
         return 'png'
     if head.startswith(b'\xff\xd8\xff'):
         return 'jpeg'
+    if head.startswith(b'%PDF-'):
+        return 'pdf'
     if head.startswith((b'GIF87a', b'GIF89a')):
         return 'gif'
     if head.startswith(b'RIFF') and head[8:12] in (b'WEBP', b'AVI '):
@@ -380,6 +387,7 @@ def test_a_picture_is_found_by_its_bytes_whatever_its_name():
     (b'P6\n640 360\n255\n', 'netpbm'), (b'P7\nWIDTH 4\n', 'netpbm'), (b'PF\n4 4\n-1.0\n', 'netpbm'),
     (b'OggS\0\x02', 'ogg'), (b'DKIF\0\0\x20\0VP90', 'ivf'),
     (b'\0\0\0\1\x67\x64\0\x28', 'annex b'), (b'\0\0\0\1\x40\x01\x0c\x01', 'annex b'),
+    (b'%PDF-1.7\n', 'pdf'),
 ])
 def test_more_picture_and_video_kinds_are_told_by_their_bytes(head, kind):
     assert picture_kind(head + bytes(32)) == kind

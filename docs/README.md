@@ -31,6 +31,7 @@ them from drifting apart. Read this before adding, moving or splitting a doc.
 | [local-player-design.md](local-player-design.md) | the local-files player's design and numbered decisions | current state |
 | [local-player-menus.md](local-player-menus.md) | every menu page, menu entry and default key of the local-files player | current state |
 | `brand/` | design code, logo assets and tools (tests read these paths) | reference |
+| [deck/lux-acris.pdf](deck/lux-acris.pdf) | the product in ten slides, as of 1.0, and the three slides the README shows (`deck/slides/`); where a number has changed since, the plugin pages hold the current one | reference |
 
 ## One owner per fact
 

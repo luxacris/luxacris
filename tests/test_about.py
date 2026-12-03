@@ -359,6 +359,13 @@ def test_every_page_and_section_the_guide_links_ships_with_it(tmp_path, monkeypa
             assert target in shipped, (page.name, link)
             if section and target.suffix == '.md':
                 assert section in headings(target), (page.name, link)
+    for page in (p for p in shipped if p.suffix == '.md'):
+        # a page's pictures, as the window reads them, ship with it (it shows local files only)
+        document = about.QTextDocument()
+        document.setMarkdown(page.read_text(encoding='utf-8'))
+        for picture in {f.charFormat().toImageFormat().name() for f in fragments(document)
+                        if f.charFormat().isImageFormat()}:
+            assert (page.parent / picture).resolve() in shipped, (page.name, picture)
 
 
 def test_both_players_open_one_about_and_one_guide_window(qapp, monkeypatch):

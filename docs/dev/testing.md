@@ -412,8 +412,9 @@ from one fresh first commit of a tree every guard passed). The guards:
   resolving (Markdown links with their anchors, HTML `href` and `src`); the shipped
   weights carry a version name. Films are named by neutral labels (`tests/media.py`).
 - **Names** (`tests/test_old_names.py`, `tests/test_brand.py`): no ID from before Lux Acris, and the brand's rules ([names.md](names.md)).
-- **Pictures** (`tests/test_shipped_images.py`): every tracked image or video lies in a folder whose generator
-  draws it or renders it from synthetic input, and is listed with its digest (`tests/data/pictures.json`); no
+- **Pictures** (`tests/test_shipped_images.py`): every tracked image, video or PDF lies in a folder whose generator
+  draws it or renders it from synthetic input, or is one of the deck's three files (one open film, credited:
+  [third-party.md](third-party.md#images-and-clips)), and is listed with its digest (`tests/data/pictures.json`); no
   page, style sheet or script embeds a film frame.
 - **Licences** (`tests/test_licence.py`): every tracked file states its licence, and `reuse lint` passes.
 
