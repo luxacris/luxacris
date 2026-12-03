@@ -1,0 +1,444 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+"""The browser extension's plugin scripts (edge-extension/processing/<plugin>.js): generated from
+the player's own generators, checked in up to date, with each plugin's licence and nothing else in
+comments (docs/dev/browser-processing.md)."""
+import ast
+import io
+import json
+from pathlib import Path
+import re
+import tokenize
+
+from luxacris import browser_shaders, plugin_shaders, web_glsl
+from luxacris.shader_write import SPDX_TAG
+
+ROOT = Path(__file__).resolve().parents[1]
+GPL = f'// {SPDX_TAG} GPL-3.0-only'
+APACHE = f'// {SPDX_TAG} Apache-2.0'
+
+
+def test_the_checked_in_scripts_are_what_the_generators_make():
+    assert browser_shaders.stale() == [], 'run: python -m luxacris.browser_shaders'
+    assert browser_shaders.untranslated() == {}
+
+
+def test_each_plugin_is_found_through_the_registry():
+    for plugin in browser_shaders.WGSL_MODULES:
+        assert plugin in plugin_shaders.REGISTRY
+
+
+def test_deband_carries_the_gpl_and_no_other_comment():
+    text = browser_shaders.path('deband').read_text(encoding='utf-8')
+    lines = text.splitlines()
+    assert lines[0] == GPL
+    assert lines[1].startswith('// Copyright')
+    rest = '\n'.join(lines[2:])
+    assert '//' not in re.sub(r'https?://\S+', '', rest)
+    assert '/*' not in rest
+
+
+def _imports(module):
+    """The modules a file under luxacris imports ('.<name>' for its own package's)."""
+    tree = ast.parse((ROOT / 'luxacris' / f'{module}.py').read_text(encoding='utf-8'))
+    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom):
+            imported |= {f'.{a.name}' for a in n.names} if n.module is None else {n.module}
+    return imported
+
+
+def test_restore_is_apache_and_imports_no_gpl_code():
+    lines = browser_shaders.path('restore').read_text(encoding='utf-8').splitlines()
+    assert lines[0] == APACHE
+    for module in ('web_restore', 'web_glsl'):
+        source = (ROOT / 'luxacris' / f'{module}.py').read_text(encoding='utf-8')
+        assert source.startswith(f'# {SPDX_TAG} Apache-2.0'), module
+    assert _imports('web_restore') <= {'json', '.web_glsl'}
+    assert _imports('web_glsl') <= {'re'}
+
+
+def test_the_deband_module_imports_nothing_but_json():
+    tree = ast.parse((ROOT / 'luxacris' / 'web_deband.py').read_text(encoding='utf-8'))
+    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    imported |= {n.module or '.' for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert imported <= {'json'}
+
+
+def _presets(plugin):
+    text = browser_shaders.path(plugin).read_text(encoding='utf-8')
+    return json.loads(re.search(r'const PRESETS = (\{.*?\});', text).group(1))
+
+
+def test_the_popup_choices_have_presets_in_the_scripts():
+    logic = (ROOT / 'edge-extension' / 'processing' / 'logic.js').read_text(encoding='utf-8')
+    for plugin in ('deband', 'restore'):
+        choices = re.search(plugin + r": \{off: 'Off', (\w+): '[^']*', (\w+): '[^']*'\}", logic).groups()
+        presets = _presets(plugin)
+        for choice in choices:
+            assert choice in presets or f'{choice}-8' in presets, (plugin, choice)
+    deband = _presets('deband')
+    assert {f'{p}-{b}' for p in ('quality', 'compressed') for b in (8, 10, 12)} <= set(deband)
+
+
+def test_restore_runs_each_preset_at_the_players_sdr_strength():
+    gen = plugin_shaders.module('restore')
+    assert _presets('restore') == {p: v['sdr'] for p, v in gen.shader.PRESETS.items()}
+
+
+def _restore_passes():
+    text = browser_shaders.path('restore').read_text(encoding='utf-8')
+    return json.loads(re.search(r'const PASSES = (\[.*?\]);\n', text).group(1))
+
+
+def test_the_browser_restore_is_the_players_passes_translated():
+    """restore.js holds every pass of the player's plain path, in the player's order, each the
+    player's GLSL translated (luxacris.web_glsl), and that GLSL is what the player's shader file holds."""
+    from luxacris import web_restore
+    gen = plugin_shaders.module('restore')
+    player = web_restore.player_passes(gen)
+    script = _restore_passes()
+    assert [name for name, _, _ in script] == [f'{plane} {name}' for plane, name, _ in player]
+    for (name, plane, module), (_, _, src) in zip(script, player):
+        assert module == web_restore.translate(src, plane), name
+    # The pass text does not depend on the frame size (the plugin's sizes come from uniforms).
+    assert web_restore.player_passes(gen) == player
+    d = gen.shader.load_weights(gen.shader.LUMA_NET)
+    assert [p['src'] for p in gen.glsl.plan(d, 640, 360, dynamic=True)[0]] == \
+        [p['src'] for p in gen.glsl.plan(d, 3840, 2160, dynamic=True)[0]]
+
+
+# The player's glue around each Restore pass, as its shader file holds it (luxacris.rca.shader.glue
+# and glue_c, through generate()), pinned. The browser's glue (luxacris/web_restore.py: PRELUDE, GLUE,
+# NAMES) is written for exactly this text: loads and stores of the plane in 8-bit-equivalent codes
+# (S8 per bit depth; in the browser, plane codes / 2^(bits-8)), the plane sizes, the strength, and
+# for chroma the guide RCA_GUIDE (the restored luma; in the browser, the luma output plane). The
+# player rounds its stores to fp16 (F16V, mpv's fp16 planes); the browser keeps fp32.
+# A change to any of it fails here.
+REVIEW = ("the player's Restore glue changed (luxacris/rca/shader.py glue, glue_c, generate_nets): "
+          "review the browser glue (luxacris/web_restore.py PRELUDE, GLUE, NAMES), then this pin")
+_F16 = ('#define F16(v) uintBitsToFloat((floatBitsToUint(v) + 0x1000u) & 0xFFFFE000u)\n'
+        '#define F16V(v) vec4(F16((v).x), F16((v).y), F16((v).z), F16((v).w))\n'
+        '#define SIGMA rca_sigma\n')
+PLAYER_GLUE = {
+    'Y': _F16 + ('#define IMG min(ivec2(HOOKED_size), ivec2(rca_w, rca_h))\n'
+                 '#define S8 @S8@\n'
+                 '#define LOADPIX(q) (texelFetch(HOOKED_raw, q, 0).x * HOOKED_mul * S8)\n'
+                 '#define STOREPIX(p, v) imageStore(out_image, p, F16V(vec4((v) / S8)))\n'),
+    'C': _F16 + ('#define IMG min(ivec2(HOOKED_size), (ivec2(rca_w, rca_h) + 1) / 2)\n'
+                 '#define IMGY min(ivec2(RCA_GUIDE_size), ivec2(rca_w, rca_h))\n'
+                 '#define S8 @S8@\n'
+                 '#define LOADC(q) (texelFetch(HOOKED_raw, q, 0).xy * HOOKED_mul * S8)\n'
+                 '#define LOADY(q) (texelFetch(RCA_GUIDE_raw, q, 0).x * RCA_GUIDE_mul * S8)\n'
+                 '#define STOREC(p, v) imageStore(out_image, p, F16V(vec4((v) / S8, 0., 0.)))\n'),
+}
+S8 = {8: '255.0', 10: '255.99609375'}     # 8-bit-equivalent codes per unit of mpv's 8- and 10-bit planes
+
+
+def _hooks(text):
+    """{DESC: hook header lines} of a generated Restore shader, in order."""
+    out = {}
+    for block in text.split('//!HOOK ')[1:]:
+        head = [x for x in block.split('\n') if x.startswith('//!')]
+        out[re.search(r'^//!DESC RCA (.+)$', block, re.M).group(1)] = ['//!HOOK ' + block.split('\n')[0]] + head
+    return out
+
+
+def _restore_glue_drift(gen):
+    """What in the player's Restore shader no longer matches what the browser's glue was written
+    for (the pinned glue, the guide hook, the dispatch grid): [message]."""
+    from luxacris import web_restore
+    try:
+        player = web_restore.player_passes(gen)
+    except web_glsl.Untranslatable as e:
+        return [str(e)]
+    out = []
+    for bits in S8:
+        text = gen.shader.generate(1920, 1080, bits)
+        for plane, name, src in player:
+            glue = PLAYER_GLUE[plane].replace('@S8@', S8[bits])
+            if gen.shader.hookify(glue + src) not in text:
+                out.append(f'{bits}-bit {plane} {name}: {REVIEW}')
+        hooks = _hooks(text)
+        names = [f'{plane} {name}' for plane, name, _ in player]
+        ys = [n for n in names if n.startswith('Y ')]
+        # The chroma net's guide: a copy of the luma plane taken after the luma net (the restored luma).
+        if list(hooks) != ys + ['Y guide'] + names[len(ys):]:
+            out.append(f'{bits}-bit: the hooks are {list(hooks)}: {REVIEW}')
+            continue
+        if hooks['Y guide'][:2] != ['//!HOOK LUMA', '//!DESC RCA Y guide'] or \
+                hooks['Y guide'][3:] != ['//!BIND HOOKED', '//!SAVE RCA_GUIDE', '//!COMPONENTS 1'] or \
+                'vec4 hook() { return HOOKED_texOff(0); }' not in text.split('//!DESC RCA Y guide')[1].split('//!HOOK')[0]:
+            out.append(f'{bits}-bit: the Y guide hook is {hooks["Y guide"]}: {REVIEW}')
+        # The browser's dispatch: ceil(ceil(n / r) / TW) workgroups of TW x TW threads per plane side.
+        tw = gen.glsl.TW
+        for plane, d in web_restore.nets(gen):
+            size = (1920, 1080) if plane == 'Y' else (960, 540)
+            grid = [-(-(-(-n // d['r'])) // tw) for n in size]
+            mine = [n for n in names if n.startswith(plane + ' ')]
+            for i, name in enumerate(mine):
+                last = i == len(mine) - 1
+                want = ([f'//!COMPUTE {tw * d["r"]} {tw * d["r"]} {tw} {tw}'] if last else
+                        [f'//!WIDTH {grid[0]}', f'//!HEIGHT {grid[1]}', f'//!COMPUTE 1 1 {tw} {tw}'])
+                if not set(want) <= set(hooks[name]) or ('RCA_GUIDE' in ' '.join(hooks[name])) != (plane == 'C'):
+                    out.append(f'{bits}-bit {name}: the hook is {hooks[name]}: {REVIEW}')
+    return out
+
+
+def test_the_players_restore_glue_is_what_the_browser_glue_was_written_for():
+    from luxacris import web_restore
+    assert _restore_glue_drift(plugin_shaders.module('restore')) == []
+    # The browser's glue names: the functions of the player's glue for the plane, and the feature maps.
+    for plane, glue in PLAYER_GLUE.items():
+        functions = set(re.findall(r'#define (\w+)\(', glue)) - {'F16', 'F16V'}
+        objects = set(re.findall(r'#define (\w+) ', glue)) - {'S8'}
+        assert functions | {'FA', 'FB'} == set(web_restore.NAMES[plane])
+        assert objects <= set(web_restore.GLUE[plane])
+    declared = set(re.findall(r'\b(?:struct|var(?:<[^>]*>)?|fn)\s+(\w+)', web_restore.PRELUDE))
+    assert declared == set(web_restore.RESERVED) | {n for v in web_restore.NAMES.values() for n in v}
+
+
+def test_the_glue_drift_check_sees_each_change_of_the_players_glue_and_dispatch(monkeypatch):
+    """The changes an earlier check missed: each one fails a routine test."""
+    gen = plugin_shaders.module('restore')
+    shader = gen.shader
+    glue, glue_c, s8, generate_nets, plan = shader.glue, shader.glue_c, shader._s8, shader.generate_nets, gen.glsl.plan
+
+    def clamped(*a, **k):        # the luma store clamps
+        return glue(*a, **k).replace('F16V(vec4((v) / S8))', 'F16V(vec4(clamp((v) / S8, 0., 1.)))')
+
+    def unrestored(cw, ch, w, h, bits, dynamic=False, guide='LUMA'):     # the chroma guide is the input luma
+        return glue_c(cw, ch, w, h, bits, dynamic, 'LUMA')
+
+    def threads(*a, **k):        # another workgroup shape
+        ps, n, c = plan(*a, **k)
+        return [dict(p, threads=(16, 4)) for p in ps], n, c
+
+    def regrid(*a, **k):         # another grid
+        ps, n, c = plan(*a, **k)
+        return [dict(p, groups=(p['groups'][0] * 2, p['groups'][1])) for p in ps], n, c
+
+    def no_guide(*a, **k):       # no guide hook: the chroma net reads LUMA
+        t = generate_nets(*a, **k)
+        return re.sub(r'//!HOOK LUMA\n//!DESC RCA Y guide\n.*?vec4 hook\(\) \{ return HOOKED_texOff\(0\); \}\n', '',
+                      t, flags=re.S).replace('RCA_GUIDE', 'LUMA')
+    for target, name, value in ((shader, 'glue', clamped), (shader, 'glue_c', unrestored),
+                                (shader, '_s8', lambda bits: s8(bits) + ' * 1.01'), (gen.glsl, 'plan', threads),
+                                (gen.glsl, 'plan', regrid), (shader, 'generate_nets', no_guide)):
+        with monkeypatch.context() as patch:
+            patch.setattr(target, name, value)
+            assert _restore_glue_drift(gen), name
+    # A plan the browser does not run also keeps the checked-in script from matching: Restore off.
+    monkeypatch.setattr(gen.glsl, 'plan', threads)
+    assert 'restore' in browser_shaders.stale()
+    assert 'a plan entry with threads' in browser_shaders.untranslated()['restore']
+    monkeypatch.setattr(gen.glsl, 'plan', regrid)
+    assert 'the browser dispatches' in browser_shaders.untranslated()['restore']
+
+
+def test_a_change_to_the_players_restore_glsl_makes_the_browser_script_stale(monkeypatch):
+    """Drift: the checked-in restore.js stops matching as soon as the player's Restore GLSL (its
+    kernels, its weights or its strengths) changes, until it is generated again."""
+    gen = plugin_shaders.module('restore')
+    assert 'restore' not in browser_shaders.stale()
+    with monkeypatch.context() as patch:
+        patch.setattr(gen.glsl, 'OSCALE', gen.glsl.OSCALE * 1.5)
+        assert 'restore' in browser_shaders.stale()
+    load = gen.shader.load_weights
+
+    def nudged(name):
+        d = load(name)
+        d['W'][2][1][0] += 1e-3
+        return d
+    with monkeypatch.context() as patch:
+        patch.setattr(gen.shader, 'load_weights', nudged)
+        assert 'restore' in browser_shaders.stale()
+    monkeypatch.setitem(gen.shader.PRESETS, 'detail', {'sdr': 1.25, 'hdr': 0.4})
+    assert 'restore' in browser_shaders.stale()
+
+
+def test_double_is_apache_imports_no_gpl_code_and_rejects_unknown_glsl():
+    lines = browser_shaders.path('double').read_text(encoding='utf-8').splitlines()
+    assert lines[0] == APACHE
+    assert _imports('web_double') <= {'json', '.web_glsl'}
+    from luxacris import web_double
+    body = ('layout(local_size_x = 8, local_size_y = 8) in;\nvoid main() {\n'
+            '  ivec2 lc = ivec2(gl_LocalInvocationID.xy);\n  vec4 a0 = vec4(0.);\n  a0 = max(a0, vec4(0.));\n}')
+    wgsl = web_double.translate(body)
+    assert 'var lc: vec2i = vec2i(lid.xy);' in wgsl and 'var a0: vec4f = vec4f(0.);' in wgsl
+    for construct in ('  a0 = texture(tex, vec2(0.)).xxxx;', '  dvec4 z = dvec4(0.);', '#extension GL_X : require',
+                      '  while (a0.x > 0.) { a0.x -= 1.; }', '  a0.xy = vec2(1.);'):
+        try:
+            web_double.translate(body.replace('}', construct + '\n}'))
+        except ValueError:
+            continue
+        raise AssertionError(f'translated {construct!r}')
+
+
+def test_sharpen_is_apache_and_imports_no_gpl_code():
+    lines = browser_shaders.path('sharpen').read_text(encoding='utf-8').splitlines()
+    assert lines[0] == APACHE
+    for module in ('web_sharpen', 'sharpen'):
+        source = (ROOT / 'luxacris' / f'{module}.py').read_text(encoding='utf-8')
+        assert source.startswith(f'# {SPDX_TAG} Apache-2.0'), module
+    assert _imports('web_sharpen') <= {'json', 're', '.web_glsl'}
+
+
+def _sharpen_script():
+    text = browser_shaders.path('sharpen').read_text(encoding='utf-8')
+    passes = json.loads(re.search(r'const PASSES = (\{.*?\});\n', text).group(1))
+    m = re.search(r'const BLOCK = (\[.*?\]), UNTRANSLATED = (.*?);\n', text)
+    return passes, json.loads(m.group(1)), json.loads(m.group(2))
+
+
+def test_the_browser_sharpen_is_the_players_sdr_pass_translated(tmp_path):
+    """sharpen.js holds one module per strength of the player's (its STRENGTHS, the popup's
+    choices), each the pass the player writes for an SDR output (shader_file), hooked at OUTPUT,
+    translated by luxacris.web_glsl, dispatched one thread per pixel in the player's blocks."""
+    from luxacris import web_sharpen
+    gen = plugin_shaders.module('sharpen')
+    passes, block, why = _sharpen_script()
+    assert why is None
+    assert list(passes) == list(gen.STRENGTHS)
+    assert block == [gen.BLOCK, gen.BLOCK]
+    for strength, module in passes.items():
+        src, size = web_sharpen.player_pass(gen, strength)
+        shipped = gen.shader_file(strength, 'sdr', tmp_path).read_text(encoding='utf-8')
+        assert '//!HOOK OUTPUT\n' in shipped
+        layout = f'layout(local_size_x = {gen.BLOCK}, local_size_y = {gen.BLOCK}) in;\n'
+        assert src == layout + shipped.replace('void hook()', 'void main()'), strength
+        assert size == (gen.BLOCK, gen.BLOCK)
+        assert module == web_sharpen.PRELUDE + web_glsl.translate(src, web_sharpen.GLUE, web_sharpen.NAMES,
+                                                                  web_sharpen.RESERVED), strength
+    # The strengths' passes differ (each its amount), and the glue names nothing the prelude lacks.
+    assert len(set(passes.values())) == len(passes)
+    declared = set(re.findall(r'\b(?:struct|var(?:<[^>]*>)?|fn)\s+(\w+)', web_sharpen.PRELUDE))
+    assert declared == set(web_sharpen.RESERVED) | set(web_sharpen.NAMES)
+
+
+def test_a_change_to_the_players_sharpen_makes_the_browser_script_stale(monkeypatch):
+    """Drift: the checked-in sharpen.js stops matching as soon as the player's Sharpen (its pass,
+    a strength's parameters, its SDR thresholds) changes, until it is generated again."""
+    gen = plugin_shaders.module('sharpen')
+    assert 'sharpen' not in browser_shaders.stale()
+    for target, name, value in ((gen.PRESETS, 'medium', dict(gen.PRESETS['medium'], amount=2.5)),
+                                (gen.UNITS, 'sdr', 2.0 / 255.0)):
+        with monkeypatch.context() as patch:
+            patch.setitem(target, name, value)
+            assert 'sharpen' in browser_shaders.stale(), name
+    with monkeypatch.context() as patch:
+        patch.setattr(gen, '_BODY', gen._BODY.replace('(1.0 / 16.0)', '(1.0 / 15.0)'))
+        assert 'sharpen' in browser_shaders.stale()
+
+
+def test_a_sharpen_pass_the_browser_glue_does_not_hold_keeps_sharpen_off(monkeypatch):
+    """A pass the browser's glue was not written for, or one web_glsl cannot translate, gives a
+    script without passes that keeps Sharpen off and says why (logic.js OFF 'not-translated')."""
+    from luxacris import web_sharpen
+    gen = plugin_shaders.module('sharpen')
+    generate = gen.generate
+    cases = {
+        'binds HOOKED, LUMA': ('//!BIND HOOKED\n', '//!BIND HOOKED\n//!BIND LUMA\n'),
+        # mpv reads a directive after leading blanks too.
+        'the directive //!OFFSET': ('//!BIND HOOKED\n', '//!BIND HOOKED\n\t//!OFFSET 1 1\n'),
+        # A level hidden behind a macro is read as the translation reads it, expanded.
+        'a texelFetch of a level other than 0 ': ('return texelFetch(HOOKED_raw, q, 0)',
+                                                  'return TF(HOOKED_raw, q, 1)'),
+        # Directives that change what the pass means in mpv: when it runs, where it writes, its size.
+        'the directive //!WHEN': ('//!BIND HOOKED\n', '//!BIND HOOKED\n//!WHEN OUTPUT.w 1920 >\n'),
+        'the directive //!SAVE': ('//!BIND HOOKED\n', '//!BIND HOOKED\n//!SAVE SHARP\n'),
+        'the directive //!HEIGHT, //!WIDTH': ('//!BIND HOOKED\n',
+                                              '//!BIND HOOKED\n//!WIDTH HOOKED.w 2 *\n//!HEIGHT HOOKED.h 2 *\n'),
+        'hooks MAIN, not OUTPUT alone': ('//!HOOK OUTPUT', '//!HOOK MAIN'),
+        'hooks OUTPUT, MAIN, not OUTPUT alone': ('//!HOOK OUTPUT', '//!HOOK OUTPUT\n//!HOOK MAIN'),
+        'a texelFetch of a level other than 0': ('return texelFetch(HOOKED_raw, q, 0)',
+                                                 'return texelFetch(HOOKED_raw, q, 1)'),
+        'one thread per pixel': (f'//!COMPUTE {gen.BLOCK} {gen.BLOCK} {gen.BLOCK} {gen.BLOCK}',
+                                 f'//!COMPUTE {2 * gen.BLOCK} {2 * gen.BLOCK} {gen.BLOCK} {gen.BLOCK}'),
+        'reads': ('return texelFetch(HOOKED_raw, q, 0)', 'return texelFetch(LUMA_raw, q, 0)'),
+        'an image access': ('imageStore(out_image, p,', 'imageStore(other_image, p,'),
+        'no single void hook()': ('void hook()', 'vec4 hook()'),
+        'Sharpen low: ': ('float c = T(0, 0);\n', 'float c = T(0, 0);\n    while (c > 2.0) { c -= 1.0; }\n'),
+    }
+    for why, (old, new) in cases.items():
+        def changed(*a, old=old, new=new, **k):
+            text = generate(*a, **k)
+            assert old in text, old
+            text = text.replace(old, new)
+            return text.replace('void hook()', '#define TF texelFetch\nvoid hook()') if 'TF(' in new else text
+        with monkeypatch.context() as patch:
+            patch.setattr(gen, 'generate', changed)
+            assert why.strip() in browser_shaders.untranslated()['sharpen'], why
+            assert 'sharpen' in browser_shaders.stale()
+            text = web_sharpen.script(gen)
+            assert 'const PASSES = {};' in text
+            assert json.loads(re.search(r'UNTRANSLATED = (.*?);\n', text).group(1)) == web_sharpen.untranslated(gen)
+    logic = (ROOT / 'edge-extension' / 'processing' / 'logic.js').read_text(encoding='utf-8')
+    assert "'not-translated': 'Off · " in logic
+    assert "return UNTRANSLATED ? 'not-translated' : null;" in web_sharpen.HOST
+
+
+# The generated names are neutral (docs/dev/names.md, Shader pass names; docs/dev/browser-processing.md): every
+# name in the script and its generator is a short token or one of the words below. They are WGSL
+# keywords, types and builtins; JavaScript and WebGPU names; the stage interface the chain calls
+# (create, encode, destroy, presets, warm) and the plane fields it passes; the preset names; and
+# the licence header. A script's own name that is none of these must be a short token.
+_TOKEN = re.compile(r'[A-Za-z]{1,2}\d*(_\d+)?|[A-Za-z]{1,3}\d+(_\d+)?|_[A-Za-z]{1,2}\d*')
+_WGSL_WORDS = set('''
+    abs all any array builtin ceil clamp compute const continue dot else floor for fn group if let
+    local_invocation_id local_invocation_index max min private read read_write return select sqrt
+    storage struct uniform var vec2f vec2i vec3u vec4f vec4i workgroup workgroupBarrier workgroup_id
+    workgroup_size
+'''.split())
+_JS_WORDS = set('''
+    ArrayBuffer Float32Array Int32Array Map Math Object Promise WeakMap async await clear const
+    forEach fromEntries function get globalThis keys map new push set slice then
+    COMPUTE COPY_DST GPUBufferUsage GPUShaderStage STORAGE UNIFORM bindGroupLayouts binding buffer
+    code createBindGroup createBindGroupLayout createBuffer createComputePipelineAsync
+    createPipelineLayout createShaderModule device dispatchWorkgroups entries entryPoint layout
+    module pass pipelineLayout queue resource setBindGroup setPipeline size type usage visibility
+    writeBuffer
+'''.split())
+_INTERFACE_WORDS = set('''
+    LuxAcrisDeband create encode destroy presets warm components height width index label preset
+    bits quality compressed PRESETS WGSL bufA bufB
+    SPDX License Identifier GPL later only Copyright The Lux Acris authors
+'''.split())
+_SCRIPT_WORDS = _WGSL_WORDS | _JS_WORDS | _INTERFACE_WORDS
+# The generator's own Python names, and the player generator's attributes it reads (kernels, TOP,
+# STOP, shader.resolve, shader.preset_params, PRESETS).
+_GENERATOR_WORDS = set('''
+    BITS HEADER HOST PRESETS STOP TOP _entry append bits dumps float gen host join json kernels load
+    name names out preset preset_params presets range replace resolve script shader sizes str sub
+    wgsl
+'''.split())
+
+
+def test_deband_names_are_neutral_tokens():
+    text = browser_shaders.path('deband').read_text(encoding='utf-8')
+    names = set(re.findall(r'\b[A-Za-z_][A-Za-z0-9_]*\b', text))
+    assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in _SCRIPT_WORDS) == []
+    source = (ROOT / 'luxacris' / 'web_deband.py').read_text(encoding='utf-8')
+    tree = ast.parse(source)
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        elif isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+        elif isinstance(node, ast.keyword) and node.arg:
+            names.add(node.arg)
+    assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in _GENERATOR_WORDS) == []
+    # The generator's comments are its licence and lint markers; only the module and its two entry
+    # points carry a docstring.
+    comments = [t.string for t in tokenize.generate_tokens(io.StringIO(source).readline)
+                if t.type == tokenize.COMMENT]
+    assert comments[:2] == ['# ' + GPL[3:], '# Copyright 2026 The Lux Acris authors']
+    assert set(comments[2:]) <= {'# noqa: E731'}
+    documented = {getattr(n, 'name', '<module>') for n in ast.walk(tree)
+                  if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(n)}
+    assert documented == {'<module>', 'presets', 'script'}

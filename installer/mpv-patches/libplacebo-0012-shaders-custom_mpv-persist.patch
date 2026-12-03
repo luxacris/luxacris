@@ -1,0 +1,311 @@
+--- a/src/shaders/custom_mpv.c
++++ b/src/shaders/custom_mpv.c
+@@ -67,6 +67,11 @@
+     pl_str bind_tex[SHADER_MAX_BINDS];
+     pl_str save_tex;
+ 
++    // `//!PERSIST`: the pass's output is kept across frames, and passes may
++    // bind the previous frame's as `<persist_name>_PREV`
++    bool persist;
++    pl_str persist_name;
++
+     // Shader body itself + metadata
+     pl_str pass_body;
+     float offset[2];
+@@ -214,6 +219,15 @@
+             continue;
+         }
+ 
++        if (pl_str_eatstart0(&line, "PERSIST")) {
++            if (pl_str_strip(line).len) {
++                pl_err(log, "PERSIST takes no arguments!");
++                return false;
++            }
++            out->persist = true;
++            continue;
++        }
++
+         if (pl_str_eatstart0(&line, "OFFSET")) {
+             line = pl_str_strip(line);
+             if (pl_str_equals0(line, "ALIGN")) {
+@@ -299,6 +313,21 @@
+     if (hook_idx == 0)
+         pl_warn(log, "Pass has no hooked textures (will be ignored)!");
+ 
++    // A kept output has one name: the one it is saved as, else the one
++    // stage it replaces
++    if (out->persist) {
++        if (out->save_tex.len) {
++            out->persist_name = out->save_tex;
++        } else if (hook_idx == 1) {
++            out->persist_name = out->hook_tex[0];
++            if (pl_str_equals0(out->persist_name, "MAIN"))
++                out->persist_name = pl_str0("MAINPRESUB");
++        } else {
++            pl_err(log, "A PERSIST pass hooks one texture, or saves to a name!");
++            return false;
++        }
++    }
++
+     return true;
+ }
+ 
+@@ -936,8 +965,80 @@
+     // State for PRNG/frame count
+     int frame_count;
+     uint64_t prng_state[4];
++
++    // Outputs kept across frames (`//!PERSIST`), one per name
++    PL_ARRAY(struct persist_tex) persist;
++};
++
++// A pass's output kept across frames: the outputs for the two newest frames
++// it ran on (`last` the newer), each with that frame's identity
++struct persist_tex {
++    pl_str name;
++    pl_tex tex[2];
++    struct pass_tex meta[2];
++    uint64_t frame[2];
++    bool have[2];
++    int last;
+ };
+ 
++// The frame's identity in its signature: mpv marks OSD changes in the top 16
++// bits, the frame queue numbers frames in the rest
++static inline uint64_t frame_identity(uint64_t signature)
++{
++    return signature & ((UINT64_C(1) << 48) - 1);
++}
++
++static struct persist_tex *find_persist(struct hook_priv *p, pl_str name)
++{
++    if (pl_str_equals0(name, "MAIN"))
++        name = pl_str0("MAINPRESUB");
++    for (int i = 0; i < p->persist.num; i++) {
++        if (pl_str_equals(p->persist.elem[i].name, name))
++            return &p->persist.elem[i];
++    }
++    return NULL;
++}
++
++// The slot that holds the previous frame's output for frame `id`: for a frame
++// the pass has already run on (a redraw), the one before its newest output;
++// else its newest
++static inline int persist_prev_slot(const struct persist_tex *pe, uint64_t id)
++{
++    bool again = pe->have[pe->last] && pe->frame[pe->last] == id;
++    return again ? !pe->last : pe->last;
++}
++
++// While a slot holds no output, its texture stands in (a pass may not bind
++// one texture twice, so never the hooked one): made at the hooked texture's
++// size and format, and cleared to zero, when the slot has none yet
++static bool persist_stand_in(struct hook_priv *p, struct persist_tex *pe,
++                             int slot, const struct pass_tex *hooked)
++{
++    if (pe->tex[slot])
++        return true;
++
++    const struct pl_tex_params *hp = &hooked->tex->params;
++    pl_fmt fmt = hp->format;
++    bool ok = pl_tex_recreate(p->gpu, &pe->tex[slot], pl_tex_params(
++        .w          = hp->w,
++        .h          = hp->h,
++        .format     = fmt,
++        .sampleable = true,
++        .renderable = fmt->caps & PL_FMT_CAP_RENDERABLE,
++        .storable   = fmt->caps & PL_FMT_CAP_STORABLE,
++        .blit_dst   = fmt->caps & PL_FMT_CAP_BLITTABLE,
++        .debug_tag  = PL_DEBUG_TAG,
++    ));
++    if (!ok) {
++        PL_ERR(p, "Failed creating the texture kept by a PERSIST pass");
++        return false;
++    }
++
++    if (pe->tex[slot]->params.blit_dst)
++        pl_tex_clear(p->gpu, pe->tex[slot], (float[4]) {0});
++    return true;
++}
++
+ static void hook_reset(void *priv)
+ {
+     struct hook_priv *p = priv;
+@@ -1349,6 +1450,38 @@
+                 }
+             }
+ 
++            // The previous frame's output of a PERSIST pass: `<name>_PREV`,
++            // with `<name>_PREV_valid` 1 when it is the output for the frame
++            // just before this one (else 0: the first frame, after a seek or
++            // a dropped frame, or before the pass has run; the texture is
++            // then a stand-in)
++            pl_str base = texname;
++            struct persist_tex *pe = NULL;
++            if (pl_str_eatend0(&base, "_PREV"))
++                pe = find_persist(p, base);
++            if (pe) {
++                const uint64_t id = frame_identity(params->signature);
++                const int slot = persist_prev_slot(pe, id);
++                int valid = pe->have[slot] && pe->frame[slot] + 1 == id;
++                struct pass_tex ptex = ctx.hooked;
++                if (pe->have[slot]) {
++                    ptex = pe->meta[slot];
++                } else if (!persist_stand_in(p, pe, slot, &ctx.hooked)) {
++                    goto error;
++                }
++                ptex.tex = pe->tex[slot];
++                pl_rect2df rect = { 0, 0, ptex.tex->params.w, ptex.tex->params.h };
++                if (!bind_pass_tex(sh, texname, &ptex, &rect, false, false))
++                    goto error;
++                GLSLH("#define %.*s_valid "$" \n", PL_STR_FMT(texname),
++                      sh_var(sh, (struct pl_shader_var) {
++                          .var = pl_var_int("prev_valid"),
++                          .data = &valid,
++                          .dynamic = true,
++                }));
++                goto next_bind;
++            }
++
+             // If none of the above matched, this is an unknown texture name,
+             // so silently ignore this pass to match the mpv behavior
+             PL_TRACE(p, "Skipping hook due to no texture named '%.*s'.",
+@@ -1501,6 +1634,46 @@
+             goto error;
+         }
+ 
++        // A PERSIST pass renders into its own texture of the same kind: for a
++        // new frame the slot not bound as the previous frame's, for a frame it
++        // ran on before the one it made then
++        struct persist_tex *pe = hook->persist ? find_persist(p, hook->persist_name) : NULL;
++        const uint64_t frame_id = frame_identity(params->signature);
++        int pslot = 0;
++        if (pe) {
++            pslot = !persist_prev_slot(pe, frame_id);
++            // A redraw at another size or format than the output it made for
++            // this frame (a screenshot at its own size) renders into the
++            // pool's texture: the kept outputs stay as they are
++            const pl_tex kept = pe->tex[pslot];
++            const bool again = pe->have[pe->last] && pe->frame[pe->last] == frame_id;
++            if (again && kept && (kept->params.w != out_w || kept->params.h != out_h ||
++                                  kept->params.format != fbo->params.format))
++            {
++                pe = NULL;
++            }
++        }
++        if (pe) {
++            const struct pl_tex_params *fp = &fbo->params;
++            bool ok = pl_tex_recreate(p->gpu, &pe->tex[pslot], pl_tex_params(
++                .w          = out_w,
++                .h          = out_h,
++                .format     = fp->format,
++                .sampleable = true,
++                .renderable = fp->renderable,
++                .storable   = fp->storable,
++                .blit_src   = fp->blit_src,
++                .blit_dst   = fp->blit_dst,
++                .debug_tag  = PL_DEBUG_TAG,
++            ));
++            if (!ok) {
++                PL_ERR(p, "Failed creating the texture kept by a PERSIST pass");
++                goto error;
++            }
++            pe->have[pslot] = false;
++            fbo = pe->tex[pslot];
++        }
++
+         bool ok;
+         if (hook->is_compute) {
+ 
+@@ -1591,6 +1764,13 @@
+ 
+         save_pass_tex(p, ptex);
+ 
++        if (pe) {
++            pe->meta[pslot] = ptex;
++            pe->frame[pslot] = frame_id;
++            pe->have[pslot] = true;
++            pe->last = pslot;
++        }
++
+         // Update the result object, unless we saved to a different name
+         if (pl_str_equals(ptex.name, stage)) {
+             ctx.hooked = ptex;
+@@ -1699,6 +1879,18 @@
+             .hook = h,
+         };
+ 
++        if (h.persist) {
++            if (find_persist(p, h.persist_name)) {
++                PL_ERR(gpu, "Two PERSIST passes keep '%.*s'", PL_STR_FMT(h.persist_name));
++                goto error;
++            }
++            PL_INFO(gpu, "Keeping '%.*s' across frames (bound as '%.*s_PREV')",
++                    PL_STR_FMT(h.persist_name), PL_STR_FMT(h.persist_name));
++            PL_ARRAY_APPEND(hook, p->persist, (struct persist_tex) {
++                .name = h.persist_name,
++            });
++        }
++
+         for (int i = 0; i < PL_ARRAY_SIZE(h.hook_tex); i++)
+             pass.exec_stages |= mp_stage_to_pl(h.hook_tex[i]);
+         for (int i = 0; i < PL_ARRAY_SIZE(h.bind_tex); i++) {
+@@ -1785,6 +1977,11 @@
+         }
+     }
+ 
++    for (int i = 0; i < p->persist.num; i++) {
++        pl_tex_destroy(p->gpu, &p->persist.elem[i].tex[0]);
++        pl_tex_destroy(p->gpu, &p->persist.elem[i].tex[1]);
++    }
++
+     pl_shader_free(&p->trc_helper);
+     pl_free((void *) hook);
+     *hookp = NULL;
+--- a/docs/custom-shaders.md
++++ b/docs/custom-shaders.md
+@@ -278,6 +278,44 @@
+ //!COMPONENTS 1
+ ```
+ 
++### `PERSIST`
++
++This directive keeps the pass's output across frames. Any pass (this one
++included) may then bind the output this pass made for the previous frame, as
++`<name>_PREV`, where `<name>` is the texture the pass saves to (`SAVE`), else
++the one texture it hooks (`MAIN` is kept as `MAINPRESUB`). One pass per name
++may be kept.
++
++`<name>_PREV_valid` is 1 when the bound texture is the output for the frame
++just before this one, by the frame signature (`pl_hook_params.signature`, so
++the API user must give one, as `pl_queue` does), and 0 otherwise: on the first
++frame, after the pass did not run for a frame, after the frame numbering
++restarted (a seek; signatures from before and after a restart must differ,
++as mpv's do), or before the pass ran at all. When it is 0, the bound texture is only
++a stand-in (zero at first, later an older output) and should not be read as
++the previous frame. When a frame is rendered again (a redraw), `<name>_PREV`
++stays the output for the frame before it, so rendering a frame twice gives
++the same result; a redraw at another size or format than the output kept for
++that frame (a screenshot at its own size) leaves the kept outputs as they
++are. The pass's own output is kept at the size and format it is
++rendered in; `<name>_PREV_size` gives its size.
++
++For example, a pass that counts the frames shown in a row (in its blue
++channel, in steps of 1/32):
++
++``` glsl linenums="1"
++//!HOOK OUTPUT
++//!BIND HOOKED
++//!BIND OUTPUT_PREV
++//!PERSIST
++vec4 hook() {
++    float count = OUTPUT_PREV_valid != 0 ? OUTPUT_PREV_tex(OUTPUT_PREV_pos).b : 0.0;
++    vec4 color = HOOKED_tex(HOOKED_pos);
++    color.b = count + 1.0 / 32.0;
++    return color;
++}
++```
++
+ ### `COMPUTE <bw> <bh> [<tw> <th>]`
+ 
+ This directive specifies that the shader should be treated as a compute

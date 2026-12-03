@@ -1,0 +1,1650 @@
+{
+ "post": {
+  "title": "Post-processing",
+  "parent": "main",
+  "rows": [
+   {
+    "kind": "link",
+    "title": "Preset",
+    "value": "Defaults · changed",
+    "page": "presets",
+    "tip": "The preset in effect: a set of picture choices, chosen here or by a selection rule for the video. A change you make is kept as a change of the preset (· changed) until you save it to the preset or go back to the preset."
+   },
+   {
+    "kind": "link",
+    "title": "Deinterlacing",
+    "value": "Auto",
+    "page": "deinterlace",
+    "tip": "Auto deinterlaces frames marked interlaced (DVDs, 1080i Blu-rays and TV recordings); progressive video is left alone, and so is a local file whose frames are marked interlaced while its picture is progressive (checked when it starts playing). Off shows interlaced video combed."
+   },
+   {
+    "kind": "toggle",
+    "title": "Noise reduction",
+    "value": "Denoise · keeps grain",
+    "change": {
+     "denoise": true
+    },
+    "page": "denoise",
+    "tip": "Denoise reduces video noise and adapts to each video by itself. Keeps grain: takes out camera noise, keeps the character of film grain and leaves clean video nearly untouched. Removes grain: takes out much of the film grain and heavy noise, and softens fine texture and moving detail. Temporal, for either, makes the picture steadier and adds no delay. With a Dolby Vision full enhancement layer it runs on the picture with the layer added, without Temporal. Not applied to Dolby Vision profile 7 whose enhancement layer could not be identified, 4:4:4 and RGB video, 4:2:2 video decoded by the GPU, video deeper than 12 bits or pictures smaller than 16×16."
+   },
+   {
+    "kind": "toggle",
+    "title": "Artifact removal",
+    "value": "Auto · off",
+    "checked": true,
+    "change": {
+     "artifacts": false
+    },
+    "page": "artifacts",
+    "tip": "Restore cleans up blocking, ringing and mosquito noise in compressed video. Auto picks per video from its codec, bitrate and release name and leaves good sources alone. Not applied where a Dolby Vision full enhancement layer is added or could not be identified, nor to 4:4:4 and RGB video; 4:2:2 restores luma only."
+   },
+   {
+    "kind": "toggle",
+    "title": "Debanding",
+    "value": "mpv built-in",
+    "checked": true,
+    "change": {
+     "deband": false
+    },
+    "page": "deband",
+    "tip": "Deband smooths banding in gradients such as skies and dark walls. Auto picks a preset, or none, from the source's quality. Where the Deband shader cannot run (4:4:4, RGB, or a Dolby Vision full enhancement layer added or not identified) debanding is off; no other debander is substituted."
+   },
+   {
+    "kind": "toggle",
+    "title": "Rescale",
+    "value": "On",
+    "checked": true,
+    "change": {
+     "rescale": false
+    },
+    "page": "pipeline",
+    "tip": "Scales the picture to the window. By default: shown smaller, Downscale; enlarged up to 1.6×, Upscale; enlarged more, Double to twice the size, then Downscale to the window up to 2× or Upscale beyond. Where this GPU is too slow for Double, Fit to this GPU puts Upscale in its place and the row says so. Double does not run where a Dolby Vision full enhancement layer is added or could not be identified. Off scales plainly, as Compare original shows it. The arrow opens the Rescale pipeline: where Double starts, the scaler below and from 1×, the chroma upscaler and the Double model."
+   },
+   {
+    "kind": "toggle",
+    "title": "Motion",
+    "value": "Smooth · 60 fps (120 fps too slow on this GPU)",
+    "checked": true,
+    "change": {
+     "motion": "Off"
+    },
+    "page": "motion",
+    "tip": "Motion makes movement smoother when the display is faster than the video. Remove judder shows every frame for the same time (24 fps on a 60 Hz display) and keeps the film look; Partial makes motion smoother part of the way; Smooth makes it fully smooth. Scene cuts stay cuts. Sound and subtitles follow one frame later. Off by default."
+   },
+   {
+    "kind": "toggle",
+    "title": "Sharpening",
+    "value": "Auto · off",
+    "checked": true,
+    "change": {
+     "sharpen": false
+    },
+    "page": "sharpen",
+    "tip": "Sharpen crisps edges and detail at the screen's resolution without halos, leaving flat areas, grain and compression noise alone. Auto sharpens streams, and a local file where it measured that Sharpen helps its kind of source (compressed, or a high-quality SDR one enlarged about 2×). PQ video (HDR10, Dolby Vision) on an HDR output gets a lighter amount of its own (HDR amount)."
+   },
+   {
+    "kind": "link",
+    "title": "Dithering",
+    "value": "Auto · …",
+    "page": "dither",
+    "tip": "How the picture is reduced to the display's bit depth. Auto: error diffusion (the Dither shader) for video up to 30 fps on 8-bit output, and on 10-bit output where mpv's output stages are 32-bit float, up to 60 pictures a second; otherwise temporal blue noise."
+   },
+   {
+    "kind": "link",
+    "title": "Fit to this GPU",
+    "value": "Auto",
+    "page": "gpufit",
+    "tip": "Auto steps down only when frames would drop on this GPU, giving up the least that is enough: first blue noise in place of error diffusion at 10 bits, then Spline36 in place of Chroma, Denoise without Temporal, Restore luma only, Restore off, Double Movie in place of Double Max, Double Stream in place of Double Movie, Upscale in place of Double, Mitchell in place of Downscale, and last Sharpen off and mpv built-in in place of Deband. Each step is shown in its row and in the I overlay, and remembered for this GPU and driver, and on battery or energy saver for that power source. Keep my choices never steps down; frames may then drop, and this row says so."
+   },
+   {
+    "kind": "link",
+    "title": "Your shaders",
+    "value": "None",
+    "page": "shaders",
+    "tip": "mpv shaders of your own: each runs where you place it (Source, in place of Double, after scaling, or on the output), after a check on this GPU. One that cannot run stays off and says why."
+   },
+   {
+    "kind": "compare",
+    "title": "Compare original",
+    "value": "B",
+    "tip": "Shows the original picture with every effect off. Turn it off again to bring them back."
+   }
+  ]
+ },
+ "deinterlace": {
+  "title": "Deinterlacing",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "checked": true,
+    "change": {
+     "deinterlace": "Auto"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Off",
+    "change": {
+     "deinterlace": "Off"
+    }
+   }
+  ]
+ },
+ "denoise": {
+  "title": "Noise reduction",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Denoise · keeps grain",
+    "checked": true,
+    "change": {
+     "denoise": true,
+     "denoiser": "Denoise · keeps grain"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Denoise · removes grain",
+    "change": {
+     "denoise": true,
+     "denoiser": "Denoise · removes grain"
+    }
+   },
+   {
+    "kind": "toggle",
+    "title": "Temporal",
+    "value": "Off",
+    "change": {
+     "denoiseTemporal": true
+    },
+    "tip": "Temporal makes the picture steadier and a little cleaner at either level, moving areas and scene cuts included. It adds no delay. It does not run with a Dolby Vision full enhancement layer, nor on a GPU with too little video memory for it."
+   },
+   {
+    "kind": "section",
+    "text": "Off: nothing runs. Turned on, it uses Denoise · keeps grain."
+   }
+  ]
+ },
+ "artifacts": {
+  "title": "Artifact removal",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "value": "off",
+    "checked": true,
+    "change": {
+     "artifacts": true,
+     "restorer": "Auto"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Restore · compressed video",
+    "change": {
+     "artifacts": true,
+     "restorer": "Restore · compressed video"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Restore · detail-preserving",
+    "change": {
+     "artifacts": true,
+     "restorer": "Restore · detail-preserving"
+    }
+   },
+   {
+    "kind": "section",
+    "text": "Artifact removal off · no video"
+   }
+  ]
+ },
+ "deband": {
+  "title": "Debanding",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "change": {
+     "deband": true,
+     "debander": "Auto"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Deband · compressed video",
+    "change": {
+     "deband": true,
+     "debander": "Deband · compressed video"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Deband · detail-preserving",
+    "change": {
+     "deband": true,
+     "debander": "Deband · detail-preserving"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "mpv built-in",
+    "checked": true,
+    "change": {
+     "deband": true,
+     "debander": "mpv built-in"
+    }
+   },
+   {
+    "kind": "section",
+    "text": "mpv strength"
+   },
+   {
+    "kind": "choice",
+    "title": "Mild",
+    "change": {
+     "deband": true,
+     "debandStrength": "Mild"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Balanced",
+    "checked": true,
+    "change": {
+     "deband": true,
+     "debandStrength": "Balanced"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Strong",
+    "change": {
+     "deband": true,
+     "debandStrength": "Strong"
+    }
+   },
+   {
+    "kind": "section",
+    "text": "mpv deband"
+   }
+  ]
+ },
+ "motion": {
+  "title": "Motion",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "change": {
+     "motion": "Auto"
+    },
+    "tip": "Auto gives Off in this player. In the Local Player it gives Remove judder where the display has no mode at the video's rate or a whole multiple of it."
+   },
+   {
+    "kind": "choice",
+    "title": "Remove judder",
+    "value": "Not needed",
+    "change": {
+     "motion": "Remove judder"
+    },
+    "tip": "Not needed: every frame is already shown for the same time",
+    "enabled": false
+   },
+   {
+    "kind": "choice",
+    "title": "Partial",
+    "change": {
+     "motion": "Partial"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Smooth",
+    "checked": true,
+    "change": {
+     "motion": "Smooth"
+    }
+   },
+   {
+    "kind": "slider",
+    "title": "Pictures per second",
+    "value": "60 fps · 2.5×",
+    "tip": "How many pictures a second Partial and Smooth show: steps that divide the display's rate, at least 1.5 times the video's. Fewer take less of the GPU.",
+    "steps": [
+     {
+      "label": "40",
+      "title": "40 fps · 1.7×",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "motionRate": 40.0
+      }
+     },
+     {
+      "label": "60",
+      "title": "60 fps · 2.5×",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "motionRate": 60.0
+      }
+     },
+     {
+      "label": "120",
+      "title": "120 fps · 5×",
+      "checked": true,
+      "enabled": false,
+      "tip": "Too slow on this GPU at this size",
+      "change": {
+       "motionRate": 120.0
+      }
+     }
+    ]
+   },
+   {
+    "kind": "section",
+    "text": "Each video takes the highest step up to your choice (up to the display's rate); fewer pictures a second take less of the GPU."
+   },
+   {
+    "kind": "section",
+    "text": "Smooth · 60 fps · 2.5× · 23.976 fps on 120 Hz (120 fps too slow on this GPU)"
+   },
+   {
+    "kind": "section",
+    "text": "Motion makes movement smoother when the display is faster than the video. Remove judder shows every frame for the same time (24 fps on a 60 Hz display) and keeps the film look; Partial makes motion smoother part of the way; Smooth makes it fully smooth. Scene cuts stay cuts. Sound and subtitles follow one frame later. Off by default."
+   }
+  ]
+ },
+ "sharpen": {
+  "title": "Sharpening",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "value": "off",
+    "checked": true,
+    "change": {
+     "sharpen": true,
+     "sharpener": "Auto"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Low",
+    "change": {
+     "sharpen": true,
+     "sharpener": "Low"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Medium",
+    "change": {
+     "sharpen": true,
+     "sharpener": "Medium"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "High",
+    "change": {
+     "sharpen": true,
+     "sharpener": "High"
+    }
+   },
+   {
+    "kind": "section",
+    "text": "Sharpening off · auto · source quality not known, left as mastered"
+   }
+  ]
+ },
+ "dither": {
+  "title": "Dithering",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "value": "…",
+    "checked": true,
+    "change": {
+     "dither": "Auto"
+    },
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Error diffusion",
+    "change": {
+     "dither": "Error diffusion"
+    },
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Blue noise · temporal",
+    "change": {
+     "dither": "Blue noise · temporal"
+    },
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Blue noise · static",
+    "change": {
+     "dither": "Blue noise · static"
+    },
+    "stay": true
+   },
+   {
+    "kind": "section",
+    "text": "libplacebo temporal blue noise · output depth unknown"
+   }
+  ]
+ },
+ "gpufit": {
+  "title": "Fit to this GPU",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "value": "steps down when frames would drop",
+    "checked": true,
+    "change": {
+     "gpuFit": "Auto"
+    },
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Keep my choices",
+    "value": "frames may drop",
+    "change": {
+     "gpuFit": "Keep my choices"
+    },
+    "stay": true
+   }
+  ]
+ },
+ "shaders": {
+  "title": "Your shaders",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "section",
+    "text": "No shaders of your own"
+   },
+   {
+    "kind": "section",
+    "text": "Add, order and place them in the desktop player: Post-processing ▸ Your shaders."
+   }
+  ]
+ },
+ "pipeline": {
+  "title": "Rescale pipeline",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "bands",
+    "bands": [
+     {
+      "high": 1.0,
+      "title": "Below 1×",
+      "chain": "Downscale"
+     },
+     {
+      "high": 1.6,
+      "title": "1× to 1.6×",
+      "chain": "Upscale"
+     },
+     {
+      "high": 2.0,
+      "title": "1.6× to 2×",
+      "chain": "Double → Downscale"
+     },
+     {
+      "high": null,
+      "title": "Above 2×",
+      "chain": "Double → Upscale"
+     }
+    ],
+    "current": null
+   },
+   {
+    "kind": "status",
+    "text": "This video: size not known yet"
+   },
+   {
+    "kind": "section",
+    "text": "Bands"
+   },
+   {
+    "kind": "slider",
+    "title": "Double from",
+    "value": "1.6×",
+    "steps": [
+     {
+      "label": "1.2",
+      "title": "1.2×",
+      "change": {
+       "rescaleDoubleFrom": 1.2
+      }
+     },
+     {
+      "label": "1.4",
+      "title": "1.4×",
+      "change": {
+       "rescaleDoubleFrom": 1.4
+      }
+     },
+     {
+      "label": "1.6",
+      "title": "1.6×",
+      "change": {
+       "rescaleDoubleFrom": 1.6
+      },
+      "checked": true,
+      "tip": "Default"
+     },
+     {
+      "label": "1.8",
+      "title": "1.8×",
+      "change": {
+       "rescaleDoubleFrom": 1.8
+      }
+     },
+     {
+      "label": "2",
+      "title": "2×",
+      "change": {
+       "rescaleDoubleFrom": 2.0
+      }
+     },
+     {
+      "label": "2.5",
+      "title": "2.5×",
+      "change": {
+       "rescaleDoubleFrom": 2.5
+      }
+     },
+     {
+      "label": "3",
+      "title": "3×",
+      "change": {
+       "rescaleDoubleFrom": 3.0
+      }
+     },
+     {
+      "label": "Off",
+      "title": "Off",
+      "change": {
+       "rescaleDoubleFrom": null
+      }
+     }
+    ]
+   },
+   {
+    "kind": "link",
+    "title": "Below 1×",
+    "value": "Downscale",
+    "page": "pipeline_shrink"
+   },
+   {
+    "kind": "link",
+    "title": "1× to 1.6×",
+    "value": "Upscale",
+    "page": "pipeline_enlarge"
+   },
+   {
+    "kind": "section",
+    "text": "1.6× to 2×: Double → Downscale"
+   },
+   {
+    "kind": "section",
+    "text": "Above 2×: Double → Upscale"
+   },
+   {
+    "kind": "section",
+    "text": "2× is Double's own factor: below it the doubled picture is shrunk to the window, above it enlarged"
+   },
+   {
+    "kind": "section",
+    "text": "Chroma and Double"
+   },
+   {
+    "kind": "link",
+    "title": "Chroma upscaler",
+    "value": "Chroma",
+    "page": "pipeline_chroma"
+   },
+   {
+    "kind": "link",
+    "title": "Double model",
+    "value": "Double Movie",
+    "page": "pipeline_double"
+   },
+   {
+    "kind": "choice",
+    "title": "Reset to defaults",
+    "change": {
+     "rescaleReset": true
+    },
+    "next": "pipeline",
+    "enabled": false
+   },
+   {
+    "kind": "note",
+    "tone": "warning",
+    "text": "Chroma is off for this video: waiting for the first frame. Spline36 scales the chroma."
+   }
+  ]
+ },
+ "pipeline_shrink": {
+  "title": "Below 1×",
+  "parent": "pipeline",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Downscale",
+    "change": {
+     "rescaleShrink": "downscale"
+    },
+    "next": "pipeline",
+    "value": "Default",
+    "checked": true
+   },
+   {
+    "kind": "choice",
+    "title": "Mitchell · mpv's scaler",
+    "change": {
+     "rescaleShrink": "plain"
+    },
+    "next": "pipeline",
+    "enabled": false
+   },
+   {
+    "kind": "section",
+    "text": "Mitchell can be chosen only when Double starts at 2× or more, or with Double off: Downscale also shrinks the doubled picture"
+   }
+  ]
+ },
+ "pipeline_enlarge": {
+  "title": "From 1×",
+  "parent": "pipeline",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Upscale",
+    "change": {
+     "rescaleEnlarge": "upscale"
+    },
+    "next": "pipeline",
+    "value": "Default",
+    "checked": true
+   },
+   {
+    "kind": "choice",
+    "title": "Lanczos · mpv's scaler",
+    "change": {
+     "rescaleEnlarge": "plain"
+    },
+    "next": "pipeline",
+    "enabled": false
+   },
+   {
+    "kind": "section",
+    "text": "Lanczos can be chosen only with Double off: Upscale also enlarges the doubled picture"
+   }
+  ]
+ },
+ "pipeline_chroma": {
+  "title": "Chroma upscaler",
+  "parent": "pipeline",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Chroma · detail",
+    "change": {
+     "chroma": "chroma"
+    },
+    "next": "pipeline",
+    "value": "Default",
+    "checked": true
+   },
+   {
+    "kind": "choice",
+    "title": "Spline36 · neutral",
+    "change": {
+     "chroma": "spline36"
+    },
+    "next": "pipeline"
+   },
+   {
+    "kind": "choice",
+    "title": "Bilinear",
+    "change": {
+     "chroma": "bilinear"
+    },
+    "next": "pipeline"
+   },
+   {
+    "kind": "note",
+    "tone": "warning",
+    "text": "Chroma is off for this video: waiting for the first frame. Spline36 scales the chroma."
+   }
+  ]
+ },
+ "pipeline_double": {
+  "title": "Double model",
+  "parent": "pipeline",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Double Movie",
+    "change": {
+     "rescaleDouble": "double-movie"
+    },
+    "next": "pipeline",
+    "value": "Default",
+    "checked": true
+   },
+   {
+    "kind": "choice",
+    "title": "Double Max",
+    "change": {
+     "rescaleDouble": "double-max"
+    },
+    "next": "pipeline"
+   },
+   {
+    "kind": "note",
+    "tone": "warning",
+    "text": "Double Max: needs matrix cores (Vulkan only): Upscale enlarges in its place here"
+   }
+  ]
+ },
+ "sub_delay": {
+  "title": "Subtitle delay",
+  "parent": "subtitles",
+  "value": "+200 ms",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "Positive values show subtitles later: use it when they come before the speech. It stays for the next files until the player closes."
+   },
+   {
+    "kind": "section",
+    "text": "Now +200 ms · Z / X: 100 ms"
+   },
+   {
+    "kind": "delay",
+    "title": "−1 s",
+    "step": -1.0
+   },
+   {
+    "kind": "delay",
+    "title": "−100 ms",
+    "step": -0.1
+   },
+   {
+    "kind": "delay",
+    "title": "+100 ms",
+    "step": 0.1
+   },
+   {
+    "kind": "delay",
+    "title": "+1 s",
+    "step": 1.0
+   },
+   {
+    "kind": "delay",
+    "title": "Reset",
+    "step": null
+   }
+  ]
+ },
+ "display": {
+  "title": "HDR output",
+  "parent": "main",
+  "action": "display",
+  "rows": [
+   {
+    "kind": "status",
+    "text": "Output: Auto (follow the display)"
+   },
+   {
+    "kind": "link",
+    "title": "Output format",
+    "value": "Auto",
+    "glyph": "hdr",
+    "page": "display_mode"
+   },
+   {
+    "kind": "link",
+    "title": "Tone mapping by",
+    "value": "Player",
+    "glyph": "tune-variant",
+    "page": "tone"
+   },
+   {
+    "kind": "link",
+    "title": "Tone curve",
+    "value": "Auto · Spline",
+    "glyph": "chart-bell-curve-cumulative",
+    "page": "tone_curve"
+   },
+   {
+    "kind": "slider",
+    "title": "Peak brightness",
+    "value": "Auto",
+    "glyph": "brightness-6",
+    "tip": "Brightest highlight for HDR output. Auto uses the display's peak (reported by Windows).",
+    "steps": [
+     {
+      "label": "Auto",
+      "title": "Auto",
+      "checked": true,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "peak": null
+      }
+     },
+     {
+      "label": "400",
+      "title": "400 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "peak": 400
+      }
+     },
+     {
+      "label": "600",
+      "title": "600 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "peak": 600
+      }
+     },
+     {
+      "label": "800",
+      "title": "800 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "peak": 800
+      }
+     },
+     {
+      "label": "1000",
+      "title": "1000 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "peak": 1000
+      }
+     },
+     {
+      "label": "1500",
+      "title": "1500 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "peak": 1500
+      }
+     },
+     {
+      "label": "2000",
+      "title": "2000 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "peak": 2000
+      }
+     },
+     {
+      "label": "4000",
+      "title": "4000 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "peak": 4000
+      }
+     }
+    ]
+   },
+   {
+    "kind": "slider",
+    "title": "Room",
+    "value": "Dark",
+    "glyph": "brightness-7",
+    "tip": "HDR video is made for a dark room. For a brighter room its dark and middle tones are raised; the brightest stay as they are. For HDR video on a full-range HDR10 output.",
+    "steps": [
+     {
+      "label": "Dark",
+      "title": "Dark",
+      "checked": true,
+      "enabled": true,
+      "tip": "The room HDR video is made for: the picture as it is",
+      "change": {
+       "room": "dark"
+      }
+     },
+     {
+      "label": "Dim",
+      "title": "Dim",
+      "checked": false,
+      "enabled": true,
+      "tip": "A lit room in the evening",
+      "change": {
+       "room": "dim"
+      }
+     },
+     {
+      "label": "Bright",
+      "title": "Bright",
+      "checked": false,
+      "enabled": true,
+      "tip": "A room by day",
+      "change": {
+       "room": "bright"
+      }
+     }
+    ]
+   },
+   {
+    "kind": "link",
+    "title": "SDR video",
+    "value": "As SDR",
+    "glyph": "television",
+    "page": "sdr_hdr"
+   },
+   {
+    "kind": "link",
+    "title": "Input range",
+    "value": "Auto",
+    "glyph": "import",
+    "page": "input_range"
+   },
+   {
+    "kind": "link",
+    "title": "Output range",
+    "value": "Auto",
+    "glyph": "export",
+    "page": "output_range"
+   },
+   {
+    "kind": "link",
+    "title": "Dolby Vision",
+    "value": "Metadata",
+    "glyph": "movie-open-outline",
+    "page": "dolby_vision"
+   }
+  ],
+  "value": "Auto",
+  "glyph": "hdr"
+ },
+ "display_mode": {
+  "title": "Output format",
+  "parent": "display",
+  "action": "display",
+  "rows": [
+   {
+    "kind": "status",
+    "text": "Output: Auto (follow the display)"
+   },
+   {
+    "kind": "choice",
+    "title": "Auto (follow the display)",
+    "checked": true,
+    "change": {
+     "mode": "auto"
+    },
+    "next": "display_mode",
+    "glyph": null,
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "HDR10 · PQ, BT.2020",
+    "change": {
+     "mode": "hdr10"
+    },
+    "next": "display_mode",
+    "glyph": null,
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "HDR · P3 gamut in BT.2020",
+    "change": {
+     "mode": "hdr-p3"
+    },
+    "next": "display_mode",
+    "glyph": null,
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "SDR (tone-mapped BT.709)",
+    "change": {
+     "mode": "sdr"
+    },
+    "next": "display_mode",
+    "glyph": null,
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "Dolby Vision",
+    "change": null,
+    "next": "display_mode",
+    "glyph": null,
+    "enabled": false,
+    "tip": "This PC's graphics output cannot send Dolby Vision; the player converts it to HDR10 (or SDR) itself, using the Dolby Vision metadata for tone mapping."
+   },
+   {
+    "kind": "note",
+    "text": "This PC's graphics output cannot send Dolby Vision; the player converts it to HDR10 (or SDR) itself, using the Dolby Vision metadata for tone mapping.",
+    "tone": "muted"
+   }
+  ]
+ },
+ "tone": {
+  "title": "Tone mapping by",
+  "parent": "display",
+  "action": "display",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "Used for HDR output. Player: fits highlights to your display with the Tone curve you pick, per scene from the file's Dolby Vision or HDR10+ metadata, else from the measured peak (the I overlay says which). Display: the TV tone-maps, from the HDR10 static metadata or, with Display (per-scene metadata), from the per-scene metadata.",
+    "tone": null
+   },
+   {
+    "kind": "choice",
+    "title": "Player (to the display peak)",
+    "checked": true,
+    "change": {
+     "tone_mapper": "player"
+    },
+    "next": "display",
+    "glyph": null,
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "Display (HDR10 static metadata)",
+    "change": {
+     "tone_mapper": "display"
+    },
+    "next": "display",
+    "glyph": null,
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "Display (per-scene metadata)",
+    "change": {
+     "tone_mapper": "display-dynamic"
+    },
+    "next": "display",
+    "glyph": null,
+    "enabled": true
+   }
+  ]
+ },
+ "tone_curve": {
+  "title": "Tone curve",
+  "parent": "display",
+  "action": "display",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "Used whenever the player tone-maps HDR: SDR output, or HDR output with \"Tone mapping by: Player\".",
+    "tone": null
+   },
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "value": "Spline",
+    "checked": true,
+    "change": {
+     "tone_curve": "auto"
+    },
+    "next": "tone_curve",
+    "glyph": null,
+    "enabled": true,
+    "tip": "Picks by the video: Dolby Vision ST 2094-10, HDR10+ ST 2094-40, HDR10 BT.2390, else Spline"
+   },
+   {
+    "kind": "choice",
+    "title": "BT.2390",
+    "change": {
+     "tone_curve": "bt.2390"
+    },
+    "next": "tone_curve",
+    "glyph": null,
+    "enabled": true,
+    "tip": "ITU reference roll-off, keeps midtones"
+   },
+   {
+    "kind": "choice",
+    "title": "Spline",
+    "change": {
+     "tone_curve": "spline"
+    },
+    "next": "tone_curve",
+    "glyph": null,
+    "enabled": true,
+    "tip": "Smooth roll-off that also lowers midtones"
+   },
+   {
+    "kind": "choice",
+    "title": "ST 2094-40",
+    "change": {
+     "tone_curve": "st2094-40"
+    },
+    "next": "tone_curve",
+    "glyph": null,
+    "enabled": true,
+    "tip": "Follows the file's HDR10+ curve when it has one"
+   },
+   {
+    "kind": "choice",
+    "title": "ST 2094-10",
+    "change": {
+     "tone_curve": "st2094-10"
+    },
+    "next": "tone_curve",
+    "glyph": null,
+    "enabled": true,
+    "tip": "Knee from the scene average and peak"
+   },
+   {
+    "kind": "choice",
+    "title": "BT.2446a",
+    "change": {
+     "tone_curve": "bt.2446a"
+    },
+    "next": "tone_curve",
+    "glyph": null,
+    "enabled": true,
+    "tip": "Broadcast method A, made for SDR: reshapes midtones"
+   },
+   {
+    "kind": "choice",
+    "title": "Hable",
+    "change": {
+     "tone_curve": "hable"
+    },
+    "next": "tone_curve",
+    "glyph": null,
+    "enabled": true,
+    "tip": "Filmic shape over the whole range, midtones too"
+   },
+   {
+    "kind": "choice",
+    "title": "Mobius",
+    "change": {
+     "tone_curve": "mobius"
+    },
+    "next": "tone_curve",
+    "glyph": null,
+    "enabled": true,
+    "tip": "Keeps colours below the knee untouched"
+   },
+   {
+    "kind": "choice",
+    "title": "Clip",
+    "change": {
+     "tone_curve": "clip"
+    },
+    "next": "tone_curve",
+    "glyph": null,
+    "enabled": true,
+    "tip": "No roll-off: highlights clip"
+   },
+   {
+    "kind": "section",
+    "text": "Fitting"
+   },
+   {
+    "kind": "toggle",
+    "title": "Dynamic peak detection",
+    "checked": true,
+    "change": {
+     "tone_peak_detect": false
+    },
+    "next": "tone_curve"
+   },
+   {
+    "kind": "toggle",
+    "title": "Measure scenes ahead",
+    "value": "Not in this mpv",
+    "checked": true,
+    "change": {
+     "scene_ahead": false
+    },
+    "next": "tone_curve",
+    "tip": "Measures each scene of an HDR10 video a few seconds before it shows, so the tone curve fits the whole scene from its first frame. Uses a second hardware decode and about half a GB of video memory at 4K."
+   },
+   {
+    "kind": "slider",
+    "title": "Contrast recovery",
+    "value": "Off",
+    "glyph": "contrast-circle",
+    "tip": "Brings back fine detail that tone mapping flattens in bright areas. Higher values look sharper but can show noise.",
+    "steps": [
+     {
+      "label": "Off",
+      "title": "Off",
+      "checked": true,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "tone_contrast": 0.0
+      }
+     },
+     {
+      "label": "0.3",
+      "title": "0.3",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "tone_contrast": 0.3
+      }
+     },
+     {
+      "label": "0.5",
+      "title": "0.5",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "tone_contrast": 0.5
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "sdr_hdr": {
+  "title": "SDR video",
+  "parent": "display",
+  "action": "display",
+  "rows": [
+   {
+    "kind": "status",
+    "text": "Now: No SDR video playing"
+   },
+   {
+    "kind": "note",
+    "text": "How SDR video looks while the output is HDR. The player converts it itself: BT.709 colours stay BT.709 inside BT.2020 (unless Wider colours is on) and the BT.1886 (gamma 2.4) curve is kept; only the white level and, with Expand to HDR, the highlights change. HDR video is not affected.",
+    "tone": null
+   },
+   {
+    "kind": "note",
+    "text": "The display's HDR state is not known yet; this applies once the output is HDR.",
+    "tone": "info"
+   },
+   {
+    "kind": "choice",
+    "title": "As SDR",
+    "value": "Windows white",
+    "checked": true,
+    "change": {
+     "sdr_mode": "as-sdr"
+    },
+    "next": "sdr_hdr",
+    "glyph": null,
+    "enabled": true,
+    "tip": "Exactly the SDR picture, at the white level Windows uses for SDR content."
+   },
+   {
+    "kind": "choice",
+    "title": "Brighter SDR",
+    "value": "203 nits",
+    "change": {
+     "sdr_mode": "brighter"
+    },
+    "next": "sdr_hdr",
+    "glyph": null,
+    "enabled": true,
+    "tip": "The same picture with a brighter white (everything scales with it). No highlights are added."
+   },
+   {
+    "kind": "choice",
+    "title": "Expand to HDR",
+    "change": {
+     "sdr_mode": "expand"
+    },
+    "next": "sdr_hdr",
+    "glyph": null,
+    "enabled": true,
+    "tip": "Inverse tone mapping: the brightest parts of the picture are stretched toward the peak, midtones and shadows stay close to SDR. An effect, not the original picture."
+   },
+   {
+    "kind": "section",
+    "text": "Levels"
+   },
+   {
+    "kind": "note",
+    "text": "Moving White level picks Brighter SDR; moving Expansion peak picks Expand to HDR.",
+    "tone": null
+   },
+   {
+    "kind": "slider",
+    "title": "White level",
+    "value": "203 nits",
+    "glyph": "brightness-5",
+    "tip": "Used by Brighter SDR, and picking one turns it on: the white level of SDR video. Everything else scales with it. (Windows: Settings ▸ Display ▸ HDR ▸ SDR content brightness.)",
+    "steps": [
+     {
+      "label": "160",
+      "title": "160 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "sdr_mode": "brighter",
+       "sdr_white": 160
+      }
+     },
+     {
+      "label": "203",
+      "title": "203 nits",
+      "checked": true,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "sdr_mode": "brighter",
+       "sdr_white": 203
+      }
+     },
+     {
+      "label": "250",
+      "title": "250 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "sdr_mode": "brighter",
+       "sdr_white": 250
+      }
+     },
+     {
+      "label": "300",
+      "title": "300 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "sdr_mode": "brighter",
+       "sdr_white": 300
+      }
+     },
+     {
+      "label": "400",
+      "title": "400 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "sdr_mode": "brighter",
+       "sdr_white": 400
+      }
+     }
+    ],
+    "repick": true
+   },
+   {
+    "kind": "slider",
+    "title": "Expansion peak",
+    "value": "Auto",
+    "glyph": "brightness-7",
+    "tip": "Used by Expand to HDR, and picking one turns it on: the brightest highlight SDR video is stretched to. Auto: the peak of the HDR output.",
+    "steps": [
+     {
+      "label": "Auto",
+      "title": "Auto",
+      "checked": true,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "sdr_mode": "expand",
+       "sdr_peak": null
+      }
+     },
+     {
+      "label": "400",
+      "title": "400 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "sdr_mode": "expand",
+       "sdr_peak": 400
+      }
+     },
+     {
+      "label": "600",
+      "title": "600 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "sdr_mode": "expand",
+       "sdr_peak": 600
+      }
+     },
+     {
+      "label": "1000",
+      "title": "1000 nits",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "sdr_mode": "expand",
+       "sdr_peak": 1000
+      }
+     }
+    ],
+    "repick": true
+   },
+   {
+    "kind": "section",
+    "text": "Colours"
+   },
+   {
+    "kind": "toggle",
+    "title": "Wider colours",
+    "value": "BT.709",
+    "change": {
+     "sdr_wide": true
+    },
+    "next": "sdr_hdr",
+    "tip": "Stretches saturated BT.709 colours toward the wider colours of the display (libplacebo perceptual gamut mapping). Skin and other soft colours stay put; pure red moves most of the way to the display's own red. An effect, not the original picture."
+   }
+  ]
+ },
+ "input_range": {
+  "title": "Input range",
+  "parent": "display",
+  "action": "display",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "Auto reads the video's own flag; override only for a wrongly tagged file.",
+    "tone": null
+   },
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "checked": true,
+    "change": {
+     "input_range": "auto"
+    },
+    "next": "display",
+    "glyph": null,
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "Limited (16–235)",
+    "change": {
+     "input_range": "limited"
+    },
+    "next": "display",
+    "glyph": null,
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "Full (0–255)",
+    "change": {
+     "input_range": "full"
+    },
+    "next": "display",
+    "glyph": null,
+    "enabled": true
+   }
+  ]
+ },
+ "output_range": {
+  "title": "Output range",
+  "parent": "display",
+  "action": "display",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "Auto suits PCs and monitors. Choose Limited only when a TV shows washed-out or crushed blacks.",
+    "tone": null
+   },
+   {
+    "kind": "note",
+    "text": "Auto shows the range of mpv's RGB output, not the HDMI signal: the graphics driver sets that.",
+    "tone": "muted"
+   },
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "checked": true,
+    "change": {
+     "output_range": "auto"
+    },
+    "next": "display",
+    "glyph": null,
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "Limited (16–235)",
+    "change": {
+     "output_range": "limited"
+    },
+    "next": "display",
+    "glyph": null,
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "Full (0–255)",
+    "change": {
+     "output_range": "full"
+    },
+    "next": "display",
+    "glyph": null,
+    "enabled": true
+   }
+  ]
+ },
+ "dolby_vision": {
+  "title": "Dolby Vision",
+  "parent": "display",
+  "action": "display",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "The player converts Dolby Vision itself (this PC cannot send Dolby Vision to a display). The metadata (RPU) drives tone mapping; profile 5 always uses it. The enhancement layer is profile 7 (FEL/MEL) only.",
+    "tone": null
+   },
+   {
+    "kind": "toggle",
+    "title": "Apply Dolby Vision metadata",
+    "checked": true,
+    "change": {
+     "dolby_vision": false
+    },
+    "next": "dolby_vision"
+   },
+   {
+    "kind": "toggle",
+    "title": "Enhancement layer",
+    "checked": true,
+    "change": {
+     "enhancement_layer": false
+    },
+    "next": "dolby_vision"
+   },
+   {
+    "kind": "section",
+    "text": "More of the metadata"
+   },
+   {
+    "kind": "toggle",
+    "title": "Scene offsets",
+    "value": "Not in this mpv",
+    "checked": true,
+    "change": {
+     "dv_offsets": false
+    },
+    "next": "dolby_vision",
+    "tip": "The metadata's corrections to each scene's peak and average (level 3)."
+   },
+   {
+    "kind": "toggle",
+    "title": "Trims for this display",
+    "value": "Not in this mpv",
+    "checked": true,
+    "change": {
+     "dv_trims": false
+    },
+    "next": "dolby_vision",
+    "tip": "The grade's own adjustments for displays near this one's peak (levels 2 and 8), blended for it."
+   },
+   {
+    "kind": "toggle",
+    "title": "Scene black, gamut and light levels",
+    "value": "Not in this mpv",
+    "checked": true,
+    "change": {
+     "dv_levels": false
+    },
+    "next": "dolby_vision",
+    "tip": "Each scene's black level, the mastering display's gamut and the title's light levels (levels 1, 9 and 6)."
+   }
+  ]
+ }
+}

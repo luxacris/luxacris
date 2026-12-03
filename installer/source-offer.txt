@@ -1,0 +1,67 @@
+Source code offer
+
+Lux Acris $version is free software. The player is licensed under the GNU
+General Public License, version 3 or later (LuxAcris-LICENSE.txt in this
+folder); its shaders Deband, Downscale, Motion, Upscale, Denoise and
+Chroma, and Restore's form after a Dolby Vision enhancement layer, under
+version 3 only of that licence (the same text); Restore,
+Double, Sharpen and Dither under the Apache License, Version 2.0
+(LuxAcris-Apache-2.0.txt, LuxAcris-NOTICE.txt). The
+install folder also holds programs and libraries by others that are
+licensed under the GNU GPL or the GNU LGPL. You can get the complete
+corresponding source code of all of them, as section 6 of the GNU GPL version 3
+and section 3 of the GNU GPL
+version 2 provide.
+
+1. Source code included with this copy
+
+The player's own source code and build scripts: Source\LuxAcris-source.zip in
+the install folder: every file of the player's source at the commit this copy
+was built from, which the zip's comment and build-info.json (source_commit)
+name. The same zip is published with the release of version $version, as
+LuxAcris-Source-$version.zip:
+
+  https://github.com/luxacris/luxacris/releases/tag/v$version
+$mpv_included
+The complete corresponding source code of the programs section 2 names is
+also published with the release of version $version, at the same address:
+LuxAcris-mpv-$mpv_release-Source.zip (mpv and its libraries) and
+LuxAcris-Qt-PyInstaller-Source-$version.zip (Qt, PySide6, shiboken6 and the
+PyInstaller bootloader), beside LuxAcris-Source-$version.zip.
+
+2. Written offer
+
+For at least three years after we last distribute version $version, and for
+as long as we offer spare parts or customer support for it, we will give anyone
+who has a copy of the programs below the complete corresponding source code of
+the software in them that is licensed under the GNU GPL or the GNU LGPL, in
+machine-readable form, either
+
+  a) on a durable physical medium customarily used for software interchange,
+     for a charge no more than our reasonable cost of physically performing
+     this conveying of source, or
+  b) as access to copy it from a network server, at no charge.
+
+The programs:
+
+  mpv.exe (in .tools\mpv): mpv at commit $mpv_commit$mpv_changed, the Lux Acris
+    build $mpv_release, made in MSYS2 by the scripts in
+    installer\mpv-patches of Source\LuxAcris-source.zip, and the libraries
+    beside it in .tools\mpv (among them FFmpeg, x264, x265, libplacebo,
+    libass, FreeType, HarfBuzz and LuaJIT; .tools\mpv\corresponding-source.txt
+    lists every source file of the build), with the scripts used to build
+    it. As built it is licensed under the GNU GPL version 3 or later.
+  Qt $qt_version (the Qt DLLs and plugins in _internal\PySide6), PySide6 and
+    shiboken6 $qt_version: the GNU LGPL version 3 (Qt-LGPL-3.0-only.txt).
+  The PyInstaller $pyinstaller_version bootloader (luxacris-core.exe): the GNU GPL
+    version 2 or later, with the bootloader exception (PyInstaller-COPYING.txt).
+  Lux Acris $version itself (also included with this copy, see 1).
+
+To ask for it, write to:
+
+  contact@luxacris.com
+
+and name the version ($version; Windows shows it under Settings > Apps >
+Installed apps) and whether you want a physical medium or a download.
+
+This offer is made by the Lux Acris authors.

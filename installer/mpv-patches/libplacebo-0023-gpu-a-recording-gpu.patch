@@ -1,0 +1,642 @@
+diff --git a/src/gpu.h b/src/gpu.h
+index c38de6182..3ac5d0261 100644
+--- a/src/gpu.h
++++ b/src/gpu.h
+@@ -202,3 +202,8 @@ const char *print_uuid(char buf[3 * UUID_SIZE], const uint8_t uuid[UUID_SIZE]);
+ #define DRM_MOD_SIZE 26
+ #define PRINT_DRM_MOD(mod) (print_drm_mod((char[DRM_MOD_SIZE]){0}, (mod)))
+ const char *print_drm_mod(char buf[DRM_MOD_SIZE], uint64_t mod);
++
++// A recording GPU (pl_gpu_record_create): `fn(priv)` called when the work
++// recorded before it is issued (`size` bytes of `priv` copied)
++void pl_gpu_record_callback(pl_gpu gpu, void (*fn)(void *priv), const void *priv,
++                            size_t size);
+diff --git a/src/include/libplacebo/gpu.h b/src/include/libplacebo/gpu.h
+index fcaca1976..283600e01 100644
+--- a/src/include/libplacebo/gpu.h
++++ b/src/include/libplacebo/gpu.h
+@@ -1360,6 +1360,29 @@ struct pl_pass_run_params {
+ // Execute a render pass.
+ PL_API void pl_pass_run(pl_gpu gpu, const struct pl_pass_run_params *params);
+ 
++// A GPU that records the work issued through it (passes, blits, clears,
++// uploads, buffer writes and copies) and issues it to `gpu` only when asked,
++// in order. Objects made through it are `gpu`'s own; their destruction waits
++// for the recorded work that uses them. A read of an object that recorded
++// work uses (download, buffer read, a poll that waits) and `pl_gpu_finish`
++// issue all recorded work first; a poll that does not wait finds the object
++// busy while recorded work uses it.
++// Destroy it with `pl_gpu_destroy` or `pl_gpu_record_destroy`, which issue
++// what is left.
++PL_API pl_gpu pl_gpu_record_create(pl_gpu gpu);
++PL_API void pl_gpu_record_destroy(pl_gpu *gpu);
++
++// The recorded work not issued yet, weighed as the pixels its passes write
++// (0 when none is left).
++PL_API double pl_gpu_record_pending(pl_gpu gpu);
++
++// Issues recorded work in order until at least `amount` of it (as weighed by
++// `pl_gpu_record_pending`) is issued, or all of it; returns the amount issued.
++PL_API double pl_gpu_record_issue(pl_gpu gpu, double amount);
++
++// `pl_gpu_record_create` exists
++#define PL_HAVE_GPU_RECORD 1
++
+ // This is semantically a no-op, but it provides a hint that you want to flush
+ // any partially queued up commands and begin execution. There is normally no
+ // need to call this, because queued commands will always be implicitly flushed
+diff --git a/src/meson.build b/src/meson.build
+index 5978ff404..ce92f413d 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -102,6 +102,7 @@ sources = [
+   'glsl/spirv.c',
+   'gpu.c',
+   'gpu/utils.c',
++  'gpu/record.c',
+   'log.c',
+   'options.c',
+   'pl_alloc.c',
+diff --git a/src/gpu/record.c b/src/gpu/record.c
+new file mode 100644
+index 000000000..b0abc4cd1
+--- /dev/null
++++ b/src/gpu/record.c
+@@ -0,0 +1,577 @@
++/*
++ * This file is part of libplacebo.
++ *
++ * libplacebo is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * libplacebo is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with libplacebo. If not, see <http://www.gnu.org/licenses/>.
++ */
++
++// A pl_gpu that records the work issued through it and issues it to the GPU
++// it wraps later, in order, a share at a time (pl_gpu_record_issue).
++// Objects are created and destroyed on the wrapped GPU: they are its own and
++// usable with it; a destroy waits until no recorded work uses the object.
++
++#include <math.h>
++#include <stdlib.h>
++
++#include "gpu.h"
++
++enum op_type {
++    OP_PASS,
++    OP_UPLOAD,
++    OP_CLEAR,
++    OP_INVALIDATE,
++    OP_BLIT,
++    OP_BUF_WRITE,
++    OP_BUF_COPY,
++    OP_CALLBACK,
++};
++
++struct op {
++    enum op_type type;
++    double weight;
++    void *mem; // owned copies of the call's data
++    union {
++        struct pl_pass_run_params pass;
++        struct pl_tex_transfer_params upload;
++        struct { pl_tex tex; union pl_clear_color color; } clear;
++        pl_tex invalidate;
++        struct pl_tex_blit_params blit;
++        struct { pl_buf buf; size_t offset; size_t size; } buf_write;
++        struct { pl_buf dst; size_t dst_offset; pl_buf src; size_t src_offset; size_t size; } buf_copy;
++        void (*callback)(void *priv);
++    };
++};
++
++enum dead_type { DEAD_TEX, DEAD_BUF, DEAD_PASS, DEAD_TIMER };
++
++struct dead {
++    enum dead_type type;
++    const void *obj;
++};
++
++// A pass's GPU time, read from its timer's queries (the dispatch's own, one
++// per shader): the weight of its next run
++struct timed {
++    pl_timer timer;
++    double px;              // the pixels of its last run
++    double ns;              // its time, smoothed (0: not measured yet)
++};
++
++struct priv {
++    struct pl_gpu_fns impl; // must be first
++    pl_gpu real;
++    const struct pl_gpu_fns *real_impl;
++    PL_ARRAY(struct op) ops;
++    int next;               // the first op not issued yet
++    double pending;         // the weight of the ops not issued yet (ns)
++    PL_ARRAY(struct dead) dead;
++    PL_ARRAY(struct timed) timed;
++};
++
++static bool uses(struct priv *p, const void *obj);
++
++static struct priv *get(pl_gpu gpu)
++{
++    return PL_PRIV(gpu);
++}
++
++static void issue_op(struct priv *p, struct op *op)
++{
++    pl_gpu real = p->real;
++    const struct pl_gpu_fns *impl = p->real_impl;
++    switch (op->type) {
++    case OP_PASS:
++        impl->pass_run(real, &op->pass);
++        break;
++    case OP_UPLOAD: {
++        void (*callback)(void *) = op->upload.callback;
++        op->upload.callback = NULL;
++        impl->tex_upload(real, &op->upload);
++        if (callback)
++            callback(op->upload.priv);
++        break;
++    }
++    case OP_CLEAR:
++        if (impl->tex_invalidate)
++            impl->tex_invalidate(real, op->clear.tex);
++        impl->tex_clear_ex(real, op->clear.tex, op->clear.color);
++        break;
++    case OP_INVALIDATE:
++        if (impl->tex_invalidate)
++            impl->tex_invalidate(real, op->invalidate);
++        break;
++    case OP_BLIT:
++        impl->tex_blit(real, &op->blit);
++        break;
++    case OP_BUF_WRITE:
++        impl->buf_write(real, op->buf_write.buf, op->buf_write.offset, op->mem,
++                        op->buf_write.size);
++        break;
++    case OP_BUF_COPY:
++        impl->buf_copy(real, op->buf_copy.dst, op->buf_copy.dst_offset,
++                       op->buf_copy.src, op->buf_copy.src_offset, op->buf_copy.size);
++        break;
++    case OP_CALLBACK:
++        op->callback(op->mem);
++        break;
++    }
++    pl_free(op->mem);
++    op->mem = NULL;
++}
++
++static void bury(struct priv *p)
++{
++    pl_gpu real = p->real;
++    const struct pl_gpu_fns *impl = p->real_impl;
++    for (int i = 0; i < p->dead.num; i++) {
++        struct dead d = p->dead.elem[i];
++        switch (d.type) {
++        case DEAD_TEX:   impl->tex_destroy(real, d.obj); break;
++        case DEAD_BUF:   impl->buf_destroy(real, d.obj); break;
++        case DEAD_PASS:  impl->pass_destroy(real, d.obj); break;
++        case DEAD_TIMER: impl->timer_destroy(real, (pl_timer) d.obj); break;
++        }
++    }
++    p->dead.num = 0;
++}
++
++double pl_gpu_record_issue(pl_gpu gpu, double amount)
++{
++    struct priv *p = get(gpu);
++    double issued = 0.0;
++    while (p->next < p->ops.num && (issued < amount || !p->ops.elem[p->next].weight)) {
++        struct op *op = &p->ops.elem[p->next++];
++        issue_op(p, op);
++        issued += op->weight;
++    }
++    p->pending = PL_MAX(p->pending - issued, 0.0);
++    if (p->next == p->ops.num) {
++        p->ops.num = p->next = 0;
++        p->pending = 0.0;
++        bury(p);
++    }
++    return issued;
++}
++
++double pl_gpu_record_pending(pl_gpu gpu)
++{
++    struct priv *p = get(gpu);
++    if (p->next < p->ops.num && p->pending <= 0.0)
++        return 1e-9; // only weightless ops left
++    return p->pending;
++}
++
++static void issue_all(pl_gpu gpu)
++{
++    pl_gpu_record_issue(gpu, INFINITY);
++}
++
++// The time a pixel takes, over the passes measured (1 before any is): the
++// weight of work without a time of its own
++static double ns_per_px(struct priv *p)
++{
++    double ns = 0.0, px = 0.0;
++    for (int i = 0; i < p->timed.num; i++) {
++        if (p->timed.elem[i].ns > 0.0) {
++            ns += p->timed.elem[i].ns;
++            px += p->timed.elem[i].px;
++        }
++    }
++    return ns > 0.0 && px > 0.0 ? ns / px : 1.0;
++}
++
++static struct timed *find_timed(struct priv *p, pl_timer timer)
++{
++    for (int i = 0; timer && i < p->timed.num; i++) {
++        if (p->timed.elem[i].timer == timer)
++            return &p->timed.elem[i];
++    }
++    return NULL;
++}
++
++static struct op *push(pl_gpu gpu, enum op_type type, double weight)
++{
++    struct priv *p = get(gpu);
++    PL_ARRAY_APPEND(gpu, p->ops, (struct op) { .type = type, .weight = weight });
++    p->pending += weight;
++    return &p->ops.elem[p->ops.num - 1];
++}
++
++static void kill(pl_gpu gpu, enum dead_type type, const void *obj)
++{
++    struct priv *p = get(gpu);
++    PL_ARRAY_APPEND(gpu, p->dead, (struct dead) { type, obj });
++    if (p->next == p->ops.num)
++        bury(p);
++}
++
++// --- recorded calls
++
++static void rec_pass_run(pl_gpu gpu, const struct pl_pass_run_params *params)
++{
++    struct priv *p = get(gpu);
++    pl_pass pass = params->pass;
++    double px;
++    if (pass->params.type == PL_PASS_COMPUTE) {
++        px = 256.0 * params->compute_groups[0] * params->compute_groups[1] *
++             params->compute_groups[2];
++    } else {
++        px = (double) pl_rect_w(params->scissors) * pl_rect_h(params->scissors);
++    }
++    px = PL_MAX(px, 1.0);
++
++    // its time on earlier frames, or its pixels at the measured passes' rate
++    double weight = px * ns_per_px(p);
++    struct timed *t = find_timed(p, params->timer);
++    if (!t && params->timer) {
++        PL_ARRAY_APPEND(gpu, p->timed, (struct timed) { .timer = params->timer });
++        t = &p->timed.elem[p->timed.num - 1];
++    }
++    if (t) {
++        t->px = px;
++        if (t->ns > 0.0)
++            weight = t->ns;
++    }
++
++    struct op *op = push(gpu, OP_PASS, weight);
++    op->pass = *params;
++    void *mem = op->mem = pl_tmp(NULL);
++    struct pl_pass_run_params *rp = &op->pass;
++
++    int num_desc = pass->params.num_descriptors;
++    if (num_desc)
++        rp->desc_bindings = pl_memdup(mem, params->desc_bindings, num_desc * sizeof(struct pl_desc_binding));
++
++    if (params->num_var_updates) {
++        rp->var_updates = pl_memdup(mem, params->var_updates,
++                                    params->num_var_updates * sizeof(struct pl_var_update));
++        for (int i = 0; i < params->num_var_updates; i++) {
++            const struct pl_var *var = &pass->params.variables[params->var_updates[i].index];
++            size_t size = pl_var_host_layout(0, var).size;
++            rp->var_updates[i].data = pl_memdup(mem, params->var_updates[i].data, size);
++        }
++    }
++
++    if (params->push_constants && pass->params.push_constants_size)
++        rp->push_constants = pl_memdup(mem, params->push_constants, pass->params.push_constants_size);
++
++    if (params->constant_data && pass->params.num_constants) {
++        size_t size = 0;
++        for (int i = 0; i < pass->params.num_constants; i++) {
++            const struct pl_constant *c = &pass->params.constants[i];
++            size = PL_MAX(size, c->offset + pl_var_type_size(c->type));
++        }
++        rp->constant_data = pl_memdup(mem, params->constant_data, size);
++    }
++
++    if (params->vertex_data) {
++        size_t count = params->vertex_count;
++        if (params->index_data) {
++            // the vertices an index list reads: up to its largest index
++            size_t max = 0;
++            for (int i = 0; i < params->vertex_count; i++) {
++                size_t idx = params->index_fmt == PL_INDEX_UINT16
++                    ? ((const uint16_t *) params->index_data)[i]
++                    : ((const uint32_t *) params->index_data)[i];
++                max = PL_MAX(max, idx + 1);
++            }
++            count = max;
++        }
++        rp->vertex_data = pl_memdup(mem, params->vertex_data, count * pass->params.vertex_stride);
++    }
++
++    if (params->index_data)
++        rp->index_data = pl_memdup(mem, params->index_data, pl_index_buf_size(params));
++}
++
++static bool rec_tex_upload(pl_gpu gpu, const struct pl_tex_transfer_params *params)
++{
++    pl_tex tex = params->tex;
++    double weight = (double) pl_rect_w(params->rc) * pl_rect_h(params->rc) / 16.0;
++    struct op *op = push(gpu, OP_UPLOAD, PL_MAX(weight, 1.0) * ns_per_px(get(gpu)));
++    op->upload = *params;
++    if (params->ptr) {
++        size_t size = pl_tex_transfer_size(params);
++        op->mem = pl_memdup(NULL, params->ptr, size);
++        op->upload.ptr = op->mem;
++        op->upload.no_import = true;
++    }
++    (void) tex;
++    return true;
++}
++
++static void rec_tex_clear_ex(pl_gpu gpu, pl_tex dst, const union pl_clear_color color)
++{
++    double weight = (double) dst->params.w * PL_DEF(dst->params.h, 1) / 16.0;
++    struct op *op = push(gpu, OP_CLEAR, PL_MAX(weight, 1.0) * ns_per_px(get(gpu)));
++    op->clear.tex = dst;
++    op->clear.color = color;
++}
++
++static void rec_tex_invalidate(pl_gpu gpu, pl_tex tex)
++{
++    struct op *op = push(gpu, OP_INVALIDATE, 0.0);
++    op->invalidate = tex;
++}
++
++static void rec_tex_blit(pl_gpu gpu, const struct pl_tex_blit_params *params)
++{
++    double weight = (double) abs(pl_rect_w(params->dst_rc)) * abs(pl_rect_h(params->dst_rc));
++    struct op *op = push(gpu, OP_BLIT, PL_MAX(weight, 1.0) * ns_per_px(get(gpu)));
++    op->blit = *params;
++}
++
++static void rec_buf_write(pl_gpu gpu, pl_buf buf, size_t buf_offset,
++                          const void *data, size_t size)
++{
++    struct op *op = push(gpu, OP_BUF_WRITE, 1.0);
++    op->buf_write.buf = buf;
++    op->buf_write.offset = buf_offset;
++    op->buf_write.size = size;
++    op->mem = pl_memdup(NULL, data, size);
++}
++
++static void rec_buf_copy(pl_gpu gpu, pl_buf dst, size_t dst_offset,
++                         pl_buf src, size_t src_offset, size_t size)
++{
++    struct op *op = push(gpu, OP_BUF_COPY, 1.0);
++    op->buf_copy.dst = dst;
++    op->buf_copy.dst_offset = dst_offset;
++    op->buf_copy.src = src;
++    op->buf_copy.src_offset = src_offset;
++    op->buf_copy.size = size;
++}
++
++void pl_gpu_record_callback(pl_gpu gpu, void (*fn)(void *priv), const void *priv,
++                            size_t size)
++{
++    struct op *op = push(gpu, OP_CALLBACK, 0.0);
++    op->callback = fn;
++    op->mem = pl_memdup(NULL, priv, size);
++}
++
++// --- calls that need the recorded work done first
++
++static bool rec_tex_download(pl_gpu gpu, const struct pl_tex_transfer_params *params)
++{
++    if (uses(get(gpu), params->tex) || (params->buf && uses(get(gpu), params->buf)))
++        issue_all(gpu);
++    return get(gpu)->real_impl->tex_download(get(gpu)->real, params);
++}
++
++static bool rec_buf_read(pl_gpu gpu, pl_buf buf, size_t offset, void *dest, size_t size)
++{
++    if (uses(get(gpu), buf))
++        issue_all(gpu);
++    return get(gpu)->real_impl->buf_read(get(gpu)->real, buf, offset, dest, size);
++}
++
++// Whether work not issued yet uses `obj` (a texture or a buffer)
++static bool uses(struct priv *p, const void *obj)
++{
++    for (int i = p->next; i < p->ops.num; i++) {
++        const struct op *op = &p->ops.elem[i];
++        switch (op->type) {
++        case OP_PASS: {
++            const struct pl_pass_run_params *rp = &op->pass;
++            if (rp->target == obj || rp->vertex_buf == obj || rp->index_buf == obj)
++                return true;
++            for (int d = 0; d < rp->pass->params.num_descriptors; d++) {
++                if (rp->desc_bindings[d].object == obj)
++                    return true;
++            }
++            break;
++        }
++        case OP_UPLOAD:
++            if (op->upload.tex == obj || op->upload.buf == obj)
++                return true;
++            break;
++        case OP_CLEAR:
++            if (op->clear.tex == obj)
++                return true;
++            break;
++        case OP_INVALIDATE:
++            if (op->invalidate == obj)
++                return true;
++            break;
++        case OP_BLIT:
++            if (op->blit.src == obj || op->blit.dst == obj)
++                return true;
++            break;
++        case OP_BUF_WRITE:
++            if (op->buf_write.buf == obj)
++                return true;
++            break;
++        case OP_BUF_COPY:
++            if (op->buf_copy.src == obj || op->buf_copy.dst == obj)
++                return true;
++            break;
++        case OP_CALLBACK:
++            break;
++        }
++    }
++    return false;
++}
++
++static bool rec_tex_poll(pl_gpu gpu, pl_tex tex, uint64_t timeout)
++{
++    struct priv *p = get(gpu);
++    if (uses(p, tex)) {
++        if (!timeout)
++            return true; // busy: work that may use it is not issued yet
++        issue_all(gpu);
++    }
++    return p->real_impl->tex_poll ? p->real_impl->tex_poll(p->real, tex, timeout) : false;
++}
++
++static bool rec_buf_poll(pl_gpu gpu, pl_buf buf, uint64_t timeout)
++{
++    struct priv *p = get(gpu);
++    if (uses(p, buf)) {
++        if (!timeout)
++            return true;
++        issue_all(gpu);
++    }
++    return p->real_impl->buf_poll ? p->real_impl->buf_poll(p->real, buf, timeout) : false;
++}
++
++static void rec_gpu_finish(pl_gpu gpu)
++{
++    issue_all(gpu);
++    get(gpu)->real_impl->gpu_finish(get(gpu)->real);
++}
++
++static void rec_gpu_flush(pl_gpu gpu)
++{
++    // nothing: the recorded work is flushed with the wrapped GPU's own work
++}
++
++// --- forwarded calls
++
++static pl_tex rec_tex_create(pl_gpu gpu, const struct pl_tex_params *params)
++{
++    return get(gpu)->real_impl->tex_create(get(gpu)->real, params);
++}
++
++static pl_buf rec_buf_create(pl_gpu gpu, const struct pl_buf_params *params)
++{
++    return get(gpu)->real_impl->buf_create(get(gpu)->real, params);
++}
++
++static bool rec_buf_export(pl_gpu gpu, pl_buf buf)
++{
++    return get(gpu)->real_impl->buf_export(get(gpu)->real, buf);
++}
++
++static int rec_desc_namespace(pl_gpu gpu, enum pl_desc_type type)
++{
++    return get(gpu)->real_impl->desc_namespace(get(gpu)->real, type);
++}
++
++static pl_pass rec_pass_create(pl_gpu gpu, const struct pl_pass_params *params)
++{
++    return get(gpu)->real_impl->pass_create(get(gpu)->real, params);
++}
++
++static pl_timer rec_timer_create(pl_gpu gpu)
++{
++    return get(gpu)->real_impl->timer_create(get(gpu)->real);
++}
++
++static uint64_t rec_timer_query(pl_gpu gpu, pl_timer timer)
++{
++    struct priv *p = get(gpu);
++    uint64_t ts = p->real_impl->timer_query(p->real, timer);
++    struct timed *t = ts ? find_timed(p, timer) : NULL;
++    if (t)
++        t->ns = t->ns > 0.0 ? 0.75 * t->ns + 0.25 * ts : ts;
++    return ts;
++}
++
++static bool rec_gpu_is_failed(pl_gpu gpu)
++{
++    return pl_gpu_is_failed(get(gpu)->real);
++}
++
++static void rec_tex_destroy(pl_gpu gpu, pl_tex tex)   { kill(gpu, DEAD_TEX, tex); }
++static void rec_buf_destroy(pl_gpu gpu, pl_buf buf)   { kill(gpu, DEAD_BUF, buf); }
++static void rec_pass_destroy(pl_gpu gpu, pl_pass pass) { kill(gpu, DEAD_PASS, pass); }
++static void rec_timer_destroy(pl_gpu gpu, pl_timer t)
++{
++    struct priv *p = get(gpu);
++    struct timed *td = find_timed(p, t);
++    if (td)
++        PL_ARRAY_REMOVE_AT(p->timed, td - p->timed.elem);
++    kill(gpu, DEAD_TIMER, t);
++}
++
++static void rec_destroy(pl_gpu gpu)
++{
++    struct priv *p = get(gpu);
++    pl_dispatch_destroy(&p->impl.dp);
++    issue_all(gpu);
++    bury(p);
++    pl_free((void *) gpu);
++}
++
++pl_gpu pl_gpu_record_create(pl_gpu real)
++{
++    const struct pl_gpu_fns *real_impl = PL_PRIV(real);
++    struct pl_gpu_t *gpu = pl_zalloc_obj(NULL, gpu, struct priv);
++    *gpu = *real;
++
++    struct priv *p = PL_PRIV(gpu);
++    p->real = real;
++    p->real_impl = real_impl;
++    p->impl = (struct pl_gpu_fns) {
++        .destroy        = rec_destroy,
++        .tex_destroy    = rec_tex_destroy,
++        .buf_destroy    = rec_buf_destroy,
++        .pass_destroy   = rec_pass_destroy,
++        .timer_destroy  = rec_timer_destroy,
++        .tex_create     = rec_tex_create,
++        .tex_invalidate = rec_tex_invalidate,
++        .tex_clear_ex   = real_impl->tex_clear_ex ? rec_tex_clear_ex : NULL,
++        .tex_blit       = real_impl->tex_blit ? rec_tex_blit : NULL,
++        .tex_upload     = rec_tex_upload,
++        .tex_download   = rec_tex_download,
++        .tex_poll       = rec_tex_poll,
++        .buf_create     = rec_buf_create,
++        .buf_write      = rec_buf_write,
++        .buf_read       = rec_buf_read,
++        .buf_copy       = rec_buf_copy,
++        .buf_export     = real_impl->buf_export ? rec_buf_export : NULL,
++        .buf_poll       = rec_buf_poll,
++        .desc_namespace = rec_desc_namespace,
++        .pass_create    = rec_pass_create,
++        .pass_run       = rec_pass_run,
++        .timer_create   = real_impl->timer_create ? rec_timer_create : NULL,
++        .timer_query    = real_impl->timer_query ? rec_timer_query : NULL,
++        .gpu_flush      = rec_gpu_flush,
++        .gpu_finish     = rec_gpu_finish,
++        .gpu_is_failed  = rec_gpu_is_failed,
++    };
++    atomic_init(&p->impl.cache, atomic_load(&real_impl->cache));
++
++    // emulated blits, clears and transfers dispatch through this GPU, so they
++    // are recorded in order with the rest
++    p->impl.dp = pl_dispatch_create(gpu->log, gpu);
++    return gpu;
++}
++
++void pl_gpu_record_destroy(pl_gpu *gpu)
++{
++    if (*gpu)
++        rec_destroy(*gpu);
++    *gpu = NULL;
++}

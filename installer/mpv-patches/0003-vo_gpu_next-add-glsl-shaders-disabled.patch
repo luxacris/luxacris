@@ -1,0 +1,143 @@
+--- /dev/null
++++ b/DOCS/interface-changes/glsl-shaders-disabled.txt
+@@ -0,0 +1 @@
++add `glsl-shaders-disabled` property
+--- a/DOCS/man/input.rst
++++ b/DOCS/man/input.rst
+@@ -3887,6 +3887,12 @@
+     the video window is visible. If the ``--force-window`` option is used, this
+     usually always returns ``yes``/true.
+ 
++``glsl-shaders-disabled``
++    List of the ``--glsl-shaders`` entries that the renderer disabled because
++    they failed to compile or to run. A disabled shader stays disabled, and
++    listed, until the VO is re-created. Only implemented by
++    ``--vo=gpu-next``.
++
+ ``vo-passes``
+     Contains introspection about the VO's active render passes and their
+     execution times. Not implemented by all VOs.
+--- a/player/command.c
++++ b/player/command.c
+@@ -3013,6 +3013,30 @@
+     return M_PROPERTY_NOT_IMPLEMENTED;
+ }
+ 
++static int mp_property_glsl_shaders_disabled(void *ctx, struct m_property *prop,
++                                             int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    struct vo *vo = mpctx->video_out;
++    if (!vo)
++        return M_PROPERTY_UNAVAILABLE;
++
++    switch (action) {
++    case M_PROPERTY_GET_TYPE:
++        *(struct m_option *)arg = (struct m_option){.type = CONF_TYPE_STRING_LIST};
++        return M_PROPERTY_OK;
++    case M_PROPERTY_GET: {
++        char **list;
++        if (vo_control(vo, VOCTRL_GET_DISABLED_SHADERS, &list) < 1)
++            return M_PROPERTY_UNAVAILABLE;
++
++        *(char ***)arg = list;
++        return M_PROPERTY_OK;
++    }
++    }
++    return M_PROPERTY_NOT_IMPLEMENTED;
++}
++
+ static int mp_property_vo_configured(void *ctx, struct m_property *prop,
+                                      int action, void *arg)
+ {
+@@ -4758,6 +4782,7 @@
+     {"current-window-scale", mp_property_current_window_scale},
+     {"vo-configured", mp_property_vo_configured},
+     {"vo-passes", mp_property_vo_passes},
++    {"glsl-shaders-disabled", mp_property_glsl_shaders_disabled},
+     {"perf-info", mp_property_perf_info},
+     {"current-vo", mp_property_vo},
+     {"current-gpu-context", mp_property_gpu_context},
+--- a/video/out/vo.h
++++ b/video/out/vo.h
+@@ -103,6 +103,10 @@
+     // names for displays the window is on
+     VOCTRL_GET_DISPLAY_NAMES,
+ 
++    // char *** (NULL terminated array compatible with CONF_TYPE_STRING_LIST)
++    // --glsl-shaders entries that the renderer disabled after they failed
++    VOCTRL_GET_DISABLED_SHADERS,
++
+     // Retrieve window contents. (Normal screenshots use vo_get_current_frame().)
+     // Deprecated for VOCTRL_SCREENSHOT with corresponding flags.
+     VOCTRL_SCREENSHOT_WIN,              // struct mp_image**
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -172,6 +172,11 @@
+     struct user_hook *user_hooks;
+     int num_user_hooks;
+ 
++    // User shaders that libplacebo disabled after they failed
++    char **disabled_shaders;
++    int num_disabled_shaders;
++    int num_disabled_hooks;
++
+     // A frame had more passes than VO_PASS_PERF_MAX (said once)
+     bool passes_clipped;
+ 
+@@ -1352,6 +1357,30 @@
+ static void update_hook_opts_dynamic(struct priv *p, const struct pl_hook *hook,
+                                      const struct mp_image *mpi);
+ 
++// Name the user shaders that libplacebo disabled since the last call. It
++// appends a hook's signature when the hook fails and skips it from then on.
++static void check_disabled_hooks(struct vo *vo)
++{
++    struct priv *p = vo->priv;
++    struct pl_render_errors errs = pl_renderer_get_errors(p->rr);
++    if (!(errs.errors & PL_RENDER_ERR_HOOKS))
++        return;
++
++    for (int i = p->num_disabled_hooks; i < errs.num_disabled_hooks; i++) {
++        for (int n = 0; n < p->num_user_hooks; n++) {
++            const struct pl_hook *hook = p->user_hooks[n].hook;
++            if (!hook || hook->signature != errs.disabled_hooks[i])
++                continue;
++            MP_ERR(vo, "User shader '%s' failed and was disabled.\n",
++                   p->user_hooks[n].path);
++            MP_TARRAY_APPEND(p, p->disabled_shaders, p->num_disabled_shaders,
++                             talloc_strdup(p, p->user_hooks[n].path));
++            break;
++        }
++    }
++    p->num_disabled_hooks = errs.num_disabled_hooks;
++}
++
+ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+ {
+     struct priv *p = vo->priv;
+@@ -1757,6 +1786,7 @@
+     stats_time_start(p->stats, "render");
+     bool render_ok = pl_render_image_mix(p->rr, &mix, &target, &params);
+     stats_time_end(p->stats, "render");
++    check_disabled_hooks(vo);
+     if (!render_ok) {
+         MP_ERR(vo, "Failed rendering frame!\n");
+         goto done;
+@@ -2226,6 +2256,16 @@
+         return true;
+     }
+ 
++    case VOCTRL_GET_DISABLED_SHADERS: {
++        // a hook that first failed outside draw_frame (a screenshot) is named too
++        check_disabled_hooks(vo);
++        char **list = talloc_zero_array(NULL, char *, p->num_disabled_shaders + 1);
++        for (int i = 0; i < p->num_disabled_shaders; i++)
++            list[i] = talloc_strdup(list, p->disabled_shaders[i]);
++        *(char ***)data = list;
++        return VO_TRUE;
++    }
++
+     case VOCTRL_SCREENSHOT:
+         video_screenshot(vo, data);
+         return true;

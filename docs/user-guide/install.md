@@ -1,0 +1,132 @@
+# Installing Lux Acris
+
+This page covers installing, updating and removing both players, and running them from source. Check
+the [system requirements](../../README.md#system-requirements) first.
+
+- [Install](#install) · [Add the browser extension](#add-the-browser-extension) ·
+  [yt-dlp and Deno](#yt-dlp-and-deno) · [The first start](#the-first-start) · [Update](#update) ·
+  [Uninstall](#uninstall) · [Run from source](#run-from-source)
+- Back to the [user guide](../user-guide.md#contents)
+
+## Install
+
+1. Download `LuxAcris-Setup-<version>-x64.exe` from the
+   [releases page](https://github.com/luxacris/luxacris/releases) and run it. It installs for your Windows user, into
+   `%LOCALAPPDATA%\Programs\Lux Acris`, and needs no administrator rights.
+2. Choose what to set up:
+   - **Browser connections**: Microsoft Edge, Google Chrome or both. A connection lets the browser
+     extension talk to the player.
+   - **Local files**: adds the local-files player to Explorer's **Open with** menu for video files
+     (your default apps are not changed), and adds **Play with Lux Acris** to a folder's right-click
+     menu (on Windows 11 under **Show more options**). Both are on by default.
+   - **Shortcuts**: a desktop shortcut for either player, off by default.
+3. On the last page, **Open the browser extension setup guide** is ticked: it opens **Browser setup**,
+   the guide that adds the extension (below).
+
+The Start menu folder holds both players and **Browser setup**.
+
+Windows may warn about an unknown publisher or an uncommon download. Download the installer only from
+the [releases page](https://github.com/luxacris/luxacris/releases), and compare its SHA-256 checksum with the `.sha256` file published
+beside it.
+
+## Add the browser extension
+
+The extension is added once, by hand, through the browser's Developer mode. **Browser setup** shows
+the folder to choose and has buttons to copy it.
+
+1. Paste `edge://extensions` or `chrome://extensions` into the browser's address bar.
+2. Turn on **Developer mode** (Edge: in the left sidebar; Chrome: at the top right).
+3. Click **Load unpacked** and select the folder Browser setup shows.
+4. Refresh YouTube and turn on the switch next to the gear in the player controls.
+
+Keep that folder where it is. Reopen the guide at any time from **Start ▸ Lux Acris ▸ Browser setup**.
+How the extension works on YouTube and on other sites: the
+[user guide](../user-guide.md#videos-from-the-browser).
+
+## yt-dlp and Deno
+
+Web pages of video sites open through yt-dlp, a separate open-source program that the installer does
+not include. Streams, video files on the web and your own files play without it.
+
+- Use your own copy: `yt-dlp.exe` on PATH or next to the player.
+- Or let the player download it: **Browser setup ▸ Download yt-dlp…**, or in the local player
+  **Video ▸ Addresses ▸ yt-dlp ▸ Download yt-dlp…**. It asks first, and uses the download only when
+  it matches the checksums yt-dlp signs.
+
+Some sites also need Deno, a JavaScript runtime for yt-dlp. Use your own `deno.exe` on PATH, or
+**Download Deno…** in the same places. In the local player, **Video ▸ Addresses ▸ yt-dlp** also removes
+what the player downloaded: **Remove downloaded yt-dlp…** and **Remove downloaded Deno…**. Follow the terms of each
+site whose videos you open.
+
+## The first start
+
+The first start on a PC shows **Preparing for this GPU**. The player compiles its picture options for
+your graphics card and measures what they cost. It runs again after a new graphics card, graphics
+driver or mpv build, and on Direct3D 11 after a Windows update to its compiler.
+**Continue in the background** (or Esc) closes it at once; what is left is then
+prepared while no video plays. More: [Start playing](../user-guide.md#start-playing).
+
+## Update
+
+Run the newer installer into the same folder. It closes both players and their browser connection
+first, removes the files the earlier version installed and copies the new ones. Your settings,
+viewing history and files of your own in the folder stay.
+
+Then reload the extension: open `edge://extensions` or `chrome://extensions`, click **Reload** on its
+card and refresh YouTube. An extension added through Developer mode does not update by itself.
+
+## Uninstall
+
+1. Remove the extension in the browser (**Remove** on its card in `edge://extensions` or
+   `chrome://extensions`).
+2. In Windows Settings ▸ Apps, uninstall **Lux Acris**.
+
+Uninstalling removes the program, the browser connection, the Explorer entries and the copies of
+yt-dlp and Deno the player downloaded. It keeps your settings, viewing history and logs; where they are
+and how to remove them: [PRIVACY.md](../../PRIVACY.md#what-stays-on-your-pc).
+
+## Run from source
+
+You need Python 3.11 or later (64-bit). In a checkout of the source:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
+
+Setup creates `.venv`, installs the Python package and yt-dlp, and downloads into `.tools` the player's own
+mpv build (from the release of the version you checked out) and Deno, each checked against the digests the
+repository pins. Nothing is added to the system PATH.
+
+Then start a player:
+
+- The local-files player: double-click **LuxAcris.cmd**, or run `.\run.ps1 --local "<file or folder>"`.
+  Quote paths that contain spaces, `&`, `^` or parentheses.
+- The browser player: double-click **LuxAcris-Browser.cmd**, or run `.\run.ps1 "<web address>"`.
+
+The players run the player's own mpv build, the one the installer ships: `.tools\mpv-patched`. A checkout
+of a version not released yet has no release to take it from: setup says so, and you build it as INSTALLER.md
+("The player's mpv build") describes. Without it, or with a damaged one, the players play nothing and say
+why.
+
+Instead of the downloaded runtimes you can put yt-dlp and Deno on PATH, or set `LUXACRIS_YT_DLP` and
+`LUXACRIS_DENO` to their executables; `LUXACRIS_MPV` names an mpv to run in place of `.tools\mpv-patched`. A variable that names no file stops with a message that names it; no other copy is used in its place.
+
+To use the extension from a checkout, register the browser connection, then load the checkout's
+`edge-extension` folder as in [Add the browser extension](#add-the-browser-extension):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-browser.ps1                  # Edge
+powershell -ExecutionPolicy Bypass -File .\install-browser.ps1 -Browser chrome
+powershell -ExecutionPolicy Bypass -File .\install-browser.ps1 -Browser firefox
+```
+
+For Firefox (140 or later) the script also builds the add-on into `build\firefox-extension`. In
+Firefox open `about:debugging`, choose **This Firefox**, then **Load Temporary Add-on…**, and
+select `build\firefox-extension\manifest.json`. Firefox removes the add-on when it closes, so
+load it again after a restart. In Firefox, videos play in a detached window and picture
+processing stays off ([COMPATIBILITY.md](../../COMPATIBILITY.md#firefox-on-windows)).
+
+Keep the checkout where it is, or run the script again after moving it.
+`install-browser.ps1 -Uninstall` removes the registration. No browser policies are changed.
+
+Building the installer: [INSTALLER.md](../../INSTALLER.md).

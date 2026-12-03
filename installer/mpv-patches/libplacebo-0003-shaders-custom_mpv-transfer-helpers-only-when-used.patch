@@ -1,0 +1,46 @@
+--- a/src/shaders/custom_mpv.c
++++ b/src/shaders/custom_mpv.c
+@@ -1436,21 +1436,30 @@
+             }
+         }
+ 
+-        // Helper sub-shaders
++        // Helper sub-shaders. Only emitted when the pass mentions them: they
++        // carry constants of `orig_color`, which can depend on the target,
++        // and would otherwise make every user shader's text depend on it.
+         uint64_t sh_id = SH_PARAMS(sh).id;
+-        pl_shader_reset(p->trc_helper, pl_shader_params(
+-            .id = ++sh_id,
+-            .gpu = p->gpu,
+-        ));
+-        pl_shader_linearize(p->trc_helper, params->orig_color);
+-        GLSLH("#define linearize "$" \n", sh_subpass(sh, p->trc_helper));
++        if (pl_str_find(hook->pass_body, pl_str0("linearize")) >= 0) {
++            pl_shader_reset(p->trc_helper, pl_shader_params(
++                .id = ++sh_id,
++                .gpu = p->gpu,
++            ));
++            pl_shader_linearize(p->trc_helper, params->orig_color);
++            GLSLH("#define linearize "$" \n", sh_subpass(sh, p->trc_helper));
++        }
++
++        if (pl_str_find(hook->pass_body, pl_str0("delinearize")) >= 0) {
++            pl_shader_reset(p->trc_helper, pl_shader_params(
++                .id = ++sh_id,
++                .gpu = p->gpu,
++            ));
++            pl_shader_delinearize(p->trc_helper, params->orig_color);
++            GLSLH("#define delinearize "$" \n", sh_subpass(sh, p->trc_helper));
++        }
+ 
+-        pl_shader_reset(p->trc_helper, pl_shader_params(
+-            .id = ++sh_id,
+-            .gpu = p->gpu,
+-        ));
+-        pl_shader_delinearize(p->trc_helper, params->orig_color);
+-        GLSLH("#define delinearize "$" \n", sh_subpass(sh, p->trc_helper));
++        if (pl_str_find(hook->pass_body, pl_str0("linearize")) < 0)
++            PL_TRACE(p, "Hook pass names no transfer helper: none defined");
+ 
+         // Load and run the user shader itself
+         sh_append_str(sh, SH_BUF_HEADER, hook->pass_body);

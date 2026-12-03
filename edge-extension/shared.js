@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 The Lux Acris authors
+/* Shared by the service worker (Firefox: the background scripts), the popup and isolated content script. */
+globalThis.LuxAcris = {
+  // In the page (the attached mode) lays the desktop player's picture over the page's video in the
+  // browser's own window, which the player finds in Edge and Chrome only (luxacris/attached_overlay.py).
+  // In Firefox (a moz-extension address) the video plays in a detached window, and In the page stays off
+  // with IN_PAGE_OFF.
+  inPage: !String(globalThis.chrome?.runtime?.getURL?.('') || '').startsWith('moz-extension:'),
+  IN_PAGE_OFF: 'In the page needs Edge or Chrome. In Firefox, videos play in a detached window.',
+  // Picture processing (processing/) needs the browser to say what colours a video's frames have: Firefox says
+  // nothing (no colour space at all), so an HDR video could not be told from SDR. In Firefox the popup shows the
+  // processing off with PROCESSING_OFF and asks for no site; the content script turns off any video whose
+  // frames carry no colour information at all ('colours-unknown', processing/logic.js) in any browser.
+  processing: !String(globalThis.chrome?.runtime?.getURL?.('') || '').startsWith('moz-extension:'),
+  PROCESSING_OFF: 'Picture processing needs Edge or Chrome: Firefox does not say whether a video is HDR.',
+  defaultMode() {
+    return this.inPage ? 'attached' : 'detached';
+  },
+  // Whether an event comes from the user (a click, a key) and not from a script of the page: the
+  // injected controls live in YouTube's page, whose scripts could click them (turn the sign-in on,
+  // delete a preset, send a control to the player). Only the browser sets isTrusted.
+  trusted(event) {
+    return event?.isTrusted === true;
+  },
+  videoId(value) {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== "https:" || !["www.youtube.com", "m.youtube.com", "youtube.com", "youtu.be"].includes(url.hostname)) return null;
+      if (url.username || url.password || (url.port && url.port !== "443")) return null;
+      const id = url.hostname === "youtu.be" ? url.pathname.slice(1)
+        : url.pathname === "/watch" ? url.searchParams.get("v")
+        : /^\/(shorts|live)\//.test(url.pathname) ? url.pathname.split("/")[2] : null;
+      return /^[\w-]{11}$/.test(id || "") ? id : null;
+    } catch { return null; }
+  },
+  // A storyboard sheet the seek preview may load: HTTPS from YouTube's image host only (the
+  // player checks the same before it sends one).
+  storyboardUrl(value) {
+    try {
+      const url = new URL(value);
+      return value.length <= 2048 && url.protocol === "https:" && !url.username && !url.password &&
+        (!url.port || url.port === "443") && (url.hostname === "ytimg.com" || url.hostname.endsWith(".ytimg.com"));
+    } catch { return false; }
+  },
+  timestamp(value) {
+    const url = new URL(value);
+    const text = url.searchParams.get("t") || url.searchParams.get("start") || "0";
+    if (/^\d+(\.\d+)?$/.test(text)) return Math.min(604800, Number(text));
+    const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(text);
+    return match ? Math.min(604800, Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60 + Number(match[3] || 0)) : 0;
+  },
+  // The desktop player's position now: its last status plus the time since that status was
+  // taken (receivedAt, set by content.js), while it plays. The status comes once a second;
+  // without this the clock skips and stalls. A silent player stops advancing after 2 s; a
+  // seek the player has not reached yet (`seeking`: it reports the target) stands still.
+  livePosition(state, now = Date.now()) {
+    const position = Number.isFinite(state?.position) ? state.position : 0;
+    if (!state || state.paused || state.loading || state.buffering || state.seeking || !Number.isFinite(state.receivedAt)) return position;
+    const elapsed = Math.max(0, Math.min(2, (now - state.receivedAt) / 1000));
+    const live = position + elapsed * (state.speed || 1);
+    return state.duration > 0 ? Math.min(state.duration, live) : live;
+  },
+  chapterAt(chapters, time) {
+    return chapters?.find(c => time >= c.start && time < c.end) || null;
+  },
+  // The desktop player's volume (0-100) for a page video's volume (0-1). A page video's volume
+  // multiplies its samples; mpv cubes its volume first (50 is 1/8, -18 dB): the cube root plays
+  // the page's level (0.5, -6 dB, is 79).
+  playerVolume(volume) {
+    return Math.round(100 * Math.cbrt(Math.min(1, Math.max(0, Number(volume) || 0))));
+  },
+  // The page's own reload at an address (content.js: a page video that did not come back).
+  reload(url) {
+    location.replace(url);
+  },
+  clock(value) {
+    const n = Math.max(0, Math.floor(value || 0));
+    return (n >= 3600 ? Math.floor(n / 3600) + ":" : "") +
+      String(Math.floor(n / 60) % 60).padStart(n >= 3600 ? 2 : 1, "0") + ":" + String(n % 60).padStart(2, "0");
+  }
+};

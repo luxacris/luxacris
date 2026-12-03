@@ -1,0 +1,178 @@
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+index c8eb7c9157..8c9d37ac4a 100644
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -237,6 +237,7 @@ struct gl_next_opts {
+     float background_blur_radius;
+     float corner_rounding;
+     bool inter_preserve;
++    bool next_ahead;
+     struct user_lut lut;
+     struct user_lut image_lut;
+     struct user_lut target_lut;
+@@ -283,6 +284,7 @@ const struct m_sub_options gl_next_conf = {
+         {"background-blur-radius", OPT_FLOAT(background_blur_radius)},
+         {"corner-rounding", OPT_FLOAT(corner_rounding), M_RANGE(0, 1)},
+         {"interpolation-preserve", OPT_BOOL(inter_preserve)},
++        {"next-frame-ahead", OPT_BOOL(next_ahead)},
+         {"lut", OPT_STRING(lut.opt), .flags = M_OPT_FILE},
+         {"lut-type", OPT_CHOICE_C(lut.type, lut_types)},
+         {"image-lut", OPT_STRING(image_lut.opt), .flags = M_OPT_FILE},
+@@ -1154,9 +1156,8 @@ static void hwdec_release(pl_gpu gpu, struct pl_frame *frame)
+     }
+ }
+ 
+-// Whether a loaded hook reads the next frame's planes: the queue then maps and
+-// links it (pl_queue_params.link_next)
+-static bool hooks_read_next(struct priv *p)
++// Whether a loaded hook reads the next frame's planes
++static bool hooks_read_next_planes(struct priv *p)
+ {
+ #ifdef PL_HAVE_HOOK_NEXT_FRAME
+     const struct pl_render_params *params = &p->pars->params;
+@@ -1180,6 +1181,36 @@ static int hooks_output_ahead(struct priv *p)
+     return ahead;
+ }
+ 
++// Whether the next frame is rendered ahead (--next-frame-ahead): libplacebo
++// leaves it off where output-stage hooks read frames ahead, as here
++static bool next_frame_ahead(struct priv *p)
++{
++#ifdef PL_HAVE_RENDER_NEXT_AHEAD
++    return p->next_opts->next_ahead && !hooks_output_ahead(p);
++#else
++    return false;
++#endif
++}
++
++// Whether a loaded hook reads the next frame's planes, or the next frame is
++// rendered ahead: the queue then maps and links it (pl_queue_params.link_next)
++static bool hooks_read_next(struct priv *p)
++{
++    return hooks_read_next_planes(p) || next_frame_ahead(p);
++}
++
++// How many frames after the image the loaded hooks read at the plane stages
++static int hooks_plane_reads(struct priv *p)
++{
++    int reads = hooks_read_next_planes(p) ? 1 : 0;
++#ifdef PL_HAVE_HOOK_FRAMES_AHEAD
++    const struct pl_render_params *params = &p->pars->params;
++    for (int i = 0; i < params->num_hooks; i++)
++        reads = MPMAX(reads, params->hooks[i]->frames_ahead);
++#endif
++    return reads;
++}
++
+ // How many frames after the image the loaded hooks read (the next frame is
+ // 1): the queue links and maps as many (pl_queue_params.link_ahead), and as
+ // many come from the decoder beside the image (vo_set_queue_params). The
+@@ -1187,11 +1218,11 @@ static int hooks_output_ahead(struct priv *p)
+ // through the hooks before it, which read as many after each of them
+ static int hooks_ahead(struct priv *p)
+ {
+-    int ahead = hooks_read_next(p) ? 1 : 0;
++    int ahead = hooks_plane_reads(p);
+ #ifdef PL_HAVE_HOOK_FRAMES_AHEAD
+-    const struct pl_render_params *params = &p->pars->params;
+-    for (int i = 0; i < params->num_hooks; i++)
+-        ahead = MPMAX(ahead, params->hooks[i]->frames_ahead);
++    // the next frame rendered ahead: its plane hooks read as many after it
++    if (next_frame_ahead(p))
++        ahead += 1;
+     int output_ahead = hooks_output_ahead(p);
+ #ifdef PL_HAVE_FRAME_SIGNATURE
+     if (output_ahead)
+@@ -1754,6 +1785,12 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+     params.preserve_mixing_cache = p->next_opts->inter_preserve && !frame->still;
+     if (frame->still || p->paused)
+         params.frame_mixer = NULL;
++#ifdef PL_HAVE_RENDER_NEXT_AHEAD
++    // the next frame rendered over this frame's refreshes, this one included
++    params.next_ahead = next_frame_ahead(p) && frame->display_synced &&
++                        !frame->still && !p->paused && !opts->blend_subs;
++    params.next_calls_left = frame->num_vsyncs;
++#endif
+ 
+     if (frame->current && frame->current->params.vflip) {
+         pl_matrix2x2 m = { .m = {{1, 0}, {0, -1}}, };
+@@ -1789,6 +1826,9 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+         int id = frame->frame_id + n;
+ 
+         if (p->want_reset) {
++#ifdef PL_HAVE_RENDER_NEXT_AHEAD
++            pl_renderer_flush_next(p->rr); // its work uses the queue's frames
++#endif
+             pl_queue_reset(p->queue);
+             p->last_pts = 0.0;
+             p->last_id = 0;
+@@ -1972,6 +2012,9 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+ #endif
+ #ifdef PL_HAVE_HOOK_FRAMES_AHEAD
+             qparams.link_ahead = hooks_ahead(p);
++#endif
++#ifdef PL_HAVE_RENDER_NEXT_AHEAD
++            pl_renderer_issue_next(p->rr); // as before the update below
+ #endif
+             pl_queue_update(p->queue, NULL, &qparams);
+         }
+@@ -2076,6 +2119,12 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+         }
+         p->last_pts = qparams.pts;
+ 
++#ifdef PL_HAVE_RENDER_NEXT_AHEAD
++        // a new frame: the queue may cull a skipped next frame, which the
++        // work rendering it ahead uses (it is issued; the render is kept)
++        if (!frame->repeat)
++            pl_renderer_issue_next(p->rr);
++#endif
+         switch (pl_queue_update(p->queue, &mix, &qparams)) {
+         case PL_QUEUE_ERR:
+             MP_ERR(vo, "Failed updating frames!\n");
+@@ -2337,6 +2386,9 @@ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+ #endif
+ #ifdef PL_HAVE_HOOK_FRAMES_AHEAD
+     qparams.link_ahead = hooks_ahead(p);
++#endif
++#ifdef PL_HAVE_RENDER_NEXT_AHEAD
++    pl_renderer_issue_next(p->rr); // as in draw_frame
+ #endif
+     status = pl_queue_update(p->queue, &mix, &qparams);
+     mp_assert(status != PL_QUEUE_EOF);
+@@ -2892,6 +2944,12 @@ static void uninit(struct vo *vo)
+ {
+     struct priv *p = vo->priv;
+ 
++#ifdef PL_HAVE_RENDER_NEXT_AHEAD
++    // the next frame's work uses the queue's frames and the hooks' textures
++    if (p->rr)
++        pl_renderer_flush_next(p->rr);
++#endif
++
+     // Drain any in-flight uploads.
+     if (p->gpu)
+         pl_gpu_finish(p->gpu);
+@@ -3476,15 +3534,19 @@ AV_NOWARN_DEPRECATED(
+     }
+ 
+     pars->params.hooks = p->hooks;
+-    if (hooks_read_next(p))
++    if (hooks_read_next_planes(p))
+         MP_VERBOSE(p, "A shader reads the next frame: two frames mapped at a time.\n");
+ 
+-    // The image and the frames after it that the hooks read, at once
++    // The image and the frames after it that the hooks read, at once (the
++    // frame rendered ahead adds one)
+     int ahead = hooks_ahead(p);
+-    if (ahead > 1) {
++    int read = hooks_plane_reads(p);
++    if (read > 1) {
+         MP_VERBOSE(p, "A shader reads %d frames ahead: %d frames mapped at a "
+-                   "time.\n", ahead, ahead + 1);
++                   "time.\n", read, ahead + 1);
+     }
++    if (next_frame_ahead(p))
++        MP_VERBOSE(p, "Next frame ahead: %d frames mapped at a time.\n", ahead + 1);
+ #ifdef PL_HAVE_FRAME_SIGNATURE
+     if (ahead > hooks_output_ahead(p) && hooks_output_ahead(p)) {
+         MP_VERBOSE(p, "The frames a shader reads at the output stage are "

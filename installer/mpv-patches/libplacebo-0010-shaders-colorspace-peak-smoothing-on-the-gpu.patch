@@ -1,0 +1,1113 @@
+--- a/src/include/libplacebo/shaders/colorspace.h
++++ b/src/include/libplacebo/shaders/colorspace.h
+@@ -170,6 +170,17 @@
+ 
+     // --- Deprecated / removed fields
+     PL_DEPRECATED_IN(v6.313) float minimum_peak;
++
++    // Keep the detected values on the GPU: the smoothing runs in a compute
++    // pass after the detection, and the colour mapping reads the result and
++    // its tone curve on the GPU, so a frame never waits for the detection on
++    // the CPU. Only without `allow_delayed`. The tone curve of each frame is
++    // blended from curves made on the CPU for a grid of peaks (and, for the
++    // curves that use one, knee points), made again only when the curve's
++    // other parameters change. `pl_get_detected_hdr_metadata` then returns
++    // the values of a frame the GPU has finished (a frame or more behind),
++    // without waiting. Disabled by default.
++    bool gpu_smoothing;
+ };
+ 
+ #define PL_PEAK_DETECT_DEFAULTS         \
+--- a/src/options.c
++++ b/src/options.c
+@@ -963,6 +963,7 @@
+     OPT_FLOAT("peak_percentile", "Peak detection percentile", peak_detect_params.percentile, .max = 100.0),
+     OPT_FLOAT("black_cutoff", "Peak detection black cutoff", peak_detect_params.black_cutoff, .max = 100.0),
+     OPT_BOOL("allow_delayed_peak", "Allow delayed peak detection", peak_detect_params.allow_delayed),
++    OPT_BOOL("peak_gpu_smoothing", "Peak detection results kept on the GPU", peak_detect_params.gpu_smoothing),
+ 
+     // Color mapping
+     OPT_ENABLE_PARAMS("color_map", "Enable color mapping", color_map_params),
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -2468,6 +2468,26 @@
+         if (pass->need_peak_fbo && !img_tex(pass, img))
+             return;
+ 
++        // Peak detection kept on the GPU: smooth this frame's result and make
++        // its tone curve, before the colour mapping reads them
++        if (pass->need_peak_fbo && pl_detect_peak_on_gpu(rr->tone_map_state)) {
++            pl_shader psh = pl_dispatch_begin(rr->dp);
++            bool ok = pl_shader_detect_peak_update(psh, &rr->tone_map_state,
++                                                   params->color_map_params,
++                                                   image->color, target_csp);
++            ok = ok && pl_dispatch_compute(rr->dp, pl_dispatch_compute_params(
++                .shader = &psh,
++                .dispatch_size = {1, 1, 1},
++            ));
++            if (!ok) {
++                pl_dispatch_abort(rr->dp, &psh);
++                PL_WARN(rr, "Failed smoothing the detected peak on the GPU.. "
++                        "disabling peak detection");
++                pl_reset_detected_peak(rr->tone_map_state);
++                rr->errors |= PL_RENDER_ERR_PEAK_DETECT;
++            }
++        }
++
+         // generate HDR feature map if required
+         pl_tex feature_map = get_feature_map(pass);
+         sh = img_sh(pass, img); // `get_feature_map` dispatches previous shader
+--- a/src/shaders.h
++++ b/src/shaders.h
+@@ -26,6 +26,7 @@
+ #include "gpu.h"
+ 
+ #include <libplacebo/shaders.h>
++#include <libplacebo/shaders/colorspace.h>
+ 
+ // This represents an identifier (e.g. name of function, uniform etc.) for
+ // a shader resource. Not human-readable.
+@@ -227,6 +228,17 @@
+ #define GLSL(...)  sh_append(sh, SH_BUF_BODY, __VA_ARGS__)
+ #define GLSLF(...) sh_append(sh, SH_BUF_FOOTER, __VA_ARGS__)
+ 
++// Peak detection kept on the GPU (`pl_peak_detect_params.gpu_smoothing`):
++// whether `state` detects this frame's peak that way, and the compute shader
++// that smooths it and makes this frame's tone curve, to be dispatched (one
++// work group) after the detection and before the colour mapping, which takes
++// the same parameters and colour spaces.
++bool pl_detect_peak_on_gpu(pl_shader_obj state);
++bool pl_shader_detect_peak_update(pl_shader sh, pl_shader_obj *state,
++                                  const struct pl_color_map_params *params,
++                                  struct pl_color_space src,
++                                  struct pl_color_space dst);
++
+ // Attach a description to a shader
+ void sh_describef(pl_shader sh, const char *fmt, ...)
+     PL_PRINTF(2, 3);
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -19,6 +19,7 @@
+ 
+ #include "cache.h"
+ #include "colorspace.h"
++#include "pl_clock.h"
+ #include "shaders.h"
+ 
+ #include <libplacebo/shaders/colorspace.h>
+@@ -1050,6 +1051,76 @@
+ #undef VAR
+ };
+ 
++// Peak detection kept on the GPU (`pl_peak_detect_params.gpu_smoothing`).
++// The detection accumulates into `det` as it does into `buf`; a compute pass
++// then smooths the result into `state` (as `update_peak_buf` does on the CPU),
++// derives the tone curve's parameters the colour mapping would infer from it,
++// blends this frame's tone curve from `family` (curves made on the CPU on a
++// grid of input peaks and knee points) and clears `det` for the next frame.
++// The colour mapping reads `state` on the GPU. Copies of it go to `readback`
++// for `pl_get_detected_hdr_metadata`, read only once the GPU has finished.
++enum {
++    PEAK_LUT_MAX    = 1024, // largest tone curve kept in `state`
++    PEAK_ROWS_P     = 128,  // the grid's input peaks
++    PEAK_ROWS_T     = 16,   // its knee points, for the curves that use one
++    PEAK_READBACKS  = 4,
++    PEAK_GROUP      = 256,  // threads of the update pass
++};
++
++struct peak_state_data {
++    float avg_pq, max_pq;           // smoothed, as `peak.avg_pq` / `max_pq`
++    float in_max, out_max, in_avg;  // this frame's tone curve (PQ)
++    unsigned noop;                  // this frame needs no tone mapping
++    unsigned frames;                // updates so far
++    unsigned pad;
++    float lut[PEAK_LUT_MAX];        // this frame's curve over [in_min, in_max]
++};
++
++#define PEAK_STATE_HEADER offsetof(struct peak_state_data, lut)
++
++static const struct pl_buffer_var peak_state_vars[] = {
++#define SVAR(field, vtype) {                                                    \
++    .var = {                                                                    \
++        .name = "tone_" #field,                                                 \
++        .type = vtype,                                                          \
++        .dim_v = 1,                                                             \
++        .dim_m = 1,                                                             \
++        .dim_a = sizeof(((struct peak_state_data *) NULL)->field) / 4,          \
++    },                                                                          \
++    .layout = {                                                                 \
++        .offset = offsetof(struct peak_state_data, field),                      \
++        .size   = sizeof(((struct peak_state_data *) NULL)->field),             \
++        .stride = 4,                                                            \
++    },                                                                          \
++}
++    SVAR(avg_pq,  PL_VAR_FLOAT),
++    SVAR(max_pq,  PL_VAR_FLOAT),
++    SVAR(in_max,  PL_VAR_FLOAT),
++    SVAR(out_max, PL_VAR_FLOAT),
++    SVAR(in_avg,  PL_VAR_FLOAT),
++    SVAR(noop,    PL_VAR_UINT),
++    SVAR(frames,  PL_VAR_UINT),
++    SVAR(lut,     PL_VAR_FLOAT),
++#undef SVAR
++};
++
++struct peak_gpu {
++    pl_buf det, state, family;
++    struct pl_buffer_var family_var;
++    struct pl_tone_map_params family_tone; // what `family` was made for
++    float family_out_max;
++    int rows_p, rows_t;
++    float p_lo, p_hi, t_lo, t_hi;
++    pl_buf readback[PEAK_READBACKS];
++    bool pending[PEAK_READBACKS];
++    int next;
++    bool active;                // this frame's peak is detected on the GPU
++    bool have_cpu;              // the values below were read back
++    struct peak_state_data cpu; // header only
++};
++
++static void peak_gpu_read(pl_gpu gpu, struct peak_gpu *g);
++
+ struct sh_color_map_obj {
+     // Tone map state
+     struct {
+@@ -1069,6 +1140,7 @@
+         pl_buf readback;                        // readback buffer (fallback)
+         float avg_pq;                           // current (smoothed) values
+         float max_pq;
++        struct peak_gpu gpu;                    // `gpu_smoothing`
+     } peak;
+ };
+ 
+@@ -1092,6 +1164,11 @@
+     pl_shader_obj_destroy(&obj->gamut.lut);
+     pl_buf_destroy(gpu, &obj->peak.buf);
+     pl_buf_destroy(gpu, &obj->peak.readback);
++    pl_buf_destroy(gpu, &obj->peak.gpu.det);
++    pl_buf_destroy(gpu, &obj->peak.gpu.state);
++    pl_buf_destroy(gpu, &obj->peak.gpu.family);
++    for (int i = 0; i < PEAK_READBACKS; i++)
++        pl_buf_destroy(gpu, &obj->peak.gpu.readback[i]);
+     memset(obj, 0, sizeof(*obj));
+ }
+ 
+@@ -1276,6 +1353,29 @@
+     if (!obj)
+         return false;
+ 
++    static const struct peak_buf_data zero = {0};
++    if (params->gpu_smoothing && !params->allow_delayed) {
++        struct peak_gpu *g = &obj->peak.gpu;
++        if (!peak_detect_params_eq(&obj->peak.params, params) || !g->active)
++            pl_reset_detected_peak(*state);
++        if (!g->det) {
++            g->det = pl_buf_create(gpu, pl_buf_params(
++                .size           = sizeof(struct peak_buf_data),
++                .storable       = true,
++                .initial_data   = &zero,
++            ));
++        }
++        if (!g->det) {
++            SH_FAIL(sh, "Failed creating peak detection SSBO!");
++            return false;
++        }
++        obj->peak.params = *params;
++        g->active = true;
++        goto bind;
++    } else if (obj->peak.gpu.active) {
++        pl_reset_detected_peak(*state);
++    }
++
+     if (peak_detect_params_eq(&obj->peak.params, params)) {
+         update_peak_buf(gpu, obj, true); // prevent over-writing previous frame
+     } else {
+@@ -1283,7 +1383,6 @@
+     }
+ 
+     pl_assert(!obj->peak.buf);
+-    static const struct peak_buf_data zero = {0};
+ 
+ retry_ssbo:
+     if (obj->peak.readback) {
+@@ -1320,13 +1419,14 @@
+ 
+     obj->peak.params = *params;
+ 
++bind:
+     sh_desc(sh, (struct pl_shader_desc) {
+         .desc = {
+             .name   = "PeakBuf",
+             .type   = PL_DESC_BUF_STORAGE,
+             .access = PL_DESC_ACCESS_READWRITE,
+         },
+-        .binding.object  = obj->peak.buf,
++        .binding.object  = obj->peak.gpu.active ? obj->peak.gpu.det : obj->peak.buf,
+         .buffer_vars     = (struct pl_buffer_var *) peak_buf_vars,
+         .num_buffer_vars = PL_ARRAY_SIZE(peak_buf_vars),
+     });
+@@ -1454,6 +1554,16 @@
+         return false;
+ 
+     struct sh_color_map_obj *obj = state->priv;
++    if (obj->peak.gpu.active) {
++        struct peak_gpu *g = &obj->peak.gpu;
++        peak_gpu_read(state->gpu, g);
++        if (!g->have_cpu)
++            return false;
++        out->max_pq_y = g->cpu.max_pq;
++        out->avg_pq_y = g->cpu.avg_pq;
++        return true;
++    }
++
+     update_peak_buf(state->gpu, obj, false);
+     if (!obj->peak.avg_pq)
+         return false;
+@@ -1471,8 +1581,540 @@
+     struct sh_color_map_obj *obj = state->priv;
+     pl_buf readback = obj->peak.readback;
+     pl_buf_destroy(state->gpu, &obj->peak.buf);
++    struct peak_gpu g = obj->peak.gpu;
++    pl_buf_destroy(state->gpu, &g.det);
++    pl_buf_destroy(state->gpu, &g.state);
+     memset(&obj->peak, 0, sizeof(obj->peak));
+     obj->peak.readback = readback;
++    obj->peak.gpu = (struct peak_gpu) {
++        .family         = g.family,
++        .family_var     = g.family_var,
++        .family_tone    = g.family_tone,
++        .family_out_max = g.family_out_max,
++        .rows_p = g.rows_p, .rows_t = g.rows_t,
++        .p_lo = g.p_lo, .p_hi = g.p_hi, .t_lo = g.t_lo, .t_hi = g.t_hi,
++    };
++    memcpy(obj->peak.gpu.readback, g.readback, sizeof(g.readback));
++}
++
++// The tone curve's parameters for `src` -> `dst`, as the colour mapping infers
++// them; `src` carries the detected values when there are any
++static void infer_tone_params(pl_shader sh, const struct pl_color_map_params *params,
++                              const struct pl_color_space *src,
++                              const struct pl_color_space *dst,
++                              struct pl_tone_map_params *out,
++                              float *out_nominal_max)
++{
++    struct pl_tone_map_params tone = {
++        .function       = PL_DEF(params->tone_mapping_function, &pl_tone_map_clip),
++        .constants      = params->tone_constants,
++        .param          = params->tone_mapping_param,
++        .input_scaling  = PL_HDR_PQ,
++        .output_scaling = PL_HDR_PQ,
++        .lut_size       = PL_DEF(params->lut_size, pl_color_map_default_params.lut_size),
++        .hdr            = src->hdr,
++    };
++
++    pl_color_space_nominal_luma_ex(pl_nominal_luma_params(
++        .color      = src,
++        .metadata   = params->metadata,
++        .scaling    = tone.input_scaling,
++        .out_min    = &tone.input_min,
++        .out_max    = &tone.input_max,
++        .out_avg    = &tone.input_avg,
++    ));
++
++    pl_color_space_nominal_luma_ex(pl_nominal_luma_params(
++        .color      = dst,
++        .metadata   = PL_HDR_METADATA_HDR10,
++        .scaling    = tone.output_scaling,
++        .out_min    = &tone.output_min,
++        .out_max    = &tone.output_max,
++    ));
++
++    if (out_nominal_max)
++        *out_nominal_max = tone.output_max;
++
++    // With static HDR10 metadata only (no dynamic metadata, no detected
++    // peak), a PQ source's MaxCLL below its mastering display's peak is the
++    // brightest the content gets, so it is the tone curve's source peak.
++    // Only the tone map's source changes: the source and target colour
++    // spaces, and what the display is told, are as before. A MaxCLL below
++    // MaxFALL cannot be right (no frame averages more than its brightest
++    // pixel), so it is not used.
++    if (src->transfer == PL_COLOR_TRC_PQ && src->hdr.max_cll > 0 &&
++        !(src->hdr.max_fall > src->hdr.max_cll) &&
++        !params->inverse_tone_mapping && params->metadata != PL_HDR_METADATA_NONE &&
++        !((params->metadata == PL_HDR_METADATA_ANY ||
++           params->metadata == PL_HDR_METADATA_HDR10PLUS) &&
++          pl_hdr_metadata_contains(&src->hdr, PL_HDR_METADATA_HDR10PLUS)) &&
++        !((params->metadata == PL_HDR_METADATA_ANY ||
++           params->metadata == PL_HDR_METADATA_CIE_Y) &&
++          pl_hdr_metadata_contains(&src->hdr, PL_HDR_METADATA_CIE_Y)))
++    {
++        const float max_cll = pl_hdr_rescale(PL_HDR_NITS, tone.input_scaling,
++                                             src->hdr.max_cll);
++        if (max_cll > tone.input_min && max_cll < tone.input_max) {
++            PL_TRACE(sh, "Static peak from MaxCLL: %.1f nits instead of %.1f",
++                     src->hdr.max_cll,
++                     pl_hdr_rescale(tone.input_scaling, PL_HDR_NITS, tone.input_max));
++            tone.input_max = max_cll;
++        }
++    }
++
++    pl_tone_map_params_infer(&tone);
++
++    // Round sufficiently similar values
++    if (fabs(tone.input_max - tone.output_max) < 1e-6)
++        tone.output_max = tone.input_max;
++    if (fabs(tone.input_min - tone.output_min) < 1e-6)
++        tone.output_min = tone.input_min;
++
++    // No black point compensation from a PQ source to a PQ target whose black
++    // is at or below the source's: the curve starts at the target's black for
++    // both, so the source's black and shadows are kept as coded, and a scene
++    // that fits the target passes the no-op test. A target black above the
++    // source's (a display that cannot reach it) is compensated as before.
++    if (src->transfer == PL_COLOR_TRC_PQ && dst->transfer == PL_COLOR_TRC_PQ &&
++        tone.output_min < tone.input_min)
++    {
++        PL_TRACE(sh, "PQ target black at or below the source's: "
++                 "no black point compensation");
++        tone.input_min = tone.output_min;
++    }
++
++    // Don't clamp/anchor the tone curve to the infinite-contrast sentinel,
++    // otherwise an active tone map re-lifts true black off zero.
++    tone.input_min  = pl_signal_black(tone.input_min,  tone.input_scaling);
++    tone.output_min = pl_signal_black(tone.output_min, tone.output_scaling);
++
++    if (!params->inverse_tone_mapping) {
++        // Never exceed the source unless requested, but still allow
++        // black point adaptation. Adjust the input lumiance, such that the BPC
++        // is calculated correctly, for the output dynamic range. This also
++        // fixes clipping if the metadata is under-reported, which is actually
++        // quite common for Dolby Vision content.
++        tone.input_max = PL_MAX(tone.input_max, tone.output_max);
++    }
++
++    *out = tone;
++}
++
++static bool tone_uses_knee(const struct pl_tone_map_function *fun)
++{
++    // st2094_pick_knee: the source's average sets the knee
++    return fun == &pl_tone_map_spline || fun == &pl_tone_map_st2094_10 ||
++           fun == &pl_tone_map_st2094_40;
++}
++
++static bool tone_uses_hdr(const struct pl_tone_map_function *fun)
++{
++    // Only the ST 2094 curves read the dynamic metadata (st2094_40's OOTF);
++    // for the others it is left out of the grid, so that a change of it
++    // (HDR10+ metadata at every scene) does not make the grid again
++    return fun == &pl_tone_map_st2094_10 || fun == &pl_tone_map_st2094_40;
++}
++
++// A curve of the grid, for input peak `peak` (the inferred `input_max`) and
++// knee position `t` (a fraction of the input range)
++static void grid_tone_params(struct pl_tone_map_params *row,
++                             const struct pl_tone_map_params *tone,
++                             float nominal_out_max, float peak, float t)
++{
++    *row = *tone;
++    if (!tone_uses_hdr(tone->function))
++        row->hdr = (struct pl_hdr_metadata) {0};
++    row->input_max = peak;
++    row->output_max = nominal_out_max;
++    row->input_avg = tone_uses_knee(tone->function)
++                   ? tone->input_min + t * (peak - tone->input_min) : 0.0f;
++    pl_tone_map_params_infer(row);
++    if (fabs(row->input_max - row->output_max) < 1e-6)
++        row->output_max = row->input_max;
++    row->input_max = PL_MAX(row->input_max, row->output_max);
++}
++
++static bool peak_gpu_family(pl_gpu gpu, pl_shader sh, struct peak_gpu *g,
++                            const struct pl_tone_map_params *tone,
++                            float nominal_out_max)
++{
++    struct pl_tone_map_params key = *tone;
++    key.input_max = key.input_avg = 0.0f;
++    if (!tone_uses_hdr(key.function))
++        key.hdr = (struct pl_hdr_metadata) {0};
++    if (g->family && pl_tone_map_params_equal(&key, &g->family_tone) &&
++        key.lut_size == g->family_tone.lut_size &&
++        nominal_out_max == g->family_out_max)
++    {
++        return true;
++    }
++
++    pl_clock_t start = pl_clock_now();
++    const int n = key.lut_size;
++    const bool knee = tone_uses_knee(tone->function);
++    const bool can_inverse = tone->function->map_inverse;
++    const float sdr = fminf(nominal_out_max, pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, 100));
++    g->rows_p = PEAK_ROWS_P;
++    g->rows_t = knee ? PEAK_ROWS_T : 1;
++    g->p_lo = can_inverse ? nominal_out_max : sdr;
++    g->p_hi = 1.0f;
++    if (g->p_hi - g->p_lo < 1e-4f)
++        g->p_lo = g->p_hi - 1e-4f;
++    g->t_lo = tone->constants.knee_minimum;
++    g->t_hi = tone->constants.knee_maximum;
++
++    const size_t count = (size_t) g->rows_p * g->rows_t * n;
++    float *rows = pl_alloc(NULL, count * sizeof(float));
++    for (int it = 0; it < g->rows_t; it++) {
++        float t = g->rows_t > 1 ? PL_MIX(g->t_lo, g->t_hi, (float) it / (g->rows_t - 1)) : 0.0f;
++        for (int ip = 0; ip < g->rows_p; ip++) {
++            float peak = PL_MIX(g->p_lo, g->p_hi, (float) ip / (g->rows_p - 1));
++            struct pl_tone_map_params row;
++            grid_tone_params(&row, tone, nominal_out_max, peak, t);
++            pl_tone_map_generate(&rows[((size_t) it * g->rows_p + ip) * n], &row);
++        }
++    }
++
++    pl_buf_destroy(gpu, &g->family);
++    g->family = pl_buf_create(gpu, pl_buf_params(
++        .size           = count * sizeof(float),
++        .storable       = true,
++        .initial_data   = rows,
++    ));
++    pl_free(rows);
++    if (!g->family)
++        return false;
++
++    g->family_var = (struct pl_buffer_var) {
++        .var = {
++            .name  = "tone_family",
++            .type  = PL_VAR_FLOAT,
++            .dim_v = 1,
++            .dim_m = 1,
++            .dim_a = count,
++        },
++        .layout = {
++            .offset = 0,
++            .size   = count * sizeof(float),
++            .stride = sizeof(float),
++        },
++    };
++    g->family_tone = key;
++    g->family_out_max = nominal_out_max;
++    PL_DEBUG(sh, "Peak detection on the GPU: %d x %d %s tone curves of %d "
++             "points made in %.1f ms", g->rows_p, g->rows_t, tone->function->name,
++             n, pl_clock_diff(pl_clock_now(), start) * 1e3);
++    return true;
++}
++
++bool pl_detect_peak_on_gpu(pl_shader_obj state)
++{
++    if (!state || state->type != PL_SHADER_OBJ_COLOR_MAP)
++        return false;
++    struct sh_color_map_obj *obj = state->priv;
++    return obj->peak.gpu.active;
++}
++
++// Reads back the newest copy of the state the GPU has finished, without waiting
++static void peak_gpu_read(pl_gpu gpu, struct peak_gpu *g)
++{
++    for (int i = 0; i < PEAK_READBACKS; i++) {
++        int k = (g->next + i) % PEAK_READBACKS; // oldest first
++        if (!g->pending[k])
++            continue;
++        if (pl_buf_poll(gpu, g->readback[k], 0))
++            break; // the later copies are not done either
++        struct peak_state_data data;
++        if (pl_buf_read(gpu, g->readback[k], 0, &data, PEAK_STATE_HEADER) && data.frames) {
++            memcpy(&g->cpu, &data, PEAK_STATE_HEADER);
++            g->have_cpu = true;
++        }
++        g->pending[k] = false;
++    }
++}
++
++bool pl_shader_detect_peak_update(pl_shader sh, pl_shader_obj *state,
++                                  const struct pl_color_map_params *params,
++                                  struct pl_color_space src,
++                                  struct pl_color_space dst)
++{
++    if (!state || !*state || (*state)->type != PL_SHADER_OBJ_COLOR_MAP)
++        return false;
++    struct sh_color_map_obj *obj = (*state)->priv;
++    struct peak_gpu *g = &obj->peak.gpu;
++    if (!g->active || !g->det)
++        return false;
++    if (!sh_require(sh, PL_SHADER_SIG_NONE, 0, 0))
++        return false;
++
++    pl_gpu gpu = SH_GPU(sh);
++    params = PL_DEF(params, &pl_color_map_default_params);
++    pl_color_space_infer_map(&src, &dst);
++
++    struct pl_tone_map_params tone;
++    float nominal_out_max;
++    infer_tone_params(sh, params, &src, &dst, &tone, &nominal_out_max);
++    if (tone.lut_size < 2 || tone.lut_size > PEAK_LUT_MAX) {
++        SH_FAIL(sh, "Peak detection on the GPU takes tone curves of 2 to %d "
++                "points, not %d", PEAK_LUT_MAX, tone.lut_size);
++        return false;
++    }
++
++    if (!peak_gpu_family(gpu, sh, g, &tone, nominal_out_max)) {
++        SH_FAIL(sh, "Failed creating the tone curve grid for peak detection!");
++        return false;
++    }
++
++    if (!g->state) {
++        static const struct peak_state_data zero = {0};
++        g->state = pl_buf_create(gpu, pl_buf_params(
++            .size           = sizeof(struct peak_state_data),
++            .storable       = true,
++            .initial_data   = &zero,
++        ));
++        if (!g->state) {
++            SH_FAIL(sh, "Failed creating peak detection state!");
++            return false;
++        }
++    }
++
++    // A copy of the state as the last frame left it, for the CPU
++    int k = g->next;
++    if (!g->readback[k]) {
++        g->readback[k] = pl_buf_create(gpu, pl_buf_params(
++            .size           = PEAK_STATE_HEADER,
++            .host_readable  = true,
++        ));
++    }
++    if (g->readback[k]) {
++        pl_buf_copy(gpu, g->readback[k], 0, g->state, 0, PEAK_STATE_HEADER);
++        g->pending[k] = true;
++        g->next = (k + 1) % PEAK_READBACKS;
++    }
++
++    const struct pl_peak_detect_params *pp = &obj->peak.params;
++    int group = PL_MIN(PEAK_GROUP, sh_glsl(sh).max_group_threads);
++    if (!sh_try_compute(sh, group, 1, false, 2 * sizeof(float))) {
++        SH_FAIL(sh, "Peak detection on the GPU requires compute shaders!");
++        return false;
++    }
++    sh->output = PL_SHADER_SIG_NONE;
++    sh_describe(sh, "peak smoothing");
++
++    sh_desc(sh, (struct pl_shader_desc) {
++        .desc = {
++            .name   = "PeakBuf",
++            .type   = PL_DESC_BUF_STORAGE,
++            .access = PL_DESC_ACCESS_READWRITE,
++        },
++        .binding.object  = g->det,
++        .buffer_vars     = (struct pl_buffer_var *) peak_buf_vars,
++        .num_buffer_vars = PL_ARRAY_SIZE(peak_buf_vars),
++    });
++
++    sh_desc(sh, (struct pl_shader_desc) {
++        .desc = {
++            .name   = "ToneState",
++            .type   = PL_DESC_BUF_STORAGE,
++            .access = PL_DESC_ACCESS_READWRITE,
++        },
++        .binding.object  = g->state,
++        .buffer_vars     = (struct pl_buffer_var *) peak_state_vars,
++        .num_buffer_vars = PL_ARRAY_SIZE(peak_state_vars),
++    });
++
++    sh_desc(sh, (struct pl_shader_desc) {
++        .desc = {
++            .name   = "ToneFamily",
++            .type   = PL_DESC_BUF_STORAGE,
++            .access = PL_DESC_ACCESS_READONLY,
++        },
++        .binding.object  = g->family,
++        .buffer_vars     = &g->family_var,
++        .num_buffer_vars = 1,
++    });
++
++    const bool use_histogram = pp->percentile > 0 && pp->percentile < 100;
++    const bool scene = pp->scene_threshold_low > 0 && pp->scene_threshold_high > 0;
++    const float log10_pq = 1e-2f; // as update_peak_buf
++    const float hdr_min = pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, PL_COLOR_HDR_BLACK);
++    const float sdr = fminf(nominal_out_max, pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, 100));
++
++    // The nominal minimum (the average's lower bound, before black point
++    // handling), as `pl_color_space_nominal_luma_ex` gives it
++    float nominal_min = 0.0f;
++    pl_color_space_nominal_luma_ex(pl_nominal_luma_params(
++        .color      = &src,
++        .metadata   = params->metadata,
++        .scaling    = PL_HDR_PQ,
++        .out_min    = &nominal_min,
++    ));
++
++    // No black point compensation: the no-op test then rests on the peaks
++    const bool no_bpc = fabsf(pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.input_min) -
++                              pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.output_min)) < 1e-4;
++    const float out_nits = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, nominal_out_max);
++
++    ident_t shared_p = sh_fresh(sh, "grid_p"), shared_t = sh_fresh(sh, "grid_t");
++    GLSLH("shared float "$", "$"; \n", shared_p, shared_t);
++
++    GLSL("// pl_shader_detect_peak_update                                \n"
++         "if (gl_LocalInvocationIndex == 0u) {                           \n"
++         "    uint wg_count = 0u, wg_active = 0u, max_u = 0u;            \n"
++         "    float sum_pq = 0.0, px_active = 0.0;                       \n"
++         "    for (uint k = 0u; k < %uu; k++) {                          \n"
++         "        wg_count += frame_wg_count[k];                         \n"
++         "        wg_active += frame_wg_active[k];                       \n"
++         "        sum_pq += float(frame_sum_pq_hi[k]) * 4294967296.0     \n"
++         "                + float(frame_sum_pq[k]);                      \n"
++         "        px_active += float(frame_px_active[k]);                \n"
++         "        max_u = max(max_u, frame_max_pq[k]);                   \n"
++         "    }                                                          \n"
++         "    float avg_pq = "$", max_pq = "$";                          \n"
++         "    if (wg_active > 0u) {                                      \n"
++         "        avg_pq = sum_pq / (px_active * "$");                   \n"
++         "        max_pq = float(max_u) / "$";                           \n",
++         (unsigned) SLICES,
++         SH_FLOAT(PL_COLOR_HDR_BLACK), SH_FLOAT(PL_COLOR_HDR_BLACK),
++         SH_FLOAT(PQ_MAX), SH_FLOAT(PQ_MAX));
++
++    if (use_histogram) {
++        // measure_peak: the percentile, inside its histogram bin
++        GLSL("        uint total = 0u;                                       \n"
++             "        for (uint i = 0u; i < %uu; i++)                        \n"
++             "            total += frame_hist[i];                            \n"
++             "        uint want = uint(ceil("$" * float(total)));            \n"
++             "        if (total > 0u && want < total) {                      \n"
++             "            uint sum = 0u;                                     \n"
++             "            for (uint i = 0u; i < %uu; i++) {                  \n"
++             "                uint next = sum;                               \n"
++             "                for (uint k = 0u; k < %uu; k++)                \n"
++             "                    next += frame_hist[k * %uu + i];           \n"
++             "                if (next < want) {                             \n"
++             "                    sum = next;                                \n"
++             "                    continue;                                  \n"
++             "                }                                              \n"
++             "                uint hi = next + 1u;                           \n"
++             "                float pq_lo = float((i + %uu) << %uu) / "$";   \n"
++             "                float pq_hi = float((i + %uu) << %uu) / "$";   \n"
++             "                if (hi > total)                                \n"
++             "                    pq_hi = max_pq;                            \n"
++             "                max_pq = mix(pq_lo, pq_hi,                     \n"
++             "                    float(want - sum) / float(hi - sum));      \n"
++             "                break;                                         \n"
++             "            }                                              \n"
++             "        }                                                      \n",
++             (unsigned) (SLICES * HIST_BINS),
++             SH_FLOAT(pp->percentile / 100.0f),
++             (unsigned) HIST_BINS, (unsigned) SLICES, (unsigned) HIST_BINS,
++             (unsigned) HIST_BIAS, (unsigned) (PQ_BITS - HIST_BITS), SH_FLOAT(PQ_MAX),
++             (unsigned) (HIST_BIAS + 1), (unsigned) (PQ_BITS - HIST_BITS), SH_FLOAT(PQ_MAX));
++    }
++
++    GLSL("    }                                                          \n"
++         // update_peak_buf: first value, small deviations, IIR, scene change
++         "    if (tone_avg_pq == 0.0) {                                  \n"
++         "        tone_avg_pq = avg_pq;                                  \n"
++         "        tone_max_pq = max_pq;                                  \n"
++         "    } else {                                                   \n"
++         "        if (abs(avg_pq - tone_avg_pq) < "$")                   \n"
++         "            avg_pq = tone_avg_pq;                              \n"
++         "        if (abs(max_pq - tone_max_pq) < "$")                   \n"
++         "            max_pq = tone_max_pq;                              \n"
++         "    }                                                          \n"
++         "    tone_avg_pq += "$" * (avg_pq - tone_avg_pq);               \n"
++         "    tone_max_pq += "$" * (max_pq - tone_max_pq);               \n",
++         SH_FLOAT(1.0f / PQ_MAX), SH_FLOAT(1.0f / PQ_MAX),
++         SH_FLOAT(iir_coeff(pp->smoothing_period)),
++         SH_FLOAT(iir_coeff(pp->smoothing_period)));
++
++    if (scene) {
++        GLSL("    if (wg_count > 0u) {                                       \n"
++             "        float bias = float(wg_active) / float(wg_count);       \n"
++             "        float delta = bias * abs(avg_pq - tone_avg_pq);        \n"
++             "        float mix_coeff = smoothstep("$", "$", delta);         \n"
++             "        tone_avg_pq = mix(tone_avg_pq, avg_pq, mix_coeff);     \n"
++             "        tone_max_pq = mix(tone_max_pq, max_pq, mix_coeff);     \n"
++             "    }                                                          \n",
++             SH_FLOAT(pp->scene_threshold_low * log10_pq),
++             SH_FLOAT(pp->scene_threshold_high * log10_pq));
++    }
++
++    // The tone curve's parameters, as infer_tone_params gives them for these
++    // detected values: the peak and average in their sane range, the peak not
++    // below the SDR floor, the output's peak not above the input's for curves
++    // that cannot expand, the input's not below the output's
++    GLSL("    tone_frames += 1u;                                         \n"
++         "    float peak = clamp(tone_max_pq, "$", 1.0);                 \n"
++         "    float avg = clamp(tone_avg_pq, "$", peak);                 \n"
++         "    peak = max(peak, "$");                                     \n"
++         "    float out_max = %s;                                        \n"
++         "    peak = max(peak, out_max);                                 \n"
++         "    tone_in_max = peak;                                        \n"
++         "    tone_out_max = out_max;                                    \n"
++         "    tone_in_avg = avg;                                         \n",
++         SH_FLOAT(hdr_min), SH_FLOAT(nominal_min), SH_FLOAT(sdr),
++         tone.function->map_inverse ? "out_max_nominal" : "min(out_max_nominal, peak)");
++
++    // pl_tone_map_params_noop: no black point change, no range reduction
++    // (the input's peak is at least the output's here)
++    GLSL("    float e = pow(peak, 1.0 / "$");                            \n"
++         "    float peak_nits = 10000.0 * pow(max(e - "$", 0.0)          \n"
++         "                      / ("$" - "$" * e), 1.0 / "$");           \n"
++         "    tone_noop = (%s && peak_nits < "$") ? 1u : 0u;             \n"
++         // The grid position of this frame's curve
++         "    "$" = clamp((peak - "$") / "$", 0.0, 1.0) * %d.0;          \n"
++         "    float t = (avg - "$") / max(peak - "$", 1e-6);             \n"
++         "    "$" = clamp((t - "$") / "$", 0.0, 1.0) * %d.0;             \n",
++         SH_FLOAT(PQ_M2), SH_FLOAT(PQ_C1), SH_FLOAT(PQ_C2), SH_FLOAT(PQ_C3), SH_FLOAT(PQ_M1),
++         no_bpc ? "true" : "false", SH_FLOAT(out_nits + 1e-2f),
++         shared_p, SH_FLOAT(g->p_lo), SH_FLOAT(g->p_hi - g->p_lo), g->rows_p - 1,
++         SH_FLOAT(tone.input_min), SH_FLOAT(tone.input_min),
++         shared_t, SH_FLOAT(g->t_lo), SH_FLOAT(PL_MAX(g->t_hi - g->t_lo, 1e-6f)),
++         g->rows_t - 1);
++
++    // Clear the detection's sums for the next frame
++    GLSL("    for (uint k = 0u; k < %uu; k++) {                          \n"
++         "        frame_wg_count[k] = 0u;                                \n"
++         "        frame_wg_active[k] = 0u;                               \n"
++         "        frame_sum_pq[k] = 0u;                                  \n"
++         "        frame_sum_pq_hi[k] = 0u;                               \n"
++         "        frame_px_active[k] = 0u;                               \n"
++         "        frame_max_pq[k] = 0u;                                  \n"
++         "    }                                                          \n"
++         "    for (uint i = 0u; i < %uu; i++)                            \n"
++         "        frame_hist[i] = 0u;                                    \n"
++         "}                                                              \n"
++         "memoryBarrierShared();                                         \n"
++         "barrier();                                                     \n",
++         (unsigned) SLICES, (unsigned) (SLICES * HIST_BINS));
++
++    // This frame's curve: the four nearest curves of the grid, at the same
++    // points of their input ranges, blended
++    GLSL("{                                                              \n"
++         "float gp = "$", gt = "$";                                      \n"
++         "uint p0 = uint(gp), t0 = uint(gt);                             \n"
++         "uint p1 = min(p0 + 1u, %uu), t1 = min(t0 + 1u, %uu);           \n"
++         "float fp = gp - float(p0), ft = gt - float(t0);                \n"
++         "for (uint i = gl_LocalInvocationIndex; i < %uu;                \n"
++         "     i += gl_WorkGroupSize.x) {                                \n"
++         "    float a = mix(tone_family[(t0 * %uu + p0) * %uu + i],      \n"
++         "                  tone_family[(t0 * %uu + p1) * %uu + i], fp); \n"
++         "    float b = mix(tone_family[(t1 * %uu + p0) * %uu + i],      \n"
++         "                  tone_family[(t1 * %uu + p1) * %uu + i], fp); \n"
++         "    tone_lut[i] = mix(a, b, ft);                               \n"
++         "}                                                              \n"
++         "}                                                              \n",
++         shared_p, shared_t,
++         (unsigned) (g->rows_p - 1), (unsigned) (g->rows_t - 1),
++         (unsigned) tone.lut_size,
++         (unsigned) g->rows_p, (unsigned) tone.lut_size,
++         (unsigned) g->rows_p, (unsigned) tone.lut_size,
++         (unsigned) g->rows_p, (unsigned) tone.lut_size,
++         (unsigned) g->rows_p, (unsigned) tone.lut_size);
++
++    GLSLH("#define out_max_nominal "$" \n", SH_FLOAT(nominal_out_max));
++    return true;
+ }
+ 
+ void pl_shader_extract_features(pl_shader sh, struct pl_color_space csp)
+@@ -1712,8 +2354,14 @@
+ 
+     struct pl_color_space src = args->src, dst = args->dst;
+     struct sh_color_map_obj *obj = NULL;
++    // Peak detection kept on the GPU: this frame's tone curve is in its state
++    // (not with inverse tone mapping, which takes the values read back)
++    const bool gpu_peak = args->state && pl_detect_peak_on_gpu(*args->state) &&
++                          !(params && params->inverse_tone_mapping) &&
++                          ((struct sh_color_map_obj *) (*args->state)->priv)->peak.gpu.state;
+     if (args->state) {
+-        pl_get_detected_hdr_metadata(*args->state, &src.hdr);
++        if (!gpu_peak)
++            pl_get_detected_hdr_metadata(*args->state, &src.hdr);
+         obj = SH_OBJ(sh, args->state, PL_SHADER_OBJ_COLOR_MAP, struct sh_color_map_obj,
+                      sh_color_map_uninit);
+         if (!obj)
+@@ -1721,7 +2369,7 @@
+     }
+ 
+     pl_color_space_infer_map(&src, &dst);
+-    if (pl_color_space_equal(&src, &dst)) {
++    if (!gpu_peak && pl_color_space_equal(&src, &dst)) {
+         if (args->prelinearized)
+             pl_shader_delinearize(sh, &dst);
+         return;
+@@ -1731,93 +2379,33 @@
+     GLSL("// pl_shader_color_map \n"
+          "{                      \n");
+ 
+-    struct pl_tone_map_params tone = {
+-        .function       = PL_DEF(params->tone_mapping_function, &pl_tone_map_clip),
+-        .constants      = params->tone_constants,
+-        .param          = params->tone_mapping_param,
+-        .input_scaling  = PL_HDR_PQ,
+-        .output_scaling = PL_HDR_PQ,
+-        .lut_size       = PL_DEF(params->lut_size, pl_color_map_default_params.lut_size),
+-        .hdr            = src.hdr,
+-    };
+-
+-    pl_color_space_nominal_luma_ex(pl_nominal_luma_params(
+-        .color      = &src,
+-        .metadata   = params->metadata,
+-        .scaling    = tone.input_scaling,
+-        .out_min    = &tone.input_min,
+-        .out_max    = &tone.input_max,
+-        .out_avg    = &tone.input_avg,
+-    ));
+-
+-    pl_color_space_nominal_luma_ex(pl_nominal_luma_params(
+-        .color      = &dst,
+-        .metadata   = PL_HDR_METADATA_HDR10,
+-        .scaling    = tone.output_scaling,
+-        .out_min    = &tone.output_min,
+-        .out_max    = &tone.output_max,
+-    ));
+-
+-    // With static HDR10 metadata only (no dynamic metadata, no detected
+-    // peak), a PQ source's MaxCLL below its mastering display's peak is the
+-    // brightest the content gets, so it is the tone curve's source peak.
+-    // Only the tone map's source changes: the source and target colour
+-    // spaces, and what the display is told, are as before. A MaxCLL below
+-    // MaxFALL cannot be right (no frame averages more than its brightest
+-    // pixel), so it is not used.
+-    if (src.transfer == PL_COLOR_TRC_PQ && src.hdr.max_cll > 0 &&
+-        !(src.hdr.max_fall > src.hdr.max_cll) &&
+-        !params->inverse_tone_mapping && params->metadata != PL_HDR_METADATA_NONE &&
+-        !((params->metadata == PL_HDR_METADATA_ANY ||
+-           params->metadata == PL_HDR_METADATA_HDR10PLUS) &&
+-          pl_hdr_metadata_contains(&src.hdr, PL_HDR_METADATA_HDR10PLUS)) &&
+-        !((params->metadata == PL_HDR_METADATA_ANY ||
+-           params->metadata == PL_HDR_METADATA_CIE_Y) &&
+-          pl_hdr_metadata_contains(&src.hdr, PL_HDR_METADATA_CIE_Y)))
+-    {
+-        const float max_cll = pl_hdr_rescale(PL_HDR_NITS, tone.input_scaling,
+-                                             src.hdr.max_cll);
+-        if (max_cll > tone.input_min && max_cll < tone.input_max) {
+-            PL_TRACE(sh, "Static peak from MaxCLL: %.1f nits instead of %.1f",
+-                     src.hdr.max_cll,
+-                     pl_hdr_rescale(tone.input_scaling, PL_HDR_NITS, tone.input_max));
+-            tone.input_max = max_cll;
++    struct pl_tone_map_params tone;
++    infer_tone_params(sh, params, &src, &dst, &tone, NULL);
++
++    bool gpu_idle = false; // the newest values read back need no tone mapping
++    float gpu_peak_nits = 0.0f;
++    if (gpu_peak) {
++        // The curve's parameters are this frame's, on the GPU: the pass's
++        // name gives the newest ones the CPU has read back
++        struct peak_gpu *g = &obj->peak.gpu;
++        peak_gpu_read(SH_GPU(sh), g);
++        if (g->have_cpu) {
++            tone.input_max = g->cpu.in_max;
++            tone.output_max = g->cpu.out_max;
++            gpu_idle = g->cpu.noop;
++            gpu_peak_nits = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS,
++                                           PL_CLAMP(g->cpu.max_pq, 0.0f, 1.0f));
+         }
+-    }
+-
+-    pl_tone_map_params_infer(&tone);
+-
+-    // Round sufficiently similar values
+-    if (fabs(tone.input_max - tone.output_max) < 1e-6)
+-        tone.output_max = tone.input_max;
+-    if (fabs(tone.input_min - tone.output_min) < 1e-6)
+-        tone.output_min = tone.input_min;
+-
+-    // No black point compensation from a PQ source to a PQ target whose black
+-    // is at or below the source's: the curve starts at the target's black for
+-    // both, so the source's black and shadows are kept as coded, and a scene
+-    // that fits the target passes the no-op test. A target black above the
+-    // source's (a display that cannot reach it) is compensated as before.
+-    if (src.transfer == PL_COLOR_TRC_PQ && dst.transfer == PL_COLOR_TRC_PQ &&
+-        tone.output_min < tone.input_min)
+-    {
+-        PL_TRACE(sh, "PQ target black at or below the source's: "
+-                 "no black point compensation");
+-        tone.input_min = tone.output_min;
+-    }
+-
+-    // Don't clamp/anchor the tone curve to the infinite-contrast sentinel,
+-    // otherwise an active tone map re-lifts true black off zero.
+-    tone.input_min  = pl_signal_black(tone.input_min,  tone.input_scaling);
+-    tone.output_min = pl_signal_black(tone.output_min, tone.output_scaling);
+-
+-    if (!params->inverse_tone_mapping) {
+-        // Never exceed the source unless requested, but still allow
+-        // black point adaptation. Adjust the input lumiance, such that the BPC
+-        // is calculated correctly, for the output dynamic range. This also
+-        // fixes clipping if the metadata is under-reported, which is actually
+-        // quite common for Dolby Vision content.
+-        tone.input_max = PL_MAX(tone.input_max, tone.output_max);
++        sh_desc(sh, (struct pl_shader_desc) {
++            .desc = {
++                .name   = "ToneState",
++                .type   = PL_DESC_BUF_STORAGE,
++                .access = PL_DESC_ACCESS_READONLY,
++            },
++            .binding.object  = g->state,
++            .buffer_vars     = (struct pl_buffer_var *) peak_state_vars,
++            .num_buffer_vars = PL_ARRAY_SIZE(peak_state_vars),
++        });
+     }
+ 
+     const int *lut3d_size_def = pl_color_map_default_params.lut3d_size;
+@@ -1903,7 +2491,7 @@
+         can_fast = true;
+     }
+ 
+-    bool need_tone_map = !pl_tone_map_params_noop(&tone);
++    bool need_tone_map = gpu_peak || !pl_tone_map_params_noop(&tone);
+     bool need_gamut_map = !pl_gamut_map_params_noop(&gamut);
+ 
+     if (!args->prelinearized)
+@@ -1933,6 +2521,19 @@
+         goto done;
+     }
+ 
++    // On the GPU path, a scene that needs no tone mapping takes the fast path
++    // above, as the no-op test leaves it
++    const bool gpu_fast = gpu_peak && !need_gamut_map;
++    if (gpu_fast) {
++        GLSL("if (tone_noop != 0u) { \n");
++        if (src.primaries != dst.primaries) {
++            pl_matrix3x3 fast = lms2rgb;
++            pl_matrix3x3_mul(&fast, &rgb2lms);
++            GLSL("color.rgb = "$" * color.rgb; \n", SH_MAT3(fast));
++        }
++        GLSL("} else { \n");
++    }
++
+     // Full path: convert input from normalized RGB to IPT
+     GLSL("vec3 lms = "$" * color.rgb;               \n"
+          "vec3 lmspq = %f * lms;                    \n"
+@@ -1962,11 +2563,58 @@
+ 
+     if (need_tone_map) {
+         const struct pl_tone_map_function *fun = tone.function;
+-        sh_describef(sh, "%s tone map (%.0f -> %.0f)", fun->name,
+-                     pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.input_max),
+-                     pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.output_max));
++        if (gpu_idle) {
++            // Not "tone map (a -> b)": the frames need none, as the CPU path
++            // would show by having no such pass
++            sh_describef(sh, "%s tone map off (peak %.0f within %.0f)", fun->name,
++                         gpu_peak_nits,
++                         pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.output_max));
++        } else {
++            sh_describef(sh, "%s tone map (%.0f -> %.0f)", fun->name,
++                         pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.input_max),
++                         pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.output_max));
++        }
++
++        // On the GPU path a scene that fits passes untouched, as the no-op
++        // test would leave it
++        if (gpu_peak)
++            GLSL("if (tone_noop == 0u) { \n");
++
++        if (gpu_peak && fun == &pl_tone_map_clip && can_fast) {
++
++            GLSL("#define tone_map(x) clamp((x), "$", tone_in_max) \n",
++                 SH_FLOAT(tone.input_min));
+ 
+-        if (fun == &pl_tone_map_clip && can_fast) {
++        } else if (gpu_peak && fun == &pl_tone_map_linear && can_fast) {
++
++            ident_t linfun = sh_fresh(sh, "linear_pq");
++            GLSLH("float "$"(float x) {                         \n"
++                 "    float scale = tone_in_max - "$";          \n"
++                 "    x = "$" / scale * (x - "$");              \n"
++                 "    x = clamp(x, 0.0, 1.0);                   \n"
++                 "    x = (tone_out_max - "$") * x + "$";       \n"
++                 "    return x;                                 \n"
++                 "}                                             \n",
++                 linfun, SH_FLOAT(tone.input_min),
++                 SH_FLOAT(tone.constants.exposure), SH_FLOAT(tone.input_min),
++                 SH_FLOAT(tone.output_min), SH_FLOAT(tone.output_min));
++            GLSL("#define tone_map(x) ("$"(x)) \n", linfun);
++
++        } else if (gpu_peak) {
++
++            // This frame's curve over [input_min, its input peak]
++            ident_t lutfun = sh_fresh(sh, "tone_lut");
++            GLSLH("float "$"(float x) {                                      \n"
++                  "    float u = clamp((x - "$") / (tone_in_max - "$"),      \n"
++                  "                    0.0, 1.0) * %d.0;                     \n"
++                  "    uint i = min(uint(u), %uu);                           \n"
++                  "    return mix(tone_lut[i], tone_lut[i + 1u], u - float(i)); \n"
++                  "}                                                         \n",
++                  lutfun, SH_FLOAT(tone.input_min), SH_FLOAT(tone.input_min),
++                  tone.lut_size - 1, (unsigned) (tone.lut_size - 2));
++            GLSL("#define tone_map(x) ("$"(x)) \n", lutfun);
++
++        } else if (fun == &pl_tone_map_clip && can_fast) {
+ 
+             GLSL("#define tone_map(x) clamp((x), "$", "$") \n",
+                  SH_FLOAT(tone.input_min),
+@@ -2021,8 +2669,14 @@
+ 
+         }
+ 
+-        bool need_recovery = tone.input_max >= tone.output_max;
++        bool need_recovery = gpu_peak || tone.input_max >= tone.output_max;
+         if (need_recovery && params->contrast_recovery && args->feature_map) {
++            if (gpu_peak) {
++                GLSL("float tone_out_hi = tone_out_max;    \n"
++                     "if (tone_in_max >= tone_out_max) {   \n");
++            } else {
++                GLSL("float tone_out_hi = "$"; { \n", SH_FLOAT_DYN(tone.output_max));
++            }
+             ident_t pos, pt;
+             ident_t lowres = sh_bind(sh, args->feature_map, PL_TEX_ADDRESS_CLAMP,
+                                      PL_TEX_SAMPLE_LINEAR, "feature_map",
+@@ -2058,11 +2712,12 @@
+                  "float detail = highres - lowres;                  \n"
+                  "float base = tone_map(highres);                   \n"
+                  "float sharp = tone_map(lowres) + detail;          \n"
+-                 "ipt.x = clamp(mix(base, sharp, "$"), "$", "$");   \n",
++                 "ipt.x = clamp(mix(base, sharp, "$"), "$", tone_out_hi); \n",
+                  pos, pt, lowres,
+                  lowres, lowres, lowres, lowres,
+                  SH_FLOAT(params->contrast_recovery),
+-                 SH_FLOAT(tone.output_min), SH_FLOAT_DYN(tone.output_max));
++                 SH_FLOAT(tone.output_min));
++            GLSL("} %s \n", gpu_peak ? "else { ipt.x = tone_map(ipt.x); }" : "");
+ 
+         } else {
+ 
+@@ -2075,6 +2730,8 @@
+         GLSL("vec2 hull = vec2(i_orig, ipt.x);                  \n"
+              "hull = ((hull - 6.0) * hull + 9.0) * hull;        \n"
+              "ipt.yz *= min(i_orig / ipt.x, hull.y / hull.x);   \n");
++        if (gpu_peak)
++            GLSL("} \n");
+     }
+ 
+     if (need_gamut_map) {
+@@ -2155,6 +2812,9 @@
+              "}                                                             \n");
+     }
+ 
++    if (gpu_fast)
++        GLSL("} \n");
++
+     if (need_tone_map) {
+         if (params->visualize_lut) {
+             float alpha = need_gamut_map ? powf(cosf(params->visualize_theta), 5.0f) : 1.0f;
+--- a/docs/options.md
++++ b/docs/options.md
+@@ -331,6 +331,17 @@
+ can sometimes improve thoughput, at the cost of introducing the possibility of
+ 1-frame flickers on transitions. Defaults to `no`.
+ 
++### `peak_gpu_smoothing=<yes|no>`
++
++Keeps the detected peak on the GPU: the smoothing and scene change logic run
++in a compute pass after the detection, and the color mapping reads the result
++there, so no frame waits for the detection to be read back. The tone curve is
++blended from curves made for a grid of peaks, and matches the one made from
++the read-back peak to within rounding. The peak reported back (for example in
++the pass description and `pl_get_detected_hdr_metadata`) is then that of a
++frame the GPU has finished, a frame or more behind. Has no effect with
++`allow_delayed_peak`. Defaults to `no`.
++
+ ## Color mapping
+ 
+ These options affect the way colors are transformed between color spaces,

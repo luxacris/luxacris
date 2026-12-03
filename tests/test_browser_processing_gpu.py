@@ -1,0 +1,372 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+"""Picture processing in the browser on the real GPU: headless Chrome with a throw-away profile,
+the extension's processing scripts on a local test page (tests/data/browser/processing.html), and
+synthetic clips served from 127.0.0.1 (docs/dev/browser-processing.md).
+
+The browser never shows a window and is muted; nothing is downloaded.
+"""
+import json
+import subprocess
+import time
+import urllib.parse
+
+import pytest
+
+import golden_frames as gf
+import headless_browser as hb
+
+pytestmark = [pytest.mark.integration,
+              pytest.mark.skipif(not hb.executable('chrome'), reason='Chrome is not installed'),
+              pytest.mark.skipif(not hb.ffmpeg(), reason='needs FFmpeg for the test clips')]
+W, H = 640, 360
+
+
+@pytest.fixture(scope='module')
+def clips(tmp_path_factory):
+    folder = tmp_path_factory.mktemp('browser-clips')
+    y4m = folder / 'banded.y4m'
+    gf.write_y4m(y4m, gf.banded(W, H, 255, 3), frames=30)
+    sdr = hb.encode(y4m, folder / 'banded.mp4', '-crf', '18', '-preset', 'veryfast', '-g', '30', '-r', '30')
+    pq = hb.encode(y4m, folder / 'pq.mp4', '-crf', '18', '-preset', 'veryfast', '-r', '30', colours=hb.PQ)
+    return folder, sdr, pq
+
+
+@pytest.fixture(scope='module')
+def browser(clips):
+    folder = clips[0]
+    routes = {'/': hb.ROOT / 'tests' / 'data' / 'browser', '/ext/': hb.ROOT / 'edge-extension', '/media/': folder}
+    with hb.Server(routes) as site, hb.Server({'/media/': folder}) as other, hb.Browser('chrome') as b:
+        yield b, site, other
+
+
+def open_page(browser, site=None, src='/media/banded.mp4', **params):
+    b, server, _ = browser
+    query = {'site': json.dumps(site or {'on': True}), 'src': src, **params}
+    return b.page(server.url('/processing.html?' + urllib.parse.urlencode(query)))
+
+
+def report(page):
+    return page.evaluate('LuxAcrisProcessing.report()')
+
+
+def wait(page, test, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        r = report(page)
+        if test(r):
+            return r
+        time.sleep(0.1)
+    raise AssertionError(f'timed out: {r}')
+
+
+def picture(png):
+    """Luma-ish samples (mean of R, G, B) of a screenshot on a 4-pixel grid: {(x, y): value}."""
+    from PySide6.QtGui import QImage
+    image = QImage.fromData(png)
+    return {(x, y): sum(image.pixelColor(x, y).getRgb()[:3]) / 3
+            for y in range(0, image.height(), 4) for x in range(0, image.width(), 4)}
+
+
+def edges(png):
+    """The mean step between neighbouring pixels of a screenshot, in grey levels: what sharpening raises."""
+    from PySide6.QtGui import QImage
+    image = QImage.fromData(png).convertToFormat(QImage.Format.Format_Grayscale8)
+    w, h, line = image.width(), image.height(), image.bytesPerLine()
+    data = bytes(image.constBits())
+    steps = [abs(data[y * line + x + 1] - data[y * line + x]) for y in range(h) for x in range(w - 1)]
+    return sum(steps) / len(steps)
+
+
+def test_the_chain_runs_over_the_video_on_this_gpu_and_keeps_the_letterbox(browser):
+    """Restore, Deband and the levels run on the real GPU, each timed by the gate first; the canvas
+    covers the picture only (a 16:9 video in a 4:3 box keeps its bars) and shows a brighter
+    picture when brightness is raised."""
+    site = {'on': True, 'restore': 'compressed', 'deband': 'quality', 'brightness': 10}
+    with open_page(browser, site, box='640x480') as page:
+        r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 10)
+        assert 'swiftshader' not in str(r['adapter']).lower()
+        assert r['video']['status'] is None
+        assert r['video']['stages'] == {'restore': 'On', 'deband': 'On', 'levels': 'On'}
+        assert r['video']['running'] == ['restore', 'deband', 'levels']
+        gates = page.evaluate('store.gates')
+        assert len(gates) == 3 and all(g['ms'] > 0 and g['at'] > 0 for g in gates.values()), gates
+        rect = page.evaluate('(() => { const r = document.querySelector("canvas.luxacris-processing")'
+                             '.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()')
+        assert rect == [0, 60, 640, 360]
+        page.evaluate('(async () => { const v = document.getElementById("v"); v.pause(); v.currentTime = 0.5;'
+                      ' await new Promise(r => v.onseeked = r); await new Promise(r => setTimeout(r, 300)); })()')
+        clip = {'x': 0, 'y': 0, 'width': 640, 'height': 480}
+        shown = picture(page.screenshot(clip))
+        page.evaluate('setSite({on: false}); new Promise(r => setTimeout(r, 300))')
+        assert page.evaluate('document.querySelector("canvas.luxacris-processing")') is None
+        plain = picture(page.screenshot(clip))
+    bars = [k for k in shown if k[1] < 56 or k[1] >= 424]
+    inside = [k for k in shown if 64 <= k[1] < 416]
+    assert max(abs(shown[k] - plain[k]) for k in bars) <= 1
+    lift = sum(shown[k] - plain[k] for k in inside) / len(inside)
+    assert lift > 5, lift
+
+
+def test_double_runs_on_this_gpu_when_the_video_is_shown_enlarged(browser):
+    """Double, with Deband before it, runs on the real GPU when the 640x360 video is shown at twice
+    its size, timed by the gate first; shown at its own size it stays off with the reason."""
+    site = {'on': True, 'deband': 'quality', 'double': 'on'}
+    with open_page(browser, site, box='1280x720') as page:
+        r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 10)
+        assert 'swiftshader' not in str(r['adapter']).lower()
+        assert r['video']['status'] is None
+        assert r['video']['stages'] == {'deband': 'On', 'double': 'On'}
+        assert r['video']['running'] == ['deband', 'double']
+        gates = page.evaluate('store.gates')
+        assert any(k.endswith('deband:quality+double:on') and g['ms'] > 0 for k, g in gates.items()), gates
+        rect = page.evaluate('(() => { const r = document.querySelector("canvas.luxacris-processing")'
+                             '.getBoundingClientRect(); return [r.width, r.height]; })()')
+        assert rect == [1280, 720]
+    with open_page(browser, site) as page:
+        r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 5)
+        assert r['video']['stages'] == {'deband': 'On',
+                                        'double': 'Off · runs when the video is shown larger than 1.2× its size'}
+        assert r['video']['running'] == ['deband']
+
+
+RESTORE_PLANES = '''(async () => {
+  const adapter = await navigator.gpu.requestAdapter({powerPreference: 'high-performance'});
+  const device = await adapter.requestDevice({requiredFeatures: [...adapter.features].filter(f => f === 'shader-f16')});
+  const bits = @BITS@, w = 640, h = 360, cw = 320, ch = 180;
+  const bytes = await (await fetch('/media/restore-planes.raw')).arrayBuffer();
+  const raw = bits > 8 ? new Uint16Array(bytes) : new Uint8Array(bytes);
+  const y = Float32Array.from(raw.subarray(0, w * h)), c = Float32Array.from(raw.subarray(w * h));
+  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+  const sets = [0, 1].map(n => [y, c].map((a, k) => {
+    const b = device.createBuffer({size: a.byteLength, usage, label: `p${n}${k}`});
+    if (n === 0) device.queue.writeBuffer(b, 0, a);
+    return b;
+  }));
+  const planes = [{index: 0, width: w, height: h, components: 1}, {index: 1, width: cw, height: ch, components: 2}];
+  const out = {};
+  for (const preset of ['detail', 'compressed', 'detail']) {
+    device.pushErrorScope('validation');
+    const stage = await LuxAcrisRestore.create(device, planes, preset, bits);
+    const e = device.createCommandEncoder();
+    const pass = e.beginComputePass();
+    stage.encode(pass, sets[0], sets[1]);
+    pass.end();
+    const reads = [y, c].map(a => device.createBuffer({size: a.byteLength,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST}));
+    reads.forEach((r, k) => e.copyBufferToBuffer(sets[1][k], 0, r, 0, r.size));
+    device.queue.submit([e.finish()]);
+    const error = await device.popErrorScope();
+    if (error) throw new Error(error.message);
+    const result = [];
+    for (const [k, r] of reads.entries()) {
+      await r.mapAsync(GPUMapMode.READ);
+      const v = new Float32Array(r.getMappedRange()), a = [y, c][k];
+      let sum = 0, finite = true;
+      for (let i = 0; i < v.length; i++) { sum += Math.abs(v[i] - a[i]); finite &&= Number.isFinite(v[i]); }
+      result.push({change: sum / v.length / 2 ** (bits - 8), finite, sample: Array.from(v.subarray(5000, 5016))});
+    }
+    stage.destroy();
+    out[preset] = out[preset] ? [out[preset], result] : result;
+  }
+  return out;
+})()'''
+
+
+@pytest.mark.parametrize('name, bits', [('restore.mkv', 8), ('restore10.mkv', 10)])
+def test_restore_on_the_planes_of_its_golden_input(browser, clips, name, bits):
+    """The translated Restore on the planes of the player's Restore input (tests/data/golden/inputs), 8- and
+    10-bit: every pass compiles and runs on the real GPU, both nets change their plane (measured:
+    luma 0.46-1.89, chroma 0.11-0.40 8-bit codes on average), the compressed preset more
+    than detail, every value is finite, and the same input gives the same output. How close it is to
+    the player's own output is checked outside this repository (docs/dev/browser-processing.md, Limits)."""
+    raw =subprocess.run([hb.ffmpeg(), '-hide_banner', '-loglevel', 'error', '-i',
+                          str(hb.ROOT / 'tests' / 'data' / 'golden' / 'inputs' / name), '-frames:v', '1', '-f',
+                          'rawvideo', '-pix_fmt', 'yuv420p' if bits == 8 else 'yuv420p10le', '-'],
+                         check=True, capture_output=True, stdin=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    (clips[0] / 'restore-planes.raw').write_bytes(raw)
+    with open_page(browser, {'on': False}) as page:
+        r = page.evaluate(RESTORE_PLANES.replace('@BITS@', str(bits)), timeout=120)
+    (detail, again), compressed = r['detail'], r['compressed']
+    for result in (detail, compressed):
+        assert all(p['finite'] for p in result)
+        assert all(0.01 < p['change'] < 5 for p in result), result
+    assert all(c > d for c, d in zip((p['change'] for p in compressed), (p['change'] for p in detail)))
+    assert again == detail
+
+
+def test_sharpen_runs_on_this_gpu_on_the_picture_as_shown(browser):
+    """Sharpen, after Deband and the levels, runs on the real GPU on the picture as shown, timed by
+    the gate first at the screen's size; alone, it shows the video's own picture sharpened: no
+    shift, nothing else (the plain video within a few codes), and its edges steeper (measured on the
+    RX 9070 XT: 1.12 times the plain video's mean step between neighbouring pixels)."""
+    site = {'on': True, 'deband': 'quality', 'contrast': 105, 'sharpen': 'high'}
+    with open_page(browser, site) as page:
+        r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 10)
+        assert 'swiftshader' not in str(r['adapter']).lower()
+        assert r['video']['status'] is None
+        assert r['video']['stages'] == {'deband': 'On', 'levels': 'On', 'sharpen': 'On'}
+        assert r['video']['running'] == ['deband', 'levels', 'sharpen']
+        screen = page.evaluate('[screen.width, screen.height].map(v => Math.round(v * devicePixelRatio)).join("x")')
+        gates = page.evaluate('store.gates')
+        assert any(k.endswith(f'deband:quality+levels+sharpen:high@{screen}') and g['ms'] > 0
+                   for k, g in gates.items()), gates
+    with open_page(browser, {'on': True, 'sharpen': 'high'}) as page:
+        r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 10)
+        assert r['video']['running'] == ['sharpen']
+        page.evaluate('(async () => { const v = document.getElementById("v"); v.pause(); v.currentTime = 0.5;'
+                      ' await new Promise(r => v.onseeked = r); await new Promise(r => setTimeout(r, 300)); })()')
+        clip = {'x': 0, 'y': 0, 'width': W, 'height': H}
+        sharpened = page.screenshot(clip)
+        page.evaluate('setSite({on: false}); new Promise(r => setTimeout(r, 300))')
+        unsharpened = page.screenshot(clip)
+    shown, plain = picture(sharpened), picture(unsharpened)
+    diff = [shown[k] - plain[k] for k in shown]
+    assert abs(sum(diff) / len(diff)) < 1, sum(diff) / len(diff)
+    assert sum(abs(d) for d in diff) / len(diff) < 2
+    assert edges(sharpened) > 1.05 * edges(unsharpened), (edges(sharpened), edges(unsharpened))
+
+
+SHARPEN_PICTURE = '''(async () => {
+  const adapter = await navigator.gpu.requestAdapter({powerPreference: 'high-performance'});
+  const device = await adapter.requestDevice();
+  const w = @W@, h = @H@, row = Math.ceil(w * 8 / 256) * 256;
+  const data = new Float32Array(await (await fetch('/media/sharpen-in.raw')).arrayBuffer());
+  const src = device.createTexture({size: [w, h], format: 'rgba32float',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST});
+  device.queue.writeTexture({texture: src}, data, {bytesPerRow: w * 16}, {width: w, height: h});
+  const dst = device.createTexture({size: [w, h], format: 'rgba16float',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC});
+  const out = {};
+  for (const strength of LuxAcrisSharpen.strengths) {
+    device.pushErrorScope('validation');
+    const stage = await LuxAcrisSharpen.create(device, null, strength);
+    const e = device.createCommandEncoder();
+    const pass = e.beginComputePass();
+    stage.encode(pass, src.createView(), dst.createView(), w, h);
+    pass.end();
+    const read = device.createBuffer({size: row * h, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+    e.copyTextureToBuffer({texture: dst}, {buffer: read, bytesPerRow: row}, {width: w, height: h});
+    device.queue.submit([e.finish()]);
+    const error = await device.popErrorScope();
+    if (error) throw new Error(error.message);
+    await read.mapAsync(GPUMapMode.READ);
+    const bytes = new Uint8Array(read.getMappedRange());
+    let s = '';
+    for (let y = 0; y < h; y++) s += String.fromCharCode(...bytes.subarray(y * row, y * row + w * 8));
+    out[strength] = btoa(s);
+    read.unmap();
+    stage.destroy();
+  }
+  return out;
+})()'''
+
+
+def _sharpen_model(rgb, amount, core, wtex, ov, kappa, unit=1 / 255, luma=(0.2126, 0.7152, 0.0722)):
+    """The player's Sharpen pass (luxacris/sharpen.py, its GLSL line by line) on an RGB picture
+    (rows of [r, g, b]), in double precision: the luma's 3x3 neighbourhood (edges clamped), the cored
+    unsharp mask, the coherence weight and the peak-aware limit, the result added to R, G and B."""
+    h, w = len(rgb), len(rgb[0])
+    y = [[px[0] * luma[0] + px[1] * luma[1] + px[2] * luma[2] for px in row] for row in rgb]
+    core2 = (core * unit) ** 2
+    out = []
+    for j in range(h):
+        up, mid, down = y[max(j - 1, 0)], y[j], y[min(j + 1, h - 1)]
+        row = []
+        for i in range(w):
+            il, ir = max(i - 1, 0), min(i + 1, w - 1)
+            c, n, s, wv, e = mid[i], up[i], down[i], mid[il], mid[ir]
+            nw, ne, sw, se = up[il], up[ir], down[il], down[ir]
+            big_d = c - (4.0 * c + 2.0 * (n + s + wv + e) + (nw + ne + sw + se)) * (1.0 / 16.0)
+            d = big_d ** 3 / (big_d * big_d + core2 + 1e-20)
+            ax, ay = ne - n + e - c, c - n + e - ne
+            bx, by = n - nw + c - wv, wv - nw + c - n
+            cx, cy = c - wv + s - sw, sw - wv + s - c
+            ex, ey = e - c + se - s, s - c + se - e
+            jxx = ax * ax + bx * bx + cx * cx + ex * ex
+            jyy = ay * ay + by * by + cy * cy + ey * ey
+            jxy = ax * ay + bx * by + cx * cy + ex * ey
+            tr, df = jxx + jyy, jxx - jyy
+            coh = (df * df + 4.0 * jxy * jxy) / (tr * tr + 1e-20)
+            d *= amount * (wtex + (1.0 - wtex) * coh)
+            mx, mn = max(n, s, wv, e, nw, ne, sw, se, c), min(n, s, wv, e, nw, ne, sw, se, c)
+            r = mx - mn
+            if d > 0.0:
+                ext = max(c - max(n, s), c - max(wv, e), c - max(nw, se), c - max(ne, sw))
+            else:
+                ext = max(min(n, s) - c, min(wv, e) - c, min(nw, se) - c, min(ne, sw) - c)
+            lim = (mx - c if d > 0.0 else c - mn) + ov * r * min(max(ext * coh / (kappa * r + 1e-6), 0.0), 1.0)
+            d *= lim / (lim * lim + d * d + 1e-20) ** 0.5
+            row.append([v + d for v in rgb[j][i]])
+        out.append(row)
+    return out
+
+
+def test_sharpen_on_a_picture_is_the_players_pass(browser, clips):
+    """The translated Sharpen of each strength on the real GPU, on a picture of rings, a checker and
+    fine noise (203 x 117: blocks cut at both edges), is the player's pass computed on the CPU
+    (_sharpen_model) to within one fp16 step at 1.0; alpha passes through; a stronger strength
+    changes the picture more."""
+    import base64
+    import math
+    import random
+    import struct
+
+    from luxacris import sharpen
+    w, h = 203, 117
+    half = struct.Struct('<e')
+    noise = random.Random(1)
+
+    def f16(v):                          # the chain's pictures are rgba16float
+        return half.unpack(half.pack(min(max(v, 0.0), 1.0)))[0]
+    rgb = []
+    for y in range(h):
+        row = []
+        for x in range(w):
+            rings = 0.5 + 0.35 * math.cos(((x - w / 2) ** 2 + (y - h / 2) ** 2) / 60.0)
+            checker = ((x // 6 + y // 6) % 2) * 0.25
+            g = noise.gauss(0.0, 0.01)
+            row.append([f16(rings + g), f16(0.6 * rings + checker), f16(1.0 - rings + 0.5 * g)])
+        rgb.append(row)
+    flat = [v for row in rgb for px in row for v in (*px, 1.0)]
+    (clips[0] / 'sharpen-in.raw').write_bytes(struct.pack(f'<{len(flat)}f', *flat))
+    with open_page(browser, {'on': False}) as page:
+        r = page.evaluate(SHARPEN_PICTURE.replace('@W@', str(w)).replace('@H@', str(h)), timeout=120)
+    assert list(r) == list(sharpen.STRENGTHS)
+    change = {}
+    for strength, data in r.items():
+        values = struct.unpack(f'<{w * h * 4}e', base64.b64decode(data))
+        model = _sharpen_model(rgb, **sharpen.preset(strength))
+        errors, moved = [], []
+        for y in range(h):
+            for x in range(w):
+                o = values[(y * w + x) * 4:(y * w + x) * 4 + 4]
+                assert o[3] == 1.0
+                errors += [abs(a - b) for a, b in zip(o[:3], model[y][x])]
+                moved += [abs(a - b) for a, b in zip(o[:3], rgb[y][x])]
+        # Measured: at most 0.00049, 0.00008 on average; a 5 % larger amount gives 0.005-0.007 and 0.0015.
+        assert max(errors) < 1e-3 and sum(errors) / len(errors) < 2e-4, (strength, max(errors), sum(errors) / len(errors))
+        change[strength] = sum(moved) / len(moved)
+    assert 0.0005 < change['low'] < change['medium'] < change['high'], change
+
+
+@pytest.mark.parametrize('case, params, text', [
+    ('protected', {'eme': '1'}, 'Off · protected video'),
+    ('cross-origin', {'cross': '1'}, "Off · this site's video cannot be read"),
+    ('hdr', {'src': '/media/pq.mp4'}, 'Off · HDR video is not processed in the browser'),
+    ('no-webgpu', {'nogpu': '1'}, 'Off · no WebGPU'),
+])
+def test_a_video_that_cannot_be_processed_stays_off_and_is_never_drawn_over(browser, case, params, text):
+    params = dict(params)
+    if params.pop('cross', None):
+        params['src'] = browser[2].url('/media/banded.mp4')
+    with open_page(browser, {'on': True, 'deband': 'quality'}, **params) as page:
+        r = wait(page, lambda r: r['video'] and r['video']['status'])
+        page.evaluate('new Promise(r => setTimeout(r, 300))')
+        r = report(page)
+        assert r['video']['status'] == text
+        assert r['video']['stages'] == {'deband': text}
+        assert r['video']['frames'] == 0
+        assert page.evaluate('(() => { const c = document.querySelector("canvas.luxacris-processing");'
+                             ' return !c || c.style.visibility === "hidden"; })()')

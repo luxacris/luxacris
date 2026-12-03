@@ -1,0 +1,53 @@
+--- /dev/null
++++ b/DOCS/interface-changes/sub-ass-color-space.txt
+@@ -0,0 +1 @@
++add `--sub-ass-color-space` to draw native ASS subtitles over SDR video in sRGB
+--- a/DOCS/man/options.rst
++++ b/DOCS/man/options.rst
+@@ -2876,6 +2876,16 @@
+     This also affects text subtitle brightness in HDR tone mapping with
+     ``--blend-subtitles=<yes|video>``.
+ 
++``--sub-ass-color-space=<video|srgb>``
++    The color space native ASS subtitles are drawn in over SDR video
++    (default: video). ``video`` draws them in the video's color space (its
++    primaries and transfer), as VSFilter renders them into the video frame.
++    ``srgb`` draws them in sRGB (BT.709 primaries, sRGB transfer), as
++    converted text subtitles and ASS subtitles over HDR video are drawn; on an
++    HDR output their greys then follow the sRGB curve instead of the video's.
++    Colors are mangled by ``--sub-ass-vsfilter-color-compat`` either way.
++    (``--vo=gpu-next`` only)
++
+ ``--sub-ass=<yes|no>``
+     Render ASS subtitles natively (default: yes).
+ 
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -185,6 +185,7 @@
+ struct gl_next_opts {
+     bool delayed_peak;
+     int sub_hdr_peak;
++    int sub_ass_color_space;
+     int image_subs_hdr_peak;
+     int border_background;
+     float background_blur_radius;
+@@ -212,6 +213,7 @@
+     .opts = (const struct m_option[]) {
+         {"sub-hdr-peak", OPT_CHOICE(sub_hdr_peak, {"auto", 0}, {"sdr", PL_COLOR_SDR_WHITE}),
+             M_RANGE(10, 10000)},
++        {"sub-ass-color-space", OPT_CHOICE(sub_ass_color_space, {"video", 0}, {"srgb", 1})},
+         {"image-subs-hdr-peak", OPT_CHOICE(image_subs_hdr_peak, {"sdr", PL_COLOR_SDR_WHITE},
+             {"video", -1}, {"video-static", -2}, {"video-dynamic", -3}),  M_RANGE(10, 10000)},
+         {"allow-delayed-peak-detect", OPT_BOOL(delayed_peak)},
+@@ -443,7 +445,10 @@
+ {
+     struct pl_color_space color = pl_color_space_srgb;
+ 
+-    if (src && item->video_color_space && !pl_color_transfer_is_hdr(src->params.color.transfer))
++    // Native ASS over SDR video is in the video's colorspace, unless
++    // --sub-ass-color-space=srgb asks for sRGB, as over HDR video.
++    if (src && item->video_color_space && !p->next_opts->sub_ass_color_space &&
++        !pl_color_transfer_is_hdr(src->params.color.transfer))
+         color = src->params.color;
+     if (src && pl_color_transfer_is_hdr(src->params.color.transfer) &&
+         p->next_opts->sub_hdr_peak)

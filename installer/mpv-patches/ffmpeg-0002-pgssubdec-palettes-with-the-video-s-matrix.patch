@@ -1,0 +1,150 @@
+--- a/libavcodec/pgssubdec.c
++++ b/libavcodec/pgssubdec.c
+@@ -84,6 +84,11 @@ typedef struct PGSSubObjects {
+ typedef struct PGSSubPalette {
+     int         id;
+     uint32_t    clut[256];
++    /* The entries as coded (Y, Cr, Cb, alpha), the ones the stream set,
++     * and the matrix clut was converted with */
++    uint8_t     ycrcba[256][4];
++    uint8_t     set[256];
++    int         matrix;
+ } PGSSubPalette;
+ 
+ typedef struct PGSSubPalettes {
+@@ -97,8 +102,62 @@ typedef struct PGSSubContext {
+     PGSSubPalettes     palettes;
+     PGSSubObjects      objects;
+     int forced_subs_only;
++    int colorspace;
+ } PGSSubContext;
+ 
++enum { MATRIX_BT601, MATRIX_BT709, MATRIX_BT2020 };
++
++/* The palettes' YCbCr matrix: that of the video they go with, which the
++ * stream does not code (a UHD Blu-ray's HDR video is BT.2020, and its
++ * subtitles' palettes with it); when not given, BT.601 up to 576 lines and
++ * BT.709 above */
++static int palette_matrix(AVCodecContext *avctx)
++{
++    PGSSubContext *ctx = avctx->priv_data;
++    switch (ctx->colorspace) {
++    case AVCOL_SPC_BT2020_NCL:
++    case AVCOL_SPC_BT2020_CL:
++        return MATRIX_BT2020;
++    case AVCOL_SPC_BT709:
++        return MATRIX_BT709;
++    case AVCOL_SPC_BT470BG:
++    case AVCOL_SPC_SMPTE170M:
++        return MATRIX_BT601;
++    }
++    if (avctx->height <= 0 || avctx->height > 576)
++        return MATRIX_BT709;
++    return MATRIX_BT601;
++}
++
++static void convert_palette(PGSSubPalette *palette, int matrix)
++{
++    const uint8_t *cm = ff_crop_tab + MAX_NEG_CROP;
++    int y, cb, cr, r, g, b, r_add, g_add, b_add;
++
++    for (int i = 0; i < 256; i++) {
++        if (!palette->set[i])
++            continue;
++        y  = palette->ycrcba[i][0];
++        cr = palette->ycrcba[i][1];
++        cb = palette->ycrcba[i][2];
++        if (matrix == MATRIX_BT2020) {
++            cb    = cb - 128;
++            cr    = cr - 128;
++            r_add = ONE_HALF + FIX(1.4746 * 255.0 / 224.0) * cr;
++            g_add = ONE_HALF - FIX(0.16455 * 255.0 / 224.0) * cb -
++                               FIX(0.57135 * 255.0 / 224.0) * cr;
++            b_add = ONE_HALF + FIX(1.8814 * 255.0 / 224.0) * cb;
++        } else if (matrix == MATRIX_BT709) {
++            YUV_TO_RGB1_CCIR_BT709(cb, cr);
++        } else {
++            YUV_TO_RGB1_CCIR(cb, cr);
++        }
++        YUV_TO_RGB2_CCIR(r, g, b, y);
++        palette->clut[i] = RGBA(r, g, b, palette->ycrcba[i][3]);
++    }
++    palette->matrix = matrix;
++}
++
+ static void flush_cache(AVCodecContext *avctx)
+ {
+     PGSSubContext *ctx = avctx->priv_data;
+@@ -331,10 +390,7 @@ static int parse_palette_segment(AVCodecContext *avctx,
+     PGSSubPalette *palette;
+ 
+     const uint8_t *buf_end = buf + buf_size;
+-    const uint8_t *cm      = ff_crop_tab + MAX_NEG_CROP;
+     int color_id;
+-    int y, cb, cr, alpha;
+-    int r, g, b, r_add, g_add, b_add;
+     int id;
+ 
+     id  = bytestream_get_byte(&buf);
+@@ -351,27 +407,14 @@ static int parse_palette_segment(AVCodecContext *avctx,
+     /* Skip palette version */
+     buf += 1;
+ 
+-    while (buf < buf_end) {
++    while (buf_end - buf >= 5) {
+         color_id  = bytestream_get_byte(&buf);
+-        y         = bytestream_get_byte(&buf);
+-        cr        = bytestream_get_byte(&buf);
+-        cb        = bytestream_get_byte(&buf);
+-        alpha     = bytestream_get_byte(&buf);
+-
+-        /* Default to BT.709 colorspace. In case of <= 576 height use BT.601 */
+-        if (avctx->height <= 0 || avctx->height > 576) {
+-            YUV_TO_RGB1_CCIR_BT709(cb, cr);
+-        } else {
+-            YUV_TO_RGB1_CCIR(cb, cr);
+-        }
+-
+-        YUV_TO_RGB2_CCIR(r, g, b, y);
+-
+-        ff_dlog(avctx, "Color %d := (%d,%d,%d,%d)\n", color_id, r, g, b, alpha);
+-
+-        /* Store color in palette */
+-        palette->clut[color_id] = RGBA(r,g,b,alpha);
++        for (int c = 0; c < 4; c++)
++            palette->ycrcba[color_id][c] = bytestream_get_byte(&buf);
++        palette->set[color_id] = 1;
+     }
++    /* Converted as each display set is shown (`display_end_segment`) */
++    palette->matrix = -1;
+     return 0;
+ }
+ 
+@@ -544,8 +587,11 @@ static int display_end_segment(AVCodecContext *avctx, AVSubtitle *sub,
+         rect->data[1]   = av_mallocz(AVPALETTE_SIZE);
+         if (!rect->data[1])
+             return AVERROR(ENOMEM);
+-        if (!ctx->forced_subs_only || ctx->presentation.objects[i].composition_flag & 0x40)
++        if (!ctx->forced_subs_only || ctx->presentation.objects[i].composition_flag & 0x40) {
++            if (palette->matrix != palette_matrix(avctx))
++                convert_palette(palette, palette_matrix(avctx));
+             memcpy(rect->data[1], palette->clut, rect->nb_colors * sizeof(uint32_t));
++        }
+ 
+         /* Process bitmap */
+         object = find_object(ctx->presentation.objects[i].id, &ctx->objects);
+@@ -682,6 +728,14 @@ static int decode(AVCodecContext *avctx, AVSubtitle *sub,
+ #define SD AV_OPT_FLAG_SUBTITLE_PARAM | AV_OPT_FLAG_DECODING_PARAM
+ static const AVOption options[] = {
+     {"forced_subs_only", "Only show forced subtitles", OFFSET(forced_subs_only), AV_OPT_TYPE_BOOL, {.i64 = 0}, 0, 1, SD},
++    {"palette_colorspace", "YCbCr matrix of the palettes: the video's (unspecified: BT.601 up to 576 lines, else BT.709; bt2020c as bt2020nc)",
++        OFFSET(colorspace), AV_OPT_TYPE_INT, {.i64 = AVCOL_SPC_UNSPECIFIED}, 0, AVCOL_SPC_NB - 1, SD, .unit = "colorspace"},
++        {"unspecified", NULL, 0, AV_OPT_TYPE_CONST, {.i64 = AVCOL_SPC_UNSPECIFIED}, 0, 0, SD, .unit = "colorspace"},
++        {"bt709",       NULL, 0, AV_OPT_TYPE_CONST, {.i64 = AVCOL_SPC_BT709},       0, 0, SD, .unit = "colorspace"},
++        {"bt470bg",     NULL, 0, AV_OPT_TYPE_CONST, {.i64 = AVCOL_SPC_BT470BG},     0, 0, SD, .unit = "colorspace"},
++        {"smpte170m",   NULL, 0, AV_OPT_TYPE_CONST, {.i64 = AVCOL_SPC_SMPTE170M},   0, 0, SD, .unit = "colorspace"},
++        {"bt2020nc",    NULL, 0, AV_OPT_TYPE_CONST, {.i64 = AVCOL_SPC_BT2020_NCL},  0, 0, SD, .unit = "colorspace"},
++        {"bt2020c",     NULL, 0, AV_OPT_TYPE_CONST, {.i64 = AVCOL_SPC_BT2020_CL},   0, 0, SD, .unit = "colorspace"},
+     { NULL },
+ };
+ 

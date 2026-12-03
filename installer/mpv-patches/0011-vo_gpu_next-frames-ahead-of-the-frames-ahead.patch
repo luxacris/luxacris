@@ -1,0 +1,59 @@
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -1159,20 +1159,38 @@ static bool hooks_read_next(struct priv *p)
+     return false;
+ }
+ 
++// How many frames after the image the loaded hooks read at the output stage
++static int hooks_output_ahead(struct priv *p)
++{
++    int ahead = 0;
++#ifdef PL_HAVE_HOOK_OUTPUT_AHEAD
++    const struct pl_render_params *params = &p->pars->params;
++    for (int i = 0; i < params->num_hooks; i++)
++        ahead = MPMAX(ahead, params->hooks[i]->output_ahead);
++#endif
++    return ahead;
++}
++
+ // How many frames after the image the loaded hooks read (the next frame is
+ // 1): the queue links and maps as many (pl_queue_params.link_ahead), and as
+-// many come from the decoder beside the image (vo_set_queue_params)
++// many come from the decoder beside the image (vo_set_queue_params). The
++// frames rendered ahead for the output stage (pl_hook.output_ahead) go
++// through the hooks before it, which read as many after each of them
+ static int hooks_ahead(struct priv *p)
+ {
+     int ahead = hooks_read_next(p) ? 1 : 0;
+ #ifdef PL_HAVE_HOOK_FRAMES_AHEAD
+     const struct pl_render_params *params = &p->pars->params;
+-    for (int i = 0; i < params->num_hooks; i++) {
++    for (int i = 0; i < params->num_hooks; i++)
+         ahead = MPMAX(ahead, params->hooks[i]->frames_ahead);
+-#ifdef PL_HAVE_HOOK_OUTPUT_AHEAD
+-        ahead = MPMAX(ahead, params->hooks[i]->output_ahead);
++    int output_ahead = hooks_output_ahead(p);
++#ifdef PL_HAVE_FRAME_SIGNATURE
++    if (output_ahead)
++        ahead = MPMAX(ahead, output_ahead + ahead);
++#else
++    ahead = MPMAX(ahead, output_ahead);
+ #endif
+-    }
++    ahead = MPMIN(ahead, PL_MAX_FRAMES_AHEAD);
+ #endif
+     return ahead;
+ }
+@@ -3457,6 +3475,12 @@ AV_NOWARN_DEPRECATED(
+         MP_VERBOSE(p, "A shader reads %d frames ahead: %d frames mapped at a "
+                    "time.\n", ahead, ahead + 1);
+     }
++#ifdef PL_HAVE_FRAME_SIGNATURE
++    if (ahead > hooks_output_ahead(p) && hooks_output_ahead(p)) {
++        MP_VERBOSE(p, "The frames a shader reads at the output stage are "
++                   "rendered through the shaders before it.\n");
++    }
++#endif
+     if (1 + ahead > req_frames) {
+         req_frames = MPMIN(VO_MAX_REQ_FRAMES, 1 + ahead);
+         vo_set_queue_params(vo, 0, req_frames, 2 * req_frames - 1);

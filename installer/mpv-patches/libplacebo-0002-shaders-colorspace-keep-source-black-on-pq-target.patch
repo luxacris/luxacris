@@ -1,0 +1,22 @@
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -1761,6 +1761,19 @@
+     if (fabs(tone.input_min - tone.output_min) < 1e-6)
+         tone.output_min = tone.input_min;
+ 
++    // No black point compensation from a PQ source to a PQ target whose black
++    // is at or below the source's: the curve starts at the target's black for
++    // both, so the source's black and shadows are kept as coded, and a scene
++    // that fits the target passes the no-op test. A target black above the
++    // source's (a display that cannot reach it) is compensated as before.
++    if (src.transfer == PL_COLOR_TRC_PQ && dst.transfer == PL_COLOR_TRC_PQ &&
++        tone.output_min < tone.input_min)
++    {
++        PL_TRACE(sh, "PQ target black at or below the source's: "
++                 "no black point compensation");
++        tone.input_min = tone.output_min;
++    }
++
+     // Don't clamp/anchor the tone curve to the infinite-contrast sentinel,
+     // otherwise an active tone map re-lifts true black off zero.
+     tone.input_min  = pl_signal_black(tone.input_min,  tone.input_scaling);

@@ -1,0 +1,352 @@
+--- a/sub/sd_lavc.c
++++ b/sub/sd_lavc.c
+@@ -214,8 +214,9 @@ static void read_sub_bitmaps(struct sd *sd, struct sub *sub)
+     // avoid "cut off" artifacts on the borders.
+     bool apply_blur = opts->sub_gauss != 0.0f;
+     int extend = apply_blur ? 5 : 0;
+-    // Assume consumers may use bilinear scaling on it (2x2 filter)
+-    int padding = 1 + extend;
++    // Consumers may scale it with a filter of radius up to 4 (vo_gpu_next's
++    // --image-subs-scale; bilinear needs 1)
++    int padding = 4 + extend;
+ 
+     priv->packer->padding = padding;
+ 
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -67,6 +67,15 @@ struct osd_entry {
+     pl_tex tex;
+     struct pl_overlay_part *parts;
+     int num_parts;
++    // Image subtitle parts enlarged with --image-subs-scale, one texture each
++    // (the part with its transparent margin), rendered again when the bitmaps
++    // change (scaled_id: their change_id; failed_id: one that failed)
++    pl_tex *scaled;
++    pl_rect2d *scaled_src;
++    int num_scaled;
++    int scaled_id;
++    int failed_id;
++    struct pl_filter_config scaled_cfg;
+ };
+ 
+ struct osd_state {
+@@ -150,6 +159,11 @@ struct priv {
+     pl_fmt osd_fmt[SUBBITMAP_COUNT];
+     pl_tex *sub_tex;
+     int num_sub_tex;
++    // --image-subs-scale: its own renderer (no state shared with the video's)
++    // and the scaled parts' format
++    pl_renderer sub_rr;
++    pl_fmt sub_scaled_fmt;
++    bool sub_scale_warned;
+ 
+     struct mp_rect src, dst;
+     struct mp_osd_res osd_res;
+@@ -215,6 +229,8 @@ struct gl_next_opts {
+     int sub_hdr_peak;
+     int sub_ass_color_space;
+     int image_subs_hdr_peak;
++    char *image_subs_scale;
++    float image_subs_scale_antiring;
+     int border_background;
+     float background_blur_radius;
+     float corner_rounding;
+@@ -236,6 +252,16 @@ const struct m_opt_choice_alternatives lut_types[] = {
+     {0}
+ };
+ 
++// The image subtitles' scaler: a libplacebo filter preset, or "" for one
++// bilinear tap at drawing (upstream)
++static OPT_STRING_VALIDATE_FUNC(validate_image_subs_scale)
++{
++    if (!*value || !**value || pl_find_filter_config(*value, PL_FILTER_UPSCALING))
++        return 0;
++    mp_err(log, "No libplacebo filter preset '%s'.\n", *value);
++    return M_OPT_INVALID;
++}
++
+ #define OPT_BASE_STRUCT struct gl_next_opts
+ const struct m_sub_options gl_next_conf = {
+     .opts = (const struct m_option[]) {
+@@ -244,6 +270,8 @@ const struct m_sub_options gl_next_conf = {
+         {"sub-ass-color-space", OPT_CHOICE(sub_ass_color_space, {"video", 0}, {"srgb", 1})},
+         {"image-subs-hdr-peak", OPT_CHOICE(image_subs_hdr_peak, {"sdr", PL_COLOR_SDR_WHITE},
+             {"video", -1}, {"video-static", -2}, {"video-dynamic", -3}),  M_RANGE(10, 10000)},
++        {"image-subs-scale", OPT_STRING_VALIDATE(image_subs_scale, validate_image_subs_scale)},
++        {"image-subs-scale-antiring", OPT_FLOAT(image_subs_scale_antiring), M_RANGE(0, 1)},
+         {"allow-delayed-peak-detect", OPT_BOOL(delayed_peak)},
+         {"border-background", OPT_CHOICE(border_background,
+             {"none",  BACKGROUND_NONE},
+@@ -492,7 +520,7 @@ static struct pl_color_space libass_overlay_color(struct priv *p,
+ }
+ 
+ static void add_run_overlay(struct priv *p, struct osd_state *state,
+-                            const struct osd_entry *entry,
++                            const struct osd_entry *entry, pl_tex tex,
+                             const struct sub_bitmaps *item,
+                             const struct pl_color_space *color, int start,
+                             enum pl_overlay_coords coords)
+@@ -500,7 +528,7 @@ static void add_run_overlay(struct priv *p, struct osd_state *state,
+     MP_TARRAY_GROW(p, state->overlays, state->num_overlays);
+     struct pl_overlay *ol = &state->overlays[state->num_overlays++];
+     *ol = (struct pl_overlay) {
+-        .tex = entry->tex,
++        .tex = tex,
+         .parts = entry->parts + start,
+         .num_parts = entry->num_parts - start,
+         .color = *color,
+@@ -519,6 +547,179 @@ static void add_run_overlay(struct priv *p, struct osd_state *state,
+     }
+ }
+ 
++static void destroy_scaled_subs(pl_gpu gpu, struct osd_entry *entry)
++{
++    for (int i = 0; i < entry->num_scaled; i++)
++        pl_tex_destroy(gpu, &entry->scaled[i]);
++    entry->num_scaled = 0;
++    entry->scaled_id = 0;
++}
++
++// The transparent margin sd_lavc leaves around each image subtitle part
++#define IMAGE_SUBS_MARGIN 4
++
++// --image-subs-scale's filter for an item in cfg, or false (one bilinear tap at
++// drawing, as upstream): only muxed image subtitles drawn on screen (sd_lavc
++// pads their parts with IMAGE_SUBS_MARGIN transparent pixels; with
++// blend-subtitles they keep upstream's tap), only where every part is enlarged
++// or kept
++static bool image_subs_scaler(struct priv *p, const struct osd_state *state,
++                              const struct sub_bitmaps *item,
++                              struct pl_filter_config *cfg)
++{
++    const char *name = p->next_opts->image_subs_scale;
++    if (!name || !name[0] || state != &p->osd_state ||
++        item->format != SUBBITMAP_BGRA || !item->video_color_space)
++        return false;
++    const struct pl_filter_config *preset =
++        pl_find_filter_config(name, PL_FILTER_UPSCALING);
++    if (!preset)
++        return false;
++    bool enlarged = false;
++    for (int i = 0; i < item->num_parts; i++) {
++        const struct sub_bitmap *b = &item->parts[i];
++        if (b->dw < b->w || b->dh < b->h)
++            return false;
++        enlarged |= b->dw > b->w || b->dh > b->h;
++    }
++    if (!enlarged)
++        return false;
++    *cfg = *preset;
++    if (p->next_opts->image_subs_scale_antiring > 0)
++        cfg->antiring = p->next_opts->image_subs_scale_antiring;
++    float radius = cfg->radius > 0 ? cfg->radius : cfg->kernel->radius;
++    if (cfg->blur > 1)
++        radius *= cfg->blur;
++    if (radius > IMAGE_SUBS_MARGIN) {
++        if (!p->sub_scale_warned)
++            MP_WARN(p, "--image-subs-scale=%s reads %.2f pixels around each "
++                    "one, the subtitles' margin %d: one bilinear tap instead.\n",
++                    name, radius, IMAGE_SUBS_MARGIN);
++        p->sub_scale_warned = true;
++        return false;
++    }
++    // 16-bit UNORM: a filter's negative lobes (no anti-ringing) clamped at 0
++    if (!p->sub_scaled_fmt) {
++        p->sub_scaled_fmt = pl_find_fmt(p->gpu, PL_FMT_UNORM, 4, 16, 16,
++                                        PL_FMT_CAP_RENDERABLE |
++                                        PL_FMT_CAP_SAMPLEABLE |
++                                        PL_FMT_CAP_LINEAR);
++    }
++    if (!p->sub_scaled_fmt) {
++        if (!p->sub_scale_warned)
++            MP_WARN(p, "No 16-bit RGBA format to scale image subtitles in: "
++                    "one bilinear tap instead.\n");
++        p->sub_scale_warned = true;
++        return false;
++    }
++    if (!p->sub_rr)
++        p->sub_rr = pl_renderer_create(p->pllog, p->gpu);
++    return true;
++}
++
++// The margin around a part's drawn size in its scaled texture: what
++// IMAGE_SUBS_MARGIN source pixels cover, rounded down
++static int scaled_margin(int w, int dw)
++{
++    return w > 0 ? IMAGE_SUBS_MARGIN * dw / w : 0;
++}
++
++// Each part enlarged once, with its transparent margin (so that the filter
++// reads what is around it, not its edge repeated), into a texture of its
++// drawn size and that margin, premultiplied, on its codes as they are (the same
++// colour space in and out: nothing mapped or linearized, as with the bilinear
++// tap); scaled_src: the drawn size's rect in it
++static bool scale_image_subs(struct priv *p, struct osd_entry *entry,
++                             const struct sub_bitmaps *item,
++                             const struct pl_filter_config *cfg)
++{
++    if (entry->failed_id && entry->failed_id == item->change_id)
++        return false;
++    bool same = entry->scaled_id == item->change_id &&
++                entry->num_scaled == item->num_parts &&
++                pl_filter_config_eq(&entry->scaled_cfg, cfg);
++    for (int i = 0; same && i < item->num_parts; i++) {
++        const struct sub_bitmap *b = &item->parts[i];
++        pl_tex tex = entry->scaled[i];
++        same = !tex || (tex->params.w == b->dw + 2 * scaled_margin(b->w, b->dw) &&
++                        tex->params.h == b->dh + 2 * scaled_margin(b->h, b->dh));
++    }
++    if (same)
++        return true;
++    destroy_scaled_subs(p->gpu, entry);
++    MP_TARRAY_GROW(p, entry->scaled, item->num_parts);
++    MP_TARRAY_GROW(p, entry->scaled_src, item->num_parts);
++    for (int i = 0; i < item->num_parts; i++) {
++        const struct sub_bitmap *b = &item->parts[i];
++        entry->scaled[i] = NULL;
++        entry->num_scaled = i + 1;
++        if (b->dw <= 0 || b->dh <= 0)
++            continue;
++        int mx = scaled_margin(b->w, b->dw), my = scaled_margin(b->h, b->dh);
++        entry->scaled_src[i] = (pl_rect2d) { mx, my, mx + b->dw, my + b->dh };
++        bool ok = pl_tex_recreate(p->gpu, &entry->scaled[i], &(struct pl_tex_params) {
++            .format = p->sub_scaled_fmt,
++            .w = b->dw + 2 * mx,
++            .h = b->dh + 2 * my,
++            .sampleable = true,
++            .renderable = true,
++        });
++        const struct pl_color_repr repr = {
++            .sys = PL_COLOR_SYSTEM_RGB,
++            .levels = PL_COLOR_LEVELS_FULL,
++            .alpha = PL_ALPHA_PREMULTIPLIED,
++        };
++        struct pl_frame image = {
++            .num_planes = 1,
++            .planes[0] = {
++                .texture = entry->tex,
++                .components = 4,
++            },
++            .repr = repr,
++            .color = pl_color_space_srgb,
++            // the margin's source pixels: the whole target, which libplacebo
++            // takes as it is (whole pixels) with the source crop matched
++            .crop = {
++                b->src_x - mx * (float) b->w / b->dw,
++                b->src_y - my * (float) b->h / b->dh,
++                b->src_x + b->w + mx * (float) b->w / b->dw,
++                b->src_y + b->h + my * (float) b->h / b->dh,
++            },
++        };
++        struct pl_frame target = {
++            .num_planes = 1,
++            .planes[0] = {
++                .texture = entry->scaled[i],
++                .components = 4,
++            },
++            .repr = repr,
++            .color = pl_color_space_srgb,
++        };
++        // RGBA as sampled, whatever the formats' order in memory (bgra8)
++        for (int c = 0; c < 4; c++) {
++            image.planes[0].component_mapping[c] =
++                entry->tex->params.format->sample_order[c];
++            target.planes[0].component_mapping[c] =
++                p->sub_scaled_fmt->sample_order[c];
++        }
++        struct pl_render_params params = pl_render_fast_params;
++        params.upscaler = cfg;
++        params.disable_linear_scaling = true;
++        params.background = PL_CLEAR_COLOR;
++        params.border = PL_CLEAR_COLOR;
++        params.background_transparency = 1.0f;
++        if (!ok || !pl_render_image(p->sub_rr, &image, &target, &params)) {
++            MP_ERR(p, "Failed scaling image subtitles: one bilinear tap.\n");
++            destroy_scaled_subs(p->gpu, entry);
++            entry->failed_id = item->change_id;
++            return false;
++        }
++    }
++    entry->scaled_id = item->change_id;
++    entry->scaled_cfg = *cfg;
++    return true;
++}
++
+ static void update_overlays(struct vo *vo, struct mp_osd_res res,
+                             int flags, enum pl_overlay_coords coords,
+                             struct osd_state *state, struct pl_frame *frame,
+@@ -541,6 +742,11 @@ static void update_overlays(struct vo *vo, struct mp_osd_res res,
+         struct osd_entry *entry = &state->entries[item->render_index];
+         if (!upload_overlay_tex(vo, entry, item))
+             break;
++        struct pl_filter_config scaler;
++        bool scaled = image_subs_scaler(p, state, item, &scaler) &&
++                      scale_image_subs(p, entry, item, &scaler);
++        if (!scaled && entry->num_scaled)
++            destroy_scaled_subs(p->gpu, entry);
+ 
+         MP_TARRAY_GROW(p, entry->parts, item->num_parts * div[0] * div[1]);
+         entry->num_parts = 0;
+@@ -556,7 +762,7 @@ static void update_overlays(struct vo *vo, struct mp_osd_res res,
+             // Emit pl_overlay per each distinct colorspace run
+             if (start >= 0 && !pl_color_space_equal(&color, &part_color)) {
+                 dup_stereo_parts(p, entry, start, res, div);
+-                add_run_overlay(p, state, entry, item, &color, start, coords);
++                add_run_overlay(p, state, entry, entry->tex, item, &color, start, coords);
+                 start = -1;
+             }
+             if (start < 0) {
+@@ -574,11 +780,32 @@ static void update_overlays(struct vo *vo, struct mp_osd_res res,
+                 part.color[2] = ((c >> 8) & 0xFF) / 255.0f;
+                 part.color[3] = (255 - (c & 0xFF)) / 255.0f;
+             }
++            if (scaled) {
++                // its own texture, drawn 1:1: an overlay of its own (an empty
++                // part has none and draws nothing)
++                if (!entry->scaled[i]) {
++                    start = -1;
++                    continue;
++                }
++                // with its margin, where the filter's fade spills past the
++                // bitmap (the margin's width beside the drawn size)
++                pl_rect2d src = entry->scaled_src[i];
++                part.src = (pl_rect2df) { 0, 0, src.x1 + src.x0, src.y1 + src.y0 };
++                part.dst = (pl_rect2df) { b->x - src.x0, b->y - src.y0,
++                                          b->x + b->dw + src.x0,
++                                          b->y + b->dh + src.y0 };
++                MP_TARRAY_APPEND(p, entry->parts, entry->num_parts, part);
++                dup_stereo_parts(p, entry, start, res, div);
++                add_run_overlay(p, state, entry, entry->scaled[i], item, &color,
++                                start, coords);
++                start = -1;
++                continue;
++            }
+             MP_TARRAY_APPEND(p, entry->parts, entry->num_parts, part);
+         }
+         if (start >= 0) {
+             dup_stereo_parts(p, entry, start, res, div);
+-            add_run_overlay(p, state, entry, item, &color, start, coords);
++            add_run_overlay(p, state, entry, entry->tex, item, &color, start, coords);
+         }
+     }
+ 
+@@ -2642,8 +2869,10 @@ static void uninit(struct vo *vo)
+         pl_gpu_finish(p->gpu);
+ 
+     pl_queue_destroy(&p->queue); // destroy this first
+-    for (int i = 0; i < MP_ARRAY_SIZE(p->osd_state.entries); i++)
++    for (int i = 0; i < MP_ARRAY_SIZE(p->osd_state.entries); i++) {
+         pl_tex_destroy(p->gpu, &p->osd_state.entries[i].tex);
++        destroy_scaled_subs(p->gpu, &p->osd_state.entries[i]);
++    }
+     for (int i = 0; i < p->num_sub_tex; i++)
+         pl_tex_destroy(p->gpu, &p->sub_tex[i]);
+     for (int i = 0; i < p->num_user_hooks; i++)
+@@ -2675,6 +2904,7 @@ static void uninit(struct vo *vo)
+ 
+     pl_icc_close(&p->icc_profile);
+     pl_renderer_destroy(&p->rr);
++    pl_renderer_destroy(&p->sub_rr);
+ 
+     for (int i = 0; i < VO_PASS_PERF_MAX; ++i) {
+         pl_shader_info_deref(&p->perf_fresh.info[i].shader);

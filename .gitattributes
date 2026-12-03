@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+# Licence texts keep LF line endings in every checkout: LICENSE, LICENSES/GPL-3.0-or-later.txt and
+# LICENSES/GPL-3.0-only.txt are the FSF's GPL v3 text, an earlier official revision of gnu.org's
+# gpl-3.0.txt (its URLs are http://);
+# tests/test_licence.py pins each text's SHA-256.
+LICENSE text eol=lf
+LICENSES/** text eol=lf
+NOTICE text eol=lf
+# Third-party licence texts are checked out byte for byte as downloaded: installer/licenses/SOURCES.json
+# pins each one's SHA-256 (tests/test_installer_build.py).
+installer/licenses/** -text
+edge-extension/icons/LICENSE.txt -text
+# The mpv patches and their build script run in MSYS2 (git apply, bash): LF in every checkout.
+installer/mpv-patches/*.patch text eol=lf
+installer/mpv-patches/*.sh text eol=lf
+# The pinned list of the mpv build's files and its libraries: byte for byte as the build wrote them
+# (build_installer.RUNTIMES takes its digest).
+installer/mpv-patches/SHA256SUMS -text
+installer/mpv-patches/msys2-packages.txt -text
+installer/mpv-patches/corresponding-source.txt -text
+installer/mpv-patches/*.py text eol=lf

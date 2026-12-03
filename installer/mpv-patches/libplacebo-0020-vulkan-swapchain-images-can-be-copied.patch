@@ -1,0 +1,28 @@
+--- a/src/vulkan/swapchain.c
++++ b/src/vulkan/swapchain.c
+@@ -669,10 +669,12 @@ caps_ready:
+ 
+     // We just request whatever makes sense, and let the pl_vk decide what
+     // pl_tex_params that translates to. That said, we still need to intersect
+-    // the swapchain usage flags with the format usage flags
++    // the swapchain usage flags with the format usage flags. TRANSFER_SRC
++    // lets the renderer copy the output (`overlays_sdr_blend`)
+     VkImageUsageFlags req_flags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                   VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+-    VkImageUsageFlags opt_flags = VK_IMAGE_USAGE_STORAGE_BIT;
++    VkImageUsageFlags opt_flags = VK_IMAGE_USAGE_STORAGE_BIT |
++                                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+ 
+     info->imageUsage = caps.supportedUsageFlags & (req_flags | opt_flags);
+     VkFormatProperties fmtprop = {0};
+@@ -684,7 +686,10 @@ caps_ready:
+ 
+     CHECK(COLOR_ATTACHMENT, COLOR_ATTACHMENT);
+     CHECK(TRANSFER_DST, TRANSFER_DST);
++    CHECK(TRANSFER_SRC, TRANSFER_SRC);
+     CHECK(STORAGE, STORAGE_IMAGE);
++    if (!(info->imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
++        PL_DEBUG(vk, "The swapchain's images cannot be copied");
+ 
+     if ((info->imageUsage & req_flags) != req_flags) {
+         PL_ERR(vk, "The swapchain doesn't support rendering and blitting!");

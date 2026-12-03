@@ -1,0 +1,540 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+"""The YouTube player against the local player: the Post-processing and
+Subtitle delay pages have one definition (player_ui.picture_rows, subtitle_delay_rows) that both
+Qt gear menus render and the browser's in-page menu receives. A row that one renderer shows and
+another does not fails here or in tests/extension.test.cjs (which renders
+tests/fixtures/menu_pages.json)."""
+import json
+import os
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+
+from luxacris import preset_menu
+from luxacris.browser_protocol import validate, validate_picture
+from luxacris.display_menu import DISPLAY_PAGES
+from luxacris.player_ui import (PICTURE_PAGES, PIPELINE_PAGES, SUBTITLE_DELAY_NOTE, ElideLabel, MenuRow, menu_pages,
+                             picture_menu, picture_rows, subtitle_delay_rows)
+from isolation import require_isolated
+
+FIXTURE = Path(__file__).parent / 'fixtures' / 'menu_pages.json'
+
+
+def make_youtube(tmp_path, monkeypatch, name='player'):
+    require_isolated('test_youtube_parity.make_youtube')
+    from luxacris import display_probe
+    from luxacris.app import PlayerWindow
+    from luxacris.backend import MpvBackend
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(MpvBackend, 'start', lambda *_: None)
+    monkeypatch.setattr(display_probe, 'display_info', lambda target=None: None)
+    window = PlayerWindow(settings=QSettings(str(tmp_path / f'{name}.ini'), QSettings.Format.IniFormat))
+    monkeypatch.setattr(window.backend, 'set', lambda key, value: None)
+    monkeypatch.setattr(window.backend, 'command', lambda *args: None)
+    return window
+
+
+def make_local(tmp_path, monkeypatch):
+    require_isolated('test_youtube_parity.make_local')
+    from luxacris.backend import MpvBackend
+    from luxacris.local_app import LocalPlayerWindow
+    from luxacris.local_library import Library
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(MpvBackend, 'start', lambda *a, **k: None)
+    window = LocalPlayerWindow(settings=QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat),
+                               library=Library(tmp_path / 'library.json'))
+    monkeypatch.setattr(window.backend, 'set', lambda key, value: None)
+    monkeypatch.setattr(window.backend, 'command', lambda *args: None)
+    return window
+
+
+@pytest.fixture(params=['youtube', 'local'])
+def window(request, tmp_path, monkeypatch):
+    win = make_youtube(tmp_path, monkeypatch) if request.param == 'youtube' else make_local(tmp_path, monkeypatch)
+    yield win
+    win.settings_menu.hide()
+    win.close()
+
+
+def rendered(menu):
+    """(titles of the rows, texts of the section lines) of the open Qt page, back row excluded."""
+    titles = [b.property('title') for b in menu.body.findChildren(QPushButton) if b.property('title')][1:]
+    texts = [label.text() for label in menu.body.findChildren(QLabel) if label.text() and label.parent() is menu.body]
+    return titles, texts
+
+
+def rendered_rows(menu):
+    """Each row of the open Qt page as (title, value, tooltip, checked), back row excluded:
+    checked is a switch's state or a radio row's check mark."""
+    rows = []
+    for button in [b for b in menu.page_widgets(MenuRow) if b.property('title')][1:]:
+        labels = [label.full_text for label in button.findChildren(ElideLabel)]
+        checked = button.isChecked() if button.isCheckable() else button.property('marked')
+        rows.append((labels[0], labels[1] if len(labels) > 1 else '', button.toolTip(), bool(checked)))
+    return rows
+
+
+def expected(rows):
+    titles = [row['title'] for row in rows if row['kind'] not in ('section', 'note')]
+    return titles, [row['text'] for row in rows if row['kind'] in ('section', 'note')]
+
+
+def expected_rows(rows):
+    return [(row['title'], row['value'] or '', row.get('tip', ''), bool(row.get('checked')))
+            for row in rows if row['kind'] != 'section']
+
+
+@pytest.mark.parametrize('debander', ['Auto', 'mpv built-in'])
+def test_the_qt_gear_menus_render_every_row_of_the_model(window, debander):
+    """Every row with its value, tooltip and state, every section line and nothing else."""
+    window.set_picture({'debander': debander, 'sharpen': True})
+    window.compare.setChecked(True)
+    menu = window.settings_menu
+    for page in PICTURE_PAGES:
+        menu.open_page(page)
+        model = picture_rows(window, page)
+        want = expected_rows(model)
+        assert rendered_rows(menu) == want, page
+        assert rendered(menu)[1] == expected(model)[1], page
+    assert ('Compare original', window.key_text('compare'), menu_tip('Compare original'), True) in \
+        expected_rows(picture_rows(window, 'post'))
+    window.compare.setChecked(False)
+    menu.hide()
+
+
+def menu_tip(title):
+    from luxacris.player_ui import PICTURE_TIPS
+    return PICTURE_TIPS[title]
+
+
+LONG = ('Mitchell · stretched one way, so Downscale cannot run on this picture: the source is anamorphic '
+        'and the output is wider than it is tall')
+
+
+def long_lines(window, monkeypatch):
+    """Every status line and the Rescale value as long as a real fallback reason gets."""
+    original = window.picture_state
+
+    def state():
+        s = original()
+        for key in ('scaling', 'tone', 'output', 'renderer', 'deinterlaceStatus', 'artifactStatus', 'debandStatus',
+                    'chromaStatus', 'sharpenStatus', 'ditherStatus'):
+            s[key] = f'{key}: Vulkan · hardware decoding failed (d3d11va: unsupported profile) · {LONG}'
+        s['values'] = {**s['values'], 'rescale': LONG}
+        return s
+    monkeypatch.setattr(window, 'picture_state', state)
+
+
+def test_long_status_lines_wrap_inside_the_menu(window, monkeypatch):
+    """The menu cannot scroll sideways: a long line must wrap, not widen every row and cut
+    off the switches and values on the right."""
+    long_lines(window, monkeypatch)
+    window.set_picture({'sharpen': True})
+    menu = window.settings_menu
+    for page in PICTURE_PAGES:
+        menu.open_page(page)
+        QApplication.processEvents()
+        viewport = menu.scroll.viewport().width()
+        assert menu.body.minimumSizeHint().width() <= viewport, page
+        assert menu.body.width() <= viewport, page
+    menu.hide()
+
+
+def test_a_cut_off_value_shows_in_full_above_the_tooltip(window, monkeypatch):
+    """Off means off: Rescale's value says why a step does not run, so hovering a row whose
+    value is cut off shows the whole value, then the help text."""
+    long_lines(window, monkeypatch)
+    menu = window.settings_menu
+    menu.open_page('post')
+    QApplication.processEvents()
+    row = next(b for b in menu.body.findChildren(MenuRow) if b.property('title') == 'Rescale')
+    labels = row.findChildren(ElideLabel)
+    # how they were laid out, and in which font, when none is cut
+    assert any(label.elided() for label in labels), (menu.width(), [
+        (label.width(), label.font().family(), label.font().pointSizeF(), label.font().pixelSize(),
+         label.fontMetrics().horizontalAdvance(label.full_text), label.text()) for label in labels])
+    assert row.hover_text() == f'Rescale · {LONG}\n\n{menu_tip("Rescale")}'
+    short = next(b for b in menu.body.findChildren(MenuRow) if b.property('title') == 'Dithering')
+    assert short.hover_text() == short.toolTip()      # nothing cut off: just the tooltip
+    menu.hide()
+
+
+def test_both_players_have_the_same_post_processing_rows(tmp_path, monkeypatch):
+    youtube, local = make_youtube(tmp_path, monkeypatch), make_local(tmp_path, monkeypatch)
+    try:
+        for page in PICTURE_PAGES:
+            assert expected(picture_rows(youtube, page))[0] == expected(picture_rows(local, page))[0], page
+        post = expected(picture_rows(youtube, 'post'))[0]
+        assert post == ['Preset', 'Deinterlacing', 'Noise reduction', 'Artifact removal', 'Debanding', 'Rescale', 'Motion',
+                        'Sharpening', 'Dithering', 'Fit to this GPU', 'Your shaders',
+                        'Compare original']
+    finally:
+        youtube.close()
+        local.close()
+
+
+def test_rows_carry_tooltips_and_every_change_is_allowlisted(window):
+    for page, entry in picture_menu(window).items():
+        assert entry['parent'] in (*PICTURE_PAGES, *PIPELINE_PAGES, 'main') and entry['title']
+        for row in entry['rows']:
+            if row['kind'] in ('toggle', 'link', 'compare') and page == 'post':
+                assert row['tip'], row['title']
+            if 'change' in row:
+                assert validate_picture(row['change']) == row['change'], (page, row)
+            if row.get('page'):
+                assert row['page'] in (*PICTURE_PAGES, *PIPELINE_PAGES, *preset_menu.PAGES)
+
+
+def test_choosing_from_the_model_changes_the_setting_and_stays_where_the_row_says(window):
+    menu = window.settings_menu
+    menu.open_page('dither')
+    rows = {b.property('title'): b for b in menu.body.findChildren(QPushButton) if b.property('title')}
+    rows['Error diffusion'].click()
+    assert window.dither.currentText() == 'Error diffusion' and menu.page == 'dither'
+    menu.open_page('sharpen')
+    rows = {b.property('title'): b for b in menu.body.findChildren(QPushButton) if b.property('title')}
+    rows['High'].click()
+    assert window.sharpener.currentText() == 'High' and menu.page == 'post'
+    menu.hide()
+
+
+def test_the_browser_status_carries_the_pages_and_keeps_every_old_field(tmp_path, monkeypatch):
+    """An older extension reads only the fields it knows (protocol 7 is unchanged); a newer
+    one renders 'menu'."""
+    import os
+    from luxacris.browser_bridge import BrowserBridge
+    window = make_youtube(tmp_path, monkeypatch)
+    bridge = None
+    try:
+        bridge = BrowserBridge(window, name=f'luxacris-parity-{os.getpid()}-{id(window)}')
+        window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+        state = bridge.state()
+        assert state['protocol'] == 7
+        for key in ('picture', 'pictureSummary', 'compare', 'quality', 'qualities', 'subtitle', 'subtitleMenu'):
+            assert key in state
+        assert set(state['menu']) == {*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_delay', *DISPLAY_PAGES}   # presets: fetched
+        assert state['menu'] == json.loads(json.dumps(menu_pages(window)))
+        assert state['subtitleDelay'] == 0
+        # The menu holds every page with its notes (the HDR output pages' notes, the Rescale pipeline's
+        # blocked reasons once per page, empty fields left out, Chroma's and Double Max's choices). It
+        # goes out only when it changed (menuRevision), after the optional lists (more subtitles,
+        # storyboard, chapters), so they keep their room (test_browser.py).
+        assert len(json.dumps(state['menu'])) < 31000
+        assert len(json.dumps(state)) < 34800
+    finally:
+        if bridge is not None:
+            bridge.close()
+        window.close()
+
+
+def fixture_menu(tmp_path, monkeypatch):
+    """The model the extension test renders: the YouTube player with every optional line."""
+    window = make_youtube(tmp_path, monkeypatch, 'fixture')
+    try:
+        window.set_picture({'debander': 'mpv built-in'})
+        window.set_subtitle_delay(0.2, osd=False)
+        # Motion's Pictures per second page, with a mode and a step greyed: Smooth for 23.976 fps on 120 Hz (as
+        # the player knows it while the video plays; nothing is loaded), its 120 fps found too slow here
+        window.display_fps, window.video_fps = 120.0, 23.976
+        monkeypatch.setattr(window, 'video_params', {'w': 1920, 'h': 1080})
+        monkeypatch.setattr(window, 'osd_dimensions', {'w': 1920, 'h': 1080, 'ml': 0, 'mr': 0, 'mt': 0, 'mb': 0})
+        window.motion.setCurrentText('Smooth')
+        window.motion_slow = (1920, 1080, 'smooth', 120.0, 120.0)
+        window.apply_picture()
+        return json.loads(json.dumps(menu_pages(window)))
+    finally:
+        window.close()
+
+
+def test_the_extension_fixture_is_the_current_model(tmp_path, monkeypatch):
+    """tests/fixtures/menu_pages.json must be what the player sends today (regenerate it with
+    LUXACRIS_UPDATE_FIXTURES=1)."""
+    import os
+    menu = fixture_menu(tmp_path, monkeypatch)
+    if os.environ.get('LUXACRIS_UPDATE_FIXTURES') == '1':
+        FIXTURE.parent.mkdir(exist_ok=True)
+        FIXTURE.write_text(json.dumps(menu, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    assert json.loads(FIXTURE.read_text(encoding='utf-8')) == menu, \
+        'Run LUXACRIS_UPDATE_FIXTURES=1 pytest tests/test_youtube_parity.py to refresh the fixture'
+
+
+# ---------------------------------------------------------------- subtitle delay
+def rows_by_title(menu):
+    return {b.property('title'): b for b in menu.body.findChildren(QPushButton) if b.property('title')}
+
+
+def test_both_gear_menus_have_subtitle_delay_from_one_definition(window):
+    menu = window.settings_menu
+    menu.open_page('subtitles')
+    row = rows_by_title(menu)['Subtitle delay']
+    assert row.accessibleName() == 'Subtitle delay 0 ms'
+    row.click()
+    assert menu.page == 'sub_delay'
+    titles, texts = rendered(menu)
+    want_titles, want_texts = expected(subtitle_delay_rows(window))
+    assert titles == want_titles == ['\u22121 s', '\u2212100 ms', '+100 ms', '+1 s', 'Reset']
+    assert [t for t in texts if t in want_texts] == want_texts
+    assert want_texts == [SUBTITLE_DELAY_NOTE, 'Now 0 ms · Z / X: 100 ms']
+    menu.hide()
+
+
+def test_subtitle_delay_steps_stay_on_the_page_and_say_it_on_the_osd(window, monkeypatch):
+    shown = []
+    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
+    menu = window.settings_menu
+    menu.open_page('sub_delay')
+    rows_by_title(menu)['+100 ms'].click()
+    rows_by_title(menu)['+1 s'].click()
+    assert window.subtitle_delay() == 1.1 and menu.page == 'sub_delay'
+    assert shown[-1] == 'Subtitle delay +1100 ms'
+    assert menu.focusWidget().property('title') == '+1 s'
+    assert 'Now +1100 ms' in rendered(menu)[1][1]
+    rows_by_title(menu)['Reset'].click()
+    assert window.subtitle_delay() == 0 and shown[-1] == 'Subtitle delay 0 ms'
+    menu.hide()
+
+
+def test_z_and_x_move_the_subtitles_in_both_players(window, monkeypatch):
+    shown = []
+    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
+    if hasattr(window, 'home_visible'):     # the Local Player's player keys act once a file is open
+        monkeypatch.setattr(window, 'home_visible', lambda: False)
+    none = Qt.KeyboardModifier.NoModifier
+    window.key_action(Qt.Key.Key_X, none)()
+    window.key_action(Qt.Key.Key_X, none)()
+    window.key_action(Qt.Key.Key_Z, none)()
+    assert window.subtitle_delay() == 0.1 and shown == ['Subtitle delay +100 ms', 'Subtitle delay +200 ms',
+                                                        'Subtitle delay +100 ms']
+
+
+def test_the_browser_sets_the_subtitle_delay(tmp_path, monkeypatch):
+    from luxacris.browser_bridge import BrowserBridge
+    video = 'aqz-KE-bpKQ'
+    assert validate({'action': 'subtitleDelay', 'video': video, 'value': -1.5})['value'] == -1.5
+    for bad in (61, True, '0.1', None):
+        with pytest.raises(ValueError):
+            validate({'action': 'subtitleDelay', 'video': video, 'value': bad})
+    window = make_youtube(tmp_path, monkeypatch)
+    bridge = None
+    try:
+        bridge = BrowserBridge(window, name=f'luxacris-parity-delay-{os.getpid()}-{id(window)}')
+        window.source = f'https://www.youtube.com/watch?v={video}'
+        window.loaded = True
+        state = bridge.handle({'action': 'subtitleDelay', 'video': video, 'value': 0.2})
+        assert window.subtitle_delay() == 0.2 and state['subtitleDelay'] == 0.2
+        assert state['menu']['sub_delay']['value'] == '+200 ms'
+        assert state['menu']['sub_delay']['parent'] == 'subtitles'
+    finally:
+        if bridge is not None:
+            bridge.close()
+        window.close()
+
+
+# ---------------------------------------------------------------- the I overlay
+def playing_youtube(window):
+    """The YouTube window as it is while a VP9 stream with English Opus audio plays."""
+    window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+    window.loaded = True
+    window.title.setText('Big Buck Bunny')
+    window.hwdec = 'd3d11va'
+    window.media_tracks = [
+        {'type': 'video', 'id': 1, 'selected': True, 'codec': 'vp9', 'demux-w': 1920, 'demux-h': 1080,
+         'demux-fps': 25.0},
+        {'type': 'audio', 'id': 1, 'selected': True, 'codec': 'opus', 'lang': 'en', 'demux-channel-count': 2,
+         'demux-samplerate': 48000}]
+    window.video_params = {'w': 1920, 'h': 1080, 'pixelformat': 'yuv420p', 'hw-pixelformat': 'yuv420p',
+                           'gamma': 'bt.1886', 'primaries': 'bt.709', 'colormatrix': 'bt.709', 'levels': 'limited'}
+
+
+def test_the_youtube_window_shows_the_i_overlay_as_the_standalone(tmp_path, monkeypatch):
+    """I, the control-bar button and the context menu show the signal path on mpv's OSD: the
+    video, Input, Processing, Renderer and Audio, refreshed every second; off clears it."""
+    from PySide6.QtWidgets import QMenu
+    from luxacris.player_ui import ON_STYLE
+    window = make_youtube(tmp_path, monkeypatch)
+    shown = []
+    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append((text, ms)))
+    try:
+        playing_youtube(window)
+        assert window.info_button.accessibleName() == 'Playback info (I)'
+        window.key_action(Qt.Key.Key_I, Qt.KeyboardModifier.NoModifier)()
+        assert window.info_visible and window.info_timer.isActive()
+        assert window.info_button.styleSheet() == ON_STYLE
+        lines = shown[-1][0].split('\n')
+        assert shown[-1][1] == window.INFO_INTERVAL_MS + 500
+        assert lines[0] == 'Big Buck Bunny'
+        assert lines[1].startswith('Input: YouTube · VP9 · 1920×1080 · 25 fps · 8-bit 4:2:0 · hardware decoding')
+        assert 'Processing:' in lines
+        assert lines[-1] == 'Audio: English · Opus 2.0 · 48 kHz'
+        context = QMenu(window)
+        window.context_actions(context)
+        info = next(a for a in context.actions() if a.text() == 'Playback info\tI')
+        assert info.isCheckable() and info.isChecked()
+        info.trigger()
+        assert not window.info_visible and not window.info_timer.isActive() and shown[-1] == ('', 0)
+        assert not window.info_button.styleSheet()
+        window.info_button.click()
+        assert window.info_visible
+        context.deleteLater()
+    finally:
+        window.close()
+
+
+def test_the_overlay_before_a_video_says_so(tmp_path, monkeypatch):
+    window = make_youtube(tmp_path, monkeypatch)
+    shown = []
+    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
+    try:
+        window.toggle_info()
+        assert shown[-1].split('\n') == ['No video', 'Audio: none']
+    finally:
+        window.close()
+
+
+def test_the_browser_turns_the_overlay_on_and_reads_it(tmp_path, monkeypatch):
+    from luxacris.browser_bridge import BrowserBridge
+    video = 'aqz-KE-bpKQ'
+    for bad in (1, 'on', None):
+        with pytest.raises(ValueError):
+            validate({'action': 'info', 'video': video, 'value': bad})
+    window = make_youtube(tmp_path, monkeypatch)
+    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: None)
+    bridge = None
+    try:
+        bridge = BrowserBridge(window, name=f'luxacris-parity-info-{os.getpid()}-{id(window)}')
+        playing_youtube(window)
+        assert bridge.state()['info'] is False
+        state = bridge.handle({'action': 'info', 'video': video, 'value': True})
+        assert window.info_visible and state['info'] is True
+        state = bridge.handle({'action': 'info', 'video': video, 'value': False})
+        assert not window.info_visible and state['info'] is False
+    finally:
+        if bridge is not None:
+            bridge.close()
+        window.close()
+
+
+@pytest.mark.integration
+def test_a_real_mpv_shows_the_youtube_overlay_and_takes_z_and_x(tmp_path):
+    """The YouTube window over a real mpv (a local Y4M clip): the overlay names the clip's input,
+    the renderer in use and what runs; Z / X reach mpv's sub-delay."""
+    import time
+    from test_player import make_clip, wait_until
+    from luxacris.app import PlayerWindow
+    app = QApplication.instance() or QApplication([])
+    clip = tmp_path / 'gradient.y4m'
+    make_clip(clip)
+    window = PlayerWindow(str(clip), settings=QSettings(str(tmp_path / 'p.ini'), QSettings.Format.IniFormat))
+    shown, responses = [], {}
+    original = window.show_text
+    window.show_text = lambda text, ms=2000: (shown.append(text), original(text, ms))
+    window.backend.event.connect(lambda m: responses.update({m['request_id']: m}) if 'request_id' in m else None)
+    window.show()
+
+    def query(prop):
+        request = window.backend.command('get_property', prop)
+        wait_until(app, lambda: request in responses)
+        return responses[request].get('data')
+    try:
+        wait_until(app, lambda: window.loaded and window.position > 0 and window.gpu_context, 20)
+        window.key_action(Qt.Key.Key_X, Qt.KeyboardModifier.NoModifier)()
+        window.key_action(Qt.Key.Key_X, Qt.KeyboardModifier.NoModifier)()
+        assert abs(query('sub-delay') - 0.2) < 1e-6 and shown[-1] == 'Subtitle delay +200 ms'
+        window.toggle_info()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            app.processEvents()
+        lines = shown[-1].split('\n')
+        assert lines[1].startswith('Input: Y4M · ') and '320×180' in lines[1] and '24 fps' in lines[1], lines
+        assert 'Processing:' in lines and any(line.startswith('Renderer: ') for line in lines), lines
+        assert lines[-1].startswith('Audio: '), lines
+        window.toggle_info()
+        assert shown[-1] == ''
+    finally:
+        window.close()
+
+
+def test_both_players_start_mpv_with_the_osd_size_the_overlay_wraps_for(tmp_path, monkeypatch):
+    """picture_status.fit wraps the I overlay at 80 characters for osd-font-size 28; mpv's default
+    is 30, so both players pass the same size."""
+    from luxacris import picture_status
+    from luxacris.backend import MpvBackend
+    started = []
+    youtube, local = make_youtube(tmp_path, monkeypatch), make_local(tmp_path, monkeypatch)
+    monkeypatch.setattr(MpvBackend, 'start', lambda self, window_id, extra=(), **kw: started.append(list(extra)))
+    try:
+        youtube._start_backend()
+        local._start_backend()
+        sizes = [[a for a in extra if a.startswith('--osd-font-size=')] for extra in started]
+        assert sizes == [['--osd-font-size=28'], ['--osd-font-size=28']]
+        assert picture_status.OSD_FONT_SIZE == 28 and picture_status.WIDTH == 80
+    finally:
+        youtube.close()
+        local.close()
+
+
+# ---------------------------------------------------------------- the Advanced window
+
+
+def test_advanced_keeps_only_what_no_gear_menu_has(tmp_path, monkeypatch):
+    """The YouTube window's Advanced window holds mpv's deband threshold and grain and the stats line
+    (with the Playback log button); every control it no longer shows has a home in the gear menu
+    (Your shaders, design 11.32)."""
+    from PySide6.QtGui import QFont
+    window = make_youtube(tmp_path, monkeypatch)
+    try:
+        dialog = window.advanced
+        assert dialog.windowTitle() == 'Advanced picture settings'
+        for kept in (window.strength, window.grain, window.stats):
+            assert dialog.isAncestorOf(kept), kept
+            assert kept.font().featureValue(QFont.Tag('tnum')) == 1, kept     # live readings hold their width
+        moved = {'quality': window.quality, 'speed': window.speed, 'subtitles': window.subtitles,
+                 'sub_delay': window.sub_delay, 'compare': window.compare, 'deband': window.deband,
+                 'debander': window.debander, 'deband_strength': window.deband_strength,
+                 'deinterlace': window.deinterlace, 'artifacts': window.artifacts, 'restorer': window.restorer,
+                 'rescale': window.rescale, 'sharpen': window.sharpen, 'sharpener': window.sharpener,
+                 'motion': window.motion, 'dither': window.dither}
+        assert not any(dialog.isAncestorOf(widget) for widget in moved.values())
+        assert not window.sidebar.isVisibleTo(window)
+        texts = [b.text() for b in dialog.findChildren(QPushButton)]
+        assert texts == ['Playback log']
+        # Their homes: the gear menu's main page, Subtitles/CC, and the Post-processing pages.
+        menu = window.settings_menu
+        assert {'Playback speed', 'Quality', 'Subtitles/CC', 'Post-processing'} <= {r[0] for r in menu.main_rows()}
+        menu.open_page('subtitles')
+        titles, _ = rendered(menu)
+        assert {'Load subtitles…', 'Subtitle delay'} <= set(titles)
+        menu.hide()
+        pages = menu_pages(window)
+        assert {r.get('title') for r in pages['post']['rows']} >= {
+            'Deinterlacing', 'Artifact removal', 'Debanding', 'Rescale', 'Motion', 'Sharpening', 'Dithering',
+            'Your shaders', 'Compare original'}
+        assert not {'Deband again after sharpening'} & {r.get('title') for r in pages['post']['rows']}
+        assert {'artifacts', 'deband', 'motion', 'sharpen', 'dither', 'deinterlace', 'sub_delay'} <= set(pages)
+        assert 'deband_again' not in pages
+        window.debander.setCurrentText('mpv built-in')
+        assert 'mpv strength' in [r.get('text') for r in menu_pages(window)['deband']['rows']]
+        # Off means off: threshold and grain act only with Debanding → mpv built-in.
+        note = window.mpv_deband_note
+        assert dialog.isAncestorOf(note) and note.text() == 'Used only with Debanding → mpv built-in'
+        assert window.strength.isEnabled() and window.grain.isEnabled() and not note.isVisibleTo(dialog)
+        window.deband.setChecked(False)
+        assert not window.strength.isEnabled() and not window.grain.isEnabled() and note.isVisibleTo(dialog)
+        window.deband.setChecked(True)
+        window.debander.setCurrentText('Auto')
+        assert not window.strength.isEnabled() and note.isVisibleTo(dialog)
+    finally:
+        window.close()
+
+
+def test_the_local_player_keeps_dollar_signs_in_chapter_titles(tmp_path, monkeypatch):
+    window = make_local(tmp_path, monkeypatch)
+    try:
+        window.chapter_items = [{'index': 0, 'title': 'Make $$$ fast', 'start': 0.0}]
+        window.chapter_index = 0
+        assert window._chapter_text() == 'Chapter 1/1 · Make $$$$$$ fast'
+    finally:
+        window.close()

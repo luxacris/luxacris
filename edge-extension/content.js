@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 The Lux Acris authors
+(() => {
+  if (document.documentElement.dataset.luxacrisInstalled) return;
+  document.documentElement.dataset.luxacrisInstalled = 'true';
+  let active=false, busy=false, switching=false, lastVideo=null, lastNotice, settingsShown, state=null, lastPoll=0;
+  let restored=false, suppress=false, navigating=false, lastSeen=LuxAcris.videoId(location.href);
+  let pendingReturn=null;
+  // The page's own player may not come back after a long hold: its video never loads, or it stalls
+  // at the restored time. Past these limits the way out is the page's own reload, at that time.
+  const RESTORE_LIMIT=10000, STALL_LIMIT=10000;
+  let restoreSince=0, watching=null;
+  // A page reloaded for a paused video (reloadAt): the video's first play there, unless the user's,
+  // is paused again.
+  let pauseOnce=null;
+  try {pauseOnce=sessionStorage.getItem('luxacris-paused');sessionStorage.removeItem('luxacris-paused');} catch {}
+  let revision=0, controlRevision=0, suspended=false;
+  let preferredMode=LuxAcris.defaultMode(), overlayBusy=false, lastOverlay=0;
+  let overlayQueued=false, overlayForce=false, overlayScheduled=false, lastFrame='';
+  const OVERLAY_HEARTBEAT=1000;
+  const overlay=LuxAcrisOverlay();
+  const held=new Map();
+  const ui=LuxAcrisControls({getState:()=>({active,busy,switching,state,mode:state?.mode || preferredMode}),connect,disconnect,control});
+  const render=message=>ui.render(message);
+  const mount=()=>ui.mount();
+  const observer=new MutationObserver(()=>{mount();scheduleOverlay();});
+  observer.observe(document.documentElement,{subtree:true,childList:true});
+  async function disconnect() {
+    if(switching) return;
+    const operation=++revision;
+    switching=true;
+    busy=true;
+    render();
+    const response=await send({type:'disconnect'});
+    if(operation!==revision || suspended) return;
+    active=false;busy=false;switching=false;
+    release(true,response?.ok?response:state);
+    ui.close();
+    render(pendingReturn ? 'Restoring browser playback…' : 'Browser playback restored.');
+  }
+  async function send(message) {
+    try { return await chrome.runtime.sendMessage(message); }
+    catch { return {ok: false, error: "Extension reloaded. Refresh this YouTube tab."}; }
+  }
+  const META=['storyboard','chapters','subtitleMenu'];
+  function withMeta(response, known) {
+    if(response?.ok && known!==undefined && response.metaRevision===known)
+      for(const key of META) if(!(key in response) && key in state) response[key]=state[key];
+    return response;
+  }
+  // The menu pages and keys come only when they changed (menuRevision) and fit; otherwise the
+  // page keeps the ones it has, with the revision they came with.
+  const MENU=['menu','keys','menuRevision'];
+  function withMenu(response) {
+    if(response?.ok && state && !('menu' in response))
+      for(const key of MENU) if(key in state) response[key]=state[key];
+    return response;
+  }
+  // What the page already holds, sent with each request so the reply leaves it out.
+  function revisionsHeld() {
+    const revisions={};
+    if(Number.isInteger(state?.metaRevision)) revisions.metaRevision=state.metaRevision;
+    if(Number.isInteger(state?.menuRevision) && 'menu' in state) revisions.menuRevision=state.menuRevision;
+    return revisions;
+  }
+  function videos() { return [...document.querySelectorAll("#movie_player video.html5-main-video")]; }
+  // The page's player shows something other than this video (YouTube marks it on the player): its
+  // timeline is not the video's, so its time is never read as the video's or seeked to it.
+  function otherTimeline() { return !!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting'); }
+  // While the desktop player plays, the page's video is only paused: never muted, hidden or skipped.
+  function hold() {
+    if (!suppress || !LuxAcris.videoId(location.href)) return;
+    for (const video of held.keys()) if (!video.isConnected) held.delete(video);
+    for (const video of videos()) {
+      if (!held.has(video)) held.set(video, {paused: video.paused});
+      if (!video.paused) video.pause();
+    }
+  }
+  function release(resume = false, playback = null) {
+    suppress = false;
+    for (const [video, previous] of held) {
+      if ((resume === "previous" || (resume === true && playback?.video!==LuxAcris.videoId(location.href)))
+          && !previous.paused && video.isConnected) {
+        video.play().catch(() => {});
+      }
+    }
+    held.clear();
+    if(resume === true && playback?.video === LuxAcris.videoId(location.href)) {
+      pendingReturn={...playback};restoreSince=Date.now();
+      const video=document.querySelector('#movie_player video.html5-main-video');
+      if(otherTimeline()) {
+        // The page's own player resumes as it is; the saved position waits for the video.
+        video?.play().catch(()=>render('Press play in the page to return to your saved position.'));
+      }
+      restorePlayback();
+    }
+  }
+  function restorePlayback() {
+    watchStall();
+    if (!pendingReturn) return;
+    if (active || pendingReturn.video!==LuxAcris.videoId(location.href)) {
+      pendingReturn=null;return;
+    }
+    // An ad plays first: the time limit starts after it.
+    if(otherTimeline()) {restoreSince=Date.now();return;}
+    const video=document.querySelector('#movie_player video.html5-main-video');
+    const late=Date.now()-restoreSince>=RESTORE_LIMIT;
+    if(!video || video.readyState<1) {if(late) reloadAt(pendingReturn);return;}
+    // A live stream has no time to return to: the page's player goes on at its own.
+    if(video.duration===Infinity) {
+      if(!pendingReturn.paused) video.play().catch(()=>{});
+      pendingReturn=null;render('Browser playback restored.');return;
+    }
+    if(!Number.isFinite(video.duration)) {if(late) reloadAt(pendingReturn);return;}
+    // The player's mark can go before the video's own metadata arrives.
+    if(pendingReturn.duration && Math.abs(video.duration-pendingReturn.duration)>Math.max(10,pendingReturn.duration*.02)) {
+      if(late) reloadAt(pendingReturn);
+      return;
+    }
+    try {video.currentTime=pendingReturn.position || 0;video.playbackRate=pendingReturn.speed || 1;} catch {return;}
+    if(pendingReturn.paused) video.pause();
+    else {video.play().catch(()=>{});watching={video,playback:pendingReturn,since:Date.now()};}
+    pendingReturn=null;render('Browser playback restored where the desktop player was.');
+  }
+  // After the restore: in error, or still at the restored time STALL_LIMIT later while not paused,
+  // the page reloads at that time. A pause, a second of play, a seek either way or the switch ends
+  // the watch.
+  function watchStall() {
+    if(!watching) return;
+    const {video,playback,since}=watching;
+    if(active || playback.video!==LuxAcris.videoId(location.href) || otherTimeline()) {watching=null;return;}
+    if(video.error) {reloadAt(playback);return;}
+    if(video.paused || Math.abs(video.currentTime-(playback.position || 0))>=1) {watching=null;return;}
+    if(Date.now()-since>=STALL_LIMIT) reloadAt(playback);
+  }
+  // Once: the reloaded page starts with nothing to restore.
+  function reloadAt(playback) {
+    pendingReturn=null;watching=null;
+    const position=Math.floor(playback.position || 0);
+    const url=new URL(location.href);
+    url.searchParams.delete('start');
+    url.searchParams.set('t',`${position}s`);
+    if(playback.paused) try {sessionStorage.setItem('luxacris-paused',playback.video);} catch {}
+    render(`The page's video did not play. Reloading the page at ${LuxAcris.clock(position)}…`);
+    LuxAcris.reload(url.href);
+  }
+  async function connect(manual) {
+    if (busy) return;
+    const videoId = LuxAcris.videoId(location.href);
+    if (!videoId) return;
+    const operation=++revision;
+    // The time playback came back at, while the restore waits for the page's video or watches it.
+    const restoring=pendingReturn?.video===videoId ? pendingReturn : null;
+    const watched=watching?.playback.video===videoId ? watching.playback : null;
+    pendingReturn=null;
+    busy = true;
+    switching = true;
+    suppress = true;
+    const browserVideo = document.querySelector("video.html5-main-video") || videos()[0];
+    const other = otherTimeline();
+    // A finished browser video hands off as YouTube's replay would: from the
+    // start and playing, not parked on the final frame.
+    const ended = manual && !other && !!browserVideo?.ended;
+    // While the restore waits (an ad first too), the time, speed and play state playback came back with;
+    // else the page video's own time once it has one (loaded and moved, even if it failed after),
+    // or the watched restore's; else the address's.
+    const waited = manual && !ended ? restoring : null;
+    const own = browserVideo && browserVideo.readyState>=1 && browserVideo.currentTime>0 ? browserVideo.currentTime : 0;
+    const known = own || watched?.position || 0;
+    // Within the 7 days the player takes (a long-running live stream's timeline can pass them).
+    const position = Math.min(604800, Math.max(0, ended ? 0 : waited ? waited.position || 0 : manual && !other
+      ? (known || LuxAcris.timestamp(location.href)) : LuxAcris.timestamp(location.href)));
+    const speed = manual ? Math.min(4, Math.max(0.25, (waited ? waited.speed : browserVideo?.playbackRate) || 1))
+      : (state?.speed || 1);
+    const paused = waited ? !!waited.paused : manual && !other && !ended ? !!browserVideo?.paused : false;
+    // The switch also carries the page's sound: the main player's volume (as YouTube's slider sets
+    // its video's, in the player's scale, as a slider change sends it) and mute; never a preview's.
+    // A video that follows keeps the player's own.
+    const mainVideo = videos()[0];
+    const sound = manual && mainVideo
+      ? {volume: LuxAcris.playerVolume(mainVideo.volume), muted: !!mainVideo.muted} : {};
+    hold();
+    render("Connecting to the desktop player…");
+    const language=document.documentElement.lang || navigator.language || 'en';
+    const sent=Date.now();
+    const response = await send({type: "connect", url: location.href, position, speed, paused, language, ...sound});
+    if(response) response.receivedAt=(sent+Date.now())/2;
+    if(operation!==revision || suspended) return;
+    busy = false;
+    switching = false;
+    if (response?.ok) {
+      ui.closeNative();
+      active = true;
+      lastVideo = videoId;
+      state = response;
+      lastNotice = response.notice?.id;   // a restart before this connection is old news
+      syncOverlay();
+      render(response.loaded ? 'Connected to the desktop player.' : 'Opening video in the desktop player…');
+    } else {
+      active = false;
+      release("previous");
+      render(response?.error || "Connection failed.");
+    }
+  }
+  async function poll() {
+    if (!active || busy) return;
+    const operation=revision, controls=controlRevision;
+    busy = true;
+    // Metadata is re-sent only when its revision changes; otherwise the
+    // reply omits it and the cached copy is kept.
+    const known=Number.isInteger(state?.metaRevision) ? state.metaRevision : undefined;
+    const sent=Date.now();
+    const response = withMenu(withMeta(await send({type: "status", ...revisionsHeld()}), known));
+    // The player read its position about halfway through the round trip.
+    if(response) response.receivedAt=(sent+Date.now())/2;
+    if(operation!==revision || suspended) return;
+    busy = false;
+    if(controls!==controlRevision) return;
+    if (!response?.ok || response.error) {
+      active = false;
+      ++revision;
+      release(!response?.released,response?.ok && response.video===state?.video ? response : state);
+      ui.close();
+      render(response?.error || "Player disconnected.");
+      return;
+    }
+    state = response;
+    // The player restarted its renderer (a display-driver reset or an mpv crash): say so once.
+    const notice = state.notice && state.notice.id !== lastNotice ? state.notice.text : undefined;
+    if (state.notice) lastNotice = state.notice.id;
+    if (!state.loading && state.video && state.video !== lastVideo) {
+      active = false;
+      release();
+      ui.close();
+      render("Another video was opened in the desktop player. Turn on the switch to play this one there.");
+      return;
+    }
+    // Settings the player cannot save (its Warning): shown when it is new to this page, until the page is in view
+    // with its player there to hold the note.
+    const settings = state.settingsWarning !== settingsShown ? state.settingsWarning : undefined;
+    if (document.visibilityState !== 'hidden' && document.querySelector('#movie_player'))
+      settingsShown = state.settingsWarning;
+    render([notice, settings].filter(Boolean).join(' ') || undefined);
+  }
+  async function control(type, value) {
+    const video=LuxAcris.videoId(location.href);
+    if(type==='mode' && !active) {
+      const response=await send({type:'preference',value});
+      if(response?.ok) {preferredMode=value;if(state) state.mode=value;render();}
+      return;
+    }
+    if (!active || switching || state?.video!==video || (type!=='mode' && (!state.loaded || state.loading))) return;
+    const operation=revision, change=++controlRevision;
+    // An HDR output change and a forwarded key ('display', 'key') have no optimistic view: the
+    // reply says what they did.
+    const optimistic=!['display','key','preset','page'].includes(type);
+    const property=({pause:'paused',seek:'position',mute:'muted',signin:'signedIn'})[type] || type;
+    const previous=state[property];
+    // The clock continues from where it shows now (LuxAcris.livePosition), not from the last status.
+    if(['pause','seek','speed'].includes(type)) {state.position=LuxAcris.livePosition(state);state.receivedAt=Date.now();}
+    // Post-processing changes are partial; merge them for the optimistic view.
+    if(optimistic) state[property]=type==='picture' ? {...previous,...value} : value;
+    if(type==='picture') state.compare=false;
+    render();
+    // The reply leaves out the metadata and menu the page holds: a held key's repeats stay light.
+    const response = await send({type, video, value, ...revisionsHeld()});
+    if(operation!==revision || video!==LuxAcris.videoId(location.href) || suspended) return;
+    if (!response?.ok) {
+      if(change===controlRevision && optimistic) state[property]=previous;
+      render(response?.error || "Player disconnected.");
+    } else if(!optimistic) {
+      // What a key or an HDR output change can have changed (not the position: the reply was read
+      // before a seek's frame); the next status brings the rest.
+      for(const key of ['muted','compare','subtitle','subtitleDelay','info','picture','pictureSummary'])
+        if(key in response) state[key]=response[key];
+      if('menu' in response) for(const key of MENU) state[key]=response[key];
+      render();
+    }
+    if(response?.ok && type==='mode') {preferredMode=value;lastFrame='';syncOverlay();}
+    return response;
+  }
+  // Timestamp links in descriptions/comments must seek the player that owns
+  // playback. Modified clicks and links to other videos retain browser behavior, and so does a
+  // click a page script makes (LuxAcris.trusted).
+  document.addEventListener('click',event=>{
+    if(!LuxAcris.trusted(event) || event.defaultPrevented ||event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+       !active || switching || navigating || suspended || !state?.loaded || state.loading ||
+       state.video!==LuxAcris.videoId(location.href)) return;
+    const link=event.target.closest('a[href]');
+    if(!link || link.hasAttribute('download') || (link.target && link.target!=='_self')) return;
+    const url=new URL(link.href,location.href);
+    if(LuxAcris.videoId(url.href)!==state.video || (!url.searchParams.has('t') && !url.searchParams.has('start'))) return;
+    const stamp=url.searchParams.get('t') || url.searchParams.get('start');
+    if(!stamp || !/^(?:\d+(?:\.\d+)?|(?=\d)(?:\d+h)?(?:\d+m)?(?:\d+s)?)$/.test(stamp)) return;
+    event.preventDefault();event.stopImmediatePropagation();
+    ui.close();
+    control('seek',Math.min(state.duration || 604800,LuxAcris.timestamp(url.href)));
+  },true);
+  // Geometry is sent when it changes, plus a heartbeat well inside the native
+  // side's 2 s staleness limit. A single in-flight update bounds queue growth
+  // during a slow native reply; a change meanwhile is sent right after it.
+  async function syncOverlay(forceHidden=false, queued=false) {
+    if(overlayBusy) {overlayQueued=true;overlayForce||=forceHidden;return;}
+    if(!queued && (!active || state?.mode!=='attached')) return;
+    const frame=overlay.frame(!forceHidden && active && !navigating && !suspended && state?.video===LuxAcris.videoId(location.href));
+    // Focus is added by the worker, so a focus change must defeat deduplication.
+    const key=JSON.stringify([revision,document.hasFocus(),frame]);
+    if(key===lastFrame && Date.now()-lastOverlay<OVERLAY_HEARTBEAT) return;
+    overlayBusy=true;lastFrame=key;lastOverlay=Date.now();
+    try { await send({type:'overlay',value:frame}); }
+    finally {overlayBusy=false;}
+    if(overlayQueued) {
+      const force=overlayForce;overlayQueued=overlayForce=false;
+      syncOverlay(force,force);
+    }
+  }
+  // Scroll, resize and DOM churn are coalesced to one layout read per frame.
+  const nextFrame=globalThis.requestAnimationFrame?.bind(globalThis) || (fn=>setTimeout(fn,16));
+  function scheduleOverlay() {
+    if(overlayScheduled || !active || state?.mode!=='attached') return;
+    overlayScheduled=true;
+    nextFrame(()=>{overlayScheduled=false;syncOverlay();});
+  }
+  for(const event of ['scroll','resize','luxacris-layout'])
+    window.addEventListener(event,scheduleOverlay,{capture:true,passive:true});
+  // Animation frames stop in hidden tabs; these must reach the native side at once.
+  for(const event of ['focus','blur','visibilitychange','fullscreenchange'])
+    window.addEventListener(event,()=>syncOverlay(),true);
+  // The toolbar popup can change the default location while this page is idle.
+  window.addEventListener('focus',async()=>{
+    if(active || busy || suspended) return;
+    const response=await send({type:'session'});
+    if(!active && response?.mode && response.mode!==preferredMode) {preferredMode=response.mode;render();}
+  });
+  document.addEventListener("play", hold, true);
+  // A page reloaded at a paused video's time holds its main video's first play (not an ad's) unless
+  // the user has acted on the page; this script runs once the page is idle, so it may play already.
+  function holdReloadedPause(video) {
+    if(!pauseOnce || otherTimeline() || !video?.matches?.('video.html5-main-video')) return;
+    if(pauseOnce===LuxAcris.videoId(location.href) && !navigator.userActivation?.hasBeenActive) video.pause();
+    pauseOnce=null;
+  }
+  document.addEventListener('play',event=>holdReloadedPause(event.target),true);
+  const startedVideo=document.querySelector('#movie_player video.html5-main-video');
+  if(startedVideo && !startedVideo.paused) holdReloadedPause(startedVideo);
+  document.addEventListener("playing", hold, true);
+  document.addEventListener("yt-navigate-start", () => { navigating = true;syncOverlay(true); });
+  document.addEventListener("yt-navigate-finish", () => { navigating = false; });
+  chrome.runtime.onMessage.addListener(message => {
+    if (message.type === "released") {
+      ++revision;
+      busy=false;switching=false;pendingReturn=null;
+      active = false;
+      release();
+      ui.close();
+      render("Playback moved to another tab.");
+    }
+  });
+  async function tick() {
+    if(suspended) return;
+    restorePlayback();
+    mount();
+    hold();
+    syncOverlay();
+    if(active) ui.clock();     // the clock runs between the once-a-second statuses
+    if (busy || navigating) return;
+    const video = LuxAcris.videoId(location.href);
+    if(active && !video) release();
+    else if(active) suppress=true;
+    if (active && video && video !== lastVideo) return connect(false);
+    if (active && Date.now() - lastPoll >= 1000) {
+      lastPoll = Date.now();
+      return poll();
+    }
+    if (!active && (!restored || video !== lastSeen)) render();
+    lastSeen = video;
+  }
+  let timer=setInterval(tick,200);
+  window.addEventListener("pagehide", () => {
+    syncOverlay(true);
+    suspended=true;++revision;active=false;busy=false;switching=false;pendingReturn=null;
+    clearInterval(timer);observer.disconnect();release();render();
+  });
+  window.addEventListener('pageshow',event=>{
+    if(!event.persisted) return;
+    suspended=false;navigating=false;
+    observer.observe(document.documentElement,{subtree:true,childList:true});
+    timer=setInterval(tick,200);
+    restoreSession();
+  });
+  async function restoreSession() {
+    const operation=revision;
+    const response=await send({type:'session'});
+    if(operation!==revision || suspended) return;
+    restored = true;
+    preferredMode=response?.mode || preferredMode;
+    if (response?.active) {
+      active = true;
+      suppress = true;
+      hold();
+      const sent=Date.now();
+      const current = await send({type: "status"});
+      if(operation!==revision || suspended) return;
+      if (current?.ok && !current.error) {
+        state = current;
+        state.receivedAt=(sent+Date.now())/2;
+        lastVideo = current.video;
+        lastNotice = current.notice?.id;
+        render();
+      } else { active = false; release(); render(current?.error); }
+    } else render();
+  }
+  restoreSession();
+  render();
+})();

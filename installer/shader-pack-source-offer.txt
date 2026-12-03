@@ -1,0 +1,38 @@
+Source code offer
+
+The Lux Acris $version shader pack holds shaders made by Lux Acris $version.
+Those of Deband, Downscale, Upscale, Denoise and Chroma are licensed under
+the GNU General Public License, version 3 only (LICENSES/GPL-3.0-only.txt in
+this folder); those of Restore, Double, Sharpen and Dither under the Apache
+License, Version 2.0 (LICENSES/Apache-2.0.txt, NOTICE). Their source code is
+the source code of Lux Acris $version: the generators that make the shaders,
+and scripts/build_shader_pack.py, which made this pack. You can get it as
+section 6 of the GNU GPL version 3 provides.
+
+1. Source code beside this copy
+
+The source code of Lux Acris $version is published in the same release as
+this pack:
+
+  https://github.com/luxacris/luxacris/releases/tag/v$version
+
+2. Written offer
+
+For at least three years after we last distribute version $version, and for
+as long as we offer spare parts or customer support for it, we will give anyone
+who has a copy of this pack the complete corresponding source code of its
+shaders that are licensed under the GNU GPL, in machine-readable form, either
+
+  a) on a durable physical medium customarily used for software interchange,
+     for a charge no more than our reasonable cost of physically performing
+     this conveying of source, or
+  b) as access to copy it from a network server, at no charge.
+
+To ask for it, write to:
+
+  contact@luxacris.com
+
+and name the version ($version) and whether you want a physical medium or a
+download.
+
+This offer is made by the Lux Acris authors.

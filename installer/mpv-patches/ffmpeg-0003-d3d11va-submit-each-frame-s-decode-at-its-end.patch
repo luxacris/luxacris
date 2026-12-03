@@ -1,0 +1,21 @@
+--- a/libavcodec/dxva2.c
++++ b/libavcodec/dxva2.c
+@@ -1141,8 +1141,17 @@ int ff_dxva2_common_end_frame(AVCodecContext *avctx, AVFrame *frame,
+ 
+ end:
+ #if CONFIG_D3D11VA
+-    if (ff_dxva2_is_d3d11(avctx))
++    if (ff_dxva2_is_d3d11(avctx)) {
+         hr = ID3D11VideoContext_DecoderEndFrame(D3D11VA_CONTEXT(ctx)->video_context, D3D11VA_CONTEXT(ctx)->decoder);
++        /* Submit the decode now: the renderer's first use of the surface
++         * would otherwise wait for this queued work in its own frame */
++        if (SUCCEEDED(hr) && avctx->hw_frames_ctx) {
++            AVHWFramesContext *frames_ctx = (AVHWFramesContext *)avctx->hw_frames_ctx->data;
++            AVD3D11VADeviceContext *device_hwctx = frames_ctx->device_ctx->hwctx;
++            ID3D11DeviceContext_Flush(device_hwctx->device_context);
++            av_log(avctx, AV_LOG_TRACE, "D3D11VA decode submitted at the frame's end\n");
++        }
++    }
+ #endif
+ #if CONFIG_DXVA2
+     if (avctx->pix_fmt == AV_PIX_FMT_DXVA2_VLD)

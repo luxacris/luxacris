@@ -1,0 +1,322 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+"""Small allowlisted browser protocol. Never accepts mpv commands or file paths."""
+import math
+import re
+from urllib.parse import parse_qs, urlsplit
+
+from . import local_pipes, signin
+from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DEINTERLACERS, DENOISERS, DITHERS,
+                     DOUBLER_STREAM, DOUBLERS, GPU_FIT, MOTION_CHOICES, PREMIUM, RESCALE_GATE_RANGE, RESTORERS, ROOT,
+                     SHARPENERS)
+from .rescale_pipeline import ENLARGE, SHRINK
+from .display_output import (CONTRAST_RECOVERY, OUTPUT_MODES, PEAK_RANGE, RANGES, SDR_MODES, SDR_WHITE_RANGE,
+                             ROOMS, TONE_CURVES, TONE_MAPPERS)
+
+HOST_NAME = "com.luxacris.player"
+MAX_MESSAGE = 64 * 1024
+SERVER_NAME = local_pipes.pipe_name("browser", ROOT)  # this user, this session, this install
+
+
+def youtube_id(url):
+    if not isinstance(url, str) or len(url) > 2048:
+        raise ValueError("A YouTube video URL is required.")
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443):
+        raise ValueError("Only HTTPS YouTube video URLs are accepted.")
+    if parts.hostname == "youtu.be":
+        video = parts.path.strip("/")
+    elif parts.hostname in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+        if parts.path == "/watch":
+            video = parse_qs(parts.query).get("v", [""])[0]
+        elif parts.path.startswith(("/shorts/", "/live/")):
+            video = parts.path.split("/")[2]
+        else:
+            video = ""
+    else:
+        video = ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
+        raise ValueError("This is not a supported YouTube video URL.")
+    return video
+
+
+def number(value, low, high):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError("Expected a finite number.")
+    if not low <= value <= high:
+        raise ValueError(f"Value must be between {low} and {high}.")
+    return float(value)
+
+
+def validate(message):
+    if not isinstance(message, dict):
+        raise ValueError("Expected a message object.")
+    action = message.get("action")
+    if action == "status":
+        return {"action": action, **revisions(message)}
+    if action == "open":
+        video = youtube_id(message.get("url"))
+        paused = message.get("paused", False)
+        if not isinstance(paused, bool):
+            raise ValueError("Paused must be true or false.")
+        mode = message.get('mode', 'detached')
+        if mode not in ('attached', 'detached'):
+            raise ValueError('Unsupported playback location.')
+        language = message.get('language', 'en')
+        if not isinstance(language, str) or not re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}', language):
+            raise ValueError('Expected a language code.')
+        opened = {"action": action, "url": f"https://www.youtube.com/watch?v={video}", "mode": mode,
+                  "video": video, "position": number(message.get("position", 0), 0, 604800),
+                  "speed": number(message.get("speed", 1), 0.25, 4), "paused": paused, "language": language,
+                  "cookies": signin.validate(message.get("cookies"))}
+        # The page's volume (0-100, on the player's scale: the extension's LuxAcris.playerVolume) and
+        # mute at a handoff the switch started; a video that follows, and an older extension, send
+        # neither: the player keeps its own.
+        if "volume" in message:
+            opened["volume"] = number(message["volume"], 0, 100)
+        if "muted" in message:
+            if not isinstance(message["muted"], bool):
+                raise ValueError("Muted must be true or false.")
+            opened["muted"] = message["muted"]
+        # Added by the native host (never the page): the browser process whose
+        # exit ends a player that has nothing left to show.
+        browser = message.get("browser")
+        if browser is not None:
+            if isinstance(browser, bool) or not isinstance(browser, int) or not 0 < browser < 2 ** 32:
+                raise ValueError("Expected a browser process id.")
+            opened["browser"] = browser
+        return opened
+    if action not in ("pause", "seek", "speed", "picture", "quality", "signin", "subtitle", "volume", "mute", "compare",
+                      "fullscreen", "release", "mode", "overlay", "subtitleDelay", "info", "display", "key", "preset",
+                      "page"):
+        raise ValueError("Unsupported browser action.")
+    video = message.get("video", "")
+    if not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
+        raise ValueError("A video identity is required for playback controls.")
+    value = message.get("value")
+    if action == "release":
+        return {"action": action, "video": video}
+    if action == 'overlay':
+        value = validate_frame(value)
+    elif action == 'mode':
+        if value not in ('attached', 'detached'):
+            raise ValueError('Unsupported playback location.')
+    elif action in ("pause", "mute", "compare", "fullscreen", "info"):
+        if not isinstance(value, bool):
+            raise ValueError("Expected true or false.")
+    elif action == "picture":
+        value = validate_picture(value)
+    elif action == "display":
+        value = validate_display(value)
+    elif action == "preset":
+        if not isinstance(value, dict) or set(value) - {"change", "page"}:
+            raise ValueError("Expected a preset change.")
+        value = {"change": validate_preset(value.get("change")), "page": validate_page(value.get("page"), True)}
+    elif action == "page":
+        value = validate_page(value)
+    elif action == "key":
+        if value not in PAGE_KEY_ACTIONS:
+            raise ValueError("Unsupported key action.")
+    elif action == "signin":
+        value = signin.validate(value)
+    elif action == "quality":
+        # The player checks the value against the source's own choices.
+        if value != PREMIUM and (isinstance(value, bool) or not isinstance(value, int)
+                                 or not (value == 0 or 100 <= value <= 4320)):
+            raise ValueError("Unsupported quality.")
+    elif action == "subtitle":
+        if value != "no":
+            value = number(value, 1, 10000)
+            if not value.is_integer():
+                raise ValueError("Expected a subtitle track ID.")
+            value = int(value)
+    else:
+        bounds = {"seek": (0, 604800), "speed": (0.25, 4), "volume": (0, 100), "subtitleDelay": (-60, 60)}
+        value = number(value, *bounds[action])
+    # A control's reply is the status too: the revisions the extension holds keep it light.
+    return {"action": action, "video": video, "value": value, **revisions(message)}
+
+
+PRESET_ID = re.compile(r"defaults|p[1-9][0-9]{0,3}")
+
+
+def validate_page(page, optional=False):
+    """A presets page the in-page menu fetches when it shows it (preset_menu.PAGES)."""
+    from .preset_menu import PAGES
+    if optional and page is None:
+        return None
+    if page not in PAGES:
+        raise ValueError("Unsupported menu page.")
+    return page
+
+
+def validate_preset(change):
+    """A command of the presets pages (preset_menu rows' `change`, preset_player.Presets.command): its op and
+    fields, each of the type and in the set the pages offer. Rename and import are the desktop menus' own."""
+    from . import presets as ps, quality_tiers
+    if not isinstance(change, dict):
+        raise ValueError("Expected a preset change.")
+    op = change.get("op")
+    fields = {"choose": {"id"}, "save": set(), "back": set(), "new": set(), "delete": {"id"},
+              "lock": {"stage", "on"}, "rule": {"condition", "preset"}, "unrule": {"when", "preset"}, "mode": {"mode"},
+              "nothing": {"nothing"}, "step": {"id", "on"}, "when": {"id", "condition"}, "move": {"id", "by"},
+              "ladder_reset": set()}.get(op)
+    if fields is None or set(change) != fields | {"op"}:
+        raise ValueError("Unsupported preset change.")
+
+    def preset_id(value, none=False):
+        if none and value is None:
+            return True
+        return isinstance(value, str) and PRESET_ID.fullmatch(value) is not None
+    checks = {"choose": lambda: preset_id(change["id"]), "delete": lambda: preset_id(change["id"]),
+              "lock": lambda: change["stage"] in ps.STAGES and isinstance(change["on"], bool),
+              "rule": lambda: change["condition"] in ps.CONDITIONS and preset_id(change["preset"], none=True),
+              "unrule": lambda: (isinstance(change["when"], list) and 0 < len(change["when"]) <= 16
+                                and all(ps.clause_valid(c) for c in change["when"])
+                                and preset_id(change["preset"])),
+              "mode": lambda: change["mode"] in ps.MODES, "nothing": lambda: change["nothing"] in ps.NOTHING,
+              "step": lambda: change["id"] in quality_tiers.LADDER and isinstance(change["on"], bool),
+              "when": lambda: (change["id"] in quality_tiers.LADDER
+                               and (change["condition"] == "" or change["condition"] in ps.CONDITIONS)),
+              "move": lambda: change["id"] in quality_tiers.LADDER and change["by"] in (-1, 1)
+              and type(change["by"]) is int}
+    try:
+        valid = checks.get(op, lambda: True)()
+    except TypeError:       # an unhashable value
+        valid = False
+    if not valid:
+        raise ValueError("Unsupported preset change.")
+    return dict(change)
+
+
+def revisions(message):
+    """The optional revisions of what the extension already holds: metaRevision (the heavy
+    storyboard, subtitle and chapter fields) and menuRevision (the status keys 'menu' and
+    'keys'). A current one leaves those fields out of the reply."""
+    held = {}
+    for key in ("metaRevision", "menuRevision"):
+        revision = message.get(key)
+        if revision is None:
+            continue
+        if isinstance(revision, bool) or not isinstance(revision, int) or not 0 <= revision < 2 ** 31:
+            raise ValueError("Expected a metadata revision.")
+        held[key] = revision
+    return held
+
+
+# The rescale* keys are the Rescale pipeline editor's (rescale_pipeline.PICTURE_KEYS): "rescaleDoubleFrom"
+# is a threshold in RESCALE_GATE_RANGE or None (never), "rescaleReset" only True, "rescaleDouble" not Double Stream (opt-in in the desktop
+# players' editor window only: rescale_pipeline.BROWSER_DOUBLERS). "motionRate" is Motion's cap of pictures a
+# second (luxacris.motion_rate; 0: none).
+PICTURE = {"denoise": bool, "denoiser": tuple(DENOISERS), "denoiseTemporal": bool, "deband": bool, "artifacts": bool, "rescale": bool,
+           "sharpen": bool,
+           "debander": tuple(DEBANDERS), "restorer": tuple(RESTORERS), "debandStrength": tuple(DEBAND_STRENGTHS),
+           "dither": tuple(DITHERS), "sharpener": tuple(SHARPENERS),
+           "chroma": tuple(CHROMA_SCALERS), "deinterlace": tuple(DEINTERLACERS), "motion": tuple(MOTION_CHOICES),
+           "gpuFit": tuple(GPU_FIT), "motionRate": "rate",
+           "rescaleDoubleFrom": "gate", "rescaleShrink": tuple(SHRINK), "rescaleEnlarge": tuple(ENLARGE),
+           "rescaleDouble": tuple(d for d in DOUBLERS if d != DOUBLER_STREAM), "rescaleReset": (True,)}
+
+
+def _gate(value):
+    """A Rescale threshold from the browser: None (never) or a number in RESCALE_GATE_RANGE."""
+    if value is None:
+        return True
+    low, high = RESCALE_GATE_RANGE
+    return (not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+            and low <= value <= high)
+
+
+def validate_picture(changes):
+    """Post-processing changes: known keys with allowlisted values only."""
+    if not isinstance(changes, dict) or not changes or len(changes) > len(PICTURE):
+        raise ValueError("Expected post-processing changes.")
+    for key, value in changes.items():
+        rule = PICTURE.get(key)
+        if rule is None:
+            raise ValueError("Unsupported picture setting.")
+        if rule == "gate":
+            valid = _gate(value)
+        elif rule == "rate":       # Motion's pictures a second: 0 (the display's rate) or a cap
+            valid = (not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+                     and (value == 0 or 1 <= value <= 1000))
+        elif rule == (True,):
+            valid = value is True
+        else:
+            valid = isinstance(value, bool) if rule is bool else (not isinstance(value, bool) and value in rule)
+        if not valid:
+            raise ValueError("Unsupported picture setting.")
+    return dict(changes)
+
+
+# The HDR output settings the browser's in-page menu may change (display_menu rows' `change`):
+# DisplaySetup fields with their allowed values. A tuple lists the values; a range is (low, high)
+# whole nits, with None also allowed where the field has an Auto.
+DISPLAY = {"mode": tuple(key for key in OUTPUT_MODES if key != "dolby-vision"),   # no app can output Dolby Vision
+           "tone_mapper": tuple(TONE_MAPPERS), "input_range": tuple(RANGES), "output_range": tuple(RANGES),
+           "tone_curve": tuple(TONE_CURVES), "tone_contrast": tuple(CONTRAST_RECOVERY),
+           "sdr_mode": tuple(SDR_MODES), "room": tuple(ROOMS),
+           "dolby_vision": bool, "enhancement_layer": bool, "tone_peak_detect": bool, "sdr_wide": bool,
+           "scene_ahead": bool, "dv_offsets": bool, "dv_trims": bool, "dv_levels": bool,
+           "peak": ("nits", PEAK_RANGE, True), "sdr_white": ("nits", SDR_WHITE_RANGE, False),
+           "sdr_peak": ("nits", PEAK_RANGE, True)}
+# Keys the in-page menu forwards to the player (status 'keys'; the window's own callback runs, with its
+# OSD text). The page runs the others itself (play/pause, seeks, captions, info, full screen) or
+# leaves them to YouTube (volume, theater).
+PAGE_KEY_ACTIONS = ("start_over", "previous_chapter", "next_chapter", "previous_frame", "next_frame", "mute",
+                    "next_subtitles", "subtitles_earlier", "subtitles_later", "compare")
+
+
+def validate_display(changes):
+    """HDR output changes: known DisplaySetup fields with allowlisted values only."""
+    if not isinstance(changes, dict) or not changes or len(changes) > len(DISPLAY):
+        raise ValueError("Expected HDR output changes.")
+    valid = {}
+    for key, value in changes.items():
+        rule = DISPLAY.get(key)
+        if rule is None:
+            raise ValueError("Unsupported HDR output setting.")
+        if rule is bool:
+            if not isinstance(value, bool):
+                raise ValueError("Unsupported HDR output setting.")
+        elif rule[0] == "nits":
+            _, (low, high), auto = rule
+            if value is None and auto:
+                pass
+            else:
+                value = number(value, low, high)
+                if not value.is_integer():
+                    raise ValueError("Expected whole nits.")
+                value = int(value)
+        elif isinstance(value, bool) or value not in rule:
+            raise ValueError("Unsupported HDR output setting.")
+        elif key == "tone_contrast":
+            value = float(value)
+        valid[key] = value
+    return valid
+
+
+def validate_frame(frame):
+    if not isinstance(frame, dict) or not isinstance(frame.get('visible'), bool):
+        raise ValueError('Expected an overlay visibility state.')
+    if not frame['visible']:
+        return {'visible': False}
+    title = frame.get('title')
+    if not isinstance(title, str) or not 1 <= len(title) <= 512:
+        raise ValueError('Expected a browser page title.')
+    def rect(value):
+        if not isinstance(value, dict):
+            raise ValueError('Expected a viewport rectangle.')
+        return {key: number(value.get(key), -32768 if key in ('x', 'y') else 0, 32768)
+                for key in ('x', 'y', 'width', 'height')}
+    holes = frame.get('holes', [])
+    if not isinstance(holes, list) or len(holes) > 32:
+        raise ValueError('Too many overlay cutouts.')
+    token = frame.get('windowToken', 'legacy')
+    focused = frame.get('focused', True)
+    if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,80}', token) or not isinstance(focused, bool):
+        raise ValueError('Expected a browser window identity and focus state.')
+    return {'visible': True, 'title': title, 'windowToken': token, 'focused': focused,
+            'dpr': number(frame.get('dpr'), .25, 8),
+            'width': number(frame.get('width'), 1, 32768), 'height': number(frame.get('height'), 1, 32768),
+            'rect': rect(frame.get('rect')), 'holes': [rect(hole) for hole in holes]}

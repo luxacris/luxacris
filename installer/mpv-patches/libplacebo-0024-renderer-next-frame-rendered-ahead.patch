@@ -1,0 +1,514 @@
+diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer.h
+index 07f63e557..0ec633443 100644
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -392,8 +392,29 @@ struct pl_render_params {
+     // ICC profile or `blend_params`; otherwise the overlays are blended as
+     // usual and a warning says why. Defaults to false.
+     bool overlays_sdr_blend;
++
++    // `pl_render_image_mix` with its frame cached (no frame mixer, not
++    // `skip_caching_single_frame`): the nearest frame's `pl_frame.next` is
++    // rendered for the cache ahead of time, by a second renderer through a
++    // recording GPU (`pl_gpu_record_create`), and its GPU work is issued a
++    // share at a time: the work left divided by `next_calls_left` in each
++    // call (the calls left before the next frame is the nearest, this one
++    // included: a display-synced frame's refreshes left). When the next frame
++    // is the nearest, what is left is issued and its render is found in the
++    // cache. A frame acquired for it (`pl_frame.acquire`) is released once the
++    // work using it is issued. Not with overlays on either frame, fields, hooks
++    // at the plane stages that read more frames ahead than are linked, or
++    // hooks at the output stage that read frames ahead (`pl_hook.output_ahead`).
++    // The two renderers' errors and disabled hooks are kept as one. Before
++    // anything frees what the next frame's render uses (its source frame
++    // leaving a `pl_queue`), call `pl_renderer_issue_next`. Defaults to false.
++    bool next_ahead;
++    int next_calls_left;
+ };
+ 
++// `pl_render_params.next_ahead` exists
++#define PL_HAVE_RENDER_NEXT_AHEAD 1
++
+ // Bare minimum parameters, with no features enabled. This is the fastest
+ // possible configuration, and should therefore be fine on any system.
+ #define PL_RENDER_DEFAULTS                              \
+@@ -797,6 +818,16 @@ PL_API bool pl_render_image_signed(pl_renderer rr, const struct pl_frame *image,
+ // dramatically (e.g. when switching to a different file).
+ PL_API void pl_renderer_flush_cache(pl_renderer rr);
+ 
++// With `pl_render_params.next_ahead`: issues all the GPU work of the next
++// frame rendered ahead, its render kept for the cache. Call it before
++// anything frees what that work uses (the frames it reads, their textures).
++PL_API void pl_renderer_issue_next(pl_renderer rr);
++
++// As `pl_renderer_issue_next`, and the render is dropped (a seek, a new
++// source, before the frames are freed for good). `pl_renderer_flush_cache`
++// does this too.
++PL_API void pl_renderer_flush_next(pl_renderer rr);
++
+ // Mirrors `pl_get_detected_hdr_metadata`, giving you the current internal peak
+ // detection HDR metadata (when peak detection is active). Returns false if no
+ // information is available (e.g. not HDR source, peak detection disabled).
+diff --git a/src/renderer.c b/src/renderer.c
+index 413ae5703..a219daec9 100644
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include <math.h>
++#include <stdlib.h>
+ 
+ #include "common.h"
+ #include "filters.h"
+@@ -111,6 +112,23 @@ struct pl_renderer_t {
+     } ahead_key[PL_MAX_FRAMES_AHEAD];
+     bool ahead_out_warned;
+ 
++    // The next frame rendered for the cache ahead of time
++    // (`pl_render_params.next_ahead`): a second renderer on a recording GPU,
++    // and the cache entry it renders (`tex` 0: none)
++    pl_gpu ahead_gpu;
++    pl_renderer ahead_rr;
++    struct cached_frame next;
++    const char *next_why; // why it is not rendered ahead, as last said
++    bool next_said;
++    uint64_t next_key;    // the params it was rendered for
++    pl_rect2df next_crop; // the target it was rendered for
++    struct pl_color_space next_color;
++    struct pl_color_repr next_repr;
++    uint64_t next_profile;
++    bool ahead_peak;      // the renderer ahead renders the frames shown (its peak history)
++    uint64_t next_failed_key; // the frame and key whose render failed (not tried again)
++    bool next_check;      // PL_NEXT_AHEAD_CHECK: a test's check, see render_next
++
+     // For debugging / logging purposes
+     int prev_dither;
+ 
+@@ -171,6 +189,10 @@ void pl_renderer_destroy(pl_renderer *p_rr)
+     if (!rr)
+         return;
+ 
++    // The next frame's recorded work first: it uses textures freed below
++    if (rr->ahead_gpu)
++        pl_gpu_record_issue(rr->ahead_gpu, INFINITY);
++
+     // Free all intermediate FBOs
+     for (int n = 0; n < PL_ARRAY_SIZE(rr->fbos); n++) {
+         for (int i = 0; i < rr->fbos[n].num; i++)
+@@ -184,6 +206,9 @@ void pl_renderer_destroy(pl_renderer *p_rr)
+     pl_tex_destroy(rr->gpu, &rr->ol_layer);
+     for (int i = 0; i < PL_ARRAY_SIZE(rr->ahead_out); i++)
+         pl_tex_destroy(rr->gpu, &rr->ahead_out[i]);
++    pl_renderer_destroy(&rr->ahead_rr);
++    pl_gpu_record_destroy(&rr->ahead_gpu);
++    pl_tex_destroy(rr->gpu, &rr->next.tex);
+ 
+     // Free all shader resource objects
+     pl_shader_obj_destroy(&rr->tone_map_state);
+@@ -233,6 +258,36 @@ void pl_renderer_flush_cache(pl_renderer rr)
+     memset(rr->ahead_key, 0, sizeof(rr->ahead_key));
+ 
+     pl_reset_detected_peak(rr->tone_map_state);
++
++    // The next frame rendered ahead: dropped, its renderer flushed alike;
++    // both peak histories reset, the frames back to this renderer until a
++    // render ahead succeeds
++    pl_renderer_flush_next(rr);
++    if (rr->ahead_rr)
++        pl_renderer_flush_cache(rr->ahead_rr);
++    rr->ahead_peak = false;
++}
++
++void pl_renderer_issue_next(pl_renderer rr)
++{
++    if (rr->ahead_gpu)
++        pl_gpu_record_issue(rr->ahead_gpu, INFINITY);
++}
++
++void pl_renderer_flush_next(pl_renderer rr)
++{
++    pl_renderer_issue_next(rr);
++    rr->next.signature = 0;
++    rr->next_failed_key = 0;
++}
++
++// The target a render ahead was made for, as values
++static bool next_target_equal(pl_renderer rr, const struct pl_frame *target)
++{
++    return pl_rect2d_eq(rr->next_crop, target->crop) &&
++           pl_color_space_equal(&rr->next_color, &target->color) &&
++           pl_color_repr_equal(&rr->next_repr, &target->repr) &&
++           rr->next_profile == target->profile.signature;
+ }
+ 
+ const struct pl_render_params pl_render_fast_params = { PL_RENDER_DEFAULTS };
+@@ -1434,6 +1489,9 @@ cleanup:
+ bool pl_renderer_get_hdr_metadata(pl_renderer rr,
+                                   struct pl_hdr_metadata *metadata)
+ {
++    // the renderer ahead's while it renders the frames shown
++    if (rr->ahead_rr && rr->ahead_peak)
++        return pl_get_detected_hdr_metadata(rr->ahead_rr->tone_map_state, metadata);
+     return pl_get_detected_hdr_metadata(rr->tone_map_state, metadata);
+ }
+ 
+@@ -4634,6 +4692,8 @@ static struct params_info render_params_info(const struct pl_render_params *para
+     CLEAR(params.frame_mixer);
+     CLEAR(params.preserve_mixing_cache);
+     CLEAR(params.skip_caching_single_frame);
++    CLEAR(params.next_ahead);
++    CLEAR(params.next_calls_left);
+ 
+     // Clear out fields only relevant to pass_output_target
+     CLEAR(params.background);
+@@ -4662,9 +4722,307 @@ static struct params_info render_params_info(const struct pl_render_params *para
+ 
+ #define MAX_MIX_FRAMES 16
+ 
++static bool render_image_mix(pl_renderer rr, const struct pl_frame_mix *images,
++                             const struct pl_frame *ptarget,
++                             const struct pl_render_params *params);
++
++// The nearest frame of `images` and its signature
++static const struct pl_frame *mix_nearest(const struct pl_frame_mix *images,
++                                          uint64_t *signature)
++{
++    const struct pl_frame *refimg = pl_frame_mix_nearest(images);
++    *signature = 0;
++    for (int i = 0; i < images->num_frames; i++) {
++        if (images->frames[i] == refimg)
++            *signature = images->signatures[i];
++    }
++    return refimg;
++}
++
++static void drop_next(pl_renderer rr)
++{
++    pl_renderer_issue_next(rr);
++    rr->next.signature = 0;
++}
++
++// The params a render for the cache is made for (the target: next_target_equal)
++static uint64_t next_key(const struct pl_render_params *params)
++{
++    return render_params_info(params).hash;
++}
++
++// The two renderers' errors as one: a hook disabled in either is disabled in
++// both, so the picture shown and the errors said agree
++static void sync_errors(pl_renderer rr)
++{
++    pl_renderer a = rr->ahead_rr;
++    if (!a)
++        return;
++    rr->errors |= a->errors;
++    a->errors |= rr->errors;
++    for (int k = 0; k < 2; k++) {
++        pl_renderer from = k ? rr : a, to = k ? a : rr;
++        for (int i = 0; i < from->disabled_hooks.num; i++) {
++            uint64_t sig = from->disabled_hooks.elem[i];
++            bool known = false;
++            for (int j = 0; j < to->disabled_hooks.num; j++)
++                known |= to->disabled_hooks.elem[j] == sig;
++            if (!known)
++                PL_ARRAY_APPEND(to, to->disabled_hooks, sig);
++        }
++    }
++}
++
++// The next frame rendered ahead is the nearest now: what is left of its work
++// is issued, and its render goes into the cache, where the mix finds it
++static void take_next(pl_renderer rr, const struct pl_frame_mix *images)
++{
++    if (!rr->next.tex || !rr->next.signature)
++        return;
++
++    uint64_t ref_sig;
++    mix_nearest(images, &ref_sig);
++    if (rr->next.signature != ref_sig)
++        return;
++
++    pl_gpu_record_issue(rr->ahead_gpu, INFINITY);
++    for (int i = 0; i < rr->frames.num; i++) {
++        if (rr->frames.elem[i].signature == ref_sig) {
++            rr->next.signature = 0; // rendered here already: kept for the next
++            return;
++        }
++    }
++    PL_ARRAY_APPEND(rr, rr->frames, rr->next);
++    rr->next = (struct cached_frame) {0};
++}
++
++// The next frame's release, recorded after its work (an acquired frame)
++struct next_release {
++    pl_gpu gpu;
++    struct pl_frame frame;
++};
++
++static void release_next(void *priv)
++{
++    struct next_release *r = priv;
++    r->frame.release(r->gpu, &r->frame);
++}
++
++// A frame the renderer ahead acquired: released once the work recorded with
++// it is issued
++static void record_release(pl_renderer rr, struct pl_frame *frame, bool *acquired)
++{
++    if (*acquired && frame->release) {
++        struct next_release r = { rr->gpu, *frame };
++        pl_gpu_record_callback(rr->ahead_gpu, release_next, &r, sizeof(r));
++    }
++    *acquired = false;
++}
++
++static const char next_failed[] = "its render failed";
++
++// Says why the next frame is not rendered ahead (NULL: it is), when it changes
++static void say_next(pl_renderer rr, const char *why)
++{
++    if (rr->next_said && why == rr->next_why)
++        return;
++    if (why) {
++        PL_INFO(rr, "Next frame ahead: off (%s)", why);
++    } else {
++        PL_INFO(rr, "Next frame ahead: on");
++    }
++    rr->next_why = why;
++    rr->next_said = true;
++}
++
++// Renders the nearest frame's next frame for the cache through `ahead_rr`
++// (recorded), unless it is rendered already; then issues a share of the work
++static void render_next(pl_renderer rr, const struct pl_frame_mix *images,
++                        const struct pl_frame *ptarget,
++                        const struct pl_render_params *params)
++{
++    uint64_t ref_sig;
++    const struct pl_frame *refimg = mix_nearest(images, &ref_sig);
++    const struct pl_frame *next = refimg->next;
++    const char *why =
++        !params->next_ahead ? "not asked" :
++        params->frame_mixer ? "a frame mixer" :
++        !next ? "no next frame linked" :
++        !ref_sig ? "no signature in the mix" :
++        !refimg->signature || !next->signature ? "a frame without a signature" :
++        refimg->field != PL_FIELD_NONE || next->field != PL_FIELD_NONE ? "fields" :
++        refimg->num_overlays || next->num_overlays ? "overlays" :
++        (rr->errors & PL_RENDER_ERR_FRAME_MIXING) ? "frame mixing failed" : NULL;
++    for (int i = 0; !why && i < params->num_hooks; i++) {
++        if (params->hooks[i]->output_ahead)
++            why = "hooks at the output stage read frames ahead";
++    }
++    bool ok = !why;
++
++    // The hooks at the plane stages read this many frames after it
++    int reads = 0;
++    for (int i = 0; ok && i < params->num_hooks; i++)
++        reads = PL_MAX(reads, PL_MAX(params->hooks[i]->frames_ahead,
++                                     params->hooks[i]->next_frame ? 1 : 0));
++    const struct pl_frame *after = next;
++    for (int k = 0; ok && k < reads; k++) {
++        after = after->next;
++        ok = after && after->field == PL_FIELD_NONE && !after->acquire && !after->release;
++    }
++
++    if (!ok) {
++        say_next(rr, why ? why : "a frame the hooks read after it is missing or not plain");
++        if (why && !params->next_ahead) {
++            // paused, a still: the work issued, the render kept for later
++            pl_renderer_issue_next(rr);
++            return;
++        }
++        drop_next(rr);
++        return;
++    }
++
++    // As `render_ahead_output`: what the API user changed in the image's
++    // signature from the queue's changes the next frame's alike
++    const uint64_t next_sig = next->signature ^ (ref_sig ^ refimg->signature);
++    const uint64_t key = next_key(params);
++    if (rr->next_failed_key && rr->next_failed_key == (next_sig ^ key)) {
++        say_next(rr, next_failed);
++        return; // failed for this frame already
++    }
++    if (rr->next.signature != next_sig || rr->next_key != key ||
++        !next_target_equal(rr, ptarget) || !pl_rect2d_eq(rr->next.crop, refimg->crop))
++    {
++        drop_next(rr);
++        sync_errors(rr);
++        if (!rr->ahead_gpu) {
++            rr->ahead_gpu = pl_gpu_record_create(rr->gpu);
++            rr->ahead_rr = pl_renderer_create(rr->log, rr->ahead_gpu);
++            rr->next_check = getenv("PL_NEXT_AHEAD_CHECK");
++        }
++
++        struct pl_render_params ahead_params = *params;
++        ahead_params.next_ahead = false;
++
++        struct pl_frame copy = *next;
++        copy.prev = NULL;
++        copy.crop = refimg->crop; // mpv gives only the mix's frames their crop
++        copy.rotation = refimg->rotation;
++
++        struct pl_frame target = *ptarget;
++        target.acquire = NULL;
++        target.release = NULL;
++
++        struct pass_state inner = {
++            .rr = rr->ahead_rr,
++            .params = &ahead_params,
++            .image = copy,
++            .target = target,
++            .info.stage = PL_RENDER_STAGE_FRAME,
++            .signature = next_sig,
++        };
++
++        bool done = false;
++        if (pass_init(&inner, true)) {
++            int out_w = abs(pl_rect_w(inner.dst_rect)),
++                out_h = abs(pl_rect_h(inner.dst_rect));
++            pl_fmt fmt = params->output_fbos_float32
++                       ? PL_DEF(inner.fbofmt32[4], inner.fbofmt[4])
++                       : inner.fbofmt[4];
++            // as the mix: an evicted frame's texture first (the cache hands
++            // this one over when the frame arrives)
++            if (!rr->next.tex && PL_ARRAY_POP(rr->frame_fbos, &rr->next.tex))
++                pl_tex_invalidate(rr->gpu, rr->next.tex);
++            done = fmt && out_w && out_h && pl_tex_recreate(rr->gpu, &rr->next.tex, pl_tex_params(
++                .w = out_w,
++                .h = out_h,
++                .format = fmt,
++                .sampleable = true,
++                .renderable = true,
++                .blit_dst = fmt->caps & PL_FMT_CAP_BLITTABLE,
++                .storable = fmt->caps & PL_FMT_CAP_STORABLE,
++            ));
++            if (done) {
++                // As the mix renders a frame for its cache
++                pass_begin_frame(&inner);
++                done = pass_read_image(&inner) && pass_scale_main(&inner);
++            }
++            if (done) {
++                pass_convert_colors(&inner);
++                pass_hook(&inner, &inner.img, PL_HOOK_CONVERTED);
++                pl_shader_set_alpha(img_sh(&inner, &inner.img), &inner.img.repr,
++                                    PL_ALPHA_PREMULTIPLIED);
++                done = inner.img.w == out_w && inner.img.h == out_h &&
++                       pl_dispatch_finish(rr->ahead_rr->dp, pl_dispatch_params(
++                           .shader = &inner.img.sh,
++                           .target = rr->next.tex,
++                       ));
++                // a test's check: the frame ahead painted red, so a test sees
++                // that the picture shown is the one rendered ahead
++                if (done && rr->next_check)
++                    pl_tex_clear(rr->ahead_gpu, rr->next.tex, (float[4]) { 1.0, 0.0, 0.0, 1.0 });
++            }
++            if (done) {
++                say_next(rr, NULL);
++                rr->next.signature = next_sig;
++                rr->next_key = key;
++                rr->next_crop = ptarget->crop;
++                rr->next_color = ptarget->color;
++                rr->next_repr = ptarget->repr;
++                rr->next_profile = ptarget->profile.signature;
++                rr->ahead_peak = true;
++                rr->next.params_hash = render_params_info(params).hash;
++                rr->next.crop = copy.crop;
++                rr->next.color = inner.img.color;
++                rr->next.repr = inner.img.repr;
++                rr->next.comps = inner.img.comps;
++                rr->next.profile = ptarget->profile;
++                rr->next.evict = false;
++            }
++            inner.acquired.target = false;
++            record_release(rr, &inner.enhancement_layer, &inner.acquired.enhancement_layer);
++            for (int k = PL_MAX_FRAMES_AHEAD - 2; k >= 0; k--)
++                record_release(rr, &inner.ahead[k], &inner.acquired.ahead[k]);
++            record_release(rr, &inner.next, &inner.acquired.next);
++            record_release(rr, &inner.prev, &inner.acquired.prev);
++            record_release(rr, &inner.image, &inner.acquired.image);
++            pass_uninit(&inner);
++        }
++        sync_errors(rr);
++        if (!done) {
++            say_next(rr, next_failed);
++            drop_next(rr);
++            rr->next_failed_key = next_sig ^ key;
++            return;
++        }
++        rr->next_failed_key = 0;
++    }
++
++    double left = pl_gpu_record_pending(rr->ahead_gpu);
++    if (left > 0.0)
++        pl_gpu_record_issue(rr->ahead_gpu, left / PL_MAX(params->next_calls_left, 1));
++}
++
+ bool pl_render_image_mix(pl_renderer rr, const struct pl_frame_mix *images,
+                          const struct pl_frame *ptarget,
+                          const struct pl_render_params *params)
++{
++    params = PL_DEF(params, &pl_render_default_params);
++    if (rr->next.signature && (rr->next_key != next_key(params) ||
++                               !next_target_equal(rr, ptarget) ||
++                               (images->num_frames &&
++                                !pl_rect2d_eq(rr->next.crop, pl_frame_mix_nearest(images)->crop))))
++        drop_next(rr); // made for other params, target, output or crop
++    if (images->num_frames)
++        take_next(rr, images);
++    bool ok = render_image_mix(rr, images, ptarget, params);
++    if (images->num_frames && (params->next_ahead || rr->next.signature))
++        render_next(rr, images, ptarget, params);
++    return ok;
++}
++
++static bool render_image_mix(pl_renderer rr, const struct pl_frame_mix *images,
++                             const struct pl_frame *ptarget,
++                             const struct pl_render_params *params)
+ {
+     if (!images->num_frames)
+         return pl_render_image(rr, NULL, ptarget, params);
+@@ -4884,8 +5242,11 @@ retry:
+                 goto fallback;
+             }
+ 
++            // While the renderer ahead renders the frames shown, it renders
++            // this one too (one peak history), issued at once
++            pl_renderer frr = rr->ahead_rr && rr->ahead_peak ? rr->ahead_rr : rr;
+             struct pass_state inter_pass = {
+-                .rr = rr,
++                .rr = frr,
+                 .params = pass.params,
+                 .image = *img,
+                 .target = *ptarget,
+@@ -4915,7 +5276,7 @@ retry:
+             pl_assert(inter_pass.img.w == out_w &&
+                       inter_pass.img.h == out_h);
+ 
+-            ok = pl_dispatch_finish(rr->dp, pl_dispatch_params(
++            ok = pl_dispatch_finish(frr->dp, pl_dispatch_params(
+                 .shader = &inter_pass.img.sh,
+                 .target = f->tex,
+             ));
+@@ -4956,6 +5317,10 @@ retry:
+ inter_pass_error:
+             frame_passes = PL_MAX(frame_passes, inter_pass.info.index);
+             inter_pass.acquired.target = false; // don't release target
++            if (frr != rr) {
++                pl_gpu_record_issue(rr->ahead_gpu, INFINITY); // before any release
++                sync_errors(rr);
++            }
+             pass_uninit(&inter_pass);
+             if (!ok)
+                 goto fail;
+@@ -5282,6 +5647,8 @@ struct pl_render_errors pl_renderer_get_errors(pl_renderer rr)
+ void pl_renderer_reset_errors(pl_renderer rr,
+                               const struct pl_render_errors *errors)
+ {
++    if (rr->ahead_rr)
++        pl_renderer_reset_errors(rr->ahead_rr, errors);
+     if (!errors) {
+         // Reset everything
+         rr->errors = PL_RENDER_ERR_NONE;

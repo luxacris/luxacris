@@ -1,0 +1,127 @@
+diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
+index aefcdc72fe..aafc175f1e 100644
+--- a/DOCS/man/options.rst
++++ b/DOCS/man/options.rst
+@@ -7941,14 +7941,29 @@ them.
+ 
+ ``--hdr-offsets=<yes|no>``, ``--hdr-trims=<yes|no>``
+     Dolby Vision's offsets to the dynamic peak and average (L3) and its trims
+-    per target display (L2), applied by libplacebo's own rule on its own tone
+-    curve, not by Dolby's display management (default: no). The trims are
++    per target display (L2, and L8 where an L10 block gives its target; an L8
++    replaces an L2 for the same target), applied by libplacebo's own rule on
++    its own tone curve, not by Dolby's display management (default: no). The
++    trims are
+     blended for the output's peak (100 nits for an SDR output) between the two
+     nearest targets, and towards no trim at the source's mastering peak; a
+     title with trims for the output is tone mapped even where a frame's range
+     fits the display. Not applied to frames whose peak is detected (no L1
+     average). Only with ``--vo=gpu-next``.
+ 
++``--hdr-scene-black=<yes|no>``, ``--hdr-source-gamut=<yes|no>``, ``--hdr-static-levels=<yes|no>``
++    Dolby Vision's scene black (L1's minimum, with L3's offset to it under
++    ``--hdr-offsets``) as the tone curve's source black where it lies above
++    the source's and below the scene's average and the curve compensates the
++    black point (not to frames whose peak is detected); its source display's
++    primaries (L9's explicit ones, not an index into Dolby's table; within
++    0.001 of BT.709, Display P3, DCI-P3 or BT.2020 taken as that set) as the
++    gamut mapping's source gamut; its static light levels (L6) as MaxCLL and
++    MaxFALL where the frame has no MaxCLL, which counts only where L1 is not
++    read (a frame without L1 whose peak is not detected, as with
++    ``--hdr-compute-peak=no``, or ``--libplacebo-opts=metadata=hdr10``)
++    (default: no). Only with ``--vo=gpu-next``.
++
+ ``--hdr-contrast-recovery=<0.0..2.0>``, ``--hdr-contrast-smoothness=<1.0..100.0>``
+     Enables the HDR contrast recovery algorithm, which is to designed to
+     enhance contrast of HDR video after tone mapping. The strength (default:
+diff --git a/video/mp_image.c b/video/mp_image.c
+index 62a0809774..8d54fa0f2a 100644
+--- a/video/mp_image.c
++++ b/video/mp_image.c
+@@ -931,6 +931,12 @@ void mp_image_params_restore_dovi_mapping(struct mp_image_params *params)
+     params->color.hdr.max_pq_offset = params->color.hdr.avg_pq_offset = 0;
+     params->color.hdr.num_trims = 0;
+ #endif
++#ifdef PL_HAVE_HDR_DOVI_LEVELS
++    // and its scene black, source primaries and static light levels
++    params->color.hdr.min_pq_y = params->color.hdr.min_pq_offset = 0;
++    params->color.hdr.source_prim = (struct pl_raw_primaries){0};
++    params->color.hdr.static_max_cll = params->color.hdr.static_max_fall = 0;
++#endif
+ }
+ 
+ // Set most image parameters, but not image format or size.
+diff --git a/video/out/gpu/video.c b/video/out/gpu/video.c
+index 69d14b6401..61b742bfb6 100644
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -274,6 +274,7 @@ struct gl_video {
+     bool hwdec_active;
+ 
+     bool dsi_warned;
++    bool hdr_dovi_warned;
+     bool broken_frame; // temporary error state
+ 
+     bool colorspace_override_warned;
+@@ -501,6 +502,9 @@ const struct m_sub_options gl_video_conf = {
+             M_RANGE(1.0, 100.0)},
+         {"hdr-offsets", OPT_BOOL(tone_map.hdr_offsets)},
+         {"hdr-trims", OPT_BOOL(tone_map.hdr_trims)},
++        {"hdr-scene-black", OPT_BOOL(tone_map.hdr_scene_black)},
++        {"hdr-source-gamut", OPT_BOOL(tone_map.hdr_source_gamut)},
++        {"hdr-static-levels", OPT_BOOL(tone_map.hdr_static_levels)},
+         {"opengl-pbo", OPT_BOOL(pbo)},
+         {"scale", OPT_CHOICE_C(scaler[SCALER_SCALE].kernel.function, scale_filters)},
+         SCALER_OPTS("scale",  SCALER_SCALE),
+@@ -4353,6 +4357,16 @@ static void reinit_from_options(struct gl_video *p)
+     gl_video_setup_hooks(p);
+     reinit_osd(p);
+ 
++    if ((p->opts.tone_map.hdr_offsets || p->opts.tone_map.hdr_trims ||
++         p->opts.tone_map.hdr_scene_black || p->opts.tone_map.hdr_source_gamut ||
++         p->opts.tone_map.hdr_static_levels) && !p->hdr_dovi_warned)
++    {
++        MP_WARN(p, "--hdr-offsets, --hdr-trims, --hdr-scene-black, --hdr-source-gamut "
++                   "and --hdr-static-levels are not in --vo=gpu or --vf=gpu "
++                   "(only --vo=gpu-next): off here\n");
++        p->hdr_dovi_warned = true;
++    }
++
+     struct mp_vo_opts *vo_opts = mp_get_config_group(p, p->global, &vo_sub_opts);
+     if (p->opts.interpolation && !vo_opts->video_sync && !p->dsi_warned) {
+         MP_WARN(p, "Interpolation now requires enabling display-sync mode.\n"
+diff --git a/video/out/gpu/video.h b/video/out/gpu/video.h
+index b6eed1bb37..d3eb4ef698 100644
+--- a/video/out/gpu/video.h
++++ b/video/out/gpu/video.h
+@@ -128,6 +128,9 @@ struct gl_tone_map_opts {
+     float contrast_smoothness;
+     bool hdr_offsets;
+     bool hdr_trims;
++    bool hdr_scene_black;
++    bool hdr_source_gamut;
++    bool hdr_static_levels;
+     int gamut_mode;
+     bool visualize;
+ };
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+index 644625c67a..ddf13377ae 100644
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -3499,6 +3499,16 @@ AV_NOWARN_DEPRECATED(
+ #else
+     if (opts->tone_map.hdr_offsets || opts->tone_map.hdr_trims)
+         MP_WARN(p, "--hdr-offsets and --hdr-trims need a libplacebo with them: off\n");
++#endif
++#ifdef PL_HAVE_HDR_DOVI_LEVELS
++    pars->color_map_params.hdr_scene_black = opts->tone_map.hdr_scene_black;
++    pars->color_map_params.hdr_source_gamut = opts->tone_map.hdr_source_gamut;
++    pars->color_map_params.hdr_static_levels = opts->tone_map.hdr_static_levels;
++#else
++    if (opts->tone_map.hdr_scene_black || opts->tone_map.hdr_source_gamut ||
++        opts->tone_map.hdr_static_levels)
++        MP_WARN(p, "--hdr-scene-black, --hdr-source-gamut and --hdr-static-levels "
++                   "need a libplacebo with them: off\n");
+ #endif
+     pars->color_map_params.gamut_mapping = gamut_modes[opts->tone_map.gamut_mode];
+ 

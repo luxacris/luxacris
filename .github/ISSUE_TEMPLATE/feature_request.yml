@@ -1,0 +1,31 @@
+name: Feature request
+description: An idea for something the players could do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the idea. Please say what you want to do and why: the need helps more than a
+        finished design. Pull requests are not accepted (CONTRIBUTING.md), so describe the change here.
+  - type: dropdown
+    id: player
+    attributes:
+      label: Which player
+      options:
+        - Lux Acris (local files)
+        - Lux Acris for the browser
+        - Both
+    validations:
+      required: true
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to do
+      description: The situation and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Optional. How you picture it, or how another player does it.

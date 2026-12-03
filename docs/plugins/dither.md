@@ -1,0 +1,343 @@
+# Dither
+
+Dither reduces the finished picture to the display's bit depth. Its own method
+is a GPU error diffusion: a tile-parallel Floyd–Steinberg with a blue-noise
+threshold, a vector quantiser that picks a vertex of the colour's red↔cyan simplex by that threshold
+(a fixed split of the colour's cube cell; not the split with the lowest expected perceptual error, which
+in a CPU model of this error diffusion scores 1.5–3.5 % lower on a colour test scene and the same on texture,
+ramps and flats; the shader with that split is not measured), and a pattern that
+turns or mirrors with every rendered picture. It is one
+`//!HOOK OUTPUT` compute pass, plus a 1×1 calibration pass (does storing the picture in fp16 truncate here? its
+texture declares four components, so it is stored in the picture's format also with libplacebo's
+`compact_hook_fbos`: [design 11.9](../local-player-design.md#119-vulkan-by-default)). The vertex choice weighs
+the channels by BT.709 luma (`dither.BT709`) on every output, an HDR10 one in BT.2020 too. For faster video,
+above 60 pictures a second at 10 bits, and on other output depths the player uses
+libplacebo's own blue noise instead. The error
+diffusion is the `dither` stage of `config.PIPELINE`, always last
+(`luxacris/config.py`).
+
+## What ships
+
+**Choices.** Dithering is always on. The choices are `config.DITHERS`
+(`luxacris/config.py`):
+
+| Label | Value | Method |
+|---|---|---|
+| Auto (default) | `auto` | error diffusion for video up to 30 fps on 8-bit output, and on 10-bit output where mpv's output stages are 32-bit float; libplacebo temporal blue noise otherwise |
+| Error diffusion | `ed` | error diffusion at the output depth, 8 bits if unknown |
+| Blue noise · temporal | `temporal` | libplacebo blue noise, a new pattern every frame (`libplacebo-opts=dither_temporal=yes`) |
+| Blue noise · static | `static` | libplacebo blue noise: mpv's default, and what Compare shows |
+
+**Rule** (`dither.plan`, `luxacris/dither.py`), in order:
+
+1. `static` gives static blue noise.
+2. `temporal`, or a session where the error-diffusion shader has failed, gives
+   temporal blue noise.
+3. A floating-point output (`rgba16hf`, `rgba32f`) gives temporal blue noise,
+   even when error diffusion was chosen.
+4. `ed` gives error diffusion at the output depth, or 8 bits if the depth is unknown.
+5. `auto` gives error diffusion when the picture rate is not above 30.5 fps
+   (`FILM_FPS`) and the output is 8-bit, or 10-bit with the output stages in
+   32-bit float (below), on SDR, PQ and HLG outputs alike, except:
+   * every 10-bit output keeps temporal blue noise while mpv renders more than
+     60 pictures a second (`ED10_RENDERS`, with 1 % to spare, `RENDERS_MARGIN`:
+     a 60.002 Hz display counts as 60). Under display sync that is the display's
+     rate; with the audio clock the picture rate times the playback speed, at
+     most the display's rate. The error diffusion at 10 bits is paid at every
+     render (about 2 ms at 2160p, "Cost"); under display sync without Motion Fit
+     to this GPU counts the output stages' whole render a new frame pays, at
+     every refresh, but not whether one refresh's render fits a refresh
+     ("Limits"); on a PQ
+     output the pattern turning at every refresh also does better on smooth
+     colour above 60 Hz.
+
+   The picture rate is what mpv renders
+   after deinterlacing (`PlayerWindow.picture_rate`, the rate Motion and Refresh
+   rate use): 1080i25 deinterlaced is 50, a progressive picture marked interlaced
+   that Deinterlacing Auto leaves alone is 25. An unknown rate counts as film
+   rate. Everything else gets temporal blue noise. A change of the rate (mpv
+   starts or stops deinterlacing), of the video sync or of the display's rate
+   plans again.
+
+**32-bit output stages.** The OUTPUT hook reads the picture from a 16-bit float
+texture, which keeps only about ¼ code of precision above half signal at 10
+bits; error diffusion would carry that rounding into its output. mpv builds that
+carry libplacebo's `output_fbos_float32` option (`mpv_build.carries`, the
+build's `libplacebo-0008` patch) can make the last stages 32-bit float. The
+player asks for them (`config.with_output_float32`, in `libplacebo-opts`) only
+where the 10-bit error diffusion may run: Error diffusion chosen at 10 bits;
+Auto before the first frame, and where its plan would be the 10-bit error
+diffusion. When the plan drops the 32-bit stages, the running output returns
+to 16-bit float, including while Fit measures the picture.
+
+* libplacebo confirms the option only in logs the player does not read. So Auto
+  counts the stages as there once mpv has shown two frames after the option was
+  sent (`STAGES_FRAMES`: time-pos and target-params changes; the first may have
+  been rendered before) and no refusal followed for 300 ms (`STAGES_SETTLE_MS`).
+  Until then it keeps blue noise and says it is checking. A wait counted from
+  rendered frames is enough because libplacebo looks for the format in
+  `pass_init`, at every render with the option on, and warns at each one that
+  finds none: a refusal is in the log by the first render's end. mpv reports
+  no render as such: a new position counts as one only while the window can be
+  drawn (not minimised, not hidden, not the YouTube player's window hidden over
+  the page), where time-pos moves on without a render; the output target
+  reported counts always.
+* A GPU with no 32-bit float format that can serve as the stages makes
+  libplacebo warn (`config.OUTPUT_FLOAT32_REFUSED`). The player then drops the
+  option for the session, says so once in the player's notes, and Auto keeps
+  blue noise at 10 bits. Error diffusion chosen at 10 bits still runs, on the
+  16-bit stages.
+* On a build without the option Auto keeps blue noise at 10 bits and says why.
+
+**Output depth** (`dither.output_depth`). The depth is the swapchain
+format from mpv's `video-target-params/pixelformat`, capped by the display's
+DXGI BitsPerColor. On Direct3D 11 mpv's `dither-depth=auto` comes to that
+depth itself; on Vulkan `auto` takes the display's depth without the
+swapchain's cap, so there the player passes this depth to mpv
+(`dither-depth=<bits>`). A float swapchain has no depth to give: `auto`.
+
+* Direct3D 11 and Vulkan report `rgba8`/`bgra8` or `rgb10a2`/`bgr10a2`. Both
+  choose a 10-bit swapchain for SDR too, so the cap matters on an 8-bit desktop.
+* OpenGL reports `fbo`: the depth is unknown, so Auto uses blue noise.
+* Before the first frame the depth is unknown.
+
+The Output line (in both players: the HDR output page and the I overlay, and the
+YouTube player's Advanced stats; `display_integration.DisplayIntegration`) names
+the same depth (`picture_status.depth_label`): `8-bit (10-bit swapchain)` on an
+8-bit desktop behind `rgb10a2`, the format's depth (`10-bit`, `16-bit float`)
+otherwise. Both players re-plan the depth when the monitor is probed again
+(`DisplayIntegration.probe`). An 8-bit display was tested only as a simulated one (DXGI
+BitsPerColor 8), not on a real 8-bit screen.
+
+**The pattern over time.** The threshold pattern takes the next of its eight orientations with every picture
+mpv renders (libplacebo's `frame`, which counts the file's passes, two a render): once a video frame with the
+audio clock, every refresh under display sync (a 24 fps film at 120 Hz: five a frame), and on each redraw of a
+paused frame. A screenshot is a render of its own, so it shows the next pattern, not the one on screen.
+
+With error diffusion running, mpv is set to `dither=no` and
+`dither-depth=<bits>`; otherwise to `dither=fruit` and `dither-depth=auto`, on
+Vulkan `dither-depth=<bits>` of the output depth (above); Compare (B) keeps
+`auto` (`dither.properties`, `player_shaders`).
+
+**Status** (the menu value's tooltip and the stats line; `dither.plan`):
+
+| Case | Text |
+|---|---|
+| error diffusion, Auto | `Error diffusion · 8-bit output · 25 fps video` (the rate it used; without it while the rate is unknown) |
+| error diffusion, chosen | `Error diffusion · 8-bit`, or `Error diffusion · 8-bit (output depth unknown)` |
+| error diffusion, chosen, on an output of another depth (a 6-bit panel) | `libplacebo temporal blue noise · error diffusion not made for 6-bit output` |
+| Auto, not film rate | `libplacebo temporal blue noise · 59.94 fps video`, `· 50 fps video (deinterlaced)` |
+| error diffusion, Auto, 10-bit | `Error diffusion · 10-bit output · 24 fps video` |
+| Auto, 10-bit, no 32-bit output stages | `libplacebo temporal blue noise · 10-bit output · this mpv's build lacks 32-bit output stages`, `· checking the 32-bit output stages`, `· no 32-bit output stages on this GPU` |
+| Auto, 10-bit, above 60 renders a second | `libplacebo temporal blue noise · 10-bit output · display sync at 120 Hz`; with the audio clock at a playback speed, `· 75 pictures a second` |
+| Auto, another depth | `libplacebo temporal blue noise · 6-bit output` |
+| Auto, depth unknown | `libplacebo temporal blue noise · output depth unknown` |
+| float output | `libplacebo temporal blue noise · floating-point output` |
+| shader failed | `libplacebo temporal blue noise · error diffusion failed on this GPU` |
+| file not writable | `libplacebo temporal blue noise · error diffusion unavailable: …` (`luxacris/player_shaders.py`) |
+| static | `libplacebo static blue noise` |
+| Fit to this GPU's first step `Blue noise in place of error diffusion at 10 bits`, and its candidate step `Blue noise in place of error diffusion` at 8 bits (off as shipped; [design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)) | `libplacebo temporal blue noise · error diffusion too slow on this GPU`; the row reads `Blue noise · too slow on this GPU` |
+
+**Fallbacks.** There is no undithered output: libplacebo's dither is mpv's
+baseline. When error diffusion cannot run, temporal blue noise runs and the
+status says why.
+
+* A failure that names `LUXACRIS_DITHER` (its textures) or a `luxacris dither` pass sets `dither_failed` for the
+  session (`luxacris/player_failures.py`).
+* `config.with_dither` refuses an error-diffusion plan without its shader
+  (`luxacris/config.py`), so no fallback happens silently.
+
+## Cost
+
+RX 9070 XT, Direct3D 11, mpv `vo-passes`, a 3840×2160 window and a 120 fps
+source:
+
+| Method | GPU time per frame |
+|---|---|
+| libplacebo blue noise, static or temporal (fused into the output pass) | ≈ 0.01 ms |
+| error diffusion, 28×248 tiles | 0.62–0.69 ms, no drops at 4K120 |
+| libplacebo `--dither=error-diffusion` (sierra-lite), for comparison | 10.6 ms |
+
+With the audio clock the error diffusion is paid once a video frame. Under
+display sync mpv renders the output stages at every refresh (the frame mixer
+caches the picture before them), so a 24 fps film at 120 Hz pays it 120 times a
+second. The storage write (≈ 0.15 ms) and the fp16 input read belong to any
+OUTPUT hook.
+
+**At 10 bits on the 32-bit output stages** (RX 9070 XT, a 3840×2160 output,
+display-resample; the player's chains, a 2160p HDR10 source with Restore, Deband
+and Chroma on a PQ output and a 1080p source doubled to 2160p on SDR; each
+render of the output stages against libplacebo's temporal blue noise on the
+16-bit stages):
+
+| | Vulkan | Direct3D 11 |
+|---|---|---|
+| the 32-bit stages alone | +0.05-0.11 ms | +0.03-0.07 ms |
+| error diffusion at 10 bits on them | +1.97-2.05 ms (the diffusion 1.48-1.51) | +2.02-2.16 ms (1.54-1.59) |
+| error diffusion at 10 bits on the 16-bit stages, for comparison | +1.02-1.07 ms | +1.04-1.09 ms |
+
+That is 118-132 ms of GPU time a second at 60 Hz and 236-261 ms at 120 Hz
+under display sync, and about 47-54 ms with the audio clock (estimated from the
+same renders, once a frame). Auto keeps blue noise above 60 renders a second
+("Rule"). Fit to this GPU takes the 10-bit error diffusion off first where the
+frame does not fit ("Limits").
+
+**First compile.** With an empty shader cache the error diffusion compiles in the player once
+per GPU, display and API. That takes 0.65 s on Direct3D 11 with a quiet CPU (1.7-2.1 s with a
+busy one), mostly in FXC, and about 0.25 s on Vulkan. The
+picture waits for it once. Unlike Restore, Deband and Double, it does not go through the
+background warm-up: a warm-up job would cost more than the compile.
+
+## Measured against
+
+One GPU (RX 9070 XT), synthetic scenes with an exact float truth: ramps over 2-32 codes, flat
+levels and colour fractions, sub-code random texture on a ramp, and a smooth multi-hue field, at an
+SDR 8-bit mid level (100) and dark level (16), and at HDR10 (PQ, P3 in BT.2020, 10-bit output). The
+metric is spatio-temporal ΔE_ITP (ITU-R BT.2124; 1 is about one just-noticeable difference): the
+picture is filtered as the eye sees it in space and over time, each video frame held for 120/fps
+refreshes. Lower is better.
+
+madVR 0.92.17 ran at its default settings, with its dither set to ordered (120 fps) or to error
+diffusion 2 with coloured noise and a new pattern every frame (24 fps, madVR's ED2). Its output
+carries a constant offset (about +0.045 code for ordered, +0.01-0.02 for ED2), which is subtracted
+here; that favours madVR. Its 10-bit rows apply its captured error field at 10-bit steps; they are
+not native 10-bit captures.
+
+**120 fps: Auto against madVR ordered.** At this rate Auto picks libplacebo's temporal blue noise,
+not the plugin's error diffusion, so these rows are libplacebo's dither as Auto chooses it:
+
+| Setup | Scenes | Auto (libplacebo temporal) | madVR ordered |
+|---|---|---|---|
+| SDR 8-bit mid | texture / ramps / colour / flats | 0.0213 / 0.0102 / 0.0097 / 0.0098 | 0.0508 / 0.0285 / 0.0258 / 0.0268 |
+| SDR 8-bit dark | texture / ramps / colour | 0.0575 / 0.0314 / 0.0299 | 0.1321 / 0.0731 / 0.0672 |
+| HDR10, 10-bit | texture / ramps / colour | 0.0117 / 0.0057 / 0.0062 | 0.0278 / 0.0159 / 0.0164 |
+
+Auto is 2.2-2.8× lower in every row.
+
+**24 fps: Auto against madVR ED2.** Auto runs the error diffusion on 8-bit output; the 10-bit row is
+libplacebo's temporal blue noise, which Auto uses on 10-bit output without 32-bit output stages (with
+them, the error diffusion: 0.0116 / 0.0105 / 0.0114, below):
+
+| Setup | Scenes | Auto | madVR ED2 |
+|---|---|---|---|
+| SDR 8-bit mid (error diffusion) | texture / ramps / colour / flats | 0.0174 / 0.0221 / 0.0179 / 0.0271 | 0.0200 / 0.0274 / 0.0218 / 0.0302 |
+| SDR 8-bit dark (error diffusion) | texture / ramps / colour | 0.0481 / 0.0446 / 0.0452 | 0.0543 / 0.0707 / 0.0575 |
+| HDR10, 10-bit (libplacebo temporal) | texture / ramps / colour | 0.0224 / 0.0106 / 0.0116 | 0.0120 / 0.0161 / 0.0138 |
+
+Those rows hold one pattern a video frame, as the audio clock renders. Under display sync the pattern turns
+with every refresh, and the same model gives, SDR 8-bit mid texture / ramps / colour / flats, 0.0114 / 0.0181 /
+0.0124 / 0.0245, and dark texture / ramps / colour 0.0340 / 0.0310 / 0.0317 (a still picture at 120 Hz).
+
+**10 bits on the 32-bit output stages: error diffusion against libplacebo's temporal blue noise.**
+The same model, the error diffusion's input exact as on those stages (the GPU output equals the model
+within 0.0001):
+
+| Setup | Scenes | 24 fps: blue noise / error diffusion | display sync, 120 Hz | display sync, 60 Hz |
+|---|---|---|---|---|
+| HDR10, 10-bit | texture / ramps / colour | 0.0224 / 0.0106 / 0.0116 → 0.0116 / 0.0105 / 0.0114 | 0.0117 / 0.0056 / 0.0062 → 0.0071 / 0.0058 / 0.0068 | 0.0160 / 0.0076 / 0.0083 → 0.0088 / 0.0077 / 0.0086 |
+| SDR on a 10-bit output, mid (400 of 1023) | texture / ramps / colour / flats | 0.0103 / 0.0049 / 0.0046 / 0.0046 → 0.0042 / 0.0038 / 0.0040 / 0.0036 | 0.0053 / 0.0026 / 0.0024 / 0.0024 → 0.0026 / 0.0021 / 0.0023 / 0.0019 | 0.0073 / 0.0035 / 0.0033 / 0.0033 → 0.0032 / 0.0027 / 0.0030 / 0.0026 |
+| SDR on a 10-bit output, dark (64) | texture / ramps / colour | 0.0268 / 0.0126 / 0.0121 → 0.0110 / 0.0099 / 0.0105 | 0.0140 / 0.0068 / 0.0065 → 0.0069 / 0.0056 / 0.0063 | 0.0191 / 0.0091 / 0.0087 → 0.0084 / 0.0073 / 0.0079 |
+| HLG output, 10-bit, reference white (767) | texture / ramps / colour | 0.0143 / 0.0068 / 0.0069 → 0.0066 / 0.0060 / 0.0064 | 0.0074 / 0.0036 / 0.0037 → 0.0041 / 0.0033 / 0.0038 | 0.0102 / 0.0049 / 0.0049 → 0.0051 / 0.0044 / 0.0049 |
+
+HLG video on a PQ output gives the HDR10 rows. The HLG output row is a 1000-nit HLG display at reference
+white; at 5 nits (code 198) and at 810 nits (990) the error diffusion stands as well. It halves the error on
+fine texture and is lower or within 0.0005 everywhere, except PQ colour under display sync above 75 Hz: +0.0006
+from 90 Hz at the darkest of the three PQ levels measured (5 nits), from 120 Hz at the other two, up to +0.0008 at
+144 Hz. On the HLG output it stays within 0.0005 at 120 Hz too (colour +0.0002 at most). Auto keeps blue noise on
+every 10-bit output above 60 renders a second (for the cost too: "Rule").
+
+**Where it is behind:**
+
+* HDR10 texture at 24 fps where Auto keeps libplacebo's dither (an mpv without 32-bit output
+  stages): 0.0224 against madVR ED2's 0.0120. With the 32-bit stages the error diffusion gives
+  0.0116 ("Limits").
+* Against mpv's default (libplacebo static blue noise), SDR 8-bit mid, texture / ramps / colour /
+  flats 0.0519 / 0.0243 / 0.0233 / 0.0233: the error diffusion at 24 fps is 3× lower on texture,
+  lower on ramps and colour, and higher on flats (0.0271).
+* libplacebo's temporal blue noise at 24 fps beats the shipped error diffusion on ramps (0.0192
+  against 0.0221) and flats (0.0183 against 0.0271); Auto still uses error diffusion at 24 fps on
+  8-bit output for its texture.
+
+**Cost**, by displaced work (a steady compute load in another process; the throughput each renderer
+takes from it, paired against dither off; the same 640×360 → 3840×2160 120 fps clip): madVR ordered
++0.70 ms per frame and ED2 +0.97 ms (ranges 0.4-1.7 ms: the method is noisy here); libplacebo's
+temporal blue noise about 0; the error diffusion +0.8-1.5 ms (measured on an earlier tile size, one clean cycle). The error diffusion costs about what ED2 does, within the method's noise. Under that
+load madVR kept 92-107 fps with ordered and 57-72 fps with ED2 (of 120); mpv kept 120 fps with no
+drops in every mode. By pass timers the shipped error diffusion is 0.62-0.69 ms at 4K ("Cost").
+
+madVR was not measured on real films.
+
+Not measured against: neural dithering; mpv's `ordered` dither and libplacebo's error diffusion for
+quality (the latter's cost is in "Cost"). HLG only on a 1000-nit display (its curve changes with the
+display's peak).
+
+## Limits and known gaps
+
+* **10-bit output.** Auto runs the error diffusion at 10 bits only on an mpv
+  build with 32-bit output stages, and not above 60 renders a second
+  ("Rule"). Elsewhere 10-bit output gets
+  libplacebo's fused dither, which on HDR fine texture at 24 fps loses to
+  madVR's error diffusion. The generator writes only 8- and 10-bit shaders.
+* **HDR desktop.** With Windows HDR on, the swapchain is 10-bit even for SDR
+  video, so Auto's 10-bit rule applies to SDR video too.
+* **OpenGL** reports no depth. Error diffusion can be chosen explicitly there,
+  and then assumes 8 bits.
+* **Cost** at 8 bits is measured only on Direct3D 11; at 10 bits on both. The
+  shader gives identical output on Direct3D 11, Vulkan and OpenGL.
+* **Fit to this GPU** ([design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers))
+  takes the error diffusion at 10 bits off first, before Chroma, where the frame
+  does not fit (`dither10`). With the audio clock the new frame pays for Dither.
+  Under display sync the output stages run at every refresh. When the refreshes
+  count against the frame, their number depends on playback speed (1.5 renders
+  per frame at 40 fps on 60 Hz). Under the lead, the new frame pays for one
+  output render. When the frame ahead sets the budget, every refresh already has
+  its time reserved. A cheaper refresh helps only to the extent that it gives
+  the new frame more time. Frames shown for a single refresh pay for one render.
+  The step saves Dither's passes there with the 32-bit stages
+  (`STAGES_SHARE_10`, 0.37 of the passes, the smallest measured), less blue
+  noise in their place (`BLUE_NOISE_SHARE_10`,
+  0.05, the largest measured): 1.30 times the passes, below every measured
+  difference (1.31-1.36). Both shares were measured under display sync only
+  (display-resample); with the audio clock they are assumed the same, and Fit
+  reads the chain again after the step. With Motion, Fit counts the output
+  stages' render at every refresh (the refreshes' pictures, `motion_budget`).
+  Without Motion the same output render includes Dither at either depth, Room,
+  Sharpen at Output, your Output shaders and libplacebo's own passes. Dither's
+  Auto setting limits it to 60 renders a second. The step keeps the chain's cache
+  key (the key holds Dither as it runs without the step). At 8 bits the step
+  `Blue noise in place of error diffusion` stays a candidate, off as shipped.
+* **After Sharpen or Motion.** Where the error diffusion runs at 10 bits, their
+  OUTPUT hooks run on the 32-bit stages too; that combination has no
+  measurement or golden frame.
+
+## Code
+
+* Every generated file starts with the hook-interface header (plugin, interface version, hooks, options): [hook-interface.md](hook-interface.md).
+* `luxacris/dither.py`:
+  * `plan`, `output_depth`, `format_depth`, `float_format` and `properties`;
+  * `generate` and `shader_file`, which writes
+    `dither-ed-<bits>bit-<sha12>.glsl`; their `phase` fixes the pattern at one orientation (the tests' golden
+    frames; the player never sets it).
+* `luxacris/config.py`: `with_output_float32` (the 32-bit output stages in
+  `libplacebo-opts`), `OUTPUT_FLOAT32_PATCH`, `OUTPUT_FLOAT32_REFUSED`.
+* `luxacris/player_shaders.py`: `_output_stages`, `_output_float32_wanted`, `_renders`, and the check
+  after the first frames (`_stages_rendered`, `_stages_settled`, `_output_float32_refused`).
+* `luxacris/shader_warmup.py`: Dither's 10-bit warm-up job asks for the 32-bit stages where the
+  player does, and not after the player found them refused.
+* `luxacris/shaders/luxacris-bluenoise128.r16`: the 128×128 void-and-cluster threshold
+  mask (`MASK`). `package_check` requires it.
+* Tile size 28 × 248 with a 4-pixel halo, two tiles per 64-thread workgroup
+  (`TILE`, `HALO`, `STACK`).
+* There is no command-line tool for other players.
+
+## Tests
+
+| File | Covers | Needs |
+|---|---|---|
+| `tests/test_dither.py` | depth parsing and the display cap, Auto rules (10 bits: the output stages, SDR, PQ and HLG outputs alike, the renders a second under display sync and at a playback speed, the margin), float output, mpv properties, the 32-bit stages asked for only where the 10-bit error diffusion may run and checked on frames rendered after they were asked for, a refusal, Fit's first step, a build without them, last place in the chain, mask, generated shader text, content-hashed file | routine |
+| `tests/test_mpv_patches_mpv.py` (`test_dither_at_10_bits_reads_the_exact_picture_on_32_bit_output_stages`) | real mpv: the 10-bit error diffusion reads the exact picture with the 32-bit stages and a rounded one without them, Vulkan and Direct3D 11; a build without the option refuses it | `LUXACRIS_INTEGRATION=1` |
+| `tests/test_no_silent_fallbacks.py` | an unwritable error-diffusion shader says so | routine |
+| `tests/test_dither_player.py` | real mpv: dithering follows the swapchain and runs on the GPU (at 10 bits, Auto's error diffusion on the 32-bit stages where the build has them); a simulated 8-bit display (DXGI BitsPerColor 8) gives error diffusion at 8 bits and an Output line naming 8-bit, on Vulkan and Direct3D 11 | `LUXACRIS_INTEGRATION=1` |
+| `tests/test_picture_status.py`, `tests/test_tone_mapping.py` | the Output line's depth in both players, and after a monitor re-probe | routine |
+| `tests/test_output_sizes_mpv.py` | error diffusion at wide, ultrawide and odd output sizes with the whole chain (two sizes per API; all 30 cases with `LUXACRIS_RELEASE_TESTS=1`) | `LUXACRIS_INTEGRATION=1` |
+| `tests/test_golden_frames.py` (`dither`, `dither-10bit`; `chain-odd`, `chain-pq-dither`) | golden frames against stored references, Vulkan and Direct3D 11 (the list and how they are measured: [dev/testing.md](../dev/testing.md#golden-frames)): error diffusion to 8 bits, and to 10 bits (also in the PQ chain) taken as a 16-bit picture so its codes survive, the pattern at one orientation; at it, one picture over three starts; as shipped, a new one with every render | `LUXACRIS_INTEGRATION=1` (Vulkan `dither` and `chain-odd` in the tier; the rest release) |

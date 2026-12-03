@@ -1,0 +1,156 @@
+diff --git a/src/colorspace.c b/src/colorspace.c
+index c0bcf13cd..84eb7935a 100644
+--- a/src/colorspace.c
++++ b/src/colorspace.c
+@@ -521,9 +521,18 @@ void pl_hdr_metadata_add_trim(struct pl_hdr_metadata *hdr,
+ bool pl_hdr_metadata_trim(const struct pl_hdr_metadata *hdr,
+                           float src_peak, float out_peak,
+                           struct pl_hdr_trim *out)
++{
++    float lo, hi;
++    return pl_hdr_metadata_trim_from(hdr, src_peak, out_peak, out, &lo, &hi);
++}
++
++bool pl_hdr_metadata_trim_from(const struct pl_hdr_metadata *hdr,
++                               float src_peak, float out_peak,
++                               struct pl_hdr_trim *out, float *lo_max, float *hi_max)
+ {
+     const float eps = 1e-5f;
+     *out = (struct pl_hdr_trim) {0};
++    *lo_max = *hi_max = 0.0f;
+     if (!hdr->num_trims || out_peak >= src_peak - eps)
+         return false;
+ 
+@@ -542,9 +551,11 @@ bool pl_hdr_metadata_trim(const struct pl_hdr_metadata *hdr,
+         }
+     }
+ 
++    *hi_max = hi->target_max;
+     if (!lo) {
+         *out = *hi; // at or below the lowest target
+     } else {
++        *lo_max = lo->target_max;
+         const float w = PL_CLAMP((out_peak - lo->target_max) /
+                                  (hi->target_max - lo->target_max), 0.0f, 1.0f);
+         out->slope      = PL_MIX(lo->slope,      hi->slope,      w);
+diff --git a/src/colorspace.h b/src/colorspace.h
+index 7c85bf7eb..b581036b1 100644
+--- a/src/colorspace.h
++++ b/src/colorspace.h
+@@ -28,6 +28,13 @@ static inline float pl_signal_black(float min, enum pl_hdr_scaling scaling)
+     return min <= pl_hdr_rescale(PL_HDR_NITS, scaling, PL_COLOR_HDR_BLACK) ? 0 : min;
+ }
+ 
++// pl_hdr_metadata_trim, also giving the targets (in PQ) of the two anchors it
++// blends: `*lo` 0 where the output is at or below the lowest target (that
++// trim alone), `*hi` the source's peak where the upper anchor is no trim
++bool pl_hdr_metadata_trim_from(const struct pl_hdr_metadata *hdr,
++                               float src_peak, float out_peak,
++                               struct pl_hdr_trim *out, float *lo, float *hi);
++
+ // Common constants for SMPTE ST.2084 (PQ)
+ static const float PQ_M1 = 2610./4096 * 1./4,
+                    PQ_M2 = 2523./4096 * 128,
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+index 390c20bbc..0bbcd63d7 100644
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -1597,13 +1597,23 @@ void pl_reset_detected_peak(pl_shader_obj state)
+     memcpy(obj->peak.gpu.readback, g.readback, sizeof(g.readback));
+ }
+ 
++// A trim's target display in nits, to three significant digits
++static float trim_nits(float pq)
++{
++    const float nits = pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, pq);
++    if (nits < 1.0f)
++        return nits;
++    const float step = powf(10.0f, floorf(log10f(nits)) - 2.0f);
++    return roundf(nits / step) * step;
++}
++
+ // The tone curve's parameters for `src` -> `dst`, as the colour mapping infers
+ // them; `src` carries the detected values when there are any
+ static void infer_tone_params(pl_shader sh, const struct pl_color_map_params *params,
+                               const struct pl_color_space *src,
+                               const struct pl_color_space *dst,
+                               struct pl_tone_map_params *out,
+-                              float *out_nominal_max)
++                              float *out_nominal_max, float *out_trim_from)
+ {
+     // Dolby Vision L3: the offsets move the dynamic peak and average the
+     // tone curve's source range is inferred from
+@@ -1687,8 +1697,16 @@ static void infer_tone_params(pl_shader sh, const struct pl_color_map_params *pa
+             : tone.input_max;
+         const float out_peak = pl_color_transfer_is_hdr(dst->transfer)
+             ? tone.output_max : pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, 100.0f);
+-        if (pl_hdr_metadata_trim(&src->hdr, src_peak, out_peak, &tone.trim))
++        float lo, hi;
++        if (pl_hdr_metadata_trim_from(&src->hdr, src_peak, out_peak, &tone.trim, &lo, &hi)) {
+             tone.trim.target_max = tone.output_max;
++            if (out_trim_from) { // the anchors, for the pass's description
++                out_trim_from[0] = lo;
++                out_trim_from[1] = hi;
++                out_trim_from[2] = src_peak;
++                out_trim_from[3] = out_peak;
++            }
++        }
+     }
+ 
+     // With static HDR10 metadata only (no dynamic metadata, no detected
+@@ -1911,7 +1929,7 @@ bool pl_shader_detect_peak_update(pl_shader sh, pl_shader_obj *state,
+ 
+     struct pl_tone_map_params tone;
+     float nominal_out_max;
+-    infer_tone_params(sh, params, &src, &dst, &tone, &nominal_out_max);
++    infer_tone_params(sh, params, &src, &dst, &tone, &nominal_out_max, NULL);
+     if (tone.lut_size < 2 || tone.lut_size > PEAK_LUT_MAX) {
+         SH_FAIL(sh, "Peak detection on the GPU takes tone curves of 2 to %d "
+                 "points, not %d", PEAK_LUT_MAX, tone.lut_size);
+@@ -2469,7 +2487,8 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+          "{                      \n");
+ 
+     struct pl_tone_map_params tone;
+-    infer_tone_params(sh, params, &src, &dst, &tone, NULL);
++    float trim_from[4] = {0}; // the trim's anchors, the source's and the output's peak
++    infer_tone_params(sh, params, &src, &dst, &tone, NULL, trim_from);
+ 
+     bool gpu_idle = false; // the newest values read back need no tone mapping
+     float gpu_peak_nits = 0.0f;
+@@ -2672,8 +2691,34 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+                          pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.output_max));
+         }
+         if (trim) {
+-            sh_describef(sh, "trim for %.0f nits",
+-                         pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.trim.target_max));
++            // The display the trim is for (an SDR output: the 100-nit one) and
++            // the title's trims it comes from: "the 600 and 1000-nit trims",
++            // "the 100-nit trim", or the one below and the master's peak,
++            // where no trim applies. The nits to three digits: a 12-bit PQ
++            // code puts the 1000-nit trim at 1001. A blend within 1% of one
++            // end is that end's trim
++            const float out_nits = trim_nits(trim_from[3]);
++            const float lo = trim_nits(trim_from[0]);
++            const float hi = trim_nits(trim_from[1]);
++            const bool hi_none = trim_from[1] >= trim_from[2] - 1e-5f;
++            const float span = trim_from[1] - trim_from[0];
++            const float w = span > 1e-6f ? (trim_from[3] - trim_from[0]) / span : 0.0f;
++            if (trim_from[0] && w < 0.01f) {
++                sh_describef(sh, "trim for %.0f nits (the %.0f-nit trim)", out_nits, lo);
++            } else if (trim_from[0] && !hi_none && w > 0.99f) {
++                sh_describef(sh, "trim for %.0f nits (the %.0f-nit trim)", out_nits, hi);
++            } else if (!trim_from[0] && hi_none) {
++                sh_describef(sh, "trim for %.0f nits (none below the %.0f-nit master)",
++                             out_nits, hi);
++            } else if (!trim_from[0]) {
++                sh_describef(sh, "trim for %.0f nits (the %.0f-nit trim)", out_nits, hi);
++            } else if (hi_none) {
++                sh_describef(sh, "trim for %.0f nits (the %.0f-nit trim and none at the "
++                             "%.0f-nit master)", out_nits, lo, hi);
++            } else {
++                sh_describef(sh, "trim for %.0f nits (the %.0f and %.0f-nit trims)",
++                             out_nits, lo, hi);
++            }
+         }
+ 
+         // On the GPU path a scene that fits passes untouched, as the no-op

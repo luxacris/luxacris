@@ -1,0 +1,22 @@
+The Lux Acris logo and wordmark
+
+Copyright 2026 The Lux Acris authors
+
+These terms cover the files REUSE.toml gives the identifier
+"LicenseRef-LuxAcris-Logo": the drawn Lux Acris logo (the Breakout mark and
+its renderings), the drawn wordmark and the lockup.
+They do not cover the plain name "Lux Acris" written in text or code.
+
+1. You may copy and distribute these files unmodified, as part of Lux Acris or
+   of a modified version of it.
+2. A modified version that carries them must say clearly that it is not the
+   official Lux Acris and is not endorsed by the Lux Acris authors.
+3. Any other use needs written permission from the Lux Acris authors (write
+   to the address in NOTICE): in another product, altered, or as your own
+   branding.
+
+The logo and the wordmark are trademarks of the Lux Acris authors, and all
+trademark rights are reserved. These files are not licensed under the GNU
+General Public License, the Apache License, the Creative Commons Attribution
+4.0 International licence or any other open licence; the licences of the rest
+of Lux Acris do not extend to them.

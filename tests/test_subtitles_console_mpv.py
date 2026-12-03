@@ -1,0 +1,287 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+"""The console never covers the main subtitles (local-player-design 11.19), against a real mpv
+render: plain text, styled (ASS) and image (PGS) subtitles, on a 16:9 and a 2.39:1 picture, with
+and without In black bars, in a window and at a full-screen size (the console drawn larger), in
+both players. While the console shows, no subtitle pixel lies under it; once it hides, the
+subtitles are back where they were. Run with LUXACRIS_INTEGRATION=1 on Windows.
+
+The pictures are read with PrintWindow from the off-screen player window (the console is a
+window of its own, never in that image); nothing is activated or moved on-screen (conftest).
+With LUXACRIS_SUBTITLE_SHOTS=<folder> each case is also saved there with the console drawn in.
+"""
+import os
+from pathlib import Path
+import sys
+import time
+
+import pytest
+from PySide6.QtCore import QPoint, QSettings
+from PySide6.QtGui import QPainter
+
+from conftest import styled_app
+from luxacris.app import PlayerWindow
+from luxacris.player_ui import ui_scale
+from test_local_integration import Player, app  # noqa: F401
+from test_local_view_integration import ViewPlayer, write_sup, write_y4m
+
+sys.path.append(str(Path(__file__).resolve().parent.parent / 'scripts'))   # after tests/: scripts/ has a golden_frames.py too
+from capture_user_guide import grab, print_window, rect_in  # noqa: E402
+
+pytestmark = pytest.mark.integration
+SHOTS = os.environ.get('LUXACRIS_SUBTITLE_SHOTS')
+
+
+def settle(app, seconds):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        app.processEvents()
+        time.sleep(0.01)
+
+
+def frame(window):
+    """The video area as mpv drew it, in device pixels."""
+    ratio = window.devicePixelRatioF()
+    return print_window(int(window.winId())).copy(rect_in(window.video, window.mapToGlobal(QPoint(0, 0)), ratio))
+
+
+def subtitle_box(image, ratio, start=45):
+    """Bounding box (logical px of the video area) of the near-white subtitle pixels, every 2 px,
+    below ``start`` % of the picture (by default its lower 55 %: the player's OSD messages
+    appear at the top left)."""
+    xs, ys = [], []
+    for y in range(image.height() * start // 100 // 2 * 2, image.height(), 2):
+        for x in range(0, image.width(), 2):
+            color = image.pixelColor(x, y)
+            if min(color.red(), color.green(), color.blue()) > 225:
+                xs.append(x)
+                ys.append(y)
+    return tuple(v / ratio for v in (min(xs), min(ys), max(xs), max(ys))) if xs else None
+
+
+def stable_box(app, window, previous=None, timeout=5.0, start=45):
+    """The subtitle box once mpv has redrawn (it differs from ``previous``, if given, and holds)."""
+    ratio = window.devicePixelRatioF()
+    deadline, last = time.monotonic() + timeout, None
+    while time.monotonic() < deadline:
+        settle(app, 0.25)
+        box = subtitle_box(frame(window), ratio, start)
+        if box is not None and box == last and box != previous:
+            return box
+        last = box
+    return last
+
+
+def show_console(app, window):
+    """The console shows only while the player is the active window, which it never is here:
+    place and show it as the capture script does (tests/test_gear_toggle.py)."""
+    controls = window.controls
+    controls.timer.stop()
+    controls.apply_scale(ui_scale(window))
+    controls.setGeometry(controls.bar_rect())
+    controls.show()
+    controls.state = None
+    controls.sync()
+    settle(app, 0.2)
+    return controls
+
+
+def save(window, name, console):
+    if not SHOTS:
+        return
+    folder = Path(SHOTS)
+    folder.mkdir(parents=True, exist_ok=True)
+    image = frame(window)
+    ratio = window.devicePixelRatioF()
+    if console:
+        painter = QPainter(image)
+        origin = window.video.mapToGlobal(QPoint(0, 0))
+        painter.drawImage(rect_in(window.controls, origin, ratio).topLeft(), grab(window.controls))
+        painter.end()
+    image.save(str(folder / f'{name}.png'))
+
+
+def fit(app, window, width, height):
+    for _ in range(4):
+        video = window.video.size()
+        if (video.width(), video.height()) == (width, height):
+            break
+        window.resize(window.width() + width - video.width(), window.height() + height - video.height())
+        settle(app, 0.4)
+    assert (window.video.width(), window.video.height()) == (width, height)
+
+
+def check(app, window, name):
+    """Hidden: where the subtitle is; shown: entirely above the console; hidden again: back.
+    Returns whether the console would have covered it without the lift."""
+    controls = window.controls
+    controls.hide()
+    settle(app, 0.2)
+    before = stable_box(app, window)
+    assert before is not None, f'{name}: no subtitle drawn'
+    show_console(app, window)            # at the window's scale (ui_scale)
+    top = window.video.height() - controls.bar_height()
+    assert window.console_lift == controls.height() == controls.bar_height()
+    shown = stable_box(app, window, before if before[3] >= top else None)
+    save(window, name, True)
+    assert shown is not None and shown[3] < top, (name, before, shown, top)
+    controls.hide()
+    settle(app, 0.2)
+    assert window.console_lift == 0
+    after = stable_box(app, window, shown if before != shown else None)
+    assert after == pytest.approx(before, abs=1), (name, before, after)
+    print(f'{name}: hidden {before}, console up {shown}, console top {top}')
+    return before[3] >= top
+
+
+ASS = ('[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n[V4+ Styles]\n'
+       'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, '
+       'Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, '
+       'MarginR, MarginV, Encoding\n'
+       'Style: Default,Arial,44,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,20,1\n\n'
+       '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+       'Dialogue: 0,0:00:00.00,0:01:00.00,Default,,0,0,0,,HHHHHHHH\\NHHHHHHHH\n')
+
+
+@pytest.fixture
+def clips(tmp_path):
+    srt = tmp_path / 'text.en.srt'
+    srt.write_text('1\n00:00:00,000 --> 00:01:00,000\nHHHHHHHH\nHHHHHHHH\n', encoding='utf-8')
+    ass = tmp_path / 'styled.en.ass'
+    ass.write_text(ASS, encoding='utf-8')
+    return {'flat': write_y4m(tmp_path / 'flat.y4m', 640, 360, frames=24, level=40),
+            'scope': write_y4m(tmp_path / 'scope.y4m', 640, 268, frames=24, level=40),
+            'text': srt, 'ass': ass,
+            # A bitmap near the bottom of its 640x360 canvas (bottom at 95 %), with room below it for
+            # In black bars to move it down (mpv keeps a bitmap inside the picture).
+            'image': write_sup(tmp_path / 'image.sup', (640, 360), (170, 302, 300, 40))}
+
+
+def open_with(player, movie, subtitle, codec):
+    window = player.window
+    window.open_path(movie)
+    player.loaded(movie)
+    window.backend.set('pause', True)
+    window.backend.set('osd-level', 0)      # no OSD message among the subtitle's pixels
+    if subtitle is not None:
+        window.add_subtitle(str(subtitle))
+        player.wait(lambda: player.query('current-tracks/sub/codec') == codec)
+
+
+CODECS = {'text': 'subrip', 'ass': 'ass', 'image': 'hdmv_pgs_subtitle'}
+
+
+def check_second_image(app, player, tmp_path):
+    """An image track as the second subtitles: mpv draws it at the picture's top whatever its
+    authored place (secondary-sub-pos 0 moves a bitmap up to the edge), so it is never under
+    the console and the console moves nothing. Authored at the bottom here, the worst case."""
+    window, view = player.window, player.view
+    open_with(player, clips_flat(tmp_path), None, None)
+    fit(app, window, 1280, 720)
+    low = write_sup(tmp_path / 'late-bitmap.sup', (640, 360), (170, 302, 300, 40))
+    window.backend.command('sub-add', str(low), 'auto')     # never the main track: decoded fresh
+    player.wait(lambda: any(t.get('type') == 'sub' for t in window.media_tracks))
+    second = next(t['id'] for t in window.media_tracks if t.get('type') == 'sub')
+    view.set_secondary(second, osd=False)
+    player.wait(lambda: player.query('secondary-sid') == second)
+    controls = window.controls
+    controls.hide()
+    hidden = stable_box(app, window, start=0)
+    assert hidden is not None and hidden[3] < window.video.height() / 4, hidden     # at the top
+    show_console(app, window)
+    shown = stable_box(app, window, start=0)
+    save(window, 'local-second-image', True)
+    top = window.video.height() - controls.bar_height()
+    assert shown == hidden and shown[3] < top, (hidden, shown, top)
+    controls.hide()
+    view.set_secondary('no', osd=False)
+
+
+def clips_flat(tmp_path):
+    return write_y4m(tmp_path / 'second.y4m', 640, 360, frames=24, level=40)
+
+
+def test_the_local_player_lifts_every_kind_of_subtitle_clear_of_the_console(app, tmp_path, clips):  # noqa: F811
+    player = ViewPlayer(app, tmp_path)
+    window, view = player.window, player.view
+    results = {}
+    try:
+        for shape in ('flat', 'scope'):
+            for kind in ('text', 'ass', 'image'):
+                for bars in ((False, True) if shape == 'scope' else (False,)):
+                    open_with(player, clips[shape], clips[kind], CODECS[kind])
+                    view.set_in_bars(bars, osd=False)
+                    fit(app, window, 1280, 720)
+                    name = f'local-{shape}-{kind}' + ('-in-bars' if bars else '')
+                    results[name] = check(app, window, name)
+        # Black bars thinner than the console (a 16:9 picture in a 1280x800 window, 40 px bars):
+        # In black bars moves a bitmap down to the picture's edge, under the console's top.
+        open_with(player, clips['flat'], clips['image'], CODECS['image'])
+        view.set_in_bars(True, osd=False)
+        fit(app, window, 1280, 800)
+        results['local-thin-bars-image-in-bars'] = check(app, window, 'local-thin-bars-image-in-bars')
+        check_second_image(app, player, tmp_path)
+        # Full screen's size on a 4K screen at 250 % (1536x864): the console is drawn larger
+        # (ui_scale 1.2), and the subtitles rise above that taller console. The window's state
+        # is stood in for: a real full screen would cover the user's screen (docs/dev/testing.md).
+        open_with(player, clips['flat'], clips['image'], CODECS['image'])
+        view.set_in_bars(True, osd=False)
+        fit(app, window, 1536, 864)
+        window.isFullScreen = lambda: True
+        try:
+            assert ui_scale(window) == 1.2
+            results['local-fullscreen-image-in-bars'] = check(app, window, 'local-fullscreen-image-in-bars')
+            assert window.controls.bar_height() == round(88 * 1.2)
+            open_with(player, clips['scope'], clips['text'], CODECS['text'])
+            results['local-fullscreen-text'] = check(app, window, 'local-fullscreen-text')
+        finally:
+            del window.isFullScreen
+            window.controls.apply_scale(ui_scale(window))
+        assert not player.errors, player.errors
+    finally:
+        player.close()
+    # The cases the console covered before the lift (each one now clear of it, check()). On a
+    # 2.39:1 picture at 1280x720 the bars (92 px) are taller than the console (88 px): styled
+    # subtitles in the picture and bitmaps (kept inside it) are never under it, and stay put.
+    assert sorted(name for name, covered in results.items() if covered) == sorted([
+        'local-flat-text', 'local-flat-ass', 'local-flat-image', 'local-scope-text', 'local-scope-text-in-bars',
+        'local-scope-ass-in-bars', 'local-thin-bars-image-in-bars', 'local-fullscreen-image-in-bars',
+        'local-fullscreen-text']), results
+
+
+def test_the_youtube_player_lifts_its_captions_too(tmp_path, clips):
+    app = styled_app()
+    settings = QSettings(str(tmp_path / 'youtube.ini'), QSettings.Format.IniFormat)
+    settings.setValue('rescale', False)
+    window = PlayerWindow(str(clips['flat']), settings=settings)
+    errors, responses = [], {}
+    window.backend.error.connect(errors.append)
+    window.backend.event.connect(lambda m: responses.update({m['request_id']: m}) if 'request_id' in m else None)
+    window.show()
+
+    def wait(condition, timeout=20):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            app.processEvents()
+            if condition():
+                return
+            time.sleep(0.02)
+        raise AssertionError(errors or window.backend.last_log[-800:])
+
+    def query(prop):
+        request = window.backend.command('get_property', prop)
+        wait(lambda: request in responses)
+        return responses[request].get('data')
+
+    try:
+        wait(lambda: window.loaded or errors)
+        window.backend.set('pause', True)
+        window.backend.set('osd-level', 0)
+        window.backend.command('sub-add', str(clips['text']), 'select')
+        wait(lambda: query('current-tracks/sub/codec') == 'subrip')
+        fit(app, window, 1280, 720)
+        check(app, window, 'youtube-flat-text')
+        assert not errors, errors
+    finally:
+        window.close()
+        app.processEvents()

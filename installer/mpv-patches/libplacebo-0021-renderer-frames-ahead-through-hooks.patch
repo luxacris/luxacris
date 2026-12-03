@@ -1,0 +1,259 @@
+--- a/docs/custom-shaders.md
++++ b/docs/custom-shaders.md
+@@ -201,10 +201,11 @@ need where up to four come between two refreshes.
+ A pass hooked at `OUTPUT` binds the frames after the image as `NEXT_OUTPUT`,
+ `NEXT2_OUTPUT` and `NEXT3_OUTPUT`: each frame rendered as the image is up to
+ the output stage (scaled with the image's crop and rotation, its colours
+-converted and encoded for the output), without hooks or overlays and with the
+-tone curve of the frames before it (no peak detection of its own). Each is a
+-render of the image without hooks, with every image `pl_render_image`
+-renders; `pl_render_image_mix` renders them once for an image and its output,
++converted and encoded for the output), through the hooks of every stage
++before it (each with that frame's own signature, `pl_frame.signature`, and
++its own next frames), without overlays and with the tone curve of the frames
++before it (no peak detection of its own). They are rendered before the image,
++with every image `pl_render_image` renders; `pl_render_image_mix` renders them once for an image and its output,
+ again only when the frame signature or the parameters change (a frame shown
+ on several refreshes as it was is not rendered again). `_valid` is 0 also
+ where the output stage rotates by 90 degrees, distorts, rounds corners,
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -576,6 +576,13 @@ struct pl_frame {
+     enum pl_field first_field;
+     const struct pl_frame *prev, *next;
+ 
++    // The frame's signature in a `pl_queue` (as `pl_frame_mix.signatures`
++    // gives it), set on every frame the queue hands out, the frames linked
++    // as `next` included; 0 where none is known. A frame ahead that the
++    // renderer renders for the output stage's hooks (`pl_hook.output_ahead`)
++    // gives its hooks this one as `pl_hook_params.signature`.
++    uint64_t signature;
++
+     // If set, will be called immediately before GPU access to this frame. This
+     // function *may* be used to, for example, perform synchronization with
+     // external APIs (e.g. `pl_vulkan_hold/release`). If your mapping requires
+@@ -772,6 +779,10 @@ PL_API bool pl_render_image(pl_renderer rr, const struct pl_frame *image,
+ // screenshot of a frame of the mix) is the same frame to them. With
+ // `pl_render_image` they get 0.
+ #define PL_HAVE_RENDER_IMAGE_SIGNED 1
++
++// `pl_frame.signature` exists, and the frames ahead at the output stage
++// are rendered through the hooks before it
++#define PL_HAVE_FRAME_SIGNATURE 1
+ PL_API bool pl_render_image_signed(pl_renderer rr, const struct pl_frame *image,
+                                    const struct pl_frame *target,
+                                    const struct pl_render_params *params,
+--- a/src/include/libplacebo/shaders/custom.h
++++ b/src/include/libplacebo/shaders/custom.h
+@@ -282,15 +282,22 @@ struct pl_hook_params {
+     // (`pl_hook.output_ahead`; `next_tex` is `ahead_tex[0]` there too): each
+     // frame rendered as the image is up to this stage (scaled with the
+     // image's crop and rotation, its colours converted and encoded for the
+-    // target), without hooks or overlays and without peak detection of its
+-    // own (the tone curve the renderer holds, from the frames before), else
+-    // NULL (no such frame, or an output stage that rotates by 90 degrees,
+-    // distorts, rounds corners, applies a target LUT or carries alpha).
+-    // Rendered by `pl_render_image` with each image it renders, and by
++    // target), through the hooks of every stage before it (each with the
++    // frame's own signature, `pl_frame.signature`, and its own next frames),
++    // without overlays and without peak detection of its own (the tone curve
++    // the renderer holds, from the frames before), else NULL (no such frame,
++    // or an output stage that rotates by 90 degrees, distorts, rounds
++    // corners, applies a target LUT or carries alpha). Rendered by
++    // `pl_render_image` with each image it renders, and by
+     // `pl_render_image_mix` once for an image and its output (again when the
+-    // frame signature or the parameters change), before the image itself:
+-    // each one a render of the image without hooks.
++    // frame signature or the parameters change), before the image itself.
+     pl_tex ahead_tex[PL_MAX_FRAMES_AHEAD];
++
++    // How many frames after the image the renderer renders for the output
++    // stage's hooks with this image (0: none), at every stage, the frames
++    // ahead's own renders included: they run before the image, so a hook
++    // that keeps outputs across frames keeps as many more.
++    int ahead_rendered;
+ };
+ 
+ struct pl_hook_res {
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -438,6 +438,9 @@ struct pass_state {
+     // Its passes reported at `PL_RENDER_STAGE_BLEND` (a refresh of the mixer
+     // with no frame rendered fresh), its textures still the frame stage's
+     bool report_blend;
++    // How many frames after the image `render_ahead_output` renders with
++    // it (`pl_hook_params.ahead_rendered`)
++    int ahead_rendered;
+     struct pl_frame ahead[PL_MAX_FRAMES_AHEAD - 1];
+     pl_tex ahead_tex[PL_MAX_FRAMES_AHEAD];
+ 
+@@ -1244,6 +1247,7 @@ static bool pass_hook(struct pass_state *pass, struct img *img,
+             .dst_rect = pass->dst_rect,
+             .signature = pass->signature,
+             .next_tex = pass->next_tex,
++            .ahead_rendered = pass->ahead_rendered,
+         };
+         memcpy(hparams.ahead_tex, pass->ahead_tex, sizeof(hparams.ahead_tex));
+ 
+@@ -4096,15 +4100,20 @@ static bool pass_init(struct pass_state *pass, bool acquire_image)
+         // Hooks that read the next frame's planes (progressive video)
+         pass->want_next = false;
+         pass->want_ahead = pass->plane_ahead = 0;
++        int output_ahead = 0;
+         for (int i = 0; i < params->num_hooks; i++) {
+             const struct pl_hook *hook = params->hooks[i];
+             int ahead = PL_MAX(hook->frames_ahead, hook->next_frame ? 1 : 0);
+             pass->plane_ahead = PL_MAX(pass->plane_ahead, ahead);
+             if (pass->hold_output_ahead)
+-                ahead = PL_MAX(ahead, hook->output_ahead);
+-            pass->want_next |= ahead > 0;
+-            pass->want_ahead = PL_MAX(pass->want_ahead, ahead);
++                output_ahead = PL_MAX(output_ahead, hook->output_ahead);
+         }
++        // The frames ahead rendered for the output stage (`render_ahead_output`)
++        // read as many after each of them as the plane stages' hooks do
++        pass->want_ahead = pass->plane_ahead;
++        if (output_ahead)
++            pass->want_ahead = PL_MAX(pass->want_ahead, output_ahead + pass->plane_ahead);
++        pass->want_next = pass->want_ahead > 0;
+         pass->want_next &= image->field == PL_FIELD_NONE;
+         pass->want_ahead = pass->want_next ?
+             PL_CLAMP(pass->want_ahead, 1, PL_MAX_FRAMES_AHEAD) : 0;
+@@ -4262,13 +4271,17 @@ bool pl_render_image_signed(pl_renderer rr, const struct pl_frame *image,
+ 
+ // The frames after `image` that hooks read at the output stage
+ // (`pl_hook.output_ahead`), each rendered as the image is up to that stage's
+-// hooks (`pass_output_target`), without hooks, overlays or peak detection of
+-// its own, into `rr->ahead_out`; `pass->ahead_out[k]` set for each one there.
+-// `acquire`: the frames still need acquiring (else `pass` holds them). Runs
+-// before `pass` renders anything: the frames share its FBOs. `*index`: the
+-// pass statistics' next index, continued. `params_hash` (with the pass's
+-// signature; 0: none): a frame rendered for this image and output before is
+-// kept, not rendered again. Each frame takes the image's crop and rotation.
++// hooks (`pass_output_target`): through the hooks of every stage before it,
++// each with the frame's own signature (`pl_frame.signature`) and its own next
++// frames, without overlays or peak detection of its own, into
++// `rr->ahead_out`; `pass->ahead_out[k]` set for each one there. `acquire`:
++// the frames still need acquiring (else `pass` holds them, and the frames
++// after them that the plane stages' hooks read, `pass_init`). Runs before
++// `pass` renders anything: the frames share its FBOs, and the hooks' state.
++// `*index`: the pass statistics' next index, continued. `params_hash` (with
++// the pass's signature; 0: none): a frame rendered for this image and output
++// before is kept, not rendered again. Each frame takes the image's crop and
++// rotation.
+ static void render_ahead_output(struct pass_state *pass,
+                                 const struct pl_frame *image, int out_w,
+                                 int out_h, bool acquire, int *index,
+@@ -4298,6 +4311,7 @@ static void render_ahead_output(struct pass_state *pass,
+         pl_tex_destroy(rr->gpu, &rr->ahead_out[k]);
+         rr->ahead_key[k].signature = 0;
+     }
++    pass->ahead_rendered = want;
+     if (!want)
+         return;
+ 
+@@ -4312,8 +4326,6 @@ static void render_ahead_output(struct pass_state *pass,
+     };
+ 
+     struct pl_render_params ahead_params = *params;
+-    ahead_params.hooks = NULL;
+-    ahead_params.num_hooks = 0;
+     ahead_params.frame_mixer = NULL;
+     ahead_params.peak_detect_params = NULL; // the tone curve held, not changed
+ 
+@@ -4321,6 +4333,10 @@ static void render_ahead_output(struct pass_state *pass,
+     frame_target.acquire = NULL; // held by `pass`
+     frame_target.release = NULL;
+ 
++    // What the API user changed in the image's signature from the queue's
++    // (mpv: its OSD and reset counts) changes the frames' after it alike
++    const uint64_t own_bits = image->signature ? pass->signature ^ image->signature : 0;
++
+     const struct pl_frame *frame = image;
+     for (int k = 0; k < want; k++) {
+         frame = frame->next;
+@@ -4345,7 +4361,7 @@ static void render_ahead_output(struct pass_state *pass,
+         rr->ahead_key[k].signature = 0;
+ 
+         struct pl_frame copy = *frame;
+-        copy.prev = copy.next = NULL;
++        copy.prev = NULL;
+         copy.crop = image->crop; // mpv gives only the image its crop
+         copy.rotation = image->rotation;
+         copy.overlays = NULL;
+@@ -4355,6 +4371,26 @@ static void render_ahead_output(struct pass_state *pass,
+             copy.release = NULL;
+         }
+ 
++        // The frames after it, for the plane stages' hooks that read them:
++        // copies, held as the frame is
++        struct pl_frame after[PL_MAX_FRAMES_AHEAD];
++        copy.next = NULL;
++        const struct pl_frame *src = frame->next;
++        for (int j = 0; src && j < PL_MAX_FRAMES_AHEAD; j++, src = src->next) {
++            if (src->field != PL_FIELD_NONE)
++                break;
++            after[j] = *src;
++            after[j].prev = after[j].next = NULL;
++            if (!acquire) {
++                after[j].acquire = NULL;
++                after[j].release = NULL;
++            }
++            if (j)
++                after[j - 1].next = &after[j];
++            else
++                copy.next = &after[0];
++        }
++
+         struct pass_state inner = {
+             .rr = rr,
+             .params = &ahead_params,
+@@ -4362,6 +4398,8 @@ static void render_ahead_output(struct pass_state *pass,
+             .target = frame_target,
+             .info.stage = PL_RENDER_STAGE_FRAME,
+             .info.index = *index,
++            .signature = frame->signature ? frame->signature ^ own_bits : 0,
++            .ahead_rendered = want,
+             .keep_peak = true,
+             .report_blend = report_blend,
+         };
+@@ -4378,7 +4416,12 @@ static void render_ahead_output(struct pass_state *pass,
+                 ok = pass_read_image(&inner) && pass_scale_main(&inner);
+             }
+             if (ok) {
++                // As the image: `pl_render_image`, then `pass_output_target`
++                // up to its output stage (its blur, rounding and distortion
++                // are none here)
+                 pass_convert_colors(&inner);
++                pass_hook(&inner, &inner.img, PL_HOOK_CONVERTED);
++                pass_hook(&inner, &inner.img, PL_HOOK_PRE_OUTPUT);
+                 struct img *img = &inner.img;
+                 ok = img->w == out_w && img->h == out_h && img->comps < 4;
+             }
+@@ -4423,6 +4466,8 @@ static void render_ahead_output(struct pass_state *pass,
+         }
+         pass->ahead_out[k] = true;
+         rr->ahead_key[k] = key;
++        PL_TRACE(rr, "Frame %d ahead rendered through the hooks before the "
++                 "output stage", k + 1);
+     }
+ }
+ 
+--- a/src/utils/frame_queue.c
++++ b/src/utils/frame_queue.c
+@@ -598,6 +598,7 @@ static bool map_entry(pl_queue p, struct entry *entry)
+             struct entry *next = last->next;
+             if (!next || next->field || next->primary || !map_frame(p, next))
+                 break;
++            next->frame.signature = next->signature;
+             last->frame.next = &next->frame;
+             last = next;
+         }
+@@ -606,6 +607,7 @@ static bool map_entry(pl_queue p, struct entry *entry)
+ 
+     if (entry->primary)
+         entry->frame = entry->primary->frame;
++    entry->frame.signature = entry->signature;
+ 
+     if (entry->field) {
+         entry->frame.field = entry->field;

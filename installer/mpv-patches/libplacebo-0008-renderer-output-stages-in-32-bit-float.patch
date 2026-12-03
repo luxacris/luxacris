@@ -1,0 +1,190 @@
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -372,6 +372,16 @@
+     // not declare then read as the GPU's defaults (0, 0, 0, 1), so enable it
+     // only for shaders that keep to their COMPONENTS declarations.
+     bool compact_hook_fbos;
++
++    // Keep the picture in 32-bit floating point from the colour conversion to
++    // the final quantization: the `PL_HOOK_PRE_OUTPUT` and `PL_HOOK_OUTPUT`
++    // stages' textures (the picture a hook binds, and the outputs of hooks at
++    // these stages) and the frame mixer's cached frames get a 32-bit float
++    // format, where the GPU has a renderable one, instead of the 16-bit
++    // intermediate format. A hook at these stages then sees the picture as
++    // libplacebo's own dithering would, at the cost of twice the memory and
++    // bandwidth for these textures. Defaults to false.
++    bool output_fbos_float32;
+ };
+ 
+ // Bare minimum parameters, with no features enabled. This is the fastest
+--- a/src/options.c
++++ b/src/options.c
+@@ -1163,6 +1163,7 @@
+     OPT_BOOL("disable_fbos", "Disable FBOs", params.disable_fbos),
+     OPT_BOOL("force_low_bit_depth_fbos", "Force 8-bit FBOs", params.force_low_bit_depth_fbos),
+     OPT_BOOL("compact_hook_fbos", "Hook outputs with their declared components", params.compact_hook_fbos),
++    OPT_BOOL("output_fbos_float32", "Output stages in 32-bit float", params.output_fbos_float32),
+     OPT_BOOL("dynamic_constants", "Dynamic constants", params.dynamic_constants),
+     {0},
+ };
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -377,6 +377,8 @@
+ 
+     // Metadata for `rr->fbos`
+     pl_fmt fbofmt[5];
++    pl_fmt fbofmt32[5]; // 32-bit float, for `output_fbos_float32`
++    const pl_fmt *hook_fmts; // the formats `get_hook_tex` gives, if not fbofmt
+     bool *fbos_used;
+     bool need_peak_fbo; // need indirection for peak detection
+ 
+@@ -439,6 +441,33 @@
+     rr->errors |= PL_RENDER_ERR_FBO;
+ }
+ 
++// The 32-bit float formats of `output_fbos_float32`, with the capabilities of
++// the intermediate format they replace
++static void find_fbo_format32(struct pass_state *pass)
++{
++    const struct pl_render_params *params = pass->params;
++    pl_renderer rr = pass->rr;
++    if (!params->output_fbos_float32 || !pass->fbofmt[4] || pass->fbofmt32[4])
++        return;
++
++    const enum pl_fmt_caps want = PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE |
++        (pass->fbofmt[4]->caps & (PL_FMT_CAP_LINEAR | PL_FMT_CAP_STORABLE));
++    pl_fmt fmt = pl_find_fmt(rr->gpu, PL_FMT_FLOAT, 4, 32, 0, want);
++    if (!fmt) {
++        PL_WARN(rr, "Found no 32-bit float format with the capabilities of %s, "
++                "output stages stay in %s", pass->fbofmt[4]->name,
++                pass->fbofmt[4]->name);
++        return;
++    }
++
++    pass->fbofmt32[4] = fmt;
++    for (int c = 3; c >= 1; c--) {
++        pass->fbofmt32[c] = pl_find_fmt(rr->gpu, PL_FMT_FLOAT, c, 32, 0, fmt->caps);
++        pass->fbofmt32[c] = PL_DEF(pass->fbofmt32[c], pass->fbofmt32[c+1]);
++    }
++    PL_TRACE(rr, "Output stages in %s", fmt->name);
++}
++
+ static void info_callback(void *priv, const struct pl_dispatch_info *dinfo)
+ {
+     struct pass_state *pass = priv;
+@@ -522,6 +551,7 @@
+     if (!tex) {
+         PL_ERR(rr, "Failed creating FBO texture! Disabling advanced rendering..");
+         memset(pass->fbofmt, 0, sizeof(pass->fbofmt));
++        memset(pass->fbofmt32, 0, sizeof(pass->fbofmt32));
+         pl_dispatch_abort(rr->dp, &img->sh);
+         rr->errors |= PL_RENDER_ERR_FBO;
+         return img->err_tex;
+@@ -1042,8 +1072,9 @@
+ static pl_tex get_hook_tex(void *priv, int width, int height)
+ {
+     struct pass_state *pass = priv;
++    pl_fmt fmt = pass->hook_fmts ? pass->hook_fmts[4] : NULL;
+ 
+-    return get_fbo(pass, width, height, NULL, 4, PL_DEBUG_TAG);
++    return get_fbo(pass, width, height, fmt, 4, PL_DEBUG_TAG);
+ }
+ 
+ static pl_tex get_hook_tex_ex(void *priv, int width, int height, int components)
+@@ -1052,7 +1083,8 @@
+     if (components < 1 || components > 4)
+         return NULL;
+ 
+-    return get_fbo(pass, width, height, NULL, components, PL_DEBUG_TAG);
++    pl_fmt fmt = pass->hook_fmts ? pass->hook_fmts[components] : NULL;
++    return get_fbo(pass, width, height, fmt, components, PL_DEBUG_TAG);
+ }
+ 
+ // Returns if any hook was applied (even if there were errors)
+@@ -1066,6 +1098,12 @@
+ 
+     bool ret = false;
+ 
++    // The output stages in 32-bit float: the picture a hook binds is made in
++    // it, and so are the hooks' own outputs (`get_hook_tex`)
++    const bool float32 = pass->fbofmt32[4] &&
++                         (stage & (PL_HOOK_PRE_OUTPUT | PL_HOOK_OUTPUT));
++    pass->hook_fmts = float32 ? pass->fbofmt32 : NULL;
++
+     for (int n = 0; n < params->num_hooks; n++) {
+         const struct pl_hook *hook = params->hooks[n];
+         if (!(hook->stages & stage))
+@@ -1107,6 +1145,8 @@
+             break;
+ 
+         case PL_HOOK_SIG_TEX: {
++            if (float32 && !img->tex)
++                img->fmt = pass->fbofmt32[img->comps];
+             hparams.tex = img_tex(pass, img);
+             if (!hparams.tex) {
+                 PL_ERR(rr, "Failed dispatching shader prior to hook!");
+@@ -1197,6 +1237,8 @@
+         rr->errors |= PL_RENDER_ERR_HOOKS;
+     }
+ 
++    pass->hook_fmts = NULL;
++
+     // Make sure the state remains as valid as possible, even if the resulting
+     // shaders might end up nonsensical, to prevent segfaults
+     if (!img->tex && !img->sh)
+@@ -1835,6 +1877,7 @@
+         if (!img_tex(pass, &sti->img)) {
+             PL_ERR(rr, "Failed dispatching plane merging shader, disabling FBOs!");
+             memset(pass->fbofmt, 0, sizeof(pass->fbofmt));
++            memset(pass->fbofmt32, 0, sizeof(pass->fbofmt32));
+             rr->errors |= PL_RENDER_ERR_FBO;
+             return false;
+         }
+@@ -3563,6 +3606,7 @@
+         goto error;
+ 
+     find_fbo_format(pass);
++    find_fbo_format32(pass);
+     pass_fix_frames(pass);
+ 
+     pass->tmp = pl_tmp(NULL);
+@@ -4015,14 +4059,17 @@
+                     pl_tex_invalidate(rr->gpu, f->tex);
+             }
+ 
++            // With `output_fbos_float32` the cached frame, which the output
++            // stages read, is kept in 32-bit float as well
++            pl_fmt cache_fmt = PL_DEF(pass.fbofmt32[4], pass.fbofmt[4]);
+             bool ok = pl_tex_recreate(rr->gpu, &f->tex, pl_tex_params(
+                 .w = out_w,
+                 .h = out_h,
+-                .format = pass.fbofmt[4],
++                .format = cache_fmt,
+                 .sampleable = true,
+                 .renderable = true,
+-                .blit_dst = pass.fbofmt[4]->caps & PL_FMT_CAP_BLITTABLE,
+-                .storable = pass.fbofmt[4]->caps & PL_FMT_CAP_STORABLE,
++                .blit_dst = cache_fmt->caps & PL_FMT_CAP_BLITTABLE,
++                .storable = cache_fmt->caps & PL_FMT_CAP_STORABLE,
+             ));
+ 
+             if (!ok) {
+--- a/docs/options.md
++++ b/docs/options.md
+@@ -979,6 +979,16 @@
+ Use only low-bit-depth FBOs (8 bits). Note that this also implies disabling
+ linear scaling and sigmoidization. Defaults to `no`.
+ 
++### `output_fbos_float32=<yes|no>`
++
++Keep the last stages of the picture in 32-bit float FBOs: the frames the
++frame mixer caches, the picture the `PRE_OUTPUT` and `OUTPUT` hooks bind, and
++those hooks' own outputs. Without it these are the usual FBO format (16-bit
++float or 16-bit integer), which rounds what such a hook reads and writes. Only
++takes effect where a 32-bit float format has the usual FBO format's
++capabilities (else a warning says the stages stay as they are). Defaults to
++`no`.
++
+ ### `dynamic_constants=<yes|no>`
+ 
+ If this is enabled, all shaders will be generated as "dynamic" shaders, with

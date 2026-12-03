@@ -1,0 +1,261 @@
+--- a/libavcodec/dxva2_internal.h
++++ b/libavcodec/dxva2_internal.h
+@@ -97,6 +97,9 @@ typedef struct FFDXVASharedContext {
+ #if CONFIG_D3D11VA
+     ID3D11VideoDecoder             *d3d11_decoder;
+     D3D11_VIDEO_DECODER_CONFIG      d3d11_config;
++    D3D11_VIDEO_DECODER_DESC        d3d11_desc;
++    int                             d3d11_used;         // a picture went to the decoder since it was made
++    int                             d3d11_renew_failed; // the last flush could not make a new one
+     ID3D11VideoDecoderOutputView  **d3d11_views;
+     int                          nb_d3d11_views;
+     ID3D11Texture2D                *d3d11_texture;
+@@ -160,6 +163,21 @@ int ff_dxva2_decode_init(AVCodecContext *avctx);
+ 
+ int ff_dxva2_decode_uninit(AVCodecContext *avctx);
+ 
++/**
++ * After a flush: a new D3D11 video decoder with the same configuration in
++ * place of the old one, so the hardware keeps no state of the pictures
++ * before the flush. Frames still out keep the old decoder alive. Nothing
++ * is made when no picture went to the decoder since it was made.
++ */
++void ff_dxva2_flush(AVCodecContext *avctx);
++
++/**
++ * An error when the last flush could not make a new decoder: the old one
++ * would carry the pictures before the flush into the ones after it. A
++ * hwaccel's start_frame returns it, so the caller can decode another way.
++ */
++int ff_dxva2_renew_check(AVCodecContext *avctx);
++
+ int ff_dxva2_common_frame_params(AVCodecContext *avctx,
+                                  AVBufferRef *hw_frames_ctx);
+ 
+--- a/libavcodec/dxva2.c
++++ b/libavcodec/dxva2.c
+@@ -577,6 +577,8 @@ static int d3d11va_create_decoder(AVCodecContext *avctx)
+     }
+ 
+     sctx->d3d11_config = config;
++    sctx->d3d11_desc   = desc;
++    sctx->d3d11_used   = 0;
+     sctx->d3d11_texture = frames_hwctx->texture;
+ 
+     sctx->decoder_ref = bufref_wrap_interface((IUnknown *)sctx->d3d11_decoder);
+@@ -790,6 +792,66 @@ int ff_dxva2_decode_uninit(AVCodecContext *avctx)
+     return 0;
+ }
+ 
++void ff_dxva2_flush(AVCodecContext *avctx)
++{
++#if CONFIG_D3D11VA
++    FFDXVASharedContext *sctx = DXVA_SHARED_CONTEXT(avctx);
++    AVD3D11VADeviceContext *device_hwctx;
++    ID3D11VideoDecoder *decoder = NULL;
++    AVBufferRef *decoder_ref;
++    HRESULT hr;
++
++    // The old API: the caller owns the decoder
++    if (avctx->hwaccel_context || sctx->pix_fmt != AV_PIX_FMT_D3D11 ||
++        !sctx->d3d11_decoder || !sctx->device_ctx)
++        return;
++    // Nothing decoded since the decoder was made: it holds no state
++    if (!sctx->d3d11_used && !sctx->d3d11_renew_failed)
++        return;
++
++    /* The decoder carries state from the pictures before the flush into the
++     * ones after it: after a seek to a keyframe that is not an IDR picture,
++     * some hardware then repeats whole pictures until the next keyframe. */
++    device_hwctx = sctx->device_ctx->hwctx;
++    device_hwctx->lock(device_hwctx->lock_ctx);
++    hr = ID3D11VideoDevice_CreateVideoDecoder(device_hwctx->video_device, &sctx->d3d11_desc,
++                                              &sctx->d3d11_config, &decoder);
++    device_hwctx->unlock(device_hwctx->lock_ctx);
++    if (FAILED(hr)) {
++        av_log(avctx, AV_LOG_ERROR, "Failed to create a new D3D11VA video decoder "
++               "after a flush (hr 0x%lx); the pictures after it fail\n", (long)hr);
++        sctx->d3d11_renew_failed = 1;
++        return;
++    }
++    decoder_ref = bufref_wrap_interface((IUnknown *)decoder);
++    if (!decoder_ref) {
++        ID3D11VideoDecoder_Release(decoder);
++        av_log(avctx, AV_LOG_ERROR, "Out of memory for a new D3D11VA video decoder "
++               "after a flush; the pictures after it fail\n");
++        sctx->d3d11_renew_failed = 1;
++        return;
++    }
++    av_buffer_unref(&sctx->decoder_ref);
++    sctx->decoder_ref         = decoder_ref;
++    sctx->d3d11_decoder       = decoder;
++    sctx->ctx.d3d11va.decoder = decoder;
++    sctx->d3d11_used          = 0;
++    sctx->d3d11_renew_failed  = 0;
++    av_log(avctx, AV_LOG_VERBOSE, "A new D3D11VA video decoder after a flush\n");
++#endif
++}
++
++int ff_dxva2_renew_check(AVCodecContext *avctx)
++{
++#if CONFIG_D3D11VA
++    FFDXVASharedContext *sctx = DXVA_SHARED_CONTEXT(avctx);
++
++    if (sctx->d3d11_renew_failed)
++        return AVERROR_EXTERNAL;
++#endif
++    return 0;
++}
++
+ static void *get_surface(const AVCodecContext *avctx, const AVFrame *frame)
+ {
+ #if CONFIG_D3D11VA
+@@ -953,6 +1015,9 @@ int ff_dxva2_common_end_frame(AVCodecContext *avctx, AVFrame *frame,
+         if (result < 0)
+             return result;
+     }
++#if CONFIG_D3D11VA
++    sctx->d3d11_used = 1;
++#endif
+ 
+     do {
+         ff_dxva2_lock(avctx);
+--- a/libavcodec/dxva2_h264.c
++++ b/libavcodec/dxva2_h264.c
+@@ -455,6 +455,8 @@ static int dxva2_h264_start_frame(AVCodecContext *avctx,
+     if (!DXVA_CONTEXT_VALID(avctx, ctx))
+         return -1;
+     av_assert0(ctx_pic);
++    if (ff_dxva2_renew_check(avctx) < 0)
++        return AVERROR_EXTERNAL;
+ 
+     /* Fill up DXVA_PicParams_H264 */
+     ff_dxva2_h264_fill_picture_parameters(avctx, ctx, &ctx_pic->pp);
+@@ -544,6 +546,7 @@ const FFHWAccel ff_h264_d3d11va_hwaccel = {
+     .p.pix_fmt      = AV_PIX_FMT_D3D11VA_VLD,
+     .init           = ff_dxva2_decode_init,
+     .uninit         = ff_dxva2_decode_uninit,
++    .flush          = ff_dxva2_flush,
+     .start_frame    = dxva2_h264_start_frame,
+     .decode_slice   = dxva2_h264_decode_slice,
+     .end_frame      = dxva2_h264_end_frame,
+@@ -561,6 +564,7 @@ const FFHWAccel ff_h264_d3d11va2_hwaccel = {
+     .p.pix_fmt      = AV_PIX_FMT_D3D11,
+     .init           = ff_dxva2_decode_init,
+     .uninit         = ff_dxva2_decode_uninit,
++    .flush          = ff_dxva2_flush,
+     .start_frame    = dxva2_h264_start_frame,
+     .decode_slice   = dxva2_h264_decode_slice,
+     .end_frame      = dxva2_h264_end_frame,
+--- a/libavcodec/vulkan_decode.h
++++ b/libavcodec/vulkan_decode.h
+@@ -46,6 +46,9 @@ typedef struct FFVulkanDecodeShared {
+     VkVideoCapabilitiesKHR caps;
+     VkVideoDecodeCapabilitiesKHR dec_caps;
+ 
++    int used;         /* a picture was decoded since the last reset */
++    int reset_failed; /* the last flush could not reset the session */
++
+     /* Software-defined decoder context */
+     void *sd_ctx;
+     void (*sd_ctx_free)(struct FFVulkanDecodeShared *ctx);
+@@ -167,4 +170,12 @@ int ff_vk_decode_create_params(VkVideoSessionParametersKHR **par_ref, void *logc
+  */
+ int ff_vk_decode_uninit(AVCodecContext *avctx);
+ 
++/**
++ * After a flush: reset the video session, so the hardware keeps no state of
++ * the pictures before the flush. Nothing is done when no picture was decoded
++ * since the last reset; when the reset fails, ff_vk_decode_frame fails until
++ * one succeeds.
++ */
++void ff_vk_decode_flush(AVCodecContext *avctx);
++
+ #endif /* AVCODEC_VULKAN_DECODE_H */
+--- a/libavcodec/vulkan_decode.c
++++ b/libavcodec/vulkan_decode.c
+@@ -437,6 +437,11 @@ int ff_vk_decode_frame(AVCodecContext *avctx,
+     /* Output */
+     AVVkFrame *vkf = (AVVkFrame *)pic->buf[0]->data;
+ 
++    /* The session kept the pictures before a flush: decode another way */
++    if (ctx->reset_failed)
++        return AVERROR_EXTERNAL;
++    ctx->used = 1;
++
+     /* Quirks */
+     const int layered_dpb = ctx->common.layered_dpb;
+ 
+@@ -1252,6 +1257,38 @@ int ff_vk_decode_create_params(VkVideoSessionParametersKHR **par_ref, void *logc
+     return 0;
+ }
+ 
++void ff_vk_decode_flush(AVCodecContext *avctx)
++{
++    FFVulkanDecodeContext *dec = avctx->internal->hwaccel_priv_data;
++    FFVulkanDecodeShared *ctx = dec ? dec->shared_ctx : NULL;
++
++    /* The session carries state from the pictures before the flush into the
++     * ones after it: after a seek to a keyframe that is not an IDR picture,
++     * some hardware then repeats whole pictures until the next keyframe.
++     * A reset leaves every DPB slot inactive, as at the start. */
++    if (!ctx || !ctx->common.session)
++        return;
++    /* Nothing decoded since the last reset (several threads flush one session) */
++    if (!ctx->used && !ctx->reset_failed)
++        return;
++
++    /* Nothing decodes in the session while it is reset (the contexts may
++     * submit to different queues), and nothing after it starts before */
++    for (int i = 0; i < ctx->exec_pool.pool_size; i++)
++        ff_vk_exec_wait(&ctx->s, &ctx->exec_pool.contexts[i]);
++    if (decode_reset(avctx, ctx) < 0) {
++        av_log(avctx, AV_LOG_ERROR, "Vulkan video session not reset after a flush; "
++               "the pictures after it fail\n");
++        ctx->reset_failed = 1;
++        return;
++    }
++    for (int i = 0; i < ctx->exec_pool.pool_size; i++)
++        ff_vk_exec_wait(&ctx->s, &ctx->exec_pool.contexts[i]);
++    ctx->used = 0;
++    ctx->reset_failed = 0;
++    av_log(avctx, AV_LOG_VERBOSE, "Vulkan video session reset after a flush\n");
++}
++
+ int ff_vk_decode_uninit(AVCodecContext *avctx)
+ {
+     FFVulkanDecodeContext *dec = avctx->internal->hwaccel_priv_data;
+--- a/libavcodec/vulkan_h264.c
++++ b/libavcodec/vulkan_h264.c
+@@ -623,6 +623,7 @@ const FFHWAccel ff_h264_vulkan_hwaccel = {
+     .update_thread_context = &ff_vk_update_thread_context,
+     .decode_params         = &ff_vk_params_invalidate,
+     .uninit                = &ff_vk_decode_uninit,
++    .flush                 = &ff_vk_decode_flush,
+     .frame_params          = &ff_vk_frame_params,
+     .priv_data_size        = sizeof(FFVulkanDecodeContext),
+     .caps_internal         = HWACCEL_CAP_ASYNC_SAFE,
+--- a/libavcodec/pthread_frame.c
++++ b/libavcodec/pthread_frame.c
+@@ -997,6 +997,21 @@ av_cold void ff_thread_flush(AVCodecContext *avctx)
+ 
+         avcodec_flush_buffers(p->avctx);
+     }
++
++    /* Between frames a hwaccel that is not thread-safe lives in the stash,
++     * out of reach of the threads' flushes above: flush it on the first
++     * thread's context. */
++    if (fctx->stash_hwaccel && ffhwaccel(fctx->stash_hwaccel)->flush) {
++        PerThreadContext *p = &fctx->threads[0];
++
++        FFSWAP(const AVHWAccel*, p->avctx->hwaccel,                     fctx->stash_hwaccel);
++        FFSWAP(void*,            p->avctx->hwaccel_context,             fctx->stash_hwaccel_context);
++        FFSWAP(void*,            p->avctx->internal->hwaccel_priv_data, fctx->stash_hwaccel_priv);
++        ffhwaccel(p->avctx->hwaccel)->flush(p->avctx);
++        FFSWAP(const AVHWAccel*, p->avctx->hwaccel,                     fctx->stash_hwaccel);
++        FFSWAP(void*,            p->avctx->hwaccel_context,             fctx->stash_hwaccel_context);
++        FFSWAP(void*,            p->avctx->internal->hwaccel_priv_data, fctx->stash_hwaccel_priv);
++    }
+ }
+ 
+ int ff_thread_can_start_frame(AVCodecContext *avctx)

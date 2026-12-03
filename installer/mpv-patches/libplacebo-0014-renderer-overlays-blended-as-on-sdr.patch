@@ -1,0 +1,471 @@
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -382,6 +382,16 @@
+     // libplacebo's own dithering would, at the cost of twice the memory and
+     // bandwidth for these textures. Defaults to false.
+     bool output_fbos_float32;
++
++    // On a PQ target, blend the target's overlays (`pl_frame.overlays` of the
++    // target, e.g. subtitles) with the picture under them as an SDR output
++    // would: in gamma 2.2, relative to the overlays' white, instead of in the
++    // PQ signal. Their see-through and soft-edged parts then look as on an SDR
++    // output; where an overlay is opaque, or absent, the picture is the same.
++    // Needs a single-plane RGB target that can be copied (`blit_src`), without
++    // ICC profile or `blend_params`; otherwise the overlays are blended as
++    // usual and a warning says why. Defaults to false.
++    bool overlays_sdr_blend;
+ };
+ 
+ // Bare minimum parameters, with no features enabled. This is the fastest
+--- a/src/options.c
++++ b/src/options.c
+@@ -1165,6 +1165,7 @@
+     OPT_BOOL("force_low_bit_depth_fbos", "Force 8-bit FBOs", params.force_low_bit_depth_fbos),
+     OPT_BOOL("compact_hook_fbos", "Hook outputs with their declared components", params.compact_hook_fbos),
+     OPT_BOOL("output_fbos_float32", "Output stages in 32-bit float", params.output_fbos_float32),
++    OPT_BOOL("overlays_sdr_blend", "Target overlays blended as on an SDR output", params.overlays_sdr_blend),
+     OPT_BOOL("dynamic_constants", "Dynamic constants", params.dynamic_constants),
+     {0},
+ };
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -81,6 +81,11 @@
+     struct sampler samplers_dst[4];
+     struct sampler samplers_el[4];
+ 
++    // `overlays_sdr_blend`: a copy of the target under the overlays, the
++    // overlays in gamma 2.2, and whether it warned that it cannot run
++    pl_tex ol_under, ol_layer;
++    bool ol_sdr_warned;
++
+     // Temporary storage for vertex/index data
+     PL_ARRAY(struct osd_vertex) osd_vertices;
+     PL_ARRAY(uint32_t) osd_indices;
+@@ -159,6 +164,8 @@
+         pl_tex_destroy(rr->gpu, &rr->frames.elem[i].tex);
+     for (int i = 0; i < rr->frame_fbos.num; i++)
+         pl_tex_destroy(rr->gpu, &rr->frame_fbos.elem[i]);
++    pl_tex_destroy(rr->gpu, &rr->ol_under);
++    pl_tex_destroy(rr->gpu, &rr->ol_layer);
+ 
+     // Free all shader resource objects
+     pl_shader_obj_destroy(&rr->tone_map_state);
+@@ -862,27 +869,15 @@
+         GLSL("color.a = clamp("$".a, 0.0, 1.0); \n", orig);
+ }
+ 
+-// `scale` adapts from `pass->dst_rect` to the plane being rendered to
+-static void draw_overlays(struct pass_state *pass, pl_tex fbo,
+-                          int comps, const int comp_map[4],
+-                          const struct pl_overlay *overlays, int num,
+-                          struct pl_color_space color,
+-                          const struct pl_color_repr repr,
+-                          const pl_transform2x2 *output_shift)
++// The transform from overlay `ol` (of `overlays`) to the plane being rendered
++// to, or false where the overlay is not drawn (source coordinates without a
++// source image)
++static bool overlay_transform(struct pass_state *pass,
++                              const struct pl_overlay *overlays,
++                              struct pl_overlay *ol,
++                              const pl_transform2x2 *output_shift,
++                              pl_transform2x2 *out)
+ {
+-    pl_renderer rr = pass->rr;
+-    if (num <= 0 || (rr->errors & PL_RENDER_ERR_OVERLAY))
+-        return;
+-
+-    enum pl_fmt_caps caps = fbo->params.format->caps;
+-    if (!(rr->errors & PL_RENDER_ERR_BLENDING) &&
+-        !(caps & PL_FMT_CAP_BLENDABLE))
+-    {
+-        PL_WARN(rr, "Trying to draw an overlay to a non-blendable target. "
+-                "Alpha blending is disabled, results may be incorrect!");
+-        rr->errors |= PL_RENDER_ERR_BLENDING;
+-    }
+-
+     const struct pl_frame *image = pass->src_ref >= 0 ? &pass->image : NULL;
+     pl_transform2x2 src_to_dst;
+     if (image) {
+@@ -907,43 +902,76 @@
+     pl_rect2df_rotate(&dst_crop, -pass->rotation);
+     pl_rect2df_normalize(&dst_crop);
+ 
++    if (!ol->coords) {
++        ol->coords = overlays == target->overlays
++                        ? PL_OVERLAY_COORDS_DST_FRAME
++                        : PL_OVERLAY_COORDS_SRC_FRAME;
++    }
++
++    pl_transform2x2 tf = pl_transform2x2_identity;
++    switch (ol->coords) {
++        case PL_OVERLAY_COORDS_SRC_CROP:
++            if (!image)
++                return false;
++            tf.c[0] = image->crop.x0;
++            tf.c[1] = image->crop.y0;
++            // fall through
++        case PL_OVERLAY_COORDS_SRC_FRAME:
++            if (!image)
++                return false;
++            pl_transform2x2_rmul(&src_to_dst, &tf);
++            break;
++        case PL_OVERLAY_COORDS_DST_CROP:
++            tf.c[0] = dst_crop.x0;
++            tf.c[1] = dst_crop.y0;
++            break;
++        case PL_OVERLAY_COORDS_DST_FRAME:
++            break;
++        case PL_OVERLAY_COORDS_AUTO:
++        case PL_OVERLAY_COORDS_COUNT:
++            pl_unreachable();
++    }
++
++    if (output_shift)
++        pl_transform2x2_rmul(output_shift, &tf);
++    *out = tf;
++    return true;
++}
++
++// `scale` adapts from `pass->dst_rect` to the plane being rendered to.
++// `sdr_white` > 0 (`overlays_sdr_blend`): `color` is linear, and the overlays
++// are drawn in gamma 2.2 relative to this white (linear units)
++static void draw_overlays(struct pass_state *pass, pl_tex fbo,
++                          int comps, const int comp_map[4],
++                          const struct pl_overlay *overlays, int num,
++                          struct pl_color_space color,
++                          const struct pl_color_repr repr,
++                          const pl_transform2x2 *output_shift,
++                          float sdr_white)
++{
++    pl_renderer rr = pass->rr;
++    if (num <= 0 || (rr->errors & PL_RENDER_ERR_OVERLAY))
++        return;
++
++    enum pl_fmt_caps caps = fbo->params.format->caps;
++    if (!(rr->errors & PL_RENDER_ERR_BLENDING) &&
++        !(caps & PL_FMT_CAP_BLENDABLE))
++    {
++        PL_WARN(rr, "Trying to draw an overlay to a non-blendable target. "
++                "Alpha blending is disabled, results may be incorrect!");
++        rr->errors |= PL_RENDER_ERR_BLENDING;
++    }
++
++    const struct pl_frame *image = pass->src_ref >= 0 ? &pass->image : NULL;
++    const struct pl_frame *target = &pass->target;
+     for (int n = 0; n < num; n++) {
+         struct pl_overlay ol = overlays[n];
+         if (!ol.num_parts)
+             continue;
+ 
+-        if (!ol.coords) {
+-            ol.coords = overlays == target->overlays
+-                            ? PL_OVERLAY_COORDS_DST_FRAME
+-                            : PL_OVERLAY_COORDS_SRC_FRAME;
+-        }
+-
+-        pl_transform2x2 tf = pl_transform2x2_identity;
+-        switch (ol.coords) {
+-            case PL_OVERLAY_COORDS_SRC_CROP:
+-                if (!image)
+-                    continue;
+-                tf.c[0] = image->crop.x0;
+-                tf.c[1] = image->crop.y0;
+-                // fall through
+-            case PL_OVERLAY_COORDS_SRC_FRAME:
+-                if (!image)
+-                    continue;
+-                pl_transform2x2_rmul(&src_to_dst, &tf);
+-                break;
+-            case PL_OVERLAY_COORDS_DST_CROP:
+-                tf.c[0] = dst_crop.x0;
+-                tf.c[1] = dst_crop.y0;
+-                break;
+-            case PL_OVERLAY_COORDS_DST_FRAME:
+-                break;
+-            case PL_OVERLAY_COORDS_AUTO:
+-            case PL_OVERLAY_COORDS_COUNT:
+-                pl_unreachable();
+-        }
+-
+-        if (output_shift)
+-            pl_transform2x2_rmul(output_shift, &tf);
++        pl_transform2x2 tf;
++        if (!overlay_transform(pass, overlays, &ol, output_shift, &tf))
++            continue;
+ 
+         // Construct vertex/index buffers
+         rr->osd_vertices.num = 0;
+@@ -1039,6 +1067,10 @@
+         }
+         if (target->icc)
+             pl_icc_encode(sh, target->icc, &rr->icc_state[ICC_TARGET]);
++        if (sdr_white > 0) {
++            GLSL("color.rgb = pow(max(color.rgb * "$", 0.0), vec3(1.0 / 2.2)); \n",
++                 SH_FLOAT(1.0f / sdr_white));
++        }
+ 
+         bool premul = repr.alpha == PL_ALPHA_PREMULTIPLIED;
+         pl_shader_encode_color(sh, &repr);
+@@ -2901,6 +2933,203 @@
+     pl_color_delinearize(csp, out_color);
+ }
+ 
++// `overlays_sdr_blend` cannot run on this target: why, else NULL
++static const char *overlays_sdr_blend_unable(struct pass_state *pass,
++                                             const struct pl_plane *plane)
++{
++    const struct pl_frame *target = &pass->target;
++    pl_fmt fmt = plane->texture->params.format;
++    if (target->num_planes != 1 || target->repr.sys != PL_COLOR_SYSTEM_RGB ||
++        plane->components < 3)
++        return "the output is not one RGB plane";
++    for (int c = 0; c < 3; c++) {
++        if (plane->component_mapping[c] != c)
++            return "the output's channels are in another order";
++    }
++    if (target->icc)
++        return "the output has an ICC profile";
++    if (pass->params->blend_params)
++        return "the picture is blended onto the output";
++    if (!plane->texture->params.blit_src ||
++        (fmt->caps & (PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_BLITTABLE)) !=
++            (PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_BLITTABLE))
++        return "the output cannot be copied";
++    return NULL;
++}
++
++// `overlays_sdr_blend`: draw the target's overlays into a layer in gamma 2.2
++// relative to their white, then blend it with a copy of the picture under it
++// in that gamma. Returns false where the overlays are to be drawn as usual
++static bool draw_overlays_sdr(struct pass_state *pass,
++                              const struct pl_plane *plane,
++                              const pl_transform2x2 *tscale)
++{
++    pl_renderer rr = pass->rr;
++    const struct pl_frame *target = &pass->target;
++    const struct pl_render_params *params = pass->params;
++    if (!params->overlays_sdr_blend || target->color.transfer != PL_COLOR_TRC_PQ ||
++        target->num_overlays <= 0 || (rr->errors & PL_RENDER_ERR_OVERLAY))
++        return false;
++
++    pl_gpu gpu = rr->gpu;
++    pl_tex fbo = plane->texture;
++    pl_fmt layer_fmt = pl_find_fmt(gpu, PL_FMT_FLOAT, 4, 16, 16,
++                                   PL_FMT_CAP_SAMPLEABLE | PL_FMT_CAP_RENDERABLE |
++                                   PL_FMT_CAP_BLENDABLE);
++    const char *why = overlays_sdr_blend_unable(pass, plane);
++    if (!why && !layer_fmt)
++        why = "the GPU has no blendable 16-bit float format";
++    if (why) {
++        if (!rr->ol_sdr_warned)
++            PL_WARN(rr, "Overlays blended in the output's signal: %s", why);
++        rr->ol_sdr_warned = true;
++        return false;
++    }
++
++    // The area the overlays cover, in the plane
++    pl_rect2df box = {0};
++    bool any = false;
++    float white = 1.0f; // the overlays' white, in linear units
++    for (int n = 0; n < target->num_overlays; n++) {
++        struct pl_overlay ol = target->overlays[n];
++        pl_transform2x2 tf;
++        if (!ol.num_parts || !overlay_transform(pass, target->overlays, &ol, tscale, &tf))
++            continue;
++        struct pl_color_space ol_color = ol.color, target_color = target->color;
++        pl_color_space_infer_map(&ol_color, &target_color);
++        if (!pl_color_space_is_hdr(&ol_color))
++            white = fmaxf(white, ol_color.hdr.max_luma / PL_COLOR_SDR_WHITE);
++        for (int i = 0; i < ol.num_parts; i++) {
++            pl_rect2df rc = ol.parts[i].dst;
++            pl_transform2x2_apply_rc(&tf, &rc);
++            pl_rect2df_normalize(&rc);
++            if (!any) {
++                box = rc;
++                any = true;
++            } else {
++                box.x0 = fminf(box.x0, rc.x0);
++                box.y0 = fminf(box.y0, rc.y0);
++                box.x1 = fmaxf(box.x1, rc.x1);
++                box.y1 = fmaxf(box.y1, rc.y1);
++            }
++        }
++    }
++
++    const int fw = fbo->params.w, fh = fbo->params.h;
++    pl_rect2d rc = {
++        .x0 = PL_CLAMP((int) floorf(box.x0), 0, fw),
++        .y0 = PL_CLAMP((int) floorf(box.y0), 0, fh),
++        .x1 = PL_CLAMP((int) ceilf(box.x1), 0, fw),
++        .y1 = PL_CLAMP((int) ceilf(box.y1), 0, fh),
++    };
++    if (!any || rc.x1 <= rc.x0 || rc.y1 <= rc.y0)
++        return true; // nothing on the plane
++
++    bool ok = pl_tex_recreate(gpu, &rr->ol_under, pl_tex_params(
++        .w          = fw,
++        .h          = fh,
++        .format     = fbo->params.format,
++        .sampleable = true,
++        .blit_dst   = true,
++        .debug_tag  = PL_DEBUG_TAG,
++    ));
++    ok = ok && pl_tex_recreate(gpu, &rr->ol_layer, pl_tex_params(
++        .w          = fw,
++        .h          = fh,
++        .format     = layer_fmt,
++        .sampleable = true,
++        .renderable = true,
++        .debug_tag  = PL_DEBUG_TAG,
++    ));
++    if (!ok) {
++        PL_ERR(rr, "Failed creating the textures for blending overlays");
++        rr->errors |= PL_RENDER_ERR_OVERLAY;
++        return true;
++    }
++
++    const pl_rect3d rc3 = { rc.x0, rc.y0, 0, rc.x1, rc.y1, 1 };
++    pl_tex_blit(gpu, pl_tex_blit_params(
++        .src    = fbo,
++        .dst    = rr->ol_under,
++        .src_rc = rc3,
++        .dst_rc = rc3,
++    ));
++
++    // The layer: cleared over the area, then the overlays, premultiplied
++    pl_shader sh = pl_dispatch_begin(rr->dp);
++    sh_describe(sh, "overlay layer clear");
++    sh->output = PL_SHADER_SIG_COLOR;
++    GLSL("vec4 color = vec4(0.0); \n");
++    ok = pl_dispatch_finish(rr->dp, pl_dispatch_params(
++        .shader = &sh,
++        .target = rr->ol_layer,
++        .rect   = rc,
++    ));
++    if (!ok) {
++        PL_ERR(rr, "Failed clearing the overlay layer");
++        rr->errors |= PL_RENDER_ERR_OVERLAY;
++        return true;
++    }
++
++    struct pl_color_space layer_color = target->color;
++    layer_color.transfer = PL_COLOR_TRC_LINEAR;
++    const struct pl_color_repr layer_repr = {
++        .sys    = PL_COLOR_SYSTEM_RGB,
++        .levels = PL_COLOR_LEVELS_FULL,
++        .alpha  = PL_ALPHA_PREMULTIPLIED,
++    };
++    draw_overlays(pass, rr->ol_layer, 4, NULL, target->overlays,
++                  target->num_overlays, layer_color, layer_repr, tscale, white);
++    if (rr->errors & PL_RENDER_ERR_OVERLAY)
++        return true; // draw_overlays said why
++
++    // The picture under the layer, decoded to linear light, blended with it in
++    // gamma 2.2 relative to the overlays' white, and encoded again; where the
++    // layer is empty, the picture as it was
++    const pl_rect2df rcf = { rc.x0, rc.y0, rc.x1, rc.y1 };
++    sh = pl_dispatch_begin_ex(rr->dp, true); // a subpass follows: unique names
++    sh_describe(sh, "overlays (SDR blend)");
++    pl_shader_sample_direct(sh, pl_sample_src( .tex = rr->ol_under, .rect = rcf ));
++    pl_shader lsh = pl_dispatch_begin_ex(rr->dp, true);
++    pl_shader_sample_direct(lsh, pl_sample_src( .tex = rr->ol_layer, .rect = rcf ));
++    ident_t layer = sh_subpass(sh, lsh);
++    pl_dispatch_abort(rr->dp, &lsh);
++    if (!layer) {
++        PL_ERR(rr, "Failed sampling the overlay layer");
++        pl_dispatch_abort(rr->dp, &sh);
++        rr->errors |= PL_RENDER_ERR_OVERLAY;
++        return true;
++    }
++
++    GLSL("vec4 under_raw = color; \n"
++         "vec4 layer = "$"(); \n", layer);
++    struct pl_color_repr repr = target->repr;
++    repr.alpha = PL_ALPHA_NONE;
++    pl_shader_decode_color(sh, &repr, NULL);
++    pl_shader_linearize(sh, &target->color);
++    GLSL("if (layer.a > 0.0) { \n"
++         "    vec3 g = pow(max(color.rgb * "$", 0.0), vec3(1.0 / 2.2)); \n"
++         "    g = layer.rgb + (1.0 - layer.a) * g; \n"
++         "    color.rgb = pow(max(g, 0.0), vec3(2.2)) * "$"; \n"
++         "} \n", SH_FLOAT(1.0f / white), SH_FLOAT(white));
++    pl_shader_delinearize(sh, &target->color);
++    struct pl_color_repr enc = target->repr;
++    enc.alpha = PL_ALPHA_NONE;
++    pl_shader_encode_color(sh, &enc);
++    GLSL("color = layer.a > 0.0 ? vec4(clamp(color.rgb, 0.0, 1.0), under_raw.a) \n"
++         "                      : under_raw; \n");
++    ok = pl_dispatch_finish(rr->dp, pl_dispatch_params(
++        .shader = &sh,
++        .target = fbo,
++        .rect   = rc,
++    ));
++    if (!ok) {
++        PL_ERR(rr, "Failed blending overlays");
++        rr->errors |= PL_RENDER_ERR_OVERLAY;
++    }
++    return true;
++}
++
+ static bool pass_output_target(struct pass_state *pass)
+ {
+     const struct pl_render_params *params = pass->params;
+@@ -3291,13 +3520,15 @@
+             draw_overlays(pass, plane->texture, plane->components,
+                           plane->component_mapping, image->overlays,
+                           image->num_overlays, target->color, target->repr,
+-                          &tscale);
++                          &tscale, 0.0f);
+         }
+ 
+-        draw_overlays(pass, plane->texture, plane->components,
+-                      plane->component_mapping, target->overlays,
+-                      target->num_overlays, target->color, target->repr,
+-                      &tscale);
++        if (!draw_overlays_sdr(pass, plane, &tscale)) {
++            draw_overlays(pass, plane->texture, plane->components,
++                          plane->component_mapping, target->overlays,
++                          target->num_overlays, target->color, target->repr,
++                          &tscale, 0.0f);
++        }
+     }
+ 
+     *img = (struct img) {0};
+@@ -3805,7 +4036,7 @@
+         draw_overlays(&pass, plane->texture, plane->components,
+                       plane->component_mapping, target->overlays,
+                       target->num_overlays, target->color, target->repr,
+-                      &tscale);
++                      &tscale, 0.0f);
+     }
+ 
+ done:
+@@ -4281,7 +4512,7 @@
+                           inter_pass.image.num_overlays,
+                           inter_pass.img.color,
+                           inter_pass.img.repr,
+-                          &shift);
++                          &shift, 0.0f);
+ 
+             f->params_hash = par_info.hash;
+             f->crop = img->crop;
+--- a/docs/options.md
++++ b/docs/options.md
+@@ -1000,6 +1000,17 @@
+ capabilities (else a warning says the stages stay as they are). Defaults to
+ `no`.
+ 
++### `overlays_sdr_blend=<yes|no>`
++
++On a PQ output, blend the output's overlays (such as subtitles drawn at the
++output's size) with the picture under them as an SDR output would: in gamma
++2.2 relative to the overlays' white, instead of in the PQ signal. Their
++see-through and soft-edged parts then look as they do on an SDR output; where
++an overlay is opaque, or there is none, the picture is the same. Needs a
++single-plane RGB output that can be copied, without an ICC profile or
++blending onto the output; elsewhere the overlays are blended as usual and a
++warning says why. Defaults to `no`.
++
+ ### `dynamic_constants=<yes|no>`
+ 
+ If this is enabled, all shaders will be generated as "dynamic" shaders, with

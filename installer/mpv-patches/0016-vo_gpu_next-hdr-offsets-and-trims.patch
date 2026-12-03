@@ -1,0 +1,81 @@
+diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
+index 753f1f5869..aefcdc72fe 100644
+--- a/DOCS/man/options.rst
++++ b/DOCS/man/options.rst
+@@ -7939,6 +7939,16 @@ them.
+     aggressive, up to the limit of the high threshold (at which point the
+     filter becomes instant).
+ 
++``--hdr-offsets=<yes|no>``, ``--hdr-trims=<yes|no>``
++    Dolby Vision's offsets to the dynamic peak and average (L3) and its trims
++    per target display (L2), applied by libplacebo's own rule on its own tone
++    curve, not by Dolby's display management (default: no). The trims are
++    blended for the output's peak (100 nits for an SDR output) between the two
++    nearest targets, and towards no trim at the source's mastering peak; a
++    title with trims for the output is tone mapped even where a frame's range
++    fits the display. Not applied to frames whose peak is detected (no L1
++    average). Only with ``--vo=gpu-next``.
++
+ ``--hdr-contrast-recovery=<0.0..2.0>``, ``--hdr-contrast-smoothness=<1.0..100.0>``
+     Enables the HDR contrast recovery algorithm, which is to designed to
+     enhance contrast of HDR video after tone mapping. The strength (default:
+diff --git a/video/mp_image.c b/video/mp_image.c
+index 5eee406aca..62a0809774 100644
+--- a/video/mp_image.c
++++ b/video/mp_image.c
+@@ -926,6 +926,11 @@ void mp_image_params_restore_dovi_mapping(struct mp_image_params *params)
+         params->color.hdr = (struct pl_hdr_metadata){0};
+     if (params->transfer_orig != PL_COLOR_TRC_PQ)
+         params->color.hdr.max_pq_y = params->color.hdr.avg_pq_y = 0;
++#ifdef PL_HAVE_HDR_TRIMS
++    // Dolby Vision off: its offsets and trims too (L1's values stay, as before)
++    params->color.hdr.max_pq_offset = params->color.hdr.avg_pq_offset = 0;
++    params->color.hdr.num_trims = 0;
++#endif
+ }
+ 
+ // Set most image parameters, but not image format or size.
+diff --git a/video/out/gpu/video.c b/video/out/gpu/video.c
+index 11c4f2a4a6..69d14b6401 100644
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -499,6 +499,8 @@ const struct m_sub_options gl_video_conf = {
+             M_RANGE(0, 2.0)},
+         {"hdr-contrast-smoothness", OPT_FLOAT(tone_map.contrast_smoothness),
+             M_RANGE(1.0, 100.0)},
++        {"hdr-offsets", OPT_BOOL(tone_map.hdr_offsets)},
++        {"hdr-trims", OPT_BOOL(tone_map.hdr_trims)},
+         {"opengl-pbo", OPT_BOOL(pbo)},
+         {"scale", OPT_CHOICE_C(scaler[SCALER_SCALE].kernel.function, scale_filters)},
+         SCALER_OPTS("scale",  SCALER_SCALE),
+diff --git a/video/out/gpu/video.h b/video/out/gpu/video.h
+index d6ead08607..b6eed1bb37 100644
+--- a/video/out/gpu/video.h
++++ b/video/out/gpu/video.h
+@@ -126,6 +126,8 @@ struct gl_tone_map_opts {
+     float peak_percentile;
+     float contrast_recovery;
+     float contrast_smoothness;
++    bool hdr_offsets;
++    bool hdr_trims;
+     int gamut_mode;
+     bool visualize;
+ };
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+index 8c9d37ac4a..644625c67a 100644
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -3493,6 +3493,13 @@ AV_NOWARN_DEPRECATED(
+     pars->color_map_params.contrast_recovery = opts->tone_map.contrast_recovery;
+     pars->color_map_params.visualize_lut = opts->tone_map.visualize;
+     pars->color_map_params.contrast_smoothness = opts->tone_map.contrast_smoothness;
++#ifdef PL_HAVE_HDR_TRIMS
++    pars->color_map_params.hdr_offsets = opts->tone_map.hdr_offsets;
++    pars->color_map_params.hdr_trims = opts->tone_map.hdr_trims;
++#else
++    if (opts->tone_map.hdr_offsets || opts->tone_map.hdr_trims)
++        MP_WARN(p, "--hdr-offsets and --hdr-trims need a libplacebo with them: off\n");
++#endif
+     pars->color_map_params.gamut_mapping = gamut_modes[opts->tone_map.gamut_mode];
+ 
+     pars->params.dither_params = NULL;

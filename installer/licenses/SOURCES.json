@@ -1,0 +1,57 @@
+{
+  "about": "Third-party licence texts the installer ships in Licenses/, byte for byte as downloaded from url and never edited (scripts/build_installer.py, docs/dev/third-party.md). path: where a file lives when it is not in this folder. made: a text a script makes from pinned sources, never edited by hand: script, the sources it reads, SHA-256. originals: a download kept here, byte for byte, that a made text is made from and that Licenses/ does not carry (the source archives hold it with the rest of the tree): url, SHA-256, the text it makes.",
+  "files": {
+    "mpv-Copyright.txt": {
+      "url": "https://raw.githubusercontent.com/mpv-player/mpv/e470f8986e/Copyright",
+      "sha256": "bfe9ee4cceabcb8ecbfadf208d04156f73d801e6a57369a5606bb8341e204a23"
+    },
+    "mpv-GPLv2.txt": {
+      "url": "https://raw.githubusercontent.com/mpv-player/mpv/e470f8986e/LICENSE.GPL",
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+    },
+    "mpv-LGPLv2.1.txt": {
+      "url": "https://raw.githubusercontent.com/mpv-player/mpv/e470f8986e/LICENSE.LGPL",
+      "sha256": "72b672113d642cbb8ef5dcc76938db801983c56e50b1400ab930f1a64d6dc8d9"
+    },
+    "PyInstaller-COPYING.txt": {
+      "url": "https://raw.githubusercontent.com/pyinstaller/pyinstaller/v6.22.3/COPYING.txt",
+      "sha256": "0598064c7d2718e38d7914a7d08343b2fa008e3bea9ebba2aa7a6ffa5900dd64"
+    },
+    "Python-Doc-license.rst": {
+      "url": "https://raw.githubusercontent.com/python/cpython/v3.12.10/Doc/license.rst",
+      "sha256": "341832873fd316a37927e79385093fbbfd40a467428480835fe435a80cadf4e5"
+    },
+    "Qt-LGPL-3.0-only.txt": {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/v6.11.2/LICENSES/LGPL-3.0-only.txt",
+      "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"
+    },
+    "Apache-2.0.txt": {
+      "url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "MaterialDesignIcons-LICENSE.txt": {
+      "url": "https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/v6.9.96/LICENSE",
+      "sha256": "3bae6305bcaa6d10219b999f65c342034c2d40b1c0e8567fa08605e73ccba829",
+      "path": "edge-extension/icons/LICENSE.txt"
+    }
+  },
+  "made": {
+    "Qt-third-party.txt": {
+      "script": "scripts/qt_third_party.py",
+      "from": "the qt_attribution.json files and licence texts of the Qt archives installer/offer-sources.json names (qtbase, qtimageformats, qtsvg, pyside-setup)",
+      "sha256": "ad9f57d3edb37f75ce0badef63e3d0b0e67dde8b94880890fc646f6146bf767a"
+    },
+    "Microsoft-VC-Runtime-2015-2022-License.txt": {
+      "script": "scripts/microsoft_runtime_terms.py",
+      "from": "installer/licenses/Visual-C-Runtime-2015-2022-License-1.docx (originals)",
+      "sha256": "c7ad2b5c9b8e32b120a6a1d6476785a860ac01b6ae7ccec316d1c5b25529570d"
+    }
+  },
+  "originals": {
+    "Visual-C-Runtime-2015-2022-License-1.docx": {
+      "url": "https://visualstudio.microsoft.com/wp-content/uploads/2021/09/Visual-C-Runtime-2015-2022-License-1.docx",
+      "sha256": "f1e3d56ceb2ad68aae0711b910375009e651ac5530fa0760f0dea6e81e54fae1",
+      "makes": "Microsoft-VC-Runtime-2015-2022-License.txt"
+    }
+  }
+}

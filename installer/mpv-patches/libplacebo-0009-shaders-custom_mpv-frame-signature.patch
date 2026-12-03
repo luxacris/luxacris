@@ -1,0 +1,163 @@
+--- a/src/include/libplacebo/shaders/custom.h
++++ b/src/include/libplacebo/shaders/custom.h
+@@ -229,6 +229,12 @@
+     // supplies it only when `pl_render_params.compact_hook_fbos` is set. The
+     // texture's lifetime and usage are as for `get_tex`.
+     pl_tex (*get_tex_ex)(void *priv, int width, int height, int components);
++
++    // The signature of the frame being rendered: its `pl_frame_mix`
++    // signature in `pl_render_image_mix` (the nearest frame's for the stages
++    // after frame mixing), else 0. Lets a hook tell a new frame from the same
++    // frame rendered again (a redraw, or a re-render after an option change).
++    uint64_t signature;
+ };
+ 
+ struct pl_hook_res {
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -64,6 +64,10 @@
+     // List containing signatures of disabled hooks
+     PL_ARRAY(uint64_t) disabled_hooks;
+ 
++    // The frame signature `pl_render_image` hands to hooks, when the frame
++    // mixer falls back to it
++    uint64_t fallback_signature;
++
+     // Shader resource objects and intermediate textures (FBOs)
+     pl_shader_obj tone_map_state;
+     pl_shader_obj dither_state;
+@@ -375,6 +379,9 @@
+     enum plane_type src_type[4];
+     int src_ref, dst_ref; // index into `planes`
+ 
++    // The signature of the frame being rendered (`pl_hook_params.signature`)
++    uint64_t signature;
++
+     // Metadata for `rr->fbos`
+     pl_fmt fbofmt[5];
+     pl_fmt fbofmt32[5]; // 32-bit float, for `output_fbos_float32`
+@@ -1135,6 +1142,7 @@
+             .components = img->comps,
+             .src_rect = pass->ref_rect,
+             .dst_rect = pass->dst_rect,
++            .signature = pass->signature,
+         };
+ 
+         // TODO: Add some sort of `test` API function to the hooks that allows
+@@ -3703,7 +3711,9 @@
+         .image = *pimage,
+         .target = *ptarget,
+         .info.stage = PL_RENDER_STAGE_FRAME,
++        .signature = rr->fallback_signature,
+     };
++    rr->fallback_signature = 0;
+ 
+     if (!pass_init(&pass, true))
+         return false;
+@@ -3884,12 +3894,19 @@
+         require(images->timestamps[i] <= images->timestamps[i+1]);
+ 
+     const struct pl_frame *refimg = pl_frame_mix_nearest(images);
++    uint64_t ref_signature = 0;
++    for (int i = 0; i < images->num_frames; i++) {
++        if (images->frames[i] == refimg)
++            ref_signature = images->signatures[i];
++    }
++
+     struct pass_state pass = {
+         .rr = rr,
+         .params = params,
+         .image = *refimg,
+         .target = *ptarget,
+         .info.stage = PL_RENDER_STAGE_BLEND,
++        .signature = ref_signature,
+     };
+ 
+     if (rr->errors & PL_RENDER_ERR_FRAME_MIXING)
+@@ -4086,6 +4103,7 @@
+                 .target = *ptarget,
+                 .info.stage = PL_RENDER_STAGE_FRAME,
+                 .acquired = pass.acquired,
++                .signature = sig,
+             };
+ 
+             // Render a single frame up to `pass_output_target`
+@@ -4279,6 +4297,7 @@
+ 
+ fallback:
+     pass_uninit(&pass);
++    rr->fallback_signature = ref_signature;
+     return pl_render_image(rr, refimg, ptarget, params);
+ 
+ error: // for parameter validation failures
+--- a/src/shaders/custom_mpv.c
++++ b/src/shaders/custom_mpv.c
+@@ -1367,6 +1367,15 @@
+             .dynamic = true,
+         }));
+ 
++        // The low 32 bits of the frame's signature (pl_hook_params): the same
++        // value each time the same frame is rendered again
++        unsigned frame_signature = (uint32_t) params->signature;
++        GLSLH("#define frame_signature "$" \n", sh_var(sh, (struct pl_shader_var) {
++            .var = pl_var_uint("frame_signature"),
++            .data = &frame_signature,
++            .dynamic = true,
++        }));
++
+         float random = prng_step(p->prng_state);
+         GLSLH("#define random "$" \n", sh_var(sh, (struct pl_shader_var) {
+             .var = pl_var_float("random"),
+--- a/docs/custom-shaders.md
++++ b/docs/custom-shaders.md
+@@ -71,6 +71,10 @@
+   stage.
+ * `float random`: A pseudo-random float uniformly distributed in the range
+   `[0,1)`.
++* `uint frame_signature`: The low 32 bits of the signature of the frame being
++  rendered (`pl_hook_params.signature`). It differs between two frames and
++  stays the same when a frame is rendered again (a redraw, or a cached frame
++  re-rendered); 0 when the API user gives no signature.
+ * `vec2 input_size`: The nominal size (in pixels) of the original input image.
+ * `vec2 target_size`: The nominal size (in pixels) of the output rectangle.
+ * `vec2 tex_offset`: The nominal offset (in pixels), of the original input crop.
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -756,6 +756,17 @@
+                             const struct pl_frame *target,
+                             const struct pl_render_params *params);
+ 
++// Like `pl_render_image`, with the frame's signature, as `pl_render_image_mix`
++// takes it from `pl_frame_mix.signatures`: the hooks get it as
++// `pl_hook_params.signature`, so a frame rendered again on its own (a
++// screenshot of a frame of the mix) is the same frame to them. With
++// `pl_render_image` they get 0.
++#define PL_HAVE_RENDER_IMAGE_SIGNED 1
++PL_API bool pl_render_image_signed(pl_renderer rr, const struct pl_frame *image,
++                                   const struct pl_frame *target,
++                                   const struct pl_render_params *params,
++                                   uint64_t signature);
++
+ // Flushes the internal state of this renderer. This is normally not needed,
+ // even if the image parameters, colorspace or target configuration change,
+ // since libplacebo will internally detect such circumstances and recreate
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -3716,6 +3716,17 @@
+     return true;
+ }
+ 
++bool pl_render_image_signed(pl_renderer rr, const struct pl_frame *image,
++                            const struct pl_frame *target,
++                            const struct pl_render_params *params,
++                            uint64_t signature)
++{
++    rr->fallback_signature = signature;
++    bool ok = pl_render_image(rr, image, target, params);
++    rr->fallback_signature = 0; // also where no image was rendered
++    return ok;
++}
++
+ bool pl_render_image(pl_renderer rr, const struct pl_frame *pimage,
+                      const struct pl_frame *ptarget,
+                      const struct pl_render_params *params)

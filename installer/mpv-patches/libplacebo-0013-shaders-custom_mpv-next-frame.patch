@@ -1,0 +1,419 @@
+--- a/src/include/libplacebo/shaders/custom.h
++++ b/src/include/libplacebo/shaders/custom.h
+@@ -235,6 +235,15 @@
+     // after frame mixing), else 0. Lets a hook tell a new frame from the same
+     // frame rendered again (a redraw, or a re-render after an option change).
+     uint64_t signature;
++
++    // For the plane input stages (`PL_HOOK_*_INPUT`), when a hook asks for it
++    // (`pl_hook.next_frame`): the same plane of the next frame (the image's
++    // `pl_frame.next`, progressive video only), as decoded and prepared for
++    // the hooks as this one (planes merged as this one's), else NULL (no next
++    // frame known, interlaced video, or planes of another size). Not
++    // debanded, nor with film grain. Valid for the duration of the hook call
++    // as `tex` is.
++    pl_tex next_tex;
+ };
+ 
+ struct pl_hook_res {
+@@ -336,8 +345,16 @@
+     // All hooks with the same signature will be disabled, should they fail to
+     // execute during run-time.
+     uint64_t signature;
++
++    // The hook reads the next frame's planes (`pl_hook_params.next_tex`): the
++    // renderer then acquires the image's `pl_frame.next` beside it.
++    bool next_frame;
+ };
+ 
++// `pl_hook.next_frame`, `pl_hook_params.next_tex` and
++// `pl_queue_params.link_next` exist
++#define PL_HAVE_HOOK_NEXT_FRAME 1
++
+ // Compatibility layer with `mpv` user shaders. See the mpv man page for more
+ // information on the format. Will return `NULL` if the shader fails parsing.
+ //
+--- a/src/include/libplacebo/utils/frame_queue.h
++++ b/src/include/libplacebo/utils/frame_queue.h
+@@ -185,6 +185,12 @@
+     enum pl_queue_status (*get_frame)(struct pl_source_frame *out_frame,
+                                       const struct pl_queue_params *params);
+     void *priv;
++
++    // Also map, for each progressive frame returned, the frame after it in the
++    // queue (where there is one) and point its `pl_frame.next` at it, as for
++    // interlaced frames, so hooks can read the next frame
++    // (`pl_hook.next_frame`). Does not change the frames' signatures.
++    bool link_next;
+ };
+ 
+ #define PL_QUEUE_DEFAULTS               \
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -382,6 +382,11 @@
+     // The signature of the frame being rendered (`pl_hook_params.signature`)
+     uint64_t signature;
+ 
++    // A hook reads the next frame (`pl_hook.next_frame`), and the next frame's
++    // texture of the plane being hooked (`pl_hook_params.next_tex`)
++    bool want_next;
++    pl_tex next_tex;
++
+     // Metadata for `rr->fbos`
+     pl_fmt fbofmt[5];
+     pl_fmt fbofmt32[5]; // 32-bit float, for `output_fbos_float32`
+@@ -1143,6 +1148,7 @@
+             .src_rect = pass->ref_rect,
+             .dst_rect = pass->dst_rect,
+             .signature = pass->signature,
++            .next_tex = pass->next_tex,
+         };
+ 
+         // TODO: Add some sort of `test` API function to the hooks that allows
+@@ -1335,8 +1341,76 @@
+     struct img img; // for per-plane shaders
+     pl_fmt fmt; // per-plane format after merge
+     float plane_w, plane_h; // logical plane dimensions
++
++    // The components merged into this plane: color[dst] = plane src_plane's
++    // component src (for the next frame's planes, `plane_next_tex`)
++    int num_merged;
++    struct { int src_plane, src, dst; } merged[4];
+ };
+ 
++// The next frame's texture of plane `idx`, prepared for the plane's hooks as
++// this frame's is (merged alike), or NULL: no hook reads it, no next frame,
++// another plane layout or size, or an integer format
++static pl_tex plane_next_tex(struct pass_state *pass, int idx,
++                             const struct plane_state *st)
++{
++    const struct pl_frame *image = &pass->image, *next = image->next;
++    if (!pass->want_next || !next || image->field != PL_FIELD_NONE ||
++        next->num_planes != image->num_planes)
++        return NULL;
++
++    for (int i = 0; i < image->num_planes; i++) {
++        pl_tex cur = image->planes[i].texture, nt = next->planes[i].texture;
++        if (!cur || !nt || nt->params.w != cur->params.w ||
++            nt->params.h != cur->params.h ||
++            nt->params.format != cur->params.format ||
++            nt->params.format->type == PL_FMT_UINT || !nt->params.sampleable)
++            return NULL;
++    }
++
++    pl_tex tex = next->planes[idx].texture;
++    if (!st->num_merged)
++        return tex;
++
++    pl_renderer rr = pass->rr;
++    pl_shader sh = pl_dispatch_begin_ex(rr->dp, true);
++    pl_shader_sample_direct(sh, pl_sample_src( .tex = tex ));
++    sh_describe(sh, "merging next frame's planes");
++    for (int m = 0; m < st->num_merged; m++) {
++        if (m && st->merged[m].src_plane == st->merged[m - 1].src_plane)
++            continue; // the same plane's components, below
++        pl_shader psh = pl_dispatch_begin_ex(rr->dp, true);
++        pl_shader_sample_direct(psh, pl_sample_src(
++            .tex = next->planes[st->merged[m].src_plane].texture,
++        ));
++        ident_t sub = sh_subpass(sh, psh);
++        pl_dispatch_abort(rr->dp, &psh);
++        if (!sub) {
++            pl_dispatch_abort(rr->dp, &sh);
++            return NULL;
++        }
++        GLSL("{                 \n"
++             "vec4 tmp = "$"(); \n", sub);
++        for (int c = m; c < st->num_merged; c++) {
++            if (st->merged[c].src_plane != st->merged[m].src_plane)
++                break;
++            GLSL("color[%d] = tmp[%d]; \n", st->merged[c].dst, st->merged[c].src);
++        }
++        GLSL("} \n");
++    }
++
++    struct img img = {
++        .sh     = sh,
++        .w      = tex->params.w,
++        .h      = tex->params.h,
++        .fmt    = st->fmt,
++        .comps  = st->plane.components,
++        .repr   = st->img.repr,
++        .color  = st->img.color,
++    };
++    return img_tex(pass, &img);
++}
++
+ static const char *plane_type_names[] = {
+     [PLANE_INVALID] = "invalid",
+     [PLANE_ALPHA]   = "alpha",
+@@ -1866,6 +1940,10 @@
+                 int ic = sti->img.comps++;
+                 pl_assert(ic < 4);
+                 GLSL("color[%d] = tmp[%d]; \n", ic, jc);
++                pl_assert(sti->num_merged < PL_ARRAY_SIZE(sti->merged));
++                sti->merged[sti->num_merged].src_plane = j;
++                sti->merged[sti->num_merged].src = jc;
++                sti->merged[sti->num_merged++].dst = ic;
+                 sti->plane.components = sti->img.comps;
+                 comp_map[fmt->sample_order[ic]] = map;
+             }
+@@ -1969,7 +2047,10 @@
+             log_plane_info(rr, st);
+         }
+ 
+-        if (pass_hook(pass, &st->img, plane_hook_stages[st->type])) {
++        pass->next_tex = plane_next_tex(pass, i, st);
++        bool hooked = pass_hook(pass, &st->img, plane_hook_stages[st->type]);
++        pass->next_tex = NULL;
++        if (hooked) {
+             st->plane.texture = st->img.tex;
+             st->plane_w = st->img.w;
+             st->plane_h = st->img.h;
+@@ -3605,11 +3686,27 @@
+             if (!acquire_frame(pass, &pass->prev, &pass->acquired.prev))
+                 goto error;
+         }
++        // Hooks that read the next frame's planes (progressive video)
++        pass->want_next = false;
++        for (int i = 0; i < params->num_hooks; i++)
++            pass->want_next |= params->hooks[i]->next_frame;
++        pass->want_next &= image->field == PL_FIELD_NONE;
++
+         if (image->next && needs_refs) {
+             pass->next = *image->next;
+             image->next = &pass->next;
+             if (!acquire_frame(pass, &pass->next, &pass->acquired.next))
+                 goto error;
++        } else if (image->next && pass->want_next) {
++            // Without it the hooks get no next frame; the image still renders
++            pass->next = *image->next;
++            image->next = &pass->next;
++            if (!acquire_frame(pass, &pass->next, &pass->acquired.next)) {
++                PL_WARN(pass->rr, "Failed acquiring the next frame for hooks");
++                image->next = NULL;
++            }
++        } else if (image->field == PL_FIELD_NONE) {
++            image->next = NULL; // not used: never handed out unacquired
+         }
+         if (image->enhancement_layer) {
+             bool acquire_el = false;
+--- a/src/shaders/custom_mpv.c
++++ b/src/shaders/custom_mpv.c
+@@ -944,8 +944,31 @@
+     struct pl_color_repr repr;
+     struct pl_color_space color;
+     int comps;
++
++    // A next frame's plane (`NEXT_<plane>`): bound with `<name>_valid`, 0
++    // when `tex` is only a stand-in (no next frame)
++    bool is_next, next_valid;
++};
++
++// The plane input stages whose next frame's plane a shader may bind, as
++// `NEXT_<stage>`
++static const struct { const char *stage, *next; enum pl_hook_stage pl; } next_planes[] = {
++    { "RGB",    "NEXT_RGB",    PL_HOOK_RGB_INPUT    },
++    { "LUMA",   "NEXT_LUMA",   PL_HOOK_LUMA_INPUT   },
++    { "CHROMA", "NEXT_CHROMA", PL_HOOK_CHROMA_INPUT },
++    { "ALPHA",  "NEXT_ALPHA",  PL_HOOK_ALPHA_INPUT  },
++    { "XYZ",    "NEXT_XYZ",    PL_HOOK_XYZ_INPUT    },
+ };
+ 
++static enum pl_hook_stage next_plane_stage(pl_str name)
++{
++    for (int i = 0; i < PL_ARRAY_SIZE(next_planes); i++) {
++        if (pl_str_equals0(name, next_planes[i].next))
++            return next_planes[i].pl;
++    }
++    return 0;
++}
++
+ struct hook_priv {
+     pl_log log;
+     pl_gpu gpu;
+@@ -968,6 +991,11 @@
+ 
+     // Outputs kept across frames (`//!PERSIST`), one per name
+     PL_ARRAY(struct persist_tex) persist;
++
++    // The plane stages whose next frame's plane is bound (`NEXT_<plane>`),
++    // and the 1x1 zero texture bound in its place when there is none
++    enum pl_hook_stage next_stages;
++    pl_tex next_stand_in;
+ };
+ 
+ // A pass's output kept across frames: the outputs for the two newest frames
+@@ -1358,6 +1386,42 @@
+         save_pass_tex(p, ctx.hooked);
+     }
+ 
++    // The next frame's plane, or a zero stand-in (never the hooked texture: a
++    // pass may not bind one texture twice)
++    if (p->next_stages & params->stage) {
++        struct pass_tex next = ctx.hooked;
++        for (int i = 0; i < PL_ARRAY_SIZE(next_planes); i++) {
++            if (next_planes[i].pl == params->stage)
++                next.name = pl_str0(next_planes[i].next);
++        }
++        next.is_next = true;
++        next.next_valid = params->next_tex;
++        if (params->next_tex) {
++            next.tex = params->next_tex;
++        } else {
++            if (!p->next_stand_in) {
++                pl_fmt fmt = pl_find_fmt(p->gpu, PL_FMT_UNORM, 4, 8, 8,
++                                         PL_FMT_CAP_SAMPLEABLE);
++                static const uint8_t zero[4] = {0};
++                p->next_stand_in = fmt ? pl_tex_create(p->gpu, pl_tex_params(
++                    .w              = 1,
++                    .h              = 1,
++                    .format         = fmt,
++                    .sampleable     = true,
++                    .initial_data   = zero,
++                    .debug_tag      = PL_DEBUG_TAG,
++                )) : NULL;
++            }
++            if (!p->next_stand_in) {
++                PL_ERR(p, "Failed creating the stand-in for the next frame");
++                goto error;
++            }
++            next.tex = p->next_stand_in;
++            next.rect = (pl_rect2df) { 0, 0, 1, 1 };
++        }
++        save_pass_tex(p, next);
++    }
++
+     for (int n = 0; n < p->hook_passes.num; n++) {
+         const struct hook_pass *pass = &p->hook_passes.elem[n];
+         if (!(pass->exec_stages & params->stage))
+@@ -1446,6 +1510,15 @@
+                     {
+                         goto error;
+                     }
++                    if (ptex->is_next) {
++                        int valid = ptex->next_valid;
++                        GLSLH("#define %.*s_valid "$" \n", PL_STR_FMT(texname),
++                              sh_var(sh, (struct pl_shader_var) {
++                                  .var = pl_var_int("next_valid"),
++                                  .data = &valid,
++                                  .dynamic = true,
++                        }));
++                    }
+                     goto next_bind;
+                 }
+             }
+@@ -1897,6 +1970,7 @@
+             p->save_stages |= mp_stage_to_pl(h.bind_tex[i]);
+             if (pl_str_equals0(h.bind_tex[i], "HOOKED"))
+                 p->save_stages |= pass.exec_stages;
++            p->next_stages |= next_plane_stage(h.bind_tex[i]);
+         }
+ 
+         // As an extra precaution, this avoids errors when trying to run
+@@ -1926,7 +2000,8 @@
+ 
+     // We need to hook on both the exec and save stages, so that we can keep
+     // track of any textures we might need
+-    hook->stages |= p->save_stages;
++    hook->stages |= p->save_stages | p->next_stages;
++    hook->next_frame = p->next_stages;
+     for (int i = 0; i < p->hook_passes.num; i++)
+         hook->stages |= p->hook_passes.elem[i].exec_stages;
+ 
+@@ -1981,6 +2056,7 @@
+         pl_tex_destroy(p->gpu, &p->persist.elem[i].tex[0]);
+         pl_tex_destroy(p->gpu, &p->persist.elem[i].tex[1]);
+     }
++    pl_tex_destroy(p->gpu, &p->next_stand_in);
+ 
+     pl_shader_free(&p->trc_helper);
+     pl_free((void *) hook);
+--- a/src/utils/frame_queue.c
++++ b/src/utils/frame_queue.c
+@@ -38,7 +38,7 @@
+     bool mapped;
+     bool ok;
+ 
+-    // for interlaced frames
++    // for interlaced frames; `next` also for progressive ones (`link_next`)
+     enum pl_field field;
+     struct entry *primary;
+     struct entry *prev, *next;
+@@ -92,6 +92,7 @@
+     int threshold_frames;
+     bool want_frame;
+     bool eof;
++    bool link_next; // `pl_queue_params.link_next` of the current update
+ 
+     // Average vsync/frame fps estimation state
+     struct pool vps, fps;
+@@ -337,6 +338,17 @@
+             if (src->first_field == PL_FIELD_NONE) {
+                 // Progressive
+                 PL_ARRAY_INSERT_AT(p, p->queue, i, entry);
++
++                // Link it to its progressive neighbours (`next` only), for
++                // `link_next`; mapped only when asked for (`map_entry`)
++                struct entry *prev = i > 0 ? p->queue.elem[i - 1] : NULL;
++                struct entry *next = i + 1 < p->queue.num ? p->queue.elem[i + 1] : NULL;
++                if (next && !next->field && !next->primary)
++                    entry->next = entry_ref(next);
++                if (prev && !prev->field && !prev->primary) {
++                    entry_deref(p, &prev->next, true);
++                    prev->next = entry_ref(entry);
++                }
+                 break;
+             } else {
+                 // Interlaced
+@@ -566,13 +578,22 @@
+ static bool map_entry(pl_queue p, struct entry *entry)
+ {
+     bool ok = map_frame(p, entry->primary ? entry->primary : entry);
+-    if (entry->prev)
++    const bool progressive = !entry->field && !entry->primary;
++    if (entry->prev && !progressive)
+         ok &= map_frame(p, entry->prev);
+-    if (entry->next)
++    if (entry->next && !progressive)
+         ok &= map_frame(p, entry->next);
+     if (!ok)
+         return false;
+ 
++    if (progressive) {
++        // The next frame, where asked for and there is one that maps; a
++        // frame that fails to map is no next frame, and this one still shows
++        const struct entry *next = entry->next;
++        bool linked = p->link_next && next && map_frame(p, entry->next);
++        entry->frame.next = linked ? &next->frame : NULL;
++    }
++
+     if (entry->primary)
+         entry->frame = entry->primary->frame;
+ 
+@@ -971,6 +992,7 @@
+     struct pl_queue_params fixed;
+     pl_mutex_lock(&p->lock_strong);
+     pl_mutex_lock(&p->lock_weak);
++    p->link_next = params->link_next;
+     default_estimate(&p->vps, params->vsync_duration);
+ 
+     float delta = params->pts - p->prev_pts;
+--- a/docs/custom-shaders.md
++++ b/docs/custom-shaders.md
+@@ -168,6 +168,15 @@
+ This same directive can also be used to bind buffer blocks (i.e.
+ uniform/storage buffers), as defined by the [`BUFFER` directive](#buffer-name).
+ 
++A pass hooked at a plane's stage (`RGB`, `LUMA`, `CHROMA`, `ALPHA` or `XYZ`)
++can also bind the same plane of the next frame, as `NEXT_<plane>` (e.g.
++`NEXT_LUMA`), prepared as that plane is before its hooks run. With it,
++`NEXT_<plane>_valid` is 1 when the bound texture is the next frame's plane,
++and 0 when there is none (the last frame, a next frame not yet decoded,
++interlaced video, or a next frame of another size or format): the bound
++texture is then a 1x1 texture of zeros. The pass sees the next frame as
++decoded, not as other hooks left it.
++
+ ### `SAVE <texture>`
+ 
+ By default, after execution of a shader stage, the resulting output is

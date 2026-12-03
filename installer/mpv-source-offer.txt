@@ -1,0 +1,44 @@
+Source code offer
+
+This archive holds the mpv build that Lux Acris $version ships, the Lux Acris
+build $mpv_release: mpv at commit $mpv_commit with changes made for this
+player, made in MSYS2 by the scripts in installer\mpv-patches of the source
+of Lux Acris $version, and the libraries beside it (among them FFmpeg, x264,
+x265, libplacebo, libass, FreeType, HarfBuzz and LuaJIT;
+corresponding-source.txt in this archive lists every source file of the
+build). As built it is licensed under the GNU General Public License, version
+3 or later (licenses in this archive). You can get its complete corresponding
+source code as section 6 of the GNU GPL version 3 provides.
+
+1. Source code beside this copy
+
+The complete corresponding source code of this build is published in the
+same release as this archive: LuxAcris-mpv-$mpv_release-Source.zip holds
+every file corresponding-source.txt names, and LuxAcris-Source-$version.zip
+the source code of Lux Acris $version, with the changes made to mpv,
+libplacebo and FFmpeg (installer\mpv-patches) and the scripts that build
+this archive:
+
+  https://github.com/luxacris/luxacris/releases/tag/v$version
+
+2. Written offer
+
+For at least three years after we last distribute this build, and for as long
+as we offer spare parts or customer support for it, we will give anyone who
+has a copy of this archive the complete corresponding source code of the
+software in it that is licensed under the GNU GPL or the GNU LGPL, in
+machine-readable form, either
+
+  a) on a durable physical medium customarily used for software interchange,
+     for a charge no more than our reasonable cost of physically performing
+     this conveying of source, or
+  b) as access to copy it from a network server, at no charge.
+
+To ask for it, write to:
+
+  contact@luxacris.com
+
+and name the build ($mpv_release) and whether you want a physical medium or a
+download.
+
+This offer is made by the Lux Acris authors.

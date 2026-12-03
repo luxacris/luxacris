@@ -1,0 +1,1309 @@
+diff --git a/DOCS/man/input.rst b/DOCS/man/input.rst
+index 04a229a103..8aec01f881 100644
+--- a/DOCS/man/input.rst
++++ b/DOCS/man/input.rst
+@@ -2846,6 +2846,13 @@ Property list
+     the values used by the ``hwdec`` option/property. ``no`` indicates
+     software decoding. If no decoder is loaded, the property is unavailable.
+ 
++``hdr-scene-ahead-state``
++    What ``--hdr-scene-ahead`` does now: ``in use`` (the frames shown take
++    the values measured ahead), ``waiting for a cut`` (at the start and after a
++    seek, until the first cut measured), ``starting`` (the option or one it
++    uses set, and no frame queued since), or ``off: `` and the reason.
++    Unavailable while the option is off or no video plays.
++
+ ``hwdec-interop``
+     This returns the currently loaded hardware decoding/output interop driver.
+     This is known only once the VO has opened (and possibly later). With some
+diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
+index aafc175f1e..5fbe2d1d52 100644
+--- a/DOCS/man/options.rst
++++ b/DOCS/man/options.rst
+@@ -7964,6 +7964,35 @@ them.
+     ``--hdr-compute-peak=no``, or ``--libplacebo-opts=metadata=hdr10``)
+     (default: no). Only with ``--vo=gpu-next``.
+ 
++``--hdr-scene-ahead=<yes|no>``, ``--hdr-scene-ahead-time=<1.0..30.0>``
++    For a PQ video without dynamic metadata of its own (no Dolby Vision, no
++    HDR10+), each scene's peak and average measured ahead of playback and given
++    to the tone mapping with the scene's frames, in place of the peak detection
++    on the frames being shown (default: no; 5.0 seconds ahead). A thread opens
++    the file a second time, decodes it with Direct3D 11 ahead of what is shown
++    (up to this many seconds and 3 more), measures each frame with libplacebo's
++    peak detection (``--hdr-peak-percentile``) on its own device, finds the cuts
++    from the change between small pictures of successive frames, and gives each
++    frame the highest peak and the mean average of its scene's frames from the
++    scene's start to this many seconds after the frame, smoothed within the
++    scene (``--hdr-peak-decay-rate``). The values start at the first cut found
++    and stop at a seek until the next cut. Off, and says why in the log and in
++    ``hdr-scene-ahead-state``, under ``--vo`` other than ``gpu-next``,
++    ``--hdr-compute-peak=no``, backward playback, ``--lavfi-complex``, for a
++    video that is not a file on a local disk, a stream, a timeline (EDL, ordered
++    chapters), a build without Direct3D 11, a video that is not PQ, carries its
++    own dynamic metadata, cannot be decoded with Direct3D 11 or is not 4:2:0 at
++    8 or 10 bits, when decoding ahead cannot keep up with playback, and when the
++    frames' times do not match the measured ones (a filter that retimes them).
++    The values go where the frame's dynamic metadata goes: to the tone mapping
++    where the player maps, and with
++    ``--target-colorspace-hint-mode=source-dynamic`` also into the display's HDR
++    metadata, scene by scene; with ``--target-colorspace-hint-mode=source`` the
++    display maps from the video's static metadata and they change nothing. It
++    decodes on the system's default graphics adapter, which on a PC with two may
++    not be the one the video output uses. It costs a second hardware decode at
++    the video's rate and about half a gigabyte of video memory at 2160p.
++
+ ``--hdr-contrast-recovery=<0.0..2.0>``, ``--hdr-contrast-smoothness=<1.0..100.0>``
+     Enables the HDR contrast recovery algorithm, which is to designed to
+     enhance contrast of HDR video after tone mapping. The strength (default:
+diff --git a/meson.build b/meson.build
+index 8fed718d1a..597030e8bd 100644
+--- a/meson.build
++++ b/meson.build
+@@ -181,6 +181,7 @@ sources = files(
+     'player/screenshot.c',
+     'player/scripting.c',
+     'player/sub.c',
++    'player/scene_ahead.c',
+     'player/video.c',
+ 
+     ## clipboard
+diff --git a/player/command.c b/player/command.c
+index b48a20fde1..173ff59499 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -2436,6 +2436,18 @@ static int mp_property_hwdec_current(void *ctx, struct m_property *prop,
+     return m_property_strdup_ro(action, arg, current);
+ }
+ 
++static int mp_property_scene_ahead_state(void *ctx, struct m_property *prop,
++                                         int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    char *state = scene_ahead_state(mpctx, NULL);
++    if (!state)
++        return M_PROPERTY_UNAVAILABLE;
++    int r = m_property_strdup_ro(action, arg, state);
++    talloc_free(state);
++    return r;
++}
++
+ static int mp_property_hwdec_interop(void *ctx, struct m_property *prop,
+                                      int action, void *arg)
+ {
+@@ -4796,6 +4808,7 @@ static const struct m_property mp_properties_base[] = {
+     {"vid", mp_property_switch_track, .priv = (void *)(const int[]){0, STREAM_VIDEO}},
+     {"hwdec-current", mp_property_hwdec_current},
+     {"hwdec-interop", mp_property_hwdec_interop},
++    {"hdr-scene-ahead-state", mp_property_scene_ahead_state},
+ 
+     {"estimated-frame-count", mp_property_frame_count},
+     {"estimated-frame-number", mp_property_frame_number},
+diff --git a/player/core.h b/player/core.h
+index 2889d352bd..abef7d7fca 100644
+--- a/player/core.h
++++ b/player/core.h
+@@ -333,6 +333,7 @@ typedef struct MPContext {
+     struct ao_chain *ao_chain;
+ 
+     struct vo_chain *vo_chain;
++    struct scene_ahead_ctl *scene_ahead;
+ 
+     struct vo *video_out;
+     // next_frame[0] is the next frame, next_frame[1] the one after that.
+@@ -696,4 +697,10 @@ void uninit_video_out(struct MPContext *mpctx);
+ void uninit_video_chain(struct MPContext *mpctx);
+ double calc_average_frame_duration(struct MPContext *mpctx);
+ 
++// scene_ahead.c
++void scene_ahead_frame(struct MPContext *mpctx, struct mp_image *img);
++void scene_ahead_uninit(struct MPContext *mpctx);
++void scene_ahead_destroy(struct MPContext *mpctx);
++char *scene_ahead_state(struct MPContext *mpctx, void *ta_ctx);
++
+ #endif /* MPLAYER_MP_CORE_H */
+diff --git a/player/main.c b/player/main.c
+index 5cc273c3ed..15f3814ef0 100644
+--- a/player/main.c
++++ b/player/main.c
+@@ -184,6 +184,7 @@ void mp_destroy(struct MPContext *mpctx)
+ 
+     uninit_audio_out(mpctx);
+     uninit_video_out(mpctx);
++    scene_ahead_destroy(mpctx);
+ 
+     // If it's still set here, it's an error.
+     encode_lavc_free(mpctx->encode_lavc_ctx);
+diff --git a/player/scene_ahead.c b/player/scene_ahead.c
+new file mode 100644
+index 0000000000..9073a33f25
+--- /dev/null
++++ b/player/scene_ahead.c
+@@ -0,0 +1,1112 @@
++/*
++ * HDR10 scene data measured ahead (--hdr-scene-ahead).
++ *
++ * A thread opens the playing file a second time, decodes the played video
++ * track ahead of playback on a Direct3D 11 decoder of its own, and measures
++ * each frame with libplacebo's own peak detection on that device (every
++ * pixel, the player's percentile), plus a 64x36 picture for finding cuts.
++ * Each frame gets its scene's values: over [scene start, min(scene end,
++ * frame + hdr-scene-ahead-time)], the peak the highest frame's, the average
++ * the frames' mean, smoothed within the scene as libplacebo smooths its
++ * detected values (hdr-peak-decay-rate) starting at the scene's own value.
++ * The player attaches them to the frames it hands the VO, in the fields
++ * Dolby Vision's L1 fills (max_pq_y, avg_pq_y); libplacebo then skips its own
++ * detection for that frame and maps it from them. Values start only at a
++ * cut; a frame without a value (after a seek until the next cut the thread
++ * saw whole, a thread fallen behind) gets libplacebo's own detection.
++ *
++ * This file is part of mpv.
++ *
++ * mpv is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * mpv is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include <math.h>
++#include <string.h>
++
++#include "config.h"
++
++#include "common/common.h"
++#include "common/global.h"
++#include "common/msg.h"
++#include "core.h"
++#include "options/m_config.h"
++#include "options/options.h"
++#include "misc/path_utils.h"
++#include "video/mp_image.h"
++#include "video/out/gpu/video.h"
++#include "video/out/vo.h"
++
++#if HAVE_D3D11 && HAVE_D3D_HWACCEL
++
++#include <windows.h>
++#include <d3d11.h>
++
++#include <libavcodec/avcodec.h>
++#include <libavutil/hwcontext.h>
++#include <libavutil/hwcontext_d3d11va.h>
++#include <libplacebo/d3d11.h>
++#include <libplacebo/renderer.h>
++#include <libplacebo/utils/libav.h>
++
++#include "common/av_common.h"
++#include "demux/demux.h"
++#include "demux/packet.h"
++#include "misc/thread_tools.h"
++#include "osdep/threads.h"
++#include "osdep/timer.h"
++#include "stream/stream.h"
++
++// The cut rule (set on 22 Dolby Vision titles' 60 s runs against their RPUs'
++// cut flags): a frame is a cut when its picture differs from the one before
++// by at least CUT_SAD (the mean absolute difference of the 64x36 picture,
++// 0-255) and by at least CUT_RATIO times the median difference around it
++// (frames t-5 .. t-2 and t+2 .. t+6), so motion is not a cut; not when the
++// picture is back within 3 frames (under CUT_FLASH times the change from the
++// frame before: a flash); and only the largest change within 2 frames.
++#define CUT_SAD     4.0f
++#define CUT_RATIO   3.0f
++#define CUT_FLASH   0.3f
++#define CUT_BEFORE  4   // frames t-5 .. t-2
++#define CUT_AFTER   5   // frames t+2 .. t+6
++#define CUT_NMS     2
++#define WIN 16          // recent frames kept for the decision (t-2 .. t+8)
++
++#define THUMB_W 64
++#define THUMB_H 36
++#define THUMB_SIZE (THUMB_W * THUMB_H * 4)
++#define SLOTS 3         // frames measured in flight, read back SLOTS later
++#define LEAD 3.0        // seconds measured past a frame's window, for decoding hiccups
++#define MAX_BEHIND 3    // times playback may overtake the measuring before it stops
++#define MISS_WINDOW 48  // frames in the measured range judged for times that do not match
++
++struct sa_value {
++    double pts;
++    float max_pq, avg_pq;
++    bool scene_start;   // the first frame of a scene that began at a cut
++    bool at_cut;        // a frame of a scene that began at a cut
++};
++
++struct sa_frame {       // a frame of the open scene
++    double pts;
++    float max_pq, avg_pq;
++};
++
++struct sa_win {         // a recent frame, for the cut decision
++    struct sa_frame f;
++    float sad;          // against the frame before; < 0: none (the first)
++    int8_t cand;        // a cut by the change and the flash test; -1: not yet
++    bool cut;           // decided: a cut
++    uint8_t thumb[THUMB_SIZE];
++};
++
++struct sa_slot {
++    pl_renderer rr;
++    pl_tex small;       // its picture, read back when the slot comes round again
++    bool busy;
++    double pts;
++};
++
++struct scene_ahead {
++    struct mp_log *log;
++    struct mpv_global *global;
++    char *path;
++    int ff_index;
++    double time;            // hdr-scene-ahead-time
++    bool rebase;            // --rebase-start-time, as the player's demuxer
++    float percentile, decay_rate, black_cutoff;
++
++    mp_thread thread;
++    struct mp_cancel *cancel;
++    mp_mutex lock;
++    mp_cond wakeup;
++    // under lock
++    bool quit, off, restart;
++    const char *why;        // off: the reason
++    double restart_pts;     // where the thread measures from (its last start)
++    double kept_from;       // frames from here on have their values (NOPTS: not started)
++    double shown_pts;       // the newest frame the player queued
++    double measured_to;     // the newest frame measured from restart_pts on (NOPTS: none)
++    struct sa_value *values;
++    int num_values;
++    int behind;             // playback overtook the measuring, since the last seek
++    uint64_t misses;        // the last frames inside the values' range: 1 where none matched
++    int num_misses;         // frames in `misses` (up to MISS_WINDOW)
++    // the player's side only
++    bool on;
++
++    // the thread's only
++    struct demuxer *demuxer;
++    struct sh_stream *sh;
++    AVCodecContext *avctx;
++    AVRational tb;
++    AVPacket *avpkt;
++    AVFrame *frame;
++    pl_log pllog;
++    pl_d3d11 d3d;
++    ID3D11DeviceContext *ictx;
++    ID3D11Texture2D *copy;
++    int copy_w, copy_h;
++    bool p010;
++    pl_tex planes[2], target;
++    pl_renderer rr_small;
++    struct sa_slot slots[SLOTS];
++    int next_slot;
++    // recent frames: frame k (since the last start) at win[k % WIN]
++    struct sa_win *win;
++    int64_t num_frames;     // measured
++    int64_t num_cand;       // with their cand set
++    int64_t num_decided;    // handed to the scenes
++    // the open scene
++    struct sa_frame *scene;
++    int num_scene;
++    bool scene_at_cut;
++    int emitted;            // frames of the open scene with a value
++    int window;             // frames of the open scene in the running stats
++    float run_max;
++    double run_sum;
++    float smooth_max, smooth_avg;
++};
++
++// Under the lock. Not while the thread is being stopped: a failure then is the
++// stop's (its file reads cancelled), nothing to report.
++static void go_off(struct scene_ahead *sa, const char *reason)
++{
++    if (sa->quit || sa->off)
++        return;
++    MP_INFO(sa, "off: %s\n", reason);
++    sa->off = true;
++    sa->why = reason;
++    sa->num_values = 0;
++    mp_cond_signal(&sa->wakeup);
++}
++
++static void sa_off(struct scene_ahead *sa, const char *reason)
++{
++    mp_mutex_lock(&sa->lock);
++    go_off(sa, reason);
++    mp_mutex_unlock(&sa->lock);
++}
++
++static bool sa_stopping(struct scene_ahead *sa)
++{
++    mp_mutex_lock(&sa->lock);
++    bool stop = sa->quit || sa->off;
++    mp_mutex_unlock(&sa->lock);
++    return stop;
++}
++
++static void pl_log_cb(void *priv, enum pl_log_level level, const char *msg)
++{
++    struct scene_ahead *sa = priv;
++    if (level <= PL_LOG_WARN)
++        MP_WARN(sa, "libplacebo: %s\n", msg);
++}
++
++static enum AVPixelFormat get_format(AVCodecContext *avctx, const enum AVPixelFormat *fmts)
++{
++    for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++) {
++        if (*p == AV_PIX_FMT_D3D11)
++            return *p;
++    }
++    return AV_PIX_FMT_NONE;
++}
++
++// The frame's final value, from the open scene's running stats.
++static void emit(struct scene_ahead *sa, int f)
++{
++    struct sa_frame *fr = &sa->scene[f];
++    float raw_max = sa->run_max;
++    float raw_avg = sa->run_sum / MPMAX(sa->window, 1);
++    if (f == 0) {
++        sa->smooth_max = raw_max;
++        sa->smooth_avg = raw_avg;
++    } else {
++        float coeff = sa->decay_rate > 0 ? 1.0f - expf(-1.0f / sa->decay_rate) : 1.0f;
++        sa->smooth_max += coeff * (raw_max - sa->smooth_max);
++        sa->smooth_avg += coeff * (raw_avg - sa->smooth_avg);
++    }
++    struct sa_value v = {
++        .pts = fr->pts,
++        .max_pq = sa->smooth_max,
++        .avg_pq = sa->smooth_avg,
++        .scene_start = f == 0 && sa->scene_at_cut,
++        .at_cut = sa->scene_at_cut,
++    };
++    MP_TRACE(sa, "value %.3f: max %.5f avg %.5f%s\n", v.pts, v.max_pq, v.avg_pq,
++             v.scene_start ? " (scene start)" : "");
++    mp_mutex_lock(&sa->lock);
++    if (!sa->restart)
++        MP_TARRAY_APPEND(sa, sa->values, sa->num_values, v);
++    mp_mutex_unlock(&sa->lock);
++    sa->emitted = f + 1;
++}
++
++static void grow_window(struct scene_ahead *sa, int upto)
++{
++    for (; sa->window < upto; sa->window++) {
++        struct sa_frame *fr = &sa->scene[sa->window];
++        sa->run_max = sa->window ? MPMAX(sa->run_max, fr->max_pq) : fr->max_pq;
++        sa->run_sum += fr->avg_pq;
++    }
++}
++
++// Every frame of the open scene its value: the scene ended (or the file).
++static void close_scene(struct scene_ahead *sa)
++{
++    grow_window(sa, sa->num_scene);
++    while (sa->emitted < sa->num_scene)
++        emit(sa, sa->emitted);
++    sa->num_scene = sa->emitted = sa->window = 0;
++    sa->run_max = 0;
++    sa->run_sum = 0;
++}
++
++// A frame with its cut decision, into the scenes.
++static void add_scene_frame(struct scene_ahead *sa, struct sa_frame fr, bool cut)
++{
++    if (cut && sa->num_scene) {
++        close_scene(sa);
++        sa->scene_at_cut = true;
++    }
++    MP_TARRAY_APPEND(sa, sa->scene, sa->num_scene, fr);
++    // frames whose window (their time ahead) is now measured whole
++    while (sa->emitted < sa->num_scene &&
++           fr.pts > sa->scene[sa->emitted].pts + sa->time)
++    {
++        grow_window(sa, sa->num_scene - 1);
++        emit(sa, sa->emitted);
++    }
++}
++
++static float median(float *v, int n)
++{
++    for (int i = 1; i < n; i++) {
++        for (int j = i; j > 0 && v[j - 1] > v[j]; j--)
++            MPSWAP(float, v[j - 1], v[j]);
++    }
++    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
++}
++
++static struct sa_win *win_at(struct scene_ahead *sa, int64_t k)
++{
++    return &sa->win[k % WIN];
++}
++
++static float thumb_diff(const uint8_t *a, const uint8_t *b)
++{
++    uint64_t sum = 0;
++    for (int i = 0; i < THUMB_W * THUMB_H; i++) {
++        for (int c = 0; c < 3; c++)
++            sum += abs((int) a[i * 4 + c] - (int) b[i * 4 + c]);
++    }
++    return (float) sum / (THUMB_W * THUMB_H * 3);
++}
++
++// Frame c's cand: its change stands out from its neighbours' and is not a
++// flash. `last` is the newest frame measured (fewer after it at the end).
++static void set_cand(struct scene_ahead *sa, int64_t c, int64_t last)
++{
++    struct sa_win *w = win_at(sa, c);
++    w->cand = 0;
++    if (w->sad < 0)
++        return;
++    float nb[CUT_BEFORE + CUT_AFTER];
++    int n = 0;
++    for (int64_t i = MPMAX(c - 1 - CUT_BEFORE, 0); i <= c - 2; i++) {
++        if (win_at(sa, i)->sad >= 0)
++            nb[n++] = win_at(sa, i)->sad;
++    }
++    for (int64_t i = c + 2; i <= MPMIN(c + 1 + CUT_AFTER, last); i++)
++        nb[n++] = win_at(sa, i)->sad;
++    if (!n || w->sad < CUT_SAD || w->sad < CUT_RATIO * (median(nb, n) + 1e-3f))
++        return;
++    float back = INFINITY;
++    for (int64_t k = c + 1; k <= MPMIN(c + 3, last); k++)
++        back = MPMIN(back, thumb_diff(win_at(sa, k)->thumb, win_at(sa, c - 1)->thumb));
++    w->cand = back >= CUT_FLASH * w->sad;
++}
++
++// Hand the frames whose decision is known to the scenes: a cut when a cand
++// with no larger change within CUT_NMS frames among the cuts before it and
++// the cands after it.
++static void decide(struct scene_ahead *sa, bool flush)
++{
++    int64_t last = sa->num_frames - 1;
++    while (sa->num_cand < sa->num_frames &&
++           (flush || sa->num_cand + 1 + CUT_AFTER <= last))
++    {
++        set_cand(sa, sa->num_cand, last);
++        sa->num_cand++;
++    }
++    while (sa->num_decided < sa->num_cand &&
++           (flush || sa->num_decided + CUT_NMS < sa->num_cand))
++    {
++        int64_t d = sa->num_decided;
++        struct sa_win *w = win_at(sa, d);
++        bool cut = w->cand > 0;
++        for (int64_t i = MPMAX(d - CUT_NMS, 0); cut && i <= MPMIN(d + CUT_NMS, sa->num_cand - 1); i++) {
++            struct sa_win *o = win_at(sa, i);
++            if ((i < d ? o->cut : i > d && o->cand > 0) && o->sad > w->sad)
++                cut = false;
++        }
++        w->cut = cut;
++        if (cut)
++            MP_DBG(sa, "cut at %.3f (change %.1f)\n", w->f.pts, w->sad);
++        add_scene_frame(sa, w->f, cut);
++        sa->num_decided++;
++    }
++}
++
++static void add_measured(struct scene_ahead *sa, double pts, float max_pq, float avg_pq,
++                         const uint8_t *thumb)
++{
++    int64_t k = sa->num_frames;
++    struct sa_win *w = win_at(sa, k);
++    *w = (struct sa_win) {
++        .f = {.pts = pts, .max_pq = max_pq, .avg_pq = avg_pq},
++        .sad = k ? thumb_diff(thumb, win_at(sa, k - 1)->thumb) : -1,
++        .cand = -1,
++    };
++    memcpy(w->thumb, thumb, THUMB_SIZE);
++    sa->num_frames++;
++    decide(sa, false);
++    // From the restart point on: the frames from the keyframe before it are
++    // measured too, and do not tell where measuring stands
++    mp_mutex_lock(&sa->lock);
++    if (!sa->restart && pts >= sa->restart_pts - 0.001)
++        sa->measured_to = pts;
++    mp_mutex_unlock(&sa->lock);
++}
++
++// Read the slot's frame back (submitted SLOTS frames ago) into the scenes.
++static bool finish_slot(struct scene_ahead *sa, struct sa_slot *s)
++{
++    if (!s->busy)
++        return true;
++    s->busy = false;
++    struct pl_hdr_metadata det = {0};
++    uint8_t thumb[THUMB_SIZE];
++    if (!pl_renderer_get_hdr_metadata(s->rr, &det) ||
++        !pl_tex_download(sa->d3d->gpu, pl_tex_transfer_params(.tex = s->small, .ptr = thumb)))
++    {
++        sa_off(sa, "the measurement could not be read back");
++        return false;
++    }
++    add_measured(sa, s->pts, det.max_pq_y, det.avg_pq_y, thumb);
++    return true;
++}
++
++static void reset_measuring(struct scene_ahead *sa)
++{
++    for (int i = 0; i < SLOTS; i++) {
++        sa->slots[i].busy = false;
++        if (sa->slots[i].rr)
++            pl_renderer_flush_cache(sa->slots[i].rr);
++    }
++    sa->num_frames = sa->num_cand = sa->num_decided = 0;
++    sa->num_scene = sa->emitted = sa->window = 0;
++    sa->run_max = 0;
++    sa->run_sum = 0;
++    sa->scene_at_cut = false;
++}
++
++static bool init_textures(struct scene_ahead *sa, const AVFrame *frame)
++{
++    const AVHWFramesContext *hwfc = (AVHWFramesContext *) frame->hw_frames_ctx->data;
++    bool p010 = hwfc->sw_format == AV_PIX_FMT_P010;
++    if (!p010 && hwfc->sw_format != AV_PIX_FMT_NV12)
++        return false;
++    int w = MP_ALIGN_UP(frame->width, 2), h = MP_ALIGN_UP(frame->height, 2);
++    if (sa->copy && w == sa->copy_w && h == sa->copy_h && p010 == sa->p010)
++        return true;
++    pl_gpu gpu = sa->d3d->gpu;
++    for (int i = 0; i < 2; i++)
++        pl_tex_destroy(gpu, &sa->planes[i]);
++    pl_tex_destroy(gpu, &sa->target);
++    if (sa->copy)
++        ID3D11Texture2D_Release(sa->copy);
++    sa->copy = NULL;
++    D3D11_TEXTURE2D_DESC desc = {
++        .Width = w, .Height = h, .MipLevels = 1, .ArraySize = 1,
++        .SampleDesc.Count = 1,
++        .Format = p010 ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12,
++        .BindFlags = D3D11_BIND_SHADER_RESOURCE,
++    };
++    if (FAILED(ID3D11Device_CreateTexture2D(sa->d3d->device, &desc, NULL, &sa->copy)))
++        return false;
++    sa->copy_w = w;
++    sa->copy_h = h;
++    sa->p010 = p010;
++    sa->planes[0] = pl_d3d11_wrap(gpu, pl_d3d11_wrap_params(
++        .tex = (ID3D11Resource *) sa->copy,
++        .fmt = p010 ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM, .w = w, .h = h));
++    sa->planes[1] = pl_d3d11_wrap(gpu, pl_d3d11_wrap_params(
++        .tex = (ID3D11Resource *) sa->copy,
++        .fmt = p010 ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM,
++        .w = w / 2, .h = h / 2));
++    // the detection runs on the picture at the output's size: the source's
++    sa->target = pl_tex_create(gpu, pl_tex_params(.w = w, .h = h,
++        .format = pl_find_named_fmt(gpu, "rgba8"), .renderable = true));
++    return sa->planes[0] && sa->planes[1] && sa->target;
++}
++
++// Submit one decoded frame: detection and its picture, read back later.
++static bool measure(struct scene_ahead *sa, AVFrame *frame, double pts)
++{
++    struct sa_slot *s = &sa->slots[sa->next_slot];
++    sa->next_slot = (sa->next_slot + 1) % SLOTS;
++    if (!finish_slot(sa, s))
++        return false;
++    if (!init_textures(sa, frame)) {
++        sa_off(sa, "the decoded frames cannot be measured (not 4:2:0, 8 or 10 bits)");
++        return false;
++    }
++    pl_gpu gpu = sa->d3d->gpu;
++    D3D11_BOX box = {.right = sa->copy_w, .bottom = sa->copy_h, .back = 1};
++    ID3D11DeviceContext_CopySubresourceRegion(sa->ictx, (ID3D11Resource *) sa->copy,
++        0, 0, 0, 0, (ID3D11Resource *) frame->data[0],
++        (UINT) (intptr_t) frame->data[1], &box);
++
++    struct pl_frame src;
++    pl_frame_from_avframe(&src, frame);
++    src.repr.bits = sa->p010
++        ? (struct pl_bit_encoding) {.sample_depth = 16, .color_depth = 10, .bit_shift = 6}
++        : (struct pl_bit_encoding) {.sample_depth = 8, .color_depth = 8};
++    src.num_planes = 2;
++    src.planes[0] = (struct pl_plane) {
++        .texture = sa->planes[0], .components = 1, .component_mapping = {0},
++    };
++    src.planes[1] = (struct pl_plane) {
++        .texture = sa->planes[1], .components = 2, .component_mapping = {1, 2},
++    };
++    pl_frame_set_chroma_location(&src, pl_chroma_from_av(frame->chroma_location));
++    src.color.hdr.max_pq_y = src.color.hdr.avg_pq_y = 0;
++
++    struct pl_frame dst, sdst;
++    pl_frame_from_swapchain(&dst, &(struct pl_swapchain_frame) {
++        .fbo = sa->target, .color_repr = pl_color_repr_rgb,
++        .color_space = pl_color_space_bt709,
++    });
++    pl_frame_from_swapchain(&sdst, &(struct pl_swapchain_frame) {
++        .fbo = s->small, .color_repr = pl_color_repr_rgb,
++        .color_space = pl_color_space_bt709,
++    });
++    struct pl_peak_detect_params pd = pl_peak_detect_default_params;   // as vo_gpu_next's
++    pd.percentile = sa->percentile;
++    pd.black_cutoff = sa->black_cutoff;
++    pd.smoothing_period = 0;    // the frame's own value; the scenes smooth
++    pd.scene_threshold_low = pd.scene_threshold_high = 0;
++    pd.allow_delayed = false;
++    struct pl_render_params par = pl_render_default_params;
++    par.peak_detect_params = &pd;
++    struct pl_render_params fast = pl_render_fast_params;
++    if (!pl_render_image(s->rr, &src, &dst, &par) ||
++        !pl_render_image(sa->rr_small, &src, &sdst, &fast))
++    {
++        sa_off(sa, "libplacebo could not measure a frame");
++        return false;
++    }
++    pl_gpu_flush(gpu);
++    s->busy = true;
++    s->pts = pts;
++    return true;
++}
++
++static void finish_all(struct scene_ahead *sa, bool at_eof)
++{
++    for (int i = 0; i < SLOTS; i++) {
++        if (!finish_slot(sa, &sa->slots[(sa->next_slot + i) % SLOTS]))
++            return;
++    }
++    if (at_eof) {
++        decide(sa, true);
++        close_scene(sa);
++    }
++}
++
++// A decoder for the codec that decodes with D3D11VA: libavcodec's first
++// decoder for a codec may not (AV1: libdav1d before its own av1)
++static const AVCodec *find_d3d11_decoder(enum AVCodecID id)
++{
++    void *it = NULL;
++    const AVCodec *codec;
++    while ((codec = av_codec_iterate(&it))) {
++        if (codec->id != id || !av_codec_is_decoder(codec))
++            continue;
++        const AVCodecHWConfig *cfg;
++        for (int i = 0; (cfg = avcodec_get_hw_config(codec, i)); i++) {
++            if (cfg->device_type == AV_HWDEVICE_TYPE_D3D11VA &&
++                (cfg->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX))
++                return codec;
++        }
++    }
++    return NULL;
++}
++
++static bool open_all(struct scene_ahead *sa)
++{
++    sa->pllog = pl_log_create(PL_API_VER, pl_log_params(
++        .log_cb = pl_log_cb, .log_priv = sa, .log_level = PL_LOG_WARN));
++    // the system's default adapter: on a PC with two GPUs it may not be the
++    // one the video output renders on
++    sa->d3d = pl_d3d11_create(sa->pllog, pl_d3d11_params(
++        .flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT));
++    if (!sa->d3d) {
++        sa_off(sa, "no Direct3D 11 device for decoding ahead");
++        return false;
++    }
++    if (sa_stopping(sa))
++        return false;
++    ID3D11Device_GetImmediateContext(sa->d3d->device, &sa->ictx);
++    pl_gpu gpu = sa->d3d->gpu;
++    sa->rr_small = pl_renderer_create(sa->pllog, gpu);
++    for (int i = 0; i < SLOTS; i++) {
++        sa->slots[i].rr = pl_renderer_create(sa->pllog, gpu);
++        // Direct3D 11 has no buffer transfers: a texture per slot, downloaded directly
++        sa->slots[i].small = pl_tex_create(gpu, pl_tex_params(.w = THUMB_W, .h = THUMB_H,
++            .format = pl_find_named_fmt(gpu, "rgba8"), .renderable = true,
++            .host_readable = true));
++        if (!sa->slots[i].rr || !sa->slots[i].small) {
++            sa_off(sa, "libplacebo could not set up the measurement");
++            return false;
++        }
++    }
++    sa->win = talloc_zero_array(sa, struct sa_win, WIN);
++    if (sa_stopping(sa))
++        return false;
++
++    // The second demuxer logs under scene-ahead: its warnings repeat the
++    // player's demuxer's, and say whose they are
++    struct mpv_global *global = talloc_dup(sa, sa->global);
++    global->log = sa->log;
++    struct demuxer_params params = {
++        .stream_flags = STREAM_ORIGIN_DIRECT,
++        .disable_timeline = true,
++    };
++    sa->demuxer = demux_open_url(sa->path, &params, sa->cancel, global);
++    if (!sa->demuxer) {
++        sa_off(sa, "the file could not be opened a second time");
++        return false;
++    }
++    if (sa->rebase)
++        demux_set_ts_offset(sa->demuxer, -sa->demuxer->start_time);
++    for (int n = 0; n < demux_get_num_stream(sa->demuxer); n++) {
++        struct sh_stream *sh = demux_get_stream(sa->demuxer, n);
++        bool want = sh->type == STREAM_VIDEO && sh->ff_index == sa->ff_index && !sa->sh;
++        if (want)
++            sa->sh = sh;
++        demuxer_select_track(sa->demuxer, sh, MP_NOPTS_VALUE, want);
++    }
++    if (!sa->sh) {
++        sa_off(sa, "the video track was not found a second time");
++        return false;
++    }
++
++    const AVCodec *codec = find_d3d11_decoder(mp_codec_to_av_codec_id(sa->sh->codec->codec));
++    if (!codec) {
++        sa_off(sa, "no Direct3D 11 decoder for the video");
++        return false;
++    }
++    sa->avctx = avcodec_alloc_context3(codec);
++    if (!sa->avctx || mp_set_avctx_codec_headers(sa->avctx, sa->sh->codec) < 0) {
++        sa_off(sa, "no decoder for the video");
++        return false;
++    }
++    AVBufferRef *dev = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
++    if (!dev) {
++        sa_off(sa, "no Direct3D 11 video decoder");
++        return false;
++    }
++    AVD3D11VADeviceContext *dctx = ((AVHWDeviceContext *) dev->data)->hwctx;
++    dctx->device = sa->d3d->device;
++    ID3D11Device_AddRef(sa->d3d->device);
++    if (av_hwdevice_ctx_init(dev) < 0) {
++        av_buffer_unref(&dev);
++        sa_off(sa, "no Direct3D 11 video decoder");
++        return false;
++    }
++    sa->tb = mp_get_codec_timebase(sa->sh->codec);
++    sa->avctx->hw_device_ctx = dev;
++    sa->avctx->get_format = get_format;
++    sa->avctx->pkt_timebase = sa->tb;
++    sa->avctx->hwaccel_flags |= AV_HWACCEL_FLAG_IGNORE_LEVEL;   // as vd_lavc
++    if (avcodec_open2(sa->avctx, codec, NULL) < 0) {
++        sa_off(sa, "the decoder could not be opened");
++        return false;
++    }
++    sa->avpkt = av_packet_alloc();
++    sa->frame = av_frame_alloc();
++    if (!sa->avpkt || !sa->frame) {
++        sa_off(sa, "out of memory");
++        return false;
++    }
++    MP_TARRAY_GROW(sa, sa->scene, 256);
++    return !sa_stopping(sa);
++}
++
++static void close_all(struct scene_ahead *sa)
++{
++    if (sa->d3d) {
++        pl_gpu gpu = sa->d3d->gpu;
++        for (int i = 0; i < SLOTS; i++) {
++            pl_renderer_destroy(&sa->slots[i].rr);
++            pl_tex_destroy(gpu, &sa->slots[i].small);
++        }
++        pl_renderer_destroy(&sa->rr_small);
++        for (int i = 0; i < 2; i++)
++            pl_tex_destroy(gpu, &sa->planes[i]);
++        pl_tex_destroy(gpu, &sa->target);
++    }
++    if (sa->copy)
++        ID3D11Texture2D_Release(sa->copy);
++    av_frame_free(&sa->frame);
++    mp_free_av_packet(&sa->avpkt);  // it only borrowed the last packet's data
++    avcodec_free_context(&sa->avctx);
++    if (sa->ictx)
++        ID3D11DeviceContext_Release(sa->ictx);
++    pl_d3d11_destroy(&sa->d3d);
++    pl_log_destroy(&sa->pllog);
++    demux_free(sa->demuxer);
++    sa->demuxer = NULL;
++}
++
++// The first decoded frame says whether this video is one to measure.
++// (Its transfer is the player's frame's to judge: with mpv's Matroska demuxer
++// the container's colour reaches only the player's decoder.)
++static const char *check_frame(const AVFrame *frame)
++{
++    if (av_frame_get_side_data(frame, AV_FRAME_DATA_DOVI_METADATA) ||
++        av_frame_get_side_data(frame, AV_FRAME_DATA_DOVI_RPU_BUFFER))
++        return "the video carries Dolby Vision metadata of its own";
++    if (av_frame_get_side_data(frame, AV_FRAME_DATA_DYNAMIC_HDR_PLUS))
++        return "the video carries HDR10+ metadata of its own";
++    return NULL;
++}
++
++static MP_THREAD_VOID sa_thread(void *arg)
++{
++    struct scene_ahead *sa = arg;
++    mp_thread_set_name("scene-ahead");
++    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
++    if (!open_all(sa))
++        goto done;
++    bool checked = false, eof = false;
++    while (1) {
++        mp_mutex_lock(&sa->lock);
++        while (!sa->quit && !sa->off && !sa->restart &&
++               (eof || sa->shown_pts == MP_NOPTS_VALUE ||
++                (sa->measured_to != MP_NOPTS_VALUE &&
++                        sa->measured_to > sa->shown_pts + sa->time + LEAD)))
++            mp_cond_timedwait(&sa->wakeup, &sa->lock, MP_TIME_MS_TO_NS(200));
++        bool quit = sa->quit || sa->off, restart = sa->restart;
++        double restart_pts = sa->restart_pts;
++        sa->restart = false;
++        if (restart)
++            sa->measured_to = MP_NOPTS_VALUE;
++        mp_mutex_unlock(&sa->lock);
++        if (quit)
++            break;
++        if (restart) {
++            pl_gpu_finish(sa->d3d->gpu);
++            reset_measuring(sa);
++            avcodec_flush_buffers(sa->avctx);
++            demux_seek(sa->demuxer, restart_pts, 0);
++            eof = false;
++        }
++
++        int r = avcodec_receive_frame(sa->avctx, sa->frame);
++        if (r == AVERROR(EAGAIN)) {
++            struct demux_packet *pkt = NULL;
++            int pr = demux_read_packet_async(sa->sh, &pkt);
++            if (pr < 0) {
++                avcodec_send_packet(sa->avctx, NULL);
++            } else if (pkt) {
++                mp_set_av_packet(sa->avpkt, pkt, &sa->tb);
++                avcodec_send_packet(sa->avctx, sa->avpkt);
++                talloc_free(pkt);
++            }
++            continue;
++        }
++        if (r == AVERROR_EOF) {
++            finish_all(sa, true);
++            eof = true;
++            continue;
++        }
++        if (r < 0) {
++            sa_off(sa, "decoding ahead failed");
++            break;
++        }
++        if (!checked) {
++            const char *why = check_frame(sa->frame);
++            if (sa->frame->format != AV_PIX_FMT_D3D11)
++                why = "no Direct3D 11 video decoder for this video";
++            if (why) {
++                sa_off(sa, why);
++                break;
++            }
++            checked = true;
++            MP_VERBOSE(sa, "measuring %.1f s ahead\n", sa->time);
++        }
++        double pts = mp_pts_from_av(sa->frame->pts, &sa->tb);
++        if (pts == MP_NOPTS_VALUE)
++            pts = mp_pts_from_av(sa->frame->best_effort_timestamp, &sa->tb);
++        bool ok = pts == MP_NOPTS_VALUE || measure(sa, sa->frame, pts);
++        av_frame_unref(sa->frame);
++        if (!ok)
++            break;
++    }
++done:
++    close_all(sa);
++    MP_THREAD_RETURN();
++}
++
++// The frame carries a scene's values of its own: Dolby Vision's L1, HDR10+
++static bool own_values(const struct pl_hdr_metadata *hdr)
++{
++    return hdr->max_pq_y || hdr->avg_pq_y || hdr->scene_avg || hdr->scene_max[0] ||
++           hdr->scene_max[1] || hdr->scene_max[2] || hdr->ootf.num_anchors;
++}
++
++static struct scene_ahead *sa_create(struct MPContext *mpctx, struct track *track,
++                                     struct mp_image *img, const struct gl_video_opts *opts,
++                                     const char **why_out)
++{
++    double time = opts->tone_map.scene_ahead_time;
++    float percentile = opts->tone_map.peak_percentile;
++    float decay = opts->tone_map.decay_rate;
++    int compute_peak = opts->tone_map.compute_peak;
++    struct mp_log *log = mp_log_new(NULL, mpctx->log, "scene-ahead");
++    const char *why = NULL;
++    const char *filename = track->demuxer ? track->demuxer->filename : NULL;
++    if (!mpctx->video_out || strcmp(mpctx->video_out->driver->name, "gpu-next") != 0)
++        why = "--vo is not gpu-next";
++    else if (compute_peak < 0)
++        why = "--hdr-compute-peak=no";
++    else if (mpctx->play_dir < 0)
++        why = "playing backward";
++    else if (!filename || mp_is_url(bstr0(filename)) || !mp_path_exists(filename) ||
++             mp_path_isdir(filename))
++        why = "the video is not a file on a local disk";
++    else if (track->demuxer->is_network || track->demuxer->is_streaming)
++        why = "the video is streamed";
++    else if (strcmp(track->demuxer->desc->name, "timeline") == 0)
++        why = "the video is a timeline (ordered chapters, EDL)";
++    // the player's first frame: no thread for a video it would not measure
++    else if (img->params.color.transfer != PL_COLOR_TRC_PQ)
++        why = "the video is not PQ (HDR10)";
++    else if (img->dovi)
++        why = "the video carries Dolby Vision metadata of its own";
++    else if (own_values(&img->params.color.hdr))
++        why = "the video carries HDR10+ metadata of its own";
++    if (why) {
++        mp_info(log, "off: %s\n", why);
++        talloc_free(log);
++        *why_out = why;
++        return NULL;
++    }
++    struct scene_ahead *sa = talloc_zero(NULL, struct scene_ahead);
++    talloc_steal(sa, log);
++    sa->log = log;
++    sa->global = mpctx->global;
++    sa->path = talloc_strdup(sa, filename);
++    sa->ff_index = track->stream->ff_index;
++    sa->time = time;
++    sa->rebase = mpctx->opts->rebase_start_time;
++    sa->percentile = percentile;
++    sa->decay_rate = decay;
++    sa->black_cutoff = pl_peak_detect_default_params.black_cutoff;
++    sa->shown_pts = MP_NOPTS_VALUE;
++    sa->measured_to = MP_NOPTS_VALUE;
++    sa->restart_pts = sa->kept_from = MP_NOPTS_VALUE;
++    sa->cancel = mp_cancel_new(sa);
++    mp_mutex_init(&sa->lock);
++    mp_cond_init(&sa->wakeup);
++    if (mp_thread_create(&sa->thread, sa_thread, sa)) {
++        mp_info(log, "off: no thread for measuring ahead\n");
++        mp_cond_destroy(&sa->wakeup);
++        mp_mutex_destroy(&sa->lock);
++        talloc_free(sa);
++        *why_out = "no thread for measuring ahead";
++        return NULL;
++    }
++    return sa;
++}
++
++static void sa_destroy(struct scene_ahead **psa)
++{
++    struct scene_ahead *sa = *psa;
++    if (!sa)
++        return;
++    mp_mutex_lock(&sa->lock);
++    sa->quit = true;
++    mp_cond_signal(&sa->wakeup);
++    mp_mutex_unlock(&sa->lock);
++    mp_cancel_trigger(sa->cancel);
++    mp_thread_join(sa->thread);
++    mp_cond_destroy(&sa->wakeup);
++    mp_mutex_destroy(&sa->lock);
++    talloc_free(sa);
++    *psa = NULL;
++}
++
++static struct sa_value *find(struct scene_ahead *sa, double pts)
++{
++    int lo = 0, hi = sa->num_values - 1;
++    while (lo <= hi) {
++        int mid = (lo + hi) / 2;
++        double d = sa->values[mid].pts - pts;
++        if (fabs(d) < 0.001)
++            return &sa->values[mid];
++        if (d < 0) {
++            lo = mid + 1;
++        } else {
++            hi = mid - 1;
++        }
++    }
++    return NULL;
++}
++
++// A frame the player queues for the VO: its measured values, or none.
++static void sa_attach(struct scene_ahead *sa, struct mp_image *img)
++{
++    if (img->pts == MP_NOPTS_VALUE)
++        return;
++    mp_mutex_lock(&sa->lock);
++    if (sa->off) {
++        mp_mutex_unlock(&sa->lock);
++        return;
++    }
++    double pts = img->pts;
++    // playing on from the frame before (not a seek)
++    bool continuous = sa->shown_pts != MP_NOPTS_VALUE && pts > sa->shown_pts &&
++                      pts < sa->shown_pts + 0.5;
++    // a frame before what the values cover (a seek back, values or none
++    // measured yet), or past what was measured (a seek forward, or the
++    // measuring fallen behind): measure from there
++    bool before = sa->kept_from == MP_NOPTS_VALUE || pts < sa->kept_from - 0.001;
++    bool past = sa->measured_to != MP_NOPTS_VALUE && pts > sa->measured_to + 1.0;
++    // a seek forward while the thread has not reached the last restart point
++    bool jump = !continuous && sa->measured_to == MP_NOPTS_VALUE &&
++                sa->restart_pts != MP_NOPTS_VALUE && pts > sa->restart_pts + 1.0;
++    // Fallen behind: past what was measured from the restart point on, playing on
++    if (past && continuous && ++sa->behind >= MAX_BEHIND) {
++        go_off(sa, "decoding ahead cannot keep up with playback");
++        mp_mutex_unlock(&sa->lock);
++        return;
++    }
++    if (before || past || jump) {
++        if (!continuous)
++            sa->behind = 0;     // a seek: what follows is the new position's
++        sa->restart = true;
++        sa->restart_pts = sa->kept_from = pts;
++        sa->measured_to = MP_NOPTS_VALUE;
++        sa->num_values = 0;
++        sa->misses = 0;
++        sa->num_misses = 0;
++        if (sa->on)
++            MP_VERBOSE(sa, "measured values stop at %.3f (%s)\n", pts,
++                       continuous ? "fallen behind" : "a seek");
++        sa->on = false;
++    }
++    sa->shown_pts = pts;
++    // values well behind playback are no longer needed
++    int drop = 0;
++    while (drop < sa->num_values && sa->values[drop].pts < pts - 10.0)
++        drop++;
++    if (drop) {
++        memmove(sa->values, sa->values + drop, (sa->num_values - drop) * sizeof(sa->values[0]));
++        sa->num_values -= drop;
++        sa->kept_from = MPMAX(sa->kept_from, sa->num_values ? sa->values[0].pts : pts - 10.0);
++    }
++    struct sa_value *v = find(sa, pts);
++    // frame times that do not match the measured ones (a filter retiming
++    // them, also one that doubles the frames: half of them miss): a quarter
++    // of the last MISS_WINDOW frames inside the values' range (frames played
++    // as decoded all match)
++    bool in_range = sa->num_values && pts > sa->values[0].pts - 0.001 &&
++                    pts < sa->values[sa->num_values - 1].pts + 0.001;
++    if (in_range) {
++        sa->misses = (sa->misses << 1) | !v;
++        sa->num_misses = MPMIN(sa->num_misses + 1, MISS_WINDOW);
++        int missed = 0;
++        for (int i = 0; i < MISS_WINDOW; i++)
++            missed += (sa->misses >> i) & 1;
++        if (sa->num_misses == MISS_WINDOW && missed >= MISS_WINDOW / 4) {
++            go_off(sa, "the frame times do not match the measured ones");
++            mp_mutex_unlock(&sa->lock);
++            return;
++        }
++    }
++    struct pl_hdr_metadata *hdr = &img->params.color.hdr;
++    bool own = own_values(hdr);
++    if (v && !own && v->at_cut) {
++        if (!sa->on && v->scene_start) {
++            sa->on = true;
++            MP_VERBOSE(sa, "measured values start at %.3f\n", pts);
++        }
++        if (sa->on) {
++            hdr->max_pq_y = v->max_pq;
++            hdr->avg_pq_y = v->avg_pq;
++        }
++    } else if (sa->on) {
++        sa->on = false;
++        MP_VERBOSE(sa, "measured values stop at %.3f (%s)\n", pts,
++                   own ? "the frame has its own" : v ? "a scene not from a cut"
++                                                   : "none for this frame");
++    }
++    mp_cond_signal(&sa->wakeup);
++    mp_mutex_unlock(&sa->lock);
++}
++
++// What the thread does now: off (and why), the frames shown taking its values,
++// or not yet (before the first cut it measured, and again after a seek)
++static const char *sa_state(struct scene_ahead *sa, const char **why)
++{
++    mp_mutex_lock(&sa->lock);
++    const char *state = sa->off ? "off" : sa->on ? "in use" : "waiting for a cut";
++    *why = sa->why;
++    mp_mutex_unlock(&sa->lock);
++    return state;
++}
++
++#else
++
++struct scene_ahead;
++
++static struct scene_ahead *sa_create(struct MPContext *mpctx, struct track *track,
++                                     struct mp_image *img, const struct gl_video_opts *opts,
++                                     const char **why_out)
++{
++    MP_INFO(mpctx, "scene-ahead: off: no Direct3D 11 in this build\n");
++    *why_out = "no Direct3D 11 in this build";
++    return NULL;
++}
++
++static void sa_destroy(struct scene_ahead **sa)
++{
++}
++
++static void sa_attach(struct scene_ahead *sa, struct mp_image *img)
++{
++}
++
++static const char *sa_state(struct scene_ahead *sa, const char **why)
++{
++    *why = NULL;
++    return "off";
++}
++
++#endif
++
++struct scene_ahead_ctl {
++    struct m_config_cache *opts;
++    struct scene_ahead *sa;     // the thread, or none
++    bool tried;                 // for this video chain and these options
++    const char *why;            // the thread could not start: why
++    // what the thread was started with
++    bool want;
++    double time;
++    float percentile, decay;
++    int compute_peak, play_dir;
++};
++
++static struct scene_ahead_ctl *get_ctl(struct MPContext *mpctx)
++{
++    struct scene_ahead_ctl *c = mpctx->scene_ahead;
++    if (!c) {
++        c = mpctx->scene_ahead = talloc_zero(mpctx, struct scene_ahead_ctl);
++        c->opts = m_config_cache_alloc(c, mpctx->global, &gl_video_conf);
++    }
++    m_config_cache_update(c->opts);
++    return c;
++}
++
++// The player's side, for each frame it queues for the VO: starts the thread
++// when the option asks for it, starts it again when an option it uses or the
++// play direction changes, and attaches the frame's values.
++void scene_ahead_frame(struct MPContext *mpctx, struct mp_image *img)
++{
++    struct vo_chain *vo_c = mpctx->vo_chain;
++    if (!vo_c || vo_c->is_sparse)
++        return;
++    struct scene_ahead_ctl *c = get_ctl(mpctx);
++    const struct gl_video_opts *o = c->opts->opts;
++    if (c->want != o->tone_map.scene_ahead || c->time != o->tone_map.scene_ahead_time ||
++        c->percentile != o->tone_map.peak_percentile || c->decay != o->tone_map.decay_rate ||
++        c->compute_peak != o->tone_map.compute_peak || c->play_dir != mpctx->play_dir)
++    {
++        sa_destroy(&c->sa);
++        c->tried = false;
++        c->why = NULL;
++        c->want = o->tone_map.scene_ahead;
++        c->time = o->tone_map.scene_ahead_time;
++        c->percentile = o->tone_map.peak_percentile;
++        c->decay = o->tone_map.decay_rate;
++        c->compute_peak = o->tone_map.compute_peak;
++        c->play_dir = mpctx->play_dir;
++    }
++    if (c->want && !c->sa && !c->tried) {
++        c->tried = true;
++        if (!vo_c->track) {
++            c->why = "the video comes from --lavfi-complex";
++            MP_INFO(mpctx, "scene-ahead: off: %s\n", c->why);
++        } else {
++            c->sa = sa_create(mpctx, vo_c->track, img, o, &c->why);
++        }
++    }
++    if (c->sa)
++        sa_attach(c->sa, img);
++}
++
++// The video chain ends: the thread with it.
++void scene_ahead_uninit(struct MPContext *mpctx)
++{
++    struct scene_ahead_ctl *c = mpctx->scene_ahead;
++    if (c) {
++        sa_destroy(&c->sa);
++        c->tried = false;
++        c->why = NULL;
++    }
++}
++
++// The player ends: the control and its options cache, before the options it
++// reads (mp_destroy frees mpctx->mconfig before mpctx, the control's parent)
++void scene_ahead_destroy(struct MPContext *mpctx)
++{
++    scene_ahead_uninit(mpctx);
++    TA_FREEP(&mpctx->scene_ahead);
++}
++
++// The property hdr-scene-ahead-state: "off: <why>", "waiting for a cut",
++// "in use", "starting" (no frame queued since the option was set), or NULL
++// while the option is off or no video plays
++char *scene_ahead_state(struct MPContext *mpctx, void *ta_ctx)
++{
++    if (!mpctx->vo_chain)
++        return NULL;
++    struct scene_ahead_ctl *c = get_ctl(mpctx);
++    const struct gl_video_opts *o = c->opts->opts;
++    if (!o->tone_map.scene_ahead)
++        return NULL;
++    // what the thread started with (the option set since, and no frame queued: starting)
++    bool current = c->want && c->time == o->tone_map.scene_ahead_time &&
++                   c->percentile == o->tone_map.peak_percentile &&
++                   c->decay == o->tone_map.decay_rate &&
++                   c->compute_peak == o->tone_map.compute_peak && c->play_dir == mpctx->play_dir;
++    if (!current)
++        return talloc_strdup(ta_ctx, "starting");
++    const char *why = c->why;
++    const char *state = c->sa ? sa_state(c->sa, &why) : c->tried ? "off" : "starting";
++    return why ? talloc_asprintf(ta_ctx, "%s: %s", state, why) : talloc_strdup(ta_ctx, state);
++}
+diff --git a/player/video.c b/player/video.c
+index 0a7bba7c80..0b5a0d6dee 100644
+--- a/player/video.c
++++ b/player/video.c
+@@ -163,6 +163,7 @@ static void vo_chain_uninit(struct vo_chain *vo_c)
+ void uninit_video_chain(struct MPContext *mpctx)
+ {
+     if (mpctx->vo_chain) {
++        scene_ahead_uninit(mpctx);
+         reset_video_state(mpctx);
+         vo_chain_uninit(mpctx->vo_chain);
+         mpctx->vo_chain = NULL;
+@@ -461,6 +462,7 @@ static void add_new_frame(struct MPContext *mpctx, struct mp_image *frame)
+ {
+     mp_assert(mpctx->num_next_frames < MP_ARRAY_SIZE(mpctx->next_frames));
+     mp_assert(frame);
++    scene_ahead_frame(mpctx, frame);
+     mpctx->next_frames[mpctx->num_next_frames++] = frame;
+     if (mpctx->num_next_frames == 1)
+         handle_new_frame(mpctx);
+diff --git a/video/out/gpu/video.c b/video/out/gpu/video.c
+index 61b742bfb6..cf79b71aa7 100644
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -406,6 +406,7 @@ static const struct gl_video_opts gl_video_opts_def = {
+         .scene_threshold_low = 1.0,
+         .scene_threshold_high = 3.0,
+         .contrast_smoothness = 3.5,
++        .scene_ahead_time = 5.0,
+     },
+     .early_flush = -1,
+     .shader_cache = true,
+@@ -505,6 +506,9 @@ const struct m_sub_options gl_video_conf = {
+         {"hdr-scene-black", OPT_BOOL(tone_map.hdr_scene_black)},
+         {"hdr-source-gamut", OPT_BOOL(tone_map.hdr_source_gamut)},
+         {"hdr-static-levels", OPT_BOOL(tone_map.hdr_static_levels)},
++        {"hdr-scene-ahead", OPT_BOOL(tone_map.scene_ahead)},
++        {"hdr-scene-ahead-time", OPT_DOUBLE(tone_map.scene_ahead_time),
++            M_RANGE(1.0, 30.0)},
+         {"opengl-pbo", OPT_BOOL(pbo)},
+         {"scale", OPT_CHOICE_C(scaler[SCALER_SCALE].kernel.function, scale_filters)},
+         SCALER_OPTS("scale",  SCALER_SCALE),
+diff --git a/video/out/gpu/video.h b/video/out/gpu/video.h
+index d3eb4ef698..523fb16d05 100644
+--- a/video/out/gpu/video.h
++++ b/video/out/gpu/video.h
+@@ -131,6 +131,8 @@ struct gl_tone_map_opts {
+     bool hdr_scene_black;
+     bool hdr_source_gamut;
+     bool hdr_static_levels;
++    bool scene_ahead;
++    double scene_ahead_time;
+     int gamut_mode;
+     bool visualize;
+ };

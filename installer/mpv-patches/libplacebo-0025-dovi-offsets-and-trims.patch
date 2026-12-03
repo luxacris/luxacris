@@ -1,0 +1,475 @@
+diff --git a/src/colorspace.c b/src/colorspace.c
+index edd69edad..e5c3a1663 100644
+--- a/src/colorspace.c
++++ b/src/colorspace.c
+@@ -488,7 +488,67 @@ bool pl_hdr_metadata_equal(const struct pl_hdr_metadata *a,
+            a->scene_avg == b->scene_avg &&
+            pl_hdr_bezier_equal(&a->ootf, &b->ootf) &&
+            a->max_pq_y == b->max_pq_y &&
+-           a->avg_pq_y == b->avg_pq_y;
++           a->avg_pq_y == b->avg_pq_y &&
++           a->max_pq_offset == b->max_pq_offset &&
++           a->avg_pq_offset == b->avg_pq_offset &&
++           a->num_trims == b->num_trims &&
++           !memcmp(a->trims, b->trims, a->num_trims * sizeof(a->trims[0]));
++}
++
++void pl_hdr_metadata_add_trim(struct pl_hdr_metadata *hdr,
++                              const struct pl_hdr_trim *trim)
++{
++    int i = 0;
++    while (i < hdr->num_trims && hdr->trims[i].target_max < trim->target_max)
++        i++;
++    if (i < hdr->num_trims && hdr->trims[i].target_max == trim->target_max) {
++        hdr->trims[i] = *trim;
++        return;
++    }
++    if (hdr->num_trims == PL_MAX_HDR_TRIMS)
++        return;
++    memmove(&hdr->trims[i + 1], &hdr->trims[i],
++            (hdr->num_trims - i) * sizeof(hdr->trims[0]));
++    hdr->trims[i] = *trim;
++    hdr->num_trims++;
++}
++
++bool pl_hdr_metadata_trim(const struct pl_hdr_metadata *hdr,
++                          float src_peak, float out_peak,
++                          struct pl_hdr_trim *out)
++{
++    const float eps = 1e-5f;
++    *out = (struct pl_hdr_trim) {0};
++    if (!hdr->num_trims || out_peak >= src_peak - eps)
++        return false;
++
++    // The anchors: the trims below the source's peak, then no trim at it
++    const struct pl_hdr_trim none = { .target_max = src_peak };
++    const struct pl_hdr_trim *lo = NULL, *hi = &none;
++    for (int i = 0; i < hdr->num_trims; i++) {
++        const struct pl_hdr_trim *t = &hdr->trims[i];
++        if (t->target_max >= src_peak - eps)
++            break;
++        if (t->target_max <= out_peak + eps) {
++            lo = t;
++        } else {
++            hi = t;
++            break;
++        }
++    }
++
++    if (!lo) {
++        *out = *hi; // at or below the lowest target
++    } else {
++        const float w = PL_CLAMP((out_peak - lo->target_max) /
++                                 (hi->target_max - lo->target_max), 0.0f, 1.0f);
++        out->slope      = PL_MIX(lo->slope,      hi->slope,      w);
++        out->offset     = PL_MIX(lo->offset,     hi->offset,     w);
++        out->power      = PL_MIX(lo->power,      hi->power,      w);
++        out->saturation = PL_MIX(lo->saturation, hi->saturation, w);
++    }
++    out->target_max = out_peak;
++    return true;
+ }
+ 
+ void pl_hdr_metadata_merge(struct pl_hdr_metadata *orig,
+@@ -513,6 +573,14 @@ void pl_hdr_metadata_merge(struct pl_hdr_metadata *orig,
+         orig->max_pq_y = update->max_pq_y;
+     if (!orig->avg_pq_y)
+         orig->avg_pq_y = update->avg_pq_y;
++    if (!orig->max_pq_offset && !orig->avg_pq_offset) {
++        orig->max_pq_offset = update->max_pq_offset;
++        orig->avg_pq_offset = update->avg_pq_offset;
++    }
++    if (!orig->num_trims) {
++        memcpy(orig->trims, update->trims, sizeof(orig->trims));
++        orig->num_trims = update->num_trims;
++    }
+ }
+ 
+ bool pl_hdr_metadata_contains(const struct pl_hdr_metadata *data,
+diff --git a/src/include/libplacebo/colorspace.h b/src/include/libplacebo/colorspace.h
+index 5a1c24abd..847d4c9dd 100644
+--- a/src/include/libplacebo/colorspace.h
++++ b/src/include/libplacebo/colorspace.h
+@@ -441,6 +441,18 @@ struct pl_hdr_bezier {
+ // contrast of 1000:1 for SDR transfer functions. To avoid this, the user should
+ // set these fields to a low positive value, e.g. PL_COLOR_HDR_BLACK, to signal
+ // a "zero" black point (i.e. infinite contrast display).
++// A trim for one target display (Dolby Vision L2): the target's peak, and the
++// slope, offset, power and saturation gain as signed deviations from no change
++// (0), each in [-0.5, 0.5]
++struct pl_hdr_trim {
++    float target_max;               // target display peak (in PQ, 0-1)
++    float slope, offset, power;
++    float saturation;
++};
++
++#define PL_MAX_HDR_TRIMS 8
++#define PL_HAVE_HDR_TRIMS 1
++
+ struct pl_hdr_metadata {
+     // --- PL_HDR_METADATA_HDR10
+     // Mastering display metadata.
+@@ -460,6 +472,16 @@ struct pl_hdr_metadata {
+     // --- PL_HDR_METADATA_CIE_Y
+     float max_pq_y;                 // maximum PQ luminance (in PQ, 0-1)
+     float avg_pq_y;                 // averaged PQ luminance (in PQ, 0-1)
++
++    // Offsets to `max_pq_y` and `avg_pq_y` (Dolby Vision L3; in PQ, signed),
++    // used with `pl_color_map_params.hdr_offsets`
++    float max_pq_offset;
++    float avg_pq_offset;
++
++    // Trims per target display (Dolby Vision L2), sorted by `target_max`, used
++    // with `pl_color_map_params.hdr_trims`
++    struct pl_hdr_trim trims[PL_MAX_HDR_TRIMS];
++    int num_trims;
+ };
+ 
+ PL_API extern const struct pl_hdr_metadata pl_hdr_metadata_empty; // equal to {0}
+@@ -469,6 +491,23 @@ PL_API extern const struct pl_hdr_metadata pl_hdr_metadata_hdr10; // generic HDR
+ PL_API bool pl_hdr_metadata_equal(const struct pl_hdr_metadata *a,
+                                   const struct pl_hdr_metadata *b);
+ 
++// Adds a trim to `hdr->trims`, kept sorted by `target_max`; one for a target
++// already there replaces it, and one past PL_MAX_HDR_TRIMS is dropped.
++PL_API void pl_hdr_metadata_add_trim(struct pl_hdr_metadata *hdr,
++                                     const struct pl_hdr_trim *trim);
++
++// The trim of `hdr->trims` for an output peaking at `out_peak`, by our own
++// rule (not Dolby's display management). `src_peak` (the source's mastering
++// peak) is an anchor with no trim, and trims at or above it are dropped; an
++// output peak at or above it gets no trim, one at or below the lowest target
++// that trim, any other the two anchors around it, each value interpolated
++// linearly in PQ. Peaks in PQ (0-1), compared within 1e-5. Returns false (and
++// `out` all 0) when no trim applies; otherwise `out->target_max` is `out_peak`
++// and the values may still all be 0.
++PL_API bool pl_hdr_metadata_trim(const struct pl_hdr_metadata *hdr,
++                                 float src_peak, float out_peak,
++                                 struct pl_hdr_trim *out);
++
+ // Replaces unknown values in the first struct by those of the second struct.
+ PL_API void pl_hdr_metadata_merge(struct pl_hdr_metadata *orig,
+                                   const struct pl_hdr_metadata *update);
+diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
+index 960f32b37..bdc0b5339 100644
+--- a/src/include/libplacebo/shaders/colorspace.h
++++ b/src/include/libplacebo/shaders/colorspace.h
+@@ -342,6 +342,20 @@ struct pl_color_map_params {
+     PL_DEPRECATED_IN(v6.269) enum pl_rendering_intent intent; // see `gamut_mapping`
+     PL_DEPRECATED_IN(v6.269) enum pl_gamut_mode gamut_mode;   // see `gamut_mapping`
+     PL_DEPRECATED_IN(v6.290) float hybrid_mix;                // removed
++
++    // --- Dolby Vision's dynamic metadata, used where `metadata` reads CIE Y
++    // (ANY or CIE_Y) and the frame's peak is not detected (no L1 average)
++
++    // Adds the source's `hdr.max_pq_offset` and `avg_pq_offset` (Dolby Vision
++    // L3) to its dynamic peak and average before the tone curve is inferred.
++    bool hdr_offsets;
++
++    // Applies the source's `hdr.trims` (Dolby Vision L2) after the tone curve,
++    // by our own rule (`pl_hdr_metadata_trim`, for an SDR output 100 nits):
++    // slope, offset and power on the tone-mapped intensity, saturation gain on
++    // the chroma. A title with trims for the output is tone mapped even where
++    // a frame's range fits. Not applied without a shader state object.
++    bool hdr_trims;
+ };
+ 
+ #define PL_COLOR_MAP_DEFAULTS                                   \
+diff --git a/src/include/libplacebo/tone_mapping.h b/src/include/libplacebo/tone_mapping.h
+index b5e8aa42f..82e70b51a 100644
+--- a/src/include/libplacebo/tone_mapping.h
++++ b/src/include/libplacebo/tone_mapping.h
+@@ -161,6 +161,11 @@ struct pl_tone_map_params {
+ 
+     // --- Deprecated fields
+     PL_DEPRECATED_IN(v6.311) float param; // see `constants`
++
++    // A trim applied after the curve (`pl_hdr_metadata_trim`): slope, offset
++    // and power on the output in PQ, normalized to [`output_min`,
++    // `trim.target_max`]. All 0 for none. (Optional)
++    struct pl_hdr_trim trim;
+ };
+ 
+ #define pl_tone_map_params(...) (&(struct pl_tone_map_params) { __VA_ARGS__ });
+diff --git a/src/include/libplacebo/utils/libav_internal.h b/src/include/libplacebo/utils/libav_internal.h
+index 4451c2ae5..6c90dff5e 100644
+--- a/src/include/libplacebo/utils/libav_internal.h
++++ b/src/include/libplacebo/utils/libav_internal.h
+@@ -1055,6 +1055,25 @@ PL_LIBAV_API void pl_map_avdovi_metadata(struct pl_color_space *color,
+         color->hdr.max_pq_y = dovi_ext->l1.max_pq / 4095.0f;
+         color->hdr.avg_pq_y = dovi_ext->l1.avg_pq / 4095.0f;
+     }
++
++    // L3's offsets and L2's trims, 12-bit codes centred on 2048 (no change)
++    color->hdr.max_pq_offset = color->hdr.avg_pq_offset = 0.0f;
++    color->hdr.num_trims = 0;
++    for (int i = 0; i < metadata->num_ext_blocks; i++) {
++        dovi_ext = av_dovi_get_ext(metadata, i);
++        if (dovi_ext->level == 3) {
++            color->hdr.max_pq_offset = (dovi_ext->l3.max_pq_offset - 2048) / 4095.0f;
++            color->hdr.avg_pq_offset = (dovi_ext->l3.avg_pq_offset - 2048) / 4095.0f;
++        } else if (dovi_ext->level == 2) {
++            pl_hdr_metadata_add_trim(&color->hdr, &(struct pl_hdr_trim) {
++                .target_max = dovi_ext->l2.target_max_pq / 4095.0f,
++                .slope      = (dovi_ext->l2.trim_slope - 2048) / 4096.0f,
++                .offset     = (dovi_ext->l2.trim_offset - 2048) / 4096.0f,
++                .power      = (dovi_ext->l2.trim_power - 2048) / 4096.0f,
++                .saturation = (dovi_ext->l2.trim_saturation_gain - 2048) / 4096.0f,
++            });
++        }
++    }
+ #endif
+ }
+ 
+diff --git a/src/options.c b/src/options.c
+index 8c7234732..0ea9c54e9 100644
+--- a/src/options.c
++++ b/src/options.c
+@@ -1005,6 +1005,8 @@ const struct pl_opt_t pl_option_list[] = {
+     OPT_INT("tone_lut_size", "Tone mapping LUT size", color_map_params.lut_size, .max = 4096),
+     OPT_FLOAT("contrast_recovery", "HDR contrast recovery strength", color_map_params.contrast_recovery, .max = 2.0),
+     OPT_FLOAT("contrast_smoothness", "HDR contrast recovery smoothness", color_map_params.contrast_smoothness, .min = 1.0, .max = 32.0),
++    OPT_BOOL("hdr_offsets", "Apply the HDR offsets (Dolby Vision L3)", color_map_params.hdr_offsets),
++    OPT_BOOL("hdr_trims", "Apply the HDR trims (Dolby Vision L2)", color_map_params.hdr_trims),
+     OPT_BOOL("force_tone_mapping_lut", "Force tone mapping LUT", color_map_params.force_tone_mapping_lut),
+     OPT_BOOL("visualize_lut", "Visualize tone mapping LUTs", color_map_params.visualize_lut),
+     OPT_FLOAT("visualize_lut_x0", "Visualization rect x0", color_map_params.visualize_rect.x0),
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+index de860ad21..3eeaca434 100644
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -1605,6 +1605,20 @@ static void infer_tone_params(pl_shader sh, const struct pl_color_map_params *pa
+                               struct pl_tone_map_params *out,
+                               float *out_nominal_max)
+ {
++    // Dolby Vision L3: the offsets move the dynamic peak and average the
++    // tone curve's source range is inferred from
++    const bool cie_y = (params->metadata == PL_HDR_METADATA_ANY ||
++                        params->metadata == PL_HDR_METADATA_CIE_Y) &&
++                       pl_hdr_metadata_contains(&src->hdr, PL_HDR_METADATA_CIE_Y);
++    struct pl_color_space src_offset;
++    if (params->hdr_offsets && cie_y && (src->hdr.max_pq_offset || src->hdr.avg_pq_offset)) {
++        src_offset = *src;
++        struct pl_hdr_metadata *hdr = &src_offset.hdr;
++        hdr->max_pq_y = PL_CLAMP(hdr->max_pq_y + hdr->max_pq_offset, 1e-6f, 1.0f);
++        hdr->avg_pq_y = PL_CLAMP(hdr->avg_pq_y + hdr->avg_pq_offset, 1e-6f, hdr->max_pq_y);
++        src = &src_offset;
++    }
++
+     struct pl_tone_map_params tone = {
+         .function       = PL_DEF(params->tone_mapping_function, &pl_tone_map_clip),
+         .constants      = params->tone_constants,
+@@ -1614,6 +1628,7 @@ static void infer_tone_params(pl_shader sh, const struct pl_color_map_params *pa
+         .lut_size       = PL_DEF(params->lut_size, pl_color_map_default_params.lut_size),
+         .hdr            = src->hdr,
+     };
++    tone.hdr.num_trims = 0; // resolved into `tone.trim`
+ 
+     pl_color_space_nominal_luma_ex(pl_nominal_luma_params(
+         .color      = src,
+@@ -1635,6 +1650,19 @@ static void infer_tone_params(pl_shader sh, const struct pl_color_map_params *pa
+     if (out_nominal_max)
+         *out_nominal_max = tone.output_max;
+ 
++    // Dolby Vision L2: the trim for the output's nominal peak (not the
++    // curve's, which an input below it lowers); an SDR output is the 100-nit
++    // display the lowest trims are made for, its range the trim's
++    if (params->hdr_trims && cie_y && !params->inverse_tone_mapping) {
++        const float src_peak = src->hdr.max_luma
++            ? pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, src->hdr.max_luma)
++            : tone.input_max;
++        const float out_peak = pl_color_transfer_is_hdr(dst->transfer)
++            ? tone.output_max : pl_hdr_rescale(PL_HDR_NITS, PL_HDR_PQ, 100.0f);
++        if (pl_hdr_metadata_trim(&src->hdr, src_peak, out_peak, &tone.trim))
++            tone.trim.target_max = tone.output_max;
++    }
++
+     // With static HDR10 metadata only (no dynamic metadata, no detected
+     // peak), a PQ source's MaxCLL below its mastering display's peak is the
+     // brightest the content gets, so it is the tone curve's source peak.
+@@ -1722,6 +1750,7 @@ static void grid_tone_params(struct pl_tone_map_params *row,
+                              float nominal_out_max, float peak, float t)
+ {
+     *row = *tone;
++    row->trim = (struct pl_hdr_trim) {0};
+     if (!tone_uses_hdr(tone->function))
+         row->hdr = (struct pl_hdr_metadata) {0};
+     row->input_max = peak;
+@@ -1740,6 +1769,7 @@ static bool peak_gpu_family(pl_gpu gpu, pl_shader sh, struct peak_gpu *g,
+ {
+     struct pl_tone_map_params key = *tone;
+     key.input_max = key.input_avg = 0.0f;
++    key.trim = (struct pl_hdr_trim) {0};
+     if (!tone_uses_hdr(key.function))
+         key.hdr = (struct pl_hdr_metadata) {0};
+     if (g->family && pl_tone_map_params_equal(&key, &g->family_tone) &&
+@@ -2360,8 +2390,12 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+                           !(params && params->inverse_tone_mapping) &&
+                           ((struct sh_color_map_obj *) (*args->state)->priv)->peak.gpu.state;
+     if (args->state) {
+-        if (!gpu_peak)
+-            pl_get_detected_hdr_metadata(*args->state, &src.hdr);
++        // Detected values replace L1's, which Dolby Vision's offsets and trims
++        // go with: neither is applied to them
++        if (gpu_peak || (pl_get_detected_hdr_metadata(*args->state, &src.hdr))) {
++            src.hdr.max_pq_offset = src.hdr.avg_pq_offset = 0.0f;
++            src.hdr.num_trims = 0;
++        }
+         obj = SH_OBJ(sh, args->state, PL_SHADER_OBJ_COLOR_MAP, struct sh_color_map_obj,
+                      sh_color_map_uninit);
+         if (!obj)
+@@ -2491,7 +2525,14 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+         can_fast = true;
+     }
+ 
+-    bool need_tone_map = gpu_peak || !pl_tone_map_params_noop(&tone);
++    // A trim is applied through the curve's LUT, also where the range fits
++    // (without a state object, which the LUT needs, there is none); set per
++    // title, not by a shot's values, so shots keep one shader
++    const bool trim = args->state && !gpu_peak && tone.trim.target_max > 0;
++    if (!trim)
++        tone.trim = (struct pl_hdr_trim) {0};
++    const bool tone_fast = can_fast && !trim;
++    bool need_tone_map = gpu_peak || trim || !pl_tone_map_params_noop(&tone);
+     bool need_gamut_map = !pl_gamut_map_params_noop(&gamut);
+ 
+     if (!args->prelinearized)
+@@ -2574,6 +2615,10 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+                          pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.input_max),
+                          pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.output_max));
+         }
++        if (trim) {
++            sh_describef(sh, "trim for %.0f nits",
++                         pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.trim.target_max));
++        }
+ 
+         // On the GPU path a scene that fits passes untouched, as the no-op
+         // test would leave it
+@@ -2614,13 +2659,13 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+                   tone.lut_size - 1, (unsigned) (tone.lut_size - 2));
+             GLSL("#define tone_map(x) ("$"(x)) \n", lutfun);
+ 
+-        } else if (fun == &pl_tone_map_clip && can_fast) {
++        } else if (fun == &pl_tone_map_clip && tone_fast) {
+ 
+             GLSL("#define tone_map(x) clamp((x), "$", "$") \n",
+                  SH_FLOAT(tone.input_min),
+                  SH_FLOAT_DYN(tone.input_max));
+ 
+-        } else if (fun == &pl_tone_map_linear && can_fast) {
++        } else if (fun == &pl_tone_map_linear && tone_fast) {
+ 
+             const float gain = tone.constants.exposure;
+             const float scale = tone.input_max - tone.input_min;
+@@ -2675,7 +2720,8 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+                 GLSL("float tone_out_hi = tone_out_max;    \n"
+                      "if (tone_in_max >= tone_out_max) {   \n");
+             } else {
+-                GLSL("float tone_out_hi = "$"; { \n", SH_FLOAT_DYN(tone.output_max));
++                GLSL("float tone_out_hi = "$"; { \n", SH_FLOAT_DYN(trim
++                     ? PL_MAX(tone.output_max, tone.trim.target_max) : tone.output_max));
+             }
+             ident_t pos, pt;
+             ident_t lowres = sh_bind(sh, args->feature_map, PL_TEX_ADDRESS_CLAMP,
+@@ -2730,6 +2776,8 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+         GLSL("vec2 hull = vec2(i_orig, ipt.x);                  \n"
+              "hull = ((hull - 6.0) * hull + 9.0) * hull;        \n"
+              "ipt.yz *= min(i_orig / ipt.x, hull.y / hull.x);   \n");
++        if (trim) // the trim's saturation gain
++            GLSL("ipt.yz *= "$"; \n", SH_FLOAT_DYN(1.0f + tone.trim.saturation));
+         if (gpu_peak)
+             GLSL("} \n");
+     }
+diff --git a/src/tone_mapping.c b/src/tone_mapping.c
+index 96fa38a03..daa5e3ffc 100644
+--- a/src/tone_mapping.c
++++ b/src/tone_mapping.c
+@@ -59,7 +59,12 @@ bool pl_tone_map_params_equal(const struct pl_tone_map_params *a,
+            a->output_min == b->output_min &&
+            a->output_max == b->output_max &&
+            constants_equal(&a->constants, &b->constants) &&
+-           pl_hdr_metadata_equal(&a->hdr, &b->hdr);
++           pl_hdr_metadata_equal(&a->hdr, &b->hdr) &&
++           a->trim.target_max == b->trim.target_max &&
++           a->trim.slope == b->trim.slope &&
++           a->trim.offset == b->trim.offset &&
++           a->trim.power == b->trim.power &&
++           a->trim.saturation == b->trim.saturation;
+ }
+ 
+ bool pl_tone_map_params_noop(const struct pl_tone_map_params *p)
+@@ -144,6 +149,27 @@ static void map_lut(float *lut, const struct pl_tone_map_params *params)
+     }
+ }
+ 
++// The trim's slope, offset and power on tone-mapped values `x` (in
++// `params->output_scaling`)
++static void apply_trim(float *x, size_t num, const struct pl_tone_map_params *params)
++{
++    const struct pl_hdr_trim *trim = &params->trim;
++    if (!trim->slope && !trim->offset && !trim->power)
++        return;
++
++    const enum pl_hdr_scaling scaling = params->output_scaling;
++    const float lo = pl_hdr_rescale(scaling, PL_HDR_PQ, params->output_min);
++    const float hi = trim->target_max;
++    if (hi - lo < 1e-6f)
++        return;
++    for (size_t i = 0; i < num; i++) {
++        float y = (pl_hdr_rescale(scaling, PL_HDR_PQ, x[i]) - lo) / (hi - lo);
++        y = PL_CLAMP((1.0f + trim->slope) * y + trim->offset, 0.0f, 1.0f);
++        y = powf(y, 1.0f + trim->power);
++        x[i] = pl_hdr_rescale(PL_HDR_PQ, scaling, PL_MIX(lo, hi, y));
++    }
++}
++
+ void pl_tone_map_generate(float *out, const struct pl_tone_map_params *params)
+ {
+     struct pl_tone_map_params fixed = fix_params(params);
+@@ -162,6 +188,8 @@ void pl_tone_map_generate(float *out, const struct pl_tone_map_params *params)
+         float x = PL_CLAMP(out[i], fixed.output_min, fixed.output_max);
+         out[i] = pl_hdr_rescale(fixed.function->scaling, params->output_scaling, x);
+     }
++
++    apply_trim(out, params->lut_size, params);
+ }
+ 
+ float pl_tone_map_sample(float x, const struct pl_tone_map_params *params)
+@@ -174,6 +202,7 @@ float pl_tone_map_sample(float x, const struct pl_tone_map_params *params)
+     map_lut(&x, &fixed);
+     x = PL_CLAMP(x, fixed.output_min, fixed.output_max);
+     x = pl_hdr_rescale(fixed.function->scaling, params->output_scaling, x);
++    apply_trim(&x, 1, params);
+     return x;
+ }
+ 
+diff --git a/src/utils/dolbyvision.c b/src/utils/dolbyvision.c
+index 3798532f2..33a7012a0 100644
+--- a/src/utils/dolbyvision.c
++++ b/src/utils/dolbyvision.c
+@@ -52,6 +52,25 @@ void pl_hdr_metadata_from_dovi_rpu(struct pl_hdr_metadata *out,
+                 out->avg_pq_y = l1->avg_pq / 4095.0f;
+             }
+ 
++            // L3's offsets and L2's trims, 12-bit codes centred on 2048
++            out->max_pq_offset = out->avg_pq_offset = 0.0f;
++            out->num_trims = 0;
++            const DoviExtMetadataBlockLevel3 *l3 = vdr_dm_data->dm_data.level3;
++            if (l3) {
++                out->max_pq_offset = (l3->max_pq_offset - 2048) / 4095.0f;
++                out->avg_pq_offset = (l3->avg_pq_offset - 2048) / 4095.0f;
++            }
++            for (size_t i = 0; i < vdr_dm_data->dm_data.level2.len; i++) {
++                const DoviExtMetadataBlockLevel2 *l2 = vdr_dm_data->dm_data.level2.list[i];
++                pl_hdr_metadata_add_trim(out, &(struct pl_hdr_trim) {
++                    .target_max = l2->target_max_pq / 4095.0f,
++                    .slope      = (l2->trim_slope - 2048) / 4096.0f,
++                    .offset     = (l2->trim_offset - 2048) / 4096.0f,
++                    .power      = (l2->trim_power - 2048) / 4096.0f,
++                    .saturation = (l2->trim_saturation_gain - 2048) / 4096.0f,
++                });
++            }
++
+             dovi_rpu_free_vdr_dm_data(vdr_dm_data);
+         }
+ 

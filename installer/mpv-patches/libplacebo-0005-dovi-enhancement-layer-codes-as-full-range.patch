@@ -1,0 +1,35 @@
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -1610,7 +1610,13 @@
+     float rlx = lrx >= 1 ? roundf(lrx) : 1.0 / roundf(1.0 / lrx),
+           rly = lry >= 1 ? roundf(lry) : 1.0 / roundf(1.0 / lry);
+ 
++    // The NLQ offsets are in units of code / (2^el_bit_depth - 1)
++    // (pl_map_dovi_metadata), whatever range the EL bitstream signals, so
++    // normalize the EL codes the same way. Limited-range normalization
++    // would scale them by 2^tex_bits / 2^col_bits instead, which puts the
++    // residual's zero point about half a code off.
+     struct pl_color_repr el_repr = el->repr;
++    el_repr.levels = PL_COLOR_LEVELS_FULL;
+     float el_scale = pl_color_repr_normalize(&el_repr);
+ 
+ #pragma GLSL vec4 color = vec4(0.0), tmp;
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -137,10 +137,15 @@
+     // half-pixel correction are pre-folded into slope/threshold by
+     // pl_map_dovi_metadata, so the per-pixel form collapses to:
+     //   residual = sign(el_centered) * (|el_centered| * slope + threshold)
+-    // sign(0) == 0 covers the spec's rr==0 carve-out exactly.
++    // sign(0) == 0 covers the spec's rr==0 carve-out, but a sampled EL
++    // code equal to the offset only matches it to within float rounding,
++    // so a difference up to 4 * FLT_EPSILON (about 1/2000 of a 10-bit
++    // code) counts as zero.
+ #pragma GLSL /* sh_dovi_compose_nlq */                                  \
+     {                                                                   \
+     vec3 el_centered = $el_signal().rgb - $off;                         \
++    el_centered = mix(el_centered, vec3(0.0),                           \
++        lessThanEqual(abs(el_centered), vec3(4.76837158203125e-7)));    \
+     color.rgb += sign(el_centered) * (abs(el_centered) * $slp + $thr);  \
+     }
+ #endif

@@ -1,0 +1,58 @@
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -1012,7 +1012,9 @@
+ struct peak_buf_data {
+     unsigned frame_wg_count[SLICES]; // number of work groups processed
+     unsigned frame_wg_active[SLICES];// number of active (nonzero) work groups
+-    unsigned frame_sum_pq[SLICES];   // sum of PQ Y values over all WGs (PQ_BITS)
++    unsigned frame_sum_pq[SLICES];   // sum of PQ Y values over all non-black pixels (PQ_BITS), low word
++    unsigned frame_sum_pq_hi[SLICES];// high word (carry) of frame_sum_pq
++    unsigned frame_px_active[SLICES];// number of non-black pixels over all WGs
+     unsigned frame_max_pq[SLICES];   // maximum PQ Y value among these WGs (PQ_BITS)
+     unsigned frame_hist[SLICES][HIST_BINS]; // always allocated, conditionally used
+ };
+@@ -1036,6 +1038,8 @@
+     VAR(frame_wg_count),
+     VAR(frame_wg_active),
+     VAR(frame_sum_pq),
++    VAR(frame_sum_pq_hi),
++    VAR(frame_px_active),
+     VAR(frame_max_pq),
+     VAR(frame_hist),
+ #undef VAR
+@@ -1183,14 +1187,19 @@
+     }
+ 
+     uint64_t frame_sum_pq = 0u, frame_wg_count = 0u, frame_wg_active = 0u;
++    uint64_t frame_px_active = 0u;
+     for (int k = 0; k < SLICES; k++) {
+-        frame_sum_pq    += data.frame_sum_pq[k];
++        frame_sum_pq    += ((uint64_t) data.frame_sum_pq_hi[k] << 32) | data.frame_sum_pq[k];
++        frame_px_active += data.frame_px_active[k];
+         frame_wg_count  += data.frame_wg_count[k];
+         frame_wg_active += data.frame_wg_active[k];
+     }
+     float avg_pq, max_pq;
+     if (frame_wg_active) {
+-        avg_pq = (float) frame_sum_pq / (frame_wg_active * PQ_MAX);
++        // Changed for the Lux Acris build (2026-10-22): the mean over all
++        // non-black pixels, each work group's mean weighted by its number of
++        // non-black pixels (upstream: the plain mean of the active groups)
++        avg_pq = (float) frame_sum_pq / (frame_px_active * PQ_MAX);
+         max_pq = measure_peak(&data, params->percentile);
+     } else {
+         // Solid black frame
+@@ -1418,7 +1427,12 @@
+         atomicAdd(frame_wg_count[slice], 1u);                                   \
+         atomicAdd(frame_wg_active[slice], min(num, 1u));                        \
+         if (num > 0u) {                                                         \
+-            atomicAdd(frame_sum_pq[slice], $wg_sum / num);                      \
++            /* Mean weighted by the non-black pixels; 64-bit sum: word, carry */\
++            uint wg_part = ($wg_sum / num) * num;                               \
++            uint lo = atomicAdd(frame_sum_pq[slice], wg_part);                  \
++            if (lo + wg_part < lo)                                              \
++                atomicAdd(frame_sum_pq_hi[slice], 1u);                          \
++            atomicAdd(frame_px_active[slice], num);                             \
+             atomicMax(frame_max_pq[slice], $wg_max);                            \
+         }                                                                       \
+     }                                                                           \

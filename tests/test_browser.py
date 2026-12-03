@@ -1,0 +1,499 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+import io
+import json
+import math
+import struct
+import sys
+
+import pytest
+
+from luxacris.browser_protocol import MAX_MESSAGE, validate, youtube_id
+from luxacris.native_host import read_message, write_message
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=42",
+    "https://youtu.be/aqz-KE-bpKQ", "https://m.youtube.com/shorts/aqz-KE-bpKQ"])
+def test_canonical_youtube_open(url):
+    result = validate({"action": "open", "url": url, "position": 42, "speed": 1.5})
+    assert result["url"] == "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+    assert result["position"] == 42
+
+
+@pytest.mark.parametrize("url", ["file:///C:/private.mp4", "https://youtube.com.evil.com/watch?v=aqz-KE-bpKQ",
+    "https://evil.com@youtube.com/watch?v=aqz-KE-bpKQ", "http://youtube.com/watch?v=aqz-KE-bpKQ",
+    "https://youtube.com:444/watch?v=aqz-KE-bpKQ", "https://youtube.com/watch?v=short", None])
+def test_untrusted_sources_rejected(url):
+    with pytest.raises(ValueError):
+        youtube_id(url)
+
+
+@pytest.mark.parametrize("message", [
+    {"action": "run", "command": "quit"}, {"action": "pause", "video": "aqz-KE-bpKQ", "value": "yes"},
+    {"action": "seek", "video": "aqz-KE-bpKQ", "value": math.nan},
+    {"action": "speed", "video": "aqz-KE-bpKQ", "value": 50},
+    {"action": "seek", "video": "aqz-KE-bpKQ", "value": True}])
+def test_restricted_control_protocol(message):
+    with pytest.raises(ValueError):
+        validate(message)
+
+
+def test_native_framing_and_truncation():
+    buffer = io.BytesIO()
+    write_message(buffer, {"action": "status", "title": "日本語"})
+    buffer.seek(0)
+    assert read_message(buffer)["title"] == "日本語"
+    assert read_message(buffer) is None
+    for data in (b"\x01", struct.pack("<I", 3) + b"{", struct.pack("<I", MAX_MESSAGE + 1)):
+        with pytest.raises(ValueError):
+            read_message(io.BytesIO(data))
+
+
+@pytest.mark.parametrize("action,value", [("preset", "Crisp"), ("scaler", "bilinear"),
+    ("picture", {"scaler": "file:///shader"}), ("picture", {"debander": "--script=bad.lua"}), ("picture", {"deband": 1}), ("picture", {"downscaling": "on"}),
+    ("picture", {"glsl-shaders": "x.glsl"}), ("picture", {}), ("picture", "Crisp"),
+    # keys of extensions from before Rescale and of the retired Deband again: unknown keys now
+    ("picture", {"upscaling": True}), ("picture", {"scaler": "spline36"}), ("picture", {"downscaling": False}),
+    ("picture", {"debandAgain": False}), ("picture", {"debandAgainPreset": "Deband · compressed video"}),
+    ("picture", {"chroma": "ewa_lanczossharp"}), ("picture", {"chroma": "auto"}),
+    ("quality", 9999), ("quality", True), ("quality", "1080p"), ("subtitle", 1.5), ("volume", 101), ("mute", 1)])
+def test_picture_controls_remain_allowlisted(action, value):
+    with pytest.raises(ValueError):
+        validate({"action": action, "video": "aqz-KE-bpKQ", "value": value})
+
+
+def test_picture_and_quality_controls_accept_known_choices():
+    change = {"deband": False, "debander": "mpv built-in", "debandStrength": "Strong", "rescale": True,
+              "sharpen": True}
+    assert validate({"action": "picture", "video": "aqz-KE-bpKQ", "value": change})["value"] == change
+    for value in (0, 1080, 4320, "premium"):
+        assert validate({"action": "quality", "video": "aqz-KE-bpKQ", "value": value})["value"] == value
+
+
+@pytest.mark.parametrize("action", ["compare", "fullscreen"])
+def test_browser_boolean_controls(action):
+    assert validate({"action": action, "video": "aqz-KE-bpKQ", "value": True})["value"] is True
+    with pytest.raises(ValueError):
+        validate({"action": action, "video": "aqz-KE-bpKQ", "value": 1})
+
+
+def test_paused_handoff_and_release_identity():
+    assert validate({"action": "open", "url": "https://youtu.be/aqz-KE-bpKQ", "paused": True})["paused"] is True
+    with pytest.raises(ValueError):
+        validate({"action": "open", "url": "https://youtu.be/aqz-KE-bpKQ", "paused": "yes"})
+    with pytest.raises(ValueError):
+        validate({"action": "release"})
+
+
+def test_account_language_is_a_bounded_locale_code():
+    message = {'action':'open', 'url':'https://youtu.be/aqz-KE-bpKQ', 'language':'zh-Hant-TW'}
+    assert validate(message)['language'] == 'zh-Hant-TW'
+    for invalid in ('', '--bad', 'en' * 100, None, ['en']):
+        with pytest.raises(ValueError):
+            validate({**message, 'language':invalid})
+
+
+@pytest.fixture
+def bridge(tmp_path, monkeypatch):
+    import os
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    from luxacris.app import PlayerWindow
+    from luxacris.backend import MpvBackend
+    from luxacris.browser_bridge import BrowserBridge
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(MpvBackend, 'start', lambda *_: None)
+    window = PlayerWindow(settings=QSettings(str(tmp_path / 'bridge.ini'), QSettings.Format.IniFormat))
+    window.browser_bridge = BrowserBridge(window, name=f'luxacris-unit-{os.getpid()}-{id(window)}')
+    window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+    yield window.browser_bridge
+    window.close()
+    app.processEvents()
+
+
+def test_no_subtitles_is_said_only_of_a_loaded_video(bridge):
+    """The window's Subtitles/CC page (the gear menu) says "No subtitles for this video" once a video
+    without subtitles has loaded and its tracks are read, as a line that cannot be picked; while a
+    video opens, between its load and its track list, and with no video, neither the page nor the
+    state the browser's page reads says it."""
+    from PySide6.QtWidgets import QPushButton
+    from luxacris.subtitles import NO_SUBTITLES
+    w = bridge.window
+    menu = w.settings_menu
+    w._tracks([])
+
+    def rows():
+        menu.open_page('subtitles')
+        return {b.property('title'): b for b in menu.body.findChildren(QPushButton) if b.property('title')}
+    for loading in (False, True):          # no video; a video opening
+        w.loaded, w.loading = False, loading
+        assert 'Off' in rows() and NO_SUBTITLES not in rows()
+        assert [t['name'] for t in bridge.state()['subtitleMenu']['primary']] == ['Off']
+    revision = bridge.handle({'action': 'status'})['metaRevision']
+    assert 'subtitleMenu' not in bridge.handle({'action': 'status', 'metaRevision': revision})
+    w.loaded, w.loading = True, False
+    assert NO_SUBTITLES not in rows()                  # loaded, mpv's track list not read yet
+    w._tracks([{'type': 'video', 'id': 1}, {'type': 'audio', 'id': 1, 'lang': 'en'}])
+    shown = rows()
+    assert not shown[NO_SUBTITLES].isEnabled() and shown['Off'].isEnabled()
+    loaded = bridge.handle({'action': 'status', 'metaRevision': revision})    # the page hears of the load
+    assert [t['name'] for t in loaded['subtitleMenu']['primary']] == ['Off', NO_SUBTITLES]
+    w.loaded, w.loading = False, True                  # the renderer restarts: its tracks stay, the claim waits
+    assert NO_SUBTITLES not in rows()
+
+
+def test_status_always_fits_the_native_message_limit(bridge):
+    w = bridge.window
+    w._tracks([{'type': 'sub', 'id': i, 'lang': f'x{i}', 'title': 'Caption track ' + 'x' * 90}
+               for i in range(1, 700)] + [{'type': 'sub', 'id': 700, 'lang': 'en', 'title': 'English'}])
+    w.storyboard = {'sheets': ['https://i.ytimg.com/' + 'a' * 23000]}
+    w.chapters = [{'start': i, 'end': i + 1, 'title': 'Chapter ' + 'x' * 150} for i in range(128)]
+    state = bridge.state()
+    assert len(json.dumps(state, allow_nan=False).encode()) < MAX_MESSAGE - 256
+    assert [t['name'] for t in state['subtitleMenu']['primary']] == ['Off', 'English']   # no unknown original
+    assert 0 < len(state['subtitleMenu']['more']) < 699
+    w._tracks([])
+    w.storyboard = {'sheets': ['https://i.ytimg.com/sb.jpg']}
+    w.chapters = w.chapters[:3]
+    state = bridge.state()
+    assert state['storyboard'] == w.storyboard and len(state['chapters']) == 3
+
+
+def test_deband_again_is_neither_listed_nor_taken(bridge):
+    """Deband again after sharpening is retired: the host does not list it, and its
+    keys are refused as any unknown key."""
+    w = bridge.window
+    w.loaded = True
+    picture = bridge.state()['picture']
+    assert not {'debandAgain', 'debandAgainPreset', 'debandAgainPresets', 'debandAgainStatus'} & set(picture)
+    assert 'debandAgain' not in picture['values']
+    for bad in ({'debandAgain': True}, {'debandAgainPreset': 'Deband · compressed video'}):
+        with pytest.raises(ValueError):
+            bridge.handle({'action': 'picture', 'video': 'aqz-KE-bpKQ', 'value': bad})
+
+
+def test_overlay_heartbeat_gets_a_compact_reply(bridge):
+    reply = bridge.handle({'action': 'overlay', 'video': 'aqz-KE-bpKQ', 'value': {'visible': False}})
+    assert reply['ok'] and reply['mode'] == 'detached' and reply['video'] == 'aqz-KE-bpKQ'
+    assert 'subtitleMenu' not in reply and len(json.dumps(reply)) < 512
+    with pytest.raises(ValueError):
+        bridge.handle({'action': 'overlay', 'video': 'Ab3_dE5-gH7', 'value': {'visible': False}})
+
+
+def test_only_fatal_backend_errors_end_the_browser_session(bridge):
+    backend = bridge.window.backend
+    backend.command_error.emit('mpv: error running command')
+    assert bridge.state()['error'] == ''
+    backend.failed = True
+    backend.error.emit('The video renderer (mpv) is missing from this installation. Reinstall the players.')
+    # A handoff to a player without mpv must fail now, not load forever.
+    with pytest.raises(ValueError, match='is missing from this installation'):
+        bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7'})
+
+
+def test_stream_replacement_keeps_the_requested_position(bridge):
+    w = bridge.window
+    w.loading, w.position, w.duration = True, 84.0, 600.0
+    for name in ('time-pos', 'duration'):
+        w._event({'event': 'property-change', 'name': name, 'data': None})
+    w._event({'event': 'property-change', 'name': 'time-pos', 'data': 3.0})  # previous file
+    assert (bridge.state()['position'], bridge.state()['duration']) == (84.0, 600.0)
+    w.loading = False
+    w._event({'event': 'property-change', 'name': 'time-pos', 'data': 85.0})
+    assert bridge.state()['position'] == 85.0
+
+
+def test_status_metadata_revision_is_validated():
+    assert validate({'action': 'status'}) == {'action': 'status'}
+    assert validate({'action': 'status', 'metaRevision': 7})['metaRevision'] == 7
+    for invalid in (True, '7', -1, 1.5, 2 ** 31):
+        with pytest.raises(ValueError):
+            validate({'action': 'status', 'metaRevision': invalid})
+
+
+def test_status_omits_unchanged_heavy_metadata(bridge):
+    w = bridge.window
+    w.storyboard = {'sheets': ['https://i.ytimg.com/sb.jpg']}
+    w.chapters = [{'start': 0, 'end': 5, 'title': 'Intro'}]
+    full = bridge.handle({'action': 'status'})
+    revision = full['metaRevision']
+    assert all(key in full for key in bridge.HEAVY)
+    light = bridge.handle({'action': 'status', 'metaRevision': revision})
+    assert light['metaRevision'] == revision and light['position'] == full['position']
+    assert not any(key in light for key in bridge.HEAVY)
+    # Older extensions (no field) and stale revisions always get everything.
+    assert 'subtitleMenu' in bridge.handle({'action': 'status'})
+    assert 'subtitleMenu' in bridge.handle({'action': 'status', 'metaRevision': revision - 1})
+    for change in (lambda: setattr(w, 'storyboard', {'sheets': ['https://i.ytimg.com/b.jpg']}),
+                   lambda: setattr(w, 'chapters', []),
+                   lambda: w._tracks([{'type': 'sub', 'id': 1, 'lang': 'en', 'title': 'English'}]),
+                   lambda: setattr(w, 'source', 'https://www.youtube.com/watch?v=Ab3_dE5-gH7')):
+        change()
+        updated = bridge.handle({'action': 'status', 'metaRevision': revision})
+        assert updated['metaRevision'] != revision and 'subtitleMenu' in updated
+        revision = updated['metaRevision']
+        assert 'subtitleMenu' not in bridge.handle({'action': 'status', 'metaRevision': revision})
+
+
+def test_browser_launched_player_appears_only_for_window_playback(bridge):
+    w = bridge.window
+    assert not w.isVisible()  # main(--browser) defers show() to the first open
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'position': 0, 'speed': 1,
+                   'paused': False, 'mode': 'detached', 'language': 'en'})
+    assert w.isVisible() and bridge.overlay.mode == 'detached'
+
+
+def test_open_carries_the_pages_volume_and_mute_only_when_sent():
+    base = {'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7'}
+    assert 'volume' not in validate(base) and 'muted' not in validate(base)
+    opened = validate({**base, 'volume': 35, 'muted': True})
+    assert (opened['volume'], opened['muted']) == (35, True)
+    assert validate({**base, 'volume': 0})['volume'] == 0 and validate({**base, 'volume': 100})['volume'] == 100
+    for bad in ({'volume': -1}, {'volume': 101}, {'volume': True}, {'volume': '50'}, {'volume': math.nan},
+                {'muted': 1}, {'muted': 'yes'}, {'muted': None}):
+        with pytest.raises(ValueError):
+            validate({**base, **bad})
+
+
+@pytest.mark.parametrize('connected', [True, False], ids=['running', 'starting'])
+def test_a_handoff_takes_the_pages_volume_and_mute(bridge, monkeypatch, connected):
+    w = bridge.window
+    sent = []
+    # Starting: the open waits for mpv's ready(), which sends the slider's volume and a checked mute.
+    monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: connected))
+    monkeypatch.setattr(w.backend, 'set', lambda name, value: sent.append((name, value)))
+    monkeypatch.setattr(w, 'open_source', lambda **_: None)
+    w.volume.setValue(80)
+    open_ = {'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'position': 0, 'speed': 1,
+             'paused': False, 'mode': 'detached', 'language': 'en'}
+    reply = bridge.handle({**open_, 'volume': 23, 'muted': True})
+    assert (w.volume.value(), w.mute.isChecked()) == (23, True)
+    assert (reply['volume'], reply['muted']) == (23, True)
+    if not connected:
+        # mpv's ready(): the slider's volume and the mute, then the open that waited for it.
+        sent.clear()
+        w.backend.ready.emit()
+        assert bridge.pending_open is None
+    assert ('volume', 23) in sent and ('mute', True) in sent
+    sent.clear()
+    w.mute.setChecked(False)
+    bridge.handle({**open_, 'volume': 61, 'muted': False})
+    assert (w.volume.value(), w.mute.isChecked()) == (61, False)
+    assert ('mute', False) in sent
+    # A video that follows (no sound in the message) keeps the player's own.
+    w.volume.setValue(44)
+    w.mute.setChecked(True)
+    bridge.handle(open_)
+    assert (w.volume.value(), w.mute.isChecked()) == (44, True)
+
+
+def test_open_accepts_only_a_valid_browser_process_id():
+    base = {'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7'}
+    assert validate({**base, 'browser': 4242})['browser'] == 4242
+    assert 'browser' not in validate(base)
+    for bad in (0, -1, True, '4242', 2 ** 32):
+        with pytest.raises(ValueError):
+            validate({**base, 'browser': bad})
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows process wait handles')
+@pytest.mark.parametrize('visible', [False, True])
+def test_player_closes_with_its_browser_unless_a_window_is_showing(bridge, visible):
+    import subprocess, time
+    from PySide6.QtWidgets import QApplication
+    w = bridge.window
+    if visible:
+        w.show()
+    fake_browser = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(0.3)'],
+                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    bridge.watch_browser(fake_browser.pid)
+    watch = bridge._browser_cancel
+    fake_browser.wait()
+    deadline = time.monotonic() + 3
+    while bridge.browser_pid and time.monotonic() < deadline:
+        QApplication.processEvents(); time.sleep(0.01)
+    assert bridge.browser_pid is None  # the exit was seen, without polling
+    assert getattr(w, '_closing', False) is not visible
+    assert watch.cancel() is False     # its handles are closed: nothing is signalled
+
+
+def test_a_browser_watch_never_signals_its_event_once_closed():
+    """The browser exits and the waiting thread closes its handles before the GUI thread lets go of the watch:
+    the GUI thread must not signal the closed handle's value (Windows may have given it to another event)."""
+    from luxacris.browser_bridge import BrowserWatch
+    calls = []
+
+    class Kernel:
+        def WaitForMultipleObjects(self, count, handles, wait_all, ms):
+            return 0                   # the process exited
+        def CloseHandle(self, handle):
+            calls.append(('close', handle))
+        def SetEvent(self, handle):
+            calls.append(('set', handle))
+    watch = BrowserWatch(Kernel(), 1, 2)
+    assert watch.cancel() is True and calls == [('set', 2)]      # while it waits: woken
+    calls.clear()
+    assert watch.wait() is True and calls == [('close', 1), ('close', 2)]
+    assert watch.cancel() is False and calls == [('close', 1), ('close', 2)]
+
+
+def test_page_clock_holds_a_seek_target_and_stops_while_buffering(bridge, monkeypatch):
+    """An exact seek reports the old position until its frame is rendered: the status holds the
+    target until mpv restarts playback near it, so the page clock does not snap back."""
+    import luxacris.browser_bridge as B
+    w = bridge.window
+    w.loaded, w.position, w.duration = True, 100.0, 600.0
+    sent = []
+    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args))
+    now = [1000.0]
+    monkeypatch.setattr(B.time, 'monotonic', lambda: now[0])
+    bridge.handle({'action': 'seek', 'video': 'aqz-KE-bpKQ', 'value': 300.0})
+    assert sent[-1] == ('seek', 300.0, 'absolute+exact')
+    w._event({'event': 'property-change', 'name': 'time-pos', 'data': 100.5})   # before the seek
+    assert bridge.state()['position'] == 300.0 and bridge.state()['seeking'] is True   # the page clock stands
+    bridge._event({'event': 'playback-restart'})
+    assert bridge.state()['position'] == 300.0      # restarted, but its time-pos is not in yet
+    w._event({'event': 'property-change', 'name': 'time-pos', 'data': 300.04})
+    assert bridge.state()['position'] == 300.04 and bridge.seeking is None and bridge.state()['seeking'] is False
+    # A seek mpv never completes stops holding after SEEK_HOLD_S.
+    bridge.handle({'action': 'seek', 'video': 'aqz-KE-bpKQ', 'value': 500.0})
+    assert bridge.state()['position'] == 500.0
+    now[0] += bridge.SEEK_HOLD_S + 0.1
+    assert bridge.state()['position'] == 300.04
+    assert bridge.state()['buffering'] is False
+    bridge._event({'event': 'property-change', 'name': 'paused-for-cache', 'data': True})
+    assert bridge.state()['buffering'] is True
+    bridge._event({'event': 'start-file'})
+    assert bridge.state()['buffering'] is False
+
+
+def test_menu_and_keys_go_out_once_per_change(bridge):
+    """The menu pages and keys (about 25 KB) have their own revision: a status or a control
+    reply leaves them out while the extension holds the current ones."""
+    w = bridge.window
+    w.loaded = True
+    first = bridge.state()
+    assert first['menu']['display']['rows'] and first['keys']['PageDown'] == 'next_chapter'
+    revision = first['menuRevision']
+    held = bridge.state(first['metaRevision'], revision)
+    assert 'menu' not in held and 'keys' not in held and held['menuRevision'] == revision
+    assert 'chapters' not in held and 'storyboard' not in held
+    assert len(json.dumps(held).encode()) * 4 < len(json.dumps(first).encode())
+    # Nothing changed: the same revision. A setting the menu shows: a new one, in the reply.
+    assert bridge.state(first['metaRevision'], revision)['menuRevision'] == revision
+    reply = bridge.handle({'action': 'picture', 'video': 'aqz-KE-bpKQ', 'value': {'sharpen': not w.sharpen.isChecked()},
+                           'metaRevision': first['metaRevision'], 'menuRevision': revision})
+    assert reply['menuRevision'] != revision and reply['menu'] and reply['keys']
+    assert 'chapters' not in reply, 'a control reply leaves out the metadata the extension holds'
+    assert 'menu' not in bridge.state(first['metaRevision'], reply['menuRevision'])
+    # An extension that sends no revision (older ones) gets the menu every time.
+    assert 'menu' in bridge.state(first['metaRevision'])
+
+
+def test_the_revisions_a_request_may_carry():
+    assert validate({'action': 'status', 'metaRevision': 3, 'menuRevision': 9}) == {
+        'action': 'status', 'metaRevision': 3, 'menuRevision': 9}
+    assert validate({'action': 'key', 'video': 'aqz-KE-bpKQ', 'value': 'next_frame', 'menuRevision': 0}) == {
+        'action': 'key', 'video': 'aqz-KE-bpKQ', 'value': 'next_frame', 'menuRevision': 0}
+    for bad in (True, -1, 2 ** 31, 1.5, '3'):
+        with pytest.raises(ValueError):
+            validate({'action': 'status', 'menuRevision': bad})
+        with pytest.raises(ValueError):
+            validate({'action': 'mute', 'video': 'aqz-KE-bpKQ', 'value': True, 'metaRevision': bad})
+
+
+def test_metadata_keeps_its_room_and_the_menu_follows(bridge):
+    """200 caption languages, a 24 KB storyboard and 60 chapters all go out whole in the first
+    reply; the menu and keys come whole, in it or in the next status (which leaves out the
+    metadata now held)."""
+    w = bridge.window
+    w.loaded = True
+    w._tracks([{'type': 'sub', 'id': i, 'lang': f'l{i}', 'title': f'Language {i} (auto-translated from English)'}
+               for i in range(1, 201)])
+    w.storyboard = {'sheets': ['https://i.ytimg.com/sb/' + 'a' * 24000]}
+    w.chapters = [{'start': 60 * i, 'end': 60 * i + 60, 'title': f'Chapter {i}: a title of usual length'}
+                  for i in range(60)]
+    first = bridge.state()
+    assert len(json.dumps(first, allow_nan=False).encode()) < MAX_MESSAGE - 256
+    assert first['storyboard'] is w.storyboard and first['chapters'] == w.chapters
+    assert len(first['subtitleMenu']['more']) + len(first['subtitleMenu']['primary']) >= 200
+    assert 'subtitles' not in first           # the list of extensions before subtitleMenu is gone
+    later = first if 'menu' in first else bridge.state(first['metaRevision'], first.get('menuRevision'))
+    from luxacris.player_ui import menu_pages
+    assert later['menu'] == menu_pages(w)     # whole pages
+    assert later['keys'] and isinstance(later['menuRevision'], int)
+    assert len(json.dumps(later, allow_nan=False).encode()) < MAX_MESSAGE - 256
+
+
+def test_a_reply_fits_even_when_the_extension_holds_the_metadata(bridge, monkeypatch):
+    """The menu goes out whole or not at all within the 64 KiB reply, on every path; a presets
+    page that cannot fit is an error, never a reply the host refuses."""
+    from luxacris import browser_bridge, preset_menu
+    w = bridge.window
+    w.loaded = True
+    first = bridge.state()
+    big = {'display': {'rows': [{'title': 'Row ' + 'x' * 200} for _ in range(400)]}}   # about 85 KB
+    monkeypatch.setattr(browser_bridge, 'menu_pages', lambda window: big)
+    held = bridge.state(first['metaRevision'], None)
+    assert len(json.dumps(held, allow_nan=False).encode()) < MAX_MESSAGE - 256
+    assert 'menu' not in held and 'menuRevision' not in held
+    monkeypatch.setattr(browser_bridge, 'menu_pages', lambda window: {'small': {'rows': []}})
+    monkeypatch.setattr(preset_menu, 'page_model', lambda presets, page: {'rows': ['y' * 70000]})
+    with pytest.raises(ValueError, match='too large'):
+        bridge.handle({'action': 'page', 'video': 'aqz-KE-bpKQ', 'value': 'presets'})
+    monkeypatch.setattr(preset_menu, 'page_model', lambda presets, page: {'rows': ['y' * 50000]})
+    reply = bridge.handle({'action': 'page', 'video': 'aqz-KE-bpKQ', 'value': 'presets'})
+    assert len(json.dumps(reply).encode()) < MAX_MESSAGE - 32 and reply['pages']['presets']
+
+
+class FakeClient:
+    def __init__(self, data):
+        self.data, self.written = data, b''
+
+    def readAll(self):
+        data, self.data = self.data, b''
+        return data
+
+    def write(self, data):
+        self.written += data
+
+    def flush(self):
+        pass
+
+    def disconnectFromServer(self):
+        pass
+
+    def abort(self):
+        pass
+
+
+def test_a_fault_in_the_player_is_answered_not_left_to_time_out(bridge, monkeypatch):
+    def broken(raw):
+        raise IndexError('list index out of range')
+    monkeypatch.setattr(bridge, 'handle', broken)
+    journal = []
+    monkeypatch.setattr(bridge, '_journal', journal.append)
+    client = FakeClient(b'{"action": "status"}\n')
+    bridge.clients[client] = bytearray()
+    bridge._read(client)
+    reply = json.loads(client.written)
+    # plain words for the user, the fault itself in the Playback log
+    assert reply == {'ok': False, 'error': 'The desktop player could not do that (see its Playback log).'}
+    assert 'IndexError' in journal[-1] and 'IndexError' not in reply['error']
+    # Answered: no longer waiting, so a closing player says nothing more to it.
+    assert client not in bridge.clients
+    client.data = b'{"action": "status"}\n'
+    bridge._read(client)
+    assert client.written.count(b'\n') == 1
+
+
+def test_an_oversized_native_message_is_answered_with_its_size():
+    from luxacris.native_host import TooLarge
+    body = json.dumps({'action': 'open', 'requestId': 7, 'cookies': ['x' * 70000]}).encode()
+    stream = io.BytesIO(struct.pack('<I', len(body)) + body + struct.pack('<I', 20) + b'{"action": "status"}')
+    with pytest.raises(TooLarge) as refused:
+        read_message(stream)
+    assert refused.value.request_id == 7 and 'too large' in str(refused.value) and '68 KB' in str(refused.value)
+    assert read_message(stream) == {'action': 'status'}      # the next message is read as usual

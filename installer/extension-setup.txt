@@ -1,0 +1,19 @@
+The installer includes the players and mpv for Windows 10/11 x64. Web videos also
+need yt-dlp, a separate open-source program that is not included: use your own
+copy (on PATH), or download it from Browser setup or the local player
+(Video > Addresses > yt-dlp) when you want it. Some sites also need Deno, a
+JavaScript runtime that is not included either: use your own, or download it
+from the same places. Follow the terms of each site whose videos you open.
+
+On the next pages, choose the browser connections to enable: Microsoft Edge,
+Google Chrome, or both.
+
+After installation, add the browser extension once:
+
+1. Paste edge://extensions or chrome://extensions into the browser's address bar.
+2. Turn on Developer mode (Edge: left sidebar; Chrome: top-right corner).
+3. Click Load unpacked. Select the folder shown in the setup guide.
+4. Refresh YouTube and turn on the switch next to the gear.
+
+The last installer page offers to open the setup guide, which shows the folder
+and copy buttons. You can reopen it from Start > Lux Acris > Browser setup.

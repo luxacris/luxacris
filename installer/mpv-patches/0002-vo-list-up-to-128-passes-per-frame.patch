@@ -1,0 +1,40 @@
+--- a/video/out/vo.h
++++ b/video/out/vo.h
+@@ -166,7 +166,7 @@
+     uint64_t count;
+ };
+ 
+-#define VO_PASS_PERF_MAX 64
++#define VO_PASS_PERF_MAX 128
+ #define VO_PASS_DESC_MAX_LEN 256
+ 
+ struct mp_frame_perf {
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -172,6 +172,9 @@
+     struct user_hook *user_hooks;
+     int num_user_hooks;
+ 
++    // A frame had more passes than VO_PASS_PERF_MAX (said once)
++    bool passes_clipped;
++
+     // Performance data of last frame
+     struct frame_info perf_fresh;
+     struct frame_info perf_redraw;
+@@ -1144,8 +1147,14 @@
+ {
+     struct vo *vo = priv;
+     struct priv *p = vo->priv;
+-    if (info->index >= VO_PASS_PERF_MAX)
+-        return; // silently ignore clipped passes, whatever
++    if (info->index >= VO_PASS_PERF_MAX) {
++        if (!p->passes_clipped) {
++            MP_VERBOSE(vo, "A frame has more than %d passes: vo-passes lists "
++                       "the first %d.\n", VO_PASS_PERF_MAX, VO_PASS_PERF_MAX);
++            p->passes_clipped = true;
++        }
++        return;
++    }
+ 
+     struct frame_info *frame;
+     switch (info->stage) {

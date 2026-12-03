@@ -1,0 +1,1230 @@
+# Lux Acris user guide
+
+Lux Acris is a video player for Windows with GPU picture processing. It comes as
+two players that look and work alike:
+
+- **Lux Acris** plays your own files: films, series folders, remuxes,
+  Blu-ray and DVD folders or images. This guide mostly shows it.
+- **Lux Acris for the browser** is the browser player and its browser
+  extension for Edge and Chrome. The player plays a web video from its URL, on
+  its own or driven from YouTube through the extension; on other sites the
+  extension processes the picture in the page itself.
+
+Installing, updating and removing the players: [Installing Lux Acris](user-guide/install.md).
+When something goes wrong: [Diagnostics and troubleshooting](user-guide/troubleshooting.md).
+
+## Contents
+
+- [Before you start](#before-you-start): [Web videos and yt-dlp](#web-videos-and-yt-dlp) · [Discs](#discs)
+- [Start playing](#start-playing): [The Local Player](#the-local-player) ·
+  [Web addresses and streams](#web-addresses-and-streams) · [The browser player](#the-browser-player) ·
+  [From the browser (Edge or Chrome)](#from-the-browser-edge-or-chrome)
+- [The main screen](#the-main-screen): [The right-click menu](#the-right-click-menu) ·
+  [Screenshots](#screenshots) · [The window](#the-window) · [Save diagnostics](#save-diagnostics) ·
+  [This guide and About](#this-guide-and-about) · [Messages and errors](#messages-and-errors) ·
+  [The Playback log](#the-playback-log)
+- [The menus](#the-menus)
+- [Picture settings](#picture-settings): [The Post-processing rows](#the-post-processing-rows) ·
+  [Choices per video](#choices-per-video) · [Presets](#presets) ·
+  [Preparing a step for this GPU](#preparing-a-step-for-this-gpu)
+- [HDR, colour and the display](#hdr-colour-and-the-display):
+  [HDR and tone mapping](#hdr-and-tone-mapping) ·
+  [Dolby Vision without its metadata](#dolby-vision-without-its-metadata) ·
+  [Measure scenes ahead](#measure-scenes-ahead) · [Colour profile](#colour-profile) ·
+  [Refresh rate](#refresh-rate) · [Sync to the display](#sync-to-the-display) ·
+  [Windows HDR for HDR video](#windows-hdr-for-hdr-video) ·
+  [SDR video on an HDR display](#sdr-video-on-an-hdr-display)
+- [The I overlay: what is playing, and how](#the-i-overlay-what-is-playing-and-how)
+- [Playlists and folders](#playlists-and-folders)
+- [Subtitles and audio](#subtitles-and-audio): [Subtitles](#subtitles) · [Audio](#audio)
+- [The browser player window](#the-browser-player-window)
+- [Videos from the browser](#videos-from-the-browser): [Where the video plays](#where-the-video-plays) ·
+  [Controls](#controls) · [Subtitles/CC](#subtitlescc) · [Switching](#switching) ·
+  [If the display driver resets](#if-the-display-driver-resets) · [Tabs and windows](#tabs-and-windows) ·
+  [Use my browser sign-in](#use-my-browser-sign-in-premium-quality) · [Limits](#limits)
+- [Picture processing on other sites](#picture-processing-on-other-sites)
+- [New versions](#new-versions)
+- [Keyboard controls](#keyboard-controls): [Local Player](#local-player) · [Browser player](#browser-player) ·
+  [In the browser, with the switch on](#in-the-browser-with-the-lux-acris-switch-on)
+- Other pages: [Installing Lux Acris](user-guide/install.md) ·
+  [Diagnostics and troubleshooting](user-guide/troubleshooting.md)
+
+**By task**
+
+| To | Read |
+|---|---|
+| Play your own files, a folder or a disc | [The Local Player](#the-local-player), [Discs](#discs), [Playlists and folders](#playlists-and-folders) |
+| Play a web address, a stream or a site's page | [Web addresses and streams](#web-addresses-and-streams) |
+| Watch YouTube from the browser in the desktop player | [From the browser](#from-the-browser-edge-or-chrome), [Videos from the browser](#videos-from-the-browser) |
+| Change what the picture processing does | [The Post-processing rows](#the-post-processing-rows) |
+| Keep picture settings for every video, or for one | [Presets](#presets), [Choices per video](#choices-per-video) |
+| Set up HDR on an HDR display or TV | [HDR and tone mapping](#hdr-and-tone-mapping), [SDR video on an HDR display](#sdr-video-on-an-hdr-display) |
+| Match the display's refresh rate to the video | [Refresh rate](#refresh-rate) |
+| See what plays and what the player does to it | [The I overlay](#the-i-overlay-what-is-playing-and-how) |
+| Set up subtitles | [Subtitles](#subtitles), [Subtitles/CC](#subtitlescc) in the browser |
+| Send the sound to a receiver or TV | [Audio](#audio) |
+| Take a screenshot | [Screenshots](#screenshots) |
+| Change a key | [Keyboard controls](#keyboard-controls) |
+| Report a problem | [Save diagnostics](#save-diagnostics), [Diagnostics and troubleshooting](user-guide/troubleshooting.md) |
+| Install, update or remove the players | [Installing Lux Acris](user-guide/install.md) |
+
+## Before you start
+
+### Web videos and yt-dlp
+
+Both players open web videos from sites yt-dlp
+supports through [yt-dlp](https://github.com/yt-dlp/yt-dlp), a separate
+open-source program that Lux Acris does not include. Use your own copy (on
+PATH, or `yt-dlp.exe` next to the player), or let the player download one when
+you ask (local player: **Video ▸ Addresses ▸ yt-dlp ▸ Download yt-dlp…**;
+browser player: **Browser setup**). Without one, web pages do not open and the
+player says why; HLS and DASH streams, video files on the web and your own
+files still play. Follow the terms of each site whose videos you open.
+
+### Discs
+
+Blu-ray and DVD folders and `.iso` images play when they are not
+encrypted. An encrypted Blu-ray (AACS, BD+) does not play. An encrypted DVD
+(CSS) needs libdvdcss, a separate open-source library that Lux Acris does not
+include: with your own 64-bit `libdvdcss-2.dll` in a folder on PATH the player
+uses it. Without it, a DVD that opens and then stops says that it may need
+libdvdcss. An encrypted DVD can also play with a broken picture and no message:
+the player cannot tell it from a damaged one.
+
+## Start playing
+
+### The Local Player
+
+- Start menu: **Lux Acris → Lux Acris**. The installer also adds it to
+  Explorer's **Open with** menu and, unless you untick it, adds **Play with
+  Lux Acris** to a folder's right-click menu (on Windows 11 under **Show more
+  options**), which plays the folder.
+  It opens the common video files, from MKV, MP4 and AVI to transport streams
+  (`.ts`, `.m2ts`, `.tp`), Windows Media, RealMedia, DV and MXF.
+- From a checkout: double-click **LuxAcris.cmd**, drop files or a folder on
+  it (or on the open window), or run `.\run.ps1 --local 'C:\Videos\movie.mkv'`. A folder works too.
+- The first time, the home page shows a short tour of five cards above
+  Continue watching: **Next** and **Back** go through them, **Done** or
+  **Hide the tour** puts it away for good (in a very low window it waits until
+  the window is taller). This guide has everything it points to.
+- In the window: **Open file… (Ctrl+O)** or **Open folder… (Ctrl+F)**, or drop
+  a file, a folder or a playlist (`.m3u8`) on it. A file brings the other
+  videos of its folder as the playlist. Drop a subtitle file on a playing video
+  to add it.
+- With nothing open, the home page has the buttons **Open file…**, **Open
+  folder…** and **Open URL…**, then **Continue watching** (videos you have not
+  finished) and, below it, **Watched**. When the next episode of a show you
+  finished is found, the show moves up to Continue watching as that episode,
+  marked "Next episode". Press Enter or double-click an entry to open it,
+  Delete to remove it from the list: for 10 seconds **Undo** (Ctrl+Z) at the
+  page's foot puts it back as it was (with the Playlist page open, Ctrl+Z
+  first puts back what that page removed). Tab moves between the buttons and the
+  list; a white ring shows where you are.
+- Opening a file it has played before resumes where you stopped ("Resumed at
+  1:02:03 · Home: start over"). Its audio and subtitle choices come back too.
+- When the player is already running, opening more files hands them to that
+  window.
+- **The first start on a PC** (and after a new graphics card, graphics driver or
+  mpv build, or on Direct3D 11 a Windows update to its compiler) shows
+  **Preparing for this GPU**: the player compiles its picture
+  options for this graphics card and measures what they cost (Fit to this GPU),
+  with a progress bar, the current step and the time left. On the PC it was
+  measured on this took about 20 seconds with Vulkan and a minute with
+  Direct3D 11; a slower or busy PC takes longer.
+  **Continue in the background** (or Esc) closes it at once; opening a video
+  does too. What is left is then prepared while no video plays, and at the
+  next start if needed; an option not prepared yet waits as before (see
+  [Preparing a step for this GPU](#preparing-a-step-for-this-gpu)). An option that does not compile on this GPU stays off
+  and its row says why. Started with a file (Open with, a drop on the
+  shortcut), the player skips the screen and prepares in the background.
+
+### Web addresses and streams
+
+In the Local Player:
+
+- **Open URL… (Ctrl+L)** plays a web address: an HLS (`.m3u8`) or DASH
+  (`.mpd`) stream, a video file on the web, or a page of a site yt-dlp
+  supports. Dropping a link on the window does the same. Streams get the full
+  picture processing, with Auto's settings for streamed video, but are not
+  added to Continue watching. Video with DRM (Netflix, Disney+, Crunchyroll
+  and similar) cannot play.
+- **Streams.** For an HLS or DASH address the player reads the stream's
+  manifest first: **Video ▸ Addresses ▸ Quality** picks the variant up to
+  that height (Best: the highest), and an HDR stream whose manifest says so
+  (PQ, HLG or Dolby Vision) starts in HDR from its first frame. A live stream,
+  or a page's live video, reads **Live** where the time would be, or how far
+  behind live it is after a pause or a seek back; **Go to live** (End, or the
+  right-click menu) goes back. The stream's own WebVTT subtitles are placed
+  where the stream says (mpv alone shows them early); after a seek, the first
+  cue may be missing and the lines can repeat, which is mpv's.
+- **A page's playlist** (a playlist page of a site yt-dlp supports) plays in
+  the window: its videos are listed at the top of the Playlist block under
+  the page's own title for them, Next and Previous and Up next go through
+  them (in a random order with Playlist ▸ Shuffle, around again with Playlist ▸
+  Repeat ▸ The whole playlist),
+  and a video that cannot open says why while the next one plays.
+- **Video ▸ Addresses ▸ Request headers** sends headers of your own, such as
+  Referer, with an HLS or DASH stream or a video file whose address is on
+  the sites you list (never to pages: give yt-dlp `--add-headers` in Extra
+  arguments). Once sent, they go to every server the stream points the
+  player to: its playlists and segments on other hosts, and any address a
+  server redirects to. They are saved as typed, so Cookie, Authorization and
+  Proxy-Authorization are refused; the Playback log names them, never their
+  values.
+- **Video ▸ Addresses ▸ Recent addresses** (off by default) keeps the last 10
+  addresses you open, offered in Open URL… and on its page. Privacy: they are
+  kept in the player's settings on this PC without sign-in names, passwords
+  and everything after `?` or `#`, so an address that needs them opens
+  without them: such a row says **shortened, may not open**. A YouTube
+  address keeps only its video, its playlist and the position in it (`v`,
+  `list` and `index`), so it opens as it did the first time (a video in a
+  playlist plays alone unless `--yes-playlist` is in Extra arguments); the rest
+  (sharing and tracking codes, the start time) is left out. A video alone is
+  kept as its `youtu.be` form. On some sites
+  the path itself holds a sign-in token (signed CDN links), and that is kept.
+  They are never in the Playback log or Save diagnostics.
+  **Clear recent addresses** removes them; turning it off removes them too.
+- **Pages (yt-dlp).** **Video ▸ Addresses** sets how pages open (streams and
+  video files on the web open without yt-dlp, and local files never use it):
+  - **Video ▸ Addresses ▸ Quality**: Best, 2160p, 1440p, 1080p or 720p, as in
+    the browser player. A change reopens the video playing where it is (a live
+    HLS or DASH stream at its newest part). A video file on the web has one
+    quality, and where a stream's other quality cannot be opened the player
+    says why.
+  - **Video ▸ Addresses ▸ yt-dlp** says which yt-dlp runs, its version and where
+    it comes from, and chooses it. **Automatic** (the default) uses the first
+    it finds: the copy the player downloaded for you, a `yt-dlp.exe` next to the
+    player, then the one on PATH (PATH's folders only, never the current
+    folder). You can also choose one of these alone, or your own copy (Choose
+    file…, a yt-dlp `.exe`). A copy that is not there is never replaced by
+    another: pages then say yt-dlp is not installed.
+    **Download yt-dlp…** (until the player has downloaded one) asks first, then
+    fetches the latest yt-dlp from yt-dlp's official release on GitHub into your
+    own `%LOCALAPPDATA%\LuxAcris\Updates`, never the install folder, and the next page
+    uses it. **Check for updates** asks GitHub for the latest release; **Update**
+    updates the copy the player downloaded. A download is used only when its
+    checksums carry the signature of yt-dlp's release key and the file matches
+    them; otherwise nothing changes, the current copy stays and the page says
+    why. The player never updates or changes your own copy, the one next to it or
+    the one on PATH. Some sites need a JavaScript runtime for yt-dlp: under
+    **JavaScript runtime** the page shows the Deno yt-dlp finds (yours on PATH,
+    or the one the player downloaded). With none, **Download Deno…** asks first,
+    then fetches the Deno release this version of the player names from Deno's
+    official release on GitHub into the same folder, and uses it only when the
+    archive and `deno.exe` match the SHA-256 checksums the player pins (Deno
+    publishes no signature). With the yt-dlp the player downloaded, the next
+    page uses it; with another yt-dlp, your own yt-dlp config or a runtime
+    chosen in Extra arguments, the player's next start does. A newer version
+    of the player that
+    names a newer Deno offers **Update Deno** for the copy it downloaded; your
+    own Deno is never changed. Without a runtime, a page that needs one says
+    so, and nothing stands in for it.
+  - **Use my yt-dlp config and plugins** is off by default: yt-dlp then ignores
+    your yt-dlp config files and plugins, so what the player gets does not
+    depend on them. Turn it on to use them.
+  - **Extra arguments** passes yt-dlp options of your own, such as
+    `--extractor-args "youtube:player_client=web"`. Options that run programs,
+    write or read files, change what yt-dlp tells the player, or hold a password
+    are refused, with the reason.
+  - **Video ▸ Addresses ▸ Browser sign-in** (off by default) lets yt-dlp use a
+    browser's sign-in for the sites you list under Sites…, for videos that need
+    an account; it also applies to the videos of a listed site's playlist that
+    are on that site.
+    Privacy: yt-dlp then reads that browser's cookie store on this PC and sends
+    a listed site its own cookies, so the site sees your account. For that video
+    yt-dlp also sends the matching cookies to the sites the page redirects to or
+    embeds (a video host, a player), which see your account there too.
+    Addresses you open on other sites never use it; the player keeps and logs
+    none. A browser that is open may lock its cookies: close it, or choose
+    another. List each site itself (bbc.co.uk, not co.uk).
+  - When a page cannot open, the message says why in a few words (the video is
+    private, removed or not available in your country, the site wants you to
+    sign in, the site is not supported, the network, yt-dlp too old or not
+    installed); the Playback log has yt-dlp's own words.
+
+### The browser player
+
+- Double-click **LuxAcris-Browser.cmd**, or run `.\run.ps1 'https://www.youtube.com/watch?v=…'`.
+- In the window, Ctrl+L opens the URL box, Ctrl+O opens a local file, and you
+  can drop either on the window.
+
+### From the browser (Edge or Chrome)
+
+1. Open a YouTube video and turn on the **Lux Acris** switch in YouTube's player
+   controls.
+2. The video plays in the desktop player. By default it sits inside the YouTube page
+   (**Playback location → In the page**). Choose **Detached window** for a TV
+   or a second monitor.
+3. YouTube's own controls and keys now drive the desktop player. Its gear menu holds
+   Subtitles/CC, Playback speed, Quality, HDR output, Post-processing and
+   Playback location. Likes, comments and recommendations stay on the page, and other
+   videos you open in that tab follow.
+4. Turn the switch off to return to the browser at the same position.
+
+## The main screen
+
+![The player with its console](user-guide/main-window.png)
+
+The console along the bottom of the video has two rows: the seek bar between
+the elapsed time and the length of the video, then the sound on the left, the
+playback buttons in the middle and the window's tools on the right. On a
+widescreen film it fits in the black bar below the picture.
+
+| # | Control | What it does |
+|---|---|---|
+| 1 | Elapsed time | How far the video has played |
+| 2 | Seek bar | Click or drag to seek; the mouse wheel over it seeks 10 seconds (up is forward). Chapters show as marks. Hovering shows a thumbnail or the time. |
+| 3 | Duration | The length of the video |
+| 4 | Mute | M. While muted it reads Unmute. |
+| 5 | Volume | Click or drag anywhere on it, or Up / Down arrows. While audio goes to a TV or receiver as a bitstream, that device sets the volume. |
+| 6, 8 | Previous / next file | In the playlist or folder (Shift+P / Shift+N); the tooltip names the file. Greyed where there is none ("No previous file"). |
+| 7 | Play / pause | The large round button. Also Space or K, or a click on the video |
+| 9 | Playback info | The [I overlay](#the-i-overlay-what-is-playing-and-how); underlined while it shows |
+| 10 | Subtitles on/off | C; underlined while on. It only turns the subtitles on or off; the Subtitles button (12) opens their menu |
+| 11–16 | Audio, Subtitles, Playlist, Video, HDR, Post-processing | Each opens its menu ([The menus](#the-menus)); underlined while it is open |
+| 17 | Theater | T: maximise or restore the window; in full screen, to the maximised window |
+| 18 | Full screen | F or F11, or double-click the video; Esc leaves it |
+
+While a video plays, the console and the mouse pointer hide after 2.5 seconds
+without mouse movement. Moving the mouse brings both back. A click on the
+console never takes the keyboard away from the player: Space is always
+play/pause. Messages from the player (what is being prepared, Compare, Up
+next) appear at the top left of the picture, where no control covers them.
+
+While the console shows, the subtitles move up above it, and they go back down
+when it hides. In full screen the console and the settings menu are drawn
+larger, so they read from across the room. In a window narrower than about
+990 pixels the Playback info button leaves the console (I and the right-click
+menu still show the overlay); a window filling half of a 1920-pixel screen keeps
+all six menu buttons. Below about 910 pixels they fold into one **Settings**
+button (three dots) that lists the menus. A wider window brings the buttons back.
+
+**The mouse wheel** over the picture or the volume slider changes the volume, in
+steps of 5 % as Up and Down do; tilting the wheel (or a horizontal wheel) seeks
+10 seconds. Over the seek bar the wheel seeks 10 seconds, up forward. The
+browser player does the same.
+
+### The right-click menu
+
+Right-click the video for Open file, Open folder, Open URL, Close file, Settings
+(a submenu with the six menus), Window size, Always on top, Playback info, Playback log, Save diagnostics, Keyboard
+shortcuts, Add to playlist, Screenshot (with or without subtitles), Screenshots original
+and processed, Open screenshot folder, A-B loop, Go to live (on a live stream), User guide and About.
+
+The browser player's right-click menu has Open URL, Open file, Settings,
+Playback info, Advanced, Playback log, Browser setup, User guide and About.
+
+### Screenshots
+
+Screenshots are the picture as you see it, at the window's size, with every
+Post-processing step (an SDR copy on an HDR display, and an HDR PNG on an SDR one, are at the
+video's own size instead: below): Ctrl+S with subtitles, Ctrl+Shift+S without. Alt+S saves two
+PNGs of the same frame, `… original.png` and `… processed.png`, to compare what
+the processing does. They go to `Pictures\Lux Acris`, or the folder chosen under
+**Video ▸ Screenshots**, which also sets JPEG or PNG. On an HDR display a
+screenshot of HDR video is a 16-bit HDR PNG (a JPEG cannot hold HDR), or an SDR
+copy at the video's own size if you choose that; SDR video is always saved as
+an SDR copy there. HDR video on an SDR display is saved tone-mapped as you see it, or as
+an HDR PNG at the video's own size if you choose that (a Dolby Vision profile 5 video as you see it). The message after a shot names the file and says when it
+is HDR; a shot that fails says why.
+
+### The window
+
+**Always on top** (Shift+T) keeps the player above other
+windows, and is remembered. **Window size** makes the picture 50 % (Alt+0),
+100 % (Alt+1) or 200 % (Alt+2) of the video's own size, or as large as the
+screen allows; it leaves full screen first and never makes the window larger
+than the screen. While a video plays, the display does not dim or sleep; paused,
+Windows' own timer applies again. The title bars are dark.
+
+### Save diagnostics
+
+**Save diagnostics…** writes a text file to attach when you report a playback
+problem: your Windows version, graphics card and driver, displays, the
+decoder, what the player processes and how long each step takes on the
+graphics card, dropped frames, your settings and recent warnings. It leaves
+out file and folder names, web addresses and your user name; the file's first
+lines say so. The home page's right-click menu has it too, beside Playback log.
+
+When the picture stutters, the **Playback log** has a line for it with the time
+in the video, for example "Player: 3 frames dropped at 1:06:12, after
+example.exe came to the front". A full-screen picture can stutter for a moment
+when another program's window comes to the front, even one you cannot see, and
+again when the player is in front once more; the line then names that program
+by its file name, and the player's log files keep the line as it is.
+Save diagnostics says "another program" in its place.
+
+### This guide and About
+
+**User guide** (F1, or right-click the video or the
+home page) shows this guide in the player, with its pictures and pages; web
+links open in your browser. **Contents** goes back to the guide's contents,
+and **Find in this page** (Ctrl+F) finds words in the page shown and counts
+them: Enter or F3 goes to the next place, Shift+Enter or Shift+F3 to the
+previous, and Esc clears the field. **About…** shows the version, the mpv
+build, the licences of the player and of everything it includes, and how to get
+the source code.
+
+### Messages and errors
+
+What the player says while a video plays appears on
+the picture; while nothing plays it appears at the foot of the home page
+instead (for example "Diagnostics saved" or "Scanning folder…"). When a video
+cannot be opened, a red banner above the page says why, with **Show log** (the
+Playback log), **Remove** and **Close**. Remove appears only when the file is in
+Continue watching (or the viewing history) or the playlist, and takes it out of
+both (its place and track choices are forgotten, as Remove from list does); it
+says if a list could not be saved.
+
+### The Playback log
+
+The Playback log (right-click, or Show log on the banner) lists mpv's
+warnings and errors and the player's own lines for this session, newest last,
+with a line naming each file opened; a line that comes again right after itself
+is shown once with its count (`(443 times)`). It updates while it is open, and follows the
+end unless you scroll up; Esc closes it. **Copy** copies the lines and **Save…** writes them to a
+text file, both without web addresses (shown as `<url>`, since they can hold your
+IP address) and with your user folder as `%USERPROFILE%`; file names stay.
+**Open log folder** shows the player's log files, which are kept across sessions.
+
+## The menus
+
+![The Subtitles menu](user-guide/settings-menu.png)
+
+Six buttons on the console open the player's menus directly: Audio, Subtitles,
+Playlist, Video, HDR and Post-processing. A menu opens as a sheet along the
+right edge of the picture, from below the player's messages down to the
+console; a long page scrolls inside it. While more rows lie below its edge, the
+last rows fade out above a small arrow; at the end of the page the arrow goes.
+Another menu's button switches to that menu; the open menu's button closes it.
+Every row shows the value in effect; the arrow opens its page, which has the
+row's name as its title. Use the mouse, or the arrow keys with Enter (Tab
+works too); the row you move to always comes clear of the fading edge. Left or
+Esc goes back one page, and closes the menu on its first page. A setting with a
+few levels (Maximum volume, Peak brightness, Pause while the TV switches and the
+like) is a slider on its page: Left and Right pick the next level at once, and
+with the mouse the level under the handle shows until you let go. Right-click →
+Settings opens any of them too, also on the home page.
+
+| Menu | What is there |
+|---|---|
+| Audio | Track (the audio tracks), Night mode (Off, Light, Strong), Maximum volume (100 % to 200 %), ReplayGain (Off, Track, Album), Output device, Passthrough (HDMI) (a switch each for Dolby Digital (AC3), Dolby Digital Plus (E-AC3), DTS, DTS-HD MA / DTS:X and Dolby TrueHD / Atmos), Speaker layout, Encode to Dolby Digital, Exclusive mode, Audio delay, Keep receiver awake, Release when paused, Restart audio output |
+| Subtitles | Track (Off and the subtitle tracks), Second subtitles, Size and position (with In black bars), Text style, Subtitle delay, Subtitle mode, Brightness in HDR, Load subtitles… |
+| Playlist | The folder or playlist being played (see [Playlists and folders](#playlists-and-folders)) |
+| Video | Playback speed (first, see below), Chapters, Edition (discs), Title (discs), Picture size (with Aspect ratio), Refresh rate (with Sync video to the display), Input range, Output range, Colour profile (ICC), Seek-bar thumbnails, Screenshots (format, HDR and folder), Addresses (Quality, Request headers, Recent addresses, yt-dlp, Browser sign-in, Use my yt-dlp config and plugins, Extra arguments), New versions |
+| HDR | Output format, Tone mapping by, Tone curve, Peak brightness, Room, SDR video, Dolby Vision, Turn on Windows HDR for HDR video |
+| Post-processing | The picture settings below |
+
+Audio's first line says what plays now, HDR's what the display gets. A track
+you pick brings you back to its menu. The captions button, CC (C), only turns
+the subtitles on or off; the Subtitles button beside it, with its own icon,
+opens the Subtitles menu.
+
+Playback speed sits at the top of the Video menu: minus, a slider, plus and
+the speed itself, from 0.25× to 4× with pitch correction. The slider and the
+buttons move in steps of 0.1 up to 2×, then 0.5 up to 4× (and 0.25 to 0.3 at
+the bottom). For a speed between the steps, type it in the box, such as 1.35,
+and press Enter; it is kept exactly, and minus or plus then go to the next
+step down or up. With the keyboard, Up and Down reach the slider and the box;
+Left and Right on the slider change the speed, Page Up and Page Down by five
+steps, Home and End to the slowest and the fastest. Escape while typing in the
+box puts the speed back; a second Escape closes the menu.
+
+The browser player keeps one gear menu: Subtitles/CC, Playback speed, Quality
+(the stream's resolution), HDR output and Post-processing. On YouTube in the
+browser, the gear menu over the video has the same rows.
+
+## Picture settings
+
+![The Post-processing page](user-guide/post-processing.png)
+
+The Post-processing rows are listed in the order the steps run. A switch turns
+a step on or off; the arrow (or Right) opens its choices. Turned off, a step
+keeps its choice: Noise reduction, Artifact removal, Debanding, Motion and
+Sharpening still tick it on their pages, which say that nothing runs, and turning the switch
+on (or picking the ticked choice) brings it back. Off is off: nothing of that
+step runs meanwhile (Motion's one exception: Even motion at faster speeds, below). **Auto** decides per
+video, and the row says what it picked, for example "Auto · Deband detail". If a step cannot run, the row says so and why. The player never swaps in a
+different method without saying so. Its own processing steps are the plugins:
+Denoise, Restore, Deband, Chroma, Double, Upscale, Downscale, Motion, Sharpen and Dither.
+
+For your own files the defaults change only what needs it: Artifact removal and Debanding
+(Auto) remove what compression added, Sharpening's Auto sharpens streams, and a local file by the rule measured
+for its kind (compressed files, at a strength that adds no more codec artifacts than streams get, and a high-quality SDR one enlarged about 2× where Double does not run), and Noise reduction, Expand to HDR and Wider colours (**HDR ▸ SDR video**) are
+off until you turn them on. Motion starts on Auto, which turns Remove judder on only where the display has no mode for the video's frame rate (see Motion below). **Compare original** (B) shows the original picture at once.
+
+### The Post-processing rows
+
+| Setting | In one line |
+|---|---|
+| Deinterlacing | Auto removes combing from interlaced video (DVDs, 1080i Blu-rays) and leaves progressive video alone. A film whose frames are marked interlaced while its pictures are progressive (common on 1080i Blu-rays) is checked when it starts playing and left progressive: `Auto · progressive picture, not deinterlaced`. Film carried in 3:2 pulldown (local files from NTSC DVDs, some TV recordings and animation, up to 1920x1088) is checked the same way and shown at its own film rate (23.976 or 24 frames a second): `Auto · film frames restored`. |
+| Noise reduction | Denoise reduces video noise and adapts to each video by itself (off by default). Two levels: Denoise · keeps grain takes out camera noise, keeps the character of film grain and leaves clean video nearly untouched; Denoise · removes grain takes out much of the film grain and heavy noise, and softens fine texture and moving detail. Temporal, a switch on the same page for either level (off by default), makes the picture steadier and a little cleaner, moving areas and scene cuts included, with small exceptions; it uses the next frame and adds no delay. It does not run with a Dolby Vision full enhancement layer (the row then says `temporal not with the enhancement layer`), nor on a GPU with too little video memory for it (`temporal needs more video memory`). Temporal is kept while Noise reduction is off and applies once Noise reduction is on. |
+| Artifact removal | Restore cleans up blocking, ringing and mosquito noise in compressed video. Auto leaves good sources alone. |
+| Debanding | Deband smooths banding in gradients such as skies and dark walls: Auto, Deband · compressed video, Deband · detail-preserving or mpv built-in. Auto picks a preset, or none, from the source's quality. |
+| Rescale | Scales the picture to the window (on by default). Shrinking: Downscale. Enlarging up to 1.6×: Upscale. More than 1.6×: Double, a learned 2× doubler, then Downscale or Upscale for the rest of the way. The row names what runs now, for example "On · Double → Upscale"; where a step cannot run it says why, for example "On · Upscale (Double too slow on this GPU)". Colour detail is enlarged with Chroma · detail, which keeps more colour detail at edges; where it cannot run for a video, Spline36 does and the reason is shown. Off scales plainly, as Compare original shows it. The arrow beside the switch opens the Rescale pipeline: where Double starts (1.05× to 4×, or Off), Downscale or mpv's Mitchell below 1×, Upscale or mpv's Lanczos from 1×, the chroma upscaler (Chroma · detail, the default, for a little more GPU time; Spline36; or Bilinear) and the Double model: Double Movie (the default; Fit to this GPU may put Double Max or Double Stream in its place, and says so), Double Stream, faster but less faithful (about 40 % less GPU time with Restore; on clean video it keeps less detail and flickers more), which cleans up compressed video's brightness detail while it doubles, at the strength Restore uses for the video, or Double Max (on graphics cards with matrix cores). A line says what runs for this video. A choice that cannot run with the others is shown greyed with its reason. Reset to defaults undoes it all. |
+| Motion | Adds pictures between the video's frames when the display is faster than the video. A switch and a mode: Remove judder (every frame on screen for the same time, as 24 fps on a 60 Hz display; the film look stays), Partial (smoother, part of the way) or Smooth (fully smooth). The Local Player starts on **Auto**: it turns Remove judder on by itself where the display has no mode at the video's frame rate or a whole multiple of it and shows the frames for uneven times (a 24 fps film on a display that offers only 60 Hz), and leaves Motion off elsewhere, without changing the display's mode; the row reads Auto and the Motion page says what Auto gives and why. Turning Motion off or on, or picking a mode, takes Auto's place, and picking Auto on the Motion page brings it back; each is kept as every picture choice is: during a video for that video ([Choices per video](#choices-per-video)), and for every video once saved to the preset. The browser player starts with Motion off. Picking a mode turns Motion on; turned off, it keeps the mode for when you turn it on again. Partial and Smooth have **Pictures per second**: steps that divide the display's rate, at least 1.5 times the video's (on 120 Hz, 24p gets 40, 60 or 120 fps); fewer take less of the GPU. Your choice is kept as a limit each video follows. In the Local Player in full screen, Partial and Smooth run the display at its highest rate while they are on, and Remove judder at a whole multiple of the video's rate where it can (a line says so; the rate comes back when Motion is off). A mode that cannot help for the video is greyed, with the reason. When the GPU cannot keep up, Motion steps down to fewer pictures a second, then to Remove judder, then off. At a camera cut the old shot stays until the new one starts, with no picture made up between them, as without Motion, and repeated frames are held; it can miss a cut, and for 1.5 s after a start, a seek or a dropped frame it adds pictures between held drawings. Sound and subtitles follow one frame later. Where it has nothing to add (the display runs at the video's rate) the row says Not needed; where it cannot run it is off and says why. |
+| Sharpening | Sharpen, adaptive sharpening at the screen's resolution: Low, Medium or High. Auto sharpens web video, and a local file by the rule measured for its kind (compressed files, at a strength that adds no more codec artifacts than streams get, and a high-quality SDR one enlarged about 2× where Double does not run). |
+| Dithering | Reduces the picture to the display's bit depth without banding: Auto, Error diffusion (the Dither shader), Blue noise · temporal or Blue noise · static. |
+| Preset | The preset in effect, "· changed" while your choices differ from it; its page saves to or goes back to it, makes new presets, locks stages against Fit to this GPU, sets selection rules and the step-down ladder (see [Presets](#presets)). |
+| Fit to this GPU | Auto (the default) gives up steps only when this GPU cannot keep up with the video, in the preset's order (as shipped, those that lose the least quality first) until the frame fits: error diffusion at 10 bits (blue noise dithers instead), Chroma (Spline36 enlarges the colour instead), Denoise's Temporal (where you turned it on), Restore's colour cleanup, all of Restore, Double Max (Double Movie doubles instead), Double Movie (Double Stream doubles instead, where Restore runs), Double (Upscale enlarges instead), Downscale (mpv's Mitchell shrinks instead; not on Vulkan, where it saves nothing measurable), and last Sharpen, then Deband (mpv's built-in debanding instead); a large shortfall gives up Double and keeps Restore. Each step is shown in its row and in the I overlay, and, but for Sharpen's and Deband's, remembered for this GPU and driver, so the next video of the same kind starts with it. Where this GPU has room to spare, Auto also takes one step up: Double Max doubles in place of Double Movie (on graphics cards with matrix cores, on mains power with the energy saver off, not beside Motion's Smooth), the row says `Auto · 1 step up`, and Double Movie comes back when the room is gone. Keep my choices never gives anything up and takes no step up; if frames drop, the row says so. |
+| Your shaders | mpv shaders of your own (.glsl, .hook files), in their own window: add, remove, order, switch on or off, and place each at Source (before scaling), Doubler · in place of Double (a shader that enlarges 2×; Double then stays off), After scaling or Output. A shader's parameters (its //!PARAM numbers) are set under the list: Apply values, or Reset to defaults for the file's own. Each new or changed shader, and each new value, is first checked on this GPU, unseen, at 1080p shown at 2160p (one that does not run there: at 2160p shown at 1080p), and stays off if it does not compile, is too slow for a 24 fps frame or takes too long to start; one that runs at neither size stays on, not measured; one that fails or stops the player is turned off and says why. The I overlay lists those that run, with the values you set. |
+| Compare original (B) | Turns the processing off at once to compare the same frame (deinterlacing stays on). B again restores your settings. |
+
+How each plugin works, what its Auto picks and what it costs:
+[Denoise](plugins/denoise.md), [Restore](plugins/restore.md), [Deband](plugins/deband.md),
+[Chroma](plugins/chroma.md), [Double](plugins/double.md), [Upscale](plugins/upscale.md),
+[Downscale](plugins/downscale.md),
+[Motion](plugins/motion.md), [Sharpen](plugins/sharpen.md) and [Dither](plugins/dither.md).
+
+### Choices per video
+
+Picture choices you change while a video plays are kept for that video: the
+Post-processing rows, and the HDR and Video choices about the video itself (input
+range, tone curve, SDR video, Dolby Vision), not the display's (output format, peak
+brightness, output range, colour profile). They come back when it opens again, and
+the next video starts from the preset in effect. While a video has its own choices, Post-processing and HDR start with
+**This video's choices**, which lists them with their defaults (the preset's) and has **Save to
+preset** (they become the preset's, for every video) and **Back to the preset**; the message when the video opens says
+so too. The first time you change one during a video, its message ends with
+"this video only". The choices belong to the file's place: a renamed or moved
+file starts from the preset. A remembered choice this version no longer offers is not used: its default
+runs, and the page says which. Videos from the web are not remembered.
+
+### Presets
+
+Your picture choices are a preset: **Defaults** is the preset every
+player starts with. A change you make never changes a preset by itself.
+Without a video (and always in the browser player) it is kept as a change of the preset
+in effect: the **Preset** row, first in Post-processing, then reads for example
+"Defaults · changed", and its page has **Save to preset** and **Back to preset**.
+**Save as a new preset** keeps the current choices under a new name. On the Preset page,
+**Never step down** locks a stage so Fit to this GPU never steps it down while that preset
+is in effect (Motion steps first: fewer pictures a second, down to 36 fps; its own rule:
+Remove judder, then off), **Selection rules**
+choose a preset by the video's source and output (the first rule that holds wins), and
+**Step-down ladder** sets the steps Fit to this GPU may take, their order, a condition on
+each, the **Order** it runs them in and what it does when no step is enough. The conditions
+a rule or a step can ask for: Source 576p or less, Source below 1080p, Source 2160p, HDR
+source, SDR source, Video above 30 fps, Display twice the video rate or more, Shown at 2160p
+or more, Shown below 2160p, HDR output, Streams, Vulkan and Direct3D 11. The ladder's
+steps, as shipped: first Blue noise in place of error diffusion at 10 bits, then Spline36 in place of Chroma, Denoise
+without Temporal (where you turned Temporal on), Restore luma only, Restore off, Double Movie
+in place of Double Max, Double Stream in place of Double Movie, Upscale in place of Double
+and Mitchell in place of Downscale (not taken on Vulkan, where it saves nothing measurable), ranked by the quality each gives up. Then the candidate
+steps, off until you turn them on: Bilinear in place of Spline36, Blue noise in place of
+error diffusion (at 8 bits) and Denoise off; they are not ranked by themselves, because
+none has a measured quality cost. Last come Sharpen off, then mpv built-in in place of
+Deband: on as shipped, taken after every other step (in the default order).
+A step taken says so on its row ("too slow on this GPU"). Where Noise reduction is why another stage
+was given up, or why frames drop, its row says so ("costs Double on this GPU"), and a note says once how
+much of each frame Denoise takes. **Import presets from a
+file…** reads presets exported from the Fit to this GPU planning page. Presets, rules and the
+ladder are shared by both players; each player keeps its own Defaults.
+
+### Preparing a step for this GPU
+
+The first time Denoise, Restore, Deband or Double runs on a GPU, its shader is compiled once. Where that
+would stop the picture, it is prepared in the background instead and the step stays off
+meanwhile: its row reads "Preparing for this GPU…" (or "Auto · preparing…"), and the picture
+says "Preparing Restore for this GPU (one time) · it turns on when ready" and, when it is ready,
+"Restore is ready and on". With
+Vulkan this takes a few seconds; with Direct3D 11 (on PCs where Vulkan cannot start) from a few
+seconds for Deband to between half a minute and a minute and a half for Double, longer while the
+PC is busy. Later videos start with it at once.
+
+## HDR, colour and the display
+
+### HDR and tone mapping
+
+The **HDR** menu (**HDR output** in the browser
+player) shows what the display receives. It also sets the output format (Auto, HDR10, HDR · P3, SDR; Dolby
+Vision output is listed but cannot be chosen, and says why), who tone-maps
+(**HDR ▸ Tone mapping by**: the player or the display), the tone curve with dynamic peak detection and contrast
+recovery, peak brightness, SDR video ([below](#sdr-video-on-an-hdr-display)) and, in the browser player, the
+input/output range (the Local Player has them in its Video menu: **Video ▸ Input range** and
+**Video ▸ Output range**). Both
+players have the same page, and on YouTube the gear menu over the video has it
+too. Each player keeps its own HDR settings. When Windows HDR is turned on or off while
+the player runs (by [the switch below](#windows-hdr-for-hdr-video), in Settings or with Win+Alt+B), the picture follows within a
+few seconds, without a restart: it goes black and the sound pauses for a moment while the output
+is set up again. At the end of a video this waits until you seek back or the next video starts.
+
+When the next file is a different kind of video (HDR after SDR, or the other
+way round), the Local Player reads the file's own header first, so the first
+frame already gets the settings for its kind. Discs and online videos have no
+such header: there the first frames may still use the last video's settings.
+
+### Dolby Vision without its metadata
+
+Some remuxes keep the Dolby Vision label
+but drop the Dolby Vision metadata (the RPU). Such a video plays as its base
+layer, as HDR10 or SDR, and says so: the **HDR ▸ Dolby Vision** row reads
+`Not used · no RPU in the stream (profile 8)` and the I overlay's input line
+ends in `no RPU in the stream (base layer)`. For profile 9 (H.264) the player
+cannot apply the metadata at all, and both say `RPU not supported for H.264`.
+The same page's switches, **Apply Dolby Vision metadata** and **Enhancement
+layer**, turn the metadata and a full enhancement layer off for a video that
+looks wrong with them. Under **More of the metadata**, three more switches, on
+by default, use the rest of it when the player tone-maps: **Scene offsets**, the
+grade's corrections to each scene's brightness; **Trims for this display**, the
+grade's own adjustments for displays near yours, blended for its peak; and
+**Scene black, gamut and light levels**. Each says when a video has none of it.
+
+### Measure scenes ahead
+
+Measure scenes ahead (**HDR ▸ Tone curve**, on by default) is for HDR10
+video without dynamic metadata: the player measures each scene a few seconds
+before it shows, so the tone curve fits the whole scene from its first frame
+instead of following each frame. It decodes the video a second time on the
+GPU's video decoder and takes about half a GB of video memory at 4K. It needs
+Dynamic peak detection and works for files on this PC only (not web videos);
+it does not run for Dolby Vision and HDR10+ video, whose metadata already gives
+each scene's brightness, or while the display tone-maps; its row says why.
+
+### Colour profile
+
+In the Local Player, on an SDR display, **Video ▸ Colour profile** applies a
+display calibration profile (ICC): Auto (the profile Windows has for the
+display, the default), a profile file you choose (.icc or .icm), or Off. With
+Windows HDR on, or when Windows manages colour itself (automatic colour
+management), Windows applies the display's calibration, so the row says the
+setting is not used.
+
+### Refresh rate
+
+In the Local Player, **Video ▸ Refresh rate ▸ Match the display to the video** (on by
+default) switches the display to the video's rate, or the nearest whole multiple where it has none,
+while the video plays full screen, so no frame is held longer than another; the desktop rate comes back when you leave full screen, minimize the window, close
+the file or quit. With the switch off the display keeps its own rate, unless a Motion mode is on
+(Motion asks for the display's rate itself). Deinterlaced video counts at its field rate (1080i25 at 50);
+**Video ▸ Refresh rate ▸ Pause while the TV switches** holds the picture while the TV changes mode.
+**Even motion at faster speeds** (on by default): with Motion off or on Remove judder, when you speed up
+a matched video past the display's rate (24p at 1.5× on 24 Hz), one picture a refresh is shown, every
+frame used, instead of skipping frames; the Motion row then says `Every frame used`. Between 2 and 4 frames a refresh
+(short of whole ratios) the movement is evened out, but some frames are still not shown (`Evened out, some frames not shown`). It
+runs behind the picture's other settings, the defaults included, and for HDR video; where it cannot (a video
+turned by 90°, settings that read too many frames ahead, a picture above 3840×2160 at over 2 frames a
+refresh), the Motion row says why, and frames are skipped as before.
+Many TVs also treat a 24 Hz signal as film and use their film picture settings for it (some offer
+Filmmaker Mode only then), and handle 60 Hz and above like a PC's signal; this depends on the TV and
+its settings. The display keeps its rate, and the page says why, when the video's rate is unknown or
+variable, the display has no mode for it or refuses it. With Windows HDR on, the player checks HDR
+2 seconds after a switch: if Windows turned HDR off at the new rate, the switch is undone, HDR comes
+back, and that rate is not tried again until the player restarts or you change the Refresh rate choice.
+If the refresh rate is changed outside the player (by another program or in Windows' settings) after the
+player switched it, the player leaves the display at that rate and switches it no more, for Match or Motion,
+until the player restarts or you change the Refresh rate choice; if the rate changes while nothing is
+switched, the player switches to the video's rate again.
+
+### Sync to the display
+
+In the Local Player, **Video ▸ Refresh rate ▸ Sync video to the
+display** (on by default) times each frame to the display's refresh and changes the
+playback speed slightly, at most 1 %, with the sound resampled to match. Without it
+the player keeps the picture with the sound by dropping a frame now and then, which
+shows as a small jump, most of all when the display runs at the video's own rate
+(Match the display to the video). It costs some GPU time on a fast display: the
+last steps of the picture are drawn again at each refresh, so Fit to this GPU may
+give up a little more there. It cannot run while the sound goes to a receiver as a bitstream (passthrough or
+Dolby Digital encoding); the row then says so. While Motion has pictures to add, it syncs
+to the display itself (the row reads "On · for Motion"); with a bitstream it times frames to the
+display without changing the speed.
+
+### Windows HDR for HDR video
+
+In the Local Player, **HDR ▸ Turn on Windows HDR for
+HDR video** (on by default) turns Windows HDR on when an HDR video starts on a
+display where it is off, and off again when the video ends, an SDR video
+follows, or you close the file or the player. If the player closes unexpectedly,
+HDR goes off once it has exited (the installed player) or at its next start. If Windows
+restarted in between, the player leaves HDR as it is and says it may have been left on
+(Settings ▸ Display ▸ Use HDR turns it off). Windows HDR you turned on yourself is
+left on, and if you turn it off while a video plays, the player leaves it off for
+that video. Many TVs show a black screen for a moment while they
+switch; the picture follows once they have. Nothing turns HDR on again while or after the
+player closes. When it cannot act, the row says why (for example "This display has no
+HDR mode").
+
+### SDR video on an HDR display
+
+When Windows HDR is on, both players convert SDR
+video (most TV, web video, DVDs, standard Blu-rays) to HDR themselves. **HDR ▸ SDR video**
+(**HDR output ▸ SDR video** in the browser player) chooses how:
+
+| Choice | What you see |
+|---|---|
+| As SDR (default) | The SDR picture exactly: BT.709 colours, the BT.1886 (gamma 2.4) curve, white at the brightness Windows uses for SDR content (Settings ▸ Display ▸ HDR ▸ SDR content brightness). |
+| Brighter SDR | The same picture with a brighter white: 160, 203, 250, 300 or 400 nits (White level). Everything scales with it; no highlights are added. |
+| Expand to HDR | Inverse tone mapping: the brightest parts are stretched toward a peak (Expansion peak: the display's peak, or 400, 600, 1000 nits), while mid-tones stay close to SDR. It is an effect, not the original picture. It needs the Auto, Spline or BT.2446a tone curve; with another curve nothing is expanded and the page says why. |
+
+The row and the I overlay say what is happening, read back from the
+renderer, for example "SDR in HDR · white 160 nits (Windows) · BT.709 · no
+expansion" or "SDR expanded to HDR · white 160 → 1000 nits · Spline · BT.709".
+The I overlay, whose Output line gives the peak, says "white 160 nits → output".
+
+Colours stay BT.709 in every choice. **Wider colours** (a switch under Colours on the same page,
+off by default) stretches saturated colours toward the display's wider colours
+while skin and other soft colours stay where they are. Pure red, for example,
+moves most of the way to the display's own red. Like Expand to HDR, it
+is an effect, not the original picture, and the status line then says "BT.709
+widened (perceptual)".
+
+HDR video is not affected. When the output is SDR (Windows HDR off), the
+setting does nothing and says so.
+
+## The I overlay: what is playing, and how
+
+![The playback info overlay](user-guide/info-overlay.png)
+
+Press **I** (or the ⓘ button) to show or hide it. It refreshes every second and
+reads top to bottom, like the path the picture and sound take. It sits on a dark
+box that fits its lines, so it reads over any picture, and its lines wrap shorter
+in a narrow window:
+
+- **File name.**
+- **Input**: container, codec and profile, picture size (with the shown size
+  when the pixels are not square, e.g. a DVD's 720×576 shown 1024×576), frame
+  rate, bit depth and colour format, and hardware or software decoding. The
+  second line is the source's dynamic range (SDR, HDR10, HDR10+, HLG, Dolby
+  Vision with its base layer), its transfer and colour space, its range and
+  its HDR metadata (the mastering peak and MaxCLL, for example "mastered at
+  4000 nits · MaxCLL 1000 nits").
+- **Processing**: one line per step that actually runs, in the order the
+  picture goes through them, with the choice and the reason, for example
+  "Chroma upscaling: 4:2:0 → 4:4:4 · Chroma" or "Upscaling: 1920×1080 → 2560×1440 ·
+  Upscale" (where Upscale cannot run: "… · Lanczos · sigmoid"; sigmoid is named only when
+  the player actually applies it: never to HDR video, and not to a plain bilinear
+  enlargement). A step that
+  is off is not listed; with Compare (B) the
+  first line says "Compare: original picture, effects off". For HDR video the
+  tone mapping step says who maps (the player or the display), the curve, what
+  it is fitted to (the measured peak, HDR10+ or Dolby Vision scene data, or
+  the static metadata) and the peaks, for example "Tone mapping: player · Auto
+  · Spline · measured peak · 1000 → 203 nits". When a scene measured or
+  described per scene is darker than the output's peak no peaks are shown:
+  that scene needs no mapping, the next one may. On an HDR output the Output line below gives the output's peak, so
+  this line says "output" instead of repeating it: "4000 nits → output", and
+  for SDR video "white 203 nits → output". When the player cannot tell whether it
+  maps (it could not read the GPU's steps for this frame) it says "mapping
+  unknown". For Dolby Vision with its metadata applied, the tone mapping line
+  names the curve and the Dolby Vision metadata, without peaks, and a line under it gives the current scene's peak
+  from the Dolby Vision metadata and, when the player tone maps this scene,
+  to what: "Scene peak: 550 nits · tone mapped to HDR 400
+  nits" ("to SDR 203 nits" on an SDR output; "tone mapped 650 → HDR 400 nits"
+  where the player maps from another peak than the scene's, as with Scene
+  offsets); it changes with the scenes, also
+  while paused or after a seek. With Trims for this display on, the line also
+  names the trim in use and the title's metadata it comes from, for example
+  "trim (1000-nit metadata on the 4000-nit master)", with the trim's own
+  peak where nothing else gives it ("trim for 800 nits (600 and 1000-nit
+  metadata)"). With Measure scenes ahead in use the tone mapping
+  step says "measured ahead per scene".
+  When the display does the tone mapping, only the scene's peak is shown.
+  With Base layer chosen it is not shown. Just after a change, before the
+  player has read this frame's steps, the tone mapping line says "mapping
+  pending". When the
+  source's colours are converted to the output's (BT.2020 to BT.709, for
+  example) a Gamut line says how: "perceptual mapping", or "matrix only" for
+  a plain conversion, with "colours outside BT.709 clip" when the source has
+  colours the output cannot show.
+- **Output**: the signal sent to the display (SDR or HDR, transfer, colour
+  space, peak for HDR, bit depth, range). Below it, the display as Windows
+  reports it and its refresh rate, with its peak where the Output line does
+  not give it (an SDR output, or a peak you set yourself): the overlay says
+  your display's peak once.
+- **Renderer**: the GPU interface (Vulkan, Direct3D 11) and the decoder, with
+  the reason if the player had to fall back. The players use Windows' own Vulkan
+  loader; on a PC that has none they use their own copy and add "Vulkan loader:
+  the player's own (Windows has none)". If Windows' loader is too old, the
+  player does not start the video and asks you to update the graphics driver.
+- **Frames**: frames dropped so far in this file (with how many the decoder
+  dropped) and how long the graphics card takes to render one frame, for example
+  "Frames: 0 dropped · GPU 4.21 ms per frame". With Sync to the display on it also
+  counts frames shown late ("· 2 late"); mpv counts those only then. The time
+  shows once enough frames have rendered since the last change, while playing.
+- **mpv**: the mpv build that plays, "(installed)" (the picture above shortens the line). The players can take an mpv
+  security update (a build tested for them, without a new installer), but this
+  version has no address to get one from, so the line always reads
+  "(installed)".
+- **Audio**: the track, then whether it is decoded to PCM or sent as a
+  bitstream, and to which output device ("TV or receiver decodes": the device
+  behind that output decodes a bitstream). While a new track or output starts
+  it says "Starting … output…" until it plays (at most 10 seconds). Then the
+  audio delay, if any, and the current chapter.
+
+## Playlists and folders
+
+![The Playlist page of a series folder](user-guide/playlist.png)
+
+- **Open folder…** (Ctrl+F, the home page or the right-click menu), or drop a
+  folder: the folder and its subfolders become the playlist, in natural order.
+- **Open file…** on a single video: the videos of its folder (without
+  subfolders) become the playlist, in name order, so Next and Previous work.
+  The video starts at once; the playlist fills as soon as the folder is listed.
+- It starts where you are: the half-watched episode, or else the first unwatched
+  one after the last you finished.
+- **Playlist** mirrors the folder structure. The top page lists the
+  folder's videos, then one row per subfolder ("Playing · 2/6" or "4 videos").
+  A subfolder row opens that folder's page, and Left or Esc goes back up.
+- **Playlist ▸ Add to playlist…** (Ctrl+Shift+O) adds files. **Playlist ▸ Clear playlist** empties it.
+  In the list, the video playing has the play icon.
+- On a video in the list, **Delete** removes it and **Alt+Up / Alt+Down** move
+  it; right-click it for the same. After a removal, **Undo remove** under the
+  list (or Ctrl+Z) puts the video back in its place, until the playlist changes
+  again or the menu closes. A video that has gone since it was listed
+  says "Not found". Removing the video that is playing keeps Next and Previous
+  where it was in the list.
+- **Playlist ▸ Shuffle** plays the playlist in a random order (the list keeps its own), a page's playlist too.
+  **Playlist ▸ Repeat** plays this video again and again, or the whole playlist from the
+  start after its last video.
+- **Playlist ▸ Open playlist…** opens an `.m3u8` or `.m3u` playlist; **Playlist ▸ Save playlist…**
+  saves the playlist as `.m3u8` (UTF-8, with paths relative to the playlist's
+  folder where they can be). A playlist inside a playlist is read too; the
+  message says what was left out (videos not found, web addresses, playlists
+  listed twice or not readable). A saved HLS recording (an `.m3u8` beside its
+  segments) opens as one video.
+- At the end of a file, an **Up next** card on the picture names the next one and
+  counts down 5 seconds before it plays (the card shows while the player is in front; the
+  countdown runs either way). **Play now** (N) plays it at once, **Cancel**
+  (Esc) stays on this one; closing the file cancels it too. Turn this off with **Playlist ▸ Play the
+  next file automatically**. **Playlist ▸ Continue into the next season folder** decides
+  whether it goes on into the next folder.
+- Shift+N / Shift+P, the ⏮ ⏭ buttons and the keyboard's media keys move through
+  the playlist.
+
+## Subtitles and audio
+
+The parts below are the Local Player's **Subtitles** and **Audio** menus. The browser player offers
+the video's subtitle languages under **Subtitles/CC**, and plays the stream's audio.
+
+### Subtitles
+
+- **C** turns subtitles on and off (back on with the last track); **S** steps
+  through the tracks, Off included. **Subtitles** also has a second
+  subtitle track (Shift+S), size and position (**Subtitles ▸ Size and position ▸ In black
+  bars** moves them into the black bars), delay (Z / X) and **Subtitles ▸ Subtitle mode** (Auto,
+  Always, Forced only, Off). **Subtitles ▸ Load subtitles…** or a subtitle file dropped on the
+  window adds one.
+- **Subtitles ▸ Text style** sets the colour (white, yellow, light grey), the edge
+  (outline, outline and shadow, or a box) and the outline's thickness of text
+  subtitles, such as SRT. Styled subtitles (ASS, common in anime) keep their own
+  look unless **Subtitles ▸ Text style ▸ Apply to styled subtitles (ASS)** is on;
+  image subtitles, such as those on a Blu-ray, keep theirs.
+- **Subtitles ▸ Brightness in HDR** sets how bright white text
+  subtitles are in HDR video on an HDR display: 203 nits by default (the usual
+  level of white in HDR), 100 to 300 nits, or the Windows SDR content
+  brightness. Over SDR video, subtitles follow the video's white. Image
+  subtitles, such as those on a Blu-ray, keep the brightness the disc gives them.
+
+### Audio
+
+- **Audio ▸ Maximum volume** lets the volume go above 100 %, up to
+  200 %. Above 100 % the sound is amplified, and loud passages can distort.
+  **Audio ▸ ReplayGain** evens out loudness between files that carry ReplayGain tags
+  (Track: each file's own gain; Album: the album's). It cannot change sound
+  that goes to a receiver as a bitstream.
+- **A** steps through the audio tracks. The track you choose sets the
+  preferred language for the next files.
+- **Audio ▸ Passthrough (HDMI)** sends Dolby, DTS and their lossless formats to a
+  receiver, and **Audio ▸ Encode to Dolby Digital** turns multichannel sound into
+  Dolby Digital for a TV that mishandles it (stereo and mono stay PCM, and the row says
+  so); both need **Audio ▸ Exclusive mode**, which they turn on themselves. Both are off
+  by default. **Audio ▸ Speaker layout** is Windows speaker setup by default, or
+  Everything the device accepts, Stereo, 5.1 surround or 7.1 surround.
+- **Audio ▸ Night mode** (Off by default, Light, Strong) evens out loud and quiet passages
+  for listening at low volume. Sound that goes to a receiver as a bitstream is left to the
+  receiver's own night mode: the row then reads "By your receiver (bitstreaming)", and so does the
+  message when you change the setting. Audio also sets the delays
+  (**Audio ▸ Audio delay**; Ctrl+= and Ctrl+- shift the audio by 10 ms). With
+  **Video ▸ Refresh rate ▸ Sync video to the display** on (as it is by default), and while Motion runs, the player
+  also delays the sound by the time each picture waits to be shown when it renders with
+  Vulkan: 3 refreshes of the display, 125 ms at 24 Hz and 25 ms at 120 Hz. The delay page
+  shows it on its own line; your own delay stays as you set it. Sync video to the display
+  does not run while the sound is bitstreamed (Motion then times the frames itself); then, and
+  with Sync off, the delay is added only where the pictures come at the display's rate (Motion
+  running, or the display matched to the video).
+  **Audio ▸ Keep receiver awake** keeps a silent signal flowing, also while paused,
+  for a receiver or TV that drops the signal when the sound stops and then misses
+  the first second, and **Audio ▸ Keep receiver awake ▸ Wait for the receiver** waits
+  up to 2 s each time the device opens before the sound starts (with silence while Keep receiver
+  awake is on), for one that misses the start; **Audio ▸ Release when paused** lets other apps play while the
+  player holds the device in exclusive mode and is paused. The Audio line of the I overlay shows what actually
+  happens.
+
+## The browser player window
+
+- **Opening.** Paste a video URL (Ctrl+L), open a local file (Ctrl+O), or drop
+  either on the window.
+- **Quality** is the source stream's resolution, not the output size: the
+  scaler always fills the window. Only the resolutions the video offers are
+  listed, named as YouTube names them (a vertical 1080p video is 1080p). Auto
+  plays the best stream and shows what is playing, for example
+  "Auto · 1080p". **1080p Premium** appears as its own choice when YouTube lists
+  its enhanced-bitrate stream for you (see [Use my browser sign-in](#use-my-browser-sign-in-premium-quality)). A choice reloads
+  the stream at the same time, keeping pause and speed, and is remembered as a
+  ceiling for later videos. Local files keep their own resolution.
+- **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
+  Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Subtitle delay** (Z / X)
+  moves the captions in 100 ms or 1 s steps, as in Lux Acris: a positive delay shows
+  them later. It lasts until the player closes.
+- **Playback info** (I, the ⓘ button left of the captions button, or right-click)
+  shows the overlay described in [The I overlay](#the-i-overlay-what-is-playing-and-how):
+  the video's title, then Input (YouTube for a stream), Processing, Output,
+  Renderer and Audio (the stream's language, codec, channels and rate). There is
+  no display line under Output: this window does not control the display.
+- **Advanced…** (right-click, or the last row of the gear menu's main page) holds only what
+  the gear menu does not: the threshold and grain of mpv's built-in deband (its
+  strength in the gear menu sets both; these fine-tune them), the stats line and
+  the Playback log button. Your own mpv shaders are in Post-processing ▸ Your shaders,
+  as in the local player. Every other setting is in the gear
+  menu.
+- Hover over the video information to see the decoder in use.
+- Resolution, speed, volume and picture settings are kept between sessions; URLs
+  and history are not saved.
+
+## Videos from the browser
+
+With the **Lux Acris** switch on, YouTube's page stays as it is (navigation,
+recommendations, likes, comments) and the video plays in the desktop player.
+No account credentials are copied, unless you turn on the sign-in below.
+
+The desktop player opens the video through yt-dlp, which is not included (see
+[Web videos and yt-dlp](#web-videos-and-yt-dlp)): **Browser setup** shows which
+copy it uses, or why there is none, and **Download yt-dlp…** fetches one after
+you confirm. **More options → Keep the downloaded yt-dlp and Deno up to date** checks
+weekly for a new yt-dlp release, and downloads the newer Deno an update of the
+player names, for the copies the player downloaded only. Both players check while they
+run; the local player's switch is **Use updates** on its yt-dlp page. Follow the terms of each site whose
+videos you open.
+
+### Where the video plays
+
+**Playback location → In the page** (the default)
+puts the video over the page's player. It follows scrolling, resizing, browser
+zoom and YouTube's full screen, and other windows cover it as they would cover
+the browser. The whole picture fits above a dark strip that holds YouTube's
+controls, so neither the picture nor captions are cropped. In full screen the
+strip hides after 2.5 seconds without input. The video hides while another app,
+tab, the address bar or a browser menu has the focus. If the page's player
+cannot be found reliably, or contact with the tab is lost, playback returns to
+YouTube. **Detached window** shows the normal browser player window
+without reloading the stream or changing its position, speed, processing or
+pause state; choose **In the page** again to reattach. The choice lasts for the
+browser session, and the extension's popup sets the default.
+
+### Controls
+
+YouTube's video is only paused while the desktop player
+plays: nothing on the page is muted, hidden or skipped. YouTube's play/pause, seek bar, mute, volume and keys then drive
+the player, and its gear menu holds Subtitles/CC, Playback speed,
+Quality, HDR output, Post-processing and Playback location. The time and the seek bar run
+with the player; other changes show on the next status update, about a second
+later. The seek bar shows thumbnails when YouTube has
+them, and chapters with their titles; the chapter title beside the time opens
+a chapter list. The ⓘ button left of the captions button shows the player's
+Playback info over the picture, underlined while it shows. Timestamp links in the description and comments seek the
+player and keep the pause state and speed. Full screen (its button,
+double-click or F) is YouTube's own while the video sits in the page, and the
+player's own when detached; YouTube's theater control still changes the page
+layout. Post-processing has the same rows, values and tooltips as the
+player's own gear menu, the Preset pages included (Rename… and Import presets from a file… only in the player). Compare, or turning effects off, does not reproduce YouTube's own
+renderer pixel for pixel. With the switch off, YouTube's own settings menu is
+unchanged.
+
+### Subtitles/CC
+
+**Subtitles/CC** lists Off, the original audio language, English and your
+YouTube interface or account language, without duplicates; a language the
+video has no subtitles in is left out, and a video with none says, once it
+has loaded, "No subtitles for this video". **More languages** has the rest. Below
+them, **Subtitle delay** opens the player's own page (the same steps as in the
+window). C turns subtitles on or off, closing this menu; it opens this menu only when there is nothing to
+turn on.
+
+### Switching
+
+Turning the switch on keeps the position, pause state and speed
+(while YouTube's player shows something other than the video, that time is not taken as the
+position), and the desktop player takes YouTube's volume and mute. A video that follows keeps
+the desktop player's volume and mute. Turning it off pauses the desktop player and hands the position, speed and pause
+state back to the browser: YouTube's player resumes as it is, and once it shows the video
+itself again, the video moves to the desktop player's position. If
+the desktop player closes or its connection fails, YouTube resumes from the
+last position the player confirmed, which can be about a second old; turn the
+switch on again to reconnect. While the desktop player closes, the page says
+"The desktop player is closed" at once rather than that it is busy, and turning
+the switch on starts it again. If
+YouTube's video does not come back within 10 seconds (after any ad), or it
+stays at that time for 10 seconds while playing, or fails, the page reloads at
+that time, once (a paused video stays paused there); turning the switch on
+meanwhile takes that time and speed, playing or paused as it was, during an ad
+too. A
+live stream goes on where the page held it. A
+handoff that fails restores the browser's
+previous play state and shows the error. Switching back while the
+player is still opening the video cancels that load.
+
+### If the display driver resets
+
+When Windows resets the graphics driver (the
+screen goes black for a moment), or the player's video renderer stops, the
+player starts a new renderer and continues the same video at the same
+place with the same settings. The video, the player's status line and the page
+say that it happened and at what time; the frames in between are not shown. If
+it happens again within 10 minutes, playback returns to YouTube with the
+reason instead, because a graphics card that keeps resetting can freeze the PC:
+close other programs that use the graphics card. Turning the switch on again
+works once 10 minutes have passed since the restart (before that, the page says
+how long is left). A video handed back to YouTube (the switch off) is not
+reloaded in the player after a reset.
+
+### Tabs and windows
+
+One tab controls the player at a time; another tab can
+take over. Closing the controlling tab stops playback in the page; a detached
+window plays on. Browsing YouTube's home page or search leaves the current
+video playing until you choose another. The player never clicks a
+recommendation by itself at the end of a video. Back and forward in the
+browser reconnect the tab without another switch. With several player windows
+open, the extension drives the first one that took the browser connection.
+When the player starts it
+stays on its screen and keeps full screen; browsing does not take the focus.
+The connection is your own: the player serves it for your Windows account in
+your session only, and nothing (your sign-in included) goes to a connection held
+by another account, another session or a sandboxed (low-integrity) program; the
+page then says so, and a player that cannot serve the connection says why at the
+top of its window (a Note when another of its windows has it). Another program
+that runs as you outside a sandbox is not told apart: it already has your access
+to your files and browser profile.
+
+### Use my browser sign-in (Premium quality)
+
+YouTube offers its enhanced-bitrate
+**1080p Premium** stream only to signed-in Premium accounts, and the desktop
+player normally fetches streams anonymously. Turn on **Quality → Use my
+browser sign-in** to use your account: the video reloads at the same time, and
+the quality list shows what your account can play.
+
+- It is off by default and remembered per browser profile; private windows
+  have their own switch.
+- It needs the extension's access to cookies, which is not part of the
+  install: allow **Browser sign-in** in the extension's toolbar menu first.
+  Until then the switch stays off and says so. Turning **Browser sign-in** off
+  there (or taking the access back in the browser's extension settings) turns
+  the sign-in off too, and the player deletes the cookie file; turning the
+  sign-in off in every kind of window that had it on gives the access back.
+- Only that tab's youtube.com cookies are shared, only with the desktop
+  player on this PC, and fresh with each video. They are kept in a file in your
+  Windows temporary folder for yt-dlp and deleted when sign-in is turned off or
+  the player closes (after a crash, at the next start). They are never logged.
+- If Premium still does not appear, YouTube is not offering it for that video
+  or account. If the switch turns itself off, the Quality page says why. "Sign
+  in to YouTube in this browser first" means the extension could not see
+  account cookies: sign in on youtube.com and check that the extension's site
+  access includes youtube.com.
+
+### Limits
+
+The video in the page is a native window aligned over it, not the
+page's own video, so YouTube's watch history and progress are not updated. The
+extension adds no reactions or comments, imports no browser cookies except
+with the sign-in above, and does not promise access to age-restricted or
+private videos. The installer sets up Edge and Chrome on Windows. Firefox works from a
+checkout as a temporary add-on, with videos in a detached window only
+([COMPATIBILITY.md](../COMPATIBILITY.md#firefox-on-windows)).
+
+## Picture processing on other sites
+
+On sites other than YouTube the extension can process the picture in the page
+itself. Open the extension's popup on a page with a video and turn on
+**Picture processing**. The browser asks once for access to that site; the
+switch stays on for the site until you turn it off or remove the access.
+
+The popup then offers, for that site:
+
+- **Artifact removal**: Restore, for videos up to 1080p.
+- **Debanding**: Deband, the same as in the desktop player.
+- **Upscaling**: Double, only while the video is shown larger than 1.2× its
+  size (a small player is not enlarged). The browser has no Upscale, so it keeps
+  this lower threshold; the players' 1.6× threshold applies where Upscale takes
+  the smaller enlargements.
+- **Sharpening**: Sharpen at Low, Medium or High, on the picture at the size it
+  is shown, as the desktop player sharpens for an ordinary (SDR) screen. There
+  is no Auto here: the page cannot tell how the video was made, so choose the
+  strength yourself (the players' Auto gives streams Medium).
+- **Brightness**, **Contrast**, **Saturation** and **Expand limited range**.
+
+Under each row the popup says whether it is on. The first time a stage is
+used at a video size, the extension times it on your graphics card. A stage
+that does not keep up with the video's frame rate stays off and says
+"too slow on this GPU" with the time it took; a stage the card has not enough
+memory for says so. A new graphics card or browser version is timed again, a
+stage that was too slow or failed is timed again the next day, and **Time
+again** in the popup times everything again at once.
+
+Some videos cannot be processed. Nothing is drawn over them, and the popup
+says why: protected (DRM) video, which covers the big streaming services; a
+video the site loads from another address without allowing it to be read;
+HDR video; a browser without WebGPU; a video with non-square pixels; and a
+site that puts the video element alone in full screen. Processing also stays
+off while it would cover the browser's own video controls or subtitles, while
+the site turns or mirrors the video, and while the video plays in
+picture-in-picture. A video inside an embedded player from another site is
+processed only if picture processing is on for that other site too; until then
+the popup names that site. To turn it on, open the player's own address (the
+named site) in a tab and use the popup there. Such a video keeps that site's
+settings: the rows of the popup on the page that embeds it do not change it;
+change them with the popup on a tab of the player's site.
+
+Turning the switch off also gives the site's access back; turning it on again
+asks for it again.
+
+## New versions
+
+Once a day the installed players ask GitHub for the latest release. When a newer version is out,
+a note says so while nothing plays (on the local player's home page, or in the browser player's
+window): **Download** opens the release page in your browser, and **Close** hides the note until
+the next version. Nothing is downloaded or installed for you: install the new version yourself.
+Turn it off with **Tell me about new versions**, in the local player under **Video ▸ New versions**
+or in **Browser setup ▸ More options** (one setting for both players). GitHub sees your IP address
+and the player's version, nothing else ([PRIVACY.md](../PRIVACY.md)).
+
+## Keyboard controls
+
+### Local Player
+
+Change any key with **right-click → Keyboard shortcuts…**. The keys marked
+*fixed* cannot be changed. The keys work whenever the player window is active,
+wherever the mouse is. While a menu is open, it keeps the arrows, Enter,
+Space, Esc and Tab for itself.
+
+| Key | Action |
+|---|---|
+| **Playback** | |
+| Space, K | Play / pause |
+| Left / Right | Back / forward 5 s |
+| J / L | Back / forward 10 s |
+| Ctrl+Left / Ctrl+Right | Back / forward 1 min |
+| Home | Start over |
+| End | Go to live (while a live stream plays) |
+| 0 … 9 | Jump to 0 %, 10 % … 90 % (fixed) |
+| PgUp / PgDown | Previous / next chapter |
+| , / . | Previous / next frame |
+| N | Play Up next now (during the countdown) |
+| Shift+L | A-B loop: set A, set B, clear |
+| E | Next edition (on a Blu-ray: next title) |
+| [ / ] | Slower / faster (0.25× to 4×, the speed slider's steps) |
+| Backspace | Normal speed |
+| Media keys | Play, pause, play/pause (fixed) |
+| **Audio** | |
+| Up / Down | Volume up / down |
+| M | Mute |
+| A | Next audio track |
+| Ctrl+= (or Ctrl++) / Ctrl+- | Audio delay +10 ms / −10 ms |
+| **Subtitles** | |
+| C | Subtitles on / off |
+| S | Next subtitle track |
+| Shift+S | Next second subtitles |
+| Z / X | Subtitle delay −100 ms / +100 ms |
+| = (or +) / - | Subtitles larger / smaller |
+| Shift+Up / Shift+Down | Subtitles higher / lower |
+| **Picture** | |
+| B | Compare with the original |
+| W | Next picture size (Fit, Fill, Crop 2.39:1, Crop 1.85:1, Auto crop: the black bars the file itself has, looked for once per file; it stays for the next videos until Fit) |
+| Ctrl+S | Screenshot |
+| Ctrl+Shift+S | Screenshot without subtitles |
+| Alt+S | Screenshots original and processed |
+| **Files** | |
+| Ctrl+O | Open file |
+| Ctrl+F | Open folder |
+| Ctrl+L | Open URL |
+| Ctrl+Shift+O | Add to playlist |
+| Ctrl+W | Close file |
+| Ctrl+Z | Undo remove (the home page's list, the Playlist) |
+| Shift+P / Shift+N | Previous / next file |
+| Media previous / next | Previous / next file (fixed) |
+| **Window** | |
+| F, F11 | Full screen |
+| T | Theater (maximise / restore) |
+| I | Playback info |
+| Ctrl+1 … Ctrl+6 | Open or close the Audio, Subtitles, Playlist, Video, HDR or Post-processing menu |
+| Shift+T | Always on top |
+| Alt+0 / Alt+1 / Alt+2 | Window size 50 % / 100 % / 200 % |
+| F1 | User guide |
+| Esc | Cancel Up next, then leave full screen (fixed) |
+
+Keyboard shortcuts, Shuffle, Repeat and Window size: fit the screen have no key
+until you give them one. Digits and symbols work with or without Shift, and with
+AltGr where your layout needs it (`[` and `]` are AltGr+8 and AltGr+9 on German
+keyboards); Ctrl with a symbol key is the symbol that key types on your layout (Ctrl + the
+main + key on a German keyboard is Ctrl++, Ctrl + - on Swiss and Nordic keyboards is Ctrl+-).
+On the home page only Open file, Open folder, Open URL,
+Close file, Full screen, Add to playlist, the menu keys, Always on top,
+Keyboard shortcuts and the User guide act. The arrows, Enter, Delete, Home, End, PgUp and PgDown stay with the list there.
+
+### Browser player
+
+The Local Player's default keys, for everything this window has, with the same
+messages on the picture. These keys cannot be changed here.
+
+| Key | Action |
+|---|---|
+| **Playback** | |
+| Space, K | Play / pause |
+| Left / Right | Back / forward 5 s |
+| J / L | Back / forward 10 s |
+| Ctrl+Left / Ctrl+Right | Back / forward 1 min |
+| Home | Start over |
+| 0 … 9 | Jump to 0 %, 10 % … 90 % |
+| PgUp / PgDown | Previous / next chapter (the video's YouTube chapters) |
+| , / . | Previous / next frame |
+| **Audio** | |
+| Up / Down | Volume up / down |
+| M | Mute |
+| **Subtitles** | |
+| C | Subtitles on / off |
+| S | Next subtitle track |
+| Z / X | Subtitle delay −100 ms / +100 ms |
+| **Picture** | |
+| B | Compare with the original |
+| **Window** | |
+| F, F11 | Full screen |
+| T | Theater (maximise / restore) |
+| I | Playback info |
+| Esc | Leave full screen |
+| Ctrl+L | Open a URL |
+| Ctrl+O | Open a local file |
+
+### In the browser, with the Lux Acris switch on
+
+The browser player's keys above, except where YouTube's own keys stay in charge.
+PgUp / PgDown, the frame steps (, and .), Home, M, S, Z, X and B show the same
+messages on the picture as in the player's window. The other keys show their
+change in the controls under the video, without a message on the picture:
+
+| Key | Action |
+|---|---|
+| Space, K | Play / pause |
+| Left / Right | Back / forward 5 s |
+| J / L | Back / forward 10 s |
+| Ctrl+Left / Ctrl+Right | Back / forward 1 min |
+| 0 … 9 | Jump to 0 %, 10 % … 90 % |
+| Home / End | Start over / end (with the focus in the player) |
+| PgUp / PgDown | Previous / next chapter |
+| , / . | Previous / next frame |
+| < / > | Slower / faster |
+| Up / Down | Volume (YouTube's own keys; the desktop player follows the YouTube volume) |
+| M | Mute |
+| C | Subtitles on / off (opens the Subtitles/CC menu when there is nothing to turn on) |
+| S | Next subtitle track |
+| Z / X | Subtitle delay −100 ms / +100 ms |
+| B | Compare with the original |
+| I | Playback info |
+| F, Esc | Full screen, leave full screen (YouTube's own full screen while the video sits in the page) |
+| T | YouTube's theater mode |
+
+The keys follow their position on the keyboard, so they also work with a
+Cyrillic or other non-Latin layout. Typing in YouTube's search or comment
+fields is never taken as a key. After you click a control, Space still plays
+and pauses; it does not turn the Lux Acris switch off. On the switch reached
+with Tab, Space and Enter turn it, once for a held key.

@@ -1,0 +1,75 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- Copyright 2026 The Lux Acris authors
+--
+-- Gives every web address mpv opens the local player's yt-dlp options as the
+-- file's own, before mpv's ytdl hook (on_load priority 10) reads them: the
+-- addresses the player opens, and each entry mpv expands from a page's
+-- playlist, which the player never loads itself (design 11.30).
+--
+-- luxacris.local_ytdlp keeps user-data/luxacris/ytdlp up to date: format (Quality's
+-- ytdl-format), raw (the player's ytdl-raw-options), signed (the same with
+-- Browser sign-in's --cookies-from-browser, '' while it is off) and sites
+-- (Browser sign-in's listed hosts). An address uses signed only when its own
+-- host is a listed site or under one, the rule of luxacris.ytdlp.site_of. Without
+-- that state (no address opened yet) mpv's own options apply, which are the
+-- player's too.
+--
+-- user-data/luxacris/ytdlp-resume ({entry, start}): the playlist entry the
+-- player opens again at another Quality, and where; that entry starts there,
+-- and the script deletes it at the next address it reads it for.
+
+local function host_of(url)
+    local authority = url:match('^[hH][tT][tT][pP][sS]?://([^/?#]*)')
+    if not authority then
+        return nil
+    end
+    authority = authority:gsub('^.*@', '')
+    local host
+    if authority:sub(1, 1) == '[' then
+        host = authority:match('^%[([^%]]*)%]')
+    else
+        host = (authority:gsub(':%d*$', ''))
+    end
+    if not host or host == '' then
+        return nil
+    end
+    return (host:lower():gsub('%.$', ''))
+end
+
+local function listed(host, sites)
+    for _, site in ipairs(sites or {}) do
+        if host == site or (#host > #site + 1 and host:sub(-(#site + 1)) == '.' .. site) then
+            return site
+        end
+    end
+    return nil
+end
+
+mp.add_hook('on_load', 5, function()
+    local url = mp.get_property('stream-open-filename', '')
+    if not (url:find('^[hH][tT][tT][pP][sS]?://') or url:find('^ytdl://')) then
+        return
+    end
+    -- Told to the player as it opens, between the file's start-file and its end-file in mpv's order: the
+    -- player knows the address of a playlist entry mpv opens itself only from this (luxacris.local_ytdlp).
+    mp.commandv('script-message', 'luxacris-opening', url)
+    local state = mp.get_property_native('user-data/luxacris/ytdlp')
+    if type(state) ~= 'table' or type(state.raw) ~= 'string' or type(state.format) ~= 'string' then
+        return
+    end
+    local raw = state.raw
+    local host = host_of(url)
+    if host and type(state.signed) == 'string' and state.signed ~= '' and listed(host, state.sites) then
+        raw = state.signed
+    end
+    mp.set_property('file-local-options/ytdl-format', state.format)
+    mp.set_property('file-local-options/ytdl-raw-options', raw)
+    local resume = mp.get_property_native('user-data/luxacris/ytdlp-resume')
+    if type(resume) == 'table' then
+        local pos = mp.get_property_number('playlist-playing-pos', -1)
+        if pos >= 0 and mp.get_property_number('playlist/' .. pos .. '/id', -1) == tonumber(resume.entry) then
+            mp.set_property('file-local-options/start', tostring(tonumber(resume.start) or 0))
+        end
+        mp.del_property('user-data/luxacris/ytdlp-resume')     -- once
+    end
+end)

@@ -1,0 +1,86 @@
+--- a/docs/custom-shaders.md
++++ b/docs/custom-shaders.md
+@@ -107,6 +107,9 @@ Here is a current list of hook points:
+ * `PREKERNEL`: Immediately before the execution of the main scaler kernel
+ * `POSTKERNEL`: Immediately after the execution of the main scaler kernel
+ * `SCALED`: After scaling, in either linear or non-linear light RGB
++* `CONVERTED`: After color conversion to target colorspace, before frame
++  mixing and overlays: the signal of `PREOUTPUT`, but run once per frame
++  (cached with it by the frame mixer) rather than once per output
+ * `PREOUTPUT`: After color conversion to target colorspace, before alpha blending
+ * `OUTPUT`: After alpha blending, before dithering and final output pass
+ 
+--- a/src/include/libplacebo/shaders/custom.h
++++ b/src/include/libplacebo/shaders/custom.h
+@@ -126,6 +126,10 @@ enum pl_hook_stage {
+     PL_HOOK_SCALED          = 1 << 13, // After scaling, before color management
+     PL_HOOK_PRE_OUTPUT      = 1 << 14, // After color management, before blending/rotation
+     PL_HOOK_OUTPUT          = 1 << 15, // After blending/rotation, before dithering
++    // After color management, before frame mixing and the frame's overlays:
++    // with frame mixing cached with the frame, so run once per frame rather
++    // than once per output (the same signal as `PL_HOOK_PRE_OUTPUT`)
++    PL_HOOK_CONVERTED       = 1 << 16,
+ };
+ 
+ // Returns true if a given hook stage is resizable
+@@ -149,6 +153,7 @@ static inline bool pl_hook_stage_resizable(enum pl_hook_stage stage) {
+     case PL_HOOK_SCALED:
+     case PL_HOOK_PRE_OUTPUT:
+     case PL_HOOK_OUTPUT:
++    case PL_HOOK_CONVERTED:
+         return false;
+     }
+ 
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -1195,7 +1195,8 @@ static bool pass_hook(struct pass_state *pass, struct img *img,
+     // The output stages in 32-bit float: the picture a hook binds is made in
+     // it, and so are the hooks' own outputs (`get_hook_tex`)
+     const bool float32 = pass->fbofmt32[4] &&
+-                         (stage & (PL_HOOK_PRE_OUTPUT | PL_HOOK_OUTPUT));
++                         (stage & (PL_HOOK_CONVERTED | PL_HOOK_PRE_OUTPUT |
++                                   PL_HOOK_OUTPUT));
+     pass->hook_fmts = float32 ? pass->fbofmt32 : NULL;
+ 
+     for (int n = 0; n < params->num_hooks; n++) {
+@@ -4370,6 +4371,7 @@ bool pl_render_image(pl_renderer rr, const struct pl_frame *pimage,
+     if (!pass_scale_main(&pass))
+         goto error;
+     pass_convert_colors(&pass);
++    pass_hook(&pass, &pass.img, PL_HOOK_CONVERTED);
+     if (!pass_output_target(&pass))
+         goto error;
+ 
+@@ -4758,9 +4760,11 @@ retry:
+             if (!(ok = pass_scale_main(&inter_pass)))
+                 goto inter_pass_error;
+             pass_convert_colors(&inter_pass);
++            // Cached with the frame: run once per frame
++            pass_hook(&inter_pass, &inter_pass.img, PL_HOOK_CONVERTED);
+ 
+-            pl_assert(inter_pass.img.sh); // guaranteed by `pass_convert_colors`
+-            pl_shader_set_alpha(inter_pass.img.sh, &inter_pass.img.repr,
++            pl_shader_set_alpha(img_sh(&inter_pass, &inter_pass.img),
++                                &inter_pass.img.repr,
+                                 PL_ALPHA_PREMULTIPLIED); // for frame mixing
+ 
+             pl_assert(inter_pass.img.w == out_w &&
+--- a/src/shaders/custom_mpv.c
++++ b/src/shaders/custom_mpv.c
+@@ -898,6 +898,8 @@ static enum pl_hook_stage mp_stage_to_pl(pl_str stage)
+         return PL_HOOK_PRE_OUTPUT;
+     if (pl_str_equals0(stage, "OUTPUT"))
+         return PL_HOOK_OUTPUT;
++    if (pl_str_equals0(stage, "CONVERTED"))
++        return PL_HOOK_CONVERTED;
+ 
+     return 0;
+ }
+@@ -925,6 +927,7 @@ static pl_str pl_stage_to_mp(enum pl_hook_stage stage)
+     case PL_HOOK_SCALED:        return pl_str0("SCALED");
+     case PL_HOOK_PRE_OUTPUT:    return pl_str0("PREOUTPUT");
+     case PL_HOOK_OUTPUT:        return pl_str0("OUTPUT");
++    case PL_HOOK_CONVERTED:     return pl_str0("CONVERTED");
+     };
+ 
+     pl_unreachable();

@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+[build-system]
+requires = ["setuptools>=77"]   # 77: PEP 639 license expression and license-files
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "luxacris"
+version = "1.0.0"
+description = "Lux Acris: video players for local files and YouTube, with GPU picture processing"
+requires-python = ">=3.11"
+# Apache-2.0: Restore, Double, Sharpen and Dither (NOTICE); LicenseRef-LuxAcris-Logo: the logo in luxacris/assets
+license = "GPL-3.0-or-later AND GPL-3.0-only AND Apache-2.0 AND LicenseRef-LuxAcris-Logo"
+license-files = ["LICENSES/GPL-3.0-or-later.txt", "LICENSES/GPL-3.0-only.txt", "LICENSES/Apache-2.0.txt", "NOTICE",
+                 "LICENSES/LicenseRef-LuxAcris-Logo.txt"]
+# pycryptodomex: Ed25519 for the mpv updater (luxacris/mpv_updates.py) and RSA for yt-dlp's signature
+# (luxacris/openpgp.py). yt-dlp is not a dependency: the player ships none;
+# the tests and scripts/ytdlp_option_table.py use the development copy. psutil: the job guards
+# (scripts/locked_run.py, io_guard.py, jobs/, test_tiers.py) and their tests; the player needs none.
+dependencies = ["PySide6>=6.8,<7", "qtawesome>=1.4,<2", "pycryptodomex>=3.15"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-xdist>=3.6", "yt-dlp[default]>=2026.8.19", "psutil>=5.9", "reuse>=5"]
+build = ["pyinstaller==6.22.3"]
+# The AI tools for the local player (luxacris.local_mcp, docs/dev/control.md): not in the installer.
+mcp = ["mcp>=2.3,<3"]
+
+[project.gui-scripts]
+luxacris-browser = "luxacris.app:main"
+luxacris = "luxacris.local_app:main"
+
+# Explicit: flat-layout discovery would also pick up installer/ and refuse to build.
+[tool.setuptools.packages.find]
+include = ["luxacris*"]
+
+[tool.setuptools.package-data]
+luxacris = ["assets/*.svg", "assets/*.ico", "calibration/*.mkv", "mpv_scripts/*.lua", "shaders/*.r16",
+            "rca/weights/*.json", "doubler/weights/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

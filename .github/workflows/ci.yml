@@ -1,0 +1,79 @@
+# The checks a machine without a GPU can run, on Windows (docs/dev/testing.md, "Continuous integration").
+# The real-GPU, hidden-desktop and other opt-in tiers run on a developer's PC, not here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer push to a pull request cancels its older run; every push to main keeps its own result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      # No second Python with numpy, scipy or torch: the tests that need one skip.
+      LUXACRIS_TORCH_PY: none
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0              # the secrets guard reads every commit (--history)
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      # One command a step: a PowerShell step reports only its last command's exit code.
+      - name: Install the Python packages
+        id: pip
+        run: python -m pip install -e ".[dev]"
+
+      - name: Install the Node packages
+        id: npm
+        if: ${{ !cancelled() }}        # also when the pip install failed
+        run: npm ci
+
+      # Each check runs once what it needs is installed, whatever the checks before it reported.
+      - name: Browser scripts are current
+        if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
+        run: python -m luxacris.browser_shaders --check
+
+      - name: Publication guards
+        if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
+        run: python scripts/publication_guards.py --history
+
+      - name: REUSE lint
+        if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
+        run: python -m reuse lint
+
+      - name: Layers
+        if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
+        run: python -m pytest -q -p no:cacheprovider tests/test_layers.py
+
+      - name: Extension tests
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: node --test tests/extension.test.cjs
+
+      - name: Routine tier
+        if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
+        run: python -m pytest -q -p no:cacheprovider -rs

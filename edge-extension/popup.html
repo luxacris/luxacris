@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Lux Acris for the browser</title>
+<style>
+body{width:300px;margin:16px;background:#1c1c1f;color:#f5f5f7;font:14px/20px "Segoe UI Variable Text","Segoe UI",sans-serif}
+h2{margin:0 0 12px;font:600 20px/28px "Segoe UI Variable Display","Segoe UI",sans-serif}
+h3{margin:16px 0 4px;font-size:12px;line-height:16px;font-weight:400;color:#a3a3ad}
+p{margin:8px 0 0}
+.secondary{color:#a3a3ad;font-size:13px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px}
+.switch{flex:none;width:40px;height:20px;border-radius:10px;border:1px solid #7a7a84;background:#5a5a62;position:relative;cursor:pointer;padding:0}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:7px;background:#c8c8d0}
+.switch[aria-checked="true"]{background:#ffd60a;border-color:#ffd60a}
+.switch[aria-checked="true"]::after{left:22px;background:#0f0f10}
+.button{flex:none;background:#26262a;color:#f5f5f7;border:1px solid #7a7a84;border-radius:4px;font:inherit;padding:2px 8px;cursor:pointer}
+.switch:focus-visible,select:focus-visible,input:focus-visible,.button:focus-visible{outline:2px solid #ffffff;outline-offset:2px}
+select{background:#26262a;color:#f5f5f7;border:1px solid #7a7a84;border-radius:4px;font:inherit;padding:2px 4px;max-width:190px}
+input[type=range]{accent-color:#ffd60a;width:120px}
+.stage{margin-top:8px}
+.stage .state{display:block;color:#a3a3ad;font-size:12px;line-height:16px}
+#status{color:#a3a3ad}
+</style>
+<h2>Lux Acris for the browser</h2>
+<section id="site" hidden>
+  <div class="row"><span><b>Picture processing</b><br><span id="host" class="secondary"></span></span>
+    <button id="power" class="switch" role="switch" aria-checked="false" aria-label="Picture processing on this site"></button></div>
+  <p id="status"></p>
+  <div id="controls" hidden>
+    <div class="stage"><div class="row"><label for="restore">Artifact removal</label><select id="restore"></select></div><span class="state" id="restore-state"></span></div>
+    <div class="stage"><div class="row"><label for="deband">Debanding</label><select id="deband"></select></div><span class="state" id="deband-state"></span></div>
+    <div class="stage"><div class="row"><label for="double">Upscaling</label><select id="double"></select></div><span class="state" id="double-state"></span>
+      <span class="state" id="double-note">In the browser only Double runs, above 1.2×. Upscale, Downscale and the Rescale pipeline run in the desktop player.</span></div>
+    <div class="stage"><div class="row"><label for="sharpen">Sharpening</label><select id="sharpen"></select></div><span class="state" id="sharpen-state"></span></div>
+    <div class="row"><label for="brightness">Brightness</label><input type="range" id="brightness" min="-20" max="20" step="1"></div>
+    <div class="row"><label for="contrast">Contrast</label><input type="range" id="contrast" min="50" max="150" step="5"></div>
+    <div class="row"><label for="saturation">Saturation</label><input type="range" id="saturation" min="0" max="200" step="5"></div>
+    <div class="row"><label for="expand">Expand limited range</label><input type="checkbox" id="expand"></div>
+    <span class="state" id="levels-state"></span>
+    <div class="row"><span class="secondary">Speed check on this GPU</span><button id="retime" class="button">Time again</button></div>
+  </div>
+</section>
+<p id="elsewhere" class="secondary" hidden></p>
+<h3>Desktop player</h3>
+<p><label for="location">Default playback location</label><br><select id="location"><option value="attached">In the page</option><option value="detached">Detached window</option></select></p>
+<p id="location-off" class="secondary" hidden></p>
+<div class="row"><span><b>Browser sign-in</b><br><span id="signin-state" class="secondary"></span></span>
+  <button id="signin" class="switch" role="switch" aria-checked="false" aria-label="Allow the browser sign-in"></button></div>
+<p>Open a YouTube video and turn on its switch in the player controls, next to the gear.</p>
+<p>Use the gear menu for <b>Post-processing</b>, Rescale and its pipeline included.</p>
+<p id="location-help"><b>Playback location → In the page</b> attaches video to the page. Choose <b>Detached window</b> for a TV or second monitor.</p>
+<p>Videos opened in that tab follow automatically. Likes, comments and suggestions stay on YouTube.</p>
+<p>Turn the switch off to return playback to the browser at the current position.</p>
+<p>After installing or reloading this extension, refresh your YouTube tabs.</p>
+<p class="secondary">The desktop player opens videos through yt-dlp, a separate open-source program that is not included: your own copy, or one Browser setup downloads when you ask. Follow the terms of each site whose videos you open.</p>
+<script src="shared.js"></script>
+<script src="processing/logic.js"></script>
+<script src="processing/sites.js"></script>
+<script src="popup.js"></script>
+</html>

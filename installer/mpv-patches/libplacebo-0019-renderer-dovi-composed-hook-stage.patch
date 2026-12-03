@@ -1,0 +1,239 @@
+--- a/docs/custom-shaders.md
++++ b/docs/custom-shaders.md
+@@ -104,6 +104,15 @@ Here is a current list of hook points:
+ * `CHROMA_SCALED`: Chroma plane, after merging and upscaling to luma size
+ * `ALPHA_SCALED`: Alpha plane, after upscaling to luma size
+ * `NATIVE`: Merged input planes, before any sort of color conversion (as-is)
++* `DOVI_COMPOSED`: Dolby Vision with a full enhancement layer only: the
++  merged picture with the layer added, decoded and encoded again as BT.2020
++  Y'CbCr in limited range at the base layer's depth (as an HDR10 picture of
++  it would be), in 32-bit float; decoded from there after the hooks. Run for
++  every frame with the layer attached (one the layer leaves unchanged is the
++  base layer's picture), at the whole frame's size: a crop applies after it
++  (one that reaches outside the frame: at the crop's size).
++  Picture adjustments (brightness, contrast, ...) apply after it. This keeps
++  the image's size.
+ * `MAIN`: After conversion to RGB, before linearization/scaling
+ * `LINEAR`: After conversion to linear light (for scaling purposes)
+ * `SIGMOID`: After conversion to sigmoidized light (for scaling purposes)
+--- a/src/include/libplacebo/shaders/custom.h
++++ b/src/include/libplacebo/shaders/custom.h
+@@ -137,6 +137,12 @@ enum pl_hook_stage {
+     PL_HOOK_RGB_PREGRAIN    = 1 << 17,
+     PL_HOOK_LUMA_PREGRAIN   = 1 << 18,
+     PL_HOOK_CHROMA_PREGRAIN = 1 << 19,
++
++    // Dolby Vision: the merged picture with a full enhancement layer added,
++    // as BT.2020 Y'CbCr in limited range at the base layer's depth, at the
++    // whole frame's size (a crop applies after it), in 32-bit float where the
++    // GPU has it. Run for every frame with the layer attached. Not resizable.
++    PL_HOOK_DOVI_COMPOSED   = 1 << 20,
+ };
+ 
+ // Returns true if a given hook stage is resizable
+@@ -164,6 +170,7 @@ static inline bool pl_hook_stage_resizable(enum pl_hook_stage stage) {
+     case PL_HOOK_RGB_PREGRAIN:
+     case PL_HOOK_LUMA_PREGRAIN:
+     case PL_HOOK_CHROMA_PREGRAIN:
++    case PL_HOOK_DOVI_COMPOSED:
+         return false;
+     }
+ 
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -389,6 +389,11 @@ struct pass_state {
+     // Integer version of `target.crop`. Semantically identical.
+     pl_rect2d dst_rect;
+ 
++    // The base layer's region the merged image covers, in the reference
++    // plane's coordinates: `image.crop`, or the whole reference plane where a
++    // hook asks for DOVI_COMPOSED (the enhancement layer is sampled over it)
++    pl_rect2df el_rect;
++
+     // Logical end-to-end rotation
+     pl_rotation rotation;
+ 
+@@ -442,7 +447,7 @@ struct pass_state {
+ 
+     // Metadata for `rr->fbos`
+     pl_fmt fbofmt[5];
+-    pl_fmt fbofmt32[5]; // 32-bit float, for `output_fbos_float32`
++    pl_fmt fbofmt32[5]; // 32-bit float, for `output_fbos_float32` and DOVI_COMPOSED
+     const pl_fmt *hook_fmts; // the formats `get_hook_tex` gives, if not fbofmt
+     bool *fbos_used;
+     bool need_peak_fbo; // need indirection for peak detection
+@@ -507,13 +512,18 @@ static void find_fbo_format(struct pass_state *pass)
+     rr->errors |= PL_RENDER_ERR_FBO;
+ }
+ 
+-// The 32-bit float formats of `output_fbos_float32`, with the capabilities of
+-// the intermediate format they replace
++// The 32-bit float formats of `output_fbos_float32` and of the composed Dolby
++// Vision picture (whose values 16 bits would round by about a code), with
++// the capabilities of the intermediate format they replace
+ static void find_fbo_format32(struct pass_state *pass)
+ {
+     const struct pl_render_params *params = pass->params;
+     pl_renderer rr = pass->rr;
+-    if (!params->output_fbos_float32 || !pass->fbofmt[4] || pass->fbofmt32[4])
++    bool composed = false;
++    for (int n = 0; n < params->num_hooks; n++)
++        composed |= params->hooks[n]->stages & PL_HOOK_DOVI_COMPOSED;
++    if (!(params->output_fbos_float32 || composed) || !pass->fbofmt[4] ||
++        pass->fbofmt32[4])
+         return;
+ 
+     const enum pl_fmt_caps want = PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE |
+@@ -521,7 +531,7 @@ static void find_fbo_format32(struct pass_state *pass)
+     pl_fmt fmt = pl_find_fmt(rr->gpu, PL_FMT_FLOAT, 4, 32, 0, want);
+     if (!fmt) {
+         PL_WARN(rr, "Found no 32-bit float format with the capabilities of %s, "
+-                "output stages stay in %s", pass->fbofmt[4]->name,
++                "these stages stay in %s", pass->fbofmt[4]->name,
+                 pass->fbofmt[4]->name);
+         return;
+     }
+@@ -1195,8 +1205,10 @@ static bool pass_hook(struct pass_state *pass, struct img *img,
+     // The output stages in 32-bit float: the picture a hook binds is made in
+     // it, and so are the hooks' own outputs (`get_hook_tex`)
+     const bool float32 = pass->fbofmt32[4] &&
+-                         (stage & (PL_HOOK_CONVERTED | PL_HOOK_PRE_OUTPUT |
+-                                   PL_HOOK_OUTPUT));
++                         ((stage & PL_HOOK_DOVI_COMPOSED) ||
++                          (params->output_fbos_float32 &&
++                           (stage & (PL_HOOK_CONVERTED | PL_HOOK_PRE_OUTPUT |
++                                     PL_HOOK_OUTPUT))));
+     pass->hook_fmts = float32 ? pass->fbofmt32 : NULL;
+ 
+     for (int n = 0; n < params->num_hooks; n++) {
+@@ -1828,7 +1840,7 @@ static pl_shader sample_el(struct pass_state *pass, const struct pl_frame *el)
+     // TODO: This function currently is dovi specific, if different types of
+     //       EL should be supported, it should be refactored, fine for now though.
+     pl_tex ref_tex = pass->image.planes[pass->src_ref].texture;
+-    const pl_rect2df bl_crop = pass->image.crop;
++    const pl_rect2df bl_crop = pass->el_rect;
+ 
+     pl_tex el_ref = el->planes[frame_ref(el)].texture;
+     if (!el_ref) {
+@@ -2202,6 +2214,26 @@ static bool pass_read_image(struct pass_state *pass)
+     ref_rounded.y0 = truncf(ref_rc.y0);
+     ref_rounded.x1 = ref_rounded.x0 + roundf(pl_rect_w(ref_rc));
+     ref_rounded.y1 = ref_rounded.y0 + roundf(pl_rect_h(ref_rc));
++    pass->el_rect = image->crop;
++
++    // A hook at DOVI_COMPOSED runs on every Dolby Vision frame with an
++    // enhancement layer attached (composed or not, frame by frame), on the
++    // whole reference plane, as the plane stages see it: the merged image is
++    // that plane, and the crop is the image's rect within it
++    bool dovi_stage = false;
++    for (int n = 0; n < params->num_hooks; n++)
++        dovi_stage |= params->hooks[n]->stages & PL_HOOK_DOVI_COMPOSED;
++    dovi_stage &= image->enhancement_layer &&
++                  ref->img.repr.sys == PL_COLOR_SYSTEM_DOLBYVISION &&
++                  ref->img.repr.dovi && pass->fbofmt[4];
++    const pl_rect2d whole = { 0, 0, roundf(ref->plane_w), roundf(ref->plane_h) };
++    if (dovi_stage && ref->img.w == whole.x1 && ref->img.h == whole.y1 &&
++        ref_rc.x0 >= 0 && ref_rc.y0 >= 0 && ref_rc.x1 <= whole.x1 &&
++        ref_rc.y1 <= whole.y1 && pl_rect_w(ref_rc) > 0 && pl_rect_h(ref_rc) > 0)
++    {
++        ref_rounded = whole;
++        pass->el_rect = (pl_rect2df) { 0, 0, whole.x1, whole.y1 };
++    }
+ 
+     PL_TRACE(rr, "Rounded reference rect: {%d %d %d %d}",
+              ref_rounded.x0, ref_rounded.y0,
+@@ -2353,6 +2385,42 @@ static bool pass_read_image(struct pass_state *pass)
+             }
+         }
+ #endif
++        // The picture with the enhancement layer (where this frame adds it),
++        // for hooks at DOVI_COMPOSED: decoded, then encoded as BT.2020 Y'CbCr
++        // in limited range at the base layer's depth, as an HDR10 picture of
++        // it would be; the decode below goes on from there. The colour
++        // adjustment applies in that decode, after the BT.2020 matrix
++        if (dovi_stage && pass->img.repr.sys == PL_COLOR_SYSTEM_DOLBYVISION) {
++            struct pl_color_repr ycc = {
++                .sys    = PL_COLOR_SYSTEM_BT_2020_NC,
++                .levels = PL_COLOR_LEVELS_LIMITED,
++                .alpha  = pass->img.repr.alpha,
++                .bits   = {
++                    .sample_depth = pass->img.repr.bits.color_depth,
++                    .color_depth  = pass->img.repr.bits.color_depth,
++                },
++            };
++            pl_shader_decode_color_ex(sh, pl_color_decode_args(
++                .repr              = &pass->img.repr,
++                .enhancement_layer = el_sh,
++            ));
++            pl_dispatch_abort(rr->dp, &el_sh);
++            struct pl_color_repr dec = ycc;
++            pl_transform3x3 enc = pl_color_repr_decode(&dec, NULL);
++            pl_transform3x3_invert(&enc);
++            ident_t mat = sh_var(sh, (struct pl_shader_var) {
++                .var  = pl_var_mat3("dovi_enc"),
++                .data = PL_TRANSPOSE_3X3(enc.mat.m),
++            });
++            ident_t off = sh_var(sh, (struct pl_shader_var) {
++                .var  = pl_var_vec3("dovi_enc_c"),
++                .data = enc.c,
++            });
++            GLSL("color.rgb = "$" * color.rgb + "$"; \n", mat, off);
++            pass->img.repr = ycc;
++            pass_hook(pass, &pass->img, PL_HOOK_DOVI_COMPOSED);
++            sh = img_sh(pass, &pass->img);
++        }
+         pl_shader_decode_color_ex(sh, pl_color_decode_args(
+             .repr              = &pass->img.repr,
+             .color_adjustment  = params->color_adjustment,
+@@ -2412,6 +2480,11 @@ static bool pass_scale_main(struct pass_state *pass)
+     if (img->sh && pl_shader_output_size(img->sh, &out_w, &out_h))
+         need_fbo |= out_w != src.new_w || out_h != src.new_h;
+ 
++    // The image is the whole frame with the crop as its rect (DOVI_COMPOSED,
++    // pass_read_image): the crop is cut out here, never skipped or stretched
++    need_fbo |= roundf(pl_rect_w(img->rect)) != img->w ||
++                roundf(pl_rect_h(img->rect)) != img->h;
++
+     struct sampler_info info = sample_src_info(pass, &src, SAMPLER_MAIN);
+     bool use_sigmoid = info.dir == SAMPLER_UP && params->sigmoid_params;
+     bool use_linear  = info.dir == SAMPLER_DOWN;
+@@ -4212,7 +4285,8 @@ static void render_ahead_output(struct pass_state *pass,
+ 
+     // An output stage these renders do not repeat
+     const struct pl_frame *target = &pass->target;
+-    pl_fmt fmt = PL_DEF(pass->fbofmt32[4], pass->fbofmt[4]);
++    pl_fmt fmt = params->output_fbos_float32 ? PL_DEF(pass->fbofmt32[4], pass->fbofmt[4])
++                                             : pass->fbofmt[4];
+     if (!image || image->field != PL_FIELD_NONE || !fmt ||
+         pass->rotation % PL_ROTATION_180 == PL_ROTATION_90 ||
+         params->distort_params || params->corner_rounding > 0.0f ||
+@@ -4745,7 +4819,9 @@ retry:
+ 
+             // With `output_fbos_float32` the cached frame, which the output
+             // stages read, is kept in 32-bit float as well
+-            pl_fmt cache_fmt = PL_DEF(pass.fbofmt32[4], pass.fbofmt[4]);
++            pl_fmt cache_fmt = params->output_fbos_float32
++                             ? PL_DEF(pass.fbofmt32[4], pass.fbofmt[4])
++                             : pass.fbofmt[4];
+             bool ok = pl_tex_recreate(rr->gpu, &f->tex, pl_tex_params(
+                 .w = out_w,
+                 .h = out_h,
+--- a/src/shaders/custom_mpv.c
++++ b/src/shaders/custom_mpv.c
+@@ -907,6 +907,8 @@ static enum pl_hook_stage mp_stage_to_pl(pl_str stage)
+         return PL_HOOK_LUMA_PREGRAIN;
+     if (pl_str_equals0(stage, "CHROMA_PREGRAIN"))
+         return PL_HOOK_CHROMA_PREGRAIN;
++    if (pl_str_equals0(stage, "DOVI_COMPOSED"))
++        return PL_HOOK_DOVI_COMPOSED;
+ 
+     return 0;
+ }
+@@ -939,6 +941,7 @@ static pl_str pl_stage_to_mp(enum pl_hook_stage stage)
+     case PL_HOOK_RGB_PREGRAIN:    return pl_str0("RGB_PREGRAIN");
+     case PL_HOOK_LUMA_PREGRAIN:   return pl_str0("LUMA_PREGRAIN");
+     case PL_HOOK_CHROMA_PREGRAIN: return pl_str0("CHROMA_PREGRAIN");
++    case PL_HOOK_DOVI_COMPOSED:   return pl_str0("DOVI_COMPOSED");
+     };
+ 
+     pl_unreachable();

@@ -1,0 +1,310 @@
+--- a/player/video.c
++++ b/player/video.c
+@@ -439,9 +439,12 @@ static int get_req_frames(struct MPContext *mpctx, bool eof)
+     // Normally require at least 2 frames, so we can compute a frame duration.
+     int min = 2;
+ 
+-    // On the first frame, output a new frame as quickly as possible.
+-    if (mpctx->video_pts == MP_NOPTS_VALUE)
+-        return min;
++    // On the first frame, output a new frame as quickly as possible: with the
++    // frames ahead the VO asks for then (vo_set_first_frames), else 2.
++    if (mpctx->video_pts == MP_NOPTS_VALUE) {
++        int first = vo_get_num_first_frames(mpctx->video_out);
++        return MPCLAMP(first, min, MP_ARRAY_SIZE(mpctx->next_frames) - 1);
++    }
+ 
+     int req = vo_get_num_req_frames(mpctx->video_out);
+     return MPCLAMP(req, min, MP_ARRAY_SIZE(mpctx->next_frames) - 1);
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -222,6 +222,10 @@ typedef struct lavc_ctx {
+     bool intra_only;
+     int framedrop_flags;
+     int extra_hw_frames_hint; // VDCTRL_SET_EXTRA_HW_FRAMES
++    // The extra surfaces a fixed hardware frame pool was made with (0: none,
++    // or a pool that grows), and whether it was said to be short since
++    int hw_pool_extra;
++    bool hw_pool_short_said;
+ 
+     bool hw_probing;
+     struct demux_packet **sent_packets;
+@@ -1000,8 +1004,12 @@ static int init_generic_hwaccel(struct AVCodecContext *avctx, enum AVPixelFormat
+ 
+     // 1 surface is already included by libavcodec. The field is 0 if the
+     // hwaccel supports dynamic surface allocation.
+-    if (new_fctx->initial_pool_size)
+-        new_fctx->initial_pool_size += hwdec_get_extra_frames(ctx) - 1;
++    ctx->hw_pool_extra = 0;
++    ctx->hw_pool_short_said = false;
++    if (new_fctx->initial_pool_size) {
++        ctx->hw_pool_extra = hwdec_get_extra_frames(ctx);
++        new_fctx->initial_pool_size += ctx->hw_pool_extra - 1;
++    }
+ 
+     const struct hwcontext_fns *fns =
+         hwdec_get_hwcontext_fns(new_fctx->device_ctx->type);
+@@ -1186,6 +1194,20 @@ static void prepare_decoding(struct mp_filter *vd)
+     if (!avctx)
+         return;
+ 
++    // The VO may hold more frames than when the pool was made (a user shader
++    // that reads frames ahead loaded since): the pool is not made again
++    // mid-stream (that would wait for a keyframe), so say it can run short
++    if (ctx->use_hwdec && ctx->hw_pool_extra && !ctx->hw_pool_short_said) {
++        int extra = hwdec_get_extra_frames(ctx);
++        if (extra > ctx->hw_pool_extra) {
++            MP_WARN(vd, "The video output holds more frames than the hardware "
++                    "frame pool was made for (%d extra surfaces, not %d): "
++                    "decoding can run out of surfaces until it starts again "
++                    "(--hwdec-extra-frames).\n", extra, ctx->hw_pool_extra);
++            ctx->hw_pool_short_said = true;
++        }
++    }
++
+     int drop = ctx->framedrop_flags;
+     if (drop == 1) {
+         avctx->skip_frame = opts->framedrop;    // normal framedrop
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -171,6 +171,7 @@ struct vo_internal {
+     struct vo_frame *frame_queued;  // should be drawn next
+     int req_frames;                 // VO's requested value of num_frames
+     int frame_refs;                 // max frames the VO may reference at once
++    int first_frames;               // frames with the first one after a seek
+     uint64_t current_frame_id;
+ 
+     double display_fps;
+@@ -1343,6 +1344,27 @@ void vo_set_queue_params(struct vo *vo, int64_t offset_ns, int num_req_frames,
+     mp_mutex_unlock(&in->lock);
+ }
+ 
++// num_frames sets how many frames the first vo_frame after a start or a seek
++// includes (0: as few as the player needs, to show it as soon as it can). For
++// vo_gpu_next user shaders that read frames ahead: without it they have none
++// but the next one on that frame.
++void vo_set_first_frames(struct vo *vo, int num_frames)
++{
++    struct vo_internal *in = vo->in;
++    mp_mutex_lock(&in->lock);
++    in->first_frames = MPCLAMP(num_frames, 0, in->req_frames);
++    mp_mutex_unlock(&in->lock);
++}
++
++int vo_get_num_first_frames(struct vo *vo)
++{
++    struct vo_internal *in = vo->in;
++    mp_mutex_lock(&in->lock);
++    int res = in->first_frames;
++    mp_mutex_unlock(&in->lock);
++    return res;
++}
++
+ int vo_get_num_req_frames(struct vo *vo)
+ {
+     struct vo_internal *in = vo->in;
+--- a/video/out/vo.h
++++ b/video/out/vo.h
+@@ -555,6 +555,8 @@ int vo_query_and_reset_events(struct vo *vo, int events);
+ struct mp_image *vo_get_current_frame(struct vo *vo);
+ void vo_set_queue_params(struct vo *vo, int64_t offset_ns, int num_req_frames,
+                          int num_frame_refs);
++void vo_set_first_frames(struct vo *vo, int num_frames);
++int vo_get_num_first_frames(struct vo *vo);
+ int vo_get_num_req_frames(struct vo *vo);
+ int vo_get_num_frame_refs(struct vo *vo);
+ double vo_get_vsync_interval(struct vo *vo);
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -124,9 +124,16 @@ struct priv {
+     struct ra_hwdec_ctx hwdec_ctx;
+     struct hwdec_slot hwdec;
+     struct hwdec_slot el_hwdec;
++    // A frame ahead's enhancement layer, mapped while the image's is (the
++    // output stage's frames ahead, pl_hook.output_ahead, are rendered one at
++    // a time beside the image)
++    struct hwdec_slot el_hwdec_ahead;
+     // A second slot, for the next frame that hooks read beside the image
+     // (pl_hook.next_frame): two frames of the queue mapped at a time
+     struct hwdec_slot hwdec_next;
++    // And one for each frame after it that hooks read (pl_hook.frames_ahead,
++    // pl_hook.output_ahead): up to four frames of the queue mapped at a time
++    struct hwdec_slot hwdec_ahead[2];
+     struct timer_pool *sw_upload_timer;
+     struct mp_pass_perf sw_upload_perf;
+ 
+@@ -869,11 +876,19 @@ static void slot_release(struct hwdec_slot *s)
+ // frame hooks read beside it)
+ static struct hwdec_slot *hwdec_slot_for(struct priv *p, struct mp_image *mpi)
+ {
+-    if (p->hwdec_next.owner == mpi && p->hwdec.owner != mpi)
+-        return &p->hwdec_next;
+-    if (p->hwdec.acquired && p->hwdec.owner != mpi)
+-        return &p->hwdec_next;
+-    return &p->hwdec;
++    struct hwdec_slot *slots[] = {
++        &p->hwdec, &p->hwdec_next, &p->hwdec_ahead[0], &p->hwdec_ahead[1],
++    };
++    // The slot that maps it already, else the first one in use for no frame
++    for (int i = 0; i < MP_ARRAY_SIZE(slots); i++) {
++        if (slots[i]->owner == mpi)
++            return slots[i];
++    }
++    for (int i = 0; i < MP_ARRAY_SIZE(slots); i++) {
++        if (!slots[i]->acquired)
++            return slots[i];
++    }
++    return &p->hwdec; // all in use: slot_acquire says so
+ }
+ 
+ static bool hwdec_acquire(pl_gpu gpu, struct pl_frame *frame)
+@@ -891,10 +906,16 @@ static void hwdec_release(pl_gpu gpu, struct pl_frame *frame)
+     struct mp_image *mpi = frame->user_data;
+     struct frame_priv *fp = mpi->priv;
+     struct priv *p = fp->vo->priv;
+-    if (p->hwdec_next.acquired && p->hwdec_next.owner == mpi)
+-        slot_release(&p->hwdec_next);
+-    else
+-        slot_release(&p->hwdec);
++    // Only the slot this frame holds: another frame's may be in use
++    struct hwdec_slot *slots[] = {
++        &p->hwdec, &p->hwdec_next, &p->hwdec_ahead[0], &p->hwdec_ahead[1],
++    };
++    for (int i = 0; i < MP_ARRAY_SIZE(slots); i++) {
++        if (slots[i]->acquired && slots[i]->owner == mpi) {
++            slot_release(slots[i]);
++            return;
++        }
++    }
+ }
+ 
+ // Whether a loaded hook reads the next frame's planes: the queue then maps and
+@@ -911,6 +932,24 @@ static bool hooks_read_next(struct priv *p)
+     return false;
+ }
+ 
++// How many frames after the image the loaded hooks read (the next frame is
++// 1): the queue links and maps as many (pl_queue_params.link_ahead), and as
++// many come from the decoder beside the image (vo_set_queue_params)
++static int hooks_ahead(struct priv *p)
++{
++    int ahead = hooks_read_next(p) ? 1 : 0;
++#ifdef PL_HAVE_HOOK_FRAMES_AHEAD
++    const struct pl_render_params *params = &p->pars->params;
++    for (int i = 0; i < params->num_hooks; i++) {
++        ahead = MPMAX(ahead, params->hooks[i]->frames_ahead);
++#ifdef PL_HAVE_HOOK_OUTPUT_AHEAD
++        ahead = MPMAX(ahead, params->hooks[i]->output_ahead);
++#endif
++    }
++#endif
++    return ahead;
++}
++
+ #if PL_API_VER >= 367
+ static bool hwdec_acquire_el(pl_gpu gpu, struct pl_frame *frame)
+ {
+@@ -918,9 +957,15 @@ static bool hwdec_acquire_el(pl_gpu gpu, struct pl_frame *frame)
+     struct mp_image *el_mpi = bl_mpi->enhancement_layer;
+     struct frame_priv *fp = bl_mpi->priv;
+     struct priv *p = fp->vo->priv;
+-    // The EL image belongs to the BL queue entry, which therefore owns the slot.
+-    return slot_reconfig(p, &p->el_hwdec, fp->el_hwdec, &el_mpi->params) &&
+-           slot_acquire(p, &p->el_hwdec, bl_mpi, el_mpi, frame);
++    // The EL image belongs to the BL queue entry, which therefore owns the slot:
++    // the one that maps it already, else the first one in use for no frame
++    struct hwdec_slot *s = &p->el_hwdec;
++    if (p->el_hwdec_ahead.owner == bl_mpi && p->el_hwdec.owner != bl_mpi)
++        s = &p->el_hwdec_ahead;
++    else if (p->el_hwdec.owner != bl_mpi && p->el_hwdec.acquired)
++        s = &p->el_hwdec_ahead;
++    return slot_reconfig(p, s, fp->el_hwdec, &el_mpi->params) &&
++           slot_acquire(p, s, bl_mpi, el_mpi, frame);
+ }
+ 
+ static void hwdec_release_el(pl_gpu gpu, struct pl_frame *frame)
+@@ -928,7 +973,11 @@ static void hwdec_release_el(pl_gpu gpu, struct pl_frame *frame)
+     struct mp_image *bl_mpi = frame->user_data;
+     struct frame_priv *fp = bl_mpi->priv;
+     struct priv *p = fp->vo->priv;
+-    slot_release(&p->el_hwdec);
++    // Only the slot this frame holds: another frame's may be in use
++    if (p->el_hwdec_ahead.acquired && p->el_hwdec_ahead.owner == bl_mpi)
++        slot_release(&p->el_hwdec_ahead);
++    else if (p->el_hwdec.owner == bl_mpi)
++        slot_release(&p->el_hwdec);
+ }
+ #endif
+ 
+@@ -1184,7 +1233,10 @@ static void unmap_frame(pl_gpu gpu, struct pl_frame *frame,
+     }
+     slot_release_owner(p, &p->hwdec, mpi);
+     slot_release_owner(p, &p->hwdec_next, mpi);
++    for (int i = 0; i < MP_ARRAY_SIZE(p->hwdec_ahead); i++)
++        slot_release_owner(p, &p->hwdec_ahead[i], mpi);
+     slot_release_owner(p, &p->el_hwdec, mpi);
++    slot_release_owner(p, &p->el_hwdec_ahead, mpi);
+     talloc_free(mpi);
+ }
+ 
+@@ -1662,6 +1714,9 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+             );
+ #ifdef PL_HAVE_HOOK_NEXT_FRAME
+             qparams.link_next = hooks_read_next(p);
++#endif
++#ifdef PL_HAVE_HOOK_FRAMES_AHEAD
++            qparams.link_ahead = hooks_ahead(p);
+ #endif
+             pl_queue_update(p->queue, NULL, &qparams);
+         }
+@@ -1749,6 +1804,9 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+ #ifdef PL_HAVE_HOOK_NEXT_FRAME
+         qparams.link_next = hooks_read_next(p);
+ #endif
++#ifdef PL_HAVE_HOOK_FRAMES_AHEAD
++        qparams.link_ahead = hooks_ahead(p);
++#endif
+ 
+         // Depending on the vsync ratio, we may be up to half of the vsync
+         // duration before the current frame time. This works fine because
+@@ -2021,6 +2079,9 @@ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+     );
+ #ifdef PL_HAVE_HOOK_NEXT_FRAME
+     qparams.link_next = hooks_read_next(p);
++#endif
++#ifdef PL_HAVE_HOOK_FRAMES_AHEAD
++    qparams.link_ahead = hooks_ahead(p);
+ #endif
+     status = pl_queue_update(p->queue, &mix, &qparams);
+     mp_assert(status != PL_QUEUE_EOF);
+@@ -2593,7 +2654,10 @@ static void uninit(struct vo *vo)
+     if (vo->hwdec_devs) {
+         slot_uninit(p, &p->hwdec);
+         slot_uninit(p, &p->hwdec_next);
++        for (int i = 0; i < MP_ARRAY_SIZE(p->hwdec_ahead); i++)
++            slot_uninit(p, &p->hwdec_ahead[i]);
+         slot_uninit(p, &p->el_hwdec);
++        slot_uninit(p, &p->el_hwdec_ahead);
+         ra_hwdec_ctx_uninit(&p->hwdec_ctx);
+         hwdec_devices_set_loader(vo->hwdec_devs, NULL, NULL);
+         hwdec_devices_destroy(vo->hwdec_devs);
+@@ -3157,6 +3221,19 @@ AV_NOWARN_DEPRECATED(
+     if (hooks_read_next(p))
+         MP_VERBOSE(p, "A shader reads the next frame: two frames mapped at a time.\n");
+ 
++    // The image and the frames after it that the hooks read, at once
++    int ahead = hooks_ahead(p);
++    if (ahead > 1) {
++        MP_VERBOSE(p, "A shader reads %d frames ahead: %d frames mapped at a "
++                   "time.\n", ahead, ahead + 1);
++    }
++    if (1 + ahead > req_frames) {
++        req_frames = MPMIN(VO_MAX_REQ_FRAMES, 1 + ahead);
++        vo_set_queue_params(vo, 0, req_frames, 2 * req_frames - 1);
++    }
++    // and from the first frame after a start or a seek on
++    vo_set_first_frames(vo, ahead > 1 ? 1 + ahead : 0);
++
+     MP_DBG(p, "Render options updated, flushing renderer cache.\n");
+     p->flush_cache = p->paused || !p->next_opts->inter_preserve;
+ }

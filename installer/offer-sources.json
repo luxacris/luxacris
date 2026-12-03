@@ -1,0 +1,100 @@
+{
+  "about": "The corresponding source the written offer (installer/source-offer.txt) names for Qt, PySide6/shiboken6 and the PyInstaller bootloader, for the versions the build pins (scripts/build_installer.py QT_VERSION, pyproject.toml's PyInstaller): each archive as published, kept in the offer's store for each shipped version; each release uploads them in LuxAcris-Qt-PyInstaller-Source-<version>.zip and its release.json names them. \"shipped\": the files of the bundle's _internal each archive covers (fnmatch patterns); \"not_offered\": the files there under neither the GPL nor the LGPL. scripts/build_release.py checks the kept files and stops on a file of _internal/PySide6 or _internal/shiboken6 that neither names (docs/dev/third-party.md, Source offer).",
+  "versions": {
+    "Qt": "6.11.2",
+    "PySide6": "6.11.2",
+    "PyInstaller": "6.22.3"
+  },
+  "files": {
+    "qtbase-everywhere-src-6.11.2.tar.xz": {
+      "part": "Qt",
+      "covers": "Qt6Core, Qt6Gui, Qt6Network, Qt6Widgets; the generic, imageformats (gif, ico, jpeg), networkinformation, platforms, styles and tls plugins",
+      "url": "https://download.qt.io/official_releases/qt/6.11/6.11.2/submodules/qtbase-everywhere-src-6.11.2.tar.xz",
+      "size": 50582668,
+      "sha256": "5b2e00eccaf5a4d8c14134ffa0ea8dfd0a35ae1ffc7f8d87fa4305a1ed23cf22",
+      "shipped": [
+        "PySide6/Qt6Core.dll",
+        "PySide6/Qt6Gui.dll",
+        "PySide6/Qt6Network.dll",
+        "PySide6/Qt6Widgets.dll",
+        "PySide6/plugins/generic/qtuiotouchplugin.dll",
+        "PySide6/plugins/imageformats/qgif.dll",
+        "PySide6/plugins/imageformats/qico.dll",
+        "PySide6/plugins/imageformats/qjpeg.dll",
+        "PySide6/plugins/networkinformation/qnetworklistmanager.dll",
+        "PySide6/plugins/platforms/qdirect2d.dll",
+        "PySide6/plugins/platforms/qminimal.dll",
+        "PySide6/plugins/platforms/qoffscreen.dll",
+        "PySide6/plugins/platforms/qwindows.dll",
+        "PySide6/plugins/styles/qmodernwindowsstyle.dll",
+        "PySide6/plugins/tls/qcertonlybackend.dll",
+        "PySide6/plugins/tls/qopensslbackend.dll",
+        "PySide6/plugins/tls/qschannelbackend.dll"
+      ]
+    },
+    "qtsvg-everywhere-src-6.11.2.tar.xz": {
+      "part": "Qt",
+      "covers": "Qt6Svg; the svg icon engine and image format plugins",
+      "url": "https://download.qt.io/official_releases/qt/6.11/6.11.2/submodules/qtsvg-everywhere-src-6.11.2.tar.xz",
+      "size": 2341860,
+      "sha256": "d594337feca84c26fb67fe87b85e6a5c12fda404b611d905f9d138210c311876",
+      "shipped": [
+        "PySide6/Qt6Svg.dll",
+        "PySide6/plugins/iconengines/qsvgicon.dll",
+        "PySide6/plugins/imageformats/qsvg.dll"
+      ]
+    },
+    "qtimageformats-everywhere-src-6.11.2.tar.xz": {
+      "part": "Qt",
+      "covers": "the icns, tga, tiff, wbmp and webp image format plugins",
+      "url": "https://download.qt.io/official_releases/qt/6.11/6.11.2/submodules/qtimageformats-everywhere-src-6.11.2.tar.xz",
+      "size": 2050424,
+      "sha256": "cecd8900f34b6550076309bc94f62f828008b633a4239e0a08c86788f41001f8",
+      "shipped": [
+        "PySide6/plugins/imageformats/qicns.dll",
+        "PySide6/plugins/imageformats/qtga.dll",
+        "PySide6/plugins/imageformats/qtiff.dll",
+        "PySide6/plugins/imageformats/qwbmp.dll",
+        "PySide6/plugins/imageformats/qwebp.dll"
+      ]
+    },
+    "qttranslations-everywhere-src-6.11.2.tar.xz": {
+      "part": "Qt",
+      "covers": "the translations (qt_*.qm with qt_help_*.qm, qtbase_*.qm)",
+      "url": "https://download.qt.io/official_releases/qt/6.11/6.11.2/submodules/qttranslations-everywhere-src-6.11.2.tar.xz",
+      "size": 1691056,
+      "sha256": "021684c1a7937a9fabc3b056a6698ad5978794caf9ac190fd6cc11399e67c014",
+      "shipped": [
+        "PySide6/translations/qt_*.qm",
+        "PySide6/translations/qtbase_*.qm"
+      ]
+    },
+    "pyside-setup-everywhere-src-6.11.2.tar.xz": {
+      "part": "PySide6",
+      "covers": "PySide6 and shiboken6: pyside6.abi3.dll, shiboken6.abi3.dll and their Python modules",
+      "url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.2-src/pyside-setup-everywhere-src-6.11.2.tar.xz",
+      "size": 18053248,
+      "sha256": "cba47efbaad1bedd529725cbc14e21f156c7a19366f07b3edfbb076ffd7afdf8",
+      "shipped": [
+        "PySide6/pyside6.abi3.dll",
+        "PySide6/Qt*.pyd",
+        "shiboken6/shiboken6.abi3.dll",
+        "shiboken6/Shiboken.pyd"
+      ]
+    },
+    "pyinstaller-6.22.3.tar.gz": {
+      "part": "PyInstaller",
+      "covers": "the bootloader of luxacris-core.exe (the sdist's bootloader/; outside _internal, so no \"shipped\" pattern)",
+      "url": "https://files.pythonhosted.org/packages/63/41/f90302845945abd4ed647933ff5ee7c6ac93983187be67f897b6cb613331/pyinstaller-6.22.3.tar.gz",
+      "size": 4437180,
+      "sha256": "05eb2f5615503e72939a7224d68b4aff572c6b0438ee4a17d0a4b481f399362d",
+      "shipped": []
+    }
+  },
+  "not_offered": {
+    "PySide6/MSVCP140*.dll": "the Visual C++ runtime: Microsoft's terms (Microsoft-VC-Runtime-2015-2022-License.txt)",
+    "PySide6/VCRUNTIME140*.dll": "the Visual C++ runtime: Microsoft's terms (Microsoft-VC-Runtime-2015-2022-License.txt)",
+    "shiboken6/MSVCP140*.dll": "the Visual C++ runtime: Microsoft's terms (Microsoft-VC-Runtime-2015-2022-License.txt)",
+    "shiboken6/VCRUNTIME140*.dll": "the Visual C++ runtime: Microsoft's terms (Microsoft-VC-Runtime-2015-2022-License.txt)"
+  }
+}

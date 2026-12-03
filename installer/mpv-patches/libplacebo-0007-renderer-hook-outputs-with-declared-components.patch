@@ -1,0 +1,83 @@
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -365,6 +365,13 @@
+     PL_DEPRECATED_IN(v6.335) float polar_cutoff; // hard-coded as 1e-3
+     PL_DEPRECATED_IN(v7.346) bool skip_target_clearing; // `border = PL_CLEAR_SKIP`
+     PL_DEPRECATED_IN(v7.346) bool blend_against_tiles; // `background = PL_CLEAR_TILES`
++
++    // Allocate custom hook outputs with the component count the hook
++    // declares (`//!COMPONENTS`), falling back to more components where the
++    // GPU has no such format. Defaults to false. The components a hook does
++    // not declare then read as the GPU's defaults (0, 0, 0, 1), so enable it
++    // only for shaders that keep to their COMPONENTS declarations.
++    bool compact_hook_fbos;
+ };
+ 
+ // Bare minimum parameters, with no features enabled. This is the fastest
+--- a/src/include/libplacebo/shaders/custom.h
++++ b/src/include/libplacebo/shaders/custom.h
+@@ -223,6 +223,12 @@
+     // a result of previous hooks being executed. (e.g. prescalers)
+     pl_rect2df src_rect;
+     pl_rect2d dst_rect;
++
++    // Optional variant of `get_tex` that takes the number of components (1
++    // to 4) the texture needs; it may return one with more. The renderer
++    // supplies it only when `pl_render_params.compact_hook_fbos` is set. The
++    // texture's lifetime and usage are as for `get_tex`.
++    pl_tex (*get_tex_ex)(void *priv, int width, int height, int components);
+ };
+ 
+ struct pl_hook_res {
+--- a/src/options.c
++++ b/src/options.c
+@@ -1162,6 +1162,7 @@
+     OPT_BOOL("disable_dither_gamma_correction", "Disable gamma-correct dithering", params.disable_dither_gamma_correction),
+     OPT_BOOL("disable_fbos", "Disable FBOs", params.disable_fbos),
+     OPT_BOOL("force_low_bit_depth_fbos", "Force 8-bit FBOs", params.force_low_bit_depth_fbos),
++    OPT_BOOL("compact_hook_fbos", "Hook outputs with their declared components", params.compact_hook_fbos),
+     OPT_BOOL("dynamic_constants", "Dynamic constants", params.dynamic_constants),
+     {0},
+ };
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -1046,6 +1046,15 @@
+     return get_fbo(pass, width, height, NULL, 4, PL_DEBUG_TAG);
+ }
+ 
++static pl_tex get_hook_tex_ex(void *priv, int width, int height, int components)
++{
++    struct pass_state *pass = priv;
++    if (components < 1 || components > 4)
++        return NULL;
++
++    return get_fbo(pass, width, height, NULL, components, PL_DEBUG_TAG);
++}
++
+ // Returns if any hook was applied (even if there were errors)
+ static bool pass_hook(struct pass_state *pass, struct img *img,
+                       enum pl_hook_stage stage)
+@@ -1077,6 +1086,7 @@
+             .gpu = rr->gpu,
+             .dispatch = rr->dp,
+             .get_tex = get_hook_tex,
++            .get_tex_ex = params->compact_hook_fbos ? get_hook_tex_ex : NULL,
+             .priv = pass,
+             .stage = stage,
+             .rect = img->rect,
+--- a/src/shaders/custom_mpv.c
++++ b/src/shaders/custom_mpv.c
+@@ -1481,7 +1481,12 @@
+ 
+         // Generate a new texture to store the render result
+         pl_tex fbo;
+-        fbo = params->get_tex(params->priv, out_w, out_h);
++        if (params->get_tex_ex) {
++            const int comps = PL_DEF(hook->comps, ctx.hooked.comps);
++            fbo = params->get_tex_ex(params->priv, out_w, out_h, comps);
++        } else {
++            fbo = params->get_tex(params->priv, out_w, out_h);
++        }
+         if (!fbo) {
+             PL_ERR(p, "Failed dispatching hook: `get_tex` callback failed?");
+             goto error;

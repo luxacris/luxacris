@@ -1,0 +1,222 @@
+--- a/docs/custom-shaders.md
++++ b/docs/custom-shaders.md
+@@ -98,6 +98,9 @@ Here is a current list of hook points:
+ * `CHROMA`: Input plane containing chroma values (one or both)
+ * `ALPHA`: Input plane containing a single alpha value
+ * `XYZ`: Input plane containing XYZ values
++* `RGB_PREGRAIN`, `LUMA_PREGRAIN`, `CHROMA_PREGRAIN`: The same planes before
++  film grain synthesis (after debanding); the grain is synthesised after
++  them, and the stages above follow it. These keep the plane's size.
+ * `CHROMA_SCALED`: Chroma plane, after merging and upscaling to luma size
+ * `ALPHA_SCALED`: Alpha plane, after upscaling to luma size
+ * `NATIVE`: Merged input planes, before any sort of color conversion (as-is)
+@@ -171,9 +174,10 @@ A bound texture will define the following GLSL functions (as macros):
+ This same directive can also be used to bind buffer blocks (i.e.
+ uniform/storage buffers), as defined by the [`BUFFER` directive](#buffer-name).
+ 
+-A pass hooked at a plane's stage (`RGB`, `LUMA`, `CHROMA`, `ALPHA` or `XYZ`)
+-can also bind the same plane of the next frame, as `NEXT_<plane>` (e.g.
+-`NEXT_LUMA`), prepared as that plane is before its hooks run. With it,
++A pass hooked at a plane's stage (`RGB`, `LUMA`, `CHROMA`, `ALPHA` or `XYZ`,
++or one before the film grain, as `LUMA_PREGRAIN`) can also bind the same
++plane of the next frame, as `NEXT_<plane>` (e.g. `NEXT_LUMA`), prepared as
++that plane is before its hooks run. With it,
+ `NEXT_<plane>_valid` is 1 when the bound texture is the next frame's plane,
+ and 0 when there is none (the last frame, a next frame not yet decoded,
+ interlaced video, or a next frame of another size or format): the bound
+--- a/src/include/libplacebo/shaders/custom.h
++++ b/src/include/libplacebo/shaders/custom.h
+@@ -130,6 +130,13 @@ enum pl_hook_stage {
+     // with frame mixing cached with the frame, so run once per frame rather
+     // than once per output (the same signal as `PL_HOOK_PRE_OUTPUT`)
+     PL_HOOK_CONVERTED       = 1 << 16,
++
++    // Hook stages for the planes before film grain synthesis (after
++    // debanding): the grain is synthesised after them, at the plane's own
++    // size, and the `*_INPUT` stages follow it. Not resizable.
++    PL_HOOK_RGB_PREGRAIN    = 1 << 17,
++    PL_HOOK_LUMA_PREGRAIN   = 1 << 18,
++    PL_HOOK_CHROMA_PREGRAIN = 1 << 19,
+ };
+ 
+ // Returns true if a given hook stage is resizable
+@@ -154,6 +161,9 @@ static inline bool pl_hook_stage_resizable(enum pl_hook_stage stage) {
+     case PL_HOOK_PRE_OUTPUT:
+     case PL_HOOK_OUTPUT:
+     case PL_HOOK_CONVERTED:
++    case PL_HOOK_RGB_PREGRAIN:
++    case PL_HOOK_LUMA_PREGRAIN:
++    case PL_HOOK_CHROMA_PREGRAIN:
+         return false;
+     }
+ 
+@@ -244,7 +254,8 @@ struct pl_hook_params {
+     // frame rendered again (a redraw, or a re-render after an option change).
+     uint64_t signature;
+ 
+-    // For the plane input stages (`PL_HOOK_*_INPUT`), when a hook asks for it
++    // For the plane input stages (`PL_HOOK_*_INPUT`) and the stages before the
++    // film grain (`PL_HOOK_*_PREGRAIN`), when a hook asks for it
+     // (`pl_hook.next_frame`): the same plane of the next frame (the image's
+     // `pl_frame.next`, progressive video only), as decoded and prepared for
+     // the hooks as this one (planes merged as this one's), else NULL (no next
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -1681,6 +1681,15 @@ static const enum pl_hook_stage plane_hook_stages[] = {
+     [PLANE_XYZ]     = PL_HOOK_XYZ_INPUT,
+ };
+ 
++// The stages before film grain synthesis (none for alpha and XYZ planes)
++static const enum pl_hook_stage plane_pregrain_hook_stages[] = {
++    [PLANE_ALPHA]   = 0,
++    [PLANE_CHROMA]  = PL_HOOK_CHROMA_PREGRAIN,
++    [PLANE_LUMA]    = PL_HOOK_LUMA_PREGRAIN,
++    [PLANE_RGB]     = PL_HOOK_RGB_PREGRAIN,
++    [PLANE_XYZ]     = 0,
++};
++
+ static const enum pl_hook_stage plane_scaled_hook_stages[] = {
+     [PLANE_ALPHA]   = PL_HOOK_ALPHA_SCALED,
+     [PLANE_CHROMA]  = PL_HOOK_CHROMA_SCALED,
+@@ -1754,7 +1763,8 @@ static bool want_merge(struct pass_state *pass,
+         return true;
+ 
+     // Other plane hooks, which are generally nontrivial
+-    enum pl_hook_stage stage = plane_hook_stages[st->type];
++    enum pl_hook_stage stage = plane_hook_stages[st->type] |
++                               plane_pregrain_hook_stages[st->type];
+     for (int i = 0; i < params->num_hooks; i++) {
+         if (params->hooks[i]->stages & stage)
+             return true;
+@@ -2088,6 +2098,11 @@ static bool pass_read_image(struct pass_state *pass)
+     if (!pl_color_system_is_ycbcr_like(image->repr.sys))
+         neutral_chroma = neutral_luma;
+ 
++    // The reference plane as decoded: AV1 film grain scales the chroma grain
++    // by the decoded luma, whatever the luma's own hooks made of it (a hook
++    // may also resize it)
++    const struct plane_state grain_ref = *ref;
++
+     // Compute the sampling rc of each plane
+     for (int i = 0; i < image->num_planes; i++) {
+         struct plane_state *st = &planes[i];
+@@ -2128,25 +2143,34 @@ static bool pass_read_image(struct pass_state *pass)
+             }
+         }
+ 
+-        // The order of operations (deband -> film grain -> user hooks) is
+-        // chosen to maximize quality. Note that film grain requires unmodified
+-        // plane sizes, so it has to be before user hooks. As for debanding,
+-        // it's reduced in quality after e.g. plane scalers as well. It's also
+-        // made less effective by performing film grain synthesis first.
++        // The order of operations (deband -> user hooks before film grain ->
++        // film grain -> user hooks) is chosen to maximize quality. Note that
++        // film grain requires unmodified plane sizes, so it has to be before
++        // the resizable user hooks; the hooks before it keep the plane's size.
++        // As for debanding, it's reduced in quality after e.g. plane scalers
++        // as well. It's also made less effective by performing film grain
++        // synthesis first.
+ 
+         if (plane_deband(pass, &st->img, neutral)) {
+             PL_TRACE(rr, "After debanding:");
+             log_plane_info(rr, st);
+         }
+ 
+-        if (plane_film_grain(pass, i, st, ref)) {
++        for (int k = 0; k < pass->plane_ahead; k++)
++            pass->ahead_tex[k] = plane_ahead_tex(pass, k + 1, i, st);
++        pass->next_tex = pass->ahead_tex[0];
++
++        if (pass_hook(pass, &st->img, plane_pregrain_hook_stages[st->type])) {
++            st->plane.texture = st->img.tex;
++            PL_TRACE(rr, "After user hooks before film grain:");
++            log_plane_info(rr, st);
++        }
++
++        if (plane_film_grain(pass, i, st, &grain_ref)) {
+             PL_TRACE(rr, "After film grain:");
+             log_plane_info(rr, st);
+         }
+ 
+-        for (int k = 0; k < pass->plane_ahead; k++)
+-            pass->ahead_tex[k] = plane_ahead_tex(pass, k + 1, i, st);
+-        pass->next_tex = pass->ahead_tex[0];
+         bool hooked = pass_hook(pass, &st->img, plane_hook_stages[st->type]);
+         pass->next_tex = NULL;
+         memset(pass->ahead_tex, 0, sizeof(pass->ahead_tex));
+--- a/src/shaders/custom_mpv.c
++++ b/src/shaders/custom_mpv.c
+@@ -901,6 +901,13 @@ static enum pl_hook_stage mp_stage_to_pl(pl_str stage)
+     if (pl_str_equals0(stage, "CONVERTED"))
+         return PL_HOOK_CONVERTED;
+ 
++    if (pl_str_equals0(stage, "RGB_PREGRAIN"))
++        return PL_HOOK_RGB_PREGRAIN;
++    if (pl_str_equals0(stage, "LUMA_PREGRAIN"))
++        return PL_HOOK_LUMA_PREGRAIN;
++    if (pl_str_equals0(stage, "CHROMA_PREGRAIN"))
++        return PL_HOOK_CHROMA_PREGRAIN;
++
+     return 0;
+ }
+ 
+@@ -928,6 +935,10 @@ static pl_str pl_stage_to_mp(enum pl_hook_stage stage)
+     case PL_HOOK_PRE_OUTPUT:    return pl_str0("PREOUTPUT");
+     case PL_HOOK_OUTPUT:        return pl_str0("OUTPUT");
+     case PL_HOOK_CONVERTED:     return pl_str0("CONVERTED");
++
++    case PL_HOOK_RGB_PREGRAIN:    return pl_str0("RGB_PREGRAIN");
++    case PL_HOOK_LUMA_PREGRAIN:   return pl_str0("LUMA_PREGRAIN");
++    case PL_HOOK_CHROMA_PREGRAIN: return pl_str0("CHROMA_PREGRAIN");
+     };
+ 
+     pl_unreachable();
+@@ -969,6 +980,29 @@ static const struct {
+     { "OUTPUT", { "NEXT_OUTPUT", "NEXT2_OUTPUT", "NEXT3_OUTPUT" }, PL_HOOK_OUTPUT       },
+ };
+ 
++// The plane stage a stage before the film grain is of: its frames ahead's
++// planes have that stage's names
++static enum pl_hook_stage grain_plane_stage(enum pl_hook_stage stage)
++{
++    switch (stage) {
++    case PL_HOOK_RGB_PREGRAIN:    return PL_HOOK_RGB_INPUT;
++    case PL_HOOK_LUMA_PREGRAIN:   return PL_HOOK_LUMA_INPUT;
++    case PL_HOOK_CHROMA_PREGRAIN: return PL_HOOK_CHROMA_INPUT;
++    default:                      return stage;
++    }
++}
++
++// The stage before the film grain of a plane stage, else 0
++static enum pl_hook_stage pregrain_stage(enum pl_hook_stage stage)
++{
++    switch (stage) {
++    case PL_HOOK_RGB_INPUT:    return PL_HOOK_RGB_PREGRAIN;
++    case PL_HOOK_LUMA_INPUT:   return PL_HOOK_LUMA_PREGRAIN;
++    case PL_HOOK_CHROMA_INPUT: return PL_HOOK_CHROMA_PREGRAIN;
++    default:                   return 0;
++    }
++}
++
+ // The stage of a frame ahead's plane `name` binds, and in `k` how far ahead
+ // (0: the next frame), else 0
+ static enum pl_hook_stage next_plane_stage(pl_str name, int *k)
+@@ -1412,7 +1446,7 @@ static struct pl_hook_res hook_hook(void *priv, const struct pl_hook_params *par
+         pl_tex tex = k ? params->ahead_tex[k] : params->next_tex;
+         struct pass_tex next = ctx.hooked;
+         for (int i = 0; i < PL_ARRAY_SIZE(next_planes); i++) {
+-            if (next_planes[i].pl == params->stage)
++            if (next_planes[i].pl == grain_plane_stage(params->stage))
+                 next.name = pl_str0(next_planes[i].next[k]);
+         }
+         next.is_next = true;
+@@ -1993,6 +2027,9 @@ const struct pl_hook *pl_mpv_user_shader_parse(pl_gpu gpu,
+                 p->save_stages |= pass.exec_stages;
+             int k = 0;
+             enum pl_hook_stage stage = next_plane_stage(h.bind_tex[i], &k);
++            // A pass before the film grain reads the frame ahead's plane there
++            if (pass.exec_stages & pregrain_stage(stage))
++                stage = pregrain_stage(stage);
+             p->next_stages[k] |= stage;
+             p->next_stages_any |= stage;
+         }

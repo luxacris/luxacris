@@ -1,0 +1,416 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+"""Picture choices remembered per video (design 11.29).
+
+A picture choice changed while a video plays is for that video: the Post-processing choices
+(set_picture's keys), the Rescale pipeline, and the HDR and Video choices about the source
+(FILM_DISPLAY: input range, tone curve, SDR video, Dolby Vision). They are kept in the video's
+library entry (``extras['picture']``, only what differs from the defaults) and come back when it
+opens again. Without a video the menus change the preset in effect (preset_player:
+its ` · changed`); the next video starts from the preset in effect plus its own choices. The output's
+own settings (output format, tone mapping by, peak, output range, colour profile, subtitle
+brightness) stay global.
+
+The defaults here are what was in effect when a video opened from the home page: the preset in
+effect's working state (with the HDR source choices); when the selection rules choose another
+preset for the video, or one is chosen while it plays, they become that preset's (rebase) and the
+video's own choices stay on top. The settings keep the HDR defaults while a video's own choices are
+in effect (LocalPlayerWindow.display_setup_to_save, and save_defaults at close); the presets keep the
+rest. The menus show it (Post-processing and HDR: This video's choices, with Save to preset and Back
+to the preset), the resume message says it, and the Playback log lists the choices. The first choice
+changed during a video says it is for this video only (its message ends ` · this video only`; the
+Playback log says how to save it to the preset).
+A choice the user set for a video is kept for it even where it equals the defaults, so a later
+change of the defaults does not change that video. Off means off: a remembered choice this build no longer offers is not
+used, its default runs and the page and the log say why; a choice that cannot run for this
+video says so on its own row, as a default would.
+"""
+from dataclasses import replace
+
+from PySide6.QtCore import QTimer
+
+from . import config, rescale_pipeline
+from .browser_protocol import validate_display, validate_picture
+from .display_output import CONTRAST_RECOVERY, RANGES, SDR_MODES, TONE_CURVES
+from .local_features import Feature
+from .player_ui import osd_literal
+from .preset_player import NAMES as POST_NAMES, PIPELINE_NAMES
+# set_picture key -> (the window's widget, how it is read); the settings name of each
+from .preset_player import SETTING_NAMES, WIDGETS, picture_values, window_values  # noqa: F401
+# DisplaySetup fields about the source, not the display.
+FILM_DISPLAY = ('input_range', 'tone_curve', 'tone_peak_detect', 'tone_contrast', 'sdr_mode', 'sdr_white',
+                'sdr_peak', 'sdr_wide', 'dolby_vision', 'enhancement_layer')
+# What the page, the log and a problem call each (the rows' titles): the Post-processing
+# choices as the presets name them, then the rest.
+NAMES = {**POST_NAMES, 'pipeline': 'Rescale pipeline', 'input_range': 'Input range', 'tone_curve': 'Tone curve',
+         'tone_peak_detect': 'Tone curve · dynamic peak detection', 'tone_contrast': 'Tone curve · contrast recovery',
+         'sdr_mode': 'SDR video', 'sdr_white': 'SDR video · white level', 'sdr_peak': 'SDR video · expansion peak',
+         'sdr_wide': 'SDR video · wider colours', 'dolby_vision': 'Dolby Vision metadata',
+         'enhancement_layer': 'Dolby Vision · enhancement layer'}
+PIPELINE_PARTS = PIPELINE_NAMES
+PAGES = {'film': "This video's choices", 'film_hdr': "This video's choices"}
+ROW = "This video's choices"
+ONLY = ' · this video only'
+POINTER = ("Player: picture choices changed while a video plays are for that video; Post-processing or HDR ▸ "
+           "This video's choices ▸ Save to preset saves them to the preset in effect")
+EXTRAS_KEY = 'picture'
+
+
+def snapshot(window):
+    """Every remembered choice in effect: {'post': …, 'pipeline': rescale_data, 'hdr': …}."""
+    setup = window.display.setup
+    return {'post': picture_values(window), 'pipeline': config.rescale_data(window.rescale_policy),
+            'hdr': {field: getattr(setup, field) for field in FILM_DISPLAY}}
+
+
+def difference(now, base):
+    """{part: {key: value}} of ``now`` where it differs from ``base`` (parts without one left out)."""
+    found = {}
+    for part, values in now.items():
+        changed = {key: value for key, value in values.items() if base.get(part, {}).get(key) != value}
+        if changed:
+            found[part] = changed
+    return found
+
+
+def _shown(value):
+    if isinstance(value, bool):
+        return 'On' if value else 'Off'
+    if value is None:
+        return 'Auto'
+    if isinstance(value, float):
+        return f'{value:g}'
+    return str(value)
+
+
+# HDR source choices stored as mpv's or the settings' values -> their rows' labels.
+HDR_LABELS = {'tone_curve': TONE_CURVES, 'input_range': RANGES, 'sdr_mode': SDR_MODES}
+
+
+def _label(part, key, value):
+    """A stored choice as its row names it: 'Chroma', 'Double Movie', 'Spline', 'Limited (16–235)', '203 nits'
+    (never the stored value: 'chroma', 'double-movie', 'spline')."""
+    if part == 'pipeline' and key == 'chroma' and isinstance(value, str):
+        return rescale_pipeline.short(config.CHROMA_SCALERS.get(value, value))
+    if part == 'pipeline' and key == 'double' and isinstance(value, str):
+        return rescale_pipeline.double_name(value)
+    if part == 'hdr' and isinstance(value, str) and key in HDR_LABELS:
+        return HDR_LABELS[key].get(value, value)
+    if part == 'hdr' and key == 'tone_contrast' and value in CONTRAST_RECOVERY:
+        return CONTRAST_RECOVERY[value]
+    if (part == 'hdr' and key in ('sdr_white', 'sdr_peak') and isinstance(value, (int, float))
+            and not isinstance(value, bool)):
+        return f'{value:g} nits'
+    return _shown(value)
+
+
+def _raw(value):
+    """A stored value as it was stored, for a problem line (never turned into On / Auto)."""
+    return config.said_value(value)
+
+
+def read_own(stored, defaults):
+    """(choices, problems): the stored choices this build can run, over ``defaults``, and a
+    sentence for each one it cannot (dropped: its default runs)."""
+    choices, problems = {}, []
+    if not isinstance(stored, dict):
+        return choices, ([] if stored is None else ['the remembered choices could not be read'])
+    # text choices are stored by their keys (config.stored_choice): back to the labels the menus use
+    post = config.shown_post(stored.get('post')) if isinstance(stored.get('post'), dict) else {}
+    for key, value in post.items():
+        if key not in WIDGETS:
+            problems.append(f'{config.said_value(key)}: a setting this version does not have')
+            continue
+        try:
+            valid = validate_picture({key: value})
+        except ValueError:
+            problems.append(f'{NAMES[key]}: {_raw(value)} is no longer offered')
+            continue
+        choices.setdefault('post', {}).update(valid)
+    hdr = stored.get('hdr') if isinstance(stored.get('hdr'), dict) else {}
+    for key, value in hdr.items():
+        if key not in FILM_DISPLAY:
+            problems.append(f'{config.said_value(key)}: a setting this version does not have')
+            continue
+        try:
+            choices.setdefault('hdr', {}).update(validate_display({key: value}))
+        except ValueError:
+            problems.append(f'{NAMES[key]}: {_raw(value)} is no longer offered')
+    pipeline = stored.get('pipeline') if isinstance(stored.get('pipeline'), dict) else {}
+    if pipeline:
+        data = {**defaults['pipeline'], **pipeline}
+        try:
+            policy, said = config.read_rescale_policy(data)
+        except Exception:       # noqa: BLE001 (stored data, any shape)
+            problems.append(f'{NAMES["pipeline"]}: the saved pipeline could not be read')
+        else:
+            problems.extend(f'{NAMES["pipeline"]}: {text}' for text in said)
+            read = config.rescale_data(policy)
+            # the stored keys read as stored (one equal to the default is kept: it was set), and
+            # any other the reading changed away from the default
+            kept = {key: read[key] for key in pipeline if key in read
+                    and (read[key] == pipeline[key] or read[key] != defaults['pipeline'].get(key))}
+            if kept:
+                choices['pipeline'] = kept
+    return choices, problems
+
+
+class FilmChoicesFeature(Feature):
+    PAGES = PAGES
+    PARENTS = {'film': 'post', 'film_hdr': 'display'}
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.defaults = None     # snapshot() of the defaults while a video plays, else None
+        self.opened = ''         # the video they are for (a local path or a stream's address)
+        self.problems = []       # remembered choices of this video that could not be used
+        self.restored = {}       # this video's own choices put in place when it opened
+        self.announce = False    # the opening message names them (opening_note)
+        self.log = []            # Playback log lines for when the video has opened
+        self.explicit = {}       # {part: {key, …}} the user set for this video (kept even at the default)
+        self.seen = None         # snapshot() last looked at: a change since is the user's (_check)
+        self.applying = False    # _apply is putting choices in place: not the user's
+        self.told = False        # this video's first change said ` · this video only`
+        self.pending = None      # a _check waiting for the event loop: the message shown before the change
+
+    # ------------------------------------------------------------ the video's choices
+    def own(self):
+        """This video's choices ({} without a video): what differs from the defaults, and what the
+        user set for it (or it was remembered with) even where it equals the defaults now."""
+        if self.defaults is None:
+            return {}
+        now = snapshot(self.window)
+        own = difference(now, self.defaults)
+        for part, keys in self.explicit.items():
+            for key in keys:
+                if key in now.get(part, {}):
+                    own.setdefault(part, {})[key] = now[part][key]
+        return own
+
+    # ------------------------------------------------------------ changes during a video
+    def watch(self):
+        """A picture or HDR choice may change now (LocalPlayerWindow.apply_picture,
+        set_display_setup): looked at once the change and its own message are done."""
+        if self.defaults is None or self.applying or self.pending is not None:
+            return
+        self.pending = (getattr(self.window, '_last_message', None),)
+        QTimer.singleShot(0, self.window, self._check)
+
+    def _check(self, notify=True):
+        """What changed since ``seen`` is the user's choice for this video; the first one is said."""
+        pending, self.pending = self.pending, None
+        if self.defaults is None or self.applying or self.seen is None:
+            return
+        now = snapshot(self.window)
+        changed = difference(now, self.seen)
+        self.seen = now
+        if not changed:
+            return
+        for part, values in changed.items():
+            self.explicit.setdefault(part, set()).update(values)
+        if self.told or not notify:
+            return
+        self.told = True
+        window = self.window
+        message = getattr(window, '_last_message', None)
+        if pending is not None and message is not None and message is not pending[0]:
+            text = osd_literal(message[0])     # the change's own message, still on the picture
+        else:
+            text = osd_literal(self.describe(changed, defaults=False))
+        window.show_text(text + ONLY, 3000)
+        self.backend.note(POINTER)
+
+    def load_options(self, entry):
+        window = self.window
+        opened = window.local_path or getattr(window, 'stream_url', '')
+        if not opened or opened == self.opened:
+            return {}           # a reload of the same video keeps what is in effect
+        if self.defaults is None:
+            self.defaults = snapshot(window)
+        self.opened = opened
+        extras = (entry.extras if entry is not None else None) or {}
+        stored = extras.get(EXTRAS_KEY) if window.local_path else None    # streams are not remembered
+        choices, self.problems = read_own(stored, self.defaults)
+        target = {part: {**self.defaults[part], **choices.get(part, {})} for part in self.defaults}
+        self.explicit = {part: set(values) for part, values in choices.items()}
+        self.told = False
+        self._apply(target)
+        self.restored = {part: dict(values) for part, values in choices.items()}
+        self.announce = bool(self.restored)
+        # Logged once the video has opened (opening_note): its Playback log section starts at loadfile.
+        self.log = ([f'Player: this video\'s own picture choices: {self.describe(self.restored)}'] if self.restored
+                    else []) + [f'Player: a remembered picture choice was not used, the default runs: {problem}'
+                                for problem in self.problems]
+        return {}
+
+    def entry_state(self):
+        if self.defaults is not None:
+            self._check(notify=False)       # a change not looked at yet is kept too
+        own = self.own() if self.window.local_path else {}
+        if isinstance(own.get('post'), dict):
+            own = {**own, 'post': config.stored_post(own['post'])}     # text choices by their stored keys
+        return {EXTRAS_KEY: own} if own else {}
+
+    def file_closed(self):
+        if self.defaults is not None:
+            self._apply(self.defaults)
+        self.defaults, self.opened, self.problems, self.restored, self.announce = None, '', [], {}, False
+        self.log, self.explicit, self.seen, self.told = [], {}, None, False
+
+    def opening_note(self):
+        """For the opening message (LocalPlayerWindow._file_loaded): once per video; the
+        Playback log gets the choices and the ones not used at the same time."""
+        for line in self.log:
+            self.backend.note(line)
+        self.log = []
+        if not self.announce:
+            return ''
+        self.announce = False
+        return ROW
+
+    def _apply(self, target):
+        """Put ``target`` (a snapshot) in place: the Post-processing choices and the pipeline
+        in one re-apply, then the HDR fields; Compare stays as it is."""
+        window = self.window
+        now = snapshot(window)
+        post = {key: value for key, value in target['post'].items() if now['post'].get(key) != value}
+        pipeline = target['pipeline'] != now['pipeline']
+        self.applying = True
+        try:
+            if pipeline:
+                policy, _ = config.read_rescale_policy(target['pipeline'])
+                window._set_rescale_policy(policy, apply=False)
+            if post:
+                window.set_picture(post, end_compare=False)
+            elif pipeline:
+                window.apply_picture()
+            hdr = {key: value for key, value in target['hdr'].items() if now['hdr'].get(key) != value}
+            if hdr:
+                window.set_display_setup(osd=False, **hdr)
+        finally:
+            self.applying = False
+        self.seen = snapshot(window)
+
+    def save_to_preset(self):
+        """This video's choices are saved to the preset in effect (an explicit save: design 11.20 Presets), and
+        its HDR source choices become the HDR defaults (they are this player's own, not a preset's)."""
+        if self.defaults is None:
+            return
+        self._check(notify=False)
+        self.defaults = snapshot(self.window)
+        self.restored, self.problems, self.explicit = {}, [], {}
+        presets = self.window.presets
+        presets.save_values(window_values(self.window))
+        self.window.save_display()
+        self.window.show_text(f'These picture choices are now the preset {presets.name()}')
+
+    def back_to_defaults(self):
+        if self.defaults is None:
+            return
+        self._apply(self.defaults)
+        self.restored, self.problems, self.explicit = {}, [], {}
+        self.window.show_text(f'Picture choices: back to the preset {self.window.presets.name()}')
+
+    def rebase(self, values):
+        """Another preset is in effect while a video plays (the selection rules chose it, or it was chosen): its
+        values ({'post', 'pipeline'}) are the video's base from now on, and the video's own choices stay on top.
+        False without a video."""
+        if self.defaults is None:
+            return False
+        self._check(notify=False)
+        own = self.own()
+        self.defaults = {**self.defaults, 'post': {**self.defaults['post'], **(values.get('post') or {})},
+                         'pipeline': dict(values.get('pipeline') or self.defaults['pipeline'])}
+        self._apply({part: {**self.defaults[part], **own.get(part, {})} for part in self.defaults})
+        return True
+
+    # ------------------------------------------------------------ settings
+    def setup_to_save(self, setup):
+        """The DisplaySetup the settings keep: the defaults' source fields while a video plays."""
+        if self.defaults is None:
+            return setup
+        return replace(setup, **self.defaults['hdr'])
+
+    def save_defaults(self):
+        """Write the HDR defaults to the settings (after PlayerWindow.closeEvent wrote what is in effect; the
+        Post-processing choices and the pipeline are the presets', written there: preset_player.Presets.save)."""
+        if self.defaults is None:
+            return
+        self.window.save_display()
+
+    # ------------------------------------------------------------ the menus
+    def describe(self, own=None, defaults=True):
+        """'Debanding: Off (default On); Tone curve: Spline (default Auto)': each choice by its row's label."""
+        own = self.own() if own is None else own
+        parts = []
+        for part in ('post', 'pipeline', 'hdr'):
+            for key, value in own.get(part, {}).items():
+                base = (self.defaults or {}).get(part, {}).get(key)
+                default = f' (default {_label(part, key, base)})' if defaults and self.defaults else ''
+                if part == 'pipeline':
+                    parts.append(PIPELINE_PARTS.get(key, NAMES['pipeline'])
+                                 + ('' if key == 'bands' else f': {_label(part, key, value)}{default}'))
+                    continue
+                parts.append(f'{NAMES[key]}: {_label(part, key, value)}' + (default if defaults else ''))
+        return '; '.join(dict.fromkeys(parts))
+
+    def short_value(self):
+        """The row's value: the names of what differs ('Debanding, Tone curve')."""
+        own = self.own()
+        names = [NAMES['pipeline'] if part == 'pipeline' else NAMES[key].split(' · ')[0]
+                 for part in ('post', 'pipeline', 'hdr') for key in own.get(part, {})]
+        names = list(dict.fromkeys(names))
+        if not names:
+            return 'Not used' if self.problems else ''
+        return ', '.join(names) if len(names) <= 2 else f'{len(names)} choices'
+
+    def shown(self):
+        """The row shows while a video plays with its own choices or a remembered one not used."""
+        return self.defaults is not None and bool(self.own() or self.problems)
+
+    def motion_way_back(self):
+        """The Motion page's note while this video has its own Motion choice and the preset's mode is
+        greyed for it (not needed here), so the page cannot pick it again; '' otherwise."""
+        if 'motion' not in self.own().get('post', {}):
+            return ''
+        preset = self.defaults.get('post', {}).get('motion')
+        if not preset or not self.window.motion_menu()['why'].get(preset):
+            return ''
+        return (f'{preset}, the preset\'s mode, is not needed for this video, so it cannot be picked here. '
+                f'Back to it: {ROW} ▸ Back to the preset (every choice of this video goes back). '
+                'Motion\'s switch on Post-processing turns Motion off.')
+
+    def fill(self, menu, page):
+        if page == 'motion':
+            way_back = self.motion_way_back()
+            if way_back:
+                menu.note(way_back)
+            return False        # the page's own rows follow
+        if page in ('post', 'display'):
+            if self.shown():
+                target = 'film' if page == 'post' else 'film_hdr'
+                menu.row(ROW, self.short_value(), 'movie-cog-outline', lambda: menu.options(target), arrow=True)
+            return False        # the page's own rows follow
+        if page not in PAGES:
+            return False
+        own = self.own()
+        menu.note('Picture choices changed while this video plays are kept for it and come back when it opens '
+                  f'again. Without a video, the menus change the preset in effect ({self.window.presets.name()}).')
+        if own:
+            for line in self.describe(own).split('; '):
+                menu.note(line)
+        for problem in self.problems:
+            menu.note(f'Not used, the default runs: {problem}', 'muted')
+        back = 'post' if page == 'film' else 'display'
+        if own:
+            name = self.window.presets.name()
+            menu.row('Save to preset', name, callback=lambda: (self.save_to_preset(), menu.options(back)))
+            menu.row('Back to the preset', name, callback=lambda: (self.back_to_defaults(), menu.options(back)))
+        return True
+
+
+def feature_of(window):
+    return next((f for f in getattr(window, 'features', ()) if isinstance(f, FilmChoicesFeature)), None)
+
+
+FEATURES = (FilmChoicesFeature,)

@@ -1,0 +1,67 @@
+name: Bug report
+description: Something does not work as the user guide says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a problem. The diagnostics below help most: please attach them if you
+        have them.
+
+        - **Diagnostics:** in the local player, right-click the video (or the home page) and choose
+          **Save diagnostics…**. It saves `Player diagnostics <date> <time>.txt`, without file and
+          folder names, web addresses (a YouTube address keeps only its video ID) or your user name.
+        - **Playback log:** right-click the video, choose **Playback log**, then **Save…**. It leaves
+          out web addresses (a YouTube address keeps only its video ID), but file names stay in it, so
+          read it before you attach it.
+
+        A security problem? Please report it privately instead:
+        https://github.com/luxacris/luxacris/security/advisories/new
+
+        Please describe the video by its format, not its title, and do not attach copyrighted video.
+  - type: dropdown
+    id: player
+    attributes:
+      label: Which player
+      options:
+        - Lux Acris (local files)
+        - Lux Acris for the browser, its own window
+        - Lux Acris for the browser, on YouTube in Edge or Chrome
+        - Lux Acris for the browser, picture processing on another site
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: As Windows Settings ▸ Apps lists it, for example 1.0.0.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, step by step, and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: video
+    attributes:
+      label: The video
+      description: >
+        The two Input lines of the Playback info overlay (press I), for example "MKV · HEVC · 3840×2160 ·
+        10-bit 4:2:0" and "HDR10 · PQ · BT.2020". Does it happen with every video, or only some?
+        Does it still happen with Compare (B)?
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics and Playback log
+      description: >
+        If you have them, drop the files here: the one from Save diagnostics… (the local player) and the
+        Playback log's Save… (both players).

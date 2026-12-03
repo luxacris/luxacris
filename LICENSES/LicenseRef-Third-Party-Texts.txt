@@ -1,0 +1,9 @@
+Third-party licence texts and notices
+
+The files REUSE.toml gives the identifier "LicenseRef-Third-Party-Texts" are
+licence texts and copyright notices of third-party components that Lux Acris
+ships or is built with (docs/dev/third-party.md). They are kept byte for byte
+as their authors publish them. Each is the work of its own authors, named in
+REUSE.toml and in the text itself, and may be copied and distributed as its
+own terms allow (verbatim copies). They are not licensed under the licences of
+Lux Acris.

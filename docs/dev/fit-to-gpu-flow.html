@@ -1,0 +1,1181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fit to this GPU: decision flow</title>
+<style>
+:root{
+  --bg:#f6f6f4; --panel:#ffffff; --panel2:#f0f0ec; --ink:#1b1b1a; --ink2:#55554f; --ink3:#8a8a82;
+  --line:#dcdcd5; --accent:#ffd60a; --accent-ink:#1b1b1a; --ok:#1f8a4c; --ok-bg:#e3f4ea;
+  --warn:#9a6700; --warn-bg:#fff3cd; --bad:#b42318; --bad-bg:#fde7e5; --info:#2457a6; --info-bg:#e6eefb;
+  --dim:#b9b9b0; --shadow:0 1px 2px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.04);
+  --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#121211; --panel:#1b1b1a; --panel2:#242422; --ink:#ecece6; --ink2:#b4b4ab; --ink3:#85857c;
+    --line:#34342f; --accent:#ffd60a; --accent-ink:#121211; --ok:#4cc27c; --ok-bg:#16301f;
+    --warn:#f0b429; --warn-bg:#352a0c; --bad:#ff7b6b; --bad-bg:#3a1714; --info:#7aa7f0; --info-bg:#172338;
+    --dim:#55554f; --shadow:none;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#121211; --panel:#1b1b1a; --panel2:#242422; --ink:#ecece6; --ink2:#b4b4ab; --ink3:#85857c;
+  --line:#34342f; --accent:#ffd60a; --accent-ink:#121211; --ok:#4cc27c; --ok-bg:#16301f;
+  --warn:#f0b429; --warn-bg:#352a0c; --bad:#ff7b6b; --bad-bg:#3a1714; --info:#7aa7f0; --info-bg:#172338;
+  --dim:#55554f; --shadow:none;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;display:flex;gap:10px;align-items:center}
+header h1 .mark{width:14px;height:14px;border-radius:3px;background:var(--accent);display:inline-block}
+header .sub{color:var(--ink2);font-size:12.5px}
+.btns{display:flex;flex-wrap:wrap;gap:6px}
+button,.btn{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:7px;padding:5px 10px;cursor:pointer}
+button:hover{border-color:var(--ink3)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:transparent;font-weight:600}
+button.small{font-size:12px;padding:2px 7px}
+button.ghost{background:transparent}
+input,select,textarea{font:inherit;font-size:13px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 6px;max-width:100%}
+textarea{width:100%;min-height:54px;resize:vertical}
+input[type=number]{width:84px}
+label{color:var(--ink2);font-size:12.5px}
+.layout{display:grid;grid-template-columns:300px minmax(0,1fr);gap:16px;padding:16px;max-width:1500px;margin:0 auto}
+@media (max-width:900px){.layout{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;box-shadow:var(--shadow)}
+.panel h2{font-size:14px;margin:0 0 8px}
+.panel h3{font-size:13px;margin:12px 0 6px;color:var(--ink2);text-transform:uppercase;letter-spacing:.04em}
+aside.panel{align-self:start;position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:auto}
+@media (max-width:900px){aside.panel{position:static;max-height:none}}
+.field{display:grid;grid-template-columns:118px minmax(0,1fr);gap:6px;align-items:center;margin:5px 0}
+.field .pair{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.field .pair input{width:70px}
+.note{color:var(--ink3);font-size:12px}
+.whatif{color:var(--warn);font-size:12px}
+nav.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px}
+nav.tabs button{border-radius:999px}
+nav.tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.verdict{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;margin-bottom:10px}
+.verdict .big{font-size:18px;font-weight:650}
+.pill{display:inline-block;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:600}
+.pill.ok{background:var(--ok-bg);color:var(--ok)} .pill.warn{background:var(--warn-bg);color:var(--warn)}
+.pill.bad{background:var(--bad-bg);color:var(--bad)} .pill.info{background:var(--info-bg);color:var(--info)}
+.pill.dim{background:var(--panel2);color:var(--ink3)}
+.grid2{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px}
+@media (max-width:1150px){.grid2{grid-template-columns:minmax(0,1fr)}}
+/* budget bar */
+.bar{position:relative;height:30px;border-radius:6px;background:var(--panel2);overflow:hidden;border:1px solid var(--line);margin:4px 0 2px}
+.bar .seg{position:absolute;top:0;bottom:0;border-right:1px solid var(--panel);display:flex;align-items:center;justify-content:center;font-size:11px;color:#111;overflow:hidden;white-space:nowrap}
+.bar .limit{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--bad)}
+.legend{display:flex;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--ink2)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+/* chain */
+.chain{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.stage{flex:1 1 150px;min-width:140px;border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:var(--panel);position:relative}
+.stage .nm{font-weight:600;font-size:13px}
+.stage .ch{font-size:12.5px;color:var(--ink2);min-height:18px}
+.stage .ms{font-family:var(--mono);font-size:12.5px;margin-top:3px}
+.stage .why{font-size:11.5px;color:var(--ink3);margin-top:2px}
+.stage.off{opacity:.55;border-style:dashed}
+.stage.stepped{border-color:var(--warn);box-shadow:inset 3px 0 0 var(--warn)}
+.stage.locked .nm::after{content:" 🔒";font-size:11px}
+.kind{font-size:10.5px;font-weight:700;border-radius:4px;padding:0 4px;margin-left:4px;cursor:help}
+.kind.M{background:var(--ok-bg);color:var(--ok)} .kind.E{background:var(--warn-bg);color:var(--warn)}
+.kind.D{background:var(--info-bg);color:var(--info)} .kind.Q{background:var(--bad-bg);color:var(--bad)}
+.kind.W{background:var(--panel2);color:var(--warn);border:1px dashed var(--warn)}
+.notebtn{position:absolute;top:5px;right:5px;border:none;background:transparent;padding:0 3px;font-size:13px;cursor:pointer;opacity:.55}
+.notebtn.has{opacity:1}
+/* flow */
+.flow{display:flex;flex-direction:column;align-items:stretch;gap:0}
+.fnode{position:relative;border:1px solid var(--line);border-radius:8px;padding:7px 10px 7px 12px;background:var(--panel);margin:0 0 18px 0}
+.fnode::after{content:"";position:absolute;left:22px;bottom:-18px;height:18px;border-left:2px solid var(--line)}
+.fnode:last-child::after{display:none}
+.fnode.dec{border-radius:8px 24px 24px 8px;background:var(--panel2)}
+.fnode.path{border-color:var(--ink2)}
+.fnode.path::after{border-left-color:var(--ink2)}
+.fnode.taken{border-color:var(--warn);background:var(--warn-bg)}
+.fnode.end-ok{border-color:var(--ok);background:var(--ok-bg)}
+.fnode.end-bad{border-color:var(--bad);background:var(--bad-bg)}
+.fnode.unreached{opacity:.45}
+.fnode .t{font-weight:600;font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-right:22px}
+.fnode .d{font-size:12.5px;color:var(--ink2);margin-top:2px}
+.fnode .d ul{margin:3px 0 0 16px;padding:0}
+.fnode .exit{font-size:12px;color:var(--ok);font-weight:600}
+/* lists / editors */
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+th{color:var(--ink2);font-weight:600;background:var(--panel2);position:sticky;top:0}
+td.num{font-family:var(--mono);white-space:nowrap}
+.tablewrap{overflow:auto;max-height:560px;border:1px solid var(--line);border-radius:8px}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.card{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 8px;background:var(--panel)}
+.card.dis{opacity:.6}
+.card.mine{border-left:4px solid var(--accent)}
+.card .hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.card .hd .grow{flex:1}
+.clauses{margin:6px 0 0 0;display:flex;flex-direction:column;gap:4px}
+.clause{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.drag{cursor:grab;color:var(--ink3);user-select:none;font-size:15px;padding:0 2px}
+.card.dragover{outline:2px dashed var(--accent)}
+.presets{display:grid;grid-template-columns:220px minmax(0,1fr);gap:12px}
+@media (max-width:760px){.presets{grid-template-columns:minmax(0,1fr)}}
+.plist button{display:block;width:100%;text-align:left;margin-bottom:5px}
+.plist button.on{border-color:var(--ink);font-weight:600}
+.pform .field{grid-template-columns:150px minmax(0,1fr) 110px}
+.matrix td{text-align:center;cursor:pointer;min-width:96px}
+.matrix td.cur{outline:2px solid var(--ink);outline-offset:-2px}
+.matrix td .p{font-size:11.5px;color:var(--ink2)}
+.cell-ok{background:var(--ok-bg)} .cell-warn{background:var(--warn-bg)} .cell-bad{background:var(--bad-bg)} .cell-na{background:var(--panel2)}
+.drawer{position:fixed;right:16px;bottom:16px;width:min(420px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--ink3);border-radius:10px;padding:12px;box-shadow:0 8px 30px rgba(0,0,0,.25);z-index:20;display:none}
+.drawer.open{display:block}
+.drawer h4{margin:0 0 6px;font-size:14px}
+.muted{color:var(--ink3)}
+.kbd{font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+details summary{cursor:pointer;color:var(--ink2)}
+.hint{background:var(--info-bg);color:var(--ink);border-radius:8px;padding:8px 10px;font-size:12.5px;margin-bottom:10px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:var(--ink);color:var(--bg);padding:6px 12px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;z-index:30}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1><span class="mark"></span>Fit to this GPU — decision flow</h1>
+    <div class="sub">Presets chosen by source and output, fitted to the GPU by a step-down ladder. Costs: RX 9070 XT measurements from the repository; everything else is labelled.</div>
+  </div>
+  <div class="btns">
+    <button id="bExport" class="primary" title="Download presets, rules, ladder and notes as JSON">Export presets</button>
+    <button id="bMd" title="Copy a Markdown summary to the clipboard">Copy summary</button>
+    <button id="bImport">Import…</button>
+    <input id="fImport" type="file" accept="application/json,.json" hidden>
+    <button id="bReset" class="ghost">Reset</button>
+    <button id="bTheme" class="ghost" title="Light / dark">◐</button>
+  </div>
+</header>
+
+<div class="hint" style="margin:12px 16px 0"><b>Status.</b> Built in both desktop players and the
+  browser's in-page menu (design 11.20 "Presets"; <code>luxacris/presets.py</code>,
+  <code>luxacris/quality_tiers.py</code>): presets chosen by selection rules, per-stage locks ("Never step down"),
+  conditions on a step, the ladder's modes and endings, and the steps marked <span class="pill dim">candidate</span>,
+  off until turned on and never ranked by themselves (no measured fidelity cost on the dB scale), except Motion's:
+  its pictures a second step first, down to 36 fps, and past them it keeps its own rule (11.17); while it runs
+  Double's steps come before the others (design 11.20, "Motion's rate first"). The players import this page's export (Preset ▸ Import presets from a file…).
+  The steps marked <span class="pill info">ships</span> keep their shipped order: Blue noise in place of error
+  diffusion at 10 bits, Spline36 in place of Chroma, Denoise without Temporal (where Temporal is on), Restore luma only, Restore off, Double Movie in place of Double Max, Double Stream in place of Double Movie (only
+  where Restore runs), Upscale in place of Double, Mitchell in place of Downscale. The two marked
+  <span class="pill info">on as shipped</span>, Sharpen off and then mpv built-in in place of Deband, are on until
+  turned off and, in the players' order, come after every other step. This page sums single
+  measurements; the players read the whole frame.</div>
+
+<div class="layout">
+  <aside class="panel" id="scenario"></aside>
+  <main>
+    <nav class="tabs" id="tabs"></nav>
+    <div id="view"></div>
+  </main>
+</div>
+
+<div class="drawer" id="drawer">
+  <h4 id="dTitle">Note</h4>
+  <div class="note" id="dSub"></div>
+  <textarea id="dText" placeholder="Your note on this part of the logic…"></textarea>
+  <div class="row" style="justify-content:flex-end;margin-top:6px"><button id="dClose" class="primary">Done</button></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+/* ====================================================================================
+   Measured data (RX 9070 XT, 10-bit HDR desktop at 120 Hz).
+   Each point: api list, pixel sizes it was measured at, ms, where the figure is stated.
+   'measured in the player' = whole frames and passes measured in the player (23.976 fps clips).
+   Ranges in the sources: the upper value is used for the budget; the range is shown.
+   ==================================================================================== */
+const P1080 = 1920*1080, P1440 = 2560*1440, P2160 = 3840*2160, P720 = 1280*720, P5K = 5120*2880;
+const VK = ['vk','vk_mc'], VKMC = ['vk_mc'], VKP = ['vk'], DX = ['d3d11'];
+const COST = {
+  base: { basis:'src', label:'mpv with nothing loaded (upload, output pass)', pts:[
+    {api:VK, src:P2160, out:P2160, ms:0.978, ref:'player measurement', note:'bare mpv, 2160p HDR at 24 fps (low clocks inflate it)'},
+    {api:VK, src:P1080, out:P2160, ms:0.127, ref:'player measurement', note:'bare mpv, 1080p SDR shown at 2160p'},
+    {api:DX, src:P2160, out:P2160, ms:1.054, ref:'player measurement', note:'bare mpv, 2160p HDR at 24 fps'}]},
+  restore: { basis:'src', pts:[
+    {api:VKMC, src:P1080, ms:0.431, range:'0.426–0.431', ref:'docs/plugins/restore.md (Cost)'},
+    {api:VKP, src:P1080, ms:0.670, ref:'docs/plugins/restore.md (Cost)'},
+    {api:DX, src:P1080, ms:0.964, ref:'docs/plugins/restore.md (Cost)'},
+    {api:VKMC, src:P2160, ms:1.586, ref:'docs/plugins/restore.md (Cost)', note:'8-bit'},
+    {api:VKP, src:P2160, ms:2.163, range:'2.159–2.163', ref:'docs/plugins/restore.md (Cost)', note:'8-bit'},
+    {api:DX, src:P2160, ms:3.712, ref:'docs/plugins/restore.md (Cost)', note:'8-bit'}]},
+  restore_luma: { basis:'src', pts:[
+    {api:VKMC, src:P1080, ms:0.267, ref:'docs/plugins/restore.md (Cost, luma only = 4:2:2 passes)'},
+    {api:VKP, src:P1080, ms:0.415, ref:'docs/plugins/restore.md (Cost)'},
+    {api:DX, src:P1080, ms:0.648, ref:'docs/plugins/restore.md (Cost)'}]},
+  double_movie: { basis:'src', pts:[
+    {api:VKMC, src:P1080, ms:3.30, range:'3.25–3.30', ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20); docs/plugins/double.md (Cost) 3.25', note:'1080p → 2160p'},
+    {api:VKP, src:P1080, ms:7.80, ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20); docs/plugins/double.md (Gate layout) 7.03 at 120 fps'},
+    {api:DX, src:P1080, ms:13.20, range:'7.05–13.20', ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20); docs/plugins/double.md (Gate layout) 7.05', note:'13.20 in the player at 23.976 fps, 9.66 at 60 fps, 7.05 in a standalone mpv run at 120 fps: likely the clock state'},
+    {api:VKMC, src:P720, ms:1.51, ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20)', note:'720p → 1440p'},
+    {api:DX, src:P720, ms:6.21, ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20)', note:'720p → 1440p and → 2160p'}]},
+  double_stream: { basis:'src', pts:[
+    {api:VKMC, src:P1080, ms:2.04, range:'2.01–2.04', ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20); docs/plugins/double.md (Cost) 2.02'},
+    {api:VKP, src:P1080, ms:2.78, ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20); docs/plugins/double.md (Cost) 2.78'},
+    {api:DX, src:P1080, ms:4.57, range:'4.53–4.57', ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20); docs/plugins/double.md (Cost) 4.43'},
+    {api:VKMC, src:P720, ms:0.74, ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
+    {api:DX, src:P720, ms:2.06, ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'}]},
+  double_max: { basis:'src', pts:[
+    {api:VKMC, src:P1080, ms:13.68, range:'12.80–13.68', ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20); docs/plugins/double.md (Cost) 12.80', note:'Double Max runs on Vulkan matrix cores only'},
+    {api:VKMC, src:P720, ms:6.35, ref:'measured in the player (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'}]},
+  upscale: { basis:'out', pts:[
+    {api:VK, src:P1080, out:P2160, ms:0.36, ref:'docs/plugins/upscale.md (Cost)'},
+    {api:VK, src:P720, out:P2160, ms:0.34, ref:'docs/plugins/upscale.md (Cost)'},
+    {api:DX, src:P1080, out:P2160, ms:0.73, ref:'docs/plugins/upscale.md (Cost)'},
+    {api:DX, src:P720, out:P2160, ms:0.59, ref:'docs/plugins/upscale.md (Cost)'}]},
+  lanczos: { basis:'out', pts:[
+    {api:VK, src:P1080, out:P2160, ms:0.64, ref:'docs/plugins/upscale.md (Cost)'},
+    {api:VK, src:P720, out:P2160, ms:0.92, ref:'docs/plugins/upscale.md (Cost)'},
+    {api:DX, src:P1080, out:P2160, ms:0.93, ref:'docs/plugins/upscale.md (Cost)'},
+    {api:DX, src:P720, out:P2160, ms:0.93, ref:'docs/plugins/upscale.md (Cost)'}]},
+  downscale: { basis:'in', pts:[
+    {api:DX, inp:P5K, out:P2160, ms:0.897, ref:'docs/plugins/downscale.md (Cost)'},
+    {api:DX, inp:P2160, out:P1440, ms:0.446, ref:'docs/plugins/downscale.md (Cost)'},
+    {api:DX, inp:P2160, out:P1080, ms:0.406, ref:'docs/plugins/downscale.md (Cost)'},
+    {api:DX, inp:P2160, out:P720, ms:0.572, ref:'docs/plugins/downscale.md (Cost)'}]},
+  mitchell: { basis:'in', pts:[
+    {api:DX, inp:P5K, out:P2160, ms:0.645, ref:'docs/plugins/downscale.md (Cost)'},
+    {api:DX, inp:P2160, out:P1440, ms:0.343, ref:'docs/plugins/downscale.md (Cost)'},
+    {api:DX, inp:P2160, out:P1080, ms:0.209, ref:'docs/plugins/downscale.md (Cost)'},
+    {api:DX, inp:P2160, out:P720, ms:0.188, ref:'docs/plugins/downscale.md (Cost)'}]},
+  deband: { basis:'src', pts:[
+    {api:VK, src:P2160, ms:0.290, range:'0.289–0.290', ref:'docs/plugins/deband.md (Cost)'},
+    {api:DX, src:P2160, ms:0.374, range:'0.358–0.374', ref:'docs/plugins/deband.md (Cost)'}]},
+  denoise_light: { basis:'src', pts:[
+    {api:VK, src:P2160, ms:6.04, range:'4.85–6.04', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:VK, src:P1080, ms:2.57, range:'2.32–2.57', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:DX, src:P2160, ms:7.05, range:'6.20–7.05', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:DX, src:P1080, ms:3.00, range:'2.84–3.00', ref:'docs/plugins/denoise.md (Cost), keeps grain'}]},
+  denoise_medium: { basis:'src', pts:[
+    {api:VK, src:P2160, ms:6.04, range:'4.85–6.04', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:VK, src:P1080, ms:2.57, range:'2.32–2.57', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:DX, src:P2160, ms:7.05, range:'6.20–7.05', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:DX, src:P1080, ms:3.00, range:'2.84–3.00', ref:'docs/plugins/denoise.md (Cost), keeps grain'}]},
+  denoise_strong: { basis:'src', pts:[
+    {api:VK, src:P2160, ms:5.65, range:'4.96–5.65', ref:'docs/plugins/denoise.md (Cost), removes grain'},
+    {api:VK, src:P1080, ms:2.62, range:'2.28–2.62', ref:'docs/plugins/denoise.md (Cost), removes grain'},
+    {api:DX, src:P2160, ms:7.17, range:'6.14–7.17', ref:'docs/plugins/denoise.md (Cost), removes grain'},
+    {api:DX, src:P1080, ms:3.44, range:'3.24–3.44', ref:'docs/plugins/denoise.md (Cost), removes grain'}]},
+  denoise_light_t: { basis:'src', pts:[
+    {api:VK, src:P2160, ms:6.98, range:'4.85–6.04 + 0.21–0.94', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
+    {api:VK, src:P1080, ms:3.32, range:'2.32–2.57 + 0.03–0.75', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
+    {api:DX, src:P2160, ms:9.23, range:'6.20–7.05 + 1.37–2.18', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
+    {api:DX, src:P1080, ms:3.70, range:'2.84–3.00 + 0.33–0.70', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'}]},
+  denoise_medium_t: { basis:'src', pts:[
+    {api:VK, src:P2160, ms:6.98, range:'4.85–6.04 + 0.21–0.94', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
+    {api:VK, src:P1080, ms:3.32, range:'2.32–2.57 + 0.03–0.75', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
+    {api:DX, src:P2160, ms:9.23, range:'6.20–7.05 + 1.37–2.18', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
+    {api:DX, src:P1080, ms:3.70, range:'2.84–3.00 + 0.33–0.70', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'}]},
+  denoise_strong_t: { basis:'src', pts:[
+    {api:VK, src:P2160, ms:6.93, range:'4.96–5.65 + 0.29–1.28', ref:'derived: docs/plugins/denoise.md (Cost), removes grain plus what Temporal adds, each at its top'},
+    {api:VK, src:P1080, ms:3.34, range:'2.28–2.62 + 0.12–0.72', ref:'derived: docs/plugins/denoise.md (Cost), removes grain plus what Temporal adds, each at its top'},
+    {api:DX, src:P2160, ms:9.56, range:'6.14–7.17 + 1.34–2.39', ref:'derived: docs/plugins/denoise.md (Cost), removes grain plus what Temporal adds, each at its top'},
+    {api:DX, src:P1080, ms:3.76, range:'3.24–3.44 + 0.12–0.32', ref:'derived: docs/plugins/denoise.md (Cost), removes grain plus what Temporal adds, each at its top'}]},
+  motion_new: { basis:'out', pts:[
+    {api:VK, out:P1080, ms:3.3, ref:'docs/plugins/motion.md (Cost), 120 Hz'},
+    {api:VK, out:P2160, ms:4.1, ref:'docs/plugins/motion.md (Cost)'},
+    {api:DX, out:P1080, ms:5.2, ref:'docs/plugins/motion.md (Cost)'},
+    {api:DX, out:P2160, ms:6.0, ref:'docs/plugins/motion.md (Cost)'}]},
+  motion_between: { basis:'out', pts:[
+    {api:VK, out:P1080, ms:0.76, ref:'docs/plugins/motion.md (Cost)'},
+    {api:VK, out:P2160, ms:2.5, ref:'docs/plugins/motion.md (Cost)'},
+    {api:DX, out:P1080, ms:0.85, ref:'docs/plugins/motion.md (Cost)'},
+    {api:DX, out:P2160, ms:3.1, ref:'docs/plugins/motion.md (Cost)'}]},
+  motion_between_even: { basis:'out', pts:[
+    {api:VK, out:P1080, ms:0.23, ref:'docs/plugins/motion.md (Cost)'},
+    {api:VK, out:P2160, ms:0.45, ref:'docs/plugins/motion.md (Cost)'},
+    {api:DX, out:P1080, ms:0.13, ref:'docs/plugins/motion.md (Cost)'},
+    {api:DX, out:P2160, ms:0.37, ref:'docs/plugins/motion.md (Cost)'}]},
+  sharpen: { basis:'out', pts:[
+    {api:VK, out:P2160, ms:0.18, ref:'docs/plugins/sharpen.md (Cost; pass + output intermediate)'},
+    {api:DX, out:P2160, ms:0.29, ref:'docs/plugins/sharpen.md (Cost)'}]},
+  dither_ed: { basis:'out', pts:[
+    {api:VK, out:P2160, ms:1.18, ref:'player measurement (error diffusion, 4K HDR10 source)', note:'1080p SDR source: 0.93'},
+    {api:DX, out:P2160, ms:0.69, range:'0.62–0.69', ref:'docs/plugins/dither.md (Cost)'}]},
+  dither_bn: { basis:'out', pts:[
+    {api:VK.concat(DX), out:P2160, ms:0.01, ref:'docs/plugins/dither.md (fused in the output pass)'}]},
+  dither_ed10: { basis:'out', pts:[
+    {api:VK, out:P2160, ms:2.05, range:'1.97–2.05', ref:'docs/plugins/dither.md (Cost: at 10 bits on the 32-bit output stages, a render against blue noise)'},
+    {api:DX, out:P2160, ms:2.16, range:'2.02–2.16', ref:'docs/plugins/dither.md (Cost)'}]},
+  peak: { basis:'out', pts:[
+    {api:VK, out:P2160, ms:0.10, ref:'player measurement (dynamic peak detection)'}]},
+  chroma_plugin: { basis:'src', pts:[
+    {api:VKMC, src:P1080, ms:0.05, ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20): the whole frame saved by Spline36 in Chroma\'s place', note:'shown at 1080p and 1440p'},
+    {api:VKP, src:P1080, ms:0.10, ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
+    {api:DX, src:P1080, ms:0.11, range:'0.03–0.11', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
+    {api:VKMC, src:P2160, ms:0.18, range:'0.12–0.18', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)', note:'HDR10 and HLG'},
+    {api:DX, src:P2160, ms:0.24, range:'0.12–0.24', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)', note:'HDR10 and HLG'}]},
+  chroma_plugin_doubled: { basis:'src', pts:[
+    {api:VKMC, src:P1080, ms:0.44, range:'0.43–0.44', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20): with Double, 1080p → 2160p'},
+    {api:VKP, src:P1080, ms:0.42, ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
+    {api:DX, src:P1080, ms:0.58, range:'0.48–0.58', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
+    {api:VKMC, src:P720, ms:0.20, range:'0.19–0.20', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
+    {api:DX, src:P720, ms:0.34, range:'0.28–0.34', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'}]},
+  chroma_spline_extra: { basis:'src', pts:[
+    {api:VK, src:P2160, ms:0.19, ref:'derived: Spline36 −0.45 and Bilinear −0.64 ms against the old default, 4K HDR10 4:2:0'}]}
+};
+const DERIVED = new Set(['chroma_spline_extra', 'denoise_light_t', 'denoise_medium_t', 'denoise_strong_t']);
+/* Quality losses (dB) used by the least-loss mode; each is labelled with its source. */
+const UPSCALE_LEAD = [[1.333,0.439],[1.5,0.875],[1.875,1.182],[2,1.403],[2.25,1.260],[3,1.012],[3.75,0.879],[4.5,0.792]];
+function upscaleLead(r){ // Double's chain over Upscale version 1, mean PSNR-Y
+  if (r <= UPSCALE_LEAD[0][0]) return UPSCALE_LEAD[0][1];
+  for (let i=1;i<UPSCALE_LEAD.length;i++){ const [a,va]=UPSCALE_LEAD[i-1],[b,vb]=UPSCALE_LEAD[i];
+    if (r<=b) return va+(vb-va)*(r-a)/(b-a); }
+  return UPSCALE_LEAD[UPSCALE_LEAD.length-1][1];
+}
+
+/* ====================================================================================
+   Choices (user-facing names as in the players)
+   ==================================================================================== */
+const API_NAMES = {vk_mc:'Vulkan · matrix cores', vk:'Vulkan (no matrix cores)', d3d11:'Direct3D 11'};
+const RANGES = {sdr:'SDR', pq:'HDR10 (PQ)', hlg:'HLG', dv:'Dolby Vision (5/8)', dv7:'Dolby Vision profile 7 (page only)'};
+const OUTS = {sdr8:'SDR desktop, 8-bit', sdr10:'Windows HDR on, 10-bit (SDR video shown as SDR)', pq:'HDR output (PQ), 10-bit'};
+const QUALITY = {remux:'Remux-grade (high bitrate)', typical:'Typical release', compressed:'Heavily compressed'};
+const SRC_RES = {'480p':[854,480],'576p':[1024,576],'720p':[1280,720],'1080p':[1920,1080],'1440p':[2560,1440],'2160p':[3840,2160]};
+const OUT_RES = {'1080p':[1920,1080],'1440p':[2560,1440],'2160p':[3840,2160],'4320p':[7680,4320]};
+const FPS = [23.976,24,25,29.97,30,50,59.94,60];
+const REFRESH = [23.976,24,50,59.94,60,100,119.88,120,144,165,240];
+const STAGE_OPTS = {
+  denoise:{label:'Noise reduction (Denoise)', opts:{off:'Off', medium:'Denoise · keeps grain', strong:'Denoise · removes grain'}},
+  denoiseT:{label:'Denoise · temporal', opts:{off:'Off', on:'On'}},
+  restore:{label:'Artifact removal (Restore)', opts:{auto:'Auto', detail:'Restore · detail-preserving', compressed:'Restore · compressed video', luma:'Restore · luma only (Auto preset)', off:'Off'}},
+  deband:{label:'Debanding (Deband)', opts:{auto:'Auto', detail:'Deband · detail-preserving', compressed:'Deband · compressed video', builtin:'mpv built-in', off:'Off'}},
+  rescale:{label:'Rescale', opts:{on:'On', off:'Off'}},
+  gate:{label:'Double from', opts:{'1.6':'1.6× (default)', '1.2':'1.2×', '1.4':'1.4×', '1.8':'1.8×', '2':'2×', '2.5':'2.5×', '3':'3×', 'off':'Off'}},
+  model:{label:'Double model', opts:{movie:'Double Movie', max:'Double Max (Vulkan matrix cores)', stream:'Double Stream (opt-in)'}},
+  above:{label:'From 1×', opts:{upscale:'Upscale', lanczos:"Lanczos · mpv's scaler"}},
+  below:{label:'Below 1×', opts:{downscale:'Downscale', mitchell:"Mitchell · mpv's scaler"}},
+  chroma:{label:'Chroma upscaler', opts:{chroma:'Chroma · detail (default)', spline36:'Spline36 · neutral', bilinear:'Bilinear'}},
+  motion:{label:'Motion', opts:{off:'Off', even:'Remove judder', partial:'Partial', smooth:'Smooth'}},
+  sharpen:{label:'Sharpening (Sharpen)', opts:{auto:'Auto', off:'Off', low:'Low', medium:'Medium', high:'High'}},
+  dither:{label:'Dithering (Dither)', opts:{auto:'Auto', ed:'Error diffusion', bnt:'Blue noise · temporal', bns:'Blue noise · static'}},
+  fit:{label:'Fit to this GPU', opts:{auto:'Auto', keep:'Keep my choices'}}
+};
+const LOCKABLE = ['denoise','restore','deband','double','downscale','chroma','sharpen','dither'];
+const LOCK_NAMES = {denoise:'Denoise', restore:'Restore', deband:'Deband', double:'Double', downscale:'Downscale', chroma:'Chroma', motion:'Motion', sharpen:'Sharpen', dither:'Dither'};
+
+/* ====================================================================================
+   Condition fields (selection rules and ladder steps)
+   ==================================================================================== */
+const FIELDS = {
+  srcH:{label:'Source height', num:true, get:(s)=>s.srcH},
+  fps:{label:'Video fps × speed', num:true, get:(s,c)=>c.vf},
+  outH:{label:'Output height', num:true, get:(s)=>s.outH},
+  refresh:{label:'Display refresh', num:true, get:(s)=>s.refresh},
+  rf:{label:'Refresh ÷ video fps', num:true, get:(s,c)=>s.refresh/c.vf},
+  ratio:{label:'Scale ratio', num:true, get:(s,c)=>c.ratio},
+  range:{label:'Dynamic range', opts:RANGES, get:(s)=>s.range},
+  hdr:{label:'HDR source', opts:{yes:'yes',no:'no'}, get:(s,c)=>c.hdr?'yes':'no'},
+  bits:{label:'Bit depth', opts:{'8':'8','10':'10','12':'12'}, get:(s)=>String(s.bits)},
+  chroma:{label:'Chroma', opts:{'420':'4:2:0','422':'4:2:2','444':'4:4:4'}, get:(s)=>s.chroma},
+  out:{label:'Output signal (page only: the players read SDR or HDR)', opts:OUTS, get:(s)=>s.out},
+  api:{label:'Renderer', opts:API_NAMES, get:(s)=>s.api},
+  kind:{label:'Source kind', opts:{local:'local file',stream:'stream'}, get:(s)=>s.kind},
+  quality:{label:'Source quality (page only)', opts:QUALITY, get:(s)=>s.quality},
+  gpu:{label:'GPU speed (what-if, page only)', num:true, get:(s)=>s.gpu}
+};
+const NUM_OPS = {'>=':'≥','<=':'≤','>':'>','<':'<','=':'='};
+const ENUM_OPS = {'is':'is','not':'is not'};
+function clauseOk(cl,s,c){
+  const f = FIELDS[cl.field]; if(!f) return true; const v = f.get(s,c);
+  if (f.num){ const x = parseFloat(cl.value); if (isNaN(x)) return true;
+    switch(cl.op){case '>=':return v>=x-1e-9;case '<=':return v<=x+1e-9;case '>':return v>x+1e-9;case '<':return v<x-1e-9;default:return Math.abs(v-x)<1e-6;} }
+  return cl.op==='not' ? v!==cl.value : v===cl.value;
+}
+const matchAll = (when,s,c)=> (when||[]).every(cl=>clauseOk(cl,s,c));
+function clauseText(cl){ const f=FIELDS[cl.field]; if(!f) return '?';
+  return f.num ? `${f.label} ${NUM_OPS[cl.op]||cl.op} ${cl.value}` : `${f.label} ${ENUM_OPS[cl.op]||cl.op} ${f.opts[cl.value]||cl.value}`; }
+const whenText = w => (w&&w.length) ? w.map(clauseText).join(' and ') : 'always';
+
+/* ====================================================================================
+   Step-down steps
+   ==================================================================================== */
+// on until turned off: the shipped steps and those on as shipped (quality_tiers.ON_AS_SHIPPED)
+const onAsShipped = id => !!(STEPS[id].ships || STEPS[id].on);
+// the ladder's version (presets.LADDER_VERSION) and the steps that became shipped steps at each (presets.PROMOTED)
+const LADDER_VERSION = 3;
+const PROMOTED = {2: ['denoise_temporal_off'], 3: ['sharpen_off', 'deband_builtin']};
+const STEPS = {
+  dither_bn10:{name:'Blue noise in place of error diffusion at 10 bits', stage:'dither', ships:true,
+    applies:(g)=>g.dither.mode==='ed' && g.dither.bits===10, apply:(g)=>{g.dither.mode='bnt'; g.dither.bits=null; g.dither.why='Blue noise · temporal (too slow on this GPU)';},
+    loss:()=>0, lossText:'taken first: the error diffusion at 10 bits halves blue noise’s error on fine HDR texture, about a hundredth of a just-noticeable difference (ΔE_ITP 0.0224 against 0.0116 at 24 fps; docs/plugins/dither.md); not in dB'},
+  chroma_plugin:{name:'Spline36 in place of Chroma', stage:'chroma', ships:true,
+    applies:(g)=>g.chroma.applies && g.chroma.mode==='chroma', apply:(g)=>{g.chroma.mode='spline36'; g.chroma.why='Chroma off: too slow on this GPU';},
+    loss:()=>0.38, lossText:'Chroma leads Spline36 by about +0.19 to +0.57 dB on the chroma planes of natural video without compression, little on UHD HDR (design 11.20); 0.38 = midpoint'},
+  denoise_temporal_off:{name:'Denoise without Temporal', stage:'denoise', ships:true,
+    applies:(g)=>g.denoise.on && g.denoise.temporal, apply:(g)=>{g.denoise.temporal=false; g.denoise.why='temporal too slow';},
+    loss:()=>0.48, lossText:'Temporal adds +0.08 to +0.55 dB luma at the level that keeps grain, +0.13 to +0.87 at the other, on the evaluation set (docs/plugins/denoise.md); 0.48 = midpoint; ranked after Chroma, before Restore’s chroma gain; Temporal is 0.08–0.15 of Denoise’s passes (1.95–6.76 ms at 3840×2160, RX 9070 XT)'},
+  restore_luma:{name:'Restore luma only', stage:'restore', ships:true,
+    applies:(g)=>g.restore.on && !g.restore.luma && g.restore.hasChroma,
+    apply:(g)=>{g.restore.luma=true; g.restore.why='luma only · too slow on this GPU';},
+    loss:()=>0.56, lossText:'loses Restore’s chroma gain: dC +0.29 to +0.83 dB (frozen set, shipped presets); 0.56 = midpoint'},
+  restore_off:{name:'Restore off', stage:'restore', ships:true, implies:['restore_luma'],
+    applies:(g)=>g.restore.on, apply:(g)=>{g.restore.on=false; g.restore.why='Off · too slow on this GPU';},
+    loss:()=>0.27, lossText:'beyond luma only, also loses its luma gain: dY +0.15 to +0.38 dB; 0.27 = midpoint'},
+  double_max_movie:{name:'Double Movie in place of Double Max', stage:'double', ships:true,
+    applies:(g)=>g.scale.double && g.scale.model==='max', apply:(g)=>{g.scale.model='movie'; g.scale.why='Double Movie in place of Double Max';},
+    loss:()=>0.75, lossText:'Double Max leads Double Movie by 0.75 dB mean PSNR-Y on the frozen set (43.006 against 42.258; docs/plugins/double.md); ranked before Upscale'},
+  double_stream:{name:'Double Stream in place of Double Movie', stage:'double', ships:true,
+    applies:(g)=>g.scale.double && g.scale.model==='movie' && g.restore.on, apply:(g)=>{g.scale.model='stream'; g.scale.why='Double Stream in place of Double Movie';},
+    loss:()=>null, lossText:'only where Restore runs (compressed sources): on the compressed validation scenes Double Stream scores 39.561 dB mean PSNR-Y against Restore + ewa_lanczossharp 38.528; on clean scenes 1.731 dB behind Double Movie, with more flicker (docs/plugins/double.md). Ranked before Upscale; not on one dB scale with the other steps'},
+  double_upscale:{name:'Upscale in place of Double', stage:'double', ships:true,
+    applies:(g)=>g.scale.double, apply:(g)=>{g.scale.double=false; g.scale.after=g.scale.aboveChoice; g.scale.why='Upscale (Double too slow on this GPU)';},
+    loss:(c)=>upscaleLead(c.ratio), lossText:'Double’s chain led an earlier Upscale by +0.44 dB (1.33×), +0.88 (1.5×), +1.18 (1.875×), +1.40 (2×), +1.01 (3×), +0.79 (4.5×) mean PSNR-Y; the shipped Upscale is not measured against it'},
+  downscale_mitchell:{name:'Mitchell in place of Downscale', stage:'downscale', ships:true,
+    applies:(g)=>g.scale.on && g.scale.after==='below' && g.scale.below==='downscale', apply:(g)=>{g.scale.below='mitchell'; g.scale.belowStepped=true;},
+    loss:()=>null, lossText:'csf60 0.207 vs 0.528 (SDR), 1.33 vs 3.13 (HDR10), lower is better; not in dB'},
+  chroma_bilinear:{name:'Bilinear chroma in place of Spline36', stage:'chroma',
+    applies:(g)=>g.chroma.applies && g.chroma.mode==='spline36', apply:(g)=>{g.chroma.mode='bilinear';},
+    loss:()=>null, lossText:'Bilinear 0.5–1.2 dB behind Spline36, not ranked (not measured here); Bilinear takes 0.23–0.36 of Spline36’s passes (the whole frame saved 0.15–0.36 ms at 3840×2160, RX 9070 XT)'},
+  dither_bn:{name:'Blue noise in place of error diffusion', stage:'dither',
+    applies:(g)=>g.dither.mode==='ed', apply:(g)=>{g.dither.mode='bnt'; g.dither.why='Blue noise · temporal (too slow on this GPU)';},
+    loss:()=>null, lossText:'not in dB; blue noise takes 0.07–0.11 of error diffusion’s passes (0.79–0.83 ms at 3840×2160, RX 9070 XT)'},
+  denoise_off:{name:'Denoise off', stage:'denoise',
+    applies:(g)=>g.denoise.on, apply:(g)=>{g.denoise.on=false; g.denoise.why='Off · too slow on this GPU';},
+    loss:()=>null, lossText:'depends on the source noise (docs/plugins/denoise.md)'},
+  sharpen_off:{name:'Sharpen off', stage:'sharpen', on:true,
+    applies:(g)=>g.sharpen.on, apply:(g)=>{g.sharpen.on=false; g.sharpen.why='Off · too slow on this GPU';},
+    loss:()=>0.28, lossText:'Low on SDR enlarged 2× by Upscale gives −0.07 dB on sharp masters to +0.63 on soft ones (docs/plugins/sharpen.md); 0.28 = midpoint; its other strengths are chosen on codec error, not on this scale; last but one in the players’ order'},
+  deband_builtin:{name:'mpv built-in in place of Deband', stage:'deband', on:true,
+    applies:(g)=>g.deband.mode==='detail'||g.deband.mode==='compressed', apply:(g)=>{g.deband.mode='builtin'; g.deband.why='mpv built-in · too slow on this GPU';},
+    loss:()=>null, lossText:'taken last; not measured against Deband in dB; mpv’s built-in takes 0.27–0.59 of Deband’s passes on Vulkan, 0.57–1.30 on Direct3D 11 (more than Deband at a 2160p source), shown at 3840×2160 on the RX 9070 XT (design 11.20)'}
+};
+
+/* ====================================================================================
+   Defaults
+   ==================================================================================== */
+const PLAYER_DEFAULTS = {denoise:'off', denoiseT:'off', restore:'auto', deband:'auto', rescale:'on', gate:'1.6', model:'movie',
+  above:'upscale', below:'downscale', chroma:'chroma', motion:'off', sharpen:'auto', dither:'auto', fit:'auto'};
+function defaultState(){
+  return {
+    version:1,
+    ladderVersion:LADDER_VERSION,
+    scenario:{srcRes:'1080p', srcW:1920, srcH:1080, fps:23.976, range:'sdr', bits:8, chroma:'420', kind:'local', quality:'typical',
+      outRes:'2160p', outW:3840, outH:2160, refresh:120, out:'sdr10', sync:false, speed:1, api:'vk_mc', gpu:1},
+    presets:[
+      {id:'defaults', name:'Player defaults', note:'What the players do by default.', mine:false, ...PLAYER_DEFAULTS, locks:{}},
+      {id:'motion', name:'Example: Motion on fast displays', note:'Example only: an idea to edit or delete.', mine:false, ...PLAYER_DEFAULTS, motion:'smooth', locks:{}},
+      {id:'noisy', name:'Example: low-resolution sources', note:'Example only: an idea to edit or delete.', mine:false, ...PLAYER_DEFAULTS, denoise:'medium', locks:{}}
+    ],
+    rules:[
+      {id:'r1', enabled:false, mine:false, when:[{field:'rf', op:'>=', value:'2'}], preset:'motion', note:'Example: display at least twice the video rate'},
+      {id:'r2', enabled:false, mine:false, when:[{field:'srcH', op:'<=', value:'576'}], preset:'noisy', note:'Example: SD sources'},
+      {id:'r3', enabled:true, mine:false, when:[], preset:'defaults', note:'Catch-all'}
+    ],
+    ladder:Object.keys(STEPS).map(id=>({id, enabled:onAsShipped(id), when:[], loss:'', note:''})),
+    settings:{mode:'ranked', noneFits:'nothing', margin:0},
+    notes:{}, tab:'flow'
+  };
+}
+let S;
+const KEY='luxacris.fitflow.v1';
+function load(){ try{ const t=localStorage.getItem(KEY); if(t){ const o=JSON.parse(t); if(o&&o.version===1) return upgrade(o);} }catch(e){} return defaultState(); }
+/* A saved or imported state holds only values this page makes: every number a finite number, every choice one
+   of its keys (else the default), every text a string. The views put numbers and keys into the markup as they
+   are, and texts through esc(). */
+const isObj = v => !!v && typeof v==='object' && !Array.isArray(v);
+const pick = (v, map, d) => Object.prototype.hasOwnProperty.call(map, String(v)) ? String(v) : d;
+const num = (v, d, ok=()=>true) => { const n = typeof v==='number' ? v : (typeof v==='string' && v.trim()!=='' ? Number(v) : NaN); return Number.isFinite(n) && ok(n) ? n : d; };
+const text = v => typeof v==='string' ? v : '';
+const clauses = w => (Array.isArray(w) ? w : []).filter(isObj).map(c=>({field:text(c.field), op:text(c.op), value:text(String(c.value??''))}));
+function upgrade(o){ const d=defaultState(); o = isObj(o) ? o : {};
+  const s = isObj(o.scenario) ? o.scenario : {}, ds = d.scenario;
+  const whole = (v, dv) => num(v, dv, n => Number.isInteger(n) && n > 0 && n <= 16384);
+  const rate = (v, dv) => num(v, dv, n => n > 0 && n <= 1000);
+  o.scenario = {srcRes:pick(s.srcRes, {...SRC_RES, custom:0}, ds.srcRes), srcW:whole(s.srcW, ds.srcW), srcH:whole(s.srcH, ds.srcH),
+    fps:rate(s.fps, ds.fps), range:pick(s.range, RANGES, ds.range), bits:Number(pick(s.bits, FIELDS.bits.opts, String(ds.bits))),
+    chroma:pick(s.chroma, FIELDS.chroma.opts, ds.chroma), kind:pick(s.kind, FIELDS.kind.opts, ds.kind),
+    quality:pick(s.quality, QUALITY, ds.quality), outRes:pick(s.outRes, {...OUT_RES, custom:0}, ds.outRes),
+    outW:whole(s.outW, ds.outW), outH:whole(s.outH, ds.outH), refresh:rate(s.refresh, ds.refresh), out:pick(s.out, OUTS, ds.out),
+    sync:s.sync===true, speed:rate(s.speed, ds.speed), api:pick(s.api, API_NAMES, ds.api), gpu:num(s.gpu, ds.gpu, n => n >= 0.05 && n <= 20)};
+  const t = isObj(o.settings) ? o.settings : {};
+  o.settings = {mode:pick(t.mode, {ranked:0, prune:0, cumulative:0, least:0}, d.settings.mode),
+    noneFits:pick(t.noneFits, {nothing:0, keep:0}, d.settings.noneFits), margin:num(t.margin, d.settings.margin, n => n >= 0 && n <= 50)};
+  o.notes = Object.fromEntries(Object.entries(isObj(o.notes) ? o.notes : {}).filter(([,v])=>typeof v==='string'));
+  o.presets = (Array.isArray(o.presets) && o.presets.some(isObj) ? o.presets : d.presets).filter(isObj).map(p=>{
+    const q = {id:text(String(p.id??'')), name:text(p.name), note:text(p.note), mine:p.mine===true, locks:{}};
+    for (const k in STAGE_OPTS) q[k] = pick(p[k], STAGE_OPTS[k].opts, PLAYER_DEFAULTS[k]);
+    if (isObj(p.locks)) for (const k of LOCKABLE) if (p.locks[k]===true) q.locks[k] = true;
+    return q; });
+  o.rules = (Array.isArray(o.rules) ? o.rules : d.rules).filter(isObj).map(r=>({id:text(String(r.id??'')), enabled:r.enabled===true,
+    mine:r.mine===true, when:clauses(r.when), preset:text(String(r.preset??'')), note:text(r.note)}));
+  o.ladder = (Array.isArray(o.ladder) ? o.ladder : []).filter(e=>isObj(e) && Object.prototype.hasOwnProperty.call(STEPS, e.id))
+    .map(e=>({id:e.id, enabled:e.enabled===true, when:clauses(e.when), loss:String(num(e.loss, '')), note:text(e.note)}));
+  // a ladder from before a step shipped holds it off at the candidates' place, its default then: it takes its shipped
+  // place and setting (presets.promoted); one turned on keeps its place
+  const was = Number.isInteger(o.ladderVersion) ? o.ladderVersion : 1;
+  o.ladder = o.ladder.filter(e=>!(e.enabled===false && Object.entries(PROMOTED).some(([v, ids])=>was < Number(v) && ids.includes(e.id))));
+  o.ladderVersion = LADDER_VERSION;
+  // a step the saved ladder lacks is newer than it: at its shipped place (after the nearest step before it there,
+  // or first), with its shipped setting (presets.with_new_steps)
+  const ids=Object.keys(STEPS);
+  ids.forEach((id,i)=>{ if(o.ladder.some(e=>e.id===id)) return;
+    const prev=ids.slice(0,i).reverse().find(p=>o.ladder.some(e=>e.id===p));
+    o.ladder.splice(prev ? o.ladder.findIndex(e=>e.id===prev)+1 : 0, 0, {id,enabled:onAsShipped(id),when:[],loss:'',note:''}); });
+  o.tab = pick(o.tab, Object.fromEntries(TABS), 'flow');
+  return o; }
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} }
+
+/* ====================================================================================
+   Engine
+   ==================================================================================== */
+const fmt = (x,d=2)=> (x==null||isNaN(x)) ? '—' : Number(x).toFixed(d);
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const near = (a,b)=> Math.abs(a-b) < 1e-6;
+function ctxOf(s){
+  const ratio = Math.min(s.outW/s.srcW, s.outH/s.srcH);
+  const shownW = Math.round(s.srcW*ratio), shownH = Math.round(s.srcH*ratio);
+  const vf = s.fps*s.speed;
+  return {ratio, shownW, shownH, srcPx:s.srcW*s.srcH, shownPx:shownW*shownH, vf, hdr:['pq','hlg','dv','dv7'].includes(s.range),
+    outDepth: s.out==='sdr8'?8:10, pqOut: s.out==='pq'};
+}
+function lookup(key, api, q){
+  const t = COST[key]; let cands = t.pts.filter(p=>p.api.includes(api)); let cross=false;
+  if(!cands.length){ cands=t.pts; cross=true; }
+  const dist = p => ['src','out','inp'].reduce((a,k)=> a + ((p[k]&&q[k]) ? Math.abs(Math.log(p[k]/q[k])) : 0), 0);
+  let best=cands[0], bd=dist(best); for(const p of cands){ const d=dist(p); if(d<bd){best=p;bd=d;} }
+  const exact = bd < 0.02;
+  const bk = t.basis; const scale = exact ? 1 : ((best[bk]&&q[bk]) ? q[bk]/best[bk] : 1);
+  const ms = best.ms*scale;
+  let kind = DERIVED.has(key) ? 'D' : (exact && !cross ? 'M' : 'E');
+  let how = exact ? 'measured' : `scaled by ${bk==='src'?'source':bk==='out'?'output':'input'} pixels (×${fmt(scale,2)}) from ${pxName(best[bk])}`;
+  if (cross) how += `; only measured on ${API_NAMES[best.api[0]]}`;
+  return {ms, kind, ref:best.ref, how, range:best.range, note:best.note};
+}
+function pxName(px){ const m={[P720]:'720p',[P1080]:'1080p',[P1440]:'1440p',[P2160]:'2160p',[P5K]:'5K'}; return m[px]||`${(px/1e6).toFixed(2)} MP`; }
+
+/* Sharpen's Auto on a local file (sharpen.auto_local): the strength measured for the source's class, the scale,
+   Double and Restore as they run (sharpenOf), and the HDR amount; null where it is left off. */
+function sharpenAuto(quality, scale, doubled, restored, hdr){
+  const enlarged = scale >= 1.25;
+  if (quality==='high'){
+    if (!hdr && !doubled && scale >= 1.75 && scale < 2.5) return ['low', 'high-quality source, enlarged about 2×'];
+    return [null, doubled ? 'high-quality source, enlarged by Double' : 'high-quality source, left as mastered']; }
+  if (quality==='detail' || !enlarged) return ['medium', quality==='detail' ? 'compressed source' : 'heavily compressed source'];
+  if (hdr && restored) return ['high', 'heavily compressed source, with Restore'];
+  if (!hdr && !restored && !doubled) return ['low', 'heavily compressed source, without Restore'];
+  return ['medium', 'heavily compressed source'];
+}
+/* Sharpen for the preset, Double and Restore as they run (the ladder's steps included, as in the player). */
+function sharpenOf(p, s, c, doubled, restored){
+  let sh = p.sharpen, swhy='';
+  if (sh==='auto'){ let why;
+    if (s.kind==='stream') [sh, why] = ['medium', 'stream'];
+    else [sh, why] = sharpenAuto(s.quality==='remux'?'high':s.quality==='compressed'?'compressed':'detail', c.ratio, doubled, restored, s.range==='pq' && c.pqOut);
+    swhy = `Auto · ${sh ? STAGE_OPTS.sharpen.opts[sh] : 'off'} (${why}) (simplified: the player reads Restore's class)`; sh = sh || 'off'; }
+  return {on:sh!=='off', level:sh, hdrAmount: s.range==='pq' && c.pqOut, why:swhy};
+}
+/* Resolve a preset into what would run for this source and output, with reasons. */
+function resolve(p, s, c){
+  const g = {};
+  const p7 = s.range==='dv7';
+  // Denoise
+  g.denoise = {on:p.denoise!=='off', strength:p.denoise, temporal:p.denoiseT==='on', why:''};
+  if (g.denoise.on && (s.chroma==='444' || p7)) { g.denoise.on=false; g.denoise.why = s.chroma==='444'?'Off · 4:4:4 not supported':'Off · Dolby Vision profile 7'; }
+  // Restore
+  let rmode = p.restore, rwhy='';
+  if (rmode==='auto' || rmode==='luma'){ const q=s.quality; const m = q==='remux'?'off':q==='compressed'?'compressed':'detail';
+    rwhy = `Auto · ${m==='off'?'off (remux-grade)':m==='compressed'?'compressed':'detail-preserving'} (simplified: the player reads the bitrate)`; rmode = m; }
+  g.restore = {on:rmode!=='off', preset:rmode, luma:p.restore==='luma', hasChroma:s.chroma==='420', why:rwhy};
+  if (g.restore.on && (s.chroma==='444' || p7)) { g.restore.on=false; g.restore.why = s.chroma==='444'?'bypassed · 4:4:4':'bypassed · Dolby Vision profile 7'; }
+  if (g.restore.on && s.chroma==='422') { g.restore.luma=true; g.restore.why += (g.restore.why?'; ':'')+'4:2:2: luma only'; }
+  // Deband
+  let dmode = p.deband, dwhy='';
+  if (dmode==='auto'){ const q=s.quality;
+    dmode = p7 ? 'off' : q==='compressed' ? 'compressed' : (q==='remux' && s.bits>=10) ? 'off' : 'detail';
+    dwhy = 'Auto · '+({off:'off', compressed:'compressed', detail:'detail-preserving'}[dmode])+' (simplified)'; }
+  g.deband = {mode:dmode, why:dwhy};
+  if (dmode!=='off' && dmode!=='builtin' && s.chroma==='444'){ g.deband.mode='off'; g.deband.why='bypassed · 4:4:4'; }
+  // Rescale
+  const r = c.ratio; const gate = p.gate==='off' ? Infinity : parseFloat(p.gate);
+  const sc = {on:p.rescale==='on', double:false, model:p.model, after:null, aboveChoice:p.above, below:p.below, band:'', why:''};
+  if (!sc.on){ sc.band = r>1?'Off · bilinear':r<1?'Off · Mitchell':'Off'; }
+  else if (near(r,1)) sc.band='Not needed (1:1)';
+  else if (r<1){ sc.band = r>1/7 ? 'Downscale band' : 'Mitchell (very small picture)'; sc.after = r>1/7 ? 'below' : 'mitchell-forced'; }
+  else if (r<=gate+1e-9){ sc.band='Upscale band'; sc.after=p.above; }
+  else { sc.double=true; sc.band = near(r,2)?'Double':r<2?'Double → Downscale':'Double → Upscale'; sc.after = near(r,2)?null : r<2?'below':p.above; }
+  g.scale = sc;
+  g.chroma = {mode:p.chroma, applies: sc.on && s.chroma!=='444'};
+  // Motion
+  const lvl = p.motion; const m = {level:lvl, running:false, why:''};
+  if (lvl!=='off'){
+    const rf = s.refresh/c.vf;
+    if (rf <= 1+1e-6) m.why='Not needed (display not faster than the video)';
+    else if (lvl==='even' && Math.abs(rf-Math.round(rf))<0.01) m.why='Not needed (Remove judder at a whole multiple)';
+    else if (s.outW>7680||s.outH>4320) m.why='Off · output larger than 7680×4320';
+    else if (c.vf<2) m.why='Off · still frames';
+    else { m.running=true; m.why='running · sets display sync'; }
+  }
+  g.motion = m;
+  // Sharpen (again after the ladder's steps: sharpenOf)
+  g.sharpen = sharpenOf(p, s, c, sc.double, g.restore.on);
+  // Dither
+  let dm = p.dither, dtw='';
+  // Auto at 10 bits (an mpv with 32-bit output stages): film rate, up to 60 renders a second (the display's under
+  // display sync, else the video's at the speed), on every output transfer
+  const renders = s.sync ? s.refresh : Math.min(c.vf, s.refresh);
+  if (dm==='auto'){
+    if (c.outDepth===8 && c.vf<=30.5){ dm='ed'; dtw='Auto · error diffusion (8-bit output, film rate)'; }
+    else if (c.outDepth===10 && c.vf<=30.5 && renders<=60*1.01){ dm='ed'; dtw='Auto · error diffusion (10-bit output, film rate, up to 60 renders a second)'; }
+    else { dm='bnt'; dtw='Auto · blue noise · temporal'; } }
+  g.dither = {mode:dm, bits: dm==='ed' ? c.outDepth : null, why:dtw};
+  g.peak = c.hdr; // tone mapping with dynamic peak detection (player default)
+  return g;
+}
+const clone = o => JSON.parse(JSON.stringify(o));
+
+/* Cost of a resolved chain. */
+function costOf(g, s, c){
+  const api=s.api, out=[], q={src:c.srcPx, out:c.shownPx};
+  const W = s.gpu!==1;
+  const add = (id, name, choice, look, opts={}) => {
+    let ms = look ? look.ms/s.gpu : 0;
+    out.push({id, name, choice, ms, kind: look ? (W?'W':look.kind) : (opts.kind||null), look, off:!!opts.off, why:opts.why||'', between:opts.between||0, betweenLook:opts.betweenLook, stepped:!!opts.stepped, perRefresh:!!opts.perRefresh});
+  };
+  add('base','mpv','decode upload, output pass', lookup('base',api,q));
+  // Denoise
+  if (g.denoise.on){ const k='denoise_'+g.denoise.strength+(g.denoise.temporal?'_t':''); add('denoise','Denoise', STAGE_OPTS.denoise.opts[g.denoise.strength]+(g.denoise.temporal?' · temporal':''), lookup(k,api,q), {why:g.denoise.why}); }
+  else add('denoise','Denoise', g.denoise.why||'Off', null, {off:true, stepped:/too slow/.test(g.denoise.why)});
+  // Restore
+  const streamed = g.scale.double && g.scale.model==='stream';
+  if (g.restore.on && streamed){     // Double Stream restores luma while doubling: Restore's chroma part only
+    const all = lookup('restore',api,q), luma = lookup('restore_luma',api,q);
+    const look = g.restore.luma ? {ms:0, kind:'D', how:'no chroma net; Double Stream restores luma', ref:all.ref}
+      : {ms:Math.max(0, all.ms-luma.ms), kind:'D', how:'Restore less Restore luma only', ref:all.ref};
+    add('restore','Restore', (g.restore.preset==='compressed'?'compressed':'detail-preserving')+(g.restore.luma?' · no chroma':'')+' · luma by Double Stream', look, {why:g.restore.why, stepped:/in place of/.test(g.scale.why||'')}); }
+  else if (g.restore.on){ const k = g.restore.luma ? 'restore_luma':'restore';
+    add('restore','Restore', (g.restore.preset==='compressed'?'compressed':'detail-preserving')+(g.restore.luma?' · luma only':''), lookup(k,api,q), {why:g.restore.why, stepped:/too slow/.test(g.restore.why)}); }
+  else add('restore','Restore', g.restore.why||'Off', null, {off:true, stepped:/too slow/.test(g.restore.why)});
+  // Deband
+  if (g.deband.mode==='detail'||g.deband.mode==='compressed') add('deband','Deband', g.deband.mode==='detail'?'detail-preserving':'compressed', lookup('deband',api,q), {why:g.deband.why});
+  else if (g.deband.mode==='builtin'){ const l=lookup('deband',api,q); const lk={...l, ms:Math.max(0.02, l.ms-0.12*(c.srcPx/P2160)), kind:'D', how:'Deband − 0.12 ms (measured difference at 4K, Vulkan), '+l.how};
+    add('deband','Deband','mpv built-in', lk, {why:g.deband.why, stepped:/too slow/.test(g.deband.why)}); }
+  else add('deband','Deband', g.deband.why||'Off', null, {off:true});
+  // Double
+  const sc = g.scale;
+  if (sc.double){ const k = {max:'double_max', stream:'double_stream'}[sc.model]||'double_movie';
+    add('double','Double', {max:'Double Max', stream:'Double Stream'}[sc.model]||'Double Movie', lookup(k,api,q), {why:sc.why||sc.band, stepped:/in place of/.test(sc.why)}); }
+  else add('double','Double', sc.why || (sc.on? (c.ratio>1?'not in this band':'—') : 'Rescale off'), null, {off:true, stepped:/too slow/.test(sc.why)});
+  // Chroma
+  if (g.chroma.applies){ if (g.chroma.mode==='chroma'){ const sp = lookup('chroma_spline_extra',api,q), b = lookup(sc.double?'chroma_plugin_doubled':'chroma_plugin',api,q);
+      add('chroma','Chroma','Chroma · detail', {...b, ms:sp.ms+b.ms, kind:'D', how:'Spline36 (relative to Bilinear) + Chroma relative to Spline36 ('+b.how+')'}, {why:sc.double?'Chroma measured with Double':''}); }
+    else if (g.chroma.mode==='spline36') add('chroma','Chroma','Spline36 · neutral'+(g.chroma.why?' · '+g.chroma.why:''), lookup('chroma_spline_extra',api,q), {why:'relative to Bilinear; absolute cost not measured', stepped:!!g.chroma.why});
+    else add('chroma','Chroma','Bilinear', {ms:0, kind:'D', how:'counted as 0 (Spline36 is counted as its difference)', ref:''}); }
+  else add('chroma','Chroma', s.chroma==='444'?'none (4:4:4)':'bilinear (Rescale off)', null, {off:true});
+  // Enlarge / shrink after Double or alone
+  let enl = null;
+  if (sc.on && sc.after){
+    const qu = sc.double ? {src:c.srcPx*4, out:c.shownPx} : q;   // after Double it enlarges the doubled picture
+    if (sc.after==='upscale') enl = ['upscale','Upscale', lookup('upscale',api,qu)];
+    else if (sc.after==='lanczos') enl = ['upscale',"Lanczos · mpv's scaler", lookup('lanczos',api,qu)];
+    else if (sc.after==='below'||sc.after==='mitchell-forced'){
+      const inp = sc.double ? c.srcPx*4 : c.srcPx; const qq={inp, out:c.shownPx};
+      const useM = sc.after==='mitchell-forced' || sc.below==='mitchell';
+      enl = ['downscale', useM?"Mitchell · mpv's scaler":'Downscale', lookup(useM?'mitchell':'downscale',api,qq)];
+    }
+  }
+  if (enl){ const isDown = enl[0]==='downscale'; add(isDown?'downscale':'upscale', isDown?'Downscale':'Upscale', enl[1], enl[2], {why: sc.why || (sc.double?('after Double'):sc.band), stepped: /too slow/.test(sc.why)||(isDown&&!!sc.belowStepped)}); }
+  else add('upscale','Upscale / Downscale', sc.on ? (sc.double&&near(c.ratio,2)?'none (Double alone at 2×)':sc.band||'—') : 'bilinear / Mitchell (Rescale off)', null, {off:true});
+  // Tone mapping
+  if (g.peak) add('peak','Tone mapping','dynamic peak detection', lookup('peak',api,{out:c.shownPx}), {why:'HDR source'});
+  // Motion
+  if (g.motion.running){ const nl = lookup('motion_new',api,{out:c.shownPx}); const bl = lookup(g.motion.level==='even'?'motion_between_even':'motion_between',api,{out:c.shownPx});
+    add('motion','Motion', STAGE_OPTS.motion.opts[g.motion.level], nl, {why:'per new frame; between frames '+fmt(bl.ms/s.gpu)+' ms', between:bl.ms/s.gpu, betweenLook:bl, perRefresh:true}); }
+  else add('motion','Motion', g.motion.why || 'Off', null, {off:true, stepped:/too slow/.test(g.motion.why)});
+  // Sharpen
+  if (g.sharpen.on) add('sharpen','Sharpen', STAGE_OPTS.sharpen.opts[g.sharpen.level]+(g.sharpen.hdrAmount?' · HDR amount':''), lookup('sharpen',api,{out:c.shownPx}), {why:g.sharpen.why, perRefresh:true});
+  else add('sharpen','Sharpen', g.sharpen.why||'Off', null, {off:true, stepped:/too slow/.test(g.sharpen.why)});
+  // Dither
+  add('dither','Dither', STAGE_OPTS.dither.opts[g.dither.mode], lookup(g.dither.mode==='ed'?(g.dither.bits===10?'dither_ed10':'dither_ed'):'dither_bn',api,{out:c.shownPx}), {why:g.dither.why, perRefresh:true, stepped:/too slow/.test(g.dither.why)});
+  return out;
+}
+/* Budget: one video frame, or one refresh under display sync on a slower display. While Motion runs (ships,
+   design 11.20): the new frame (here with Motion's part at its refresh) against the film frame's time
+   with every other refresh's picture in it, and any run of k refreshes within k - 1 + MOTION_LEAD refreshes
+   (mpv renders ahead; measured); the pictures between against one refresh. */
+const MOTION_LEAD = 2.2, MOTION_PACE = 0.87, MOTION_MARGIN = 0.1;   /* quality_tiers' constants */
+function motionBudget(vf, hz, between){
+  const R = 1000/hz, share = vf/hz;
+  const m = 1 + MOTION_MARGIN, lead = MOTION_LEAD/m;
+  let allowed = MOTION_PACE*1000/vf/m - (hz/vf - 1)*between;
+  for (let k=1; k<=64; k++){ const j = Math.ceil(k*share - 1e-9); allowed = Math.min(allowed, ((k-1+lead)*R - (k-j)*between)/j); }
+  return Math.max(0.1, allowed);
+}
+function budgetOf(g, s, c, between){
+  if (g.motion.running && c.vf < s.refresh) return {ms:motionBudget(c.vf, s.refresh, between||0), why:`the new frame at ${fmt(c.vf,3)} fps with Motion's pictures at ${s.refresh} Hz in its time, each refresh's run within ${fmt(MOTION_LEAD/(1+MOTION_MARGIN),1)} refreshes, ${MOTION_PACE*100/(1+MOTION_MARGIN)|0} % of a frame's time to keep pace`};
+  if (g.motion.running) return {ms:1000/s.refresh, why:`one refresh at ${s.refresh} Hz (a new frame every refresh)`};
+  if (s.sync && s.refresh < c.vf) return {ms:1000/s.refresh, why:`one refresh at ${s.refresh} Hz (display sync, display slower than the video)`};
+  return {ms:1000/c.vf, why:`one video frame at ${fmt(c.vf,3)} fps${s.speed!==1?` (${s.speed}× speed)`:''}; assumes the chain renders once per video frame`};
+}
+function evaluate(g, s, c){
+  const stages = costOf(g,s,c);
+  const frame = stages.reduce((a,x)=>a+x.ms,0);
+  const between = g.motion.running ? stages.filter(x=>x.perRefresh).reduce((a,x)=>a+(x.id==='motion'?x.between:x.ms),0) : 0;
+  const budget = budgetOf(g,s,c,between);
+  const m = 1 + (parseFloat(S.settings.margin)||0)/100;
+  const fits = frame*m <= budget.ms && (!g.motion.running || between*m <= 1000/s.refresh);
+  return {g, stages, budget, frame, between, fits, margin:m};
+}
+function stepLoss(e, c){ const v = parseFloat(e.loss); if(!isNaN(v)) return v; const d = STEPS[e.id].loss(c); return d; }
+
+/* The whole decision for one scenario. */
+function decide(s){
+  const c = ctxOf(s); const trace=[];
+  const rule = S.rules.find(r=>r.enabled && matchAll(r.when,s,c));
+  const preset = (rule && S.presets.find(p=>p.id===rule.preset)) || S.presets[0];
+  const g0 = resolve(preset,s,c);
+  const ev0 = evaluate(g0,s,c);
+  const res = {s,c,rule,preset,ev0,trace,steps:[],final:ev0,status:'fits',ladder:[]};
+  const lock = st => !!(preset.locks||{})[st];
+  // ladder entries status
+  const entries = S.ladder.map((e,i)=>({e, i, def:STEPS[e.id], status:'', detail:''}));
+  for (const x of entries){
+    if (!x.e.enabled){ x.status='disabled'; continue; }
+    if (!matchAll(x.e.when,s,c)){ x.status='condition'; x.detail='condition not met: '+whenText(x.e.when); continue; }
+    if (lock(x.def.stage)){ x.status='locked'; x.detail='locked by the preset'; continue; }
+  }
+  res.ladder = entries;
+  if (ev0.fits){ entries.forEach(x=>{ if(!x.status) x.status='notneeded'; }); return res; }
+  if (preset.fit==='keep'){ res.status='drops-keep'; entries.forEach(x=>{ if(!x.status) x.status='keep'; }); return res; }
+  const usable = entries.filter(x=>!x.status);
+  // Sharpen's Auto reads Double and Restore as they run after the steps (Sharpen off stays off)
+  const resharpen = g => { if (!/too slow/.test(g.sharpen.why)) g.sharpen = sharpenOf(preset, s, c, g.scale.double, g.restore.on); };
+  const applyList = (list) => { let g=clone(g0); const applied=[];
+    for (const x of list){ if (x.def.applies(g)){ x.def.apply(g); resharpen(g); applied.push(x); } }
+    const ev = evaluate(g,s,c); return {g, ev, applied}; };
+  let chosen=null;
+  if (S.settings.mode==='least'){
+    // every subset of the usable steps; the one that fits with the least total loss, then fewest steps
+    const n = Math.min(usable.length, 12);
+    usable.slice(n).forEach(x=>{ x.status='notreached'; x.detail='not searched: this page tries the first 12 usable steps'; }); let best=null;   // the first twelve usable steps (4096 combinations)
+    for (let mask=1; mask < (1<<n); mask++){
+      const list = usable.filter((x,i)=> i<n && (mask>>i)&1);
+      const r = applyList(list); if (!r.ev.fits || r.applied.length!==list.length) continue;
+      const ids = new Set(list.map(x=>x.e.id)); list.forEach(x=>(x.def.implies||[]).forEach(id=>ids.add(id)));
+      let loss=0, unknown=0; for (const id of ids){ const ee = S.ladder.find(z=>z.id===id); const v = ee?stepLoss(ee,c):null; if (v==null) unknown++; else loss+=v; }
+      const key = [unknown, loss, list.length];
+      if (!best || key[0]<best.key[0] || (key[0]===best.key[0] && (key[1]<best.key[1]-1e-9 || (Math.abs(key[1]-best.key[1])<1e-9 && key[2]<best.key[2])))) best={r, list, key};
+    }
+    if (best){ chosen = best.r; best.list.forEach(x=>x.status='taken'); }
+  } else if (S.settings.mode==='ranked'){
+    // the players' order (quality_tiers.RANKED): every combination of the usable steps, ranked by the
+    // latest step in the ladder it holds, then the next latest, and so on; the first that fits. Without Motion's
+    // Partial or Smooth: with them the players lower Motion's pictures a second first and take Double's steps
+    // first (quality_tiers.MOTION_RANKED, design 11.20), which this page does not simulate
+    const n = Math.min(usable.length, 12);
+    usable.slice(n).forEach(x=>{ x.status='notreached'; x.detail='not searched: this page tries the first 12 usable steps'; }); let best=null;
+    const later = (a, b) => { for (let i=0; i<Math.min(a.length, b.length); i++) if (a[i]!==b[i]) return a[i] > b[i];
+      return a.length > b.length; };
+    for (let mask=1; mask < (1<<n); mask++){
+      const list = usable.filter((x,i)=> i<n && (mask>>i)&1);
+      const key = list.map(x=>x.i).sort((a,b)=>b-a);
+      if (best && later(key, best.key)) continue;
+      const r = applyList(list); if (!r.ev.fits || r.applied.length!==list.length) continue;
+      best = {r, list, key};
+    }
+    if (best){ chosen = best.r; best.list.forEach(x=>x.status='taken'); }
+  } else {
+    // cumulative in ladder order until it fits, then (prune) drop earlier steps that are no longer needed
+    let list=[], g=clone(g0), ev=ev0;
+    for (const x of usable){
+      if (ev.fits){ x.status='notreached'; continue; }
+      if (!x.def.applies(g)){ x.status='na'; x.detail='nothing to give up here'; continue; }
+      x.def.apply(g); resharpen(g); list.push(x); x.status='taken'; ev = evaluate(g,s,c);
+    }
+    if (ev.fits && S.settings.mode==='prune'){
+      for (let i=list.length-2; i>=0; i--){ const trial = list.filter((_,j)=>j!==i); const r = applyList(trial);
+        if (r.ev.fits){ list[i].status='pruned'; list[i].detail='not needed once later steps were taken'; list = trial; } }
+    }
+    const r = applyList(list); chosen = r.ev.fits ? r : null;
+    if (!chosen){ if (S.settings.noneFits==='keep'){ chosen = r; res.status='drops-steps'; } }
+  }
+  if (!chosen && S.settings.noneFits==='keep' && (S.settings.mode==='least' || S.settings.mode==='ranked')){
+    const r = applyList(usable); chosen = r; r.applied.forEach(x=>x.status='taken'); res.status='drops-steps'; }
+  entries.forEach(x=>{ if(!x.status) x.status = chosen ? 'notreached' : 'tried'; });
+  if (!chosen){ res.status='drops'; entries.forEach(x=>{ if(x.status==='taken'||x.status==='pruned') x.status='tried'; }); return res; }
+  res.final = chosen.ev; res.steps = entries.filter(x=>x.status==='taken');
+  if (res.status!=='drops-steps') res.status = 'stepped';
+  return res;
+}
+
+/* ====================================================================================
+   Rendering
+   ==================================================================================== */
+const TABS = [['flow','Flow'],['presets','Presets'],['rules','Selection rules'],['ladder','Step-down ladder'],['matrix','Matrix'],['data','Data and gaps']];
+function render(){
+  renderScenario(); renderTabs();
+  const v = document.getElementById('view');
+  const r = decide(S.scenario);
+  if (S.tab==='flow') v.innerHTML = viewFlow(r);
+  else if (S.tab==='presets') v.innerHTML = viewPresets(r);
+  else if (S.tab==='rules') v.innerHTML = viewRules(r);
+  else if (S.tab==='ladder') v.innerHTML = viewLadder(r);
+  else if (S.tab==='matrix') v.innerHTML = viewMatrix(r);
+  else v.innerHTML = viewData();
+  bindView(r); save();
+}
+function opt(map, cur){ return Object.entries(map).map(([k,v])=>`<option value="${esc(k)}"${String(cur)===String(k)?' selected':''}>${esc(v)}</option>`).join(''); }
+function optList(list, cur, suffix=''){ return list.map(v=>`<option value="${v}"${Number(cur)===v?' selected':''}>${v}${suffix}</option>`).join(''); }
+function renderScenario(){
+  const s=S.scenario, c=ctxOf(s);
+  const resSel = (id,map,cur)=>`<select data-s="${id}">${opt({...Object.fromEntries(Object.keys(map).map(k=>[k,k])),custom:'custom'},cur)}</select>`;
+  document.getElementById('scenario').innerHTML = `
+  <h2>Source and output</h2>
+  <h3>Source</h3>
+  <div class="field"><label>Size</label><div class="pair">${resSel('srcRes',SRC_RES,s.srcRes)}<input type="number" data-s="srcW" value="${s.srcW}" title="width">×<input type="number" data-s="srcH" value="${s.srcH}" title="height"></div></div>
+  <div class="field"><label>Frame rate</label><div class="pair"><select data-s="fps">${optList(FPS,s.fps,' fps')}</select><select data-s="speed" title="playback speed">${optList([0.5,1,1.25,1.5,2],s.speed,'×')}</select></div></div>
+  <div class="field"><label>Dynamic range</label><select data-s="range">${opt(RANGES,s.range)}</select></div>
+  <div class="field"><label>Bit depth, chroma</label><div class="pair"><select data-s="bits">${opt({8:'8-bit',10:'10-bit',12:'12-bit'},s.bits)}</select><select data-s="chroma">${opt({'420':'4:2:0','422':'4:2:2','444':'4:4:4'},s.chroma)}</select></div></div>
+  <div class="field"><label>Kind, quality</label><div class="pair"><select data-s="kind">${opt({local:'Local file',stream:'Stream'},s.kind)}</select><select data-s="quality">${opt(QUALITY,s.quality)}</select></div></div>
+  <h3>Output</h3>
+  <div class="field"><label>Shown area</label><div class="pair">${resSel('outRes',OUT_RES,s.outRes)}<input type="number" data-s="outW" value="${s.outW}">×<input type="number" data-s="outH" value="${s.outH}"></div></div>
+  <div class="field"><label>Display refresh</label><div class="pair"><select data-s="refresh">${optList(REFRESH,s.refresh,' Hz')}</select><label><input type="checkbox" data-s="sync"${s.sync?' checked':''}> display sync</label></div></div>
+  <div class="field"><label>Output signal</label><select data-s="out">${opt(OUTS,s.out)}</select></div>
+  <h3>Hardware</h3>
+  <div class="field"><label>Renderer</label><select data-s="api">${opt(API_NAMES,s.api)}</select></div>
+  <div class="field"><label>GPU speed</label><div class="pair"><input type="range" min="0.25" max="2" step="0.05" data-s="gpu" value="${s.gpu}" style="width:120px"><span class="kbd">${fmt(s.gpu,2)}×</span></div></div>
+  <div class="${s.gpu!==1?'whatif':'note'}">${s.gpu!==1?'What-if: every cost is divided by this factor. Only the RX 9070 XT is measured.':'1× = RX 9070 XT (the only GPU measured).'}</div>
+  <h3>Derived</h3>
+  <div class="note">Shown ${c.shownW}×${c.shownH} · scale ${fmt(c.ratio,3)}× · video ${fmt(c.vf,3)} fps · refresh ÷ fps ${fmt(s.refresh/c.vf,2)} · output ${c.outDepth}-bit</div>
+  <h3>My presets</h3>
+  <div class="note">Save what this scenario plays now as a preset of your own, with a rule for this source and output (editable in Selection rules).</div>
+  <div class="row" style="margin-top:6px"><input id="myName" placeholder="Preset name" style="flex:1;min-width:120px"><button id="mySave" class="small primary">Save</button></div>
+  <div class="row" style="margin-top:4px"><label><input type="radio" name="myFrom" value="plays" checked> what plays now</label><label><input type="radio" name="myFrom" value="chosen"> the preset as chosen</label></div>
+  <div class="row"><label><input type="checkbox" id="myKeep"> Keep my choices (never fitted to the GPU)</label></div>`;
+}
+function renderTabs(){
+  document.getElementById('tabs').innerHTML = TABS.map(([k,n])=>`<button data-tab="${k}" class="${S.tab===k?'on':''}">${n}</button>`).join('');
+}
+function kindBadge(st){
+  if (!st.kind) return '';
+  const t = {M:'measured',E:'estimate',D:'derived',Q:'not measured',W:'what-if'}[st.kind];
+  const look = st.look||{}; const tip = `${t}: ${look.how||''}${look.range?' · range '+look.range+' ms (upper value used)':''}${look.note?' · '+look.note:''}${look.ref?' · '+look.ref:''}`;
+  return `<span class="kind ${st.kind}" title="${esc(tip)}">${st.kind==='M'?'M':st.kind==='E'?'E':st.kind==='D'?'D':st.kind==='W'?'W':'?'}</span>`;
+}
+const SEG_COLORS = {base:'#c9c9c0',denoise:'#b8d8f5',restore:'#9fd3b0',deband:'#f7c99b',double:'#ffd60a',chroma:'#e0c8f0',upscale:'#ffe680',downscale:'#ffe680',peak:'#d6d6ff',motion:'#ff9f8f',sharpen:'#a8e0e0',dither:'#cfcfcf'};
+function noteBtn(key, label){ const has = S.notes[key] && S.notes[key].trim(); return `<button class="notebtn${has?' has':''}" data-note="${esc(key)}" data-label="${esc(label)}" title="${has?esc(S.notes[key]):'Add a note'}">${has?'📝':'✎'}</button>`; }
+function barHtml(ev, label, total, budget){
+  const max = Math.max(total, budget)*1.08 || 1;
+  let x=0, segs='';
+  const list = label==='between' ? ev.stages.filter(st=>st.perRefresh && !st.off).map(st=>({...st, ms: st.id==='motion'?st.between:st.ms})) : ev.stages.filter(st=>!st.off);
+  for (const st of list){ if (st.ms<=0) continue; const w = st.ms/max*100;
+    segs += `<div class="seg" style="left:${x}%;width:${w}%;background:${SEG_COLORS[st.id]||'#ccc'}" title="${esc(st.name+': '+fmt(st.ms)+' ms')}">${w>7?esc(st.name):''}</div>`; x+=w; }
+  return `<div class="bar">${segs}<div class="limit" style="left:${budget/max*100}%" title="budget ${fmt(budget)} ms"></div></div>`;
+}
+function verdictHtml(r){
+  const f=r.final, b=f.budget.ms;
+  const pill = r.status==='fits' ? '<span class="pill ok">Everything runs</span>'
+    : r.status==='stepped' ? `<span class="pill warn">${r.steps.length} step${r.steps.length>1?'s':''} down</span>`
+    : r.status==='drops-keep' ? '<span class="pill bad">Keep my choices · frames drop</span>'
+    : r.status==='drops-steps' ? '<span class="pill bad">Steps taken, frames still drop</span>'
+    : '<span class="pill bad">Nothing fits · nothing given up · frames drop</span>';
+  return `<div class="verdict"><span class="big">${fmt(f.frame)} of ${fmt(b)} ms</span>${pill}
+    <span class="pill dim">${esc(r.preset.name)}</span>${r.c && S.scenario.gpu!==1?'<span class="pill warn">what-if GPU</span>':''}</div>
+    <div class="note">Budget: ${esc(f.budget.why)}.${f.margin>1?` Margin ${fmt((f.margin-1)*100,0)} % on readings.`:''}${f.g.motion.running?` Between new frames: ${fmt(f.between)} of ${fmt(1000/S.scenario.refresh)} ms (one refresh).`:''}</div>`;
+}
+function viewFlow(r){
+  const f=r.final;
+  const stages = f.stages.map(st=>{
+    const locked = (r.preset.locks||{})[st.id==='upscale'?'double':st.id];
+    return `<div class="stage${st.off?' off':''}${st.stepped?' stepped':''}${locked?' locked':''}">
+      ${noteBtn('stage:'+st.id, 'Stage: '+st.name)}
+      <div class="nm">${esc(st.name)}</div><div class="ch">${esc(st.choice)}</div>
+      <div class="ms">${st.off?'—':fmt(st.ms)+' ms'}${kindBadge(st)}${st.between?` <span class="muted">· ${fmt(st.between)} between</span>`:''}</div>
+      ${st.why?`<div class="why">${esc(st.why)}</div>`:''}</div>`;}).join('');
+  const legend = `<div class="legend"><span><span class="kind M">M</span> measured</span><span><span class="kind E">E</span> scaled from a measurement</span><span><span class="kind D">D</span> derived from measured differences</span><span><span class="kind W">W</span> what-if GPU speed</span><span>hover a badge for the source</span></div>`;
+  return `
+  <div class="panel" style="margin-bottom:16px">${verdictHtml(r)}
+    ${barHtml(f,'frame',f.frame,f.budget.ms)}
+    ${f.g.motion.running?`<div class="note">Between new frames (Motion, Sharpen, Dither per refresh), against one refresh:</div>${barHtml(f,'between',f.between,1000/S.scenario.refresh)}`:''}
+    ${r.status!=='fits'?`<div class="note">With everything as chosen: ${fmt(r.ev0.frame)} ms${r.ev0.g.motion.running?`, between ${fmt(r.ev0.between)} ms`:''}.</div>`:''}
+  </div>
+  <div class="grid2">
+    <div class="panel"><h2>Decision flow for this scenario</h2>${flowHtml(r)}</div>
+    <div class="panel"><h2>What plays</h2><div class="chain">${stages}</div><div style="margin-top:10px">${legend}</div>
+      <details style="margin-top:10px"><summary>How costs are computed</summary><div class="note" style="margin-top:6px">
+      Each stage takes the nearest measurement for this renderer and scales it by pixel count (source pixels for stages at source size, output pixels for stages at output size). A range in the source counts with its upper value. A stage measured on another renderer only says so in its badge. The frame is the sum of the stages; no combination of plugins has been measured together beyond the older pre-Rescale chain, so the sum is itself an estimate. Without Motion, the budget assumes the chain renders once per video frame (an assumption; not measured under display sync).</div></details>
+    </div>
+  </div>`;
+}
+function flowHtml(r){
+  const s=r.s, c=r.c, nodes=[];
+  const N = (key, cls, title, detail, extra='') => nodes.push(`<div class="fnode ${cls}">${noteBtn('flow:'+key,'Flow: '+title)}<div class="t">${title}${extra}</div>${detail?`<div class="d">${detail}</div>`:''}</div>`);
+  N('scenario','path','Source and output', `${s.srcW}×${s.srcH} ${fmt(s.fps,3)} fps ${esc(RANGES[s.range])} ${s.bits}-bit ${s.chroma.replace(/(\d)(\d)(\d)/,'$1:$2:$3')} → ${c.shownW}×${c.shownH} at ${s.refresh} Hz, ${esc(OUTS[s.out])} · ${esc(API_NAMES[s.api])}`);
+  const mine = r.rule && r.rule.mine;
+  N('mine','dec path','One of my presets matches?', mine?`Yes: <b>${esc(r.preset.name)}</b> (${esc(whenText(r.rule.when))})`:'No', mine?' <span class="pill info">yes</span>':' <span class="pill dim">no</span>');
+  if (!mine) N('select','path','Selection rules → preset', r.rule?`Rule ${S.rules.indexOf(r.rule)+1} (${esc(whenText(r.rule.when))}) → <b>${esc(r.preset.name)}</b>`:`No rule matched → first preset <b>${esc(r.preset.name)}</b>`);
+  const g=r.ev0.g; const av=[];
+  if (g.restore.why) av.push('Restore: '+esc(g.restore.why)); if (g.deband.why) av.push('Deband: '+esc(g.deband.why));
+  av.push('Rescale: '+esc(g.scale.band||'—')); if (g.motion.why) av.push('Motion: '+esc(g.motion.why));
+  if (g.sharpen.why) av.push('Sharpen: '+esc(g.sharpen.why)); if (g.dither.why) av.push('Dither: '+esc(g.dither.why));
+  if (g.denoise.why) av.push('Denoise: '+esc(g.denoise.why));
+  N('avail','path','What can run (availability and Auto rules)', `<ul>${av.map(a=>`<li>${a}</li>`).join('')}</ul>`);
+  N('budget','path','Frame budget', `${fmt(r.ev0.budget.ms)} ms: ${esc(r.ev0.budget.why)}`);
+  const fits0 = r.ev0.fits;
+  N('fits','dec path','Fits with everything as chosen?', `${fmt(r.ev0.frame)} ms${r.ev0.g.motion.running?` (between ${fmt(r.ev0.between)})`:''} of ${fmt(r.ev0.budget.ms)}`, fits0?' <span class="pill ok">yes → play</span>':' <span class="pill bad">no</span>');
+  if (!fits0){
+    const keep = r.preset.fit==='keep';
+    N('keep','dec path','Fit to this GPU = Keep my choices?', keep?'Yes: nothing is given up; the row says frames drop.':'No: Auto steps down.', keep?' <span class="pill bad">yes → frames drop</span>':' <span class="pill dim">no</span>');
+  }
+  const modeName = {ranked:'the players\' order: every combination, ranked by its latest step', prune:'cumulative, then drop steps no longer needed', cumulative:'cumulative in ladder order', least:'least total loss (every combination)'}[S.settings.mode];
+  if (!fits0 && r.preset.fit!=='keep') N('mode','path','Step-down ladder', esc(modeName)+(S.settings.margin?`; margin ${S.settings.margin} %`:''));
+  r.ladder.forEach((x,i)=>{
+    const st = x.status; const def=x.def;
+    const pills = {taken:'<span class="pill warn">taken</span>', pruned:'<span class="pill info">tried, not needed</span>', notreached:'<span class="pill dim">not reached</span>', notneeded:'<span class="pill dim">not needed</span>',
+      na:'<span class="pill dim">nothing to give up</span>', condition:'<span class="pill dim">condition not met</span>', locked:'<span class="pill dim">locked</span>', disabled:'<span class="pill dim">off</span>', tried:'<span class="pill bad">tried, still too slow</span>', keep:'<span class="pill dim">kept</span>'}[st]||'';
+    const loss = stepLoss(S.ladder[x.i], c);
+    const cls = st==='taken'?'taken': (st==='disabled'||st==='condition'||st==='locked'||st==='notneeded'||st==='notreached'||st==='keep')?'unreached':'path';
+    if (st==='disabled' && fits0) return;
+    N('step:'+def.name, cls, `${i+1}. ${esc(def.name)}`, `${x.detail?esc(x.detail)+' · ':''}loss ${loss==null?'not measured':fmt(loss)+' dB'}${def.ships?' · ships':def.on?' · on as shipped':' · candidate'}`, ' '+pills);
+  });
+  const fin = r.status==='fits' ? ['end-ok','Play everything as chosen'] : r.status==='stepped' ? ['end-ok',`Play with ${r.steps.length} step${r.steps.length>1?'s':''} down: ${r.steps.map(x=>esc(x.def.name)).join(', ')}`]
+    : r.status==='drops-steps' ? ['end-bad','Play with every step taken; frames still drop'] : ['end-bad', r.status==='drops-keep'?'Play as chosen; frames drop (said in the row)':'Nothing fits: nothing given up; frames drop (said in the row)'];
+  N('end', fin[0], fin[1], `${fmt(r.final.frame)} of ${fmt(r.final.budget.ms)} ms`);
+  return `<div class="flow">${nodes.join('')}</div>`;
+}
+function stageSelect(p, key){
+  const o = STAGE_OPTS[key];
+  return `<select data-p="${key}">${opt(o.opts, p[key])}</select>`;
+}
+function viewPresets(r){
+  const cur = S.presets.find(p=>p.id===S.selPreset) || r.preset; S.selPreset = cur.id;
+  const list = S.presets.map(p=>`<button data-psel="${esc(p.id)}" class="${p.id===cur.id?'on':''}">${p.mine?'★ ':''}${esc(p.name)}${p.id===r.preset.id?' <span class="pill info">in use</span>':''}</button>`).join('');
+  const lk = k => `<label><input type="checkbox" data-lock="${k}"${(cur.locks||{})[k]?' checked':''}> never step down</label>`;
+  const row = (key, lockKey) => `<div class="field"><label>${esc(STAGE_OPTS[key].label)}</label>${stageSelect(cur,key)}${lockKey?lk(lockKey):'<span></span>'}</div>`;
+  return `<div class="hint">A preset is what you want for a kind of source on a kind of output. Selection rules pick one; the step-down ladder then fits it to the GPU. "Never step down" keeps a stage out of the ladder for this preset.</div>
+  <div class="presets">
+    <div class="plist panel">${list}<div class="row" style="margin-top:8px"><button id="pNew" class="small">New</button><button id="pDup" class="small">Duplicate</button><button id="pDel" class="small">Delete</button></div></div>
+    <div class="panel pform">
+      <div class="field"><label>Name</label><input data-pf="name" value="${esc(cur.name)}"><span>${cur.mine?'<span class="pill info">mine</span>':''}</span></div>
+      <div class="field"><label>Note</label><input data-pf="note" value="${esc(cur.note||'')}"><span></span></div>
+      <h3>Before scaling</h3>${row('denoise','denoise')}${row('denoiseT')}${row('restore','restore')}${row('deband','deband')}
+      <h3>Rescale</h3>${row('rescale')}${row('gate','double')}${row('model')}${row('above')}${row('below','downscale')}${row('chroma','chroma')}
+      <h3>At output size</h3>${row('motion')}${row('sharpen','sharpen')}${row('dither','dither')}
+      <h3>Hardware</h3>${row('fit')}
+      <div style="margin-top:10px">${noteBtn('preset:'+cur.id,'Preset: '+cur.name).replace('notebtn','notebtn').replace('class="notebtn','style="position:static" class="notebtn')} <span class="note">a note on this preset</span></div>
+    </div>
+  </div>`;
+}
+function clauseEditor(scope, idx, when){
+  const rows = (when||[]).map((cl,ci)=>{ const f=FIELDS[cl.field]||FIELDS.srcH;
+    const ops = f.num?NUM_OPS:ENUM_OPS;
+    const val = f.num ? `<input type="number" step="any" data-cv="${scope}:${idx}:${ci}" value="${esc(cl.value)}">` : `<select data-cv="${scope}:${idx}:${ci}">${opt(f.opts, cl.value)}</select>`;
+    return `<div class="clause"><select data-cf="${scope}:${idx}:${ci}">${opt(Object.fromEntries(Object.entries(FIELDS).map(([k,v])=>[k,v.label])), cl.field)}</select>
+      <select data-co="${scope}:${idx}:${ci}">${opt(ops, cl.op)}</select>${val}<button class="small ghost" data-cdel="${scope}:${idx}:${ci}" title="remove">✕</button></div>`; }).join('');
+  return `<div class="clauses">${rows}<div><button class="small" data-cadd="${scope}:${idx}">+ condition</button></div></div>`;
+}
+function viewRules(r){
+  const cards = S.rules.map((ru,i)=>`<div class="card${ru.enabled?'':' dis'}${ru.mine?' mine':''}" draggable="true" data-drag="rules:${i}">
+    <div class="hd"><span class="drag" title="drag to reorder">⋮⋮</span><b>${i+1}.</b><label><input type="checkbox" data-ren="${i}"${ru.enabled?' checked':''}> on</label>
+      <span>use</span><select data-rp="${i}">${opt(Object.fromEntries(S.presets.map(p=>[p.id,(p.mine?'★ ':'')+p.name])), ru.preset)}</select>
+      <input class="grow" data-rn="${i}" value="${esc(ru.note||'')}" placeholder="note">
+      ${r.rule===ru?'<span class="pill info">matches now</span>':''}<button class="small ghost" data-rdel="${i}">Delete</button></div>
+    <div class="note" style="margin-top:4px">when: ${esc(whenText(ru.when))}</div>${clauseEditor('rule',i,ru.when)}</div>`).join('');
+  return `<div class="hint">Rules are tried top to bottom; the first one that is on and matches picks the preset. Your own presets (★) are added at the top. Drag to reorder.</div>
+  ${cards}<button id="rAdd">+ rule</button>`;
+}
+function viewLadder(r){
+  const c = r.c;
+  const stMap = Object.fromEntries(r.ladder.map(x=>[x.e.id,x.status]));
+  const cards = S.ladder.map((e,i)=>{ const d=STEPS[e.id]; const loss = stepLoss(e,c);
+    return `<div class="card${e.enabled?'':' dis'}" draggable="true" data-drag="ladder:${i}">
+    <div class="hd"><span class="drag">⋮⋮</span><b>${i+1}.</b><label><input type="checkbox" data-len="${i}"${e.enabled?' checked':''}> on</label>
+      <b class="grow">${esc(d.name)}</b>${d.ships?'<span class="pill info">ships</span>':d.on?'<span class="pill info">on as shipped</span>':'<span class="pill dim">candidate</span>'}
+      <span class="pill ${stMap[e.id]==='taken'?'warn':'dim'}">${esc(stMap[e.id]||'')}</span>
+      <label>loss dB <input type="number" step="any" data-lloss="${i}" value="${esc(e.loss)}" placeholder="${loss==null?'—':fmt(loss)}" style="width:70px"></label>
+      ${noteBtn('step:'+e.id,'Step: '+d.name).replace('class="notebtn','style="position:static" class="notebtn')}</div>
+    <div class="note" style="margin-top:4px">Stage ${esc(LOCK_NAMES[d.stage]||d.stage)} · ${esc(d.lossText)}</div>
+    <div class="note">Only when: ${esc(whenText(e.when))}</div>${clauseEditor('step',i,e.when)}</div>`; }).join('');
+  const st=S.settings;
+  return `<div class="panel" style="margin-bottom:12px"><h2>How the ladder runs</h2>
+    <div class="field" style="grid-template-columns:170px 1fr"><label>Mode</label><select data-set="mode">${opt({ranked:"The players' order: every combination, ranked by its latest step (quality_tiers.RANKED; without Motion's Partial or Smooth)", prune:'Cumulative, then drop steps no longer needed', cumulative:'Cumulative in ladder order', least:'Least total loss over every combination'}, st.mode)}</select></div>
+    <div class="field" style="grid-template-columns:170px 1fr"><label>When nothing fits</label><select data-set="noneFits">${opt({nothing:'Give up nothing; say frames drop (the players)', keep:'Keep every step taken; frames still drop'}, st.noneFits)}</select></div>
+    <div class="field" style="grid-template-columns:170px 1fr"><label>Margin on readings</label><div class="pair"><input type="number" data-set="margin" value="${esc(st.margin)}" step="1" min="0" max="50"> % <span class="note">a single timing varies by about ±20 %; the players add no margin</span></div></div>
+    <div class="note">Least-loss mode sums each step's loss (dB, as the players rank them; edit freely). Steps with no figure count as unknown and are used only when nothing with known losses fits. Losses mix luma and chroma PSNR and come from different test sets: the order rests on their size, not on a common scale.</div></div>
+  <div class="hint">Drag steps to set their order. Each step can apply only under conditions (e.g. output height ≥ 2160, refresh ≥ 100). A preset can lock a stage so no step touches it.</div>
+  ${cards}`;
+}
+function viewMatrix(r){
+  const s0=S.scenario;
+  const cell = (s)=>{ const x=decide(s); const cls = x.status==='fits'?'cell-ok':x.status==='stepped'?'cell-warn':'cell-bad';
+    const t = x.status==='fits'?'fits':x.status==='stepped'?`${x.steps.length} step${x.steps.length>1?'s':''}`:'drops';
+    return {cls, html:`<b>${t}</b><div class="p">${fmt(x.final.frame,1)} / ${fmt(x.final.budget.ms,1)} ms</div><div class="p">${esc(x.preset.name.replace(/^Example: /,'Ex: '))}</div>`, title: x.steps.map(z=>z.def.name).join(', ')}; };
+  let a = `<table class="matrix"><tr><th>Source ↓ / output →</th>${Object.keys(OUT_RES).map(k=>`<th>${k}</th>`).join('')}</tr>`;
+  for (const [sk,[sw,sh]] of Object.entries(SRC_RES)){ a += `<tr><th>${sk}</th>`;
+    for (const [ok,[ow,oh]] of Object.entries(OUT_RES)){ const s={...s0, srcRes:sk, srcW:sw, srcH:sh, outRes:ok, outW:ow, outH:oh}; const x=cell(s);
+      const cur = s0.srcW===sw&&s0.srcH===sh&&s0.outW===ow&&s0.outH===oh;
+      a += `<td class="${x.cls}${cur?' cur':''}" data-mx="${sk}|${ok}" title="${esc(x.title)}">${x.html}</td>`; }
+    a += '</tr>'; }
+  a += '</table>';
+  const fpsL=[23.976,25,29.97,50,59.94], refL=[60,120,144];
+  let b = `<table class="matrix"><tr><th>Video fps ↓ / refresh →</th>${refL.map(k=>`<th>${k} Hz</th>`).join('')}</tr>`;
+  for (const f of fpsL){ b += `<tr><th>${f}</th>`;
+    for (const hz of refL){ const s={...s0, fps:f, refresh:hz}; const x=cell(s); const cur = s0.fps===f && s0.refresh===hz;
+      b += `<td class="${x.cls}${cur?' cur':''}" data-mf="${f}|${hz}" title="${esc(x.title)}">${x.html}</td>`; }
+    b += '</tr>'; }
+  b += '</table>';
+  return `<div class="hint">Every cell runs the whole decision (rules, preset, ladder) with the rest of the scenario as set on the left. Click a cell to make it the scenario. Hover a cell for the steps taken.</div>
+  <div class="panel" style="margin-bottom:16px;overflow:auto"><h2>Source size × output size (at ${fmt(s0.fps,3)} fps, ${s0.refresh} Hz)</h2>${a}</div>
+  <div class="panel" style="overflow:auto"><h2>Frame rate × refresh (at ${s0.srcW}×${s0.srcH} → ${s0.outW}×${s0.outH})</h2>${b}</div>`;
+}
+function viewData(){
+  const rows = Object.entries(COST).flatMap(([k,t])=>t.pts.map(p=>`<tr><td>${esc(k)}</td><td>${esc(p.api.map(a=>API_NAMES[a]).join(', '))}</td><td>${p.src?pxName(p.src):p.inp?'in '+pxName(p.inp):''}</td><td>${p.out?pxName(p.out):''}</td><td class="num">${fmt(p.ms,3)}${p.range?' ('+esc(p.range)+')':''}</td><td>${esc(p.note||'')}</td><td>${esc(p.ref)}</td></tr>`)).join('');
+  const gaps = [
+    'Every measurement is on one RX 9070 XT (10-bit HDR desktop, 120 Hz); no NVIDIA, Intel or laptop GPU. OpenGL has no costs.',
+    'The players read the whole chain on the GPU (Fit to this GPU); this page still sums single measurements.',
+    'Measured: the shipped steps in the player: 720p, 1080p 8- and 10-bit SDR, animation, 1440p SDR, 2160p HDR10 and HLG, shown at 1080p, 1440p and 2160p, on Vulkan matrix cores, plain Vulkan and Direct3D 11. Double runs only on the 720p and 1080p sources there.',
+    'Double Movie on Direct3D 11: 13.20 ms in the player at 23.976 fps against 7.05 ms in a standalone mpv run at 120 fps (1080p → 2160p), 9.66 ms at 60 fps in the integration test: likely the clock state at a low frame rate; Double Stream agrees (4.53 against 4.57).',
+    'Upscale in place of Double: the whole frame saves more than Double\'s passes (the players\' estimate is on the safe side); its quality after Double is measured for Upscale version 1 only.',
+    'Mitchell in place of Downscale: the whole frame saved 0.00-0.03 ms on Vulkan matrix cores and 0.05-0.20 ms on Direct3D 11 (2160p and 1440p sources shown at 1080p and 1440p).',
+    'Chroma upscaler: Chroma and Spline36 in the player; Bilinear (a candidate): its time measured in the player, its quality outside it.',
+    'Deband: per-preset cost not stated; mpv built-in strengths not measured one by one.',
+    'Denoise temporal: the level\'s time plus what Temporal adds, each at the top of its range (docs/plugins/denoise.md, Cost; 720p from the 1080p points); one setting moves by up to 1.2 ms between runs at 2160p.',
+    'Motion: measured only at 120 Hz; per-level quality not measured; not measured together with Sharpen and Dither per refresh.',
+    'Budget: the playback speed and deinterlacing are in the players\' budget; under display sync without Motion, whether the chain re-renders repeated frames is not measured.',
+    'Tone mapping: no cost for Expand to HDR, Wider colours, Dolby Vision or display tone mapping.'];
+  return `<div class="panel" style="margin-bottom:16px"><h2>Not measured</h2><ul>${gaps.map(g=>`<li>${esc(g)}</li>`).join('')}</ul></div>
+  <div class="panel"><h2>Measured costs used here</h2><div class="note">RX 9070 XT, mpv 0.41 / libplacebo 7.372. "measured in the player" = the player's own chains.</div>
+  <div class="tablewrap" style="margin-top:8px"><table><tr><th>Key</th><th>Renderer</th><th>Source</th><th>Output</th><th>ms</th><th>Note</th><th>Where</th></tr>${rows}</table></div></div>`;
+}
+
+/* ====================================================================================
+   Events
+   ==================================================================================== */
+function toast(t){ const el=document.getElementById('toast'); el.textContent=t; el.classList.add('show'); clearTimeout(toast.t); toast.t=setTimeout(()=>el.classList.remove('show'),1600); }
+function setScenario(k, v, el){
+  const s=S.scenario;
+  if (['srcW','srcH','outW','outH','bits'].includes(k)) v = parseInt(v,10)||s[k];
+  if (['fps','refresh','speed','gpu'].includes(k)) v = parseFloat(v);
+  if (k==='sync') v = el.checked;
+  s[k]=v;
+  if (k==='srcRes' && SRC_RES[v]) [s.srcW,s.srcH]=SRC_RES[v];
+  if (k==='outRes' && OUT_RES[v]) [s.outW,s.outH]=OUT_RES[v];
+  if (k==='srcW'||k==='srcH') s.srcRes = Object.keys(SRC_RES).find(n=>SRC_RES[n][0]===s.srcW&&SRC_RES[n][1]===s.srcH)||'custom';
+  if (k==='outW'||k==='outH') s.outRes = Object.keys(OUT_RES).find(n=>OUT_RES[n][0]===s.outW&&OUT_RES[n][1]===s.outH)||'custom';
+}
+document.getElementById('scenario').addEventListener('change', e=>{ const k=e.target.dataset.s; if(!k) return; setScenario(k,e.target.value,e.target); render(); });
+document.getElementById('scenario').addEventListener('input', e=>{ if(e.target.dataset.s==='gpu'){ setScenario('gpu',e.target.value,e.target); render(); } });
+document.getElementById('scenario').addEventListener('click', e=>{
+  if (e.target.id!=='mySave') return;
+  const name = document.getElementById('myName').value.trim() || 'My preset';
+  const from = (document.querySelector('input[name=myFrom]:checked')||{}).value;
+  const r = decide(S.scenario); const base = clone(r.preset);
+  const p = {...base, id:'mine'+Date.now().toString(36), name, mine:true, note:`Saved from ${S.scenario.srcW}×${S.scenario.srcH} ${S.scenario.fps} fps → ${S.scenario.outW}×${S.scenario.outH} ${S.scenario.refresh} Hz`};
+  if (from==='plays'){ const g=r.final.g;
+    p.restore = !g.restore.on ? 'off' : g.restore.luma ? 'luma' : g.restore.preset;
+    if (g.scale.double===false && r.ev0.g.scale.double) p.gate='off';
+    if (g.deband.mode==='builtin') p.deband='builtin';
+    if (!g.sharpen.on && r.ev0.g.sharpen.on) p.sharpen='off';
+    if (!g.motion.running && r.ev0.g.motion.running) p.motion='off'; else if (g.motion.level!==base.motion && base.motion!=='off') p.motion=g.motion.level;
+    if (g.dither.mode!==r.ev0.g.dither.mode) p.dither=g.dither.mode;
+    if (g.chroma.mode!==base.chroma) p.chroma=g.chroma.mode;
+    if (g.scale.below!==base.below) p.below=g.scale.below;
+    if (!g.denoise.on && base.denoise!=='off') p.denoise='off';
+    if (!g.denoise.temporal) p.denoiseT='off'; }
+  if (document.getElementById('myKeep').checked) p.fit='keep';
+  S.presets.push(p);
+  const s=S.scenario; S.rules.unshift({id:'r'+Date.now().toString(36), enabled:true, mine:true, preset:p.id, note:name,
+    when:[{field:'srcH',op:'=',value:String(s.srcH)},{field:'outH',op:'=',value:String(s.outH)},{field:'fps',op:'=',value:String(Math.round(ctxOf(s).vf*1000)/1000)},{field:'refresh',op:'=',value:String(s.refresh)}]});
+  S.selPreset = p.id; toast('Saved “'+name+'” with a rule for this source and output'); render();
+});
+document.getElementById('tabs').addEventListener('click', e=>{ const t=e.target.dataset.tab; if(t){ S.tab=t; render(); } });
+function clauseTarget(spec){ const [scope,i,ci]=spec.split(':'); const list = scope==='rule'?S.rules:S.ladder; return {item:list[+i], ci:+ci}; }
+function bindView(r){
+  const v=document.getElementById('view');
+  v.onchange = e=>{ const d=e.target.dataset; let x;
+    if (d.p){ const p=S.presets.find(q=>q.id===S.selPreset); p[d.p]=e.target.value; }
+    else if (d.pf){ const p=S.presets.find(q=>q.id===S.selPreset); p[d.pf]=e.target.value; }
+    else if (d.lock){ const p=S.presets.find(q=>q.id===S.selPreset); p.locks=p.locks||{}; p.locks[d.lock]=e.target.checked; }
+    else if (d.ren!==undefined) S.rules[+d.ren].enabled=e.target.checked;
+    else if (d.rp!==undefined) S.rules[+d.rp].preset=e.target.value;
+    else if (d.rn!==undefined) S.rules[+d.rn].note=e.target.value;
+    else if (d.len!==undefined) S.ladder[+d.len].enabled=e.target.checked;
+    else if (d.lloss!==undefined) S.ladder[+d.lloss].loss=e.target.value;
+    else if (d.set) S.settings[d.set]=e.target.value;
+    else if (d.cf){ x=clauseTarget(d.cf); const f=FIELDS[e.target.value]; x.item.when[x.ci]={field:e.target.value, op:f.num?'>=':'is', value:f.num?'0':Object.keys(f.opts)[0]}; }
+    else if (d.co){ x=clauseTarget(d.co); x.item.when[x.ci].op=e.target.value; }
+    else if (d.cv){ x=clauseTarget(d.cv); x.item.when[x.ci].value=e.target.value; }
+    else return;
+    render(); };
+  v.onclick = e=>{ const t=e.target.closest('button,td'); if(!t) return; const d=t.dataset; let x;
+    if (d.note){ openNote(d.note, d.label); return; }
+    if (d.psel){ S.selPreset=d.psel; render(); return; }
+    if (t.id==='pNew'){ const p={id:'p'+Date.now().toString(36), name:'New preset', note:'', mine:false, ...PLAYER_DEFAULTS, locks:{}}; S.presets.push(p); S.selPreset=p.id; render(); return; }
+    if (t.id==='pDup'){ const cur=S.presets.find(q=>q.id===S.selPreset); const p={...clone(cur), id:'p'+Date.now().toString(36), name:cur.name+' (copy)'}; S.presets.push(p); S.selPreset=p.id; render(); return; }
+    if (t.id==='pDel'){ if (S.presets.length<2){ toast('Keep at least one preset'); return; } const id=S.selPreset; S.presets=S.presets.filter(q=>q.id!==id);
+      S.rules.forEach(ru=>{ if(ru.preset===id) ru.preset=S.presets[0].id; }); S.selPreset=S.presets[0].id; render(); return; }
+    if (t.id==='rAdd'){ S.rules.splice(Math.max(0,S.rules.length-1),0,{id:'r'+Date.now().toString(36), enabled:true, mine:false, when:[{field:'outH',op:'>=',value:'2160'}], preset:S.presets[0].id, note:''}); render(); return; }
+    if (d.rdel!==undefined){ S.rules.splice(+d.rdel,1); render(); return; }
+    if (d.cadd){ const [scope,i]=d.cadd.split(':'); const list=scope==='rule'?S.rules:S.ladder; list[+i].when=list[+i].when||[]; list[+i].when.push({field:'outH',op:'>=',value:'2160'}); render(); return; }
+    if (d.cdel){ x=clauseTarget(d.cdel); x.item.when.splice(x.ci,1); render(); return; }
+    if (d.mx){ const [sk,ok]=d.mx.split('|'); setScenario('srcRes',sk); setScenario('outRes',ok); S.tab='flow'; render(); return; }
+    if (d.mf){ const [f,hz]=d.mf.split('|'); S.scenario.fps=parseFloat(f); S.scenario.refresh=parseFloat(hz); S.tab='flow'; render(); return; }
+  };
+  // drag to reorder rules and ladder steps
+  let from=null;
+  v.querySelectorAll('[data-drag]').forEach(el=>{
+    el.addEventListener('dragstart', e=>{ from=el.dataset.drag; e.dataTransfer.effectAllowed='move'; try{e.dataTransfer.setData('text/plain',from);}catch(_){} });
+    el.addEventListener('dragover', e=>{ e.preventDefault(); el.classList.add('dragover'); });
+    el.addEventListener('dragleave', ()=>el.classList.remove('dragover'));
+    el.addEventListener('drop', e=>{ e.preventDefault(); el.classList.remove('dragover'); if(!from) return;
+      const [ls,fi]=from.split(':'), [lt,ti]=el.dataset.drag.split(':'); if(ls!==lt) return;
+      const list = ls==='rules'?S.rules:S.ladder; const [it]=list.splice(+fi,1); list.splice(+ti,0,it); from=null; render(); });
+  });
+}
+let noteKey=null;
+function openNote(key,label){ noteKey=key; document.getElementById('dTitle').textContent=label; document.getElementById('dSub').textContent='Saved with your logic and included in the export.';
+  const t=document.getElementById('dText'); t.value=S.notes[key]||''; document.getElementById('drawer').classList.add('open'); t.focus(); }
+document.getElementById('dText').addEventListener('input', e=>{ if(noteKey){ S.notes[noteKey]=e.target.value; save(); } });
+document.getElementById('dClose').addEventListener('click', ()=>{ document.getElementById('drawer').classList.remove('open'); noteKey=null; render(); });
+
+/* Export / import */
+function exportObj(){ return {kind:'luxacris-fit-flow', version:1, ladderVersion:S.ladderVersion, exported:new Date().toISOString(), scenario:S.scenario, presets:S.presets, rules:S.rules, ladder:S.ladder, settings:S.settings, notes:S.notes}; }
+document.getElementById('bExport').addEventListener('click', ()=>{
+  try{ const blob=new Blob([JSON.stringify(exportObj(),null,2)],{type:'application/json'}); const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob); a.download='fit-to-gpu-logic.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); toast('Downloaded fit-to-gpu-logic.json'); }
+  catch(e){ toast('Download failed: '+e.message); }
+});
+function markdown(){
+  const L=[]; L.push('# Fit to this GPU — presets, rules and ladder', '', `Exported ${new Date().toISOString().slice(0,16).replace('T',' ')}`, '');
+  L.push('## Presets','');
+  for (const p of S.presets){ L.push(`### ${p.mine?'★ ':''}${p.name}`, p.note?`_${p.note}_`:'');
+    for (const k of Object.keys(STAGE_OPTS)) L.push(`- ${STAGE_OPTS[k].label}: ${STAGE_OPTS[k].opts[p[k]]||p[k]}`);
+    const locks = Object.entries(p.locks||{}).filter(([,v])=>v).map(([k])=>LOCK_NAMES[k]); if (locks.length) L.push(`- Never step down: ${locks.join(', ')}`);
+    if (S.notes['preset:'+p.id]) L.push(`- Note: ${S.notes['preset:'+p.id]}`); L.push(''); }
+  L.push('## Selection rules (first match wins)','');
+  S.rules.forEach((r,i)=>{ const p=S.presets.find(q=>q.id===r.preset); L.push(`${i+1}. ${r.enabled?'':'(off) '}when ${whenText(r.when)} → ${p?p.name:r.preset}${r.note?` — ${r.note}`:''}`); });
+  L.push('','## Step-down ladder', '', `Mode: ${S.settings.mode}; when nothing fits: ${S.settings.noneFits}; margin ${S.settings.margin} %`, '');
+  S.ladder.forEach((e,i)=>{ const d=STEPS[e.id]; L.push(`${i+1}. ${e.enabled?'':'(off) '}${d.name}${e.when&&e.when.length?` — only when ${whenText(e.when)}`:''}${e.loss!==''?` — loss ${e.loss} dB (mine)`:''}${S.notes['step:'+e.id]?` — note: ${S.notes['step:'+e.id]}`:''}`); });
+  const other = Object.entries(S.notes).filter(([k,v])=>v&&v.trim()&&!/^preset:|^step:/.test(k));
+  if (other.length){ L.push('','## Notes',''); other.forEach(([k,v])=>L.push(`- **${k}**: ${v}`)); }
+  return L.join('\n');
+}
+document.getElementById('bMd').addEventListener('click', async ()=>{
+  const md = markdown();
+  try{ await navigator.clipboard.writeText(md); toast('Summary copied'); }
+  catch(e){ const blob=new Blob([md],{type:'text/markdown'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='fit-to-gpu-logic.md'; a.click(); toast('Downloaded fit-to-gpu-logic.md'); }
+});
+document.getElementById('bImport').addEventListener('click', ()=>document.getElementById('fImport').click());
+document.getElementById('fImport').addEventListener('change', async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  try{ const o=JSON.parse(await f.text()); if(o.kind!=='luxacris-fit-flow') throw new Error('not an export of this page');
+    S = upgrade({...defaultState(), ...o, ladderVersion:o.ladderVersion, version:1, tab:'flow'}); toast('Imported'); render(); }
+  catch(err){ toast('Import failed: '+err.message); }
+  e.target.value='';
+});
+document.getElementById('bReset').addEventListener('click', ()=>{ if(confirm('Reset presets, rules, ladder and notes to the defaults?')){ S=defaultState(); render(); } });
+document.getElementById('bTheme').addEventListener('click', ()=>{ const r=document.documentElement; const cur=r.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'); r.dataset.theme = cur==='dark'?'light':'dark'; });
+
+S = load();
+render();
+</script>
+</body>
+</html>

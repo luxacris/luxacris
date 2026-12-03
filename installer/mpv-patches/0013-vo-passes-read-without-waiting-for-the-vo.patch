@@ -1,0 +1,143 @@
+--- a/player/command.c
++++ b/player/command.c
+@@ -3093,8 +3093,12 @@ static int mp_property_vo_passes(void *ctx, struct m_property *prop,
+         return M_PROPERTY_NOT_IMPLEMENTED;
+     }
+ 
++    // The last frame's copy, without waiting for the VO thread; before the
++    // first copy, from the VO
+     struct voctrl_performance_data *data = talloc_ptrtype(NULL, data);
+-    if (vo_control(mpctx->video_out, VOCTRL_PERFORMANCE_DATA, data) <= 0) {
++    if (!vo_get_performance_data(mpctx->video_out, data) &&
++        vo_control(mpctx->video_out, VOCTRL_PERFORMANCE_DATA, data) <= 0)
++    {
+         talloc_free(data);
+         return M_PROPERTY_UNAVAILABLE;
+     }
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -178,8 +178,20 @@ struct vo_internal {
+     double reported_display_fps;
+ 
+     struct stats_ctx *stats;
++
++    // vo-passes without waiting for the VO thread: while it was read in the
++    // last PERF_COPY_FOR, the VO thread copies its performance data after
++    // each frame it draws (into perf_next, then swapped with perf under
++    // perf_lock); a read within PERF_COPY_FOR of the one before takes the copy
++    // (vo_get_performance_data)
++    mp_mutex perf_lock;
++    int64_t perf_read;                          // when vo-passes was last read (perf_lock)
++    struct voctrl_performance_data *perf;       // the last frame's copy, NULL: none (perf_lock)
++    struct voctrl_performance_data *perf_next;  // VO thread only
+ };
+ 
++#define PERF_COPY_FOR MP_TIME_S_TO_NS(5)
++
+ extern const struct m_sub_options gl_video_conf;
+ 
+ static void forget_frames(struct vo *vo);
+@@ -261,6 +273,7 @@ static void dealloc_vo(struct vo *vo)
+     mp_mutex_destroy(&vo->params_mutex);
+ 
+     mp_mutex_destroy(&vo->in->lock);
++    mp_mutex_destroy(&vo->in->perf_lock);
+     mp_cond_destroy(&vo->in->wakeup);
+     talloc_free(vo);
+ }
+@@ -301,6 +314,7 @@ static struct vo *vo_create(bool probing, struct mpv_global *global,
+     };
+     mp_dispatch_set_wakeup_fn(vo->in->dispatch, dispatch_wakeup_cb, vo);
+     mp_mutex_init(&vo->in->lock);
++    mp_mutex_init(&vo->in->perf_lock);
+     mp_cond_init(&vo->in->wakeup);
+ 
+     vo->opts_cache = m_config_cache_alloc(NULL, global, &vo_sub_opts);
+@@ -608,6 +622,11 @@ static void run_reconfig(void *p)
+     vo->has_peak_detect_values = false;
+     mp_mutex_unlock(&vo->params_mutex);
+ 
++    // the copy of the frames before is not this video's
++    mp_mutex_lock(&in->perf_lock);
++    TA_FREEP(&in->perf);
++    mp_mutex_unlock(&in->perf_lock);
++
+     if (vo->driver->reconfig2) {
+         *ret = vo->driver->reconfig2(vo, img);
+     } else {
+@@ -644,6 +663,48 @@ int vo_reconfig(struct vo *vo, struct mp_image_params *params)
+     return ret;
+ }
+ 
++// After a frame, on the VO thread: the performance data copied for
++// vo_get_performance_data, while vo-passes was read in the last PERF_COPY_FOR
++static void copy_performance_data(struct vo *vo)
++{
++    struct vo_internal *in = vo->in;
++    mp_mutex_lock(&in->perf_lock);
++    bool wanted = in->perf_read && mp_time_ns() - in->perf_read < PERF_COPY_FOR;
++    mp_mutex_unlock(&in->perf_lock);
++    if (!wanted)
++        return;
++    if (!in->perf_next)
++        in->perf_next = talloc_zero(in, struct voctrl_performance_data);
++    if (vo->driver->control(vo, VOCTRL_PERFORMANCE_DATA, in->perf_next) <= 0)
++        return;
++    mp_mutex_lock(&in->perf_lock);
++    MPSWAP(struct voctrl_performance_data *, in->perf, in->perf_next);
++    mp_mutex_unlock(&in->perf_lock);
++}
++
++// The performance data of the last frame drawn, without waiting for the VO
++// thread: false (vo_control(VOCTRL_PERFORMANCE_DATA) then) before the VO
++// copied any since the last reconfig, and where the read before was not
++// within PERF_COPY_FOR (the VO stopped copying: its copy may be of long ago,
++// and is dropped; it copies again from the next frame on)
++bool vo_get_performance_data(struct vo *vo, struct voctrl_performance_data *data)
++{
++    struct vo_internal *in = vo->in;
++    mp_mutex_lock(&in->perf_lock);
++    int64_t now = mp_time_ns();
++    bool copying = in->perf_read && now - in->perf_read < PERF_COPY_FOR;
++    if (!copying)
++        TA_FREEP(&in->perf);    // of before the gap: only frames drawn from now on
++    in->perf_read = now;
++    bool ok = copying && in->perf;
++    if (ok)
++        *data = *in->perf;
++    mp_mutex_unlock(&in->perf_lock);
++    if (ok)
++        MP_TRACE(vo, "vo-passes from the last frame's copy\n");
++    return ok;
++}
++
+ int vo_reconfig2(struct vo *vo, struct mp_image *img)
+ {
+     int ret;
+@@ -1012,6 +1073,8 @@ static bool render_frame(struct vo *vo)
+ 
+         stats_time_end(in->stats, "video-draw");
+ 
++        copy_performance_data(vo);
++
+         wait_until(vo, target);
+ 
+         stats_time_start(in->stats, "video-flip");
+@@ -1099,6 +1162,7 @@ static void do_redraw(struct vo *vo)
+     mp_mutex_unlock(&in->lock);
+ 
+     vo->driver->draw_frame(vo, frame);
++    copy_performance_data(vo);
+     vo->driver->flip_page(vo);
+ 
+     if (frame != &dummy && !(vo->driver->caps & VO_CAP_FRAMEOWNER))
+--- a/video/out/vo.h
++++ b/video/out/vo.h
+@@ -532,6 +532,7 @@ int vo_reconfig(struct vo *vo, struct mp_image_params *p);
+ int vo_reconfig2(struct vo *vo, struct mp_image *img);
+ 
+ int vo_control(struct vo *vo, int request, void *data);
++bool vo_get_performance_data(struct vo *vo, struct voctrl_performance_data *data);
+ void vo_control_async(struct vo *vo, int request, void *data);
+ bool vo_is_ready_for_frame(struct vo *vo, int64_t next_pts);
+ bool vo_is_visible(struct vo *vo);

@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Processing test page</title>
+<style>body { margin: 0; background: #000; } #box { position: relative; width: 640px; height: 360px; }
+video { width: 100%; height: 100%; display: block; object-fit: contain; }</style>
+<div id="box"><video id="v" muted loop playsinline></video></div>
+<script>
+// A page like any site's, with the extension's storage stubbed: ?site=<settings JSON>&src=<video>
+// &box=<w>x<h> (the video element's size) &adapter=fallback (WebGPU on SwiftShader) &nogpu=1 (no
+// WebGPU) &eme=1 (Clear Key media keys on the video). Used by tests/test_browser_processing_gpu.py.
+const query = new URLSearchParams(location.search);
+if (query.get('box')) {
+  const [w, h] = query.get('box').split('x');
+  document.getElementById('box').style.cssText = `width: ${w}px; height: ${h}px`;
+}
+if (query.get('nogpu')) Object.defineProperty(navigator, 'gpu', {value: undefined});
+const store = {sites: {[location.origin]: JSON.parse(query.get('site') || '{"on": true}')}, gates: {}};
+const listeners = [];
+globalThis.chrome = {storage: {
+  local: {
+    async get(keys) { const out = {}; for (const k of [].concat(keys)) if (k in store) out[k] = structuredClone(store[k]); return out; },
+    async set(values) { Object.assign(store, structuredClone(values)); },
+  },
+  onChanged: {addListener(f) { listeners.push(f); }},
+}};
+if (query.get('adapter') === 'fallback' && navigator.gpu) {
+  const request = navigator.gpu.requestAdapter.bind(navigator.gpu);
+  navigator.gpu.requestAdapter = options => request({...options, forceFallbackAdapter: true});
+}
+window.store = store;
+window.setSite = site => {
+  const old = store.sites;
+  store.sites = {[location.origin]: site};
+  listeners.forEach(f => f({sites: {oldValue: old, newValue: store.sites}}, 'local'));
+};
+window.until = async (test, ms = 30000) => {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    const value = test();
+    if (value) return value;
+    await new Promise(r => setTimeout(r, 50));
+  }
+  throw new Error('timed out: ' + JSON.stringify(LuxAcrisProcessing.report()));
+};
+</script>
+<script src="/ext/processing/logic.js"></script>
+<script src="/ext/processing/chain.js"></script>
+<script src="/ext/processing/deband.js"></script>
+<script src="/ext/processing/restore.js"></script>
+<script src="/ext/processing/double.js"></script>
+<script src="/ext/processing/sharpen.js"></script>
+<script src="/ext/processing/content.js"></script>
+<script>
+const v = document.getElementById('v');
+(async () => {
+  if (query.get('eme')) {
+    const access = await navigator.requestMediaKeySystemAccess('org.w3.clearkey', [{initDataTypes: ['cenc'],
+      videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.64001f"'}]}]);
+    await v.setMediaKeys(await access.createMediaKeys());
+  }
+  if (query.get('src')) { v.src = query.get('src'); v.play().catch(() => {}); }
+})();
+</script>

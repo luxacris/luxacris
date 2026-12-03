@@ -1,0 +1,27 @@
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -2087,17 +2087,23 @@
+         if (!fmt)
+             continue;
+ 
++        // Copyable too, as a swapchain's images are: libplacebo can then blend
++        // overlays with the picture as it does on screen (overlays_sdr_blend)
+         fbo = pl_tex_create(gpu, pl_tex_params(
+             .w = osd.w,
+             .h = osd.h,
+             .format = fmt,
++            .blit_src = fmt->caps & PL_FMT_CAP_BLITTABLE,
+             .blit_dst = true,
+             .renderable = true,
+             .host_readable = true,
+             .storable = fmt->caps & PL_FMT_CAP_STORABLE,
+         ));
+-        if (fbo)
++        if (fbo) {
++            MP_DBG(vo, "Screenshot target %dx%d %s, copyable: %s\n", osd.w, osd.h,
++                   fmt->name, fbo->params.blit_src ? "yes" : "no");
+             break;
++        }
+     }
+ 
+     if (!fbo) {

@@ -1,0 +1,344 @@
+# Picture processing in the browser
+
+Lux Acris for the browser (the extension in `edge-extension/`) can also process the picture of
+videos on other sites, in the page, with WebGPU. This page is the current state: what runs,
+how it decides, where the code is. What the user sees is in the
+[user guide](../user-guide.md#picture-processing-on-other-sites).
+
+YouTube itself never goes this way: it plays in the YouTube player (`LuxAcris-Browser.exe`) with the full picture
+chain. A site with DRM cannot be processed at all.
+
+## Turning it on
+
+The popup shows a **Picture processing** switch for the current tab's site. Turning it on asks
+for that site's host permission (an `optional_host_permissions` grant, asked inside the click).
+`processing/sites.js` keeps the per-site settings in `chrome.storage.local` `sites`
+(`{origin: settings}`) and registers one content script (`luxacris-processing`: `logic.js`,
+`chain.js`, `content.js`) for every site that is on and still granted
+(`permissions.contains` per site, so access to all sites given in the browser counts too); a
+permission the user removes in the browser turns its site off, and turning a site off in the
+popup gives its permission back (`LuxAcrisSites.release`, `permissions.remove`). A site that is
+off, either way, is removed from `sites` with its settings (`LuxAcrisSites.remove`, `sync`): the
+list holds only the sites that are on, and no record of the others (PRIVACY.md). A permission is
+per host (`scheme://host/*`), so it stays while another site of the same host on another port
+is still on. Only the service worker registers the content script: it re-syncs on install,
+start-up, permission changes and when the popup asks (`processing-start` registers, then starts
+the tab; `processing-sync` after a site is turned off), and starts the script in the open tabs
+of a site just allowed. The popup never registers or injects, so the two never race; a sync that
+finds the script registered (or gone) meanwhile updates (or registers) it instead. A tab started
+in the last 10 s is not started twice. Nothing runs on a site that was never turned on.
+
+A plugin's script is injected only when a video in that frame needs it: the content script
+sends `processing-stage`, and the service worker injects `processing/<plugin>.js` into that tab
+and document only (`documentIds: [sender.documentId]`, Chrome and Edge 106 or later), only for
+a message from the extension itself and a frame whose site is on and granted. A script that cannot be injected leaves its row at "Off ·
+could not be loaded; reload the page to try again".
+
+Settings per site (`processing/logic.js` `settings`, clamped there):
+
+| Row | Choices |
+|---|---|
+| Artifact removal | Off, `Restore · compressed video`, `Restore · detail-preserving` |
+| Debanding | Off, `Deband · compressed video`, `Deband · detail-preserving` |
+| Upscaling | Off, `Double · learned` |
+| Sharpening | Off, `Low`, `Medium`, `High` |
+| Brightness, Contrast, Saturation | −20..20, 50..150 %, 0..200 % |
+| Expand limited range | off / on |
+
+## What never gets drawn over
+
+The content script (`processing/content.js`) picks the page's main video: the largest
+`<video>` whose area is at least 64×36 CSS pixels (2304; the sides are not checked one by one). Cross-origin
+iframes get their own copy of the script (`allFrames`); the popup shows the frame whose video is largest.
+A page back from the back/forward cache reads its site's settings and the gates again before it draws
+(the changes made while it was away never reached it). Before any canvas exists it
+checks, in this order, and stays off with the reason in the popup:
+
+| Case | Detected by | Popup |
+|---|---|---|
+| Protected video | `video.mediaKeys`, or the frame read failing with `InvalidStateError` / `OperationError` | Off · protected video |
+| Cross-origin video without CORS | `new VideoFrame(video)` or `importExternalTexture` throwing `SecurityError` | Off · this site's video cannot be read |
+| HDR | `VideoFrame.colorSpace.transfer` is PQ or HLG | Off · HDR video is not processed in the browser |
+| Colours not reported | `VideoFrame.colorSpace` has none of its four fields (Firefox). Chromium reports `fullRange` for decoded video, and names only six transfers (HDR's among them): a null transfer there is an SDR one such as bt470bg, and is processed | Off · the browser does not say whether this video is HDR |
+| No WebGPU | no `navigator.gpu`, no adapter or no device | Off · no WebGPU |
+| No canvas format | a WebGPU canvas takes neither `rgba16float` nor the browser's preferred format | Off · this browser cannot show the processed picture |
+| Non-square pixels | the frame's display size differs from its coded visible size | Off · this video's pixels are not square |
+| The video element itself in full screen | `document.fullscreenElement === video` (nothing can be drawn over it) | Off · the site shows the video alone in full screen |
+| GPU device lost | `device.lost` | Off · the GPU stopped; reload the page to try again |
+| An error the GPU reports while drawing | the device's `uncapturederror` event | Off · not enough GPU memory, or Off · the GPU could not run it |
+
+While the video plays these are checked at each frame and the canvas is hidden, with the reason
+in the popup, as long as they hold:
+
+| Case | Detected by | Popup |
+|---|---|---|
+| The browser's own controls | `video.controls` | Off · the browser's own video controls would be covered |
+| The browser's own subtitles | a text track with `mode === 'showing'` | Off · the browser's subtitles would be covered |
+| A turned, mirrored or skewed video | the element's own `transform` (other than moving and enlarging) or `rotate` | Off · the site turns or mirrors the video |
+| Picture-in-picture | `document.pictureInPictureElement === video` | Off · the video plays in picture-in-picture |
+
+A transform on an ancestor applies to the canvas too (it sits next to the video), so it needs no
+case. A video that becomes protected after it started is hidden at its next frame. With no
+stage chosen nothing is drawn either.
+
+Each stage is made inside WebGPU error scopes (out of memory, then validation): a stage that
+fails to be made or timed is off with its reason (Off · not enough GPU memory, Off · the GPU
+could not run it) and the others still run. That holds for the chain that runs too: when it
+cannot be made, the stage that failed (or the last one) gets a failure stored like a failed
+timing and the chain is made again without it. A lost device keeps its own reason. Each draw
+has its own error scopes, so an error a draw makes while a build's scopes are open is the
+draw's: it stops drawing like an uncaught error and is never stored against a stage. When the extension is disabled, removed or
+reloaded the page's copy notices (`chrome.runtime.id` gone) at its next frame or within 1 s,
+and removes its canvas and listeners.
+
+## The overlay
+
+A `<canvas class="luxacris-processing">` is inserted right after the video, with
+`pointer-events: none`, the video's `z-index`, and the position and size of the part of the
+picture that is visible: `logic.fit` follows `object-fit` and `object-position`, so letterbox
+bars and cropping stay the site's own. It is snapped to device pixels and re-placed on scroll,
+resize, full-screen changes, every frame, a change of the video's or its parent's box
+(`ResizeObserver`) and the 1 s scan, so a paused video's canvas follows the layout too. A site
+that puts a container in full screen keeps the canvas, since it sits next to the video inside
+it.
+
+A new size, a new source (`loadstart`, `emptied`, `loadeddata`) or new settings hide the canvas
+until the chain for them exists; nothing is drawn with a chain made for another size, bit depth
+or colour space (all three are part of the chain's key).
+
+Frames come from `requestVideoFrameCallback`; pause, seek and resize draw through
+`requestAnimationFrame`. Each draw imports the current frame (`importExternalTexture`, no copy
+by the page), encodes the chain and submits it. The canvas is `rgba16float` with
+`alphaMode: 'opaque'` where the browser takes it, else the browser's preferred 8-bit format
+(`navigator.gpu.getPreferredCanvasFormat()`; Firefox 159 takes only that, `bgra8unorm`); the
+format is tried once per device on a scratch canvas (`canvasFormat` in `content.js`), the chain is
+built for it, and the report names it (`canvas`).
+
+## The chain (`processing/chain.js`)
+
+With a plane stage chosen:
+
+1. **Unpack**: the browser's RGB picture to the planes the player's shaders work on: Y at full
+   size and Cb/Cr at half size (a 2×2 mean), in code units (8-bit limited range codes, scaled by
+   2^(bits − 8) for deeper video), with the matrix and range the frame reports
+   (`logic.colours`).
+2. **Plane stages**, in the player's order (`config.PIPELINE`): Restore, Deband, Double.
+3. **Pack**: the planes' change (final minus unpacked, chroma upsampled bilinearly) is added
+   back to the browser's own RGB picture, so the browser's chroma upsampling and conversion
+   stay as they were where nothing changed. After Double the picture is first enlarged 2×
+   (bilinear) and the doubled luma replaces that enlargement's luma.
+4. **Present**: a full-screen triangle samples the result (linear) for the visible part and
+   applies the levels (brightness, contrast, saturation, range expansion) in Y′CbCr.
+5. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
+   levels and the scaling, at the canvas's size in device pixels. The present pass then draws into
+   a 16-bit float picture of that size instead of the canvas, Sharpen reads it and writes a second
+   one (`stage.encode(pass, input, output, width, height)`; the two are made again when the size
+   changes), and a last pass copies the result to the canvas, clamped to 0..1. The values are the
+   picture's signal as the canvas gets it (SDR, as the player's for an SDR output).
+
+With no plane stage chosen, the present pass samples the imported frame directly. Timestamps,
+when the gate times the chain, are written by its first pass and its last.
+
+## The plugins' WGSL
+
+Each plugin's browser script is generated from the player's own generator, found through
+`luxacris.plugin_shaders.REGISTRY`, by a module that carries the plugin's licence:
+
+| Script | Generator | Licence | What runs |
+|---|---|---|---|
+| `processing/deband.js` | `luxacris/web_deband.py` | GPL-3.0-only | Deband, both presets, 8/10/12-bit |
+| `processing/restore.js` | `luxacris/web_restore.py` | Apache-2.0 | Restore, plain path, luma and chroma, translated pass by pass from the player's GLSL; up to 1920×1088 (else Off · above 1080p in the browser) |
+| `processing/double.js` | `luxacris/web_double.py` | Apache-2.0 | Double, the clean model's plain path, translated pass by pass from the player's GLSL |
+| `processing/sharpen.js` | `luxacris/web_sharpen.py` | Apache-2.0 | Sharpen, the player's OUTPUT pass for an SDR output, one module per strength, translated from the player's GLSL |
+
+**Restore, Double and Sharpen are translations.** Each pass the player's generator writes for mpv
+(`luxacris.rca.glsl.plan`, `luxacris.doubler.shader.plan`, `luxacris.sharpen.generate`: the text the
+player's shader file holds) is translated to one WGSL compute module by `luxacris/web_glsl.py`
+(Apache-2.0). It maps the small GLSL subset the generators emit (object-like and function-like
+`#define`s, one-line helpers, shared tiles, declarations, constructors, `?:` as `select`, swizzle
+updates one component at a time, fp16 packing, bit casts, barriers, `for`/`if`/`else` with a block
+or one simple statement; tables of literals go to module scope) and raises `Untranslatable` on: another
+preprocessor line or block construct (`while`, `switch`, `struct`); a one-statement body that is itself
+`if`, `for`, `else` or a loop (WGSL needs its braces, and a dangling `else` would change its `if`); a macro called with the wrong
+number of arguments or one that expands without end; GLSL left over after the mapping (a GLSL
+type, `gl_*` other than the invocation IDs, a texture access); a call to a function that is
+not a WGSL builtin with the GLSL meaning (`round` is not one: WGSL rounds halves to even), a type, a
+helper of the pass or one of the caller's glue names; a name nothing declares (so a new macro or
+function of the player's glue stops it); a name the translation or the caller's prelude reserves;
+a table of literals whose name the pass declares again. An object-like macro is applied in the whole
+pass, before its `#define` too. Only the glue is the browser's own, as mpv's
+is the player's: the planes are storage buffers in code units, the plane sizes and Restore's
+strength (the preset's SDR `rca_sigma`, the player's `PRESETS`) are uniforms, and the restored luma
+the chroma net reads is the luma output (in the player, the copy `RCA Y guide` saves). Each caller
+passes the exact glue names its prelude defines (Restore: `LOADPIX`, `STOREPIX` for luma, `LOADC`,
+`LOADY`, `STOREC` for chroma, and the feature maps `FA`, `FB`; Double: `LOADPIX`, `STOREPIX`, `FA`,
+`FB`; Sharpen: `LOADRAW`, `STORE`). Sharpen's glue is mpv's around an OUTPUT hook: its read of the
+hooked texture (`texelFetch` of `HOOKED_raw` times `HOOKED_mul`) is a read of the shown picture, its
+`imageStore` into `out_image` a store into the next picture, `HOOKED_size` a uniform; it keeps the
+player's fp16 rounding of what it stores (the pictures are 16-bit float, as mpv's). `web_sharpen`
+refuses a pass with a directive other than `HOOK`, `BIND`, `DESC` and `COMPUTE` (`WHEN`, `SAVE`,
+`WIDTH`, `HEIGHT`, `COMPONENTS` change when it runs, where it writes or its size; leading blanks
+included, as mpv reads them), a hook other than `OUTPUT` alone, another bound texture, a block other
+than one thread per pixel, a read of anything but the hooked texture or of another level than 0, an
+image access other than its store, or not exactly one `void hook()`, each read with the pass's
+macros expanded. `web_restore` also refuses a plan entry with keys other than `name`, `src` and `groups`
+(another workgroup shape, weights in buffers) or a grid other than the browser's dispatch
+(⌈⌈n / r⌉ / 8⌉ workgroups of 8×8 per plane side). The arithmetic is the player's, in 32-bit float;
+the planes stay 32-bit float, where mpv stores each hook's output as 16-bit float (decided for
+fidelity; fp16 planes would be faster on GPUs with double-rate fp16, unmeasured, and the "too slow"
+gate turns Restore off there rather than degrading it). When a Restore pass cannot be translated, `restore.js` has no passes
+and the reason, Restore is "Off · not available in the browser in this version" on every page, and
+`python -m luxacris.browser_shaders` names the pass and exits 1; nothing else stands in for it
+(`tests/test_no_silent_fallbacks.py`). The translation does not check the types of expressions or
+WGSL's operator grammar and uniform control flow: the browser compiles every pass in
+`tests/test_browser_processing_gpu.py`.
+
+What the routine tests detect when the player's Sharpen changes: its pass, a strength's parameters
+or its SDR thresholds (the checked-in script is stale), glue the browser's was not written for
+(Sharpen off, so stale too).
+
+What the routine tests detect when the player's Restore changes: a pass's text, the weights, the
+strengths, a new or removed pass (the checked-in script is stale); a plan entry the browser does not
+run (Restore off, so stale too); the player's glue around the passes, pinned in
+`tests/test_browser_shaders.py` (the loads and stores with their scale per bit depth and fp16
+rounding, the plane sizes, the strength, the chroma guide `RCA_GUIDE`), the `RCA Y guide` hook (a
+copy of the luma after the luma net, before the chroma net) and each hook's grid and workgroup
+size. A failure there says "review the browser glue": the prelude and `GLUE` in
+`luxacris/web_restore.py` are written for that text and are reviewed by hand.
+
+`python -m luxacris.browser_shaders` rewrites them (`--check` reports stale ones);
+`tests/test_browser_shaders.py` fails when a checked-in script differs from its generator or
+its header is not its licence, so a change to the player's Restore or Double GLSL, weights or
+strengths fails it until the scripts are generated again. The Deband script carries no comments beyond its header, and its
+names, in the script and in its generator, are short neutral tokens: the test fails on any
+other name not on its list of WebGPU, JavaScript and Python words. Matrix
+cores are not available to WebGPU, so Restore and Double run their plain paths.
+
+Double runs only while the page shows the video at more than 1.2× its size on both axes;
+otherwise its row says so. The players' threshold is 1.6× because Upscale takes
+the smaller enlargements there; the browser has no Upscale, so it keeps 1.2×
+(`luxacris/web_double.py`, `ACTIVATE`). The popup's own **Upscaling** select
+(Double on this site's page, or off) is a documented exception to the one Rescale switch: the
+player's Rescale chain (Upscale, Downscale, its chroma upscaler) does not exist in the browser, so
+the popup offers only what runs there, and says so under its select: Upscale, Downscale and the
+Rescale pipeline run in the desktop player. Chroma · detail, the desktop players' default, is one
+of them: on the page the browser upscales the chroma itself, and
+the popup names no chroma choice. YouTube in the player follows Rescale (its gear menu's
+Post-processing page, and the Rescale pipeline pages of the in-page menu: design 11.18). Double's feature maps need storage buffers of
+64 bytes per source pixel, so the device asks for the adapter's buffer limits; a video whose
+maps exceed the adapter's largest storage-buffer binding is "Off · this video is too large for
+Double on this GPU".
+
+## The per-machine gate
+
+Before a stage runs, the content script times the chain on a synthetic frame at the video's
+size (`LuxAcrisChain.time`: 4 warm-up frames, then the median of 24, by timestamp queries
+when the device has them, else submit-to-done wall time). Each chain prefix is timed: the
+stage with the earlier stages that run. Timings are kept in `chrome.storage.local` `gates`
+under the adapter (vendor, architecture, device, description), the browser and version, the
+size and the stage list, so a new GPU, driver-visible adapter
+or browser version measures again. An output stage (Sharpen) runs at the size shown, not the
+video's: the chain with it is timed drawn, on each side, at the larger of the screen's size and the
+visible picture's (the canvas's size; a page zoomed in can show it larger than the screen; a side
+at most 2 px past the screen's counts as the screen's), in device pixels, at most the device's
+largest texture. That size is part of its stage in the key
+(`sharpen:medium@3840x2160`); when it changes while an output stage is wanted (another screen, a
+zoom past the screen's size or back), the chain is built again for the new size, also when the gate
+had let nothing run: a size with no entry yet is timed first, and nothing is drawn while it is timed
+(with an entry, the chain in use draws until the new one is made). An entry is `{ms, at}` or, for a chain that could not be made
+or timed, `{fail, at}` with its reason (`at`: when, in ms since 1970). A failure or a timing too
+slow for the video is timed again after a day, any timing after 30 days; older entries are
+dropped and at most 200 are kept. **Time again** in the popup clears them all and the open
+pages time again at once.
+
+Timing first drops the chain that runs, so the chain being timed has its memory. One build
+(timing and making the chain) runs at a time: a change while one runs marks it dirty and a
+single build follows. The interval is not checked again while the video is being read again
+(`start()` after a new source, size or setting): its own build follows.
+
+A stage runs only if its chain fits the video's frame interval: the median `mediaTime` step
+of the presented frames, divided by the playback rate. Until three steps are known (a paused
+video) nothing counts as too slow. A stage that does not fit is off with "Off · too slow on
+this GPU (x ms per frame)". There is no fixed budget: each machine's own measurement decides.
+The interval is checked again after 4 and 13 frames and every 240 frames after, and measured
+again from scratch after a change of playback rate.
+
+## Tests
+
+- `node --test tests/extension.test.cjs`: the decisions (settings, fit, colours, the gate),
+  the content script over fake WebGPU (each guard case, the gate and its re-timing, error
+  scopes and GPU errors, one build at a time, Double's enlargement rule, Sharpen timed and keyed at
+  the screen's size or a larger visible picture's (a cropped one at the part shown), at most the
+  largest texture, timed again when that size changes (a zoom back after too slow too), and drawn at
+  the canvas's, the controls, subtitles, transform and
+  picture-in-picture cases, layout changes, unloading, turning off), the real chain over a fake
+  WebGPU device that records its passes (an output stage's pictures, the copy to the canvas, where
+  the timestamps go, the size the gate draws at), the registration, on-demand stage scripts, the
+  service worker and the popup.
+- `tests/test_browser_shaders.py` (routine): the scripts are current and correctly licensed;
+  Deband's names are neutral; Restore's script is the player's passes translated, in the player's
+  order; a change to the player's Restore GLSL, weights or strengths makes it stale; the player's
+  glue, guide hook and dispatch are pinned (above), and a clamped store, another chroma guide or
+  code scale, workgroup shape or grid, or a missing guide hook each fails. Sharpen's script is the
+  pass the player writes for an SDR output, translated, one per strength; a change to its pass,
+  parameters or thresholds makes it stale; glue or directives it was not written for keep it off
+  with the reason.
+- `tests/test_web_glsl.py` (routine): each construct of the translation, and a refusal for the
+  others, for unknown and reserved names and for a shadowed table of literals.
+- `tests/test_no_silent_fallbacks.py` (routine): a Restore or Sharpen pass that cannot be translated
+  leaves no passes and the reason in the script.
+- `tests/test_browser_processing_gpu.py` (integration): headless Chrome on the real GPU with a
+  throw-away profile (`tests/headless_browser.py`), the test page
+  `tests/data/browser/processing.html` and synthetic clips from 127.0.0.1; the chain on, the
+  letterbox kept, Double with Deband on an enlarged video (and off at its own size), Sharpen after
+  Deband and the levels (timed at the screen's size) and alone (the plain picture within a few
+  codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
+  the CPU (`_sharpen_model`), and the guard cases (Clear Key media keys, a second origin without
+  CORS, a PQ-tagged clip, no WebGPU). `scripts/test_impact.py` routes changes to the extension's
+  processing, its generators and the player's Restore, Double and Sharpen to it.
+- `tests/test_firefox_extension.py` (hidden desktop): a windowed Firefox with a throw-away profile on a
+  hidden Win32 desktop (headless Firefox has no GPU process, so no WebGPU); on the same test page an
+  SDR, a PQ and an HLG clip each stay off with the colours reason, with no canvas shown and
+  `bgra8unorm` as the canvas format. Only for this test, the GPU process's sandbox is off
+  (`security.sandbox.gpu.level` 0): with it, Firefox's GPU process does not start on that desktop.
+- A manual check, not part of the suite: the WGSL against mpv on the same frames, and the timings.
+
+## Limits
+
+- Chrome and Edge on Windows; Edge in a visible window was not measured.
+- Not in Firefox. Its `VideoFrame.colorSpace` is empty (SDR, PQ and HLG clips; checked on each run
+  by `tests/test_firefox_extension.py`), so HDR cannot be told apart and every video stays off
+  ("Colours not reported", above); the popup disables the switch with `PROCESSING_OFF` (`shared.js`).
+  Measured once by hand in Firefox 159.0.1 (2026-11-05, RX 9070 XT) before that rule: the chain and
+  its stages (Restore, Deband, the levels, Double) ran on the 8-bit canvas (12 frames at 30 fps,
+  letterbox kept), a BT.2020 SDR clip's colour space was empty too, and `adapter.info` was empty, so
+  Firefox's gate entries would be told apart only by the browser and its version, not by the GPU.
+- Cross-origin iframes run their own copy and are processed only when the user turned on
+  that frame's own site. While no frame reports a video, the page's report lists the hosts of
+  its frames from other sites of at least 320×180 (`embedded`), and the popup names the first:
+  `The video plays in a frame from <host>: it is processed only where processing is on for that site.`
+  A frame's copy reads its own site's settings (`location.origin`), and the popup edits the tab's site
+  (`tab.url`): on the embedding page the popup shows the frame's video but its rows do not change it, and
+  it offers no way to turn the frame's site on (the user opens that site in a tab).
+- The whole path was measured on 8-bit video; the stages alone also on 10-bit planes. 12-bit
+  video uses the same code with scaled code units, not measured.
+- On the test GPU (RX 9070 XT, Chrome) the chain costs 0.17–0.28 ms with Deband at 1920×1080, and
+  12.5 ms with Double from 1920×1080; with Restore 0.41–0.46 ms at 1280×720 and
+  0.87–0.92 ms at 1920×1080, computing in 32-bit float as the player's passes do. Sharpen adds
+  0.12 ms drawn at 1920×1080 and 0.18 ms at 3840×2160 (a 1080p video; the chain without stages
+  0.014 and 0.063 ms, with Sharpen 0.13 and 0.24 ms; median of five gate timings, 2026-11-07).
+- Sharpen in the browser offers the three strengths, not Auto: Auto reads the source's class, which
+  the page cannot know (the player's Auto gives streams Medium). It has no HDR amount (HDR video stays
+  off).
+- Sharpen's pass in the browser against the player's pass computed on the CPU (rings, a checker and
+  fine noise, 203×117, each strength): max 0.00049, mean 0.00008, under one fp16 step at 1.0; a
+  5 % larger amount would differ by 0.005–0.007. Its input is the picture as the browser shows it
+  (the browser's chroma upsampling, conversion and scaling), not mpv's: the two players' outputs
+  were not compared on the same frames.
+- Restore in the browser against the player's passes run as they are (the same GLSL in an
+  offscreen OpenGL context, the same planes; six frames, 640×360 to 1920×1080, 8- and 10-bit, both
+  presets): max 0.024 8-bit codes on luma and 0.018 on chroma, PSNR 108.9 dB or more; against the
+  planes mpv stores (16-bit float) max 0.12, mean 0.013–0.024.
+- Deband in the browser matches the player's Deband on 10-bit planes at 640×360 and 1920×1080
+  (coded and clean bands, and a scene of ramps and rings): mean ≤ 0.024, p99 ≤ 0.062, max ≤ 0.069
+  8-bit codes, which is the player's 16-bit float output plane.

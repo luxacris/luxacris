@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 The Lux Acris authors
+/* Picture processing on other sites: the decisions, with no browser API (tests/extension.test.cjs).
+   docs/dev/browser-processing.md is the design. */
+globalThis.LuxAcrisLogic = (() => {
+  // The plugin stages: the plane stages in the player's order (config.PIPELINE), then the output
+  // stages (OUTPUT), which work on the picture as shown, after the picture's levels.
+  const STAGES = ['restore', 'deband', 'double', 'sharpen'];
+  const OUTPUT = ['sharpen'];
+  const CHOICES = {
+    deband: {off: 'Off', compressed: 'Deband · compressed video', quality: 'Deband · detail-preserving'},
+    restore: {off: 'Off', compressed: 'Restore · compressed video', detail: 'Restore · detail-preserving'},
+    double: {off: 'Off', on: 'Double · learned'},
+    sharpen: {off: 'Off', low: 'Low', medium: 'Medium', high: 'High'},
+  };
+  const DEFAULTS = {on: false, deband: 'off', restore: 'off', double: 'off', sharpen: 'off',
+    brightness: 0, contrast: 100, saturation: 100, expand: false};
+  const LIMITS = {brightness: [-20, 20], contrast: [50, 150], saturation: [0, 200]};
+  const OFF = {
+    protected: 'Off · protected video',
+    'cross-origin': "Off · this site's video cannot be read",
+    hdr: 'Off · HDR video is not processed in the browser',
+    'colours-unknown': 'Off · the browser does not say whether this video is HDR',
+    'no-webgpu': 'Off · no WebGPU',
+    'no-canvas': 'Off · this browser cannot show the processed picture',
+    'device-lost': 'Off · the GPU stopped; reload the page to try again',
+    'video-fullscreen': 'Off · the site shows the video alone in full screen',
+    anamorphic: "Off · this video's pixels are not square",
+    'too-large': 'Off · above 1080p in the browser',
+    'not-translated': 'Off · not available in the browser in this version',
+    'double-too-large': 'Off · this video is too large for Double on this GPU',
+    'not-enlarged': 'Off · runs when the video is shown larger than 1.2× its size',
+    'not-loaded': 'Off · could not be loaded; reload the page to try again',
+    'gpu-memory': 'Off · not enough GPU memory',
+    'gpu-error': 'Off · the GPU could not run it',
+    untimed: 'Off · could not be timed on this GPU',
+    controls: "Off · the browser's own video controls would be covered",
+    captions: "Off · the browser's subtitles would be covered",
+    transformed: 'Off · the site turns or mirrors the video',
+    pip: 'Off · the video plays in picture-in-picture',
+    unsupported: 'Off · this video format is not processed',
+  };
+
+  function settings(sites, origin) {
+    const own = sites && typeof sites === 'object' ? sites[origin] : null;
+    const out = {...DEFAULTS};
+    if (!own || typeof own !== 'object') return out;
+    out.on = own.on === true;
+    for (const stage of STAGES) if (own[stage] in CHOICES[stage]) out[stage] = own[stage];
+    for (const [key, [lo, hi]] of Object.entries(LIMITS))
+      if (Number.isFinite(own[key])) out[key] = Math.min(hi, Math.max(lo, Math.round(own[key])));
+    out.expand = own.expand === true;
+    return out;
+  }
+  function levelsChosen(s) {
+    return s.brightness !== 0 || s.contrast !== 100 || s.saturation !== 100 || s.expand;
+  }
+  // The stages a site's settings ask for, in chain order: the plane stages, the levels, the output stages.
+  function wanted(s) {
+    const chosen = stage => s[stage] && s[stage] !== 'off';
+    return [...STAGES.filter(stage => !OUTPUT.includes(stage) && chosen(stage)), ...(levelsChosen(s) ? ['levels'] : []),
+      ...OUTPUT.filter(chosen)];
+  }
+
+  // A site we never process: YouTube plays in the desktop player instead.
+  function excluded(url) {
+    try {
+      const u = new URL(url);
+      if (!['http:', 'https:'].includes(u.protocol)) return 'page';
+      return /(^|\.)youtube\.com$|(^|\.)youtube-nocookie\.com$|^youtu\.be$/.test(u.hostname) ? 'youtube' : null;
+    } catch { return 'page'; }
+  }
+
+  // The video's colours as the browser decodes them: the luma weights and the code range of
+  // the planes the plane stages work on (the player's own code units: 8-bit codes for 8-bit video).
+  const MATRICES = {bt709: [0.2126, 0.0722], bt470bg: [0.299, 0.114], smpte170m: [0.299, 0.114],
+    'bt2020-ncl': [0.2627, 0.0593]};
+  function colours(space, bits) {
+    const [kr, kb] = MATRICES[space?.matrix] || MATRICES.bt709;
+    const s = 2 ** (bits - 8);
+    const full = space?.fullRange === true;
+    return {kr, kg: 1 - kr - kb, kb, yoff: full ? 0 : 16 * s, yscale: (full ? 255 : 219) * s,
+      coff: 128 * s, cscale: (full ? 255 : 224) * s};
+  }
+  function bits(format) {
+    const m = /P(10|12)/.exec(format || '');
+    return m ? Number(m[1]) : 8;
+  }
+  // Why a video is not processed, from what the page can see before reading a frame.
+  function precheck(video) {
+    if (video.mediaKeys) return 'protected';
+    return null;
+  }
+  // Why reading a frame failed: an exception from VideoFrame or importExternalTexture.
+  function readFailure(error, video) {
+    if (video?.mediaKeys) return 'protected';
+    if (error?.name === 'SecurityError') return 'cross-origin';
+    if (error?.name === 'OperationError' || error?.name === 'InvalidStateError') return 'protected';
+    return 'unsupported';
+  }
+  function hdr(space) {
+    return ['pq', 'hlg', 'smpte2084', 'arib-std-b67'].includes(space?.transfer);
+  }
+  // The browser reports nothing of a frame's colours (Firefox: all four fields null), so HDR cannot be told
+  // apart. Chromium reports fullRange for decoded video, and a transfer of its own six only (HDR's among them): its null
+  // transfer is an SDR one it does not name (bt470bg, smpte240m, BT.2020's), processed as before.
+  function coloursUnknown(space) {
+    return ['primaries', 'transfer', 'matrix', 'fullRange'].every(k => space?.[k] == null);
+  }
+
+  // Where the picture is drawn inside the video element (object-fit, object-position), in the
+  // element's coordinates: `box` is the content box {x, y, width, height}; returns the
+  // destination of the whole picture and the part of it that is visible.
+  function position(value, free) {
+    const v = String(value || '50%').trim();
+    if (v === 'left' || v === 'top') return 0;
+    if (v === 'right' || v === 'bottom') return free;
+    if (v === 'center') return free / 2;
+    if (v.endsWith('%')) return free * Number.parseFloat(v) / 100;
+    if (v.endsWith('px')) return Number.parseFloat(v);
+    return free / 2;
+  }
+  function fit(box, width, height, objectFit = 'contain', objectPosition = '50% 50%') {
+    if (!(width > 0 && height > 0 && box.width > 0 && box.height > 0)) return null;
+    let w = width, h = height;
+    const scale = {fill: null, contain: Math.min(box.width / width, box.height / height),
+      cover: Math.max(box.width / width, box.height / height), none: 1,
+      'scale-down': Math.min(1, box.width / width, box.height / height)}[objectFit];
+    if (scale === null) { w = box.width; h = box.height; }
+    else { const k = scale ?? Math.min(box.width / width, box.height / height); w = width * k; h = height * k; }
+    const [px, py] = String(objectPosition || '50% 50%').split(/\s+/);
+    const dest = {x: box.x + position(px, box.width - w), y: box.y + position(py ?? '50%', box.height - h),
+      width: w, height: h};
+    const x0 = Math.max(dest.x, box.x), y0 = Math.max(dest.y, box.y);
+    const x1 = Math.min(dest.x + w, box.x + box.width), y1 = Math.min(dest.y + h, box.y + box.height);
+    if (x1 - x0 < 1 || y1 - y0 < 1) return null;
+    const visible = {x: x0, y: y0, width: x1 - x0, height: y1 - y0};
+    // The visible part in the picture's own coordinates (0..1): what the canvas shows.
+    const uv = {x: (x0 - dest.x) / w, y: (y0 - dest.y) / h, width: (x1 - x0) / w, height: (y1 - y0) / h};
+    return {dest, visible, uv};
+  }
+  function contentBox(rect, style) {
+    const px = name => Number.parseFloat(style[name]) || 0;
+    const left = px('borderLeftWidth') + px('paddingLeft'), top = px('borderTopWidth') + px('paddingTop');
+    const right = px('borderRightWidth') + px('paddingRight'), bottom = px('borderBottomWidth') + px('paddingBottom');
+    return {x: rect.left + left, y: rect.top + top, width: Math.max(0, rect.width - left - right),
+      height: Math.max(0, rect.height - top - bottom)};
+  }
+
+  // The source's frame interval (ms) from the media times of presented frames, at the playback
+  // speed; null until enough frames were seen.
+  function interval(times, rate = 1) {
+    const d = [];
+    for (let i = 1; i < times.length; i++) {
+      const step = times[i] - times[i - 1];
+      if (step > 0 && step < 1) d.push(step);
+    }
+    if (d.length < 3) return null;
+    d.sort((a, b) => a - b);
+    return d[Math.floor(d.length / 2)] * 1000 / (rate > 0 ? rate : 1);
+  }
+  // The per-machine gate. `wanted`: stages in chain order; `timing(list)`: the measured ms per
+  // frame of the chain with those stages (undefined while not measured, null when it failed, a
+  // reason key when the last stage cannot run here); `ms`: the frame interval
+  // (null: unknown, as while paused before playback: nothing is too slow yet). A stage runs only
+  // when the chain with it and the earlier stages that run fits the interval.
+  function gate(wanted, timing, ms) {
+    const running = [], verdicts = {};
+    for (const stage of wanted) {
+      const t = timing([...running, stage]);
+      if (t === undefined) { verdicts[stage] = {state: 'measuring'}; continue; }
+      if (t === null || typeof t === 'string') { verdicts[stage] = {state: 'off', reason: t || 'unsupported'}; continue; }
+      if (ms !== null && t > ms) { verdicts[stage] = {state: 'off', reason: 'slow', ms: t}; continue; }
+      running.push(stage);
+      verdicts[stage] = {state: 'on', ms: t};
+    }
+    return {running, verdicts};
+  }
+  // A stored gate timing, as `gate`'s timing function returns it: the ms of a chain that ran,
+  // a failure's reason, or undefined when it must be timed again. A failure, and a timing too
+  // slow for the current interval `frameMs`, are timed again after a day (the GPU may have been
+  // busy or clocked down); any timing after 30 days. Older stores held bare numbers: timed again.
+  const DAY = 864e5;
+  function gateEntry(entry, now, frameMs) {
+    if (!entry || typeof entry !== 'object') return undefined;
+    const age = now - (Number(entry.at) || 0);
+    if (typeof entry.fail === 'string') return age < DAY ? entry.fail : undefined;
+    if (!(entry.ms > 0) || age > 30 * DAY) return undefined;
+    if (frameMs !== null && entry.ms > frameMs && age > DAY) return undefined;
+    return entry.ms;
+  }
+  // The stored timings without those past 30 days, at most `max` (the newest).
+  function pruneGates(gates, now, max = 200) {
+    const kept = Object.entries(gates || {}).filter(([, e]) => e && typeof e === 'object' && now - (Number(e.at) || 0) <= 30 * DAY);
+    kept.sort((a, b) => (Number(b[1].at) || 0) - (Number(a[1].at) || 0));
+    return Object.fromEntries(kept.slice(0, max));
+  }
+  // The reason for an error the GPU reported (a GPUError).
+  function gpuFailure(error) {
+    return error?.constructor?.name === 'GPUOutOfMemoryError' || /out of memory/i.test(error?.message || '')
+      ? 'gpu-memory' : 'gpu-error';
+  }
+  // Whether the element's own CSS transform turns, mirrors or skews its picture (a canvas next to
+  // it would not match); moving and enlarging are followed through its box.
+  function transformed(style) {
+    const t = style?.transform;
+    if (t && t !== 'none') {
+      const m = /^matrix\(([^)]*)\)$/.exec(t);
+      if (!m) return true;
+      const [a, b, c, d] = m[1].split(',').map(Number);
+      if (Math.abs(b) > 1e-6 || Math.abs(c) > 1e-6 || !(a > 0) || !(d > 0)) return true;
+    }
+    const rotate = style?.rotate;
+    if (rotate && rotate !== 'none' && Number.parseFloat(rotate) !== 0) return true;
+    const scale = style?.scale;
+    if (scale && scale !== 'none' && scale.trim().split(/\s+/).some(v => !(Number.parseFloat(v) > 0))) return true;
+    return false;
+  }
+  function slowText(ms) {
+    return `Off · too slow on this GPU (${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms per frame)`;
+  }
+  function verdictText(v) {
+    if (!v) return 'Off';
+    if (v.state === 'on') return 'On';
+    if (v.state === 'measuring') return 'Timing this GPU…';
+    if (v.reason === 'slow') return slowText(v.ms);
+    return OFF[v.reason] || 'Off';
+  }
+  // The gate's cache key: a new GPU, driver-visible adapter or browser version measures again.
+  function gateKey(adapter, browser, width, height, stages) {
+    const a = adapter || {};
+    return [a.vendor, a.architecture, a.device, a.description, browser, `${width}x${height}`, stages.join('+')]
+      .map(v => String(v ?? '')).join('|');
+  }
+
+  return {STAGES, OUTPUT, CHOICES, DEFAULTS, LIMITS, OFF, settings, levelsChosen, wanted, excluded,
+    colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
+    transformed, slowText, verdictText, gateKey};
+})();

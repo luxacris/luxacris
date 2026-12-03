@@ -1,0 +1,32 @@
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -76,6 +76,8 @@ struct osd_entry {
+     int scaled_id;
+     int failed_id;
+     struct pl_filter_config scaled_cfg;
++    // The change_id of the bitmaps tex holds (0: none)
++    int uploaded_id;
+ };
+ 
+ struct osd_state {
+@@ -383,6 +385,12 @@ static bool upload_overlay_tex(struct vo *vo, struct osd_entry *entry,
+                                const struct sub_bitmaps *item)
+ {
+     struct priv *p = vo->priv;
++    // The texture holds these bitmaps already: nothing to upload
++    if (entry->tex && entry->uploaded_id && entry->uploaded_id == item->change_id) {
++        MP_TRACE(vo, "OSD texture unchanged (%d): not uploaded again\n", item->change_id);
++        return true;
++    }
++    entry->uploaded_id = 0;
+     if (!entry->tex)
+         MP_TARRAY_POP(p->sub_tex, p->num_sub_tex, &entry->tex);
+     bool ok = pl_tex_recreate(p->gpu, &entry->tex, &(struct pl_tex_params) {
+@@ -412,6 +420,7 @@ static bool upload_overlay_tex(struct vo *vo, struct osd_entry *entry,
+         talloc_free(upload_params.priv);
+         return false;
+     }
++    entry->uploaded_id = item->change_id;
+     return true;
+ }
+ 

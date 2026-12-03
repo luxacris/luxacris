@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+/.venv
+/.tools
+.cache/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+*.log
+/node_modules
+/out/
+
+# Local drafts: never committed, never packed into the source zip
+/private/

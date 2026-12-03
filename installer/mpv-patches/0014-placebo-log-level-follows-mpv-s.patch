@@ -1,0 +1,40 @@
+--- a/video/out/placebo/utils.c
++++ b/video/out/placebo/utils.c
+@@ -71,3 +71,17 @@ void mppl_log_set_probing(pl_log log, bool probing)
+     params.log_cb = probing ? log_cb_probing : log_cb;
+     pl_log_update(log, &params);
+ }
++
++// libplacebo's level follows mpv's: it is set when the log is made, so a level
++// asked for later (a client's request_log_messages, msg-level) would otherwise
++// never reach libplacebo's messages
++void mppl_log_update_level(pl_log log)
++{
++    struct mp_log *mlog = log->params.log_priv;
++    enum pl_log_level level = determine_pl_log_level(mlog);
++    if (level == log->params.log_level)
++        return;
++    mp_msg(mlog, MSGL_V, "libplacebo's log level follows mpv's: %d -> %d\n",
++           (int)log->params.log_level, (int)level);
++    pl_log_level_update(log, level);
++}
+--- a/video/out/placebo/utils.h
++++ b/video/out/placebo/utils.h
+@@ -16,6 +16,7 @@
+ 
+ pl_log mppl_log_create(void *tactx, struct mp_log *log);
+ void mppl_log_set_probing(pl_log log, bool probing);
++void mppl_log_update_level(pl_log log);
+ 
+ static inline struct pl_rect2d mp_rect2d_to_pl(struct mp_rect rc)
+ {
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -1739,6 +1739,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+     pl_options pars = p->pars;
+     pl_gpu gpu = p->gpu;
+     update_options(vo);
++    mppl_log_update_level(p->pllog);
+ 
+     struct pl_render_params params = pars->params;
+     const struct gl_video_opts *opts = p->opts_cache->opts;

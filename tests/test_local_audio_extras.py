@@ -1,0 +1,670 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+"""WP-B (design 9.2): keep the receiver awake, release the exclusive device on pause, per-file delay, night mode."""
+import time
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLabel, QPushButton
+
+from luxacris.local_app import LocalPlayerWindow
+from luxacris.local_audio import (NIGHT_GRAPHS, RELEASED, ReceiverSetup, delay_osd, dump_receiver, load_receiver,
+                               night_filter, night_properties, receiver_arguments)
+from luxacris.local_audio_extras import AudioExtrasFeature
+from luxacris.local_library import Library
+from step_sliders import pick, slider_names
+from test_local_player import AUDIO, load, loadfile, make_window, media, no_display_probe  # noqa: F401
+
+K, M = Qt.Key, Qt.KeyboardModifier
+PCM = {'format': 'floatp', 'channel-count': 2, 'channels': 'stereo', 'samplerate': 48000}
+SPDIF = {'format': 'spdif-ac3', 'channel-count': 2, 'channels': 'stereo', 'samplerate': 48000}
+LOCAL_AID = 'file-local-options/aid'
+
+
+# ---------------------------------------------------------------- pure model
+
+def test_receiver_settings_round_trip_and_reject_unknown_values():
+    setup = ReceiverSetup(silence=True, wait_open=0.5, release_after=300, night='strong')
+    assert load_receiver(dump_receiver(setup)) == setup
+    # QSettings (INI) hands back strings.
+    assert load_receiver({'silence': 'true', 'wait_open': '1', 'release_paused': '30', 'night': 'light'}) == \
+        ReceiverSetup(True, 1.0, 30, 'light')
+    assert load_receiver({'silence': 'false', 'wait_open': '7', 'release_paused': 'x', 'night': 'loud'}) == \
+        ReceiverSetup()
+    assert load_receiver(None) == ReceiverSetup()
+
+
+def test_receiver_arguments_only_differ_from_mpv_defaults():
+    assert receiver_arguments(ReceiverSetup()) == []
+    assert receiver_arguments(ReceiverSetup(silence=True, wait_open=0.5, night='strong')) == [
+        '--audio-stream-silence=yes', '--audio-wait-open=0.5', '--ad-lavc-ac3drc=2', '--audio-normalize-downmix=yes']
+    assert night_properties('off') == {'ad-lavc-ac3drc': 0.0, 'audio-normalize-downmix': False}
+    assert night_properties('light') == {'ad-lavc-ac3drc': 1.0, 'audio-normalize-downmix': True}
+
+
+def test_night_filter_is_labelled_and_never_for_a_bitstream():
+    assert night_filter('off') == ''
+    assert night_filter('light') == f"@luxacris-night:lavfi=[{NIGHT_GRAPHS['light']}]"
+    assert night_filter('strong').startswith('@luxacris-night:lavfi=[dynaudnorm=')
+    assert night_filter('strong', bitstreaming=True) == ''
+    # Levels in dB (ffmpeg parses the suffix; verified against mpv 0.41).
+    assert 'threshold=-24dB' in NIGHT_GRAPHS['light'] and 'makeup=9dB' in NIGHT_GRAPHS['strong']
+
+
+def test_delay_osd_text():
+    assert delay_osd(0.02, 0.02) == 'Audio delay +40 ms (file +20 · device +20)'
+    assert delay_osd(0.12, 0.0) == 'Audio delay +120 ms'
+    assert delay_osd(0.12, 0.0, breakdown=True) == 'Audio delay +120 ms (file 0 · device +120)'
+    assert delay_osd(0.0, -0.05) == 'Audio delay -50 ms (file -50 · device 0)'
+    assert delay_osd(0.0, 0.0) == 'Audio delay 0 ms'
+
+
+# ---------------------------------------------------------------- window helpers
+
+def extras_of(window):
+    feature = window.audio_extras
+    assert isinstance(feature, AudioExtrasFeature)
+    return feature
+
+
+def pause(window, paused=True):
+    window._event({'event': 'property-change', 'name': 'pause', 'data': paused})
+
+
+def prop(window, name, data):
+    window._event({'event': 'property-change', 'name': name, 'data': data})
+
+
+def exclusive_window(tmp_path, monkeypatch, release='30', **settings):
+    monkeypatch.setattr(AudioExtrasFeature, 'RELEASE_UNIT_MS', 1)
+    monkeypatch.setattr(AudioExtrasFeature, 'RESTORE_MS', 5000)
+    values = {'audio/exclusive': 'true', 'audio/release_paused': release, **settings}
+    return make_window(tmp_path, monkeypatch, values)
+
+
+def until(condition, timeout=5.0):
+    """Whether ``condition()`` holds within ``timeout`` s, the event loop running: a short product timer can
+    run late on a loaded machine."""
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        QTest.qWait(10)
+    return condition()
+
+
+def released(window, fake, path):
+    load(window, fake, path)
+    prop(window, 'audio-params', PCM)
+    pause(window)
+    assert until(lambda: extras_of(window).released)
+    return extras_of(window)
+
+
+def unpaused(fake):
+    return [c for c in fake.calls if c in (('cycle', 'pause'), ('set_property', 'pause', False))]
+
+
+def countdown_ran(window):
+    """The pause's release countdown started and ran out, whatever it decided."""
+    timer = extras_of(window).release_timer
+    return timer.isActive() and until(lambda: not timer.isActive())
+
+
+# ---------------------------------------------------------------- keep receiver awake
+
+def test_keep_awake_starts_with_mpv_and_changes_live(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/silence': 'true', 'audio/wait_open': '1',
+                                                       'audio/night': 'light'})
+    try:
+        arguments = window.mpv_arguments()
+        for expected in ('--audio-stream-silence=yes', '--audio-wait-open=1', '--ad-lavc-ac3drc=1',
+                         '--audio-normalize-downmix=yes'):
+            assert expected in arguments, expected
+        assert arguments[-1] == '--ao=null'
+        # Without passthrough nothing can bitstream: night mode starts in the chain.
+        assert f"--af-pre={night_filter('light')}" in arguments and extras_of(window).night_on
+        window.set_audio_setup(passthrough=('ac3',))
+        assert not any(a.startswith('--af') for a in window.mpv_arguments())
+        window.set_audio_setup(passthrough=())
+        load(window, fake, files['Ep 1.mkv'])
+        fake.clear()
+        extras_of(window).set_receiver(silence=False)
+        assert fake.sets() == [('audio-stream-silence', False)] and fake.named('ao-reload')
+        assert window.settings.value('audio/silence') in (False, 'false')
+        fake.clear()
+        extras_of(window).set_receiver(wait_open=2.0)
+        assert fake.sets() == [('audio-wait-open', 2.0)] and fake.named('ao-reload')
+        fake.clear()
+        extras_of(window).set_receiver(wait_open=3.0)  # not offered: ignored
+        assert fake.calls == [] and extras_of(window).setup.wait_open == 2.0
+        assert extras_of(window).receiver_value() == 'Wait 2 s'
+    finally:
+        window.close()
+
+
+# ---------------------------------------------------------------- release on pause
+
+def test_release_after_pause_and_unpause_waits_for_the_device(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = exclusive_window(tmp_path, monkeypatch)
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        prop(window, 'audio-params', PCM)
+        fake.clear()
+        pause(window)
+        assert not fake.calls
+        assert until(lambda: fake.sets() == [(LOCAL_AID, 'no')]), fake.sets()
+        feature = extras_of(window)
+        assert feature.released
+        # mpv closes the output: the window sees aid no and no audio params.
+        prop(window, 'aid', False)
+        prop(window, 'audio-params', None)
+        prop(window, 'current-ao', None)
+        assert window.audio_status() == RELEASED
+        assert window.audio_status()[1] == 'Audio device released (paused)'
+        # The library keeps the track (intended_aid), not 'no'.
+        assert window._record_current().aid == 1
+        fake.clear()
+        window.key_action(K.Key_Space, M.NoModifier)()
+        assert fake.sets() == [(LOCAL_AID, 1)] and not unpaused(fake)
+        assert feature.restoring and not feature.released
+        prop(window, 'aid', 1)
+        assert not unpaused(fake)
+        prop(window, 'audio-params', PCM)  # the device is back
+        assert unpaused(fake) == [('set_property', 'pause', False)] and not feature.restoring
+        pause(window, False)
+        assert not feature.release_timer.isActive()
+    finally:
+        window.close()
+
+
+def test_every_unpause_path_restores_the_track_first(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = exclusive_window(tmp_path, monkeypatch)
+    try:
+        paths = {'space': lambda: window.key_action(K.Key_Space, M.NoModifier)(),
+                 'media play': lambda: window.key_action(K.Key_MediaPlay, M.NoModifier)(),
+                 'media toggle': lambda: window.key_action(K.Key_MediaTogglePlayPause, M.NoModifier)(),
+                 'play button': lambda: (window.play.setEnabled(True), window.play.click())}
+        for name, run in paths.items():
+            released(window, fake, files['Ep 1.mkv'])
+            fake.clear()
+            run()
+            assert fake.sets() == [(LOCAL_AID, 1)] and not unpaused(fake), name
+            prop(window, 'audio-params', PCM)
+            assert unpaused(fake) == [('set_property', 'pause', False)], name
+            pause(window, False)
+    finally:
+        window.close()
+
+
+def test_pausing_again_before_the_device_is_back_stays_paused(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = exclusive_window(tmp_path, monkeypatch)
+    try:
+        feature = released(window, fake, files['Ep 1.mkv'])
+        prop(window, 'audio-params', None)
+        for again in (lambda: window.key_action(K.Key_Space, M.NoModifier)(),
+                      lambda: window.key_action(K.Key_MediaPause, M.NoModifier)()):
+            fake.clear()
+            window.key_action(K.Key_K, M.NoModifier)()   # play: the device comes back first
+            assert feature.restoring
+            again()                                      # pause before it is back
+            assert not feature.restoring
+            prop(window, 'audio-params', PCM)            # the device is back: still paused
+            assert not unpaused(fake) and window.paused
+            # Still paused, so the device is released again later.
+            assert until(lambda: feature.released and fake.sets()[-1] == (LOCAL_AID, 'no')), fake.sets()
+            prop(window, 'audio-params', None)
+    finally:
+        window.close()
+
+
+def test_restore_gives_up_waiting_after_a_while(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = exclusive_window(tmp_path, monkeypatch)
+    monkeypatch.setattr(AudioExtrasFeature, 'RESTORE_MS', 20)
+    try:
+        released(window, fake, files['Ep 1.mkv'])
+        prop(window, 'audio-params', None)
+        fake.clear()
+        window.toggle_pause()
+        assert not unpaused(fake)
+        # a busy device never answers: play anyway (status says why)
+        assert until(lambda: unpaused(fake) == [('set_property', 'pause', False)]), unpaused(fake)
+    finally:
+        window.close()
+
+
+def test_unpause_by_a_path_that_does_not_ask_brings_the_sound_back(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = exclusive_window(tmp_path, monkeypatch)
+    try:
+        feature = released(window, fake, files['Ep 1.mkv'])
+        fake.clear()
+        window.unpause()  # e.g. another feature finishing its own deferred unpause
+        pause(window, False)
+        assert (LOCAL_AID, 1) in fake.sets() and not feature.released
+    finally:
+        window.close()
+
+
+def test_release_only_for_an_exclusive_device_with_a_video_track(tmp_path, monkeypatch, media):
+    folder, files = media
+    monkeypatch.setattr(AudioExtrasFeature, 'RELEASE_UNIT_MS', 1)
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/release_paused': '30'})
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        pause(window)
+        assert countdown_ran(window)
+        assert not extras_of(window).released and (LOCAL_AID, 'no') not in fake.sets()
+        pause(window, False)
+        window.set_audio_setup(passthrough=('ac3',))  # passthrough forces exclusive mode
+        audio_only = [t for t in window.media_tracks if t['type'] != 'video']
+        load(window, fake, files['Ep 2.mkv'], tracks=audio_only)
+        pause(window)
+        assert countdown_ran(window)
+        assert not extras_of(window).released  # aid no would end an audio-only file
+        pause(window, False)
+        load(window, fake, files['Ep 1.mkv'])
+        pause(window)
+        assert until(lambda: extras_of(window).released)
+    finally:
+        window.close()
+
+
+def test_close_or_open_another_file_while_released(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = exclusive_window(tmp_path, monkeypatch)
+    try:
+        feature = released(window, fake, files['Ep 1.mkv'])
+        window.toggle_pause()  # restoring
+        window.close_file()    # mpv drops file-local options with the file
+        assert not feature.released and not feature.restoring and window.home_visible()
+        assert not feature.release_timer.isActive() and not feature.restore_timer.isActive()
+        fake.clear()
+        prop(window, 'audio-params', PCM)
+        assert not unpaused(fake)
+        assert window.audio_status()[0] != RELEASED[0]
+
+        feature = released(window, fake, files['Ep 1.mkv'])
+        fake.clear()
+        window.open_path(files['Ep 2.mkv'])
+        assert not feature.released and LOCAL_AID not in dict(fake.sets())
+        assert loadfile(fake)[4]['pause'] == 'no'
+        # "Keep" while released takes the device back at once (still paused).
+        feature = released(window, fake, files['Ep 2.mkv'])
+        fake.clear()
+        feature.set_receiver(release_after=0)
+        assert fake.sets()[-1] == (LOCAL_AID, 1) and not feature.released and not unpaused(fake)
+
+        feature.set_receiver(release_after=30)
+        released(window, fake, files['Ep 1.mkv'])
+        window.toggle_pause()
+    finally:
+        window.close()  # closing while restoring: timers stop, nothing fires later
+    QTest.qWait(30)
+    assert not extras_of(window).restore_timer.isActive()
+
+
+# ---------------------------------------------------------------- per-file delay
+
+def delay_sections(window):
+    """The Audio delay page's section lines (the output's delay, this file's)."""
+    menu = window.settings_menu
+    menu.options('delay')
+    return [label.text() for label in menu.body.findChildren(QLabel)
+            if label.text().startswith(('This output', 'Last output', 'This file'))]
+
+
+def test_ctrl_keys_nudge_this_files_delay_remembered_with_the_file(tmp_path, monkeypatch, media):
+    folder, files = media
+    library = Library(tmp_path / 'library.json')
+    window, fake = make_window(tmp_path, monkeypatch, library=library)
+    try:
+        window.set_audio_delay(0.02)
+        load(window, fake, files['Ep 1.mkv'])
+        assert loadfile(fake)[4]['audio-delay'] == '0.02'
+        fake.clear()
+        window.key_action(K.Key_Equal, M.ControlModifier)()
+        window.key_action(K.Key_Equal, M.ControlModifier)()
+        assert fake.sets()[-1] == ('audio-delay', 0.04)
+        assert fake.calls[-1] == ('show-text', 'Audio delay +40 ms (file +20 · device +20)', 2000)
+        assert window.audio_delay() == 0.04 and window.device_audio_delay() == 0.02
+        # The Audio delay page shows both parts (before design 11.1 also two Advanced spins); the last
+        # output's until mpv reports the one open now.
+        assert delay_sections(window) == ['Last output · PCM · +20 ms', 'This file · +20 ms · Ctrl+− / Ctrl+=']
+        prop(window, 'current-ao', 'wasapi')
+        prop(window, 'audio-out-params', PCM)
+        assert delay_sections(window) == ['This output · PCM · +20 ms', 'This file · +20 ms · Ctrl+− / Ctrl+=']
+        window.position = 120.0
+        # Another file starts with the device delay only; the offset went to the library.
+        window.open_path(files['Ep 2.mkv'])
+        assert library.entry(files['Ep 1.mkv']).extras == {'audio_offset': 0.02}
+        assert loadfile(fake)[4]['audio-delay'] == '0.02' and window.file_audio_offset() == 0
+        load(window, fake, files['Ep 2.mkv'], open=False)
+        window.open_path(files['Ep 1.mkv'])
+        assert loadfile(fake)[4]['audio-delay'] == '0.04' and window.file_audio_offset() == 0.02
+        load(window, fake, files['Ep 1.mkv'], open=False)
+        # Reopening the file after a renderer restart keeps it.
+        window.open_source(resume=True)
+        assert loadfile(fake)[4]['audio-delay'] == '0.04'
+        load(window, fake, files['Ep 1.mkv'], open=False)
+        # The device delay changes under the file offset.
+        fake.clear()
+        window.set_audio_delay(0.1)
+        assert fake.sets() == [('audio-delay', 0.12)]
+        assert fake.calls[-1] == ('show-text', 'Audio delay +120 ms (file +20 · device +100) · PCM', 2000)
+        window.set_file_audio_delay(5)
+        assert window.file_audio_offset() == 2.0  # ±2 s
+        window.set_file_audio_delay(0)
+        window.close_file()
+        assert library.entry(files['Ep 1.mkv']).extras == {}
+        assert window.file_audio_offset() == 0 and delay_sections(window) == ['Last output · PCM · +100 ms']
+        # Without a file the keys (not reachable on the home page) would change the device.
+        window.nudge_audio_delay(10)
+        assert window.device_audio_delay() == 0.11
+    finally:
+        window.close()
+
+
+def test_delay_page_has_device_and_file_sections(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch)
+    menu = window.settings_menu
+    rows = lambda: {b.accessibleName(): b for b in menu.body.findChildren(QPushButton)}
+    try:
+        menu.options('delay')
+        assert 'File +10 ms' not in rows()  # no file: only the device
+        load(window, fake, files['Ep 1.mkv'])
+        menu.options('delay')
+        rows()['File +50 ms'].click()
+        assert window.file_audio_offset() == 0.05 and window.device_audio_delay() == 0
+        assert menu.page == 'delay' and menu.focusWidget().accessibleName() == 'File +50 ms'
+        rows()['+10 ms'].click()
+        assert window.device_audio_delay() == 0.01 and window.audio_delay() == 0.06
+        rows()['File reset'].click()
+        assert window.file_audio_offset() == 0 and window.device_audio_delay() == 0.01
+        sections = lambda: [label.text() for label in menu.body.findChildren(QLabel)]
+        assert not any(text.startswith('Motion') for text in sections())
+        monkeypatch.setattr(window, 'motion_lag', lambda: 0.0417)
+        menu.options('delay')
+        assert 'Motion · +42 ms, keeps the sound with the picture' in sections()
+    finally:
+        window.close()
+
+
+# ---------------------------------------------------------------- night mode
+
+def night_commands(fake):
+    return [c for c in fake.calls if c[0] == 'af']
+
+
+def test_night_mode_follows_the_bitstream_state(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch)
+    feature = extras_of(window)
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        prop(window, 'current-ao', 'wasapi')
+        prop(window, 'audio-out-params', PCM)
+        fake.clear()
+        feature.set_receiver(night='light')
+        assert night_commands(fake) == [('af', 'pre', night_filter('light'))]
+        assert ('ad-lavc-ac3drc', 1.0) in fake.sets() and ('audio-normalize-downmix', True) in fake.sets()
+        assert window.settings.value('audio/night') == 'light'
+        assert ('show-text', 'Night mode: Light', 2000) in fake.calls
+        fake.clear()
+        feature.set_receiver(night='strong')  # the label replaces the entry in place
+        assert night_commands(fake) == [('af', 'pre', night_filter('strong'))]
+        # Passthrough switched on while playing: the receiver gets the bitstream.
+        fake.clear()
+        prop(window, 'audio-out-params', None)  # reinit
+        assert night_commands(fake) == []
+        prop(window, 'audio-out-params', SPDIF)
+        assert night_commands(fake) == [('af', 'remove', '@luxacris-night')]
+        assert feature.night_value() == 'By your receiver (bitstreaming)'
+        fake.clear()
+        feature.set_receiver(night='light')  # chosen while bitstreaming: kept for PCM
+        assert night_commands(fake) == []
+        assert ('show-text', 'Night mode: Light · by your receiver (bitstreaming)', 2000) in fake.calls
+        prop(window, 'audio-out-params', PCM)  # passthrough off again
+        assert night_commands(fake) == [('af', 'pre', night_filter('light'))]
+        fake.clear()
+        feature.set_receiver(night='off')
+        assert night_commands(fake) == [('af', 'remove', '@luxacris-night')]
+        assert ('ad-lavc-ac3drc', 0.0) in fake.sets()
+    finally:
+        window.close()
+
+
+def test_night_filter_leaves_before_a_file_that_may_bitstream(tmp_path, monkeypatch, media):
+    folder, files = media
+    monkeypatch.setattr(LocalPlayerWindow, 'AUDIO_QUERY_MS', (1,))
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/night': 'light', 'audio/passthrough': 'ac3'})
+    feature = extras_of(window)
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        prop(window, 'audio-out-params', PCM)
+        assert feature.night_on
+        fake.clear()
+        window.open_path(files['Ep 2.mkv'])
+        commands = [c for c in fake.calls if c[0] in ('af', 'loadfile')]
+        assert commands[0] == ('af', 'remove', '@luxacris-night') and commands[1][0] == 'loadfile'
+        # The same output format as before is never re-sent: the feature asks.
+        load(window, fake, files['Ep 2.mkv'], open=False)
+        QTest.qWait(30)
+        fake.clear()
+        fake.reply(window, 'audio-out-params', PCM)
+        assert night_commands(fake) == [('af', 'pre', night_filter('light'))]
+        # Without passthrough nothing can bitstream: the filter stays across files.
+        window.set_audio_setup(passthrough=())
+        fake.clear()
+        window.open_path(files['Ep 1.mkv'])
+        assert night_commands(fake) == []
+    finally:
+        window.close()
+
+
+# ---------------------------------------------------------------- pages
+
+def test_output_page_and_feature_pages(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/exclusive': 'true'})
+    menu = window.settings_menu
+    names = lambda: [b.accessibleName() for b in menu.body.findChildren(QPushButton) if b.accessibleName()]
+    rows = lambda: {b.accessibleName(): b for b in menu.body.findChildren(QPushButton)}
+    feature = extras_of(window)
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        # One Audio block: the sound's rows, then the former Audio output page's.
+        menu.open_block('audio')
+        assert names()[1:4] == ['Track English · TrueHD', 'Night mode Off', 'ReplayGain Off']
+        assert slider_names(menu) == ['Maximum volume 100 %']      # a slider
+        assert names()[-3:] == ['Keep receiver awake Off', 'Release when paused Keep', 'Restart audio output']
+        # Night mode shapes the sound; Back returns to Audio, as from every moved page.
+        rows()['Night mode Off'].click()
+        assert menu.page == 'night'
+        QTest.keyClick(menu, K.Key_Left)
+        assert menu.page == 'audio'
+        rows()['Keep receiver awake Off'].click()
+        assert menu.page == 'receiver' and menu.TITLES['receiver'] == 'Keep receiver awake'
+        rows()['Keep receiver awake off'].click()
+        assert feature.setup.silence and menu.page == 'receiver'
+        assert menu.focusWidget().accessibleName() == 'Keep receiver awake on'
+        assert slider_names(menu) == ['Wait for the receiver Off']        # a slider
+        pick(menu, 'Wait for the receiver', '1 s')
+        assert feature.setup.wait_open == 1.0 and window.settings.value('audio/wait_open') in (1.0, '1.0', '1')
+        assert menu.status_note.text().startswith('Now: ')
+        QTest.keyClick(menu, K.Key_Left)
+        assert menu.page == 'audio' and 'Keep receiver awake On · wait 1 s' in names()
+        menu.options('release')
+        rows()['After 5 min'].click()
+        assert feature.setup.release_after == 300 and window.settings.value('audio/release_paused') in (300, '300')
+        assert not any('shared now' in n for n in names())
+        menu.options('night')
+        rows()['Strong'].click()
+        assert feature.setup.night == 'strong'
+        prop(window, 'current-ao', 'wasapi')     # the device Keep receiver awake reopened, its decoder, its output
+        prop(window, 'audio-params', SPDIF)
+        prop(window, 'audio-out-params', SPDIF)
+        menu.options('night')
+        texts = [label.text() for label in menu.body.findChildren(type(menu.status_note))]
+        assert any(t.startswith('By your receiver (bitstreaming)') for t in texts)
+        rows()['Off'].click()
+        assert feature.setup.night == 'off' and menu.page == 'night'
+    finally:
+        window.close()
+
+
+# ---------------------------------------------------------------- the device, release on pause and the night filter, more cases
+
+def test_media_play_twice_keeps_waiting_for_the_device(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = exclusive_window(tmp_path, monkeypatch)
+    try:
+        feature = released(window, fake, files['Ep 1.mkv'])
+        prop(window, 'audio-params', None)
+        fake.clear()
+        play = window.key_action(K.Key_MediaPlay, M.NoModifier)
+        play()
+        play()  # Play is not a toggle: the second press keeps waiting
+        assert feature.restoring and window.unpause_waiting and fake.sets() == [(LOCAL_AID, 1)]
+        prop(window, 'audio-params', PCM)
+        assert unpaused(fake) == [('set_property', 'pause', False)]
+    finally:
+        window.close()
+
+
+def test_any_pause_path_cancels_a_pending_restore(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = exclusive_window(tmp_path, monkeypatch)
+    try:
+        feature = released(window, fake, files['Ep 1.mkv'])
+        prop(window, 'audio-params', None)
+        window.toggle_pause()
+        assert feature.restoring
+        fake.clear()
+        window.request_pause()  # e.g. a feature or the media session pausing
+        assert not feature.restoring and not window.unpause_waiting
+        assert fake.sets() == [('pause', True)]
+        prop(window, 'audio-params', PCM)
+        assert not unpaused(fake)
+        assert feature.release_timer.isActive()  # released again after the pause time
+    finally:
+        window.close()
+
+
+def test_the_track_stays_selected_while_released(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = exclusive_window(tmp_path, monkeypatch)
+    try:
+        released(window, fake, files['Ep 1.mkv'])
+        prop(window, 'aid', False)  # what mpv reports while released
+        assert window.current_audio_track()['id'] == 1
+        assert [t['selected'] for t in window.audio_menu_tracks()] == [True, False, False]
+        window.settings_menu.main()
+        assert window.settings_menu.main_rows()[0][1] == 'English · TrueHD'
+        # A reload at the position keeps the track (not mpv's 'no').
+        fake.clear()
+        window.open_source(resume=True)
+        assert loadfile(fake)[4]['aid'] == '1'
+        released(window, fake, files['Ep 1.mkv'])
+        prop(window, 'aid', False)
+        fake.clear()
+        window.cycle_audio()  # A: the next track after the selected one
+        assert ('aid', 2) in fake.sets()
+    finally:
+        window.close()
+
+
+def test_release_is_rearmed_when_a_track_brings_the_device_back_or_it_turns_exclusive(tmp_path, monkeypatch, media):
+    folder, files = media
+    monkeypatch.setattr(AudioExtrasFeature, 'RELEASE_UNIT_MS', 1)
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/release_paused': '30'})
+    feature = extras_of(window)
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        pause(window)
+        assert countdown_ran(window)
+        assert not feature.released  # a shared device is kept
+        window.set_audio_setup(exclusive=True)  # turned exclusive during the pause
+        assert feature.release_timer.isActive()
+        assert until(lambda: feature.released)
+        # Passthrough changed while released reopens nothing (the restore at Play opens the new list)...
+        fake.clear()
+        window.set_audio_setup(passthrough=('ac3',))
+        assert fake.calls == [('set_property', 'audio-spdif', 'ac3')]
+        assert feature.released and not feature.release_timer.isActive()
+        # ...a track picked brings the device back, and it is released again after the pause time
+        window.select_audio(2)
+        assert ('aid', 2) in fake.sets()
+        prop(window, 'aid', 2)
+        assert not feature.released and feature.release_timer.isActive()
+        assert until(lambda: feature.released)
+    finally:
+        window.close()
+
+
+def test_cover_art_is_not_a_video_track(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = exclusive_window(tmp_path, monkeypatch)
+    try:
+        cover = [{**t, 'albumart': True, 'image': True} if t['type'] == 'video' else t for t in AUDIO]
+        load(window, fake, files['Ep 1.mkv'], tracks=cover)
+        pause(window)
+        assert countdown_ran(window)
+        assert not extras_of(window).released and (LOCAL_AID, 'no') not in fake.sets()
+    finally:
+        window.close()
+
+
+def test_night_filter_waits_for_this_files_pcm_output(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/night': 'light', 'audio/passthrough': 'ac3'})
+    feature = extras_of(window)
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        prop(window, 'audio-out-params', PCM)
+        assert feature.night_on
+        fake.clear()
+        window.open_path(files['Ep 2.mkv'])
+        assert night_commands(fake) == [('af', 'remove', '@luxacris-night')] and feature.bitstreaming is None
+        # The old file's output, still in flight: not this file's.
+        prop(window, 'audio-out-params', PCM)
+        assert night_commands(fake) == [('af', 'remove', '@luxacris-night')]
+        assert feature.night_value() == 'Light'  # unknown is not "by your receiver"
+        load(window, fake, files['Ep 2.mkv'], open=False)  # start-file
+        prop(window, 'audio-out-params', SPDIF)
+        assert night_commands(fake) == [('af', 'remove', '@luxacris-night')]
+        prop(window, 'audio-out-params', PCM)
+        assert night_commands(fake)[-1] == ('af', 'pre', night_filter('light'))
+    finally:
+        window.close()
+
+
+def test_night_filter_leaves_before_switching_to_a_passthrough_track(tmp_path, monkeypatch, media):
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/night': 'light', 'audio/passthrough': 'ac3'})
+    feature = extras_of(window)
+    try:
+        load(window, fake, files['Ep 1.mkv'])  # track 1: TrueHD, decoded
+        prop(window, 'current-ao', 'wasapi')
+        prop(window, 'audio-out-params', PCM)
+        assert feature.night_on
+        fake.clear()
+        window.select_audio(2)  # AC3: it will bitstream
+        order = [c[:2] if c[0] == 'af' else c for c in fake.calls if c[0] in ('af', 'set_property')]
+        assert order[:2] == [('af', 'remove'), ('set_property', 'aid', 2)]
+        assert not feature.night_on and feature.bitstreaming is None
+        fake.clear()
+        window.select_audio(1)  # back to TrueHD (not covered): stays out until its PCM output is seen
+        assert night_commands(fake) == []
+        prop(window, 'audio-out-params', PCM)       # while it opens: still the output before it
+        assert night_commands(fake) == []
+        prop(window, 'audio-params', PCM)
+        prop(window, 'audio-out-params', PCM)
+        assert night_commands(fake) == [('af', 'pre', night_filter('light'))]
+    finally:
+        window.close()

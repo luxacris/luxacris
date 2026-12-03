@@ -1,0 +1,182 @@
+# Privacy
+
+Lux Acris has no account, no server and no telemetry. It sends nothing about you, your PC or what
+you watch to the Lux Acris authors. Others receive only what the table below lists. There are no analytics, no
+crash reports and no advertising.
+
+The players use the network only for four things:
+
+1. **What you play.** When you open a web address, the player fetches it from that site.
+2. **Downloads you ask for.** yt-dlp and Deno are not included. The player downloads them from
+   GitHub only when you ask.
+3. **Keeping those downloads up to date.** Both installed players check GitHub once a week for a newer
+   yt-dlp, for the copy the player downloaded only. When an update of the player names a newer Deno,
+   a player downloads it half a minute after its next start, for the Deno the player downloaded only. One
+   switch turns both off.
+4. **New versions.** Once a day the installed players ask GitHub for the latest release of Lux
+   Acris and tell you when a newer one is out. They download and install nothing. A switch turns it
+   off.
+
+This page describes version 1.0.0. The details follow.
+
+## When the network is used
+
+| What | When | Who is contacted | What they receive |
+|---|---|---|---|
+| Playing a web address | When you open one: **Open URL…**, a link dropped on the window, or the **Lux Acris** switch on YouTube | The site and the servers it sends the player to | What any video player sends: the request, your IP address, request headers you set yourself, and cookies only if you turn on a sign-in (below) |
+| Pages of video sites | When you open a page rather than a stream or a file | The site, through yt-dlp | As above. yt-dlp is a separate program; the player runs it only for the page you opened |
+| Seek-bar previews on YouTube | While the video plays in the YouTube page | YouTube's image servers | The browser loads YouTube's own preview pictures, as YouTube's own player does |
+| **Download yt-dlp…** | When you choose it: in the local player under **Video ▸ Addresses ▸ yt-dlp**; in **Browser setup** while no yt-dlp is found | GitHub (yt-dlp's official releases) | A request for the latest release and its files. No video address and no account data |
+| **Check for updates**, **Update** | When you choose them, in the local player only (**Video ▸ Addresses ▸ yt-dlp**), for the copy the player downloaded | GitHub, as above | As above |
+| **Download Deno…** | When you choose it: in the local player on the same page; in **Browser setup** while no Deno is found | GitHub (Deno's official releases) | A request for the Deno release this version of the player names |
+| **Update Deno** | When you choose it, in the local player only, after an update of the player names a newer Deno | GitHub, as above | As above |
+| **Keep the downloaded yt-dlp and Deno up to date** | Both installed players: once a week for the yt-dlp the player downloaded, and half a minute after a start once an update of the player names a newer Deno, for the Deno the player downloaded. On by default; the switch is under **Browser setup ▸ More options** (in the local player, **Use updates** on the yt-dlp page is the same setting) | GitHub, as above | As above |
+| **Tell me about new versions** | Both installed players: at most once a day, half a minute after one starts, or when you turn the switch on in the local player. On by default; the switch is in the local player under **Video ▸ New versions** and under **Browser setup ▸ More options** (one setting for both players) | GitHub (the API of the Lux Acris repository, `api.github.com`) | A request for the latest release, with your IP address and a user agent that names the player's version (`LuxAcris/1.0.0`). No identifier, no settings and nothing about your PC. **Download** on the notice opens the release page in your browser |
+
+The downloads of yt-dlp and Deno send the user agent `LuxAcris-component-updater`, with no version,
+no identifier and nothing about your PC. Downloads are used only when they match the checksums their
+publishers sign or the player pins. Your own copies of yt-dlp and Deno are never changed.
+
+**Not contacted:**
+
+- **Installing new versions of the players.** The players only say that a new version is out (above);
+  they never download or install it. To update, install the new version yourself from the
+  [releases page](https://github.com/luxacris/luxacris/releases).
+- **mpv security updates.** The players have a switch for them (**Automatically install mpv security
+  updates**, under **Browser setup ▸ More options**), but this version has no update address, so the
+  switch is off and greyed, and nothing is contacted.
+- **The installer** downloads nothing.
+
+## What never uses the network
+
+- Your own files, folders, discs, playlists and subtitle files, and their seek-bar previews.
+- All picture processing: the plugins run on your graphics card.
+- **Preparing for this GPU** and **Fit to this GPU**: they measure your graphics card on your PC.
+- **Save diagnostics…**, the **Playback log** and the test pack: they write files on your PC and
+  send nothing.
+- The connection between the browser extension and the player. It is the browser's native
+  messaging and a named pipe for your Windows user only, with no network port.
+- Picture processing on other sites. The extension processes the video in the page, on your
+  graphics card, and sends nothing.
+
+## Sign-in and cookies
+
+Both sign-ins are off by default.
+
+- **The local player: Video ▸ Addresses ▸ Browser sign-in.** yt-dlp reads the cookies of the browser
+  you choose, on your PC, for the sites you list, and sends each listed site its own cookies, so the
+  site sees your account. For such a video, yt-dlp also sends matching cookies to the sites that
+  page redirects to or embeds. The player keeps and logs none of them.
+- **The browser player: Quality ▸ Use my browser sign-in**, in the gear menu over a YouTube
+  video. The extension reads that tab's youtube.com cookies and gives them to the player on your PC,
+  fresh with each video. They are kept in a file in your Windows temporary folder for yt-dlp, and
+  deleted when you turn the sign-in off or the player closes (after a crash, at its next start).
+  They are never logged.
+
+## The browser extension
+
+The extension asks for these permissions at install: native messaging (to talk to the player),
+storage (its settings), scripting, the active tab, and access to YouTube's pages (`youtube.com`,
+`www.youtube.com`, `m.youtube.com`). Cookies is an optional permission, for
+**Use my browser sign-in** alone: the extension holds it only after you allow **Browser sign-in** in
+its toolbar menu, and gives it back when you turn that off, or turn the sign-in off in every kind of
+window that had it on. It runs on YouTube pages. On another site it runs only after you turn on **Picture processing** for that site,
+which asks the browser for access to that site alone; you can take the access back at any time.
+
+The extension makes no network requests of its own, apart from the seek-bar preview pictures above.
+What it keeps stays in the browser on this PC, in the extension's own storage; it is not synced to
+your browser account, and removing the extension deletes it:
+
+- whether **Use my browser sign-in** is on (for normal and for InPrivate or incognito windows), and,
+  until the browser closes, the playback location and which tab plays in the player;
+- the sites where **Picture processing** is on now, each with its choices. Turning it off for a site,
+  or taking the site's access back in the browser, removes the site and its choices from the list,
+  so the list is no record of the sites you have visited;
+- how long each processing step took on your graphics card, so a step that is too slow stays off:
+  the graphics card's name, the browser, the video's size, the steps and the time, without the site.
+  At most 200 such timings, each for 30 days; **Time again** in the extension's window (its button in
+  the browser's toolbar) deletes them.
+
+The extension's controls on YouTube act only on your own clicks and keys: a script of the page
+cannot press them. The desktop player's volume follows the YouTube player's, and takes its mute
+when the switch is turned on; the page can change both. The icons the controls show must be loadable by the YouTube page, which displays them; the
+browser gives them an address that changes with each browser session, so a page cannot load them
+from a fixed address to test for the extension. YouTube can still see the extension's controls in
+its page while it runs there.
+
+The player accepts only checked YouTube addresses and a fixed set of playback controls and player
+settings from the extension: it cannot open your files or run other commands.
+
+## What stays on your PC
+
+| What | Where |
+|---|---|
+| Settings of both players | The registry, `HKCU\Software\LuxAcris` |
+| The local player's viewing history and resume positions, its seek-bar preview cache, and the notes it uses to put Windows HDR and the display's refresh rate back after a crash | `%LOCALAPPDATA%\LuxAcris\Local` |
+| Recent addresses (off by default) | The local player's settings, without sign-in names and passwords and without what follows `?` or `#`, except that a YouTube address (`youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be`) keeps its first `v`, `list` and `index`: a video alone is kept as `https://youtu.be/ID`, a video in a playlist as `https://<host>/watch?v=ID&list=LIST&index=N`, a playlist as `https://<host>/playlist?list=LIST` |
+| Logs | `%LOCALAPPDATA%\LuxAcris\Logs`: at most three files of 2 MB each per player (`local.log`, `youtube.log`), and the same for the browser player's log of its picture in the YouTube page (`overlay.log`: when it was shown, moved or hidden, where on the screen, and why). Web addresses in them are left out (a YouTube address keeps only its video ID), and so is a yt-dlp search with what it looked for; your user folder is written as `%USERPROFILE%`; file names stay, and a line for dropped frames can hold the file name of a program whose window came to the front just before them (`example.exe`). When a player cannot start or closes unexpectedly, its last error output goes to `startup-error.txt` (the browser player) or `startup-error-local.txt`, without file and folder names, web addresses, searches or your user name, as in Save diagnostics |
+| The GPU measurements | `%LOCALAPPDATA%\LuxAcris\gpu-fit.json` |
+| The yt-dlp and Deno the player downloaded, and the last check for a new version (when, and the latest version) | `%LOCALAPPDATA%\LuxAcris\Updates` |
+| Shader caches, copies of your own shaders that mpv loads, and the sign-in cookie file while it is in use | `%TEMP%\LuxAcris` |
+| Screenshots you take in the local player | `Pictures\Lux Acris`, or the folder you choose; each is named after its video (the file's name, a web video's title) and the time in it |
+| The test pack, when you run it | `Documents\Player test pack <date> <time>.zip` (below) |
+
+The browser player keeps its settings, but no addresses and no history; its log names a video only
+where mpv's or yt-dlp's messages name it (as the video ID, above). **Open URL…** in the local
+player reads the clipboard when it opens, to offer the address it holds; it keeps nothing of it
+unless you open it. **Clear viewing history…** on the local player's
+home page removes the history and resume positions, an older history it could not read, and the
+seek-bar preview cache. Uninstalling removes the
+`Updates` folder, which every copy of the players on your Windows account shares, a copy run from
+its own folder too (it downloads yt-dlp and Deno again when you ask). Uninstalling keeps your
+settings, history, logs and screenshots; delete the folders and the registry key above, and `%TEMP%\LuxAcris`, to remove them. The installer's own entries in the registry
+(the file types and folders the local player opens, the browser connection for Edge and Chrome, as you
+chose them in Setup) name the players' programs, nothing about you.
+
+**Shown by Windows.** While the local player has a video open, Windows' media controls show its title
+(a file's name, or a web video's title) in the volume and media flyout and **on the lock screen**, so
+someone at the locked PC can see what plays. The local player's taskbar jump list, **Continue
+watching**, lists the videos you watched last, as its home page does; Windows keeps the list in its
+own files for the taskbar. Neither has a switch: removing a video from **Continue watching** removes
+it from the jump list too.
+
+yt-dlp and Deno keep caches of their own (yt-dlp's by default under `%USERPROFILE%\.cache\yt-dlp`).
+
+## Diagnostics you send
+
+When you report a problem, you choose what to attach.
+
+- **Save diagnostics…** leaves out file and folder names, web addresses, searches and video IDs (yt-dlp's
+  messages keep the site's name, not the video's ID) and your user name. That holds for every part of it, mpv's recent warnings too: a
+  subtitle, an audio file, a playlist or a shader they name keeps only its type (`<file .srt>`), and
+  your own shaders are listed as `user shader 1`, `user shader 2`. The names of your displays,
+  graphics cards and audio devices stay. The video's title, its chapter's title and the site
+  **Browser sign-in** is used for are left out too. What can remain: the video's file name
+  without its extension where it stands alone (a short one such as `HDR` would otherwise blank
+  that word everywhere), a bare file name of a type the player does not know (`Our Wedding.xyz`)
+  and a track's own title. Its first lines say what it holds.
+- The **Playback log**'s **Copy** and **Save…** leave out web addresses and searches (a YouTube address keeps only
+  its video ID) and write your user folder as `%USERPROFILE%`. File names stay in it, and so does the file name of a program whose window came to the front just before dropped frames (Save diagnostics writes "another program" in its place).
+- **The test pack** (`luxacris-core.exe --test-pack`, [COMPATIBILITY.md](COMPATIBILITY.md#test-pack-another-pc))
+  checks your graphics card on clips it makes itself and writes a zip to send back: a summary, the
+  results, the diagnostics above, mpv's logs and the frames that came out wrong, from those clips. Like
+  Save diagnostics it holds no file or folder names, no web addresses, searches or video IDs and no user name. It stays on your PC until you
+  send it yourself.
+
+Read a file before you attach it to a public issue.
+
+## Other programs and sites
+
+yt-dlp, Deno, GitHub and the sites you watch follow their own privacy policies.
+
+- The browser player always runs yt-dlp with your own yt-dlp config files and plugins, if you have
+  any.
+- The local player ignores them unless you turn on **Use my yt-dlp config and plugins** (off by
+  default). Its **Extra arguments** pass yt-dlp options of your own.
+
+Your own yt-dlp settings and plugins may do more than the player asks. Follow the terms of each site
+whose videos you open.
+
+## Questions
+
+Open an [issue](https://github.com/luxacris/luxacris/issues) ([CONTRIBUTING.md](CONTRIBUTING.md)).

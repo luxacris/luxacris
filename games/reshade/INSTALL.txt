@@ -1,0 +1,49 @@
+Deband for ReShade {version} (build {build})
+
+Debanding for Direct3D 11 and 12 games, as a ReShade add-on. Single-player games only.
+
+Requirements
+  * Windows 10 or 11, 64-bit, and a 64-bit Direct3D 11 or 12 game.
+  * ReShade 6.8 or later "with full add-on support" (reshade.me). The plain ReShade build cannot
+    load add-ons.
+
+Install
+  1. Install ReShade with full add-on support for the game: pick the game's .exe and
+     "Microsoft DirectX 10/11/12". You need no effect packages for Deband.
+  2. Copy luxacris-deband.addon64 and luxacris-deband.dll into the folder where ReShade put its
+     DLL (dxgi.dll, d3d11.dll or d3d12.dll next to the game's .exe). Both files go together.
+     If ReShade.ini has an [ADDON] AddonPath, use that folder instead.
+  3. Start the game and press Home to open ReShade. The Add-ons tab lists Deband; expand it.
+
+Settings (saved in ReShade.ini, section [DEBAND])
+  Deband             on or off.
+  Detail-preserving  the default preset. Compressed video: stronger, for heavily banded skies.
+  Dither the output  on by default. On 8-bit output Deband needs it: without it the bands
+                     stay, so Deband turns itself off and says so. Dithering does not apply to
+                     scRGB output: there the checkbox is shown off and cannot be changed.
+  The status line says what Deband does: "On: 2560 x 1440, 10-bit HDR10, Detail-preserving." or
+  why it is off, for example a game on Vulkan or an output format Deband does not handle.
+  If luxacris-deband.dll is missing from the folder, Deband is listed and says it is off; the
+  reason is in ReShade.log. If ReShade offers add-ons no overlay, Deband shows no controls: the
+  settings are then in ReShade.ini and the status in ReShade.log.
+
+What it handles
+  8-bit SDR (R8G8B8A8, B8G8R8A8), 10-bit SDR and HDR10 (R10G10B10A2), and scRGB HDR
+  (R16G16B16A16 float). It runs on the finished frame, after the game's HUD and before ReShade's
+  own effects and overlay.
+
+Uninstall
+  Delete the two files. ReShade itself is removed with its own installer.
+
+Licences
+  Deband: GPL-3.0-only (LICENSE-GPL-3.0.txt).
+  Copyright 2026 The Lux Acris authors.
+  The dither texture inside luxacris-deband.dll: Apache-2.0 (LICENSE-Apache-2.0.txt, NOTICE.txt).
+  luxacris-deband.dll holds parts of ReShade's add-on headers (Copyright (C) 2021 Patrick Mours;
+  Copyright (C) 2014-2026 Omar Cornut): BSD-3-Clause OR MIT, the BSD-3-Clause terms in
+  ReShade-LICENSE.txt.
+
+Source
+  The source of both files is in the Lux Acris repository, https://github.com/luxacris/luxacris:
+  games/reshade/, luxacris/game_deband.py and luxacris/pmp_deband/, built by
+  scripts/build_reshade_addon.py.

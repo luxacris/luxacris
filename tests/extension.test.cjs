@@ -1,0 +1,4189 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 The Lux Acris authors
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const {JSDOM} = require('jsdom');
+const read = name => fs.readFileSync(`edge-extension/${name}`, 'utf8');
+const URL_A = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+const URL_B = 'https://www.youtube.com/watch?v=Ab3_dE5-gH7';
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('chapters mark boundaries, preview titles and seek without changing pause or speed',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:42,duration:100,paused:true,speed:1.5,
+    chapters:[{start:0,end:40,title:'Intro'},{start:40,end:100,title:'Main <topic>'}]});
+  p.el('connect').click();await settle();
+  const d=p.w.document,button=d.querySelector('.luxacris-chapter-button'),bar=d.querySelector('.luxacris-timeline');
+  assert.equal(button.hidden,false);assert.match(button.textContent,/Main <topic>/);
+  assert.equal(d.querySelectorAll('.luxacris-chapter-marker').length,1);
+  assert.equal(d.querySelector('.luxacris-chapter-marker').style.left,'40%');
+  bar.getBoundingClientRect=()=>({left:0,top:400,width:1000});
+  d.querySelector('#movie_player').getBoundingClientRect=()=>({left:0,width:1000,bottom:450});
+  bar.dispatchEvent(new p.w.MouseEvent('pointermove',{clientX:200,bubbles:true}));
+  assert.equal(d.querySelector('.luxacris-preview-chapter').textContent,'Intro');
+  assert.equal(d.querySelector('.luxacris-preview-time').textContent,'0:20');
+  button.click();
+  assert.equal(d.querySelector('.luxacris-menu').hidden,false);
+  assert.equal(button.getAttribute('aria-expanded'),'true');
+  assert.equal(d.activeElement.dataset.chapter,'40');
+  const before=p.calls.length;
+  d.querySelector('[data-chapter="0"]').click();await settle();
+  assert.equal(p.calls.slice(before).filter(m=>m.type==='seek').length,1);
+  assert.equal(p.calls.findLast(m=>m.type==='seek').value,0);
+  assert.equal(p.calls.slice(before).some(m=>['pause','speed'].includes(m.type)),false);
+  assert.equal(d.querySelector('.luxacris-menu').hidden,true);
+  assert.equal(d.activeElement,button);
+  button.click();button.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+  assert.equal(d.querySelector('.luxacris-menu').hidden,true);
+  p.el('back').click();await settle();
+  assert.equal(button.hidden,true);assert.equal(d.querySelectorAll('.luxacris-chapter-marker').length,0);
+  p.dom.window.close();
+});
+
+test('timestamp links seek current native video; modifiers, other videos and off mode stay native',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  const link=p.w.document.createElement('a');p.w.document.body.append(link);
+  const click=(href,options={})=>{
+    link.href=href;
+    const event=new p.w.MouseEvent('click',{bubbles:true,cancelable:true,...options});
+    // Prevent jsdom navigation after our capture handler has had its turn.
+    link.onclick=e=>e.preventDefault();
+    link.dispatchEvent(event);
+  };
+  let count=p.calls.filter(m=>m.type==='seek').length;
+  p.w.document.querySelector('.ytp-settings-button').click();
+  click(URL_A+'&t=1m15s');await settle();
+  assert.equal(p.w.document.querySelector('.luxacris-menu').hidden,true);
+  assert.equal(p.calls.findLast(m=>m.type==='seek').value,75);
+  assert.equal(p.calls.filter(m=>m.type==='seek').length,++count);
+  for(const [href,options] of [[URL_A+'&t=20s',{ctrlKey:true}],[URL_B+'&t=20s',{}],[URL_A,{}],[URL_A+'&t=bad',{}]]) click(href,options);
+  await settle();assert.equal(p.calls.filter(m=>m.type==='seek').length,count);
+  p.el('back').click();await settle();click(URL_A+'&t=20s');await settle();
+  assert.equal(p.calls.filter(m=>m.type==='seek').length,count);
+  p.dom.window.close();
+});
+
+test('chapter UI is removed on navigation and absent for videos without chapters',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  assert.equal(p.w.document.querySelector('.luxacris-chapter-button').hidden,true);
+  p.el('back').click();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:42,duration:100,
+    chapters:[{start:0,end:100,title:'Old chapter'}]});
+  p.el('connect').click();await settle();p.w.document.querySelector('.luxacris-chapter-button').click();
+  p.w.history.pushState({},'',URL_B);
+  p.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7',position:0,duration:100,chapters:[]});
+  await p.tick();await settle();
+  assert.equal(p.w.document.querySelector('.luxacris-chapter-button').hidden,true);
+  assert.equal(p.w.document.querySelector('.luxacris-menu').hidden,true);
+  p.dom.window.close();
+});
+
+function hostPermitted(host) {
+  return JSON.parse(read('manifest.json')).host_permissions.some(pattern=>{
+    const allowed=new URL(pattern.replace('*.','wildcard.')).hostname;
+    return allowed.startsWith('wildcard.') ? host.endsWith(allowed.slice(8)) || host===allowed.slice(9) : host===allowed;
+  });
+}
+
+// The background scripts Firefox's manifest loads before background.js: the ones its importScripts line names
+// (scripts/build_firefox_extension.py reads the same line).
+function backgroundScripts() {
+  const line=/importScripts\(([^)]*)\)/.exec(read('background.js'));
+  return [...line[1].matchAll(/"([^"]+)"/g)].map(m=>m[1]);
+}
+// Runs background.js as Chrome does (a service worker: importScripts) or as Firefox does (its manifest's
+// background scripts in order, no importScripts, a moz-extension address).
+function runBackground(context, firefox) {
+  if(firefox) for(const name of backgroundScripts()) vm.runInContext(read(name),context);
+  else context.importScripts = (...names) => names.forEach(name => vm.runInContext(read(name),context));
+  vm.runInContext(read('background.js'),context);
+}
+
+function background(options={}) {
+  const storage = {}, local = {};
+  const messages = [];
+  let jar = [];
+  const released = [];
+  let listener, nativeListener;
+  let response = {ok:true,protocol:7,loaded:true,video:'aqz-KE-bpKQ',position:42,speed:1.5};
+  let focused=true,tabActive=true,disconnects=0;
+  const cookieQueries=[];
+  // The optional cookies permission, given unless a test takes it back.
+  const apis=new Set(['cookies']), removed=[];
+  let onRemoved=null,onInstalled=null;
+  const chrome = {
+    permissions:{contains:async q=>(q.permissions||[]).every(p=>apis.has(p)),
+      remove:async q=>{removed.push(...q.permissions);q.permissions.forEach(p=>apis.delete(p));return true;},
+      onAdded:{addListener(){}},onRemoved:{addListener(fn){onRemoved=fn;}}},
+    storage:{session:{get:async()=>({...storage}),set:async obj=>Object.assign(storage,obj),remove:async keys=>{
+      for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];
+    }},local:{get:async()=>({...local}),set:async obj=>Object.assign(local,obj)}},
+    cookies:{getAllCookieStores:async()=>[{id:'0',tabIds:[2]},{id:'1',tabIds:[1]}],
+      // Like Chrome: only cookies whose domain the manifest grants host permission for.
+      getAll:async query=>{
+        // Firefox with first-party isolation: the first party must be named.
+        if(options.firstParty && query.firstPartyDomain===undefined)
+          throw new Error("First-Party Isolation is enabled, but the required 'firstPartyDomain' attribute was not set.");
+        cookieQueries.push(query);
+        return jar.filter(c=>c.storeId===query.storeId && hostPermitted(c.domain.replace(/^\./,'')));
+      }},
+    tabs:{get:async()=>({active:tabActive,windowId:1,url:URL_A}),sendMessage:async(id,msg)=>released.push([id,msg]),onRemoved:{addListener(){}}},
+    windows:{get:async()=>({focused,state:'normal'})},
+    runtime:{...(options.firefox?{getURL:path=>'moz-extension://uuid/'+path}:{}),
+      onMessage:{addListener(fn){listener=fn}},onInstalled:{addListener(fn){onInstalled=fn;}},connectNative(){return {
+      onMessage:{addListener(fn){nativeListener=fn}},onDisconnect:{addListener(){}},
+      disconnect(){disconnects++;},
+      postMessage(msg){messages.push(msg);queueMicrotask(()=>nativeListener({...response,requestId:msg.requestId}))}
+    }}}
+  };
+  const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto')});
+  runBackground(context, options.firefox);
+  return {storage,local,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
+    installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response={protocol:7,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
+    send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve))};
+}
+
+test('the seek preview loads storyboard sheets from YouTube\'s image host over HTTPS only',()=>{
+  const context=vm.createContext({URL});
+  vm.runInContext(read('shared.js'),context);
+  const ok=context.LuxAcris.storyboardUrl;
+  for(const url of ['https://i.ytimg.com/sb/abc/0.jpg','https://i9.ytimg.com/sb/x/M0.jpg','https://ytimg.com/x.jpg',
+    'https://i.ytimg.com:443/x.jpg']) assert.equal(ok(url),true,url);
+  for(const url of ['http://i.ytimg.com/x.jpg','https://u@i.ytimg.com/x.jpg','https://u:p@i.ytimg.com/x.jpg',
+    'https://i.ytimg.com:8443/x.jpg','https://evilytimg.com/x.jpg','https://i.ytimg.com.evil.test/x.jpg',
+    'https://ytimg.com@evil.test/x.jpg','https://i.ytimg.com/'+'a'.repeat(2048),'javascript:alert(1)','data:image/png,x',
+    'not a url',null]) assert.equal(ok(url),false,String(url));
+  assert.match(read('seek-preview.js'),/if\(url && LuxAcris\.storyboardUrl\(url\)\)/);
+});
+
+test('worker validates sender and URL before reaching the native host',async()=>{
+  const b=background();
+  assert.equal((await b.send({type:'connect',url:URL_A},1,'https://evil.test')).ok,false);
+  assert.equal((await b.send({type:'connect',url:URL_B})).ok,false);
+  assert.equal((await b.send({type:'connect',url:URL_A},1,URL_A,1)).ok,false);
+  assert.equal(b.messages.length,0);
+});
+
+for(const firefox of [false,true]) test(`a video opened in the same page is the tab's, though the sender keeps the first address (${firefox?'Firefox':'Chromium'})`,async()=>{
+  // Both browsers: sender.url stays the address the page had first (URL_A) after YouTube's own
+  // navigation to URL_B (history.pushState); the tab has the current one.
+  const b=background({firefox});
+  const moved=msg=>b.send(msg,1,URL_A,0,{url:URL_B});
+  b.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7'});
+  assert.equal((await moved({type:'connect',url:URL_B,position:0,speed:1})).ok,true);
+  assert.equal(b.messages.at(-1).action,'open');
+  assert.equal(b.messages.at(-1).url,URL_B);
+  assert.equal(b.storage.ownerVideo,'Ab3_dE5-gH7');
+  assert.equal((await moved({type:'pause',video:'Ab3_dE5-gH7',value:true})).ok,true);
+  assert.equal(b.messages.at(-1).action,'pause');
+  // The video the page has left is not this tab's any more.
+  const sent=b.messages.length;
+  assert.equal((await moved({type:'connect',url:URL_A})).ok,false);
+  assert.equal((await moved({type:'pause',video:'aqz-KE-bpKQ',value:true})).ok,false);
+  assert.equal(b.messages.length,sent);
+  // Only the top frame takes its tab's address, and a tab no longer on YouTube controls nothing.
+  assert.equal((await b.send({type:'connect',url:URL_B},1,URL_A,1,{url:URL_B})).ok,false);
+  assert.equal((await b.send({type:'connect',url:URL_A},1,URL_A,0,{url:'https://evil.test/watch?v=aqz-KE-bpKQ'})).ok,false);
+  assert.equal(b.messages.length,sent);
+  // The owner tab, gone to another site: its sender still names YouTube, its tab does not.
+  const left=msg=>b.send(msg,1,URL_A,0,{url:'https://evil.test/'});
+  for(const type of ['session','status','disconnect']){
+    const reply=await left({type,video:'Ab3_dE5-gH7'});
+    assert.equal(reply.ok,false,type);
+    assert.match(reply.error,/^Only a YouTube tab/,type);
+  }
+  assert.equal(b.messages.length,sent);
+  // A frame other than the top one never takes its tab's address.
+  assert.equal((await b.send({type:'pause',video:'Ab3_dE5-gH7',value:true},1,URL_A,1,{url:URL_B})).ok,false);
+  assert.equal(b.messages.length,sent);
+});
+
+test('only one tab owns playback; failed handoff preserves its owner',async()=>{
+  const b=background();
+  assert.equal((await b.send({type:'connect',url:URL_A,position:42,speed:1.5})).ok,true);
+  assert.equal(b.storage.ownerTab,1);
+  assert.equal((await b.send({type:'pause',video:'aqz-KE-bpKQ',value:true},2)).released,true);
+  b.setResponse({ok:false,error:'missing host'});
+  await b.send({type:'connect',url:URL_B},2,URL_B);
+  assert.equal(b.storage.ownerTab,1);
+  b.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7'});
+  await b.send({type:'connect',url:URL_B},2,URL_B);
+  assert.equal(b.storage.ownerTab,2);
+  assert.equal(b.released[0][0],1);
+});
+
+test('return to browser pauses native playback and clears ownership',async()=>{
+  const b=background();
+  await b.send({type:'connect',url:URL_A});
+  const state=await b.send({type:'disconnect'});
+  assert.equal(state.position,42);
+  assert.equal(b.storage.ownerTab,undefined);
+  assert.equal(b.messages.at(-1).action,'release');
+  assert.equal(b.messages.at(-1).video,'aqz-KE-bpKQ');
+  assert.equal(b.disconnects(),1);
+});
+
+function page(url=URL_A, options={}) {
+  const dom=new JSDOM(`<html><body><div id="movie_player"><video class="html5-main-video"></video><div class="ytp-right-controls"><button class="ytp-settings-button">Settings</button></div><button class="ytp-play-button">Play</button><div class="ytp-mute-button"><button class="ytp-volume-icon ytp-button"><svg></svg></button></div><div class="ytp-chrome-bottom"><div class="ytp-left-controls"><span class="ytp-time-display"><span class="ytp-time-current">0:03</span> / <span class="ytp-time-duration">0:20</span></span></div><div class="ytp-progress-bar-container"><div class="ytp-progress-bar"><div class="ytp-play-progress"></div></div></div></div><div class="ytp-settings-menu"><div class="ytp-panel-menu">${['Subtitles','Playback speed','Quality'].map(t=>'<div aria-haspopup="true" class="ytp-menuitem">'+t+'</div>').join('')}</div></div></div><button id="like">Like</button></body></html>`,{url,runScripts:'outside-only'});
+  const w=dom.window;
+  const calls=[];
+  let tick,playing=true,sendHook=null,sessionActive=false,listener;
+  const video=w.document.querySelector('video');
+  Object.defineProperty(video,'paused',{get:()=>!playing});
+  Object.defineProperty(video,'readyState',{value:1,configurable:true});
+  Object.defineProperty(video,'duration',{value:100,configurable:true});
+  video.pause=()=>{playing=false;};
+  video.play=async()=>{playing=true;};
+  video.currentTime=42;
+  video.playbackRate=1.5;
+  // The current host reports artifact removal (older ones omit it; see the Artifact removal row test).
+  let response={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1.5,
+    picture:{artifacts:false}};
+  w.setInterval=fn=>{tick=fn;return 1;};
+  w.clearInterval=()=>{};
+  w.chrome={runtime:{getURL:path=>(options.firefox?'moz-extension':'chrome-extension')+'://test/'+path,sendMessage:async msg=>{
+    calls.push(msg);
+    return sendHook ? sendHook(msg) : msg.type==='session'?{ok:true,active:sessionActive}:{...response};
+  },onMessage:{addListener(fn){listener=fn;}}}};
+  w.eval(read('shared.js'));
+  // jsdom's events are never isTrusted: here the user's are those a test does not mark as the
+  // page's own (`fromPage`), as a real browser tells them apart.
+  const pageEvents=new WeakSet();
+  const browserTrusted=w.LuxAcris.trusted;
+  w.LuxAcris.trusted=event=>!pageEvents.has(event);
+  w.eval(read('seek-preview.js'));
+  w.eval(read('player-controls.js'));
+  w.eval(read('overlay.js'));
+  options.before?.(w);
+  w.eval(read('content.js'));
+  return {w,video,calls,dom,tick:()=>tick(),playing:()=>playing,browserTrusted,
+    fromPage:event=>{pageEvents.add(event);return event;},
+    el:id=>w.document.querySelector(({connect:'.luxacris-toggle',back:'.luxacris-toggle',note:'.luxacris-note'})[id]),
+    setResponse:r=>response=r,setHook:fn=>sendHook=fn,setSessionActive:v=>sessionActive=v,
+    deliver:msg=>listener(msg)};
+}
+
+test('handoff only pauses the browser (never mutes it), follows SPA navigation, and restores browser position',async()=>{
+  const p=page();
+  await settle();
+  p.el('connect').click(); await settle();
+  assert.equal(p.playing(),false);
+  assert.equal(p.video.muted,false);
+  assert.equal(p.calls.find(m=>m.type==='connect').position,42);
+  assert.equal(p.w.document.getElementById('like').textContent,'Like');
+  p.w.history.pushState({},'',URL_B);
+  p.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7',position:75,duration:100,speed:2,paused:false});
+  await p.tick(); await settle();
+  const opens=p.calls.filter(m=>m.type==='connect');
+  assert.equal(opens.length,2);
+  assert.equal(opens[1].position,0); // never carry the previous video's time
+  p.el('back').click(); await settle();
+  assert.equal(p.video.currentTime,75);
+  assert.equal(p.video.playbackRate,2);
+  assert.equal(p.video.muted,false);
+  assert.equal(p.playing(),true);
+  p.dom.window.close();
+});
+
+test('the player volume plays the page level: a page volume multiplies, mpv cubes its own',()=>{
+  const p=page();
+  try {
+    const playerVolume=p.w.LuxAcris.playerVolume;
+    for(const [page,player] of [[1,100],[.5,79],[.125,50],[.37,72],[0,0],[2,100],[-1,0],[NaN,0],[undefined,0]])
+      assert.equal(playerVolume(page),player,String(page));
+    for(let v=0;v<=1;v+=.01) assert.ok(Math.abs((playerVolume(v)/100)**3-v)<=.02,'within a step of the page level');
+  } finally {p.dom.window.close();}
+});
+
+test('the switch carries the main player volume and mute; a video that follows carries neither',async()=>{
+  const p=page();await settle();
+  try {
+    // A hover preview before the main player, muted with its own volume: never the one read.
+    const preview=p.w.document.createElement('video');preview.className='html5-main-video';
+    preview.volume=.1;preview.muted=true;p.w.document.body.prepend(preview);
+    p.video.volume=.37;p.video.muted=false;
+    p.el('connect').click();await settle();
+    const first=p.calls.find(m=>m.type==='connect');
+    assert.equal(first.volume,72);assert.equal(first.muted,false);
+    p.el('back').click();await settle();
+    p.video.muted=true;
+    p.el('connect').click();await settle();
+    assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).muted,true);
+    assert.equal(p.video.muted,true,'the page keeps its own mute');
+    p.w.history.pushState({},'',URL_B);
+    p.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7',position:0,duration:100,speed:1,paused:false});
+    await p.tick();await settle();
+    const opens=p.calls.filter(m=>m.type==='connect');
+    assert.equal(opens.length,3,'the next video follows');
+    const follow=opens[2];
+    assert.equal(follow.url,URL_B);
+    assert.equal('volume' in follow,false);assert.equal('muted' in follow,false);
+  } finally {p.dom.window.close();}
+});
+
+test('the worker passes the page sound to the host only when sent, within 0-100',async()=>{
+  const b=background();
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
+  await b.send({type:'connect',url:URL_A,position:0,speed:1,volume:42,muted:false});
+  let open=b.messages.filter(m=>m.action==='open').at(-1);
+  assert.equal(open.volume,42);assert.equal(open.muted,false);
+  await b.send({type:'connect',url:URL_A,position:0,speed:1});
+  open=b.messages.filter(m=>m.action==='open').at(-1);
+  assert.equal('volume' in open,false);assert.equal('muted' in open,false);
+  await b.send({type:'connect',url:URL_A,position:0,speed:1,volume:250,muted:'yes'});
+  open=b.messages.filter(m=>m.action==='open').at(-1);
+  assert.equal(open.volume,100);assert.equal('muted' in open,false);
+  await b.send({type:'connect',url:URL_A,position:0,speed:1,volume:'loud'});
+  assert.equal('volume' in b.messages.filter(m=>m.action==='open').at(-1),false);
+});
+
+test('failed connection restores browser audio and exposes a retry',async()=>{
+  const p=page(); await settle();
+  p.setResponse({ok:false,error:'Host missing'});
+  p.el('connect').click();await settle();
+  assert.equal(p.video.muted,false);
+  assert.equal(p.playing(),true);
+  assert.equal(p.el('connect').hidden,false);
+  assert.match(p.el('note').textContent,/Host missing/);
+  p.dom.window.close();
+});
+
+test('controls mount once through navigation and expose picture and location settings',async()=>{
+  const p=page('https://www.youtube.com/');await settle();
+  assert.equal(p.w.document.querySelectorAll('.luxacris-toggle').length,1);
+  p.w.history.pushState({},'',URL_A);await p.tick();
+  assert.equal(p.w.document.querySelectorAll('[data-luxacris]').length,0);
+  assert.equal(p.w.document.querySelectorAll('.luxacris-toggle').length,1);
+  p.dom.window.close();
+});
+
+
+test('YouTube play controls are forwarded',async()=>{
+  const p=page();await settle();
+  p.el('connect').click();await settle();
+  p.w.document.querySelector('.ytp-play-button').click();await settle();
+  assert.equal(p.calls.find(m=>m.type==='pause').value,true);
+  const mute=p.w.document.querySelector('.ytp-volume-icon');
+  assert.equal(mute.querySelectorAll('.luxacris-transport-icon').length,1);
+  assert.equal(p.w.document.querySelectorAll('.ytp-mute-button > .luxacris-transport-icon').length,0);
+  mute.click();await settle();
+  assert.equal(p.calls.find(m=>m.type==='mute').value,true);
+  assert.equal(p.w.document.getElementById('like').textContent,'Like');
+  p.dom.window.close();
+});
+
+test('switch exposes stable accessible on/off state and survives failed handoff',async()=>{
+  const p=page();await settle();
+  const toggle=p.el('connect');
+  assert.equal(toggle.getAttribute('role'),'switch');
+  assert.equal(toggle.getAttribute('aria-label'),'Play with Lux Acris');
+  assert.equal(toggle.getAttribute('aria-checked'),'false');
+  let bubbled=0;
+  p.w.document.addEventListener('keydown',()=>bubbled++);
+  const space=new p.w.KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true});
+  toggle.dispatchEvent(space);await settle();
+  assert.equal(bubbled,0); // YouTube must not also toggle browser playback.
+  assert.equal(space.defaultPrevented,true);
+  assert.equal(toggle.getAttribute('aria-checked'),'true'); // Space turns the switch itself
+  toggle.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:' ',repeat:true,bubbles:true,cancelable:true}));
+  await settle();
+  assert.equal(toggle.getAttribute('aria-checked'),'true'); // a held Space turns it once
+  assert.equal(p.calls.filter(m=>m.type==='disconnect').length,0);
+  let upBubbled=0;
+  p.w.document.addEventListener('keyup',()=>upBubbled++);
+  const up=new p.w.KeyboardEvent('keyup',{key:' ',bubbles:true,cancelable:true});
+  toggle.dispatchEvent(up);
+  assert.equal(up.defaultPrevented,true); // the browser never presses it again on the keyup
+  assert.equal(upBubbled,0);
+  const enter=new p.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true});
+  toggle.dispatchEvent(enter);
+  assert.equal(bubbled,0);
+  assert.equal(enter.defaultPrevented,true);       // pressed here: the browser would press a held Enter again
+  await settle();
+  assert.equal(toggle.disabled,false);
+  assert.equal(toggle.getAttribute('aria-checked'),'false');
+  p.setResponse({ok:false,error:'Host missing'});
+  toggle.click();await settle();
+  assert.equal(toggle.getAttribute('aria-checked'),'false');
+  assert.equal(toggle.getAttribute('aria-busy'),'false');
+  p.dom.window.close();
+});
+
+
+test("return while the page's player shows something else waits for the video before restoring its position",async()=>{
+  const p=page();await settle();
+  const player=p.w.document.querySelector('#movie_player');player.classList.add('ad-showing');
+  Object.defineProperty(p.video,'readyState',{value:1,configurable:true});
+  Object.defineProperty(p.video,'duration',{value:20,configurable:true});
+  p.el('connect').click();await settle();
+  assert.equal(p.calls.find(m=>m.type==='connect').position,0);
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:75,duration:100,speed:2,paused:true});
+  p.el('back').click();await settle();
+  assert.equal(p.video.currentTime,42); // never seek the other timeline to 75 seconds: the page plays as it is
+  assert.equal(p.playing(),true);
+  player.classList.remove('ad-showing');await p.tick();
+  assert.equal(p.video.currentTime,42); // the other timeline's metadata is still present
+  Object.defineProperty(p.video,'duration',{value:100,configurable:true});
+  await p.tick();
+  assert.equal(p.video.currentTime,75);
+  assert.equal(p.video.playbackRate,2);
+  assert.equal(p.playing(),false);
+  p.dom.window.close();
+});
+
+test("the page's own elements stay as the page shows them, and its timeline cannot overwrite the desktop player's",async()=>{
+  const p=page();await settle();
+  const now=Date.now();p.w.Date.now=()=>now;   // the clock interpolates from the last status (LuxAcris.livePosition)
+  const doc=p.w.document,player=doc.querySelector('#movie_player');
+  player.classList.add('ad-showing','ad-interrupting');
+  const counter=doc.createElement('span');counter.className='ytp-ad-simple-ad-badge';counter.textContent='1 of 2';
+  player.appendChild(counter);
+  const notice=doc.createElement('div');notice.className='video-ads ytp-ad-module';player.appendChild(notice);
+  const nativeTime=doc.querySelector('.ytp-time-display:not(.luxacris-time)'),nativeBar=doc.querySelector('.ytp-progress-bar-container');
+  const nativeProgress=doc.querySelector('.ytp-play-progress');
+  p.el('connect').click();await settle();
+  const timeline=doc.querySelector('.luxacris-timeline'),time=doc.querySelector('.luxacris-time');
+  // Nothing of the page's own is hidden but its time and progress bar, which the desktop player's replace.
+  assert.notEqual(p.w.getComputedStyle(counter).display,'none');
+  assert.notEqual(p.w.getComputedStyle(notice).display,'none');
+  assert.equal(p.w.getComputedStyle(nativeTime).display,'none');
+  assert.equal(p.w.getComputedStyle(nativeBar).display,'none');
+  assert.equal(p.w.getComputedStyle(timeline).display,'block');
+  assert.equal(time.textContent,'0:42 / 1:40');
+  // Simulate YouTube updating its inline progress on every frame.
+  for(let n=4;n<8;n++) {
+    doc.querySelector('.ytp-time-current').textContent=`0:0${n}`;
+    nativeProgress.style.transform=`scaleX(${n/20})`;
+    await settle();
+    assert.equal(time.textContent,'0:42 / 1:40');
+    assert.equal(timeline.getAttribute('aria-valuemax'),'100');
+    assert.equal(doc.querySelector('.luxacris-timeline-fill').style.transform,'scaleX(0.42)');
+  }
+  p.el('back').click();await settle();
+  assert.equal(player.classList.contains('ad-showing'),true);
+  assert.notEqual(p.w.getComputedStyle(counter).display,'none');
+  assert.notEqual(p.w.getComputedStyle(nativeTime).display,'none');
+  assert.notEqual(p.w.getComputedStyle(nativeBar).display,'none');
+  assert.equal(p.w.getComputedStyle(timeline).display,'none');
+  assert.equal(doc.querySelector('.ytp-time-current').textContent,'0:07');
+  assert.equal(nativeProgress.style.transform,'scaleX(0.35)');
+  p.dom.window.close();
+});
+
+test("while the desktop player opens, the page's video is only paused, also when the page's player resumes it",async()=>{
+  const p=page();await settle();
+  const player=p.w.document.querySelector('#movie_player');player.classList.add('ad-showing');
+  let pauses=0,retries=0,finish;
+  const pause=p.video.pause,play=p.video.play;
+  // Model the page's controller resuming media after an external pause. Unlike the
+  // simple media stub, play emits the real event consumed by hold().
+  p.video.pause=()=>{
+    pause();pauses++;
+    if(retries++<3) queueMicrotask(()=>p.video.play());
+  };
+  p.video.play=async()=>{await play();p.video.dispatchEvent(new p.w.Event('play',{bubbles:true}));};
+  p.setHook(msg=>msg.type==='connect'?new Promise(resolve=>finish=resolve):{ok:true});
+  try {
+    p.el('connect').click();await settle();
+    assert.ok(pauses>=1,'The page video is paused');
+    assert.equal(p.video.muted,false,'Never muted');
+    finish({ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',position:0,duration:100,speed:1,paused:false});
+    await settle();
+    assert.equal(p.el('connect').getAttribute('aria-checked'),'true');
+    assert.equal(p.playing(),false);
+    assert.equal(p.video.muted,false);
+    assert.notEqual(p.w.getComputedStyle(p.video).opacity,'0','Detached, the page shows its video as it is');
+    p.video.pause=pause;p.video.play=play;
+    player.classList.remove('ad-showing');await p.tick();
+    assert.equal(p.playing(),false);
+    assert.equal(p.video.muted,false);
+  } finally {p.dom.window.close();}
+});
+
+test("a failed handoff removes the in-page picture and resumes the page's video as it was",async()=>{
+  const p=page();await settle();
+  let finish;p.setHook(msg=>msg.type==='connect'?new Promise(resolve=>finish=resolve):{ok:true});
+  p.el('connect').click();await settle();
+  try {
+    assert.equal(p.w.getComputedStyle(p.video).opacity,'0');   // in the page: the desktop player's picture takes its place
+    finish({ok:false,error:'Host missing'});await settle();
+    assert.equal(p.video.muted,false);assert.equal(p.playing(),true);
+    assert.notEqual(p.w.getComputedStyle(p.video).opacity,'0');
+    assert.equal(p.el('connect').getAttribute('aria-checked'),'false');
+  } finally {p.dom.window.close();}
+});
+
+test('replaced player controls remount the owned timeline and release reveals native controls',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  const doc=p.w.document,old=doc.querySelector('#movie_player');
+  const replacement=old.cloneNode(true);
+  replacement.querySelectorAll('.luxacris-timeline,.luxacris-time,.luxacris-toggle,.luxacris-menu,.luxacris-note').forEach(e=>e.remove());
+  old.replaceWith(replacement);await settle();
+  assert.equal(old.classList.contains('luxacris-native-active'),false);
+  assert.equal(replacement.querySelectorAll('.luxacris-timeline').length,1);
+  assert.equal(replacement.querySelector('.luxacris-time').textContent,'0:42 / 1:40');
+  p.deliver({type:'released'});await settle();
+  assert.equal(replacement.classList.contains('luxacris-native-active'),false);
+  assert.equal(p.w.getComputedStyle(replacement.querySelector('.luxacris-timeline')).display,'none');
+  assert.notEqual(p.w.getComputedStyle(replacement.querySelector('.ytp-time-display:not(.luxacris-time)')).display,'none');
+  p.dom.window.close();
+});
+
+test('loading and navigation do not display a stale content timeline, including detached mode',async()=>{
+  const p=page();await settle();
+  const doc=p.w.document,player=doc.querySelector('#movie_player');
+  p.setResponse({ok:true,mode:'detached',loading:true,loaded:false,video:'aqz-KE-bpKQ'});
+  p.el('connect').click();await settle();
+  assert.equal(doc.querySelector('.luxacris-time').textContent,'— / —');
+  assert.equal(doc.querySelector('.luxacris-timeline').getAttribute('aria-disabled'),'true');
+  assert.notEqual(p.w.getComputedStyle(p.video).opacity,'0','Detached, the page shows its video as it is');
+  p.w.history.pushState({},'','https://www.youtube.com/');await p.tick();
+  assert.equal(player.classList.contains('luxacris-native-active'),false);
+  p.dom.window.close();
+});
+
+test('owned controls retain native size and time padding and keep the thumb below the native surface',async()=>{
+  const p=page();await settle();
+  const doc=p.w.document,player=doc.querySelector('#movie_player');
+  // Modern YouTube uses 40px buttons and 8px time padding in a 56px row.
+  // Retain these native metrics instead of assigning a competing row height.
+  const css=doc.createElement('style');
+  css.textContent='.ytp-button{height:40px}.ytp-time-display{height:40px;padding:8px 5px;line-height:40px}'+
+    '.ytp-fullscreen .ytp-button,.ytp-fullscreen .ytp-time-display{height:48px}';
+  doc.head.appendChild(css);
+  const nativeTime=doc.querySelector('.ytp-time-display:not(.luxacris-time)');
+  const chapter=doc.createElement('button');chapter.textContent='Chapter title';nativeTime.after(chapter);
+  p.el('connect').click();await settle();
+  const time=doc.querySelector('.luxacris-time'),toggle=doc.querySelector('.luxacris-toggle');
+  for(const fullscreen of [false,true]) {
+    player.classList.toggle('ytp-fullscreen',fullscreen);
+    const expected=fullscreen?'48px':'40px';
+    assert.equal(p.w.getComputedStyle(toggle).height,expected);
+    assert.equal(p.w.getComputedStyle(time).height,expected);
+    assert.equal(p.w.getComputedStyle(time).paddingTop,'8px');
+    assert.equal(p.w.getComputedStyle(time).paddingBottom,'8px');
+  }
+  assert.equal(time.nextElementSibling.className,'luxacris-chapter-button');
+  assert.equal(time.nextElementSibling.nextElementSibling,nativeTime);
+  assert.equal(nativeTime.nextElementSibling,chapter);
+  const svg=doc.querySelector('.ytp-mute-button svg');
+  assert.equal(p.w.getComputedStyle(svg).visibility,'hidden');
+  assert.notEqual(p.w.getComputedStyle(svg).display,'none'); // Preserve the volume button's layout slot.
+  const timeline=p.w.getComputedStyle(doc.querySelector('.luxacris-timeline'));
+  const thumb=p.w.getComputedStyle(doc.querySelector('.luxacris-timeline-thumb'));
+  assert.ok(parseFloat(timeline.top)+parseFloat(thumb.top)>=-10,'thumb must fit inside the overlay transport strip');
+  p.dom.window.close();
+});
+
+test('handoff of a finished browser video replays from the start instead of the final frame',async()=>{
+  const p=page();await settle();p.video.pause();p.video.currentTime=100;
+  Object.defineProperty(p.video,'ended',{value:true,configurable:true});
+  p.el('connect').click();await settle();
+  const open=p.calls.find(m=>m.type==='connect');
+  assert.equal(open.position,0);
+  assert.equal(open.paused,false);
+  p.dom.window.close();
+});
+
+test('manual handoff preserves pause; navigation through home keeps follow mode enabled',async()=>{
+  const p=page();await settle();p.video.pause();
+  p.el('connect').click();await settle();
+  assert.equal(p.calls.find(m=>m.type==='connect').paused,true);
+  p.w.history.pushState({},'','https://www.youtube.com/');await p.tick();
+  assert.equal(p.video.muted,false);
+  p.w.history.pushState({},'',URL_B);
+  p.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7',paused:false,speed:1.5});
+  await p.tick();
+  assert.equal(p.calls.filter(m=>m.type==='connect').length,2);
+  assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).paused,false);
+  assert.equal(p.video.muted,false);
+  p.dom.window.close();
+});
+
+test('closing native playback restores the browser from the last good state',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:2});
+  p.el('connect').click();await settle();
+  p.setResponse({ok:false,error:'The player is closed'});
+  await p.tick();
+  assert.equal(p.video.currentTime,73);
+  assert.equal(p.video.playbackRate,2);
+  assert.equal(p.playing(),true);
+  assert.equal(p.video.muted,false);
+  assert.equal(p.el('connect').getAttribute('aria-checked'),'false');
+  p.dom.window.close();
+});
+
+// The page's own player after a long hold: its video may never load, or stall at the restored time.
+function restoring(position=73,paused=false) {
+  const p=page();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const reloads=[];p.w.LuxAcris.reload=url=>reloads.push(url);
+  return {p,reloads,later:ms=>{now+=ms;},
+    async closeAt() {
+      p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position,duration:100,paused,speed:2});
+      p.el('connect').click();await settle();
+      p.setResponse({ok:false,error:'The player is closed'});
+      now+=1000;await p.tick();await settle();
+      assert.equal(p.el('connect').getAttribute('aria-checked'),'false');
+    }};
+}
+
+test("a page video that does not load after the restore reloads the page at the player's time, once",async()=>{
+  const r=restoring(73.6),{p,reloads}=r;await settle();
+  Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
+  await r.closeAt();
+  assert.equal(p.video.currentTime,42);           // the restore waits for the video
+  r.later(9999);await p.tick();
+  assert.deepEqual(reloads,[]);
+  r.later(1);await p.tick();
+  assert.equal(reloads.length,1);
+  const url=new URL(reloads[0]);
+  assert.equal(url.searchParams.get('v'),'aqz-KE-bpKQ');
+  assert.equal(url.searchParams.get('t'),'73s');
+  assert.match(p.el('note').textContent,/did not play\. Reloading the page at 1:13/);
+  r.later(30000);await p.tick();await p.tick();
+  assert.equal(reloads.length,1);
+  p.dom.window.close();
+});
+
+test('a timeline of another length waits as long, then reloads; an address start gives way to the time',async()=>{
+  const r=restoring(),{p,reloads}=r;
+  p.w.history.replaceState({},'',URL_A+'&start=5');await settle();
+  Object.defineProperty(p.video,'duration',{value:20,configurable:true});
+  await r.closeAt();
+  r.later(9999);await p.tick();
+  assert.deepEqual(reloads,[]);
+  r.later(1);await p.tick();
+  const url=new URL(reloads[0]);
+  assert.equal(url.searchParams.get('start'),null);
+  assert.equal(url.searchParams.get('t'),'73s');
+  p.dom.window.close();
+});
+
+test('an ad before the restored video holds the time limit until it ends',async()=>{
+  const r=restoring(),{p,reloads}=r;await settle();
+  const player=p.w.document.querySelector('#movie_player');player.classList.add('ad-showing');
+  await r.closeAt();
+  Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
+  for(let i=0;i<4;i++) {r.later(9000);await p.tick();}
+  assert.deepEqual(reloads,[]);
+  player.classList.remove('ad-showing');
+  r.later(9999);await p.tick();
+  assert.deepEqual(reloads,[]);
+  r.later(1);await p.tick();
+  assert.equal(reloads.length,1);
+  p.dom.window.close();
+});
+
+test('a restored video that stays at its time while playing reloads the page there; one that plays does not',async()=>{
+  for(const [name,after,reloaded] of [['stuck',v=>{},true],['plays',v=>{v.currentTime=74;},false],
+    ['sought back',v=>{v.currentTime=20;},false],['paused',v=>{v.pause();},false]]) {
+    const r=restoring(),{p,reloads}=r;await settle();
+    await r.closeAt();
+    assert.equal(p.video.currentTime,73,name);
+    assert.equal(p.playing(),true,name);
+    after(p.video);
+    r.later(9999);await p.tick();
+    assert.deepEqual(reloads,[],name);
+    r.later(1);await p.tick();
+    assert.equal(reloads.length,reloaded ? 1 : 0,name);
+    if(reloaded) assert.equal(new URL(reloads[0]).searchParams.get('t'),'73s',name);
+    assert.equal(p.w.sessionStorage.getItem('luxacris-paused'),null,name);   // a playing video's page plays
+    r.later(20000);await p.tick();
+    assert.equal(reloads.length,reloaded ? 1 : 0,name);
+    p.dom.window.close();
+  }
+});
+
+test('a restored video in error reloads the page at its time at once',async()=>{
+  const r=restoring(),{p,reloads}=r;await settle();
+  await r.closeAt();
+  Object.defineProperty(p.video,'error',{value:{code:2},configurable:true});
+  r.later(200);await p.tick();
+  assert.equal(reloads.length,1);
+  assert.equal(new URL(reloads[0]).searchParams.get('t'),'73s');
+  p.dom.window.close();
+});
+
+test("the switch takes the page video's own time once it has one, else the restore's while it waits or watches",async()=>{
+  const connected=p=>p.calls.filter(m=>m.type==='connect').at(-1).position;
+  // Watched after the restore, the video fails and loses its time: the time playback came back at.
+  {
+    const r=restoring(),{p}=r;await settle();
+    await r.closeAt();
+    Object.defineProperty(p.video,'error',{value:{code:2},configurable:true});
+    p.video.currentTime=0;
+    p.el('connect').click();await settle();
+    assert.equal(connected(p),73);
+    p.dom.window.close();
+  }
+  // Watched and playing: its own time, the fresher.
+  {
+    const r=restoring(),{p}=r;await settle();
+    await r.closeAt();
+    p.video.currentTime=73.6;
+    p.el('connect').click();await settle();
+    assert.equal(connected(p),73.6);
+    p.dom.window.close();
+  }
+  // It played on from the restore, then failed: its own time.
+  {
+    const r=restoring(),{p,reloads}=r;await settle();
+    await r.closeAt();
+    p.video.currentTime=95;r.later(200);await p.tick();
+    r.later(60000);await p.tick();
+    Object.defineProperty(p.video,'error',{value:{code:2},configurable:true});
+    r.later(200);await p.tick();
+    assert.deepEqual(reloads,[]);
+    p.el('connect').click();await settle();
+    assert.equal(connected(p),95);
+    p.dom.window.close();
+  }
+  // While the restore waits behind a timeline of another length, that timeline's time is not the video's.
+  {
+    const r=restoring(),{p}=r;await settle();
+    Object.defineProperty(p.video,'duration',{value:20,configurable:true});
+    await r.closeAt();
+    p.video.currentTime=12;r.later(200);await p.tick();
+    p.el('connect').click();await settle();
+    assert.equal(connected(p),73);
+    p.dom.window.close();
+  }
+  // Back on that video later from a link, the switch on before its video loads: the link's time.
+  {
+    const r=restoring(),{p}=r;await settle();
+    await r.closeAt();
+    p.video.currentTime=95;r.later(200);await p.tick();
+    p.w.history.pushState({},'',URL_B);r.later(200);await p.tick();
+    p.w.history.pushState({},'',URL_A+'&t=30');
+    Object.defineProperty(p.video,'readyState',{value:0,configurable:true});   // not loaded: no time of its own
+    r.later(200);await p.tick();
+    p.el('connect').click();await settle();
+    assert.equal(connected(p),30);
+    p.dom.window.close();
+  }
+  // Moved to another video, the switch on at once: nothing of the previous video's restore.
+  for(const waits of [true,false]) {
+    const r=restoring(),{p}=r;await settle();
+    if(waits) Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
+    await r.closeAt();
+    p.w.history.pushState({},'',URL_B);p.video.currentTime=0;
+    p.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7',position:0,duration:100,paused:false,speed:1});
+    p.el('connect').click();await settle();
+    assert.equal(connected(p),0,String(waits));
+    p.dom.window.close();
+  }
+});
+
+test('an ad or another video after the restore ends the watch: nothing reloads',async()=>{
+  for(const [name,away] of [['ad',p=>p.w.document.querySelector('#movie_player').classList.add('ad-showing')],
+                            ['another video',p=>p.w.history.pushState({},'',URL_B)]]) {
+    const r=restoring(),{p,reloads}=r;await settle();
+    await r.closeAt();
+    assert.equal(p.video.currentTime,73,name);
+    away(p);r.later(200);await p.tick();
+    p.w.document.querySelector('#movie_player').classList.remove('ad-showing');
+    // The page's video stays at the restored time, then fails.
+    r.later(10000);await p.tick();
+    Object.defineProperty(p.video,'error',{value:{code:2},configurable:true});
+    r.later(200);await p.tick();
+    assert.deepEqual(reloads,[],name);
+    p.dom.window.close();
+  }
+});
+
+test('a live stream goes on where the page held it: no restore, no reload; paused, it stays paused',async()=>{
+  for(const paused of [false,true]) {
+    const r=restoring(73,paused),{p,reloads}=r;await settle();
+    Object.defineProperty(p.video,'duration',{value:Infinity,configurable:true});
+    await r.closeAt();
+    assert.equal(p.video.currentTime,42);           // not moved to the player's time
+    assert.equal(p.playing(),!paused);
+    r.later(30000);await p.tick();await p.tick();
+    assert.deepEqual(reloads,[]);
+    p.dom.window.close();
+  }
+});
+
+test('a paused video whose page reloads stays paused there, once, unless the user plays it',async()=>{
+  const r=restoring(73,true),{p,reloads}=r;await settle();
+  Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
+  await r.closeAt();
+  r.later(10000);await p.tick();
+  assert.equal(reloads.length,1);
+  assert.equal(p.w.sessionStorage.getItem('luxacris-paused'),'aqz-KE-bpKQ');
+  p.dom.window.close();
+  // started: the page plays its video before this script runs (it runs once the page is idle).
+  for(const [name,user,ad,paused,started] of [['autoplay',false,false,true,false],
+                                              ['the user plays',true,false,false,false],
+                                              ['after an ad',false,true,true,false],
+                                              ['playing once the page is idle',false,false,true,true],
+                                              ['playing an ad once the page is idle',false,true,true,true],
+                                              ['playing once the page is idle, the user acted',true,false,false,true]]) {
+    const q=page(URL_A+'&t=73s',{before:w=>{
+      w.sessionStorage.setItem('luxacris-paused','aqz-KE-bpKQ');
+      if(user) Object.defineProperty(w.navigator,'userActivation',{value:{hasBeenActive:true}});
+      if(!started) w.document.querySelector('video').pause();
+      if(started && ad) w.document.querySelector('#movie_player').classList.add('ad-showing');
+    }});
+    await settle();
+    assert.equal(q.w.sessionStorage.getItem('luxacris-paused'),null,name);   // read once
+    const player=q.w.document.querySelector('#movie_player');
+    const play=()=>{q.video.play();q.video.dispatchEvent(new q.w.Event('play'));};
+    if(started && !ad) {
+      assert.equal(q.playing(),!paused,name);
+    } else {
+      const preview=q.w.document.createElement('video');preview.pause=()=>{};
+      q.w.document.body.append(preview);preview.dispatchEvent(new q.w.Event('play'));   // another video's play
+      if(ad) {
+        player.classList.add('ad-showing');play();
+        assert.equal(q.playing(),true,name);
+        player.classList.remove('ad-showing');
+      }
+      play();
+      assert.equal(q.playing(),!paused,name);
+    }
+    play();
+    assert.equal(q.playing(),true,name);           // once
+    q.dom.window.close();
+  }
+  // Another video's page is not held.
+  const q=page(URL_B,{before:w=>w.sessionStorage.setItem('luxacris-paused','aqz-KE-bpKQ')});await settle();
+  assert.equal(q.playing(),true);                 // playing once the page is idle: not held either
+  q.video.play();q.video.dispatchEvent(new q.w.Event('play'));
+  assert.equal(q.playing(),true);
+  q.dom.window.close();
+});
+
+test('the page reload replaces the address: Back does not return to the page that failed',()=>{
+  const calls=[];
+  const context=vm.createContext({location:{replace:url=>calls.push(['replace',url]),assign:url=>calls.push(['assign',url])}});
+  vm.runInContext(read('shared.js'),context);
+  context.LuxAcris.reload('https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=73s');
+  assert.deepEqual(calls,[['replace','https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=73s']]);
+});
+
+test('Space and Enter turn the switch where only the keys the user presses are trusted, once for a held key',async()=>{
+  const p=page();await settle();
+  const user=new WeakSet();
+  p.w.LuxAcris.trusted=event=>user.has(event);    // as a browser: a script's element.click() is no user's
+  const toggle=p.el('connect');toggle.focus();
+  const send=(type,name,options={})=>{
+    const event=new p.w.KeyboardEvent(type,{key:name,bubbles:true,cancelable:true,...options});
+    user.add(event);toggle.dispatchEvent(event);return event;
+  };
+  toggle.click();await settle();
+  assert.equal(toggle.getAttribute('aria-checked'),'false');          // a page script's click does nothing
+  let on=false;
+  for(const name of [' ','Enter',' ','Enter']) {
+    assert.equal(send('keydown',name).defaultPrevented,true,name);
+    await settle();
+    for(let i=0;i<3;i++) {send('keydown',name,{repeat:true});await settle();}
+    send('keyup',name);await settle();
+    on=!on;
+    assert.equal(toggle.getAttribute('aria-checked'),String(on),name);
+  }
+  assert.equal(p.calls.filter(m=>m.type==='connect').length,2);
+  assert.equal(p.calls.filter(m=>m.type==='disconnect').length,2);
+  p.dom.window.close();
+});
+
+test('the switch takes the time playback came back at while the page video has not loaded',async()=>{
+  const r=restoring(),{p,reloads}=r;await settle();
+  Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
+  p.video.currentTime=0;
+  await r.closeAt();
+  r.later(3000);await p.tick();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:2});
+  p.el('connect').click();await settle();
+  assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).position,73);
+  r.later(20000);await p.tick();
+  assert.deepEqual(reloads,[]);                    // the switch ends the wait
+  p.dom.window.close();
+});
+
+test('during an ad before the page video comes back, the switch takes the time, speed and play state playback came back with',async()=>{
+  for(const paused of [false,true]) {
+    const r=restoring(73,paused),{p}=r;await settle();
+    Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
+    await r.closeAt();
+    p.video.playbackRate=1;                         // the page's own rate, not the player's 2x
+    p.w.document.querySelector('#movie_player').classList.add('ad-showing');
+    r.later(3000);await p.tick();
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused,speed:2});
+    p.el('connect').click();await settle();
+    const sent=p.calls.filter(m=>m.type==='connect').at(-1);
+    assert.equal(sent.position,73);
+    assert.equal(sent.paused,paused);
+    assert.equal(sent.speed,2);
+    p.dom.window.close();
+  }
+});
+
+test("the time playback came back at is that video's only: another video starts at its own",async()=>{
+  const r=restoring(),{p,reloads}=r;await settle();
+  Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
+  p.video.currentTime=0;
+  await r.closeAt();
+  p.w.history.pushState({},'',URL_B);
+  r.later(200);await p.tick();
+  p.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7',position:0,duration:100,paused:false,speed:1});
+  p.el('connect').click();await settle();
+  assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).position,0);
+  r.later(20000);await p.tick();
+  assert.deepEqual(reloads,[]);                    // the other video's wait ended with the page's video
+  p.dom.window.close();
+});
+
+test('late poll failure cannot undo a completed return to browser',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  let reply;
+  p.setHook(msg=>msg.type==='status'?new Promise(resolve=>reply=resolve):
+    {ok:true,loaded:true,video:'aqz-KE-bpKQ',position:84,duration:100,paused:true,speed:2});
+  const polling=p.tick();await settle();
+  p.el('back').click();await settle();
+  reply({ok:false,error:'old connection error'});await polling;
+  assert.equal(p.video.currentTime,84);
+  assert.equal(p.playing(),false);
+  assert.match(p.el('note').textContent,/Browser playback restored/);
+  p.dom.window.close();
+});
+
+test('rapid playback toggles use the latest intent and ignore older poll snapshots',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  let reply;
+  p.setHook(msg=>msg.type==='status'?new Promise(resolve=>reply=resolve):{ok:true});
+  const polling=p.tick();await settle();
+  const play=p.w.document.querySelector('.ytp-play-button');
+  play.click();play.click();await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='pause').map(m=>m.value),[true,false]);
+  reply({ok:true,loaded:true,video:'aqz-KE-bpKQ',paused:true});await polling;
+  assert.equal(play.getAttribute('aria-label'),'Pause (k)');
+  p.dom.window.close();
+});
+
+test('back-forward cache restoration resumes session polling and follows navigation',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide',{persisted:true}));
+  assert.equal(p.video.muted,false);
+  assert.equal(p.w.document.querySelector('#movie_player').classList.contains('luxacris-native-active'),false);
+  p.setSessionActive(true);
+  p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await settle();
+  assert.equal(p.el('connect').getAttribute('aria-checked'),'true');
+  assert.equal(p.video.muted,false);
+  p.w.history.pushState({},'',URL_B);await p.tick();
+  assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).url,URL_B);
+  p.dom.window.close();
+});
+
+test('comparison preserves selections; detached fullscreen keys target native player only',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',compare:false,fullscreen:false,pictureSummary:'Deband · Upscale · Sharpen',
+    picture:{deband:true,debander:'Deband · compressed video',sharpen:true},
+    menu:{...MODEL,post:{...MODEL.post,rows:MODEL.post.rows.map(r=>r.kind==='compare' ? {...r,checked:true} : r)}}});
+  p.el('connect').click();await settle();
+  const key=k=>p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
+  key('b');await settle();
+  p.w.document.querySelector('.ytp-settings-button').click();
+  const clickText=text=>[...p.w.document.querySelectorAll('.luxacris-menu button')].find(b=>b.textContent.includes(text)).click();
+  assert.match(p.w.document.querySelector('.luxacris-menu').textContent,/Original · comparison/);
+  clickText('Post-processing');
+  assert.match(p.w.document.querySelector('.luxacris-menu').textContent,/Sharpening/);
+  const compareRow=[...p.w.document.querySelectorAll('.luxacris-menu [role=menuitemcheckbox]')].find(b=>b.textContent.includes('Compare original'));
+  assert.equal(compareRow.getAttribute('aria-checked'),'true');
+  clickText('Compare original');await settle();key('Escape');
+  key('f');await settle();key('Escape');await settle();
+  p.video.dispatchEvent(new p.w.MouseEvent('dblclick',{bubbles:true,cancelable:true}));await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='compare').map(m=>m.value),[true,false]);
+  assert.deepEqual(p.calls.filter(m=>m.type==='fullscreen').map(m=>m.value),[true,false,true]);
+  assert.equal(p.calls.filter(m=>m.type==='picture').length,0);
+  p.dom.window.close();
+});
+
+test('releasing the tab invalidates a delayed connection reply',async()=>{
+  const p=page();await settle();let reply;
+  p.setHook(()=>new Promise(resolve=>reply=resolve));
+  p.el('connect').click();await settle();
+  p.deliver({type:'released'});
+  reply({ok:true,loaded:true,video:'aqz-KE-bpKQ'});await settle();
+  assert.equal(p.el('connect').getAttribute('aria-checked'),'false');
+  assert.equal(p.video.muted,false);
+  p.dom.window.close();
+});
+
+test('return waits for a replaced video element to load, and navigation cancels that restore',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  const replacement=p.w.document.createElement('video');replacement.className='html5-main-video';
+  let paused=false;replacement.pause=()=>{paused=true;};replacement.play=async()=>{paused=false;};
+  p.video.replaceWith(replacement);
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:83,duration:100,paused:true,speed:1.75});
+  p.el('back').click();await settle();
+  assert.equal(replacement.currentTime,0);
+  Object.defineProperty(replacement,'readyState',{value:1,configurable:true});
+  Object.defineProperty(replacement,'duration',{value:100,configurable:true});
+  await p.tick();
+  assert.equal(replacement.currentTime,83);
+  assert.equal(replacement.playbackRate,1.75);
+  assert.equal(paused,true);
+  p.el('connect').click();await settle();
+  p.w.document.querySelector('#movie_player').classList.add('ad-showing');
+  p.el('back').click();await settle();
+  p.w.history.pushState({},'',URL_B);
+  replacement.currentTime=0;
+  p.w.document.querySelector('#movie_player').classList.remove('ad-showing');
+  await p.tick();assert.equal(replacement.currentTime,0);
+  p.dom.window.close();
+});
+
+test('failed native status clears stale session ownership',async()=>{
+  const b=background();await b.send({type:'connect',url:URL_A});
+  b.setResponse({ok:false,error:'player closed'});
+  await b.send({type:'status'});
+  assert.equal((await b.send({type:'session'})).active,false);
+});
+
+test('a reported native playback error silences native audio before browser recovery',async()=>{
+  const b=background();await b.send({type:'connect',url:URL_A});
+  b.setResponse({ok:true,video:'aqz-KE-bpKQ',loaded:true,error:'Renderer error'});
+  const result=await b.send({type:'status'});
+  assert.equal(result.error,'Renderer error');
+  assert.equal(b.messages.at(-1).action,'release');
+  assert.equal(b.storage.ownerTab,undefined);
+});
+
+test('YouTube sign-in is opt-in and uses only the tab own cookie store',async()=>{
+  const b=background();
+  const cookie=(name,storeId)=>({name,value:'v-'+storeId,domain:'.youtube.com',path:'/',secure:true,session:false,
+    expirationDate:2000000000.5,hostOnly:false,httpOnly:true,storeId});
+  b.setJar([cookie('SAPISID','1'),cookie('PREF','1'),cookie('SAPISID','0')]);
+  await b.send({type:'connect',url:URL_A});
+  assert.equal(b.messages.find(m=>m.action==='open').cookies,null);  // off by default: nothing sent
+  const on=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  assert.equal(on.ok,true);assert.equal(b.local.signIn,true);
+  const sent=b.messages.at(-1);
+  assert.equal(sent.action,'signin');
+  assert.deepEqual(sent.value.map(c=>[c.name,c.value,c.expires]),[['SAPISID','v-1',2000000000],['PREF','v-1',2000000000]]);
+  assert.equal(Object.keys(sent.value[0]).sort().join(),'domain,expires,name,path,secure,value');
+  await b.send({type:'connect',url:URL_A});
+  assert.equal(b.messages.filter(m=>m.action==='open').at(-1).cookies.length,2);  // fresh cookies on every open
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:false});
+  assert.equal(b.messages.at(-1).value,null);assert.equal(b.local.signIn,false);
+  // Off in every kind of window gives the cookies permission back; the popup asks for it again.
+  assert.deepEqual(b.removed,['cookies']);assert.equal(b.apis.has('cookies'),false);
+  b.apis.add('cookies');
+  b.setJar([cookie('PREF','1')]);
+  const signedOut=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  assert.equal(signedOut.ok,false);assert.match(signedOut.error,/Sign in to YouTube/);
+  assert.equal(b.local.signIn,false);
+  assert.equal((await b.send({type:'signin',video:'Ab3_dE5-gH7',value:true})).ok,false);
+  // Account cookies live on .youtube.com (the manifest must grant youtube.com itself).
+  b.setJar([cookie('__Secure-3PAPISID','1'),{...cookie('SID','1'),domain:'.google.com'}]);
+  const signedIn=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  assert.equal(signedIn.ok,true);
+  assert.deepEqual(b.messages.at(-1).value.map(c=>c.name),['__Secure-3PAPISID']);
+  // A player that refuses (or cannot be reached) leaves the opt-in off, so later opens send nothing.
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:false});
+  b.apis.add('cookies');
+  b.setResponse({ok:false,error:'Player is busy.'});
+  assert.equal((await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true})).ok,false);
+  assert.equal(b.local.signIn,false);
+  // Incognito keeps its own opt-in: turning it on in a normal window sends nothing from a private one.
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  assert.equal(b.local.signIn,true);assert.equal(b.local.signInIncognito,undefined);
+  await b.send({type:'connect',url:URL_A},1,URL_A,0,{incognito:true});
+  assert.equal(b.messages.filter(m=>m.action==='open').at(-1).cookies,null);
+});
+
+test('the cookies permission is optional: without it the sign-in stays off and says where to allow it',async()=>{
+  const manifest=JSON.parse(read('manifest.json'));
+  assert.equal(manifest.permissions.includes('cookies'),false,'not asked for at install');
+  assert.deepEqual([...manifest.optional_permissions],['cookies']);
+  const b=background();
+  const cookie=name=>({name,value:'v',domain:'.youtube.com',path:'/',secure:true,session:true,storeId:'1'});
+  b.setJar([cookie('SAPISID')]);
+  b.apis.delete('cookies');
+  // An opt-in kept from before the permission was taken back sends nothing, and is turned off.
+  b.local.signIn=true;
+  await b.send({type:'connect',url:URL_A});
+  assert.equal(b.messages.find(m=>m.action==='open').cookies,null);
+  assert.equal(b.local.signIn,false);
+  const refused=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  assert.equal(refused.ok,false);
+  assert.match(refused.error,/^Allow the browser sign-in first, in this extension's menu/);
+  assert.equal(b.messages.some(m=>m.action==='signin'),false,'nothing reaches the player');
+  assert.equal(b.local.signIn,false);
+  // Off in one kind of window keeps the permission while the other still has the sign-in on.
+  b.apis.add('cookies');b.local.signInIncognito=true;
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:false});
+  assert.deepEqual(b.removed,[]);
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:false},1,URL_A,0,{incognito:true});
+  assert.deepEqual(b.removed,['cookies']);
+  // Taken back in the browser's settings (or the popup) while on: both opt-ins go off, and the player drops
+  // the sign-in for the video it plays, as when it is turned off in the page.
+  b.local.signIn=true;b.local.signInIncognito=true;
+  const before=b.messages.length;
+  b.permissionRemoved({permissions:['cookies'],origins:[]});await settle();await settle();
+  assert.equal(b.local.signIn,false);assert.equal(b.local.signInIncognito,false);
+  const dropped=b.messages.slice(before).filter(m=>m.action==='signin');
+  assert.equal(dropped.length,1);assert.equal(dropped[0].value,null);assert.equal(dropped[0].video,'aqz-KE-bpKQ');
+  // Already off (the page turned it off and told the player): nothing more is sent.
+  b.permissionRemoved({permissions:['cookies'],origins:[]});await settle();await settle();
+  assert.equal(b.messages.slice(before).filter(m=>m.action==='signin').length,1);
+});
+
+test('an install or update gives back a cookies permission no sign-in uses, and keeps one in use',async()=>{
+  const b=background();
+  // A browser update keeps it: the user may have allowed it in the popup a moment ago.
+  b.installed('chrome_update');await settle();await settle();
+  assert.deepEqual(b.removed,[]);
+  b.installed('update');await settle();await settle();
+  assert.deepEqual(b.removed,['cookies'],'granted at install by a build that asked for it: given back');
+  const c=background();
+  c.local.signInIncognito=true;
+  c.installed();await settle();await settle();
+  assert.deepEqual(c.removed,[]);assert.equal(c.apis.has('cookies'),true);
+});
+
+test('the popup asks for the sign-in permission in the click, and gives it back when turned off',async()=>{
+  const p=processingPopup({tabUrl:'https://www.youtube.com/watch?v=x'});
+  try {
+    await flush();
+    assert.equal(p.$('signin').getAttribute('aria-checked'),'false');
+    assert.match(p.$('signin-state').textContent,/^Use my browser sign-in \(a video's Quality menu\) needs this: it shares/);
+    const before=p.log.length;
+    p.$('signin').click();
+    assert.equal(JSON.stringify(p.log[before]),'["request-permissions",["cookies"]]','requested inside the gesture');
+    await flush();
+    assert.equal(p.$('signin').getAttribute('aria-checked'),'true');
+    assert.match(p.$('signin-state').textContent,/^Allowed\./);
+    p.$('signin').click();
+    await flush();
+    // Taken back: the service worker hears it (permissions.onRemoved) and turns the sign-in off.
+    assert.ok(p.log.some(e=>e[0]==='remove-permissions' && e[1].join()==='cookies'));
+    assert.equal(p.$('signin').getAttribute('aria-checked'),'false');
+  } finally { p.dom.window.close(); }
+  const q=processingPopup({allow:false});
+  try {
+    await flush();
+    q.$('signin').click();
+    await flush();
+    assert.equal(q.$('signin').getAttribute('aria-checked'),'false');
+    assert.equal(q.$('signin-state').textContent,'Not allowed: Use my browser sign-in stays off.');
+  } finally { q.dom.window.close(); }
+  const r=processingPopup({apis:['cookies']});
+  try {
+    await flush();
+    assert.equal(r.$('signin').getAttribute('aria-checked'),'true','an allowed permission shows as on');
+  } finally { r.dom.window.close(); }
+});
+
+test('the sign-in fits the host message limit, the account cookies first',async()=>{
+  const b=background();
+  const cookie=(name,size)=>({name,value:'v'.repeat(size),domain:'.youtube.com',path:'/',secure:true,session:true,storeId:'1'});
+  // 60 large cookies (about 240 KB) before the account's own, as an account with many may have.
+  b.setJar([...Array.from({length:60},(_,i)=>cookie('EXP'+i,4000)),cookie('SAPISID',40),cookie('__Secure-3PSID',80)]);
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  b.local.signIn=true;
+  await b.send({type:'connect',url:URL_A});
+  const open=b.messages.filter(m=>m.action==='open').at(-1);
+  assert.ok(JSON.stringify(open).length<56*1024,'the whole open message stays under the 64 KiB the host reads');
+  const names=open.cookies.map(c=>c.name);
+  assert.ok(names.includes('SAPISID') && names.includes('__Secure-3PSID'));
+  assert.ok(names.length>2 && names.length<62);
+  assert.deepEqual(names.filter(n=>n.startsWith('EXP')),names.filter(n=>n.startsWith('EXP')).sort((a,b)=>a.slice(3)-b.slice(3)));
+});
+
+test('the sign-in budget counts UTF-8 bytes: cookies past ASCII still fit the host message',async()=>{
+  const b=background();
+  const cookie=(name,value)=>({name,value,domain:'.youtube.com',path:'/',secure:true,session:true,storeId:'1'});
+  // 3 bytes a character in UTF-8: 12 KB a cookie.
+  b.setJar([cookie('SAPISID','a1'),...Array.from({length:20},(_,i)=>cookie('EXP'+i,'€'.repeat(4000)))]);
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  b.local.signIn=true;
+  await b.send({type:'connect',url:URL_A});
+  const open=b.messages.filter(m=>m.action==='open').at(-1);
+  assert.ok(Buffer.byteLength(JSON.stringify(open.cookies),'utf8')<=48*1024,'the cookies keep to their 48 KiB');
+  assert.ok(Buffer.byteLength(JSON.stringify(open),'utf8')<64*1024,'the whole open message fits the 64 KiB the host reads');
+  assert.equal(open.cookies[0].name,'SAPISID');
+  assert.equal(open.cookies.length,1+4);     // 48 KiB holds four of 12 KB (counted as 1 byte each: 12)
+});
+
+test('the take-over texts say what to do: turn on the switch (the desktop player has no Play for it)',()=>{
+  for(const file of ['background.js','content.js']) {
+    assert.doesNotMatch(read(file),/Click Play/);
+  }
+  assert.match(read('background.js'),/Another tab is playing in the desktop player\. Turn on the switch to play this video there\./);
+  assert.match(read('content.js'),/Another video was opened in the desktop player\. Turn on the switch to play this one there\./);
+  // One wording for the switch wherever a message names it, the host's and the closing player's included.
+  assert.match(fs.readFileSync('luxacris/browser_bridge.py','utf8'),/The desktop player is closed\. Turn on the switch to start it again\./);
+  for(const text of [read('background.js'),read('content.js'),fs.readFileSync('luxacris/native_host.py','utf8'),
+    fs.readFileSync('luxacris/browser_bridge.py','utf8')])
+    assert.doesNotMatch(text,/Lux Acris switch|switch on the page/);
+});
+
+test('an older running player gets a restart instruction before opening new media',async()=>{
+  const b=background();b.setResponse({ok:true,protocol:3});
+  const response=await b.send({type:'connect',url:URL_A});
+  assert.equal(response.ok,false);
+  assert.match(response.error,/Restart the desktop player/);
+  assert.equal(b.messages.some(m=>m.action==='open'),false);
+  assert.equal(b.storage.ownerTab,undefined);
+});
+
+test('playback shortcuts preserve keyboard activation of buttons and comment editing',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  for(const element of [p.w.document.getElementById('like'),p.w.document.querySelector('.ytp-settings-button')]) {
+    const event=new p.w.KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true});
+    element.dispatchEvent(event);assert.equal(event.defaultPrevented,false);
+  }
+  const editor=p.w.document.createElement('div');editor.setAttribute('contenteditable','');
+  p.w.document.body.appendChild(editor);
+  editor.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'b',bubbles:true,cancelable:true}));
+  assert.equal(p.calls.filter(m=>['pause','compare'].includes(m.type)).length,0);
+  p.dom.window.close();
+});
+
+test('return immediately after navigation releases the owned stream without seeking the new page',async()=>{
+  const b=background();await b.send({type:'connect',url:URL_A});
+  await b.send({type:'disconnect'},1,URL_B);
+  assert.equal(b.messages.at(-1).video,'aqz-KE-bpKQ');
+  assert.equal(b.storage.ownerVideo,undefined);
+  const p=page();await settle();p.el('connect').click();await settle();
+  p.w.history.pushState({},'',URL_B);p.video.currentTime=9;
+  p.el('back').click();await settle();
+  assert.equal(p.video.currentTime,9);
+  assert.equal(p.playing(),true);
+  assert.equal(p.video.muted,false);
+  p.dom.window.close();
+});
+
+test('overlay frames retain an unfocused active tab but hide inactive tabs',async()=>{
+  const b=background();await b.send({type:'connect',url:URL_A});
+  assert.equal(b.messages.find(m=>m.action==='open').mode,'attached');
+  const value={visible:true,title:'Example - YouTube'};
+  assert.equal((await b.send({type:'overlay',value},2)).released,true);
+  await b.send({type:'overlay',value});assert.equal(b.messages.at(-1).value.visible,true);
+  const token=b.messages.at(-1).value.windowToken;
+  b.setFocus(false);await b.send({type:'overlay',value});assert.equal(b.messages.at(-1).value.visible,true);
+  assert.equal(b.messages.at(-1).value.focused,false);
+  assert.equal(b.messages.at(-1).value.windowToken,token);
+  b.setFocus(true,false);await b.send({type:'overlay',value});assert.equal(b.messages.at(-1).value.visible,false);
+  b.setFocus(true);await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'detached'});
+  assert.equal(b.storage.preferredMode,'detached');
+  await b.send({type:'disconnect'});await b.send({type:'connect',url:URL_A});
+  assert.equal(b.messages.at(-1).mode,'detached');
+});
+
+test('attached mode preserves browser fullscreen and offers detach without reopening media',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true});
+  p.el('connect').click();await settle();
+  assert.equal(p.w.document.querySelector('#movie_player').classList.contains('luxacris-attached'),true);
+  // YouTube's poster for the never-started page video must not show through
+  // the overlay's cutouts (control strip, a menu closing); black shows instead.
+  const poster=p.w.document.createElement('div');poster.className='ytp-cued-thumbnail-overlay';
+  p.w.document.querySelector('#movie_player').appendChild(poster);
+  assert.equal(p.w.getComputedStyle(poster).display,'none');
+  const key=new p.w.KeyboardEvent('keydown',{key:'f',bubbles:true,cancelable:true});
+  p.w.document.body.dispatchEvent(key);
+  assert.equal(key.defaultPrevented,false);
+  const doubleClick=new p.w.MouseEvent('dblclick',{bubbles:true,cancelable:true});
+  p.video.dispatchEvent(doubleClick);assert.equal(doubleClick.defaultPrevented,false);
+  assert.equal(p.calls.filter(m=>m.type==='fullscreen').length,0);
+  p.w.document.querySelector('.ytp-settings-button').click();
+  const choose=text=>[...p.w.document.querySelectorAll('.luxacris-menu button')].find(b=>b.textContent.includes(text)).click();
+  choose('Playback location');choose('Detached window');await settle();
+  assert.equal(p.calls.find(m=>m.type==='mode').value,'detached');
+  assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
+  assert.equal(p.w.document.querySelector('#movie_player').classList.contains('luxacris-attached'),false);
+  p.dom.window.close();
+});
+
+test('switching off leaves native settings structure and click handling untouched',async()=>{
+  const p=page();await settle();
+  const panel=p.w.document.querySelector('.ytp-settings-menu:not(.luxacris-menu)'),before=panel.innerHTML;
+  let opened=0;p.w.document.querySelector('.ytp-settings-button').addEventListener('click',()=>opened++);
+  p.w.document.querySelector('.ytp-settings-button').click();assert.equal(opened,1);
+  p.el('connect').click();await settle();
+  p.w.document.querySelector('.ytp-settings-button').click();assert.equal(opened,1);
+  p.el('back').click();await settle();
+  p.w.document.querySelector('.ytp-settings-button').click();assert.equal(opened,2);
+  assert.equal(panel.innerHTML,before);
+  assert.equal(p.w.document.querySelector('.luxacris-menu').hidden,true);
+  p.dom.window.close();
+});
+
+test('hover preview picks the right sheet and cell without changing playback',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',duration:100,position:42,
+    storyboard:{width:160,height:90,columns:5,rows:5,fps:1,sheets:['https://i.ytimg.com/0.jpg','https://i.ytimg.com/1.jpg','https://i.ytimg.com/2.jpg','https://i.ytimg.com/3.jpg']}});
+  p.el('connect').click();await settle();
+  const doc=p.w.document,player=doc.querySelector('#movie_player'),bar=doc.querySelector('.luxacris-timeline');
+  player.getBoundingClientRect=()=>({left:0,top:0,width:1000,height:600,bottom:600});
+  bar.getBoundingClientRect=()=>({left:0,top:540,width:1000,height:16,bottom:556});
+  bar.dispatchEvent(new p.w.MouseEvent('pointermove',{bubbles:true,clientX:320}));
+  const card=doc.querySelector('.luxacris-preview'),img=card.querySelector('img');
+  assert.equal(card.hidden,false);assert.equal(card.textContent,'0:32');
+  assert.equal(p.w.getComputedStyle(card.querySelector('.luxacris-preview-time')).fontVariantNumeric,'tabular-nums');
+  assert.equal(img.src,'https://i.ytimg.com/1.jpg');
+  assert.equal(img.style.left,'-384px');assert.equal(img.style.top,'-108px');
+  assert.equal(p.calls.some(m=>m.type==='seek'),false);
+  bar.dispatchEvent(new p.w.MouseEvent('pointerleave'));assert.equal(card.hidden,true);
+  bar.dispatchEvent(new p.w.MouseEvent('pointermove',{bubbles:true,clientX:1000}));
+  assert.equal(img.src,'https://i.ytimg.com/3.jpg');assert.equal(card.textContent,'1:40');
+  p.el('back').click();await settle();assert.equal(card.hidden,true);
+  p.dom.window.close();
+});
+
+test('overlay geometry clips player UI, survives focus loss, and hides a background tab',async()=>{
+  const p=page();await settle();
+  Object.defineProperty(p.w.document,'hasFocus',{value:()=>true,configurable:true});
+  Object.defineProperty(p.w.document,'visibilityState',{value:'visible',configurable:true});
+  const r={left:10,top:20,right:810,bottom:470,width:800,height:450};
+  p.w.document.querySelector('#movie_player').getBoundingClientRect=()=>r;
+  const bar=p.w.document.createElement('div');bar.className='ytp-chrome-bottom';
+  bar.style.opacity='1';bar.getBoundingClientRect=()=>({left:10,top:410,right:810,bottom:470,width:800,height:60});
+  p.w.document.querySelector('.ytp-chrome-bottom').replaceWith(bar);
+  const tracker=p.w.LuxAcrisOverlay();const frame=tracker.frame(true);
+  assert.equal(frame.visible,true);assert.equal(frame.rect.width,800);
+  assert.equal(frame.rect.height,380); // Fit the entire picture above controls; never crop subtitles.
+  assert.ok(frame.holes.some(h=>h.y===400 && h.height===70));
+  // Fullscreen keeps one picture size whether or not the controls show: visible
+  // controls overlay its bottom as a hole instead of shrinking it.
+  const player=p.w.document.querySelector('#movie_player');
+  player.classList.add('luxacris-attached','ytp-fullscreen');
+  const shown=tracker.frame(true);
+  assert.equal(shown.rect.height,450);
+  assert.ok(shown.holes.some(h=>h.y===400 && h.height===70));
+  player.classList.add('luxacris-controls-idle');
+  const idle=tracker.frame(true);
+  assert.deepEqual(idle.rect,shown.rect);
+  assert.equal(idle.holes.some(h=>h.y===400 && h.height===70),false);
+  player.classList.remove('ytp-fullscreen','luxacris-controls-idle');
+  Object.defineProperty(p.w.document,'hasFocus',{value:()=>false});
+  assert.equal(tracker.frame(true).visible,true);
+  Object.defineProperty(p.w.document,'visibilityState',{value:'hidden'});
+  assert.equal(tracker.frame(true).visible,false);
+  p.dom.window.close();
+});
+
+test('transparent popup ancestors cannot cut a full-screen hole in native playback',async()=>{
+  const p=page();await settle();
+  try {
+    const doc=p.w.document;
+    Object.defineProperty(doc,'hasFocus',{value:()=>true,configurable:true});
+    Object.defineProperty(doc,'visibilityState',{value:'visible',configurable:true});
+    const player=doc.querySelector('#movie_player');
+    const rect={left:0,top:0,right:640,bottom:360,width:640,height:360};
+    player.getBoundingClientRect=()=>rect;
+    const wrapper=doc.createElement('div');wrapper.style.opacity='0';
+    const dialog=doc.createElement('div');dialog.setAttribute('role','dialog');dialog.style.opacity='1';
+    dialog.getBoundingClientRect=()=>rect;wrapper.appendChild(dialog);player.appendChild(wrapper);
+    const tracker=p.w.LuxAcrisOverlay();
+    assert.equal(tracker.frame(true).holes.length,0);
+    wrapper.style.opacity='1';
+    assert.equal(tracker.frame(true).holes.length,1,'A visible dialog must still appear above the native surface');
+  } finally {p.dom.window.close();}
+});
+
+test('overlay watchdog recovery uses the final native position and original pause intent',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  p.setResponse({ok:true,video:'aqz-KE-bpKQ',position:54,duration:100,speed:1.5,paused:false,error:'Lost contact with the YouTube tab.'});
+  await p.tick();await settle();
+  assert.equal(p.video.currentTime,54);
+  assert.equal(p.playing(),true);
+  assert.equal(p.video.muted,false);
+  assert.equal(p.el('connect').getAttribute('aria-checked'),'false');
+  p.dom.window.close();
+});
+
+test('caption shortcuts stay small, More exposes other tracks, and CC toggles captions',async()=>{
+  const p=page();await settle();
+  p.w.document.documentElement.lang='de-DE';
+  const base={ok:true,loaded:true,video:'aqz-KE-bpKQ',subtitle:'no',subtitleMenu:{
+    primary:[{id:'no',name:'Off'},{id:2,name:'Russian · Original'},{id:1,name:'English'},{id:3,name:'German · Account'}],
+    more:[{id:4,name:'French'},{id:5,name:'Italian'}]}};
+  p.setResponse(base);
+  const cc=p.w.document.createElement('button');cc.className='ytp-subtitles-button';
+  p.w.document.querySelector('#movie_player').appendChild(cc);
+  p.el('connect').click();await settle();
+  assert.equal(p.calls.find(m=>m.type==='connect').language,'de-DE');
+  const menu=p.w.document.querySelector('.luxacris-menu');
+  const choose=text=>[...menu.querySelectorAll('button')].find(b=>b.textContent.includes(text)).click();
+  const subtitleCalls=()=>p.calls.filter(m=>m.type==='subtitle').map(m=>m.value);
+  // CC turns the first available shortcut on, never opening the settings menu.
+  cc.click();await settle();
+  assert.equal(menu.hidden,true);assert.deepEqual(subtitleCalls(),[2]);
+  assert.equal(cc.getAttribute('aria-pressed'),'true');
+  assert.equal(cc.dataset.luxacrisCc,'on'); // our visible marker; newer YouTube bars ignore aria-pressed
+  // Track choice lives in Settings > Subtitles/CC, including More languages.
+  p.w.document.querySelector('.ytp-settings-button').click();choose('Subtitles/CC');
+  assert.match(menu.textContent,/German · Account/);assert.doesNotMatch(menu.textContent,/French/);
+  choose('More languages');choose('French');await settle();
+  assert.deepEqual(subtitleCalls(),[2,4]);
+  // Off, then back on with the last-used track; the c key toggles and closes an open menu.
+  cc.click();await settle();
+  assert.equal(subtitleCalls().at(-1),'no');assert.equal(cc.getAttribute('aria-pressed'),'false');
+  assert.equal(cc.dataset.luxacrisCc,'off');
+  p.w.document.querySelector('.ytp-settings-button').click();
+  p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'c',bubbles:true,cancelable:true}));await settle();
+  assert.equal(menu.hidden,true);assert.equal(subtitleCalls().at(-1),4);
+  // Switching the player off restores YouTube's own CC state.
+  p.el('back').click();await settle();
+  assert.equal(cc.hasAttribute('aria-pressed'),false);
+  assert.equal(cc.hasAttribute('data-luxacris-cc'),false);
+  p.dom.window.close();
+});
+
+test('quality lists only the source resolutions, with Premium as its own choice',async()=>{
+  const p=page();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',quality:0,videoHeight:1080,qualities:[
+    {value:0,label:'Auto'},{value:'premium',label:'1080p Premium'},{value:1080,label:'1080p'},{value:720,label:'720p'}]});
+  await settle();p.el('connect').click();await settle();
+  const menu=p.w.document.querySelector('.luxacris-menu');
+  p.w.document.querySelector('.ytp-settings-button').click();
+  const quality=menu.querySelector('[data-setting=quality]');
+  assert.match(quality.textContent,/Auto · 1080p/);
+  quality.click();
+  const names=[...menu.querySelectorAll('[role=menuitemradio] .luxacris-name')].map(n=>n.textContent);
+  assert.deepEqual(names,['Auto','1080p Premium','1080p','720p']);
+  assert.doesNotMatch(menu.textContent,/2160p/);
+  [...menu.querySelectorAll('button')].find(b=>b.textContent.includes('1080p Premium')).click();await settle();
+  assert.equal(p.calls.find(m=>m.type==='quality').value,'premium');
+  p.dom.window.close();
+});
+
+test('quality page offers the sign-in switch and explains a missing Premium stream',async()=>{
+  const p=page();
+  const state={ok:true,loaded:true,video:'aqz-KE-bpKQ',quality:0,signedIn:false,qualities:[{value:0,label:'Auto'},{value:1080,label:'1080p'}]};
+  p.setResponse(state);await settle();p.el('connect').click();await settle();
+  const menu=p.w.document.querySelector('.luxacris-menu');
+  p.w.document.querySelector('.ytp-settings-button').click();
+  menu.querySelector('[data-setting=quality]').click();
+  const row=()=>[...menu.querySelectorAll('.luxacris-toggle-row')].find(b=>b.textContent.includes('Use my browser sign-in'));
+  assert.equal(row().getAttribute('aria-checked'),'false');assert.match(row().textContent,/For Premium/);
+  assert.match(row().title,/deletes it when it closes/);
+  // A refusal (no account cookies) turns the switch back off and says why, on this page.
+  p.setHook(msg=>msg.type==='signin' ? {ok:false,error:'Sign in to YouTube in this browser first.'} : {...state});
+  row().click();await settle();
+  assert.equal(row().getAttribute('aria-checked'),'false');
+  assert.match(menu.textContent,/Sign in to YouTube in this browser first/);
+  p.setHook(null);p.calls.length=0;
+  row().click();await settle();
+  assert.doesNotMatch(menu.textContent,/Sign in to YouTube/);
+  assert.equal(p.calls.find(m=>m.type==='signin').value,true);
+  assert.equal(row().getAttribute('aria-checked'),'true');
+  assert.match(menu.textContent,/No Premium stream/);
+  // The reload's quality list arrives later and refreshes the open page.
+  p.setResponse({...state,signedIn:true,qualities:[{value:0,label:'Auto'},{value:'premium',label:'1080p Premium'},{value:1080,label:'1080p'}]});
+  await p.tick();await settle();
+  assert.match(menu.textContent,/1080p Premium/);assert.match(row().textContent,/Premium available/);
+  p.dom.window.close();
+});
+
+test('a hand-off position past the 7 days the player takes is sent as their end',async()=>{
+  const p=page();
+  await settle();
+  p.video.currentTime=700000;   // a live stream running for more than a week
+  p.el('connect').click();await settle();
+  assert.equal(p.calls.find(m=>m.type==='connect').position,604800);
+  p.dom.window.close();
+});
+
+test('arrow keys open a switch row options and return to the previous page',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const menu=p.w.document.querySelector('.luxacris-menu');
+  const key=k=>p.w.document.activeElement.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
+  p.w.document.querySelector('.ytp-settings-button').click();
+  menu.querySelector('[data-setting=post]').click();
+  [...menu.querySelectorAll('.luxacris-toggle-row')].find(b=>b.textContent.includes('Debanding')).focus();
+  key('ArrowRight');
+  assert.match(menu.querySelector('button').textContent,/Debanding/);
+  assert.match(menu.textContent,/mpv built-in/);
+  key('ArrowLeft');
+  assert.match(menu.textContent,/Artifact removal/);
+  p.dom.window.close();
+});
+
+test("the script's own click passes, and a click a page listener makes during it is refused",async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document, menu=d.querySelector('.luxacris-menu');
+  d.querySelector('.ytp-settings-button').click();
+  menu.querySelector('[data-setting=post]').click();
+  // From here as in a browser: only the events the user makes are trusted (the key below), and
+  // a .click() of the page's is not.
+  const user=new WeakSet();
+  p.w.LuxAcris.trusted=event=>user.has(event);
+  let nested=0, kept=null;
+  d.addEventListener('click',event=>{
+    if(!event.target.closest?.('.luxacris-more')) return;
+    nested++;
+    kept=event;
+    p.el('connect').click();               // the page turns Lux Acris off, inside our click
+  },true);
+  [...menu.querySelectorAll('.luxacris-toggle-row')].find(b=>b.textContent.includes('Debanding')).focus();
+  const before=p.calls.length;
+  const key=new p.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true});
+  user.add(key);
+  d.activeElement.dispatchEvent(key);
+  await settle();
+  assert.equal(nested,1,'the page saw our click');
+  assert.match(menu.querySelector('button').textContent,/Debanding/,'our own click opened the options');
+  assert.equal(p.el('connect').getAttribute('aria-checked'),'true','the page\'s click did not turn it off');
+  assert.equal(p.calls.length,before,'nothing was sent');
+  // The page kept our click and sends it again later, on the switch: no longer ours, refused.
+  p.el('connect').dispatchEvent(kept);await settle();
+  assert.equal(p.el('connect').getAttribute('aria-checked'),'true','a replayed click of ours did nothing');
+  assert.equal(p.calls.length,before,'nothing was sent');
+  p.dom.window.close();
+});
+
+test('late menu selections never reopen a dismissed menu',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const menu=p.w.document.querySelector('.luxacris-menu');
+  const choose=text=>[...menu.querySelectorAll('button')].find(b=>b.textContent.includes(text)).click();
+  p.w.document.querySelector('.ytp-settings-button').click();choose('Post-processing');
+  let finish;p.setHook(msg=>msg.type==='picture'?new Promise(resolve=>finish=resolve):{ok:true});
+  choose('Sharpening');await settle();
+  p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+  assert.equal(menu.hidden,true);
+  finish({ok:true});await settle();assert.equal(menu.hidden,true);
+  p.dom.window.close();
+});
+
+test('subtitle choices refresh if extraction metadata arrives with the menu open',async()=>{
+  const p=page();await settle();
+  const state={ok:true,loaded:true,video:'aqz-KE-bpKQ',subtitle:'no',subtitleMenu:{
+    primary:[{id:'no',name:'Off'},{id:null,name:'No subtitles for this video'}],more:[]}};
+  p.setResponse(state);p.el('connect').click();await settle();
+  p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'c',bubbles:true}));
+  const menu=p.w.document.querySelector('.luxacris-menu');
+  assert.match(menu.textContent,/No subtitles for this video/);
+  const none=[...menu.querySelectorAll('button')].find(b=>/No subtitles/.test(b.textContent));
+  assert.equal(none.disabled,true);                                      // a line, not a choice
+  p.setResponse({...state,subtitleMenu:{primary:[{id:'no',name:'Off'},{id:2,name:'Russian · Original'}],more:[]}});
+  await p.tick();assert.match(menu.textContent,/Russian · Original/);assert.doesNotMatch(menu.textContent,/No subtitles/);
+  p.dom.window.close();
+});
+
+test('fullscreen controls hide when idle and wake on movement, pause, or an open menu',async()=>{
+  const p=page();await settle();
+  let idle;const timeout=p.w.setTimeout.bind(p.w);
+  p.w.setTimeout=(fn,ms)=>ms===2500?(idle=fn,77):timeout(fn,ms);
+  const player=p.w.document.querySelector('#movie_player');player.classList.add('ytp-fullscreen');
+  const state={ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:false};
+  p.setResponse(state);p.el('connect').click();await settle();
+  idle();assert.equal(player.classList.contains('luxacris-controls-idle'),true);
+  player.dispatchEvent(new p.w.MouseEvent('pointermove',{clientX:25,clientY:40,bubbles:true}));
+  assert.equal(player.classList.contains('luxacris-controls-idle'),false);
+  p.w.document.querySelector('.ytp-settings-button').click();idle();
+  assert.equal(player.classList.contains('luxacris-controls-idle'),false);
+  p.w.document.querySelector('.ytp-settings-button').click();idle();
+  assert.equal(player.classList.contains('luxacris-controls-idle'),true);
+  p.setResponse({...state,paused:true});await p.tick();idle();
+  assert.equal(player.classList.contains('luxacris-controls-idle'),false);
+  p.dom.window.close();
+});
+
+test('rapid seek dragging coalesces pending positions and sends the final position',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  const bar=p.w.document.querySelector('.luxacris-timeline');
+  bar.getBoundingClientRect=()=>({left:0,width:100});
+  let finish;p.setHook(msg=>msg.type==='seek'?new Promise(resolve=>finish=resolve):{ok:true});
+  const pointer=(type,x)=>bar.dispatchEvent(new p.w.MouseEvent(type,{clientX:x,bubbles:true,cancelable:true}));
+  pointer('pointerdown',10);await settle();
+  for(let x=11;x<=80;x++) pointer('pointermove',x);
+  pointer('pointerup',85);
+  assert.deepEqual(p.calls.filter(m=>m.type==='seek').map(m=>m.value),[10]);
+  finish({ok:true});await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='seek').map(m=>m.value),[10,85]);
+  finish({ok:true});await settle();p.dom.window.close();
+});
+
+test('overlay geometry is sent on change with a heartbeat, not on every tick or DOM mutation',async()=>{
+  const p=page();await settle();
+  try {
+    let now=5000;p.w.Date.now=()=>now;
+    const doc=p.w.document,player=doc.querySelector('#movie_player');
+    let r={left:0,top:0,right:800,bottom:450,width:800,height:450};
+    player.getBoundingClientRect=()=>r;
+    p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',position:1,duration:100,paused:false});
+    p.el('connect').click();await settle();
+    const frames=()=>p.calls.filter(m=>m.type==='overlay');
+    assert.equal(frames().length,1);
+    assert.equal(frames()[0].value.visible,true);
+    for(let n=0;n<4;n++) {await p.tick();await settle();}
+    assert.equal(frames().length,1,'unchanged geometry is not resent every 200 ms');
+    for(let n=0;n<20;n++) doc.body.appendChild(doc.createElement('span'));
+    await new Promise(resolve=>setTimeout(resolve,40));await settle();
+    assert.equal(frames().length,1,'DOM churn alone does not send identical geometry');
+    r={...r,width:640,right:640};
+    for(let n=0;n<20;n++) doc.body.appendChild(doc.createElement('span'));
+    await new Promise(resolve=>setTimeout(resolve,40));await settle();
+    assert.equal(frames().length,2,'a burst of mutations yields one coalesced update');
+    assert.equal(frames()[1].value.rect.width,640);
+    now+=1000;await p.tick();await settle();
+    assert.equal(frames().length,3,'heartbeat keeps the native watchdog satisfied');
+  } finally {p.dom.window.close();}
+});
+
+test('a seekbar click seeks once and drag preview follows the pointer then hides',async()=>{
+  const p=page();await settle();
+  try {
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:1,duration:100,paused:false});
+    p.el('connect').click();await settle();
+    const doc=p.w.document,bar=doc.querySelector('.luxacris-timeline'),card=doc.querySelector('.luxacris-preview');
+    bar.getBoundingClientRect=()=>({left:0,top:540,width:100,height:16,bottom:556});
+    doc.querySelector('#movie_player').getBoundingClientRect=()=>({left:0,top:0,width:100,height:600,bottom:600});
+    const fire=(type,x,target=bar)=>target.dispatchEvent(new p.w.MouseEvent(type,{clientX:x,bubbles:true,cancelable:true}));
+    fire('pointerdown',30);fire('pointerup',30);fire('click',30);await settle();
+    assert.deepEqual(p.calls.filter(m=>m.type==='seek').map(m=>m.value),[30]);
+    fire('pointerdown',40);await settle();fire('pointermove',60);
+    assert.equal(card.hidden,false);assert.equal(doc.querySelector('.luxacris-preview-time').textContent,'1:00');
+    fire('pointerup',70,doc.body);await settle();
+    assert.equal(card.hidden,true,'releasing outside the bar must not leave a stuck preview');
+    assert.equal(p.calls.filter(m=>m.type==='seek').at(-1).value,70);
+  } finally {p.dom.window.close();}
+});
+
+test('keyboard seeks coalesce, respect live/unknown duration and focused widgets, and map YouTube keys',async()=>{
+  const p=page();await settle();
+  const now=Date.now();p.w.Date.now=()=>now;   // the live position (LuxAcris.livePosition) stands still
+  try {
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:false,speed:1});
+    p.el('connect').click();await settle();
+    const doc=p.w.document;
+    const key=(k,target=doc.body,options={})=>{const e=new p.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...options});target.dispatchEvent(e);return e;};
+    let finish;p.setHook(msg=>msg.type==='seek'?new Promise(resolve=>finish=resolve):{ok:true});
+    for(let n=0;n<6;n++) key('ArrowRight');
+    assert.deepEqual(p.calls.filter(m=>m.type==='seek').map(m=>m.value),[45]);
+    finish({ok:true});await settle();
+    assert.deepEqual(p.calls.filter(m=>m.type==='seek').map(m=>m.value),[45,70],'held keys send the accumulated target');
+    finish({ok:true});await settle();
+    p.setHook(null);
+    key('5');await settle();assert.equal(p.calls.at(-1).type,'seek');assert.equal(p.calls.at(-1).value,50);
+    // AZERTY types & and ( on the 1 and 5 keys without Shift: the key acts as its digit where no
+    // key takes the character; not with AltGr (Ctrl+Alt), nor with Ctrl (no Ctrl+1 here), nor for
+    // another key typing "&", nor with Shift (US Shift+1 types "!" there).
+    assert.equal(key('&',doc.body,{code:'Digit1'}).defaultPrevented,true);await settle();
+    assert.equal(p.calls.at(-1).type,'seek');assert.equal(p.calls.at(-1).value,10);
+    key('(',doc.body,{code:'Digit5'});await settle();assert.equal(p.calls.at(-1).value,50);
+    const seeks=p.calls.filter(m=>m.type==='seek').length;
+    assert.equal(key('@',doc.body,{code:'Digit0',ctrlKey:true,altKey:true}).defaultPrevented,false);
+    assert.equal(key('&',doc.body,{code:'Digit1',ctrlKey:true}).defaultPrevented,false);
+    assert.equal(key('&',doc.body,{code:'Backslash'}).defaultPrevented,false);
+    assert.equal(key('!',doc.body,{code:'Digit1',shiftKey:true}).defaultPrevented,false);
+    await settle();assert.equal(p.calls.filter(m=>m.type==='seek').length,seeks);
+    key('>',doc.body,{shiftKey:true});await settle();assert.equal(p.calls.at(-1).type,'speed');assert.equal(p.calls.at(-1).value,1.25);
+    const slider=doc.createElement('div');slider.setAttribute('role','slider');slider.tabIndex=0;doc.body.appendChild(slider);
+    assert.equal(key('ArrowRight',slider).defaultPrevented,false,'a focused slider keeps its arrow keys');
+    const toggle=p.el('connect'),before=p.calls.filter(m=>m.type==='pause').length;
+    key('k',toggle);await settle();
+    assert.equal(p.calls.filter(m=>m.type==='pause').length,before+1,'shortcuts still work while the switch has focus');
+  } finally {p.dom.window.close();}
+  const live=page();await settle();
+  live.w.Date.now=()=>now;
+  try {
+    live.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:0,paused:false});
+    live.el('connect').click();await settle();
+    live.w.document.body.dispatchEvent(new live.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));await settle();
+    assert.equal(live.calls.findLast(m=>m.type==='seek').value,45,'unknown duration must not clamp a seek to 0');
+  } finally {live.dom.window.close();}
+});
+
+test('volume forwarding ignores muting and preview players and coalesces slider drags',async()=>{
+  const p=page();await settle();
+  try {
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:1,duration:100,volume:100,muted:false});
+    p.el('connect').click();await settle();
+    const change=video=>video.dispatchEvent(new p.w.Event('volumechange',{bubbles:true}));
+    p.video.volume=1;change(p.video);
+    const inline=p.w.document.createElement('video');inline.volume=.2;p.w.document.body.appendChild(inline);change(inline);
+    await settle();assert.equal(p.calls.filter(m=>m.type==='volume').length,0);
+    let finish;p.setHook(msg=>msg.type==='volume'?new Promise(resolve=>finish=resolve):{ok:true});
+    for(const v of [.9,.8,.7,.6]) {p.video.volume=v;change(p.video);}
+    finish({ok:true});await settle();finish({ok:true});await settle();
+    // In the player's scale (LuxAcris.playerVolume): 0.9 is 97, 0.6 is 84.
+    assert.deepEqual(p.calls.filter(m=>m.type==='volume').map(m=>m.value),[97,84]);
+  } finally {p.dom.window.close();}
+});
+
+test('switching off restores YouTube play/mute/fullscreen labels; a picture click closes the menu first',async()=>{
+  const p=page();await settle();
+  try {
+    const doc=p.w.document,play=doc.querySelector('.ytp-play-button'),mute=doc.querySelector('.ytp-mute-button button');
+    play.setAttribute('aria-label','Wiedergabe (k)');mute.setAttribute('aria-label','Stummschalten (m)');
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:1,duration:100,paused:false,muted:true});
+    p.el('connect').click();await settle();
+    assert.equal(play.title,'Pause (k)');
+    // Mute names what a click does while the desktop player's sound is off.
+    assert.equal(mute.title,'Unmute (m)');assert.equal(mute.getAttribute('aria-label'),'Unmute (m)');
+    doc.querySelector('.ytp-settings-button').click();
+    const menu=doc.querySelector('.luxacris-menu');assert.equal(menu.hidden,false);
+    p.video.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,cancelable:true}));await settle();
+    assert.equal(menu.hidden,true);
+    assert.equal(p.calls.filter(m=>m.type==='pause').length,0,'dismissing the menu must not toggle playback');
+    p.el('back').click();await settle();
+    assert.equal(play.hasAttribute('title'),false);
+    assert.equal(play.getAttribute('aria-label'),'Wiedergabe (k)');
+    assert.equal(mute.hasAttribute('title'),false);
+    assert.equal(mute.getAttribute('aria-label'),'Stummschalten (m)');
+  } finally {p.dom.window.close();}
+});
+
+test('status polls echo metaRevision and keep cached metadata when the reply omits it',async()=>{
+  const p=page();await settle();
+  const chapters=[{start:0,end:100,title:'Intro'}];
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:42,duration:100,metaRevision:7,chapters,subtitleMenu:{tracks:[]}});
+  p.el('connect').click();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:43,duration:100,metaRevision:7});
+  now+=2000;await p.tick();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='status').metaRevision,7);
+  assert.equal(p.w.document.querySelector('.luxacris-chapter-button').hidden,false);
+  assert.match(p.w.document.querySelector('.luxacris-chapter-button').textContent,/Intro/);
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:44,duration:100,metaRevision:8,chapters:[]});
+  now+=2000;await p.tick();await settle();
+  assert.equal(p.w.document.querySelector('.luxacris-chapter-button').hidden,true);
+  p.dom.window.close();
+});
+
+test('the worker forwards a valid metaRevision to the native status request',async()=>{
+  const b=background();await b.send({type:'connect',url:URL_A});
+  b.setResponse({ok:true,video:'aqz-KE-bpKQ',loaded:true});
+  await b.send({type:'status',metaRevision:5});
+  assert.equal(b.messages.at(-1).metaRevision,5);
+  await b.send({type:'status',metaRevision:'x'});
+  assert.equal('metaRevision' in b.messages.at(-1),false);
+});
+
+test('page keys reach the player first, on any keyboard layout, and Space after a click pauses instead of switching off',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,muted:false,speed:1});
+  const toggle=p.el('connect');toggle.click();await settle();
+  // A page handler on the document's capture phase that consumes keys (as a site's shortcut
+  // manager may) runs after ours: the player's listener is on the window's capture phase.
+  let pageSaw=0;
+  p.w.document.addEventListener('keydown',e=>{pageSaw++;e.stopImmediatePropagation();},true);
+  const key=(k,options={},target=p.w.document.body)=>{const e=new p.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...options});target.dispatchEvent(e);return e;};
+  const count=type=>p.calls.filter(m=>m.type===type).length;
+  try {
+    assert.equal(key('k').defaultPrevented,true);await settle();
+    assert.equal(count('pause'),1);assert.equal(pageSaw,0);
+    // A Russian layout types л on the K key and ь on M: YouTube's shortcuts go by the physical key.
+    key('л',{code:'KeyK'});await settle();
+    assert.equal(count('pause'),2);
+    key('ь',{code:'KeyM'});await settle();
+    assert.equal(count('mute'),1);
+    key('Б',{code:'Comma',shiftKey:true});await settle();
+    assert.equal(count('speed'),1);
+    // The switch was clicked with the mouse and keeps the focus: Space plays/pauses, as on
+    // YouTube, and never turns native playback off. The real sequence: pointerdown, focus,
+    // click, then the key (:focus-visible is not consulted; Chromium sets it on the key).
+    const click=element=>{element.dispatchEvent(new p.w.PointerEvent('pointerdown',{bubbles:true,composed:true}));element.focus();};
+    click(toggle);assert.equal(p.w.document.activeElement,toggle);
+    assert.equal(key(' ',{},toggle).defaultPrevented,true);await settle();
+    assert.equal(count('pause'),3);
+    assert.equal(toggle.getAttribute('aria-checked'),'true');
+    assert.equal(count('disconnect'),0);
+    // Focus moved by the keyboard (Tab away and back) forgets the click: the switch keeps
+    // Space and Enter for itself, and each presses it.
+    const other=p.w.document.getElementById('like');
+    other.focus();toggle.focus();
+    assert.equal(key('Enter',{},toggle).defaultPrevented,true);
+    await settle();assert.equal(count('pause'),3);
+    assert.equal(count('disconnect'),1);assert.equal(toggle.getAttribute('aria-checked'),'false');
+    assert.equal(key(' ',{},toggle).defaultPrevented,true);
+    await settle();assert.equal(count('pause'),3);
+    assert.equal(toggle.getAttribute('aria-checked'),'true');
+    // While the player is loading (a renderer restart), Space on the clicked switch still
+    // never presses it, and sends nothing.
+    click(toggle);
+    p.setResponse({ok:true,loaded:false,loading:true,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,muted:false,speed:1});
+    p.w.Date.now=()=>Date.now()+5000;p.tick();await settle();await settle();
+    assert.equal(key(' ',{},toggle).defaultPrevented,true);await settle();
+    assert.equal(count('pause'),3);assert.equal(count('disconnect'),1);
+    // Typing in a field never reaches the player, whatever the layout.
+    const field=p.w.document.createElement('input');p.w.document.body.append(field);
+    key('л',{code:'KeyK'},field);await settle();
+    assert.equal(count('pause'),3);
+  } finally {p.dom.window.close();}
+});
+
+test('the page clock runs between statuses, stops when paused or buffering, and a renderer restart is said once',async()=>{
+  const p=page();await settle();
+  let now=100000;p.w.Date.now=()=>now;
+  const base={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',duration:100,speed:1};
+  let status={...base,position:42,paused:false,notice:{id:1,text:'An old restart'}};
+  p.setHook(msg=>msg.type==='session'?{ok:true,active:false}:msg.type==='status'||msg.type==='connect'?{...status}:{ok:true});
+  try {
+    p.el('connect').click();await settle();
+    const time=p.w.document.querySelector('.luxacris-time'),note=p.el('note');
+    assert.equal(time.textContent,'0:42 / 1:40');
+    assert.notEqual(note.textContent,'An old restart','a restart before this connection is not news');
+    const at=async(ms,position)=>{now=100000+ms;if(position!==undefined) status={...status,position};p.tick();await settle();await settle();};
+    await at(1100,43.1);   // the tick draws the clock before the once-a-second status
+    assert.equal(time.textContent,'0:43 / 1:40');
+    await at(1900);assert.equal(time.textContent,'0:43 / 1:40');
+    await at(2050);assert.equal(time.textContent,'0:44 / 1:40','no status since 1100 ms, yet the clock moved on');
+    assert.equal(p.calls.filter(m=>m.type==='status').length,1);
+    status={...status,position:44.2,paused:true};
+    await at(2200);await at(4000);
+    assert.equal(time.textContent,'0:44 / 1:40','paused: the clock stands');
+    status={...status,position:44.2,paused:false,buffering:true};
+    await at(5000);await at(5900);
+    assert.equal(time.textContent,'0:44 / 1:40','buffering: the clock stands');
+    status={...status,position:44.2,buffering:false,seeking:true};
+    await at(6000);await at(6900);
+    assert.equal(time.textContent,'0:44 / 1:40','a seek target the player has not reached stands still');
+    status={...status,seeking:false};
+    assert.notEqual(note.textContent,'An old restart');
+    status={...status,buffering:false,notice:{id:2,text:'The display driver reset at 12:38. The player restarted its video renderer and resumed at 0:44; frames in between were not shown.'}};
+    await at(7000);
+    assert.match(note.textContent,/^The display driver reset at 12:38/);assert.equal(note.hidden,false);
+    note.hidden=true;note.textContent='';
+    await at(8100);
+    assert.equal(note.textContent,'','the same restart is said once');
+  } finally {p.dom.window.close();}
+});
+
+test('the page note shows the settings the player cannot save once in view, beside a restart',async()=>{
+  let visibility='visible';
+  const p=page(URL_A,{before:w=>Object.defineProperty(w.document,'visibilityState',{get:()=>visibility})});await settle();
+  let now=100000;p.w.Date.now=()=>now;
+  const warning='Your settings are not being saved: Windows could not save them (Access is denied). Changes you make are not kept.';
+  const restart='The display driver reset at 12:38. The player restarted its video renderer.';
+  const base={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',duration:100,speed:1,position:42,paused:false};
+  let status={...base,settingsWarning:''};
+  p.setHook(msg=>msg.type==='session'?{ok:true,active:false}:msg.type==='status'||msg.type==='connect'?{...status}:{ok:true});
+  try {
+    p.el('connect').click();await settle();
+    const note=p.el('note');
+    const at=async ms=>{now=100000+ms;p.tick();await settle();await settle();};
+    note.hidden=true;note.textContent='';
+    await at(1100);
+    assert.equal(note.textContent,'','saved: nothing to say');
+    status={...base,settingsWarning:warning};
+    visibility='hidden';                    // the tab left as the refusal comes: not seen there
+    await at(2200);
+    note.hidden=true;note.textContent='';visibility='visible';
+    await at(3300);
+    assert.equal(note.textContent,warning,'shown once the page is in view');assert.equal(note.hidden,false);
+    note.hidden=true;note.textContent='';
+    await at(4400);
+    assert.equal(note.textContent,'','shown once');
+    const more=`${warning} A change to the update and new-version checks was not saved, so it is not kept: a write to it failed.`;
+    status={...base,settingsWarning:more,notice:{id:1,text:restart}};
+    await at(5500);
+    assert.equal(note.textContent,`${restart} ${more}`,'a new warning, beside a restart');
+    const player=p.w.document.querySelector('#movie_player'),again=`${more} Presets are not being saved.`;
+    status={...base,settingsWarning:again};
+    player.remove();                        // the page's player not there yet: not seen
+    await at(6600);
+    p.w.document.body.prepend(player);note.hidden=true;note.textContent='';
+    await at(7700);
+    assert.equal(note.textContent,again,'shown once the player is there');
+  } finally {p.dom.window.close();}
+});
+
+// Parity: a host that sends 'menu' gets its Post-processing pages
+// rendered from it: every row of the player's own gear menu, in its order, with its values,
+// statuses and tooltips. tests/fixtures/menu_pages.json is what the player sends today
+// (tests/test_youtube_parity.py keeps it up to date).
+const MODEL=JSON.parse(fs.readFileSync('tests/fixtures/menu_pages.json','utf8'));
+function modelPage(menu={...MODEL}) {
+  const p=page();
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{artifacts:true,deband:true},pictureSummary:'Restore · Deband',menu});
+  return p;
+}
+const shown=d=>[...d.querySelectorAll('.luxacris-menu > *')].slice(1).map(e=>
+  e.classList.contains('luxacris-bands') ? {bands:e.getAttribute('aria-label')} :
+  e.classList.contains('luxacris-section') || e.classList.contains('luxacris-page-note') ?
+  {text:e.textContent} : {title:e.querySelector('.luxacris-name').textContent,value:e.querySelector('.luxacris-value').textContent});
+// What shown() reads for a model row: a note starts with its kind's word; the bands are one picture.
+const modelRow=r=>r.kind==='bands' ? {bands:r.bands.map(b=>`${b.title}: ${b.chain}`).join(', ')} :
+  r.kind==='note' ? {text:(r.tone==='info' ? 'Note: ' : r.tone==='warning' ? 'Warning: ' : '')+r.text} :
+  ['section','status'].includes(r.kind) ? {text:r.text} : {title:r.title,value:r.value || ''};
+const openPost=d=>{d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();};
+const rowNamed=(d,title)=>d.querySelector(`.luxacris-menu [data-row="${title}"]`);
+
+test('every Post-processing page renders exactly the rows the player sends',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  openPost(d);
+  for(const [id,entry] of Object.entries(MODEL)) {
+    if(entry.parent==='subtitles') continue;     // Subtitle delay: its own test below
+    if(entry.action==='display') continue;       // HDR output: from the main page, below
+    if(id!=='post') {
+      // Reached the way a user reaches it: from Post-processing, the row or chevron of each page on
+      // the way (the Rescale pipeline's pages are one more step down).
+      const path=[];for(let at=id;at!=='post';at=MODEL[at].parent) path.unshift(at);
+      for(const step of path) {
+        const opener=MODEL[MODEL[step].parent].rows.find(r=>r.page===step);
+        assert.ok(opener,`${step} is reachable from ${MODEL[step].parent}`);
+        const el=rowNamed(d,opener.title);
+        (el.querySelector('.luxacris-more') || el).click();
+      }
+    }
+    assert.equal(d.querySelector('.luxacris-menu .luxacris-row .luxacris-name').textContent,entry.title);
+    assert.deepEqual(shown(d),entry.rows.map(modelRow),id);
+    for(const r of entry.rows.filter(r=>r.kind==='choice'))
+      assert.equal(rowNamed(d,r.title).disabled,r.enabled===false,`${id}: ${r.title} can be chosen`);
+    for(const r of entry.rows.filter(r=>r.tip)) {
+      const el=rowNamed(d,r.title);
+      assert.equal((el.querySelector('.luxacris-toggle-row') || el).title,r.tip,`${id}: ${r.title} tooltip`);
+    }
+    for(const r of entry.rows.filter(r=>r.kind==='choice' || r.kind==='toggle')) {
+      const el=rowNamed(d,r.title);
+      assert.equal((el.querySelector('.luxacris-toggle-row') || el).getAttribute('aria-checked'),String(!!r.checked),`${id}: ${r.title}`);
+    }
+    while(d.querySelector('.luxacris-menu .luxacris-name').textContent!=='Post-processing') {
+      const at=d.querySelector('.luxacris-menu .luxacris-name').textContent;
+      d.querySelector('.luxacris-menu .luxacris-row').click();
+      assert.notEqual(d.querySelector('.luxacris-menu .luxacris-name').textContent,at,'Back leaves the page');
+    }
+  }
+  p.dom.window.close();
+});
+
+// Presets: their pages are not in the status's menu; each is asked for when it shows (the
+// 'page' request), and a command's reply brings the page shown after it.
+test('a presets page is fetched when it shows and its commands bring the next page',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  const presets=(changed)=>({title:'Preset',parent:'post',action:'preset',rows:[
+    {kind:'section',text:changed ? 'In effect: Defaults · changed: Debanding: Off (preset On)' : 'In effect: Defaults'},
+    {kind:'choice',title:'Defaults',checked:true,value:changed ? 'changed' : '',change:{op:'choose',id:'defaults'},
+     next:'presets'},
+    ...(changed ? [{kind:'choice',title:'Save to preset',value:'Defaults',change:{op:'save'},next:'presets'}] : []),
+    {kind:'link',title:'Step-down ladder',value:'As shipped',page:'fit_ladder'}]});
+  let changed=true;
+  const base={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',compare:false,picture:{}};
+  p.setHook(msg=>msg.type==='page' ? {...base,pages:{[msg.value]:presets(changed)}} :
+    msg.type==='preset' ? (changed=false,{...base,pages:{[msg.value.page]:presets(changed)}}) : null);
+  openPost(d);
+  assert.ok(MODEL.post.rows.find(r=>r.title==='Preset' && r.page==='presets'),'the Post-processing row leads to it');
+  assert.ok(!MODEL.presets,'fetched, not in the status');
+  rowNamed(d,'Preset').click();await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='page').value,'presets');
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Preset');
+  assert.deepEqual(shown(d),presets(true).rows.map(modelRow));
+  rowNamed(d,'Save to preset').click();await settle();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='preset').value)),{change:{op:'save'},page:'presets'});
+  assert.deepEqual(shown(d),presets(false).rows.map(modelRow),'the reply re-renders the page');
+  d.querySelector('.luxacris-menu .luxacris-row').click();     // Back: Post-processing
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Post-processing');
+  p.dom.window.close();
+});
+
+test('a click or key a page script makes does nothing: the switch, the sign-in, deleting a preset, a row, keys and links',async()=>{
+  // The real check: jsdom's events, like a page script's, are not isTrusted; the browser's are.
+  const q=page();
+  assert.equal(q.browserTrusted(new q.w.MouseEvent('click')),false);
+  assert.equal(q.browserTrusted({isTrusted:true}),true);
+  q.dom.window.close();
+  const state={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{artifacts:true},quality:0,signedIn:false,qualities:[{value:0,label:'Auto'},{value:1080,label:'1080p'}],
+    menu:{...MODEL}};
+  const p=page();p.setResponse(state);await settle();
+  const d=p.w.document;
+  const pageClick=element=>element.dispatchEvent(p.fromPage(new p.w.MouseEvent('click',{bubbles:true,cancelable:true})));
+  const pageKey=(element,key)=>element.dispatchEvent(p.fromPage(new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true})));
+  const sent=type=>p.calls.filter(m=>m.type===type).length;
+  // The switch: a page script cannot hand the video to the desktop player.
+  pageClick(p.el('connect'));await settle();
+  assert.equal(sent('connect'),0);
+  p.el('connect').click();await settle();
+  assert.equal(sent('connect'),1);
+  // The gear, the play button, the picture, keys and timestamp links send nothing.
+  pageClick(d.querySelector('.ytp-settings-button'));
+  assert.equal(d.querySelector('.luxacris-menu').hidden,true);
+  pageClick(d.querySelector('.ytp-play-button'));pageClick(d.querySelector('video'));
+  pageKey(d.body,'k');pageKey(d.body,'ArrowRight');
+  const link=d.createElement('a');link.href=URL_A+'&t=1m15s';link.onclick=e=>e.preventDefault();d.body.append(link);
+  const before0=p.calls.length;
+  pageClick(link);await settle();
+  assert.equal(p.calls.length,before0);
+  for(const type of ['pause','seek','key']) assert.equal(sent(type),0,type);
+  // Sign-in on the Quality page.
+  d.querySelector('.ytp-settings-button').click();
+  d.querySelector('[data-setting=quality]').click();
+  const signin=()=>[...d.querySelectorAll('.luxacris-toggle-row')].find(b=>b.textContent.includes('Use my browser sign-in'));
+  pageClick(signin());await settle();
+  assert.equal(sent('signin'),0);
+  assert.equal(signin().getAttribute('aria-checked'),'false');
+  // Deleting a preset, and a row of the player's own page.
+  const presets={title:'Preset',parent:'post',action:'preset',rows:[
+    {kind:'choice',title:'Delete Mine',value:'',change:{op:'delete',id:'mine'},next:'presets'}]};
+  p.setHook(msg=>msg.type==='page' ? {...state,pages:{[msg.value]:presets}} : msg.type==='session' ? {ok:true,active:false} : {...state});
+  d.querySelector('.ytp-settings-button').click();d.querySelector('.ytp-settings-button').click();
+  openPost(d);
+  let before=p.calls.length;
+  pageClick(rowNamed(d,'Artifact removal'));await settle();
+  assert.equal(p.calls.length,before,'a row of the player sends nothing');
+  rowNamed(d,'Preset').click();await settle();await settle();
+  before=p.calls.length;
+  pageClick(rowNamed(d,'Delete Mine'));await settle();
+  assert.equal(p.calls.length,before,'nor does deleting a preset');
+  rowNamed(d,'Delete Mine').click();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='preset').value)),
+    {change:{op:'delete',id:'mine'},page:'presets'});
+  p.dom.window.close();
+});
+
+test('a page script cannot press "Play in the desktop player to use GPU settings"',async()=>{
+  // The row shows when a menu page opens while the video plays in the page: here the menu stays
+  // open while the page leaves for the back/forward cache, then Post-processing is opened.
+  const p=page();p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,
+    paused:false,speed:1,picture:{artifacts:true},menu:{...MODEL}});await settle();
+  const d=p.w.document;
+  p.el('connect').click();await settle();
+  d.querySelector('.ytp-settings-button').click();
+  p.w.dispatchEvent(new p.w.Event('pagehide'));await settle();
+  d.querySelector('[data-setting="post"]').click();
+  const play=()=>[...d.querySelectorAll('.luxacris-menu .luxacris-row')]
+    .find(b=>b.textContent.includes('Play in the desktop player to use GPU settings'));
+  assert.ok(play(),'the row shows while the video plays in the page');
+  const connects=()=>p.calls.filter(m=>m.type==='connect').length;
+  const before=connects();
+  play().dispatchEvent(p.fromPage(new p.w.MouseEvent('click',{bubbles:true,cancelable:true})));await settle();
+  assert.equal(connects(),before);
+  play().click();await settle();
+  assert.equal(connects(),before+1);
+  p.dom.window.close();
+});
+
+test('rows from the player send their own change, and the reply re-renders the page',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  openPost(d);
+  const title='Artifact removal';
+  const after={...MODEL,post:{...MODEL.post,rows:MODEL.post.rows.map(r=>r.title===title ?
+    {...r,checked:false,value:'Off',change:{artifacts:true}} : r)}};
+  p.setHook(msg=>msg.type==='picture' ? {ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},menu:after} : null);
+  const row=rowNamed(d,title).querySelector('.luxacris-toggle-row');
+  row.focus();row.click();await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,MODEL.post.rows.find(r=>r.title===title).change);
+  const now=rowNamed(d,title).querySelector('.luxacris-toggle-row');
+  assert.equal(now.getAttribute('aria-checked'),'false');
+  assert.equal(now.querySelector('.luxacris-value').textContent,'Off');
+  assert.equal(d.activeElement,now,'focus stays on the row that was used');
+  p.setHook(null);
+  // A choice that stays (Dithering) keeps its page; the others return to Post-processing.
+  rowNamed(d,'Dithering').click();
+  rowNamed(d,'Error diffusion').click();await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{dither:'Error diffusion'});
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Dithering');
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  rowNamed(d,'Sharpening').querySelector('.luxacris-more').click();
+  rowNamed(d,'High').click();await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{sharpen:true,sharpener:'High'});
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Post-processing');
+  const compare=rowNamed(d,'Compare original').querySelector('.luxacris-toggle-row');
+  assert.equal(compare.getAttribute('aria-checked'),'false');
+  assert.ok(compare.querySelector('.luxacris-switch-track'),'Compare original is a switch: its on-state shows');
+  compare.click();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='compare').value,true);
+  // The Rescale pipeline: Double from is a slider that stays on the page; a choice sends its rescale key
+  // and returns to the pipeline page; one that cannot run with the others is a disabled row (it sends nothing).
+  rowNamed(d,'Rescale').querySelector('.luxacris-more').click();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Rescale pipeline');
+  const gate=MODEL.pipeline.rows.find(r=>r.kind==='slider' && r.title==='Double from');
+  const range=rowNamed(d,'Double from').querySelector('.luxacris-step-range');
+  range.value=String(gate.steps.findIndex(s=>s.title==='2.5×'));
+  range.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{rescaleDoubleFrom:2.5});
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Rescale pipeline');
+  rowNamed(d,'Below 1×').click();
+  const before=p.calls.length;
+  assert.ok(rowNamed(d,"Mitchell · mpv's scaler").disabled);
+  rowNamed(d,"Mitchell · mpv's scaler").click();await settle();
+  assert.equal(p.calls.length,before,'a disabled choice sends nothing');
+  p.dom.window.close();
+});
+
+// Pictures per second: a short list of steps as one slider (picture_rows' 'slider').
+test('a step slider shows its steps, skips a greyed one, and sends a pick by key or on release',async()=>{
+  const step=(rate,checked,enabled=true)=>({label:String(rate),title:`${rate} fps`,checked,enabled,
+    tip:enabled ? '' : 'Too slow on this GPU at this size',change:{motionRate:rate}});
+  const slider={kind:'slider',title:'Pictures per second',value:'120 fps · 5×',tip:'How many pictures',
+    steps:[step(40,false),step(60,false,false),step(120,true)]};
+  const menu={...MODEL,motion:{...MODEL.motion,rows:MODEL.motion.rows.map(r=>r.kind==='slider' ? slider : r)}};
+  const p=modelPage(menu);await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();
+  const control=rowNamed(d,'Pictures per second');
+  assert.equal(control.title,'How many pictures');
+  assert.equal(control.querySelector('.luxacris-value').textContent,'120 fps · 5×');
+  const range=control.querySelector('.luxacris-step-range');
+  assert.equal(range.value,'2');assert.equal(range.max,'2');
+  assert.equal(range.getAttribute('aria-valuetext'),'120 fps');
+  const labels=[...control.querySelectorAll('.luxacris-step-labels span')];
+  assert.deepEqual(labels.map(l=>l.textContent),['40','60','120']);
+  assert.ok('greyed' in labels[1].dataset && !('greyed' in labels[0].dataset));
+  p.setHook(msg=>msg.type==='picture' ? {ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},menu} : null);
+  // Left from 120: 60 is greyed, 40 is sent; the slider keeps the focus after the page is drawn again
+  range.focus();
+  range.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{motionRate:40});
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Motion','the page stays');
+  assert.equal(d.activeElement,rowNamed(d,'Pictures per second').querySelector('.luxacris-step-range'));
+  // The mouse: the step under the handle shows while it moves; letting go on a greyed step picks the nearest
+  const again=rowNamed(d,'Pictures per second').querySelector('.luxacris-step-range');
+  const sent=p.calls.filter(m=>m.type==='picture').length;
+  again.value='1';again.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+  assert.ok(['40 fps','120 fps'].includes(rowNamed(d,'Pictures per second').querySelector('.luxacris-value').textContent));
+  again.value='2';again.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+  again.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();
+  assert.equal(p.calls.filter(m=>m.type==='picture').length,sent,'the step in effect sends nothing');
+  const last=rowNamed(d,'Pictures per second').querySelector('.luxacris-step-range');
+  last.value='0';last.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{motionRate:40});
+  // A page script's change is not the user's
+  const count=p.calls.filter(m=>m.type==='picture').length;
+  const page=rowNamed(d,'Pictures per second').querySelector('.luxacris-step-range');
+  page.value='0';page.dispatchEvent(p.fromPage(new p.w.Event('change',{bubbles:true})));await settle();
+  assert.equal(p.calls.filter(m=>m.type==='picture').length,count);
+  p.setHook(null);
+  p.dom.window.close();
+});
+
+test('a step slider leaves Up, Down and Escape to the menu; with no step in effect Left does nothing',async()=>{
+  const step=(rate,checked,enabled=true)=>({label:String(rate),title:`${rate} fps`,checked,enabled,
+    tip:enabled ? '' : 'Too slow on this GPU at this size',change:{motionRate:rate}});
+  const slider={kind:'slider',title:'Pictures per second',value:'Off · capped at 40 fps',tip:'',
+    steps:[step(60,false),step(120,false)]};
+  const menu={...MODEL,motion:{...MODEL.motion,rows:MODEL.motion.rows.map(r=>r.kind==='slider' ? slider : r)}};
+  const p=modelPage(menu);await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();
+  const range=()=>rowNamed(d,'Pictures per second').querySelector('.luxacris-step-range');
+  const key=(target,name)=>{const event=new p.w.KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true});
+    target.dispatchEvent(event);return event;};
+  p.setHook(msg=>msg.type==='picture' ? {ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},menu} : null);
+  const sent=()=>p.calls.filter(m=>m.type==='picture').length;
+  const before=sent();
+  range().focus();
+  assert.ok(key(range(),'ArrowLeft').defaultPrevented);await settle();
+  assert.equal(sent(),before,'Left with no step in effect sends nothing');
+  // Down and Up move to the next row and back, without moving the slider
+  assert.ok(key(range(),'ArrowDown').defaultPrevented);
+  assert.notEqual(d.activeElement,range());
+  key(d.activeElement,'ArrowUp');
+  assert.equal(d.activeElement,range());
+  assert.equal(sent(),before);
+  // Right takes the lowest step
+  key(range(),'ArrowRight');await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{motionRate:60});
+  // Escape closes the menu
+  range().focus();
+  key(range(),'Escape');
+  assert.ok(d.querySelector('.luxacris-menu').hidden);
+  p.setHook(null);
+  p.dom.window.close();
+});
+
+test('a live re-render keeps the step slider focused, and waits while its thumb is held',async()=>{
+  const step=(rate,checked)=>({label:String(rate),title:`${rate} fps`,checked,enabled:true,tip:'',change:{motionRate:rate}});
+  const slider={kind:'slider',title:'Pictures per second',value:'60 fps',tip:'',steps:[step(60,true),step(120,false)]};
+  const menu={...MODEL,motion:{...MODEL.motion,rows:MODEL.motion.rows.map(r=>r.kind==='slider' ? slider : r)}};
+  const p=modelPage(menu);await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();await settle();
+  const range=()=>rowNamed(d,'Pictures per second').querySelector('.luxacris-step-range');
+  range().focus();
+  assert.equal(d.activeElement,range());
+  const old=range();
+  const later={...menu,motion:{...menu.motion,rows:menu.motion.rows.map(r=>r.kind==='slider' ? {...slider,value:'60 fps · 2×'} : r)}};
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:43,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'x',menu:later});
+  await p.tick();await settle();
+  assert.equal(rowNamed(d,'Pictures per second').querySelector('.luxacris-value').textContent,'60 fps · 2×','re-rendered');
+  assert.notEqual(range(),old,'a new element');
+  assert.equal(d.activeElement,range(),'focus kept on the slider');
+  // While the thumb is held the page is not drawn again; after it is let go, it is
+  const now=Date.now()+5000;p.w.Date.now=()=>now;    // the next status poll is due (one a second)
+  range().dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
+  const held=range();
+  const again={...later,motion:{...later.motion,rows:later.motion.rows.map(r=>r.kind==='slider' ? {...slider,value:'60 fps · 3×'} : r)}};
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:43,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'y',menu:again});
+  await p.tick();await settle();
+  assert.equal(range(),held,'not drawn again while held');
+  p.w.dispatchEvent(new p.w.Event('pointerup'));
+  await new Promise(resolve=>setTimeout(resolve,5));await settle();     // drawn at the release, no poll needed
+  assert.equal(rowNamed(d,'Pictures per second').querySelector('.luxacris-value').textContent,'60 fps · 3×');
+  p.dom.window.close();
+});
+
+test('a pick from the step slider shows the new step, not a status from before it',async()=>{
+  const step=(rate,checked)=>({label:String(rate),title:`${rate} fps`,checked,enabled:true,tip:'',change:{motionRate:rate}});
+  const slider={kind:'slider',title:'Pictures per second',value:'60 fps',tip:'',steps:[step(60,true),step(120,false)]};
+  const withSlider=(m,s)=>({...m,motion:{...m.motion,rows:m.motion.rows.map(r=>r.kind==='slider' ? s : r)}});
+  const menu=withSlider(MODEL,slider);
+  const p=modelPage(menu);await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();await settle();
+  const range=()=>rowNamed(d,'Pictures per second').querySelector('.luxacris-step-range');
+  const val=()=>rowNamed(d,'Pictures per second').querySelector('.luxacris-value').textContent;
+  // held; a poll brings a changed page (same step in effect, another value)
+  let now=Date.now()+5000;p.w.Date.now=()=>now;
+  range().dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
+  const polled=withSlider(MODEL,{...slider,value:'60 fps · 3x'});
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:43,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'y',menu:polled});
+  await p.tick();await settle();
+  assert.equal(val(),'60 fps','not drawn again while held');
+  // the pick's reply comes later (native messaging round trip)
+  let reply;const after=withSlider(MODEL,{...slider,value:'120 fps',steps:[step(60,false),step(120,true)]});
+  p.setHook(msg=>msg.type==='picture' ? new Promise(r=>{reply=()=>r({ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},menu:after});}) : null);
+  // release on 120: pointerup, then the range's change (Chrome's order)
+  range().value='1';range().dispatchEvent(new p.w.Event('input',{bubbles:true}));
+  assert.equal(val(),'120 fps');
+  p.w.dispatchEvent(new p.w.Event('pointerup'));
+  range().dispatchEvent(new p.w.Event('change',{bubbles:true}));
+  assert.equal(val(),'120 fps');assert.deepEqual(p.calls.findLast(m=>m.type==='picture')?.value,{motionRate:120});
+  await new Promise(r=>setTimeout(r,5));await settle();
+  assert.equal(val(),'120 fps','the reply is awaited');assert.equal(range().value,'1');
+  reply();await settle();await settle();await settle();
+  assert.equal(val(),'120 fps');assert.equal(range().value,'1');
+  p.setHook(null);
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:44,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'z',menu:after});
+  now+=1500;await p.tick();await settle();
+  assert.equal(val(),'120 fps');assert.equal(range().value,'1');
+  p.dom.window.close();
+});
+
+test('an open page follows what runs without losing the focused row',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  openPost(d);
+  rowNamed(d,'Rescale').querySelector('.luxacris-toggle-row').focus();
+  const later={...MODEL,post:{...MODEL.post,rows:MODEL.post.rows.map(r=>r.title==='Rescale' ? {...r,value:'On · Double → Upscale'} : r)}};
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:43,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'Double → Upscale',menu:later});
+  await p.tick();await settle();
+  const row=rowNamed(d,'Rescale').querySelector('.luxacris-toggle-row');
+  assert.equal(row.querySelector('.luxacris-value').textContent,'On · Double → Upscale');
+  assert.equal(d.activeElement,row);
+  p.dom.window.close();
+});
+
+// HDR output (display_menu): the same pages as the player's gear menus, reached from the main page.
+const noteText=r=>r.kind==='note' && r.tone==='info' ? `Note: ${r.text}` : r.kind==='note' && r.tone==='warning' ? `Warning: ${r.text}` : r.text;
+const openDisplay=d=>{d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="display"]').click();};
+
+test('every HDR output page renders exactly the rows the player sends',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();
+  const main=[...d.querySelectorAll('.luxacris-menu [data-setting]')].map(e=>e.dataset.setting);
+  assert.deepEqual(main,['subtitle','speed','quality','display','post','mode'],'HDR output sits before Post-processing');
+  const hdr=d.querySelector('[data-setting="display"]');
+  assert.equal(hdr.querySelector('.luxacris-name').textContent,'HDR output');
+  assert.equal(hdr.querySelector('.luxacris-value').textContent,MODEL.display.value);
+  assert.match(hdr.querySelector('.luxacris-icon img').src,/icons\/hdr\.png$/);
+  d.querySelector('.ytp-settings-button').click();
+  const reach=id=>{     // the way a user gets there: the main row, then each parent's link
+    const path=[];for(let at=id;at!=='display';at=MODEL[at].parent) path.unshift(at);
+    openDisplay(d);
+    for(const step of path) {
+      const opener=MODEL[MODEL[step].parent].rows.find(r=>r.kind==='link' && r.page===step);
+      assert.ok(opener,`${step} is reachable from ${MODEL[step].parent}`);
+      rowNamed(d,opener.title).click();
+    }
+  };
+  const displayPages=Object.entries(MODEL).filter(([,entry])=>entry.action==='display');
+  assert.equal(displayPages.length,8);      // the levels are sliders on their pages
+  for(const [id,entry] of displayPages) {
+    reach(id);
+    assert.equal(d.querySelector('.luxacris-menu .luxacris-row .luxacris-name').textContent,entry.title,id);
+    const want=entry.rows.map(r=>['section','note','status'].includes(r.kind) ? {text:noteText(r)} : {title:r.title,value:r.value || ''});
+    assert.deepEqual(shown(d),want,id);
+    for(const r of entry.rows) {
+      if(r.kind==='note' && ['info','warning'].includes(r.tone)) {
+        const el=[...d.querySelectorAll('.luxacris-page-note')].find(e=>e.textContent===noteText(r));
+        assert.equal(el.dataset.kind,r.tone,`${id}: the note is a ${r.tone}`);
+        assert.ok(el.querySelector('.luxacris-note-icon'),`${id}: its icon`);
+      }
+      if(!r.title) continue;
+      const el=rowNamed(d,r.title),button=el.querySelector('.luxacris-toggle-row') || el;
+      if(r.tip) assert.equal(button.title,r.tip,`${id}: ${r.title} tooltip`);
+      if(r.kind==='choice' || r.kind==='toggle') assert.equal(button.getAttribute('aria-checked'),String(!!r.checked),`${id}: ${r.title}`);
+      if(r.kind==='choice') assert.equal(button.disabled,r.enabled===false,`${id}: ${r.title} enabled`);
+      if(r.glyph) assert.match(el.querySelector('.luxacris-icon img').src,new RegExp(`icons/${r.glyph}\\.png$`),`${id}: ${r.title} glyph`);
+    }
+    d.querySelector('.luxacris-menu .luxacris-row').click();     // Back: the parent page
+    const back=entry.parent==='main' ? null : MODEL[entry.parent].title;
+    if(back) assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,back,`${id}: back`);
+    else assert.ok(d.querySelector('[data-setting="display"]'),`${id}: back to the main page`);
+    d.querySelector('.ytp-settings-button').click();     // close; reach() opens it again
+  }
+  p.dom.window.close();
+});
+
+test('an HDR output row sends its change with the display action and shows the page it names',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  openDisplay(d);
+  rowNamed(d,'Tone curve').click();
+  const hable=MODEL.tone_curve.rows.find(r=>r.title==='Hable');
+  rowNamed(d,'Hable').focus();rowNamed(d,'Hable').click();await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='display').value,hable.change);
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Tone curve','a curve stays on its page');
+  assert.equal(d.activeElement,rowNamed(d,'Hable'),'focus stays on the row that was used');
+  const detect=MODEL.tone_curve.rows.find(r=>r.kind==='toggle');
+  rowNamed(d,detect.title).querySelector('.luxacris-toggle-row').click();await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='display').value,detect.change);
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  // Peak brightness: a slider on the HDR output page; a step sends its change and the page stays
+  const peak=MODEL.display.rows.find(r=>r.kind==='slider' && r.title==='Peak brightness');
+  assert.deepEqual(peak.steps.map(s=>s.label),['Auto','400','600','800','1000','1500','2000','4000']);
+  const pickPeak=()=>{
+    const range=rowNamed(d,'Peak brightness').querySelector('.luxacris-step-range');
+    range.value=String(peak.steps.findIndex(s=>s.title==='1000 nits'));
+    range.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+  };
+  pickPeak();await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='display').value,{peak:1000});
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'HDR output','a peak stays on HDR output');
+  // The reply re-renders the page with what runs now.
+  const after={...MODEL,display:{...MODEL.display,value:'HDR10 · 1000 nits',rows:MODEL.display.rows.map(r=>
+    r.title==='Peak brightness' ? {...r,value:'1000 nits',steps:r.steps.map(s=>({...s,checked:s.title==='1000 nits'}))} : r)}};
+  p.setHook(msg=>msg.type==='display' ? {ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},menu:after} : null);
+  pickPeak();await settle();await settle();
+  assert.equal(rowNamed(d,'Peak brightness').querySelector('.luxacris-value').textContent,'1000 nits');
+  // The step in effect sends nothing; a row that says repick (White level, Expansion peak) sends it too.
+  let count=p.calls.filter(m=>m.type==='display').length;
+  pickPeak();await settle();await settle();
+  assert.equal(p.calls.filter(m=>m.type==='display').length,count);
+  const repick={...after,display:{...after.display,rows:after.display.rows.map(r=>r.title==='Peak brightness' ? {...r,repick:true} : r)}};
+  p.setHook(msg=>msg.type==='display' ? {ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},menu:repick} : null);
+  const range=rowNamed(d,'Peak brightness').querySelector('.luxacris-step-range');
+  range.value='1';range.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();await settle();
+  count=p.calls.filter(m=>m.type==='display').length;
+  pickPeak();await settle();await settle();
+  assert.equal(p.calls.filter(m=>m.type==='display').length,count+1);
+  assert.deepEqual(p.calls.findLast(m=>m.type==='display').value,{peak:1000});
+  // Enter and Space send it too, and so does a release on it (no change event comes then)
+  for(const key of ['Enter',' ']) {
+    count=p.calls.filter(m=>m.type==='display').length;
+    rowNamed(d,'Peak brightness').querySelector('.luxacris-step-range').dispatchEvent(new p.w.KeyboardEvent('keydown',{key,bubbles:true}));
+    await settle();await settle();
+    assert.equal(p.calls.filter(m=>m.type==='display').length,count+1,key);
+  }
+  count=p.calls.filter(m=>m.type==='display').length;
+  rowNamed(d,'Peak brightness').querySelector('.luxacris-step-range').dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
+  p.w.dispatchEvent(new p.w.Event('pointerup'));await settle();await settle();
+  assert.equal(p.calls.filter(m=>m.type==='display').length,count+1,'a release on the step in effect');
+  p.setHook(null);
+  // Output format: Dolby Vision cannot be chosen (no change, disabled), and its tip says why.
+  rowNamed(d,'Output format').click();
+  const vision=MODEL.display_mode.rows.find(r=>r.kind==='choice' && r.enabled===false);
+  assert.ok(vision && vision.change===null && vision.tip);
+  const sent=p.calls.length;
+  rowNamed(d,vision.title).click();await settle();
+  assert.equal(p.calls.length,sent,'a disabled row sends nothing');
+  p.dom.window.close();
+});
+
+test('the page keys follow the player\'s key table, and the rest is forwarded with the key action',async()=>{
+  const keys={k:'pause',' ':'pause',ArrowLeft:'back_5',ArrowRight:'forward_5',j:'back_10',l:'forward_10',
+    'Ctrl+ArrowLeft':'back_60','Ctrl+ArrowRight':'forward_60',Home:'start_over',PageUp:'previous_chapter',
+    PageDown:'next_chapter',',':'previous_frame','.':'next_frame',ArrowUp:'volume_up',ArrowDown:'volume_down',
+    m:'mute',c:'captions',s:'next_subtitles',z:'subtitles_earlier',x:'subtitles_later',b:'compare',f:'fullscreen',
+    t:'theater',i:'info'};
+  for(let n=0;n<10;n++) keys[n]='seek_percent';
+  const p=page();await settle();
+  const now=Date.now();p.w.Date.now=()=>now;
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:100,duration:600,paused:false,muted:false,speed:1,
+    compare:false,info:false,keys});
+  p.el('connect').click();await settle();
+  const doc=p.w.document;
+  const key=(k,options={})=>{const e=new p.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...options});doc.body.dispatchEvent(e);return e;};
+  try {
+    assert.equal(key('ArrowLeft',{ctrlKey:true}).defaultPrevented,true);await settle();
+    assert.equal(p.calls.findLast(m=>m.type==='seek').value,40,'Ctrl+Left: back 1 min');
+    for(const [k,action] of [['PageDown','next_chapter'],['PageUp','previous_chapter'],[',','previous_frame'],['.','next_frame'],
+        ['s','next_subtitles'],['z','subtitles_earlier'],['x','subtitles_later'],['b','compare'],['m','mute']]) {
+      assert.equal(key(k).defaultPrevented,true,k);await settle();
+      assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
+    }
+    key('i');await settle();
+    assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['info',true]);
+    const sent=p.calls.length;
+    assert.equal(key('ArrowUp').defaultPrevented,false,'volume stays YouTube\'s');
+    assert.equal(key('t').defaultPrevented,false,'theater stays YouTube\'s');
+    assert.equal(key('l',{ctrlKey:true}).defaultPrevented,false,'a combination outside the table stays the browser\'s');
+    assert.equal(key('k',{shiftKey:true}).defaultPrevented,false,'Shift+K is not K');
+    await settle();assert.equal(p.calls.length,sent);
+  } finally {p.dom.window.close();}
+  // A host without the table (older players): the keys the page always had, nothing forwarded.
+  const old=page();await settle();
+  old.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:100,duration:600,paused:false,muted:false,speed:1,compare:false});
+  old.el('connect').click();await settle();
+  const oldKey=(k,options={})=>{const e=new old.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...options});old.w.document.body.dispatchEvent(e);return e;};
+  try {
+    oldKey('b');await settle();
+    assert.deepEqual([old.calls.at(-1).type,old.calls.at(-1).value],['compare',true]);
+    assert.equal(oldKey('PageDown').defaultPrevented,false);
+    assert.equal(oldKey('ArrowLeft',{ctrlKey:true}).defaultPrevented,false);
+    assert.equal(old.calls.filter(m=>m.type==='key').length,0);
+  } finally {old.dom.window.close();}
+});
+
+test('a status that has not carried the pages yet shows a placeholder, never pages of its own',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{deband:true,sharpen:true}});
+  p.el('connect').click();await settle();
+  const d=p.w.document;
+  openPost(d);
+  const names=[...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent);
+  assert.deepEqual(names,['Post-processing','…']);
+  assert.equal(d.querySelectorAll('.luxacris-menu [data-row]').length,0);
+  p.dom.window.close();
+});
+
+test('Subtitle delay: the Subtitles/CC row opens the player page, and quick steps add up',async()=>{
+  const p=modelPage();
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
+    subtitleDelay:0.2,menu:MODEL});
+  await settle();p.el('connect').click();await settle();
+  const d=p.w.document,entry=MODEL.sub_delay;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
+  const opener=rowNamed(d,'Subtitle delay');
+  assert.equal(opener.querySelector('.luxacris-value').textContent,entry.value);
+  // readings in the menu hold their width
+  assert.equal(p.w.getComputedStyle(opener.querySelector('.luxacris-value')).fontVariantNumeric,'tabular-nums');
+  assert.equal(entry.value,'+200 ms');
+  opener.click();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Subtitle delay');
+  assert.deepEqual(shown(d),entry.rows.map(r=>r.kind==='section' || r.kind==='note' ? {text:r.text} : {title:r.title,value:''}));
+  assert.ok(d.querySelector('.luxacris-page-note').textContent.startsWith('Positive values show subtitles later'));
+  assert.equal(p.w.getComputedStyle(d.querySelector('.luxacris-section')).fontVariantNumeric,'tabular-nums');
+  // The host answers with the delay it set; two presses before any reply still add up.
+  p.setHook(msg=>msg.type==='subtitleDelay' ? new Promise(resolve=>setTimeout(()=>resolve({ok:true,loaded:true,
+    video:'aqz-KE-bpKQ',compare:false,picture:{},subtitleDelay:msg.value,menu:MODEL}),5)) : null);
+  const plus=[...d.querySelectorAll('.luxacris-menu .luxacris-row')].find(b=>b.querySelector('.luxacris-name').textContent==='+100 ms');
+  plus.focus();plus.click();plus.click();
+  await new Promise(r=>setTimeout(r,20));await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='subtitleDelay').map(m=>m.value),[0.3,0.4]);
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Subtitle delay','steps stay on the page');
+  assert.equal(d.activeElement.querySelector('.luxacris-name').textContent,'+100 ms');
+  [...d.querySelectorAll('.luxacris-menu .luxacris-row')].find(b=>b.querySelector('.luxacris-name').textContent==='Reset').click();
+  await new Promise(r=>setTimeout(r,20));await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='subtitleDelay').value,0);
+  p.setHook(null);
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Subtitles/CC','Back returns to Subtitles/CC');
+  p.dom.window.close();
+});
+
+test('Subtitle delay: a reply between quick steps does not undo the newer step',async()=>{
+  const p=modelPage();
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
+    subtitleDelay:0.2,menu:MODEL});
+  await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
+  rowNamed(d,'Subtitle delay').click();
+  // The host answers each step with the delay it set; the test decides when each reply lands.
+  const replies=[];
+  p.setHook(msg=>msg.type==='subtitleDelay' ? new Promise(resolve=>replies.push(()=>resolve({ok:true,loaded:true,
+    video:'aqz-KE-bpKQ',compare:false,picture:{},subtitleDelay:msg.value,menu:MODEL}))) : null);
+  const plus=()=>[...d.querySelectorAll('.luxacris-menu .luxacris-row')].find(b=>b.querySelector('.luxacris-name').textContent==='+100 ms');
+  plus().click();plus().click();
+  await settle();
+  replies.shift()();await settle();          // the first step's reply (+300 ms) lands
+  plus().click();await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='subtitleDelay').map(m=>m.value),[0.3,0.4,0.5]);
+  while(replies.length) {replies.shift()();await settle();}
+  plus().click();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='subtitleDelay').value,0.6,'the last reply leaves the host value');
+  replies.shift()();await settle();
+  p.setHook(null);
+  p.dom.window.close();
+});
+
+test('Subtitle delay: a host without the page shows no row, and the extension forwards the action',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},subtitle:'no',
+    subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]}});
+  p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
+  assert.equal(d.querySelector('.luxacris-menu [data-row="Subtitle delay"]'),null);
+  await forwardsToHost('subtitleDelay',0.3);
+  p.dom.window.close();
+});
+
+// The worker passes an owner tab's action on to the native host with its video and value.
+async function forwardsToHost(type,value) {
+  const b=background();await b.send({type:'connect',url:URL_A});
+  const before=b.messages.length;
+  assert.equal((await b.send({type,video:'aqz-KE-bpKQ',value})).ok,true);
+  const sent=b.messages.slice(before);
+  assert.equal(sent.length,1,`one host message for ${type}`);
+  assert.deepEqual([sent[0].action,sent[0].video,sent[0].value],[type,'aqz-KE-bpKQ',value]);
+}
+
+// Playback info: the player's I overlay from YouTube's control bar.
+function infoPage(response) {
+  const p=page();
+  p.setResponse(response);
+  const cc=p.w.document.createElement('button');cc.className='ytp-subtitles-button';
+  p.w.document.querySelector('.ytp-right-controls').appendChild(cc);
+  return {p,cc};
+}
+test('Playback info: a button left of captions turns the player overlay on and shows its state',async()=>{
+  const status={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},info:false};
+  const {p,cc}=infoPage(status);
+  await settle();
+  const d=p.w.document,button=d.querySelector('.luxacris-info-button');
+  assert.ok(button.hidden,'hidden until the player plays this video');
+  p.el('connect').click();await settle();
+  assert.equal(button.hidden,false);
+  assert.equal(button.nextElementSibling,cc,'left of the captions button, as in the player');
+  assert.equal(button.getAttribute('aria-pressed'),'false');
+  assert.equal(button.getAttribute('aria-label'),'Playback info');
+  p.setHook(msg=>msg.type==='info' ? {...status,info:msg.value} : null);
+  button.click();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='info').value,true);
+  assert.equal(button.getAttribute('aria-pressed'),'true');
+  p.setHook(null);
+  p.setResponse({...status,info:false});      // turned off in the player (I there)
+  await p.tick();await settle();
+  assert.equal(button.getAttribute('aria-pressed'),'false');
+  await forwardsToHost('info',true);
+  p.dom.window.close();
+});
+
+test('Playback info: an older host gets no button',async()=>{
+  const {p}=infoPage({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,
+    speed:1,compare:false,picture:{}});
+  await settle();p.el('connect').click();await settle();
+  assert.ok(p.w.document.querySelector('.luxacris-info-button').hidden);
+  p.dom.window.close();
+});
+
+const pressOn=p=>(k,options={})=>{const e=new p.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...options});p.w.document.body.dispatchEvent(e);return e;};
+
+test('the page keeps the menu and keys it holds and sends their revisions; a key reply merges what a key changes',async()=>{
+  const keys={PageDown:'next_chapter',ArrowRight:'forward_5',m:'mute'};
+  const p=page();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const full={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:100,duration:600,paused:true,muted:false,
+    speed:1,compare:false,info:false,picture:{},metaRevision:3,menu:{...MODEL},keys,menuRevision:7};
+  p.setResponse(full);
+  p.el('connect').click();await settle();
+  // Nothing changed in the player: its status leaves out the menu and keys (menuRevision as held).
+  const {menu:_menu,keys:_keys,...light}=full;
+  p.setResponse(light);
+  await p.tick();await settle();
+  const status=p.calls.findLast(m=>m.type==='status');
+  assert.deepEqual([status.metaRevision,status.menuRevision],[3,7]);
+  const press=pressOn(p);
+  try {
+    assert.equal(press('PageDown').defaultPrevented,true,'the held keys still apply');await settle();
+    const forwarded=p.calls.findLast(m=>m.type==='key');
+    assert.deepEqual([forwarded.value,forwarded.metaRevision,forwarded.menuRevision],['next_chapter',3,7],
+      'a control carries the revisions too, so its reply is light');
+    const d=p.w.document;
+    openDisplay(d);
+    assert.ok(rowNamed(d,'Tone curve'),'the held pages still render');
+    d.body.click();
+    // A key reply: what a key changes is merged (the menu and keys with their revision), not the
+    // position or the pause state, which the next status brings.
+    p.setHook(msg=>msg.type==='key' ? {...light,position:500,paused:false,muted:true,compare:true,subtitleDelay:0.2,
+      menu:{...MODEL},keys:{...keys,n:'next_chapter'},menuRevision:8} : {...light});
+    press('m');await settle();await settle();
+    assert.deepEqual(p.calls.findLast(m=>m.type==='key').value,'mute');
+    press('ArrowRight');await settle();
+    assert.equal(p.calls.findLast(m=>m.type==='seek').value,105,'the position stays the status one');
+    assert.equal(press('n').defaultPrevented,true,'the new keys apply');await settle();
+    const after=p.calls.findLast(m=>m.type==='key');
+    assert.deepEqual([after.value,after.menuRevision],['next_chapter',8]);
+    now+=2000;await p.tick();await settle();
+    assert.equal(p.calls.findLast(m=>m.type==='status').menuRevision,8);
+  } finally {p.dom.window.close();}
+});
+
+test('a held forwarded key runs one request at a time and stops with the key; separate presses all run',async()=>{
+  const p=page();await settle();
+  const base={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:100,duration:600,paused:true,muted:false,
+    speed:1,compare:false,info:false,keys:{'.':'next_frame'}};
+  p.setResponse(base);
+  p.el('connect').click();await settle();
+  const replies=[];
+  p.setHook(msg=>msg.type==='key' ? new Promise(resolve=>replies.push(()=>resolve({...base}))) : {...base});
+  const press=pressOn(p);
+  const sent=()=>p.calls.filter(m=>m.type==='key').length;
+  const reply=async()=>{replies.shift()();for(let n=0;n<4;n++) await settle();};
+  try {
+    press('.');await settle();
+    assert.equal(sent(),1);
+    for(let n=0;n<8;n++) press('.',{repeat:true});
+    await settle();
+    assert.equal(sent(),1,'repeats wait while a step runs');
+    await reply();
+    assert.equal(sent(),2,'the waiting repeats run as one step');
+    await reply();
+    assert.equal(sent(),2,'nothing runs after the key is let go');
+    press('.');await settle();press('.');press('.');await settle();
+    assert.equal(sent(),3);
+    await reply();assert.equal(sent(),4);
+    await reply();assert.equal(sent(),5,'each separate press runs');
+    await reply();assert.equal(sent(),5);
+  } finally {p.dom.window.close();}
+});
+
+// ---- Picture processing on other sites (edge-extension/processing/) ----
+
+function processingLogic() {
+  const context = vm.createContext({URL});
+  vm.runInContext(read('processing/logic.js'), context);
+  return context.LuxAcrisLogic;
+}
+const flush = async (n = 30) => { for (let i = 0; i < n; i++) await settle(); };
+
+test('processing settings are validated per site and stages come in chain order', () => {
+  const L = processingLogic();
+  const o = 'https://video.example';
+  assert.deepEqual({...L.settings(null, o)}, {...L.DEFAULTS});
+  const s = L.settings({[o]: {on: true, deband: 'quality', restore: 'bogus', double: 'on', brightness: 99,
+    contrast: 40, saturation: 120.4, expand: 'yes'}}, o);
+  assert.equal(s.on, true);
+  assert.equal(s.restore, 'off');
+  assert.equal(s.brightness, 20);
+  assert.equal(s.contrast, 50);
+  assert.equal(s.saturation, 120);
+  assert.equal(s.expand, false);
+  assert.deepEqual([...L.wanted(s)], ['deband', 'double', 'levels']);
+  assert.deepEqual([...L.wanted({...L.DEFAULTS, restore: 'detail', deband: 'compressed'})], ['restore', 'deband']);
+  assert.equal(L.settings({'https://other.example': {on: true}}, o).on, false);
+  assert.equal(L.excluded('https://www.youtube.com/watch?v=x'), 'youtube');
+  assert.equal(L.excluded('https://m.youtube.com/'), 'youtube');
+  assert.equal(L.excluded('chrome://extensions'), 'page');
+  assert.equal(L.excluded('https://notyoutube.com/'), null);
+  const sites = vm.createContext({chrome: {}, URL});
+  vm.runInContext(read('processing/sites.js'), sites);
+  assert.equal(sites.LuxAcrisSites.pattern('https://a.example:8080/x?y'), 'https://a.example/*');
+  assert.equal(sites.LuxAcrisSites.pattern('http://a.example/'), 'http://a.example/*');   // the scheme is kept
+  for (const label of Object.values(L.OFF)) assert.ok(!label.includes('Lux Acris'), label);
+  assert.equal(L.CHOICES.double.on, 'Double · learned');
+  assert.equal(L.CHOICES.deband.quality, 'Deband · detail-preserving');
+});
+
+test('Sharpen is chosen per site, off by default, and runs last, on the picture as shown', () => {
+  const L = processingLogic();
+  const o = 'https://video.example';
+  assert.equal(L.DEFAULTS.sharpen, 'off');
+  assert.equal(L.settings({[o]: {on: true, sharpen: 'max'}}, o).sharpen, 'off');
+  assert.equal(L.settings({[o]: {on: true, sharpen: 'high'}}, o).sharpen, 'high');
+  assert.deepEqual([...L.OUTPUT], ['sharpen']);
+  assert.deepEqual([...L.wanted({...L.DEFAULTS, sharpen: 'medium', deband: 'quality', double: 'on', contrast: 110})],
+    ['deband', 'double', 'levels', 'sharpen']);
+  assert.deepEqual([...L.wanted({...L.DEFAULTS, sharpen: 'low'})], ['sharpen']);
+  assert.deepEqual(Object.keys(L.CHOICES.sharpen), ['off', 'low', 'medium', 'high']);
+  // The strengths offered are the ones sharpen.js has a pass for (the player's).
+  const page = vm.createContext({});
+  vm.runInContext(read('processing/sharpen.js'), page);
+  assert.equal(page.LuxAcrisSharpen.available(), null);
+  assert.deepEqual([...page.LuxAcrisSharpen.strengths], ['low', 'medium', 'high']);
+});
+
+test('processing follows object-fit and object-position, letterboxing included', () => {
+  const L = processingLogic();
+  const box = {x: 10, y: 20, width: 640, height: 480};
+  const contain = L.fit(box, 1920, 1080, 'contain', '50% 50%');
+  assert.deepEqual({...contain.dest}, {x: 10, y: 80, width: 640, height: 360});
+  assert.deepEqual({...contain.uv}, {x: 0, y: 0, width: 1, height: 1});
+  const cover = L.fit(box, 1920, 1080, 'cover', '50% 50%');
+  assert.equal(cover.dest.height, 480);
+  assert.ok(Math.abs(cover.uv.width - 0.75) < 1e-9);
+  assert.ok(Math.abs(cover.uv.x - 0.125) < 1e-9);
+  assert.deepEqual({...cover.visible}, {...box});
+  const left = L.fit(box, 1920, 1080, 'cover', 'left top');
+  assert.equal(left.uv.x, 0);
+  const fill = L.fit(box, 1920, 1080, 'fill');
+  assert.deepEqual({...fill.dest}, {...box});
+  const none = L.fit(box, 320, 180, 'none', 'right bottom');
+  assert.deepEqual({...none.dest}, {x: 330, y: 320, width: 320, height: 180});
+  assert.equal(L.fit(box, 0, 0), null);
+  const cb = L.contentBox({left: 0, top: 0, width: 100, height: 50},
+    {borderLeftWidth: '2px', paddingLeft: '3px', borderTopWidth: '1px', paddingTop: '0px', borderRightWidth: '2px',
+      paddingRight: '3px', borderBottomWidth: '1px', paddingBottom: '0px'});
+  assert.deepEqual({...cb}, {x: 5, y: 1, width: 90, height: 48});
+});
+
+test('processing colours, depth and the guard reasons', () => {
+  const L = processingLogic();
+  const c8 = L.colours({matrix: 'bt709', fullRange: false}, 8);
+  assert.equal(c8.kr, 0.2126);
+  assert.equal(c8.yoff, 16);
+  assert.equal(c8.yscale, 219);
+  assert.equal(c8.cscale, 224);
+  const c10 = L.colours({matrix: 'smpte170m', fullRange: false}, 10);
+  assert.equal(c10.kr, 0.299);
+  assert.equal(c10.yoff, 64);
+  assert.equal(c10.yscale, 876);
+  assert.equal(L.colours({matrix: 'bt709', fullRange: true}, 8).yscale, 255);
+  assert.equal(L.bits('NV12'), 8);
+  assert.equal(L.bits('I420P10'), 10);
+  assert.equal(L.precheck({mediaKeys: {}}), 'protected');
+  assert.equal(L.precheck({mediaKeys: null}), null);
+  assert.equal(L.readFailure({name: 'SecurityError'}, {}), 'cross-origin');
+  assert.equal(L.readFailure({name: 'InvalidStateError'}, {}), 'protected');
+  assert.equal(L.readFailure({name: 'SecurityError'}, {mediaKeys: {}}), 'protected');
+  assert.equal(L.hdr({transfer: 'pq'}), true);
+  assert.equal(L.hdr({transfer: 'hlg'}), true);
+  assert.equal(L.hdr({transfer: 'bt709'}), false);
+  // Firefox reports no colour space; Chromium a null transfer for an SDR one it does not name (bt470bg).
+  assert.equal(L.coloursUnknown({primaries: null, transfer: null, matrix: null, fullRange: null}), true);
+  assert.equal(L.coloursUnknown(undefined), true);
+  assert.equal(L.coloursUnknown({primaries: 'bt709', transfer: null, matrix: 'bt470bg', fullRange: false}), false);
+  assert.equal(L.coloursUnknown({primaries: null, transfer: null, matrix: null, fullRange: false}), false);
+});
+
+test('the per-machine gate runs a stage only when the chain fits the frame interval', () => {
+  const L = processingLogic();
+  const step = 1 / 30;
+  assert.equal(L.interval([0, step, 2 * step]), null);
+  assert.ok(Math.abs(L.interval([0, step, 2 * step, 3 * step, 4 * step]) - 1000 / 30) < 1e-6);
+  assert.ok(Math.abs(L.interval([0, step, 2 * step, 3 * step], 2) - 1000 / 60) < 1e-6);
+  // A seek (a long jump) does not count as a frame interval.
+  assert.ok(Math.abs(L.interval([0, step, 2 * step, 30, 30 + step, 30 + 2 * step]) - 1000 / 30) < 1e-6);
+  const times = {restore: 9, 'restore+deband': 20, 'restore+deband+levels': 21, deband: 11, 'deband+levels': 12,
+    'restore+levels': 10, levels: 1};
+  const timing = list => times[list.join('+')];
+  let g = L.gate(['restore', 'deband', 'levels'], timing, 1000 / 60);
+  assert.deepEqual([...g.running], ['restore', 'levels']);
+  assert.equal(g.verdicts.deband.reason, 'slow');
+  assert.equal(g.verdicts.deband.ms, 20);
+  assert.equal(L.verdictText(g.verdicts.deband), 'Off · too slow on this GPU (20 ms per frame)');
+  assert.equal(L.verdictText(g.verdicts.restore), 'On');
+  g = L.gate(['restore', 'deband', 'levels'], timing, 1000 / 24);
+  assert.deepEqual([...g.running], ['restore', 'deband', 'levels']);
+  // Paused before playback: the interval is unknown and nothing is too slow yet.
+  assert.deepEqual([...L.gate(['restore', 'deband'], timing, null).running], ['restore', 'deband']);
+  assert.equal(L.gate(['double'], () => undefined, null).verdicts.double.state, 'measuring');
+  assert.equal(L.verdictText(L.gate(['double'], () => 'not-loaded', null).verdicts.double),
+    'Off · could not be loaded; reload the page to try again');
+  assert.equal(L.gate(['deband'], () => null, null).verdicts.deband.reason, 'unsupported');
+  assert.equal(L.slowText(4.25), 'Off · too slow on this GPU (4.3 ms per frame)');
+  assert.notEqual(L.gateKey({vendor: 'amd'}, 'Chrome 154', 1920, 1080, ['deband:quality']),
+    L.gateKey({vendor: 'amd'}, 'Chrome 155', 1920, 1080, ['deband:quality']));
+  assert.notEqual(L.gateKey({vendor: 'amd'}, 'Chrome 154', 1920, 1080, ['deband:quality']),
+    L.gateKey({vendor: 'nvidia'}, 'Chrome 154', 1920, 1080, ['deband:quality']));
+});
+
+test('stored gate timings: failures and too-slow timings are timed again after a day, all after 30 days', () => {
+  const L = processingLogic();
+  const day = 864e5, now = 100 * day;
+  assert.equal(L.gateEntry(undefined, now, 40), undefined);
+  assert.equal(L.gateEntry(12.5, now, 40), undefined, 'a bare number from an older store is timed again');
+  assert.equal(L.gateEntry({ms: 12.5, at: now - 2 * day}, now, 40), 12.5);
+  assert.equal(L.gateEntry({ms: 12.5, at: now - 31 * day}, now, 40), undefined);
+  assert.equal(L.gateEntry({ms: 0, at: now}, now, 40), undefined, 'a 0 ms timing never passes');
+  // Too slow for this interval: kept for a day, then timed again.
+  assert.equal(L.gateEntry({ms: 20, at: now - day / 2}, now, 16.7), 20);
+  assert.equal(L.gateEntry({ms: 20, at: now - 2 * day}, now, 16.7), undefined);
+  assert.equal(L.gateEntry({ms: 20, at: now - 2 * day}, now, null), 20, 'unknown interval: nothing is too slow');
+  assert.equal(L.gateEntry({fail: 'gpu-memory', at: now - day / 2}, now, 40), 'gpu-memory');
+  assert.equal(L.gateEntry({fail: 'gpu-memory', at: now - 2 * day}, now, 40), undefined);
+  const many = {};
+  for (let i = 0; i < 250; i++) many[`k${i}`] = {ms: 1, at: now - i * 1000};
+  many.old = {ms: 1, at: now - 40 * day};
+  const kept = L.pruneGates(many, now, 200);
+  assert.equal(Object.keys(kept).length, 200);
+  assert.ok('k0' in kept && !('k249' in kept) && !('old' in kept));
+  assert.equal(L.gpuFailure({message: 'Out of memory'}), 'gpu-memory');
+  assert.equal(L.gpuFailure({message: 'Invalid buffer'}), 'gpu-error');
+  assert.equal(L.verdictText({state: 'off', reason: 'gpu-memory'}), 'Off · not enough GPU memory');
+  assert.equal(L.transformed({transform: 'none'}), false);
+  assert.equal(L.transformed({transform: 'matrix(1.5, 0, 0, 1.5, 10, 20)'}), false, 'moved and enlarged');
+  assert.equal(L.transformed({transform: 'matrix(-1, 0, 0, 1, 0, 0)'}), true, 'mirrored');
+  assert.equal(L.transformed({transform: 'matrix(0, 1, -1, 0, 0, 0)'}), true, 'turned');
+  assert.equal(L.transformed({transform: 'scaleX(-1)'}), true);
+  assert.equal(L.transformed({transform: 'none', rotate: '90deg'}), true);
+  assert.equal(L.transformed({transform: 'none', rotate: 'none', scale: '-1 1'}), true);
+  assert.equal(L.transformed({transform: 'none', rotate: '0deg', scale: '2'}), false);
+});
+
+// The content script on a page with one video, over fake WebGPU, VideoFrame and frame callbacks.
+// `oom`: stages whose chain the fake device has no memory for; `slowTime`: ticks each timing takes;
+// `runtime`: an extension runtime (the content script then loads stage scripts through it).
+function processingPage({site = {on: true, deband: 'quality'}, gpu = true, frameError = null, transfer = 'bt709',
+  space = null,
+  mediaKeys = null, cost = {deband: 3, levels: 0.5, restore: 6, double: 9, sharpen: 2}, square = true, gates = {},
+  rect = [640, 360], double = false, oom = [], slowTime = 0, slowCreate = 0, runtime = null,
+  stages = ['deband', 'restore'], canvasFormats = null, screen = null, textureMost = 8192, slowAbove = null} = {}) {
+  const origin = 'https://video.example';
+  const dom = new JSDOM('<html><body><div id="box" style="position:relative"><video></video></div></body></html>',
+    {url: `${origin}/watch`, runScripts: 'outside-only'});
+  const w = dom.window, video = w.document.querySelector('video');
+  const local = {sites: {[origin]: site}, gates: {...gates}};
+  const changed = [];
+  const counts = {submits: 0, created: [], timed: [], destroyed: 0, inflight: 0, maxInflight: 0, creating: 0,
+    maxCreating: 0, configured: [], formats: [], timeOptions: [], views: []};
+  let frameCallback = null, ready = 4, size = [1920, 1080], tracks = [], rate = 1;
+  // `drawError`: the chain's draw makes a validation error.
+  const state = {frameError, transfer, space, rect, drawError: false};
+  Object.defineProperty(video, 'readyState', {get: () => ready});
+  Object.defineProperty(video, 'videoWidth', {get: () => size[0]});
+  Object.defineProperty(video, 'videoHeight', {get: () => size[1]});
+  Object.defineProperty(video, 'mediaKeys', {get: () => mediaKeys, configurable: true});
+  Object.defineProperty(video, 'textTracks', {get: () => tracks});
+  Object.defineProperty(video, 'playbackRate', {get: () => rate, set: r => { rate = r; }});
+  // `rect`: [width, height, left, top], CSS pixels (left and top 0 when left out).
+  video.getBoundingClientRect = () => {
+    const [width, height, left = 0, top = 0] = state.rect;
+    return {left, top, width, height, right: left + width, bottom: top + height};
+  };
+  video.requestVideoFrameCallback = cb => { frameCallback = cb; return 1; };
+  video.cancelVideoFrameCallback = () => { frameCallback = null; };
+  // `canvasFormats`: the formats the browser's WebGPU canvas takes (null: all); Firefox's takes no rgba16float.
+  w.HTMLCanvasElement.prototype.getContext = () => ({configure({format}) {
+    if (canvasFormats && !canvasFormats.includes(format))
+      throw new w.TypeError(`Canvas texture format \`${format}\` is not yet supported.`);
+    counts.configured.push(format);
+  }, unconfigure() {}, getCurrentTexture: () => ({createView: () => ({})})});
+  Object.defineProperty(w.navigator, 'gpu', {value: {getPreferredCanvasFormat: () => 'bgra8unorm'}, configurable: true});
+  w.requestAnimationFrame = fn => setImmediate(fn);
+  const observers = [];
+  w.ResizeObserver = class { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.off = true; } };
+  w.VideoFrame = class {
+    constructor() {
+      if (state.frameError) { const e = new Error(state.frameError); e.name = state.frameError; throw e; }
+      this.colorSpace = state.space || {matrix: 'bt709', primaries: 'bt709', transfer: state.transfer, fullRange: false};
+      this.format = 'NV12';
+      this.visibleRect = {x: 0, y: 0, width: size[0], height: size[1]};
+      this.displayWidth = square ? size[0] : size[0] * 0.75;
+      this.displayHeight = size[1];
+    }
+    close() {}
+  };
+  w.chrome = {storage: {local: {get: async keys => {
+    const out = {};
+    for (const k of Array.isArray(keys) ? keys : [keys]) if (k in local) out[k] = JSON.parse(JSON.stringify(local[k]));
+    return out;
+  }, set: async obj => Object.assign(local, JSON.parse(JSON.stringify(obj)))}, onChanged: {addListener: fn => changed.push(fn)}}};
+  if (runtime) w.chrome.runtime = runtime;
+  // Error scopes as WebGPU keeps them: a stack; an error goes to the innermost scope of its kind,
+  // else to the device's uncapturederror listeners.
+  const scopes = [], uncaptured = [];
+  const raise = (filter, message) => {
+    for (let i = scopes.length - 1; i >= 0; i--)
+      if (scopes[i].filter === filter) { scopes[i].error ??= {message}; return; }
+    for (const fn of uncaptured) fn({error: {message}, preventDefault() {}});
+  };
+  let lose = null;
+  const device = {lost: new Promise(r => { lose = r; }), importExternalTexture: () => ({}), queue: {submit: () => counts.submits++},
+    createCommandEncoder: () => ({finish: () => ({})}),
+    pushErrorScope: filter => scopes.push({filter, error: null}),
+    popErrorScope: async () => scopes.pop().error,
+    addEventListener: (type, fn) => { if (type === 'uncapturederror') uncaptured.push(fn); },
+    limits: {maxTextureDimension2D: textureMost}};
+  w.eval(read('processing/chain.js'));
+  const real = w.LuxAcrisChain;
+  w.LuxAcrisChain = {
+    guarded: real.guarded,
+    open: async () => gpu ? {device, features: [], info: {vendor: 'test', architecture: 'fake'}} : {error: 'no-webgpu'},
+    create: (dev, info, stages, format) => {
+      const names = stages.map(s => s.name);
+      counts.created.push(names);
+      counts.formats.push(format);
+      if (names.some(n => oom.includes(n))) raise('out-of-memory', 'out of memory');
+      return {names, output: stages.some(s => s.stage.shown === true), encode(encoder, source, kind, target, view) {
+        counts.views.push(view);
+        if (state.drawError) raise('validation', 'Invalid CommandBuffer');
+      },
+        destroy() { counts.destroyed++; }};
+    },
+    time: async (dev, chain, format, options) => {
+      counts.timed.push(chain.names);
+      counts.timeOptions.push(options);
+      counts.inflight++;
+      counts.maxInflight = Math.max(counts.maxInflight, counts.inflight);
+      for (let i = 0; i < slowTime; i++) await settle();
+      counts.inflight--;
+      // `slowAbove`: a chain drawn wider than this many pixels takes 100 ms more.
+      const slow = slowAbove && options?.size && options.size[0] > slowAbove ? 100 : 0;
+      return chain.names.reduce((t, n) => t + cost[n], 0.5 + slow);
+    },
+  };
+  // A stage's creation (its pipelines compiled) takes `slowCreate` ticks.
+  const make = async () => {
+    counts.creating++;
+    counts.maxCreating = Math.max(counts.maxCreating, counts.creating);
+    for (let i = 0; i < slowCreate; i++) await settle();
+    counts.creating--;
+    return {encode() {}, destroy() {}};
+  };
+  if (stages.includes('deband')) w.LuxAcrisDeband = {create: make};
+  if (stages.includes('restore')) w.LuxAcrisRestore = {create: make, available: () => null};
+  if (stages.includes('sharpen')) w.LuxAcrisSharpen = {create: async () => ({shown: true, encode() {}, destroy() {}}),
+    available: () => null};
+  // `screen`: [width, height, devicePixelRatio] of the screen the page is on (the test may change it).
+  if (screen) {
+    Object.defineProperty(w.screen, 'width', {get: () => screen[0], configurable: true});
+    Object.defineProperty(w.screen, 'height', {get: () => screen[1], configurable: true});
+    Object.defineProperty(w, 'devicePixelRatio', {get: () => screen[2], configurable: true});
+  }
+  if (double) w.LuxAcrisDouble = {create: async () => ({doubles: true, encode() {}, destroy() {}}),
+    available: (g, v) => (v.shown && v.shown[0] > v.width * 1.2 && v.shown[1] > v.height * 1.2 ? null : 'not-enlarged')};
+  w.eval(read('processing/logic.js'));
+  w.eval(read('processing/content.js'));
+  return {dom, w, video, local, counts, origin, state, scopes, raise, observers, lose: () => lose({}),
+    canvas: () => w.document.querySelector('canvas.luxacris-processing'),
+    report: () => w.LuxAcrisProcessing.report(),
+    setReady: r => { ready = r; },
+    setMediaKeys: k => { mediaKeys = k; },
+    setSize: s => { size = s; },
+    setTracks: t => { tracks = t; },
+    event: async name => { video.dispatchEvent(new w.Event(name)); await flush(); },
+    // One presented frame at media time `t`.
+    frame: async t => {
+      const cb = frameCallback;
+      frameCallback = null;
+      cb?.(0, {mediaTime: t, width: size[0], height: size[1]});
+      await flush();
+    },
+    change: async s => {
+      local.sites = {[origin]: s};
+      for (const fn of changed) fn({sites: {newValue: local.sites}}, 'local');
+      await flush();
+    },
+    clearGates: async () => {
+      local.gates = {};
+      for (const fn of changed) fn({gates: {newValue: {}}}, 'local');
+      await flush();
+    },
+  };
+}
+
+test('processing draws over the main video only after the gate measured the chain', async () => {
+  const p = processingPage({site: {on: true, deband: 'quality', contrast: 110}});
+  try {
+    await flush();
+    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['deband', 'deband']);
+    const keys = Object.keys(p.local.gates);
+    assert.equal(keys.length, 2);
+    assert.ok(keys.every(k => k.includes('1920x1080')));
+    assert.ok(keys.some(k => k.endsWith('deband:quality+levels')));
+    const c = p.canvas();
+    assert.ok(c, 'a canvas over the video');
+    assert.equal(p.video.nextSibling, c);
+    assert.equal(c.style.pointerEvents, 'none');
+    assert.equal(c.style.visibility, 'visible');
+    assert.equal(c.style.width, '640px');
+    assert.equal(c.style.height, '360px');
+    const r = p.report();
+    assert.equal(r.on, true);
+    assert.equal(r.video.status, null);
+    assert.equal(r.video.stages.deband, 'On');
+    assert.equal(r.video.stages.levels, 'On');
+    assert.deepEqual([...r.video.running], ['deband', 'levels']);
+    const before = p.counts.submits;
+    for (let i = 0; i < 5; i++) await p.frame(i / 25);
+    assert.ok(p.counts.submits >= before + 5, 'one draw per presented frame');
+    assert.equal(p.report().video.fps, 25);
+  } finally { p.dom.window.close(); }
+});
+
+test('a page back from the back/forward cache uses the settings changed while it was away', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    assert.ok(p.canvas() && p.report().on);
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide', {persisted: true}));
+    // On another page the user turns this site off in the popup: the hidden page hears nothing.
+    await p.change({on: false});
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow', {persisted: true}));
+    await flush();
+    assert.equal(p.report().on, false);
+    assert.equal(p.report().video, null);
+    // Turned on again while away: it is back on when shown.
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide', {persisted: true}));
+    await p.change({on: true, deband: 'quality'});
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow', {persisted: true}));
+    await flush();
+    assert.equal(p.report().on, true);
+    assert.ok(p.report().video);
+  } finally { p.dom.window.close(); }
+});
+
+test('a page hidden again before its settings are read back stays stopped', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    assert.ok(p.canvas() && p.report().video);
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide', {persisted: true}));
+    await flush();
+    assert.equal(p.canvas(), null);
+    // Shown and hidden again at once: the read the show started finishes while the page is away.
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow', {persisted: true}));
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide', {persisted: true}));
+    await flush();
+    assert.equal(p.canvas(), null, 'nothing draws on a hidden page');
+    assert.equal(p.report().video, null);
+  } finally { p.dom.window.close(); }
+});
+
+test('processing reuses stored gate timings and measures again for another GPU', async () => {
+  const first = processingPage();
+  let gates;
+  try { await flush(); gates = {...first.local.gates}; } finally { first.dom.window.close(); }
+  const again = processingPage({gates});
+  try {
+    await flush();
+    assert.equal(again.counts.timed.length, 0);
+    assert.ok(again.canvas());
+  } finally { again.dom.window.close(); }
+  const moved = {};
+  for (const [k, v] of Object.entries(gates)) moved[k.replace('test|', 'other|')] = v;
+  const other = processingPage({gates: moved});
+  try { await flush(); assert.equal(other.counts.timed.length, 1); } finally { other.dom.window.close(); }
+});
+
+for (const [name, options, reason] of [
+  ['a protected video', {mediaKeys: {}}, 'Off · protected video'],
+  ['a cross-origin video without CORS', {frameError: 'SecurityError'}, "Off · this site's video cannot be read"],
+  ['an HDR video', {transfer: 'pq'}, 'Off · HDR video is not processed in the browser'],
+  ['a video whose colours the browser does not report (Firefox)',
+    {space: {primaries: null, transfer: null, matrix: null, fullRange: null}},
+    'Off · the browser does not say whether this video is HDR'],
+  ['a browser without WebGPU', {gpu: false}, 'Off · no WebGPU'],
+  ['a browser whose canvas takes no format to draw on', {canvasFormats: []},
+    'Off · this browser cannot show the processed picture'],
+]) test(`processing stays off and draws nothing for ${name}`, async () => {
+  const p = processingPage(options);
+  try {
+    await flush();
+    await p.frame(0);
+    const c = p.canvas();
+    assert.ok(!c || c.style.visibility === 'hidden', 'nothing drawn over the video');
+    assert.equal(p.counts.submits, 0);
+    const r = p.report();
+    assert.equal(r.video.status, reason);
+    assert.equal(r.video.stages.deband, reason);
+  } finally { p.dom.window.close(); }
+});
+
+test('the canvas is 16-bit float where the browser takes it, else the browser\'s own 8-bit format', async () => {
+  const chrome = processingPage();
+  try {
+    await flush();
+    assert.equal(chrome.report().canvas, 'rgba16float');
+    assert.ok(chrome.counts.formats.length && chrome.counts.formats.every(f => f === 'rgba16float'));
+  } finally { chrome.dom.window.close(); }
+  // Firefox: its canvas has no rgba16float yet; the chain draws for, and the canvas takes, its preferred format.
+  const firefox = processingPage({canvasFormats: ['bgra8unorm', 'rgba8unorm']});
+  try {
+    await flush();
+    await firefox.frame(0);
+    const r = firefox.report();
+    assert.equal(r.canvas, 'bgra8unorm');
+    assert.equal(r.video.status, null);
+    assert.equal(r.video.stages.deband, 'On');
+    assert.ok(firefox.counts.formats.length && firefox.counts.formats.every(f => f === 'bgra8unorm'));
+    assert.ok(firefox.counts.configured.every(f => f === 'bgra8unorm'));
+    assert.equal(firefox.canvas().style.visibility, 'visible');
+    assert.ok(firefox.counts.submits > 0);
+  } finally { firefox.dom.window.close(); }
+});
+
+test('an SDR video whose transfer Chromium does not name (bt470bg) is processed', async () => {
+  const p = processingPage({space: {primaries: 'bt470bg', transfer: null, matrix: 'bt470bg', fullRange: false}});
+  try {
+    await flush();
+    await p.frame(0);
+    const r = p.report();
+    assert.equal(r.video.status, null);
+    assert.equal(r.video.stages.deband, 'On');
+    assert.equal(p.canvas().style.visibility, 'visible');
+    assert.ok(p.counts.submits > 0);
+  } finally { p.dom.window.close(); }
+});
+
+test('a video that becomes protected after it started is no longer drawn over', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    assert.equal(p.canvas().style.visibility, 'visible');
+    p.setMediaKeys({});
+    await p.frame(0.04);
+    assert.equal(p.canvas().style.visibility, 'hidden');
+    assert.equal(p.report().video.status, 'Off · protected video');
+  } finally { p.dom.window.close(); }
+});
+
+test('a stage too slow for the frame interval turns off with its measured time', async () => {
+  const p = processingPage({site: {on: true, restore: 'detail', deband: 'quality'},
+    cost: {restore: 40, deband: 35, levels: 0}});
+  try {
+    await flush();
+    assert.deepEqual([...p.report().video.running], ['restore', 'deband'], 'paused: the interval is unknown');
+    for (let i = 0; i < 5; i++) await p.frame(i / 30);
+    const r = p.report();
+    assert.equal(r.video.stages.restore, 'Off · too slow on this GPU (41 ms per frame)');
+    assert.equal(r.video.stages.deband, 'Off · too slow on this GPU (36 ms per frame)');
+    assert.deepEqual([...r.video.running], []);
+    assert.equal(p.canvas().style.visibility, 'hidden');
+  } finally { p.dom.window.close(); }
+});
+
+// processing/restore.js is generated (luxacris/web_restore.py): the player's passes translated, or, when a
+// pass cannot be translated, no passes and the reason (UNTRANSLATED), so Restore stays off and says so.
+function restoreScript(text = read('processing/restore.js')) {
+  const context = vm.createContext({});
+  vm.runInContext(text, context);
+  return context.LuxAcrisRestore;
+}
+
+test('the browser Restore runs up to 1080p, and a failed translation keeps it off with its reason', async () => {
+  const R = restoreScript();
+  assert.equal(R.available(null, {width: 1920, height: 1080}), null);
+  assert.equal(R.available(null, {width: 1080, height: 1920}), null);
+  assert.equal(R.available(null, {width: 2560, height: 1440}), 'too-large');
+  assert.deepEqual([...R.presets], ['detail', 'compressed']);
+  const text = read('processing/restore.js');
+  assert.match(text, /UNTRANSLATED = null;/);
+  const off = restoreScript(text.replace(/const PASSES = \[.*?\];\n/s, 'const PASSES = [];\n')
+    .replace('UNTRANSLATED = null;', 'UNTRANSLATED = "Restore Y L1: a call to foo()";'));
+  assert.equal(off.available(null, {width: 640, height: 360}), 'not-translated');
+  const L = processingLogic();
+  assert.equal(L.verdictText({state: 'off', reason: 'not-translated'}),
+    'Off · not available in the browser in this version');
+  // On a page: Restore is off with that reason, Deband still runs.
+  const p = processingPage({site: {on: true, restore: 'detail', deband: 'quality'}});
+  p.w.LuxAcrisRestore.available = () => 'not-translated';
+  try {
+    await flush();
+    const r = p.report();
+    assert.equal(r.video.stages.restore, 'Off · not available in the browser in this version');
+    assert.equal(r.video.stages.deband, 'On');
+    assert.deepEqual([...r.video.running], ['deband']);
+  } finally { p.dom.window.close(); }
+});
+
+test('a stage whose script cannot be loaded stays off with its reason; other stages still run', async () => {
+  const p = processingPage({site: {on: true, deband: 'compressed', double: 'on'}});
+  try {
+    await flush();
+    const r = p.report();
+    assert.equal(r.video.stages.double, 'Off · could not be loaded; reload the page to try again');
+    assert.equal(r.video.stages.deband, 'On');
+    assert.deepEqual([...r.video.running], ['deband']);
+  } finally { p.dom.window.close(); }
+});
+
+test('a stage script is asked for only when the site uses it, into the frame that asked', async () => {
+  const asked = [];
+  let page;
+  const runtime = {id: 'ext', sendMessage: async message => {
+    asked.push(message);
+    if (message.stage === 'double') page.w.LuxAcrisDouble = {create: async () => ({doubles: true, encode() {}, destroy() {}}),
+      available: () => null};
+    return {ok: true};
+  }};
+  page = processingPage({site: {on: true, deband: 'quality', double: 'on'}, runtime, rect: [3840, 2160]});
+  try {
+    await flush();
+    assert.deepEqual(asked.map(m => [m.type, m.stage]), [['processing-stage', 'double']], 'Deband was there already');
+    assert.equal(page.report().video.stages.double, 'On');
+  } finally { page.dom.window.close(); }
+});
+
+test("Sharpen runs at the size shown: timed and keyed at the screen's size, drawn at the canvas's", async () => {
+  const p = processingPage({site: {on: true, deband: 'quality', sharpen: 'medium'}, stages: ['deband', 'sharpen'],
+    screen: [2560, 1440, 1.5]});
+  try {
+    await flush();
+    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['deband', 'deband+sharpen']);
+    assert.deepEqual(p.counts.timeOptions.map(o => o.size && [...o.size]), [null, [3840, 2160]]);
+    const keys = Object.keys(p.local.gates);
+    assert.ok(keys.some(k => k.endsWith('deband:quality+sharpen:medium@3840x2160')), keys.join());
+    const r = p.report();
+    assert.deepEqual([...r.video.running], ['deband', 'sharpen']);
+    assert.equal(r.video.stages.sharpen, 'On');
+    await p.frame(0.04);
+    // The canvas is 640 x 360 CSS pixels at 1.5 device pixels each.
+    assert.deepEqual([...p.counts.views.at(-1).size], [960, 540]);
+  } finally { p.dom.window.close(); }
+  // On another screen the timing is another one; sharpen.js is asked for when the site uses it.
+  const asked = [];
+  let q;
+  const runtime = {id: 'ext', sendMessage: async message => {
+    asked.push(message.stage);
+    if (message.stage === 'sharpen') q.w.LuxAcrisSharpen = {create: async () => ({shown: true, encode() {}, destroy() {}}),
+      available: () => null};
+    return {ok: true};
+  }};
+  q = processingPage({site: {on: true, sharpen: 'low'}, stages: [], screen: [1920, 1080, 1], runtime});
+  try {
+    await flush();
+    assert.deepEqual(asked, ['sharpen']);
+    assert.deepEqual(Object.keys(q.local.gates).map(k => k.split('|').at(-1)), ['sharpen:low@1920x1080']);
+    assert.equal(q.report().video.stages.sharpen, 'On');
+  } finally { q.dom.window.close(); }
+});
+
+test('an output stage is timed at the screen\'s size or a larger visible picture\'s, and again when that size changes', async () => {
+  // The page zoomed in: the video's element is larger than the screen, so it is timed at the element's size.
+  const screen = [1280, 720, 1];
+  const p = processingPage({site: {on: true, sharpen: 'low'}, stages: ['sharpen'], screen, rect: [1600, 900]});
+  try {
+    await flush();
+    assert.deepEqual(p.counts.timeOptions.map(o => [...o.size]), [[1600, 900]]);
+    await p.frame(0.04);
+    assert.deepEqual([...p.counts.views.at(-1).size], [1600, 900]);
+    // The page zoomed out: back to the screen's size, timed again at it.
+    p.state.rect = [640, 360];
+    await p.frame(0.08);
+    await flush();
+    assert.deepEqual(p.counts.timeOptions.map(o => [...o.size]), [[1600, 900], [1280, 720]]);
+    // A layout change within the screen's size is not timed again.
+    p.state.rect = [960, 540];
+    await p.frame(0.1);
+    await flush();
+    assert.equal(p.counts.timed.length, 2);
+    // Another screen: timed again at its size, and keyed with it.
+    screen.splice(0, 3, 2560, 1440, 1);
+    await p.frame(0.12);
+    await flush();
+    assert.deepEqual(p.counts.timeOptions.map(o => [...o.size]), [[1600, 900], [1280, 720], [2560, 1440]]);
+    assert.deepEqual(Object.keys(p.local.gates).map(k => k.split('|').at(-1)).sort(),
+      ['sharpen:low@1280x720', 'sharpen:low@1600x900', 'sharpen:low@2560x1440']);
+    await p.frame(0.14);
+    assert.deepEqual([...p.counts.views.at(-1).size], [960, 540]);
+    assert.equal(p.report().video.stages.sharpen, 'On');
+    // Without an output stage the size is not looked at: nothing is timed again.
+    await p.change({on: true, sharpen: 'off', deband: 'quality'});
+    const timed = p.counts.timed.length;
+    screen.splice(0, 3, 1920, 1080, 1);
+    await p.frame(0.16);
+    await flush();
+    assert.equal(p.counts.timed.length, timed);
+  } finally { p.dom.window.close(); }
+  // Each side at most the largest texture the device makes.
+  const q = processingPage({site: {on: true, sharpen: 'low'}, stages: ['sharpen'], screen: [2560, 1440, 2],
+    textureMost: 4096});
+  try {
+    await flush();
+    assert.deepEqual(q.counts.timeOptions.map(o => [...o.size]), [[4096, 2880]]);
+  } finally { q.dom.window.close(); }
+  // Too slow at a zoomed size, so nothing runs: zoomed back, it is timed again and runs.
+  const z = processingPage({site: {on: true, sharpen: 'low'}, stages: ['sharpen'], screen: [1280, 720, 1],
+    rect: [1600, 900], slowAbove: 1500});
+  try {
+    await flush();
+    for (let i = 1; i <= 13; i++) await z.frame(i / 24);
+    assert.match(z.report().video.stages.sharpen, /^Off · too slow on this GPU/);
+    z.state.rect = [640, 360];
+    await z.frame(14 / 24);
+    await flush();
+    assert.deepEqual(z.counts.timeOptions.map(o => [...o.size]), [[1600, 900], [1280, 720]]);
+    assert.equal(z.report().video.stages.sharpen, 'On');
+  } finally { z.dom.window.close(); }
+  // A picture cropped to its element (object-fit: cover) is timed at the part shown, not the whole.
+  const c = processingPage({site: {on: true, sharpen: 'low'}, stages: ['sharpen'], screen: [720, 1280, 1],
+    rect: [720, 1280]});
+  try {
+    c.video.style.objectFit = 'cover';
+    await c.event('loadeddata');
+    await flush();
+    assert.deepEqual(c.counts.timeOptions.map(o => [...o.size]).at(-1), [720, 1280]);
+    await c.frame(0.04);
+    assert.deepEqual([...c.counts.views.at(-1).size], [720, 1280]);
+  } finally { c.dom.window.close(); }
+  // A picture at a fractional position: its canvas is snapped outwards to device pixels, one wider than
+  // its width here, and it is timed at that size.
+  const f = processingPage({site: {on: true, sharpen: 'low'}, stages: ['sharpen'], screen: [1280, 720, 1],
+    rect: [1600, 900, 0.5, 0]});
+  try {
+    await flush();
+    assert.deepEqual(f.counts.timeOptions.map(o => [...o.size]), [[1601, 900]]);
+    await f.frame(0.04);
+    assert.deepEqual([...f.counts.views.at(-1).size], [1601, 900]);
+    await f.frame(0.08);
+    assert.equal(f.counts.timed.length, 1);
+    // A screen-wide picture there: its canvas one past the screen's width, timed at the screen's size.
+    f.state.rect = [1280, 720, 0.5, 0];
+    await f.frame(0.12);
+    await flush();
+    assert.deepEqual(f.counts.timeOptions.map(o => [...o.size]), [[1601, 900], [1280, 720]]);
+    await f.frame(0.16);
+    assert.deepEqual([...f.counts.views.at(-1).size], [1281, 720]);
+    assert.equal(f.counts.timed.length, 2);
+  } finally { f.dom.window.close(); }
+});
+
+test('non-square pixels and a video shown alone in full screen are not drawn over', async () => {
+  const p = processingPage({square: false});
+  try {
+    await flush();
+    assert.equal(p.report().video.stages.deband, "Off · this video's pixels are not square");
+    assert.equal(p.counts.timed.length, 0);
+  } finally { p.dom.window.close(); }
+  const q = processingPage();
+  try {
+    await flush();
+    Object.defineProperty(q.w.document, 'fullscreenElement', {get: () => q.video, configurable: true});
+    await q.frame(0.04);
+    assert.equal(q.canvas().style.visibility, 'hidden');
+    assert.equal(q.report().video.status, 'Off · the site shows the video alone in full screen');
+  } finally { q.dom.window.close(); }
+});
+
+test('nothing is drawn over the browser\'s own controls, its subtitles, a turned video or picture-in-picture', async () => {
+  for (const [name, setup, text] of [
+    ['controls', p => { p.video.controls = true; }, "Off · the browser's own video controls would be covered"],
+    ['subtitles', p => p.setTracks([{mode: 'hidden'}, {mode: 'showing'}]), "Off · the browser's subtitles would be covered"],
+    ['mirrored', p => { p.video.style.transform = 'scaleX(-1)'; }, 'Off · the site turns or mirrors the video'],
+    ['picture-in-picture', p => Object.defineProperty(p.w.document, 'pictureInPictureElement',
+      {get: () => p.video, configurable: true}), 'Off · the video plays in picture-in-picture'],
+  ]) {
+    const p = processingPage();
+    try {
+      await flush();
+      assert.equal(p.canvas().style.visibility, 'visible', name);
+      setup(p);
+      const before = p.counts.submits;
+      await p.frame(0.04);
+      assert.equal(p.canvas().style.visibility, 'hidden', name);
+      assert.equal(p.counts.submits, before, `${name}: nothing drawn`);
+      assert.equal(p.report().video.status, text);
+    } finally { p.dom.window.close(); }
+  }
+});
+
+test('a stage the GPU has no memory for is off with its reason, and an uncaught GPU error stops drawing', async () => {
+  const p = processingPage({site: {on: true, deband: 'quality', double: 'on'}, double: true, rect: [3840, 2160],
+    oom: ['double']});
+  try {
+    await flush();
+    const r = p.report();
+    assert.equal(r.video.stages.deband, 'On');
+    assert.equal(r.video.stages.double, 'Off · not enough GPU memory');
+    assert.deepEqual([...r.video.running], ['deband']);
+    assert.equal(p.scopes.length, 0, 'every error scope pushed was popped');
+    const stored = Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on'))[1];
+    assert.equal(stored.fail, 'gpu-memory');
+    assert.equal(p.canvas().style.visibility, 'visible');
+    p.raise('validation', 'Invalid CommandBuffer');
+    await p.frame(0.04);
+    assert.equal(p.canvas().style.visibility, 'hidden');
+    assert.equal(p.report().video.status, 'Off · the GPU could not run it');
+  } finally { p.dom.window.close(); }
+});
+
+test('a stage whose final chain cannot be made is off with its reason, and the others run', async () => {
+  const site = {on: true, deband: 'quality', double: 'on'};
+  const first = processingPage({site, double: true, rect: [3840, 2160]});
+  let gates;
+  try { await flush(); gates = JSON.parse(JSON.stringify(first.local.gates)); } finally { first.dom.window.close(); }
+  // Timed before, so only the chain that runs is made: Double's has no memory now.
+  const p = processingPage({site, double: true, rect: [3840, 2160], gates, oom: ['double']});
+  try {
+    await flush();
+    assert.equal(p.counts.timed.length, 0);
+    const r = p.report();
+    assert.equal(r.video.status, null);
+    assert.equal(r.video.stages.deband, 'On');
+    assert.equal(r.video.stages.double, 'Off · not enough GPU memory');
+    assert.deepEqual([...r.video.running], ['deband']);
+    const stored = Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on'))[1];
+    assert.equal(stored.fail, 'gpu-memory');
+    assert.equal(p.canvas().style.visibility, 'visible');
+    assert.equal(p.scopes.length, 0);
+  } finally { p.dom.window.close(); }
+  // The device is lost while that chain is made: the lost device's reason stays.
+  const q = processingPage({site, double: true, rect: [3840, 2160], gates, oom: ['double'], slowCreate: 20});
+  try {
+    await settle();
+    q.lose();
+    await flush();
+    assert.equal(q.report().video.status, 'Off · the GPU stopped; reload the page to try again');
+    assert.ok(Object.values(q.local.gates).every(g => g.ms > 0), 'nothing stored for a lost device');
+  } finally { q.dom.window.close(); }
+});
+
+test('an error a draw makes during a build is the draw\'s, not the build\'s', async () => {
+  const site = {on: true, restore: 'detail', deband: 'quality'}, cost = {restore: 20, deband: 3};
+  // Every chain timed first (at both speeds), so the build below only makes a chain.
+  const first = processingPage({site, cost});
+  let gates;
+  try {
+    await flush();
+    for (let i = 0; i < 14; i++) await first.frame(i / 30);
+    first.video.playbackRate = 2;
+    await first.event('ratechange');
+    for (let i = 0; i < 14; i++) await first.frame(1 + i / 30);
+    gates = JSON.parse(JSON.stringify(first.local.gates));
+    assert.equal(Object.keys(gates).length, 3);
+  } finally { first.dom.window.close(); }
+  const p = processingPage({site, cost, gates, slowCreate: 400});
+  try {
+    await flush(3000);
+    for (let i = 0; i < 14; i++) await p.frame(i / 30);
+    assert.deepEqual([...p.report().video.running], ['restore', 'deband']);
+    // Twice the speed: Restore no longer fits and the chain is made again while the old one draws.
+    p.video.playbackRate = 2;
+    await p.event('ratechange');
+    for (let i = 0; i < 4; i++) await p.frame(1 + i / 30);
+    assert.ok(p.counts.creating > 0 && p.scopes.length === 2, `a build is making its chain (${p.scopes.length})`);
+    p.state.drawError = true;
+    await p.frame(1.2);
+    assert.equal(p.report().video.status, 'Off · the GPU could not run it');
+    await flush(3000);
+    assert.ok(Object.values(p.local.gates).every(g => g.ms > 0), JSON.stringify(p.local.gates));
+    assert.equal(p.scopes.length, 0);
+  } finally { p.dom.window.close(); }
+});
+
+test('the interval is not checked again while the video is being read again', async () => {
+  let release = null, page;
+  const runtime = {id: 'ext', sendMessage: message => new Promise(resolve => {
+    release = () => {
+      page.w.LuxAcrisDouble = {create: async () => ({doubles: true, encode() {}, destroy() {}}), available: () => null};
+      resolve({ok: true});
+    };
+  })};
+  page = processingPage({site: {on: true, deband: 'quality'}, runtime, rect: [3840, 2160]});
+  try {
+    await flush();
+    for (let i = 0; i < 14; i++) await page.frame(i / 30);
+    const timed = page.counts.timed.length;
+    await page.change({on: true, restore: 'detail', double: 'on'});
+    assert.equal(page.canvas().style.visibility, 'hidden');
+    // Double's script is still on its way; a new source starts the frame count again.
+    await page.event('loadeddata');
+    for (let i = 0; i < 6; i++) await page.frame(1 + i / 30);
+    assert.equal(page.counts.timed.length, timed, 'nothing built for the settings before the video is read');
+    assert.equal(page.canvas().style.visibility, 'hidden');
+    release();
+    await flush();
+    for (let i = 0; i < 4; i++) await page.frame(2 + i / 30);
+    assert.equal(page.report().video.stages.double, 'On');
+    assert.equal(page.report().video.stages.restore, 'On');
+  } finally { page.dom.window.close(); }
+});
+
+test('one build runs at a time, and a rate change measures the frame interval again', async () => {
+  const p = processingPage({site: {on: true, restore: 'detail', deband: 'quality'}, cost: {restore: 20, deband: 3},
+    slowCreate: 300});
+  try {
+    await flush(2000);
+    assert.equal(p.report().video.stages.restore, 'On');
+    // Twice the speed halves the interval (Restore no longer fits), and back: each change starts
+    // a build while the one before may still be making its stages.
+    for (let round = 0; round < 6; round++) {
+      p.video.playbackRate = round % 2 ? 1 : 2;
+      await p.event('ratechange');
+      assert.equal(p.report().video.fps, null, 'the interval is measured again');
+      for (let i = 0; i < 14; i++) {
+        await p.frame(round + i / 30);
+        // A setting changed while a build makes its stages.
+        if (round === 2 && i === 5) await p.change({on: true, restore: 'detail', deband: 'quality', contrast: 105});
+      }
+    }
+    await flush(3000);
+    assert.equal(p.counts.maxCreating, 1, 'stages made by one build at a time');
+    assert.deepEqual(p.counts.timed.map(n => n.join('+')).slice(0, 3), ['restore', 'restore+deband', 'deband'],
+      'each chain timed once');
+    assert.equal(p.scopes.length, 0);
+    assert.equal(p.report().video.stages.restore, 'On', 'back at normal speed');
+    assert.deepEqual([...p.report().video.running], ['restore', 'deband', 'levels']);
+  } finally { p.dom.window.close(); }
+});
+
+test('the resolution switch keeps no old picture on screen while the new chain is made', async () => {
+  const first = processingPage();
+  let gates;
+  try {
+    await flush();
+    first.setSize([1280, 720]);
+    await first.frame(0.04);
+    await flush();
+    gates = JSON.parse(JSON.stringify(first.local.gates));
+    assert.equal(Object.keys(gates).length, 2, 'both sizes timed');
+  } finally { first.dom.window.close(); }
+  const p = processingPage({gates, slowCreate: 200});
+  try {
+    await flush(1000);
+    assert.equal(p.canvas().style.visibility, 'visible');
+    p.setSize([1280, 720]);
+    const before = p.counts.submits;
+    await p.frame(0.04);
+    p.video.dispatchEvent(new p.w.Event('resize'));
+    await flush(60);
+    assert.equal(p.canvas().style.visibility, 'hidden', 'the old picture is not shown at the new size');
+    assert.equal(p.counts.submits, before, 'nothing drawn with the old chain');
+    await flush(1000);
+    await p.frame(0.08);
+    assert.equal(p.canvas().style.visibility, 'visible');
+    assert.equal(p.report().video.width, 1280);
+  } finally { p.dom.window.close(); }
+});
+
+test('a new source in the same element is checked again', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    assert.equal(p.canvas().style.visibility, 'visible');
+    // A new source in the same element: HDR now.
+    p.state.transfer = 'pq';
+    p.setReady(0);
+    await p.event('emptied');
+    assert.equal(p.canvas().style.visibility, 'hidden');
+    p.setReady(4);
+    await p.event('loadeddata');
+    assert.equal(p.report().video.status, 'Off · HDR video is not processed in the browser');
+    // Then a source that cannot be read, then one that can.
+    p.state.transfer = 'bt709';
+    p.state.frameError = 'SecurityError';
+    await p.event('loadeddata');
+    assert.equal(p.report().video.status, "Off · this site's video cannot be read");
+    p.state.frameError = null;
+    await p.event('loadstart');
+    await p.event('loadeddata');
+    assert.equal(p.report().video.status, null);
+    assert.equal(p.report().video.stages.deband, 'On');
+  } finally { p.dom.window.close(); }
+});
+
+test('a too-slow or failed timing is timed again after a day, and Time again times everything', async () => {
+  const day = 864e5;
+  const first = processingPage({site: {on: true, deband: 'quality'}});
+  let gates;
+  try { await flush(); gates = JSON.parse(JSON.stringify(first.local.gates)); } finally { first.dom.window.close(); }
+  const key = Object.keys(gates)[0];
+  const old = {[key]: {ms: 50, at: Date.now() - 2 * day}};
+  const p = processingPage({gates: old});
+  try {
+    await flush();
+    for (let i = 0; i < 5; i++) await p.frame(i / 30);
+    await flush(50);
+    assert.equal(p.counts.timed.length, 1, 'the day-old slow timing was taken again');
+    assert.equal(p.report().video.stages.deband, 'On');
+    await p.clearGates();
+    assert.equal(p.counts.timed.length, 2, 'Time again');
+  } finally { p.dom.window.close(); }
+  const fresh = processingPage({gates: {[key]: {ms: 50, at: Date.now()}}});
+  try {
+    await flush();
+    for (let i = 0; i < 5; i++) await fresh.frame(i / 30);
+    await flush(50);
+    assert.equal(fresh.counts.timed.length, 0);
+    assert.equal(fresh.report().video.stages.deband, 'Off · too slow on this GPU (50 ms per frame)');
+  } finally { fresh.dom.window.close(); }
+});
+
+test('processing stops when the extension is disabled, removed or reloaded', async () => {
+  const runtime = {id: 'ext', sendMessage: async () => ({ok: true})};
+  const p = processingPage({runtime});
+  try {
+    await flush();
+    assert.ok(p.canvas());
+    delete runtime.id;
+    await p.frame(0.04);
+    assert.equal(p.canvas(), null);
+    const before = p.counts.submits;
+    await p.frame(0.08);
+    assert.equal(p.counts.submits, before);
+  } finally { p.dom.window.close(); }
+});
+
+test('a paused video\'s overlay follows a layout change', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    assert.equal(p.canvas().style.width, '640px');
+    p.state.rect = [960, 540];
+    for (const o of p.observers) o.fn([]);
+    await flush();
+    assert.equal(p.canvas().style.width, '960px');
+  } finally { p.dom.window.close(); }
+});
+
+test('turning processing off for the site removes the canvas', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    assert.ok(p.canvas());
+    await p.change({on: true, deband: 'off'});
+    assert.equal(p.canvas()?.style.visibility ?? 'hidden', 'hidden');
+    assert.equal(p.report().video.stages.deband, undefined);
+    await p.change({on: false});
+    assert.equal(p.canvas(), null);
+    assert.equal(p.report().video, null);
+  } finally { p.dom.window.close(); }
+});
+
+test('without WebGPU the chain reports no-webgpu', async () => {
+  const context = vm.createContext({navigator: {}});
+  vm.runInContext(read('processing/chain.js'), context);
+  assert.equal((await context.LuxAcrisChain.open()).error, 'no-webgpu');
+  context.navigator.gpu = {requestAdapter: async () => null};
+  assert.equal((await context.LuxAcrisChain.open()).error, 'no-webgpu');
+});
+
+// The real chain over a fake WebGPU device that records the passes encoded: each pass's descriptor
+// (attachments, timestamp writes) and its calls (pipelines with their target format, bind groups,
+// dispatches; a stage's own dispatch names the stage).
+function recordedChain() {
+  const textures = [], passes = [];
+  let pass = null;
+  const usage = {UNIFORM: 1, COPY_DST: 2, STORAGE: 4, COPY_SRC: 8, QUERY_RESOLVE: 16, MAP_READ: 32,
+    RENDER_ATTACHMENT: 64, TEXTURE_BINDING: 128, STORAGE_BINDING: 256};
+  const context = vm.createContext({navigator: {}, GPUBufferUsage: usage, GPUTextureUsage: usage,
+    GPUShaderStage: {COMPUTE: 1, FRAGMENT: 2}, GPUMapMode: {READ: 1}, performance});
+  vm.runInContext(read('processing/chain.js'), context);
+  const begin = (type, desc) => {
+    pass = {type, desc, calls: []};
+    passes.push(pass);
+    const record = name => (...args) => pass.calls.push([name, ...args]);
+    return {setPipeline: record('pipeline'), setBindGroup: record('bind'), dispatchWorkgroups: record('dispatch'),
+      draw: record('draw'), end: () => { pass = null; }};
+  };
+  const device = {
+    createShaderModule: d => ({code: d.code}),
+    createBindGroupLayout: d => ({entries: d.entries}),
+    createPipelineLayout: d => d,
+    createComputePipeline: d => ({entry: d.compute.entryPoint}),
+    createRenderPipeline: d => ({format: d.fragment.targets[0].format}),
+    createSampler: () => ({sampler: true}),
+    createBuffer: d => ({label: d.label, destroy() {}}),
+    createTexture: d => {
+      const t = {size: [...d.size], format: d.format, destroyed: false, destroy() { t.destroyed = true; },
+        createView: () => ({of: t})};
+      textures.push(t);
+      return t;
+    },
+    createBindGroup: d => ({entries: d.entries}),
+    createCommandEncoder: () => ({beginComputePass: d => begin('compute', d), beginRenderPass: d => begin('render', d),
+      finish: () => ({}), resolveQuerySet() {}, copyBufferToBuffer() {}}),
+    queue: {writeBuffer() {}, writeTexture() {}, submit() {}, onSubmittedWorkDone: async () => {}},
+  };
+  return {C: context.LuxAcrisChain, device, textures, passes};
+}
+const BT709 = {kr: 0.2126, kg: 0.7152, kb: 0.0722, yoff: 16 / 255, yscale: 255 / 219, coff: 128 / 255, cscale: 255 / 224};
+
+test('the chain runs an output stage on the picture as shown, then copies it to the target', () => {
+  const {C, device, textures, passes} = recordedChain();
+  let destroyed = 0;
+  const deband = {encode: p => p.dispatchWorkgroups('deband'), destroy: () => destroyed++};
+  const sharpen = {shown: true, encode: (p, input, output, w, h) => p.dispatchWorkgroups('sharpen', input, output, w, h),
+    destroy: () => destroyed++};
+  const video = {width: 1920, height: 1080, colour: BT709};
+  const chain = C.create(device, video, [{name: 'deband', stage: deband}, {name: 'sharpen', stage: sharpen}], 'bgra8unorm');
+  assert.equal(chain.output, true);
+  const target = {target: true}, stamps = {querySet: 'q', begin: 4, end: 5};
+  chain.encode(device.createCommandEncoder(), {frame: true}, 'external', target, {size: [2560, 1440]}, stamps);
+  assert.deepEqual(passes.map(p => p.type), ['compute', 'render', 'compute', 'render']);
+  const [planes, shown, post, blit] = passes;
+  // The planes' pass (unpack, the plane stages, pack) writes the beginning timestamp.
+  assert.deepEqual(planes.calls.filter(c => c[0] === 'dispatch' && typeof c[1] === 'string').map(c => c[1]), ['deband']);
+  assert.deepEqual({...planes.desc.timestampWrites}, {querySet: 'q', beginningOfPassWriteIndex: 4});
+  // The picture is shown (the levels, the scale) into the first of two pictures at the size shown.
+  const pictures = textures.filter(t => t.format === 'rgba16float' && t.size[0] === 2560);
+  assert.deepEqual(pictures.map(t => t.size), [[2560, 1440], [2560, 1440]]);
+  assert.equal(shown.desc.colorAttachments[0].view.of, pictures[0]);
+  assert.equal(shown.desc.timestampWrites, undefined);
+  assert.equal(shown.calls[0][1].format, 'rgba16float');
+  // Sharpen reads the first and writes the second at that size; the copy to the target reads the second
+  // and writes the end timestamp.
+  const [, , input, output, w, h] = post.calls.find(c => c[0] === 'dispatch');
+  assert.deepEqual([input.of, output.of, w, h], [pictures[0], pictures[1], 2560, 1440]);
+  assert.equal(post.desc.timestampWrites, undefined);
+  assert.equal(blit.desc.colorAttachments[0].view, target);
+  assert.equal(blit.calls[0][1].format, 'bgra8unorm');
+  assert.equal(blit.calls.find(c => c[0] === 'bind')[2].entries[0].resource.of, pictures[1]);
+  assert.deepEqual({...blit.desc.timestampWrites}, {querySet: 'q', endOfPassWriteIndex: 5});
+  // At the same size the pictures are kept; at another size they are made again.
+  chain.encode(device.createCommandEncoder(), {frame: true}, 'external', target, {size: [2560, 1440]});
+  assert.equal(textures.filter(t => t.size[0] === 2560).length, 2);
+  chain.encode(device.createCommandEncoder(), {frame: true}, 'external', target, {size: [1280, 720]});
+  assert.ok(pictures.every(t => t.destroyed));
+  chain.destroy();
+  assert.equal(destroyed, 2);
+  assert.ok(textures.filter(t => t.size[0] === 1280).every(t => t.destroyed));
+  // Without an output stage the picture is shown into the target, which writes the end timestamp.
+  passes.length = 0;
+  const plain = C.create(device, video, [{name: 'deband', stage: deband}], 'bgra8unorm');
+  assert.equal(plain.output, false);
+  plain.encode(device.createCommandEncoder(), {frame: true}, 'external', target, {}, stamps);
+  assert.deepEqual(passes.map(p => p.type), ['compute', 'render']);
+  assert.equal(passes[1].desc.colorAttachments[0].view, target);
+  assert.deepEqual({...passes[1].desc.timestampWrites}, {querySet: 'q', endOfPassWriteIndex: 5});
+  // Sharpen alone: the video frame is shown into the picture, which writes the beginning timestamp.
+  passes.length = 0;
+  const alone = C.create(device, video, [{name: 'sharpen', stage: sharpen}], 'bgra8unorm');
+  alone.encode(device.createCommandEncoder(), {frame: true}, 'external', target, {size: [640, 360]}, stamps);
+  assert.deepEqual(passes.map(p => p.type), ['render', 'compute', 'render']);
+  assert.deepEqual({...passes[0].desc.timestampWrites}, {querySet: 'q', beginningOfPassWriteIndex: 4});
+  assert.equal(passes[0].calls.find(c => c[0] === 'bind')[2].entries[0].resource.frame, true);
+  assert.deepEqual({...passes[2].desc.timestampWrites}, {querySet: 'q', endOfPassWriteIndex: 5});
+  // No stage (the levels alone): one pass shows the video frame into the target and writes both.
+  passes.length = 0;
+  const levels = C.create(device, video, [], 'bgra8unorm');
+  assert.equal(levels.output, false);
+  levels.encode(device.createCommandEncoder(), {frame: true}, 'external', target, {}, stamps);
+  assert.deepEqual(passes.map(p => p.type), ['render']);
+  assert.equal(passes[0].desc.colorAttachments[0].view, target);
+  assert.deepEqual({...passes[0].desc.timestampWrites},
+    {querySet: 'q', beginningOfPassWriteIndex: 4, endOfPassWriteIndex: 5});
+});
+
+test('the gate times a chain at the size asked for, the picture drawn at it', async () => {
+  const {C, device, textures} = recordedChain();
+  const seen = [];
+  const chain = {width: 1920, height: 1080, outWidth: 3840, outHeight: 2160,
+    encode: (e, source, kind, target, view) => seen.push([...view.size])};
+  await C.time(device, chain, 'bgra8unorm', {runs: 2, warm: 1, size: [2560, 1440]});
+  assert.deepEqual(textures.filter(t => t.format === 'bgra8unorm').map(t => t.size), [[2560, 1440]]);
+  assert.deepEqual(seen, [[2560, 1440], [2560, 1440], [2560, 1440]]);
+  seen.length = 0;
+  await C.time(device, chain, 'bgra8unorm', {runs: 1, warm: 0});
+  assert.deepEqual(textures.filter(t => t.format === 'bgra8unorm').at(-1).size, [3840, 2160]);
+  assert.deepEqual(seen, [[3840, 2160]]);
+});
+
+// `allSites`: the user gave the extension access to every site in the browser (getAll then lists
+// https://*/* instead of each site).
+function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.example/watch', allow = true,
+  allSites = false, reports = [], apis = []} = {}) {
+  const local = {sites}, session = {};
+  const log = [];
+  let registered = [];
+  const chrome = {
+    storage: {local: {get: async k => {
+      const out = {};
+      for (const key of [].concat(k)) if (key in local) out[key] = JSON.parse(JSON.stringify(local[key]));
+      return out;
+    }, set: async o => Object.assign(local, JSON.parse(JSON.stringify(o)))},
+    session: {get: async () => ({...session}), set: async o => Object.assign(session, o)}},
+    // Sites (origins) and API permissions (the optional cookies) apart, as the browser keeps them.
+    permissions: {getAll: async () => ({origins: allSites ? ['https://*/*', 'http://*/*'] : [...granted],
+      permissions: [...apis]}),
+      contains: async query => query.permissions ? query.permissions.every(p => apis.includes(p))
+        : allSites || query.origins.every(o => granted.includes(o)),
+      remove: async query => {
+        if (query.permissions) {
+          log.push(['remove-permissions', query.permissions]);
+          for (const p of query.permissions) if (apis.includes(p)) apis.splice(apis.indexOf(p), 1);
+          return true;
+        }
+        log.push(['remove', query.origins]);
+        for (const o of query.origins) if (granted.includes(o)) granted.splice(granted.indexOf(o), 1);
+        return true;
+      },
+      request: query => {
+        if (query.permissions) {
+          log.push(['request-permissions', query.permissions]);
+          if (allow) apis.push(...query.permissions);
+          return Promise.resolve(allow);
+        }
+        log.push(['request', query.origins]);
+        if (allow) granted.push(...query.origins);
+        return Promise.resolve(allow);
+      }},
+    runtime: {id: 'ext', sendMessage: async message => {
+      log.push(['message', message.type, message.tabId]);
+      return {ok: true};
+    }},
+    scripting: {
+      getRegisteredContentScripts: async () => registered.map(s => ({...s})),
+      registerContentScripts: async s => {
+        await null;
+        if (registered.length) throw new Error(`Duplicate script ID '${s[0].id}'`);
+        log.push(['register', s[0].matches]);
+        registered = s;
+      },
+      updateContentScripts: async s => {
+        await null;
+        if (!registered.length) throw new Error(`Content script with ID '${s[0].id}' does not exist.`);
+        log.push(['update', s[0].matches]);
+        registered = s;
+      },
+      unregisterContentScripts: async () => { log.push(['unregister']); registered = []; },
+      executeScript: async details => {
+        log.push(['execute', details.files ? details.files.join() : 'func', details.target]);
+        return details.func ? reports.map(result => ({result})) : [];
+      },
+    },
+    tabs: {query: async q => (q.active ? [{id: 5, url: tabUrl}] : [{id: 7}])},
+  };
+  return {chrome, local, log, registered: () => registered};
+}
+
+test('the content script is registered for the sites that are on and still allowed', async () => {
+  const c = processingChrome({sites: {'https://a.example': {on: true}, 'https://b.example': {on: true},
+    'https://c.example': {on: false}}, granted: ['https://a.example/*']});
+  const context = vm.createContext({chrome: c.chrome, URL});
+  vm.runInContext(read('processing/sites.js'), context);
+  const S = context.LuxAcrisSites;
+  assert.deepEqual([...await S.sync()], ['https://a.example/*']);
+  assert.deepEqual(Object.keys(c.local.sites), ['https://a.example'],
+    'a removed permission turns the site off, and a site that is off is not kept');
+  const script = c.registered()[0];
+  assert.deepEqual([...script.matches], ['https://a.example/*']);
+  assert.ok(script.excludeMatches.some(m => m.includes('youtube.com')));
+  assert.ok(script.allFrames);
+  for (const file of [...script.js, ...Object.values(S.STAGE_FILES)])
+    assert.ok(fs.existsSync(`edge-extension/${file}`), file);
+  assert.deepEqual([...script.js], ['processing/logic.js', 'processing/chain.js', 'processing/content.js'],
+    'the stage scripts are not injected into every frame');
+  await S.set('https://a.example', {on: false});
+  await S.sync();
+  assert.deepEqual(c.log.at(-1), ['unregister']);
+  assert.deepEqual({...c.local.sites}, {});
+  await S.set('https://d.example', {on: true, deband: 'quality'});
+  await S.remove('https://d.example');
+  await S.remove('https://e.example');
+  assert.deepEqual({...c.local.sites}, {}, 'remove forgets the site and its settings');
+  assert.equal(S.pattern('http://localhost:8080'), 'http://localhost/*');
+});
+
+test('a site stays on when the browser gives the extension access to all sites', async () => {
+  const c = processingChrome({sites: {'https://a.example': {on: true}}, allSites: true});
+  const context = vm.createContext({chrome: c.chrome, URL});
+  vm.runInContext(read('processing/sites.js'), context);
+  assert.deepEqual([...await context.LuxAcrisSites.sync()], ['https://a.example/*']);
+  assert.equal(c.local.sites['https://a.example'].on, true);
+});
+
+function processingWorker(options) {
+  const c = processingChrome(options);
+  const added = [], messages = [];
+  const chrome = {...c.chrome,
+    permissions: {...c.chrome.permissions, onAdded: {addListener: fn => added.push(fn)}, onRemoved: {addListener() {}}},
+    runtime: {id: 'ext', onMessage: {addListener: fn => messages.push(fn)}, onInstalled: {addListener() {}},
+      onStartup: {addListener() {}}, ...(options?.firefox ? {getURL: path => 'moz-extension://uuid/' + path} : {})},
+    tabs: {...c.chrome.tabs, onRemoved: {addListener() {}}}};
+  const context = vm.createContext({chrome, URL, setTimeout, clearTimeout, console, crypto: require('node:crypto')});
+  runBackground(context, options?.firefox);
+  const send = (message, sender) => new Promise(resolve => messages[0](message, {id: 'ext', ...sender}, resolve));
+  return {...c, added, send};
+}
+
+test('the service worker starts processing in open tabs of a site the user just allowed, once', async () => {
+  const c = processingWorker({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*']});
+  c.added[0]({origins: ['https://a.example/*']});
+  await flush();
+  assert.deepEqual(c.log.map(e => e[0]), ['register', 'execute']);
+  assert.equal(c.log[1][1], 'processing/logic.js,processing/chain.js,processing/content.js');
+  // The popup asks for the same tab: it was just started.
+  assert.equal((await c.send({type: 'processing-start', tabId: 7}, {})).ok, true);
+  assert.equal(c.log.filter(e => e[0] === 'execute').length, 1);
+});
+
+test('the service worker registers before it starts a tab, and two contexts syncing at once both succeed', async () => {
+  const c = processingWorker({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*']});
+  assert.equal((await c.send({type: 'processing-start', tabId: 7}, {})).ok, true);
+  assert.deepEqual(c.log.map(e => e[0]), ['register', 'execute']);
+  // The popup's copy of sites.js and the worker's sync at the same time (a permission just added).
+  const d = processingChrome({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*']});
+  const contexts = [0, 1].map(() => vm.createContext({chrome: d.chrome, URL}));
+  for (const context of contexts) vm.runInContext(read('processing/sites.js'), context);
+  const results = await Promise.all(contexts.map(context => context.LuxAcrisSites.sync()));
+  assert.deepEqual(results.map(r => [...r]), [['https://a.example/*'], ['https://a.example/*']]);
+  assert.deepEqual(d.log.map(e => e[0]), ['register', 'update']);
+});
+
+test('the service worker injects a stage script into the asking frame of an allowed site only', async () => {
+  const c = processingWorker({sites: {'https://a.example': {on: true}, 'https://b.example': {on: false}},
+    granted: ['https://a.example/*', 'https://b.example/*']});
+  const frame = {tab: {id: 3}, frameId: 2, documentId: 'doc-2', url: 'https://a.example/watch'};
+  assert.equal((await c.send({type: 'processing-stage', stage: 'double'}, frame)).ok, true);
+  const run = c.log.find(e => e[0] === 'execute');
+  assert.equal(run[1], 'processing/double.js');
+  assert.equal(run[2].tabId, 3);
+  assert.deepEqual([...run[2].documentIds], ['doc-2']);
+  assert.equal(run[2].frameIds, undefined);
+  for (const [message, sender] of [
+    [{type: 'processing-stage', stage: 'double'}, {...frame, url: 'https://b.example/'}],
+    [{type: 'processing-stage', stage: 'double'}, {...frame, url: 'https://c.example/'}],
+    [{type: 'processing-stage', stage: '../background'}, frame],
+    [{type: 'processing-stage', stage: 'deband'}, {...frame, id: 'other'}],
+    [{type: 'processing-stage', stage: 'deband'}, {...frame, documentId: undefined}],
+  ]) assert.equal((await c.send(message, sender)).ok, false, JSON.stringify([message, sender]));
+  assert.equal(c.log.filter(e => e[0] === 'execute').length, 1);
+});
+
+function processingPopup(options) {
+  const c = processingChrome(options);
+  const scheme = options?.firefox ? 'moz-extension' : 'chrome-extension';
+  const dom = new JSDOM(read('popup.html'), {url: `${scheme}://id/popup.html`, runScripts: 'outside-only'});
+  dom.window.chrome = {...c.chrome, runtime: {...c.chrome.runtime, getURL: path => `${scheme}://id/${path}`}};
+  // The scripts popup.html loads, in its order.
+  for (const [, f] of read('popup.html').matchAll(/<script src="([^"]+)"><\/script>/g)) dom.window.eval(read(f));
+  return {...c, dom, $: id => dom.window.document.getElementById(id)};
+}
+
+test('the popup names the site of an embedded player whose video it cannot reach', async () => {
+  const on = {sites: {'https://video.example': {on: true}}, granted: ['https://video.example/*']};
+  const p = processingPopup({...on, reports: [{host: 'video.example', on: true, video: null, embedded: ['player.example']}]});
+  try {
+    await flush();
+    assert.equal(p.$('status').textContent,
+      'The video plays in a frame from player.example: it is processed only where processing is on for that site.');
+  } finally { p.dom.window.close(); }
+  const q = processingPopup({...on, reports: [{host: 'video.example', on: true, video: null, embedded: []}]});
+  try { await flush(); assert.equal(q.$('status').textContent, 'No video on this page yet.'); }
+  finally { q.dom.window.close(); }
+  // The page's own report lists the large frames from other sites while it has no video of its own.
+  const page = processingPage({rect: [10, 10]});
+  try {
+    await flush();
+    const frame = page.w.document.createElement('iframe');
+    frame.src = 'https://player.example/embed/1';
+    frame.getBoundingClientRect = () => ({left: 0, top: 0, width: 640, height: 360, right: 640, bottom: 360});
+    const tiny = page.w.document.createElement('iframe');
+    tiny.src = 'https://ads.example/x';
+    tiny.getBoundingClientRect = () => ({left: 0, top: 0, width: 300, height: 50, right: 300, bottom: 50});
+    page.w.document.body.append(frame, tiny);
+    assert.deepEqual([...page.report().embedded], ['player.example']);
+  } finally { page.dom.window.close(); }
+});
+
+test('the popup asks for the site permission in the click, then starts processing there', async () => {
+  const p = processingPopup();
+  try {
+    await flush();
+    assert.equal(p.$('site').hidden, false);
+    assert.equal(p.$('host').textContent, 'video.example');
+    assert.equal(p.$('controls').hidden, true);
+    assert.equal(p.$('double').options[1].textContent, 'Double · learned');
+    // The browser offers only what runs here, and says what does not (the Rescale pipeline's chains).
+    assert.deepEqual([...p.$('double').options].map(o => o.value), ['off', 'on']);
+    assert.equal(p.$('double-note').textContent, 'In the browser only Double runs, above 1.2×. Upscale, Downscale ' +
+      'and the Rescale pipeline run in the desktop player.');
+    assert.deepEqual([...p.$('sharpen').options].map(o => [o.value, o.textContent]),
+      [['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]);
+    assert.equal(p.$('sharpen').labels[0].textContent, 'Sharpening');
+    const before = p.log.length;
+    p.$('power').click();
+    assert.equal(p.log[before]?.[0], 'request', 'requested inside the gesture');
+    assert.equal(p.log[before][1].join(), 'https://video.example/*');
+    await flush();
+    assert.equal(p.local.sites['https://video.example'].on, true);
+    assert.equal(p.$('power').getAttribute('aria-checked'), 'true');
+    assert.equal(p.$('controls').hidden, false);
+    assert.equal(p.log.some(e => e[0] === 'register'), false, 'the service worker registers, not the popup');
+    assert.ok(p.log.some(e => e[0] === 'message' && e[1] === 'processing-start' && e[2] === 5),
+      'the service worker starts the tab');
+    assert.equal(p.log.some(e => e[0] === 'execute' && e[1] !== 'func'), false, 'the popup injects nothing itself');
+    p.$('deband').value = 'quality';
+    p.$('deband').dispatchEvent(new p.dom.window.Event('change'));
+    await flush();
+    assert.equal(p.local.sites['https://video.example'].deband, 'quality');
+    assert.equal(p.$('deband-note'), null, 'no note: Deband matches the player\'s');
+    p.local.gates = {key: {ms: 3, at: 1}};
+    p.$('retime').click();
+    await flush();
+    assert.deepEqual({...p.local.gates}, {}, 'Time again clears the timings');
+    p.$('power').click();
+    await flush();
+    assert.equal('https://video.example' in p.local.sites, false, 'off forgets the site and its settings');
+    assert.equal(p.$('power').getAttribute('aria-checked'), 'false');
+    assert.equal(p.$('deband').value, p.dom.window.LuxAcrisLogic.DEFAULTS.deband);
+    assert.deepEqual([...p.log.find(e => e[0] === 'remove')[1]], ['https://video.example/*'], 'off gives the access back');
+    assert.ok(p.log.some(e => e[0] === 'message' && e[1] === 'processing-sync'));
+  } finally { p.dom.window.close(); }
+  // Another port of the same host is still on: its permission (per host) stays.
+  const q = processingPopup({tabUrl: 'http://localhost:8080/watch', granted: ['http://localhost/*'],
+    sites: {'http://localhost:8080': {on: true}, 'http://localhost:3000': {on: true}}});
+  try {
+    await flush();
+    q.$('power').click();
+    await flush();
+    assert.deepEqual(Object.keys(q.local.sites), ['http://localhost:3000']);
+    assert.equal(q.log.some(e => e[0] === 'remove'), false);
+  } finally { q.dom.window.close(); }
+});
+
+test('the popup keeps a site off when the permission is refused, and points YouTube to the player', async () => {
+  const p = processingPopup({allow: false});
+  try {
+    await flush();
+    p.$('power').click();
+    await flush();
+    assert.equal('https://video.example' in p.local.sites, false, 'a refused site is not kept');
+    assert.equal(p.$('power').getAttribute('aria-checked'), 'false');
+    assert.equal(p.$('status').textContent, 'Allow access to this site to process its video.');
+    assert.equal(p.log.some(e => e[0] === 'register'), false);
+  } finally { p.dom.window.close(); }
+  const y = processingPopup({tabUrl: 'https://www.youtube.com/watch?v=x'});
+  try {
+    await flush();
+    assert.equal(y.$('site').hidden, true);
+    assert.equal(y.$('elsewhere').hidden, false);
+    assert.match(y.$('elsewhere').textContent, /desktop player/);
+  } finally { y.dom.window.close(); }
+});
+
+test('Double runs only while the page shows the video enlarged', async () => {
+  const small = processingPage({site: {on: true, double: 'on'}, double: true});
+  try {
+    await flush();
+    assert.equal(small.report().video.stages.double, 'Off · runs when the video is shown larger than 1.2× its size');
+    assert.equal(small.counts.timed.length, 0);
+  } finally { small.dom.window.close(); }
+  const big = processingPage({site: {on: true, double: 'on'}, double: true, rect: [3840, 2160]});
+  try {
+    await flush();
+    assert.equal(big.report().video.stages.double, 'On');
+    assert.deepEqual([...big.report().video.running], ['double']);
+    assert.deepEqual(big.counts.timed.map(n => n.join('+')), ['double']);
+  } finally { big.dom.window.close(); }
+});
+
+test('the extension never mutes, hides or skips what the page plays, and its text never speaks of ads',()=>{
+  // While the desktop player plays, the page's video is only paused.
+  const files=['content.js','player-controls.js','overlay.js','background.js','popup.html','popup.js','shared.js'];
+  for(const name of files) {
+    const text=read(name);
+    assert.doesNotMatch(text,/\.muted\s*=(?!=)/,`${name} sets muted`);
+    assert.doesNotMatch(text,/muted\s*:\s*true/,`${name} mutes a tab`);
+    assert.doesNotMatch(text,/ytp-ad-|\.video-ads|ad-showing[^,']*video|ad-interrupting[^,']*video/,`${name} hides the page's own elements`);
+    for(const literal of text.match(/(['"`])(?:(?!\1).)*\1/g) || [])
+      assert.doesNotMatch(literal,/(?<![-.\w])ads?(?![-\w])/i,`${name}: ${literal}`);   // words, not class names
+  }
+});
+
+test('pages reach only the icons the in-page controls show, at a per-session address; the description claims no more than runs',()=>{
+  const manifest=JSON.parse(read('manifest.json'));
+  // The in-page menus and buttons are YouTube's page: their icons must be page-reachable, but
+  // under a per-session address (use_dynamic_url), so a page cannot probe for the extension.
+  assert.equal(manifest.web_accessible_resources.length,1);
+  const entry=manifest.web_accessible_resources[0];
+  assert.equal(entry.use_dynamic_url,true);
+  assert.deepEqual([...entry.matches],['https://www.youtube.com/*','https://m.youtube.com/*']);
+  const icons=fs.readdirSync('edge-extension/icons').filter(f=>f.endsWith('.png'));
+  assert.deepEqual([...entry.resources].sort(),icons.filter(f=>!f.startsWith('app-')).map(f=>`icons/${f}`).sort(),
+    'every in-page icon, and none of the app icons');
+  const scripts=manifest.content_scripts.flatMap(c=>c.js).map(read).join('\n');
+  assert.doesNotMatch(scripts,/icons\/app-/);
+  for(const glyph of new Set([...fs.readFileSync('tests/fixtures/menu_pages.json','utf8').matchAll(/"glyph": *"([\w-]+)"/g)].map(m=>m[1])))
+    assert.ok(entry.resources.includes(`icons/${glyph}.png`),`the player's glyph ${glyph}`);
+  // The desktop player takes YouTube's videos only (the content script runs there alone); other
+  // sites get picture processing in the page. The description says so as running text
+  // (docs/dev/names.md; tests/test_brand.py).
+  assert.match(manifest.description,/^Play YouTube videos in the desktop player\. On other sites, process the picture in the page on your GPU\./);
+  assert.doesNotMatch(manifest.description,/Play web videos/);
+  assert.ok(manifest.description.length<=132,'the stores\' limit');
+});
+
+// Firefox (scripts/build_firefox_extension.py builds its package from these files): In the page stays off and
+// says why, the background scripts run without importScripts, a stage goes into the frame that asked.
+const IN_PAGE_OFF='In the page needs Edge or Chrome. In Firefox, videos play in a detached window.';
+
+test('Firefox: the background scripts run without importScripts, and In the page stays off', async () => {
+  const b = background({firefox: true});
+  assert.equal((await b.send({type:'session'})).mode, 'detached');
+  assert.deepEqual({...await b.send({type:'preference',value:'attached'})}, {ok:false,error:IN_PAGE_OFF});
+  assert.equal(b.storage.preferredMode, undefined);
+  assert.equal((await b.send({type:'preference',value:'detached'})).ok, true);
+  b.storage.preferredMode = 'attached';       // a value from before cannot bring it back
+  assert.equal((await b.send({type:'session'})).mode, 'detached');
+  assert.equal((await b.send({type:'connect',url:URL_A,position:3,speed:1,paused:false})).ok, true);
+  assert.equal(b.messages.find(m=>m.action==='open').mode, 'detached');
+  const before = b.messages.length;
+  assert.deepEqual({...await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'attached'})}, {ok:false,error:IN_PAGE_OFF});
+  assert.equal(b.messages.length, before, 'the player is not asked');
+  assert.equal((await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'detached'})).ok, true);
+  // Chrome and Edge: unchanged.
+  const c = background();
+  assert.equal((await c.send({type:'session'})).mode, 'attached');
+  assert.equal((await c.send({type:'preference',value:'attached'})).ok, true);
+});
+
+test('Firefox: the sign-in names the first party where first-party isolation asks for it', async () => {
+  const b = background({firefox: true, firstParty: true});
+  b.setJar([{name:'SAPISID',value:'s',domain:'.youtube.com',path:'/',secure:true,session:true,storeId:'1'}]);
+  await b.send({type:'connect',url:URL_A});
+  const reply = await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.equal(b.cookieQueries.at(-1).firstPartyDomain, 'youtube.com');
+  assert.equal(b.messages.find(m=>m.action==='signin').value[0].name, 'SAPISID');
+  // Chrome never names one (its cookies API has no such field).
+  const c = background();
+  c.setJar([{name:'SAPISID',value:'s',domain:'.youtube.com',path:'/',secure:true,session:true,storeId:'1'}]);
+  await c.send({type:'connect',url:URL_A});
+  assert.equal((await c.send({type:'signin',video:'aqz-KE-bpKQ',value:true})).ok, true);
+  assert.equal(c.cookieQueries.at(-1).firstPartyDomain, undefined);
+});
+
+test('Firefox: a stage goes into the frame that asked, which Firefox names without a document', async () => {
+  const c = processingWorker({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*'], firefox: true});
+  const frame = {tab: {id: 3}, frameId: 2, url: 'https://a.example/watch'};
+  assert.equal((await c.send({type: 'processing-stage', stage: 'deband'}, frame)).ok, true);
+  const run = c.log.find(e => e[0] === 'execute');
+  assert.equal(run[1], 'processing/deband.js');
+  assert.deepEqual([...run[2].frameIds], [2]);
+  assert.equal(run[2].documentIds, undefined);
+  for (const sender of [{...frame, frameId: undefined}, {...frame, url: 'https://c.example/'}, {...frame, tab: undefined}])
+    assert.equal((await c.send({type: 'processing-stage', stage: 'deband'}, sender)).ok, false, JSON.stringify(sender));
+  assert.equal(c.log.filter(e => e[0] === 'execute').length, 1);
+});
+
+test('Firefox: the popup shows In the page off with its reason, and Detached window chosen', async () => {
+  const p = processingPopup({firefox: true});
+  try {
+    await flush();
+    const choice = p.$('location');
+    assert.equal(choice.value, 'detached');
+    assert.equal(choice.querySelector('option[value="attached"]').disabled, true);
+    assert.equal(p.$('location-off').hidden, false);
+    assert.equal(p.$('location-off').textContent, IN_PAGE_OFF);
+    assert.equal(p.$('location-help').hidden, true);
+    // Picture processing is off with its reason, and its switch asks for no site.
+    assert.equal(p.$('site').hidden, false);
+    assert.equal(p.$('power').disabled, true);
+    assert.equal(p.$('status').textContent,
+      'Picture processing needs Edge or Chrome: Firefox does not say whether a video is HDR.');
+    p.$('power').click();
+    await flush();
+    assert.equal(p.log.some(e => e[0] === 'request'), false);
+    assert.equal(p.local.sites['https://video.example'], undefined);
+  } finally { p.dom.window.close(); }
+  const q = processingPopup();
+  try {
+    await flush();
+    assert.equal(q.$('power').disabled, false);
+    assert.equal(q.$('location').querySelector('option[value="attached"]').disabled, false);
+    assert.equal(q.$('location-off').hidden, true);
+    assert.equal(q.$('location-help').hidden, false);
+  } finally { q.dom.window.close(); }
+});
+
+test('Firefox: the in-page Playback location shows In the page off, saying why', async () => {
+  const p = page(URL_A, {firefox: true});await settle();
+  try {
+    p.el('connect').click();await settle();
+    assert.equal(p.calls.find(m => m.type === 'connect').type, 'connect');
+    p.w.document.querySelector('.ytp-settings-button').click();
+    const rows = () => [...p.w.document.querySelectorAll('.luxacris-menu button')];
+    const location = rows().find(b => b.textContent.includes('Playback location'));
+    assert.match(location.textContent, /Detached window/);
+    location.click();
+    const inPage = rows().find(b => b.textContent.includes('In the page'));
+    assert.equal(inPage.disabled, true);
+    assert.equal(inPage.title, IN_PAGE_OFF);
+    assert.equal(rows().find(b => b.textContent.includes('Detached window')).disabled, false);
+    assert.match(p.w.document.querySelector('.luxacris-menu').textContent, /Note: In the page needs Edge or Chrome/);
+    inPage.click();await settle();
+    assert.equal(p.calls.filter(m => ['mode', 'preference'].includes(m.type)).length, 0);
+  } finally { p.dom.window.close(); }
+});

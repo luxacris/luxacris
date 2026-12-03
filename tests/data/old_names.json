@@ -1,0 +1,29 @@
+{
+ "about": "The IDs from before Lux Acris, for the old-IDs guard (tests/test_old_names.py), never spelled: the installer's old AppId and the extension's old ID by their sha256, and the old extension key by the hashes of its 32-character windows at 44, 60, 76, ... (its first 44 characters are those of every 2048-bit RSA key), so any 48 characters of its own are found.",
+ "sha256": {
+  "app_id": "e5310fc1a51eb271a92de66fc86978985f2ae91dc51fe1c262c88f7f9be94f65",
+  "extension_id": "3bf34808e69ea57c6c7f2128bddc7e9d824d1d325918e2d30a31082caa14c5f7",
+  "extension_key_windows": [
+   "2b74828498e49fe479b5923ce67a9f4eb0f658d79e4033a9e59d354d2856e786",
+   "3788ae5902ca4b25d42af4adcffaa54b4e4a34e482bdca753e36b0174b875361",
+   "e5bb1e35e920c9baba1e8a11776a1ab0209f6710bc7b98c526bd5b4c4a4eee38",
+   "6d84b6cb7e2b1f9ab2df6b98a712b85cbae1bfa7d2e5e2081c8723a558a5e1cd",
+   "2980761784355e1e1dc5e979800f54c1ce57b6af23da2a6efd9a284f56c974c6",
+   "31ada248bbd55d0f3b61f8b4d04bc2dae90a2ce0607d5a76ab09d053cfc83399",
+   "42b61468156703d28df0ba8e8a957000cb3abafd1f841dcb3e49f8b1c63800d8",
+   "4cef7d5ceb5050edfeed296ffb8d647700742f8a86d75accf1f6b26328c7a0c6",
+   "c3b047d83a8a9509a77a24ddcdb93c4105f4ed4b00ac1050042c50f4c226f690",
+   "0e5c3c0e9ce0a1a31fddb42802d6aa438df146ba5e733cb798fbae97d5e1932d",
+   "1f953a73b8c66811180dff40e68149bd391423cf86dc5241d2e7858ff8a64d20",
+   "d058b275a0f15bcc9f3ea801da4074c33ef13736b881f20bcc9b5ade1f4705b7",
+   "608f07daa60d64b65f73fd24f5bedd3fc3cba8376185dfec576b7b16ebbb50ae",
+   "7bd217a489bb5dc367c65bf7ce1d3bf654506d1b1cf348f8ecdde570b8d15159",
+   "f11172612569020a9a995a5cd0c2f18f39bef751fd94aa6d49d173860e53e56c",
+   "adb960256395ff30693c2ea46d8e2597e4620c5c0161ae11dbb39d599e6a2915",
+   "14f207b33b9408778d3b07965eb654f5599150b208174c2993733e4a4e53e263",
+   "d9837ffde7d9df556c6b5363e25b84db17fb4ac2cb44d1f17fcf31299ee4adc0",
+   "8c0907e82f166ea5abdbeb925d06b3b93ab9a93fde82569563eec09bb7ea404d",
+   "0d7ad74a73ecbf546443452e82dcbd46f69b9af603ef53d4cc9eb3979671eed8"
+  ]
+ }
+}

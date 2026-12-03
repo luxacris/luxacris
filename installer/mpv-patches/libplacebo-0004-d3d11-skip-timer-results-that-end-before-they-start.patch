@@ -1,0 +1,17 @@
+--- a/src/d3d11/gpu.c
++++ b/src/d3d11/gpu.c
+@@ -149,6 +149,14 @@
+         if (dj.Disjoint || !dj.Frequency)
+             continue;
+ 
++        // An end timestamp before the start one can't produce a duration
++        // either: the unsigned difference would wrap around to a huge time
++        // that stays in the pass's average for the next 256 samples.
++        if (end < start) {
++            PL_TRACE(gpu, "D3D11 timer query ended before it started: skipped");
++            continue;
++        }
++
+         // We got a result. Return it to the caller.
+         timer->pending--;
+         pl_d3d11_flush_message_queue(ctx, "After timer query");

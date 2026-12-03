@@ -1,0 +1,36 @@
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -1758,6 +1758,33 @@
+         .out_max    = &tone.output_max,
+     ));
+ 
++    // With static HDR10 metadata only (no dynamic metadata, no detected
++    // peak), a PQ source's MaxCLL below its mastering display's peak is the
++    // brightest the content gets, so it is the tone curve's source peak.
++    // Only the tone map's source changes: the source and target colour
++    // spaces, and what the display is told, are as before. A MaxCLL below
++    // MaxFALL cannot be right (no frame averages more than its brightest
++    // pixel), so it is not used.
++    if (src.transfer == PL_COLOR_TRC_PQ && src.hdr.max_cll > 0 &&
++        !(src.hdr.max_fall > src.hdr.max_cll) &&
++        !params->inverse_tone_mapping && params->metadata != PL_HDR_METADATA_NONE &&
++        !((params->metadata == PL_HDR_METADATA_ANY ||
++           params->metadata == PL_HDR_METADATA_HDR10PLUS) &&
++          pl_hdr_metadata_contains(&src.hdr, PL_HDR_METADATA_HDR10PLUS)) &&
++        !((params->metadata == PL_HDR_METADATA_ANY ||
++           params->metadata == PL_HDR_METADATA_CIE_Y) &&
++          pl_hdr_metadata_contains(&src.hdr, PL_HDR_METADATA_CIE_Y)))
++    {
++        const float max_cll = pl_hdr_rescale(PL_HDR_NITS, tone.input_scaling,
++                                             src.hdr.max_cll);
++        if (max_cll > tone.input_min && max_cll < tone.input_max) {
++            PL_TRACE(sh, "Static peak from MaxCLL: %.1f nits instead of %.1f",
++                     src.hdr.max_cll,
++                     pl_hdr_rescale(tone.input_scaling, PL_HDR_NITS, tone.input_max));
++            tone.input_max = max_cll;
++        }
++    }
++
+     pl_tone_map_params_infer(&tone);
+ 
+     // Round sufficiently similar values

@@ -1,0 +1,410 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+"""Opening a source: the link or file, the colour probe ahead of playback, yt-dlp's options and
+path, the sign-in and the quality list."""
+import logging
+import os
+import threading
+import time
+
+from PySide6.QtCore import QLocale, QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import QFileDialog
+
+from . import signin
+from .config import PREMIUM, format_selector, media_source, ytdl_raw_options
+from . import media_colour
+from . import release_check
+from .player_ui import osd_literal
+
+log = logging.getLogger(__name__)
+
+OPENING_MS = 300        # "Opening <name>…" only when finding the file takes longer than this
+
+
+class SourceMixin:
+    """Opening a source. A part of PlayerWindow (app.py)."""
+
+    def _init_playback(self):
+        """What plays, on a new window (PlayerWindow.__init__): nothing yet. open_source() sets them for a
+        source, mpv's events as it plays."""
+        self.source = ""
+        self.position = 0.0
+        self.duration = 0.0
+        self.paused = False
+        self.loaded = False
+        self.loading = False
+
+    def _init_source(self):
+        """The source's state on a new window (PlayerWindow.__init__); the sign-in files a past session left
+        are removed."""
+        self.signin_file = None  # opt-in YouTube sign-in cookies for yt-dlp (signin.py)
+        self.signin_leftovers = []
+        signin.prune()
+        self.media_tracks = []
+        # the browser's (browser_bridge, with each open); subtitle_menu reads it
+        self.account_language = QLocale.system().bcp47Name()
+        self.original_language = ''
+        self.storyboard = None
+        self.chapters = []
+        self._open_count = 0          # open_source calls: a late header read belongs to one
+        self._opener = Opener(self)   # the open of a local file being looked at, off the GUI thread
+
+    def resolve_source(self, text):
+        """What loadfile plays for the source box's text (the local player adds disc URLs)."""
+        return media_source(text)
+
+    def open_source(self, checked=False, *, resume=False, start_position=0, start_paused=False, status=None,
+                    prepared=None):
+        """Open the source box's text; `resume` reopens the playing file where it is, `status` says why
+        (the status line; by default "Opening video…", or "Reopening the video…" with `resume`).
+        A local file is looked at off the GUI thread first (`_open_local`); `prepared` is what that
+        found: (the source, its header read or None), the wait for the header already spent."""
+        if prepared is None and not resume:
+            self._opener.cancel()       # a newer open: one still being looked at is dropped
+            if self._open_local(start_position, start_paused, status):
+                return
+        # The player's own reopen of the playing file (a device-loss restart, another stream quality, a sign-in)
+        # is the same play for Fit to this GPU's stepped entries (_tier_play); a file opened otherwise is a new one
+        self._tier_reopen = bool(resume)
+        if prepared is not None:
+            source, probe = prepared
+        else:
+            try:
+                source = self.resolve_source(self.url.text())
+            except (ValueError, OSError) as exc:
+                self._error(str(exc))
+                return
+        if self.backend.failed and not self.revive():
+            self._error(self.stopped_message() if self.stopped_after_loss else "The video renderer is not running. Restart the player.")
+            return
+        if self.restart_pending:
+            # The old mpv is still connected but about to be replaced: open in the new one.
+            if not resume:            # (a reload of the playing file is what the restart does anyway)
+                self.forget_resume()
+                self.initial_source = source
+                self.status.setText("Waiting for the video renderer to restart…")
+            return
+        if not self.backend.connected:
+            self.initial_source = source
+            self.status.setText("Waiting for mpv…")
+            return
+        self._parked = False
+        position = self.position if resume else start_position
+        paused = self.paused if resume else start_paused
+        if not resume:
+            self.subtitle_preference = None
+            self.external_subtitles.clear()
+            self.media_tracks = []
+            self.original_language = ''
+            self.storyboard = None
+            self.chapters = []
+            self.last_sid = None
+            self.set_qualities(None)
+        self.restore_subtitle = resume and self.subtitle_preference is not None
+        self.source = source
+        self.position = position
+        self.paused = paused
+        if not resume:
+            self.duration = 0
+        self.source_dialog.hide()
+        self.error_banner.hide()
+        release_check.withdraw(self)   # the notice of a newer release waits until nothing plays
+        self.display.opening()         # Room's state is the outgoing video's until start-file
+        self.loading = True
+        self.loaded = False
+        self._update_awake()
+        self.play.setEnabled(False)
+        self.seek.setEnabled(False)
+        self.status.setText(status or ("Opening video…" if not resume else "Reopening the video…"))
+        options = self.load_options(position, paused)
+        # The new video's kind from its header (media_colour), read before mpv opens it; its
+        # display settings follow loadfile at once (design 11.21). The read runs on its own
+        # thread and is waited for PROBE_BUDGET at most (a network drive may not answer); a
+        # later answer still counts until the first frame is decoded (_colour_late). A
+        # stream or a disc has no header: the last kind stays.
+        self._open_count += 1
+        if prepared is None:
+            probe = self._probe_colour(source)
+            colour = self._colour_within(probe, self.PROBE_BUDGET)
+        else:
+            colour = self._colour_within(probe, 0)      # waited for on the open's thread
+        if not resume:
+            self.dv_profile = None          # the last video's track: not this one's
+        self.backend.last_log = ''
+        if not resume:
+            self.log_window.heading(self.log_heading(source))
+            self.frame_counts = {}          # mpv counts each file's dropped and late frames anew
+        self._film_before_load()            # the last file's film filter, out of mpv's chain first
+        self.backend.command("loadfile", source, "replace", -1, options)
+        self.display.expect(colour)
+        self.display.apply()
+        if probe is not None and colour is None:
+            # The timed wait failed (or the file is unreadable): a read that finishes now,
+            # even between the timeout and this line, is still looked at. A disc's header (its
+            # title's clip, through a folder or an image's file system) counts for the whole open.
+            disc = getattr(probe, "disc", False)
+            self._colour_late(probe, self._open_count, None if disc else time.monotonic() + self.PROBE_LATE)
+        self.video.setFocus()
+        self.controls.last_move = time.monotonic()
+
+    PROBE_BUDGET = 0.1      # s an open waits for media_colour before loadfile
+    PROBE_LATE = 5.0        # s after which a late header read no longer counts (not a disc's)
+
+    def _open_local(self, start_position, start_paused, status):
+        """The source box's text names a local file: it is looked at (media_source) and its header read
+        on the open's thread, the window meanwhile says it is opening, and the open goes on when both
+        are done (True). A web address or a disc's address opens at once (False)."""
+        text = self.url.text().strip().strip('"')
+        if not text or "://" in text:
+            return False
+        budget = self.PROBE_BUDGET
+
+        def work():
+            try:
+                source = media_source(text)
+            except (ValueError, OSError) as exc:
+                return exc
+            probe = SourceMixin._probe_colour(source)      # a file's own header (no window state)
+            SourceMixin._colour_within(probe, budget)
+            return source, probe
+
+        def deliver(result):
+            if isinstance(result, Exception):
+                self._error(str(result))
+                return
+            self.open_source(start_position=start_position, start_paused=start_paused, status=status,
+                             prepared=result)
+        self.status.setText(status or "Opening video…")
+        self._opener.start(os.path.basename(text.rstrip('\\/')) or text, work, deliver, worker=self.OPEN_WORKER,
+                           path=text)
+        return True
+
+    @staticmethod
+    def _probe_colour(source):
+        """media_colour.probe_async for a local path (not a URL, disc or stream), else None."""
+        if not isinstance(source, str) or "://" in source:
+            return None
+        try:
+            return media_colour.probe_async(source)
+        except Exception:             # a thread that cannot start: no prediction
+            return None
+
+    @staticmethod
+    def _colour_within(probe, seconds):
+        if probe is None:
+            return None
+        try:
+            return probe.result(timeout=seconds)
+        except Exception:             # not done in time (TimeoutError), or failed
+            return None
+
+    def _colour_late(self, probe, count, deadline):
+        """A header read that missed PROBE_BUDGET, for the same open: when it finishes,
+        its Colour is kept (expect: the RPU reason, the base layer), and its kind's set is
+        sent only while no frame has been decoded (after that the frames decide). A disc's
+        (deadline None) counts whenever it comes; one that cannot be read at all is said in the
+        Playback log, and its layer is then not identified (DisplayIntegration.unread)."""
+        if count != self._open_count or (deadline is not None and time.monotonic() > deadline):
+            return
+        if not probe.done():
+            QTimer.singleShot(20, self, lambda: self._colour_late(probe, count, deadline))
+            return
+        colour = self._colour_within(probe, 0)
+        if colour is None:
+            if getattr(probe, "disc", False):
+                self.display.unread()
+                self._player_note("the disc's header could not be read: its Dolby Vision layer is not identified, "
+                                  "and Restore, Deband, Double, Chroma and Denoise stay off on an HDR (PQ) "
+                                  "HEVC picture")
+                if self.video_params:
+                    self._video_format_changed()
+            return
+        self.display.expect(colour)
+        if self.display.source() is None:
+            self.display.apply()
+            self._room_follows()            # a header that says HDR, once the file is loaded: Room
+                                            # before the first frame
+        if self.video_params:
+            self._video_format_changed()    # the enhancement layer its RPU names (Chroma, Denoise)
+
+    def load_options(self, position, paused):
+        """Per-file loadfile options."""
+        from .ytdlp import deno, resolve
+        self._send_ytdlp_path()
+        # the Deno found as this video opens (a failure's "play the video again": MpvBackend.failure_message)
+        self.backend.opened_deno = deno().path
+        return {"ytdl-format": format_selector(self.quality_preference, self.quality_limits),
+                "ytdl-raw-options": ytdl_raw_options(self.signin_file, getattr(self.backend, "deno_path", None),
+                                                     resolve("auto")),
+                "start": str(position), "pause": "yes" if paused else "no"}
+
+    def _send_ytdlp_path(self):
+        """Automatic's yt-dlp for the next video, when it changed since mpv started: a copy Browser
+        setup downloaded meanwhile (luxacris.ytdlp.resolve), as the local player does for its addresses."""
+        sent = getattr(self.backend, 'ytdl_path', None)
+        if sent is None or not self.backend.connected:
+            return
+        from .ytdlp import resolve
+        path = resolve('auto').hook_path
+        if path != sent:
+            self.backend.ytdl_path = path
+            self.backend.command('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={path}')
+
+    def open_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Open video", "", "Media files (*.*)")
+        if path:
+            self.url.setText(path)
+            self.open_source()
+
+    def set_signin(self, cookies, reload=False):
+        """Use (or stop using) the browser's YouTube sign-in. `reload` reopens the
+        current video so its quality list reflects the account."""
+        if self.signin_file:
+            # Removed now and kept listed: a yt-dlp run still going writes its file back when it ends
+            # (removed again once the next video has loaded, and when the player closes).
+            signin.remove(self.signin_file)
+            self.signin_leftovers.append(self.signin_file)
+        self.signin_file = None
+        if signin.signed_in(cookies):
+            try:
+                self.signin_file = signin.write(cookies)
+            except OSError as error:
+                self.message_banner.show_message(
+                    f"Your sign-in is not used: its file could not be written ({error.strerror or 'an unexpected error'})")
+        if reload and self.loaded and self.source.startswith(("https://", "http://")):
+            self.url.setText(self.source)
+            self.open_source(resume=True, status="Reloading with your sign-in…" if self.signin_file
+                             else "Reloading without your sign-in…")
+
+    def remove_signin_leftovers(self):
+        """Remove the sign-in files no longer in use; one still held stays listed (tried again at the
+        next video, and when the player closes)."""
+        self.signin_leftovers = [path for path in self.signin_leftovers if not signin.remove(path)]
+
+    def quality_label(self, value):
+        return "Auto" if not value else "Premium" if value == PREMIUM else f"{value}p"
+
+    def playing_height(self):
+        """Picture height label of the decoded video (the short side for vertical video)."""
+        data = self.video_params or {}
+        sizes = [v for v in (data.get("w"), data.get("h")) if isinstance(v, int) and v > 0]
+        return min(sizes) if sizes else None
+
+    def set_qualities(self, choices, limits=None):
+        """Offer the source's own resolutions. The saved preference is kept even
+        when this source lacks it; the row that will actually play is checked."""
+        choices = choices or [{"value": 0, "label": "Auto"}] + (
+            [{"value": self.quality_preference, "label": self.quality_label(self.quality_preference)}]
+            if self.quality_preference else [])
+        self.quality_limits = dict(limits or {})
+        values = [c["value"] for c in choices]
+        pref = self.quality_preference
+        if pref in values:
+            current = pref
+        elif isinstance(pref, int) and pref:
+            current = max((v for v in values if isinstance(v, int) and 0 < v <= pref), default=0)
+        else:
+            current = 0
+        self.quality.blockSignals(True)
+        self.quality.clear()
+        for choice in choices:
+            self.quality.addItem(choice["label"], choice["value"])
+        self.quality.setCurrentIndex(max(0, values.index(current)))
+        self.quality.blockSignals(False)
+
+    def quality_choices(self):
+        return [{"value": self.quality.itemData(i), "label": self.quality.itemText(i)} for i in range(self.quality.count())]
+
+    def _quality_changed(self, index=None):
+        self.quality_preference = self.quality.currentData() or 0
+        if self.source.startswith(("https://", "http://")):
+            self.url.setText(self.source)
+            self.open_source(resume=True, status="Changing resolution…")
+
+
+class Opener(QObject):
+    """A window's opens: each runs its work on a thread of its own (inline when `worker` is False, as
+    routine tests run) and hands the result to `deliver` on the GUI thread, unless a newer open or a
+    cancel came meanwhile. While one is pending the cursor is busy, and after OPENING_MS the window
+    says `Opening <name>…`. Both desktop players have one (`PlayerWindow._opener`)."""
+    found = Signal(int, object)
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.token = 0
+        self.pending = None             # (name, deliver, context) of the open being found
+        self.shown = False
+        self.found.connect(self._found, Qt.ConnectionType.QueuedConnection)
+
+    def start(self, name, work, deliver, worker=True, context=None, path=None, failed=None):
+        """Run `work()` for the open of `name` (what the window says), then `deliver(result)` on the GUI
+        thread. `context`: the caller's own record of the open (`opening`). A `work` that raises is
+        logged and its reason shown: `Cannot open <path>: <why>` (`path`: `name` when not given), then
+        `failed()`."""
+        self.cancel()
+        self.token += 1
+        token, self.pending = self.token, (name, deliver, context, path or name, failed)
+        self.window.setCursor(Qt.CursorShape.BusyCursor)
+        QTimer.singleShot(OPENING_MS, self, lambda: self._say(token))
+        if not worker:
+            self._found(token, self._run(work))
+            return
+        relay = self.found
+
+        def run():
+            result = self._run(work)
+            try:
+                relay.emit(token, result)
+            except RuntimeError:        # the window is gone
+                pass
+        threading.Thread(target=run, name='luxacris-open', daemon=True).start()
+
+    @staticmethod
+    def _run(work):
+        try:
+            return work()
+        except Exception as exc:
+            log.exception('looking at a file to open failed')
+            return _Failed(exc)
+
+    def opening(self):
+        """The context of the open being found, None when none is."""
+        return self.pending[2] if self.pending is not None else None
+
+    def cancel(self):
+        """Drop the open being found (a newer open, a stream, the file or the window closing)."""
+        self.token += 1
+        if self.pending is not None:
+            self.pending = None
+            self._idle()
+
+    def _idle(self):
+        self.window.unsetCursor()
+        if self.shown:
+            self.shown = False
+            self.window.show_text('', 1)        # clears "Opening <name>…"
+
+    def _say(self, token):
+        if token == self.token and self.pending is not None:
+            self.shown = True
+            self.window.show_text(f'Opening {osd_literal(self.pending[0])}…', 60000)
+
+    def _found(self, token, result):
+        if token != self.token or self.pending is None:
+            return                      # a newer open, or cancelled: its answer is dropped
+        (_, deliver, _, path, failed), self.pending = self.pending, None
+        self._idle()
+        if isinstance(result, _Failed):
+            self.window._error(f'Cannot open {path}: {result.error}')
+            if failed is not None:
+                failed()
+            return
+        deliver(result)
+
+
+class _Failed:
+    """An open's work that raised (Opener._run): its exception."""
+
+    def __init__(self, error):
+        self.error = error

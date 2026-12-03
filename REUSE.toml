@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+#
+# The licence and copyright of the files that carry no SPDX lines of their own (REUSE 3.3).
+# Source files state theirs in their first lines; a file's own lines win over this table
+# (precedence "closest"), but for the third-party texts below. When several annotations match
+# a file, the last one wins, so the specific ones come after the general.
+# tests/test_licence.py checks the whole layout; `reuse lint` checks it too.
+version = 1
+SPDX-PackageName = "Lux Acris"
+SPDX-PackageSupplier = "The Lux Acris authors"
+SPDX-PackageDownloadLocation = "NOASSERTION"
+
+# The player's data, fixtures and images: GPL-3.0-or-later, as the player.
+[[annotations]]
+path = ["**/*.json", "**/*.txt", "**/*.html", "**/*.glsl", "**/*.mkv", "**/*.png", "**/*.jpg",
+        "**/*.patch", "installer/mpv-patches/SHA256SUMS"]
+SPDX-FileCopyrightText = "2026 The Lux Acris authors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The documentation: its text, and the pictures in docs/ but the brand's, and the issue forms. Code
+# examples in it are also available under the licence of the code they come from.
+[[annotations]]
+path = ["**/*.md", "docs/user-guide/*.png", "docs/brand/mock-frame.png", "docs/dev/fit-to-gpu-flow.html",
+        ".github/ISSUE_TEMPLATE/*.yml"]
+SPDX-FileCopyrightText = "2026 The Lux Acris authors"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# The CI workflows: GPL-3.0-or-later, as the tooling they run.
+[[annotations]]
+path = ".github/workflows/*.yml"
+SPDX-FileCopyrightText = "2026 The Lux Acris authors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The patch to mpv: mpv's licences for the files it changes (nothing is sent upstream): the LGPL for its code
+# and DOCS/interface-changes, the GPL version 2 or later for DOCS/man (mpv's Copyright file).
+[[annotations]]
+path = "installer/mpv-patches/*.patch"
+SPDX-FileCopyrightText = ["2026 The Lux Acris authors", "mpv contributors"]
+SPDX-License-Identifier = "LGPL-2.1-or-later AND GPL-2.0-or-later"
+
+# The patches to libplacebo: libplacebo's licence, the LGPL (nothing is sent upstream).
+[[annotations]]
+path = "installer/mpv-patches/libplacebo-*.patch"
+SPDX-FileCopyrightText = ["2026 The Lux Acris authors", "libplacebo contributors"]
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+# The patches to FFmpeg: the licence of the files they change, the LGPL (nothing is sent upstream).
+[[annotations]]
+path = "installer/mpv-patches/ffmpeg-*.patch"
+SPDX-FileCopyrightText = ["2026 The Lux Acris authors", "FFmpeg contributors"]
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+# The patches to mpv that change its code only (no DOCS/man): the LGPL.
+[[annotations]]
+path = ["installer/mpv-patches/0002-vo-list-up-to-128-passes-per-frame.patch",
+        "installer/mpv-patches/0005-vo_gpu_next-next-frame-for-hooks.patch",
+        "installer/mpv-patches/0006-vo_gpu_next-screenshot-target-can-be-copied.patch",
+        "installer/mpv-patches/0007-demux-dovi_split-el-packets-at-the-bl-positions.patch",
+        "installer/mpv-patches/0008-vo_gpu_next-frames-ahead-for-hooks.patch",
+        "installer/mpv-patches/0009-sd_lavc-pgs-palettes-with-the-video-s-matrix.patch",
+        "installer/mpv-patches/0010-vo_gpu_next-image-subs-scale.patch",
+        "installer/mpv-patches/0011-vo_gpu_next-frames-ahead-of-the-frames-ahead.patch",
+        "installer/mpv-patches/0012-vo_gpu_next-overlays-uploaded-only-when-they-change.patch",
+        "installer/mpv-patches/0013-vo-passes-read-without-waiting-for-the-vo.patch",
+        "installer/mpv-patches/0014-placebo-log-level-follows-mpv-s.patch",
+        "installer/mpv-patches/0015-vo_gpu_next-next-frame-rendered-ahead.patch"]
+SPDX-FileCopyrightText = ["2026 The Lux Acris authors", "mpv contributors"]
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+# Deband for games: its install notes, under Deband's licence.
+[[annotations]]
+path = "games/reshade/INSTALL.txt"
+SPDX-FileCopyrightText = "2026 The Lux Acris authors"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+# Restore, Double and Dither: the trained weights (Double's also exported for the tests) and
+# Dither's blue-noise mask. NOTICE lists every Apache-2.0 path.
+[[annotations]]
+path = ["luxacris/rca/weights/*.json", "luxacris/doubler/weights/*.json", "tests/doubler_nets/*.json",
+        "luxacris/shaders/**", "NOTICE"]
+SPDX-FileCopyrightText = "2026 The Lux Acris authors"
+SPDX-License-Identifier = "Apache-2.0"
+
+# Third party: Material Design Icons 6.9.96 rendered through QtAwesome (edge-extension/icons/README.md
+# and LICENSE.txt).
+[[annotations]]
+path = "edge-extension/icons/*.png"
+SPDX-FileCopyrightText = "Pictogrammers (Material Design Icons, Templarian/MaterialDesign)"
+SPDX-License-Identifier = "Apache-2.0"
+
+# The logo (the Breakout mark) and the wordmark, and their renderings: a trademark, not licensed
+# (LICENSES/LicenseRef-LuxAcris-Logo.txt). The brand sheet holds them.
+[[annotations]]
+path = ["luxacris/assets/**", "edge-extension/icons/app-*.png", "docs/brand/svg/**", "docs/brand/png/*.png"]
+SPDX-FileCopyrightText = "2026 The Lux Acris authors"
+SPDX-License-Identifier = "LicenseRef-LuxAcris-Logo"
+
+[[annotations]]
+path = "docs/brand/concepts.html"
+SPDX-FileCopyrightText = "2026 The Lux Acris authors"
+SPDX-License-Identifier = "CC-BY-4.0 AND LicenseRef-LuxAcris-Logo"
+
+# Third-party licence texts and notices, shipped byte for byte as their authors publish them
+# (docs/dev/third-party.md; LICENSES/LicenseRef-Third-Party-Texts.txt). Their own lines are not ours.
+[[annotations]]
+path = ["installer/licenses/Apache-2.0.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "The Apache Software Foundation"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Texts"
+
+[[annotations]]
+path = ["installer/licenses/Qt-LGPL-3.0-only.txt", "installer/licenses/mpv-GPLv2.txt",
+        "installer/licenses/mpv-LGPLv2.1.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "Free Software Foundation, Inc."
+SPDX-License-Identifier = "LicenseRef-Third-Party-Texts"
+
+# Qt's own records of the third-party code in its DLLs and plugins, with the licence texts they name, put
+# together by scripts/qt_third_party.py from Qt's sources; each part's lines are its authors'.
+[[annotations]]
+path = "installer/licenses/Qt-third-party.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "The Qt Company Ltd. and the authors each part names"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Texts"
+
+# Microsoft's licence terms for the Visual C++ 2015 - 2022 Runtime: the document as Microsoft publishes it, and its
+# words as plain text, made from it by scripts/microsoft_runtime_terms.py.
+[[annotations]]
+path = ["installer/licenses/Visual-C-Runtime-2015-2022-License-1.docx", "installer/licenses/Microsoft-VC-Runtime-2015-2022-License.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "Microsoft Corporation"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Texts"
+
+[[annotations]]
+path = "installer/licenses/mpv-Copyright.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "mpv contributors"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Texts"
+
+[[annotations]]
+path = "installer/licenses/PyInstaller-COPYING.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "2010-2023 PyInstaller Development Team"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Texts"
+
+[[annotations]]
+path = "installer/licenses/Python-Doc-license.rst"
+precedence = "override"
+SPDX-FileCopyrightText = "2001-2023 Python Software Foundation"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Texts"
+
+[[annotations]]
+path = "games/reshade/ReShade-LICENSE.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "2014 Patrick Mours"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Texts"
+
+# The Material Design Icons' licence (the Pictogrammers Free License).
+[[annotations]]
+path = "edge-extension/icons/LICENSE.txt"
+precedence = "override"
+SPDX-FileCopyrightText = "Pictogrammers"
+SPDX-License-Identifier = "LicenseRef-Third-Party-Texts"

@@ -1,0 +1,428 @@
+diff --git a/src/colorspace.c b/src/colorspace.c
+index e5c3a1663..c0bcf13cd 100644
+--- a/src/colorspace.c
++++ b/src/colorspace.c
+@@ -492,7 +492,12 @@ bool pl_hdr_metadata_equal(const struct pl_hdr_metadata *a,
+            a->max_pq_offset == b->max_pq_offset &&
+            a->avg_pq_offset == b->avg_pq_offset &&
+            a->num_trims == b->num_trims &&
+-           !memcmp(a->trims, b->trims, a->num_trims * sizeof(a->trims[0]));
++           !memcmp(a->trims, b->trims, a->num_trims * sizeof(a->trims[0])) &&
++           a->min_pq_y == b->min_pq_y &&
++           a->min_pq_offset == b->min_pq_offset &&
++           pl_raw_primaries_equal(&a->source_prim, &b->source_prim) &&
++           a->static_max_cll == b->static_max_cll &&
++           a->static_max_fall == b->static_max_fall;
+ }
+ 
+ void pl_hdr_metadata_add_trim(struct pl_hdr_metadata *hdr,
+@@ -581,6 +586,16 @@ void pl_hdr_metadata_merge(struct pl_hdr_metadata *orig,
+         memcpy(orig->trims, update->trims, sizeof(orig->trims));
+         orig->num_trims = update->num_trims;
+     }
++    if (!orig->min_pq_y && !orig->min_pq_offset) {
++        orig->min_pq_y = update->min_pq_y;
++        orig->min_pq_offset = update->min_pq_offset;
++    }
++    if (!pl_primaries_valid(&orig->source_prim))
++        orig->source_prim = update->source_prim;
++    if (!orig->static_max_cll && !orig->static_max_fall) {
++        orig->static_max_cll = update->static_max_cll;
++        orig->static_max_fall = update->static_max_fall;
++    }
+ }
+ 
+ bool pl_hdr_metadata_contains(const struct pl_hdr_metadata *data,
+diff --git a/src/include/libplacebo/colorspace.h b/src/include/libplacebo/colorspace.h
+index 847d4c9dd..007e4bf93 100644
+--- a/src/include/libplacebo/colorspace.h
++++ b/src/include/libplacebo/colorspace.h
+@@ -441,9 +441,9 @@ struct pl_hdr_bezier {
+ // contrast of 1000:1 for SDR transfer functions. To avoid this, the user should
+ // set these fields to a low positive value, e.g. PL_COLOR_HDR_BLACK, to signal
+ // a "zero" black point (i.e. infinite contrast display).
+-// A trim for one target display (Dolby Vision L2): the target's peak, and the
+-// slope, offset, power and saturation gain as signed deviations from no change
+-// (0), each in [-0.5, 0.5]
++// A trim for one target display (Dolby Vision L2, or L8 with L10's target):
++// the target's peak, and the slope, offset, power and saturation gain as
++// signed deviations from no change (0), each in [-0.5, 0.5]
+ struct pl_hdr_trim {
+     float target_max;               // target display peak (in PQ, 0-1)
+     float slope, offset, power;
+@@ -452,6 +452,7 @@ struct pl_hdr_trim {
+ 
+ #define PL_MAX_HDR_TRIMS 8
+ #define PL_HAVE_HDR_TRIMS 1
++#define PL_HAVE_HDR_DOVI_LEVELS 1
+ 
+ struct pl_hdr_metadata {
+     // --- PL_HDR_METADATA_HDR10
+@@ -478,10 +479,27 @@ struct pl_hdr_metadata {
+     float max_pq_offset;
+     float avg_pq_offset;
+ 
+-    // Trims per target display (Dolby Vision L2), sorted by `target_max`, used
+-    // with `pl_color_map_params.hdr_trims`
++    // Trims per target display (Dolby Vision L2, and L8 where an L10 block
++    // gives its target, replacing an L2 for the same one), sorted by
++    // `target_max`, used with `pl_color_map_params.hdr_trims`
+     struct pl_hdr_trim trims[PL_MAX_HDR_TRIMS];
+     int num_trims;
++
++    // The scene's black (Dolby Vision L1's min; in PQ, 0-1, 0: none) and the
++    // offset to it (L3's; in PQ, signed), used with
++    // `pl_color_map_params.hdr_scene_black` (the offset with `hdr_offsets`)
++    float min_pq_y;
++    float min_pq_offset;
++
++    // The source display's primaries the metadata gives (Dolby Vision L9's
++    // explicit ones; all 0: none), used with
++    // `pl_color_map_params.hdr_source_gamut`
++    struct pl_raw_primaries source_prim;
++
++    // The static light levels the metadata gives (Dolby Vision L6; in cd/m²,
++    // 0: none), used with `pl_color_map_params.hdr_static_levels` where the
++    // frame has no MaxCLL
++    float static_max_cll, static_max_fall;
+ };
+ 
+ PL_API extern const struct pl_hdr_metadata pl_hdr_metadata_empty; // equal to {0}
+diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
+index bdc0b5339..91fc4ccf1 100644
+--- a/src/include/libplacebo/shaders/colorspace.h
++++ b/src/include/libplacebo/shaders/colorspace.h
+@@ -343,19 +343,47 @@ struct pl_color_map_params {
+     PL_DEPRECATED_IN(v6.269) enum pl_gamut_mode gamut_mode;   // see `gamut_mapping`
+     PL_DEPRECATED_IN(v6.290) float hybrid_mix;                // removed
+ 
+-    // --- Dolby Vision's dynamic metadata, used where `metadata` reads CIE Y
+-    // (ANY or CIE_Y) and the frame's peak is not detected (no L1 average)
++    // --- Dolby Vision's metadata. The offsets, the trims and the scene black
++    // are used where `metadata` reads CIE Y (ANY or CIE_Y) and the frame's peak
++    // is not detected (no L1 average); the source gamut wherever the frame gives
++    // it; the static levels only where CIE Y is not read (below)
+ 
+     // Adds the source's `hdr.max_pq_offset` and `avg_pq_offset` (Dolby Vision
+     // L3) to its dynamic peak and average before the tone curve is inferred.
+     bool hdr_offsets;
+ 
+-    // Applies the source's `hdr.trims` (Dolby Vision L2) after the tone curve,
+-    // by our own rule (`pl_hdr_metadata_trim`, for an SDR output 100 nits):
++    // Applies the source's `hdr.trims` (Dolby Vision L2, and L8 where an L10
++    // block gives its target; L8 replaces an L2 for the same target) after the
++    // tone curve, by our own rule (`pl_hdr_metadata_trim`, for an SDR output
++    // 100 nits):
+     // slope, offset and power on the tone-mapped intensity, saturation gain on
+     // the chroma. A title with trims for the output is tone mapped even where
+     // a frame's range fits. Not applied without a shader state object.
+     bool hdr_trims;
++
++    // Raises the tone curve's source black to the scene's (`hdr.min_pq_y`,
++    // with `min_pq_offset` under `hdr_offsets`; Dolby Vision L1, L3) where it
++    // lies above the source's and below the scene's average, wherever the curve
++    // compensates the black point. From a PQ source to a PQ target whose black
++    // is at or below the scene's the curve starts at the target's black, as it
++    // does for one at or below the source's: a display whose black lies between
++    // the two is then not compensated either.
++    bool hdr_scene_black;
++
++    // Gamut-maps from the source display's primaries the metadata gives
++    // (`hdr.source_prim`, Dolby Vision L9's explicit ones) where it gives them,
++    // in place of the mastering display's; primaries within 0.001 of a standard
++    // set (BT.709, Display P3, DCI-P3, BT.2020) are taken as that set, so a
++    // source on the output's gamut needs no gamut map.
++    bool hdr_source_gamut;
++
++    // Takes the metadata's static light levels (`hdr.static_max_cll`,
++    // `static_max_fall`, Dolby Vision L6) as MaxCLL and MaxFALL where the frame
++    // has no MaxCLL, both from L6 (the static peak from MaxCLL then applies as
++    // for HDR10). That rule does not run where CIE Y is read, detected values
++    // included, so this applies to a frame without L1 whose peak is not
++    // detected, or with `metadata` set to HDR10.
++    bool hdr_static_levels;
+ };
+ 
+ #define PL_COLOR_MAP_DEFAULTS                                   \
+diff --git a/src/include/libplacebo/utils/libav_internal.h b/src/include/libplacebo/utils/libav_internal.h
+index 6c90dff5e..b28a51d21 100644
+--- a/src/include/libplacebo/utils/libav_internal.h
++++ b/src/include/libplacebo/utils/libav_internal.h
+@@ -1051,19 +1051,41 @@ PL_LIBAV_API void pl_map_avdovi_metadata(struct pl_color_space *color,
+         pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, dovi_color->source_max_pq / 4095.0f);
+ 
+ #if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(59, 12, 100)
++    color->hdr.min_pq_y = 0.0f;
+     if ((dovi_ext = av_dovi_find_level(metadata, 1))) {
+         color->hdr.max_pq_y = dovi_ext->l1.max_pq / 4095.0f;
+         color->hdr.avg_pq_y = dovi_ext->l1.avg_pq / 4095.0f;
++        color->hdr.min_pq_y = dovi_ext->l1.min_pq / 4095.0f;
+     }
+ 
+-    // L3's offsets and L2's trims, 12-bit codes centred on 2048 (no change)
++    // L3's offsets and L2's trims, 12-bit codes centred on 2048 (no change);
++    // L9's explicit primaries, L6's light levels; L8's trims where an L10
++    // block names their target (an index into Dolby's own table is not used),
++    // after the L2 trims, so an L8 replaces an L2 for the same target
+     color->hdr.max_pq_offset = color->hdr.avg_pq_offset = 0.0f;
++    color->hdr.min_pq_offset = 0.0f;
+     color->hdr.num_trims = 0;
++    color->hdr.source_prim = (struct pl_raw_primaries) {0};
++    color->hdr.static_max_cll = color->hdr.static_max_fall = 0.0f;
+     for (int i = 0; i < metadata->num_ext_blocks; i++) {
+         dovi_ext = av_dovi_get_ext(metadata, i);
+         if (dovi_ext->level == 3) {
+             color->hdr.max_pq_offset = (dovi_ext->l3.max_pq_offset - 2048) / 4095.0f;
+             color->hdr.avg_pq_offset = (dovi_ext->l3.avg_pq_offset - 2048) / 4095.0f;
++            color->hdr.min_pq_offset = (dovi_ext->l3.min_pq_offset - 2048) / 4095.0f;
++        } else if (dovi_ext->level == 9) {
++            const AVColorPrimariesDesc *p = &dovi_ext->l9.source_display_primaries;
++            color->hdr.source_prim = (struct pl_raw_primaries) {
++                .red   = { av_q2d(p->prim.r.x), av_q2d(p->prim.r.y) },
++                .green = { av_q2d(p->prim.g.x), av_q2d(p->prim.g.y) },
++                .blue  = { av_q2d(p->prim.b.x), av_q2d(p->prim.b.y) },
++                .white = { av_q2d(p->wp.x), av_q2d(p->wp.y) },
++            };
++            if (!pl_primaries_valid(&color->hdr.source_prim))
++                color->hdr.source_prim = (struct pl_raw_primaries) {0};
++        } else if (dovi_ext->level == 6) {
++            color->hdr.static_max_cll = dovi_ext->l6.max_cll;
++            color->hdr.static_max_fall = dovi_ext->l6.max_fall;
+         } else if (dovi_ext->level == 2) {
+             pl_hdr_metadata_add_trim(&color->hdr, &(struct pl_hdr_trim) {
+                 .target_max = dovi_ext->l2.target_max_pq / 4095.0f,
+@@ -1074,6 +1096,25 @@ PL_LIBAV_API void pl_map_avdovi_metadata(struct pl_color_space *color,
+             });
+         }
+     }
++    for (int i = 0; i < metadata->num_ext_blocks; i++) {
++        dovi_ext = av_dovi_get_ext(metadata, i);
++        if (dovi_ext->level != 8)
++            continue;
++        for (int j = 0; j < metadata->num_ext_blocks; j++) {
++            const AVDOVIDmData *target = av_dovi_get_ext(metadata, j);
++            if (target->level != 10 ||
++                target->l10.target_display_index != dovi_ext->l8.target_display_index)
++                continue;
++            pl_hdr_metadata_add_trim(&color->hdr, &(struct pl_hdr_trim) {
++                .target_max = target->l10.target_max_pq / 4095.0f,
++                .slope      = (dovi_ext->l8.trim_slope - 2048) / 4096.0f,
++                .offset     = (dovi_ext->l8.trim_offset - 2048) / 4096.0f,
++                .power      = (dovi_ext->l8.trim_power - 2048) / 4096.0f,
++                .saturation = (dovi_ext->l8.trim_saturation_gain - 2048) / 4096.0f,
++            });
++            break;
++        }
++    }
+ #endif
+ }
+ 
+diff --git a/src/options.c b/src/options.c
+index 0ea9c54e9..265cb58ca 100644
+--- a/src/options.c
++++ b/src/options.c
+@@ -1006,7 +1006,10 @@ const struct pl_opt_t pl_option_list[] = {
+     OPT_FLOAT("contrast_recovery", "HDR contrast recovery strength", color_map_params.contrast_recovery, .max = 2.0),
+     OPT_FLOAT("contrast_smoothness", "HDR contrast recovery smoothness", color_map_params.contrast_smoothness, .min = 1.0, .max = 32.0),
+     OPT_BOOL("hdr_offsets", "Apply the HDR offsets (Dolby Vision L3)", color_map_params.hdr_offsets),
+-    OPT_BOOL("hdr_trims", "Apply the HDR trims (Dolby Vision L2)", color_map_params.hdr_trims),
++    OPT_BOOL("hdr_trims", "Apply the HDR trims (Dolby Vision L2, L8)", color_map_params.hdr_trims),
++    OPT_BOOL("hdr_scene_black", "Use the scene's black (Dolby Vision L1)", color_map_params.hdr_scene_black),
++    OPT_BOOL("hdr_source_gamut", "Use the source display's gamut (Dolby Vision L9)", color_map_params.hdr_source_gamut),
++    OPT_BOOL("hdr_static_levels", "Use the static light levels (Dolby Vision L6)", color_map_params.hdr_static_levels),
+     OPT_BOOL("force_tone_mapping_lut", "Force tone mapping LUT", color_map_params.force_tone_mapping_lut),
+     OPT_BOOL("visualize_lut", "Visualize tone mapping LUTs", color_map_params.visualize_lut),
+     OPT_FLOAT("visualize_lut_x0", "Visualization rect x0", color_map_params.visualize_rect.x0),
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+index 3eeaca434..390c20bbc 100644
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -1619,6 +1619,16 @@ static void infer_tone_params(pl_shader sh, const struct pl_color_map_params *pa
+         src = &src_offset;
+     }
+ 
++    // Dolby Vision L6: its static light levels where the frame has no MaxCLL
++    // (no HDR10 SEI), both from L6, for the static peak from MaxCLL below
++    struct pl_color_space src_levels;
++    if (params->hdr_static_levels && !src->hdr.max_cll && src->hdr.static_max_cll > 0) {
++        src_levels = *src;
++        src_levels.hdr.max_cll = src->hdr.static_max_cll;
++        src_levels.hdr.max_fall = src->hdr.static_max_fall;
++        src = &src_levels;
++    }
++
+     struct pl_tone_map_params tone = {
+         .function       = PL_DEF(params->tone_mapping_function, &pl_tone_map_clip),
+         .constants      = params->tone_constants,
+@@ -1629,6 +1639,10 @@ static void infer_tone_params(pl_shader sh, const struct pl_color_map_params *pa
+         .hdr            = src->hdr,
+     };
+     tone.hdr.num_trims = 0; // resolved into `tone.trim`
++    // resolved into `tone.input_min`, the gamut map and MaxCLL: not the LUT's
++    tone.hdr.min_pq_y = tone.hdr.min_pq_offset = 0.0f;
++    tone.hdr.source_prim = (struct pl_raw_primaries) {0};
++    tone.hdr.static_max_cll = tone.hdr.static_max_fall = 0.0f;
+ 
+     pl_color_space_nominal_luma_ex(pl_nominal_luma_params(
+         .color      = src,
+@@ -1650,6 +1664,20 @@ static void infer_tone_params(pl_shader sh, const struct pl_color_map_params *pa
+     if (out_nominal_max)
+         *out_nominal_max = tone.output_max;
+ 
++    // Dolby Vision L1's min (with L3's offset to it): the scene's black, where
++    // it lies above the source's, is the curve's source black
++    if (params->hdr_scene_black && cie_y) {
++        float black = src->hdr.min_pq_y;
++        if (params->hdr_offsets)
++            black += src->hdr.min_pq_offset;
++        if (black > 0 && black > tone.input_min && black < tone.input_avg) {
++            PL_TRACE(sh, "Scene black: %.4f nits instead of %.4f",
++                     pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, black),
++                     pl_hdr_rescale(PL_HDR_PQ, PL_HDR_NITS, tone.input_min));
++            tone.input_min = black;
++        }
++    }
++
+     // Dolby Vision L2: the trim for the output's nominal peak (not the
+     // curve's, which an input below it lowers); an SDR output is the 100-nit
+     // display the lowest trims are made for, its range the trim's
+@@ -2376,6 +2404,32 @@ static void fill_gamut_lut(void *data, const struct sh_lut_params *params)
+     pl_free(tmp);
+ }
+ 
++// Dolby Vision L9's primaries as the gamut map's input: a standard set they lie
++// within 0.001 of (its coordinates are quantised, so they never equal one
++// exactly, and the gamut map's no-op test compares exactly), else as given;
++// the mastering display's where the frame gives none
++static struct pl_raw_primaries source_gamut(const struct pl_hdr_metadata *hdr)
++{
++    if (!pl_primaries_valid(&hdr->source_prim))
++        return hdr->prim;
++    static const enum pl_color_primaries standard[] = {
++        PL_COLOR_PRIM_BT_709, PL_COLOR_PRIM_DISPLAY_P3, PL_COLOR_PRIM_DCI_P3,
++        PL_COLOR_PRIM_BT_2020,
++    };
++    const struct pl_raw_primaries *p = &hdr->source_prim;
++    for (int i = 0; i < PL_ARRAY_SIZE(standard); i++) {
++        const struct pl_raw_primaries *s = pl_raw_primaries_get(standard[i]);
++        const struct pl_cie_xy a[4] = { p->red, p->green, p->blue, p->white };
++        const struct pl_cie_xy b[4] = { s->red, s->green, s->blue, s->white };
++        bool same = true;
++        for (int k = 0; k < 4; k++)
++            same &= fabsf(a[k].x - b[k].x) < 1e-3f && fabsf(a[k].y - b[k].y) < 1e-3f;
++        if (same)
++            return *s;
++    }
++    return *p;
++}
++
+ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *params,
+                             const struct pl_color_map_args *args)
+ {
+@@ -2390,10 +2444,11 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+                           !(params && params->inverse_tone_mapping) &&
+                           ((struct sh_color_map_obj *) (*args->state)->priv)->peak.gpu.state;
+     if (args->state) {
+-        // Detected values replace L1's, which Dolby Vision's offsets and trims
+-        // go with: neither is applied to them
++        // Detected values replace L1's, which Dolby Vision's offsets, trims
++        // and scene black go with: none is applied to them
+         if (gpu_peak || (pl_get_detected_hdr_metadata(*args->state, &src.hdr))) {
+             src.hdr.max_pq_offset = src.hdr.avg_pq_offset = 0.0f;
++            src.hdr.min_pq_y = src.hdr.min_pq_offset = 0.0f;
+             src.hdr.num_trims = 0;
+         }
+         obj = SH_OBJ(sh, args->state, PL_SHADER_OBJ_COLOR_MAP, struct sh_color_map_obj,
+@@ -2446,7 +2501,8 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+     struct pl_gamut_map_params gamut = {
+         .function        = PL_DEF(params->gamut_mapping, &pl_gamut_map_clip),
+         .constants       = params->gamut_constants,
+-        .input_gamut     = src.hdr.prim,
++        .input_gamut     = params->hdr_source_gamut
++                               ? source_gamut(&src.hdr) : src.hdr.prim,
+         .output_gamut    = dst.hdr.prim,
+         .lut_size_I      = PL_DEF(params->lut3d_size[0], lut3d_size_def[0]),
+         .lut_size_C      = PL_DEF(params->lut3d_size[1], lut3d_size_def[1]),
+diff --git a/src/utils/dolbyvision.c b/src/utils/dolbyvision.c
+index 33a7012a0..1648cb871 100644
+--- a/src/utils/dolbyvision.c
++++ b/src/utils/dolbyvision.c
+@@ -46,21 +46,52 @@ void pl_hdr_metadata_from_dovi_rpu(struct pl_hdr_metadata *out,
+             }
+ 
+             const DoviVdrDmData *vdr_dm_data = dovi_rpu_get_vdr_dm_data(rpu);
++            out->min_pq_y = 0.0f;
+             if (vdr_dm_data->dm_data.level1) {
+                 const DoviExtMetadataBlockLevel1 *l1 = vdr_dm_data->dm_data.level1;
+                 out->max_pq_y = l1->max_pq / 4095.0f;
+                 out->avg_pq_y = l1->avg_pq / 4095.0f;
++                out->min_pq_y = l1->min_pq / 4095.0f;
+             }
+ 
+-            // L3's offsets and L2's trims, 12-bit codes centred on 2048
++            // L3's offsets and L2's trims, 12-bit codes centred on 2048; L9's
++            // explicit primaries, L6's light levels; L8's trims where an L10
++            // block names their target, after the L2 trims (pl_map_avdovi_metadata's
++            // rules). A frame with compressed DM metadata carries neither L6
++            // nor L10 here (FFmpeg's parse keeps them from the last full one):
++            // its static levels and trims are left as given
++            const bool full = !vdr_dm_data->compressed;
+             out->max_pq_offset = out->avg_pq_offset = 0.0f;
+-            out->num_trims = 0;
++            out->min_pq_offset = 0.0f;
++            out->source_prim = (struct pl_raw_primaries) {0};
++            if (full) {
++                out->num_trims = 0;
++                out->static_max_cll = out->static_max_fall = 0.0f;
++            }
+             const DoviExtMetadataBlockLevel3 *l3 = vdr_dm_data->dm_data.level3;
+             if (l3) {
+                 out->max_pq_offset = (l3->max_pq_offset - 2048) / 4095.0f;
+                 out->avg_pq_offset = (l3->avg_pq_offset - 2048) / 4095.0f;
++                out->min_pq_offset = (l3->min_pq_offset - 2048) / 4095.0f;
++            }
++            const DoviExtMetadataBlockLevel9 *l9 = vdr_dm_data->dm_data.level9;
++            if (l9 && l9->length > 1) {
++                const float s = 1.0f / 32767.0f; // as FFmpeg's parse
++                out->source_prim = (struct pl_raw_primaries) {
++                    .red   = { (int16_t) l9->source_primary_red_x * s,   (int16_t) l9->source_primary_red_y * s },
++                    .green = { (int16_t) l9->source_primary_green_x * s, (int16_t) l9->source_primary_green_y * s },
++                    .blue  = { (int16_t) l9->source_primary_blue_x * s,  (int16_t) l9->source_primary_blue_y * s },
++                    .white = { (int16_t) l9->source_primary_white_x * s, (int16_t) l9->source_primary_white_y * s },
++                };
++                if (!pl_primaries_valid(&out->source_prim))
++                    out->source_prim = (struct pl_raw_primaries) {0};
+             }
+-            for (size_t i = 0; i < vdr_dm_data->dm_data.level2.len; i++) {
++            const DoviExtMetadataBlockLevel6 *l6 = vdr_dm_data->dm_data.level6;
++            if (full && l6) {
++                out->static_max_cll = l6->max_content_light_level;
++                out->static_max_fall = l6->max_frame_average_light_level;
++            }
++            for (size_t i = 0; full && i < vdr_dm_data->dm_data.level2.len; i++) {
+                 const DoviExtMetadataBlockLevel2 *l2 = vdr_dm_data->dm_data.level2.list[i];
+                 pl_hdr_metadata_add_trim(out, &(struct pl_hdr_trim) {
+                     .target_max = l2->target_max_pq / 4095.0f,
+@@ -70,6 +101,22 @@ void pl_hdr_metadata_from_dovi_rpu(struct pl_hdr_metadata *out,
+                     .saturation = (l2->trim_saturation_gain - 2048) / 4096.0f,
+                 });
+             }
++            for (size_t i = 0; full && i < vdr_dm_data->dm_data.level8.len; i++) {
++                const DoviExtMetadataBlockLevel8 *l8 = vdr_dm_data->dm_data.level8.list[i];
++                for (size_t j = 0; j < vdr_dm_data->dm_data.level10.len; j++) {
++                    const DoviExtMetadataBlockLevel10 *l10 = vdr_dm_data->dm_data.level10.list[j];
++                    if (l10->target_display_index != l8->target_display_index)
++                        continue;
++                    pl_hdr_metadata_add_trim(out, &(struct pl_hdr_trim) {
++                        .target_max = l10->target_max_pq / 4095.0f,
++                        .slope      = (l8->trim_slope - 2048) / 4096.0f,
++                        .offset     = (l8->trim_offset - 2048) / 4096.0f,
++                        .power      = (l8->trim_power - 2048) / 4096.0f,
++                        .saturation = (l8->trim_saturation_gain - 2048) / 4096.0f,
++                    });
++                    break;
++                }
++            }
+ 
+             dovi_rpu_free_vdr_dm_data(vdr_dm_data);
+         }

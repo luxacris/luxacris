@@ -1,0 +1,220 @@
+--- /dev/null
++++ b/DOCS/interface-changes/glsl-frame-params.txt
+@@ -0,0 +1,2 @@
++add `frame_id`, `frame_resets`, `frame_redraw`, `frame_repeat`, `frame_still`, `frame_paused`, `frame_vsyncs`, `frame_duration` and `frame_phase` automatic shader parameters to `vo=gpu-next`
++render `vo=gpu-next` screenshots with the frame signature the frame was shown with, where libplacebo has `pl_render_image_signed`
+--- a/DOCS/man/options.rst
++++ b/DOCS/man/options.rst
+@@ -6809,6 +6809,13 @@
+         cropped) image.
+     vec2 tex_offset
+         Texture offset introduced by user shaders or options like panscan, video-align-x/y, video-pan-x/y.
++    uint frame_signature
++        (``--vo=gpu-next`` only) The low 32 bits of the frame queue's signature
++        of the frame being rendered: the same value each time the same frame
++        is rendered again (a redraw, or a re-render after an option change),
++        and another for each new frame. In the stages after frame mixing
++        (``OUTPUT``), the nearest frame's. The queue numbers frames anew after
++        each of its resets (``frame_resets``).
+ 
+     Internally, vo_gpu may generate any number of the following textures.
+     Whenever a texture is rendered and saved by vo_gpu, all of the passes
+@@ -6918,6 +6925,50 @@
+     ``avg_pq_y``
+         Average PQ luminance (in PQ, 0-1).
+ 
++    With ``--vo=gpu-next``, also these, which describe the frame being drawn
++    (the current one; a hook that runs on another frame of an interpolated mix
++    tells its own frame by libplacebo's ``frame_signature``):
++
++    ``frame_id``
++        The VO's ID of the frame (low 32 bits): unique and strictly increasing,
++        the same for each redraw of the frame. It increases by more than one
++        across a dropped frame and a discontinuity.
++
++    ``frame_resets``
++        The number of frame queue resets so far: each seek, new file or
++        backwards PTS adds one.
++
++    ``frame_redraw``
++        1 if the frame was drawn before (a redraw while paused, an OSD or
++        window change, or a repeat at the next refresh), else 0.
++
++    ``frame_repeat``
++        1 if this is a repeat of the frame at the next refresh under display
++        sync, else 0.
++
++    ``frame_still``
++        1 while paused or showing a still image, else 0.
++
++    ``frame_paused``
++        1 while paused, else 0.
++
++    ``frame_vsyncs``
++        Under display sync, the number of refreshes the frame is still to be
++        shown for; else 0.
++
++    ``frame_duration``
++        The frame's approximate duration in seconds, from the frames shown
++        before it; for the first frames the decoder's or the container's, 0
++        if unknown.
++
++    ``frame_phase``
++        Under display sync, where this refresh lies within the frame's
++        duration (0 to 1); else -1.
++
++    A screenshot renders the frame with the frame signature it was shown with
++    (with a libplacebo that has ``pl_render_image_signed``), so a shader that
++    tells frames apart by ``frame_signature`` sees the shown frame again.
++
+ ``--deband``
+     Enable the debanding algorithm. This greatly reduces the amount of visible
+     banding, blocking and other quantization artifacts, at the expense of
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -153,6 +153,7 @@
+     bool flush_cache;
+     bool frame_pending;
+     bool paused;
++    uint64_t num_resets; // frame queue resets (seeks, new files), for hooks
+ 
+     pl_options pars;
+     struct m_config_cache *opts_cache;
+@@ -190,6 +191,15 @@
+ static void update_render_options(struct vo *vo);
+ static void update_lut(struct priv *p, struct user_lut *lut);
+ 
++// The frame queue numbers its frames from 0 again after a reset: the count of
++// resets in bits 32-47 of a frame's signature keeps a frame after a seek or a
++// new file from passing for one before it (hooks tell frames apart by it). The
++// low 32 bits, which hooks read as frame_signature, stay the queue's.
++static inline uint64_t reset_bits(const struct priv *p)
++{
++    return (p->num_resets & 0xFFFF) << 32;
++}
++
+ struct gl_next_opts {
+     bool delayed_peak;
+     int sub_hdr_peak;
+@@ -1355,7 +1365,7 @@
+ }
+ 
+ static void update_hook_opts_dynamic(struct priv *p, const struct pl_hook *hook,
+-                                     const struct mp_image *mpi);
++                                     const struct vo_frame *frame);
+ 
+ // Name the user shaders that libplacebo disabled since the last call. It
+ // appends a hook's signature when the hook fails and skips it from then on.
+@@ -1441,6 +1451,7 @@
+             p->last_id = 0;
+             p->want_reset = false;
+             p->flush_cache = true;
++            p->num_resets++;
+         }
+ 
+         if (p->flush_cache) {
+@@ -1775,11 +1786,12 @@
+             // This is safe to do because `pl_frame_mix.signature` lives in
+             // temporary memory that is only valid for this `pl_queue_update`.
+             ((uint64_t *) mix.signatures)[i] ^= fp->osd_sync << 48;
++            ((uint64_t *) mix.signatures)[i] ^= reset_bits(p);
+         }
+ 
+         // Update dynamic hook parameters
+         for (int i = 0; i < pars->params.num_hooks; i++)
+-            update_hook_opts_dynamic(p, p->hooks[i], frame->current);
++            update_hook_opts_dynamic(p, p->hooks[i], frame);
+     }
+ 
+     // Render frame
+@@ -1975,6 +1987,7 @@
+         MP_ERR(vo, "No frames available to take screenshot of, is a file loaded?\n");
+         return;
+     }
++    ((uint64_t *) mix.signatures)[0] ^= reset_bits(p);
+ 
+     // Passing an interpolation radius of 0 guarantees that the first frame in
+     // the resulting mix is the correct frame for this PTS
+@@ -2116,7 +2129,14 @@
+         image.num_overlays = 0;
+     }
+ 
+-    if (!pl_render_image(p->rr, &image, &target, &params)) {
++    // The frame's signature, so hooks see the frame they saw when it was shown
++#ifdef PL_HAVE_RENDER_IMAGE_SIGNED
++    bool render_ok = pl_render_image_signed(p->rr, &image, &target, &params,
++                                            mix.signatures[0]);
++#else
++    bool render_ok = pl_render_image(p->rr, &image, &target, &params);
++#endif
++    if (!render_ok) {
+         MP_ERR(vo, "Failed rendering frame!\n");
+         goto done;
+     }
+@@ -2798,13 +2818,64 @@
+     talloc_free(lutdata.start);
+ }
+ 
++// The frame being drawn, for hooks: its identity, the discontinuities before
++// it and whether this draw shows it again. The values describe the draw (the
++// current frame); a hook that runs on another frame of a mix (interpolation)
++// tells its own frame by libplacebo's frame_signature.
++static bool frame_auto_param(struct priv *p, const struct vo_frame *frame,
++                             struct bstr name, double *out)
++{
++    // From the frames shown before; before there are any, the decoder's
++    // packet duration, else the container's frame rate (0 if unknown)
++    double duration = frame->approx_duration;
++    const struct mp_image *mpi = frame->current;
++    if (!(duration > 0) && mpi)
++        duration = mpi->pkt_duration > 0 ? mpi->pkt_duration :
++                   mpi->nominal_fps > 0 ? 1.0 / mpi->nominal_fps : 0.0;
++    const struct {
++        const char *name;
++        double value;
++    } opts[] = {
++        // vo's ID of the frame: unique, strictly increasing, the same for its
++        // redraws; it jumps by more than one at a discontinuity
++        {         "frame_id", (uint32_t) frame->frame_id                    },
++        // frame queue resets so far: a seek, a new file or a backwards PTS
++        {     "frame_resets", (uint32_t) p->num_resets                     },
++        // the frame was drawn before: a redraw (paused, OSD, resize) or a
++        // repeat at the next refresh under display sync
++        {     "frame_redraw", frame->redraw || frame->repeat               },
++        // the next refresh under display sync, the same frame
++        {     "frame_repeat", frame->repeat                                },
++        // not in movement: paused or a still image
++        {      "frame_still", frame->still || p->paused                    },
++        {     "frame_paused", p->paused                                    },
++        // refreshes the frame is still to be shown for under display sync
++        {     "frame_vsyncs", frame->display_synced ? frame->num_vsyncs : 0 },
++        // the frame's duration in seconds, and where this refresh lies in it
++        // under display sync (0 to 1), else -1
++        {   "frame_duration", duration                                     },
++        {      "frame_phase", frame->display_synced && duration > 0
++                              ? MPCLAMP(frame->ideal_frame_vsync / duration, 0.0, 1.0)
++                              : -1.0                                       },
++    };
++
++    for (int n = 0; n < MP_ARRAY_SIZE(opts); n++) {
++        if (bstrcmp0(name, opts[n].name) != 0)
++            continue;
++        *out = opts[n].value;
++        return true;
++    }
++    return false;
++}
++
+ static void update_hook_opts_dynamic(struct priv *p, const struct pl_hook *hook,
+-                                     const struct mp_image *mpi)
++                                     const struct vo_frame *frame)
+ {
+     for (int i = 0; i < hook->num_parameters; i++) {
+         double val;
+         const struct pl_hook_par *hp = &hook->parameters[i];
+-        if (!gpu_get_auto_param(mpi, bstr0(hp->name), &val))
++        if (!gpu_get_auto_param(frame->current, bstr0(hp->name), &val) &&
++            !frame_auto_param(p, frame, bstr0(hp->name), &val))
+             continue;
+ 
+         switch (hp->type) {

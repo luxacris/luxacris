@@ -1,0 +1,43 @@
+Lux Acris Restore, Double, Sharpen and Dither
+Copyright 2026 The Lux Acris authors <contact@luxacris.com>
+
+These parts of Lux Acris are licensed under the Apache License, Version 2.0
+(LICENSES/Apache-2.0.txt): the shader generators of Restore, Double, Sharpen
+and Dither, their trained weights, the helpers they share, the browser
+versions of Restore, Double and Sharpen, and every shader file generated from
+them but Restore's form after a Dolby Vision enhancement layer (GPL-3.0-only).
+They are these paths of the Lux Acris source:
+
+  luxacris/__init__.py                    the package root (a docstring only)
+  luxacris/rca/                           Restore: generator and trained weights
+  luxacris/doubler/                       Double: generator and trained weights
+  tests/doubler_nets/                     Double: networks exported for the tests
+  luxacris/sharpen.py                     Sharpen: generator
+  luxacris/dither.py                      Dither: generator
+  luxacris/shaders/                       Dither: the blue-noise mask
+  luxacris/hook_gate.py                   the plane hooks' gate, shared by the generators
+  luxacris/pixel_formats.py               decoded pixel formats, shared by the generators
+  luxacris/shader_write.py                shader files and their headers, shared by the generators
+  luxacris/atomic_file.py                 files written whole, shared by the generators and the players
+  luxacris/gpu_context.py                 mpv's GPU contexts and their APIs, a helper of Double
+  luxacris/web_glsl.py                    Restore's, Double's and Sharpen's passes translated for the browser
+  luxacris/web_restore.py                 Restore for the browser: generator
+  luxacris/web_double.py                  Double for the browser: generator
+  luxacris/web_sharpen.py                 Sharpen for the browser: generator
+  edge-extension/processing/restore.js    Restore for the browser (generated)
+  edge-extension/processing/double.js     Double for the browser (generated)
+  edge-extension/processing/sharpen.js    Sharpen for the browser (generated)
+
+Third-party attributions: none.
+
+The rest of Lux Acris is licensed under the GNU General Public License,
+version 3 or later (LICENSE; LICENSES/GPL-3.0-or-later.txt is the same text);
+Deband, Downscale, Motion, Upscale, Denoise and Chroma, and
+luxacris/shader_forms.py (the forms of a plugin's shader file for another hook
+stage), under version 3 only (LICENSES/GPL-3.0-only.txt); its documentation
+under the Creative Commons Attribution 4.0 International licence
+(LICENSES/CC-BY-4.0.txt). The drawn Lux Acris logo, wordmark and lockup are
+trademarks under their own terms (LICENSES/LicenseRef-LuxAcris-Logo.txt):
+copied unmodified with Lux Acris or a modified version of it, which must say
+it is not the official Lux Acris.
+REUSE.toml and each file's SPDX lines say which licence a file has.

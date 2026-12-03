@@ -1,0 +1,96 @@
+{
+  "manifest_version": 3,
+  "name": "Lux Acris for the browser",
+  "version": "1.0.0",
+  "description": "Play YouTube videos in the desktop player. On other sites, process the picture in the page on your GPU. For Edge and Chrome.",
+  "icons": {
+    "16": "icons/app-16.png",
+    "32": "icons/app-32.png",
+    "48": "icons/app-48.png",
+    "128": "icons/app-128.png"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "storage",
+    "scripting",
+    "activeTab"
+  ],
+  "optional_permissions": [
+    "cookies"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "host_permissions": [
+    "https://youtube.com/*",
+    "https://www.youtube.com/*",
+    "https://m.youtube.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_icon": {
+      "16": "icons/app-16.png",
+      "32": "icons/app-32.png"
+    },
+    "default_popup": "popup.html",
+    "default_title": "Lux Acris for the browser"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "js": [
+        "shared.js",
+        "seek-preview.js",
+        "player-controls.js",
+        "overlay.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuV2ItQ2fcpoItor1jYaQSflgW25DTkIOjbdXpdQcRTtkupROA1X5kBDV2qQ4MaL/oC1Q9riU+neuzDY2STOgxUl0QZKGmSXoMPn7PRjKXp2eWa/MeDa5LGBA2yK9SayDyBNZC6fmYEjtMfvcquD9OhI9XKVpJ/dYlmesRDg78DVPA6l7tOKE2Q2rcPdnNil3Q2E2yFFj8G6JF+rzXE1AaC4lvnzLzk6aOYPNG3g6WM4GyLd6UBHxlW2txqzsh6Tcv9naVWcGzTUJuSJVdzUYVuhiH/z685g2pEEZDTx7R3wPKOPjmXKkKvtrR7fkSCjn5pGZxg3lInGgs02wPmigHwIDAQAB",
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icons/alert.png",
+        "icons/auto-fix.png",
+        "icons/brightness-5.png",
+        "icons/brightness-6.png",
+        "icons/brightness-7.png",
+        "icons/chart-bell-curve-cumulative.png",
+        "icons/check.png",
+        "icons/chevron-left.png",
+        "icons/chevron-right.png",
+        "icons/closed-caption-outline.png",
+        "icons/contrast-circle.png",
+        "icons/export.png",
+        "icons/hdr.png",
+        "icons/import.png",
+        "icons/information-outline.png",
+        "icons/movie-open-outline.png",
+        "icons/palette.png",
+        "icons/pause.png",
+        "icons/play-speed.png",
+        "icons/play.png",
+        "icons/resize.png",
+        "icons/television.png",
+        "icons/timer-outline.png",
+        "icons/tune-variant.png",
+        "icons/tune.png",
+        "icons/volume-high.png",
+        "icons/volume-off.png"
+      ],
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "use_dynamic_url": true
+    }
+  ]
+}
