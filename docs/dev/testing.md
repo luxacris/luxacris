@@ -649,7 +649,7 @@ app).
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on GitHub Actions for every push and pull request to `main`, and by hand
-(`workflow_dispatch`): one job on a hosted Windows runner (no GPU), Python 3.12 and Node.js 22,
+(`workflow_dispatch`): one job on a hosted Windows runner (no GPU), Python 3.12.10 and Node.js 22,
 `LUXACRIS_TORCH_PY=none`. `pip install -e .[dev]` and `npm ci` install each on its own; each check runs once what
 it needs is installed (the extension tests: npm; the rest: pip), and reports even when one before it failed. A newer
 push to a pull request cancels its older run; every push to `main` keeps its own:
@@ -663,12 +663,22 @@ push to a pull request cancels its older run; every push to `main` keeps its own
 | Extension tests | `node --test tests/extension.test.cjs` |
 | Routine tier | `python -m pytest -q -p no:cacheprovider -rs` (4 workers; `-rs` lists every skip with its reason) |
 
+CI installs what the release is built and checked with: the installer's Python, and every Python package
+at the version `.github/constraints.txt` names, the ones its isolated builds fetch included (setuptools,
+poetry-core); `npm ci` installs `package-lock.json`'s Node packages. The job sets `PIP_CONSTRAINT` (what pip
+installs) and `PIP_BUILD_CONSTRAINT` (its isolated builds) to the file. The file pins pip too: the first
+install step puts that pip in place of the runner image's, so the commit chooses the installer. No pip cache
+is restored: pip would install a wheel it built under earlier build pins. A new upstream release changes
+nothing there until that file does: a newer version comes in a commit that changes the file and passes the
+tiers on it. Python, PySide6, shiboken6 and QtAwesome are `scripts/build_installer.py`'s pins
+(`tests/test_installer_build.py` checks that they agree).
+
 What stays on a developer's PC: every opt-in tier of [Tiers](#tiers) (real mpv and GPU, hidden desktop, release,
 online, GPU matrix, desktop focus, display mode, Windows shell, Blu-ray sample). Without their switch their tests
 skip, so CI selects none of them. The runner has no `.tools`: `scripts/bootstrap.py` is not run (it downloads the player's mpv
 build and Deno, and no routine test needs either). The tests that
 need numpy, scipy or torch, the installer build (PyInstaller, Inno Setup, the player's mpv build) or the local
-test-media index skip and say why. No test reaches the network: only the two
+test-media index skip and say why. No test reaches the network: only the
 install steps (and the actions' own setup) download.
 
 The workflow has read-only permissions and does not keep the checkout's token. Each action is pinned by its
@@ -676,8 +686,9 @@ commit, with the release in a comment: to update one, take the new release's com
 repository and change both.
 
 To check a change to the workflow before it runs there, reproduce it in a clean clone of the branch (no `.venv`,
-`.tools` or `node_modules` links): a fresh venv of Python 3.12 first on `PATH`, Node.js 22, no `LUXACRIS_*`
-variable but `LUXACRIS_TORCH_PY=none`, then each step's command in order, under the
+`.tools` or `node_modules` links): a fresh venv of Python 3.12.10 first on `PATH`, Node.js 22, no `LUXACRIS_*`
+variable but `LUXACRIS_TORCH_PY=none`, `PIP_CONSTRAINT` and `PIP_BUILD_CONSTRAINT` set to
+`.github/constraints.txt`, then each step's command in order, under the
 [foreground watcher](#watching-the-foreground). [actionlint](https://github.com/rhysd/actionlint) checks the file.
 
 ## Other test runs

@@ -567,6 +567,19 @@ def test_check_licensed_versions_stops_on_drift():
         bi.check_licensed_versions(bi.PYTHON_VERSION, pins.__getitem__, {'new-font-1.0.ttf'})
 
 
+def test_ci_tests_the_python_qt_and_qtawesome_the_build_ships():
+    """The workflow's Python, and the pins of the one file both pip variables of the job's environment name."""
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    job_env = re.search(r'^    env:\n((?: {6}.*\n|\n)+)', workflow, re.M)[1]
+    env = dict(re.findall(r'''^ {6}["']?(\w+)["']?: *["']?([^"'\s#]+)''', job_env, re.M))
+    assert env['PIP_CONSTRAINT'] == env['PIP_BUILD_CONSTRAINT']
+    text = (ROOT / env['PIP_CONSTRAINT']).read_text(encoding='utf-8')
+    pins = dict(line.split('==') for line in text.splitlines() if not line.startswith('#'))
+    qt = [pins[name] for name in ('PySide6', 'PySide6_Essentials', 'PySide6_Addons', 'shiboken6')]
+    assert qt == [bi.QT_VERSION] * 4 and pins['QtAwesome'] == bi.QTAWESOME_VERSION
+    assert re.search(r'''^ *python-version: *["']?([^"'\s#]+)''', workflow, re.M)[1] == bi.PYTHON_VERSION
+
+
 QTAWESOME_HOOK = ROOT / 'installer/pyinstaller-hooks/hook-qtawesome.py'
 
 

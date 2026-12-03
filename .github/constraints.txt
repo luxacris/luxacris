@@ -1,0 +1,42 @@
+# What CI installs (the job's PIP_CONSTRAINT and PIP_BUILD_CONSTRAINT): pip, and every Python package, its
+# isolated builds' included, at the version the release is built and checked with. docs/dev/testing.md,
+# "Continuous integration".
+attrs==26.1.0
+boolean.py==5.0
+brotli==1.2.0
+certifi==2026.7.22
+charset-normalizer==3.5.1
+click==8.5.0
+colorama==0.4.6
+execnet==2.1.2
+idna==3.20
+iniconfig==2.3.0
+Jinja2==3.1.6
+license-expression==30.4.4
+MarkupSafe==3.0.4
+mutagen==1.48.1
+packaging==26.3
+pip==26.3
+pluggy==1.6.0
+poetry-core==2.5.0
+psutil==7.2.2
+pycryptodomex==3.23.0
+Pygments==2.21.0
+PySide6==6.11.2
+PySide6_Addons==6.11.2
+PySide6_Essentials==6.11.2
+pytest==9.1.1
+pytest-xdist==3.8.0
+python-debian==1.1.1
+python-magic==0.4.27
+QtAwesome==1.4.2
+QtPy==2.4.3
+requests==2.34.2
+reuse==6.2.0
+setuptools==84.0.0
+shiboken6==6.11.2
+tomlkit==0.15.2
+urllib3==2.8.0
+websockets==17.1
+yt-dlp==2026.8.19
+yt-dlp-ejs==0.8.0

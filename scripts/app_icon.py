@@ -7,8 +7,8 @@ One icon for every launcher: LuxAcris-Browser.exe, LuxAcris.exe
 the uninstall entry all show the standard Breakout mark; the folder variant is never used.
 Every .ico holds luxacris.brand.ICON_SIZES (16, 20, 24, 32, 40, 48, 64, 96, 128 and 256 px).
 Each size comes from its own drawing (luxacris.brand.HINTED): 16, 24 and 32 px are hinted, 20
-uses the 24 px drawing and 40 px up the full one. Rendered with QtSvg on Qt's offscreen
-platform: no window and no desktop access.
+uses the 24 px drawing and 40 px up the full one. Rendered with QtSvg; run as a script, on Qt's
+offscreen platform (no window and no desktop access); imported, in the process's own Qt application.
 
   python scripts/app_icon.py [folder]          launcher .ico files (default build/icons)
   python scripts/app_icon.py --assets          luxacris/assets/breakout.ico (runs from source:
@@ -17,6 +17,7 @@ platform: no window and no desktop access.
   python scripts/app_icon.py --extension       edge-extension/icons/app-*.png
   python scripts/app_icon.py --wizard [folder] installer wizard images (default build/wizard)
 """
+import os
 from pathlib import Path
 import struct
 import sys
@@ -59,8 +60,7 @@ def _application():
     global _app
     from PySide6.QtWidgets import QApplication
     if QApplication.instance() is None:
-        # Offscreen: drawing into images only, no window and no desktop access.
-        _app = QApplication(['luxacris-icons', '-platform', 'offscreen'])
+        _app = QApplication(['luxacris-icons'])     # the platform is the launch's (QT_QPA_PLATFORM)
 
 
 def png(image):
@@ -151,6 +151,7 @@ def write_extension_icons(folder=EXTENSION_ICONS):
 
 
 if __name__ == '__main__':
+    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')     # drawing into images only
     if sys.argv[1:] == ['--extension']:
         print(write_extension_icons())
     elif sys.argv[1:] == ['--assets']:

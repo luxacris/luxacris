@@ -667,9 +667,9 @@ def test_a_gpu_with_room_takes_double_max_and_keeps_it_only_while_it_has_room(tm
     video and Double Movie, the background warm-up on. After readings of the chain that fit, where Double Max's
     estimated frame leaves room, Double Max's programs are prepared behind the picture and it takes Double Movie's
     place: mpv loads another Double shader, the chain with it gets its own cache entry beside the chain's own, and
-    the rows say so. A budget then forced below Double Max's frame, where Double Movie's chain still fits, ends
-    the step up by its own readings: Double Movie's shader is back, nothing is stepped down, and it is not taken
-    again in the file. Double Movie's time swings with the GPU's clocks at light load (3.7 to 7.1 ms on the
+    the rows say so. A budget then forced where Double Max's frame has no room and Double Movie's chain still
+    fits ends the step up by its own readings: Double Movie's shader is back, nothing is stepped down, and it is
+    not taken again in the file. Double Movie's time swings with the GPU's clocks at light load (3.7 to 7.1 ms on the
     reference GPU), and so does the estimate: every reading that fits tries again, and the test waits for one
     whose estimate has room. Skips where the step up may not be taken (no matrix cores, the battery) or no
     reading's estimate leaves room; on the reference GPU that is a failure."""
@@ -742,15 +742,16 @@ def test_a_gpu_with_room_takes_double_max_and_keeps_it_only_while_it_has_room(tm
         assert any('Double Max 2× · in place of Double Movie (this GPU has room)' in text
                    for text in window.processing_lines())
         assert not window.tier_drops and not errors and not window.doubler_failed
-        # a budget Double Max's frame is over (by more than a timing's swing) and Double Movie's chain fits
-        forced = max(1.5 * movie.frame, 0.6 * ran.frame)
-        assert movie.frame < forced < ran.frame, (movie.frame, forced, ran.frame)
+        # a budget Double Movie's chain fits and Double Max's frame has no room in (qt.room: NOISE above it), as far
+        # from both as it can be: the geometric mean of the two limits, which leaves each the same share of swing
+        forced = (movie.frame * ran.frame * (1 + qt.NOISE)) ** 0.5
+        assert movie.frame < forced and not qt.room(ran.frame, forced), (movie.frame, forced, ran.frame)
         monkeypatch.setattr(window, 'frame_budget', lambda *args, **kwargs: forced)
         wait(lambda: not window.tier_up and window.doubler_model == 'clean', 60,
              lambda: f'the step up to end ({window.tier_cost}, {window.gpu_fit_line()})')
         wait(lambda: doubles() == [movie_file], shader_warmup.TIMEOUT + 60, "Double Movie's shader again")
-        settle = time.monotonic() + 4           # more readings: Double Movie's chain, and no second try
-        wait(lambda: time.monotonic() > settle, 6, 'more readings')
+        fitted = len(seen)          # more readings: Double Movie's chain fits them, and no second try
+        wait(lambda: len(seen) >= fitted + qt.SLOW_READINGS, 30, "readings of Double Movie's chain that fit")
         assert up in window._tier_up_tried and not window.tier_up and window.doubler_model == 'clean'
         assert window.tier_steps == () and window.picture_values()['rescale'] == 'On · Double'
         assert not qt.room(qt.cache().get(up).frame, forced)         # the readings that ended it are its entry

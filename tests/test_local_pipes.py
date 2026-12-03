@@ -67,11 +67,17 @@ class Squatter:
         self.server.close()
 
 
-@pytest.fixture
-def another_account(monkeypatch):
-    """The client side as another account sees it: its own SID differs from the pipe's owner."""
+@pytest.fixture(params=['another user', 'Administrators'])
+def another_account(request, monkeypatch):
+    """The pipe's owner is not the client's own SID: the client is another user, or the pipe's owner reads as
+    this user's Administrators group (S-1-5-32-544), the default owner of an elevated administrator's programs
+    (a simulated owner)."""
     sid, session = local_pipes.identity()
-    monkeypatch.setattr(local_pipes, 'identity', lambda: ('S-1-5-21-1000000000-1000000000-1000000000-1001', session))
+    if request.param == 'another user':
+        other = f"{sid.rsplit('-', 1)[0]}-{int(sid.rsplit('-', 1)[1]) + 1}"      # another account of this computer
+        monkeypatch.setattr(local_pipes, 'identity', lambda: (other, session))
+    else:
+        monkeypatch.setattr(local_pipes, '_sid_text', lambda owner: 'S-1-5-32-544')     # the owner as read
 
 
 @pytest.fixture
