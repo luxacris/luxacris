@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1 (unreleased)
+## 1.0.1 (2026-12-04)
 
 Fixes and small improvements since 1.0.0.
 
