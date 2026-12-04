@@ -115,6 +115,7 @@ def press(page, key='b', code='KeyB', **options):
 
 def test_compare_key_belongs_to_the_focused_processed_document_outside_typing(browser):
     with open_page(browser, {'on': True, 'brightness': 10}) as page:
+        page.evaluate("v.style.cssText = 'width:640px;height:360px'; v.parentElement.replaceWith(v); v.tabIndex = 0")
         wait(page, lambda r: r['video'] and r['video']['running'])
         page.evaluate("""window.pageKeys = [];
             document.addEventListener('keydown', e => pageKeys.push(e.key));
@@ -140,7 +141,8 @@ def test_compare_key_belongs_to_the_focused_processed_document_outside_typing(br
             embed.contentDocument.body.focus();""")
         press(page)
         assert report(page)['video']['compare']
-        page.evaluate("embed.remove()")
+        page.evaluate("embed.remove(); v.focus()")
+        assert page.evaluate('document.activeElement === v && v.parentElement === document.body')
         press(page)
         assert not report(page)['video']['compare']
         page.evaluate("v.controls = true")
@@ -156,6 +158,7 @@ def test_compare_key_owns_the_press_and_release_on_visible_player_controls(brows
         page.evaluate("""window.keys = [];
             for (const type of ['keydown', 'keyup']) document.addEventListener(type, () => keys.push(type));
             const controls = document.querySelector('#box').appendChild(document.createElement('div'));
+            controls.style.cssText = 'position:absolute; left:0; bottom:0';
             controls.innerHTML = '<input type=range><input type=checkbox><input type=radio><button>Play</button>';
             const outside = document.body.appendChild(document.createElement('button'));""")
         for index in range(4):
@@ -175,13 +178,69 @@ def test_compare_key_owns_the_press_and_release_on_visible_player_controls(brows
         assert not report(page)['video']['compare']
 
 
+@pytest.mark.parametrize('layout', [
+    pytest.param('<div id="bar"></div><div id="media"></div>', id='plyr'),
+    pytest.param('<div><div id="media"></div><div><div id="bar"></div></div></div>', id='jw-player'),
+    pytest.param('<div id="bar"></div>', id='video-js'),
+    pytest.param('<section><div><div><div id="media"></div></div></div></section>'
+                 '<aside><div id="bar"></div></aside>', id='nested-overlay'),
+])
+def test_compare_key_follows_focus_across_player_layouts(browser, layout):
+    with open_page(browser, {'on': True, 'brightness': 10}) as page:
+        page.evaluate(f"""const root = document.querySelector('#box');
+            root.tabIndex = 0;
+            root.style.border = '2px solid';
+            root.insertAdjacentHTML('beforeend', {json.dumps(layout)});
+            const media = root.querySelector('#media');
+            if (media) media.append(v);
+            v.style.cssText = 'width:640px;height:360px';
+            const bar = root.querySelector('#bar');
+            bar.style.cssText = 'position:absolute; left:0; bottom:0';
+            bar.innerHTML = '<input type=range aria-label=Seek>';
+            const seek = bar.firstChild;
+            window.pageKeys = [];
+            for (const type of ['keydown', 'keyup']) document.addEventListener(type, () => pageKeys.push(type));""")
+        wait(page, lambda r: r['video'] and r['video']['running'])
+        for target, original in [('seek', True), ('root', False)]:
+            assert page.evaluate(f'{target}.focus(); document.activeElement === {target}')
+            press(page)
+            assert report(page)['video']['compare'] is original, target
+            assert page.evaluate('pageKeys') == []
+
+
+def test_compare_key_leaves_focus_outside_the_video_to_the_page(browser):
+    with open_page(browser, {'on': True, 'brightness': 10}) as page:
+        page.evaluate("""const area = document.querySelector('#box');
+            area.tabIndex = 0;
+            area.style.cssText = 'width:760px;height:440px';
+            v.style.cssText = 'position:absolute;left:20px;top:20px;width:640px;height:360px';
+            area.insertAdjacentHTML('beforeend', '<button id=below>More</button><a id=side href="#">Details</a>');
+            const below = area.querySelector('#below'), side = area.querySelector('#side');
+            below.style.cssText = 'position:absolute;left:30px;top:380px';
+            side.style.cssText = 'position:absolute;left:650px;top:30px';
+            window.pageKeys = [];
+            for (const type of ['keydown', 'keyup']) document.addEventListener(type, () => pageKeys.push(type));""")
+        wait(page, lambda r: r['video'] and r['video']['running'])
+        for target in ('area', 'below', 'side'):
+            assert page.evaluate(f'{target}.focus(); document.activeElement === {target}')
+            press(page)
+            assert not report(page)['video']['compare'], target
+        # A link crossing the left or top edge, or collapsed by the layout, is outside too.
+        for style in ('left:10px;top:40px', 'left:40px;top:10px', 'left:40px;top:40px;width:0;height:0'):
+            assert page.evaluate(f"side.style.cssText = 'position:absolute;{style}'; document.activeElement === side")
+            press(page)
+            assert not report(page)['video']['compare'], style
+        assert page.evaluate('pageKeys') == ['keydown', 'keyup'] * 6
+
+
 def test_compare_leaves_player_editors_and_composition_their_letter(browser):
     with open_page(browser, {'on': True, 'brightness': 10}) as page:
         wait(page, lambda r: r['video'] and r['video']['running'])
         page.evaluate("""const fields = document.querySelector('#box').appendChild(document.createElement('div'));
-            fields.innerHTML = '<input><textarea></textarea><select></select><div contenteditable></div>'
-                + '<div tabindex=0 role=textbox></div><div tabindex=0 role=searchbox></div>'
-                + '<div tabindex=0 role=combobox></div><div id=host></div>';
+            fields.style.cssText = 'position:absolute; inset:0';
+            fields.innerHTML = '<input><textarea></textarea><select></select><div contenteditable>Comment</div>'
+                + '<div tabindex=0 role=textbox>Message</div><div tabindex=0 role=searchbox>Find</div>'
+                + '<div tabindex=0 role=combobox>Choose</div><div id=host></div>';
             const host = fields.lastElementChild, closed = host.attachShadow({mode:'closed'});
             const editor = closed.appendChild(document.createElement('input'));
             // This page supplies the extension APIs. The browser does the actual key retargeting.

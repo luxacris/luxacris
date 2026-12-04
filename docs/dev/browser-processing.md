@@ -79,9 +79,11 @@ largest source picture comes first, with frame ID breaking ties. The popup start
 the displayed document. Turning it off or choosing a picture setting ends Compare in all
 reachable documents of the selected origin in this tab. These actions run in the isolated world.
 
-Bare B needs an eligible picture in view and focus on the document body, video or a control in
-the video's immediate container. If the video is a direct child of the body, other page controls
-keep B. Text-taking inputs, textareas, selects, editable content, text roles and closed shadow
+Bare B needs an eligible video in view. Focus on the document body or video qualifies. For
+other elements the focused box must have area and fit entirely within the video's displayed
+rectangle. A focused ancestor uses its content box, so the player's border and padding can
+frame the video. A control below the video or a larger page container keeps B.
+Text-taking inputs, textareas, selects, editable content, text roles and closed shadow
 hosts keep B, as do modified keys and composition. The player consumes the press, repeats and
 release together. The cue names the selected view while the chain rebuilds. When the video or
 all chosen stages are off, the cue uses the same reason as the popup.

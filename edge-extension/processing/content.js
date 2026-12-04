@@ -589,15 +589,19 @@
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     const key = event.key;
     if (key.toLowerCase() !== 'b' && !(key.length === 1 && key.charCodeAt(0) > 127 && event.code === 'KeyB')) return false;
-    const video = session.video, player = video.parentElement;
-    const path = event.composedPath(), target = path[0];
-    if (target !== document.body && target !== video && (player === document.body || !path.includes(player))) return false;
+    const video = session.video, path = event.composedPath(), target = path[0];
     if (!(target instanceof HTMLElement) || target.isContentEditable ||
         path.some(el => el.matches?.('textarea,select,[role=textbox],[role=searchbox],[role=combobox]'))) return false;
     if (target instanceof HTMLInputElement &&
         !['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'].includes(target.type)) return false;
     if (chrome.dom?.openOrClosedShadowRoot(target)?.mode === 'closed') return false;
-    return video.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
+    if (!video.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return false;
+    if (target === document.body || target === video) return true;
+    const picture = video.getBoundingClientRect(), rect = target.getBoundingClientRect();
+    // A player's border and padding can frame its video. An overlay control uses its whole box.
+    const box = target.contains(video) ? L.contentBox(rect, getComputedStyle(target)) : rect;
+    return box.width > 0 && box.height > 0 && box.x >= picture.left && box.y >= picture.top &&
+      box.x + box.width <= picture.right && box.y + box.height <= picture.bottom;
   }
   let handledKey = null;
   function compareKey(event) {

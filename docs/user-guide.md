@@ -1078,11 +1078,12 @@ ends its comparison. Turning off **Picture processing** ends it across the site.
 
 Press **B** while the video is in view. **Original** or **Processed** appears
 briefly by the video. If processing stays off, the message says why. B works
-when the page itself has keyboard focus or when focus is on the video or a
-control grouped directly with it, such as a seek bar. For an embedded player,
-click the video first. While the player handles B, the site's B shortcut is
-inactive. Text fields, lists and controls the extension cannot identify keep
-the key. If the video is out of view or focus is elsewhere, use **Compare
+when the page itself has keyboard focus, when the video or the player framing
+it has focus, or when the focused control sits entirely over the video, such
+as a seek bar. For an embedded player, click the video first. While the player
+handles B, the site's B shortcut is inactive. Text fields, lists and controls
+the extension cannot identify keep the key. If focus is on a control below the
+video or elsewhere on the page, or the video is out of view, use **Compare
 original** in the popup. For a player from another site, select its site there.
 
 Under each row the popup says whether it is on. The first time a stage is
