@@ -22,7 +22,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from luxacris import local_queue, local_shell, win_com, win_jumplist, win_smtc
+from luxacris import local_queue, local_shell, prepare_screen, win_com, win_jumplist, win_smtc
 from luxacris.backend import MpvBackend
 from luxacris.local_library import Library
 from luxacris.local_shell import MediaKeyFilter, ShellFeature, jump_links, launcher
@@ -389,6 +389,44 @@ def test_media_session_follows_the_open_file(tmp_path, monkeypatch, media, smtc)
         window.close()
     assert controls.calls[-1] == ('close',)
     assert shell_of(window).key_filter is None
+
+
+@pytest.mark.parametrize('previous_video', [False, True])
+def test_calibration_has_no_media_session(tmp_path, monkeypatch, media, smtc, jumplist, previous_video):
+    _, files = media
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        if previous_video:
+            load(window, fake, files['Ep 1.mkv'])
+            window.close_file()
+            (controls,) = smtc
+            assert controls.calls[-2:] == [('set_status', 'closed'), ('set_enabled', False)]
+            controls.calls.clear()
+
+        window.calibrate(prepare_screen.CALIBRATIONS[0], lambda ok: None)
+        window._event({'event': 'file-loaded'})
+        assert window.loaded
+        window._event({'event': 'property-change', 'name': 'pause', 'data': True})
+        window._event({'event': 'property-change', 'name': 'media-title', 'data': 'Calibration'})
+        window.save_timer.timeout.emit()
+        if previous_video:
+            fake.clear()
+            controls.buttonPressed.emit('pause')
+            assert fake.calls == []
+        assert [c.calls for c in smtc] == ([[]] if previous_video else [])
+        assert all(window.key_action(key, M.NoModifier) is None for key in (*local_shell.KEY_KINDS, K.Key_K))
+        assert window.key_action(K.Key_1, M.AltModifier) is None
+
+        window.end_calibration(True)
+        load(window, fake, files['Ep 2.mkv'])
+        (controls,) = smtc
+        assert controls.calls[-4:] == [('set_enabled', True), ('set_title', 'Ep 2', 'Show'),
+                                      ('set_status', 'playing'), ('set_buttons', True, True)]
+        fake.clear()
+        controls.buttonPressed.emit('pause')
+        assert ('set_property', 'pause', True) in fake.calls
+    finally:
+        window.close()
 
 
 def test_media_buttons_follow_the_queue_and_seasons(tmp_path, monkeypatch, media, smtc):

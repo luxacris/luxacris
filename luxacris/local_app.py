@@ -925,6 +925,8 @@ class LocalPlayerWindow(PlayerWindow):
         """Ctrl+W: stop and return to the home page (position is kept for resume). The newest open asked, and one
         held for the renderer, end closed (one that failed keeps its failure): nothing of them opens after it, nor
         the video a renderer restart would open again, and everything on its way ends (_end_older)."""
+        if self.calibrating() and not self._calibration_ending:
+            return self.end_calibration(False)  # closes the file after collecting its last readings
         self.closes += 1
         held = self._pending_open
         for record in (self.asked_open, held[3] if held else None):
@@ -2131,7 +2133,7 @@ class LocalPlayerWindow(PlayerWindow):
         home = self.home_visible()
         if home and not combo[1] and key in local_keys.HOME_LIST_KEYS:
             return None
-        action = self.keymap.lookup(combo, home)
+        action = self.keymap.lookup(combo, home or self.calibrating())
         if action is None:
             return None
         if action.id == "seek_percent":   # the fixed digit row
