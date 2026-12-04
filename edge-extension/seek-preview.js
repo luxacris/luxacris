@@ -15,7 +15,7 @@ globalThis.LuxAcrisSeekPreview = function (getState) {
   function hide(){if(!element.hidden){element.hidden=true;layout();}}
   function show(event){
     const s=getState(),state=s.state;
-    if(!s.active || s.switching || !state?.loaded || state.loading || state.video!==LuxAcris.videoId(location.href) || !state.duration) return hide();
+    if(!s.seekable) return hide();
     const r=bar.getBoundingClientRect(),p=player.getBoundingClientRect();
     if(!r.width) return hide();
     const time=Math.max(0,Math.min(1,(event.clientX-r.left)/r.width))*state.duration;

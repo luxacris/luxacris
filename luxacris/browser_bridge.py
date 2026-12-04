@@ -202,11 +202,8 @@ class BrowserBridge(QObject):
         except ValueError:
             return None
 
-    def state(self, known_revision=None, known_menu=None):
-        """Full player status. `known_revision` is the metaRevision whose heavy
-        metadata (HEAVY fields) the caller already holds; if still current,
-        those fields are omitted from the reply. `known_menu` is the same for the
-        menu pages and keys (MENU fields, menuRevision)."""
+    def _playback_state(self):
+        """Current playback and settings, including the requested timeline while a video opens."""
         w = self.window
         state = {"ok": True, "protocol": PROTOCOL, "video": self._source_video(), "loaded": w.loaded, "loading": w.loading or bool(self.pending_open),
                 "position": w.position, "duration": w.duration, "paused": w.paused,
@@ -223,8 +220,6 @@ class BrowserBridge(QObject):
                 "signinError": self.signin_error,
                 "subtitle": w.subtitles.currentData(),
                 "volume": w.volume.value(), "muted": w.mute.isChecked(),
-                "storyboard": None, "chapters": [],
-                "subtitleMenu": {**w.subtitle_menu(), "more": []},
                 "ready": w.backend.connected,
                 # The last automatic mpv restart (a display-driver reset or an mpv crash): the page
                 # shows a new id once. Additive; older extensions ignore it.
@@ -252,6 +247,13 @@ class BrowserBridge(QObject):
             else:
                 # The target stands still in the page (LuxAcris.livePosition) until mpv is there.
                 state["position"], state["seeking"] = target, True
+        return state
+
+    def state(self, known_revision=None, known_menu=None):
+        """Full player status, omitting metadata and menu pages the caller already holds."""
+        w = self.window
+        state = self._playback_state()
+        state.update(storyboard=None, chapters=[], subtitleMenu={**w.subtitle_menu(), "more": []})
         # The app replaces (never mutates) these objects when metadata changes,
         # so identity is a cheap change test. Holding the references keeps
         # their ids from being reused by later objects.
@@ -394,8 +396,17 @@ class BrowserBridge(QObject):
                 raise ValueError("This browser video is no longer playing in the desktop player.")
             self.signin_error = self.window.set_signin(message["value"], reload=not self.pending_open)
         elif action != "status":
-            if message["video"] != self.overlay_state()["video"] or not self.window.loaded:
+            if message["video"] != self.overlay_state()["video"]:
                 raise ValueError("This browser video is no longer playing in the desktop player.")
+            if self.pending_open or not self.window.loaded:
+                state = self._playback_state()
+                reply = {"ok": False, "loading": not bool(state["error"]),
+                         "error": state["error"] or "Playback is not ready yet. Try again when the video opens."}
+                # Only this setting needs to be restored in the page.
+                setting = {"pause": "paused", "seek": "position", "mute": "muted"}.get(action, action)
+                if setting in state:
+                    reply[setting] = state[setting]
+                return reply
             if action == "pause":
                 self.window.backend.set("pause", message["value"])
             elif action == "seek":

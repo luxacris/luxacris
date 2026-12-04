@@ -374,6 +374,233 @@ test('YouTube play controls are forwarded',async()=>{
   p.dom.window.close();
 });
 
+test('play presses reach the loaded player before the page learns its timeline',async t=>{
+  let now=10000;
+  const p=page(undefined,{before:w=>{w.Date.now=()=>now;}});t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',mode:'detached',paused:true,loading:true,loaded:false,duration:0,
+    keys:{k:'pause',' ':'pause'}};
+  p.setHook(msg=>{
+    if(msg.type==='pause' && host.loaded) host.paused=msg.value;
+    return {...host};
+  });
+  p.el('connect').click();await settle();await p.tick();
+  const doc=p.w.document,play=doc.querySelector('.ytp-play-button'),start=p.calls.length;
+  assert.match(play.querySelector('img').src,/\/play\.png$/);
+  Object.assign(host,{loaded:true,loading:false,duration:100});
+  now+=500;await p.tick();
+  assert.equal(doc.querySelector('.luxacris-time').textContent,'— / —');
+  for(const [input,paused] of [[play,false],[' ',true],['k',false],[p.video,true]]) {
+    const key=typeof input==='string';
+    const event=key ? new p.w.KeyboardEvent('keydown',{key:input,bubbles:true,cancelable:true})
+      : new p.w.MouseEvent('click',{bubbles:true,cancelable:true});
+    (key ? doc.body : input).dispatchEvent(event);await settle();
+    assert.equal(event.defaultPrevented,true);assert.equal(host.paused,paused);
+    assert.equal(play.title,paused?'Play (k)':'Pause (k)');
+  }
+  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.video,m.value]),
+    [false,true,false,true].map(value=>['pause',host.video,value]));
+});
+
+test('before the switch is answered a play press explains the wait on the picture',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  let finish;p.setHook(msg=>msg.type==='connect' ? new Promise(resolve=>finish=resolve) : {ok:true});
+  const toggle=p.el('connect');
+  toggle.dispatchEvent(new p.w.PointerEvent('pointerdown',{bubbles:true}));toggle.focus();toggle.click();await settle();
+  const doc=p.w.document,play=doc.querySelector('.ytp-play-button'),start=p.calls.length,note=p.el('note');
+  const space=new p.w.KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true});
+  toggle.dispatchEvent(space);assert.equal(space.defaultPrevented,true);assert.equal(note.textContent,play.title);
+  assert.match(play.querySelector('img').src,/\/timer-outline\.png$/);
+  assert.match(play.title,/Switching playback/);
+  for(const input of [play,p.video,' ','k']) {
+    note.hidden=true;
+    if(typeof input==='string') doc.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:input,bubbles:true,cancelable:true}));
+    else input.click();
+    assert.equal(note.hidden,false);assert.equal(note.textContent,play.title);
+  }
+  finish({ok:true,video:'aqz-KE-bpKQ',mode:'detached',loaded:true,paused:true});
+  await settle();
+  assert.deepEqual(p.calls.slice(start),[]);
+  assert.equal(play.title,'Play (k)');
+});
+
+test('refused play presses show the player’s reason and keep its confirmed pause state',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',mode:'detached',paused:true,loading:true,loaded:false};
+  const reason='Playback is not ready yet. Try again when the video opens.';
+  p.setHook(msg=>['pause','mute'].includes(msg.type) && !host.loaded ? {...host,ok:false,error:reason} : {...host});
+  p.el('connect').click();await settle();
+  const play=p.w.document.querySelector('.ytp-play-button'),note=p.el('note'),start=p.calls.length;
+  play.click();play.click();await settle();
+  assert.equal(note.hidden,false);assert.equal(note.textContent,reason);assert.equal(play.title,'Play (k)');
+  play.click();p.w.document.querySelector('.ytp-mute-button').click();await settle();
+  assert.equal(play.title,'Play (k)','a mute request cannot take ownership of the play state');
+  host.loaded=true;host.loading=false;
+  play.click();await settle();
+  assert.equal(note.hidden,true,'the accepted press clears the wait immediately');
+  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),
+    [['pause',false],['pause',true],['pause',false],['mute',true],['pause',false]]);
+});
+
+test('the opening timeline explains a click while time links, relative seeks and player keys go to the player',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',mode:'detached',position:12,paused:true,loading:true,loaded:false,
+    duration:0,keys:{ArrowRight:'forward_5',m:'mute'}};
+  p.setResponse(host);p.el('connect').click();await settle();
+  const doc=p.w.document,bar=doc.querySelector('.luxacris-timeline'),start=p.calls.length;
+  assert.equal(bar.getAttribute('aria-disabled'),'true');
+  bar.click();assert.match(p.el('note').textContent,/Waiting for the desktop player’s timeline/);
+  const a=doc.createElement('a');a.href=URL_A+'&t=35s';doc.body.append(a);a.click();await settle();
+  for(const key of ['ArrowRight','m']) {
+    doc.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));await settle();
+  }
+  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),[['seek',35],['seek',40],['key','mute']]);
+});
+
+test('the gear explains a pending switch and follows the current video through a reload',async t=>{
+  let now=10000,finish;
+  const p=page(undefined,{before:w=>{w.Date.now=()=>now;}});t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',loaded:true,speed:1};
+  p.setHook(msg=>msg.type==='connect' ? new Promise(resolve=>finish=resolve) : {...host});
+  p.el('connect').click();await settle();
+  const doc=p.w.document,menu=doc.querySelector('.luxacris-menu');
+  doc.querySelector('.ytp-settings-button').click();
+  assert.equal(menu.hidden,false);assert.match(menu.textContent,/Switching playback/);
+  assert.equal(menu.querySelector('button'),null);
+  const c=new p.w.KeyboardEvent('keydown',{key:'c',bubbles:true,cancelable:true});
+  doc.body.dispatchEvent(c);
+  assert.equal(c.defaultPrevented,true);assert.match(p.el('note').textContent,/Switching playback/);
+  finish({...host});await settle();
+  menu.querySelector('[data-setting=speed]').click();
+  assert.match(menu.textContent,/Normal/);
+  Object.assign(host,{loaded:false,loading:true});now+=1000;await p.tick();
+  assert.match(menu.textContent,/Opening in the desktop player/);assert.doesNotMatch(menu.textContent,/Normal/);
+  Object.assign(host,{loaded:true,loading:false});now+=1000;await p.tick();
+  assert.match(menu.textContent,/Normal/);assert.doesNotMatch(menu.textContent,/Opening/);
+});
+
+test('Escape leaves the page only to close its gear or exit detached fullscreen',async t=>{
+  let finish;
+  const p=page();t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',mode:'detached',loaded:true,fullscreen:false};
+  p.setHook(msg=>msg.type==='session' ? {ok:true,mode:'detached'} :
+    msg.type==='connect' ? new Promise(resolve=>finish=resolve) : {...host});
+  p.w.dispatchEvent(new p.w.Event('focus'));await settle();
+  p.el('connect').click();await settle();
+  const doc=p.w.document,escape=()=>{
+    const event=new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});
+    doc.body.dispatchEvent(event);return event.defaultPrevented;
+  };
+  assert.equal(escape(),false);
+  finish({...host});await settle();
+  assert.equal(escape(),false);
+  doc.querySelector('.ytp-settings-button').click();assert.equal(escape(),true);
+  assert.equal(doc.querySelector('.luxacris-menu').hidden,true);
+  host.fullscreen=true;await p.tick();
+  assert.equal(escape(),true);await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='fullscreen').map(m=>m.value),[false]);
+});
+
+test('the open gear keeps its navigation and K acts before the page learns the video has loaded',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',loaded:false,loading:true,paused:true,keys:{k:'pause',ArrowRight:'forward_5'}};
+  p.setHook(msg=>{if(msg.type==='pause') host.paused=msg.value;return {...host};});
+  p.el('connect').click();await settle();
+  const doc=p.w.document,menu=doc.querySelector('.luxacris-menu');
+  doc.querySelector('.ytp-settings-button').click();
+  Object.assign(host,{loaded:true,loading:false});
+  const press=key=>{
+    const e=new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true});
+    doc.activeElement.dispatchEvent(e);return e.defaultPrevented;
+  };
+  const first=doc.activeElement,start=p.calls.length;
+  assert.equal(press('ArrowDown'),true);assert.notEqual(doc.activeElement,first);
+  assert.equal(press('ArrowRight'),true);
+  assert.equal(press(' '),false,'the focused row keeps its native activation');
+  assert.equal(press('k'),true);await settle();
+  assert.equal(menu.hidden,false);assert.equal(host.paused,false);
+  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),[['pause',false]]);
+});
+
+test('a loaded status retires only the wait for playback',async t=>{
+  let now=10000;
+  const p=page(undefined,{before:w=>{w.Date.now=()=>now;}});t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',loaded:false,loading:true,paused:true};
+  p.setHook(msg=>{
+    if(msg.type==='pause') return {ok:false,loading:true,error:'Try again when the video opens.'};
+    if(msg.type==='mute') return {ok:false,error:'The audio output is unavailable.'};
+    return {...host};
+  });
+  p.el('connect').click();await settle();
+  const doc=p.w.document,play=doc.querySelector('.ytp-play-button'),note=p.el('note');
+  play.click();await settle();await p.tick();assert.match(note.textContent,/Try again/);assert.equal(note.hidden,false);
+  Object.assign(host,{loaded:true,loading:false});now+=1000;await p.tick();
+  assert.equal(note.hidden,true);
+  Object.assign(host,{loaded:false,loading:true});now+=1000;await p.tick();play.click();await settle();
+  doc.querySelector('.ytp-mute-button').click();await settle();
+  Object.assign(host,{loaded:true,loading:false});now+=1000;await p.tick();
+  assert.equal(note.hidden,false);assert.equal(note.textContent,'The audio output is unavailable.');
+});
+
+test('an earlier refused speed leaves a newer speed in effect',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',loaded:false,loading:true,speed:1};
+  let refuse;
+  p.setHook(msg=>{
+    if(msg.type==='speed' && !host.loaded) return new Promise(resolve=>refuse=resolve);
+    if(msg.type==='speed') host.speed=msg.value;
+    return {...host};
+  });
+  p.el('connect').click();await settle();
+  const faster=()=>p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'>',bubbles:true}));
+  faster();Object.assign(host,{loaded:true,loading:false});faster();await settle();
+  refuse({ok:false,loading:true,error:'The video is opening.',speed:1});await settle();
+  faster();await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='speed').map(m=>m.value),[1.25,1.5,1.75]);
+});
+
+test('the timeline explains an unknown duration and offers neither a seek nor a preview',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  p.setResponse({ok:true,video:'aqz-KE-bpKQ',loaded:true,paused:true,position:30,duration:0});
+  p.el('connect').click();await settle();
+  const doc=p.w.document,bar=doc.querySelector('.luxacris-timeline'),reason='The video duration is unknown.';
+  bar.getBoundingClientRect=()=>({left:0,width:100,top:60});
+  assert.equal(bar.title,reason);assert.equal(bar.getAttribute('aria-valuetext'),reason);
+  assert.equal(bar.getAttribute('aria-disabled'),'true');
+  bar.dispatchEvent(new p.w.MouseEvent('pointermove',{clientX:50,bubbles:true}));
+  assert.equal(doc.querySelector('.luxacris-preview').hidden,true);
+  for(const name of ['pointerdown','pointerup','click'])
+    bar.dispatchEvent(new p.w.MouseEvent(name,{clientX:50,bubbles:true,cancelable:true}));
+  await settle();
+  assert.equal(p.el('note').textContent,reason);
+  assert.equal(p.calls.some(m=>m.type==='seek'),false);
+});
+
+test('volume, detached double-click and CC reach the player while its timeline is opening',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  p.setResponse({ok:true,video:'aqz-KE-bpKQ',mode:'detached',loaded:false,loading:true,volume:75,subtitle:2});
+  p.el('connect').click();await settle();
+  const cc=p.w.document.createElement('button');cc.className='ytp-subtitles-button';p.video.parentElement.append(cc);
+  const start=p.calls.length;
+  p.video.volume=.125;p.video.dispatchEvent(new p.w.Event('volumechange'));await settle();
+  p.video.dispatchEvent(new p.w.MouseEvent('dblclick',{bubbles:true,cancelable:true}));cc.click();await settle();
+  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),[['volume',50],['fullscreen',true],['subtitle','no']]);
+});
+
+test('forwarded keys for the next video run independently of the previous video’s queue',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  const old='aqz-KE-bpKQ',next='Ab3_dE5-gH7';
+  const host={ok:true,video:old,loaded:false,loading:true,keys:{m:'mute'}};
+  let finish;
+  p.setHook(msg=>msg.type==='key' && msg.video===old ? new Promise(resolve=>finish=resolve) : {...host});
+  p.el('connect').click();await settle();
+  const press=()=>p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'m',bubbles:true}));
+  const videos=()=>p.calls.filter(m=>m.type==='key').map(m=>m.video);
+  press();press();assert.deepEqual(videos(),[old]);
+  p.w.history.pushState({},'',URL_B);host.video=next;await p.tick();await settle();
+  press();await settle();assert.deepEqual(videos(),[old,next]);
+  finish({ok:true,video:old});await settle();assert.deepEqual(videos(),[old,next]);
+});
+
 test('switch exposes stable accessible on/off state and survives failed handoff',async()=>{
   const p=page();await settle();
   const toggle=p.el('connect');
@@ -1831,7 +2058,7 @@ for(const fails of [false,true]) test(`Quality waits for the next video until th
   let answer;
   p.setHook(msg=>msg.type==='connect' ? new Promise(resolve=>answer=resolve) : {...state});
   const waiting=()=>{
-    assert.match(menu.textContent,/Opening in the desktop player/);
+    assert.match(menu.textContent,/Switching playback/);
     assert.doesNotMatch(menu.textContent,/720p|No account cookies/);
     assert.equal(menu.querySelector('[role=menuitemcheckbox]'),null);
   };
@@ -1842,7 +2069,7 @@ for(const fails of [false,true]) test(`Quality waits for the next video until th
   answer(fails?{ok:false,error}:{...signinStatus,video:'Ab3_dE5-gH7',qualities:[{value:1080,label:'1080p'}]});
   await connecting;
   assert.ok(menu.textContent.includes(fails?error:'1080p'));
-  assert.doesNotMatch(menu.textContent,/Opening in the desktop player|720p|No account cookies/);
+  assert.doesNotMatch(menu.textContent,/Switching playback|720p|No account cookies/);
 });
 
 for(const missing of [false,true]) test(`Quality reports a sign-in still in use with ${missing?'access withdrawn':'the choice off'}`,async t=>{
@@ -2177,17 +2404,16 @@ test('page keys reach the player first, on any keyboard layout, and Space after 
     assert.equal(key(' ',{},toggle).defaultPrevented,true);
     await settle();assert.equal(count('pause'),3);
     assert.equal(toggle.getAttribute('aria-checked'),'true');
-    // While the player is loading (a renderer restart), Space on the clicked switch still
-    // never presses it, and sends nothing.
+    // A cached loading status still routes Space to the player, with the switch left on.
     click(toggle);
     p.setResponse({ok:true,loaded:false,loading:true,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,muted:false,speed:1});
     p.w.Date.now=()=>Date.now()+5000;p.tick();await settle();await settle();
     assert.equal(key(' ',{},toggle).defaultPrevented,true);await settle();
-    assert.equal(count('pause'),3);assert.equal(count('disconnect'),1);
+    assert.equal(count('pause'),4);assert.equal(count('disconnect'),1);
     // Typing in a field never reaches the player, whatever the layout.
     const field=p.w.document.createElement('input');p.w.document.body.append(field);
     key('л',{code:'KeyK'},field);await settle();
-    assert.equal(count('pause'),3);
+    assert.equal(count('pause'),4);
   } finally {p.dom.window.close();}
 });
 
@@ -2703,6 +2929,18 @@ test('every HDR output page renders exactly the rows the player sends',async()=>
     d.querySelector('.ytp-settings-button').click();     // close; reach() opens it again
   }
   p.dom.window.close();
+});
+
+test('a settings slider released during navigation cannot change the previous video',async t=>{
+  const display={...MODEL.display,rows:MODEL.display.rows.map(row=>row.kind==='slider' ? {...row,repick:true} : row)};
+  const p=modelPage({...MODEL,display});t.after(()=>p.w.close());await settle();
+  p.el('connect').click();await settle();
+  const doc=p.w.document;openDisplay(doc);
+  const range=rowNamed(doc,'Peak brightness').querySelector('.luxacris-step-range');
+  range.dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
+  doc.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.dispatchEvent(new p.w.Event('pointerup'));await settle();
+  assert.equal(p.calls.some(m=>m.type==='display'),false);
 });
 
 test('an HDR output row sends its change with the display action and shows the page it names',async()=>{

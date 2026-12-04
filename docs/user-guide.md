@@ -923,7 +923,14 @@ browser session, and the extension's popup sets the default.
 YouTube's video is only paused while the desktop player
 plays: nothing on the page is muted, hidden or skipped. YouTube's play/pause, seek bar, mute, volume and keys then drive
 the player, and its gear menu holds Subtitles/CC, Playback speed,
-Quality, HDR output, Post-processing and Playback location. The time and the seek bar run
+Quality, HDR output, Post-processing and Playback location. Once the desktop
+player opens the video, the play button, a click on the picture with the menu
+closed, Space or K can play or pause it before the time appears. With the gear
+open, the arrows and Escape navigate the menu, Space and Enter activate a focused
+button, and K still plays or pauses. During the switch, opening the gear or pressing
+play shows a waiting message over the picture. If the player asks you to try again,
+the message clears when a press or a status update confirms the video has opened.
+The time and the seek bar run
 with the player; other changes show on the next status update, about a second
 later. The seek bar shows thumbnails when YouTube has
 them, and chapters with their titles; the chapter title beside the time opens
