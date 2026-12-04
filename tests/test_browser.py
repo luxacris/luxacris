@@ -188,7 +188,7 @@ def test_signin_reply_and_status_follow_the_cookie_file(bridge, monkeypatch, tmp
         assert reply["ok"] and not reply["error"] and reply["signedIn"] is expected
         assert bridge.handle({"action": "status"})["signedIn"] is expected
         assert bool(list(tmp_path.glob(f"{signin.PREFIX}*"))) is expected
-    assert reloads == [{"start_position": 0, "start_paused": False, "history": "off"},
+    assert reloads == [{"start_position": 0, "start_paused": False, "from_page": True},
                        {"resume": True, "status": "Reloading with your sign-in…"},
                        {"resume": True, "status": "Reloading without your sign-in…"}]
     assert bridge.window.signin_file is None
@@ -685,45 +685,121 @@ def test_browser_remembers_the_outgoing_video(bridge, viewing, stop):
     assert library.youtube_position(video) == 93
 
 
-@pytest.mark.parametrize('history,initial,live,expected', [
-    ('auto', 2, False, 120), ('auto', 40, False, 0), ('page', 0, False, 0),
-    ('off', 2, False, 0), ('auto', 2, True, 0)])
-def test_pending_page_open_respects_the_viewing_choice(bridge, viewing, monkeypatch, history, initial, live, expected):
+@pytest.mark.parametrize('history,initial,kept,expected', [
+    ('auto', 31, 293, 293), ('auto', 120, 293, 293), ('auto', 31, 0, 31),
+    ('page', 0, 293, 0), ('page', 900, 293, 900), ('off', 2, 293, 2)])
+def test_pending_page_open_respects_the_viewing_choice(bridge, viewing, monkeypatch, history, initial, kept, expected):
     window, library, commands = viewing
     video = 'aqz-KE-bpKQ'
-    library.record_youtube(video, 120, 600)
+    library.record_youtube(video, kept, 1800)
     monkeypatch.setattr(type(window.backend), 'connected', property(lambda _: False))
-    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': history, 'position': initial})
+    reply = bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': history, 'position': initial})
+    assert reply['position'] == expected
     monkeypatch.setattr(type(window.backend), 'connected', property(lambda _: True))
     bridge._ready()
-    loaded_youtube(window, video, live=live)
-    seeks = [args[1] for args in commands if args[0] == 'seek']
-    assert seeks == ([expected] if expected else [])
-    assert window.position == (expected or initial)
-    assert any(args[:2] == ('show-text', 'Resumed at 2:00') for args in commands) == bool(expected)
+    assert float(next(args[-1]['start'] for args in commands if args[0] == 'loadfile')) == expected
+    loaded_youtube(window, video)
+    assert not any(args[0] == 'seek' for args in commands)
+    assert any(args[:2] == ('show-text', 'Resumed at 4:53 · Home: start over') for args in commands) == (
+        history == 'auto' and bool(kept))
     elapsed(window, 75)
     window.close()
-    assert library.youtube_position(video) == (120 if live or history == 'off' else 75)
+    assert library.youtube_position(video) == (kept if history == 'off' else 75)
 
 
-@pytest.mark.parametrize('suffix,start,seek', [('', 0, True), ('&t=0', 0, False), ('&start=1m4s', 64, False)])
-def test_open_video_window_uses_its_link_or_saved_position(viewing, suffix, start, seek):
+@pytest.mark.parametrize('address,start', [
+    ('https://music.youtube.com/watch?v={}', 81), ('https://www.youtube.com/embed/{}', 81),
+    ('https://www.youtube-nocookie.com/embed/{}', 81), ('https://youtu.be/{}?t=0', 0),
+    ('https://youtu.be/{}?start=1m4s', 64)])
+def test_open_video_window_uses_its_link_or_saved_position(viewing, address, start):
     window, library, commands = viewing
     video = 'Ab3_dE5-gH7'
     library.record_youtube(video, 81, 600)
-    window.url.setText('https://www.youtube.com/watch?v=' + video + suffix)
+    url = address.format(video)
+    window.url.setText(url)
     window.open_source()
     assert float(next(args[-1]['start'] for args in commands if args[0] == 'loadfile')) == start
     loaded_youtube(window, video)
-    assert (('seek', 81, 'absolute+exact') in commands) == seek
+    elapsed(window, 155)
+    window.close()
+    assert library.youtube_position(video) == 155
+    if 'youtu.be/' not in url:
+        with pytest.raises(ValueError):
+            validate({'action': 'open', 'url': url})
 
 
-def test_browser_eof_forgets_the_video(bridge, viewing):
+@pytest.mark.parametrize('end,kept', [(35.958, 35.958), (598, 0)])
+def test_browser_eof_records_the_actual_stop(bridge, viewing, end, kept):
     window, library, _ = viewing
     video = 'aqz-KE-bpKQ'
     library.record_youtube(video, 120, 600)
     bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'page'})
     loaded_youtube(window, video)
-    elapsed(window, 310)
+    elapsed(window, end)
     window._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
-    assert not library.has_entries()
+    assert library.youtube_position(video) == kept
+
+
+@pytest.mark.parametrize('first,other,want', [(0, 'clear', 0), (93, 'clear', 0), (0, 'save', 293),
+                                               (93, 'another video', 104)])
+def test_pending_sample_belongs_to_the_history_it_observed(bridge, viewing, first, other, want):
+    window, library, _ = viewing
+    video = 'Ab3_dE5-gH7'
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
+    loaded_youtube(window, video)
+    if first:
+        elapsed(window, first)
+        window.youtube_resume.timer.timeout.emit()
+    elapsed(window, 104)
+    window._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    second = type(library)(library.path)
+    if other == 'clear':
+        second.clear()
+    else:
+        second.record_youtube(video if other == 'save' else 'aqz-KE-bpKQ', 293, 600)
+    window.youtube_resume.timer.timeout.emit()
+    assert library.youtube_position(video) == want
+    elapsed(window, 111)   # a new seek after Clear is a new observation
+    window.close()
+    assert library.youtube_position(video) == 111
+
+
+@pytest.mark.parametrize('reason', ['live', 'unknown duration', 'missing privacy'])
+def test_unrecordable_viewing_leaves_no_position_file(bridge, viewing, reason):
+    window, library, _ = viewing
+    video = 'Ab3_dE5-gH7'
+    privacy = {} if reason == 'missing privacy' else {'history': 'auto'}
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, **privacy})
+    loaded_youtube(window, video, live=reason == 'live')
+    if reason == 'unknown duration':
+        window._event({'event': 'property-change', 'name': 'duration', 'data': None})
+    elapsed(window, 110)
+    window.close()
+    assert not library.path.with_suffix('.youtube.sqlite').exists()
+
+
+def test_release_during_load_returns_the_chosen_start(bridge, viewing):
+    window, library, _ = viewing
+    video = 'Ab3_dE5-gH7'
+    library.record_youtube(video, 293, 600)
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto', 'position': 2})
+    elapsed(window, 2)
+    assert bridge.handle({'action': 'release', 'video': video})['position'] == 293
+    assert library.youtube_position(video) == 293
+
+
+def test_open_requires_a_known_history_choice():
+    with pytest.raises(ValueError, match='history'):
+        validate({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'history': True})
+
+
+def test_a_failed_load_contributes_no_late_position(bridge, viewing):
+    window, library, _ = viewing
+    video = 'Ab3_dE5-gH7'
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
+    loaded_youtube(window, video)
+    elapsed(window, 93)
+    window._event({'event': 'end-file', 'reason': 'error', 'file_error': 'loading failed'})
+    elapsed(window, 0)
+    window.close()
+    assert library.youtube_position(video) == 93

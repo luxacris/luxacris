@@ -885,10 +885,12 @@ the video's subtitle languages under **Subtitles/CC**, and plays the stream's au
   as in the local player. Every other setting is in the gear
   menu.
 - Hover over the video information to see the decoder in use.
-- Resolution, speed, volume and picture settings are kept between sessions. For an unfinished
-  YouTube video the player keeps its ID and position in `%LOCALAPPDATA%\LuxAcris\Local\library.youtube.sqlite`.
-  It shows **Resumed at** and the time when it continues. A timestamp in a link opens at that time.
-  Live streams and videos from private tabs are excluded. To forget the positions, right-click the
+- Resolution, speed, volume and picture settings are kept between sessions. When you stop a YouTube video at
+  least 30 seconds in, the player keeps its ID and position in `%LOCALAPPDATA%\LuxAcris\Local\library.youtube.sqlite`.
+  It forgets the position in the last 5% of the video, or in the final minute if the video is longer
+  than two minutes. When it continues, **Resumed at** shows the time and **Home** starts over.
+  A timestamp pasted into **Open video** opens at that time. Live streams and videos from InPrivate,
+  incognito or other private windows are excluded. To forget the positions, right-click the
   local player's home page and choose **Clear viewing history…**.
 
 ## Videos from the browser
@@ -959,10 +961,10 @@ turn on.
 
 ### Switching
 
-Turning the switch on takes the page's pause state, speed, volume and mute. A timestamp, a seek
-in the page or a replay chooses the starting point. Otherwise the desktop player uses the page's
-time once it is at least 30 seconds in. Near the start it continues from its own saved position
-if it has one. An ad's time is ignored. A video that follows keeps
+Turning the switch on takes the page's pause state, speed, volume and mute. The desktop player
+continues from its saved stop. If you followed a timestamp link, sought in the page or chose replay
+on this visit, it takes the page's current time. It also takes that time if it has no saved stop.
+A return to the page still in progress keeps its position. An ad's time is ignored. A video that follows keeps
 the desktop player's volume and mute. Turning it off pauses the desktop player and hands the position, speed and pause
 state back to the browser: YouTube's player resumes as it is, and once it shows the video
 itself again, the video moves to the desktop player's position. If

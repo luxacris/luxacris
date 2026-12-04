@@ -44,12 +44,13 @@ globalThis.LuxAcris = {
         (!url.port || url.port === "443") && (url.hostname === "ytimg.com" || url.hostname.endsWith(".ytimg.com"));
     } catch { return false; }
   },
-  timestamp(value) {
+  timestamp(value, missing=0) {
     const url = new URL(value);
-    const text = url.searchParams.get("t") || url.searchParams.get("start") || "0";
+    const text = url.searchParams.get("t") || url.searchParams.get("start");
+    if(!text) return missing;
     if (/^\d+(\.\d+)?$/.test(text)) return Math.min(604800, Number(text));
     const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(text);
-    return match ? Math.min(604800, Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60 + Number(match[3] || 0)) : 0;
+    return match ? Math.min(604800, Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60 + Number(match[3] || 0)) : missing;
   },
   // The desktop player's position now: its last status plus the time since that status was
   // taken (receivedAt, set by content.js), while it plays. The status comes once a second;

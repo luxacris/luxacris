@@ -340,3 +340,20 @@ def test_youtube_history_contains_only_ids_and_resumable_seconds(library):
     assert not library.youtube_position(video) and library.youtube_position(video.lower()) == 86
     library.record_youtube(video.lower(), 29, 600)
     assert not library.has_entries()
+
+
+@pytest.mark.parametrize('operation', ['finish', 'clear'])
+def test_removing_a_youtube_position_erases_its_bytes(library, operation):
+    import struct
+    video, position = 'Ab3_dE5-gH7', 105.125
+    db = library.path.with_suffix('.youtube.sqlite')
+    assert library.youtube_position(video) == 0 and not db.exists()
+    library.record_youtube(video, position, 600)
+    markers = (video.encode(), struct.pack('>d', position))
+    assert all(marker in db.read_bytes() for marker in markers)
+    if operation == 'clear':
+        library.clear()
+    else:
+        library.record_youtube(video, 598, 600)
+    assert not any(marker in db.read_bytes() for marker in markers)
+    assert not db.with_name(db.name + '-journal').exists()

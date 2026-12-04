@@ -1,15 +1,84 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 The Lux Acris authors
 (() => {
-  if (document.documentElement.dataset.luxacrisInstalled) return;
+  // Listen from the beginning of the visit, before YouTube applies its own starting time.
+  if (LuxAcris.pageStart) return;
+  let gesture=null, picked=null, recovery=null, clock=null;
+  const mainVideo=()=>document.querySelector('#movie_player video.html5-main-video');
+  // YouTube marks the player when it is showing a different timeline.
+  const otherTimeline=()=>!!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
+  const stampKey=href=>JSON.stringify([LuxAcris.videoId(href), LuxAcris.timestamp(href,null)]);
+  try {
+    recovery=sessionStorage.getItem('luxacris-return-stamp');
+    sessionStorage.removeItem('luxacris-return-stamp');
+  } catch {}
+  const newVisit=()=>{gesture=picked=null;};
+  document.addEventListener('yt-navigate-start',newVisit,true);
+  document.addEventListener('yt-navigate-finish',()=>{
+    if(recovery!==stampKey(location.href)) recovery=null;
+  });
+  window.addEventListener('pagehide',newVisit);
+  function seekInput(event) {
+    if(!LuxAcris.trusted(event)) return;
+    gesture=null;
+    const origin=event.composedPath()[0];
+    const video=mainVideo();
+    if(!video || !origin?.closest || otherTimeline())
+      return;
+    const bar=origin.closest('#movie_player .ytp-progress-bar, #movie_player .ytp-progress-bar-container');
+    const play=origin.closest('#movie_player .ytp-play-button') || origin===video;
+    if(event.type==='keydown') {
+      if(event.ctrlKey || event.metaKey || event.altKey || origin.isContentEditable ||
+          origin.closest('input,textarea,select,[role=textbox],[contenteditable=true]')) return;
+      if(!/^(?:[0-9jl]|Home|End|ArrowLeft|ArrowRight)$/i.test(event.key) &&
+          !(video.ended && /^(?:k| |Enter)$/i.test(event.key))) return;
+      if(!bar && origin.closest('[role=slider],button,a[href]') && !play) return;
+    } else if(event.button!==0 || (!bar && !(play && video.ended))) return;
+    gesture={href:location.href,video};
+    if(video.ended && play) picked=location.href;
+  }
+  window.addEventListener('pointerdown',seekInput,true);
+  window.addEventListener('keydown',seekInput,true);
+  document.addEventListener('click',event=>{
+    if(!LuxAcris.trusted(event) || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.altKey || otherTimeline()) return;
+    const link=event.target.closest?.('a[href]');
+    if(link && (!link.target || link.target==='_self') && !link.hasAttribute('download') &&
+        LuxAcris.videoId(link.href)===LuxAcris.videoId(location.href) && LuxAcris.timestamp(link.href,null)!==null)
+      gesture={href:location.href,video:mainVideo()};
+  },true);
+  function timeChanged(event) {
+    if(event.target!==mainVideo() || otherTimeline()) return;
+    clock={video:event.target,href:location.href,seconds:event.target.currentTime};
+    if(event.type==='seeking' && gesture?.href===clock.href && gesture.video===clock.video) {
+      picked=clock.href;
+      gesture=null;
+    }
+  }
+  document.addEventListener('timeupdate',timeChanged,true);
+  document.addEventListener('seeking',timeChanged,true);
+  // A new timestamp may already be in the address while the clock still belongs to the old visit.
+  const pageTime=video=>{
+    if(!video || video.readyState<1) return 0;
+    if(clock?.video===video && clock.href!==location.href && clock.seconds===video.currentTime &&
+        LuxAcris.timestamp(location.href,null)!==null && stampKey(clock.href)!==stampKey(location.href)) return 0;
+    return video.currentTime;
+  };
+  LuxAcris.pageStart=()=>picked===location.href ||
+    (LuxAcris.timestamp(location.href,null)!==null && recovery!==stampKey(location.href));
+  LuxAcris.returnStamp=href=>{
+    try {sessionStorage.setItem('luxacris-return-stamp',stampKey(href));} catch {}
+  };
+  const install=()=>installYoutubePlayer(mainVideo,otherTimeline,pageTime);
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',install,{once:true});
+  else install();
+})();
+
+function installYoutubePlayer(mainVideo,otherTimeline,pageTime) {
   document.documentElement.dataset.luxacrisInstalled = 'true';
   let active=false, busy=false, switching=false, lastVideo=null, lastNotice, settingsShown, state=null, lastPoll=0;
   let restored=false, suppress=false, navigating=false, lastSeen=LuxAcris.videoId(location.href);
-  let pendingReturn=null, soughtVideo=null;
-  document.addEventListener('seeking', event=>{
-    if(!active && !switching && event.target===videos()[0] && !otherTimeline())
-      soughtVideo=LuxAcris.videoId(location.href);
-  },true);
+  let pendingReturn=null;
   // The page's own player may not come back after a long hold: its video never loads, or it stalls
   // at the restored time. Past these limits the way out is the page's own reload, at that time.
   const RESTORE_LIMIT=10000, STALL_LIMIT=10000;
@@ -91,9 +160,6 @@
     return revisions;
   }
   function videos() { return [...document.querySelectorAll("#movie_player video.html5-main-video")]; }
-  // The page's player shows something other than this video (YouTube marks it on the player): its
-  // timeline is not the video's, so its time is never read as the video's or seeked to it.
-  function otherTimeline() { return !!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting'); }
   // While the desktop player plays, the page's video is only paused: never muted, hidden or skipped.
   function hold() {
     if (!suppress || !LuxAcris.videoId(location.href)) return;
@@ -185,6 +251,7 @@
     url.searchParams.set('t',`${position}s`);
     if(playback.paused) try {sessionStorage.setItem('luxacris-paused',playback.video);} catch {}
     render(`The page's video did not play. Reloading the page at ${LuxAcris.clock(position)}…`);
+    LuxAcris.returnStamp(url.href);
     LuxAcris.reload(url.href);
   }
   async function connect(manual) {
@@ -199,7 +266,7 @@
     busy = true;
     switching = true;
     suppress = true;
-    const browserVideo = document.querySelector("video.html5-main-video") || videos()[0];
+    const browserVideo = mainVideo();
     const other = otherTimeline();
     // A finished browser video hands off as YouTube's replay would: from the
     // start and playing, not parked on the final frame.
@@ -208,28 +275,24 @@
     // else the page video's own time once it has one (loaded and moved, even if it failed after),
     // or the watched restore's; else the address's.
     const waited = manual && !ended ? restoring : null;
-    const own = browserVideo && browserVideo.readyState>=1 && browserVideo.currentTime>0 ? browserVideo.currentTime : 0;
+    const own = pageTime(browserVideo);
     const known = own || watched?.position || 0;
     // Within the 7 days the player takes (a long-running live stream's timeline can pass them).
-    const query=new URL(location.href).searchParams;
-    const timestamp=query.has('t') || query.has('start');
-    const sought=manual && !other && soughtVideo===videoId && browserVideo?.readyState>=1;
-    const position = Math.min(604800, Math.max(0, ended ? 0 : waited ? waited.position || 0 : sought ? own :
-      manual && !other && !timestamp ? known : LuxAcris.timestamp(location.href)));
+    const position = Math.min(604800, Math.max(0, ended ? 0 : waited ? waited.position || 0 : manual && !other
+      ? (known || LuxAcris.timestamp(location.href)) : LuxAcris.timestamp(location.href)));
     const speed = manual ? Math.min(4, Math.max(0.25, (waited ? waited.speed : browserVideo?.playbackRate) || 1))
       : (state?.speed || 1);
     const paused = waited ? !!waited.paused : manual && !other && !ended ? !!browserVideo?.paused : false;
     // The switch also carries the page's sound: the main player's volume (as YouTube's slider sets
     // its video's, in the player's scale, as a slider change sends it) and mute; never a preview's.
     // A video that follows keeps the player's own.
-    const mainVideo = videos()[0];
-    const sound = manual && mainVideo
-      ? {volume: LuxAcris.playerVolume(mainVideo.volume), muted: !!mainVideo.muted} : {};
+    const sound = manual && browserVideo
+      ? {volume: LuxAcris.playerVolume(browserVideo.volume), muted: !!browserVideo.muted} : {};
     hold();
     render("Connecting to the desktop player…");
     const language=document.documentElement.lang || navigator.language || 'en';
     const sent=Date.now();
-    const pageStart=!!(ended || waited || watched || sought || timestamp);
+    const pageStart=!!(ended || waited || watched || LuxAcris.pageStart());
     const response = await send({type: "connect", url: location.href, position, speed, paused, language, pageStart, ...sound});
     if(response) response.receivedAt=(sent+Date.now())/2;
     if(operation!==revision || suspended) return;
@@ -438,7 +501,6 @@
       return poll();
     }
     if (!active && (!restored || video !== lastSeen)) render();
-    if(video!==lastSeen && soughtVideo!==video) soughtVideo=null;
     lastSeen = video;
   }
   let timer=setInterval(tick,200);
@@ -479,4 +541,4 @@
   }
   restoreSession();
   render();
-})();
+}

@@ -408,3 +408,27 @@ def test_player_log_scrubs_addresses_and_the_profile_and_rotates(tmp_path, monke
     names = sorted(p.name for p in tmp_path.iterdir())
     assert names == ['rotation.log', 'rotation.log.1', 'rotation.log.2']
     assert all(p.stat().st_size <= 2100 for p in tmp_path.iterdir())
+
+
+@pytest.mark.parametrize('reload', ['quality', 'renderer'])
+@pytest.mark.parametrize('history', ['page', 'off'])
+def test_youtube_position_tracking_follows_a_reload(player, reload, history):
+    from test_browser import elapsed, loaded_youtube
+    w = player
+    video = 'aqz-KE-bpKQ'
+    library = w.youtube_resume.library
+    library.record_youtube(video, 293, 3600)
+    w.browser_bridge.handle({'action': 'open', 'url': URL, 'history': history, 'position': 60})
+    loaded_youtube(w, video)
+    elapsed(w, 104)
+    if reload == 'renderer':
+        w.backend._lines('stderr', LOST)
+        w.app.processEvents()
+        reconnect(w)
+    else:
+        w._quality_changed()
+    assert float(loadfiles(w.sent)[-1][-1]['start']) == 104
+    loaded_youtube(w, video)
+    elapsed(w, 196)
+    w.close()
+    assert library.youtube_position(video) == (293 if history == 'off' else 196)

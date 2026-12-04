@@ -198,7 +198,7 @@ class BrowserBridge(QObject):
 
     def _source_video(self):
         try:
-            return youtube_id(self.window.source)
+            return youtube_id(self.window.source, direct=True)
         except ValueError:
             return None
 
@@ -330,9 +330,6 @@ class BrowserBridge(QObject):
                 if self.window.stopped_after_loss:
                     raise ValueError(self.window.stopped_message())
                 raise ValueError(self.last_error or "The video renderer is not running. Restart the desktop player.")
-            if message['history'] == 'off':
-                from .player_log import hide
-                hide([message['video']])    # private ids in mpv's and yt-dlp's messages, including late lines
             self.window.account_language = message['language']
             if message['mode'] == 'attached':
                 self.overlay.attach()
@@ -347,13 +344,13 @@ class BrowserBridge(QObject):
                           f"{message['mode']}, {'paused' if message['paused'] else 'playing'}")
             self.last_error = ""
             self.signin_error = self.window.set_signin(message.pop("cookies"))
+            message["position"] = self.window.youtube_resume.open(message["url"], message["position"], message["history"])
             self.opening = message
             self.window.forget_resume()
             self._sound(message)
             # During a renderer restart the old mpv may still be connected, but it is about to be
             # replaced: the open waits for the new one's ready(), like a first start.
             if not self.window.backend.connected or self.window.restart_pending:
-                self.window.youtube_resume.stop()
                 self.pending_open = message
                 self.window.source = message["url"]
                 self.window.position = message["position"]
@@ -487,7 +484,7 @@ class BrowserBridge(QObject):
         w = self.window
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
-        w.open_source(start_position=message["position"], start_paused=message["paused"], history=message["history"])
+        w.open_source(start_position=message["position"], start_paused=message["paused"], from_page=True)
         if self.overlay.mode == 'attached':
             return
         if w.isMinimized():

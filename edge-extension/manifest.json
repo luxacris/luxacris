@@ -51,7 +51,7 @@
         "overlay.js",
         "content.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_start"
     }
   ],
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuV2ItQ2fcpoItor1jYaQSflgW25DTkIOjbdXpdQcRTtkupROA1X5kBDV2qQ4MaL/oC1Q9riU+neuzDY2STOgxUl0QZKGmSXoMPn7PRjKXp2eWa/MeDa5LGBA2yK9SayDyBNZC6fmYEjtMfvcquD9OhI9XKVpJ/dYlmesRDg78DVPA6l7tOKE2Q2rcPdnNil3Q2E2yFFj8G6JF+rzXE1AaC4lvnzLzk6aOYPNG3g6WM4GyLd6UBHxlW2txqzsh6Tcv9naVWcGzTUJuSJVdzUYVuhiH/z685g2pEEZDTx7R3wPKOPjmXKkKvtrR7fkSCjn5pGZxg3lInGgs02wPmigHwIDAQAB",

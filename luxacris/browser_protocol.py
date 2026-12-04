@@ -18,18 +18,26 @@ MAX_MESSAGE = 64 * 1024
 SERVER_NAME = local_pipes.pipe_name("browser", ROOT)  # this user, this session, this install
 
 
-def youtube_id(url):
+def youtube_id(url, *, direct=False):
+    """The video's case-sensitive ID. Direct player opens also accept YouTube's music and embed URLs."""
     if not isinstance(url, str) or len(url) > 2048:
         raise ValueError("A YouTube video URL is required.")
     parts = urlsplit(url)
-    if parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443):
+    if not direct and (parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443)):
         raise ValueError("Only HTTPS YouTube video URLs are accepted.")
-    if parts.hostname == "youtu.be":
+    host = parts.hostname or ''
+    youtube = host in ("youtube.com", "www.youtube.com", "m.youtube.com")
+    if direct:
+        youtube = (host == "youtube.com" or host.endswith(".youtube.com") or host == "youtube-nocookie.com"
+                   or host.endswith(".youtube-nocookie.com"))
+    if parts.scheme not in ("http", "https"):
+        raise ValueError("A YouTube video URL is required.")
+    if host == "youtu.be":
         video = parts.path.strip("/")
-    elif parts.hostname in ("youtube.com", "www.youtube.com", "m.youtube.com"):
-        if parts.path == "/watch":
+    elif youtube:
+        if parts.path == "/watch" or direct and parts.path == "/watch_popup":
             video = parse_qs(parts.query).get("v", [""])[0]
-        elif parts.path.startswith(("/shorts/", "/live/")):
+        elif parts.path.startswith(("/shorts/", "/live/")) or direct and parts.path.startswith(("/embed/", "/v/", "/e/")):
             video = parts.path.split("/")[2]
         else:
             video = ""

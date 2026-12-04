@@ -810,6 +810,7 @@ test('handoff of a finished browser video replays from the start instead of the 
   p.el('connect').click();await settle();
   const open=p.calls.find(m=>m.type==='connect');
   assert.equal(open.position,0);
+  assert.equal(open.pageStart,true);
   assert.equal(open.paused,false);
   p.dom.window.close();
 });
@@ -954,6 +955,7 @@ test("the switch takes the page video's own time once it has one, else the resto
     p.video.currentTime=73.6;
     p.el('connect').click();await settle();
     assert.equal(connected(p),73.6);
+    assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).pageStart,true);
     p.dom.window.close();
   }
   // It played on from the restore, then failed: its own time.
@@ -977,6 +979,7 @@ test("the switch takes the page video's own time once it has one, else the resto
     p.video.currentTime=12;r.later(200);await p.tick();
     p.el('connect').click();await settle();
     assert.equal(connected(p),73);
+    assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).pageStart,true);
     p.dom.window.close();
   }
   // Back on that video later from a link, the switch on before its video loads: the link's time.
@@ -5398,16 +5401,77 @@ test('only a normal tab can ask the desktop player to remember a video',async()=
   }
 });
 
-test('a timestamp or page seek near the start overrides a saved position',async()=>{
-  for(const [url,sought,expected,time] of [[URL_A,false,false,2],[URL_A,true,true,2],
-    [URL_A+'&t=0',false,true,0],[URL_A+'&t=1m',false,true,60]]) {
-    const p=page(url);await settle();
-    p.video.currentTime=2;
-    if(sought) p.video.dispatchEvent(new p.w.Event('seeking'));
+test('the page hands over its current time and only a viewer seek claims that time',async()=>{
+  assert.equal(JSON.parse(read('manifest.json')).content_scripts.find(entry=>entry.js.includes('content.js')).run_at,
+    'document_start');
+  for(const kind of ['ordinary','page seek','timeline','keyboard','script input','other element','ad','ad before','ad after','next visit']) {
+    const p=page();
+    const d=p.w.document, bar=d.querySelector('.ytp-progress-bar'), player=d.querySelector('#movie_player');
+    if(kind==='ad' || kind==='ad before') player.classList.add('ad-showing');
+    if(kind==='keyboard') d.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'l',bubbles:true}));
+    else if(!['ordinary','page seek'].includes(kind)) {
+      const press=new p.w.MouseEvent('pointerdown',{button:0,bubbles:true});
+      bar.dispatchEvent(kind==='script input' ? p.fromPage(press) : press);
+    }
+    if(kind==='ad before') player.classList.remove('ad-showing');
+    if(kind==='ad after') player.classList.add('ad-showing');
+    const target=kind==='other element' ? player.appendChild(d.createElement('video')) : p.video;
+    p.video.currentTime=120;
+    if(kind!=='ordinary') target.dispatchEvent(new p.w.Event('seeking'));
+    if(kind==='ad after') player.classList.remove('ad-showing');
+    if(kind==='next visit') {
+      d.dispatchEvent(new p.w.Event('yt-navigate-start'));
+      d.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+    }
+    await settle();  // the input above can happen before the controls are installed
     p.el('connect').click();await settle();
     const open=p.calls.find(m=>m.type==='connect');
-    assert.equal(open.pageStart,expected);
-    assert.equal(open.position,time);
+    assert.deepEqual([open.position,open.pageStart],[kind==='ad' ? 0 : 120,['timeline','keyboard'].includes(kind)],kind);
     p.dom.window.close();
   }
+});
+
+test('a timestamp link keeps the page time after it plays on',async()=>{
+  for(const [stamp,own] of [['120s',900],['0',15]]) {
+    const p=page(URL_A+'&t='+stamp);await settle();p.video.currentTime=own;
+    p.el('connect').click();await settle();
+    const open=p.calls.find(m=>m.type==='connect');
+    assert.deepEqual([open.position,open.pageStart],[own,true]);
+    p.dom.window.close();
+  }
+});
+
+test('the timestamp from stall recovery is not a viewer pick',async()=>{
+  const r=restoring(), {p,reloads}=r;await settle();await r.closeAt();
+  r.later(11000);await p.tick();
+  const marker=p.w.sessionStorage.getItem('luxacris-return-stamp');
+  assert.ok(marker);p.dom.window.close();
+  const q=page(reloads[0],{before:w=>w.sessionStorage.setItem('luxacris-return-stamp',marker)});
+  await settle();q.video.currentTime=180;
+  q.el('connect').click();await settle();
+  const open=q.calls.find(m=>m.type==='connect');
+  assert.deepEqual([open.position,open.pageStart],[180,false]);
+  assert.equal(q.w.sessionStorage.getItem('luxacris-return-stamp'),null);
+  q.dom.window.close();
+});
+
+test('a clock still at the previous seek does not overwrite a newly followed timestamp',async()=>{
+  const p=page();await settle();
+  p.video.currentTime=14;p.video.dispatchEvent(new p.w.Event('seeking'));
+  p.w.history.pushState({},'',URL_A+'&t=90');
+  p.el('connect').click();await settle();
+  const open=p.calls.find(m=>m.type==='connect');
+  assert.deepEqual([open.position,open.pageStart],[90,true]);
+  p.dom.window.close();
+});
+
+test('a timestamp clicked in the same page can seek without changing the address',async()=>{
+  const p=page();await settle();
+  const link=p.w.document.body.appendChild(p.w.document.createElement('a'));
+  link.href=URL_A+'&t=37';link.onclick=event=>event.preventDefault();
+  link.click();p.video.currentTime=37;p.video.dispatchEvent(new p.w.Event('seeking'));
+  p.video.currentTime=42;p.el('connect').click();await settle();
+  const open=p.calls.find(m=>m.type==='connect');
+  assert.deepEqual([open.position,open.pageStart],[42,true]);
+  p.dom.window.close();
 });
