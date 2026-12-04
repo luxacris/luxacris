@@ -5,14 +5,15 @@ Always on top, the window size presets, keeping the display awake and dark title
 win_window.SYSTEM is the conftest's recorder: nothing here puts a window on top, keeps
 the display awake or moves a window onto the screen."""
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QScreen, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QPushButton, QWidget
 
 from conftest import background_window
 from luxacris import backend, local_app, local_features, local_speed, win_window
 from test_local_player import load, make_window, media, no_display_probe, qapp  # noqa: F401
+from test_player_layout import AnySize
 
 K, M = Qt.Key, Qt.KeyboardModifier
 
@@ -204,8 +205,14 @@ def test_always_on_top_is_remembered_and_never_real(tmp_path, monkeypatch, keep_
 
 
 def test_window_size_presets_size_the_picture_and_stay_off_screen(tmp_path, monkeypatch, media):
+    """On a stand-in screen whose work area is 1000 × 500, wider than 16:9 so that its height caps a 16:9
+    picture, and with Windows' own limit at the desktop's size lifted (AnySize): the same on every desktop."""
     folder, files = media
+    area = QRect(0, 0, 1000, 500)
+    monkeypatch.setattr(QScreen, 'availableGeometry', lambda screen: area)
     window, fake = make_window(tmp_path, monkeypatch)
+    lift = AnySize()
+    qapp().installNativeEventFilter(lift)
     try:
         window.show()
         QTest.qWait(20)
@@ -215,29 +222,31 @@ def test_window_size_presets_size_the_picture_and_stay_off_screen(tmp_path, monk
         press(window, K.Key_1, M.AltModifier)
         assert osd(fake)[-1] == 'Window size: open a video first'
         ratio = window.devicePixelRatioF()
-        width, height = round(1200 * ratio), round(675 * ratio)     # 1200 × 675 at any scaling
+        width, height = round(704 * ratio), round(396 * ratio)     # 704 × 396 at any scaling
         window.video_params = {'w': width, 'h': height, 'dw': width, 'dh': height}
         press(window, K.Key_1, M.AltModifier)
         QTest.qWait(20)
-        assert abs(window.video.width() - 1200) <= 1 and abs(window.video.height() - 675) <= 1
+        assert abs(window.video.width() - 704) <= 1 and abs(window.video.height() - 396) <= 1
         assert window.frameGeometry().right() < 0       # an off-screen window stays off the screen
         assert osd(fake)[-1] == 'Window size 100 %'
-        window.size_window(0.5)            # 600 × 338: below the window's minimum, which is said
+        window.size_window(0.5)            # 352 × 198: below the window's minimum, which is said
         QTest.qWait(20)
-        assert window.video.width() < 1200 and window.minimumHeight() <= window.height() <= window.minimumHeight() + 1
+        assert window.video.width() < 704 and window.minimumHeight() <= window.height() <= window.minimumHeight() + 1
         assert osd(fake)[-1].endswith('(the window is not made smaller than this)')
-        # Larger than the screen: as large as the work area allows, said.
+        # Larger than the screen: as large as the work area allows, said; its height caps the picture.
         window.video_params = {'w': 3840, 'h': 2160, 'dw': 3840, 'dh': 2160}
         window.size_window(2.0)
         QTest.qWait(20)
-        available = window.screen().availableGeometry()
-        assert window.frameGeometry().width() <= available.width() + 1
+        frame = window.frameGeometry()
+        assert frame.width() < area.width() and abs(frame.height() - area.height()) <= 1, frame
         assert 'is larger than the screen' in osd(fake)[-1]
         window.size_window(None)
         assert osd(fake)[-1].startswith('Window size: fits the screen (')
+        assert window.frameGeometry().size() == frame.size()
         assert abs(window.video.width() / window.video.height() - 16 / 9) < 0.01
         assert window.frameGeometry().right() < 0
     finally:
+        qapp().removeNativeEventFilter(lift)
         window.close()
 
 

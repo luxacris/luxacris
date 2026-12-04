@@ -14,7 +14,7 @@ from luxacris import design_tokens as T
 from luxacris import local_ui
 from luxacris.player_ui import FoldCue, MenuRow, picture_rows
 from test_local_player import AUDIO, CHAPTERS, load, make_window, media, no_display_probe, qapp  # noqa: F401
-from test_player_layout import place
+from test_player_layout import any_size, place  # noqa: F401  (any_size: place() sizes past a small screen)
 
 
 def rows(menu):

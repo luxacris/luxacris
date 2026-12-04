@@ -129,10 +129,11 @@ def test_chromas_note_gives_the_savings_its_page_measured():
 
 def test_costs_are_read_per_plugin_from_the_pass_names():
     cost = qt.costs(passes(dbl=2.0, ry=1.0, rc=0.5, rest=3.0, mma=' mma'))
-    assert cost._replace(passes=()) == pytest.approx(qt.Costs(6.5, 2.0, 1.5, 0.5))
+    # passes=None on both sides in this file: pytest.approx compares the times and takes no tuple inside
+    assert cost._replace(passes=None) == pytest.approx(qt.Costs(6.5, 2.0, 1.5, 0.5, passes=None))
     assert qt.costs({'fresh': [{'desc': 'x', 'avg': 2 ** 56}]}) is None      # a D3D11 timer not answered yet
     assert qt.costs(None) is None and qt.costs({'fresh': []}) is None
-    assert qt.costs(passes(dbl=2.0, best=0.4, rest=3.0))._replace(passes=()) == pytest.approx(qt.Costs(5.4, 2.0, chroma=0.4))
+    assert qt.costs(passes(dbl=2.0, best=0.4, rest=3.0))._replace(passes=None) == pytest.approx(qt.Costs(5.4, 2.0, chroma=0.4, passes=None))
 
 
 def test_restores_chroma_passes_are_named_in_its_form_after_the_dolby_vision_layer_too(tmp_path):
@@ -156,9 +157,9 @@ def test_a_reading_takes_only_the_samples_rendered_since_the_change():
     # mpv keeps a pass's 256 samples when what it runs changes: the old chain's are first
     reply = {'fresh': [{'desc': 'DBL L0', 'avg': 5.5e6, 'samples': [9e6] * 6 + [2e6] * 10},
                        {'desc': 'color decoding', 'avg': 1e6, 'samples': [1e6] * 16}]}
-    assert qt.costs(reply, newest=10)._replace(passes=()) == pytest.approx(qt.Costs(3.0, 2.0))
+    assert qt.costs(reply, newest=10)._replace(passes=None) == pytest.approx(qt.Costs(3.0, 2.0, passes=None))
     assert qt.costs(reply, newest=qt.MIN_SAMPLES - 1) is None          # too few since the change: no reading
-    assert qt.costs(reply)._replace(passes=()) == pytest.approx(qt.Costs(6.5, 5.5))      # no change known: mpv's averages
+    assert qt.costs(reply)._replace(passes=None) == pytest.approx(qt.Costs(6.5, 5.5, passes=None))      # no change known: mpv's averages
     assert qt.near(qt.Costs(9.0), 8.0) and not qt.near(qt.Costs(9.7), 8.0) and not qt.near(qt.Costs(7.9), 8.0)
 
 
@@ -864,11 +865,11 @@ def test_a_whole_chain_entry_with_only_some_stages_loads(tmp_path):
     path.write_text(json.dumps({'version': qt.VERSION, 'gpu': [list(GPU[0])], 'entries': {'k': old}}),
                     encoding='utf-8')
     cache = qt.Cache(path, GPU)
-    assert cache.get('k') == pytest.approx(qt.Costs(10.1, 7.0, 0.5, 0.25)) and not cache.invalidated
+    assert cache.get('k') == qt.Costs(10.1, 7.0, 0.5, 0.25) and not cache.invalidated
     cache.put('s', qt.Costs(9.0), 'stepped', ('stream',))                         # a new entry beside the old one
     entries = json.loads(path.read_text(encoding='utf-8'))['entries']
     assert 'stepped' not in entries['k'] and entries['s']['stepped'] == ['stream']
-    assert qt.Cache(path, GPU).get('k') == pytest.approx(qt.Costs(10.1, 7.0, 0.5, 0.25))
+    assert qt.Cache(path, GPU).get('k') == qt.Costs(10.1, 7.0, 0.5, 0.25)
 
 
 def test_the_cache_path_moves_with_the_variable(tmp_path, monkeypatch):
@@ -1637,7 +1638,7 @@ def test_a_measured_chain_is_cached_and_decides_before_the_first_frame(player):
     read(player, slow)
     read(player, slow)
     assert player.tier_steps == ('double',)
-    assert qt.cache().get(key)._replace(passes=()) == pytest.approx(qt.Costs(10.1, 7.0, 0.5, 0.25))
+    assert qt.cache().get(key)._replace(passes=None) == pytest.approx(qt.Costs(10.1, 7.0, 0.5, 0.25, passes=None))
     # a later file of the same chain: the costs measured before decide at once, before any reading
     player._event({'event': 'start-file'})
     play(player)
@@ -2113,7 +2114,7 @@ def test_spline36_takes_chromas_place_when_it_is_enough_and_says_so(player):
     assert 'Chroma upscaling: 4:2:0 → 4:4:4 · Spline36 · Chroma off: too slow on this GPU' in player.processing_lines()
     assert 'Player: Chroma off: too slow on this GPU; Spline36 scales the chroma' in player.notes
     assert any(n.startswith('Player: Fit to this GPU: Spline36 in place of Chroma (measured: ') for n in player.notes)
-    assert qt.cache().get(key)._replace(passes=()) == pytest.approx(qt.Costs(8.6, 3.0, 1.0, 0.4, chroma=1.5))
+    assert qt.cache().get(key)._replace(passes=None) == pytest.approx(qt.Costs(8.6, 3.0, 1.0, 0.4, chroma=1.5, passes=None))
     # a larger overrun of the same chain, cached: decided before the first frame of the next file
     qt.cache().put(key, qt.Costs(10.5, 3.0, 1.0, 0.4, chroma=9.0))
     player._event({'event': 'start-file'})
@@ -2672,7 +2673,7 @@ def test_mitchell_takes_downscales_place_last():
     assert qt.MITCHELL_SHARE == 0.80
     down = Scaling((3840, 2160), (2560, 1440))
     cost = qt.costs(passes(ry=0.5, rc=0.2, down=1.0, rest=7.5))
-    assert cost._replace(passes=()) == pytest.approx(qt.Costs(9.2, 0.0, 0.7, 0.2, downscale=1.0))
+    assert cost._replace(passes=None) == pytest.approx(qt.Costs(9.2, 0.0, 0.7, 0.2, downscale=1.0, passes=None))
     assert qt.saving('downscale', cost, down) == pytest.approx(0.2)
     assert qt.decide(cost, 1000 / 120, down).steps == ('restore_chroma', 'restore', 'downscale')
     assert qt.decide(cost._replace(frame=8.8), 1000 / 120, down).steps == ('restore_chroma', 'restore')
@@ -2737,7 +2738,7 @@ def test_steps_for_a_faster_speed_are_undone_at_a_slower_one_and_not_cached(play
     assert player.tier_steps == () and 'double' in player.active_shaders
     assert any('Upscale in place of Double undone (the frame may take 16.7 ms now)' in n for n in player.notes)
     read(player, slow)
-    assert player.tier_steps == () and qt.cache().get(key)._replace(passes=()) == pytest.approx(qt.Costs(10.1, 7.0, 0.5, 0.25))
+    assert player.tier_steps == () and qt.cache().get(key)._replace(passes=None) == pytest.approx(qt.Costs(10.1, 7.0, 0.5, 0.25, passes=None))
     # cached at 1x, the costs decide at once when the speed rises again, and the step goes when it falls
     player.speed.setValue(2.0)
     player._tier_rate_changed()
@@ -2952,7 +2953,7 @@ def test_double_max_steps_to_double_movie_and_says_so(player):
     read(player, slow)
     read(player, slow)
     assert player.tier_steps == ('max',) and player.doubler_model == 'clean' and player._tier_key == key
-    assert qt.cache().get(key)._replace(passes=()) == pytest.approx(qt.Costs(12.5, 12.0))       # the estimate is never written
+    assert qt.cache().get(key)._replace(passes=None) == pytest.approx(qt.Costs(12.5, 12.0, passes=None))       # the estimate is never written
     values = player.picture_values()
     assert values['rescale'] == 'On · Double (Double Movie in place of Double Max)'
     assert values['gpuFit'] == 'Auto · 1 step down'
@@ -3038,7 +3039,7 @@ def test_on_vulkan_mitchell_saves_nothing_measurable_and_is_not_a_step(player):
     read(player, slow)
     read(player, slow)
     assert player.tier_steps == () and player.tier_drops and 'downscale' in player.active_shaders
-    assert qt.cache().get(key)._replace(passes=()) == pytest.approx(cost)          # without the estimate
+    assert qt.cache().get(key)._replace(passes=None) == pytest.approx(cost._replace(passes=None))          # without the estimate
 
 
 # ---------------------------------------------------------------- Double Stream as a step
@@ -3097,7 +3098,7 @@ def test_double_stream_takes_double_movies_place_before_upscale_and_says_so(play
     read(player, slow)
     assert player.tier_steps == ('stream',) and player._tier_key == key and not player.tier_cached
     assert player.doubler_model == 'streamed' and {'double', 'rca'} <= player.active_shaders
-    assert qt.cache().get(key)._replace(passes=()) == pytest.approx(qt.Costs(10.1, 7.0, 0.5, 0.25))     # without the estimate
+    assert qt.cache().get(key)._replace(passes=None) == pytest.approx(qt.Costs(10.1, 7.0, 0.5, 0.25, passes=None))     # without the estimate
     values = player.picture_values()
     assert values['rescale'] == 'On · Double (Double Stream in place of Double Movie)'
     assert values['artifacts'] == 'Restore · compressed · luma by Double Stream'
@@ -8346,8 +8347,8 @@ def test_auto_takes_double_max_where_the_frame_has_room_and_says_so(player):
     assert player.tier_up and player.doubler_model == 'max'
     assert player.gpu_fit_line() == 'Double Max in place of Double Movie · 13.5 of 41.7 ms per frame at 24 fps'
     # each chain has its own entry: the chain's is Double Movie's reading, never Double Max's
-    assert qt.cache().get(key)._replace(passes=()) == pytest.approx(qt.Costs(4.5, 3.0))
-    assert qt.cache().get(up)._replace(passes=()) == pytest.approx(qt.Costs(13.5, 12.0))
+    assert qt.cache().get(key)._replace(passes=None) == pytest.approx(qt.Costs(4.5, 3.0, passes=None))
+    assert qt.cache().get(up)._replace(passes=None) == pytest.approx(qt.Costs(13.5, 12.0, passes=None))
     entry = qt.cache().entries[up]
     assert entry['stepped'] == ['up'] and 'Double Max in place of Double Movie' in entry['what']
     # the next file: the cache decides before the first frame
@@ -8382,7 +8383,7 @@ def test_double_max_needs_two_slow_readings_of_the_same_picture_to_go_back(playe
     play_vulkan(player)
     step_up(player)
     assert player.doubler_model == 'max'
-    slow = passes(dbl=45, rest=1.5, mma=' mma')
+    slow = passes(dbl=35, rest=1.5, mma=' mma')        # 36.5 ms of 41.7: within the budget, without room
     read(player, slow)
     assert player._tier_up_misses == 1
     key = player._tier_up_key
@@ -8418,8 +8419,8 @@ def test_a_step_up_whose_readings_leave_no_room_goes_back_and_steps_nothing_down
                for n in player.notes), player.notes[-2:]
     assert player.picture_values()['rescale'] == 'On · Double'
     assert player.picture_values()['gpuFit'] == 'Auto · measuring…'      # Double Movie's chain is read again
-    assert qt.cache().get(key)._replace(passes=()) == pytest.approx(qt.Costs(4.5, 3.0))
-    assert qt.cache().get(up)._replace(passes=()) == pytest.approx(qt.Costs(46.5, 45.0))
+    assert qt.cache().get(key)._replace(passes=None) == pytest.approx(qt.Costs(4.5, 3.0, passes=None))
+    assert qt.cache().get(up)._replace(passes=None) == pytest.approx(qt.Costs(46.5, 45.0, passes=None))
     step_up(player)
     step_up(player)
     assert not player.tier_up and player.doubler_model == 'clean'        # not again in this file

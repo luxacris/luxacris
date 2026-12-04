@@ -326,7 +326,6 @@ def test_launcher_icons_render_offscreen(tmp_path):
     from PySide6.QtGui import QColor, QImage
     from PySide6.QtWidgets import QApplication
     from scripts import app_icon
-    # Created the way the other tests do, so the icons never pick the platform.
     app = QApplication.instance() or QApplication([])
     before = len(app.topLevelWidgets())
     icons = app_icon.write_icons(tmp_path / 'icons')

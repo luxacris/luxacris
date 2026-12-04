@@ -26,17 +26,20 @@ jobs:
       # No second Python with numpy, scipy or torch: the tests that need one skip.
       LUXACRIS_TORCH_PY: none
       PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      # pip and every package it installs, the isolated builds' too, at the file's version (docs/dev/testing.md,
+      # "Continuous integration")
+      PIP_CONSTRAINT: .github/constraints.txt
+      PIP_BUILD_CONSTRAINT: .github/constraints.txt
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0              # the secrets guard reads every commit (--history)
           persist-credentials: false
 
+      # No pip cache: pip would install a wheel it built under earlier build pins.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: pyproject.toml
+          python-version: '3.12.10'     # the installer's (scripts/build_installer.py)
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -44,6 +47,10 @@ jobs:
           cache: npm
 
       # One command a step: a PowerShell step reports only its last command's exit code.
+      # The file's pip, not the runner image's, installs the rest.
+      - name: Install pip
+        run: python -m pip install pip
+
       - name: Install the Python packages
         id: pip
         run: python -m pip install -e ".[dev]"

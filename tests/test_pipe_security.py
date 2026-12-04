@@ -36,10 +36,12 @@ def unique(kind):
     return f'luxacris-{kind}-test-{uuid.uuid4().hex[:12]}'
 
 
-# Run at low integrity, without a window: it creates the pipe with the default security (one
-# more instance when the name exists), waits for one client and exits with 1000 + the number of bytes
-# it was sent (2000 + the error when it could not create the pipe). Any other exit code is a launch
-# that failed (LowIntegrity.outcome).
+# Run at low integrity, without a window: it creates the pipe owned by this user (argv[2]: as any
+# program of this user can; the default owner of an administrator's elevated programs is the
+# Administrators group) with its token's default access list (one more instance when the name exists),
+# waits for one client and exits with 1000 + the number of bytes
+# it was sent (2000 + the error when it could not create the pipe, 3000 when its owner text did not
+# convert). Any other exit code is a launch that failed (LowIntegrity.outcome).
 SQUATTER = r'''
 import ctypes, sys
 from ctypes import wintypes as W
@@ -48,7 +50,16 @@ k.CreateNamedPipeW.restype = W.HANDLE
 k.CreateNamedPipeW.argtypes = [W.LPCWSTR] + [W.DWORD] * 6 + [ctypes.c_void_p]
 k.ConnectNamedPipe.argtypes = [W.HANDLE, ctypes.c_void_p]
 k.ReadFile.argtypes = [W.HANDLE, ctypes.c_void_p, W.DWORD, ctypes.POINTER(W.DWORD), ctypes.c_void_p]
-h = k.CreateNamedPipeW("\\\\.\\pipe\\" + sys.argv[1], 3, 0, 255, 0, 0, 0, None)
+a = ctypes.WinDLL("advapi32")
+a.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [W.LPCWSTR, W.DWORD, ctypes.c_void_p,
+                                                                   ctypes.c_void_p]
+class Attributes(ctypes.Structure):
+    _fields_ = [("nLength", W.DWORD), ("lpSecurityDescriptor", ctypes.c_void_p), ("bInheritHandle", W.BOOL)]
+descriptor = ctypes.c_void_p()
+if not a.ConvertStringSecurityDescriptorToSecurityDescriptorW("O:" + sys.argv[2], 1, ctypes.byref(descriptor), None):
+    sys.exit(3000)
+attributes = Attributes(ctypes.sizeof(Attributes), descriptor, False)
+h = k.CreateNamedPipeW("\\\\.\\pipe\\" + sys.argv[1], 3, 0, 255, 0, 0, 0, ctypes.byref(attributes))
 if h in (None, 0, ctypes.c_void_p(-1).value):
     sys.exit(2000 + min(ctypes.get_last_error(), 999))
 k.ConnectNamedPipe(h, None)
@@ -96,6 +107,8 @@ a.GetSecurityInfo.argtypes = [W.HANDLE, ctypes.c_int, W.DWORD, ctypes.c_void_p, 
 a.GetSecurityInfo.restype = W.DWORD
 a.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
     ctypes.c_void_p, W.DWORD, W.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+a.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [W.LPCWSTR, W.DWORD, ctypes.POINTER(ctypes.c_void_p),
+                                                                   ctypes.c_void_p]
 
 
 class LowIntegrity:
@@ -115,7 +128,7 @@ class LowIntegrity:
         script = tmp_path / 'squatter.py'
         script.write_text(SQUATTER, encoding='utf-8')
         python = getattr(sys, '_base_executable', sys.executable)
-        command = ctypes.create_unicode_buffer(f'"{python}" -I "{script}" {name}')
+        command = ctypes.create_unicode_buffer(f'"{python}" -I "{script}" {name} {local_pipes.identity()[0]}')
         info, self.process = StartupInfo(), ProcessInformation()
         info.cb = ctypes.sizeof(info)
         try:
@@ -156,7 +169,7 @@ class LowIntegrity:
         if 2000 <= code < 3000:
             return 'error', code - 2000
         raise AssertionError(f'the low-integrity squatter did not run: exit code {code} '
-                             '(its launch failed; the pipe was not tried)')
+                             '(3000: its owner text did not convert; else its launch failed; the pipe was not tried)')
 
     def close(self):
         if self.exit_code(0) is None:
@@ -207,16 +220,20 @@ def test_a_low_integrity_process_cannot_add_an_instance_to_a_held_name(tmp_path)
 
 
 def security_text(handle):
-    """Owner, access list and label of the pipe behind a client handle; this user reads `me`."""
+    """Owner, access list and label of the pipe behind a client handle; this user reads `me`, as Windows
+    writes it: by its SID, or by an alias (the built-in Administrator is LA)."""
     parts = 0x1 | 0x4 | 0x10   # OWNER_, DACL_, LABEL_SECURITY_INFORMATION
-    descriptor, text = ctypes.c_void_p(), ctypes.c_void_p()
+    descriptor, text, mine, me = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
     assert not a.GetSecurityInfo(handle, 6, parts, None, None, None, None, ctypes.byref(descriptor))
     try:
         assert a.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, parts, ctypes.byref(text), None)
-        return ctypes.wstring_at(text.value).replace(local_pipes.identity()[0], 'me')
+        assert a.ConvertStringSecurityDescriptorToSecurityDescriptorW('O:' + local_pipes.identity()[0], 1,
+                                                                      ctypes.byref(mine), None)
+        assert a.ConvertSecurityDescriptorToStringSecurityDescriptorW(mine, 1, 0x1, ctypes.byref(me), None)
+        return ctypes.wstring_at(text.value).replace(ctypes.wstring_at(me.value)[2:], 'me')   # after 'O:'
     finally:
-        k.LocalFree(text)
-        k.LocalFree(descriptor)
+        for memory in (me, mine, text, descriptor):
+            k.LocalFree(memory)
 
 
 def test_the_pipe_is_this_users_alone_and_closed_to_lower_integrity():
