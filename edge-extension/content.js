@@ -14,13 +14,15 @@
   // is paused again.
   let pauseOnce=null;
   try {pauseOnce=sessionStorage.getItem('luxacris-paused');sessionStorage.removeItem('luxacris-paused');} catch {}
-  let revision=0, controlRevision=0, suspended=false;
+  let revision=0, controlRevision=0, suspended=false, signinRequest=null;
   let preferredMode=LuxAcris.defaultMode(), overlayBusy=false, lastOverlay=0;
   let overlayQueued=false, overlayForce=false, overlayScheduled=false, lastFrame='';
   const OVERLAY_HEARTBEAT=1000;
   const overlay=LuxAcrisOverlay();
   const held=new Map();
-  const ui=LuxAcrisControls({getState:()=>({active,busy,switching,state,mode:state?.mode || preferredMode}),connect,disconnect,control});
+  const ui=LuxAcrisControls({getState:()=>({active,busy,switching,
+    state:navigating || switching || state?.video!==LuxAcris.videoId(location.href) ? null : state,
+    signinPending:signinRequest===revision,mode:state?.mode || preferredMode}),connect,disconnect,control});
   // Who wrote the note last: a return writes its later lines (say) only while the note is still its own; any
   // other message, the page navigating or leaving ends that.
   let noteOwner=null;
@@ -219,7 +221,8 @@
     } else {
       active = false;
       release("previous");
-      render(response?.error || "Connection failed.");
+      state={video:videoId,error:response?.error || "Connection failed."};
+      render(state.error);
     }
   }
   async function poll() {
@@ -269,12 +272,16 @@
       if(response?.ok) {preferredMode=value;if(state) state.mode=value;render();}
       return;
     }
-    if (!active || switching || state?.video!==video || (type!=='mode' && (!state.loaded || state.loading))) return;
+    if (!active || switching || state?.video!==video || (!['mode','signin'].includes(type) && (!state.loaded || state.loading))) return;
+    if(type==='signin') {
+      if(signinRequest===revision) return;
+      signinRequest=revision;
+    }
     const operation=revision, change=++controlRevision;
     // An HDR output change and a forwarded key ('display', 'key') have no optimistic view: the
     // reply says what they did.
-    const optimistic=!['display','key','preset','page'].includes(type);
-    const property=({pause:'paused',seek:'position',mute:'muted',signin:'signedIn'})[type] || type;
+    const optimistic=!['display','key','preset','page','signin'].includes(type);
+    const property=({pause:'paused',seek:'position',mute:'muted'})[type] || type;
     const previous=state[property];
     // The clock continues from where it shows now (LuxAcris.livePosition), not from the last status.
     if(['pause','seek','speed'].includes(type)) {state.position=LuxAcris.livePosition(state);state.receivedAt=Date.now();}
@@ -284,8 +291,14 @@
     render();
     // The reply leaves out the metadata and menu the page holds: a held key's repeats stay light.
     const response = await send({type, video, value, ...revisionsHeld()});
+    if(type==='signin' && signinRequest===operation) signinRequest=null;
     if(operation!==revision || video!==LuxAcris.videoId(location.href) || suspended) return;
-    if (!response?.ok) {
+    if(type==='signin') {
+      if(typeof response?.signedIn==='boolean') state.signedIn=response.signedIn;
+      state.signinIssue=response?.signinIssue ?? (response?.ok ? null :
+        {value:'Request failed',tip:response?.error || "Player disconnected."});
+      render();
+    } else if (!response?.ok) {
       if(change===controlRevision && optimistic) state[property]=previous;
       render(response?.error || "Player disconnected.");
     } else if(!optimistic) {
@@ -364,8 +377,8 @@
   const startedVideo=document.querySelector('#movie_player video.html5-main-video');
   if(startedVideo && !startedVideo.paused) holdReloadedPause(startedVideo);
   document.addEventListener("playing", hold, true);
-  document.addEventListener("yt-navigate-start", () => { navigating = true;noteOwner=null;syncOverlay(true); });
-  document.addEventListener("yt-navigate-finish", () => { navigating = false; });
+  document.addEventListener("yt-navigate-start", () => { navigating = true;noteOwner=null;render();syncOverlay(true); });
+  document.addEventListener("yt-navigate-finish", () => { navigating = false;render(); });
   chrome.runtime.onMessage.addListener(message => {
     if (message.type === "released") {
       ++revision;

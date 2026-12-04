@@ -1015,18 +1015,19 @@ shows the streams your account may play.
   have their own switch.
 - It needs the extension's access to cookies, which is not part of the
   install: allow **Browser sign-in** in the extension's toolbar menu first.
-  Until then the switch stays off and says so. Turning **Browser sign-in** off
-  there (or taking the access back in the browser's extension settings) turns
-  the sign-in off too, and the player deletes the cookie file; turning the
-  sign-in off in every kind of window that had it on gives the access back.
+  Without access, an unsigned video shows **Permission needed**. Turning **Browser sign-in**
+  off there (or taking access back in the browser's extension settings) clears the ordinary and
+  private window choices. Turning sign-in off in every kind of window that had it on gives
+  the access back.
 - Only that tab's youtube.com cookies are shared, only with the desktop
   player on this PC, and fresh with each video. They are kept in a file in your
-  Windows temporary folder for yt-dlp and deleted when sign-in is turned off or
-  the player closes (failing that, at the next start). They are never logged.
-- If the switch turns itself off, the Quality page says why. "Sign in to
-  YouTube in this browser first" means the extension could not see account
-  cookies: sign in on youtube.com and check that the extension's site access
-  includes youtube.com.
+  Windows temporary folder for yt-dlp. The player stops using the file and tries to delete it
+  when it receives Off or closes. Cookies are never logged.
+- The switch shows whether the desktop player last reported using a browser sign-in. While the
+  page waits for an answer to your click, the row says **Waiting…**. If sign-in fails, the row shows the reason. Hover over the
+  row for the full message. For **No account cookies received**, sign in on youtube.com and
+  check that the extension has access to youtube.com. For **Still in use**, turn the switch off
+  again or close the desktop player.
 
 ### Limits
 

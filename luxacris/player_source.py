@@ -258,8 +258,10 @@ class SourceMixin:
 
     def set_signin(self, cookies, reload=False):
         """Use (or stop using) the browser's YouTube sign-in. `reload` reopens the
-        current video so its quality list reflects the account."""
-        if self.signin_file:
+        current video so its quality list reflects the account. Return the write failure, if any."""
+        reason = None
+        had_file = self.signin_file is not None
+        if had_file:
             # Removed now and kept listed: a yt-dlp run still going writes its file back when it ends
             # (removed again once the next video has loaded, and when the player closes).
             signin.remove(self.signin_file)
@@ -269,12 +271,15 @@ class SourceMixin:
             try:
                 self.signin_file = signin.write(cookies)
             except OSError as error:
-                self.message_banner.show_message(
-                    f"Your sign-in is not used: its file could not be written ({error.strerror or 'an unexpected error'})")
-        if reload and self.loaded and self.source.startswith(("https://", "http://")):
+                reason = ("Your sign-in is not used: its file could not be written "
+                          f"({error.strerror or 'an unexpected error'})")
+                self.message_banner.show_message(reason)
+        if (reload and (self.loaded or self.loading) and self.source.startswith(("https://", "http://"))
+                and (self.signin_file or (had_file and (self.loading or self.backend.ytdl_extracted is not False)))):
             self.url.setText(self.source)
             self.open_source(resume=True, status="Reloading with your sign-in…" if self.signin_file
                              else "Reloading without your sign-in…")
+        return reason
 
     def remove_signin_leftovers(self):
         """Remove the sign-in files no longer in use; one still held stays listed (tried again at the

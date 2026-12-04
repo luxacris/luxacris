@@ -164,6 +164,7 @@ class MpvBackend(QObject):
         self.dispatch.timeout.connect(self._dispatch)
         self.pending = {}
         self.request_id = 0
+        self.ytdl_extracted = False      # None while the current web file's extraction result is outstanding
         self.first_track_request = None   # the list requested at file-loaded for the current file
         self.last_seek = 0.0     # time.monotonic() of the last seek or frame step sent to mpv
         self.attempts = 0
@@ -482,6 +483,7 @@ class MpvBackend(QObject):
             elif args and args[0] in ("sub-add", "audio-add", "sub-remove", "audio-remove"):
                 self.command("get_property", "track-list")
             if message.get('event') == 'file-loaded' and self.web:
+                self.ytdl_extracted = None
                 self.command('get_property', 'user-data/mpv/ytdl/json-subprocess-result')
             if args == ('get_property', 'user-data/mpv/ytdl/json-subprocess-result'):
                 # Reuse extraction metadata; no second HTTP lookup. Local files
@@ -492,13 +494,16 @@ class MpvBackend(QObject):
                 from .config import qualities
                 from .rca.auto import declared_video_bitrate
                 try:
-                    info = json.loads((message.get('data') or {}).get('stdout', '{}'))
+                    result = message.get('data') or {}
+                    info = json.loads(result.get('stdout', '{}'))
                     source_language = original_audio_language(info)
                     preview = {'video': info.get('id'), 'storyboard': storyboard(info), 'chapters': chapters(info),
                                'qualities': qualities(info), 'bitrate': declared_video_bitrate(info)}
                 except (ValueError, TypeError, AttributeError):
                     source_language = ''
                     preview = None
+                if self.first_track_request is not None and request >= self.first_track_request:
+                    self.ytdl_extracted = preview is not None and bool(info) and result.get('status') == 0
                 self.event.emit({'event':'property-change', 'name':'source-language', 'data':source_language})
                 self.event.emit({'event':'property-change', 'name':'storyboard', 'data':preview})
                 continue

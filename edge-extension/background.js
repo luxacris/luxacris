@@ -26,7 +26,8 @@ const ACCOUNT_COOKIE=/SID|LOGIN_INFO/;
 async function youtubeCookies(tab) {
   const stores=await chrome.cookies.getAllCookieStores();
   const store=stores.find(s=>s.tabIds.includes(tab.id));
-  const query={url:'https://www.youtube.com/',...(store?{storeId:store.id}:{})};
+  if(!store) throw new Error('The tab has no cookie store.');
+  const query={url:'https://www.youtube.com/',storeId:store.id};
   let found;
   try { found=await chrome.cookies.getAll(query); }
   catch(error) {
@@ -55,6 +56,43 @@ const COOKIES={permissions:['cookies']};
 const NOT_ALLOWED="Allow the browser sign-in first, in this extension's menu (its button in the toolbar).";
 async function cookiesAllowed() {
   try { return !!chrome.cookies && await chrome.permissions.contains(COOKIES); } catch { return false; }
+}
+const permissionIssue={value:'Permission needed',tip:NOT_ALLOWED,disabled:true};
+const accountIssue={value:'No account cookies received',
+  tip:'The browser supplied no YouTube account cookies. Sign in to YouTube in this browser if needed and try again.'};
+const unusedIssue={value:'Sign-in unavailable',tip:'The desktop player could not use your browser sign-in.'};
+// The reason only the browser can supply for the current video. Consent lives in storage.
+let browserIssue=null;
+const stillInUse={value:'Still in use',tip:'The desktop player is still using a browser sign-in. Turn the switch off again or close the desktop player.'};
+async function signinView(reply, wanted) {
+  const allowed=await cookiesAllowed();
+  if(reply.signedIn) browserIssue=null;
+  if(reply.signedIn && (!wanted || !allowed)) reply.signinIssue=stillInUse;
+  else if(!wanted && !reply.ok && reply.signedIn===undefined) reply.signinIssue={value:'Request failed',tip:reply.error};
+  else if(!allowed) reply.signinIssue=permissionIssue;
+  else if(reply.signinError) reply.signinIssue={value:'File not written',tip:reply.signinError};
+  else reply.signinIssue=(browserIssue===permissionIssue ? null : browserIssue) ||
+    (wanted && !reply.signedIn && !reply.loading ? unusedIssue : null);
+  return reply;
+}
+async function requestSignin(tab, request, wanted) {
+  const opening=request.action==='open';
+  let account=null, issue=null;
+  if(wanted && !opening && !await cookiesAllowed()) issue=permissionIssue;
+  else if(wanted) {
+    try {
+      const cookies=await youtubeCookies(tab);
+      if(cookies.some(c=>SIGNED_IN.includes(c.name))) account=cookies;
+      else issue=accountIssue;
+    } catch {issue={value:'Cookies unavailable',tip:'The browser could not read the YouTube sign-in for this tab. Try again.'};}
+  }
+  const reply=issue && !opening ? {ok:false,error:issue.tip} :
+    await native({...request,[opening?'cookies':'value']:account});
+  // A refused open does not replace the video the other tab still owns.
+  if(!opening || reply.ok) browserIssue=issue || (wanted && !reply.ok && !reply.signinError
+    ? {value:'Request failed',tip:reply.error} : null);
+  if(!opening && wanted && reply.ok && reply.signedIn===false && !reply.signinError) browserIssue=unusedIssue;
+  return reply;
 }
 // The opt-in of a tab, kept only while the permission is there.
 async function signInOn(tab) {
@@ -166,19 +204,19 @@ async function handle(message, sender) {
     const running=await native({action:'status'});
     if(running.ok && running.protocol!==7)
       return {ok:false,error:'Restart the desktop player to finish this update, then enable the switch again.'};
-    const cookies=await signInOn(sender.tab) ? await youtubeCookies(sender.tab) : [];
+    const wanted=await signInOn(sender.tab);
     // The page's volume and mute only when the switch sent them (a video that follows sends none).
     const sound = {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
       ...(typeof message.muted === "boolean" ? {muted: message.muted} : {})};
-    const response = await native({action: "open", url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',
-      cookies:cookies.some(c=>SIGNED_IN.includes(c.name)) ? cookies : null, ...sound});
+    const response = await requestSignin(sender.tab,{action: "open", url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',
+      ...sound},wanted);
     if (response.ok) {
       await chrome.storage.session.set({ownerTab: tabId,ownerVideo:video});
       if (ownerTab !== null && ownerTab !== tabId) {
         chrome.tabs.sendMessage(ownerTab, {type: "released"}).catch(() => {});
       }
     }
-    return response;
+    return response.ok ? signinView(response,wanted) : response;
   }
   if (ownerTab !== tabId) return {ok: false, released: true, error: "Another tab is playing in the desktop player. Turn on the switch to play this video there."};
   if(message.type==='overlay') {
@@ -205,22 +243,19 @@ async function handle(message, sender) {
     const state = await native(request);
     if(state.ok && state.error && state.video===(ownerVideo || LuxAcris.videoId(pageUrl(sender))))
       await native({action:'release',video:state.video});
-    if (!state.ok || state.error) {await chrome.storage.session.remove(['ownerTab','ownerVideo']);closeNative();}
-    return state;
+    if (!state.ok || state.error) {await chrome.storage.session.remove(['ownerTab','ownerVideo']);closeNative();return state;}
+    const key=signInKey(sender.tab);
+    return signinView(state,!!(await chrome.storage.local.get(key))[key]);
   }
   if (message.type === "signin") {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
-    if(message.value===true && !(await cookiesAllowed())) return {ok:false,error:NOT_ALLOWED};
-    const cookies=message.value===true ? await youtubeCookies(sender.tab) : [];
-    if(message.value===true && !cookies.some(c=>SIGNED_IN.includes(c.name)))
-      return {ok:false,error:'Sign in to YouTube in this browser first.'};
     const key=signInKey(sender.tab);
     // Off takes effect at once; on is kept only once the player accepted it.
     if(message.value!==true) await chrome.storage.local.set({[key]:false});
-    const response=await native({action:'signin',video:message.video,value:message.value===true ? cookies : null});
+    const response=await requestSignin(sender.tab,{action:'signin',video:message.video,...revisions(message)},message.value===true);
     if(message.value===true && response.ok) await chrome.storage.local.set({[key]:true});
     if(message.value!==true) await releaseCookies();
-    return response;
+    return signinView(response,message.value===true);
   }
   if (["pause", "seek", "speed", "picture", "quality", "subtitle", "volume", "mute", "compare", "fullscreen", "mode",
        "subtitleDelay", "info", "display", "key", "preset", "page"].includes(message.type)) {

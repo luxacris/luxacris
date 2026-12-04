@@ -1219,10 +1219,10 @@ test('YouTube sign-in is opt-in and uses only the tab own cookie store',async()=
   b.setJar([cookie('SAPISID','1'),cookie('PREF','1'),cookie('SAPISID','0')]);
   await b.send({type:'connect',url:URL_A});
   assert.equal(b.messages.find(m=>m.action==='open').cookies,null);  // off by default: nothing sent
-  const on=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  const on=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true,metaRevision:31,menuRevision:19});
   assert.equal(on.ok,true);assert.equal(b.local.signIn,true);
   const sent=b.messages.at(-1);
-  assert.equal(sent.action,'signin');
+  assert.equal(sent.action,'signin');assert.equal(sent.metaRevision,31);assert.equal(sent.menuRevision,19);
   assert.deepEqual(sent.value.map(c=>[c.name,c.value,c.expires]),[['SAPISID','v-1',2000000000],['PREF','v-1',2000000000]]);
   assert.equal(Object.keys(sent.value[0]).sort().join(),'domain,expires,name,path,secure,value');
   await b.send({type:'connect',url:URL_A});
@@ -1625,16 +1625,16 @@ test('the quality page\'s sign-in switch names no stream it gives: the list is w
   const row=()=>[...menu.querySelectorAll('.luxacris-toggle-row')].find(b=>b.textContent.includes('Use my browser sign-in'));
   assert.equal(row().getAttribute('aria-checked'),'false');assert.equal(row().textContent,'Use my browser sign-in');
   assert.equal(row().title,'Shares this browser\u2019s YouTube sign-in with the desktop player on this PC, '+
-    'for the streams your account may play. It is deleted when you turn this off or the player closes, '+
-    'failing that at its next start.');
-  // A refusal (no account cookies) turns the switch back off and says why, on this page.
-  p.setHook(msg=>msg.type==='signin' ? {ok:false,error:'Sign in to YouTube in this browser first.'} : {...state});
-  row().click();await settle();
-  assert.equal(row().getAttribute('aria-checked'),'false');
-  assert.match(menu.textContent,/Sign in to YouTube in this browser first/);
-  p.setHook(null);p.calls.length=0;
-  row().click();await settle();
-  assert.doesNotMatch(menu.textContent,/Sign in to YouTube/);
+    'for the streams your account may play. Turning this off tells the player to stop using and delete its sign-in file.');
+  let answer;
+  p.setHook(msg=>msg.type==='signin' ? new Promise(resolve=>answer=resolve) : {...state});
+  row().click();
+  const settings=p.w.document.querySelector('.ytp-settings-button');
+  settings.click();settings.click();menu.querySelector('[data-setting=quality]').click();
+  assert.equal(row().getAttribute('aria-checked'),'false','still off while the desktop player decides');
+  answer({...state,signedIn:true});await settle();
+  p.setHook(null);
+  assert.equal(menu.querySelector('.luxacris-page-note'),null);
   assert.equal(p.calls.find(m=>m.type==='signin').value,true);
   assert.equal(row().getAttribute('aria-checked'),'true');
   assert.doesNotMatch(menu.textContent,/Premium/);
@@ -1642,7 +1642,224 @@ test('the quality page\'s sign-in switch names no stream it gives: the list is w
   p.setResponse({...state,signedIn:true,qualities:[{value:0,label:'Auto'},{value:'premium',label:'1080p Premium'},{value:1080,label:'1080p'}]});
   await p.tick();await settle();
   assert.match(menu.textContent,/1080p Premium/);assert.equal(row().textContent,'Use my browser sign-in');
+  p.setResponse(state);row().click();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='signin').value,false);
+  assert.equal(row().getAttribute('aria-checked'),'false');
   p.dom.window.close();
+});
+
+const writeFailure='Your sign-in is not used: its file could not be written (Access denied)';
+const signinStatus={ok:true,loaded:true,video:'aqz-KE-bpKQ',signedIn:false};
+const signinJar=[{name:'SAPISID',value:'made-up',domain:'.youtube.com',path:'/',session:true,storeId:'1'}];
+
+async function signinQuality(b,p) {
+  p.setHook(msg=>b.send(msg));await settle();p.el('connect').click();await settle();
+  const menu=p.w.document.querySelector('.luxacris-menu'),settings=p.w.document.querySelector('.ytp-settings-button');
+  const open=()=>{settings.click();menu.querySelector('[data-setting=quality]').click();};
+  let now=Date.now();p.w.Date.now=()=>now;
+  open();
+  return {row:()=>menu.querySelector('[role=menuitemcheckbox]'),reopen:()=>{settings.click();open();},
+    poll:async()=>{now+=1000;await p.tick();await settle();}};
+}
+
+for(const [failure,nativeReply,value,tip] of [
+  ['no account cookies',null,'No account cookies received',
+    'The browser supplied no YouTube account cookies. Sign in to YouTube in this browser if needed and try again.'],
+  ['an unreadable cookie store',null,'Cookies unavailable','The browser could not read the YouTube sign-in for this tab. Try again.'],
+  ['a refused request',{ok:false,error:'Player is busy.'},'Request failed','Player is busy.'],
+  ['an unwritable file',{ok:true,signedIn:false,signinError:writeFailure},'File not written',writeFailure],
+  ['a player that reports only Off',{ok:true,signedIn:false,loading:true,error:'Playback error'},'Sign-in unavailable',
+    'The desktop player could not use your browser sign-in.']
+]) test(`the Quality switch explains ${failure} on its row at the reply`,async t=>{
+  const b=background({firstParty:failure==='an unreadable cookie store'}),p=page();t.after(()=>p.dom.window.close());
+  b.setResponse(signinStatus);
+  const q=await signinQuality(b,p);
+  if(nativeReply) {b.setJar(signinJar);b.setResponse(nativeReply);}
+  q.row().focus();q.row().click();await settle();
+  assert.equal(q.row().getAttribute('aria-checked'),'false');
+  assert.equal(q.row().querySelector('.luxacris-value').textContent,value);
+  assert.equal(q.row().title,tip);assert.equal(p.w.document.activeElement,q.row());
+  assert.equal(p.w.document.querySelector('.luxacris-page-note'),null);
+  b.setResponse({...signinStatus,loading:nativeReply?.loading,signinError:nativeReply?.signinError});await q.poll();q.reopen();
+  assert.equal(q.row().querySelector('.luxacris-value').textContent,value);
+});
+
+test('a later status reports the write failure after the click answer was lost',async t=>{
+  const b=background(),p=page();t.after(()=>p.dom.window.close());b.setJar(signinJar);b.setResponse(signinStatus);
+  const q=await signinQuality(b,p);
+  b.setResponse({ok:false,error:'The desktop player did not respond.'});q.row().click();await settle();
+  assert.notEqual(b.local.signIn,true);
+  b.setResponse({...signinStatus,signinError:writeFailure});await q.poll();
+  assert.equal(q.row().getAttribute('aria-checked'),'false');
+  assert.equal(q.row().querySelector('.luxacris-value').textContent,'File not written');assert.equal(q.row().title,writeFailure);
+});
+
+for(const [cause,options,jar,issue] of [
+  ['a write failure',{},signinJar,'File not written'],
+  ['missing account cookies',{},[],'No account cookies received'],
+  ['an unreadable store',{firstParty:true},signinJar,'Cookies unavailable']
+]) test(`Quality explains a saved sign-in that opens unsigned after ${cause}`,async t=>{
+  const b=background(options),p=page();t.after(()=>p.dom.window.close());
+  b.local.signIn=true;b.setJar(jar);
+  b.setResponse({...signinStatus,loaded:false,loading:true,signinError:cause==='a write failure' ? writeFailure : null});
+  const q=await signinQuality(b,p);
+  for(const redraw of [()=>{},q.poll,q.reopen]) {
+    await redraw();
+    assert.equal(q.row().getAttribute('aria-checked'),'false');
+    assert.equal(q.row().querySelector('.luxacris-value').textContent,issue);
+  }
+});
+
+test('granting access again leaves a cleared desktop write error off the row',async t=>{
+  const b=background(),p=page();t.after(()=>p.dom.window.close());b.setJar(signinJar);b.setResponse(signinStatus);
+  const q=await signinQuality(b,p);
+  b.setResponse({...signinStatus,signinError:writeFailure});q.row().click();await settle();
+  assert.equal(q.row().title,writeFailure);
+  b.setResponse(signinStatus);b.apis.delete('cookies');b.permissionRemoved({permissions:['cookies']});
+  await q.poll();assert.match(q.row().textContent,/Permission needed/);
+  assert.equal(b.messages.findLast(m=>m.action==='signin').value,null);
+  b.apis.add('cookies');await q.poll();
+  assert.equal(q.row().getAttribute('aria-checked'),'false');
+  assert.equal(q.row().querySelector('.luxacris-value').textContent,'');
+});
+
+test('granting access in the toolbar enables the Quality switch on the next status',async t=>{
+  const b=background(),p=page();t.after(()=>p.dom.window.close());
+  b.setResponse(signinStatus);
+  const q=await signinQuality(b,p);
+  b.apis.delete('cookies');q.row().click();await settle();  // the last status preceded the withdrawal
+  assert.ok(q.row().disabled);assert.match(q.row().textContent,/Permission needed/);
+  assert.match(q.row().title,/Allow the browser sign-in first/);
+  b.apis.add('cookies');await q.poll();q.reopen();
+  assert.equal(q.row().disabled,false);assert.equal(q.row().querySelector('.luxacris-value').textContent,'');
+});
+
+test('a refused video open leaves the playing tab its sign-in explanation',async()=>{
+  const b=background();b.local.signIn=true;b.setResponse(signinStatus);
+  const original=await b.send({type:'connect',url:URL_A});
+  assert.equal(original.signinIssue.value,'No account cookies received');
+  b.setResponse({ok:false,error:'Player busy.'});
+  await b.send({type:'connect',url:URL_B},2,URL_B,0,{incognito:true});
+  b.setResponse(signinStatus);
+  assert.equal((await b.send({type:'status'})).signinIssue.value,'No account cookies received');
+});
+
+test('a double click waits for one confirmed sign-in and the next video uses it',async t=>{
+  const b=background(),p=page();t.after(()=>p.dom.window.close());b.setJar(signinJar);b.setResponse(signinStatus);
+  const q=await signinQuality(b,p);
+  let finish;
+  p.setHook(msg=>msg.type==='signin' ? new Promise(resolve=>{finish=async()=>resolve(await b.send(msg));}) : b.send(msg));
+  q.row().click();q.reopen();q.row().click();
+  assert.equal(q.row().getAttribute('aria-busy'),'true');assert.equal(q.row().getAttribute('aria-disabled'),'true');
+  assert.match(q.row().textContent,/Waiting/);
+  assert.deepEqual(p.calls.filter(m=>m.type==='signin').map(m=>m.value),[true]);
+  b.setResponse({...signinStatus,loading:true,loaded:false,signedIn:true});await finish();await settle();
+  assert.equal(q.row().getAttribute('aria-checked'),'true');assert.equal(b.local.signIn,true);
+  await b.send({type:'connect',url:URL_B},1,URL_B);
+  assert.equal(b.messages.at(-1).cookies.length,1);
+});
+
+test('a private tab without a cookie store reads nothing',async()=>{
+  const b=background();b.local.signInIncognito=true;b.setJar([{...signinJar[0],storeId:undefined}]);
+  const open=await b.send({type:'connect',url:URL_A},5,URL_A,0,{incognito:true});
+  assert.equal(open.signinIssue.value,'Cookies unavailable');assert.deepEqual(b.cookieQueries,[]);
+  assert.equal(b.messages.at(-1).cookies,null);
+});
+
+test('disconnecting hides the previous quality list until the release is answered',async t=>{
+  const p=page();t.after(()=>p.dom.window.close());p.setResponse({...signinStatus,qualities:[{value:720,label:'720p'}]});
+  await settle();p.el('connect').click();await settle();
+  const menu=p.w.document.querySelector('.luxacris-menu');
+  p.w.document.querySelector('.ytp-settings-button').click();menu.querySelector('[data-setting=quality]').click();
+  let finish;p.setHook(msg=>msg.type==='disconnect'?new Promise(r=>finish=r):signinStatus);
+  p.el('connect').click();await settle();assert.doesNotMatch(menu.textContent,/720p/);
+  finish(signinStatus);await settle();
+});
+
+test('a queued open in an older player leaves the choice ready for the next video',async()=>{
+  const b=background();b.local.signIn=true;b.setJar(signinJar);
+  b.setResponse({...signinStatus,loaded:false,loading:true});
+  const first=await b.send({type:'connect',url:URL_A});
+  assert.equal(first.signedIn,false);assert.equal(first.signinIssue,null);
+  await b.send({type:'connect',url:URL_B},1,URL_B);
+  assert.equal(b.messages.at(-1).cookies.length,1);
+  b.setResponse({...signinStatus,video:'Ab3_dE5-gH7'});
+  assert.equal((await b.send({type:'status'},1,URL_B)).signinIssue.value,'Sign-in unavailable');
+  b.setResponse({...signinStatus,video:'Ab3_dE5-gH7',signedIn:true});
+  assert.equal((await b.send({type:'status'},1,URL_B)).signinIssue,null);
+});
+
+test('a confirmed sign-in clears the previous browser explanation',async()=>{
+  const b=background();b.local.signIn=true;b.setResponse(signinStatus);
+  assert.equal((await b.send({type:'connect',url:URL_A})).signinIssue.value,'No account cookies received');
+  b.setResponse({...signinStatus,signedIn:true});await b.send({type:'status'});
+  b.setResponse(signinStatus);assert.equal((await b.send({type:'status'})).signinIssue.value,'Sign-in unavailable');
+});
+
+test('a click the extension cannot answer says why',async t=>{
+  const p=page();t.after(()=>p.dom.window.close());
+  p.setResponse(signinStatus);await settle();p.el('connect').click();await settle();
+  const menu=p.w.document.querySelector('.luxacris-menu');
+  p.w.document.querySelector('.ytp-settings-button').click();menu.querySelector('[data-setting=quality]').click();
+  p.setHook(msg=>msg.type==='signin' ? {ok:false,error:'Extension reloaded. Refresh this YouTube tab.'} : {...signinStatus});
+  menu.querySelector('[role=menuitemcheckbox]').click();await settle();
+  const row=menu.querySelector('[role=menuitemcheckbox]');
+  assert.equal(row.querySelector('.luxacris-value').textContent,'Request failed');
+  assert.equal(row.title,'Extension reloaded. Refresh this YouTube tab.');
+});
+test('the Quality page opened while the video loads shows its list once loaded',async t=>{
+  const p=page();t.after(()=>p.dom.window.close());
+  const qualities=[{value:0,label:'Auto'},{value:1080,label:'1080p'}];
+  p.setResponse({...signinStatus,qualities});await settle();p.el('connect').click();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  p.setResponse({...signinStatus,qualities,loaded:false,loading:true});now+=1000;await p.tick();await settle();
+  const menu=p.w.document.querySelector('.luxacris-menu');
+  p.w.document.querySelector('.ytp-settings-button').click();menu.querySelector('[data-setting=quality]').click();
+  assert.match(menu.textContent,/Opening in the desktop player/);
+  menu.querySelector('[role=menuitemcheckbox]').focus();
+  p.setResponse({...signinStatus,qualities});now+=1000;await p.tick();await settle();
+  assert.doesNotMatch(menu.textContent,/Opening in the desktop player/);assert.match(menu.textContent,/1080p/);
+  assert.equal(p.w.document.activeElement,menu.querySelector('[role=menuitemcheckbox]'));
+});
+for(const fails of [false,true]) test(`Quality waits for the next video until the open ${fails?'fails':'succeeds'}`,async t=>{
+  const p=page();t.after(()=>p.dom.window.close());
+  const state={...signinStatus,qualities:[{value:720,label:'720p'}],signinIssue:{value:'No account cookies received'}};
+  p.setResponse(state);await settle();p.el('connect').click();await settle();
+  const menu=p.w.document.querySelector('.luxacris-menu');
+  p.w.document.querySelector('.ytp-settings-button').click();menu.querySelector('[data-setting=quality]').click();
+  assert.match(menu.textContent,/720p/);assert.match(menu.textContent,/No account cookies/);
+  let answer;
+  p.setHook(msg=>msg.type==='connect' ? new Promise(resolve=>answer=resolve) : {...state});
+  const waiting=()=>{
+    assert.match(menu.textContent,/Opening in the desktop player/);
+    assert.doesNotMatch(menu.textContent,/720p|No account cookies/);
+    assert.equal(menu.querySelector('[role=menuitemcheckbox]'),null);
+  };
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));waiting();
+  p.w.history.pushState({},'',URL_B);p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));waiting();
+  const connecting=p.tick();await settle();waiting();
+  const error='The desktop player did not respond.';
+  answer(fails?{ok:false,error}:{...signinStatus,video:'Ab3_dE5-gH7',qualities:[{value:1080,label:'1080p'}]});
+  await connecting;
+  assert.ok(menu.textContent.includes(fails?error:'1080p'));
+  assert.doesNotMatch(menu.textContent,/Opening in the desktop player|720p|No account cookies/);
+});
+
+for(const missing of [false,true]) test(`Quality reports a sign-in still in use with ${missing?'access withdrawn':'the choice off'}`,async t=>{
+  const b=background(),p=page();t.after(()=>p.dom.window.close());
+  b.local.signIn=true;b.setJar(signinJar);b.setResponse({...signinStatus,signedIn:true});
+  const q=await signinQuality(b,p);
+  if(missing) b.apis.delete('cookies');
+  else {
+    b.setResponse({ok:false,error:'Player busy.'});q.row().click();await settle();
+    assert.equal(q.row().getAttribute('aria-checked'),'true');assert.equal(q.row().disabled,false);
+    assert.match(q.row().textContent,/Request failed/);assert.equal(q.row().title,'Player busy.');
+    b.apis.add('cookies');
+  }
+  b.setResponse({...signinStatus,signedIn:true});await q.poll();
+  assert.equal(q.row().getAttribute('aria-checked'),'true');assert.equal(q.row().disabled,false);
+  assert.match(q.row().textContent,/Still in use/);
+  assert.equal(q.row().title,'The desktop player is still using a browser sign-in. Turn the switch off again or close the desktop player.');
 });
 
 test('a hand-off position past the 7 days the player takes is sent as their end',async()=>{

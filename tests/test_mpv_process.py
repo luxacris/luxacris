@@ -126,6 +126,34 @@ def test_an_ipc_line_that_is_not_utf8_still_counts():
     assert 7 not in backend.pending
 
 
+def test_web_extraction_result_belongs_to_the_loaded_file(monkeypatch):
+    from luxacris.backend import MpvBackend
+
+    app()
+    backend = MpvBackend()
+    def command(*args):
+        backend.request_id += 1
+        backend.pending[backend.request_id] = args
+        return backend.request_id
+
+    monkeypatch.setattr(backend, "command", command)
+    extraction = {"status": 0, "stdout": '{"id":"made-up"}'}
+    for data, expected in [(extraction, True), (None, False), ({**extraction, "status": 1}, False)]:
+        backend.lines.append(b'{"event":"file-loaded"}')
+        backend._dispatch()
+        assert backend.ytdl_extracted is None
+        current = backend.request_id
+        prop = ("get_property", "user-data/mpv/ytdl/json-subprocess-result")
+        assert backend.pending[current] == prop
+        backend.pending[0] = prop  # an answer from a previous file
+        backend.lines.append(json.dumps({"request_id": 0, "data": extraction}).encode())
+        backend._dispatch()
+        assert backend.ytdl_extracted is None
+        backend.lines.append(json.dumps({"request_id": current, "data": data}).encode())
+        backend._dispatch()
+        assert backend.ytdl_extracted is expected
+
+
 def test_the_backend_puts_its_mpv_in_the_job(tmp_path, monkeypatch):
     """Every mpv the backend starts goes in child_jobs.MPV, so it ends with the player (a crash
     included). A Python that refuses mpv's options stands in for mpv."""
