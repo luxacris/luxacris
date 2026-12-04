@@ -75,8 +75,10 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
     const select = $(stage);
     for (const [value, label] of Object.entries(L.CHOICES[stage])) select.add(new Option(label, value));
   }
-  const largest = reports => reports.filter(r => r.video).sort((a, b) =>
-    b.video.width * b.video.height - a.video.width * a.video.height)[0];
+  chrome.commands.getAll().then(commands => {
+    const key = commands.find(c => c.name === 'compare-original')?.shortcut;
+    $('compare-key').textContent = key || 'No shortcut assigned. Choose one in the browser’s extension keyboard shortcuts.';
+  });
   // One view at a time: a site, its settings and its note, shown together. The person owns it: the
   // list's pick, the switch and a row keep its site; until then the poll shows the site of the largest
   // video it sees, else the page's. A click, a row and the browser's answer act on the view they were
@@ -96,15 +98,18 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
   function status() {
     const text = $('status');
     for (const stage of [...L.STAGES, 'levels']) $(`${stage}-state`).textContent = '';
+    const own = seen.filter(r => r.site === view.site), best = S.largest(own);
+    const v = best?.video;
+    view.documentId = best?.documentId;
+    $('compare').setAttribute('aria-checked', String(view.s.on && !!v?.compare));
+    $('compare').disabled = !view.s.on || (!v?.compare && !v?.running?.length);
     if (!view.s.on) { text.textContent = view.note || 'Off'; return; }
-    const own = seen.filter(r => r.site === view.site), best = largest(own);
     if (!best) {
       text.textContent = own.length ? 'No video on this page yet.' : view.site === page ? 'Reload the page to start.'
         : here.includes(view.site) ? 'Reload the page to start. A frame that has moved on to another site follows that site.'
         : 'No frame of this site is on this page now.';
       return;
     }
-    const v = best.video;
     text.textContent = v.status || (v.width ? `${v.width}×${v.height}${v.fps ? ` · ${v.fps} fps` : ''}` : '');
     for (const [stage, state] of Object.entries(v.stages)) $(`${stage}-state`).textContent = state;
     if (!Object.keys(v.stages).length && !v.status) text.textContent += ' · nothing chosen';
@@ -132,6 +137,10 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
       return worker('processing-off', v.site);
     });
   });
+  $('compare').addEventListener('click', () => {
+    chosen = true;
+    S.toggleCompare(tab.id, view.documentId).then(poll);
+  });
   const change = values => { chosen = true; S.set(view.site, values).then(poll); };
   for (const stage of L.STAGES) $(stage).addEventListener('change', () => change({[stage]: $(stage).value}));
   for (const key of ['brightness', 'contrast', 'saturation'])
@@ -155,15 +164,15 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
         frames: [...document.querySelectorAll('iframe')].map(f => {
           const r = f.getBoundingClientRect();
           try { return [new URL(f.src).origin, r.width * r.height]; } catch { return ['null', 0]; }
-        })})})).map(r => r.result).filter(Boolean);
+        })})})).filter(r => r.result).map(r => ({...r.result, frameId: r.frameId, documentId: r.documentId}));
     } catch {}
-    seen = docs.filter(d => d.report).map(d => ({...d.report, site: d.site}));
+    seen = docs.filter(d => d.report).map(d => ({...d.report, site: d.site, frameId: d.frameId, documentId: d.documentId}));
     // The sites it reaches now: the page's, those of other sites' frames of 320×180 or more, the largest
     // frame first, and those of the documents it reads; never YouTube's, nor a document's of no site.
     const frames = docs.flatMap(d => d.frames).filter(([site, area]) => area >= 320 * 180)
       .sort((a, b) => b[1] - a[1]).map(([site]) => site);
     here = [...new Set([page, ...frames, ...docs.map(d => d.site)])].filter(site => !L.excluded(site));
-    const next = chosen ? view.site : largest(seen)?.site || page;
+    const next = chosen ? view.site : S.largest(seen)?.site || page;
     const sites = [...new Set([...here, next])];
     if (sites.join() !== listed) {
       listed = sites.join();

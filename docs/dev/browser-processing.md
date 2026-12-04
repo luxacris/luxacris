@@ -72,6 +72,13 @@ finds adds `A frame that has moved on to another site follows that site.` (a fra
 `src`, and one that has moved on is listed under its first site, whose access does not reach it), and
 one it no longer finds reads `No frame of this site is on this page now.`
 
+**Compare original** acts on the video reported for the selected site. The popup keeps the
+report's document ID and toggles Compare in that document. The `compare-original` browser
+command uses the same largest-video rule across the invoking tab. Equal sizes take the lowest
+frame ID so a second press returns to the same video. Both use the existing
+scripting access. The popup reads the current shortcut from `commands.getAll()` and explains
+where to assign an empty binding. Firefox's build omits this command.
+
 A plugin's script is injected only when a video in that frame needs it: the content script
 sends `processing-stage`, and the service worker injects `processing/<plugin>.js` into that tab
 and document only (`documentIds: [sender.documentId]`, Chrome and Edge 106 or later), only for
@@ -146,6 +153,13 @@ resize, full-screen changes, every frame, a change of the video's or its parent'
 (`ResizeObserver`) and the 1 s scan, so a paused video's canvas follows the layout too. A site
 that puts a container in full screen keeps the canvas, since it sits next to the video inside
 it.
+
+Compare belongs to the video session in its document. A new source in the same element
+(`emptied` or `loadstart`) clears it too. Turning Compare on hides the canvas at once.
+Frame and layout checks continue, but the session skips the GPU draw. Turning it off draws
+the current frame with the measured chain, including while paused. The report lists the
+stages reaching the visible canvas. While comparing, an otherwise active stage reports
+`Off · held while Compare original is on`. A stage or video already off keeps its reason.
 
 A new size, a new source (`loadstart`, `emptied`, `loadeddata`) or new settings hide the canvas
 until the chain for them exists; nothing is drawn with a chain made for another size, bit depth
@@ -316,7 +330,7 @@ again from scratch after a change of playback rate.
   the screen's size or a larger visible picture's (a cropped one at the part shown), at most the
   largest texture, timed again when that size changes (a zoom back after too slow too), and drawn at
   the canvas's, the controls, subtitles, transform and
-  picture-in-picture cases, layout changes, unloading, turning off), the real chain over a fake
+  picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off), the real chain over a fake
   WebGPU device that records its passes (an output stage's pictures, the copy to the canvas, where
   the timestamps go, the size the gate draws at), the registration, on-demand stage scripts, the
   service worker and the popup.

@@ -60,7 +60,9 @@ def test_the_firefox_manifest_differs_only_where_firefox_needs_it():
     # Processing stays off in Firefox, so its description names only what runs there.
     assert edge['description'].startswith('Play YouTube videos in the desktop player.')
     assert firefox['description'] == 'Play YouTube videos in the desktop player. For Firefox.'
-    changed = {'key', 'background', 'browser_specific_settings', 'web_accessible_resources', 'description'}
+    assert 'compare-original' in edge['commands']
+    assert firefox.get('commands', {}) == {k: v for k, v in edge['commands'].items() if k != 'compare-original'}
+    changed = {'key', 'commands', 'background', 'browser_specific_settings', 'web_accessible_resources', 'description'}
     assert {k: v for k, v in firefox.items() if k not in changed} == {k: v for k, v in edge.items() if k not in changed}
     assert [{k: v for k, v in e.items() if k != 'use_dynamic_url'} for e in edge['web_accessible_resources']] \
         == firefox['web_accessible_resources']

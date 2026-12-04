@@ -2,7 +2,7 @@
 // Copyright 2026 The Lux Acris authors
 // Firefox has no extension service worker: its manifest loads these as background scripts before this one
 // (scripts/build_firefox_extension.py reads them from this line).
-if (typeof importScripts === "function") importScripts("shared.js", "processing/sites.js");
+if (typeof importScripts === "function") importScripts("shared.js", "processing/logic.js", "processing/sites.js");
 
 const HOST = "com.luxacris.player";
 let port = null;
@@ -307,6 +307,14 @@ async function startTab(tabId) {
       await chrome.scripting.executeScript({target: {tabId, documentIds: [documentId]}, files: LuxAcrisSites.FILES})
         .catch(() => {});
 }
+// The browser's shortcut uses the same default video as the popup, in the tab where the key was used.
+chrome.commands?.onCommand.addListener(async (command, tab) => {
+  if (command !== 'compare-original' || LuxAcrisLogic.excluded(tab?.url)) return;
+  const docs = await chrome.scripting.executeScript({target: {tabId: tab.id, allFrames: true},
+    func: () => globalThis.LuxAcrisProcessing?.report().video || null}).catch(() => []);
+  const best = LuxAcrisSites.largest(docs.map(({frameId, documentId, result}) => ({frameId, documentId, video: result})));
+  if (best) await LuxAcrisSites.toggleCompare(tab.id, best.documentId);
+});
 // The switch's click waiting for the browser's answer (`asked`, in storage.session): the browser may
 // close the popup while it asks, so its grant's work is the worker's. Its grant (now, where the access
 // is held already, or on permissions.onAdded) saves the site on and starts the tab the click was made

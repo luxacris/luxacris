@@ -1067,6 +1067,19 @@ The popup then offers, for that site:
   strength yourself (the players' Auto gives streams Medium).
 - **Brightness**, **Contrast**, **Saturation** and **Expand limited range**.
 
+To see what the processing changes, turn on **Compare original**. You see the
+page's own video. Turn Compare off to bring back the processed picture, even
+while paused. Your choices, GPU timings and site access stay in place. Rows
+that would run say **Off · held while Compare original is on**. Compare ends
+when this video is replaced or its processing session closes. Other tabs keep
+their own picture.
+
+You can also press the shortcut shown under **Compare original**. The extension
+suggests **Alt+B**. If the popup says **No shortcut assigned**, choose one under
+**Keyboard shortcuts** on the browser's Extensions page. The shortcut acts on
+the largest video reported in the active tab. To compare a different site's
+embedded video, select that site in the popup and use its Compare switch.
+
 Under each row the popup says whether it is on. The first time a stage is
 used at a video size, the extension times it on your graphics card. A stage
 that does not keep up with the video's frame rate stays off and says
@@ -1097,7 +1110,7 @@ player whose frame went on from its first address to another site under that
 first site, which does not reach it. Allowing turns the site on in that tab,
 also if the browser closes the popup while it asks.
 
-Turning the switch off also gives back the access it asked for that site (not
+Turning **Picture processing** off also gives back the access it asked for that site (not
 while another site of the same host, on another port, is on, nor access you
 gave the extension for all sites in the browser); turning it on again asks for
 it again.

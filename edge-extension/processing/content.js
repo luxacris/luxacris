@@ -152,6 +152,7 @@
     constructor(video) {
       this.video = video;
       this.reason = null;
+      this.compare = false;
       this.times = [];
       this.seen = 0;
       this.verdicts = {};
@@ -164,7 +165,12 @@
       this.ready = false;
       this.building = null;
       this.onEvent = () => this.schedule();
-      this.onSource = () => { this.times = []; this.seen = 0; this.start(); };
+      this.onSource = event => {
+        if (event.type !== 'loadeddata') this.compare = false;
+        this.times = [];
+        this.seen = 0;
+        this.start();
+      };
       this.onRate = () => { this.times = []; this.seen = 0; };
       for (const e of EVENTS) video.addEventListener(e, this.onEvent);
       for (const e of SOURCE) video.addEventListener(e, this.onSource);
@@ -182,6 +188,14 @@
       report();
     }
     hide() { if (this.canvas) this.canvas.style.visibility = 'hidden'; }
+    get showing() { return this.canvas?.style.visibility === 'visible'; }
+    toggleCompare() {
+      if (!this.showing && !this.compare) return;
+      this.compare = !this.compare;
+      if (this.compare) this.hide();
+      else this.draw();
+      report();
+    }
     dropChain() {
       this.hide();
       this.chain?.destroy();
@@ -454,6 +468,7 @@
       const geometry = this.place();
       if (this.reason) return;
       if (!geometry) { this.hide(); return report(); }
+      if (this.compare) return;
       // The draw has its own error scopes, so an error it makes is never counted against a build
       // whose scopes are open at the same time; it stops drawing like an uncaught one.
       const device = gpu.device, scoped = !!device.pushErrorScope;
@@ -494,11 +509,11 @@
       const reason = this.reason || this.reasonShown;
       const stages = {};
       for (const s of L.wanted(settings))
-        stages[s] = reason ? L.OFF[reason] : this.waiting ? 'Waiting for the video…' : L.verdictText(this.verdicts[s]);
+        stages[s] = reason ? L.OFF[reason] : this.waiting ? 'Waiting for the video…' : L.verdictText(this.verdicts[s], this.compare);
       const ms = this.interval();
       return {width: this.info?.width ?? this.video.videoWidth, height: this.info?.height ?? this.video.videoHeight,
         fps: ms ? Math.round(10000 / ms) / 10 : null, status: reason ? L.OFF[reason] : null, stages,
-        running: this.chain ? this.running : [], frames: this.drawn || 0};
+        compare: this.compare, running: this.showing ? this.running : [], frames: this.drawn || 0};
     }
   }
 
@@ -534,7 +549,7 @@
     globalThis.LuxAcrisProcessing.last = out;
     return out;
   }
-  globalThis.LuxAcrisProcessing = {report, last: null};
+  globalThis.LuxAcrisProcessing = {report, last: null, toggleCompare: () => session?.toggleCompare()};
 
   globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
     if (area !== 'local' || stopped) return;

@@ -56,6 +56,10 @@ def firefox_manifest(manifest, source=SOURCE):
     address is its own already); its own description (FIREFOX_DESCRIPTION)."""
     out = json.loads(json.dumps(manifest))
     out.pop('key', None)
+    if 'commands' in out:
+        out['commands'].pop('compare-original', None)
+        if not out['commands']:
+            del out['commands']
     if 'service_worker' not in out.get('background', {}):
         raise ValueError('the manifest has no background service worker')
     out['background'] = {'scripts': background_scripts(source)}

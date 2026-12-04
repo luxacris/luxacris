@@ -3615,6 +3615,78 @@ test('processing draws over the main video only after the gate measured the chai
   } finally { p.dom.window.close(); }
 });
 
+test('Compare original reveals the video and resumes the same measured chain while paused', async () => {
+  const p = processingPage({site: {on: true, deband: 'quality', brightness: 5, double: 'on'}, double: true});
+  try {
+    await flush();
+    const canvas = p.canvas(), toggle = p.w.LuxAcrisProcessing.toggleCompare;
+    const resources = () => [p.counts.created.length, p.counts.destroyed, p.counts.timed.length, JSON.stringify(p.local)];
+    const built = resources(), submits = p.counts.submits;
+    assert.equal(canvas.style.visibility, 'visible');
+    assert.ok(submits > 0);
+    toggle();
+    assert.equal(canvas.style.visibility, 'hidden');
+    for (let i = 0; i < 5; i++) await p.frame(i / 25);
+    await p.event('pause');
+    const v = p.report().video;
+    assert.equal(v.compare, true);
+    assert.deepEqual([...v.running], []);
+    assert.deepEqual({...v.stages}, {deband: 'Off · held while Compare original is on',
+      double: 'Off · runs when the video is shown larger than 1.2× its size', levels: 'Off · held while Compare original is on'});
+    assert.equal(v.fps, 25);
+    assert.equal(canvas.style.visibility, 'hidden');
+    assert.equal(p.counts.submits, submits);
+    toggle();
+    await flush();
+    assert.equal(p.canvas(), canvas);
+    assert.equal(canvas.style.visibility, 'visible');
+    assert.ok(p.counts.submits > submits, 'a paused picture is drawn without another video frame');
+    assert.deepEqual([...p.report().video.running], ['deband', 'levels']);
+    assert.equal(p.report().video.compare, false);
+    assert.deepEqual(resources(), built);
+  } finally { p.dom.window.close(); }
+});
+
+test('Compare original keeps the off reason when controls or protected video take over', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    const toggle = p.w.LuxAcrisProcessing.toggleCompare;
+    toggle();
+    p.video.controls = true;
+    await p.frame(0.04);
+    assert.equal(p.report().video.stages.deband, "Off · the browser's own video controls would be covered");
+    toggle();
+    assert.equal(p.report().video.compare, false);
+    assert.equal(p.canvas().style.visibility, 'hidden');
+    toggle();
+    assert.equal(p.report().video.compare, false, 'there is no processed picture to compare');
+    p.video.controls = false;
+    await p.frame(0.08);
+    toggle();
+    p.setMediaKeys({});
+    await p.frame(0.12);
+    assert.equal(p.report().video.status, 'Off · protected video');
+    assert.equal(p.report().video.stages.deband, 'Off · protected video');
+    toggle();
+    assert.equal(p.canvas().style.visibility, 'hidden');
+  } finally { p.dom.window.close(); }
+});
+
+test('Compare original belongs to the current source, across settings changes in its session', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    p.w.LuxAcrisProcessing.toggleCompare();
+    await p.change({on: true, deband: 'compressed'});
+    assert.equal(p.report().video.compare, true);
+    assert.equal(p.canvas().style.visibility, 'hidden');
+    await p.event('loadstart');
+    assert.equal(p.report().video.compare, false);
+    assert.equal(p.canvas().style.visibility, 'visible');
+  } finally { p.dom.window.close(); }
+});
+
 test('a page back from the back/forward cache uses the settings changed while it was away', async () => {
   const p = processingPage();
   try {
@@ -4377,11 +4449,11 @@ test('the gate times a chain at the size asked for, the picture drawn at it', as
 // `allSites`: the user gave the extension access to every site in the browser (getAll then lists
 // https://*/* instead of each site). `frames`: the tab's documents (tabDocument), the page first.
 function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.example/watch', allow = true,
-  allSites = false, apis = [], frames = []} = {}) {
+  allSites = false, apis = [], frames = [], shortcut = ''} = {}) {
   const local = {sites}, session = {};
   const log = [];
   // What the scripts listen to: storage's changes, access given and taken back, messages to the worker.
-  const on = {changed: [], added: [], removed: [], message: []};
+  const on = {changed: [], added: [], removed: [], message: [], command: []};
   const tell = (listeners, ...args) => { for (const fn of listeners) try { fn(...args); } catch {} };
   const copy = o => JSON.parse(JSON.stringify(o));
   let registered = [];
@@ -4391,6 +4463,8 @@ function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.exa
   const held = origin => allSites || granted.includes(own(origin));
   const reach = d => d === frames[0] || held(d.location.origin);
   const chrome = {
+    commands: {getAll: async () => [{name: 'compare-original', shortcut}],
+      onCommand: {addListener: fn => on.command.push(fn)}},
     storage: {local: {get: async k => {
       const out = {};
       for (const key of [].concat(k)) if (key in local) out[key] = copy(local[key]);
@@ -4460,7 +4534,7 @@ function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.exa
           for (const d of docs) d.LuxAcrisProcessing ??= {report: () => null};
           return [];
         }
-        return docs.map(d => ({documentId: d.documentId, result: vm.runInContext(`(${details.func})()`, vm.createContext(d))}));
+        return docs.map(d => ({frameId: d.frameId ?? frames.indexOf(d), documentId: d.documentId, result: vm.runInContext(`(${details.func})()`, vm.createContext(d))}));
       },
     },
     // The tab the popup is opened on (5); a query by address finds it where its site's pattern is asked.
@@ -4525,6 +4599,27 @@ function processingWorker(options) {
   const send = (message, sender) => new Promise(resolve => c.on.message[0](message, {id: 'ext', ...sender}, resolve));
   return {...c, send};
 }
+
+test('the Compare original command targets the largest video in the invoking tab', async () => {
+  const page = 'https://video.example', embed = 'https://player.example';
+  const docs = [tabDocument('page', page, {report: playing(640, 360)}),
+    tabDocument('embed', embed, {report: playing(1920, 1080)}), tabDocument('second', embed, {report: playing(1920, 1080)})];
+  docs.forEach((d, i) => { d.frameId = i; });
+  const calls = [];
+  for (const d of docs) d.LuxAcrisProcessing.toggleCompare = () => calls.push(d.documentId);
+  const c = processingWorker({frames: docs, granted: [embed + '/*']});
+  const commands = JSON.parse(read('manifest.json')).commands;
+  const [name] = Object.keys(commands).filter(k => commands[k].suggested_key?.default === 'Alt+B');
+  const [key] = c.on.command;
+  await key(name, {id: 17, url: page});
+  assert.deepEqual(calls, ['embed']);
+  assert.ok(c.log.filter(e => e[0] === 'execute').every(e => e[2].tabId === 17));
+  [docs[1], docs[2]] = [docs[2], docs[1]]; // Frame results can arrive in a different order the next time.
+  await key(name, {id: 17, url: page});
+  assert.deepEqual(calls, ['embed', 'embed']);
+  await key(name, {id: 17, url: URL_A});
+  assert.deepEqual(calls, ['embed', 'embed'], 'the YouTube player has its own Compare key');
+});
 
 test('the service worker starts processing in open tabs of a site the user just allowed, once', async () => {
   const c = processingWorker({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*'],
@@ -4647,6 +4742,45 @@ function processingPopup(options, c = options?.worker ? processingWorker(options
 // The popup on a page whose video may play in a frame of another site (an embedded player).
 const pick = (p, site) => { p.$('sites').value = site; p.$('sites').dispatchEvent(new p.dom.window.Event('change')); };
 const playing = (width, height) => ({video: {width, height, fps: 24, status: null, stages: {}}});
+
+test('the Compare original popup switch follows the selected video and keeps the site choices and access', async () => {
+  const session = processingPage();
+  const page = 'https://page.example', player = session.origin;
+  const docs = [tabDocument('page', page, {report: playing(3840, 2160)}), tabDocument('video', player),
+    tabDocument('smaller', player, {report: playing(640, 360)})];
+  docs[1].LuxAcrisProcessing = session.w.LuxAcrisProcessing;
+  const options = {tabUrl: page, sites: {[page]: {on: true}, [player]: {on: true, deband: 'quality'}},
+    granted: [player + '/*'], frames: docs, shortcut: 'Ctrl+Shift+Y'};
+  await flush(); // The first popup poll sees the processed picture.
+  const p = processingPopup(options);
+  try {
+    await flush();
+    assert.equal(p.$('compare').disabled, true, 'the selected video has no processed picture');
+    pick(p, player);
+    assert.equal(p.$('compare').disabled, false);
+    assert.equal(p.$('compare-key').textContent, options.shortcut);
+    p.$('compare').click();
+    await flush();
+    assert.equal(session.canvas().style.visibility, 'hidden');
+    assert.equal(p.$('compare').getAttribute('aria-checked'), 'true');
+    assert.equal(p.$('deband-state').textContent, 'Off · held while Compare original is on');
+    assert.equal(p.$('deband').value, 'quality');
+    const reopened = processingPopup({...options, shortcut: ''});
+    try {
+      await flush();
+      pick(reopened, player);
+      assert.equal(reopened.$('compare').getAttribute('aria-checked'), 'true');
+      assert.match(reopened.$('compare-key').textContent, /No shortcut assigned.*extension keyboard shortcuts/);
+      reopened.$('compare').click();
+      await flush();
+      assert.equal(reopened.$('deband-state').textContent, 'On');
+      assert.equal(session.canvas().style.visibility, 'visible');
+      assert.equal(reopened.$('power').getAttribute('aria-checked'), 'true');
+      assert.deepEqual(p.local.sites, options.sites);
+      assert.deepEqual(options.granted, [player + '/*']);
+    } finally { reopened.dom.window.close(); }
+  } finally { p.dom.window.close(); session.dom.window.close(); }
+});
 
 test("the popup lists the other sites of the tab's frames, the largest first, and chooses none of them", async () => {
   const docs = [tabDocument('page', 'https://video.example', {iframes: [
