@@ -11,13 +11,15 @@ players (or another mpv with an IPC pipe) plays on a monitor behind other window
 of the job's own processes never counts: _own_pids), and while the command runs its whole process tree is suspended whenever that changes (resumed once the player has been
 away, or paused, for RESUME_AFTER seconds). The same holds for RESET_HOLD after a display-driver
 timeout (gpu_reset_hold), but a job that was on the GPU at the timeout is stopped, not resumed (exit
-RESET_STOP). Pauses are logged to stderr. A browser is known by its exe name
+RESET_STOP). With --limit S the job's whole tree is ended once this wrapper has seen it run S seconds: time it
+waits for the lock, is suspended (this wrapper too) or has given the lock up does not count (exit LIMIT_STOP).
+Pauses are logged to stderr. A browser is known by its exe name
 (BROWSERS), not by a page title; an app in front that plays through its own media session (its exe or its
 packaged app ID names the session's app) counts as a player. The sessions are read at most every
 APP_SESSIONS_MAX_AGE seconds per machine (a shared file beside the lock). The command runs in a kill-on-close
 Job object (jobs/winjob.py): what it starts, also a process that left the job or was started outside it by a
 Store Python, is ended with it. The lock folder must be on this machine: an owner is alive by its local pid.
-Usage: locked_run.py [--class gate|probe] <name> -- <command...>
+Usage: locked_run.py [--class gate|probe] [--limit S] <name> -- <command...>
        locked_run.py --status        (the holder and the queue, with classes and waiting times)"""
 import collections
 import ctypes
@@ -1039,23 +1041,24 @@ def infer_class(cmd):
 
 
 def _split_args(args):
-    """(class or None, [name ...], command) of locked_run's arguments: [--class C] <name> [--class C] -- <command>;
-    --status is the first argument alone."""
+    """({option: value}, [name ...], command) of locked_run's arguments: <name> -- <command>, with --class C and
+    --limit S before or after the name (also as --class=C); --status is the first argument alone."""
     args = list(args)
     cut = args.index('--') if '--' in args else len(args)
-    head, cmd, cls, rest = args[:cut], args[cut + 1:], None, []
+    head, cmd, opts, rest = args[:cut], args[cut + 1:], {}, []
     i = 0
     while i < len(head):
         a = head[i]
-        if a == '--class' and i + 1 < len(head):
-            cls, i = head[i + 1], i + 2
+        key, eq, value = a.partition('=')
+        if a in ('--class', '--limit') and i + 1 < len(head):
+            opts[a], i = head[i + 1], i + 2
             continue
-        if a.startswith('--class='):
-            cls = a.split('=', 1)[1]
+        if eq and key in ('--class', '--limit'):
+            opts[key] = value
         else:
             rest.append(a)
         i += 1
-    return cls, rest, cmd
+    return opts, rest, cmd
 
 
 def _rank(e, now):
@@ -1644,9 +1647,10 @@ def _adopt(root):
         tree.sweep()
 
 
-def run(cmd, name):
+def run(cmd, name, limit=None):
     """Run cmd (in a kill-on-close Job object: if this locked_run is killed, its job goes with it) and return
-    its exit code. What the job leaves running when it exits is ended before the lock is released (said)."""
+    its exit code, or LIMIT_STOP once it has been seen running `limit` seconds (_run's clock: its whole tree is
+    ended). What the job leaves running when it exits is ended before the lock is released (said)."""
     started = time.time()
     child, job, why = _winjob().start(cmd, creationflags=0x00004000)     # BELOW_NORMAL_PRIORITY_CLASS
     if why:
@@ -1654,7 +1658,7 @@ def run(cmd, name):
     tree = _winjob().Tree(child.pid, job)
     _TREE[0] = tree
     try:
-        return _run(child, name, started)
+        return _run(child, name, started, limit)
     finally:
         _TREE[0] = None
         _end_left_behind(tree, name)
@@ -1694,6 +1698,7 @@ def _set_suspended(procs, suspend):
 # the others are ended, the job is held as before, and a second timeout once its GPU work runs again ends the whole
 # tree.
 RESET_STOP = 76             # locked_run's exit code when it stopped its job at a display-driver timeout
+LIMIT_STOP = 124            # ... and at the job's time limit (--limit): the exit code of timeout(1)
 
 
 def _freeze(root, have=(), skip=()):
@@ -1778,13 +1783,18 @@ def keep_at_timeout(job, tree):
     return set(), ''
 
 
-def _run(child, name, started):
+def _run(child, name, started, limit=None):
     root = psutil.Process(child.pid)
     paused, away_since, frozen = False, None, []
+    # the job's running time: the waits between polls it was seen running through (not paused, holding the lock),
+    # each at most POLL: a longer wait is time this wrapper did not run either. seen: when such a wait began
+    ran, seen = 0.0, time.monotonic()
     job = RunState(name, child, root)
     gpu = OnGpu(started)
     try:
         while child.poll() is None:
+            if seen is not None:
+                ran += min(time.monotonic() - seen, POLL)
             _adopt(root)
             t = last_gpu_reset()                             # cached RESET_MAX_AGE s: one log read per 15 s
             act = gpu.timeout(t)
@@ -1810,6 +1820,12 @@ def _run(child, name, started):
                       f'{_clock(t)} while this job was on the GPU: ended {len(gone)} of its processes and kept '
                       f'{kept or len(keep)}, held until the hold has passed; a second timeout once they run again '
                       f'stops the job', file=sys.stderr, flush=True)
+            if limit is not None and ran >= limit:          # after the timeout's stop: a reset seen now is said
+                gone = _end_tree(root)
+                print(f'[locked_run {name}] {time.strftime("%H:%M:%S")} time limit {limit:g} s: seen running '
+                      f'{ran:.1f} s, its pauses not counted: stopped ({len(gone)} processes ended; exit {LIMIT_STOP})',
+                      file=sys.stderr, flush=True)
+                return LIMIT_STOP
             why = 'video player in front' if player_in_front() else _hold_text(t)
             front = bool(why)
             if front and not paused:
@@ -1835,6 +1851,7 @@ def _run(child, name, started):
             if _ME and not job.lock_given_up and (_UNSAVED or not (queue_dir() / f"{_ME['pid']}.json").exists()):
                 _write_mine()                                # removed by someone, or not written: again
             during_run(job)
+            seen = None if paused or job.lock_given_up else time.monotonic()
             time.sleep(POLL)
         return child.returncode
     finally:
@@ -1942,15 +1959,19 @@ def main():
     if sys.argv[1:2] == ['--status']:
         print('\n'.join(status()))
         return 0
-    cls, rest, cmd = _split_args(sys.argv[1:])
-    if '--' not in sys.argv or not rest:
+    opts, rest, cmd = _split_args(sys.argv[1:])
+    cls, limit = opts.get('--class'), opts.get('--limit')
+    if limit is not None:                       # seconds, a positive number: no sign, exponent, nan or inf
+        limit = float(limit) if re.fullmatch(r'\d*\.?\d+', limit) else 0.0
+    # one name: an option given without its value is left among the names
+    if '--' not in sys.argv or len(rest) != 1 or limit is not None and limit <= 0:
         sys.exit(__doc__.rsplit('Usage:', 1)[-1].strip())
     if cls is not None and cls not in CLASSES:
         sys.exit('locked_run.py: --class must be one of ' + ', '.join(CLASSES))
     name, CLASS = rest[0], cls or infer_class(cmd)
     try:
         take(name)
-        return run(cmd, name)
+        return run(cmd, name, limit)
     except NotALock as e:
         print(f'[locked_run {name}] {e}', file=sys.stderr, flush=True)
         return 1
