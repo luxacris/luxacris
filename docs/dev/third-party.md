@@ -156,8 +156,7 @@ Development only, never in the installer: `.tools/msys64` and `.tools/mpv-build`
 toolchain and the build folder of the player's mpv), `.tools/ffmpeg` (BtbN, `--enable-gpl
 --enable-version3`), `.tools/deno`, the development yt-dlp and yt-dlp-ejs
 (the player ships none; the notice credits yt-dlp and Deno as "works with, not included"),
-`node_modules/` (jsdom, test only), pytest and pytest-xdist, the optional second Python
-some tests use (`LUXACRIS_TORCH_PY`: numpy, SciPy, PyTorch), and Inno Setup's compiler itself.
+`node_modules/` (jsdom, test only), pytest and pytest-xdist, and Inno Setup's compiler itself.
 
 **`d3dcompiler_43.dll`**, which shinchiro's mpv builds carry, is not shipped: mpv at e470f8986e
 (`video/out/d3d11/ra_d3d11.c`) and libplacebo (`src/d3d11/gpu.c`) both load `d3dcompiler_47.dll` from System32

@@ -23,8 +23,6 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 40
     env:
-      # No second Python with numpy, scipy or torch: the tests that need one skip.
-      LUXACRIS_TORCH_PY: none
       PIP_DISABLE_PIP_VERSION_CHECK: '1'
       # pip and every package it installs, the isolated builds' too, at the file's version (docs/dev/testing.md,
       # "Continuous integration")
