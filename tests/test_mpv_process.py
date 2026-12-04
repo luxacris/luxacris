@@ -114,6 +114,7 @@ def test_an_ipc_line_that_is_not_utf8_still_counts():
     backend = MpvBackend()
     events = []
     backend.event.connect(events.append)
+    backend.first_track_request = 7
     backend.pending[7] = ('get_property', 'track-list')
     title = 'Café'.encode('cp1252')        # b'Caf\xe9': not UTF-8
     line = b'{"request_id": 7, "error": "success", "data": [{"id": 1, "type": "audio", "title": "' + title + b'"}]}'

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication
 
 from luxacris import local_control, local_refresh, local_tour, local_view, picture_status
 from luxacris.local_tour import TourError, load_tour, results_path
-from test_local_player import (listed, load, loadfile, make_window, media,  # noqa: F401
+from test_local_player import (AUDIO, listed, load, loadfile, make_window, media,  # noqa: F401
                                no_display_probe, qapp)
 from test_local_view import screenshot_folder
 
@@ -242,7 +242,8 @@ def test_next_back_flip_and_answers_by_key_are_recorded(touring):
     assert runner.view()['look'] == f'2 of 3 steps answered. The answers are in {runner.results_file.name}.'
 
 
-def test_back_to_an_open_with_a_time_seeks_the_file_that_plays(tmp_path, monkeypatch, media):
+@pytest.mark.parametrize('reloading', [False, True])
+def test_back_to_an_open_with_a_time_seeks_the_file_that_plays(tmp_path, monkeypatch, media, reloading):
     """Back onto a step that opened the file that plays, from a time, then paused: a seek on it, no reopen
     (the reopen's load would start it playing after the pause), and the pause holds."""
     folder, files = media
@@ -260,8 +261,15 @@ def test_back_to_an_open_with_a_time_seeks_the_file_that_plays(tmp_path, monkeyp
         settle(runner)
         runner.next()
         settle(runner)
+        if reloading:
+            window.open_source(resume=True)   # the same file has reloaded but its new track list is still due
+            window._event({'event': 'start-file'})
+            window._event({'event': 'file-loaded'})
         loads, seeks = len(fake.named('loadfile')), len(fake.named('seek'))
         runner.back()
+        if reloading:
+            assert len(fake.named('loadfile')) == loads
+            window._event({'event': 'property-change', 'name': 'track-list', 'data': AUDIO})
         settle(runner)
         assert len(fake.named('loadfile')) == loads                  # not opened again
         assert fake.named('seek')[seeks:] == [('seek', 60.0, 'absolute+exact')]
@@ -632,6 +640,53 @@ def clock(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(local_tour, '_monotonic', lambda: now[0])
     return now
+
+
+@pytest.mark.parametrize('page, row, tracks, choice', [
+    ('sub_track', 'German · SRT', AUDIO, ('sid', 2)),
+    ('audio_track', 'Japanese · AC3 5.1', AUDIO, ('aid', 2)),
+    ('sub_track', 'Off', [], ('sid', 'no')),
+])
+def test_an_open_waits_for_its_tracks_before_a_step_picks_one(tmp_path, monkeypatch, media, page, row, tracks, choice):
+    window, fake = make_window(tmp_path, monkeypatch)
+    steps = [{'look_for': 'the selected track',
+              'actions': [{'cmd': 'open', 'path': 'Show/Ep 1.mkv'}, {'cmd': 'set', 'page': page, 'row': row}]}]
+    runner, channel = touring_with(window, tmp_path, steps)
+    try:
+        runner.start()
+        window._event({'event': 'start-file'})
+        window._event({'event': 'file-loaded'})
+        runner._run(runner._token)    # a tour poll between the two mpv messages
+        assert channel.calls == taken(('open', True, ''))
+        window._event({'event': 'property-change', 'name': 'track-list', 'data': tracks})
+        runner._run(runner._token)
+        assert channel.calls == taken(('open', True, ''), ('set', True, ''))
+        assert choice in fake.sets()
+    finally:
+        runner.close()
+        window.close()
+
+
+def test_a_step_waits_for_the_next_playlist_entrys_tracks(tmp_path, monkeypatch, media):
+    window, fake = make_window(tmp_path, monkeypatch)
+    steps = [{'actions': [{'cmd': 'set', 'page': 'sub_track', 'row': 'German · SRT'}], 'look_for': 'subtitles'}]
+    runner, channel = touring_with(window, tmp_path, steps)
+    try:
+        window.open_stream('http://127.0.0.1/playlist')
+        window._event({'event': 'start-file'})
+        window._event({'event': 'file-loaded'})
+        window._event({'event': 'property-change', 'name': 'track-list', 'data': AUDIO[:2]})
+        window._event({'event': 'start-file'})   # mpv advanced without another open from the window
+        window._event({'event': 'file-loaded'})
+        runner.start()
+        assert channel.calls == []
+        window._event({'event': 'property-change', 'name': 'track-list', 'data': AUDIO})
+        runner._run(runner._token)
+        assert channel.calls == taken(('set', True, ''))
+        assert ('sid', 2) in fake.sets()
+    finally:
+        runner.close()
+        window.close()
 
 
 def test_an_open_held_until_the_renderer_has_started_is_waited_for(tmp_path, monkeypatch, media):

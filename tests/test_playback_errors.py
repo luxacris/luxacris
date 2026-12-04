@@ -72,6 +72,24 @@ def test_events_of_a_replaced_file_do_not_mark_the_new_video_loaded_or_failed():
     assert not errors
 
 
+def test_a_replacement_publishes_its_own_track_list_first():
+    backend, feed, events, _, _ = connected_backend()
+    backend.web = False
+    feed({'event': 'start-file'}, {'event': 'file-loaded'})
+    old_list = backend.request_id
+    delayed = backend.command('get_property', 'track-list')
+    add = backend.command('sub-add', 'caption.srt', 'select')
+    feed({'request_id': add}, {'event': 'start-file'})
+    refresh = backend.request_id
+    feed({'request_id': old_list, 'data': []}, {'event': 'file-loaded'})
+    opening = backend.request_id
+    feed({'request_id': refresh, 'data': []})
+    assert not [e for e in events if e.get('name') == 'track-list']
+    tracks = [{'type': 'audio', 'id': 2}]
+    feed({'request_id': opening, 'data': tracks}, {'request_id': delayed, 'data': []})
+    assert [e['data'] for e in events if e.get('name') == 'track-list'] == [tracks]
+
+
 def test_rejected_command_is_not_a_fatal_player_error():
     backend, feed, _, errors, rejected = connected_backend()
     request = backend.command('seek', 5, 'relative')

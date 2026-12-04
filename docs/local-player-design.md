@@ -1174,9 +1174,10 @@ Local player only; behind a switch and in no menu. The commands, the tour file a
   anywhere there and in the answer line, other words wrap whole): every key that types a character is the note's (no player binding acts; AltGr types too), Enter keeps it, Esc drops it, Backspace
   deletes, and a Ctrl or Alt chord that types none stays the player's or Windows' (Ctrl+O, Alt+F4); a held key
   acts once. A tour started on a window that runs one ends it and writes beside its results (dev/control.md). Only the viewer moves the
-  tour: a step's commands run in order (an open waits until it has loaded, or has failed by its own failure; every
-  other command waits while the window's video is on its way, a start or restart of the video renderer too; a change
-  waits for the window to be free) and then wait. Back runs the earlier step's commands again. An open
+  tour. A step runs its commands in order. A video open waits for its own track list or an open failure.
+  Commands on the video also wait while it loads, its track list is due or the renderer starts or restarts.
+  After 60 seconds the card says the video did not load. Opening a subtitle file adds it without a load wait.
+  Changes wait for the window to be free. Back runs the earlier step's commands again. An open
   of the file that plays, with nothing else being opened, is not opened again: its time is a seek, so a pause
   after it holds. Every answer and step is written to the results file at once, off the GUI thread.
 - Tests: `tests/test_local_control.py`, `tests/test_local_tour.py`, `tests/test_local_mcp.py` (routine).
