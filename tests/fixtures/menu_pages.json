@@ -67,7 +67,7 @@
      "motion": "Off"
     },
     "page": "motion",
-    "tip": "Motion makes movement smoother when the display is faster than the video. Remove judder shows every frame for the same time (24 fps on a 60 Hz display) and keeps the film look; Partial makes motion smoother part of the way; Smooth makes it fully smooth. Scene cuts stay cuts. Sound and subtitles follow one frame later. Off by default."
+    "tip": "Motion makes movement smoother when the display is faster than the video. Remove judder shows every frame for the same time (24 fps on a 60 Hz display) and keeps the film look; Partial makes motion smoother part of the way; Smooth makes it fully smooth. Scene cuts stay cuts. Sound and subtitles follow one frame later. Auto by default."
    },
    {
     "kind": "toggle",
@@ -282,7 +282,7 @@
     "change": {
      "motion": "Auto"
     },
-    "tip": "Auto gives Off in this player. In the Local Player it gives Remove judder where the display has no mode at the video's rate or a whole multiple of it."
+    "tip": "Auto gives Remove judder where this display shows the video's frames for uneven times, else Off."
    },
    {
     "kind": "choice",
@@ -357,7 +357,7 @@
    },
    {
     "kind": "section",
-    "text": "Motion makes movement smoother when the display is faster than the video. Remove judder shows every frame for the same time (24 fps on a 60 Hz display) and keeps the film look; Partial makes motion smoother part of the way; Smooth makes it fully smooth. Scene cuts stay cuts. Sound and subtitles follow one frame later. Off by default."
+    "text": "Motion makes movement smoother when the display is faster than the video. Remove judder shows every frame for the same time (24 fps on a 60 Hz display) and keeps the film look; Partial makes motion smoother part of the way; Smooth makes it fully smooth. Scene cuts stay cuts. Sound and subtitles follow one frame later. Auto by default."
    }
   ]
  },

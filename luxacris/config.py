@@ -278,15 +278,11 @@ DEBANDERS = {"Auto": "auto", "Deband · compressed video": "compressed",
              "mpv built-in": "builtin"}
 DEFAULT_DEBANDER = "Auto"
 # Motion (luxacris.motion): new pictures between the film's frames on displays faster than the film,
-# by mode (docs/plugins/motion.md). Off (the browser player's default) adds no shader. Remove judder is saved as "even".
+# by mode (docs/plugins/motion.md). Remove judder is saved as "even".
 MOTION_LEVELS = {"Off": "off", "Remove judder": "even", "Partial": "partial", "Smooth": "smooth"}
-DEFAULT_MOTION = "Off"
-# Auto (saved as "auto"): Motion follows the player's default, the level in effect one of MOTION_LEVELS for each video
-# and display (PlayerWindow.motion_default): in the Local Player, where nothing is saved (local_refresh.MOTION_DEFAULT),
-# Remove judder where the display has no mode that fits the video, else Off (docs/local-player-design.md 11.17); in the
-# browser player Off. The Motion page lists it first: choosing Off or a mode leaves it, and picking it, or a preset or
-# a video's own choices that hold it, bring it back.
+# Auto is the saved choice. The level it gives for this video and display is one of MOTION_LEVELS.
 MOTION_AUTO = "Auto"
+DEFAULT_MOTION = MOTION_AUTO
 MOTION_CHOICES = {MOTION_AUTO: "auto", **MOTION_LEVELS}
 # The menus' Motion is a switch with these modes behind it (player_ui.picture_rows): off, its page keeps the mode
 # last in effect, saved as `motionMode` (its stored key), Remove judder until one is chosen.

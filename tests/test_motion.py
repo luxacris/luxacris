@@ -262,8 +262,8 @@ def test_motion_runs_only_where_it_has_pictures_to_show_and_says_why(tmp_path, m
 
     try:
         playing(window)
-        assert window.motion.currentText() == 'Off' and not ours()          # off by default: no shader
-        assert window._sent_video_sync == 'audio' and window.picture_values()['motion'] == 'Off'
+        assert window.motion.currentText() == 'Off' and not ours()          # even cadence on 120 Hz
+        assert window._sent_video_sync == 'audio' and window.picture_values()['motion'] == 'Auto · off'
         window.set_picture({'motion': 'Smooth', 'sharpener': 'Medium'})
         assert ours() == [Path(motion.shader_file(1920, 1080, 'sdr', tmp_path / 'shaders')).name]
         assert props['video-sync'] == 'display-resample'
@@ -353,14 +353,14 @@ def test_motion_page_lists_the_levels_and_the_browser_may_set_them(tmp_path, mon
     from luxacris.browser_protocol import validate_picture
     from luxacris.player_ui import MOTION_TIP, picture_rows
     window, props, _ = youtube_player(tmp_path, monkeypatch)
-    tip = MOTION_TIP + ' Off by default.'
+    tip = MOTION_TIP + ' Auto by default.'
     try:
+        window.set_picture({'motion': 'Off'})
         playing(window)
         post = picture_rows(window, 'post')
         titles = [r.get('title') for r in post]
         assert titles.index('Rescale') < titles.index('Motion') < titles.index('Sharpening')
-        # A switch (its Off), off by default, with no value (nothing runs); turned on, it runs Remove judder until a
-        # mode is chosen.
+        # With Off chosen the switch turns the kept mode on again.
         motion = next(r for r in post if r.get('title') == 'Motion')
         assert (motion['kind'], motion['value'], motion['checked'], motion['page']) == ('toggle', '', False, 'motion')
         assert motion['change'] == {'motion': 'Remove judder'} and motion['tip'] == tip
@@ -1077,40 +1077,75 @@ def test_the_speed_is_in_the_rate_motion_works_at(tmp_path, monkeypatch):
         window.close()
 
 
-def test_the_browser_player_starts_off_and_auto_gives_off_there(tmp_path, monkeypatch):
-    """Lux Acris for the browser reads no display modes: with nothing saved Motion is Off, not Auto. Auto (listed on
-    the Motion page, or a preset that holds it, saved in the Local Player) gives Off there, its row saying Auto and
-    its page why; a level chosen ends Auto, also Off while Auto gives Off, while Auto's own level is no choice."""
-    from luxacris.browser_protocol import validate_picture
-    from luxacris.player_motion import AUTO_HERE, AUTO_SWITCH
+def test_browser_auto_follows_the_video_on_the_renderers_display(tmp_path, monkeypatch):
     from luxacris.player_ui import picture_rows
-    window, props, settings = youtube_player(tmp_path, monkeypatch)
+    from luxacris.preset_player import picture_values
+    window, _, settings = youtube_player(tmp_path, monkeypatch)
+
+    def report(prop, value):
+        window._event({'event': 'property-change', 'name': prop, 'data': value})
+        QTest.qWait(1)
+
     try:
-        assert not window.motion_auto and window.motion.currentText() == 'Off'
-        playing(window, hz=60.0)            # 23.976p on 60 Hz: the Local Player's Auto would give Remove judder
-        assert window.motion_default_line() == '' and validate_picture({'motion': 'Auto'}) == {'motion': 'Auto'}
-        window.set_picture({'motion': 'Smooth'})
+        assert window.motion_auto and window.picture_values()['motion'] == 'Auto'
+        playing(window, hz=None, fps=None)
+        assert window.picture_values()['motion'] == 'Auto · …'
+        assert "Waiting for the video's frame rate." in window.motion_default_line()
+        report('container-fps', 24)
+        assert window.picture_values()['motion'] == 'Auto · off'
+        assert 'the rate this display runs at is not known' in window.motion_default_line()
+        for hz, uneven in [(60, {23.976, 24, 25, 50}), (120, {25, 50})]:
+            report('display-fps', hz)
+            for fps in (23.976, 24, 25, 29.97, 30, 50, 59.94, 60):
+                report('container-fps', fps)
+                runs = fps in uneven
+                value = 'Remove judder' if runs else 'off'
+                assert window.motion_running == runs
+                assert window.picture_values()['motion'] == f'Auto · {value}'
+                assert picture_values(window)['motion'] == 'Auto'
+                rows = picture_rows(window, 'motion')
+                auto = next(r for r in rows if r.get('title') == 'Auto')
+                assert auto['checked'] and auto['value'] == value
+                assert auto['tip'] == "Auto gives Remove judder where this display shows the video's frames for uneven times, else Off."
+                why = (f'at {hz} Hz the frames of this {fps} fps video show for uneven times' if runs else
+                       f"at {hz} Hz every frame of the video's {fps} fps already shows for the same time")
+                assert any(why in r.get('text', '') for r in rows)
+                assert any(line.startswith('Motion: Remove judder') for line in window.processing_lines()) == runs
+        report('container-fps', 24)
+        report('display-fps', 60)
+        assert window.motion_running
+        window.speed.setValue(1.25)       # 30 fps on 60 Hz
+        QTest.qWait(1)
+        assert not window.motion_running and "video's 30 fps" in window.motion_default_line()
+        window.speed.setValue(3.0)        # 72 fps on 60 Hz
+        QTest.qWait(1)
+        assert not window.motion_running and "display is not faster than the video's 72 fps" in window.motion_default_line()
+    finally:
+        window.close()
+    assert settings.value('motion') == 'auto'
+
+
+def test_a_browser_motion_choice_replaces_auto_until_auto_is_picked_again(tmp_path, monkeypatch):
+    from luxacris.browser_protocol import validate_picture
+    from luxacris.player_ui import picture_rows
+    window, _, _ = youtube_player(tmp_path, monkeypatch)
+    try:
+        playing(window, hz=60.0)
+        window.set_picture({'motion': 'Partial'})
         auto = next(r for r in picture_rows(window, 'motion') if r.get('title') == 'Auto')
-        assert not auto['checked'] and auto['change'] == {'motion': 'Auto'} and auto['tip'] == AUTO_HERE
+        assert not auto['checked'] and validate_picture(auto['change']) == {'motion': 'Auto'}
         window.set_picture(auto['change'])
-        assert window.motion_auto and window.motion.currentText() == 'Off' and not window.motion_running
-        motion = next(r for r in picture_rows(window, 'post') if r.get('title') == 'Motion')
-        assert motion['value'] == 'Auto · off' and motion['checked'] and motion['change'] == {'motion': 'Off'}
-        rows = picture_rows(window, 'motion')
-        assert [(r['title'], r['value']) for r in rows if r['kind'] == 'choice' and r['checked']] == [('Auto', 'off')]
-        assert {'kind': 'section', 'text': f'{AUTO_HERE} {AUTO_SWITCH}'} in rows
-        window._motion_follow_default()                     # Auto's own level again: still Auto
-        assert window.motion_auto
-        window.motion.setCurrentText('Partial')             # the list changed by anything but Auto: a choice
-        assert not window.motion_auto
-        window.set_picture({'motion': 'Auto'})
-        assert window.motion_auto and window.motion.currentText() == 'Off'
-        window.set_picture({'motion': 'Off'})               # Off chosen while Auto gives Off: a choice
-        assert not window.motion_auto and window.motion.currentText() == 'Off'
-        motion = next(r for r in picture_rows(window, 'post') if r.get('title') == 'Motion')
-        assert motion['value'] == '' and not motion['checked']     # no longer Auto's answer: nothing beside the switch
-        window.set_picture({'motion': 'Auto'})
-        window.set_picture(motion['change'])                # the switch on: the kept mode (Partial), and Auto ends
-        assert not window.motion_auto and window.motion.currentText() == 'Partial' and window.motion_running
+        assert window.motion_auto and window.motion_running and window._motion_level() == 'even'
+        switch = next(r for r in picture_rows(window, 'post') if r.get('title') == 'Motion')
+        assert switch['checked'] and switch['value'] == 'Auto · Remove judder'
+        window.set_picture(switch['change'])
+        window._event({'event': 'property-change', 'name': 'container-fps', 'data': 25})
+        QTest.qWait(1)
+        assert not window.motion_auto and not window.motion_running
+        assert window.motion_default_line() == ''
+        switch = next(r for r in picture_rows(window, 'post') if r.get('title') == 'Motion')
+        assert not switch['checked'] and switch['change'] == {'motion': 'Partial'}
+        window.set_picture(switch['change'])
+        assert window.motion.currentText() == 'Partial' and window.motion_running
     finally:
         window.close()

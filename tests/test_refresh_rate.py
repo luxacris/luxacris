@@ -3233,8 +3233,7 @@ def test_the_motion_page_says_what_runs_and_autos_answer_beside_it(tmp_path, mon
 
 
 def test_the_local_players_motion_tip_says_its_own_default(tmp_path, monkeypatch, media, shipped_display_defaults):
-    """The Motion row's tip, its page's last line and the hidden list's tooltip say this player's default: Auto (the
-    browser player's, Off: test_motion)."""
+    """The Motion row's tip, its page's last line and the hidden list's tooltip say this player's default: Auto and its rule for this display."""
     from luxacris.player_ui import MOTION_TIP, picture_rows
     window, fake, refresh, display = auto_player(tmp_path, monkeypatch, (60,))
     try:

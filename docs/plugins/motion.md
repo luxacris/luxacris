@@ -13,10 +13,11 @@ Its method is not described. Licence: `GPL-3.0-only` (the README's "Licence").
 
 ## What ships
 
-**Modes** (`config.MOTION_LEVELS`, saved as `motion`; the browser player's default is Off, the Local Player's,
-where nothing is saved, Auto (`config.MOTION_AUTO`): Remove judder where the display has no mode at the
-video's rate or a whole multiple of it and shows the video's frames for uneven times, else Off, with no change
-of display mode: [design 11.17](../local-player-design.md#1117-motion-frame-rate-interpolation), Default):
+**Modes.** Both players follow Auto where nothing is saved. In the YouTube player, Auto gives Remove judder
+when frames would show for uneven times at the current display rate and playback speed. At 60 Hz this includes
+24, 25 and 50 fps. At 120 Hz, 24 fps is already even. The Local Player also checks whether Match has a usable
+mode at the video's rate or a whole multiple. A saved choice, including Off, stays in effect.
+See [design 11.17](../local-player-design.md#1117-motion-frame-rate-interpolation), Default.
 
 | Mode | Effect |
 |---|---|
@@ -135,8 +136,8 @@ seek, switching Motion on, a dropped frame or a step back, Motion holds no frame
 either: there it adds pictures between the drawings until it holds them again (Held frames, below).
 
 **Display rate.** Motion uses the rate the display runs at, followed when it changes while a player runs (the
-desktop's rate changed in Windows' settings or by another program, a move to another monitor: Motion's steps,
-greying and lines take the new rate within about two seconds). Where the mode the Local Player switched to
+desktop's rate changed in Windows' settings or by another program, a move to another monitor). The YouTube player's
+Auto answer, Motion's steps and the choices on its page follow the new rate within about two seconds. Where the mode the Local Player switched to
 is changed outside it (another program, Windows' settings), the display is left at that mode and its steps
 divide that rate (the Motion page says so); the player switches it no more until the Refresh rate choice
 changes. These are the Local

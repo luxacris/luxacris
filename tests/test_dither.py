@@ -409,6 +409,7 @@ def test_auto_at_10_bits_under_display_sync_follows_the_display_rate(player, mon
 
 def test_auto_at_10_bits_with_the_audio_clock_counts_the_playback_speed(player):
     """With the audio clock mpv renders the video's frames times the speed (at most the display's rate)."""
+    player.set_picture({'motion': 'Off'})       # Motion would use display sync at 75 fps on 120 Hz
     checked(player)
     player._event({"event": "property-change", "name": "container-fps", "data": 30.0})
     player._event({"event": "property-change", "name": "display-fps", "data": 120.0})

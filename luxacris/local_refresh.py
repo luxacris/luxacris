@@ -80,7 +80,8 @@ import time
 
 from PySide6.QtCore import Qt, QTimer
 
-from . import display_mode, display_probe, motion
+from . import display_mode, display_probe
+from .player_motion import AutoAnswer, auto_answer
 from .config import MOTION_AUTO
 from .picture_status import Reason
 from .local_tone import not_used
@@ -122,24 +123,6 @@ RATE_SETTLE_MS = 2000        # a picture rate changed while switched counts once
 # no mode that fits the video, else Off (RefreshRateFeature.motion_default). Tests, probes and the user guide's
 # captures start from Off, as from the display switches off (tests/conftest.py, scripts/probe_env.py).
 MOTION_DEFAULT = MOTION_AUTO
-# The Motion page's line on Auto while it is chosen (motion_default_line; the window adds player_motion.AUTO_SWITCH):
-# what Auto gives for this video and why, else its rule (AUTO_RULE, also the tip of the page's Auto row). It says what
-# Auto gives, not what runs: the page's status line says that (off means off: Remove judder not needed at another
-# speed, too slow, or off for this output). {fps}: the video's rate at the file's start speed, {hz}: the rate the
-# display runs at, {mode}: Match's mode for the video. AUTO_TIP: this player's default, after player_ui.MOTION_TIP.
-AUTO_ON = "Auto gives Remove judder here: {why}, and at {hz} the video's frames show for uneven times."
-AUTO_ON_WHY = {'none': "this display has no mode at the video's {fps} or a whole multiple of it",
-               'refused': "this display's {mode} mode for the video's {fps} could not be used",
-               'left': "this display's mode was set outside the player",
-               'held': ("another player window has changed the refresh rate, so this display's {mode} mode for the "
-                        "video's {fps} is not used")}
-AUTO_OFF = 'Auto gives Off here: {why}.'
-AUTO_OFF_WHY = {'fits': "this display has a {mode} mode for the video's {fps}",
-                'even': "at {hz} every frame of the video's {fps} already shows for the same time",
-                'slower': "at {hz} the display is not faster than the video's {fps}",
-                'unread': "this display's modes could not be read",
-                'hz': "the rate this display runs at is not known",
-                'rate': "the video's frame rate is unknown or variable"}
 AUTO_RULE = ("Auto gives Remove judder where the display has no mode at the video's rate or a whole multiple of it "
              "and shows the video's frames for uneven times, else Off. It never changes the display's mode.")
 AUTO_TIP = ("Auto by default: Remove judder where the display has no mode for the video and shows its frames for uneven "
@@ -230,20 +213,6 @@ def _hook_exit():
     if not _EXIT_HOOKED:
         _EXIT_HOOKED = True
         atexit.register(restore_all)
-
-
-@dataclass(frozen=True)
-class AutoAnswer:
-    """What Motion's Auto gives here (RefreshRateFeature.motion_default): `level` 'even' (Remove judder), 'off', or
-    None while it is not known; `why` (AUTO_ON_WHY's or AUTO_OFF_WHY's key); the video's rate at the file's start
-    speed, the rate the display runs at and Match's mode for the video (Windows' integers), and the rate the display
-    runs at as the renderer reads it (`exact`), where read."""
-    level: object = None
-    why: str = ''
-    rate: float = 0.0
-    hz: int = 0
-    mode: int = 0
-    exact: float = 0.0
 
 
 def fps_label(fps):
@@ -1010,7 +979,7 @@ class RefreshRateFeature(Feature):
         `speed`, on the display the window is on now; also for the preparation's calibration clips
         (LocalPlayerWindow._prepare_context). Reads the display only."""
         if not fps:
-            return AutoAnswer('off', 'rate')
+            return auto_answer(None)
         rate = fps * speed
         switch = self.switched
         api = switch.api if switch is not None else SYSTEM
@@ -1022,24 +991,19 @@ class RefreshRateFeature(Feature):
             if not self._auto_unread:
                 log.exception('reading the display modes failed')
             self._auto_unread = True
-            return AutoAnswer('off', 'unread', rate)
+            return auto_answer(rate, match='unread')
         self._auto_unread = False
         if original is None or not modes:
-            return AutoAnswer('off', 'unread', rate)
+            return auto_answer(rate, match='unread')
         mode = None if device in self.left else choose_mode(rate, modes, original, 'same')
         refused = mode is not None and (device, mode.hz) in self.refused
         # another player window's switch keeps Match from any switch (_switch): a mode that needs one is not used
         held = mode is not None and not refused and mode.hz != original.hz and self._held_elsewhere()
         if mode is not None and not refused and not held:
-            return AutoAnswer('off', 'fits', rate, original.hz, mode.hz)
+            return auto_answer(rate, match='fits', desktop=original.hz, mode=mode.hz)
         hz = self._desktop_rate(api, device, original)
-        if hz is None:
-            return AutoAnswer('off', 'hz', rate)
-        if not motion.has_new_pictures('even', hz, fps, speed):
-            slower = motion.vsyncs_per_frame(hz, fps, speed) < 1 - display_mode.CADENCE_TOLERANCE
-            return AutoAnswer('off', 'slower' if slower else 'even', rate, original.hz, exact=hz)
         why = 'left' if device in self.left else 'none' if mode is None else 'refused' if refused else 'held'
-        return AutoAnswer('even', why, rate, original.hz, mode.hz if mode is not None else 0, hz)
+        return auto_answer(rate, hz, match=why, desktop=original.hz, mode=mode.hz if mode is not None else 0)
 
     def _desktop_rate(self, api, device, original):
         """The rate the display runs at, as the renderer reads it (display_mode.window_rate: the exact rate, else the
@@ -1062,17 +1026,10 @@ class RefreshRateFeature(Feature):
         return marker is not None and marker.get('pid') != os.getpid() and owner_running(marker)
 
     def motion_default_line(self):
-        """The Motion page's line on Auto (AUTO_ON, AUTO_OFF, AUTO_RULE)."""
-        level = self.motion_default()
-        answer = self.default
-        values = {'fps': f'{fps_label(answer.rate)} fps{self._from_speed()}' if answer.rate else '',
-                  'hz': rate_label(answer.hz, answer.exact or None) if answer.hz or answer.exact else '',
-                  'mode': rate_label(answer.mode) if answer.mode else ''}
-        if level == 'even':
-            return AUTO_ON.format(why=AUTO_ON_WHY[answer.why].format(**values), **values)
-        if level == 'off':
-            return AUTO_OFF.format(why=AUTO_OFF_WHY[answer.why].format(**values))
-        return AUTO_RULE
+        """The Motion page's line on Auto for the current video and display."""
+        self.motion_default()
+        fps = f'{fps_label(self.default.rate)} fps{self._from_speed()}' if self.default.rate else ''
+        return self.default.line(AUTO_RULE, fps)
 
     def _hold_check(self):
         """Match's hold on the video's mode started or ended: Motion's picture is set again."""

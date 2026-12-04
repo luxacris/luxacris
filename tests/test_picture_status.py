@@ -275,7 +275,7 @@ UHD = {'w': 3840, 'h': 2160, 'dw': 3840, 'dh': 2160, 'pixelformat': 'yuv420p10',
 def test_values_without_a_video_show_settings_not_guesses(youtube):
     values = youtube.picture_values()
     assert values == {'denoise': 'Off', 'deband': 'Auto', 'artifacts': 'Auto', 'rescale': 'On',
-                      'sharpen': 'Auto', 'motion': 'Off', 'dither': 'Auto', 'chroma': 'Chroma',
+                      'sharpen': 'Auto', 'motion': 'Auto', 'dither': 'Auto', 'chroma': 'Chroma',
                       'deinterlace': 'Auto', 'gpuFit': 'Auto', 'shaders': 'None'}
     assert youtube.picture_summary() == 'Restore · Deband · Rescale · Sharpen'   # the switches
     state = youtube.picture_state()
