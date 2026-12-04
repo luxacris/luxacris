@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
 import argparse
+import gc
 import json
 import os
 from ctypes import wintypes
@@ -68,6 +69,28 @@ def label(text, kind=None):
     return widget
 
 
+def collect_on_gui_thread():
+    """Python's cyclic collector runs on the GUI thread only, from the first player window on. A collection
+    frees the Qt objects it finds in the thread it runs in, and the automatic collector runs in whichever
+    thread allocates: in a thread of ours it destroyed a window's objects there, holding a Qt lock and waiting
+    for the GIL, while the GUI thread held the GIL and waited for that lock, and the player hung. So the
+    automatic collector is off for the process, and a timer on the GUI thread makes the collections it would."""
+    if not gc.isenabled():
+        return
+    gc.disable()
+    timer = QTimer(QApplication.instance())
+    timer.timeout.connect(_collect_due)
+    timer.start(100)
+
+
+def _collect_due():
+    """The oldest generation over its threshold, as the automatic collector picks it (without its rule that
+    the oldest waits until a quarter of its objects are new to it)."""
+    counts, thresholds = gc.get_count(), gc.get_threshold()
+    if counts[0] > thresholds[0]:
+        gc.collect(max(generation for generation in range(3) if counts[generation] > thresholds[generation]))
+
+
 class VideoSurface(QFrame):
     def __init__(self, owner):
         super().__init__()
@@ -116,6 +139,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
 
     def __init__(self, source="", settings=None):
         super().__init__()
+        collect_on_gui_thread()             # before the window's threads start
         self.settings = settings or QSettings(*self.SETTINGS_SCOPE)
         self.backend = MpvBackend(self)
         self.journal = player_log.get(self.LOG_NAME)

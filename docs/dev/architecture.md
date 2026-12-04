@@ -361,6 +361,22 @@ on a thread of its own (`diagnostics-<check>`, joined with a time limit) and rea
 another, which a timer on the GUI thread polls; mpv_probe reads a helper mpv's output on a thread
 until the process ends.
 
+**Python's collector.** Python's cyclic collector frees what it finds in the thread it runs in, and on
+its own it runs in whichever thread allocates: run in one of the threads above, it destroyed a closed
+window's Qt object there, which held a Qt lock while it waited for the GIL, while the GUI thread held the
+GIL and waited for that lock, and the player hung. So its collections run on the GUI thread only: the
+first player window of a process (`app.collect_on_gui_thread`, both players) turns the automatic
+collector off before it starts its threads, and a timer on the GUI thread makes, every 100 ms, the
+collection the automatic collector would make, but for its rule that delays the oldest generation until
+a quarter of it is new. The Qt objects whose methods a thread runs (the matrix check's and the tour's
+runners) have the window as parent, which owns them. Not covered: an object a thread drops the last
+reference to is freed in that thread; the screenshot's relay is one, parentless by design. Measured while
+a 1080p video played in a player off screen (December 2026): a tick with nothing due takes microseconds;
+the middle generation's first collection holds the window's start-up objects (3.8-7.4 ms), the later
+ones, about every 1.4-1.7 minutes, take about what they took with the automatic collector (1.4 ms
+against 0.5-1.3 ms); a whole
+collection takes 12-26 ms.
+
 ## GPU fit cache
 
 Fit to this GPU (design 11.20) keeps what each picture chain cost, so a later file of the same
