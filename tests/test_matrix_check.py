@@ -70,7 +70,7 @@ class FakeRun:
                 + (f'[   0.120][v][vo/gpu-next/libplacebo]     Device ID: {gpu.vendor:x}:{gpu.device_id:x}\n'
                    if step.get('id', True) else '') +
                 f'[   0.120][v][vo/gpu-next/libplacebo]     Driver version: {gpu.driver:x}\n'
-                '[   0.120][v][vo/gpu-next/libplacebo]     Driver info: 25.10.2\n', encoding='utf-8')
+                '[   0.120][v][vo/gpu-next/libplacebo]     Driver info: 1.2.3\n', encoding='utf-8')
         tag = ' mma' if matrix != bool(step.get('other')) else ''
         name = 'RCA C L0' if plugin == 'restore' else 'DBL L0'
         ms = step.get('ms', MATRIX_SECONDS[(plugin, matrix)]) if step.get('timed', True) else 0
@@ -207,17 +207,17 @@ def test_a_run_with_everything_wrong_at_once_is_no_reading(tmp_path, clip):
 
 @pytest.mark.parametrize('step, where', [
     ({}, None),
-    ({'gpu': RADEON}, 'AMD Radeon RX 9070 XT (1002:7550, driver 9 · 25.10.2)'),
-    ({'gpu': RADEON, 'reason': 'timeout'}, 'AMD Radeon RX 9070 XT (1002:7550, driver 9 · 25.10.2)'),
-    ({'gpu': dataclasses.replace(RTX, driver=2500)}, 'NVIDIA GeForce RTX 4070 (10de:2786, driver 9c4 · 25.10.2)'),
+    ({'gpu': RADEON}, 'AMD Radeon RX 9070 XT (1002:7550, driver 9 · 1.2.3)'),
+    ({'gpu': RADEON, 'reason': 'timeout'}, 'AMD Radeon RX 9070 XT (1002:7550, driver 9 · 1.2.3)'),
+    ({'gpu': dataclasses.replace(RTX, driver=2500)}, 'NVIDIA GeForce RTX 4070 (10de:2786, driver 9c4 · 1.2.3)'),
     ({'gpu': dataclasses.replace(RTX, name='NVIDIA GeForce RTX 4090')},
-     'NVIDIA GeForce RTX 4090 (10de:2786, driver 960 · 25.10.2)'),
+     'NVIDIA GeForce RTX 4090 (10de:2786, driver 960 · 1.2.3)'),
     # a name that only begins like this GPU's, and this name on another device
     ({'gpu': dataclasses.replace(RTX, name='NVIDIA GeForce RTX 4070 Ti')},
-     'NVIDIA GeForce RTX 4070 Ti (10de:2786, driver 960 · 25.10.2)'),
-    ({'gpu': dataclasses.replace(RTX, device_id=0x2787)}, 'NVIDIA GeForce RTX 4070 (10de:2787, driver 960 · 25.10.2)'),
-    ({'gpu': dataclasses.replace(RTX, vendor=MC.AMD)}, 'NVIDIA GeForce RTX 4070 (1002:2786, driver 960 · 25.10.2)'),
-    ({'id': False}, 'NVIDIA GeForce RTX 4070 (no ID, driver 960 · 25.10.2)'),
+     'NVIDIA GeForce RTX 4070 Ti (10de:2786, driver 960 · 1.2.3)'),
+    ({'gpu': dataclasses.replace(RTX, device_id=0x2787)}, 'NVIDIA GeForce RTX 4070 (10de:2787, driver 960 · 1.2.3)'),
+    ({'gpu': dataclasses.replace(RTX, vendor=MC.AMD)}, 'NVIDIA GeForce RTX 4070 (1002:2786, driver 960 · 1.2.3)'),
+    ({'id': False}, 'NVIDIA GeForce RTX 4070 (no ID, driver 960 · 1.2.3)'),
     ({'log': False}, 'a GPU its log does not name')])
 def test_a_run_counts_only_on_the_gpu_and_driver_the_verdict_is_for(tmp_path, clip, step, where):
     """mpv picks its Vulkan device itself; its log names it, with its ID and driver. On a PC with two GPUs it
@@ -246,7 +246,7 @@ def test_a_device_id_is_compared_as_a_number(tmp_path, clip):
     other = check.measure('mpv.exe', clip, 'restore', SMALL, True, tmp_path / 'b',
                           run=FakeRun({('restore', True): [{'gpu': low}]}),
                           device=dataclasses.replace(low, device_id=0x1abc))
-    assert not other.ran and '(10de:abc, driver 960 · 25.10.2), not on NVIDIA GeForce RTX 4070 (10de:1abc' in other.why
+    assert not other.ran and '(10de:abc, driver 960 · 1.2.3), not on NVIDIA GeForce RTX 4070 (10de:1abc' in other.why
 
 
 def test_a_second_measurement_never_reads_the_first_ones_picture_or_log(tmp_path, clip):
@@ -370,11 +370,11 @@ def test_twice_is_twice_in_a_row_or_the_check_could_not_tell(tmp_path, clip, ste
 @pytest.mark.parametrize('step, why', [
     ({'shot': False}, "Restore's matrix passes: no picture was saved"),
     ({'context': 'd3d11'}, "Restore's matrix passes: mpv rendered with d3d11"),
-    ({'gpu': RADEON}, "Restore's matrix passes: mpv rendered on AMD Radeon RX 9070 XT (1002:7550, driver 9 · 25.10.2), "
+    ({'gpu': RADEON}, "Restore's matrix passes: mpv rendered on AMD Radeon RX 9070 XT (1002:7550, driver 9 · 1.2.3), "
                       "not on NVIDIA GeForce RTX 4070 (10de:2786, driver 960)"),
     # another GPU, and the run did not get to the clip's end there: still nothing about this one
     ({'gpu': RADEON, 'reason': 'timeout'},
-     "Restore's matrix passes: mpv rendered on AMD Radeon RX 9070 XT (1002:7550, driver 9 · 25.10.2), "
+     "Restore's matrix passes: mpv rendered on AMD Radeon RX 9070 XT (1002:7550, driver 9 · 1.2.3), "
      "not on NVIDIA GeForce RTX 4070 (10de:2786, driver 960)"),
     # the probe could not write its result: nothing is known of the run
     ({'reason': 'no result: Permission denied'}, "Restore's matrix passes: the run could not be read (Permission denied)"),
