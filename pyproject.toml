@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "luxacris"
-version = "1.0.0"
+version = "1.0.1"
 description = "Lux Acris: video players for local files and YouTube, with GPU picture processing"
 requires-python = ">=3.11"
 # Apache-2.0: Restore, Double, Sharpen and Dither (NOTICE); LicenseRef-LuxAcris-Logo: the logo in luxacris/assets

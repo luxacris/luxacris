@@ -78,7 +78,7 @@ NOTES = 'RELEASE-NOTES.md'
 RECORD = 'release.json'
 # Kept beside the files, never written or removed by this script (docs/dev/release.md, Where the results go).
 VALIDATION = 'validation'
-# What this version's release leaves out, and why; its CHANGELOG entry says so (docs/dev/release.md, Not in 1.0.0).
+# What this version's release leaves out, and why; its CHANGELOG entry says so (docs/dev/release.md, Not released).
 LEFT_OUT = {'Deband for ReShade': 'not in this release: it has not been tried in a real game yet'}
 # The corresponding source the written offer (installer/source-offer.txt, section 2) names for Qt, PySide6 and
 # shiboken6, and the PyInstaller bootloader: each archive as published (its URL, size and SHA-256), pinned in

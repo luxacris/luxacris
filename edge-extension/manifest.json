@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lux Acris for the browser",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Play YouTube videos in the desktop player. On other sites, process the picture in the page on your GPU. For Edge and Chrome.",
   "icons": {
     "16": "icons/app-16.png",

@@ -2,7 +2,7 @@
 
 Deband for Direct3D 11 and 12 PC games, as a ReShade add-on. Single-player games only. It
 runs the player's Deband ([deband.md](deband.md)) on the game's finished frame. It is not
-part of the player's installer, and it is not in the 1.0.0 release.
+part of the player's installer, and no release offers it.
 
 ## What ships
 
@@ -174,5 +174,5 @@ BSD-3-Clause OR MIT): its licence is
 `GPL-3.0-only AND Apache-2.0 AND (BSD-3-Clause OR MIT)`, and ReShade's BSD-3-Clause terms ship
 beside it. Its source is in this repository: the generator
 (`luxacris/game_deband.py`, `luxacris/pmp_deband/`), the add-on (`games/reshade/`) and its build
-script (`scripts/build_reshade_addon.py`). The package itself holds only compiled shaders. It is not
-in the 1.0.0 release.
+script (`scripts/build_reshade_addon.py`). The package itself holds only compiled shaders. No release
+offers it.

@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.0.1 (unreleased)
+
+Fixes and small improvements since 1.0.0.
+
+**Both players**
+
+- Fixed a hang: a player's window could stop responding for good while the player did work in the
+  background.
+- Menus: a switch's row says what its step does for the video playing. With the switch off, the row
+  shows no value; on, it says what runs, or why it does not ("Off · pixel format rgb24 not supported").
+  A choice that cannot be taken is greyed and says why on its own row ("Needs Double off").
+
+**Lux Acris, the player for your own files**
+
+- A web page's playlist goes on to the next video also when an entry fails to open before the Playlist
+  shows the entries.
+- While the player prepares for this GPU, its clips stay out of Windows' media controls, and playback
+  and settings keys no longer act on them or change your settings.
+- Your subtitle choice is kept when you close a video while its tracks are still loading or a subtitle
+  file is being added.
+- Remove downloaded yt-dlp… says what it removed and what it left, with the reason.
+
+**Lux Acris for the browser**
+
+- On a page whose video plays in another site's frame (an embedded player), the extension's popup lists
+  the page's site and the frames' sites: choose the player's site and turn on picture processing, and its
+  video is processed. No new permission.
+- Use my browser sign-in no longer promises 1080p Premium: the quality list shows the formats the player
+  received, with the sign-in off too.
+- Quality ▸ Use my browser sign-in shows what the desktop player reports: if the sign-in did not take,
+  the switch is off at once and its row says why. Turning the sign-in off is applied whatever the player
+  is playing.
+- When a video returns from the desktop player to the YouTube page, the page's note says why playback
+  there ended and how the return went.
+
+**Also**
+
+- The README shows three slides of a ten-slide presentation of Lux Acris (`docs/deck/lux-acris.pdf`).
+
+**Not in this version**
+
+- Deband for ReShade, the add-on for PC games: its source is in this repository, but it is not released,
+  because it has not been tried in a real game.
+
 ## 1.0.0 (2026-12-03)
 
 The first public release. It contains:
