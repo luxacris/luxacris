@@ -191,7 +191,7 @@ def test_another_gpu_driver_or_mpv_build_is_told_to_regenerate():
     gpu = {'name': 'GPU A', 'driver': '1 · 1.8.1'}
     assert same_setup(refs, 'vulkan', gpu, 'mpv v1', 'a' * 64) == ''
     assert 'mpv v2' in same_setup(refs, 'vulkan', gpu, 'mpv v2', 'a' * 64)
-    assert '26.9.0' in same_setup(refs, 'vulkan', {'name': 'GPU A', 'driver': '1 · 26.9.0'}, 'mpv v1', 'a' * 64)
+    assert '1.2.3' in same_setup(refs, 'vulkan', {'name': 'GPU A', 'driver': '1 · 1.2.3'}, 'mpv v1', 'a' * 64)
     assert 'GPU B' in same_setup(refs, 'vulkan', {'name': 'GPU B', 'driver': '1 · 1.8.1'}, 'mpv v1', 'a' * 64)
     assert same_setup(refs, 'vulkan', None, 'mpv v1', 'a' * 64)
 
