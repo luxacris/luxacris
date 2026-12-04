@@ -5459,6 +5459,8 @@ test('a clock still at the previous seek does not overwrite a newly followed tim
   const p=page();await settle();
   p.video.currentTime=14;p.video.dispatchEvent(new p.w.Event('seeking'));
   p.w.history.pushState({},'',URL_A+'&t=90');
+  const preview=p.w.document.body.appendChild(p.w.document.createElement('video'));
+  preview.dispatchEvent(new p.w.Event('seeking'));
   p.el('connect').click();await settle();
   const open=p.calls.find(m=>m.type==='connect');
   assert.deepEqual([open.position,open.pageStart],[90,true]);
