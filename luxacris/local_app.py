@@ -1922,10 +1922,6 @@ class LocalPlayerWindow(PlayerWindow):
         refresh = self._refresh_feature()
         return refresh.motion_note(self._motion_level()) if refresh is not None else ""
 
-    def motion_unsaved(self):
-        """Motion's choice where nothing is saved: local_refresh.MOTION_DEFAULT (Auto; tests and probes: Off)."""
-        return local_refresh.MOTION_DEFAULT
-
     def motion_default(self):
         """What Motion's Auto gives on this display for this video (local_refresh's motion_default); None while
         that is not known (before the features are made, too)."""

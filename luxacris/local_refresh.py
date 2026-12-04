@@ -9,7 +9,7 @@ the display too, whatever Match is (window.motion_wish, design 11.17): Partial a
 Smooth run it at its highest mode, Remove judder at a whole multiple of the video's
 rate (the rate it runs at when that is one, else the highest) where Match is off;
 picking the mode is the consent, and a one-line notice says so. Motion's Auto, the
-choice where nothing is saved (MOTION_DEFAULT), reads the display and never asks for
+choice where nothing is saved (config.DEFAULT_MOTION), reads the display and never asks for
 it: Remove judder where no mode fits the video, else Off (motion_default). The display comes
 back (to the desktop rate, or Match's) when Motion is off. Match is not applied to the
 preparation's calibration clips, which are not the viewer's video (_match); Motion's
@@ -82,7 +82,6 @@ from PySide6.QtCore import Qt, QTimer
 
 from . import display_mode, display_probe
 from .player_motion import AutoAnswer, auto_answer
-from .config import MOTION_AUTO
 from .picture_status import Reason
 from .local_tone import not_used
 from .display_mode import (FRACTIONAL, HOLD_SECONDS, POLICIES, Mode, choose_mode, clear_marker, highest_mode, hz_rate,
@@ -119,10 +118,6 @@ SYNC_POLL_MS = 1000          # while sync is on and the video plays
 SYNC_SETTLE_MS = 700         # after a change: mpv enters display sync from about 0.5 s on
 SYNC_TRIGGERS = ('pause', 'audio-out-params', 'current-ao')   # properties after which mpv may change its mind
 RATE_SETTLE_MS = 2000        # a picture rate changed while switched counts once it has held this long
-# Motion's choice where nothing is saved (LocalPlayerWindow.motion_unsaved): Auto, Remove judder where the display has
-# no mode that fits the video, else Off (RefreshRateFeature.motion_default). Tests, probes and the user guide's
-# captures start from Off, as from the display switches off (tests/conftest.py, scripts/probe_env.py).
-MOTION_DEFAULT = MOTION_AUTO
 AUTO_RULE = ("Auto gives Remove judder where the display has no mode at the video's rate or a whole multiple of it "
              "and shows the video's frames for uneven times, else Off. It never changes the display's mode.")
 AUTO_TIP = ("Auto by default: Remove judder where the display has no mode for the video and shows its frames for uneven "

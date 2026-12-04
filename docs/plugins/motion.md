@@ -136,7 +136,7 @@ seek, switching Motion on, a dropped frame or a step back, Motion holds no frame
 either: there it adds pictures between the drawings until it holds them again (Held frames, below).
 
 **Display rate.** Motion uses the rate the display runs at, followed when it changes while a player runs (the
-desktop's rate changed in Windows' settings or by another program, a move to another monitor). The YouTube player's
+desktop's rate changed in Windows' settings or by another program, a move to another monitor). In both players the
 Auto answer, Motion's steps and the choices on its page follow the new rate within about two seconds. Where the mode the Local Player switched to
 is changed outside it (another program, Windows' settings), the display is left at that mode and its steps
 divide that rate (the Motion page says so); the player switches it no more until the Refresh rate choice

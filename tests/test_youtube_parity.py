@@ -201,7 +201,7 @@ def test_choosing_from_the_model_changes_the_setting_and_stays_where_the_row_say
     menu.hide()
 
 
-def test_the_browser_status_carries_the_pages_and_keeps_every_old_field(tmp_path, monkeypatch):
+def test_the_browser_status_carries_the_pages_and_keeps_every_old_field(tmp_path, monkeypatch, shipped_display_defaults):
     """An older extension reads only the fields it knows (protocol 7 is unchanged); a newer
     one renders 'menu'."""
     import os
@@ -228,6 +228,7 @@ def test_the_browser_status_carries_the_pages_and_keeps_every_old_field(tmp_path
         # The playing menu also fits with Auto's answer and the reason for this video.
         from test_motion import playing
         playing(window, hz=None, fps=23.976)
+        window._frame_deinterlace(window._file_serial, False)
         window._event({'event': 'property-change', 'name': 'display-fps', 'data': 59.94})
         QApplication.processEvents()
         menu = bridge.state()['menu']

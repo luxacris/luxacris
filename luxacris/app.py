@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, Q
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QSplitter, QPlainTextEdit, QVBoxLayout, QWidget)
 
-from . import app_ids
+from . import app_ids, config
 from .playback_log import PlaybackLog
 from . import (matrix_check, matrix_cores, picture_status, player_log, preset_player,
                quality_tiers, settings_check, shader_names, signin, user_shader_player)
@@ -749,8 +749,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.denoise_temporal.setChecked(self.settings.value("denoiseTemporal", DEFAULT_DENOISE_TEMPORAL, bool))
         self.sharpen.setChecked(self.settings.value("sharpen", self.sharpen.isChecked(), bool))
         self.sharpener.setCurrentText(self._saved_choice("sharpener", "sharpener", SHARPENERS, DEFAULT_SHARPENER))
-        # nothing saved: the player's default (motion_unsaved)
-        self.set_motion_choice(self._saved_choice("motion", "motion", MOTION_CHOICES, self.motion_unsaved()))
+        self.set_motion_choice(self._saved_choice("motion", "motion", MOTION_CHOICES, config.DEFAULT_MOTION))
         if self.motion.currentText() not in MOTION_MODES:
             # Off: the mode kept for the switch. Nothing runs from it until the switch is turned on, so a saved
             # value this build does not offer (none is ever written) gives the default without a note.

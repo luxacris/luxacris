@@ -927,7 +927,6 @@ def matched_player(tmp_path, monkeypatch, hold=True, **kw):
     """A player whose display Match the display to the video holds at the video's mode (the Local Player's
     local_refresh.holds_video_rate; tests/test_refresh_rate.py drives the real one)."""
     window, props = faster_player(tmp_path, monkeypatch, **kw)
-    window.set_picture({'motion': 'Off'})    # exercise Match with the switch off
     state = {'hold': hold}
     monkeypatch.setattr(window, 'motion_matched_hold', lambda: state['hold'])
     window.hold = state

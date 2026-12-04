@@ -262,8 +262,8 @@ def test_motion_runs_only_where_it_has_pictures_to_show_and_says_why(tmp_path, m
 
     try:
         playing(window)
-        assert window.motion.currentText() == 'Off' and not ours()          # even cadence on 120 Hz
-        assert window._sent_video_sync == 'audio' and window.picture_values()['motion'] == 'Auto · off'
+        assert window.motion.currentText() == 'Off' and not ours()
+        assert window._sent_video_sync == 'audio' and window.picture_values()['motion'] == 'Off'
         window.set_picture({'motion': 'Smooth', 'sharpener': 'Medium'})
         assert ours() == [Path(motion.shader_file(1920, 1080, 'sdr', tmp_path / 'shaders')).name]
         assert props['video-sync'] == 'display-resample'
@@ -1077,7 +1077,7 @@ def test_the_speed_is_in_the_rate_motion_works_at(tmp_path, monkeypatch):
         window.close()
 
 
-def test_browser_auto_follows_the_video_on_the_renderers_display(tmp_path, monkeypatch):
+def test_browser_auto_follows_the_video_on_the_renderers_display(tmp_path, monkeypatch, shipped_display_defaults):
     from luxacris.player_ui import picture_rows
     from luxacris.preset_player import picture_values
     window, _, settings = youtube_player(tmp_path, monkeypatch)
@@ -1088,10 +1088,14 @@ def test_browser_auto_follows_the_video_on_the_renderers_display(tmp_path, monke
 
     try:
         assert window.motion_auto and window.picture_values()['motion'] == 'Auto'
+        assert any("Auto gives Remove judder where this display shows the video's frames for uneven times, else Off."
+                   in row.get('text', '') for row in picture_rows(window, 'motion'))
         playing(window, hz=None, fps=None)
         assert window.picture_values()['motion'] == 'Auto · …'
         assert "Waiting for the video's frame rate." in window.motion_default_line()
         report('container-fps', 24)
+        window._frame_deinterlace(window._file_serial, False)
+        QTest.qWait(1)
         assert window.picture_values()['motion'] == 'Auto · off'
         assert 'the rate this display runs at is not known' in window.motion_default_line()
         for hz, uneven in [(60, {23.976, 24, 25, 50}), (120, {25, 50})]:
@@ -1112,25 +1116,32 @@ def test_browser_auto_follows_the_video_on_the_renderers_display(tmp_path, monke
                 assert any(why in r.get('text', '') for r in rows)
                 assert any(line.startswith('Motion: Remove judder') for line in window.processing_lines()) == runs
         report('container-fps', 24)
+        report('display-fps', 59.94)
+        assert 'at 59.94 Hz' in window.motion_default_line()
+        report('display-fps', 75)
+        assert window.motion_status == 'Remove judder · 24 fps on 75 Hz'
+        report('display-fps', None)
+        assert not window.motion_running and 'the rate this display runs at is not known' in window.motion_default_line()
         report('display-fps', 60)
         assert window.motion_running
         window.speed.setValue(1.25)       # 30 fps on 60 Hz
         QTest.qWait(1)
-        assert not window.motion_running and "video's 30 fps" in window.motion_default_line()
+        assert not window.motion_running and "video's 30 fps (24 fps at 1.25×)" in window.motion_default_line()
         window.speed.setValue(3.0)        # 72 fps on 60 Hz
         QTest.qWait(1)
-        assert not window.motion_running and "display is not faster than the video's 72 fps" in window.motion_default_line()
+        assert not window.motion_running and "display is not faster than the video's 72 fps (24 fps at 3×)" in window.motion_default_line()
     finally:
         window.close()
     assert settings.value('motion') == 'auto'
 
 
-def test_a_browser_motion_choice_replaces_auto_until_auto_is_picked_again(tmp_path, monkeypatch):
+def test_a_browser_motion_choice_replaces_auto_until_auto_is_picked_again(tmp_path, monkeypatch, shipped_display_defaults):
     from luxacris.browser_protocol import validate_picture
     from luxacris.player_ui import picture_rows
     window, _, _ = youtube_player(tmp_path, monkeypatch)
     try:
         playing(window, hz=60.0)
+        window._frame_deinterlace(window._file_serial, False)
         window.set_picture({'motion': 'Partial'})
         auto = next(r for r in picture_rows(window, 'motion') if r.get('title') == 'Auto')
         assert not auto['checked'] and validate_picture(auto['change']) == {'motion': 'Auto'}
@@ -1147,5 +1158,62 @@ def test_a_browser_motion_choice_replaces_auto_until_auto_is_picked_again(tmp_pa
         assert not switch['checked'] and switch['change'] == {'motion': 'Partial'}
         window.set_picture(switch['change'])
         assert window.motion.currentText() == 'Partial' and window.motion_running
+    finally:
+        window.close()
+
+
+def test_browser_auto_uses_the_settled_picture_rate(tmp_path, monkeypatch, shipped_display_defaults):
+    window, _, _ = youtube_player(tmp_path, monkeypatch)
+    try:
+        playing(window, hz=120, fps=24)
+        assert window.picture_values()['motion'] == 'Auto · …'
+        # mpv has reported deinterlacing. Its first filtered frame confirms the same answer.
+        window._event({'event': 'property-change', 'name': 'deinterlace-active', 'data': True})
+        QTest.qWait(1)
+        assert not window.motion_running
+        window._frame_deinterlace(window._file_serial, True)   # 48 pictures a second on 120 Hz
+        QTest.qWait(1)
+        assert window.motion_running and '48 fps' in window.motion_default_line()
+    finally:
+        window.close()
+
+
+def test_browser_auto_gives_off_for_an_unknown_or_estimated_rate(tmp_path, monkeypatch, shipped_display_defaults):
+    window, _, _ = youtube_player(tmp_path, monkeypatch)
+    try:
+        playing(window, hz=60, fps=None)
+        window._frame_deinterlace(window._file_serial, False)
+        QTest.qWait(1)
+        assert window.picture_values()['motion'] == 'Auto · off'
+        assert "the video's frame rate is unknown or variable" in window.motion_default_line()
+        window.fps_request = 101
+        window._event({'request_id': 101, 'error': 'success', 'data': 24.0})
+        QTest.qWait(1)
+        assert window.picture_rate().estimated and window.picture_rate().fps == 24
+        assert not window.motion_running and "the video's frame rate is unknown or variable" in window.motion_default_line()
+    finally:
+        window.close()
+
+
+def confirm_slow_at_60(window):
+    too_slow(window)
+    counting(window)
+    for _ in range(window.MOTION_CHECK_POLLS):
+        poll(window, 60, late=False)
+    assert not window.motion_running and window.picture_values()['motion'] == 'Auto · Off · too slow on this GPU'
+
+
+def test_browser_auto_retries_after_the_display_rate_changes(tmp_path, monkeypatch, shipped_display_defaults):
+    window, _, _ = youtube_player(tmp_path, monkeypatch)
+    try:
+        playing(window, hz=60, fps=24)
+        window._frame_deinterlace(window._file_serial, False)
+        QTest.qWait(1)
+        confirm_slow_at_60(window)
+        for hz, expected in ((120, 'Auto · off'), (60, 'Auto · Remove judder')):
+            window._event({'event': 'property-change', 'name': 'display-fps', 'data': hz})
+            QTest.qWait(1)
+            assert window.picture_values()['motion'] == expected
+        assert window.motion_running
     finally:
         window.close()

@@ -32,14 +32,18 @@ def test_the_checks_local_player_has_both_display_switches_off(tmp_path, shipped
     from luxacris.local_hdr import HdrSwitchFeature
     from luxacris.local_refresh import RefreshRateFeature
     fresh = QSettings(str(tmp_path / 'fresh.ini'), QSettings.Format.IniFormat)
-    for settings, policy, enabled in ((fresh, 'same', True), (pc.local_settings(tmp_path), 'off', False)):
+    for settings, policy, enabled in ((fresh, 'same', True), (pc.check_settings(tmp_path, 'local.ini'), 'off', False)):
         match, switch = RefreshRateFeature(None), HdrSwitchFeature(None)
         match.restore(settings)
         switch.restore(settings)
         assert (match.policy, switch.enabled) == (policy, enabled)
+    for name in ('local.ini', 'isolated.ini'):
+        assert pc.check_settings(tmp_path, name).value('motion') == 'off'
     import inspect
     source = inspect.getsource(pc.main)         # the check's own local player takes them (a check of the text)
-    assert source.count('LocalPlayerWindow(') == 1 and 'LocalPlayerWindow(str(clip), settings=local_settings(folder),' in source
+    assert source.count('LocalPlayerWindow(') == 1
+    assert "LocalPlayerWindow(str(clip), settings=check_settings(folder, 'local.ini')" in source
+    assert "PlayerWindow(str(clip), settings=check_settings(folder, 'isolated.ini')" in source
 
 
 def test_the_stages_that_run_in_their_order_pass():

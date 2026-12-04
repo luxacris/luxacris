@@ -14,7 +14,7 @@ from PySide6.QtCore import QTimer
 
 from . import motion, motion_rate, picture_status, quality_tiers
 from . import sharpen as sharpener
-from .config import DEFAULT_MOTION, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES, MOTION_RATE_SETTING, PIPELINE
+from .config import MOTION_AUTO, MOTION_LEVELS, MOTION_MODES, MOTION_RATE_SETTING, PIPELINE
 from .display_mode import CADENCE_TOLERANCE, rate_label
 from .picture_status import Reason
 
@@ -341,10 +341,6 @@ class MotionMixin:
         return MOTION_LEVELS[self.motion.currentText()]
 
     # -- Auto (config.MOTION_AUTO): the player's default, the level it gives in effect
-    def motion_unsaved(self):
-        """Motion's choice where nothing is saved."""
-        return DEFAULT_MOTION
-
     def set_motion_choice(self, name):
         """Motion's choice: a level of config.MOTION_LEVELS, in effect as it is, or Auto: the level the player's
         default gives for this video and display (motion_default), followed as they change (motion_default_changed).
@@ -372,8 +368,11 @@ class MotionMixin:
             self.motion_auto = False
 
     def _browser_auto_answer(self):
-        hz, fps, speed = self._motion_rates()
-        return auto_answer(fps * speed, hz) if fps else AutoAnswer()
+        rate = self.picture_rate()
+        if not self.loaded or not rate.settled:
+            return AutoAnswer()
+        fps = rate.fps if not rate.estimated else None
+        return auto_answer(fps * self.speed.value() if fps else None, self.motion_display_hz())
 
     def motion_default(self):
         """Auto at the rate this window renders, or None until the video rate is known."""
@@ -410,7 +409,11 @@ class MotionMixin:
             return ""
         answer = self._browser_auto_answer()
         pending = "Waiting for the video's frame rate." if self.video_params else AUTO_HERE
-        line = answer.line(pending, f"{self._rate_text(answer.rate)} fps")
+        fps = f"{self._rate_text(answer.rate)} fps"
+        speed = self.speed.value()
+        if answer.rate and speed != 1:
+            fps += f" ({self._rate_text(answer.rate / speed)} fps at {speed:g}×)"
+        line = answer.line(pending, fps)
         return f"{line} {AUTO_SWITCH}"
 
     def motion_auto_rule(self):

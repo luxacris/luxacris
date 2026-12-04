@@ -228,13 +228,14 @@ def keep_off_desktop(app):
     return offscreen.Keeper(app, sweep_ms=offscreen.SWEEP_MS)
 
 
-def local_settings(folder):
-    """The settings of the check's local player, a file of its own in `folder`: the two switches that act on
+def check_settings(folder, name):
+    """Each player checks the clip with Motion off in its own settings file. The two switches that act on
     the display (on where nothing is saved) are saved off, so the check's clip, whatever it is, changes
     neither the display's mode nor Windows HDR. (A start still puts back what a player that ended
     unexpectedly left switched, as every start does.)"""
     from PySide6.QtCore import QSettings
-    settings = QSettings(str(Path(folder) / 'local.ini'), QSettings.Format.IniFormat)
+    settings = QSettings(str(Path(folder) / name), QSettings.Format.IniFormat)
+    settings.setValue('motion', 'off')
     settings.setValue('display/refresh_match', 'off')
     settings.setValue('display/hdr_switch', 'off')
     return settings
@@ -274,7 +275,7 @@ def windows_stayed_off(keeper):
 
 def main():
     quiet_system_errors()               # before Qt and the player load, before mpv starts
-    from PySide6.QtCore import QCoreApplication, QSettings, Qt
+    from PySide6.QtCore import QCoreApplication, Qt
     from PySide6.QtWidgets import QApplication
     from .app import PlayerWindow, STYLE
     from .extension_setup import ExtensionSetup
@@ -336,7 +337,7 @@ def main():
                 output.write(b'YUV4MPEG2 W320 H180 F24:1 Ip A1:1 C420jpeg\n')
                 for _ in range(24 * 10):
                     output.write(b'FRAME\n' + frame)
-            player = PlayerWindow(str(clip), settings=QSettings(str(Path(folder) / 'isolated.ini'), QSettings.Format.IniFormat))
+            player = PlayerWindow(str(clip), settings=check_settings(folder, 'isolated.ini'))
             errors, responses = [], {}
             player.backend.error.connect(errors.append)
             player.backend.event.connect(lambda event: responses.update({event['request_id']: event}) if 'request_id' in event else None)
@@ -410,7 +411,7 @@ def main():
             local_shell.SMTC_ENABLED = local_shell.JUMPLIST_ENABLED = False
             errors.clear()
             responses.clear()
-            player = LocalPlayerWindow(str(clip), settings=local_settings(folder),
+            player = LocalPlayerWindow(str(clip), settings=check_settings(folder, 'local.ini'),
                                        library=Library(Path(folder) / 'library.json'))
             player.backend.error.connect(errors.append)
             player.backend.event.connect(lambda event: responses.update({event['request_id']: event}) if 'request_id' in event else None)

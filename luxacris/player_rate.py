@@ -248,7 +248,8 @@ class RateMixin:
         self.picture_rate_changed()
 
     def picture_rate_changed(self):
-        """The picture rate changed or settled (picture_rate): the Local Player's Refresh rate follows it."""
+        """The picture rate changed or settled. Follow Motion's Auto at that rate."""
+        self._motion_follow_default()
 
     def _frame_through(self, data):
         """video-out-params/pixelformat: a frame has gone through mpv's filters (a new file's first, or
