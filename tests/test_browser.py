@@ -449,6 +449,31 @@ def test_a_browser_watch_never_signals_its_event_once_closed():
     assert watch.cancel() is False and calls == [('close', 1), ('close', 2)]
 
 
+def test_play_press_is_decided_by_the_current_video_at_the_player(bridge, monkeypatch):
+    w = bridge.window
+    sent = []
+    monkeypatch.setattr(w.backend, 'set', lambda *args: sent.append(args))
+    old, new = 'aqz-KE-bpKQ', 'Ab3_dE5-gH7'
+    press = {'action': 'pause', 'video': new, 'value': False}
+    # A new open waiting for the renderer can still have the old window's loaded flag.
+    w.loaded = True
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + new, 'paused': True})
+    assert bridge.pending_open and w.loaded
+    sent.clear()
+    with pytest.raises(ValueError, match='no longer playing'):
+        bridge.handle({**press, 'video': old})
+    queued = bridge.handle(press)
+    assert not queued['ok'] and queued['paused'] and 'Try again when the video opens' in queued['error']
+    bridge.pending_open = None
+    w.loading, w.loaded = True, False
+    opening = bridge.handle(press)
+    assert not opening['ok'] and opening['paused'] and opening['error'] == queued['error']
+    assert sent == []
+    w.loading, w.loaded = False, True
+    assert bridge.handle(press)['ok']
+    assert sent == [('pause', False)]
+
+
 def test_page_clock_holds_a_seek_target_and_stops_while_buffering(bridge, monkeypatch):
     """An exact seek reports the old position until its frame is rendered: the status holds the
     target until mpv restarts playback near it, so the page clock does not snap back."""

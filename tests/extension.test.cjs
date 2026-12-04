@@ -374,6 +374,83 @@ test('YouTube play controls are forwarded',async()=>{
   p.dom.window.close();
 });
 
+test('play presses reach the loaded player before the page learns its timeline',async t=>{
+  let now=10000;
+  const p=page(undefined,{before:w=>{w.Date.now=()=>now;}});t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',mode:'detached',paused:true,loading:true,loaded:false,duration:0};
+  p.setHook(msg=>{
+    if(msg.type==='pause' && host.loaded) host.paused=msg.value;
+    return {...host};
+  });
+  p.el('connect').click();await settle();await p.tick();
+  const doc=p.w.document,play=doc.querySelector('.ytp-play-button'),start=p.calls.length;
+  assert.match(play.querySelector('img').src,/\/play\.png$/);
+  Object.assign(host,{loaded:true,loading:false,duration:100});
+  now+=500;await p.tick();
+  assert.equal(doc.querySelector('.luxacris-time').textContent,'— / —');
+  for(const [input,paused] of [[play,false],[' ',true],['k',false],[p.video,true]]) {
+    const key=typeof input==='string';
+    const event=key ? new p.w.KeyboardEvent('keydown',{key:input,bubbles:true,cancelable:true})
+      : new p.w.MouseEvent('click',{bubbles:true,cancelable:true});
+    (key ? doc.body : input).dispatchEvent(event);await settle();
+    assert.equal(event.defaultPrevented,true);assert.equal(host.paused,paused);
+    assert.equal(play.title,paused?'Play (k)':'Pause (k)');
+  }
+  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.video,m.value]),
+    [false,true,false,true].map(value=>['pause',host.video,value]));
+});
+
+test('before the switch is answered a play press explains the wait on the picture',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  let finish;p.setHook(msg=>msg.type==='connect' ? new Promise(resolve=>finish=resolve) : {ok:true});
+  p.el('connect').click();await settle();
+  const doc=p.w.document,play=doc.querySelector('.ytp-play-button'),start=p.calls.length,note=p.el('note');
+  assert.match(play.querySelector('img').src,/\/timer-outline\.png$/);
+  assert.match(play.title,/Switching playback/);
+  for(const input of [play,p.video,' ','k']) {
+    note.hidden=true;
+    if(typeof input==='string') doc.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:input,bubbles:true,cancelable:true}));
+    else input.click();
+    assert.equal(note.hidden,false);assert.equal(note.textContent,play.title);
+  }
+  finish({ok:true,video:'aqz-KE-bpKQ',mode:'detached',loaded:true,paused:true});
+  await settle();
+  assert.deepEqual(p.calls.slice(start),[]);
+  assert.equal(play.title,'Play (k)');
+});
+
+test('refused play presses show the player’s reason and keep its confirmed pause state',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',mode:'detached',paused:true,loading:true,loaded:false};
+  const reason='Playback is not ready yet. Try again when the video opens.';
+  p.setHook(msg=>['pause','mute'].includes(msg.type) && !host.loaded ? {...host,ok:false,error:reason} : {...host});
+  p.el('connect').click();await settle();
+  const play=p.w.document.querySelector('.ytp-play-button'),note=p.el('note'),start=p.calls.length;
+  play.click();play.click();await settle();
+  assert.equal(note.hidden,false);assert.equal(note.textContent,reason);assert.equal(play.title,'Play (k)');
+  play.click();p.w.document.querySelector('.ytp-mute-button').click();await settle();
+  assert.equal(play.title,'Play (k)','a mute request cannot take ownership of the play state');
+  host.loaded=true;host.loading=false;
+  play.click();await settle();
+  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),
+    [['pause',false],['pause',true],['pause',false],['mute',true],['pause',false]]);
+});
+
+test('the opening timeline explains a click while time links, relative seeks and player keys go to the player',async t=>{
+  const p=page();t.after(()=>p.w.close());await settle();
+  const host={ok:true,video:'aqz-KE-bpKQ',mode:'detached',position:12,paused:true,loading:true,loaded:false,
+    duration:0,keys:{ArrowRight:'forward_5',m:'mute'}};
+  p.setResponse(host);p.el('connect').click();await settle();
+  const doc=p.w.document,bar=doc.querySelector('.luxacris-timeline'),start=p.calls.length;
+  assert.equal(bar.getAttribute('aria-disabled'),'true');
+  bar.click();assert.match(p.el('note').textContent,/Waiting for the desktop player’s timeline/);
+  const a=doc.createElement('a');a.href=URL_A+'&t=35s';doc.body.append(a);a.click();await settle();
+  for(const key of ['ArrowRight','m']) {
+    doc.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));await settle();
+  }
+  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),[['seek',35],['seek',40],['key','mute']]);
+});
+
 test('switch exposes stable accessible on/off state and survives failed handoff',async()=>{
   const p=page();await settle();
   const toggle=p.el('connect');
@@ -2177,17 +2254,16 @@ test('page keys reach the player first, on any keyboard layout, and Space after 
     assert.equal(key(' ',{},toggle).defaultPrevented,true);
     await settle();assert.equal(count('pause'),3);
     assert.equal(toggle.getAttribute('aria-checked'),'true');
-    // While the player is loading (a renderer restart), Space on the clicked switch still
-    // never presses it, and sends nothing.
+    // A cached loading status still routes Space to the player, with the switch left on.
     click(toggle);
     p.setResponse({ok:true,loaded:false,loading:true,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,muted:false,speed:1});
     p.w.Date.now=()=>Date.now()+5000;p.tick();await settle();await settle();
     assert.equal(key(' ',{},toggle).defaultPrevented,true);await settle();
-    assert.equal(count('pause'),3);assert.equal(count('disconnect'),1);
+    assert.equal(count('pause'),4);assert.equal(count('disconnect'),1);
     // Typing in a field never reaches the player, whatever the layout.
     const field=p.w.document.createElement('input');p.w.document.body.append(field);
     key('л',{code:'KeyK'},field);await settle();
-    assert.equal(count('pause'),3);
+    assert.equal(count('pause'),4);
   } finally {p.dom.window.close();}
 });
 

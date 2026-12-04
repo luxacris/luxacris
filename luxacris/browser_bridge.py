@@ -394,8 +394,13 @@ class BrowserBridge(QObject):
                 raise ValueError("This browser video is no longer playing in the desktop player.")
             self.signin_error = self.window.set_signin(message["value"], reload=not self.pending_open)
         elif action != "status":
-            if message["video"] != self.overlay_state()["video"] or not self.window.loaded:
+            if message["video"] != self.overlay_state()["video"]:
                 raise ValueError("This browser video is no longer playing in the desktop player.")
+            if self.pending_open or not self.window.loaded:
+                # The page may have shown several presses already. Return the actual settings with the refusal.
+                state = self.state(message.get("metaRevision"), message.get("menuRevision"))
+                state.update(ok=False, error=state["error"] or "Playback is not ready yet. Try again when the video opens.")
+                return state
             if action == "pause":
                 self.window.backend.set("pause", message["value"])
             elif action == "seek":
