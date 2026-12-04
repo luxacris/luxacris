@@ -245,7 +245,9 @@ class Browser:
         raise TimeoutError(f'{kind} did not open: {url}')
 
     def worker(self):
-        return self._attach('service_worker', self.extension_url('background.js'))
+        page = self._attach('service_worker', self.extension_url('background.js'))
+        page.wait('!!globalThis.chrome?.runtime?.id', START_SECONDS)
+        return page
 
     def popup(self, page):
         """Trigger the installed extension's toolbar action on this headless tab."""

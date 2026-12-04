@@ -115,3 +115,21 @@ def test_browser_profile_and_child_temp_belong_to_the_session(tmp_path, monkeypa
             pass
     assert browser.profile.parent == tmp_path
     assert {seen[name] for name in ('LOCALAPPDATA', 'TEMP', 'TMP')} == {str(tmp_path)}
+
+
+def test_worker_waits_for_the_extension_runtime(monkeypatch):
+    hb = be.hb
+    browser = object.__new__(hb.Browser)
+    browser.extension_id = 'extension'
+    page = object.__new__(hb.Page)
+    replies = iter([False, True])
+    seen = []
+
+    def evaluate(expression, timeout):
+        seen.append(expression)
+        return next(replies)
+
+    monkeypatch.setattr(page, 'evaluate', evaluate)
+    monkeypatch.setattr(browser, '_attach', lambda kind, url: page)
+    assert browser.worker() is page
+    assert seen == ['!!globalThis.chrome?.runtime?.id'] * 2
