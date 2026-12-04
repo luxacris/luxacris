@@ -566,10 +566,12 @@ test('the timeline explains an unknown duration and offers neither a seek nor a 
   bar.getBoundingClientRect=()=>({left:0,width:100,top:60});
   assert.equal(bar.title,reason);assert.equal(bar.getAttribute('aria-valuetext'),reason);
   assert.equal(bar.getAttribute('aria-disabled'),'true');
-  for(const name of ['pointermove','pointerdown','pointerup','click'])
+  bar.dispatchEvent(new p.w.MouseEvent('pointermove',{clientX:50,bubbles:true}));
+  assert.equal(doc.querySelector('.luxacris-preview').hidden,true);
+  for(const name of ['pointerdown','pointerup','click'])
     bar.dispatchEvent(new p.w.MouseEvent(name,{clientX:50,bubbles:true,cancelable:true}));
   await settle();
-  assert.equal(p.el('note').textContent,reason);assert.equal(doc.querySelector('.luxacris-preview').hidden,true);
+  assert.equal(p.el('note').textContent,reason);
   assert.equal(p.calls.some(m=>m.type==='seek'),false);
 });
 
@@ -2927,6 +2929,18 @@ test('every HDR output page renders exactly the rows the player sends',async()=>
     d.querySelector('.ytp-settings-button').click();     // close; reach() opens it again
   }
   p.dom.window.close();
+});
+
+test('a settings slider released during navigation cannot change the previous video',async t=>{
+  const display={...MODEL.display,rows:MODEL.display.rows.map(row=>row.kind==='slider' ? {...row,repick:true} : row)};
+  const p=modelPage({...MODEL,display});t.after(()=>p.w.close());await settle();
+  p.el('connect').click();await settle();
+  const doc=p.w.document;openDisplay(doc);
+  const range=rowNamed(doc,'Peak brightness').querySelector('.luxacris-step-range');
+  range.dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
+  doc.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.dispatchEvent(new p.w.Event('pointerup'));await settle();
+  assert.equal(p.calls.some(m=>m.type==='display'),false);
 });
 
 test('an HDR output row sends its change with the display action and shows the page it names',async()=>{
