@@ -7,9 +7,11 @@ import collections
 import functools
 import hashlib
 import itertools
+import os
 from pathlib import Path
 import re
 import sys
+import time
 import zipfile
 
 import pytest
@@ -26,11 +28,27 @@ VERSION = '9.8.7'
 APACHE_PLUGINS = {'restore', 'double', 'sharpen', 'dither'}
 
 
+BUILT = 'built'             # beside the pack: its builder finished
+
+
 @pytest.fixture(scope='module')
 def pack(tmp_path_factory):
-    out = tmp_path_factory.mktemp('pack')
-    dist, z = B.build(out, VERSION)
-    return dist, z
+    """The pack, built once in a test run and only read by the tests: the workers of a parallel run share
+    the run's folder, the first to ask builds the pack there and the others wait for its mark."""
+    base = tmp_path_factory.getbasetemp()
+    out = (base.parent if os.environ.get('PYTEST_XDIST_WORKER') else base) / 'shader-pack'
+    try:
+        out.mkdir()
+    except FileExistsError:             # another worker builds it, or has
+        deadline = time.monotonic() + 120
+        while not (out / BUILT).exists():
+            assert time.monotonic() < deadline, f'no pack in {out} after 120 s: the worker that builds it failed'
+            time.sleep(0.1)
+    else:
+        B.build(out, VERSION)
+        (out / BUILT).touch()
+    dist = out / f'{B.NAME}-{VERSION}'
+    return dist, out / f'{dist.name}.zip'
 
 
 def texts(dist):
