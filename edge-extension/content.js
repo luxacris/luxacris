@@ -21,13 +21,29 @@
   const OVERLAY_HEARTBEAT=1000;
   const overlay=LuxAcrisOverlay();
   const held=new Map();
-  const pageState=()=>navigating || switching || suspended || state?.video!==LuxAcris.videoId(location.href) ? null : state;
-  const ui=LuxAcrisControls({getState:()=>({active,busy,switching,state:pageState(),
-    signinPending:signinRequest===revision,mode:state?.mode || preferredMode}),connect,disconnect,control});
+  const loaded=response=>response?.loaded && !response.loading;
+  function pageView() {
+    const video=LuxAcris.videoId(location.href);
+    const here=video && state?.video===video && !navigating && !switching && !suspended ? state : null;
+    const current=active ? here : null;
+    let phase='off';
+    if(video && !suspended && (active || switching))
+      phase=current ? (loaded(current) ? 'loaded' : 'opening') : 'switching';
+    return {phase,state:current,seekable:phase==='loaded' && current.duration>0,error:here?.error,
+      active,switching,signinPending:signinRequest===revision,mode:state?.mode || preferredMode};
+  }
+  const ui=LuxAcrisControls({getState:pageView,connect,disconnect,control,notify:render});
   // Who wrote the note last: a return writes its later lines (say) only while the note is still its own; any
   // other message, the page navigating or leaving ends that.
   let noteOwner=null;
-  const render=message=>{if(message) noteOwner=null;ui.render(message);};
+  function render(message,owner=null) {
+    if(message!==undefined) noteOwner=owner;
+    ui.render(message);
+  }
+  function confirmLoad(response) {
+    if(noteOwner==='opening' && response?.ok && loaded(response) && response.video===LuxAcris.videoId(location.href))
+      render('');
+  }
   const mount=()=>ui.mount();
   const observer=new MutationObserver(()=>{mount();scheduleOverlay();});
   observer.observe(document.documentElement,{subtree:true,childList:true});
@@ -218,7 +234,8 @@
       state = response;
       lastNotice = response.notice?.id;   // a restart before this connection is old news
       syncOverlay();
-      render(response.loaded ? 'Connected to the desktop player.' : 'Opening video in the desktop player…');
+      if(loaded(response)) render('Connected to the desktop player.');
+      else render('Opening video in the desktop player…','opening');
     } else {
       active = false;
       release("previous");
@@ -249,6 +266,7 @@
       return;
     }
     state = response;
+    confirmLoad(response);
     // The player restarted its renderer (a display-driver reset or an mpv crash): say so once.
     const notice = state.notice && state.notice.id !== lastNotice ? state.notice.text : undefined;
     if (state.notice) lastNotice = state.notice.id;
@@ -268,13 +286,14 @@
   }
   async function control(type, value) {
     const video=LuxAcris.videoId(location.href);
-    if(type==='mode' && !active) {
+    const view=pageView();
+    if(type==='mode' && view.phase==='off') {
       const response=await send({type:'preference',value});
       if(response?.ok) {preferredMode=value;if(state) state.mode=value;render();}
       return;
     }
     // The player checks readiness when it receives the command. The last status can predate the load.
-    if (!active || !pageState()) return;
+    if (!view.state) return;
     if(type==='signin') {
       if(signinRequest===revision) return;
       signinRequest=revision;
@@ -298,6 +317,7 @@
     const response = await send({type, video, value, ...revisionsHeld()});
     if(type==='signin' && signinRequest===operation) signinRequest=null;
     if(operation!==revision || video!==LuxAcris.videoId(location.href) || suspended) return;
+    confirmLoad(response);
     if(type==='signin') {
       if(typeof response?.signedIn==='boolean') state.signedIn=response.signedIn;
       state.signinIssue=response?.signinIssue ?? (response?.ok ? null :
@@ -305,7 +325,7 @@
       render();
     } else if (!response?.ok) {
       if(lastEdit.get(property)===change) state[property]=response?.[property] ?? previous;
-      render(response?.error || "Player disconnected.");
+      render(response?.error || "Player disconnected.",response?.loading ? 'opening' : null);
     } else if(!optimistic) {
       // What a key or an HDR output change can have changed (not the position: the reply was read
       // before a seek's frame); the next status brings the rest.
@@ -322,7 +342,7 @@
   // click a page script makes (LuxAcris.trusted).
   document.addEventListener('click',event=>{
     if(!LuxAcris.trusted(event) || event.defaultPrevented ||event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
-       !active || !pageState()) return;
+       !pageView().state) return;
     const link=event.target.closest('a[href]');
     if(!link || link.hasAttribute('download') || (link.target && link.target!=='_self')) return;
     const url=new URL(link.href,location.href);
@@ -443,6 +463,7 @@
         state.receivedAt=(sent+Date.now())/2;
         lastVideo = current.video;
         lastNotice = current.notice?.id;
+        confirmLoad(current);
         render();
       } else { active = false; release(); render(current?.error); }
     } else render();

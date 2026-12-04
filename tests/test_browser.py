@@ -467,7 +467,15 @@ def test_play_press_is_decided_by_the_current_video_at_the_player(bridge, monkey
     bridge.pending_open = None
     w.loading, w.loaded = True, False
     opening = bridge.handle(press)
-    assert not opening['ok'] and opening['paused'] and opening['error'] == queued['error']
+    assert opening == {'ok': False, 'loading': True, 'paused': True, 'error': queued['error']}
+    status = bridge.state()
+    for revisions in ({}, {'metaRevision': status['metaRevision'], 'menuRevision': bridge.menu_revision},
+                      {'metaRevision': 999, 'menuRevision': 999}):
+        assert bridge.handle({**press, **revisions}) == opening
+    bridge.last_error = 'The video could not be opened.'
+    refused = bridge.handle({'action': 'seek', 'video': new, 'value': 35})
+    assert refused == {'ok': False, 'loading': False, 'position': 0, 'error': bridge.last_error}
+    bridge.last_error = ''
     assert sent == []
     w.loading, w.loaded = False, True
     assert bridge.handle(press)['ok']

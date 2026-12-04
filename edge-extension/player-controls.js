@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 The Lux Acris authors
 /* YouTube's controls stay in place; the player owns its displayed playback timeline. */
-globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}) {
+globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control, notify}) {
   const style = document.createElement('style');
   style.textContent = `
     .luxacris-toggle.ytp-button{width:88px!important;display:inline-flex!important;
@@ -201,7 +201,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
   infoButton.appendChild(asset('information-outline'));
   infoButton.onclick=event=>{event.stopPropagation();if(trusted(event) && current()) control('info',!getState().state?.info);};
   const preview=LuxAcrisSeekPreview(getState);
-  let player = null, page = 'main', dragging = false, noteTimer, waitingForLoad = false, menuRevision=0;
+  let player = null, page = 'main', dragging = false, noteTimer, menuPhase, menuRevision=0;
   // Subtitle delay steps sent and not answered yet: their replies must not undo a newer step.
   let delaysInFlight=0;
   let idleTimer, lastPointer=null, lastPlaybackKey='', lastSeek=null, lastSubtitle=null;
@@ -216,7 +216,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
   }
   let subtitleSignature='',chapterSignature='',menuChapterSignature='',qualitySignature='',pageSignature='';
   const qualityState=state=>JSON.stringify([state?.qualities,state?.signedIn,state?.signinIssue,
-    state?.loaded,state?.loading,state?.error,getState().active,getState().signinPending]);
+    getState().error,getState().signinPending]);
   const labels = {chapters:'Chapters',post:'Post-processing',speed:'Playback speed',quality:'Quality',subtitle:'Subtitles/CC',
     subtitleMore:'More languages',mode:'Playback location',display:'HDR output'};
   const parents = {subtitleMore:'subtitle'};
@@ -314,9 +314,9 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     return state?.qualities?.find(q=>q.value===v)?.label || (v==='premium' ? 'Premium' : v ? `${v}p` : 'Auto');
   }
   function value(key) {
-    const {state,active} = getState();
+    const {state} = getState();
     if(key==='mode') return getState().mode==='attached' ? 'In the page' : 'Detached window';
-    if (!active) return '';
+    if (!state) return '';
     if (key === 'speed') return state?.speed === 1 ? 'Normal' : `${state?.speed || 1}×`;
     if (key === 'quality') return state?.quality ? qualityName(state,state.quality) : state?.videoHeight ? `Auto · ${state.videoHeight}p` : 'Auto';
     if (key === 'subtitle') {
@@ -490,12 +490,14 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     wakeControls();
     page = next;
     menu.replaceChildren();
-    const {active,state,busy} = getState();
+    const {phase,state,error} = getState();
     subtitleSignature=JSON.stringify([state?.subtitleMenu,modelPage('sub_delay')?.value]);
     qualitySignature=qualityState(state);
     menuChapterSignature=JSON.stringify(state?.chapters);
-    waitingForLoad = active && !loaded();
-    if (page === 'main') {
+    menuPhase=phase;
+    if(phase==='switching') {
+      menu.appendChild(pageNote(switchingNote));
+    } else if (page === 'main') {
       // HDR output: hosts that send its pages (display_menu); older ones have none.
       for (const key of ['subtitle','speed','quality',...(modelPage('display') ? ['display'] : []),'post','mode']) {
         const setting=row(labels[key],value(key),()=>show(key),key,false,true);
@@ -517,15 +519,15 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
           if(off) {option.disabled=true;option.title=LuxAcris.IN_PAGE_OFF;}
           menu.appendChild(option);
         }
-      } else if (!active) {
-        if(page==='quality' && state?.error) menu.appendChild(pageNote(state.error));
+      } else if (phase==='off') {
+        if(page==='quality' && error) menu.appendChild(pageNote(error));
         menu.appendChild(row('Play in the desktop player to use GPU settings','',async()=>{
           const revision=menuRevision;
           await connect(true);
           if(!menu.hidden && revision===menuRevision) show(page);
         }));
-      } else if (waitingForLoad) {
-        menu.appendChild(row('Opening in the desktop player…','',()=>{}));
+      } else if (phase==='opening') {
+        menu.appendChild(pageNote('Opening in the desktop player…'));
       } else if(page==='chapters') {
         for(const chapter of state.chapters || []) {
           const option=row(chapter.title,LuxAcris.clock(chapter.start),()=>{
@@ -570,7 +572,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
           line.dataset.row=delay.title;menu.appendChild(line);
         }
       }
-      if(page==='quality' && active && state) {
+      if(page==='quality' && state) {
         const pending=getState().signinPending,issue=state?.signinIssue;
         const signin=toggleRow('Use my browser sign-in',pending ? 'Waiting…' : issue?.value,!!state?.signedIn,
           ()=>control('signin',!state?.signedIn),null,!!issue?.disabled);
@@ -602,8 +604,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
   // available shortcut). Choosing a track lives in Settings > Subtitles/CC; the
   // list only opens here when nothing can be turned on, so the reason is visible.
   function subtitles() {
-    const s=getState().state;
-    if(!current()) return;
+    const s=current();
     if(!menu.hidden) close();
     if(s.subtitle && s.subtitle!=='no') {lastSubtitle=s.subtitle;control('subtitle','no');return;}
     const all=s.subtitleMenu ? [...s.subtitleMenu.primary,...s.subtitleMenu.more] : [];
@@ -621,7 +622,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     const wasIdle=!!player?.classList.contains('luxacris-controls-idle');
     player?.classList.remove('luxacris-controls-idle');
     clearTimeout(idleTimer);
-    if(getState().active && getState().mode==='attached' && inFullscreen()) idleTimer=setTimeout(()=>{
+    if(loaded() && getState().mode==='attached' && inFullscreen()) idleTimer=setTimeout(()=>{
       if(!menu.hidden || !preview.element.hidden || dragging || getState().state?.paused || !loaded()) return;
       player?.classList.add('luxacris-controls-idle');
       document.dispatchEvent(new Event('luxacris-layout'));
@@ -637,14 +638,14 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     if(gear?.getAttribute('aria-expanded')==='true') press(gear);
   }
   // content.js supplies state only for the video on this page, outside a switch or navigation.
-  function ownsControls() {const s=getState();return (s.active || s.switching) && !!LuxAcris.videoId(location.href);}
-  function current() {const s=getState();return s.active ? s.state : null;}
-  function loaded() {const s=current();return s?.loaded && !s.loading;}
-  function canSeek() {return loaded() && current().duration>0;}
+  function ownsControls() {return getState().phase!=='off';}
+  function current() {return getState().state;}
+  function loaded() {return getState().phase==='loaded';}
+  function canSeek() {return getState().seekable;}
   const switchingNote='Switching playback… Try again in a moment.';
   function take(event,action) {
     event.preventDefault();event.stopImmediatePropagation();
-    if(current()) action();else render(switchingNote);
+    if(current()) action();else notify(switchingNote,'opening');
   }
   function seek(event) {
     const bar = timeline;
@@ -712,7 +713,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     if (event.target.closest('.ytp-subtitles-button')) action=subtitles;
     if (event.target.closest('.ytp-fullscreen-button') && getState().mode!=='attached') action=()=>control('fullscreen',!getState().state?.fullscreen);
     // pointerdown/pointerup already seeked; the trailing click must not seek again.
-    if (event.target.closest('.luxacris-timeline')) action=()=>{if(!canSeek()) render(timeline.title);};
+    if (event.target.closest('.luxacris-timeline')) action=()=>{if(!canSeek()) notify(timeline.title);};
     if (action) take(event,action);
   }
   document.addEventListener('click', intercept, true);
@@ -789,8 +790,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
          && !origin.matches('.luxacris-step-range'))) return;   // a step slider leaves Up, Down and Escape to the menu
     const key=keyName(event);
     const button=origin.closest('button,[role=button]');
-    const {active,switching,state}=getState();
-    const mouseSpace=key===' ' && (active || switching) && !!button && button===document.activeElement && button===pointerFocus;
+    const {phase,state}=getState();
+    const mouseSpace=key===' ' && menu.hidden && phase!=='off' && !!button && button===document.activeElement && button===pointerFocus;
     // Space and Enter on the switch reached from the keyboard turn it, once for a held key: the
     // switch presses itself on the keydown. The browser would press it on Space's keyup, which a
     // page's own handlers can cancel (on YouTube's pages Space did nothing), and on every repeat
@@ -804,7 +805,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     // Space on a clicked button belongs to playback, including while the player opens.
     if(mouseSpace) {
       event.preventDefault();event.stopImmediatePropagation();
-      if(!menu.hidden || event.ctrlKey || event.altKey || event.metaKey) return;
+      if(event.ctrlKey || event.altKey || event.metaKey) return;
     }
     if (!ownsControls()) return;
     // Arrow keys belong to a focused widget that uses them (YouTube's volume slider, chips, listboxes).
@@ -830,10 +831,12 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
       rows[(index+(event.key==='ArrowDown'?1:-1)+rows.length)%rows.length]?.focus();
       event.preventDefault();event.stopImmediatePropagation();return;
     }
-    if(!menu.hidden && key==='c' && !event.ctrlKey && !event.altKey && !event.metaKey) {
-      event.preventDefault();event.stopImmediatePropagation();subtitles();return;
+    if(!menu.hidden) {
+      if(origin.matches('.luxacris-step-range') && ['ArrowLeft','ArrowRight','PageUp','PageDown','Home','End',' ','Enter'].includes(key)) return;
+      if(['ArrowLeft','ArrowRight',' ','Enter'].includes(key)) {event.preventDefault();event.stopImmediatePropagation();return;}
+      if(key==='Tab') return;
     }
-    if (!menu.hidden || event.metaKey) return;
+    if(event.metaKey) return;
     const row=digitRow(key,event), bindings=state || {};
     const action=pageKeyAction(key,event,bindings) || (row && pageKeyAction(row,event,bindings));
     if(action) take(event,action);
@@ -860,7 +863,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     const combo=keyCombo(key,event);
     // YouTube's speed keys and End stay the page's own; Escape leaves the detached window's full screen.
     const extras={'<':()=>stepSpeed(-1),'>':()=>stepSpeed(1),
-      Escape:attached ? null : ()=>s.fullscreen && control('fullscreen',false)};
+      Escape:!attached && s.fullscreen ? ()=>control('fullscreen',false) : null};
     if(s.duration>0 && player?.contains(origin)) extras.End=()=>seekTo(s.duration);
     const forward=!!(s.keys && typeof s.keys==='object');   // this host also takes the 'key' action
     const action=(forward ? s.keys : pageKeys)[combo];
@@ -938,11 +941,10 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
   function render(message) {
     mount();
     syncInfo();
-    const {active,busy,state}=getState();
-    const playbackKey=[active,getState().mode,state?.paused,inFullscreen()].join(':');
+    const {active,switching,phase,state}=getState();
+    const playbackKey=[phase,getState().mode,state?.paused,inFullscreen()].join(':');
     if(playbackKey!==lastPlaybackKey) {lastPlaybackKey=playbackKey;wakeControls();}
-    if(!active || state?.paused || !inFullscreen()) player?.classList.remove('luxacris-controls-idle');
-    const switching=getState().switching || false;
+    if(phase!=='loaded' || state.paused || !inFullscreen()) player?.classList.remove('luxacris-controls-idle');
     const chapters=loaded() ? state.chapters || [] : [];
     const chapter=LuxAcris.chapterAt(chapters,state?.position || 0);
     chapterButton.hidden=!chapters.length;
@@ -966,13 +968,12 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     toggle.setAttribute('aria-checked',String(active));toggle.disabled=switching;
     toggle.setAttribute('aria-busy',String(switching));
     toggle.title = switching?'Switching playback…':active?'Playing in the desktop player · switch off to return to YouTube':'Play in the desktop player · GPU processing';
-    if(!menu.hidden && page!=='quality' && waitingForLoad!==(active && !loaded())) show(page);
     if(!menu.hidden && ['subtitle','subtitleMore'].includes(page) && loaded() &&
        subtitleSignature!==JSON.stringify([state?.subtitleMenu,modelPage('sub_delay')?.value])) show(page);
     const qualityChanged=!menu.hidden && page==='quality' && qualitySignature!==qualityState(state);
     // What runs changed (an Auto pick, a resize, a fallback): re-render the open page, keeping focus.
     const model=!menu.hidden && loaded() ? modelPage(page) : null;
-    if(qualityChanged || (model && JSON.stringify(model)!==pageSignature && !menu.querySelector('.luxacris-step-range[data-held]'))) {
+    if((!menu.hidden && menuPhase!==phase) || qualityChanged || (model && JSON.stringify(model)!==pageSignature && !menu.querySelector('.luxacris-step-range[data-held]'))) {
       const active=menu.contains(document.activeElement) ? document.activeElement : null;
       const focused=active?.querySelector('.luxacris-name')?.textContent;
       const slider=active?.matches('.luxacris-step-range') ? active.closest('[data-row]')?.dataset.row : null;
@@ -989,11 +990,14 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     const mute=player?.querySelector('.ytp-mute-button button,button.ytp-mute-button');
     if(fullscreen && (!loaded() || getState().mode==='attached')) restore(fullscreen);
     if(cc && !loaded()) restore(cc);
-    if (message) {note.textContent=message;note.hidden=false;clearTimeout(noteTimer);noteTimer=setTimeout(()=>note.hidden=true,5000);}
+    if(message!==undefined) {
+      clearTimeout(noteTimer);note.textContent=message;note.hidden=!message;
+      if(message) noteTimer=setTimeout(()=>note.hidden=true,5000);
+    }
     timeline.setAttribute('aria-disabled',String(!canSeek()));
     timeline.title=canSeek() ? '' : loaded() ? 'The video duration is unknown.' : 'Waiting for the desktop player’s timeline.';
+    if(!canSeek()) preview.hide();
     if(!loaded()) {
-      preview.hide();
       setText(timeDisplay,'— / —');
       timelineFill.style.transform='scaleX(0)';timelineThumb.style.left='0%';
       timeline.setAttribute('aria-valuenow','0');timeline.setAttribute('aria-valuemax','0');
@@ -1035,7 +1039,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     if(timelineFill.style.transform!==fill) timelineFill.style.transform=fill;
     if(timelineThumb.style.left!==left) timelineThumb.style.left=left;
     const values=[['aria-valuenow',String(Math.floor(position))],['aria-valuemax',String(Math.floor(duration))],
-      ['aria-valuetext',`${LuxAcris.clock(position)} of ${LuxAcris.clock(duration)}${chapter?' · '+chapter.title:''}`]];
+      ['aria-valuetext',timeline.title || `${LuxAcris.clock(position)} of ${LuxAcris.clock(duration)}${chapter?' · '+chapter.title:''}`]];
     for(const [name,text] of values) if(timeline.getAttribute(name)!==text) timeline.setAttribute(name,text);
   }
   // Shown only for a host that reports the overlay (older players have no info action).
