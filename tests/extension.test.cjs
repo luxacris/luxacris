@@ -3437,12 +3437,11 @@ test('stored gate timings: failures and too-slow timings are timed again after a
 // The content script on a page with one video, over fake WebGPU, VideoFrame and frame callbacks.
 // `oom`: stages whose chain the fake device has no memory for; `slowTime`: ticks each timing takes;
 // `runtime`: an extension runtime (the content script then loads stage scripts through it).
-function processingPage({site = {on: true, deband: 'quality'}, gpu = true, frameError = null, transfer = 'bt709',
+function processingPage({origin = 'https://video.example', site = {on: true, deband: 'quality'}, gpu = true, frameError = null, transfer = 'bt709',
   space = null,
   mediaKeys = null, cost = {deband: 3, levels: 0.5, restore: 6, double: 9, sharpen: 2}, square = true, gates = {},
   rect = [640, 360], double = false, oom = [], slowTime = 0, slowCreate = 0, runtime = null,
   stages = ['deband', 'restore'], canvasFormats = null, screen = null, textureMost = 8192, slowAbove = null} = {}) {
-  const origin = 'https://video.example';
   const dom = new JSDOM('<html><body><div id="box" style="position:relative"><video></video></div></body></html>',
     {url: `${origin}/watch`, runScripts: 'outside-only'});
   const w = dom.window, video = w.document.querySelector('video');
@@ -3474,6 +3473,7 @@ function processingPage({site = {on: true, deband: 'quality'}, gpu = true, frame
   }, unconfigure() {}, getCurrentTexture: () => ({createView: () => ({})})});
   Object.defineProperty(w.navigator, 'gpu', {value: {getPreferredCanvasFormat: () => 'bgra8unorm'}, configurable: true});
   w.requestAnimationFrame = fn => setImmediate(fn);
+  w.IntersectionObserver = class { observe() {} disconnect() {} };
   const observers = [];
   w.ResizeObserver = class { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.off = true; } };
   w.VideoFrame = class {
@@ -3558,6 +3558,11 @@ function processingPage({site = {on: true, deband: 'quality'}, gpu = true, frame
     available: (g, v) => (v.shown && v.shown[0] > v.width * 1.2 && v.shown[1] > v.height * 1.2 ? null : 'not-enlarged')};
   w.eval(read('processing/logic.js'));
   w.eval(read('processing/content.js'));
+  async function changeSites(sites) {
+    local.sites = sites;
+    for (const fn of changed) fn({sites: {newValue: sites}}, 'local');
+    await flush();
+  }
   return {dom, w, video, local, counts, origin, state, scopes, raise, observers, lose: () => lose({}),
     canvas: () => w.document.querySelector('canvas.luxacris-processing'),
     report: () => w.LuxAcrisProcessing.report(),
@@ -3573,11 +3578,8 @@ function processingPage({site = {on: true, deband: 'quality'}, gpu = true, frame
       cb?.(0, {mediaTime: t, width: size[0], height: size[1]});
       await flush();
     },
-    change: async s => {
-      local.sites = {[origin]: s};
-      for (const fn of changed) fn({sites: {newValue: local.sites}}, 'local');
-      await flush();
-    },
+    changeSites,
+    change: s => changeSites({[origin]: s}),
     clearGates: async () => {
       local.gates = {};
       for (const fn of changed) fn({gates: {newValue: {}}}, 'local');
@@ -3612,6 +3614,130 @@ test('processing draws over the main video only after the gate measured the chai
     for (let i = 0; i < 5; i++) await p.frame(i / 25);
     assert.ok(p.counts.submits >= before + 5, 'one draw per presented frame');
     assert.equal(p.report().video.fps, 25);
+  } finally { p.dom.window.close(); }
+});
+
+test('Compare original reveals the video and resumes the same measured chain while paused', async () => {
+  const p = processingPage({site: {on: true, deband: 'quality', brightness: 5, double: 'on'}, double: true});
+  try {
+    await flush();
+    const canvas = p.canvas(), toggle = p.w.LuxAcrisProcessing.toggleCompare;
+    const resources = () => [p.counts.created.length, p.counts.destroyed, p.counts.timed.length, JSON.stringify(p.local)];
+    const built = resources(), submits = p.counts.submits;
+    assert.equal(canvas.style.visibility, 'visible');
+    assert.ok(submits > 0);
+    toggle();
+    assert.equal(canvas.style.visibility, 'hidden');
+    for (let i = 0; i < 5; i++) await p.frame(i / 25);
+    await p.event('pause');
+    const v = p.report().video;
+    assert.equal(v.compare, true);
+    assert.deepEqual([...v.running], []);
+    assert.deepEqual({...v.stages}, {deband: 'Held while Compare original is on',
+      double: 'Off · runs when the video is shown larger than 1.2× its size', levels: 'Held while Compare original is on'});
+    assert.equal(v.fps, 25);
+    assert.equal(canvas.style.visibility, 'hidden');
+    assert.equal(p.counts.submits, submits);
+    toggle();
+    await flush();
+    assert.equal(p.canvas(), canvas);
+    assert.equal(canvas.style.visibility, 'visible');
+    assert.ok(p.counts.submits > submits, 'a paused picture is drawn without another video frame');
+    assert.deepEqual([...p.report().video.running], ['deband', 'levels']);
+    assert.equal(p.report().video.compare, false);
+    assert.deepEqual(resources(), built);
+  } finally { p.dom.window.close(); }
+});
+
+test('Compare original keeps the off reason when controls or protected video take over', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    const toggle = p.w.LuxAcrisProcessing.toggleCompare;
+    toggle();
+    p.video.controls = true;
+    await p.frame(0.04);
+    assert.equal(p.report().video.stages.deband, "Off · the browser's own video controls would be covered");
+    toggle();
+    assert.equal(p.report().video.compare, false);
+    assert.deepEqual([...p.report().video.running], []);
+    assert.equal(p.report().video.canCompare, false);
+    assert.equal(p.canvas().style.visibility, 'hidden');
+    toggle();
+    assert.equal(p.report().video.compare, false, 'there is no processed picture to compare');
+    p.video.controls = false;
+    await p.frame(0.08);
+    toggle();
+    p.setMediaKeys({});
+    await p.frame(0.12);
+    assert.equal(p.report().video.status, 'Off · protected video');
+    assert.equal(p.report().video.stages.deband, 'Off · protected video');
+    toggle();
+    assert.equal(p.canvas().style.visibility, 'hidden');
+  } finally { p.dom.window.close(); }
+});
+
+test('Compare original follows the document across sources and replacement videos', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    p.w.LuxAcrisProcessing.toggleCompare();
+    for (const event of ['emptied', 'loadstart', 'loadeddata']) {
+      await p.event(event);
+      assert.equal(p.report().video.compare, true, event);
+      assert.equal(p.canvas().style.visibility, 'hidden', event);
+    }
+    const next = p.w.document.createElement('video');
+    next.getBoundingClientRect = p.video.getBoundingClientRect;
+    Object.defineProperties(next, {readyState: {value: 4}, videoWidth: {value: 1920}, videoHeight: {value: 1080}});
+    p.video.replaceWith(next);
+    next.dispatchEvent(new p.w.Event('loadedmetadata'));
+    await flush();
+    assert.equal(p.report().video.compare, true);
+    assert.equal(p.canvas().style.visibility, 'hidden');
+    p.w.LuxAcrisProcessing.toggleCompare();
+    assert.equal(next.nextSibling.style.visibility, 'visible');
+  } finally { p.dom.window.close(); }
+});
+
+test('Compare original ends on turning the site off or leaving the page', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    const toggle = p.w.LuxAcrisProcessing.toggleCompare;
+    toggle();
+    await p.change({on: false});
+    assert.equal(p.report().video, null);
+    await p.change({on: true, deband: 'quality'});
+    assert.equal(p.report().video.compare, false);
+    toggle();
+    for (const type of ['pagehide', 'pageshow'])
+      p.w.dispatchEvent(new p.w.PageTransitionEvent(type, {persisted: true}));
+    await flush();
+    assert.equal(p.report().video.compare, false);
+    assert.equal(p.canvas().style.visibility, 'visible');
+  } finally { p.dom.window.close(); }
+});
+
+test('Compare original keeps the view while the size, full-screen layout or GPU timings change', async () => {
+  const p = processingPage({site: {on: true, deband: 'quality', double: 'on'}, double: true});
+  try {
+    await flush();
+    p.w.LuxAcrisProcessing.toggleCompare();
+    p.setSize([1280, 720]);
+    await p.frame(0.04);
+    assert.equal(p.report().video.width, 1280);
+    assert.equal(p.report().video.compare, true);
+    Object.defineProperty(p.w.document, 'fullscreenElement', {value: p.video.parentElement});
+    p.state.rect = [1920, 1080];
+    p.w.document.dispatchEvent(new p.w.Event('fullscreenchange'));
+    await flush();
+    assert.equal(p.report().video.stages.double, 'Held while Compare original is on');
+    const before = p.counts.timed.length;
+    await p.clearGates();
+    assert.ok(p.counts.timed.length > before);
+    assert.equal(p.report().video.compare, true);
+    assert.equal(p.canvas().style.visibility, 'hidden');
   } finally { p.dom.window.close(); }
 });
 
@@ -4460,7 +4586,11 @@ function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.exa
           for (const d of docs) d.LuxAcrisProcessing ??= {report: () => null};
           return [];
         }
-        return docs.map(d => ({documentId: d.documentId, result: vm.runInContext(`(${details.func})()`, vm.createContext(d))}));
+        return docs.map(d => {
+          const world = details.world === 'MAIN' ? {document: d.document, location: d.location, URL} : d;
+          return {frameId: d.frameId ?? frames.indexOf(d), documentId: d.documentId,
+            result: vm.runInContext(`(${details.func})(...${JSON.stringify(details.args || [])})`, vm.createContext(world))};
+        });
       },
     },
     // The tab the popup is opened on (5); a query by address finds it where its site's pattern is asked.
@@ -4475,7 +4605,7 @@ function tabDocument(documentId, origin, {iframes = [], report = null} = {}) {
   return {documentId, location: {origin}, URL,
     document: {querySelectorAll: selector => selector !== 'iframe' ? []
       : iframes.map(([src, width, height]) => ({src, getBoundingClientRect: () => ({width, height})}))},
-    ...(report ? {LuxAcrisProcessing: {report: () => report}} : {})};
+    ...(report ? {LuxAcrisProcessing: {report: () => report, setCompare() {}}} : {})};
 }
 
 test('the content script is registered for the sites that are on and still allowed', async () => {
@@ -4647,6 +4777,108 @@ function processingPopup(options, c = options?.worker ? processingWorker(options
 // The popup on a page whose video may play in a frame of another site (an embedded player).
 const pick = (p, site) => { p.$('sites').value = site; p.$('sites').dispatchEvent(new p.dom.window.Event('change')); };
 const playing = (width, height) => ({video: {width, height, fps: 24, status: null, stages: {}}});
+
+test('the Compare original popup offers a processed frame and keeps the return click with its picture', async () => {
+  const live = processingPage(), larger = processingPage();
+  const top = 'https://page.example', embed = live.origin;
+  const docs = [tabDocument('page', top, {report: playing(4096, 2160)}), tabDocument('video', embed),
+    tabDocument('covered', embed, {report: {video: {...playing(4096, 2160).video, status: 'Off · protected video'}}})];
+  docs[1].LuxAcrisProcessing = live.w.LuxAcrisProcessing;
+  larger.setSize([3840, 2160]);
+  const options = {tabUrl: top, sites: {[top]: {on: true}, [embed]: {on: true, deband: 'quality'}},
+    granted: [embed + '/*'], frames: docs};
+  await flush();
+  const p = processingPopup(options);
+  try {
+    await flush();
+    assert.equal(p.$('sites').value, embed, 'the available picture supplies the default site');
+    pick(p, top);
+    assert.equal(p.$('compare').disabled, true, 'the chosen site has no processed picture');
+    pick(p, embed);
+    assert.equal(p.$('compare').disabled, false);
+    assert.match(p.$('compare').labels[0].textContent, /Compare original \(B\)/);
+    assert.equal(JSON.parse(read('manifest.json')).commands?.['compare-original'], undefined);
+    p.$('compare').click();
+    await flush();
+    assert.equal(live.canvas().style.visibility, 'hidden');
+    assert.equal(p.$('deband-state').textContent, 'Held while Compare original is on');
+    assert.equal(p.$('deband').value, 'quality');
+    const joined = tabDocument('joined', embed);
+    joined.LuxAcrisProcessing = larger.w.LuxAcrisProcessing;
+    docs.push(joined);
+    const reopened = processingPopup(options, p);
+    try {
+      await flush();
+      assert.equal(reopened.$('compare').getAttribute('aria-checked'), 'true');
+      reopened.$('compare').click();
+      await flush();
+      assert.equal(live.canvas().style.visibility, 'visible');
+      assert.equal(larger.report().video.compare, false);
+      assert.equal(reopened.$('deband-state').textContent, 'On');
+      assert.equal(reopened.$('power').getAttribute('aria-checked'), 'true');
+      assert.deepEqual(p.local.sites, options.sites);
+      assert.deepEqual(options.granted, [embed + '/*']);
+    } finally { reopened.dom.window.close(); }
+  } finally { p.dom.window.close(); live.dom.window.close(); larger.dom.window.close(); }
+});
+
+test('a picture choice ends Compare original only for the selected site in this tab, even between videos', async () => {
+  const active = processingPage(), between = processingPage(), otherTab = processingPage();
+  const origin = active.origin, top = 'https://page.example';
+  const docs = [tabDocument('top', top), tabDocument('video', origin), tabDocument('between', origin)];
+  const otherSite = processingPage({origin: top});
+  for (const [i, p] of [otherSite, active, between].entries()) docs[i].LuxAcrisProcessing = p.w.LuxAcrisProcessing;
+  const c = processingChrome({tabUrl: top, granted: [origin + '/*'], frames: docs,
+    sites: {[origin]: {on: true, deband: 'quality'}, [top]: {on: true, deband: 'quality'}}});
+  c.on.changed.push((changes, area) => {
+    if (area === 'local' && changes.sites)
+      for (const p of [active, between, otherTab, otherSite]) p.changeSites(changes.sites.newValue);
+  });
+  const popup = processingPopup({}, c);
+  try {
+    await flush();
+    for (const p of [active, between, otherTab, otherSite]) p.w.LuxAcrisProcessing.toggleCompare();
+    const host = between.video.parentElement;
+    between.video.remove();
+    between.w.document.dispatchEvent(new between.w.Event('play'));
+    assert.equal(between.report().video, null);
+    pick(popup, origin);
+    popup.$('deband').value = 'compressed';
+    popup.$('deband').dispatchEvent(new popup.dom.window.Event('change'));
+    await flush();
+    host.append(between.video);
+    await between.event('loadedmetadata');
+    for (const p of [active, between, otherTab]) assert.equal(p.local.sites[origin].deband, 'compressed');
+    assert.deepEqual([active, between, otherTab, otherSite].map(p => p.report().video.compare),
+      [false, false, true, true]);
+    assert.deepEqual([active, between, otherTab, otherSite].map(p => p.canvas().style.visibility),
+      ['visible', 'visible', 'hidden', 'hidden']);
+  } finally { popup.dom.window.close(); for (const p of [active, between, otherTab, otherSite]) p.dom.window.close(); }
+});
+
+test('Compare original enters the first equal-sized frame and returns every comparing frame on its site', async () => {
+  const first = processingPage(), second = processingPage(), site = first.origin;
+  const docs = [tabDocument('later', site), tabDocument('earlier', site)];
+  for (const [i, p] of [second, first].entries()) {
+    docs[i].frameId = 2 - i;
+    docs[i].LuxAcrisProcessing = p.w.LuxAcrisProcessing;
+  }
+  await flush();
+  const popup = processingPopup({tabUrl: site, sites: {[site]: {on: true, deband: 'quality'}}, frames: docs,
+    granted: [site + '/*']});
+  try {
+    await flush();
+    popup.$('compare').click();
+    await flush();
+    assert.deepEqual([first, second].map(p => p.report().video.compare), [true, false]);
+    second.w.LuxAcrisProcessing.toggleCompare();
+    popup.$('compare').click();
+    await flush();
+    assert.deepEqual([first, second].map(p => p.report().video.compare), [false, false]);
+    assert.equal(popup.$('compare').getAttribute('aria-checked'), 'false');
+    assert.equal(popup.$('deband-state').textContent, 'On');
+  } finally { popup.dom.window.close(); first.dom.window.close(); second.dom.window.close(); }
+});
 
 test("the popup lists the other sites of the tab's frames, the largest first, and chooses none of them", async () => {
   const docs = [tabDocument('page', 'https://video.example', {iframes: [

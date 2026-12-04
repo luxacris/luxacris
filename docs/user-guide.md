@@ -1067,6 +1067,25 @@ The popup then offers, for that site:
   strength yourself (the players' Auto gives streams Medium).
 - **Brightness**, **Contrast**, **Saturation** and **Expand limited range**.
 
+To see what the processing changes, turn on **Compare original**. You see the
+page's own video. Turn Compare off to bring back the processed picture, even
+while paused. Your choices, GPU timings and site access stay in place. Rows
+that would run keep their chosen values and say **Held while Compare original
+is on**. Compare stays on for the next video on the same page. Changing a
+picture setting or turning Compare off in the popup shows the result for that
+site's players in this tab. Other tabs keep their own view. Leaving the page
+ends its comparison. Turning off **Picture processing** ends it across the site.
+
+Press **B** while the video is in view. **Original** or **Processed** appears
+briefly by the video. If processing stays off, the message says why. B works
+when the page itself has keyboard focus, when the video or the player framing
+it has focus, or when the focused control sits entirely over the video, such
+as a seek bar. For an embedded player, click the video first. While the player
+handles B, the site's B shortcut is inactive. Text fields, lists and controls
+the extension cannot identify keep the key. If focus is on a control below the
+video or elsewhere on the page, or the video is out of view, use **Compare
+original** in the popup. For a player from another site, select its site there.
+
 Under each row the popup says whether it is on. The first time a stage is
 used at a video size, the extension times it on your graphics card. A stage
 that does not keep up with the video's frame rate stays off and says
@@ -1091,13 +1110,14 @@ site's settings. On such a page the popup lists the page's own site
 (`· embedded`), the largest first. To process the player's video, choose its
 site in the list, turn on **Picture processing** and allow access to that site:
 the video is processed, and the rows change it. Until you choose, the popup
-shows the page's own site, or the site of the largest video being processed. It
+first shows the site of a video you are comparing, then one with a processed picture.
+If neither is available, it shows the site of a video it found or the page's own site. It
 does not list a player inside a frame from a site that is off, and lists a
 player whose frame went on from its first address to another site under that
 first site, which does not reach it. Allowing turns the site on in that tab,
 also if the browser closes the popup while it asks.
 
-Turning the switch off also gives back the access it asked for that site (not
+Turning **Picture processing** off also gives back the access it asked for that site (not
 while another site of the same host, on another port, is on, nor access you
 gave the extension for all sites in the browser); turning it on again asks for
 it again.

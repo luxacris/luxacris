@@ -219,9 +219,9 @@ globalThis.LuxAcrisLogic = (() => {
   function slowText(ms) {
     return `Off · too slow on this GPU (${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms per frame)`;
   }
-  function verdictText(v) {
+  function verdictText(v, compare = false) {
     if (!v) return 'Off';
-    if (v.state === 'on') return 'On';
+    if (v.state === 'on') return compare ? 'Held while Compare original is on' : 'On';
     if (v.state === 'measuring') return 'Timing this GPU…';
     if (v.reason === 'slow') return slowText(v.ms);
     return OFF[v.reason] || 'Off';

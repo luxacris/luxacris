@@ -13,7 +13,7 @@
   const extension = !!globalThis.chrome?.runtime?.id;
   const EVENTS = ['seeked', 'pause', 'play', 'resize', 'encrypted', 'enterpictureinpicture', 'leavepictureinpicture'];
   const SOURCE = ['loadstart', 'emptied', 'loadeddata'];
-  let settings = {...L.DEFAULTS};
+  let settings = {...L.DEFAULTS}, compare = false;
   let gpu = null, gpuOpening = null, session = null, scan = null, gates = {}, stopped = false;
 
   function storage() { return globalThis.chrome?.storage?.local; }
@@ -151,6 +151,10 @@
   class Session {
     constructor(video) {
       this.video = video;
+      this.viewport = new IntersectionObserver(entries => {
+        this.onScreen = entries.at(-1).intersectionRatio > 0;
+      }, {threshold: Number.EPSILON}); // Notify when the picture crosses from touching the edge to visible.
+      this.viewport.observe(video);
       this.reason = null;
       this.times = [];
       this.seen = 0;
@@ -182,6 +186,21 @@
       report();
     }
     hide() { if (this.canvas) this.canvas.style.visibility = 'hidden'; }
+    get showing() { return this.canvas?.style.visibility === 'visible'; }
+    get canCompare() { return compare || this.showing; }
+    announcePicture(picture) {
+      const note = this.notice = document.createElement('span');
+      note.className = 'luxacris-compare-notice';
+      note.setAttribute('role', 'status');
+      note.textContent = picture.status || (picture.compare ? 'Original' : 'Processed');
+      const anchor = this.canvas?.isConnected ? this.canvas : this.video;
+      // Use the picture's corner, or its outside edge if the video cannot be drawn over.
+      Object.assign(note.style, {position: 'absolute', pointerEvents: 'none', left: `${anchor.offsetLeft}px`,
+        top: `${anchor.offsetTop + (picture.status ? anchor.offsetHeight : 0)}px`, zIndex: getComputedStyle(this.video).zIndex,
+        background: '#1c1c1f', color: '#f5f5f7', font: '16px "Segoe UI", sans-serif', padding: '4px 8px'});
+      anchor.after(note);
+      setTimeout(() => note.remove(), 2000);
+    }
     dropChain() {
       this.hide();
       this.chain?.destroy();
@@ -216,6 +235,7 @@
     // Reads the video again (a new source, size, colour space or setting): nothing is drawn
     // until the chain for what it found exists.
     async start() {
+      this.notice?.remove();
       const v = this.video, version = ++this.version;
       this.ready = false;
       this.rebuilt = 0;
@@ -454,6 +474,7 @@
       const geometry = this.place();
       if (this.reason) return;
       if (!geometry) { this.hide(); return report(); }
+      if (compare) return;
       // The draw has its own error scopes, so an error it makes is never counted against a build
       // whose scopes are open at the same time; it stops drawing like an uncaught one.
       const device = gpu.device, scoped = !!device.pushErrorScope;
@@ -479,6 +500,7 @@
       this.drawn = (this.drawn || 0) + 1;
     }
     stop() {
+      this.notice?.remove();
       ++this.version;
       if (this.handle !== null) this.video.cancelVideoFrameCallback?.(this.handle);
       this.handle = null;
@@ -486,6 +508,7 @@
       for (const e of SOURCE) this.video.removeEventListener(e, this.onSource);
       this.video.removeEventListener('ratechange', this.onRate);
       this.observer?.disconnect();
+      this.viewport.disconnect();
       this.chain?.destroy();
       this.chain = null;
       this.canvas?.remove();
@@ -494,11 +517,12 @@
       const reason = this.reason || this.reasonShown;
       const stages = {};
       for (const s of L.wanted(settings))
-        stages[s] = reason ? L.OFF[reason] : this.waiting ? 'Waiting for the video…' : L.verdictText(this.verdicts[s]);
+        stages[s] = reason ? L.OFF[reason] : this.waiting ? 'Waiting for the video…' : L.verdictText(this.verdicts[s], compare);
+      const status = reason ? L.OFF[reason] : this.ready && !this.chain && !this.building ? Object.values(stages)[0] : null;
       const ms = this.interval();
       return {width: this.info?.width ?? this.video.videoWidth, height: this.info?.height ?? this.video.videoHeight,
-        fps: ms ? Math.round(10000 / ms) / 10 : null, status: reason ? L.OFF[reason] : null, stages,
-        running: this.chain ? this.running : [], frames: this.drawn || 0};
+        fps: ms ? Math.round(10000 / ms) / 10 : null, status: status || null, stages,
+        compare, canCompare: this.canCompare, running: this.showing ? this.running : [], frames: this.drawn || 0};
     }
   }
 
@@ -522,6 +546,7 @@
     report();
   }
   function shutdown() {
+    compare = false;
     stopped = true;
     clearInterval(scan);
     session?.stop();
@@ -534,22 +559,68 @@
     globalThis.LuxAcrisProcessing.last = out;
     return out;
   }
-  globalThis.LuxAcrisProcessing = {report, last: null};
+  function setCompare(original) {
+    if (original === compare || (original && !session?.canCompare)) return;
+    compare = original;
+    session?.notice?.remove();
+    if (original) session.hide();
+    else session?.draw();
+    return report();
+  }
+  globalThis.LuxAcrisProcessing = {report, last: null, setCompare, toggleCompare: () => setCompare(!compare)};
 
   globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
     if (area !== 'local' || stopped) return;
-    if (changes.gates) {
+    if (changes.gates)
       gates = changes.gates.newValue && typeof changes.gates.newValue === 'object' ? changes.gates.newValue : {};
-      // "Time again" in the popup: the timings were cleared, so this GPU is timed again.
-      if (!Object.keys(gates).length && session) { session.start(); return; }
+    if (changes.sites) {
+      const before = JSON.stringify(settings);
+      settings = L.settings(changes.sites.newValue, origin);
+      if (JSON.stringify(settings) !== before) {
+        if (!settings.on) { compare = false; session?.stop(); session = null; return report(); }
+        if (session) session.start(); else refresh();
+        return;
+      }
     }
-    if (!changes.sites) return;
-    const before = JSON.stringify(settings);
-    settings = L.settings(changes.sites.newValue, origin);
-    if (JSON.stringify(settings) === before) return;
-    if (!settings.on) { session?.stop(); session = null; return report(); }
-    if (session) session.start(); else refresh();
+    if (changes.gates && !Object.keys(gates).length) session?.start();
   });
+  function ownsCompareKey(event) {
+    if (!session?.canCompare || !session.onScreen || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+    const key = event.key;
+    if (key.toLowerCase() !== 'b' && !(key.length === 1 && key.charCodeAt(0) > 127 && event.code === 'KeyB')) return false;
+    const video = session.video, path = event.composedPath(), target = path[0];
+    if (!(target instanceof HTMLElement) || target.isContentEditable ||
+        path.some(el => el.matches?.('textarea,select,[role=textbox],[role=searchbox],[role=combobox]'))) return false;
+    if (target instanceof HTMLInputElement &&
+        !['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'].includes(target.type)) return false;
+    if (chrome.dom?.openOrClosedShadowRoot(target)?.mode === 'closed') return false;
+    if (!video.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return false;
+    if (target === document.body || target === video) return true;
+    const picture = video.getBoundingClientRect(), rect = target.getBoundingClientRect();
+    // A player's border and padding can frame its video. An overlay control uses its whole box.
+    const box = target.contains(video) ? L.contentBox(rect, getComputedStyle(target)) : rect;
+    return box.width > 0 && box.height > 0 && box.x >= picture.left && box.y >= picture.top &&
+      box.x + box.width <= picture.right && box.y + box.height <= picture.bottom;
+  }
+  let handledKey = null;
+  function compareKey(event) {
+    if (!event.isTrusted) return;
+    const code = event.code || event.key;
+    if (event.type === 'keydown' && !event.repeat) {
+      if (!ownsCompareKey(event)) return;
+      handledKey = code;
+      session.announcePicture(setCompare(!compare).video);
+    } else {
+      if (code !== handledKey) return;
+      if (event.type === 'keyup') handledKey = null;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+  addEventListener('keydown', compareKey, true);
+  addEventListener('keyup', compareKey, true);
+  addEventListener('blur', () => { handledKey = null; });
   document.addEventListener('fullscreenchange', () => session?.schedule());
   for (const e of ['scroll', 'resize']) addEventListener(e, () => session?.schedule(), {capture: true, passive: true});
   document.addEventListener('play', refresh, true);
@@ -561,7 +632,7 @@
   // A page back from the back/forward cache missed every settings change made meanwhile (the
   // listener ignores them while stopped): it reads them again before it draws.
   let turns = 0;   // hides and shows: a show whose read outlived another one does nothing
-  addEventListener('pagehide', () => { ++turns; stopped = true; clearInterval(scan); session?.stop(); session = null; });
+  addEventListener('pagehide', () => { ++turns; shutdown(); });
   addEventListener('pageshow', async event => {
     if (!event.persisted || orphaned()) return;
     const turn = ++turns;

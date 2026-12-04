@@ -61,8 +61,8 @@ the start), its processing report where the content script runs, and its frames'
 each `src`) and sizes. The list holds the page's own site, the sites of other sites' frames of at least
 320×180 in all those documents (the largest frame first), those of the documents it reaches, and the
 site in view; never YouTube's, nor a document's of no site (`about:blank`). Until the person picks a
-site in the list or uses the switch or a row, the view is the site of
-the largest video reported, else the page's own; from then on it stays theirs. A frame is never chosen
+site in the list or uses the switch or a row, the view follows the video chosen below,
+or the page's own site when there is no video. A manual choice keeps its site. A frame is never chosen
 for the person nor said to hold the video: the popup sees a frame's video only once its site is on, and
 does not see the frames inside a frame whose site is off. With more than one site the host line is the
 list (`<host> · this page`, `<host> · embedded`), with the note `A video in a frame from another site
@@ -71,6 +71,22 @@ document of it running processing reads `Reload the page to start.`; a frame's s
 finds adds `A frame that has moved on to another site follows that site.` (a frame is listed by its
 `src`, and one that has moved on is listed under its first site, whose access does not reach it), and
 one it no longer finds reads `No frame of this site is on this page now.`
+
+**Compare original** acts on the video shown in the popup. Within the selected site, or across
+sites for the initial view, a video in Compare comes first, then one with a visible processed
+picture, then a video whose status explains why processing is off. Within each group the
+largest source picture comes first, with frame ID breaking ties. The popup starts Compare in
+the displayed document. Turning it off or choosing a picture setting ends Compare in all
+reachable documents of the selected origin in this tab. These actions run in the isolated world.
+
+Bare B needs an eligible video in view. Focus on the document body or video qualifies. For
+other elements the focused box must have area and fit entirely within the video's displayed
+rectangle. A focused ancestor uses its content box, so the player's border and padding can
+frame the video. A control below the video or a larger page container keeps B.
+Text-taking inputs, textareas, selects, editable content, text roles and closed shadow
+hosts keep B, as do modified keys and composition. The player consumes the press, repeats and
+release together. The cue names the selected view while the chain rebuilds. When the video or
+all chosen stages are off, the cue uses the same reason as the popup.
 
 A plugin's script is injected only when a video in that frame needs it: the content script
 sends `processing-stage`, and the service worker injects `processing/<plugin>.js` into that tab
@@ -94,7 +110,7 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 The content script (`processing/content.js`) picks the page's main video: the largest
 `<video>` whose area is at least 64×36 CSS pixels (2304; the sides are not checked one by one). Cross-origin
 iframes get their own copy of the script (`allFrames`), which reads its own site's settings
-(`location.origin`); the popup shows the site of the largest video until the person chooses ("The popup's site").
+(`location.origin`); the popup selects its initial site as described in "The popup's site".
 A page back from the back/forward cache reads its site's settings and the gates again before it draws
 (the changes made while it was away never reached it). Before any canvas exists it
 checks, in this order, and stays off with the reason in the popup:
@@ -146,6 +162,15 @@ resize, full-screen changes, every frame, a change of the video's or its parent'
 (`ResizeObserver`) and the 1 s scan, so a paused video's canvas follows the layout too. A site
 that puts a container in full screen keeps the canvas, since it sits next to the video inside
 it.
+
+Compare belongs to the document. Its next video inherits the view, including when the page
+replaces the video element. Shared site settings apply to every tab, while a popup picture
+choice ends Compare in its own tab. Leaving the page ends its comparison. Turning the site
+off clears Compare in all its documents. Turning Compare on hides the canvas at once.
+Frame and layout checks continue, but the session skips the GPU draw. Turning it off draws
+the current frame with the measured chain, including while paused. The report lists the
+stages reaching the visible canvas. While comparing, an otherwise active stage reports
+`Held while Compare original is on`. A stage or video already off keeps its reason.
 
 A new size, a new source (`loadstart`, `emptied`, `loadeddata`) or new settings hide the canvas
 until the chain for them exists; nothing is drawn with a chain made for another size, bit depth
@@ -316,7 +341,7 @@ again from scratch after a change of playback rate.
   the screen's size or a larger visible picture's (a cropped one at the part shown), at most the
   largest texture, timed again when that size changes (a zoom back after too slow too), and drawn at
   the canvas's, the controls, subtitles, transform and
-  picture-in-picture cases, layout changes, unloading, turning off), the real chain over a fake
+  picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off), the real chain over a fake
   WebGPU device that records its passes (an output stage's pictures, the copy to the canvas, where
   the timestamps go, the size the gate draws at), the registration, on-demand stage scripts, the
   service worker and the popup.
@@ -335,7 +360,7 @@ again from scratch after a change of playback rate.
 - `tests/test_browser_processing_gpu.py` (integration): headless Chrome on the real GPU with a
   throw-away profile (`tests/headless_browser.py`), the test page
   `tests/data/browser/processing.html` and synthetic clips from 127.0.0.1; the chain on, the
-  letterbox kept, Double with Deband on an enlarged video (and off at its own size), Sharpen after
+  letterbox kept, the focused document's B key and its Original or Processed message, Double with Deband on an enlarged video (and off at its own size), Sharpen after
   Deband and the levels (timed at the screen's size) and alone (the plain picture within a few
   codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
   the CPU (`_sharpen_model`), and the guard cases (Clear Key media keys, a second origin without
