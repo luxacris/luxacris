@@ -85,7 +85,10 @@ record says which it was (`release.json`, `signed`).
      `LUXACRIS_EXTENSION_ZIP=dist/release/<v>/LuxAcris-Extension-<v>.zip` and
      `LUXACRIS_BROWSER_BUNDLE=dist/bundle/LuxAcris`. Check the local-page and online results for
      both Chrome and Edge, including the foreground count. Record a skipped browser or unavailable
-     video as unverified. Keep the output in `dist/release/<v>/validation/browser/`;
+     video as unverified. A frozen player that cannot isolate its settings fails this step.
+     Create `dist/release/<v>/validation/browser/` first. Append
+     `2>&1 | Tee-Object -FilePath dist/release/<v>/validation/browser/pages.txt` to the local command
+     and use `player.txt` for the online command. Check `$LASTEXITCODE` after each;
    - by hand, follow the zip's README.txt in Developer mode (Load unpacked), read the embedded site's
      permission prompt and try Allow and Deny. Check the picture and sound on a real display.
      Signed in to YouTube, turn on **Browser sign-in** in the extension's popup, then at once **Use my browser

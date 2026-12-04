@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""The installed extension's toolbar popup, site permissions and picture in headless Chrome and Edge.
-
-tests/extension_mutations.py lists the single edits these cases must catch.
-"""
+"""The installed extension's toolbar popup, site permissions and picture in headless Chrome and Edge."""
 import json
 from urllib.parse import urlsplit
 
@@ -11,7 +8,7 @@ import pytest
 
 import golden_frames as gf
 import headless_browser as hb
-from browser_extension import browser_name, extension, until, version
+from browser_extension import browser_name, browser_root, extension, until, version
 from scripts.register_browser import extension_id
 
 pytestmark = [pytest.mark.integration, pytest.mark.serial]
@@ -31,8 +28,8 @@ REGISTERED = 'chrome.scripting.getRegisteredContentScripts().then(rs => rs.map(r
 
 
 @pytest.fixture
-def browser(browser_name, extension):
-    with hb.Browser(browser_name, extension=extension) as b:
+def browser(browser_name, browser_root, extension):
+    with hb.Browser(browser_name, extension=extension, scratch=browser_root) as b:
         yield b
     assert b.errors == []
     assert b.process.poll() is not None and not b.profile.exists()
@@ -203,9 +200,16 @@ def test_site_permission_and_picture(browser, video_site, embedded):
                 assert popup.evaluate("document.querySelector('#deband').value") == 'compressed'
 
             use_controls(browser, page, set_deband)
-            stages = until(lambda: frames(worker, asked['tabId'])[0]['report']['video']['stages'],
-                           lambda s: s.get('levels') == 'On' and
-                           (s.get('deband') == 'On' or s.get('deband', '').startswith('Off · too slow')), 30)
+            video = until(lambda: frames(worker, asked['tabId'])[0]['report']['video'],
+                          lambda v: v['stages'].get('levels') == 'On' and
+                          (v['stages'].get('deband') == 'On' or
+                           v['stages'].get('deband', '').startswith('Off · too slow')), 30)
+            stages = video['stages']
+            gates = worker.evaluate('chrome.storage.local.get("gates").then(r => r.gates)')
+            measured, = [v['ms'] for k, v in gates.items() if k.endswith(f'|{W}x{H}|deband:compressed')]
+            fits = video['fps'] is None or measured <= 1000 / video['fps']
+            assert measured > 0 and (stages['deband'] == 'On') == fits, (video, measured)
+            assert ('deband' in video['running']) == fits, video
 
             def same_stages(popup):
                 for stage in ('deband', 'levels'):

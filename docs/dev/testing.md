@@ -727,15 +727,17 @@ $env:LUXACRIS_HIDDEN_DESKTOP_TESTS = '1'
 The local checks read the installed version, measure Saturation on a synthetic video, check
 Deband's state and select just the embedded video's site. They exercise refusal, a grant after
 the popup reopens, and the optional cookies permission. The test records the origin the popup
-requests and supplies the permission answer in its temporary profile. The single edits in
-`tests/extension_mutations.py` pair each planted defect with the test that detects it.
+requests and supplies the permission answer in its temporary profile.
 
-The online check starts the native host and player from a temporary copy with a unique connection
-name. It temporarily registers that copy for the selected browser and restores the registration
-and browser player settings after the hidden desktop closes. The page is paused and muted before
-the hand-off. The check verifies the detached player's video and mute state, advances playback
-from the page and switches back. A checkout uses its player sources, virtual environment and mpv
-build. Set `LUXACRIS_EXTENSION_ZIP` and `LUXACRIS_BROWSER_BUNDLE` for the release artifacts.
+The online check changes the native host name in its unpacked worker and registers the copied
+host under that unique name for the selected browser. The browser profile, player settings, logs
+and temporary files belong to the run. Closing the check removes them and its registration.
+The next run cleans up interrupted sessions. The installed browser and player keep their own
+connection and settings throughout. The check hands a playing, muted page to the detached player,
+seeks with a page shortcut, verifies that the page stays paused while the player advances, and
+switches back at the player's position. A checkout uses its player sources, virtual environment
+and mpv build. `LUXACRIS_EXTENSION_ZIP` selects the packaged extension. The 1.0.1 frozen
+player uses Windows settings. Selecting it with `LUXACRIS_BROWSER_BUNDLE` fails before launch.
 Run the online check with yt-dlp available to the checkout, and Deno where the video needs it.
 
 **By hand.** In Developer mode, follow the zip's Load unpacked instructions. Read the

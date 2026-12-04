@@ -142,16 +142,12 @@ MAP = {
     'luxacris/component_updates.py': ('test_mpv_updates_mpv.py', 'test_local_ytdlp_mpv.py',
                                       'test_local_addresses_mpv.py', 'test_local_integration.py'),
 }
-# The toolbar and worker run in both checks. The processing scripts run on local pages,
-# and the YouTube content scripts control the desktop player.
+# Local pages run in the integration tier. Release checks run the online hand-off separately.
 _PAGES = ('test_extension_pages.py',)
-_HANDOFF = ('test_extension_youtube.py',)
 EXTENSION_MAP = {
     'edge-extension/processing/*': _BROWSER + _PAGES,
-    **{f'edge-extension/{name}': _PAGES + _HANDOFF for name in
+    **{f'edge-extension/{name}': _PAGES for name in
        ('manifest.json', 'background.js', 'popup.html', 'popup.js', 'shared.js')},
-    **{f'edge-extension/{name}': _HANDOFF for name in
-       ('content.js', 'player-controls.js', 'overlay.js', 'seek-preview.js')},
 }
 # Deband's ReShade add-on for games (C# and IL, built by scripts/build_reshade_addon.py).
 GAMES_MAP = {'games/reshade/*': ('test_reshade_addon_gpu.py',)}

@@ -5,8 +5,8 @@ headless Firefox driven over WebDriver BiDi (Firefox), with the same page calls.
 
 Used by tests/test_browser_processing_gpu.py and tests/test_firefox_extension.py.
 The browser never shows a window (`--headless=new` / `--headless`, CREATE_NO_WINDOW) and never uses
-the user's profile; audio is muted. Pages and media are served on 127.0.0.1 only, with
-HTTP Range support so that a video can seek.
+the user's profile. Audio is muted. The local HTTP server serves pages and media on
+127.0.0.1 and supports HTTP Range so a video can seek.
 
     with Server({'/': folder, '/ext/': ROOT / 'edge-extension'}) as server, Browser('chrome') as b:
         value = b.evaluate(server.url('/page.html'), 'window.result()')
@@ -142,20 +142,21 @@ class Server:
 class Browser:
     """A headless browser process with its own profile; `evaluate` opens a page in a new tab."""
 
-    def __init__(self, name='chrome', flags=GPU_FLAGS, extension=None):
+    def __init__(self, name='chrome', flags=GPU_FLAGS, extension=None, scratch=None):
         self.path = executable(name)
         if not self.path:
             raise FileNotFoundError(f'{name} is not installed')
         self.flags = list(flags)
         self.extension = extension
         self.extension_id = None
+        self.scratch = scratch
         self.errors = []
         self.resources = ExitStack()
         self.sequence = 0
         self.process = None
 
     def __enter__(self):
-        self.profile = Path(tempfile.mkdtemp(prefix='luxacris-headless-'))
+        self.profile = Path(tempfile.mkdtemp(prefix='p-', dir=self.scratch))
         args = [self.path, '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={self.profile}',
                 '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required',
                 '--mute-audio', '--disable-background-networking', '--disable-sync', *self.flags]
@@ -164,6 +165,9 @@ class Browser:
                 startup = self._extension_pipe(args, child_ends) if self.extension else None
                 # With a compatibility layer Edge restarts outside the process tree we own.
                 env = {k: v for k, v in os.environ.items() if k.upper() != '__COMPAT_LAYER'}
+                if self.scratch is not None:
+                    env.update(TEMP=str(self.scratch), TMP=str(self.scratch), LOCALAPPDATA=str(self.scratch))
+                    args.append('--disable-features=HardwareMediaKeyHandling')
                 self.process = subprocess.Popen([*args, 'about:blank'], stdin=subprocess.DEVNULL,
                                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                                 creationflags=NO_WINDOW, startupinfo=startup, env=env)
