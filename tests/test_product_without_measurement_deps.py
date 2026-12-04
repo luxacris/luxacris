@@ -2,10 +2,8 @@
 # Copyright 2026 The Lux Acris authors
 """Shipping code never needs the optional measurement deps (numpy, scipy, torch, ...).
 
-The routine session can see them: they come from the torch Python (LUXACRIS_TORCH_PY), and a test
-that imports a measurement helper adds its site-packages to sys.path. So
-every luxacris module is imported here in a child interpreter where those packages cannot be found
-(LUXACRIS_TORCH_PY=none, and an import hook that refuses them). A module that needs one fails the test.
+The Python that runs the tests may have them installed. So every luxacris module is imported here in a
+child interpreter with an import hook that refuses them. A module that needs one fails the test.
 """
 import json
 import os
@@ -14,8 +12,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The optional measurement deps (the torch Python's packages, by import name): hidden from every luxacris
-# import here.
+# The optional measurement deps, by import name: hidden from every luxacris import here.
 MEASUREMENT_DEPS = ('numpy', 'scipy', 'torch', 'PIL', 'moderngl', 'glcontext', 'imageio_ffmpeg', 'colour')
 
 HARNESS = r'''
@@ -49,7 +46,6 @@ print('RESULT ' + json.dumps(out))
 
 def test_every_luxacris_module_imports_without_the_measurement_deps():
     env = {k: v for k, v in os.environ.items() if k not in ('PYTHONPATH', 'PYTHONHOME')}
-    env['LUXACRIS_TORCH_PY'] = 'none'
     r = subprocess.run([sys.executable, '-c', HARNESS, ','.join(MEASUREMENT_DEPS), str(ROOT)],
                        capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300, env=env,
                        cwd=str(ROOT), stdin=subprocess.DEVNULL, creationflags=0x08000000)

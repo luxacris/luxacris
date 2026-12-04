@@ -59,11 +59,11 @@ cleared whenever no tests run. Shader names kept across launches (`luxacris.shad
 in every test but `tests/test_shader_names.py`'s own (`no_kept_shader_names`).
 
 `scripts/test_tiers.py` runs the tiers with one command and takes its locks itself, per pass. The
-routine passes wait for the test-suite lock ([below](#the-locks)), so one routine suite runs on the machine at
+routine pass waits for the test-suite lock ([below](#the-locks)), so one routine suite runs on the machine at
 a time: several suites in parallel take 10-20 min each instead of 1-2. Each GPU and
 hidden-desktop pass runs under `scripts/locked_run.py` as class gate, so the routine
-passes never hold the GPU lock. Run it in the [foreground watcher](#watching-the-foreground), not under
-`locked_run` (under a GPU-lock holder the GPU passes take no second lock, and the routine passes hold the
+pass never holds the GPU lock. Run it in the [foreground watcher](#watching-the-foreground), not under
+`locked_run` (under a GPU-lock holder the GPU passes take no second lock, and the routine pass holds the
 GPU lock too). Run routine checks while you work through it as well, rather than a bare pytest of the
 whole suite.
 
@@ -82,7 +82,7 @@ each. `test_tiers.py --integration` keeps the caller's `LUXACRIS_MPV`.
 
 Two locks are shared by every checkout of the machine: the GPU lock (`gpu-bench.lock`, taken by
 `scripts/locked_run.py` and `scripts/jobs/gpulock.py`; the rules of its queue are in `locked_run.py`'s docstring)
-and the test-suite lock (`test-suite.lock`, `scripts/test_tiers.py`'s routine passes). Each is a directory, made
+and the test-suite lock (`test-suite.lock`, `scripts/test_tiers.py`'s routine pass). Each is a directory, made
 atomically, with its waiters' tickets in `<lock>.queue` beside it. Where they are, in this order
 (`locked_run.lock_path`, their one owner):
 
@@ -117,12 +117,11 @@ tests) runs under `locked_run.py` like any other GPU test.
 | routine, then real GPU | `python scripts/test_tiers.py --integration` |
 | real GPU only | `python scripts/test_tiers.py --integration --no-routine` |
 | everything before a release | `python scripts/test_tiers.py --integration --hidden-desktop --release` |
-| every GPU and hidden-desktop file a change picks, after both routine passes | `python scripts/test_tiers.py --torch-none --integration --hidden-desktop --impact main..HEAD` |
+| every GPU and hidden-desktop file a change picks, after the routine suite | `python scripts/test_tiers.py --integration --hidden-desktop --impact main..HEAD` |
 | arguments for every pytest | after `--`, e.g. `-- --durations=50` |
 
-A change's own check is lighter than any of these: the routine tests of the files it changes, once
-more with `LUXACRIS_TORCH_PY=none` (tests that need numpy, scipy or torch skip; nothing else may
-break), `node --test tests/extension.test.cjs` when it touches the extension, and a few of the
+A change's own check is lighter than any of these: the routine tests of the files it changes,
+`node --test tests/extension.test.cjs` when it touches the extension, and a few of the
 real-GPU or hidden-desktop files `scripts/test_impact.py main..HEAD --explain` lists for it (below), each under
 `scripts/locked_run.py` as class gate, all in the [foreground watcher](#watching-the-foreground)
 with 0 foreground changes. The whole tiers run before every release.
@@ -142,7 +141,7 @@ per API in the tier) are marked so.
 **Skips in a release run.** `--release` gives every pass `-rs`, so the log lists each skip with its reason,
 and each real-GPU and hidden-desktop pass a skip record of its own (`LUXACRIS_SKIP_RECORD`:
 `tests/conftest.py` writes a line when the test session starts, then one JSON line per skip, from the
-controlling process, with whether the test is marked `release`). The routine passes have none: every
+controlling process, with whether the test is marked `release`). The routine pass has none: every
 integration test skips there by design. After the passes it prints each recorded pass's skips by reason,
 with counts, removes the records, and fails the run when a pass left no session line (`skip records`: the
 check would pass with nothing checked), or when a test marked `release`, or a module skipped while it was
@@ -348,7 +347,7 @@ locks, and never assumes its own command line contains `pytest` (a worker's is `
 ### Per-test setup time
 
 Measure it with `--durations=0` and add up the `setup` lines (pytest prints `call`, `setup` and
-`teardown` separately). On the routine suite (`LUXACRIS_TORCH_PY=none`, `-n 8`) setup sums to about
+`teardown` separately). On the routine suite (`-n 8`) setup sums to about
 13 ms per test over the workers; most of it is the tests' own fixtures: the player windows of
 `test_previews`, `test_chroma` and `test_quality_tiers` (50–350 ms each). The local `LUXACRIS_INTEGRATION=1`
 files spend 0.01–0.61 s in setup per test (only the first test of a module-scoped media fixture pays).
@@ -438,10 +437,6 @@ one's (`<main>` below):
 set LUXACRIS_MPV=<main>\.tools\mpv-patched\mpv.exe
 set LUXACRIS_FFMPEG=<main>\.tools\ffmpeg\bin\ffmpeg.exe
 ```
-
-Tests that need numpy, scipy or torch get them from an optional second Python
-(`LUXACRIS_TORCH_PY`) and skip without it. `set LUXACRIS_TORCH_PY=none` runs the suite the way a
-machine without it does; run the routine suite that way too before you merge a branch.
 
 Known environmental failures, not regressions:
 - `tests/test_native_launcher.py` (it runs only under `LUXACRIS_INTEGRATION=1`): the
@@ -649,8 +644,8 @@ app).
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on GitHub Actions for every push and pull request to `main`, and by hand
-(`workflow_dispatch`): one job on a hosted Windows runner (no GPU), Python 3.12.10 and Node.js 22,
-`LUXACRIS_TORCH_PY=none`. `pip install -e .[dev]` and `npm ci` install each on its own; each check runs once what
+(`workflow_dispatch`): one job on a hosted Windows runner (no GPU), Python 3.12.10 and Node.js 22.
+`pip install -e .[dev]` and `npm ci` install each on its own; each check runs once what
 it needs is installed (the extension tests: npm; the rest: pip), and reports even when one before it failed. A newer
 push to a pull request cancels its older run; every push to `main` keeps its own:
 
@@ -687,7 +682,7 @@ repository and change both.
 
 To check a change to the workflow before it runs there, reproduce it in a clean clone of the branch (no `.venv`,
 `.tools` or `node_modules` links): a fresh venv of Python 3.12.10 first on `PATH`, Node.js 22, no `LUXACRIS_*`
-variable but `LUXACRIS_TORCH_PY=none`, `PIP_CONSTRAINT` and `PIP_BUILD_CONSTRAINT` set to
+variable, `PIP_CONSTRAINT` and `PIP_BUILD_CONSTRAINT` set to
 `.github/constraints.txt`, then each step's command in order, under the
 [foreground watcher](#watching-the-foreground). [actionlint](https://github.com/rhysd/actionlint) checks the file.
 

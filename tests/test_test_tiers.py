@@ -28,6 +28,7 @@ def passes(monkeypatch, *argv, held=False):
     monkeypatch.setattr(test_tiers, 'run', lambda name, args, env, results, extra, guard=(), empty_ok=False:
                         runs.append((name, {**env, 'turn': bool(turn), 'guard': list(guard), 'empty_ok': empty_ok})))
     test_tiers.main(list(argv))
+    assert len(dict(runs)) == len(runs), runs          # no pass runs twice
     return dict(runs)
 
 
@@ -61,12 +62,10 @@ def test_without_release_no_pass_gets_the_full_matrices(monkeypatch):
     assert 'LUXACRIS_RELEASE_TESTS' in test_tiers.TIER_FLAGS     # nor from the caller's shell (run drops it)
 
 
-def test_routine_passes_wait_for_the_test_suite_lock_and_gpu_passes_for_the_gpu_lock(monkeypatch):
-    runs = passes(monkeypatch, '--torch-none', '--integration', '--hidden-desktop')
-    routine = ('routine', 'routine without the torch Python')
-    assert all(runs[name]['turn'] and runs[name]['guard'] == [] for name in routine), runs
-    assert runs['routine without the torch Python'].get('LUXACRIS_TORCH_PY') == 'none'
-    assert 'LUXACRIS_TORCH_PY' not in runs['routine']
+def test_the_routine_pass_waits_for_the_test_suite_lock_and_gpu_passes_for_the_gpu_lock(monkeypatch):
+    runs = passes(monkeypatch, '--integration', '--hidden-desktop')
+    assert runs['routine']['turn'] and runs['routine']['guard'] == [], runs
+    assert set(runs['routine']) == {'turn', 'guard', 'empty_ok'}       # and sets no switch of its own
     for name in ('integration (parallel)', 'integration (serial)', 'hidden desktop'):
         assert not runs[name]['turn'], name
         guard = runs[name]['guard']
@@ -78,14 +77,14 @@ def test_under_a_gpu_lock_holder_the_gpu_passes_take_no_second_lock(monkeypatch)
     assert all(env['guard'] == [] for env in runs.values()), runs
 
 
-def test_without_torch_none_the_routine_suite_runs_once(monkeypatch):
+def test_with_no_tier_named_the_routine_suite_runs_alone(monkeypatch):
     assert set(passes(monkeypatch)) == {'routine'}
 
 
 
 def test_release_passes_list_each_skip_and_record_it_and_other_runs_do_not(monkeypatch, tmp_path):
     """--release: every pass gets -rs; each real-GPU and hidden-desktop pass a skip record of its own, the routine
-    passes none (every integration test skips there by design); without --release neither."""
+    pass none (every integration test skips there by design); without --release neither."""
     monkeypatch.setenv('LUXACRIS_MPV', str(tmp_path / 'mpv.exe'))
     monkeypatch.setattr(test_tiers.tempfile, 'mkdtemp', lambda prefix='': str(tmp_path / 'skips'))
     seen = {}
@@ -102,10 +101,10 @@ def test_release_passes_list_each_skip_and_record_it_and_other_runs_do_not(monke
     monkeypatch.setattr(test_tiers, 'routine_turn', routine_turn)
     monkeypatch.setattr(test_tiers.test_impact, 'tier_files', lambda: (['test_a_mpv.py'], ['test_b_desktop.py']))
     monkeypatch.setattr(test_tiers.gpulock, 'held_by_ancestor', lambda lock=None: True)
-    test_tiers.main(['--integration', '--hidden-desktop', '--release', '--torch-none', '--', '-x'])
+    test_tiers.main(['--integration', '--hidden-desktop', '--release', '--', '-x'])
     slugs = ['integration-parallel', 'integration-serial', 'hidden-desktop']
     assert seen['report'] == (tmp_path / 'skips', slugs)
-    assert seen['routine'] == seen['routine without the torch Python'] == (None, ['-rs', '-x'])
+    assert seen['routine'] == (None, ['-rs', '-x'])
     for name, slug in zip(('integration (parallel)', 'integration (serial)', 'hidden desktop'), slugs):
         assert seen[name] == (str(tmp_path / 'skips' / f'{slug}.jsonl'), ['-rs', '-x']), name
     seen.clear()
