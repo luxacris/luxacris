@@ -485,9 +485,8 @@ Before a release, run the routine, real-GPU and hidden-desktop Python suites in 
 (`scripts/test_tiers.py --integration --hidden-desktop --release`, no `--impact`), the
 browser-control tests, `--package-check` on the installed copy and
 `check_installer.py` (with `--with-openwith`) on the built installer, and record
-their results with the release ([docs/dev/release.md](docs/dev/release.md), the checklist). Run the local-page and YouTube browser checks against the release zip and frozen bundle.
-Step 5 of that checklist also covers the by-hand checks of Load unpacked, the permission prompt,
-signed-in playback, picture and sound.
+their results with the release ([docs/dev/release.md](docs/dev/release.md), the checklist). Step 5 runs the release extension zip against local pages and the checkout player.
+It also covers the by-hand checks with the installed player.
 
 ## Sign and publish an mpv update
 

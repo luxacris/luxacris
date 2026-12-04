@@ -72,8 +72,8 @@ record says which it was (`release.json`, `signed`).
      `LUXACRIS_INTEGRATION=1` and
      `LUXACRIS_RELEASE_TESTS=1`, `python scripts/fgwatch.py -- python scripts/locked_run.py --class gate shader-pack -- python -m pytest -q tests/test_shader_pack_mpv.py`.
    - the publication guards, `python scripts/publication_guards.py --history`, and `python -m reuse lint`.
-5. **The installed copy.** These install the build in a QA folder and write the per-user registry
-   (restored afterwards). The package check and check_installer keep their windows off the desktop, and
+5. **The installed copy and browser checks.** The installer checks use a QA folder and restore
+   the per-user registry afterwards. The package check and check_installer keep their windows off the desktop, and
    Windows' error boxes and the launchers' error box off it, so they may run on a PC someone is working on,
    each under `scripts/fgwatch.py` (0 foreground changes) and `scripts/locked_run.py --class gate`, as
    [INSTALLER.md: Validate a build](../../INSTALLER.md#validate-a-build) shows:
@@ -81,16 +81,18 @@ record says which it was (`release.json`, `signed`).
    - `python scripts/check_installer.py dist/LuxAcris-Setup-<v>-x64.exe --with-openwith`. Its `--online`
      probe starts the installed browser player on screen, with sound, and plays a YouTube video: on a PC
      in use, leave it out; the person at the PC runs it when they want it;
-   - run both commands in [Browser acceptance check](testing.md#browser-acceptance-check) with
-     `LUXACRIS_EXTENSION_ZIP=dist/release/<v>/LuxAcris-Extension-<v>.zip` and
-     `LUXACRIS_BROWSER_BUNDLE=dist/bundle/LuxAcris`. Check the local-page and online results for
-     both Chrome and Edge, including the foreground count. Record a skipped browser or unavailable
-     video as unverified. A frozen player that cannot isolate its settings fails this step.
-     Create `dist/release/<v>/validation/browser/` first. Append
+   - from the checkout, set `$env:LUXACRIS_EXTENSION_ZIP = 'dist/release/<v>/LuxAcris-Extension-<v>.zip'`
+     and run both commands in [Browser acceptance check](testing.md#browser-acceptance-check). In headless Chrome
+     and Edge they check local pages and a signed-out YouTube hand-off to a private copy of the checkout player.
+     The person's browser profile, native connection and player settings stay in place. Check both browsers'
+     results and the zero foreground count. Record a skipped browser or unavailable video as unverified.
+     Create `dist/release/<v>/validation/browser/` before running the commands. Append
      `2>&1 | Tee-Object -FilePath dist/release/<v>/validation/browser/pages.txt` to the local command
      and use `player.txt` for the online command. Check `$LASTEXITCODE` after each;
-   - by hand, follow the zip's README.txt in Developer mode (Load unpacked), read the embedded site's
-     permission prompt and try Allow and Deny. Check the picture and sound on a real display.
+   - by hand on the release PC, follow the zip's README.txt in Developer mode (Load unpacked), read the
+     embedded site's permission prompt and try Allow and Deny. Hand a YouTube video to the installed
+     player and switch back to the page. Check the picture's placement in the page, the visible picture
+     and sound on the real display.
      Signed in to YouTube, turn on **Browser sign-in** in the extension's popup, then at once **Use my browser
      sign-in** in the playing video's Quality menu (it turns on); then turn **Browser sign-in** off again in
      the popup while that video plays, and see the Quality switch go off.

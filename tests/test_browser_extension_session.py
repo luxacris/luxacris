@@ -13,7 +13,7 @@ import pytest
 
 import browser_extension as be
 from scripts import register_browser
-from test_extension_youtube import player_copy, private_scopes
+from test_extension_youtube import private_scopes
 
 pytestmark = pytest.mark.skipif(os.name != 'nt', reason='the Chromium extension checks use Windows DevTools pipes')
 
@@ -71,16 +71,12 @@ with be.session_folder(Path(sys.argv[1])) as root:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, branch)
 
 
-@pytest.mark.parametrize('switch', ['LUXACRIS_EXTENSION_ZIP', 'LUXACRIS_BROWSER_BUNDLE'])
-def test_missing_release_input_names_the_switch_and_path(tmp_path, monkeypatch, switch):
-    missing = tmp_path / 'not-here'
-    monkeypatch.setenv(switch, str(missing))
+def test_missing_extension_zip_names_the_switch_and_path(tmp_path, monkeypatch):
+    missing = tmp_path / f'LuxAcris-Extension-{be.version()}.zip'
+    monkeypatch.setenv('LUXACRIS_EXTENSION_ZIP', str(missing))
     with pytest.raises(AssertionError) as failed:
-        if switch == 'LUXACRIS_EXTENSION_ZIP':
-            be.extension.__wrapped__(tmp_path)
-        else:
-            player_copy(tmp_path / 'app', 'chrome', {})
-    assert f'{switch}={missing}' in str(failed.value)
+        be.extension.__wrapped__(tmp_path)
+    assert f'LUXACRIS_EXTENSION_ZIP={missing}' in str(failed.value)
 
 
 def test_player_scopes_use_only_files_in_the_copy(tmp_path):

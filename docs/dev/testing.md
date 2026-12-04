@@ -374,7 +374,7 @@ stay. Small tests with descriptive names are fine; parametrize only when bodies 
 | `LUXACRIS_HWDEC` | the decoder list, e.g. `auto-safe` to avoid Vulkan Video ([design 11.10](../local-player-design.md#1110-vulkan-video-by-default)) |
 | `LUXACRIS_SUBTITLES_AS_ON_SDR` | `0`: subtitles on a PQ output blended in its signal, as upstream; otherwise as on an SDR output, where the player's mpv build carries it (on Vulkan with libplacebo 0020) ([design 8](../local-player-design.md#8-hdr--dolby-vision-display-output)) |
 | `LUXACRIS_MPV`, `LUXACRIS_YT_DLP`, `LUXACRIS_DENO` | executables to use instead of `.tools` and PATH. Off means off: one that names no file (`LUXACRIS_DENO`: no full path to a file) is an error that names the switch (`config.missing_override`), never another copy. `LUXACRIS_MPV`: the player, a helper or a check does not start (`config.MissingOverride`; Deinterlacing Auto's check gives it as its reason). `LUXACRIS_YT_DLP`: Automatic has no copy, mpv's hook gets `ytdlp.NO_COPY`, pages fail with the reason, and neither player offers Download yt-dlp (a copy the user chooses on the yt-dlp page is theirs). `LUXACRIS_DENO`: no Deno, and both players tell yt-dlp `--no-js-runtimes` (`ytdlp.runtime_options`), so it finds none on PATH itself; a page that needs one fails with the reason; no Download Deno |
-| `LUXACRIS_EXTENSION_ZIP`, `LUXACRIS_BROWSER_BUNDLE` | release extension zip and frozen player folder for the [browser acceptance check](#browser-acceptance-check). With neither set the tests use the current checkout |
+| `LUXACRIS_EXTENSION_ZIP` | extension zip for both [browser acceptance checks](#browser-acceptance-check). With it unset they load the checkout's extension |
 | `LUXACRIS_FFMPEG` | the FFmpeg the tests and scripts use to make clips, instead of `.tools\ffmpeg\bin\ffmpeg.exe` (a worktree without its own `.tools` sets it) |
 | `LUXACRIS_TOOL_CHECK` | a Python file whose `check(args)` every FFmpeg call of `scripts/dv_remux.py` passes (it returns the command or raises to refuse it) and whose `refused(path)` decides `scripts/capture_user_guide.py --clip` (`scripts/tool_check.py`): for a site with files these scripts must never read. Without it nothing is checked; one that names no such file stops the script, and so does `LUXACRIS_PROTECTED_FOLDER` (a folder such a check refuses) set without it. Other programs and scripts are not checked |
 | `LUXACRIS_GPU_LOCK`, `LUXACRIS_TESTS_LOCK`, `LUXACRIS_LOCK_DIR` | where the GPU and test-suite locks are ([The locks](#the-locks)) |
@@ -692,7 +692,7 @@ variable, `PIP_CONSTRAINT` and `PIP_BUILD_CONSTRAINT` set to
 
 - Installer: `python scripts/check_installer.py` and the build's own checks; see
   [INSTALLER.md](../../INSTALLER.md), "Validate a build".
-- Live browser acceptance: the checklist below, after reloading the installed extension.
+- Browser acceptance: the automated commands and installed-build checklist below.
 - Another PC: the test pack (`python -m luxacris.test_pack`, or `luxacris-core.exe --test-pack` in an installed
   build), [COMPATIBILITY.md](../../COMPATIBILITY.md#test-pack-another-pc).
 
@@ -707,7 +707,8 @@ variable, `PIP_CONSTRAINT` and `PIP_BUILD_CONSTRAINT` set to
 
 ## Browser acceptance check
 
-Run each command from the checkout in PowerShell. Both tests load the extension in fresh,
+Run each command from the checkout in PowerShell. For a release, set `$env:LUXACRIS_EXTENSION_ZIP`
+to the release zip before running either command. Both checks load the extension in fresh,
 muted headless Chrome and Edge profiles. Each result names the browser (`-v`) or the reason
 it skipped (`-rs`). The foreground watcher should report zero changes.
 
@@ -735,15 +736,15 @@ and temporary files belong to the run. Closing the check removes them and its re
 The next run cleans up interrupted sessions. The installed browser and player keep their own
 connection and settings throughout. The check hands a playing, muted page to the detached player,
 seeks with a page shortcut, verifies that the page stays paused while the player advances, and
-switches back at the player's position. A checkout uses its player sources, virtual environment
-and mpv build. `LUXACRIS_EXTENSION_ZIP` selects the packaged extension. The 1.0.1 frozen
-player uses Windows settings. Selecting it with `LUXACRIS_BROWSER_BUNDLE` fails before launch.
+switches back at the player's position. The player runs from a private copy of the checkout
+sources with the checkout's virtual environment and mpv build.
 Run the online check with yt-dlp available to the checkout, and Deno where the video needs it.
 
-**By hand.** In Developer mode, follow the zip's Load unpacked instructions. Read the
-browser's permission prompt for an embedded player and try both Allow and Deny. Check the
-signed-in Quality switch as described in release step 5, and judge picture and sound on the
-real display. For the live YouTube controls and window behaviour use one controlling browser:
+**By hand on the release PC.** With the release build installed, follow the zip's Load unpacked
+instructions in Developer mode. Read the embedded player's permission prompt and try both Allow
+and Deny. Hand a YouTube video to the installed player and switch back. Check the signed-in
+Quality switch as described in release step 5, the picture's alignment in the page, the visible
+picture and sound. Use one controlling browser for the following checks.
 
 1. Pause a YouTube video at a recognisable time and set 1.5× speed. Turn the
    switch on: the native player stays paused at that time and speed.

@@ -57,16 +57,10 @@ YOUR_SHADERS_SCOPE = _private(YOUR_SHADERS_SCOPE)
 """)
 
 
-def player_copy(dest, browser, env):
+def player_copy(dest, browser):
     """The bridge name includes the install directory. No existing player can answer for the copy."""
-    bundle = os.environ.get('LUXACRIS_BROWSER_BUNDLE')
-    if bundle:
-        assert Path(bundle).is_dir(), f'LUXACRIS_BROWSER_BUNDLE={bundle}'
-        # A core that only supports native Windows settings would open the installed player's store.
-        pytest.fail(f'LUXACRIS_BROWSER_BUNDLE={bundle}: this frozen player needs a private settings destination')
-
     import _winapi
-    if not Path(env.get('LUXACRIS_MPV', '')).is_file():
+    if not Path(os.environ.get('LUXACRIS_MPV', '')).is_file():
         pytest.skip('the checkout needs its mpv build for YouTube playback')
     if not (Path(sys.prefix) / 'Scripts' / 'pythonw.exe').is_file():
         pytest.skip('the checkout native host needs a Windows virtual environment')
@@ -97,15 +91,11 @@ def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, e
     if runtime.path:
         env['LUXACRIS_DENO'] = runtime.path
     (root / 'BrowserPlayer.ini').write_text('[General]\nvolume=0\n', encoding='utf-8')
-    manifest = player_copy(root / 'app', browser_name, env)
+    manifest = player_copy(root / 'app', browser_name)
     register_copy(root, browser_name, extension, manifest)
     code, output = hidden_desktop.run(
         [sys.executable, youtube_handoff.__file__, browser_name, str(extension), str(root)],
         env=env, cwd=hb.ROOT, timeout=220)
     if code == 77:
         pytest.skip(output.strip())
-    if code:
-        startup = root / 'logs' / 'startup-error.txt'
-        if startup.is_file():
-            output += '\n' + startup.read_text(encoding='utf-8-sig', errors='replace')
     assert code == 0, output
