@@ -501,6 +501,7 @@ class MpvBackend(QObject):
                     source_language = original_audio_language(info)
                     preview = {'video': info.get('id'), 'storyboard': storyboard(info), 'chapters': chapters(info),
                                'qualities': qualities(info), 'bitrate': declared_video_bitrate(info),
+                               'live': info.get('is_live') is True or info.get('live_status') == 'is_live',
                                'recorded': info.get('live_status') in ('not_live', 'was_live', 'post_live')
                                or info.get('is_live') is False and not info.get('live_status')}
                 except (ValueError, TypeError, AttributeError):

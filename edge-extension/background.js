@@ -122,6 +122,15 @@ function native(message) {
         const connection = chrome.runtime.connectNative(HOST);
         port = connection;
         connection.onMessage.addListener(response => {
+          if(response.playback && port===connection) {
+            const event=response.playback;
+            chain.then(async()=>{
+              const {ownerTab,ownerVideo,playId}=await chrome.storage.session.get(['ownerTab','ownerVideo','playId']);
+              if(playId===event.playId && ownerVideo===event.video && Number.isInteger(ownerTab))
+                await chrome.tabs.sendMessage(ownerTab,{type:'playback',...event},{frameId:0});
+            }).catch(()=>{});
+            return;
+          }
           const entry = pending.get(response.requestId);
           if (entry) {
             clearTimeout(entry.timer);
@@ -192,7 +201,7 @@ function closeNative() {
 async function handle(message, sender) {
   if (!trustedTab(sender)) return {ok: false, error: "Only a YouTube tab can control the desktop player."};
   const tabId = sender.tab.id;
-  const stored = await chrome.storage.session.get(['ownerTab','ownerVideo','preferredMode']);
+  const stored = await chrome.storage.session.get(['ownerTab','ownerVideo','preferredMode','playId']);
   const {ownerTab = null,ownerVideo = null} = stored;
   // In Firefox In the page stays off (LuxAcris.inPage): the video plays in a detached window.
   const preferredMode = LuxAcris.inPage ? stored.preferredMode || 'attached' : 'detached';
@@ -206,6 +215,8 @@ async function handle(message, sender) {
   if (message.type === "connect") {
     const video = LuxAcris.videoId(message.url);
     if (!video || video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
+    if ('fromVideo' in message && (ownerTab!==tabId || ownerVideo!==message.fromVideo || message.follow!==stored.playId))
+      return {ok:false,released:true,error:'Playback moved to another tab.'};
     const running=await native({action:'status'});
     if(running.ok && running.protocol!==7)
       return {ok:false,error:LuxAcris.browser === 'chromium' ? 'Restart the desktop player to finish this update, then enable the switch again.'
@@ -214,10 +225,11 @@ async function handle(message, sender) {
     // The page's volume and mute only when the switch sent them (a video that follows sends none).
     const sound = {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
       ...(typeof message.muted === "boolean" ? {muted: message.muted} : {})};
-    const response = await requestSignin(sender.tab,{action: "open", url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',
-      history:sender.tab.incognito===false ? (message.pageStart ? 'page' : 'auto') : 'off', ...sound},wanted);
+    const response = await requestSignin(sender.tab,{action: "open", watchPlay:true, url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',
+      history:sender.tab.incognito===false ? (message.pageStart ? 'page' : 'auto') : 'off',
+      ...(message.follow ? {follow:message.follow} : {}), ...sound},wanted);
     if (response.ok) {
-      await chrome.storage.session.set({ownerTab: tabId,ownerVideo:video});
+      await chrome.storage.session.set({ownerTab: tabId,ownerVideo:video,playId:response.playId || null});
       if (ownerTab !== null && ownerTab !== tabId) {
         chrome.tabs.sendMessage(ownerTab, {type: "released"}).catch(() => {});
       }
@@ -225,6 +237,10 @@ async function handle(message, sender) {
     return response.ok ? signinView(response,wanted,sender.tab) : response;
   }
   if (ownerTab !== tabId) return {ok: false, released: true, error: "Another tab is playing in the desktop player. Turn on the switch to play this video there."};
+  if(message.type==='followNote') {
+    if(message.playId!==stored.playId || message.video!==ownerVideo) return {ok:false};
+    return native({action:'followNote',video:ownerVideo,value:message.value});
+  }
   if(message.type==='overlay') {
     let value={visible:false};
     try {
@@ -240,16 +256,16 @@ async function handle(message, sender) {
   }
   if (message.type === "disconnect") {
     const state = await native({action: "release", video: ownerVideo || LuxAcris.videoId(pageUrl(sender))});
-    await chrome.storage.session.remove(['ownerTab','ownerVideo']);
+    await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);
     closeNative();
     return state;
   }
   if (message.type === "status") {
-    const request={action: "status", ...revisions(message)};
+    const request={action: "status", ...(stored.playId ? {watchPlay:stored.playId} : {}), ...revisions(message)};
     const state = await native(request);
     if(state.ok && state.error && state.video===(ownerVideo || LuxAcris.videoId(pageUrl(sender))))
       await native({action:'release',video:state.video});
-    if (!state.ok || state.error) {await chrome.storage.session.remove(['ownerTab','ownerVideo']);closeNative();return state;}
+    if (!state.ok || state.error) {await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);closeNative();return state;}
     const key=signInKey(sender.tab);
     return signinView(state,key && !!(await chrome.storage.local.get(key))[key],sender.tab);
   }
@@ -292,7 +308,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
       const state=await native({action:'status'});
       if(state.ok && state.mode==='attached' && state.video===ownerVideo)
         await native({action:'release',video:ownerVideo});
-      await chrome.storage.session.remove(['ownerTab','ownerVideo']);
+      await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);
       closeNative();
     }
   }).catch(() => {});

@@ -412,7 +412,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     SourceMixin._init_source(opens)
     assert {n: Typed(v) for n, v in vars(opens).items() if n in source - {'_opener'}} == {
         'signin_file': None, 'signin_leftovers': [], 'media_tracks': [],
-        'account_language': QLocale.system().bcp47Name(), 'original_language': '', 'storyboard': None,
+        'account_language': QLocale.system().bcp47Name(), 'original_language': '', 'storyboard': None, 'page_stream': '',
         'chapters': [], '_open_count': 0}
     assert pruned == [True]                                       # a past session's sign-in files go
     assert type(opens._opener) is Opener and opens._opener.parent() is opens and opens._opener.pending is None

@@ -633,15 +633,10 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   }
   for(const event of ['pointermove','pointerdown','keydown','focusin','fullscreenchange'])
     document.addEventListener(event,wakeControls,true);
-  function closeNative() {
-    const gear=player?.querySelector('.ytp-settings-button');
-    if(gear?.getAttribute('aria-expanded')==='true') press(gear);
-  }
-  // content.js supplies state only for the video on this page, outside a switch or navigation.
-  function ownsControls() {return getState().phase!=='off';}
-  function current() {return getState().state;}
-  function loaded() {return getState().phase==='loaded';}
-  function canSeek() {return getState().seekable;}
+  function ownsControls() {const view=getState();return view.phase!=='off' && !view.siteAd;}
+  function current() {const view=getState();return view.siteAd ? null : view.state;}
+  function loaded() {const view=getState();return !view.siteAd && view.phase==='loaded';}
+  function canSeek() {const view=getState();return !view.siteAd && view.seekable;}
   const switchingNote='Switching playback… Try again in a moment.';
   function take(event,action) {
     event.preventDefault();event.stopImmediatePropagation();
@@ -885,18 +880,29 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     return null;    // volume and theater stay YouTube's
   }
   document.addEventListener('click',event=>{if(!event.target.closest('.luxacris-menu,.ytp-settings-button,.luxacris-row,.luxacris-chapter-button')) close();});
-  document.addEventListener('volumechange',event=>{
-    // Only the main player's slider: inline hover previews have their own media.
-    // Muting by hold() changes no volume, and slider drags are coalesced.
-    if (!current() || !event.target.matches('video') || !player?.contains(event.target)) return;
-    const volume=LuxAcris.playerVolume(event.target.volume);
-    if(volume!==(queued.get('volume')?.value ?? getState().state.volume)) latest('volume',volume);
-  },true);
+  let slider=null;
+  function sliderVolume() {
+    const value=slider?.getAttribute('aria-valuenow');
+    if(value==null || value.trim()==='' || !Number.isFinite(Number(value))) return null;
+    return LuxAcris.playerVolume(Number(value)/100);
+  }
+  // YouTube adjusts each video's media volume for loudness, separately from its slider.
+  const volumeChanges=new MutationObserver(records=>{
+    if(records[0].oldValue===slider.getAttribute('aria-valuenow')) return;
+    const volume=sliderVolume();
+    if(current() && ownsControls() && volume!==null && volume!==(queued.get('volume')?.value ?? current().volume))
+      latest('volume',volume);
+  });
   function mount() {
     const next = document.querySelector('#movie_player');
     if(player!==next) player?.classList.remove('luxacris-native-active','luxacris-attached','luxacris-controls-idle');
     if (!next) {player=null;return;}
     player = next;
+    const volume=player.querySelector('.ytp-volume-panel[aria-valuenow]');
+    if(slider!==volume) {
+      volumeChanges.disconnect();slider=volume;
+      if(slider) volumeChanges.observe(slider,{attributes:true,attributeOldValue:true,attributeFilter:['aria-valuenow']});
+    }
     // In the page (attached), the desktop player's picture takes the video's place from the first
     // handoff frame, also while it starts. Failure/release removes it through render().
     const owned=ownsControls();
@@ -1050,5 +1056,5 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     const pressed=String(shown && state.info);
     if(infoButton.getAttribute('aria-pressed')!==pressed) infoButton.setAttribute('aria-pressed',pressed);
   }
-  return {mount,render,close,closeNative,clock};
+  return {mount,render,close,sliderVolume,clock};
 };

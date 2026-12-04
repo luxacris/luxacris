@@ -932,8 +932,10 @@ browser session, and the extension's popup sets the default.
 
 ### Controls
 
-YouTube's video is only paused while the desktop player
-plays: nothing on the page is muted, hidden or skipped. YouTube's play/pause, seek bar, mute, volume and keys then drive
+YouTube's video stays paused while the desktop player plays. When a recording
+finishes, the page plays its last moment silently and out of view. YouTube sees
+the video end and decides what follows. Your YouTube volume and mute stay as you set them.
+YouTube's play/pause, seek bar, mute, volume and keys drive
 the player, and its gear menu holds Subtitles/CC, Playback speed,
 Quality, HDR output, Post-processing and Playback location. Once the desktop
 player opens the video, the play button, a click on the picture with the menu
@@ -1013,9 +1015,22 @@ reloaded in the player after a reset.
 One tab controls the player at a time; another tab can
 take over. Closing the controlling tab stops playback in the page; a detached
 window plays on. Browsing YouTube's home page or search leaves the current
-video playing until you choose another. The player never clicks a
-recommendation by itself at the end of a video. Back and forward in the
-browser reconnect the tab without another switch. With several player windows
+video playing until you choose another.
+
+With the switch on, the next video plays in the same place. In a playlist,
+YouTube follows its order, including Shuffle and Loop. Each video starts at the later
+of its own time on the page and its saved stop. Outside a playlist,
+turn YouTube's **Autoplay** on to play its Up next video, or off to stop on the
+last picture. While the tab is in view, choose **Cancel** if YouTube shows a
+countdown, or press Replay to watch again. Switching off during the countdown
+leaves it running on the page. A background tab can go straight to the next video.
+If YouTube plays an ad first, it plays in the browser with your usual sound
+settings. The desktop player takes the video when the ad finishes. In a detached
+window a message tells you when YouTube is playing an ad or waiting for you.
+If playback stops early, the player stays on that video.
+A video opened directly in the desktop player stops at its end.
+
+Back and forward in the browser reconnect the tab without another switch. With several player windows
 open, the extension drives the first one that took the browser connection.
 When the player starts it
 stays on its screen and keeps full screen; browsing does not take the focus.
@@ -1056,8 +1071,9 @@ shows the streams your account may play.
 
 ### Limits
 
-The video in the page is a native window aligned over it, not the
-page's own video, so YouTube's watch history and progress are not updated. The
+The desktop player's picture covers the video in the page. During desktop
+playback YouTube's own video stays paused. At the end the page plays its last
+moment, so YouTube can record the video as watched. The
 extension adds no reactions or comments, imports no browser cookies except
 with the sign-in above, and does not promise access to age-restricted or
 private videos. The installer offers a Firefox connection on Windows. Firefox plays videos in a
