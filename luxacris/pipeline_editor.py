@@ -4,8 +4,8 @@
 from the Rescale row's arrow in the gear menu. It shows the bands as a picture with the band this
 video is in, the live line ("This video: 1.8× → Double, then Downscale") and every choice of the
 model (rescale_pipeline), each change applied at once through PlayerWindow.change_rescale. A choice
-that cannot run now is shown disabled, with its reason in a line below it; nothing is changed in its
-place."""
+that cannot run now is shown disabled with its reason, in short after its name and whole as its tooltip (a
+threshold of Double from, skipped, in a line below the field); nothing is changed in its place."""
 import math
 
 from PySide6.QtCore import QLocale, QRectF, Qt, QTimer
@@ -184,14 +184,10 @@ class PipelineEditor(QDialog):
         self.shrink_title, self.shrink = QLabel(), self._combo('Below 1×')
         grid.addWidget(self.shrink_title, 3, 0)
         grid.addWidget(self.shrink, 3, 1)
-        self.shrink_reason = self._muted()
-        grid.addWidget(self.shrink_reason, 4, 1)
         self.enlarge_title, self.enlarge = QLabel(), self._combo('From 1×')
         self.enlarge_title.setFont(time_font())
         grid.addWidget(self.enlarge_title, 5, 0)
         grid.addWidget(self.enlarge, 5, 1)
-        self.enlarge_reason = self._muted()
-        grid.addWidget(self.enlarge_reason, 6, 1)
         # Double's bands: what runs there follows from Double's 2× (no choice)
         self.double_bands = []
         for row in (7, 8):
@@ -273,13 +269,14 @@ class PipelineEditor(QDialog):
 
     @staticmethod
     def _fill(combo, options, current):
-        """Options (rescale_pipeline.Option) into `combo`, those with a reason disabled with it as their
-        tooltip; returns the lines below it (rescale_pipeline.explanations: each reason once)."""
+        """Options (rescale_pipeline.Option) into `combo`, those with a reason disabled, said in short after
+        their name and whole as their tooltip; returns the notes below it (rescale_pipeline.explanations)."""
         combo.blockSignals(True)
         model = combo.model()
         model.clear()
         for option in options:
-            combo.addItem(option.label, option.value)
+            combo.addItem(f'{option.label} · {RP.lower_first(option.reason.short)}' if option.reason else option.label,
+                          option.value)
             item = model.item(model.rowCount() - 1)
             if option.reason:
                 item.setEnabled(False)
@@ -288,8 +285,7 @@ class PipelineEditor(QDialog):
             if option.value == current:
                 combo.setCurrentIndex(model.rowCount() - 1)
         combo.blockSignals(False)
-        reasons, notes = RP.explanations(options)
-        return reasons + notes
+        return RP.explanations(options)[1]
 
     # ------------------------------------------------------------ what it shows
     def refresh(self):
@@ -315,9 +311,9 @@ class PipelineEditor(QDialog):
         self._lines(self.gate_reason, RP.explanations(RP.options(policy, 'double_from'))[0])
         # the bands without Double: a step or mpv's scaler
         self.shrink_title.setText(segments[0].title)
-        self._lines(self.shrink_reason, self._fill(self.shrink, RP.options(policy, 'shrink'), f.shrink))
+        self._fill(self.shrink, RP.options(policy, 'shrink'), f.shrink)
         self.enlarge_title.setText(segments[1].title)
-        self._lines(self.enlarge_reason, self._fill(self.enlarge, RP.options(policy, 'enlarge'), f.enlarge))
+        self._fill(self.enlarge, RP.options(policy, 'enlarge'), f.enlarge)
         for (title, chain), segment in zip(self.double_bands, segments[2:] + [None] * 2):
             title.setVisible(segment is not None)
             chain.setVisible(segment is not None)

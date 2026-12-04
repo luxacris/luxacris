@@ -5,6 +5,7 @@ both players share, what the last check found, Download while a newer release is
 and the notice are luxacris.release_check's; nothing here uses the network, and Download only opens
 the release page in the browser."""
 from . import release_check
+from .picture_status import Reason
 from .local_features import Feature
 
 PAGE = 'versions'
@@ -26,9 +27,10 @@ class ReleaseFeature(Feature):
         menu.status_note = menu.note(release_check.status_line())
         reason = release_check.off_reason()
         on = not reason and release_check.enabled()
-        menu.toggle_row(release_check.SWITCH, reason, on,
+        menu.toggle_row(release_check.SWITCH, '', on,
                         menu._stay(PAGE, lambda: self.switch(not release_check.enabled()), release_check.SWITCH),
-                        enabled=not reason, opens=None if on else 'network')   # on: a check due runs now
+                        opens=None if on else 'network',     # on: a check due runs now
+                        reason=Reason(release_check.status_line(), reason) if reason else None)
         found = None if reason else release_check.newer(release_check.read_state(), release_check.running_version())
         if found and on:
             tag, url = found

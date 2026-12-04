@@ -78,6 +78,15 @@ def test_downscaling_stage():
     assert ps.downscaling(Scaling((1920, 1080), (3840, 2160)), True, True).value == 'Not needed'
 
 
+def test_a_reason_keeps_its_short_form_copied_and_pickled():
+    import copy
+    import pickle
+    reason = ps.Reason('the whole reason', 'in short')
+    for kept in (copy.copy(reason), copy.deepcopy(reason), pickle.loads(pickle.dumps(reason))):
+        assert (type(kept), kept, kept.short) == (ps.Reason, 'the whole reason', 'in short')
+    assert ps.Reason('short already').short == 'short already'
+
+
 def test_sharpening_says_its_strength_or_why_it_is_off():
     assert ps.sharpening(True, True, 'medium') == (True, 'Medium', 'Medium · at output size, SDR signal')
     assert ps.sharpening(True, True, 'medium', 'stream', auto=True, trc='pq') == (
@@ -89,9 +98,10 @@ def test_sharpening_says_its_strength_or_why_it_is_off():
         'Auto · off')
     assert ps.sharpening(True, True, None, 'high-quality source, left as mastered', auto=True) == (
         False, 'Auto · off', 'off · high-quality source, left as mastered')
-    assert ps.sharpening(True, True, None, 'linear-light output').value == 'Off for this video'
-    # a shader that could not be written or failed is no choice of Auto's
+    # a cause that is no choice of Auto's says itself, Auto chosen or not
     for auto in (False, True):
+        assert ps.sharpening(True, True, None, 'linear-light output', auto=auto).value == 'Off · linear-light output'
+        assert ps.sharpening(True, True, None, 'too slow on this GPU', auto=auto).value == 'Off · too slow on this GPU'
         assert ps.sharpening(True, True, None, 'shader could not be written: disk full', auto=auto) == (
             False, 'Off · shader could not be written', 'off · shader could not be written: disk full')
         assert ps.sharpening(True, True, None, 'shader failed on this GPU', auto=auto).value == 'Off · failed on this GPU'
@@ -264,7 +274,7 @@ UHD = {'w': 3840, 'h': 2160, 'dw': 3840, 'dh': 2160, 'pixelformat': 'yuv420p10',
 
 def test_values_without_a_video_show_settings_not_guesses(youtube):
     values = youtube.picture_values()
-    assert values == {'denoise': 'Denoise · keeps grain', 'deband': 'Auto', 'artifacts': 'Auto', 'rescale': 'On',
+    assert values == {'denoise': 'Off', 'deband': 'Auto', 'artifacts': 'Auto', 'rescale': 'On',
                       'sharpen': 'Auto', 'motion': 'Off', 'dither': 'Auto', 'chroma': 'Chroma',
                       'deinterlace': 'Auto', 'gpuFit': 'Auto', 'shaders': 'None'}
     assert youtube.picture_summary() == 'Restore · Deband · Rescale · Sharpen'   # the switches

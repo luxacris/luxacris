@@ -26,6 +26,7 @@ the row keeps the focus when that is its own page.
 """
 from dataclasses import replace
 
+from .picture_status import switch_value
 from .display_output import (CONTRAST_RECOVERY, INVERSE_CURVES, RANGES, ROOMS, SDR_MODES, SDR_PEAKS, SDR_WHITES,
                              TONE_CURVES, TONE_MAPPERS, hdr_output)
 from .local_sdr import (INVERSE_NAMES, MODE_TIPS, NOTE as SDR_NOTE, SDR_OUTPUT_NOTE, UNKNOWN_NOTE, WIDE_TIP,
@@ -337,13 +338,15 @@ def display_rows(p, page):
     def link(title, value, glyph, to, tip=''):
         rows.append({'kind': 'link', 'title': title, 'value': value, 'glyph': glyph, 'page': to, 'tip': tip})
 
-    def choice(title, value='', checked=False, change=None, next=None, glyph=None, enabled=True, tip=''):
+    def choice(title, value='', checked=False, change=None, next=None, glyph=None, tip='', reason=None):
+        # `reason`: why it cannot be taken now (picture_status.Reason): greyed, saying it (design 10 R6)
         rows.append({'kind': 'choice', 'title': title, 'value': value, 'checked': bool(checked), 'change': change,
-                     'next': next or page, 'glyph': glyph, 'enabled': enabled, 'tip': tip})
+                     'next': next or page, 'glyph': glyph, 'enabled': True, 'tip': tip,
+                     **(reason.row() if reason else {})})
 
     def toggle(title, value, checked, change, tip=''):
-        rows.append({'kind': 'toggle', 'title': title, 'value': value, 'checked': bool(checked), 'change': change,
-                     'next': page, 'tip': tip})
+        rows.append({'kind': 'toggle', 'title': title, 'value': switch_value(checked, value), 'checked': bool(checked),
+                     'change': change, 'next': page, 'tip': tip})
 
     def slider(title, value, glyph, steps, tip='', repick=False):
         rows.append({'kind': 'slider', 'title': title, 'value': value, 'glyph': glyph, 'tip': tip, 'steps': steps,
@@ -383,19 +386,15 @@ def display_rows(p, page):
         link('Dolby Vision', dolby_vision_value(p), 'movie-open-outline', 'dolby_vision')
     elif page == 'display_mode':
         status()
-        notes = []
         for key, name, enabled, why in p.display_modes():
             value = ''
             if key == 'auto':
                 value = mode_auto_value(p)
             elif key in ('hdr10', 'hdr-p3') and why:
                 value = 'Windows SDR' if info is not None and info.hdr_enabled is False else 'Not reported'
-            # A pick stays on this page: the status line says what it gave.
-            choice(name, value, setup.mode == key, {'mode': key} if enabled else None, enabled=enabled, tip=why)
-            if not enabled and why:
-                notes.append(why)
-        for text in notes:
-            note(text, 'muted')
+            # A pick stays on this page: the status line says what it gave. A mode that cannot be picked says why.
+            choice(name, value, setup.mode == key, {'mode': key} if enabled else None, tip=why,
+                   reason=None if enabled else why)
     elif page == 'tone':
         note('Used for HDR output. Player: fits highlights to your display with the Tone '
              "curve you pick, per scene from the file's Dolby Vision or HDR10+ metadata, else "

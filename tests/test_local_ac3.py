@@ -33,10 +33,15 @@ def state(track, out, decoded=None, ao='wasapi', **extra):
 # ---------------------------------------------------------------- setup and mpv mapping
 
 def test_encoding_forces_exclusive_mode_and_appends_the_encoder():
-    assert ENCODE.exclusive_mode and ENCODE.exclusive_reason == 'Dolby Digital encoding'
-    # Passthrough names itself first; the speaker layout comes last.
-    assert AudioSetup(encode_ac3=True, passthrough=('ac3',)).exclusive_reason == 'passthrough'
-    assert AudioSetup(encode_ac3=True, channels='7.1').exclusive_reason == 'Dolby Digital encoding'
+    # What forces it, as Exclusive mode's greyed row says it (in short) and its tip (whole); passthrough names
+    # itself first, the speaker layout comes last.
+    assert ENCODE.exclusive_mode and (ENCODE.exclusive_reason, ENCODE.exclusive_reason.short) == (
+        'Required by the Dolby Digital encoding: other apps are silent while the player plays.',
+        'Required for Dolby Digital')
+    assert AudioSetup(encode_ac3=True, passthrough=('ac3',)).exclusive_reason.short == 'Required for passthrough'
+    assert AudioSetup(encode_ac3=True, channels='7.1').exclusive_reason.short == 'Required for Dolby Digital'
+    assert AudioSetup(channels='5.1').exclusive_reason.short == 'Required for the speaker layout'
+    assert AudioSetup().exclusive_reason == '' and not AudioSetup().exclusive_mode
     assert ENCODE_FILTER == '@luxacris-ac3:lavcac3enc=bitrate=640:minch=3'
     arguments = audio_arguments(ENCODE)
     assert arguments[-1] == f'--af-append={ENCODE_FILTER}' and '--audio-exclusive=yes' in arguments
@@ -215,7 +220,7 @@ def test_rows_and_overlay_while_encoding(tmp_path, monkeypatch, media):
         # The layout chosen (Stereo) only reaches PCM: a 7.1 source goes out as Dolby Digital 5.1.
         assert 'Speaker layout Dolby Digital 5.1' in names()
         assert 'Encode to Dolby Digital on Active · 7.1 → 5.1' in names()
-        assert 'Exclusive mode on Required' in names()
+        assert 'Exclusive mode on Required for Dolby Digital' in names()
         # A stereo track stays PCM: the switch says it does nothing now (R2).
         prop(window, 'audio-params', DEC20)
         prop(window, 'audio-out-params', PCM20)

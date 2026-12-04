@@ -21,6 +21,7 @@ from . import display_menu
 from . import preset_menu
 from . import rescale_pipeline
 from .config import DEBAND_STRENGTHS, DENOISERS, DITHERS, GPU_FIT, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES, SHARPENERS
+from .picture_status import switch_value
 from .step_slider import StepSlider
 from .display_menu import DISPLAY_PAGES, DISPLAY_PARENTS, DISPLAY_TITLES, display_rows
 
@@ -1175,16 +1176,22 @@ def picture_rows(p, page, state=None):
         if text:
             rows.append({'kind': 'section', 'text': text})
 
-    def toggle(title, key, value_key=None, page=None):
-        rows.append({'kind': 'toggle', 'title': title, 'value': values[value_key or key], 'checked': state[key],
-                     'change': {key: not state[key]}, 'page': page, 'tip': tip(title)})
+    def switch(title, value, checked, change, page, tip):
+        # The value says what the step does for this video (design 10 R2): off, with nothing running, the row has
+        # none; its page ticks the choice kept (kept_line).
+        rows.append({'kind': 'toggle', 'title': title, 'value': switch_value(checked, value), 'checked': checked,
+                     'change': change, 'page': page, 'tip': tip})
+
+    def toggle(title, key, page=None):
+        switch(title, values[key], state[key], {key: not state[key]}, page, tip(title))
 
     def link(title, value, page):
         rows.append({'kind': 'link', 'title': title, 'value': value, 'page': page, 'tip': tip(title)})
 
-    def choice(title, checked, change, value='', stay=False, hint='', tip='', enabled=True):
+    def choice(title, checked, change, value='', stay=False, hint='', tip='', reason=None):
+        # `reason`: why it cannot be taken now (picture_status.Reason): greyed, saying it (design 10 R6)
         rows.append({'kind': 'choice', 'title': title, 'value': value, 'checked': bool(checked), 'change': change,
-                     'stay': stay, 'tip': tip or hint, **({} if enabled else {'enabled': False})})
+                     'stay': stay, 'tip': tip or hint, **(reason.row() if reason else {})})
 
     if page == 'post':
         # In pipeline order (config.PIPELINE, design 11.12): Deinterlacing, Noise reduction, Artifact
@@ -1205,9 +1212,8 @@ def picture_rows(p, page, state=None):
         # Motion's switch is its Off; turned on, it puts back the mode kept while off (motionMode). Following Auto it
         # shows the level Auto gives (off with nothing playing), and either way it chooses in Auto's place.
         motion_on = state['motionOn']
-        rows.append({'kind': 'toggle', 'title': 'Motion', 'value': values['motion'], 'checked': motion_on,
-                     'change': {'motion': 'Off' if motion_on else state['motionMode']}, 'page': 'motion',
-                     'tip': state['motionMenu']['tip']})
+        switch('Motion', values['motion'], motion_on, {'motion': 'Off' if motion_on else state['motionMode']}, 'motion',
+               state['motionMenu']['tip'])
         toggle('Sharpening', 'sharpen', page='sharpen')
         link('Dithering', values['dither'], 'dither')
         link('Fit to this GPU', values['gpuFit'], 'gpufit')
@@ -1230,19 +1236,18 @@ def picture_rows(p, page, state=None):
         for name in DENOISERS:
             choice(name, state['denoiser'] == name, {'denoise': True, 'denoiser': name})
         temporal = bool(state['denoiseTemporal'])
-        rows.append({'kind': 'toggle', 'title': 'Temporal', 'value': 'On' if temporal else 'Off', 'checked': temporal,
-                     'change': {'denoiseTemporal': not temporal}, 'page': None, 'tip': DENOISE_TEMPORAL_TIP})
+        switch('Temporal', '', temporal, {'denoiseTemporal': not temporal}, None, DENOISE_TEMPORAL_TIP)
         section(state['denoiseStatus'] if state['denoise']
                 else kept_line(state['denoiser'] + (' · temporal' if temporal else '')))
     elif page == 'artifacts':
         for name in RESTORER_NAMES:
             choice(name, state['restorer'] == name, {'artifacts': True, 'restorer': name},
-                   auto_pick(name, state['artifacts'] and values['artifacts']))
+                   auto_pick(name, values['artifacts']))
         section(state['artifactStatus'] if state['artifacts'] else kept_line(state['restorer']))
     elif page == 'deband':
         for name in DEBANDER_NAMES:
             choice(name, state['debander'] == name, {'deband': True, 'debander': name},
-                   auto_pick(name, state['deband'] and values['deband']))
+                   auto_pick(name, values['deband']))
         if state['debander'] == 'mpv built-in':
             section('mpv strength')
             for name in DEBAND_STRENGTHS:
@@ -1251,9 +1256,9 @@ def picture_rows(p, page, state=None):
     elif page == 'motion':
         # Auto (the player's default: design 11.17, Default), then the modes (Off is the switch on the
         # Post-processing row; picking a mode turns it on). Auto chosen, it alone is ticked, its value what runs (the
-        # row's after 'Auto · ': auto_pick); off, the mode kept for the switch stays ticked. A mode that cannot help for this video is
-        # greyed, its reason as its tip; Partial and Smooth have their pictures per second as a slider
-        # (step_slider) under the modes.
+        # row's after 'Auto · ': auto_pick); off, the mode kept for the switch stays ticked. A mode that cannot help
+        # for this video is greyed with its reason (motion_menu's why); Partial and Smooth have their pictures per
+        # second as a slider (step_slider) under the modes.
         motion_menu = state['motionMenu']
         motion_on = state['motionOn']
         auto = state['motionAuto']
@@ -1261,9 +1266,8 @@ def picture_rows(p, page, state=None):
                tip=motion_menu['autoTip'])
         ticked = None if auto else state['motion'] if motion_on else state['motionMode']
         for name in MOTION_MODES:
-            why = motion_menu['why'].get(name, '')
-            choice(name, ticked == name, {'motion': name}, 'Not needed' if why else MOTION_HINTS.get(name, ''),
-                   tip=f'Not needed: {why}' if why else '', enabled=not why)
+            choice(name, ticked == name, {'motion': name}, MOTION_HINTS.get(name, ''),
+                   reason=motion_menu['why'].get(name))
         if MOTION_LEVELS.get(ticked) in ('partial', 'smooth'):
             rows.append({'kind': 'slider', 'title': 'Pictures per second', 'value': motion_menu['rateValue'],
                          'tip': MOTION_RATE_TIP,
@@ -1276,15 +1280,14 @@ def picture_rows(p, page, state=None):
         # the Local Player): its status then says what runs, not the kept line. A kept mode greyed for this video
         # is said there: the switch turns it on all the same (the user's mode), and it does nothing for this video.
         # The kept line does not repeat Partial's and Smooth's step: the slider above ticks it. (A status of ''
-        # is only the instant before a window's first apply_picture, made as it is built.) Following Auto with
-        # nothing playing, the switch is off and nothing runs: the kept line, whatever level waits for the next video.
-        # Then, Auto chosen, its answer and why (what runs is the status line: off means off), and the line on
-        # the display's rate where it has one.
+        # is only the instant before a window's first apply_picture, made as it is built.) Following Auto the switch
+        # is on: the status line says what runs, if anything; Auto's answer and why follow (off means off), and the
+        # line on the display's rate where it has one.
         kept = state['motionMode'] if ticked is None else ticked
         kept += ', not needed for this video' if motion_menu['why'].get(kept) else ''
-        if motion_on or (state['motionStatus'] not in ('', 'Off') and MOTION_LEVELS.get(state['motion']) == 'off'):
+        if motion_on and not auto or state['motionStatus'] not in ('', 'Off'):
             section(state['motionStatus'])
-        else:
+        elif not auto:
             section(kept_line(kept))
         section(motion_menu['auto'])
         section(motion_menu['display'])
@@ -1292,7 +1295,7 @@ def picture_rows(p, page, state=None):
     elif page == 'sharpen':
         for name in SHARPENERS:
             choice(name, state['sharpener'] == name, {'sharpen': True, 'sharpener': name},
-                   auto_pick(name, state['sharpen'] and values['sharpen']))
+                   auto_pick(name, values['sharpen']))
         section(state['sharpenStatus'] if state['sharpen'] else kept_line(state['sharpener']))
     elif page == 'dither':
         for name in DITHERS:
@@ -1487,9 +1490,11 @@ class SettingsMenu(QWidget):
         self.rows.insertWidget(self.rows.count() - 1 if stretched else -1, widget)
 
     def row(self, title, value='', glyph=None, callback=None, checked=False, arrow=False, add=True, align=None,
-            opens=None):
+            opens=None, reason=None):
         """A row; ``opens``: an OPENS key when its click does more than the menu (a dialog, Explorer, the
-        browser, a download, the network)."""
+        browser, a download, the network). ``reason``: why it cannot be taken now (picture_status.Reason):
+        greyed, its short form the value and the whole its tooltip (design 10 R6)."""
+        value = reason.short if reason else value
         px = self.px
         button = MenuRow()
         button.setProperty('opens', OPENS[opens] if opens else '')
@@ -1528,6 +1533,9 @@ class SettingsMenu(QWidget):
             layout.addSpacing(px(18) + layout.spacing())  # spacer items get no layout spacing
         if callback:
             button.clicked.connect(callback)
+        if reason:
+            button.setEnabled(False)
+            button.setToolTip(reason)
         if add:
             self.add_to_page(button)
             # A visible menu shows added rows only on the next event pass; focus_row()
@@ -1540,12 +1548,15 @@ class SettingsMenu(QWidget):
         menus apply one icon rule per page (LocalSettingsMenu.row_glyph)."""
         return glyph
 
-    def toggle_row(self, title, value, checked, callback, advanced=None, enabled=True, pinned=False, glyph=None,
-                   opens=None, advanced_opens=None):
+    def toggle_row(self, title, value, checked, callback, advanced=None, pinned=False, glyph=None,
+                   opens=None, advanced_opens=None, reason=None):
         """A switch row; the chevron beside it (or Right) opens advanced options. ``pinned``: in
         the footer under the scrolling rows, so it stays in view (Compare original). ``glyph``: its
         icon, on a page whose rows all have one (local_ui.icon_rule). ``opens``/``advanced_opens``: an
-        OPENS key when the switch's click, or the chevron's, does more than the menu (row)."""
+        OPENS key when the switch's click, or the chevron's, does more than the menu (row). ``reason``: why
+        it cannot be changed now (picture_status.Reason): greyed, saying it (design 10 R6). The value follows
+        picture_status.switch_value (design 10 R2)."""
+        value = switch_value(checked, reason.short if reason else value)
         line = QWidget()
         # A plain QWidget otherwise takes the application's dark window background.
         line.setStyleSheet('background: transparent;')
@@ -1554,20 +1565,16 @@ class SettingsMenu(QWidget):
         layout = QHBoxLayout(line)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        button = self.row(title, value, glyph, callback=callback, add=False, align=False, opens=opens)
+        button = self.row(title, value, glyph, callback=callback, add=False, align=False, opens=opens, reason=reason)
         button.setCheckable(True)
         button.setChecked(checked)
-        # the value only where it says more than the switch: not the switch's own word again, alone or
-        # leading the value ("On · Double" is said "Rescale on Double")
+        # spoken, the switch's word once: a value leading with it ("On · Double") is said "Rescale on Double"
         word = 'on' if checked else 'off'
         said = str(value).strip()
-        if said.lower() == word:
-            said = ''
-        elif said.lower().startswith(word + ' · '):
+        if said.lower().startswith(word + ' · '):
             said = said[len(word) + 3:]
         button.setAccessibleName(f"{title} {word} {said}".strip())
         button.layout().addWidget(Switch(checked, button, self.k))
-        button.setEnabled(enabled)
         layout.addWidget(button, 1)
         if advanced:
             more = SheetButton()

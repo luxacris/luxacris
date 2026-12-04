@@ -373,10 +373,11 @@ def test_off_windows_the_row_is_disabled_and_says_why(tmp_path, monkeypatch, med
     window, fake, feature = playing(tmp_path, monkeypatch, files)
     menu = window.settings_menu
     try:
-        assert feature.switched is None and feature.row_value() == 'Windows only'
+        assert feature.switched is None
         menu.open_page('display')
         switch = next(b for b in menu.body.findChildren(QPushButton) if b.accessibleName().startswith(local_hdr.TITLE))
-        assert not switch.isEnabled()
+        assert not switch.isEnabled() and switch.accessibleName().endswith('Windows only')
+        assert switch.toolTip() == local_hdr.OFF_WINDOWS
     finally:
         menu.hide()
         window.close()

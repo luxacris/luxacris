@@ -535,7 +535,7 @@ def test_the_state_says_motions_auto_as_the_menu_does(tmp_path, monkeypatch, med
         QTest.qWait(1)
         motion_running_at(window, 60.0)
         state = Control(window).handle({'cmd': 'state'})['motion']
-        assert state['row'] == {'title': 'Motion', 'value': 'Auto · Remove judder'}
+        assert state['row'] == {'title': 'Motion', 'value': 'Auto · Remove judder', 'checked': True}
         assert window.motion_default_line() in state['status']
         assert window.motion_default_line().startswith('Auto gives Remove judder here: this display has no mode at')
     finally:

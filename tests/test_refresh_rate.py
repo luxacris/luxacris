@@ -16,6 +16,7 @@ from luxacris.backend import MpvBackend
 from luxacris.display_mode import Mode, read_marker, write_marker
 from luxacris.display_probe import DisplayInfo
 from luxacris.local_refresh import RefreshRateFeature
+from luxacris.player_motion import MOTION_WAITING
 from step_sliders import pick, slider_names, step_titles as slider_steps
 from test_hdr_switch import FakeHdr
 from test_local_player import load, make_window, media, no_display_probe, qapp  # noqa: F401
@@ -1441,7 +1442,8 @@ def test_the_refresh_page_has_the_every_frame_switch(tmp_path, monkeypatch, medi
         assert not refresh.every_frame and menu.page == 'refresh'
         assert 'Even motion at faster speeds off' in buttons()
         refresh.set_policy('off')
-        assert not buttons()['Even motion at faster speeds off'].isEnabled()      # only with Match on
+        greyed = buttons()['Even motion at faster speeds off Needs Match on']      # only with Match on, saying why
+        assert not greyed.isEnabled() and greyed.toolTip() == local_refresh.NEEDS_MATCH
     finally:
         menu.hide()
         window.close()
@@ -2796,13 +2798,13 @@ def test_auto_gives_remove_judder_where_the_display_has_no_mode_for_the_video(tm
     folder, files = media
     window, fake, refresh, display = auto_player(tmp_path, monkeypatch, rates, desktop)
     try:
-        assert window.motion_auto and window._motion_level() == 'off' and motion_row(window) == ('Auto', False)
+        assert window.motion_auto and window._motion_level() == 'off' and motion_row(window) == ('Auto', True)
         assert RULE in motion_lines(window)                              # before a video: the rule
         auto_playing(window, fake, files['Ep 1.mkv'], fps)
         assert refresh.motion_default() == level and window._motion_level() == level and window.motion_auto
         assert window.motion_menu()['auto'] == line and line in motion_lines(window)
         motion_running_at(window, float(desktop))
-        assert motion_row(window) == (('Auto · Remove judder', True) if level == 'even' else ('Auto · Off', False))
+        assert motion_row(window) == ('Auto · Remove judder' if level == 'even' else 'Auto · off', True)
         assert display.calls == [] and not window.settings.contains('motion')
     finally:
         window.close()
@@ -2864,7 +2866,7 @@ def test_auto_shows_no_other_level_while_the_rate_is_not_known(tmp_path, monkeyp
         load(window, fake, files['Ep 1.mkv'])
         decoded(window, 23.976)
         QTest.qWait(1)
-        assert refresh.motion_default() is None and motion_row(window) == ('Auto · …', False)
+        assert refresh.motion_default() is None and motion_row(window) == ('Auto · …', True)
         assert RULE in motion_lines(window)
         filtered(window, fake)
         QTest.qWait(1)
@@ -3072,7 +3074,7 @@ def test_turning_motion_off_is_kept_as_the_page_says(tmp_path, monkeypatch, medi
         row = next(r for r in picture_rows(window, 'post') if r.get('title') == 'Motion')
         assert row['checked'] and row['change'] == {'motion': 'Off'}
         window.set_picture(row['change'])
-        assert not window.motion_auto and window._motion_level() == 'off' and motion_row(window)[0] == 'Off'
+        assert not window.motion_auto and window._motion_level() == 'off' and motion_row(window) == ('', False)
         assert window.motion_default_line() == '' and window.motion_menu()['auto'] == ''
         auto_playing(window, fake, files['Ep 2.mkv'], 23.976)
         assert window.motion_auto and window._motion_level() == 'even'
@@ -3244,13 +3246,12 @@ def test_the_local_players_motion_tip_says_its_own_default(tmp_path, monkeypatch
         window.close()
 
 
-@pytest.mark.parametrize('rates, value, level', [((60,), True, 'Remove judder'), ((23, 60), False, 'Off')])
-def test_the_remotes_motion_switch_is_a_choice_where_auto_gives_that_state(tmp_path, monkeypatch, media,
-                                                                           shipped_display_defaults, rates, value,
-                                                                           level):
-    """The remote's (a tour's) `set post Motion <value>` that agrees with the level Auto gives is the viewer's choice
-    all the same, as the menu's switch, which always changes the level, makes one: Auto ends and the level stays. A
-    state that differs is the switch's own click (the other level), which ends Auto too."""
+@pytest.mark.parametrize('rates, level', [((60,), 'Remove judder'), ((23, 60), 'Off')])
+def test_the_remotes_motion_switch_is_the_switchs_own_click(tmp_path, monkeypatch, media, shipped_display_defaults,
+                                                            rates, level):
+    """The remote's (a tour's) `set post Motion <value>` is the switch's own click, as for every switch: following
+    Auto, whatever level it gives, the switch is on, so `true` changes nothing (Auto stays) and `false` turns Motion
+    off in Auto's place; `true` then puts back the kept mode. `clicked` says whether the switch changed."""
     from luxacris.local_control import Control
     folder, files = media
     window, fake, refresh, display = auto_player(tmp_path, monkeypatch, rates)
@@ -3258,14 +3259,13 @@ def test_the_remotes_motion_switch_is_a_choice_where_auto_gives_that_state(tmp_p
     try:
         auto_playing(window, fake, files['Ep 1.mkv'], 23.976)
         assert window.motion_auto and window.motion.currentText() == level
-        answer = control.handle({'cmd': 'set', 'page': 'post', 'row': 'Motion', 'value': value})
-        assert answer['ok'] and not answer['clicked'], answer
-        assert not window.motion_auto and window.motion.currentText() == level
-        assert answer['row']['value'] == motion_row(window)[0] and not answer['row']['value'].startswith('Auto')
-        window.set_picture({'motion': 'Auto'})
-        answer = control.handle({'cmd': 'set', 'page': 'post', 'row': 'Motion', 'value': not value})
-        assert answer['ok'] and answer['clicked'] and not window.motion_auto
-        assert window.motion.currentText() == ('Off' if value else 'Remove judder')
+        answers = [control.handle({'cmd': 'set', 'page': 'post', 'row': 'Motion', 'value': value})
+                   for value in (True, False)]
+        assert [(a['ok'], a['clicked'], a['row']['on']) for a in answers] == [(True, False, True), (True, True, False)]
+        assert not window.motion_auto and window.motion.currentText() == 'Off'
+        assert answers[1]['row']['value'] == motion_row(window)[0] == ''
+        answer = control.handle({'cmd': 'set', 'page': 'post', 'row': 'Motion', 'value': True})
+        assert answer['clicked'] and window.motion.currentText() == 'Remove judder'
     finally:
         window.close()
 
@@ -3441,24 +3441,29 @@ def test_a_saved_auto_is_read_without_a_note(tmp_path, monkeypatch, media, shipp
 
 def test_with_nothing_playing_the_switch_and_the_summary_say_auto_alone(tmp_path, monkeypatch, media,
                                                                         shipped_display_defaults):
-    """Following Auto with nothing playing, the row reads Auto with its switch off and the summary names no Motion,
-    before the first video and after one that got Remove judder (the level kept for a queue's next video runs
-    nothing); the page says nothing runs and what the switch turns on in Auto's place."""
+    """Following Auto with nothing playing, the row reads Auto beside its switch, which shows the setting (on), and
+    the summary names no Motion, before the first video and after one that got Remove judder (the level kept for a
+    queue's next video runs nothing); the switch turns Motion off in Auto's place, and the page has no kept line."""
     from luxacris.player_ui import kept_line, picture_rows
     folder, files = media
     window, fake, refresh, display = auto_player(tmp_path, monkeypatch, (60,))
     try:
-        assert motion_row(window) == ('Auto', False) and 'Motion' not in window.picture_summary()
+        assert motion_row(window) == ('Auto', True) and 'Motion' not in window.picture_summary()
+        # the page's whole lines: Auto's, the display's, the tip; no status line (nothing runs) and no kept line
+        assert motion_lines(window) == [line for key in ('auto', 'display', 'tip')
+                                        if (line := window.motion_menu()[key])]
         auto_playing(window, fake, files['Ep 1.mkv'], 23.976)
         motion_running_at(window, 60.0)
         assert motion_row(window) == ('Auto · Remove judder', True)
         window.close_file()
         QTest.qWait(1)
         assert window._motion_level() == 'even' and window.motion_auto       # kept for the next video
-        assert motion_row(window) == ('Auto', False) and 'Motion' not in window.picture_summary()
-        assert kept_line('Remove judder') in motion_lines(window)
+        assert motion_row(window) == ('Auto', True) and 'Motion' not in window.picture_summary()
+        # the status of the level kept for the next video, then Auto's lines; no kept line
+        assert motion_lines(window) == [MOTION_WAITING, *(line for key in ('auto', 'display', 'tip')
+                                                          if (line := window.motion_menu()[key]))]
         switch = next(r for r in picture_rows(window, 'post') if r.get('title') == 'Motion')
-        assert switch['change'] == {'motion': 'Remove judder'}
+        assert switch['change'] == {'motion': 'Off'}
     finally:
         window.close()
 
@@ -3562,14 +3567,14 @@ def test_a_level_chosen_before_auto_is_off_until_autos_first_answer(tmp_path, mo
     try:
         assert not window.motion_auto and window._motion_level() == saved
         window.set_picture({'motion': 'Auto'})
-        assert window.motion_auto and window._motion_level() == 'off' and motion_row(window) == ('Auto', False)
+        assert window.motion_auto and window._motion_level() == 'off' and motion_row(window) == ('Auto', True)
         motion_running_at(window, 60.0)                         # mpv's window at home: its size and rate
         start = len(fake.calls)
         load(window, fake, files['Ep 1.mkv'])
         decoded(window, 24.0)                                   # the first decoded frame: the rate not settled yet
         motion_running_at(window, 60.0)
         assert refresh.motion_default() is None
-        assert window._motion_level() == 'off' and not window.motion_running and motion_row(window)[1] is False
+        assert window._motion_level() == 'off' and not window.motion_running and motion_row(window) == ('Auto · …', True)
         pending = len(fake.calls)
         filtered(window, fake)
         QTest.qWait(1)                                          # Auto's answer followed once the event loop turns

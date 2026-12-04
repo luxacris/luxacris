@@ -200,6 +200,7 @@ def test_a_failing_matrix_core_shader_falls_back_visibly(player):
     window._diagnostic('[vo/gpu-next/libplacebo] shader compilation failed: RCA Y L1 ...')
     assert window.rca_failed and rca_shaders(window) == []
     assert window.artifact_status == 'Artifact removal off · Restore shader failed on this GPU'
+    assert window.picture_values()['artifacts'] == 'Off · failed on this GPU'     # the row says it too, not Auto · off
 
 
 def test_the_plain_shader_failing_before_it_has_rendered_turns_artifact_removal_off(player):

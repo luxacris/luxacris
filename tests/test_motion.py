@@ -359,9 +359,10 @@ def test_motion_page_lists_the_levels_and_the_browser_may_set_them(tmp_path, mon
         post = picture_rows(window, 'post')
         titles = [r.get('title') for r in post]
         assert titles.index('Rescale') < titles.index('Motion') < titles.index('Sharpening')
-        # A switch (its Off), off by default; turned on, it runs Remove judder until a mode is chosen.
+        # A switch (its Off), off by default, with no value (nothing runs); turned on, it runs Remove judder until a
+        # mode is chosen.
         motion = next(r for r in post if r.get('title') == 'Motion')
-        assert (motion['kind'], motion['value'], motion['checked'], motion['page']) == ('toggle', 'Off', False, 'motion')
+        assert (motion['kind'], motion['value'], motion['checked'], motion['page']) == ('toggle', '', False, 'motion')
         assert motion['change'] == {'motion': 'Remove judder'} and motion['tip'] == tip
         rows = picture_rows(window, 'motion')
         assert [r['title'] for r in rows if r['kind'] == 'choice'] == ['Auto', 'Remove judder', 'Partial', 'Smooth']
@@ -469,7 +470,7 @@ def test_pictures_per_second_is_a_saved_cap_each_video_resolves(tmp_path, monkey
         playing(window, hz=60.0, fps=50.0)
         assert window.motion_status == "Not needed · the display is not 1.5 times the video's rate"
         modes = {r['title']: r for r in picture_rows(window, 'motion') if r['kind'] == 'choice'}
-        assert modes['Smooth'].get('enabled') is False and modes['Partial']['value'] == 'Not needed'
+        assert modes['Smooth'].get('enabled') is False and modes['Partial']['value'] == 'Display under 1.5× the video'
         assert modes['Partial']['tip'] == "Not needed: the display is not 1.5 times the video's rate"
         assert 'Off' not in modes and 'enabled' not in modes['Remove judder']
         # 24p on 120 Hz: nothing judders, so Remove judder cannot help
@@ -1094,9 +1095,9 @@ def test_the_browser_player_starts_off_and_auto_gives_off_there(tmp_path, monkey
         window.set_picture(auto['change'])
         assert window.motion_auto and window.motion.currentText() == 'Off' and not window.motion_running
         motion = next(r for r in picture_rows(window, 'post') if r.get('title') == 'Motion')
-        assert motion['value'] == 'Auto · Off' and not motion['checked'] and motion['change'] == {'motion': 'Smooth'}
+        assert motion['value'] == 'Auto · off' and motion['checked'] and motion['change'] == {'motion': 'Off'}
         rows = picture_rows(window, 'motion')
-        assert [(r['title'], r['value']) for r in rows if r['kind'] == 'choice' and r['checked']] == [('Auto', 'Off')]
+        assert [(r['title'], r['value']) for r in rows if r['kind'] == 'choice' and r['checked']] == [('Auto', 'off')]
         assert {'kind': 'section', 'text': f'{AUTO_HERE} {AUTO_SWITCH}'} in rows
         window._motion_follow_default()                     # Auto's own level again: still Auto
         assert window.motion_auto
@@ -1107,7 +1108,7 @@ def test_the_browser_player_starts_off_and_auto_gives_off_there(tmp_path, monkey
         window.set_picture({'motion': 'Off'})               # Off chosen while Auto gives Off: a choice
         assert not window.motion_auto and window.motion.currentText() == 'Off'
         motion = next(r for r in picture_rows(window, 'post') if r.get('title') == 'Motion')
-        assert motion['value'] == 'Off'
+        assert motion['value'] == '' and not motion['checked']     # no longer Auto's answer: nothing beside the switch
         window.set_picture({'motion': 'Auto'})
         window.set_picture(motion['change'])                # the switch on: the kept mode (Partial), and Auto ends
         assert not window.motion_auto and window.motion.currentText() == 'Partial' and window.motion_running

@@ -450,17 +450,11 @@ class Control:
             if value is not True:
                 raise Refused(f'{title} is a choice: it is picked ("value" true or omitted)')
             clicked = True
-        # Motion following Auto shows the level Auto gives: a state asked that agrees with it is set all the same, as
-        # the viewer's choice in Auto's place (design 11.17), which the menu's switch, always changing it, makes too
-        chosen = (not clicked and row['kind'] == 'switch' and (page, title) == ('post', 'Motion')
-                  and getattr(self.window, 'motion_auto', False))
         if clicked:
             button.click()          # the click's own code: its rules, its page after
-        elif chosen:
-            self.window.set_picture({'motion': self.window.motion.currentText() if value else 'Off'})
         self._render(page)
         after, statuses = self.find_row(page, title)
-        if clicked or chosen:
+        if clicked:
             self._refresh_user_menu()
         return {'page': page, 'clicked': clicked, 'row': self._row(page, after, statuses), 'status': statuses}
 
@@ -567,8 +561,8 @@ class Control:
         (player_ui.picture_rows, the Video page's rows): no page is drawn for them."""
         from .player_ui import picture_rows
         w = self.window
-        motion = next(({'title': row['title'], 'value': row.get('value', '')} for row in picture_rows(w, 'post')
-                       if row.get('title') == 'Motion'), None)
+        motion = next(({'title': row['title'], 'value': row.get('value', ''), 'checked': row['checked']}
+                       for row in picture_rows(w, 'post') if row.get('title') == 'Motion'), None)
         motion_status = [row['text'] for row in picture_rows(w, 'motion') if row['kind'] == 'section']
         refresh = next(({'title': name, 'value': value} for name, value, _glyph, _page
                         in w.settings_menu.video_rows() if name == 'Refresh rate'), None)

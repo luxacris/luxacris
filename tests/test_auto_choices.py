@@ -100,6 +100,7 @@ def test_nothing_is_substituted_for_pmp(make_player):
     playing(window, 1920, 1080, 'yuv444p')
     assert window.props['deband'] is False and pmp(window) == []
     assert window.deband_status == 'Debanding off · pixel format yuv444p is not supported by Deband'
+    assert window.picture_values()['deband'] == 'Off · pixel format yuv444p is not supported by Deband'   # not Auto's
     assert not window.strength.isEnabled()
     playing(window, 1920, 1080, 'yuv420p')
     window._diagnostic('[vo/gpu-next/libplacebo] shader compilation failed')
@@ -109,6 +110,7 @@ def test_nothing_is_substituted_for_pmp(make_player):
     window._scaling_timer.timeout.emit()
     assert window.deband_failed and window.props['deband'] is False and pmp(window) == []
     assert window.deband_status == 'Debanding off · Deband shader failed on this GPU'
+    assert window.picture_values()['deband'] == 'Off · failed on this GPU'      # the row says it too
     window.set_picture({'debander': 'mpv built-in'})
     assert window.props['deband'] is True and window.strength.isEnabled()
     assert window.picture_state()['debanders'] == ['Auto', 'Deband · compressed video', 'Deband · detail-preserving',

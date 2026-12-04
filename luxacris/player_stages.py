@@ -160,12 +160,13 @@ class StagesMixin:
 
     def picture_values(self):
         """Post-processing row values as in effect now (design 10 R1/R2): an Auto
-        choice shows its pick, a switch that is on says whether it runs."""
+        choice shows its pick, a switch that is on says whether it runs, one that is off says Off."""
         stages = self.picture_stages()
         return {"denoise": self._denoise_value(), "deband": self._deband_value(), "artifacts": self._artifact_value(),
                 "rescale": stages["rescale"].value,
-                # without a video (or off, or in Compare) the choice, as Debanding's row says its own
-                "sharpen": stages["sharpen"].value or self.sharpener.currentText(),
+                # without a video (or in Compare) the choice, as Debanding's row says its own
+                "sharpen": ((stages["sharpen"].value or self.sharpener.currentText()) if self.sharpen.isChecked()
+                            else "Off"),
                 "motion": self._motion_value(),
                 "dither": self._dither_value(), "gpuFit": self._gpu_fit_value(),
                 "chroma": self._chroma_value(), "deinterlace": self._deinterlace_value(),
@@ -273,7 +274,9 @@ class StagesMixin:
     def _deband_value(self):
         name = self.debander.currentText()
         short = DEBANDER_NAMES.get(name, name)
-        if not self.deband.isChecked() or self.compare.isChecked() or not self.video_params:
+        if not self.deband.isChecked():
+            return "Off"
+        if self.compare.isChecked() or not self.video_params:
             return short    # without a video the pick is not known: no guess
         auto = DEBANDERS[name] == "auto"
         if self.deband_active not in (None, "builtin"):
@@ -285,7 +288,11 @@ class StagesMixin:
             return "Off · shader could not be written"      # not Auto's decision
         if "pmp" in self.hook_idle:
             return "Off · did not run"
-        if auto and self.video_format.supported and self._deband_pending():
+        if self.deband_failed:
+            return "Off · failed on this GPU"
+        if not self.video_format.supported:
+            return f"Off · {self.video_format.reason}"      # Auto never judged it: no Auto · off (R1)
+        if auto and self._deband_pending():
             return "Auto · preparing…"      # waits for its GPU programs (_deband_waiting)
         if not auto and self._deband_pending():
             return PREPARING                # a hand-picked preset on Direct3D 11 (_deband_waiting)
@@ -349,13 +356,17 @@ class StagesMixin:
         return denoise_mode(self.denoiser.currentText(), self._denoise_temporal_runs())
 
     def _denoise_value(self):
+        if not self.denoise.isChecked():
+            return "Off"
         name = self._denoise_label()
-        if not self.denoise.isChecked() or self.compare.isChecked() or not self.video_params:
+        if self.compare.isChecked() or not self.video_params:
             return name
         if "denoise" in self.active_shaders:
             # where Fit to this GPU gives something up for Denoise, or frames drop with it: ' · costs Double on
             # this GPU' (design 11.20)
             return name + self._denoise_costs()
+        if not self.denoise_format.supported:
+            return f"Off · {self.denoise_format.reason}"
         if "denoise" in self._tier_candidates_used:
             return "Off · too slow on this GPU"
         if self._denoise_wait:
@@ -371,7 +382,9 @@ class StagesMixin:
     def _artifact_value(self):
         name = self.restorer.currentText()
         short = RESTORER_NAMES.get(name, name)
-        if not self.artifacts.isChecked() or self.compare.isChecked() or not self.video_params:
+        if not self.artifacts.isChecked():
+            return "Off"
+        if self.compare.isChecked() or not self.video_params:
             return short
         auto = RESTORERS[name] == "auto"
         if "rca" in self.active_shaders:
@@ -386,9 +399,13 @@ class StagesMixin:
             return "Off · shader could not be written"   # not Auto's decision (R1)
         if "rca" in self.hook_idle:
             return "Off · did not run"                    # not Auto's decision either
+        if self.rca_failed:
+            return "Off · failed on this GPU"
+        if not self.rca_format.supported:
+            return f"Off · {self.rca_format.reason}"      # Auto never judged it: no Auto · off (R1)
         if not auto and self._rca_hand_waits():
             return PREPARING                    # a hand-picked preset on Direct3D 11 (_rca_shader)
-        if auto and self.rca_format.supported and not self.rca_failed:
+        if auto:
             if self.rca_choice.preset and self._rca_pending():
                 return "Auto · preparing…"      # waits for its GPU programs (_rca_waiting)
             if not self.rca_choice.reason:

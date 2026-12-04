@@ -240,7 +240,7 @@ def test_a_video_it_cannot_run_on_is_off_with_its_reason(player, temporal):
     video(player, {**FHD, 'pixelformat': 'yuv444p'})
     assert denoisers(player) == []
     assert player.denoise_status == 'Noise reduction off · pixel format yuv444p not supported'
-    assert player.picture_values()['denoise'] == 'Off for this video'
+    assert player.picture_values()['denoise'] == 'Off · pixel format yuv444p not supported'
     # The page keeps the settings as chosen, like the level rows, and its status line says why
     from luxacris.player_ui import picture_rows
     page = picture_rows(player, 'denoise')
@@ -410,13 +410,13 @@ def test_menu_row_and_page(player):
         ('choice', 'Denoise · keeps grain'), ('choice', 'Denoise · removes grain'),
         ('toggle', 'Temporal'), ('section', None)]
     switch = page[2]
-    assert not switch['checked'] and switch['value'] == 'Off' and switch['page'] is None
+    assert not switch['checked'] and switch['value'] == '' and switch['page'] is None   # the switch says it
     assert switch['change'] == {'denoiseTemporal': True} and switch['tip'].startswith('Temporal ')
     assert 'Off by default' not in switch['tip']
     player.set_picture(switch['change'])
     assert player.denoise_temporal.isChecked() and player.denoiser.currentText() == DEFAULT_DENOISER
     page = picture_rows(player, 'denoise')
-    assert page[2]['checked'] and page[2]['value'] == 'On' and page[2]['change'] == {'denoiseTemporal': False}
+    assert page[2]['checked'] and page[2]['value'] == '' and page[2]['change'] == {'denoiseTemporal': False}
     assert picture_rows(player, 'post')[titles.index('Noise reduction')]['value'] == 'Denoise · keeps grain · temporal'
     # The level keeps Temporal
     player.set_picture([r for r in page if r.get('title') == 'Denoise · removes grain'][0]['change'])
@@ -428,7 +428,7 @@ def test_menu_row_and_page(player):
     player.set_picture({'denoise': False})
     page = picture_rows(player, 'denoise')
     assert [r['title'] for r in page if r['kind'] == 'choice' and r['checked']] == ['Denoise · keeps grain']
-    assert page[2]['checked'] and page[2]['value'] == 'On'
+    assert page[2]['checked'] and page[2]['value'] == ''
     # Not "again": it may never have run; Temporal is part of what turning it on runs
     assert page[-1] == {'kind': 'section', 'text': 'Off: nothing runs. Turned on, it uses Denoise · keeps grain · temporal.'}
     assert denoisers(player) == []
@@ -437,7 +437,7 @@ def test_menu_row_and_page(player):
     assert not player.denoise.isChecked() and not player.denoise_temporal.isChecked() and denoisers(player) == []
     assert picture_rows(player, 'denoise')[-1]['text'] == 'Off: nothing runs. Turned on, it uses Denoise · keeps grain.'
     page = picture_rows(player, 'denoise')
-    assert not page[2]['checked'] and page[2]['value'] == 'Off' and page[2]['change'] == {'denoiseTemporal': True}
+    assert not page[2]['checked'] and page[2]['value'] == '' and page[2]['change'] == {'denoiseTemporal': True}
     player.set_picture(page[2]['change'])
     assert not player.denoise.isChecked() and player.denoise_temporal.isChecked() and denoisers(player) == []
     # Choosing a level then runs it with Temporal

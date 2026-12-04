@@ -318,7 +318,7 @@ def test_subclass_hooks_are_wired(tmp_path, monkeypatch):
         assert window.extra.parentWidget() is panel
         panel_layout = panel.layout()
         index = lambda w: panel_layout.indexOf(w)
-        assert index(window.mpv_deband_note) < index(window.extra) < index(window.stats)
+        assert index(window.grain) < index(window.extra) < index(window.stats)
         assert window.quality.isHidden() and window.quality_caption.isHidden()
 
         window.settings_menu.main()

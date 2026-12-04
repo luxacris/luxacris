@@ -72,8 +72,8 @@ def test_the_rows_say_what_this_mpv_and_video_do(tmp_path, monkeypatch):
         window.set_display_setup(scene_ahead=True, dv_trims=True)
         sent = dict(fake.sets())
         assert (sent.get('hdr-scene-ahead'), sent.get('hdr-trims')) == ('yes', 'yes')
-        assert rows(window, 'tone_curve')['Measure scenes ahead']['value'] == 'On'
-        assert rows(window, 'dolby_vision')['Trims for this display']['value'] == 'On'
+        assert rows(window, 'tone_curve')['Measure scenes ahead']['value'] == ''      # the switch says it
+        assert rows(window, 'dolby_vision')['Trims for this display']['value'] == ''
         window.loaded = True
         for state, value in (('in use', 'On · in use'), ('waiting for a cut', 'On · from the next scene'),
                              ('off: the video is not PQ (HDR10)', 'On · HDR10 (PQ) video only'),

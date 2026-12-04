@@ -27,7 +27,8 @@ from .config import (CHROMA_PLUGIN, CHROMA_CSCALE, DEBANDERS, DITHERS, DOUBLER_M
                      with_peak_on_gpu_arguments,
                      with_subtitles_as_on_sdr, denoise_mode, with_room, ShaderChain)
 from .display_output import display_arguments
-from .player_motion import FASTER_SLOW, MOTION_NAMES, MOTION_WAITING, faster_shown
+from .player_motion import FASTER_SLOW, MOTION_NAMES, MOTION_WAITING, WAITING, faster_shown
+from .picture_status import Reason
 from .player_passes import SCALER_IDLE
 from .player_stages import downscale_off
 
@@ -699,23 +700,24 @@ class ShadersMixin:
     def _motion_picture_plan(self, level, matched, size, hz, fps, speed):
         plan = None
         if self.motion_failed:
-            reason = "Motion failed on this GPU"
+            reason = Reason("Motion failed on this GPU", "failed on this GPU")
         elif self.motion_slow is not None and self.motion_slow[4] == "even":
-            reason = "too slow on this GPU at this size"      # Remove judder too: nothing is left to try
+            # Remove judder too: nothing is left to try
+            reason = Reason("too slow on this GPU at this size", "too slow on this GPU")
         elif self.sharpen_trc is None:
-            reason = "linear-light output"
+            reason = Reason("linear-light output")
         elif "motion" in self.hook_idle:
-            reason = "did not run at the output size"
+            reason = Reason("did not run at the output size", "did not run")
         elif not self.video_params or size is None:
             return None, MOTION_WAITING
         elif not motion.size_supported(*size):
-            reason = "output size not supported"
+            reason = Reason("output size not supported")
         elif hz is None:
-            reason = "display rate unknown"
+            reason = Reason("display rate unknown")
         elif fps is None:
-            reason = "video rate unknown"
+            reason = Reason("video rate unknown")
         elif fps * speed < 2:
-            reason = "still frames"
+            reason = Reason("still frames")
         else:
             plan = (self._motion_matched_plan(size, hz, fps, speed) if matched
                     else self.motion_plan(level, size, hz, fps, speed))
@@ -748,23 +750,30 @@ class ShadersMixin:
         if not matched:
             self._tier_motion_keep(size, level, target)
         plan, reason = self._motion_picture_plan(level, matched, size, hz, fps, speed)
+
+        def idle(status, why):
+            # Nothing of Motion runs: the status, with the row's words in short (design 10 R2): beside its switch on
+            # 'Off · <why>'; at Match's mode with Motion off, what the forms for faster frames do, 'Frames skipped ·
+            # <why>' (as 'Every frame used' where they run)
+            return None, Reason(status, f"{'Frames skipped' if level == 'off' else 'Off'} · {why.short}")
+
         if reason == MOTION_WAITING:
             self._motion_wants_sync = True
-            return None, reason
+            return idle(MOTION_WAITING, WAITING)
         if plan is not None and plan.off == FASTER_SLOW:
             # neither form fits: frames skipped, said
             self.motion_skips = True
-            return None, f"{'Off' if matched else MOTION_NAMES[level]} · {FASTER_SLOW}"
+            return idle(f"{'Off' if matched else MOTION_NAMES[level]} · {FASTER_SLOW}", FASTER_SLOW)
         if plan is None or plan.off:
             if reason not in ("display rate unknown", "still frames") and not (plan is not None and plan.off):
                 self.motion_off = reason     # the display's rate cannot help: it returns (local_refresh)
-            return None, f"Off · {reason}"
+            return idle(f"Off · {reason}", reason)
         why = f" ({plan.why})" if plan.why else ""
         if plan.not_needed:
-            return None, f"Not needed · {plan.not_needed}{why}"
+            return None, Reason(f"Not needed · {plan.not_needed}{why}", f"Not needed{why}")
         if self.motion_sync_active is False:
             self._motion_wants_sync = True
-            return None, "Off · display sync not active"
+            return idle("Off · display sync not active", Reason("display sync not active"))
         stepped = plan.step is not None and plan.step.every > 1
         key = (*size, self.sharpen_trc)
         try:
@@ -773,7 +782,7 @@ class ShadersMixin:
         except (OSError, ValueError) as error:
             self._player_note(f"Motion: shader could not be written, off: {_reason(error)}")
             self.motion_off = "shader could not be written"
-            return None, f"Off · shader could not be written: {_reason(error)}"
+            return idle(f"Off · shader could not be written: {_reason(error)}", Reason("shader could not be written"))
         self.motion_key = key
         self.motion_runs = plan
         self._motion_wants_sync = True

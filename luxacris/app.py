@@ -55,6 +55,11 @@ from .player_passes import RENDER_PHASE, STAGE_KINDS
 from .player_shaders import STREAM_RESTORE_UNWRITTEN
 from .player_failures import _variant_named
 
+# Why mpv's own deband threshold and grain do nothing now (the Advanced window), beside each and as its tooltip
+# (design 10 R6)
+MPV_DEBAND_OFF = picture_status.Reason("Used only with Debanding → mpv built-in: Auto and the Deband shaders turn "
+                                       "mpv's deband off.", "needs mpv built-in")
+
 
 def label(text, kind=None):
     widget = QLabel(text)
@@ -370,24 +375,21 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.strength.setRange(0, 128)
         self.strength.setValue(32)
         self.strength.valueChanged.connect(self.apply_picture)
-        self.strength.setToolTip("How much mpv's built-in deband smooths. Its strength in the gear menu "
-                                 "(Debanding → mpv built-in) sets it; this fine-tunes it.")
-        self._field(kept, "mpv deband threshold", self.strength)
         self.grain = QSpinBox()
         self.grain.setFont(time_font())
         self.grain.setRange(0, 32)
         self.grain.setValue(4)
         self.grain.valueChanged.connect(self.apply_picture)
-        self.grain.setToolTip("Noise mpv's built-in deband adds to hide what bands remain. Its strength in the "
-                              "gear menu (Debanding → mpv built-in) sets it; this fine-tunes it.")
-        self._field(kept, "Grain · masks remaining bands", self.grain)
-        # Off means off: Auto and the Deband shaders turn mpv's deband off (config.with_debander).
-        self.mpv_deband_note = label("Used only with Debanding → mpv built-in", "muted")
-        self.mpv_deband_note.setWordWrap(True)
-        kept.addWidget(self.mpv_deband_note)
-        self.deband.toggled.connect(self._sync_mpv_deband)
-        self.debander.currentTextChanged.connect(self._sync_mpv_deband)
-        self._sync_mpv_deband()
+        # Each with its caption and tooltip, while mpv's deband runs (mpv_deband_runs)
+        self.mpv_deband_fields = (
+            (self.strength, self._field(kept, "mpv deband threshold", self.strength), "mpv deband threshold",
+             "How much mpv's built-in deband smooths. Its strength in the gear menu (Debanding → mpv built-in) sets "
+             "it; this fine-tunes it."),
+            (self.grain, self._field(kept, "Grain · masks remaining bands", self.grain),
+             "Grain · masks remaining bands",
+             "Noise mpv's built-in deband adds to hide what bands remain. Its strength in the gear menu (Debanding → "
+             "mpv built-in) sets it; this fine-tunes it."))
+        self.mpv_deband_runs(False)
         self.deinterlace = QComboBox()
         self.deinterlace.addItems(DEINTERLACERS)
         self.deinterlace.setCurrentText(DEFAULT_DEINTERLACER)
@@ -491,12 +493,14 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
 
-    def _sync_mpv_deband(self, *_):
-        """mpv's deband threshold and grain do something only with Debanding → mpv built-in."""
-        active = self.deband.isChecked() and self.debander.currentText() == "mpv built-in"
-        for widget in (self.strength, self.grain):
-            widget.setEnabled(active)
-        self.mpv_deband_note.setVisible(not active)
+    def mpv_deband_runs(self, runs):
+        """mpv's deband threshold and grain do something only while mpv's deband runs (Debanding → mpv built-in, or
+        Fit to this GPU's step in Deband's place: apply_picture); greyed otherwise, each says why in its caption
+        and its tooltip (design 10 R6). Off means off: Auto and the Deband shaders turn mpv's deband off."""
+        for widget, caption, title, tip in self.mpv_deband_fields:
+            widget.setEnabled(runs)
+            caption.setText(title if runs else f"{title} · {MPV_DEBAND_OFF.short}")
+            widget.setToolTip(tip if runs else MPV_DEBAND_OFF)
 
     def _build_extra(self, controls):
         """Extra Advanced sections, added above the stats and log button."""

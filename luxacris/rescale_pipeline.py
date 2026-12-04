@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 from .config import (CHROMA_PLUGIN, CHROMA_CSCALE, CHROMA_SCALERS, DOUBLER, DOUBLER_MAX, DOUBLER_STREAM, DOUBLERS, RESCALE_GATE_RANGE,
                      RESCALE_GATE_STEP, SCALERS, RescalePolicy, rescale_bands, said_value, snap_gate)
+from .picture_status import Reason
 
 __all__ = ['CHAIN_NAMES', 'KEYS', 'PICTURE_KEYS', 'current_band', 'DOUBLE_NAMES', 'ENLARGE', 'Fields', 'GATE_PRESETS', 'Option', 'Segment', 'SHRINK',
            'band_title', 'change', 'chain_name', 'chroma_off_lines', 'explanations', 'OFF', 'fields', 'gate_text', 'options', 'ratio_text', 'segments',
@@ -47,8 +48,10 @@ BROWSER_DOUBLERS = tuple(d for d in DOUBLERS if d != DOUBLER_STREAM)
 
 
 def not_in_build(double):
-    """'Double Max is not in this build' for a Double model this build lacks, else ''."""
-    return f'{DOUBLE_NAMES[double]} is not in this build' if double in DOUBLERS and double not in (DOUBLER, *SCALERS) else ''
+    """'Double Max is not in this build' (a Reason) for a Double model this build lacks, else ''."""
+    if double in DOUBLERS and double not in (DOUBLER, *SCALERS):
+        return Reason(f'{DOUBLE_NAMES[double]} is not in this build', 'Not in this build')
+    return ''
 
 
 def double_name(double):
@@ -102,12 +105,16 @@ def _gate(value):
 
 
 # Why a combination cannot run, as the editor says it, for a viewer (config.rescale_bands has the code's
-# own words). Each stands alone: a page says each reason once, whatever the choices it blocks.
-NEEDS_DOWNSCALE = 'Double can start below 2× only with Downscale below 1×: Downscale also shrinks the doubled picture'
-NEEDS_UPSCALE = 'Double can be on only with Upscale from 1×: Upscale also enlarges the doubled picture'
-NEEDS_GATE_2 = ('Mitchell can be chosen only when Double starts at 2× or more, or with Double off: Downscale '
-                'also shrinks the doubled picture')
-NEEDS_NO_DOUBLE = 'Lanczos can be chosen only with Double off: Upscale also enlarges the doubled picture'
+# own words), whole and in short (picture_status.Reason: the choice it greys says the short one beside it). Double from,
+# which has no row per threshold, says each reason once under the control, whatever the thresholds it blocks.
+NEEDS_DOWNSCALE = Reason('Double can start below 2× only with Downscale below 1×: Downscale also shrinks the doubled '
+                         'picture', 'Needs Downscale below 1×')
+NEEDS_UPSCALE = Reason('Double can be on only with Upscale from 1×: Upscale also enlarges the doubled picture',
+                       'Needs Upscale from 1×')
+NEEDS_GATE_2 = Reason('Mitchell can be chosen only when Double starts at 2× or more, or with Double off: Downscale '
+                      'also shrinks the doubled picture', 'Needs Double from 2× or more, or off')
+NEEDS_NO_DOUBLE = Reason('Lanczos can be chosen only with Double off: Upscale also enlarges the doubled picture',
+                         'Needs Double off')
 
 
 def lower_first(text):
@@ -167,7 +174,7 @@ def _option(policy, key, value, label, note=''):
     try:
         change(policy, key, value)
     except ValueError as error:
-        return Option(value, label, str(error), note)
+        return Option(value, label, error.args[0], note)       # its Reason
     return Option(value, label, '', note)
 
 
@@ -197,11 +204,12 @@ def options(policy, key, matrix_off='', doublers=DOUBLERS):
                                    (DOUBLER_MAX, DOUBLE_NAMES[DOUBLER_MAX], matrix_off)):
             if not_in_build(value):
                 if policy.double == value:
-                    out.append(Option(value, double_name(value), not_in_build(value)))
+                    out.append(Option(value, DOUBLE_NAMES[value], not_in_build(value)))
             elif value in doublers:
                 out.append(_option(policy, key, value, label, note))
             elif policy.double == value:
-                out.append(Option(value, label, f'{DOUBLE_NAMES[value]} is chosen in the desktop player'))
+                out.append(Option(value, label, Reason(f'{DOUBLE_NAMES[value]} is chosen in the desktop player',
+                                                       'Chosen in the desktop player')))
         return out
     raise ValueError(f'unknown pipeline setting {key!r}')
 
@@ -403,12 +411,9 @@ def menu_rows(policy, state, page):
         if value == current:
             row['checked'] = True
         if option.reason:
-            row['enabled'] = False
+            row.update(option.reason.row())
         rows.append(row)
-    reasons, notes = explanations(choices)
-    for text in reasons:
-        section(text)
-    for text in notes + (chroma_off_lines(state) if key == 'chroma' else []):
+    for text in explanations(choices)[1] + (chroma_off_lines(state) if key == 'chroma' else []):
         note(text, 'warning')
     return rows
 
@@ -438,12 +443,11 @@ def double_from_slider(policy, state, rows):
 
 
 def explanations(choices):
-    """(each reason that blocks one of `choices`, once; each choice's note, with its name): the lines
-    below the choices, in the window and on the browser's page. A reason its choice's label already
-    says (a saved Double Max this build lacks) is not repeated."""
+    """(each reason that blocks one of `choices`, once: the lines under Double from, in the window and on
+    the browser's page; each choice's note, with its name: the lines below the other choices)."""
     reasons = []
     for option in choices:
-        if option.reason and option.reason not in option.label and option.reason not in reasons:
+        if option.reason and option.reason not in reasons:
             reasons.append(option.reason)
     return reasons, [f'{short(option.label)}: {lower_first(option.note)}' for option in choices
                      if option.note and not option.reason]

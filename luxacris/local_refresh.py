@@ -82,6 +82,7 @@ from PySide6.QtCore import Qt, QTimer
 
 from . import display_mode, display_probe, motion
 from .config import MOTION_AUTO
+from .picture_status import Reason
 from .local_tone import not_used
 from .display_mode import (FRACTIONAL, HOLD_SECONDS, POLICIES, Mode, choose_mode, clear_marker, highest_mode, hz_rate,
                            multiple_mode, owner_running,
@@ -104,6 +105,8 @@ POLICY_SHORT = {'off': 'Off', 'same': 'On'}
 MATCH_DEFAULT = 'same'
 MATCH_TITLE = 'Match the display to the video'
 EVERY_FRAME_TITLE = 'Even motion at faster speeds'
+NEEDS_MATCH = Reason(f"Even motion at faster speeds works while {MATCH_TITLE} is on: then the display keeps the "
+                     "video's rate.", 'Needs Match on')
 # video-sync choices: mpv's default (the audio clock) and display-resample.
 SYNC_MODES = {'audio': 'Off', 'display-resample': 'On'}
 # On by default (design, WP-A Display): with the audio clock at the video's own rate mpv drops a frame now and
@@ -1408,7 +1411,7 @@ class RefreshRateFeature(Feature):
             every = self.every_frame
             menu.toggle_row(EVERY_FRAME_TITLE, '', every,
                             menu._stay(page, lambda: self.set_every_frame(not every), EVERY_FRAME_TITLE),
-                            enabled=matching)
+                            reason=None if matching else NEEDS_MATCH)
             menu.note("With Match on, a faster speed that puts the video above the display's rate (24p at 1.5× on "
                       '24 Hz) shows one picture a refresh, where frames would be skipped: every frame used below '
                       '2 frames a refresh, evened out with some frames not shown below 4; the display keeps its '

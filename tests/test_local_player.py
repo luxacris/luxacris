@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QPushButton, QWidget
 
 from luxacris import display_integration, display_mode, local_app
 from luxacris.backend import MpvBackend
+from luxacris.display_output import DV_OUTPUT_REASON
 from luxacris.local_app import LocalPlayerWindow, parse_arguments
 from luxacris.player_ui import precise_clock
 from luxacris.local_audio import AudioSetup
@@ -818,7 +819,7 @@ def test_settings_popup_pages(tmp_path, monkeypatch, media):
         QTest.keyClick(menu, K.Key_Left)
         assert menu.page == 'audio'
         exclusive = next(b for b in menu.body.findChildren(QPushButton) if b.accessibleName().startswith('Exclusive'))
-        assert exclusive.accessibleName() == 'Exclusive mode on Required' and not exclusive.isEnabled()
+        assert exclusive.accessibleName() == 'Exclusive mode on Required for passthrough' and not exclusive.isEnabled()
         menu.options('delay')
         next(b for b in menu.body.findChildren(QPushButton) if b.accessibleName() == '+50 ms').click()
         assert window.audio_delay() == 0.05 and menu.page == 'delay'
@@ -831,7 +832,7 @@ def test_settings_popup_pages(tmp_path, monkeypatch, media):
         # Windows' shared mixer would fold 5.1 to its own (often stereo) setup.
         assert window.audio_setup().exclusive_mode and ('audio-exclusive', True) in fake.sets()
         exclusive = next(b for b in menu.body.findChildren(QPushButton) if b.accessibleName().startswith('Exclusive mode'))
-        assert not exclusive.isEnabled() and exclusive.accessibleName() == 'Exclusive mode on Required'
+        assert not exclusive.isEnabled() and exclusive.accessibleName() == 'Exclusive mode on Required for passthrough'
         menu.options('device')
         assert names() == ['Output device', 'System default']
         menu.options('post')
@@ -1164,7 +1165,7 @@ def test_display_output_arguments_runtime_changes_and_pages(tmp_path, monkeypatc
         buttons[f'Output format {window.display_status()[0]}'].click()
         assert menu.page == 'display_mode' and menu.TITLES['display_mode'] == 'Output format'
         buttons = {b.accessibleName(): b for b in menu.body.findChildren(QPushButton)}
-        assert not buttons['Dolby Vision'].isEnabled()
+        assert not buttons[f'Dolby Vision {DV_OUTPUT_REASON.short}'].isEnabled()     # greyed, saying why
         assert buttons['HDR10 · PQ, BT.2020 Windows SDR'].isEnabled()
         assert menu.status_note.text().startswith('Output:')
         buttons['HDR10 · PQ, BT.2020 Windows SDR'].click()

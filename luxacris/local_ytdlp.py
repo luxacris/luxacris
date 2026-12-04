@@ -28,6 +28,7 @@ from . import deno_runtime
 from . import player_log
 from . import ytdlp
 from .local_features import Feature
+from .picture_status import Reason
 from .ytdlp import (BROWSERS, DOWNLOAD_QUESTION, DOWNLOAD_TITLE, QUALITIES, SOURCES, TERMS_NOTE,
                     ExtraError, check_extra, check_sites)
 
@@ -66,6 +67,13 @@ NEXT_COPY = {'beside': 'the copy next to the player', 'path': 'the copy on PATH'
 REMOVE_DENO_TITLE = 'Remove downloaded Deno'
 REMOVE_DENO_QUESTION = 'Remove Deno {version}, the copy the player downloaded? {then}'
 NO_DENO_LEFT = 'pages that need a JavaScript runtime cannot open until you download Deno again or put Deno on PATH'
+# The page's jobs (busy) as the actions they hold say them (design 10 R6): in short beside each but the job's own,
+# whose row says its own word ('Checking…'), and whole as their tip.
+JOBS = {'check': Reason('A check for a newer yt-dlp runs; the other actions wait for it.', 'Checking for updates…'),
+        'update': Reason('yt-dlp is being downloaded; the other actions wait for it.', 'Downloading yt-dlp…'),
+        'deno': Reason('Deno is being downloaded; the other actions wait for it.', 'Downloading Deno…'),
+        'remove': Reason('yt-dlp is being removed; the other actions wait for it.', 'Removing yt-dlp…'),
+        'deno-remove': Reason('Deno is being removed; the other actions wait for it.', 'Removing Deno…')}
 
 
 def copy_words(origin):
@@ -481,19 +489,16 @@ class AddressesFeature(Feature):
         if download is not None:
             # No copy downloaded yet: the one way to get one, asked for and confirmed by the user.
             menu.section('Download')
-            value = 'Downloading…' if self.busy == 'update' else (self.update_text or download)
-            menu.row(DOWNLOAD_TITLE + '…', value,
-                     callback=lambda: self.download(), opens='download').setEnabled(not download and not self.busy)
+            menu.row(DOWNLOAD_TITLE + '…', self.update_text, callback=lambda: self.download(), opens='download',
+                     reason=self._held({'update': 'Downloading…'}, download))
             menu.note(ytdlp.DOWNLOAD_NOTE, 'muted')
         self._fill_deno(menu)
         menu.section('Updates')
-        menu.row('Check for updates', 'Checking…' if self.busy == 'check' else self.check_text,
-                 callback=lambda: self.check_updates(), opens='network').setEnabled(not self.busy)
+        menu.row('Check for updates', self.check_text, callback=lambda: self.check_updates(), opens='network',
+                 reason=self._held({'check': 'Checking…'}))
         if download is None:
-            why = self.updatable(copy)
-            value = 'Updating…' if self.busy == 'update' else (self.update_text or why)
-            menu.row('Update', value, callback=lambda: self.update_now(),
-                     opens='download').setEnabled(not why and not self.busy)
+            menu.row('Update', self.update_text, callback=lambda: self.update_now(), opens='download',
+                     reason=self._held({'update': 'Updating…'}, self.updatable(copy)))
             # A change not saved: the player says it (settings_check), and the row shows the setting in use.
             menu.toggle_row('Use updates', '', updates.enabled(),
                             menu._stay('ytdlp', lambda: updates.set_enabled(not updates.enabled(),
@@ -501,9 +506,17 @@ class AddressesFeature(Feature):
                                        'Use updates'))
             menu.note('For the copy the player downloaded, shared with the browser player. Each player checks '
                       'weekly while it runs; Update here checks now.', 'muted')
-            menu.row(REMOVE_TITLE + '…', 'Removing…' if self.busy == 'remove' else self.remove_text,
-                     callback=lambda: self.remove(), opens='dialog').setEnabled(not self.busy)
+            menu.row(REMOVE_TITLE + '…', self.remove_text, callback=lambda: self.remove(), opens='dialog',
+                     reason=self._held({'remove': 'Removing…'}))
         menu.note(UPDATES_NOTE, 'muted')
+
+    def _held(self, own, why=''):
+        """Why an action of this page cannot run now (a Reason, design 10 R6), or None: a job of the page running
+        (busy, JOBS; the job's own row says its own word, `own`: {job: word}), or `why`, why it cannot run at all."""
+        if self.busy:
+            job = JOBS[self.busy]
+            return Reason(job, own.get(self.busy, job.short))
+        return Reason(why) if why else None
 
     def deno_downloadable(self, runtime=None):
         """'' when Download Deno (or Update Deno) can run, else why not; None: a runtime is there and
@@ -535,9 +548,8 @@ class AddressesFeature(Feature):
         if why is not None:
             update = bool(runtime.path)
             title = 'Update Deno' if update else ytdlp.DENO_TITLE + '…'
-            value = 'Downloading…' if self.busy == 'deno' else (self.deno_text or why)
-            menu.row(title, value, callback=lambda: self.download_deno(),
-                     opens='download').setEnabled(not why and not self.busy)
+            menu.row(title, self.deno_text, callback=lambda: self.download_deno(), opens='download',
+                     reason=self._held({'deno': 'Downloading…'}, why))
             if update:
                 menu.note(f'This player uses Deno {deno_runtime.DENO_VERSION}: Update Deno replaces the copy it '
                           'downloaded.', 'muted')
@@ -545,8 +557,8 @@ class AddressesFeature(Feature):
                 menu.note(f'yt-dlp {DENO_FOUND_NONE}. ' + ytdlp.DENO_NOTE.format(version=deno_runtime.DENO_VERSION),
                           'muted')
         if runtime.origin == 'downloaded':
-            menu.row(REMOVE_DENO_TITLE + '…', 'Removing…' if self.busy == 'deno-remove' else self.deno_remove_text,
-                     callback=lambda: self.remove_deno(), opens='dialog').setEnabled(not self.busy)
+            menu.row(REMOVE_DENO_TITLE + '…', self.deno_remove_text, callback=lambda: self.remove_deno(),
+                     opens='dialog', reason=self._held({'deno-remove': 'Removing…'}))
 
     def ask_deno(self):
         """Download Deno's confirmation: True only when the user says yes (tests replace it)."""

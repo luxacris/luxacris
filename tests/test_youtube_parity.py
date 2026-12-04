@@ -517,15 +517,25 @@ def test_advanced_keeps_only_what_no_gear_menu_has(tmp_path, monkeypatch):
         assert 'deband_again' not in pages
         window.debander.setCurrentText('mpv built-in')
         assert 'mpv strength' in [r.get('text') for r in menu_pages(window)['deband']['rows']]
-        # Off means off: threshold and grain act only with Debanding → mpv built-in.
-        note = window.mpv_deband_note
-        assert dialog.isAncestorOf(note) and note.text() == 'Used only with Debanding → mpv built-in'
-        assert window.strength.isEnabled() and window.grain.isEnabled() and not note.isVisibleTo(dialog)
+        # Off means off: threshold and grain act only while mpv's deband runs; greyed, each says why in its caption
+        # and its tooltip (design 10 R6), never in a line of its own under them.
+        from luxacris.app import MPV_DEBAND_OFF
+
+        def fields():
+            return [(field.isEnabled(), caption.text(), field.toolTip())
+                    for field, caption, _, _ in window.mpv_deband_fields]
+        titles = ['mpv deband threshold', 'Grain · masks remaining bands']
+        assert all(dialog.isAncestorOf(field) and dialog.isAncestorOf(caption)
+                   for field, caption, _, _ in window.mpv_deband_fields)
+        assert [(on, caption) for on, caption, _ in fields()] == [(True, title) for title in titles]
+        assert all(tip.startswith(("How much mpv's", "Noise mpv's")) for _, _, tip in fields())
+        greyed = [(False, f'{title} · needs mpv built-in', MPV_DEBAND_OFF) for title in titles]
         window.deband.setChecked(False)
-        assert not window.strength.isEnabled() and not window.grain.isEnabled() and note.isVisibleTo(dialog)
+        assert fields() == greyed
         window.deband.setChecked(True)
         window.debander.setCurrentText('Auto')
-        assert not window.strength.isEnabled() and note.isVisibleTo(dialog)
+        assert fields() == greyed
+        assert not [label.text() for label in dialog.findChildren(QLabel) if label.text().startswith('Used only')]
     finally:
         window.close()
 

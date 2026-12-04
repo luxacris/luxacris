@@ -336,6 +336,7 @@ def test_the_video_page_has_the_new_versions_row_and_switch(tmp_path, monkeypatc
         switch = rows(menu)[rc.SWITCH]
         # Off means off: greyed, off, with the reason; the saved setting (on) is not changed.
         assert not switch.isEnabled() and switch.accessibleName() == 'Tell me about new versions off only in the installed player'
+        assert switch.toolTip() == 'Off: only in the installed player.'        # the whole reason, as the page says it
         assert rc.enabled() is True and 'Download' not in rows(menu)
         menu.go_back()
         assert menu.page == 'video'
