@@ -151,6 +151,10 @@
   class Session {
     constructor(video) {
       this.video = video;
+      this.viewport = new IntersectionObserver(entries => {
+        this.onScreen = entries.at(-1).intersectionRatio > 0;
+      }, {threshold: Number.EPSILON}); // Notify when the picture crosses from touching the edge to visible.
+      this.viewport.observe(video);
       this.reason = null;
       this.times = [];
       this.seen = 0;
@@ -184,24 +188,15 @@
     hide() { if (this.canvas) this.canvas.style.visibility = 'hidden'; }
     get showing() { return this.canvas?.style.visibility === 'visible'; }
     get canCompare() { return compare || this.showing; }
-    toggleCompare() {
-      if (!this.canCompare) return;
-      this.notice?.remove();
-      compare = !compare;
-      if (compare) this.hide();
-      else this.draw();
-      report();
-    }
-    announcePicture() {
+    announcePicture(picture) {
       const note = this.notice = document.createElement('span');
       note.className = 'luxacris-compare-notice';
       note.setAttribute('role', 'status');
-      const reason = this.reason || this.reasonShown;
-      note.textContent = this.showing ? 'Processed' : L.OFF[reason] || 'Original';
+      note.textContent = picture.status || (picture.compare ? 'Original' : 'Processed');
       const anchor = this.canvas?.isConnected ? this.canvas : this.video;
       // Use the picture's corner, or its outside edge if the video cannot be drawn over.
       Object.assign(note.style, {position: 'absolute', pointerEvents: 'none', left: `${anchor.offsetLeft}px`,
-        top: `${anchor.offsetTop + (reason ? anchor.offsetHeight : 0)}px`, zIndex: getComputedStyle(this.video).zIndex,
+        top: `${anchor.offsetTop + (picture.status ? anchor.offsetHeight : 0)}px`, zIndex: getComputedStyle(this.video).zIndex,
         background: '#1c1c1f', color: '#f5f5f7', font: '16px "Segoe UI", sans-serif', padding: '4px 8px'});
       anchor.after(note);
       setTimeout(() => note.remove(), 2000);
@@ -513,6 +508,7 @@
       for (const e of SOURCE) this.video.removeEventListener(e, this.onSource);
       this.video.removeEventListener('ratechange', this.onRate);
       this.observer?.disconnect();
+      this.viewport.disconnect();
       this.chain?.destroy();
       this.chain = null;
       this.canvas?.remove();
@@ -522,9 +518,10 @@
       const stages = {};
       for (const s of L.wanted(settings))
         stages[s] = reason ? L.OFF[reason] : this.waiting ? 'Waiting for the video…' : L.verdictText(this.verdicts[s], compare);
+      const status = reason ? L.OFF[reason] : this.ready && !this.chain && !this.building ? Object.values(stages)[0] : null;
       const ms = this.interval();
       return {width: this.info?.width ?? this.video.videoWidth, height: this.info?.height ?? this.video.videoHeight,
-        fps: ms ? Math.round(10000 / ms) / 10 : null, status: reason ? L.OFF[reason] : null, stages,
+        fps: ms ? Math.round(10000 / ms) / 10 : null, status: status || null, stages,
         compare, canCompare: this.canCompare, running: this.showing ? this.running : [], frames: this.drawn || 0};
     }
   }
@@ -562,7 +559,15 @@
     globalThis.LuxAcrisProcessing.last = out;
     return out;
   }
-  globalThis.LuxAcrisProcessing = {report, last: null, toggleCompare: () => session?.toggleCompare()};
+  function setCompare(original) {
+    if (original === compare || (original && !session?.canCompare)) return;
+    compare = original;
+    session?.notice?.remove();
+    if (original) session.hide();
+    else session?.draw();
+    return report();
+  }
+  globalThis.LuxAcrisProcessing = {report, last: null, setCompare, toggleCompare: () => setCompare(!compare)};
 
   globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
     if (area !== 'local' || stopped) return;
@@ -572,28 +577,46 @@
       const before = JSON.stringify(settings);
       settings = L.settings(changes.sites.newValue, origin);
       if (JSON.stringify(settings) !== before) {
-        compare = false; // Show the picture choice the viewer just made.
-        if (!settings.on) { session?.stop(); session = null; return report(); }
+        if (!settings.on) { compare = false; session?.stop(); session = null; return report(); }
         if (session) session.start(); else refresh();
         return;
       }
     }
     if (changes.gates && !Object.keys(gates).length) session?.start();
   });
-  addEventListener('keydown', event => {
-    if (!session?.canCompare || !event.isTrusted || event.isComposing ||
-        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  function ownsCompareKey(event) {
+    if (!session?.canCompare || !session.onScreen || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     const key = event.key;
-    if (key.toLowerCase() !== 'b' && !(key.length === 1 && key.charCodeAt(0) > 127 && event.code === 'KeyB')) return;
-    const origin = event.composedPath()[0];
-    if (origin?.isContentEditable || origin?.closest?.('input,textarea,select,[role=textbox],[contenteditable]:not([contenteditable=false])')) return;
+    if (key.toLowerCase() !== 'b' && !(key.length === 1 && key.charCodeAt(0) > 127 && event.code === 'KeyB')) return false;
+    const video = session.video, player = video.parentElement;
+    const path = event.composedPath(), target = path[0];
+    if (target !== document.body && target !== video && (player === document.body || !path.includes(player))) return false;
+    if (!(target instanceof HTMLElement) || target.isContentEditable ||
+        path.some(el => el.matches?.('textarea,select,[role=textbox],[role=searchbox],[role=combobox]'))) return false;
+    if (target instanceof HTMLInputElement &&
+        !['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'].includes(target.type)) return false;
+    if (chrome.dom?.openOrClosedShadowRoot(target)?.mode === 'closed') return false;
+    return video.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
+  }
+  let handledKey = null;
+  function compareKey(event) {
+    if (!event.isTrusted) return;
+    const code = event.code || event.key;
+    if (event.type === 'keydown' && !event.repeat) {
+      if (!ownsCompareKey(event)) return;
+      handledKey = code;
+      session.announcePicture(setCompare(!compare).video);
+    } else {
+      if (code !== handledKey) return;
+      if (event.type === 'keyup') handledKey = null;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!event.repeat) {
-      session.toggleCompare();
-      session.announcePicture();
-    }
-  }, true);
+  }
+  addEventListener('keydown', compareKey, true);
+  addEventListener('keyup', compareKey, true);
+  addEventListener('blur', () => { handledKey = null; });
   document.addEventListener('fullscreenchange', () => session?.schedule());
   for (const e of ['scroll', 'resize']) addEventListener(e, () => session?.schedule(), {capture: true, passive: true});
   document.addEventListener('play', refresh, true);

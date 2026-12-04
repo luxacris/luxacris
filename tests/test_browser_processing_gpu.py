@@ -129,9 +129,9 @@ def test_compare_key_belongs_to_the_focused_processed_document_outside_typing(br
         page.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'b', bubbles:true}))")
         assert page.evaluate('pageKeys') == ['b'] * 5 + ['v', 'b']
         assert not report(page)['video']['compare']
-        press(page, 'и', 'KeyB')  # a non-Latin layout's physical shortcut
+        page.call('Input.dispatchKeyEvent', type='rawKeyDown', key='и', code='KeyB')
         assert report(page)['video']['compare']
-        press(page, autoRepeat=True)
+        press(page, 'и', 'KeyB', autoRepeat=True)
         assert report(page)['video']['compare']
         assert len(page.evaluate('pageKeys')) == 7
 
@@ -148,6 +148,89 @@ def test_compare_key_belongs_to_the_focused_processed_document_outside_typing(br
         press(page)
         assert len(page.evaluate('pageKeys')) == 8
         assert not report(page)['video']['compare']
+
+
+def test_compare_key_owns_the_press_and_release_on_visible_player_controls(browser):
+    with open_page(browser, {'on': True, 'brightness': 10}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'])
+        page.evaluate("""window.keys = [];
+            for (const type of ['keydown', 'keyup']) document.addEventListener(type, () => keys.push(type));
+            const controls = document.querySelector('#box').appendChild(document.createElement('div'));
+            controls.innerHTML = '<input type=range><input type=checkbox><input type=radio><button>Play</button>';
+            const outside = document.body.appendChild(document.createElement('button'));""")
+        for index in range(4):
+            page.evaluate(f'controls.children[{index}].focus()')
+            page.call('Input.dispatchKeyEvent', type='rawKeyDown', key='b', code='KeyB')
+            page.evaluate('outside.focus()')
+            page.call('Input.dispatchKeyEvent', type='keyUp', key='b', code='KeyB')
+            assert page.evaluate('keys') == []
+            assert report(page)['video']['compare'] is (index % 2 == 0)
+        press(page)
+        assert page.evaluate('keys') == ['keydown', 'keyup']
+        page.evaluate("""outside.blur(); document.body.style.height = '300vh'; scrollTo(0, innerHeight * 2);
+            new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))""")
+        assert page.evaluate('v.getBoundingClientRect().bottom < 0')
+        press(page)
+        assert page.evaluate('keys') == ['keydown', 'keyup'] * 2
+        assert not report(page)['video']['compare']
+
+
+def test_compare_leaves_player_editors_and_composition_their_letter(browser):
+    with open_page(browser, {'on': True, 'brightness': 10}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'])
+        page.evaluate("""const fields = document.querySelector('#box').appendChild(document.createElement('div'));
+            fields.innerHTML = '<input><textarea></textarea><select></select><div contenteditable></div>'
+                + '<div tabindex=0 role=textbox></div><div tabindex=0 role=searchbox></div>'
+                + '<div tabindex=0 role=combobox></div><div id=host></div>';
+            const host = fields.lastElementChild, closed = host.attachShadow({mode:'closed'});
+            const editor = closed.appendChild(document.createElement('input'));
+            // This page supplies the extension APIs. The browser does the actual key retargeting.
+            chrome.dom = {openOrClosedShadowRoot: el => el === host ? closed : el.shadowRoot};
+            window.keys = [];
+            for (const type of ['keydown', 'keyup']) document.addEventListener(type, () => keys.push(type));""")
+        for index in range(8):
+            page.evaluate(f"(fields.children[{index}] === host ? editor : fields.children[{index}]).focus()")
+            page.call('Input.dispatchKeyEvent', type='keyDown', key='b', text='b', code='KeyB')
+            page.call('Input.dispatchKeyEvent', type='keyUp', key='b', code='KeyB')
+            assert not report(page)['video']['compare'], index
+            assert page.evaluate('keys') == ['keydown', 'keyup'] * (index + 1)
+        assert page.evaluate('editor.value') == 'b'
+        # Supply the composing flag on a browser-delivered key independently of text-field focus.
+        page.evaluate("editor.blur(); Object.defineProperty(KeyboardEvent.prototype, 'isComposing', {get: () => true}); true")
+        press(page)
+        assert page.evaluate('keys') == ['keydown', 'keyup'] * 9
+        assert not report(page)['video']['compare']
+
+
+def test_compare_return_during_timing_names_the_view_it_selected(browser):
+    with open_page(browser, {'on': True, 'brightness': 10}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'])
+        press(page)
+        page.evaluate("""const time = LuxAcrisChain.time;
+            LuxAcrisChain.time = async (...args) => {
+              await new Promise(resolve => window.finishTiming = resolve);
+              return time(...args);
+            };
+            store.gates = {}; listeners.forEach(f => f({gates:{newValue:{}}}, 'local'));
+            until(() => !!window.finishTiming)""")
+        press(page)
+        assert not report(page)['video']['compare']
+        assert page.evaluate("document.querySelector('.luxacris-compare-notice')?.innerText") == 'Processed'
+        page.evaluate('finishTiming()')
+        wait(page, lambda r: r['video']['running'])
+
+
+def test_compare_return_reports_why_the_chosen_stage_stayed_off(browser):
+    with open_page(browser, {'on': True, 'double': 'on'}, box='1280x720') as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['double'])
+        press(page)
+        page.evaluate("document.querySelector('#box').style.cssText = 'width:640px;height:360px'")
+        stage = wait(page, lambda r: 'runs when the video is shown larger' in r['video']['stages']['double'])
+        press(page)
+        picture = report(page)['video']
+        assert not picture['compare']
+        assert picture['status'] == stage['video']['stages']['double']
+        assert page.evaluate("document.querySelector('.luxacris-compare-notice')?.innerText") == picture['status']
 
 
 def test_compare_key_briefly_shows_the_picture_in_effect(browser):

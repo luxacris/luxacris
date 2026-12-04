@@ -1072,14 +1072,18 @@ page's own video. Turn Compare off to bring back the processed picture, even
 while paused. Your choices, GPU timings and site access stay in place. Rows
 that would run keep their chosen values and say **Held while Compare original
 is on**. Compare stays on for the next video on the same page. Changing a
-picture setting shows its result. Leaving the page or turning off **Picture
-processing** also ends Compare. Other tabs keep their own picture.
+picture setting or turning Compare off in the popup shows the result for that
+site's players in this tab. Other tabs keep their own view. Leaving the page
+ends its comparison. Turning off **Picture processing** ends it across the site.
 
-Press **B** to switch between **Original** and **Processed**. The word appears
-briefly by the video. For an embedded video, click inside its player first so
-it receives the key. B still types in text fields. If the site has its own B
-shortcut or the player does not have keyboard focus, use **Compare original**
-in the popup. For a player from another site, select its site there.
+Press **B** while the video is in view. **Original** or **Processed** appears
+briefly by the video. If processing stays off, the message says why. B works
+when the page itself has keyboard focus or when focus is on the video or a
+control grouped directly with it, such as a seek bar. For an embedded player,
+click the video first. While the player handles B, the site's B shortcut is
+inactive. Text fields, lists and controls the extension cannot identify keep
+the key. If the video is out of view or focus is elsewhere, use **Compare
+original** in the popup. For a player from another site, select its site there.
 
 Under each row the popup says whether it is on. The first time a stage is
 used at a video size, the extension times it on your graphics card. A stage

@@ -138,12 +138,25 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
       return worker('processing-off', v.site);
     });
   });
+  function endCompare(site) {
+    return chrome.scripting.executeScript({target: {tabId: tab.id, allFrames: true}, args: [site],
+      func: selected => { if (location.origin === selected) globalThis.LuxAcrisProcessing?.setCompare(false); }
+    }).catch(() => {});
+  }
   $('compare').addEventListener('click', () => {
     chosen = true;
-    chrome.scripting.executeScript({target: {tabId: tab.id, documentIds: [view.documentId]},
-      func: () => globalThis.LuxAcrisProcessing?.toggleCompare()}).catch(() => {}).then(poll);
+    const action = $('compare').getAttribute('aria-checked') === 'true' ? endCompare(view.site) :
+      chrome.scripting.executeScript({target: {tabId: tab.id, documentIds: [view.documentId]},
+        func: () => globalThis.LuxAcrisProcessing?.setCompare(true)}).catch(() => {});
+    action.then(poll);
   });
-  const change = values => { chosen = true; S.set(view.site, values).then(poll); };
+  const change = async values => {
+    chosen = true;
+    const site = view.site;
+    await S.set(site, values);
+    await endCompare(site);
+    poll();
+  };
   for (const stage of L.STAGES) $(stage).addEventListener('change', () => change({[stage]: $(stage).value}));
   for (const key of ['brightness', 'contrast', 'saturation'])
     $(key).addEventListener('change', () => change({[key]: Number($(key).value)}));

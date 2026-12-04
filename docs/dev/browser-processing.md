@@ -75,10 +75,16 @@ one it no longer finds reads `No frame of this site is on this page now.`
 **Compare original** acts on the video shown in the popup. Within the selected site, or across
 sites for the initial view, a video in Compare comes first, then one with a visible processed
 picture, then a video whose status explains why processing is off. Within each group the
-largest source picture comes first, with frame ID breaking ties. A click goes to the displayed
-document ID in the extension's isolated world. Bare B goes directly to the focused document.
-Both use the session's `canCompare` value. While it is false the page keeps the key. Editable
-fields, modified keys and composition keep their input. A held key switches the view once.
+largest source picture comes first, with frame ID breaking ties. The popup starts Compare in
+the displayed document. Turning it off or choosing a picture setting ends Compare in all
+reachable documents of the selected origin in this tab. These actions run in the isolated world.
+
+Bare B needs an eligible picture in view and focus on the document body, video or a control in
+the video's immediate container. If the video is a direct child of the body, other page controls
+keep B. Text-taking inputs, textareas, selects, editable content, text roles and closed shadow
+hosts keep B, as do modified keys and composition. The player consumes the press, repeats and
+release together. The cue names the selected view while the chain rebuilds. When the video or
+all chosen stages are off, the cue uses the same reason as the popup.
 
 A plugin's script is injected only when a video in that frame needs it: the content script
 sends `processing-stage`, and the service worker injects `processing/<plugin>.js` into that tab
@@ -156,8 +162,9 @@ that puts a container in full screen keeps the canvas, since it sits next to the
 it.
 
 Compare belongs to the document. Its next video inherits the view, including when the page
-replaces the video element. A change to this site's picture settings or leaving the page
-ends Compare. Turning Compare on hides the canvas at once.
+replaces the video element. Shared site settings apply to every tab, while a popup picture
+choice ends Compare in its own tab. Leaving the page ends its comparison. Turning the site
+off clears Compare in all its documents. Turning Compare on hides the canvas at once.
 Frame and layout checks continue, but the session skips the GPU draw. Turning it off draws
 the current frame with the measured chain, including while paused. The report lists the
 stages reaching the visible canvas. While comparing, an otherwise active stage reports
