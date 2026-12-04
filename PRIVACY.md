@@ -17,7 +17,7 @@ The players use the network only for four things:
    Acris and tell you when a newer one is out. They download and install nothing. A switch turns it
    off.
 
-This page describes version 1.0.0. The details follow.
+This page describes version 1.0.1. The details follow.
 
 ## When the network is used
 
@@ -31,7 +31,7 @@ This page describes version 1.0.0. The details follow.
 | **Download Deno…** | When you choose it: in the local player on the same page; in **Browser setup** while no Deno is found | GitHub (Deno's official releases) | A request for the Deno release this version of the player names |
 | **Update Deno** | When you choose it, in the local player only, after an update of the player names a newer Deno | GitHub, as above | As above |
 | **Keep the downloaded yt-dlp and Deno up to date** | Both installed players: once a week for the yt-dlp the player downloaded, and half a minute after a start once an update of the player names a newer Deno, for the Deno the player downloaded. On by default; the switch is under **Browser setup ▸ More options** (in the local player, **Use updates** on the yt-dlp page is the same setting) | GitHub, as above | As above |
-| **Tell me about new versions** | Both installed players: at most once a day, half a minute after one starts, or when you turn the switch on in the local player. On by default; the switch is in the local player under **Video ▸ New versions** and under **Browser setup ▸ More options** (one setting for both players) | GitHub (the API of the Lux Acris repository, `api.github.com`) | A request for the latest release, with your IP address and a user agent that names the player's version (`LuxAcris/1.0.0`). No identifier, no settings and nothing about your PC. **Download** on the notice opens the release page in your browser |
+| **Tell me about new versions** | Both installed players: at most once a day, half a minute after one starts, or when you turn the switch on in the local player. On by default; the switch is in the local player under **Video ▸ New versions** and under **Browser setup ▸ More options** (one setting for both players) | GitHub (the API of the Lux Acris repository, `api.github.com`) | A request for the latest release, with your IP address and a user agent that names the player's version (`LuxAcris/1.0.1`). No identifier, no settings and nothing about your PC. **Download** on the notice opens the release page in your browser |
 
 The downloads of yt-dlp and Deno send the user agent `LuxAcris-component-updater`, with no version,
 no identifier and nothing about your PC. Downloads are used only when they match the checksums their

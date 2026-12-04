@@ -189,9 +189,9 @@ two source zips' entries are stored (the sources are compressed archives already
 give the same bytes.
 `tests/test_build_release.py` builds a release twice and compares the files.
 
-## Not in 1.0.0
+## Not released
 
-**Deband for ReShade** is not in the 1.0.0 release, and `build_release.py` leaves it out (`LEFT_OUT`,
+**Deband for ReShade** is in no release, and `build_release.py` leaves it out (`LEFT_OUT`,
 which `tests/test_build_release.py` holds the CHANGELOG entry to while it is listed):
 `scripts/build_reshade_addon.py` builds it, but it has not been tried in a real game. Its source is
 this repository; its package holds only compiled shaders ([plugins/deband-games.md](../plugins/deband-games.md#licence)).
