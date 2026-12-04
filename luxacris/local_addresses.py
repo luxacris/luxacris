@@ -409,7 +409,6 @@ class StreamsFeature(Feature):
         self.refused = ''
         self.recent_on, self.recent = False, []
         self._reset()
-        self.playlist = []            # mpv's playlist property
         self.cache_duration = 0.0
         self.failures = {}            # entry id -> why it could not open
         self.page_url = ''            # the page whose playlist mpv expanded
@@ -421,6 +420,7 @@ class StreamsFeature(Feature):
         self.stream_url = ''
         self.manifest_error = ''
         self.plain = False            # the address is a plain .m3u list, not HLS (manifests.PlainList)
+        self.playlist = []            # mpv's playlist, including entries just inserted by a redirect
         self.asked_index = None       # the entry of a page's playlist last asked for (play_entry)
         self.order = None             # with Shuffle: the page's entries in play order (indices), made for
         self._order_for = None        # these entries and this turn of Shuffle (play_order)
@@ -940,12 +940,12 @@ class StreamsFeature(Feature):
             menu.addAction('Go to live', self.go_live)
 
     # -- a page's playlist
-    def page_entries(self):
-        """mpv's playlist while it is a page's (entries mpv expanded from the open address), else []."""
+    def page_entries(self, *, pending=False):
+        """The page's playlist. The play order can use inserted ids while the rows wait for their addresses."""
         if not self.window.stream_url or len(self.playlist) < 2:
             return []
         expanded = getattr(self.backend, 'expanded', set())
-        if not all(entry.get('id') in expanded for entry in self.playlist):
+        if not all(entry.get('id') in expanded and (pending or 'filename' in entry) for entry in self.playlist):
             return []
         return [PageEntry(i, entry.get('id'), str(entry.get('filename', '')), str(entry.get('title') or ''))
                 for i, entry in enumerate(self.playlist)]
@@ -995,41 +995,35 @@ class StreamsFeature(Feature):
         return self.backend.command('playlist-play-index', entry.index)
 
     def after_failure(self, message):
-        """An entry of a page's playlist failed (``message``, its end-file): (its index, the entry that opens next in
-        play order), never round, so a page whose entries all fail ends; None when it was the last."""
-        entries = self.page_entries()
+        """Whether playback continues and the entry the window must ask mpv to open, if any."""
+        entries = self.page_entries(pending=True)
         failed = message.get('playlist_entry_id')
         at = next((entry.index for entry in entries if entry.id == failed), None)
         if at is None:
-            return None
+            return False, None
+        if self.asked_index is not None and self.asked_index != at:
+            return True, None                       # another entry was already asked for
         order = self.play_order(entries, at)
         place = order.index(at) + 1
-        return (at, entries[order[place]]) if place < len(order) else None
+        if place == len(order):
+            return False, None                      # a failure never wraps
+        following = entries[order[place]]
+        return True, None if following.index == at + 1 else following
 
     def entry_goes_on(self, message):
-        """An entry of a page's playlist failed and another opens next, in play order or asked for since (Next,
-        Previous or a row chosen while the failure was on its way): True (the window stays)."""
-        if self.after_failure(message) is not None:
-            return True
-        failed = message.get('playlist_entry_id')
-        at = next((entry.index for entry in self.page_entries() if entry.id == failed), None)
-        return at is not None and self.asked_index is not None and self.asked_index != at
+        """The window stays on the video when another entry follows the failure."""
+        return self.after_failure(message)[0]
 
     def open_after_failure(self, message):
-        """After a failed entry: mpv opens the next entry on the page itself; the next in a shuffled order, when
-        that is another, is asked for, unless another entry was asked for since (Next, Previous or a row chosen
-        while the failure was on its way)."""
-        found = self.after_failure(message)
-        if found is None or found[1].index == found[0] + 1:
-            return
-        if self.asked_index is not None and self.asked_index != found[0]:
-            return
-        self.play_entry(found[1])
+        """mpv opens the next index itself. Ask for a shuffled successor when needed."""
+        _, entry = self.after_failure(message)
+        if entry is not None:
+            self.play_entry(entry)
 
     def end_after_failure(self, message):
         """A failed entry ends the address (the last in play order): mpv, which opens the page's next entry
         itself, is stopped when the page has one (with Shuffle, an entry the order has played)."""
-        entries = self.page_entries()
+        entries = self.page_entries(pending=True)
         failed = message.get('playlist_entry_id')
         at = next((entry.index for entry in entries if entry.id == failed), None)
         if at is not None and at + 1 < len(entries):
@@ -1064,15 +1058,18 @@ class StreamsFeature(Feature):
         return reveal
 
     # -- events
+    def _set_playlist(self, rows):
+        self.playlist = rows
+        update = getattr(self.window, '_update_neighbor_buttons', None)
+        if update is not None:
+            update()
+
     def property(self, name, data):
         if name == 'playlist':
-            self.playlist = data if isinstance(data, list) else []
             # mpv's playlist says where it is: the entry asked for, another (it went elsewhere), or
             # still the old one (playlist-play-index failed); its own current counts from now on.
             self.asked_index = None
-            update = getattr(self.window, '_update_neighbor_buttons', None)
-            if update is not None:
-                update()
+            self._set_playlist(data if isinstance(data, list) else [])
         elif name == 'demuxer-cache-duration':
             self.cache_duration = data if isinstance(data, (int, float)) else 0.0
         elif name == PAGE_TITLE:
@@ -1110,21 +1107,34 @@ class StreamsFeature(Feature):
                 # mpv opens an entry of the page's playlist itself: the window shows it opening, and
                 # keeps it at its end (keep-open=always), so Up next counts down to the next one.
                 self.window.loading, self.window.loaded = True, False
+                queue = queue_of(self.window)
+                if queue is not None and queue.shuffle:
+                    entries = self.page_entries(pending=True)
+                    at = next((item.index for item in entries if item.id == entry), None)
+                    if at is not None:
+                        self.play_order(entries, at)
                 again, self.requality_entry = entry == self.requality_entry, None
                 self.window.status.setText('Changing quality…' if again else 'Opening video…')
                 backend.set('file-local-options/keep-open', 'always')
                 self.page_url = self.page_url or self.window.stream_url
         elif event == 'end-file' and message.get('reason') == 'redirect':
-            self._expanded()
+            self._expanded(message)
         elif event == 'file-loaded':
             if self.recent_pending:
                 url, self.recent_pending = self.recent_pending, ''
                 expanded = backend.current_entry in getattr(backend, 'expanded', set())
                 self.remember(url, '' if expanded else self.window.stream_title)
 
-    def _expanded(self):
-        """mpv replaced the address by its entries (a page's playlist, a plain .m3u list): what the
-        manifest said was the address's, not theirs (file_closed is not called here)."""
+    def _expanded(self, message):
+        """Replace the redirected row in place until mpv gives the playlist with its names and addresses."""
+        inserted = [{'id': entry} for entry in message.get('inserted_ids', ())]
+        if inserted:
+            parent = message.get('playlist_entry_id')
+            ids = [row.get('id') for row in self.playlist]
+            if parent in ids:
+                at = ids.index(parent)
+                inserted = self.playlist[:at] + inserted + self.playlist[at + 1:]
+            self._set_playlist(inserted)
         was_live, had_offset = self.live, self.sub_offset
         self.live, self.page_live, self.follow, self.sub_offset = False, False, None, None
         self._page_forget()
