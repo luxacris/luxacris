@@ -215,7 +215,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     img.alt='';img.className=className;return img;
   }
   let subtitleSignature='',chapterSignature='',menuChapterSignature='',qualitySignature='',pageSignature='';
-  let signinError='';  // why the sign-in switch could not turn on, shown on the Quality page
+  const qualityState=state=>JSON.stringify([state?.qualities,state?.signedIn,state?.signinIssue,
+    state?.loaded,state?.loading,state?.error,getState().active,getState().signinPending]);
   const labels = {chapters:'Chapters',post:'Post-processing',speed:'Playback speed',quality:'Quality',subtitle:'Subtitles/CC',
     subtitleMore:'More languages',mode:'Playback location',display:'HDR output'};
   const parents = {subtitleMore:'subtitle'};
@@ -303,7 +304,6 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
         // (that one is the host's delay after every step).
         if(!delaysInFlight) live.subtitleDelay=response.subtitleDelay;
       }
-      if(type==='signin') signinError=response?.ok===false ? response.error || '' : '';
       if(menu.hidden || revision!==menuRevision) return;
       show(next,!!response?.pages?.[next]);
       if(name) [...menu.querySelectorAll('button')].find(b=>b.querySelector('.luxacris-name')?.textContent===name)?.focus({preventScroll:true});
@@ -492,7 +492,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     menu.replaceChildren();
     const {active,state,busy} = getState();
     subtitleSignature=JSON.stringify([state?.subtitleMenu,modelPage('sub_delay')?.value]);
-    qualitySignature=JSON.stringify(state?.qualities);
+    qualitySignature=qualityState(state);
     menuChapterSignature=JSON.stringify(state?.chapters);
     waitingForLoad = active && (!state?.loaded || state?.loading);
     if (page === 'main') {
@@ -518,6 +518,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
           menu.appendChild(option);
         }
       } else if (!active) {
+        if(page==='quality' && state?.error) menu.appendChild(pageNote(state.error));
         menu.appendChild(row('Play in the desktop player to use GPU settings','',async()=>{
           const revision=menuRevision;
           await connect(true);
@@ -561,13 +562,6 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
           option.setAttribute('aria-checked',String(state[key]===v));
           menu.appendChild(option);
         }
-        if(page==='quality') {
-          // Opt-in: yt-dlp then requests the streams this account may play.
-          const signin=toggleRow('Use my browser sign-in','',!!state.signedIn,apply('signin',!state.signedIn,'quality'));
-          signin.firstChild.title='Shares this browser\u2019s YouTube sign-in with the desktop player on this PC, for the streams your account may play. It is deleted when you turn this off or the player closes, failing that at its next start.';
-          menu.appendChild(signin);
-          if(signinError) menu.appendChild(section(signinError));
-        }
         if(page==='subtitle' && state.subtitleMenu?.more?.length)
           menu.appendChild(row('More languages',String(state.subtitleMenu.more.length),()=>show('subtitleMore'),null,false,true));
         const delay=page==='subtitle' ? modelPage('sub_delay') : null;
@@ -575,6 +569,17 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
           const line=row(delay.title,delay.value,()=>show('sub_delay'),'delay',false,true);
           line.dataset.row=delay.title;menu.appendChild(line);
         }
+      }
+      if(page==='quality' && active && state) {
+        const pending=getState().signinPending,issue=state?.signinIssue;
+        const signin=toggleRow('Use my browser sign-in',pending ? 'Waiting…' : issue?.value,!!state?.signedIn,
+          ()=>control('signin',!state?.signedIn),null,!!issue?.disabled);
+        const button=signin.firstChild;
+        button.title=pending ? 'Waiting for the desktop player.' : issue?.tip ||
+          'Shares this browser\u2019s YouTube sign-in with the desktop player on this PC, for the streams your account may play. Turning this off tells the player to stop using and delete its sign-in file.';
+        button.setAttribute('aria-busy',String(pending));
+        if(pending) button.setAttribute('aria-disabled','true');
+        menu.appendChild(signin);
       }
     }
     menu.hidden = false;
@@ -950,14 +955,13 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control}
     toggle.setAttribute('aria-checked',String(active));toggle.disabled=switching;
     toggle.setAttribute('aria-busy',String(switching));
     toggle.title = switching?'Switching playback…':active?'Playing in the desktop player · switch off to return to YouTube':'Play in the desktop player · GPU processing';
-    if(!menu.hidden && waitingForLoad && current()) show(page);
+    if(!menu.hidden && page!=='quality' && waitingForLoad && current()) show(page);
     if(!menu.hidden && ['subtitle','subtitleMore'].includes(page) && current() &&
        subtitleSignature!==JSON.stringify([state?.subtitleMenu,modelPage('sub_delay')?.value])) show(page);
-    // Sign-in reloads the stream; its quality list arrives afterwards.
-    if(!menu.hidden && page==='quality' && current() && qualitySignature!==JSON.stringify(state?.qualities)) show(page);
+    const qualityChanged=!menu.hidden && page==='quality' && qualitySignature!==qualityState(state);
     // What runs changed (an Auto pick, a resize, a fallback): re-render the open page, keeping focus.
     const model=!menu.hidden && current() ? modelPage(page) : null;
-    if(model && JSON.stringify(model)!==pageSignature && !menu.querySelector('.luxacris-step-range[data-held]')) {
+    if(qualityChanged || (model && JSON.stringify(model)!==pageSignature && !menu.querySelector('.luxacris-step-range[data-held]'))) {
       const active=menu.contains(document.activeElement) ? document.activeElement : null;
       const focused=active?.querySelector('.luxacris-name')?.textContent;
       const slider=active?.matches('.luxacris-step-range') ? active.closest('[data-row]')?.dataset.row : null;

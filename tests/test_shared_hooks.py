@@ -614,6 +614,28 @@ def test_a_failing_step_of_closing_still_quits_mpv_and_removes_the_sign_in_file(
         window.close()
 
 
+@pytest.mark.parametrize("address,loaded,extracted,reloads", [
+    ("https://example.test/stream.m3u8", True, False, False),
+    ("https://example.test/watch", True, None, True),  # extraction reply still in flight
+    ("film.mkv", True, True, False),
+    ("https://example.test/watch", False, True, False),
+])
+def test_signin_off_reloads_only_an_affected_source(tmp_path, monkeypatch, address, loaded, extracted, reloads):
+    window, _ = make_window(tmp_path, monkeypatch)
+    try:
+        window.source, window.loaded = address, loaded
+        window.backend.ytdl_extracted = extracted
+        path = window.signin_file = tmp_path / "signin.txt"
+        path.write_text("made-up")
+        opened = []
+        monkeypatch.setattr(window, "open_source", lambda **kwargs: opened.append(window.url.text()))
+        window.set_signin(None, reload=True)
+        assert window.signin_file is None and not path.exists()
+        assert opened == ([address] if reloads else [])
+    finally:
+        window.close()
+
+
 def test_a_reopen_of_the_playing_video_says_why(tmp_path, monkeypatch):
     """The player reopens the playing stream for another quality, a sign-in change or a renderer
     restart: the status names that reason, not always a resolution change."""
@@ -621,7 +643,10 @@ def test_a_reopen_of_the_playing_video_says_why(tmp_path, monkeypatch):
     try:
         monkeypatch.setattr(MpvBackend, 'connected', property(lambda self: True))
         window.source, window.loaded = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', True
-        window.set_signin({}, reload=True)
+        window.backend.ytdl_extracted = True
+        window.signin_file = tmp_path / "signin.txt"
+        window.signin_file.write_text("made-up")
+        window.set_signin(None, reload=True)
         assert window.status.text() == 'Reloading without your sign-in…'
         assert any(c[0] == 'loadfile' for c in calls)
         window._quality_changed()

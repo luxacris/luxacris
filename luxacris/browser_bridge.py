@@ -87,6 +87,7 @@ class BrowserBridge(QObject):
         self.listening = not self.refusal
         window.backend.error.connect(self._error)
         self.last_error = ""
+        self.signin_error = None
         self.pending_open = None
         self.opening = None
         # Random start: a restarted player must not reuse a revision number an
@@ -195,17 +196,19 @@ class BrowserBridge(QObject):
 
     MENU = ("menu", "keys")
 
+    def _source_video(self):
+        try:
+            return youtube_id(self.window.source)
+        except ValueError:
+            return None
+
     def state(self, known_revision=None, known_menu=None):
         """Full player status. `known_revision` is the metaRevision whose heavy
         metadata (HEAVY fields) the caller already holds; if still current,
         those fields are omitted from the reply. `known_menu` is the same for the
         menu pages and keys (MENU fields, menuRevision)."""
         w = self.window
-        try:
-            video = youtube_id(w.source)
-        except ValueError:
-            video = None
-        state = {"ok": True, "protocol": PROTOCOL, "video": video, "loaded": w.loaded, "loading": w.loading or bool(self.pending_open),
+        state = {"ok": True, "protocol": PROTOCOL, "video": self._source_video(), "loaded": w.loaded, "loading": w.loading or bool(self.pending_open),
                 "position": w.position, "duration": w.duration, "paused": w.paused,
                 "speed": w.speed.value(), "error": self.last_error or self.overlay.error,
                 "mode": self.overlay.mode, "overlayVisible": self.overlay.visible,
@@ -217,6 +220,7 @@ class BrowserBridge(QObject):
                 "compare": w.compare.isChecked(), "fullscreen": w.isFullScreen(),
                 "quality": w.quality.currentData(), "qualities": w.quality_choices(),
                 "videoHeight": w.playing_height(), "signedIn": w.signin_file is not None,
+                "signinError": self.signin_error,
                 "subtitle": w.subtitles.currentData(),
                 "volume": w.volume.value(), "muted": w.mute.isChecked(),
                 "storyboard": None, "chapters": [],
@@ -308,10 +312,7 @@ class BrowserBridge(QObject):
     def overlay_state(self):
         """Compact reply for the ~5 Hz geometry heartbeat; the page ignores it
         except for errors, so the full status (up to 64 KiB) is not rebuilt."""
-        try:
-            video = youtube_id(self.window.source)
-        except ValueError:
-            video = None
+        video = self._source_video()
         if self.opening and (self.window.loading or self.pending_open):
             video = self.opening["video"]
         return {"ok": True, "protocol": PROTOCOL, "video": video, "mode": self.overlay.mode,
@@ -341,6 +342,7 @@ class BrowserBridge(QObject):
             self._journal(f"browser open at {message['position']:.1f} s, "
                           f"{message['mode']}, {'paused' if message['paused'] else 'playing'}")
             self.last_error = ""
+            self.signin_error = self.window.set_signin(message.pop("cookies"))
             self.opening = message
             self.window.forget_resume()
             self._sound(message)
@@ -356,9 +358,11 @@ class BrowserBridge(QObject):
             else:
                 self._open(message)
         elif action == "release":
-            state = self.state()
-            if message["video"] != state["video"]:
+            if message["video"] != self.overlay_state()["video"]:
                 raise ValueError("This browser video is no longer playing in the desktop player.")
+            if self.pending_open:
+                self.signin_error = self.window.set_signin(None)
+            state = self.state()
             self._journal(f"browser release at {state['position']:.1f} s")
             self.pending_open = None
             self.opening = None
@@ -385,6 +389,10 @@ class BrowserBridge(QObject):
                 self.overlay.attach()
             else:
                 self.overlay.detach()
+        elif action == "signin":
+            if message["value"] is not None and message["video"] != self._source_video():
+                raise ValueError("This browser video is no longer playing in the desktop player.")
+            self.signin_error = self.window.set_signin(message["value"], reload=not self.pending_open)
         elif action != "status":
             if message["video"] != self.overlay_state()["video"] or not self.window.loaded:
                 raise ValueError("This browser video is no longer playing in the desktop player.")
@@ -417,8 +425,6 @@ class BrowserBridge(QObject):
                 if message["value"] == "start_over":     # the page clock waits for the frame at 0
                     self.seeking = (0.0, time.monotonic(), False)
                 self.window.key_callback(message["value"], None)()
-            elif action == "signin":
-                self.window.set_signin(message["value"], reload=True)
             elif action in ("quality", "subtitle"):
                 w = self.window
                 combo = {"quality": w.quality, "subtitle": w.subtitles}[action]
@@ -466,8 +472,6 @@ class BrowserBridge(QObject):
         w = self.window
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
-        # Every browser open states the sign-in choice; turning it off drops the cookies.
-        w.set_signin(message.get("cookies"))
         w.open_source(start_position=message["position"], start_paused=message["paused"])
         if self.overlay.mode == 'attached':
             return

@@ -144,6 +144,116 @@ def test_no_subtitles_is_said_only_of_a_loaded_video(bridge):
     assert NO_SUBTITLES not in rows()
 
 
+def test_signin_write_failure_reaches_the_page_with_the_switch_off(bridge, monkeypatch):
+    from luxacris import signin
+    from test_signin import ACCOUNT
+
+    def denied(cookies):
+        raise PermissionError(13, "Access denied", "test-cookie-file")
+
+    bridge.window.loaded = True
+    warnings = []
+    monkeypatch.setattr(bridge.window.message_banner, "show_message", warnings.append)
+    monkeypatch.setattr(bridge.window, "open_source", lambda **kwargs: pytest.fail("unchanged sign-in reloaded"))
+    monkeypatch.setattr(signin, "write", denied)
+    reply = bridge.handle({"action": "signin", "video": "aqz-KE-bpKQ", "value": ACCOUNT})
+    assert reply["ok"] and not reply["signedIn"] and not reply["error"]
+    assert reply["signinError"] == "Your sign-in is not used: its file could not be written (Access denied)"
+    status = bridge.handle({"action": "status"})
+    assert status["ok"] and not status["signedIn"] and not status["error"]
+    assert warnings == [reply["signinError"]] == [status["signinError"]]
+
+
+def test_signin_reply_and_status_follow_the_cookie_file(bridge, monkeypatch, tmp_path):
+    from luxacris import signin
+    from test_signin import ACCOUNT
+
+    monkeypatch.setattr(bridge.window, "show", lambda: None)
+    reloads = []
+    def reload(**kwargs):
+        reloads.append(kwargs)
+        bridge.window.loaded, bridge.window.loading = False, True
+    monkeypatch.setattr(bridge.window, "open_source", reload)
+    write = signin.write
+    monkeypatch.setattr(signin, "write", lambda cookies: write(cookies, tmp_path))
+    bridge.handle({"action": "open", "url": bridge.window.source})
+    bridge._ready()  # the browser's video is loading when the viewer opens another address
+    for cookies, expected in [(ACCOUNT, True), (None, False)]:
+        if cookies is None:
+            # The viewer opened another address in the player before the toolbar withdrew access.
+            bridge.window.source = "https://www.youtube.com/watch?v=Ab3_dE5-gH7"
+            with pytest.raises(ValueError, match="no longer playing"):
+                bridge.handle({"action": "signin", "video": "aqz-KE-bpKQ", "value": ACCOUNT})
+        reply = bridge.handle({"action": "signin", "video": "aqz-KE-bpKQ", "value": cookies})
+        assert reply["ok"] and not reply["error"] and reply["signedIn"] is expected
+        assert bridge.handle({"action": "status"})["signedIn"] is expected
+        assert bool(list(tmp_path.glob(f"{signin.PREFIX}*"))) is expected
+    assert reloads == [{"start_position": 0, "start_paused": False},
+                       {"resume": True, "status": "Reloading with your sign-in…"},
+                       {"resume": True, "status": "Reloading without your sign-in…"}]
+    assert bridge.window.signin_file is None
+    assert bridge.window.url.text() == bridge.window.source
+
+
+@pytest.mark.parametrize("queued,writable", [(True, True), (True, False), (False, True)])
+def test_release_drops_only_a_queued_opens_signin(bridge, monkeypatch, tmp_path, queued, writable):
+    from luxacris import signin
+    from test_signin import ACCOUNT
+
+    directory = tmp_path / "cookies"
+    if not writable:
+        directory.touch()
+    write = signin.write
+    monkeypatch.setattr(signin, "write", lambda cookies: write(cookies, directory))
+    monkeypatch.setattr(type(bridge.window.backend), "connected", property(lambda _: not queued))
+    monkeypatch.setattr(bridge.window, "open_source", lambda **kwargs: setattr(bridge.window, "loaded", True))
+    monkeypatch.setattr(bridge.window, "show", lambda: None)
+    opened = bridge.handle({"action": "open", "url": bridge.window.source, "cookies": ACCOUNT})
+    path = bridge.window.signin_file
+    assert opened["loading"] is queued and opened["signedIn"] is writable
+    assert bool(opened["signinError"]) is (not writable)
+    with pytest.raises(ValueError, match="no longer playing"):
+        bridge.handle({"action": "release", "video": "Ab3_dE5-gH7"})
+    assert bool(path and path.is_file()) is writable
+    released = bridge.handle({"action": "release", "video": opened["video"]})
+    assert released["signedIn"] is (not queued) and not released["signinError"]
+    assert bridge.pending_open is None and bool(path and path.exists()) is (not queued)
+    status = bridge.handle({"action": "status"})
+    assert status["signedIn"] is (not queued) and not status["signinError"]
+
+
+@pytest.mark.parametrize("writable", [True, False])
+def test_open_confirms_signin_before_the_renderer_is_ready(bridge, monkeypatch, tmp_path, writable):
+    from luxacris import signin
+    from test_signin import ACCOUNT
+
+    directory = tmp_path / "cookies"
+    if not writable:
+        directory.touch()
+    write = signin.write
+    monkeypatch.setattr(signin, "write", lambda cookies: write(cookies, directory))
+    monkeypatch.setattr(bridge.window, "show", lambda: None)
+    # A replacement renderer can still be loading the previous video when this open is queued.
+    bridge.window.loading = bridge.window.restart_pending = True
+    loads = []
+    monkeypatch.setattr(bridge.window, "open_source", lambda **kwargs: loads.append(bridge.window.signin_file))
+    reply = bridge.handle({"action": "open", "url": bridge.window.source, "cookies": ACCOUNT})
+    assert reply["ok"] and reply["loading"] and reply["signedIn"] is writable
+    assert "cookies" not in bridge.pending_open
+    status = bridge.handle({"action": "status"})
+    assert status["signinError"] == reply["signinError"]
+    if writable:
+        path = bridge.window.signin_file
+        assert path.is_file()
+        off = bridge.handle({"action": "signin", "video": reply["video"], "value": None})
+        assert off["ok"] and not off["signedIn"] and not off["signinError"] and not path.exists()
+    else:
+        assert "file could not be written" in reply["signinError"] and not reply["error"]
+    bridge.window.restart_pending = False
+    bridge._ready()
+    assert loads == [None] and not bridge.state()["signedIn"]
+
+
 def test_status_always_fits_the_native_message_limit(bridge):
     w = bridge.window
     w._tracks([{'type': 'sub', 'id': i, 'lang': f'x{i}', 'title': 'Caption track ' + 'x' * 90}

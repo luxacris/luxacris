@@ -57,7 +57,9 @@ def test_browser_protocol_carries_sign_in_only_through_validation():
     assert validate({"action": "signin", "video": "aqz-KE-bpKQ", "value": None})["value"] is None
     assert validate({"action": "signin", "video": "aqz-KE-bpKQ", "value": ACCOUNT})["value"][0]["name"] == "SAPISID"
     other = {**ACCOUNT[0], "domain": ".google.com"}
-    assert validate({"action": "signin", "video": "aqz-KE-bpKQ", "value": [other]})["value"] is None
+    for unusable in ([other], [ACCOUNT[1]]):  # discarded cookie, or only a visitor cookie
+        with pytest.raises(ValueError, match="Expected YouTube sign-in cookies"):
+            validate({"action": "signin", "video": "aqz-KE-bpKQ", "value": unusable})
     assert [c["name"] for c in validate({"action": "open", "url": "https://youtu.be/aqz-KE-bpKQ",
                                          "cookies": [other, *ACCOUNT]})["cookies"]] == ["SAPISID", "PREF", "VISITOR_INFO1_LIVE"]
 

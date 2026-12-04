@@ -119,6 +119,8 @@ def validate(message):
             raise ValueError("Unsupported key action.")
     elif action == "signin":
         value = signin.validate(value)
+        if message.get("value") is not None and not signin.signed_in(value):
+            raise ValueError("Expected YouTube sign-in cookies.")
     elif action == "quality":
         # The player checks the value against the source's own choices.
         if value != PREMIUM and (isinstance(value, bool) or not isinstance(value, int)
