@@ -259,7 +259,7 @@ files and lies outside the folders whose pictures the project draws or renders f
 | `edge-extension/icons/` (others) | Material Design Icons through QtAwesome |
 | `tests/data/golden/inputs/` | `scripts/golden_frames.py`, from synthetic scenes |
 | `luxacris/calibration/` | `scripts/make_calibration.py` |
-| `docs/deck/lux-acris.pdf`, `docs/deck/slides/double.png` and `deband-hdr.png` | the deck's own export to PDF, and three of its pages rendered and scaled (the README's pictures, which the installed guide carries too): the only pictures of a film, the one named above |
+| `docs/deck/lux-acris.pdf`, `docs/deck/slides/double.png`, `deband.png` and `hdr.png` | the deck's own export to PDF, and three of its pages, each rendered and scaled, the film panels of the first two as the deck's own picture files, not scaled (the README's pictures, which the installed guide carries too): the only pictures of a film, the one named above |
 
 A folder alone does not vouch for a picture: each one is listed with its SHA-256 in
 `tests/data/pictures.json`, and a new or changed picture fails the test until it is listed

@@ -41,8 +41,9 @@ GENERATED = {
     'luxacris/shaders/luxacris-bluenoise128.r16': 'luxacris/dither.py (a generated blue-noise texture)',
     # the one open film, credited (third-party.md): these three files and no folder
     'docs/deck/lux-acris.pdf': 'the deck, as its own export to PDF',
-    'docs/deck/slides/double.png': 'a page of the deck, rendered and scaled',
-    'docs/deck/slides/deband-hdr.png': 'two pages of the deck, rendered and scaled, side by side',
+    'docs/deck/slides/double.png': 'a page of the deck, rendered and scaled, its film panels not scaled',
+    'docs/deck/slides/deband.png': 'a page of the deck, rendered and scaled, its film panels not scaled',
+    'docs/deck/slides/hdr.png': 'a page of the deck, rendered and scaled',
 }
 # Documents that may embed pictures as data: URIs, and the sheet's one photo-like picture.
 EMBEDS = {'docs/brand/concepts.html'}
