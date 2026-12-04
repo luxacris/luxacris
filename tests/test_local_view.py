@@ -604,10 +604,11 @@ def test_auto_crop_checks_a_picture_known_before_its_file_was_loaded(tmp_path, m
         assert view.mode == 'auto'
         listed(window)
         window._event({'event': 'start-file'})
-        window._event({'event': 'property-change', 'name': 'track-list', 'data': AUDIO})
         params(window)                              # before file-loaded
         assert starts == []
         window._event({'event': 'file-loaded'})
+        assert starts == []
+        window._event({'event': 'property-change', 'name': 'track-list', 'data': AUDIO})
         assert starts == [(ep1, 1)]
         window.video_params = None                  # its picture not known again (a reload)
         view.crop_check._emit(found(*[SCOPE_BOUNDS] * 10))

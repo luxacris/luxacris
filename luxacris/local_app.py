@@ -185,6 +185,7 @@ class LocalPlayerWindow(PlayerWindow):
         self.subtitle_mode = 'auto'
         self.autoplay_next = True
         self.audio_state = {}
+        self._unlisted_tracks = []    # mpv replaces this list on receipt, even when it reports no tracks
         self._clock_output_current = False  # output reported since the current file or track started
         self._clock_keep_bitstream = False   # a covered track switch on the same device
         self._clock_start = QTimer(self)
@@ -224,7 +225,7 @@ class LocalPlayerWindow(PlayerWindow):
         self._neighbor_token = 0
         self._neighbors_found.connect(self._neighbors_done)
         self._auto_subtitle = False  # the subtitle mode still has to pick for this file
-        self._subtitle_chosen = False  # this file's subtitles were chosen (by the user, or resumed)
+        self._subtitle_chosen = None   # (sid, external path) requested for this file, or None to follow the mode
         # (mode, outcome) of the subtitle mode for the open file, for the menus:
         # a sid it picked, 'no subtitles', 'off for this video', 'resumed',
         # 'kept your choice' or 'your choice'; None before it ran.
@@ -419,7 +420,7 @@ class LocalPlayerWindow(PlayerWindow):
         self.media = None
         self._resume_entry = None
         self._resume_toast = 0
-        self._subtitle_chosen = False
+        self._subtitle_chosen = None
         self._auto_subtitle = True
         self.subtitle_outcome = None
         self.local_path = ''
@@ -679,7 +680,9 @@ class LocalPlayerWindow(PlayerWindow):
         self._resume_entry = entry
         self._resume_toast = start
         # A per-file choice (resumed sid, off, or an external file) wins over the mode.
-        self._subtitle_chosen = bool(entry and (entry.sid is not None or entry.sid_external))
+        self._subtitle_chosen = None
+        if entry and (entry.sid is not None or entry.sid_external):
+            self._subtitle_chosen = (entry.sid, entry.sid_external)
         self._auto_subtitle = not self._subtitle_chosen
         self.subtitle_outcome = (self.subtitle_mode, "resumed") if self._subtitle_chosen else None
         if queue is not None and not target.disc:
@@ -1057,21 +1060,7 @@ class LocalPlayerWindow(PlayerWindow):
         if not self.local_path or not self.loaded or self.duration <= 0 or self.library is None:
             return None
         aid = self.intended_aid
-        sid = self.subtitles.currentData()
-        # Only a choice made for this file is stored (SUBS_OFF = turned off);
-        # otherwise the subtitle mode picks again on resume.
-        if not self._subtitle_chosen:
-            sid = None
-        elif not (isinstance(sid, int) and not isinstance(sid, bool)):
-            sid = SUBS_OFF
-        sid_external = None
-        track = self._track("sub", sid)
-        if track and track.get("external-filename"):
-            wanted = os.path.normcase(os.path.abspath(track["external-filename"]))
-            for path in self.external_subtitles:
-                if os.path.normcase(os.path.abspath(path)) == wanted:
-                    sid_external, sid = path, None
-                    break
+        sid, sid_external = self._subtitle_chosen or (None, None)
         extras = {}
         for feature in self.features:
             extras.update(feature.entry_state() or {})
@@ -1117,11 +1106,18 @@ class LocalPlayerWindow(PlayerWindow):
         return options
 
     # ------------------------------------------------------------ tracks
+    @property
+    def waiting_for_tracks(self):
+        return self.loaded and self.media_tracks is self._unlisted_tracks
+
     def _track(self, kind, track_id):
         return next((t for t in self.media_tracks if t.get("type") == kind and t.get("id") == track_id), None)
 
     def _tracks(self, tracks):
         super()._tracks(tracks)
+        sid = self._subtitle_chosen and self._subtitle_chosen[0]
+        if sid and self._track("sub", sid) is None:   # the file no longer has the saved embedded track
+            self._subtitle_chosen = self._subtitle_entry(self.subtitles.currentData())
         self._apply_subtitle_mode()
         self._update_audio_status()
 
@@ -1217,16 +1213,28 @@ class LocalPlayerWindow(PlayerWindow):
         self._update_audio_status()
         self.show_text("Audio: " + osd_literal(track_label(track)))
 
-    def _choose_subtitle(self):
+    def _subtitle_entry(self, sid):
+        """The library's (sid, external path) for a subtitle choice."""
+        if not isinstance(sid, int) or isinstance(sid, bool):
+            return SUBS_OFF, None
+        track = self._track("sub", sid)
+        if track and track.get("external-filename"):
+            wanted = os.path.normcase(os.path.abspath(track["external-filename"]))
+            for path in self.external_subtitles:
+                if os.path.normcase(os.path.abspath(path)) == wanted:
+                    return None, path
+        return sid, None
+
+    def _choose_subtitle(self, choice):
         """A subtitle choice made for this file: the mode stays out of it."""
         self.subtitle_outcome = (self.subtitle_mode, "kept your choice" if self._auto_subtitle else "your choice")
         self._auto_subtitle = False
-        self._subtitle_chosen = True
+        self._subtitle_chosen = choice
 
     def select_subtitle(self, track_id, remember=True):
-        self._choose_subtitle()
         self._before_sid(track_id)
         if track_id in (None, False, "no"):
+            self._choose_subtitle((SUBS_OFF, None))
             self.backend.set("sid", "no")
             self._set_subtitle_combo("no")
             self.show_text("Subtitles off")
@@ -1234,6 +1242,7 @@ class LocalPlayerWindow(PlayerWindow):
         track = self._track("sub", track_id)
         if track is None:
             return
+        self._choose_subtitle(self._subtitle_entry(track_id))
         self.backend.set("sid", track_id)
         self._set_subtitle_combo(track_id)
         self.last_sid = track_id
@@ -1250,7 +1259,9 @@ class LocalPlayerWindow(PlayerWindow):
     def _subtitle_changed(self):
         # The base's subtitles model changed without select_subtitle (never shown
         # here; kept so no path can skip the features).
-        self._before_sid(self.subtitles.currentData())
+        sid = self.subtitles.currentData()
+        self._before_sid(sid)
+        self._choose_subtitle(self._subtitle_entry(sid))
         super()._subtitle_changed()
 
     def _set_subtitle_combo(self, track_id):
@@ -1260,7 +1271,6 @@ class LocalPlayerWindow(PlayerWindow):
         self.controls.sync()
 
     def _remember_subtitle(self, track_id):
-        self._choose_subtitle()
         track = self._track("sub", track_id)
         if track is None:
             return
@@ -1319,16 +1329,16 @@ class LocalPlayerWindow(PlayerWindow):
             self._error("Open a video before adding subtitles.")
             return
         path = os.path.abspath(path)
-        self._choose_subtitle()
         wanted = os.path.normcase(path)
+        if not any(os.path.normcase(p) == wanted for p in self.external_subtitles):
+            self.external_subtitles.append(path)
         loaded = next((t for t in self.media_tracks if t.get("type") == "sub" and t.get("external-filename")
                        and os.path.normcase(os.path.abspath(t["external-filename"])) == wanted), None)
         if loaded is not None:
             # Already loaded (dropped twice): select it instead of adding a duplicate.
             self.select_subtitle(loaded["id"], remember=False)
             return
-        if not any(os.path.normcase(p) == wanted for p in self.external_subtitles):
-            self.external_subtitles.append(path)
+        self._choose_subtitle((None, path))
         self.backend.command("sub-add", path, "select")
         self.show_text("Subtitles: " + osd_literal(Path(path).name))
 
@@ -3001,6 +3011,7 @@ class LocalPlayerWindow(PlayerWindow):
             super().refocus_content()
 
     def _file_loaded(self):
+        self.media_tracks = self._unlisted_tracks
         if self._select_external:
             path, self._select_external = self._select_external, None
             if path not in self.external_subtitles:

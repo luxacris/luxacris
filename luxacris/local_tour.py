@@ -6,9 +6,10 @@
 on the picture. A tour file is JSON: a title and steps, each a list of control-channel commands
 (local_control: open, seek, pause, play, set, compare, speed, window) and a "Look for" text. The viewer
 moves on with Next and back with Back; Flip before/after is Compare original; OK and Problem (with a
-short note) answer the step. No timer moves the tour on: a step's commands run in order, an open waiting
-for its file to load, and every command waiting out a start or restart of the video renderer; then the card
-waits for the viewer.
+short note) answer the step. A step runs its commands in order. A video open waits for its own track list.
+Commands on the video also wait while it loads, its track list is due or the renderer starts or restarts.
+After 60 seconds the card says the video did not load. Opening a subtitle file adds it without a load wait.
+After the commands the card waits for the viewer.
 
 The answers go to a results JSON next to the tour (``<tour>.results.json``) or to the given path,
 written again after every answer and every step, so a closed window keeps what was answered. It is
@@ -533,17 +534,17 @@ class TourRunner(QObject):
         return ('restart' if getattr(w, 'restart_pending', False)
                 else 'start' if getattr(w, 'initial_source', '') else '')
 
-    def _under_way(self):
+    def _under_way(self, *, tracks=True):
         """The window's video is on its way: the renderer starts or restarts, an open is on its way
-        (open_on_its_way), or a file loads."""
+        (open_on_its_way), or a file loads. Commands also wait for that file's track list."""
         w = self.window
-        return bool(w.loading or self._renderer() or w.open_on_its_way())
+        return bool(w.loading or (tracks and w.waiting_for_tracks) or self._renderer() or w.open_on_its_way())
 
     def _playing(self, path):
         """``path`` plays and stays: nothing else is under way."""
         w = self.window
         playing = getattr(w, 'local_path', '') or ''
-        if self._under_way():
+        if self._under_way(tracks=False):     # its tracks can still be on their way when this same file plays
             return False
         return bool(path and playing and w.loaded
                     and os.path.normcase(os.path.abspath(playing)) == os.path.normcase(os.path.abspath(path)))

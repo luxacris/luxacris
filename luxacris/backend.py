@@ -164,6 +164,7 @@ class MpvBackend(QObject):
         self.dispatch.timeout.connect(self._dispatch)
         self.pending = {}
         self.request_id = 0
+        self.first_track_request = None   # the list requested at file-loaded for the current file
         self.last_seek = 0.0     # time.monotonic() of the last seek or frame step sent to mpv
         self.attempts = 0
         self.closing = False
@@ -455,8 +456,9 @@ class MpvBackend(QObject):
                 continue
             if not isinstance(message, dict):
                 continue
-            args = self.pending.pop(message.get("request_id"), None)
-            if message.get("request_id") is not None and message.get("request_id") == self.load_request:
+            request = message.get("request_id")
+            args = self.pending.pop(request, None)
+            if request is not None and request == self.load_request:
                 data = message.get("data")
                 self.load_request = None
                 self.load_entry = data.get("playlist_entry_id") if isinstance(data, dict) else None
@@ -465,6 +467,7 @@ class MpvBackend(QObject):
                 from . import mpv_updates
                 mpv_updates.started(self.mpv_path, "frame")
             if message.get("event") == "start-file":
+                self.first_track_request = None
                 self.current_entry = message.get("playlist_entry_id")
                 if self.load_request is None and self.current_entry in self.expanded:
                     self.load_entry = self.current_entry     # an entry of the loaded page's playlist
@@ -474,8 +477,9 @@ class MpvBackend(QObject):
                 continue
             if message.get("event") == "end-file" and message.get("reason") == "redirect":
                 self._expand(message)
-            if message.get("event") == "file-loaded" or (
-                    args and args[0] in ("sub-add", "audio-add", "sub-remove", "audio-remove")):
+            if message.get("event") == "file-loaded":
+                self.first_track_request = self.command("get_property", "track-list")
+            elif args and args[0] in ("sub-add", "audio-add", "sub-remove", "audio-remove"):
                 self.command("get_property", "track-list")
             if message.get('event') == 'file-loaded' and self.web:
                 self.command('get_property', 'user-data/mpv/ytdl/json-subprocess-result')
@@ -498,7 +502,10 @@ class MpvBackend(QObject):
                 self.event.emit({'event':'property-change', 'name':'source-language', 'data':source_language})
                 self.event.emit({'event':'property-change', 'name':'storyboard', 'data':preview})
                 continue
-            if args == ("get_property", "track-list") and "data" in message:
+            # This file's lists only: an outgoing file's subtitle add can still have a track-list
+            # reply in flight after the next file loads (mpv answers in the order it was asked).
+            if (args == ("get_property", "track-list") and "data" in message
+                    and self.first_track_request is not None and request >= self.first_track_request):
                 self.event.emit({"event": "property-change", "name": "track-list", "data": message["data"]})
             # estimated-vf-fps (Auto artifact removal's frame rate of last resort)
             # is unavailable until frames are timed; the player asks again later.

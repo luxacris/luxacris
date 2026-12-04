@@ -651,12 +651,14 @@ def test_drop_subtitle_folder_and_video(tmp_path, monkeypatch, media):
         assert fake.named('sub-add') == [('sub-add', str(subtitle), 'select')]
         assert window.external_subtitles == [str(subtitle)]
         drop(window, [files['Ep 10.mkv']])
+        assert window.library.entry(files['Ep 1.mkv']).sid_external == str(subtitle)
         assert loadfile(fake)[1] == str(files['Ep 10.mkv'].resolve())
     finally:
         window.close()
 
 
-def test_resume_restores_external_subtitle_and_tracks(tmp_path, monkeypatch, media):
+@pytest.mark.parametrize('from_combo', [False, True])
+def test_resume_restores_external_subtitle_and_tracks(tmp_path, monkeypatch, media, from_combo):
     folder, files = media
     subtitle = str(tmp_path / 'extra.ass')
     (tmp_path / 'extra.ass').write_text('', encoding='utf-8')
@@ -666,6 +668,11 @@ def test_resume_restores_external_subtitle_and_tracks(tmp_path, monkeypatch, med
         window.add_subtitle(subtitle)
         tracks = AUDIO + [{'type': 'sub', 'id': 3, 'external': True, 'external-filename': subtitle, 'codec': 'ass'}]
         window._event({'event': 'property-change', 'name': 'track-list', 'data': tracks})
+        window.select_subtitle('no')
+        if from_combo:
+            window.subtitles.setCurrentIndex(window.subtitles.findData(3))
+        else:
+            window.select_subtitle(3)    # picking an external row saves its path
         window._event({'event': 'property-change', 'name': 'sid', 'data': 3})
         window.select_audio(2)
         window._event({'event': 'property-change', 'name': 'aid', 'data': 2})
@@ -685,6 +692,42 @@ def test_resume_restores_external_subtitle_and_tracks(tmp_path, monkeypatch, med
         window._event({'event': 'file-loaded'})
         assert ('sub-add', subtitle, 'select') in fake.calls
         assert window.external_subtitles == [subtitle]
+        window._event({'event': 'property-change', 'name': 'track-list', 'data': AUDIO})   # sub-add still in flight
+        window._event({'event': 'property-change', 'name': 'duration', 'data': 1000})
+        window.close_file()
+        assert window.library.entry(files['Ep 1.mkv']).sid_external == subtitle
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('saved, after_list, turn_off, expected', [
+    (2, False, False, 2), (2, True, False, 2), (2, True, True, 0),
+    (None, False, False, None), (99, True, False, 0),
+])
+def test_closing_during_resume_keeps_the_saved_track_choices(tmp_path, monkeypatch, media, saved, after_list, turn_off,
+                                                             expected):
+    _, files = media
+    path = files['Ep 1.mkv']
+    window, _fake = make_window(tmp_path, monkeypatch)
+    try:
+        window.library.record(path, 90, 1000, aid=2, sid=saved)
+        window.open_path(path)
+        window._event({'event': 'start-file'})
+        window._event({'event': 'property-change', 'name': 'duration', 'data': 1000})
+        window._event({'event': 'property-change', 'name': 'aid', 'data': 2})
+        window._event({'event': 'file-loaded'})
+        if turn_off:
+            window.select_subtitle('no')
+        elif not after_list:
+            window.select_subtitle(1)    # no such row yet
+        if after_list:
+            selected = {'video': 1, 'audio': 2, 'sub': saved}
+            tracks = [dict(t, selected=t['id'] == selected[t['type']]) for t in AUDIO]
+            window._event({'event': 'property-change', 'name': 'track-list', 'data': tracks})
+        window._event({'event': 'property-change', 'name': 'time-pos', 'data': 95})
+        window.close_file()
+        entry = window.library.entry(path)
+        assert (entry.position, entry.aid, entry.sid) == (95, 2, expected)
     finally:
         window.close()
 
