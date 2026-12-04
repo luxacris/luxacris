@@ -209,7 +209,7 @@ async function handle(message, sender) {
     const sound = {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
       ...(typeof message.muted === "boolean" ? {muted: message.muted} : {})};
     const response = await requestSignin(sender.tab,{action: "open", url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',
-      ...sound},wanted);
+      history:sender.tab.incognito===false ? (message.pageStart ? 'page' : 'auto') : 'off', ...sound},wanted);
     if (response.ok) {
       await chrome.storage.session.set({ownerTab: tabId,ownerVideo:video});
       if (ownerTab !== null && ownerTab !== tabId) {

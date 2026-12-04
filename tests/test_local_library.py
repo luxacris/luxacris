@@ -323,3 +323,20 @@ def test_subtitles_off_is_remembered(library, tmp_path):
     assert library.record(path, 100, 7200, sid=None).sid is None
     assert library.record(path, 100, 7200, sid=False).sid is None
     assert library.record(path, 7190, 7200, sid=0).sid is None     # finished clears it
+
+
+def test_youtube_history_contains_only_ids_and_resumable_seconds(library):
+    import sqlite3
+    from contextlib import closing
+    video = 'Ab3_dE5-gH7'
+    library.record_youtube(video, 75, 600)
+    library.record_youtube(video.lower(), 86, 600)
+    assert library.has_entries() and not library.recent()
+    with closing(sqlite3.connect(library.path.with_suffix('.youtube.sqlite'))) as db:
+        cursor = db.execute('SELECT * FROM positions')
+        assert [column[0] for column in cursor.description] == ['id', 'seconds']
+        assert dict(cursor) == {video: 75, video.lower(): 86}
+    library.record_youtube(video, 545, 600)
+    assert not library.youtube_position(video) and library.youtube_position(video.lower()) == 86
+    library.record_youtube(video.lower(), 29, 600)
+    assert not library.has_entries()

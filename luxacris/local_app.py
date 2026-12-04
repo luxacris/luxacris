@@ -135,7 +135,7 @@ class LocalPlayerWindow(PlayerWindow):
     opened_name = ''  # its name as the open found it (a disc's own name: local_open.Found.name)
     UP_NEXT_SECONDS = 5
     UP_NEXT_TICK_MS = 1000
-    SAVE_INTERVAL_MS = 30000
+    SAVE_INTERVAL_MS = local_library.SAVE_INTERVAL_MS
 
     def __init__(self, source="", settings=None, library=None):
         super().__init__(source, settings)

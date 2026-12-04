@@ -4,13 +4,15 @@
 path, the sign-in and the quality list."""
 import logging
 import os
+import re
+from urllib.parse import parse_qs, urlsplit
 import threading
 import time
 
 from PySide6.QtCore import QLocale, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QFileDialog
 
-from . import signin
+from . import local_library, signin
 from .config import PREMIUM, format_selector, media_source, ytdl_raw_options
 from . import media_colour
 from . import release_check
@@ -19,6 +21,68 @@ from .player_ui import osd_literal
 log = logging.getLogger(__name__)
 
 OPENING_MS = 300        # "Opening <name>…" only when finding the file takes longer than this
+
+
+class YoutubeResume:
+    """The browser player's current viewing. Only a confirmed recording can contribute a position."""
+    def __init__(self, window):
+        self.window = window
+        self.library = local_library.Library(local_library.DEFAULT_PATH)
+        self.timer = QTimer(window)
+        self.timer.setInterval(local_library.SAVE_INTERVAL_MS)
+        self.timer.timeout.connect(self.save)
+        self.video = None
+        self.consult = False
+        self.sample = None
+
+    def open(self, source, position, history):
+        from .browser_protocol import youtube_id
+        self.stop()
+        try:
+            self.video = youtube_id(source) if history != 'off' else None
+        except ValueError:
+            self.video = None
+        if not self.video:
+            return position
+        if history == 'window':
+            query = parse_qs(urlsplit(source).query)
+            stamp = (query.get('t') or query.get('start') or [''])[0]
+            if re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', stamp):
+                return min(604800, float(stamp))
+            match = re.fullmatch(r'(?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?', stamp)
+            if match:
+                h, m, s = (int(part or 0) for part in match.groups())
+                return min(604800, h * 3600 + m * 60 + s)
+        self.consult = history != 'page' and not local_library.should_resume(position, 0)
+        return position
+
+    def identified(self, data):
+        if not self.video or data.get('video') != self.video or not self.window.loaded:
+            return
+        if not data.get('recorded'):
+            self.timer.stop()
+            return
+        if self.consult:
+            self.consult = False
+            position = self.library.youtube_position(self.video)
+            if position:
+                from .config import clock_text
+                self.window.seek_to(position)
+                self.window.position = position  # also returned if the page takes playback back during the seek
+                self.window.show_text(f'Resumed at {clock_text(position)}')
+                self.sample = None   # the next position from mpv is the resumed video's
+        self.timer.start()
+
+    def save(self):
+        if self.timer.isActive() and self.sample is not None and self.window.duration > 0:
+            self.library.record_youtube(self.video, self.sample, self.window.duration)
+            self.sample = None       # a paused window cannot put a cleared position back
+
+    def stop(self):
+        self.save()
+        self.timer.stop()
+        self.video = self.sample = None
+        self.consult = False
 
 
 class SourceMixin:
@@ -54,7 +118,7 @@ class SourceMixin:
         return media_source(text)
 
     def open_source(self, checked=False, *, resume=False, start_position=0, start_paused=False, status=None,
-                    prepared=None):
+                    prepared=None, history='window'):
         """Open the source box's text; `resume` reopens the playing file where it is, `status` says why
         (the status line; by default "Opening video…", or "Reopening the video…" with `resume`).
         A local file is looked at off the GUI thread first (`_open_local`); `prepared` is what that
@@ -90,6 +154,8 @@ class SourceMixin:
             return
         self._parked = False
         position = self.position if resume else start_position
+        if self.youtube_resume and not resume:
+            position = self.youtube_resume.open(source, position, history)
         paused = self.paused if resume else start_paused
         if not resume:
             self.subtitle_preference = None

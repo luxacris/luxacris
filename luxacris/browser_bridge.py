@@ -330,6 +330,9 @@ class BrowserBridge(QObject):
                 if self.window.stopped_after_loss:
                     raise ValueError(self.window.stopped_message())
                 raise ValueError(self.last_error or "The video renderer is not running. Restart the desktop player.")
+            if message['history'] == 'off':
+                from .player_log import hide
+                hide([message['video']])    # private ids in mpv's and yt-dlp's messages, including late lines
             self.window.account_language = message['language']
             if message['mode'] == 'attached':
                 self.overlay.attach()
@@ -339,8 +342,7 @@ class BrowserBridge(QObject):
                 if not self.window.isVisible():
                     self.window.show()  # A browser-launched player starts hidden.
             self.watch_browser(message.get("browser"))
-            # Which video is not written, here or at its release: the browser player keeps no history
-            # (PRIVACY.md).
+            # This log records the handoff without the address or video id.
             self._journal(f"browser open at {message['position']:.1f} s, "
                           f"{message['mode']}, {'paused' if message['paused'] else 'playing'}")
             self.last_error = ""
@@ -351,6 +353,7 @@ class BrowserBridge(QObject):
             # During a renderer restart the old mpv may still be connected, but it is about to be
             # replaced: the open waits for the new one's ready(), like a first start.
             if not self.window.backend.connected or self.window.restart_pending:
+                self.window.youtube_resume.stop()
                 self.pending_open = message
                 self.window.source = message["url"]
                 self.window.position = message["position"]
@@ -368,6 +371,7 @@ class BrowserBridge(QObject):
             self._journal(f"browser release at {state['position']:.1f} s")
             self.pending_open = None
             self.opening = None
+            self.window.youtube_resume.stop()
             self.window.park()
             self.overlay.detach(False)
             self.window.settings_menu.hide()
@@ -483,7 +487,7 @@ class BrowserBridge(QObject):
         w = self.window
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
-        w.open_source(start_position=message["position"], start_paused=message["paused"])
+        w.open_source(start_position=message["position"], start_paused=message["paused"], history=message["history"])
         if self.overlay.mode == 'attached':
             return
         if w.isMinimized():

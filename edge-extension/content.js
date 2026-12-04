@@ -5,7 +5,11 @@
   document.documentElement.dataset.luxacrisInstalled = 'true';
   let active=false, busy=false, switching=false, lastVideo=null, lastNotice, settingsShown, state=null, lastPoll=0;
   let restored=false, suppress=false, navigating=false, lastSeen=LuxAcris.videoId(location.href);
-  let pendingReturn=null;
+  let pendingReturn=null, soughtVideo=null;
+  document.addEventListener('seeking', event=>{
+    if(!active && !switching && event.target===videos()[0] && !otherTimeline())
+      soughtVideo=LuxAcris.videoId(location.href);
+  },true);
   // The page's own player may not come back after a long hold: its video never loads, or it stalls
   // at the restored time. Past these limits the way out is the page's own reload, at that time.
   const RESTORE_LIMIT=10000, STALL_LIMIT=10000;
@@ -207,8 +211,11 @@
     const own = browserVideo && browserVideo.readyState>=1 && browserVideo.currentTime>0 ? browserVideo.currentTime : 0;
     const known = own || watched?.position || 0;
     // Within the 7 days the player takes (a long-running live stream's timeline can pass them).
-    const position = Math.min(604800, Math.max(0, ended ? 0 : waited ? waited.position || 0 : manual && !other
-      ? (known || LuxAcris.timestamp(location.href)) : LuxAcris.timestamp(location.href)));
+    const query=new URL(location.href).searchParams;
+    const timestamp=query.has('t') || query.has('start');
+    const sought=manual && !other && soughtVideo===videoId && browserVideo?.readyState>=1;
+    const position = Math.min(604800, Math.max(0, ended ? 0 : waited ? waited.position || 0 : sought ? own :
+      manual && !other && !timestamp ? known : LuxAcris.timestamp(location.href)));
     const speed = manual ? Math.min(4, Math.max(0.25, (waited ? waited.speed : browserVideo?.playbackRate) || 1))
       : (state?.speed || 1);
     const paused = waited ? !!waited.paused : manual && !other && !ended ? !!browserVideo?.paused : false;
@@ -222,7 +229,8 @@
     render("Connecting to the desktop player…");
     const language=document.documentElement.lang || navigator.language || 'en';
     const sent=Date.now();
-    const response = await send({type: "connect", url: location.href, position, speed, paused, language, ...sound});
+    const pageStart=!!(ended || waited || watched || sought || timestamp);
+    const response = await send({type: "connect", url: location.href, position, speed, paused, language, pageStart, ...sound});
     if(response) response.receivedAt=(sent+Date.now())/2;
     if(operation!==revision || suspended) return;
     busy = false;
@@ -430,6 +438,7 @@
       return poll();
     }
     if (!active && (!restored || video !== lastSeen)) render();
+    if(video!==lastSeen && soughtVideo!==video) soughtVideo=null;
     lastSeen = video;
   }
   let timer=setInterval(tick,200);

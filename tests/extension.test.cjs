@@ -5388,3 +5388,26 @@ test('Firefox: the in-page Playback location shows In the page off, saying why',
     assert.equal(p.calls.filter(m => ['mode', 'preference'].includes(m.type)).length, 0);
   } finally { p.dom.window.close(); }
 });
+
+test('only a normal tab can ask the desktop player to remember a video',async()=>{
+  for(const [tab,pageStart,want] of [[{incognito:false},false,'auto'],[{incognito:false},true,'page'],
+    [{incognito:true},false,'off'],[{},false,'off']]) {
+    const b=background();
+    await b.send({type:'connect',url:URL_A,pageStart},1,URL_A,0,tab);
+    assert.equal(b.messages.find(m=>m.action==='open').history,want);
+  }
+});
+
+test('a timestamp or page seek near the start overrides a saved position',async()=>{
+  for(const [url,sought,expected,time] of [[URL_A,false,false,2],[URL_A,true,true,2],
+    [URL_A+'&t=0',false,true,0],[URL_A+'&t=1m',false,true,60]]) {
+    const p=page(url);await settle();
+    p.video.currentTime=2;
+    if(sought) p.video.dispatchEvent(new p.w.Event('seeking'));
+    p.el('connect').click();await settle();
+    const open=p.calls.find(m=>m.type==='connect');
+    assert.equal(open.pageStart,expected);
+    assert.equal(open.position,time);
+    p.dom.window.close();
+  }
+});

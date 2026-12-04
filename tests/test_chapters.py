@@ -43,8 +43,8 @@ def test_backend_reuses_extraction_chapters_and_handles_missing_metadata():
     events = []
     backend.event.connect(events.append)
     for index, info in enumerate([
-        {'id': 'aqz-KE-bpKQ', 'duration': 100, 'chapters': [{'start_time': 0, 'title': 'Intro'}]},
-        {'id': 'Ab3_dE5-gH7', 'duration': 100},
+        {'id': 'aqz-KE-bpKQ', 'duration': 100, 'live_status': 'not_live', 'chapters': [{'start_time': 0, 'title': 'Intro'}]},
+        {'id': 'Ab3_dE5-gH7', 'duration': 100, 'live_status': 'is_live'},
     ]):
         backend.pending[index] = ('get_property', 'user-data/mpv/ytdl/json-subprocess-result')
         backend.lines.append(json.dumps({'request_id': index, 'data': {'stdout': json.dumps(info)}}).encode())
@@ -53,3 +53,4 @@ def test_backend_reuses_extraction_chapters_and_handles_missing_metadata():
     assert metadata[0]['chapters'] == [{'start': 0.0, 'end': 100, 'title': 'Intro'}]
     assert metadata[1]['video'] == 'Ab3_dE5-gH7'
     assert metadata[1]['chapters'] == []
+    assert [item['recorded'] for item in metadata] == [True, False]

@@ -188,7 +188,7 @@ def test_signin_reply_and_status_follow_the_cookie_file(bridge, monkeypatch, tmp
         assert reply["ok"] and not reply["error"] and reply["signedIn"] is expected
         assert bridge.handle({"action": "status"})["signedIn"] is expected
         assert bool(list(tmp_path.glob(f"{signin.PREFIX}*"))) is expected
-    assert reloads == [{"start_position": 0, "start_paused": False},
+    assert reloads == [{"start_position": 0, "start_paused": False, "history": "off"},
                        {"resume": True, "status": "Reloading with your sign-in…"},
                        {"resume": True, "status": "Reloading without your sign-in…"}]
     assert bridge.window.signin_file is None
@@ -640,3 +640,90 @@ def test_an_oversized_native_message_is_answered_with_its_size():
         read_message(stream)
     assert refused.value.request_id == 7 and 'too large' in str(refused.value) and '68 KB' in str(refused.value)
     assert read_message(stream) == {'action': 'status'}      # the next message is read as usual
+
+
+@pytest.fixture
+def viewing(bridge, monkeypatch):
+    """The real open and event routes, with mpv's IPC commands captured."""
+    window = bridge.window
+    commands = []
+    monkeypatch.setattr(type(window.backend), 'connected', property(lambda _: True))
+    monkeypatch.setattr(window.backend, 'command', lambda *args: commands.append(args))
+    monkeypatch.setattr(window.backend, 'set', lambda *_: None)
+    return window, window.youtube_resume.library, commands
+
+
+def loaded_youtube(window, video, *, live=False):
+    window._event({'event': 'file-loaded'})
+    window._event({'event': 'property-change', 'name': 'duration', 'data': 600})
+    window._event({'event': 'property-change', 'name': 'storyboard',
+                   'data': {'video': video, 'recorded': not live}})
+
+
+def elapsed(window, seconds):
+    window._event({'event': 'property-change', 'name': 'time-pos', 'data': seconds})
+
+
+@pytest.mark.parametrize('stop', ['checkpoint', 'release', 'replacement', 'close'])
+def test_browser_remembers_the_outgoing_video(bridge, viewing, stop):
+    window, library, _ = viewing
+    video = 'Ab3_dE5-gH7'
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
+    loaded_youtube(window, video)
+    elapsed(window, 93)
+    if stop == 'release':
+        bridge.handle({'action': 'release', 'video': video})
+        elapsed(window, 150)  # the released player still has the paused file
+        window.close()
+    elif stop == 'replacement':
+        bridge.handle({'action': 'open', 'url': 'https://youtu.be/aqz-KE-bpKQ', 'history': 'auto'})
+        assert not library.youtube_position('aqz-KE-bpKQ')
+    elif stop == 'close':
+        window.close()
+    else:
+        window.youtube_resume.timer.timeout.emit()
+    assert library.youtube_position(video) == 93
+
+
+@pytest.mark.parametrize('history,initial,live,expected', [
+    ('auto', 2, False, 120), ('auto', 40, False, 0), ('page', 0, False, 0),
+    ('off', 2, False, 0), ('auto', 2, True, 0)])
+def test_pending_page_open_respects_the_viewing_choice(bridge, viewing, monkeypatch, history, initial, live, expected):
+    window, library, commands = viewing
+    video = 'aqz-KE-bpKQ'
+    library.record_youtube(video, 120, 600)
+    monkeypatch.setattr(type(window.backend), 'connected', property(lambda _: False))
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': history, 'position': initial})
+    monkeypatch.setattr(type(window.backend), 'connected', property(lambda _: True))
+    bridge._ready()
+    loaded_youtube(window, video, live=live)
+    seeks = [args[1] for args in commands if args[0] == 'seek']
+    assert seeks == ([expected] if expected else [])
+    assert window.position == (expected or initial)
+    assert any(args[:2] == ('show-text', 'Resumed at 2:00') for args in commands) == bool(expected)
+    elapsed(window, 75)
+    window.close()
+    assert library.youtube_position(video) == (120 if live or history == 'off' else 75)
+
+
+@pytest.mark.parametrize('suffix,start,seek', [('', 0, True), ('&t=0', 0, False), ('&start=1m4s', 64, False)])
+def test_open_video_window_uses_its_link_or_saved_position(viewing, suffix, start, seek):
+    window, library, commands = viewing
+    video = 'Ab3_dE5-gH7'
+    library.record_youtube(video, 81, 600)
+    window.url.setText('https://www.youtube.com/watch?v=' + video + suffix)
+    window.open_source()
+    assert float(next(args[-1]['start'] for args in commands if args[0] == 'loadfile')) == start
+    loaded_youtube(window, video)
+    assert (('seek', 81, 'absolute+exact') in commands) == seek
+
+
+def test_browser_eof_forgets_the_video(bridge, viewing):
+    window, library, _ = viewing
+    video = 'aqz-KE-bpKQ'
+    library.record_youtube(video, 120, 600)
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'page'})
+    loaded_youtube(window, video)
+    elapsed(window, 310)
+    window._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+    assert not library.has_entries()

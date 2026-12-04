@@ -311,6 +311,8 @@ class EventsMixin:
                 if self.loading:
                     return
                 self.position = float(data or 0)
+                if self.youtube_resume and self.youtube_resume.video and data is not None and self.loaded:
+                    self.youtube_resume.sample = self.position
                 self._stages_rendered(shown=True)   # a new frame shown: the 32-bit output stages' check counts it
                 if not self.seek.isSliderDown():
                     self.seek.setValue(int(self.position / self.duration * 10000) if self.duration else 0)
@@ -345,6 +347,8 @@ class EventsMixin:
                 from .browser_protocol import youtube_id
                 try:
                     if data.get('video') == youtube_id(self.source):
+                        if self.youtube_resume:
+                            self.youtube_resume.identified(data)
                         self.storyboard = data.get('storyboard')
                         self.chapters = data.get('chapters', [])
                         self.set_qualities(*data.get('qualities') or (None,))
@@ -456,6 +460,9 @@ class EventsMixin:
             elif prop == "eof-reached":
                 self.display.end_reached(bool(data))   # no new video output at the end (end_reached)
                 if data:
+                    if self.youtube_resume and self.youtube_resume.timer.isActive() and self.loaded:
+                        self.youtube_resume.sample = 0
+                        self.youtube_resume.save()
                     self.status.setText("End of video · seek backward to replay")
             self.presets.fields_known()     # a field a rule asks about, known late: the rules choose again
             self._show_clock()

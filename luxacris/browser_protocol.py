@@ -69,6 +69,10 @@ def validate(message):
                   "video": video, "position": number(message.get("position", 0), 0, 604800),
                   "speed": number(message.get("speed", 1), 0.25, 4), "paused": paused, "language": language,
                   "cookies": signin.validate(message.get("cookies"))}
+        history = message.get('history', 'off')
+        if history not in ('off', 'auto', 'page'):
+            raise ValueError('Unsupported viewing history choice.')
+        opened['history'] = history
         # The page's volume (0-100, on the player's scale: the extension's LuxAcris.playerVolume) and
         # mute at a handoff the switch started; a video that follows, and an older extension, send
         # neither: the player keeps its own.

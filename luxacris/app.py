@@ -33,7 +33,7 @@ from .local_features import digit_row, typed_key
 from .player_controls import ControlsMixin
 from .player_info import InfoMixin
 from .player_subtitles import SubtitlesMixin
-from .player_source import SourceMixin
+from .player_source import SourceMixin, YoutubeResume
 from .player_picture import PictureMixin
 from .player_stages import StagesMixin
 from .player_passes import PassesMixin
@@ -160,6 +160,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.backend.error.connect(self._restart_failed)
         self._init_restart()                # an mpv restart's state (player_events)
         self._init_playback()               # what plays: nothing yet (player_source)
+        self.youtube_resume = YoutubeResume(self) if self.SETTINGS_SCOPE == app_ids.BROWSER_SCOPE else None
         self.initial_source = source
         self._closing = False
         # Your shaders (design 11.32): the user's own mpv shaders, their placements, checks and states
@@ -939,6 +940,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
 
     def closeEvent(self, event):
         try:
+            if self.youtube_resume:
+                self.youtube_resume.stop()
             self._closing = True
             self._opener.cancel()             # a file still being looked at does not open
             self._update_awake()              # the display may sleep again

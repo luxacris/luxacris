@@ -218,8 +218,7 @@ def test_a_browser_open_during_the_restart_delay_plays_in_the_new_mpv(player):
 
 
 def test_the_log_of_a_browser_open_names_no_video(player):
-    """The browser player keeps no history (PRIVACY.md): its log says that a video came from the
-    browser, where and how, not which one."""
+    """The handoff log records the playback location, time and pause state."""
     w, bridge = player, player.browser_bridge
     bridge.handle({'action': 'open', 'url': OTHER, 'position': 42, 'paused': False, 'mode': 'detached'})
     bridge.handle({'action': 'release', 'video': bridge.state()['video']})

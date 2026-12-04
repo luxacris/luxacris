@@ -186,7 +186,7 @@ Desktop only: Import presets from a file… (a file exported from [dev/fit-to-gp
 - Open file… (Ctrl+O)
 - Open folder… (Ctrl+F)
 - Open URL… (Ctrl+L)
-- Clear viewing history… (only while there is history; it asks first; the seek-bar thumbnails go too)
+- Clear viewing history… (available for local history or saved YouTube positions; it asks before clearing both and the seek-bar thumbnails)
 - Settings ▸ the six blocks, as on the video (the home page hides the control bar)
 - Always on top (Shift+T)
 - Playback log

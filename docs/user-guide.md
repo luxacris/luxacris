@@ -885,8 +885,11 @@ the video's subtitle languages under **Subtitles/CC**, and plays the stream's au
   as in the local player. Every other setting is in the gear
   menu.
 - Hover over the video information to see the decoder in use.
-- Resolution, speed, volume and picture settings are kept between sessions; URLs
-  and history are not saved.
+- Resolution, speed, volume and picture settings are kept between sessions. For an unfinished
+  YouTube video the player keeps its ID and position in `%LOCALAPPDATA%\LuxAcris\Local\library.youtube.sqlite`.
+  It shows **Resumed at** and the time when it continues. A timestamp in a link opens at that time.
+  Live streams and videos from private tabs are excluded. To forget the positions, right-click the
+  local player's home page and choose **Clear viewing history…**.
 
 ## Videos from the browser
 
@@ -956,9 +959,10 @@ turn on.
 
 ### Switching
 
-Turning the switch on keeps the position, pause state and speed
-(while YouTube's player shows something other than the video, that time is not taken as the
-position), and the desktop player takes YouTube's volume and mute. A video that follows keeps
+Turning the switch on takes the page's pause state, speed, volume and mute. A timestamp, a seek
+in the page or a replay chooses the starting point. Otherwise the desktop player uses the page's
+time once it is at least 30 seconds in. Near the start it continues from its own saved position
+if it has one. An ad's time is ignored. A video that follows keeps
 the desktop player's volume and mute. Turning it off pauses the desktop player and hands the position, speed and pause
 state back to the browser: YouTube's player resumes as it is, and once it shows the video
 itself again, the video moves to the desktop player's position. If

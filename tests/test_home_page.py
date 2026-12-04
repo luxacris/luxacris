@@ -538,3 +538,18 @@ def test_the_tour_names_the_keys_in_effect_and_none_without_a_key(tmp_path, monk
         assert tour.text.text().startswith('Playback info shows the file')
     finally:
         window.close()
+
+
+def test_clear_viewing_history_when_only_youtube_has_a_position(tmp_path, monkeypatch):
+    window, _ = make_window(tmp_path, monkeypatch)
+    try:
+        window.library.record_youtube('Ab3_dE5-gH7', 93, 600)
+        assert not window.home.entries
+        menu = window.home.context_menu()
+        clear = next(action for action in menu.actions() if action.text() == 'Clear viewing history…')
+        monkeypatch.setattr(window.home, 'confirm_clear', lambda: True)
+        clear.trigger()
+        assert not window.library.youtube_position('Ab3_dE5-gH7')
+        assert 'Clear viewing history…' not in [a.text() for a in window.home.context_menu().actions()]
+    finally:
+        window.close()
