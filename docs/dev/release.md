@@ -81,9 +81,14 @@ record says which it was (`release.json`, `signed`).
    - `python scripts/check_installer.py dist/LuxAcris-Setup-<v>-x64.exe --with-openwith`. Its `--online`
      probe starts the installed browser player on screen, with sound, and plays a YouTube video: on a PC
      in use, leave it out; the person at the PC runs it when they want it;
-   - by hand, at the PC: load the extension from `LuxAcris-Extension-<v>.zip` as its README.txt says, and
-     play a YouTube video in the player and one other site's video in the page. The browser sign-in, signed
-     in to YouTube: turn on **Browser sign-in** in the extension's popup, then at once **Use my browser
+   - run both commands in [Browser acceptance check](testing.md#browser-acceptance-check) with
+     `LUXACRIS_EXTENSION_ZIP=dist/release/<v>/LuxAcris-Extension-<v>.zip` and
+     `LUXACRIS_BROWSER_BUNDLE=dist/bundle/LuxAcris`. Check the local-page and online results for
+     both Chrome and Edge, including the foreground count. Record a skipped browser or unavailable
+     video as unverified. Keep the output in `dist/release/<v>/validation/browser/`;
+   - by hand, follow the zip's README.txt in Developer mode (Load unpacked), read the embedded site's
+     permission prompt and try Allow and Deny. Check the picture and sound on a real display.
+     Signed in to YouTube, turn on **Browser sign-in** in the extension's popup, then at once **Use my browser
      sign-in** in the playing video's Quality menu (it turns on); then turn **Browser sign-in** off again in
      the popup while that video plays, and see the Quality switch go off.
 6. **Checksums.** The build writes `SHA256SUMS` and a `.sha256` beside each file. Check them again where
@@ -110,7 +115,7 @@ the run.
 |---|---|---|
 | `LUXACRIS_REFRESH_TESTS=1` | `tests/test_refresh_rate_real.py` (1), `tests/test_hdr_switch_real.py` (1) | they change the real display mode or turn Windows HDR on; run on their own ([testing.md](testing.md#tiers)) |
 | `LUXACRIS_BD_SAMPLE=<folder or .iso>` | `tests/test_local_disc_integration.py`'s last test (1) | it needs a real Blu-ray, which the repository does not hold. Set, it is no opt-in: a skip that names it then fails the run |
-| `LUXACRIS_ONLINE=1` | `tests/test_player.py`'s 2 network playback tests | they depend on YouTube |
+| `LUXACRIS_ONLINE=1` | the network playback tests in `tests/test_player.py` and the hidden-desktop hand-off in `tests/test_extension_youtube.py` | they depend on YouTube |
 | `LUXACRIS_SHELL_TESTS=1`, `LUXACRIS_FOREGROUND_TESTS=1`, `LUXACRIS_GPU_MATRIX=1` | their tiers' tests | real Windows shell calls, the real foreground, and the driver matrix: tiers of their own ([testing.md](testing.md#tiers)) |
 
 Other skips of that run that are no `release` tests, and why they are expected:
