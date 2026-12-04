@@ -1070,15 +1070,16 @@ The popup then offers, for that site:
 To see what the processing changes, turn on **Compare original**. You see the
 page's own video. Turn Compare off to bring back the processed picture, even
 while paused. Your choices, GPU timings and site access stay in place. Rows
-that would run say **Off · held while Compare original is on**. Compare ends
-when this video is replaced or its processing session closes. Other tabs keep
-their own picture.
+that would run keep their chosen values and say **Held while Compare original
+is on**. Compare stays on for the next video on the same page. Changing a
+picture setting shows its result. Leaving the page or turning off **Picture
+processing** also ends Compare. Other tabs keep their own picture.
 
-You can also press the shortcut shown under **Compare original**. The extension
-suggests **Alt+B**. If the popup says **No shortcut assigned**, choose one under
-**Keyboard shortcuts** on the browser's Extensions page. The shortcut acts on
-the largest video reported in the active tab. To compare a different site's
-embedded video, select that site in the popup and use its Compare switch.
+Press **B** to switch between **Original** and **Processed**. The word appears
+briefly by the video. For an embedded video, click inside its player first so
+it receives the key. B still types in text fields. If the site has its own B
+shortcut or the player does not have keyboard focus, use **Compare original**
+in the popup. For a player from another site, select its site there.
 
 Under each row the popup says whether it is on. The first time a stage is
 used at a video size, the extension times it on your graphics card. A stage
@@ -1104,7 +1105,8 @@ site's settings. On such a page the popup lists the page's own site
 (`· embedded`), the largest first. To process the player's video, choose its
 site in the list, turn on **Picture processing** and allow access to that site:
 the video is processed, and the rows change it. Until you choose, the popup
-shows the page's own site, or the site of the largest video being processed. It
+first shows the site of a video you are comparing, then one with a processed picture.
+If neither is available, it shows the site of a video it found or the page's own site. It
 does not list a player inside a frame from a site that is off, and lists a
 player whose frame went on from its first address to another site under that
 first site, which does not reach it. Allowing turns the site on in that tab,

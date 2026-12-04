@@ -88,12 +88,5 @@ globalThis.LuxAcrisSites = (() => {
     }
     return unique;
   }
-  // The popup and shortcut act on one video in one document of the tab.
-  const largest = reports => reports.filter(r => r.video).sort((a, b) =>
-    b.video.width * b.video.height - a.video.width * a.video.height || a.frameId - b.frameId)[0];
-  function toggleCompare(tabId, documentId) {
-    return chrome.scripting.executeScript({target: {tabId, documentIds: [documentId]},
-      func: () => globalThis.LuxAcrisProcessing?.toggleCompare()}).catch(() => {});
-  }
-  return {largest, toggleCompare, ID, FILES, STAGE_FILES, EXCLUDE, pattern, all, set, remove, granted, allowed, release, sync};
+  return {ID, FILES, STAGE_FILES, EXCLUDE, pattern, all, set, remove, granted, allowed, release, sync};
 })();

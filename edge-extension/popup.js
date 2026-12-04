@@ -75,13 +75,14 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
     const select = $(stage);
     for (const [value, label] of Object.entries(L.CHOICES[stage])) select.add(new Option(label, value));
   }
-  chrome.commands.getAll().then(commands => {
-    const key = commands.find(c => c.name === 'compare-original')?.shortcut;
-    $('compare-key').textContent = key || 'No shortcut assigned. Choose one in the browser’s extension keyboard shortcuts.';
-  });
+  // A video showing the original gets the return click. Prefer a processed picture to an off reason.
+  function videoFor(reports) {
+    const videos = reports.filter(r => r.video).sort((a, b) =>
+      b.video.width * b.video.height - a.video.width * a.video.height || a.frameId - b.frameId);
+    return videos.find(r => r.video.compare) || videos.find(r => r.video.canCompare) || videos[0];
+  }
   // One view at a time: a site, its settings and its note, shown together. The person owns it: the
-  // list's pick, the switch and a row keep its site; until then the poll shows the site of the largest
-  // video it sees, else the page's. A click, a row and the browser's answer act on the view they were
+  // list's pick, the switch and a row keep its site; until then the poll follows videoFor, else the page. A click, a row and the browser's answer act on the view they were
   // made in. The settings are storage's, kept current by its changes (the worker turns sites on and off).
   let stored = await S.all(), view, chosen = false, seen = [], here = [page], listed = '';
   const viewOf = (site, note = '') => ({site, s: L.settings(stored, site), note});
@@ -98,11 +99,11 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
   function status() {
     const text = $('status');
     for (const stage of [...L.STAGES, 'levels']) $(`${stage}-state`).textContent = '';
-    const own = seen.filter(r => r.site === view.site), best = S.largest(own);
+    const own = seen.filter(r => r.site === view.site), best = videoFor(own);
     const v = best?.video;
     view.documentId = best?.documentId;
     $('compare').setAttribute('aria-checked', String(view.s.on && !!v?.compare));
-    $('compare').disabled = !view.s.on || (!v?.compare && !v?.running?.length);
+    $('compare').disabled = !view.s.on || !v?.canCompare;
     if (!view.s.on) { text.textContent = view.note || 'Off'; return; }
     if (!best) {
       text.textContent = own.length ? 'No video on this page yet.' : view.site === page ? 'Reload the page to start.'
@@ -139,7 +140,8 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
   });
   $('compare').addEventListener('click', () => {
     chosen = true;
-    S.toggleCompare(tab.id, view.documentId).then(poll);
+    chrome.scripting.executeScript({target: {tabId: tab.id, documentIds: [view.documentId]},
+      func: () => globalThis.LuxAcrisProcessing?.toggleCompare()}).catch(() => {}).then(poll);
   });
   const change = values => { chosen = true; S.set(view.site, values).then(poll); };
   for (const stage of L.STAGES) $(stage).addEventListener('change', () => change({[stage]: $(stage).value}));
@@ -172,7 +174,7 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
     const frames = docs.flatMap(d => d.frames).filter(([site, area]) => area >= 320 * 180)
       .sort((a, b) => b[1] - a[1]).map(([site]) => site);
     here = [...new Set([page, ...frames, ...docs.map(d => d.site)])].filter(site => !L.excluded(site));
-    const next = chosen ? view.site : S.largest(seen)?.site || page;
+    const next = chosen ? view.site : videoFor(seen)?.site || page;
     const sites = [...new Set([...here, next])];
     if (sites.join() !== listed) {
       listed = sites.join();

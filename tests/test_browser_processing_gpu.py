@@ -108,6 +108,66 @@ def test_the_chain_runs_over_the_video_on_this_gpu_and_keeps_the_letterbox(brows
     assert lift > 5, lift
 
 
+def press(page, key='b', code='KeyB', **options):
+    page.call('Input.dispatchKeyEvent', type='rawKeyDown', key=key, code=code, **options)
+    page.call('Input.dispatchKeyEvent', type='keyUp', key=key, code=code)
+
+
+def test_compare_key_belongs_to_the_focused_processed_document_outside_typing(browser):
+    with open_page(browser, {'on': True, 'brightness': 10}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'])
+        page.evaluate("""window.pageKeys = [];
+            document.addEventListener('keydown', e => pageKeys.push(e.key));
+            const host = document.body.appendChild(document.createElement('div'));
+            const input = host.attachShadow({mode: 'open'}).appendChild(document.createElement('input'));
+            input.focus();""")
+        press(page)
+        page.evaluate("input.blur()")
+        for modifiers in (1, 2, 4, 8):  # Alt, Ctrl, Meta, Shift
+            press(page, modifiers=modifiers)
+        press(page, 'v', 'KeyB')  # a Latin layout's typed shortcut
+        page.evaluate("document.body.dispatchEvent(new KeyboardEvent('keydown', {key:'b', bubbles:true}))")
+        assert page.evaluate('pageKeys') == ['b'] * 5 + ['v', 'b']
+        assert not report(page)['video']['compare']
+        press(page, 'и', 'KeyB')  # a non-Latin layout's physical shortcut
+        assert report(page)['video']['compare']
+        press(page, autoRepeat=True)
+        assert report(page)['video']['compare']
+        assert len(page.evaluate('pageKeys')) == 7
+
+        page.evaluate("""const embed = document.body.appendChild(document.createElement('iframe'));
+            embed.contentDocument.body.tabIndex = 0;
+            embed.contentDocument.body.focus();""")
+        press(page)
+        assert report(page)['video']['compare']
+        page.evaluate("embed.remove()")
+        press(page)
+        assert not report(page)['video']['compare']
+        page.evaluate("v.controls = true")
+        wait(page, lambda r: not r['video']['canCompare'])
+        press(page)
+        assert len(page.evaluate('pageKeys')) == 8
+        assert not report(page)['video']['compare']
+
+
+def test_compare_key_briefly_shows_the_picture_in_effect(browser):
+    with open_page(browser, {'on': True, 'brightness': 10}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'])
+        notice = "document.querySelector('.luxacris-compare-notice')"
+        for text in ('Original', 'Processed'):
+            press(page)
+            assert page.evaluate(f'{notice}?.innerText') == text
+            assert page.evaluate(f'{notice}.getBoundingClientRect().width > 0 && '
+                                 f"getComputedStyle({notice}).pointerEvents === 'none'")
+        page.evaluate(f'until(() => !{notice})')
+        press(page)
+        page.evaluate("v.controls = true")
+        reason = wait(page, lambda r: r['video']['status'])['video']['status']
+        press(page)
+        assert page.evaluate(f'{notice}?.innerText') == reason
+        assert not report(page)['video']['running']
+
+
 def test_double_runs_on_this_gpu_when_the_video_is_shown_enlarged(browser):
     """Double, with Deband before it, runs on the real GPU when the 640x360 video is shown at twice
     its size, timed by the gate first; shown at its own size it stays off with the reason."""

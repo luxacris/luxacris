@@ -221,7 +221,7 @@ globalThis.LuxAcrisLogic = (() => {
   }
   function verdictText(v, compare = false) {
     if (!v) return 'Off';
-    if (v.state === 'on') return compare ? 'Off · held while Compare original is on' : 'On';
+    if (v.state === 'on') return compare ? 'Held while Compare original is on' : 'On';
     if (v.state === 'measuring') return 'Timing this GPU…';
     if (v.reason === 'slow') return slowText(v.ms);
     return OFF[v.reason] || 'Off';

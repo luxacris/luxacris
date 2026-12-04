@@ -30,12 +30,6 @@
   "background": {
     "service_worker": "background.js"
   },
-  "commands": {
-    "compare-original": {
-      "suggested_key": {"default": "Alt+B"},
-      "description": "Compare original on a page with picture processing"
-    }
-  },
   "action": {
     "default_icon": {
       "16": "icons/app-16.png",

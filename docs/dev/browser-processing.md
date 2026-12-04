@@ -61,8 +61,8 @@ the start), its processing report where the content script runs, and its frames'
 each `src`) and sizes. The list holds the page's own site, the sites of other sites' frames of at least
 320×180 in all those documents (the largest frame first), those of the documents it reaches, and the
 site in view; never YouTube's, nor a document's of no site (`about:blank`). Until the person picks a
-site in the list or uses the switch or a row, the view is the site of
-the largest video reported, else the page's own; from then on it stays theirs. A frame is never chosen
+site in the list or uses the switch or a row, the view follows the video chosen below,
+or the page's own site when there is no video. A manual choice keeps its site. A frame is never chosen
 for the person nor said to hold the video: the popup sees a frame's video only once its site is on, and
 does not see the frames inside a frame whose site is off. With more than one site the host line is the
 list (`<host> · this page`, `<host> · embedded`), with the note `A video in a frame from another site
@@ -72,12 +72,13 @@ finds adds `A frame that has moved on to another site follows that site.` (a fra
 `src`, and one that has moved on is listed under its first site, whose access does not reach it), and
 one it no longer finds reads `No frame of this site is on this page now.`
 
-**Compare original** acts on the video reported for the selected site. The popup keeps the
-report's document ID and toggles Compare in that document. The `compare-original` browser
-command uses the same largest-video rule across the invoking tab. Equal sizes take the lowest
-frame ID so a second press returns to the same video. Both use the existing
-scripting access. The popup reads the current shortcut from `commands.getAll()` and explains
-where to assign an empty binding. Firefox's build omits this command.
+**Compare original** acts on the video shown in the popup. Within the selected site, or across
+sites for the initial view, a video in Compare comes first, then one with a visible processed
+picture, then a video whose status explains why processing is off. Within each group the
+largest source picture comes first, with frame ID breaking ties. A click goes to the displayed
+document ID in the extension's isolated world. Bare B goes directly to the focused document.
+Both use the session's `canCompare` value. While it is false the page keeps the key. Editable
+fields, modified keys and composition keep their input. A held key switches the view once.
 
 A plugin's script is injected only when a video in that frame needs it: the content script
 sends `processing-stage`, and the service worker injects `processing/<plugin>.js` into that tab
@@ -101,7 +102,7 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 The content script (`processing/content.js`) picks the page's main video: the largest
 `<video>` whose area is at least 64×36 CSS pixels (2304; the sides are not checked one by one). Cross-origin
 iframes get their own copy of the script (`allFrames`), which reads its own site's settings
-(`location.origin`); the popup shows the site of the largest video until the person chooses ("The popup's site").
+(`location.origin`); the popup selects its initial site as described in "The popup's site".
 A page back from the back/forward cache reads its site's settings and the gates again before it draws
 (the changes made while it was away never reached it). Before any canvas exists it
 checks, in this order, and stays off with the reason in the popup:
@@ -154,12 +155,13 @@ resize, full-screen changes, every frame, a change of the video's or its parent'
 that puts a container in full screen keeps the canvas, since it sits next to the video inside
 it.
 
-Compare belongs to the video session in its document. A new source in the same element
-(`emptied` or `loadstart`) clears it too. Turning Compare on hides the canvas at once.
+Compare belongs to the document. Its next video inherits the view, including when the page
+replaces the video element. A change to this site's picture settings or leaving the page
+ends Compare. Turning Compare on hides the canvas at once.
 Frame and layout checks continue, but the session skips the GPU draw. Turning it off draws
 the current frame with the measured chain, including while paused. The report lists the
 stages reaching the visible canvas. While comparing, an otherwise active stage reports
-`Off · held while Compare original is on`. A stage or video already off keeps its reason.
+`Held while Compare original is on`. A stage or video already off keeps its reason.
 
 A new size, a new source (`loadstart`, `emptied`, `loadeddata`) or new settings hide the canvas
 until the chain for them exists; nothing is drawn with a chain made for another size, bit depth
@@ -349,7 +351,7 @@ again from scratch after a change of playback rate.
 - `tests/test_browser_processing_gpu.py` (integration): headless Chrome on the real GPU with a
   throw-away profile (`tests/headless_browser.py`), the test page
   `tests/data/browser/processing.html` and synthetic clips from 127.0.0.1; the chain on, the
-  letterbox kept, Double with Deband on an enlarged video (and off at its own size), Sharpen after
+  letterbox kept, the focused document's B key and its Original or Processed message, Double with Deband on an enlarged video (and off at its own size), Sharpen after
   Deband and the levels (timed at the screen's size) and alone (the plain picture within a few
   codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
   the CPU (`_sharpen_model`), and the guard cases (Clear Key media keys, a second origin without
