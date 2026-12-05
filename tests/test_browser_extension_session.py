@@ -211,7 +211,7 @@ def test_hidden_player_receives_only_its_session_settings(tmp_path, monkeypatch,
         routed = settings_check.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
         assert routed.value('volume', 100, int) == 0
         assert routed.value('display/refresh_match') == routed.value('display/hdr_switch') == 'off'
-        assert routed.picture.value('initial') == {}
+        assert routed.picture.allKeys() == ['imported']
         assert (folder / 'Maintenance.ini').read_text().splitlines() == [
             '[General]', 'updateMpv=false', 'updateExtractor=false', 'checkReleases=false']
         if player_writes:

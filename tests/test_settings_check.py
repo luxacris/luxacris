@@ -355,7 +355,7 @@ def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypa
     scopes = {scope[1]: scope for scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE)}
     settings = settings_check.PlayerSettings(scopes.pop(first), lambda _: None)
     imported = {'deband': False, 'motion': 'auto', 'motionRate': 60, 'display/peak': '600'}
-    assert settings.picture.value('initial') == imported
+    assert {k: settings.picture.value(k) for k in settings.picture.allKeys()} == {**imported, 'imported': True}
     assert settings.value('deband', True, bool) is False
     assert settings.value('motionRate', 0, int) == 60
     assert settings.value('denoise', False, bool) is False and not settings.contains('denoise')
@@ -366,44 +366,97 @@ def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypa
     settings.sync()
     browser.setValue('denoise', True)       # a later run of the earlier version
     other = settings_check.PlayerSettings(scopes.popitem()[1], lambda _: None)
-    assert other.picture.value('initial') == imported
+    assert not other.picture.contains('motionRate') and other.picture.contains('imported')
     assert other.value('display/peak') == '800' and not other.contains('denoise')
     assert other.value('motionRate', 0, int) == 0 and not other.contains('motionRate')
     assert 'motionRate' not in other.allKeys() and 'display/peak' in other.allKeys()
     assert browser.value('motionRate') == 60
 
 
-@pytest.mark.parametrize('published', [False, True])
-def test_interrupted_first_import_can_restart_from_the_old_stores(tmp_path, monkeypatch, published):
+@pytest.mark.parametrize('finished', [False, True])
+def test_interrupted_first_import_can_restart_from_the_old_stores(tmp_path, monkeypatch, finished):
     import subprocess
     from luxacris import app_ids
     monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
     local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    browser = settings_check.open_store(app_ids.BROWSER_SCOPE)
     local.setValue('motion', 'smooth')
-    local.setValue('deband', False)
+    browser.setValue('deband', False)
     local.sync()
-    # Only the settings owner runs in the child. Stop immediately before publication or after its sync.
+    browser.sync()
+    # Stop after the first copied key reaches disk, or just after the completed import returns.
     child = """
 import os, sys
-from luxacris import app_ids, settings_check
 from PySide6.QtCore import QCoreApplication, QSettings
+from luxacris import app_ids, settings_check
 app = QCoreApplication([])
-if sys.argv[1] == 'before':
-    QSettings.setValue = lambda *args: os._exit(17)
+if sys.argv[1] == 'midway':
+    write = QSettings.setValue
+    def first_key(store, key, value):
+        write(store, key, value)
+        store.sync()
+        os._exit(17)
+    QSettings.setValue = first_key
 settings = settings_check.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
 os._exit(17)
 """
-    stopped = subprocess.run([sys.executable, '-c', child, 'after' if published else 'before'],
+    stopped = subprocess.run([sys.executable, '-c', child, 'done' if finished else 'midway'],
                              env={**os.environ, 'LUXACRIS_TEST_SETTINGS_DIR': str(tmp_path)},
                              creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
     assert stopped.returncode == 17
-    assert settings_check.open_store(app_ids.PICTURE_SCOPE).contains('initial') is published
+    picture = settings_check.open_store(app_ids.PICTURE_SCOPE)
+    assert picture.value('motion') == 'smooth'
+    assert picture.contains('imported') is finished and picture.contains('deband') is finished
     local.setValue('motion', 'off')
-    local.sync()
+    browser.setValue('deband', True)
     restarted = settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None)
-    assert restarted.value('motion') == ('smooth' if published else 'off')
-    assert restarted.value('deband', True, bool) is False
-    assert local.value('motion') == 'off'
+    assert restarted.value('motion') == 'smooth'
+    assert restarted.value('deband', True, bool) is (not finished)
+    assert picture.contains('imported') and local.value('motion') == 'off'
+
+
+@pytest.mark.parametrize('failed_store', ['LocalPlayer', 'BrowserPlayer', 'Picture'])
+def test_first_import_retries_after_a_store_error(tmp_path, monkeypatch, failed_store):
+    from luxacris import app_ids
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    browser = settings_check.open_store(app_ids.BROWSER_SCOPE)
+    local.setValue('motion', 'auto')
+    browser.setValue('motion', 'smooth')
+    browser.setValue('deband', False)
+    status = QSettings.status
+    with monkeypatch.context() as failed:
+        failed.setattr(QSettings, 'status', lambda store: QSettings.Status.AccessError
+                       if Path(store.fileName()).stem == failed_store else status(store))
+        attempt = settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None)
+        assert not attempt.picture.contains('imported')
+        assert attempt.picture.contains('deband') is (failed_store == 'Picture')
+        assert attempt.picture.contains('motion') is (failed_store != 'LocalPlayer')
+    retry = settings_check.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
+    assert retry.picture.contains('imported') and retry.value('motion') == 'auto'
+    assert retry.value('deband', True, bool) is False
+
+
+def test_a_supplied_store_keeps_only_the_windows_own_picture_edits(tmp_path, monkeypatch):
+    from luxacris import app_ids
+    from luxacris.app import PlayerWindow
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    legacy = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    legacy.setValue('display/peak', 400)
+    supplied = settings_check.ini_store(tmp_path / 'isolated.ini')
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(MpvBackend, 'start', lambda *_: None)
+    window = PlayerWindow(settings=supplied)
+    try:
+        assert not window.settings.contains('display/peak')
+        supplied.setValue('display/room', 'dim')
+        supplied.setValue('sharpen', True)
+        window.set_display_setup(peak=600)
+    finally:
+        window.close()
+    assert supplied.value('display/peak', 0, int) == 600 and supplied.value('display/room') == 'dim'
+    assert supplied.value('sharpen', False, bool) is True
+    assert not supplied.contains('imported') and not (tmp_path / 'Picture.ini').exists()
 
 
 def test_windows_share_picture_edits_and_keep_window_settings_separate(tmp_path, monkeypatch):

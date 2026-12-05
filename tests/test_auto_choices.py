@@ -211,17 +211,18 @@ def test_an_unknown_saved_label_falls_back_like_any_unknown_value(make_player, t
     finally:
         window.close()
     saved = QSettings(str(path), QSettings.Format.IniFormat)
-    assert saved.value('restorer') == 'auto' and saved.value('denoiser') == 'medium'     # the defaults' keys
+    assert {k: saved.value(k) for k in UNKNOWN} == UNKNOWN
 
 
-@pytest.mark.parametrize('denoiser, strength, deinterlace, keys', [
-    (0, 'Balanced', 'Auto', ('medium', 'balanced', 'auto')),
-    (1, 'Strong', 'Off', ('strong', 'strong', 'no')),
+@pytest.mark.parametrize('initial, denoiser, strength, deinterlace, keys', [
+    ({'denoiser': 'strong', 'deband_strength': 'strong', 'deinterlace': 'no'},
+     0, 'Balanced', 'Auto', ('medium', 'balanced', 'auto')),
+    ({}, 1, 'Strong', 'Off', ('strong', 'strong', 'no')),
 ])
-def test_text_choices_are_saved_by_their_keys(make_player, denoiser, strength, deinterlace, keys):
+def test_text_choices_are_saved_by_their_keys(make_player, initial, denoiser, strength, deinterlace, keys):
     """Denoise, Deband's strength and Deinterlacing are saved by their keys, never their labels."""
     from luxacris.config import DENOISERS
-    window = make_player()
+    window = make_player(**initial)
     window.denoiser.setCurrentText(list(DENOISERS)[denoiser])
     window.deband_strength.setCurrentText(strength)
     window.deinterlace.setCurrentText(deinterlace)

@@ -204,10 +204,9 @@ class DisplayMixin:
 
     MIN_PEAK = 10  # mpv rejects target-peak below 10 nits
 
-    def save_display(self, settings=None):
-        """Save the HDR output settings (QSettings display/*): the setup to keep
-        (display_setup_to_save)."""
-        self.display.save(self.settings if settings is None else settings, self.display_setup_to_save())
+    def save_display(self):
+        """Save this window's edits to its HDR defaults."""
+        self.settings.save_choices(self.display.saved_fields(self.display_setup_to_save()))
 
     def display_setup_to_save(self):
         """The DisplaySetup the settings keep: the one in effect (the Local Player keeps the

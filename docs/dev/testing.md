@@ -755,7 +755,7 @@ Setting this switch requires control of the player's launch environment. It gran
 |---|---|
 | `LocalPlayer` | Local window, playback, display switching, subtitles, audio and file-player features. |
 | `BrowserPlayer` | YouTube window, stream resolution, playback and display switching. |
-| `Picture` | Both players' HDR output, Post-processing, preset selection, Defaults and changes to presets. Also the file player's automatic crop preference. The first launch imports saved picture keys from the two older stores in one value. A local value takes precedence over a YouTube value. Later edits and resets take precedence over the import. Both older stores retain their picture keys. |
+| `Picture` | Both players' HDR output, Post-processing, preset selection, Defaults and changes to presets. Also the file player's automatic crop preference. On first launch the player copies missing picture keys from the local store first, then the YouTube store. It marks the copy complete after both stores have been read successfully. An interrupted copy resumes at the missing keys. Both older stores retain their picture keys. |
 | `Presets` | User presets, selection rules and the step-down ladder. Read by both players. |
 | `YourShaders` | Shared shader list, check results and previously run texts. Read by both players. |
 | `Maintenance` | Extractor updates, mpv updates and new-version checks. Shared by both players. Browser setup also reads and writes all three switches. |

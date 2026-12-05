@@ -315,7 +315,7 @@ def test_saved_rescale_data_loads_and_older_keys_are_not_read(tmp_path, monkeypa
         # saved: only what differs from the defaults
         assert json.loads(window.settings.value('rescalePolicy', '{}')) == rescale_overrides(policy), name
         assert window.settings.contains('rescalePolicy') == (policy != rescale_policy()), name
-        assert window.settings.value('rescale', None, bool) is on, name
+        assert window.settings.value('rescale', True, bool) is on, name
     # a chroma chosen is saved and kept
     window = _window(tmp_path, monkeypatch, 'upscale')
     try:

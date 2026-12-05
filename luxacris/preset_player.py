@@ -272,15 +272,15 @@ class Presets:
                 config.MOTION_MODE_SETTING: config.stored_choice('motion', self.window.motion_mode)}
 
     def save(self):
-        settings_check.save_choices(self.settings, self.choices_to_save())
+        self.settings.save_choices(self.choices_to_save())
         self.save_shared()
 
     def save_selection(self):
         """Selecting a preset selects all its working values, including ones an open window last saw unchanged."""
         values = self.choices_to_save()
         values.pop(DEFAULTS_KEY)             # an explicit save to Defaults already wrote it
-        settings_check.save_choices(self.settings, {CHANGES_KEY: values.pop(CHANGES_KEY)})
-        settings_check.save_choices(self.settings, values, replace=True)
+        self.settings.save_choices({CHANGES_KEY: values.pop(CHANGES_KEY)})
+        self.settings.save_choices(values, replace=True)
 
     def save_shared(self):
         """Write this window's changes into the shared library as saved now (the other player's stay). True when

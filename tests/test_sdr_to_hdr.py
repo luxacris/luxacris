@@ -343,7 +343,7 @@ def test_sdr_video_page(tmp_path, monkeypatch, media):
         setup = window.display_setup()
         assert (setup.sdr_mode, setup.sdr_white, menu.page) == ('brighter', 300, 'sdr_hdr')
         # Changed during a video, it is that video's (local_film, design 11.29): the setting keeps the default.
-        assert window.settings.value('display/sdr_white') == '203'
+        assert not window.settings.contains('display/sdr_white')
         pick(menu, 'Expansion peak', '1000 nits')
         assert (window.display_setup().sdr_mode, window.display_setup().sdr_peak) == ('expand', 1000)
         assert menu.page == 'sdr_hdr' and slider_names(menu) == ['White level 300 nits', 'Expansion peak 1000 nits']
@@ -361,7 +361,7 @@ def test_sdr_video_page(tmp_path, monkeypatch, media):
         fake.clear()
         buttons()['Wider colours off BT.709'].click()
         assert window.display_setup().sdr_wide and ('gamut-mapping-mode', 'perceptual') in fake.sets()
-        assert window.settings.value('display/sdr_wide') == 'false'        # this video's (as the white level)
+        assert not window.settings.contains('display/sdr_wide')           # this video's (as the white level)
         last = [a[1] for a in fake.named('show-text')][-1]
         assert last == 'SDR video: As SDR · white 160 nits (Windows) · wider colours'
         buttons()['Wider colours on Perceptual'].click()

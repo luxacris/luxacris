@@ -50,7 +50,7 @@ def test_choices_changed_during_a_video_are_its_own(tmp_path, monkeypatch, media
         window.set_display_setup(tone_curve='spline')
         assert film.own() == {'post': {'deband': False}, 'hdr': {'tone_curve': 'spline'}}
         # The settings keep the defaults while the video's own choices are in effect.
-        assert window.settings.value('display/tone_curve') == 'auto'
+        assert not window.settings.contains('display/tone_curve')
         menu = window.settings_menu
         menu.open_block('post')
         assert names(menu)[1] == "This video's choices Debanding, Tone curve"
@@ -88,7 +88,7 @@ def test_choices_changed_during_a_video_are_its_own(tmp_path, monkeypatch, media
     finally:
         window.close()
     settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
-    assert settings.value('deband') in (True, 'true') and settings.value('dither') == 'ed'     # its stored key
+    assert not settings.contains('deband') and settings.value('dither') == 'ed'     # its stored key
 
 
 def test_motion_page_names_the_way_back_to_a_greyed_preset_mode(tmp_path, monkeypatch, media):
@@ -163,11 +163,10 @@ def test_save_to_preset_and_the_settings_at_close(tmp_path, monkeypatch, media):
         window.set_display_setup(input_range='full')
     finally:
         window.close()       # with the video open: the settings keep the defaults
-    settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
-    assert settings.value('deband') in (True, 'true') and settings.value('denoise') in (False, 'false')
-    assert settings.value('display/input_range') == 'auto'
     window, fake, film = film_window(tmp_path, monkeypatch)
     try:
+        assert window.deband.isChecked() and not window.denoise.isChecked()
+        assert window.display.setup.input_range == 'auto'
         load(window, fake, files['Ep 1.mkv'])
         assert not window.deband.isChecked() and window.denoise.isChecked()
         assert window.display.setup.input_range == 'full'
@@ -257,10 +256,10 @@ def test_the_bundled_mpv_gets_each_videos_own_choice(tmp_path):
         player.wait(lambda: player.query('tone-mapping') == 'auto')
     finally:
         player.close()
-    assert player.settings.value('display/tone_curve') == 'auto'
     player = Player(app, tmp_path, library=player.library)
     window = player.window
     try:
+        assert window.display.setup.tone_curve == 'auto'
         window.open_path(one)
         player.loaded(one)
         player.wait(lambda: player.query('tone-mapping') == 'spline')

@@ -124,11 +124,6 @@ class DisplayIntegration:
     def saved_fields(setup):
         return {f"display/{key}": value for key, value in dump_display(setup).items()}
 
-    def save(self, settings, setup=None):
-        """QSettings display/*: ``setup``, else the one in effect."""
-        from .settings_check import save_choices
-        save_choices(settings, self.saved_fields(self.setup if setup is None else setup))
-
     def probe(self):
         """Re-read the monitor under the video (never raises; None when unknown)."""
         self.probed_at = time.monotonic()

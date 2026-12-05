@@ -151,11 +151,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         # the shared ones (presets, Your shaders) when made. The Warning while they are not, '' while they are.
         self.settings_unsaved = ''
         self.settings_check = settings_check.SettingsCheck(self._player_note, self.settings_not_saved, self)
-        if settings is None:
-            self.settings = settings_check.PlayerSettings(self.SETTINGS_SCOPE, self.settings_check.watch)
-        else:
-            self.settings = settings       # caller supplies the complete settings for an isolated window
-            self.settings_check.watch(settings)
+        self.settings = settings_check.PlayerSettings(self.SETTINGS_SCOPE, self.settings_check.watch, settings)
         self.backend.recover = self._mpv_stopped
         # A restart this process caused is still coming (its timer), so a failed mpv security
         # update does not start a second one (MpvBackend._fall_back).
@@ -229,9 +225,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             from .window_previews import StoryboardPreview
             self.browser_preview = StoryboardPreview(self)
         self._restore()
-        if isinstance(self.settings, settings_check.PlayerSettings):
-            self.settings.last.update(self.presets.choices_to_save())
-            self.settings.last.update(self.display.saved_fields(self.display_setup_to_save()))
+        self.settings.last.update(self.presets.choices_to_save())
+        self.settings.last.update(self.display.saved_fields(self.display_setup_to_save()))
         geometry = self.settings.value("windowGeometry")
         if geometry:
             self.restoreGeometry(geometry)

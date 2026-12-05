@@ -3047,7 +3047,7 @@ def test_a_start_speed_names_the_rate_it_came_from(tmp_path, monkeypatch, media,
 def test_a_saved_motion_choice_stays_and_nothing_saved_is_auto(tmp_path, monkeypatch, media,
                                                                shipped_display_defaults, saved, choice, auto):
     """On a 60 Hz-only display with 23.976p (Auto: Remove judder): every saved choice stays as it is, Off included;
-    nothing saved is Auto, and closing saves Auto as `auto` (no level that Auto gave)."""
+    nothing saved is Auto. Closing the window keeps the saved choice, including an absent or unrecognized key."""
     folder, files = media
     window, fake, refresh, display = auto_player(tmp_path, monkeypatch, (60,),
                                                  settings={} if saved is None else {'motion': saved})
@@ -3058,7 +3058,7 @@ def test_a_saved_motion_choice_stays_and_nothing_saved_is_auto(tmp_path, monkeyp
         assert window.motion.currentText() == ('Remove judder' if auto else choice)
     finally:
         window.close()
-    assert window.settings.value('motion') == ('auto' if auto else saved)
+    assert window.settings.value('motion') == saved
 
 
 def test_turning_motion_off_is_kept_as_the_page_says(tmp_path, monkeypatch, media, shipped_display_defaults):

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog
 from . import matrix_cores, preset_player, rescale_pipeline, shader_warmup, shader_write
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DENOISERS, DEINTERLACERS, DOUBLER_MAX,
                      GPU_FIT, MOTION_CHOICES, MOTION_LEVELS, PLAIN_SCALER, RESCALE_SCALER, RESTORERS, SCALERS,
-                     SHARPENERS, picture_properties, read_rescale_policy, rescale_policy, said_value,
+                     SHARPENERS, picture_properties, read_rescale_policy, rescale_overrides, rescale_policy, said_value,
                      with_chroma, with_debander, with_denoiser, with_doubler, with_downscaler, with_motion,
                      with_restorer, with_upscaler, with_sharpener)
 from .player_ui import PICTURE_TIPS
@@ -91,6 +91,10 @@ class PictureMixin:
             return rescale_policy()
         for problem in problems:
             self._rescale_problem(problem)
+        # Older full policies must leave today's default fields free to follow later defaults.
+        overrides = rescale_overrides(policy)
+        if data != overrides:
+            self.settings.save_choices({'rescalePolicy': json.dumps(overrides) if overrides else None})
         return policy
 
     def _player_note(self, text):

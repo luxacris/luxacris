@@ -396,7 +396,7 @@ def test_the_hdr_amount_is_off_when_sharpening_is_and_the_choice_is_saved_as_bef
     # The saved setting is the chosen strength, as before: the amount is automatic, never saved.
     player.close()
     saved = {k: player.settings_file.value(k) for k in player.settings_file.allKeys() if 'sharpen' in k.lower()}
-    assert saved == {'sharpen': 'true', 'sharpener': 'high'} or saved == {'sharpen': True, 'sharpener': 'high'}
+    assert saved == {'sharpener': 'high'}
 
 
 def test_a_new_file_reads_its_own_transfer(player):

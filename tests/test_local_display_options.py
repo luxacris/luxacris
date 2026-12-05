@@ -269,7 +269,7 @@ def test_input_and_output_range_are_on_the_video_page(window):
     # Changed during a video, the input range is that video's (design 11.29); the setting, the
     # same key, keeps the default until it is used for every video.
     from luxacris import local_film
-    assert window.settings.value('display/input_range') == 'auto'
+    assert not window.settings.contains('display/input_range')
     assert local_film.feature_of(window).own() == {'hdr': {'input_range': 'full'}}
     assert 'Input range Full · file Limited' in names(menu)
     menu.options('output_range')
