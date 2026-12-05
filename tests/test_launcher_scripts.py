@@ -576,6 +576,31 @@ internal static class ScrubHarness {
     assert lines[len(shared) - 1] == '<file .log>: locked'
     assert lines[len(shared):] == [expected for _, expected in LAUNCHER_ONLY]
 
+@pytest.mark.skipif(csc() is None, reason='no .NET Framework compiler')
+def test_browser_crash_tail_keeps_only_ordinary_stderr(tmp_path):
+    source = LAUNCHER.read_text(encoding='utf-8')
+    harness = tmp_path / 'tail.cs'
+    harness.write_text(source.replace('private static int Main(', 'private static int LauncherMain(') + r'''
+internal static class TailHarness {
+    private static void Main(string[] args) {
+        using (var stream = File.OpenRead(args[0]))
+            File.WriteAllText(args[1], AppLauncher.Tail(stream, 16384, args[2]).Result);
+    }
+}
+''', encoding='utf-8')
+    exe = build_native_host.build(tmp_path / 'tail.exe', harness)
+    given, out = tmp_path / 'stderr.bin', tmp_path / 'report.txt'
+    marker = '0123456789abcdef'
+    # The first boundary crosses an 8192-byte read. A long private span exceeds the
+    # tail's capacity and the final one ends in a crash with no closing boundary.
+    given.write_bytes(('A' * 8187 + marker + 'private' * 9000 + marker + 'ordinary failure' +
+                       marker + 'private title').encode())
+    subprocess.run([str(exe), str(given), str(out), marker], timeout=15, check=True,
+                   creationflags=subprocess.CREATE_NO_WINDOW)
+    assert out.read_text(encoding='utf-8-sig') == ('A' * 8187 + 'Playback details <hidden>\n' +
+                                                   'ordinary failurePlayback details <hidden>\n')
+
+
 # --- The GPU tooling's player guard: our players' window titles ---
 
 # Titles of our players' windows, idle or playing, taken from luxacris/brand.py, so a later name

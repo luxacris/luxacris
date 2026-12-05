@@ -138,7 +138,7 @@ settings from the extension: it cannot open your files or run other commands.
 | The local player's viewing history and resume positions, its seek-bar preview cache, and the notes it uses to put Windows HDR and the display's refresh rate back after a crash | `%LOCALAPPDATA%\LuxAcris\Local` |
 | YouTube videos stopped at least 30 seconds in and before the final stretch: only the video ID and playback position | `%LOCALAPPDATA%\LuxAcris\Local\library.youtube.sqlite` |
 | Recent addresses (off by default) | The local player's settings, without sign-in names and passwords and without what follows `?` or `#`, except that a YouTube address (`youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be`) keeps its first `v`, `list` and `index`: a video alone is kept as `https://youtu.be/ID`, a video in a playlist as `https://<host>/watch?v=ID&list=LIST&index=N`, a playlist as `https://<host>/playlist?list=LIST` |
-| Logs | `%LOCALAPPDATA%\LuxAcris\Logs`: at most three files of 2 MB each per player (`local.log`, `youtube.log`), and the same for the browser player's log of its picture in the YouTube page (`overlay.log`: when it was shown, moved or hidden, where on the screen, and why). Web addresses in them are left out (a YouTube address keeps only its video ID), and so is a yt-dlp search with what it looked for; your user folder is written as `%USERPROFILE%`; file names stay, and a line for dropped frames can hold the file name of a program whose window came to the front just before them (`example.exe`). When a player cannot start or closes unexpectedly, its last error output goes to `startup-error.txt` (the browser player) or `startup-error-local.txt`, without file and folder names, web addresses, searches or your user name, as in Save diagnostics |
+| Logs | `%LOCALAPPDATA%\LuxAcris\Logs`: at most three files of 2 MB each per player (`local.log`, `youtube.log`), and the same for the browser player's log of its picture in the YouTube page (`overlay.log`: when it was shown, moved or hidden, where on the screen, and why). Web addresses in them are left out (a YouTube address can keep its video ID as described below), and so is a yt-dlp search with what it looked for; your user folder is written as `%USERPROFILE%`; file names stay, and a line for dropped frames can hold the file name of a program whose window came to the front just before them (`example.exe`). When a player cannot start or closes unexpectedly, its last error output goes to `startup-error.txt` (the browser player) or `startup-error-local.txt`, without file and folder names, web addresses, searches or your user name, as in Save diagnostics |
 | The GPU measurements | `%LOCALAPPDATA%\LuxAcris\gpu-fit.json` |
 | The yt-dlp and Deno the player downloaded, and the last check for a new version (when, and the latest version) | `%LOCALAPPDATA%\LuxAcris\Updates` |
 | Shader caches, copies of your own shaders that mpv loads, and the sign-in cookie file while it is in use | `%TEMP%\LuxAcris` |
@@ -149,8 +149,14 @@ The browser player uses these positions to continue a video in the page or in it
 the position in the last 5% of a video, or in the last minute of a video longer than two minutes.
 Live streams have no saved position. InPrivate, incognito and other private windows skip saving and resuming.
 The same applies when the extension cannot tell whether the window is private, including with an older extension.
-The log can name a video by its ID where mpv or yt-dlp names it. **Open URL…** in the local
-player reads the clipboard when it opens, to offer the address it holds; it keeps nothing of it
+For these windows the desktop player's logs show the video as `<hidden>`. They leave out its ID,
+address and title, including when it fails to open. The hand-off time, playback location and a
+failed open's error category can still be recorded. Detailed messages from mpv and yt-dlp, the
+overlay and the crash report are hidden during that playback. In a confirmed ordinary browser
+window, or when you open a video directly in either desktop player, the logs can name the video
+by ID. Logs written before this update can still contain IDs.
+
+**Open URL…** in the local player reads the clipboard when it opens, to offer the address it holds; it keeps nothing of it
 unless you open it. **Clear viewing history…** on the local player's
 home page removes the local history and both players' resume positions, an older history it could not read, and the
 seek-bar preview cache. Uninstalling removes the
@@ -183,8 +189,8 @@ When you report a problem, you choose what to attach.
   without its extension where it stands alone (a short one such as `HDR` would otherwise blank
   that word everywhere), a bare file name of a type the player does not know (`Our Wedding.xyz`)
   and a track's own title. Its first lines say what it holds.
-- The **Playback log**'s **Copy** and **Save…** leave out web addresses and searches (a YouTube address keeps only
-  its video ID) and write your user folder as `%USERPROFILE%`. File names stay in it, and so does the file name of a program whose window came to the front just before dropped frames (Save diagnostics writes "another program" in its place).
+- The **Playback log**'s **Copy** and **Save…** leave out web addresses and searches (a YouTube address can keep its video ID
+  for ordinary playback as described above) and write your user folder as `%USERPROFILE%`. File names stay in it, and so does the file name of a program whose window came to the front just before dropped frames (Save diagnostics writes "another program" in its place).
 - **The test pack** (`luxacris-core.exe --test-pack`, [COMPATIBILITY.md](COMPATIBILITY.md#test-pack-another-pc))
   checks your graphics card on clips it makes itself and writes a zip to send back: a summary, the
   results, the diagnostics above, mpv's logs and the frames that came out wrong, from those clips. Like

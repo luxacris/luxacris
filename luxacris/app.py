@@ -145,7 +145,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         collect_on_gui_thread()             # before the window's threads start
         self.settings = settings or settings_check.open_store(self.SETTINGS_SCOPE)
         self.backend = MpvBackend(self)
-        self.journal = player_log.get(self.LOG_NAME)
+        self.journal = player_log.PlaybackJournal(self.LOG_NAME)
         self.backend.journal = self.journal
         # Whether the settings are saved (settings_check): this store from the start and after each write,
         # the shared ones (presets, Your shaders) when made. The Warning while they are not, '' while they are.

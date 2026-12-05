@@ -92,6 +92,7 @@ class PlaybackLog(QWidget):
         self.setObjectName('playbackLog')
         self.setWindowTitle(TITLE)
         self.resize(850, 450)
+        self.journal = player.journal if player is not None else None
         self.lines = deque(maxlen=LINES)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
@@ -128,9 +129,11 @@ class PlaybackLog(QWidget):
         self.flush_timer.timeout.connect(self.flush)
 
     # ---------------------------------------------------------------- the lines
-    def add(self, message):
+    def add(self, message, *, hidden=player_log.HIDDEN):
         """Lines that just came (mpv's output or a player's note): shown at once while open. A line that
         comes again right after itself is not added again: the last line counts it (`counted`)."""
+        if self.journal is not None:
+            message = self.journal.text(message, hidden)
         lines = [line for line in str(message).splitlines() if line.strip()]
         if not lines:
             return
@@ -173,7 +176,7 @@ class PlaybackLog(QWidget):
 
     def heading(self, name):
         """A file is opened: its name heads the lines that follow."""
-        self.add(f'── {name} ──')
+        self.add(f'── {name} ──', hidden='── YouTube video <hidden> ──')
 
     def text(self):
         return '\n'.join(self.lines)

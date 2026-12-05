@@ -436,6 +436,7 @@ class AttachedOverlay(QObject):
         """One line per surface state change, for diagnosing real sessions. ``moving``: the shown
         surface only moved; such lines come once a second at most (SHOWN_EVERY_S), and the last
         place held back is written before the next state's line."""
+        state = self.player.journal.text(state, 'Overlay details <hidden>')
         if state == self.traced:
             return
         now = self.clock()

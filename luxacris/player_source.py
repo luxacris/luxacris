@@ -184,6 +184,16 @@ class SourceMixin:
         finished = local_library.is_finished(self.position, self.duration) and self.duration - self.position < 1
         return 'finished' if finished else 'early'
 
+    def _leave_private_renderer(self):
+        # Bytes on the two output pipes and IPC replies from a private file can arrive after
+        # loadfile replaces it. Drain that renderer under its own policy before an ordinary open.
+        if (self.journal.private_generation == self.backend.generation and self.backend.connected
+                and not self.restart_pending and not self.backend.failed):
+            self.restart_pending = True
+            self._restart_generation = self.backend.generation
+            self.forget_resume()
+            self.backend.restart(self._start_backend)
+
     def resolve_source(self, text):
         """What loadfile plays for the source box's text (the local player adds disc URLs)."""
         return media_source(text)
@@ -215,6 +225,8 @@ class SourceMixin:
         bridge = getattr(self, 'browser_bridge', None)
         if bridge and not resume and viewing is None:
             bridge.opening = bridge.pending_open = None
+        if self.youtube_resume and viewing is None and not resume:
+            self._leave_private_renderer()
         if self.restart_pending:
             # The old mpv is still connected but about to be replaced: open in the new one.
             if not resume:            # (a reload of the playing file is what the restart does anyway)
@@ -229,6 +241,10 @@ class SourceMixin:
         self._parked = False
         position = self.position if resume else start_position
         if self.youtube_resume:
+            if resume and self.journal.private_generation is not None:
+                self.journal.select(self.backend.generation)
+            elif not resume and viewing is None:
+                self.journal.select(None)
             self.youtube_resume.pending_seek = None
             if not resume:
                 if viewing is None:

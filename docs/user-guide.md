@@ -386,6 +386,9 @@ end unless you scroll up; Esc closes it. **Copy** copies the lines and **Save…
 text file, both without web addresses (shown as `<url>`, since they can hold your
 IP address) and with your user folder as `%USERPROFILE%`; file names stay.
 **Open log folder** shows the player's log files, which are kept across sessions.
+A YouTube video opened from an ordinary browser tab or directly in the player can appear by ID.
+For a private tab, or when the extension cannot tell, the log shows `<hidden>` and omits the video's
+address, title and detailed messages, even if opening it fails. See [Privacy](../PRIVACY.md).
 
 ## The menus
 

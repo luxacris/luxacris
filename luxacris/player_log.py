@@ -209,6 +209,37 @@ def scrub(text):
     return text
 
 
+HIDDEN = 'Playback details <hidden>'
+
+
+class PlaybackJournal:
+    """One window's log policy. A renderer's output has no source tag, even after a release."""
+    def __init__(self, name):
+        self.logger = get(name)
+        self.crash_marker = os.environ.pop('LUXACRIS_CRASH_LOG_MARKER', None) if name == 'youtube' else None
+        self.private_generation = None
+
+    def select(self, private_generation):
+        if (private_generation is None) != (self.private_generation is None):
+            # The installed browser launcher collects stderr for its crash report. Delimit its
+            # private bytes in the same pipe, so a crash needs no final message from this process.
+            if self.crash_marker:
+                import sys
+                sys.stderr.flush()
+                os.write(2, self.crash_marker.encode('ascii'))
+        self.private_generation = private_generation
+
+    def text(self, message, hidden=HIDDEN):
+        return message if self.private_generation is None else hidden
+
+    def info(self, message, *, hidden=HIDDEN):
+        self.logger.info(self.text(message, hidden))
+
+    def event(self, summary):
+        """A player event made solely from fixed labels and numeric values."""
+        self.logger.info(summary)
+
+
 def get(name):
     """The logger for one player ('youtube', 'local'). A folder that cannot be written leaves
     it without a handler: logging must never stop playback."""

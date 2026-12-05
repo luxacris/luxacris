@@ -51,25 +51,31 @@ internal static class AppLauncher {
         return result;
     }
 
-    private static async Task<string> Tail(Stream source, int limit) {
-        // The core runs for the whole session; keep only the latest output
-        // for the error report instead of every warning since startup.
-        var kept = new MemoryStream();
+    internal static async Task<string> Tail(Stream source, int limit, string marker) {
+        // Latin-1 maps each byte to one character. Match the per-launch ASCII delimiter even
+        // across reads and keep the original encoding for the final error report.
+        var bytes = Encoding.GetEncoding(28591);
+        var kept = new StringBuilder();
         var buffer = new byte[8192];
+        string pending = "";
+        bool hidden = false;
         int count;
         while ((count = await source.ReadAsync(buffer, 0, buffer.Length)) != 0) {
-            kept.Write(buffer, 0, count);
-            if (kept.Length > 2 * limit) {
-                byte[] recent = new byte[limit];
-                kept.Position = kept.Length - limit;
-                kept.Read(recent, 0, limit);
-                kept.SetLength(0);
-                kept.Write(recent, 0, limit);
+            pending += bytes.GetString(buffer, 0, count);
+            int at;
+            while (marker != null && (at = pending.IndexOf(marker, StringComparison.Ordinal)) >= 0) {
+                if (!hidden) kept.Append(pending, 0, at).Append("Playback details <hidden>\r\n");
+                hidden = !hidden;
+                pending = pending.Substring(at + marker.Length);
             }
+            int ready = marker == null ? pending.Length : Math.Max(0, pending.Length - marker.Length + 1);
+            if (!hidden) kept.Append(pending, 0, ready);
+            pending = pending.Substring(ready);
+            if (kept.Length > 2 * limit) kept.Remove(0, kept.Length - limit);
         }
-        byte[] data = kept.ToArray();
-        int start = Math.Max(0, data.Length - limit);
-        return Encoding.Default.GetString(data, start, data.Length - start);
+        if (!hidden) kept.Append(pending);
+        int start = Math.Max(0, kept.Length - limit);
+        return Encoding.Default.GetString(bytes.GetBytes(kept.ToString(start, kept.Length - start)));
     }
 
     private static int Shutdown(string root) {
@@ -703,10 +709,15 @@ internal static class AppLauncher {
             // The core runs in the app folder; relative paths on the command
             // line refer to the caller's folder (resolved by the local player).
             start.EnvironmentVariables["LUXACRIS_LAUNCH_CWD"] = Environment.CurrentDirectory;
+            string marker = null;
+#if !LOCAL_PLAYER
+            marker = Guid.NewGuid().ToString("N");
+            start.EnvironmentVariables["LUXACRIS_CRASH_LOG_MARKER"] = marker;
+#endif
             var started = Stopwatch.StartNew();
             using (var child = Process.Start(start)) {
                 int core = child.Id;
-                var errors = Tail(child.StandardError.BaseStream, 256 * 1024);
+                var errors = Tail(child.StandardError.BaseStream, 256 * 1024, marker);
                 var output = child.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
                 child.WaitForExit();
                 RestoreDisplayMode(core);

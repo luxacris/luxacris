@@ -3,6 +3,7 @@
 import io
 import json
 import math
+from pathlib import Path
 import struct
 import sys
 
@@ -783,7 +784,7 @@ def test_a_fault_in_the_player_is_answered_not_left_to_time_out(bridge, monkeypa
         raise IndexError('list index out of range')
     monkeypatch.setattr(bridge, 'handle', broken)
     journal = []
-    monkeypatch.setattr(bridge, '_journal', journal.append)
+    monkeypatch.setattr(bridge.window.journal.logger, 'info', journal.append)
     client = FakeClient(b'{"action": "status"}\n')
     bridge.clients[client] = bytearray()
     bridge._read(client)
@@ -1121,3 +1122,62 @@ def test_an_unchanged_playback_clock_does_not_repeat_a_checkpoint(bridge, viewin
         elapsed(window, seconds)
         window.youtube_resume.timer.timeout.emit()
     assert writes == [(video, 93, 600), (video, 97, 600)]
+
+
+@pytest.mark.parametrize('history', [{'history': 'off'}, {}], ids=['private', 'unknown'])
+@pytest.mark.parametrize('ordinary_open', ['tab', 'window'])
+def test_private_playback_stays_hidden_until_the_next_ordinary_open(bridge, viewing, history, monkeypatch, ordinary_open):
+    window, _, _ = viewing
+    backend = window.backend
+    video = 'pRiVaTe_492'
+    title = 'Private geometric pattern'
+    url = 'https://www.youtube.com/watch?v=' + video
+    marker = b'private-boundary'
+    writes = []
+    monkeypatch.setattr(window.journal, 'crash_marker', marker.decode())
+    monkeypatch.setattr('luxacris.player_log.os.write', lambda fd, data: writes.append((fd, data)))
+
+    bridge.handle({'action': 'open', 'url': url, **history})
+    loaded_youtube(window, video)
+    window._quality_changed()
+    # The renderer was replaced during recovery; its ready() reopens the same source.
+    backend.generation += 1
+    window._resume = {'source': url, 'position': 4, 'paused': False}
+    backend.ready.emit()
+    loaded_youtube(window, video)
+    bridge.handle({'action': 'release', 'video': video})
+    # Hold a partial stderr line until the ordinary open replaces the private process.
+    backend._lines('stderr', f'[ytdl_hook] {video} {url} '.encode())
+    restarts = []
+    def restart(start):
+        restarts.append(start)
+        backend._lines('stderr', title.encode(), final=True)
+        backend.generation += 1
+    monkeypatch.setattr(backend, 'restart', restart)
+    ordinary = 'oRdNaRy_492'
+    if ordinary_open == 'tab':
+        bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + ordinary, 'history': 'auto'})
+    else:
+        window.url.setText('https://youtu.be/' + ordinary)
+        window.open_source()
+    assert restarts == [window._start_backend]
+    assert writes == [(2, marker)]
+    backend.ready.emit()
+    backend._lines('stdout', f'[ytdl_hook] {ordinary}: ordinary details\n'.encode())
+    assert writes == [(2, marker), (2, marker)]
+    for text in (window.log_window.shared_text(),
+                 Path(window.journal.logger.handlers[0].baseFilename).read_text(encoding='utf-8')):
+        assert ordinary in text and video not in text and title not in text and url not in text
+
+
+def test_private_hand_off_that_faults_before_load_is_hidden(bridge, monkeypatch):
+    video = 'pRiVaTe_731'
+    def failed():
+        raise RuntimeError(f'Could not attach the picture for {video}')
+    monkeypatch.setattr(bridge.overlay, 'detach', failed)
+    client = FakeClient(json.dumps({'action': 'open', 'url': 'https://youtu.be/' + video}).encode() + b'\n')
+    bridge.clients[client] = bytearray()
+    bridge._read(client)
+    assert not json.loads(client.written)['ok']
+    text = Path(bridge.window.journal.logger.handlers[0].baseFilename).read_text(encoding='utf-8')
+    assert 'Browser request failed for YouTube video <hidden>' in text and video not in text

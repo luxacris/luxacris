@@ -27,7 +27,9 @@ def test_a_moving_overlay_logs_its_place_once_a_second(monkeypatch):
     most, the last place written before the next state's line."""
     lines, now = [], [0.0]
     monkeypatch.setattr(attached_overlay.player_log, 'write_line', lambda path, line: lines.append(line))
-    overlay = types.SimpleNamespace(traced=None, traced_at=float('-inf'), trace_pending=None, clock=lambda: now[0])
+    from luxacris.player_log import PlaybackJournal
+    player = types.SimpleNamespace(journal=PlaybackJournal('youtube'))
+    overlay = types.SimpleNamespace(player=player, traced=None, traced_at=float('-inf'), trace_pending=None, clock=lambda: now[0])
     AttachedOverlay.trace(overlay, 'shown A')
     for n in range(10):
         now[0] += 0.05

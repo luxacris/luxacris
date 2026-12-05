@@ -366,3 +366,79 @@ def test_youtube_av1_at_auto_quality_is_not_green(tmp_path):
         print("YouTube Auto quality:", codec, window.hwdec, (round(red), round(green), round(blue)))
     finally:
         window.close()
+
+
+def test_browser_video_identity_in_the_player_logs(tmp_path, monkeypatch):
+    """Keep the real hand-off and mpv. Only the media source passed over IPC is local."""
+    folder = tmp_path / 'logs'
+    monkeypatch.setenv('LUXACRIS_LOG_DIR', str(folder))
+    monkeypatch.delenv('LUXACRIS_OVERLAY_LOG')
+    app = styled_app()
+    settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
+    settings.setValue('rescale', False)
+    media = {
+        'pRiVaTe_123': 'Quiet amber shapes',
+        'oLdTaBs_123': 'Missing green shapes',
+        'oRdNaRy_123': 'Ordinary blue shapes',
+    }
+    for video, title in media.items():
+        if video != 'oLdTaBs_123':
+            make_clip(tmp_path / f'{title} {video}.y4m')
+    window = PlayerWindow(settings=settings)
+    window.browser_bridge = bridge = BrowserBridge(window, name=f'luxacris-log-{os.getpid()}')
+    command = window.backend.command
+    output = []
+    window.backend.diagnostic.connect(output.append)
+
+    def local_media(*args):
+        if args[0] == 'loadfile':
+            url = args[1]
+            video = url.rsplit('=', 1)[-1]
+            title = media[video]
+            args = ('loadfile', str(tmp_path / f'{title} {video}.y4m'), *args[2:-1],
+                    {**args[-1], 'force-media-title': title, 'referrer': url})
+        return command(*args)
+
+    monkeypatch.setattr(window.backend, 'command', local_media)
+    arguments = window.mpv_arguments
+    monkeypatch.setattr(window, 'mpv_arguments', lambda: [*arguments(), '--ytdl=no', '--msg-level=cplayer=debug'])
+    saved = folder / 'saved.txt'
+    monkeypatch.setattr(window.log_window, 'ask_path', lambda: str(saved))
+
+    def check_files():
+        files = {f.name: f.read_text(encoding='utf-8') for f in folder.rglob('*') if f.is_file()}
+        assert {'youtube.log', 'overlay.log', 'saved.txt'} <= files.keys()
+        for text in [*files.values(), window.log_window.text()]:
+            for video in ('pRiVaTe_123', 'oLdTaBs_123'):
+                assert not any(s in text for s in (video, media[video], 'https://www.youtube.com/watch?v=' + video))
+        return files
+
+    try:
+        # The first hand-off precedes ready. The second (older extension) replaces it and fails.
+        for video, history in zip(media, [{'history': 'off'}, {}, {'history': 'page'}]):
+            url = 'https://www.youtube.com/watch?v=' + video
+            bridge.handle({'action': 'open', 'url': url, 'muted': True, **history})
+            if video == 'oLdTaBs_123':
+                wait_until(app, lambda: bool(bridge.last_error))
+            else:
+                wait_until(app, lambda: window.loaded and window.position > 0)
+                assert window.title.text() == media[video]
+            bridge.overlay.trace(f'overlay message for {media[video]} at {url}')
+            window.log_window.save()
+            files = check_files()
+            if history == {'history': 'page'}:
+                # The same writers keep identifying details for the ordinary video. The disk
+                # logs still apply their usual address scrub, including to mpv's loadfile line.
+                assert all(video in text and media[video] in text for text in files.values())
+                assert all(url not in text for text in files.values())
+            elif not history:
+                assert all('could not open' in files[name] for name in ('youtube.log', 'saved.txt'))
+            else:
+                assert 'YouTube video <hidden>' in files['saved.txt']
+                assert any(video in line and media[video] in line for line in output)
+        bridge.handle({'action': 'release', 'video': video})
+    finally:
+        window.close()
+        app.processEvents()
+    window.log_window.save()
+    check_files()
