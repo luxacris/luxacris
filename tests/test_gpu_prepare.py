@@ -2041,3 +2041,188 @@ def test_the_calibration_clips_ship_beside_the_code_not_the_brand_drawings():
     assert all(c.path.is_file() and c.path.stat().st_size < 3_000_000 for c in prepare_screen.CALIBRATIONS)
     script = (root / 'scripts/make_calibration.py').read_text(encoding='utf-8')
     assert 'PQ_WHITE = 0.58' in script and 'testsrc2' in script
+
+
+@pytest.fixture
+def browser(window, tmp_path, monkeypatch):
+    """Both real window classes, with the same private cache and fake renderer as window."""
+    from luxacris.app import PlayerWindow
+    player = PlayerWindow(settings=QSettings(str(tmp_path / 'youtube.ini'), QSettings.Format.IniFormat))
+    monkeypatch.setattr(player.backend, 'command', window.fake.command)
+    player.backend.mpv_path = window.backend.mpv_path
+    player.enable_rca_warmup(delay_ms=10 ** 6)
+    yield player
+    player.close()
+
+
+@pytest.mark.parametrize('first', ['local', 'browser'])
+def test_either_player_finishes_the_record_the_other_window_is_waiting_for(window, browser, monkeypatch, first):
+    primary, waiting = (window, browser) if first == 'local' else (browser, window)
+    original = gpu_prepare.plan
+    monkeypatch.setattr(gpu_prepare, 'plan', lambda ctx: original(ctx)[:2])
+    monkeypatch.setattr(prepare_screen, 'CALIBRATIONS', ())
+    primary.enable_preparation()
+    renderer_known(primary)
+    waiting.enable_preparation()
+    renderer_known(waiting)
+    assert waiting.preparation is None and not waiting.video_covered
+    settle()
+    for lane in list(primary.preparation.running):
+        lane.finish()
+    settle()
+    if primary.preparation.running:
+        next(iter(primary.preparation.running)).finish()
+        settle()
+    assert primary.preparation.state == 'done' and len(Record(primary.rca_warmup.cache).done) == 2
+    assert waiting._prepare_timer.isActive()
+    waiting._prepare_decide()
+    assert waiting.preparation is None and not waiting._prepare_timer.isActive()
+
+
+@pytest.mark.parametrize('new_driver', [False, True])
+def test_browser_resumes_a_killed_writer_for_the_same_signature(browser, monkeypatch, new_driver):
+    import subprocess
+    import sys
+    browser.gpu_context = 'd3d11'
+    current, why = browser._prepare_fingerprint()
+    assert current and not why
+    old = dict(current, driver='an earlier driver') if new_driver else current
+    original = gpu_prepare.plan
+    monkeypatch.setattr(gpu_prepare, 'plan', lambda ctx: original(ctx)[:2])
+    jobs = gpu_prepare.named(gpu_prepare.plan(browser._prepare_context(current)), browser.rca_warmup.name)
+    key, unfinished = (item.key for item in jobs)
+    failure = 'sharpen:example.glsl:sdr'
+    # Abrupt process exit, after its first checkpoint and before recording the second item or unlocking.
+    code = """import json, os, sys
+from luxacris.gpu_prepare import Lock, Record
+folder, signature, key, failure = sys.argv[1:]
+lock = Lock(folder)
+assert lock.acquire()
+record = Record(folder)
+record.start(json.loads(signature))
+record.item(key, failure, 'shader')
+os._exit(17)
+"""
+    result = subprocess.run([sys.executable, '-c', code, str(browser.rca_warmup.cache), json.dumps(old), key,
+                             failure], timeout=15, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    assert result.returncode == 17
+    browser.loaded = True
+    browser.enable_preparation()
+    browser._prepare_decide()
+    assert browser._prepared_failed == ({} if new_driver else {failure: 'shader'})
+    assert browser.preparation is None
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    assert browser._prepare_timer.isActive()
+    browser._prepare_decide()
+    assert not browser.video_covered and browser.preparation.calibrations == []
+    assert [item.key for item in browser.preparation.items] == ([key, unfinished] if new_driver else [unfinished])
+    assert browser._prepare_record.data['fingerprint'] == current
+
+
+def test_browser_withdraws_preparation_on_play_and_only_resumes_on_a_viewer_pause(browser):
+    browser.loaded = True
+    browser.enable_preparation()
+    renderer_known(browser)
+    assert browser.preparation is None
+    pause = {'event': 'property-change', 'name': 'pause', 'data': True}
+    browser.set_playback_pause(True, for_switch=True)
+    browser.browser_refresh.held = True
+    browser._event(pause)
+    assert not browser._prepare_timer.isActive()
+    browser.browser_refresh.held = False
+    browser.request_pause()
+    browser._event(pause)
+    assert browser._prepare_timer.isActive()
+    browser._prepare_decide()
+    settle()
+    prep = browser.preparation
+    lane, job = next(iter(prep.running.items()))
+    browser.unpause()
+    assert browser.preparation is None and not prep.running and lane.retired
+    other = gpu_prepare.Lock(browser.rca_warmup.cache)
+    assert other.acquire()
+    other.release()
+    browser._event(dict(pause, data=False))
+    settle()
+    assert not prep.running
+    browser._event(pause)
+    settle()
+    assert browser._prepare_timer.isActive()
+    browser._prepare_decide()
+    settle()
+    second = browser.preparation
+    assert list(second.running.values()) == [job]
+    browser.park()
+    browser._event(pause)
+    settle()
+    assert browser.preparation is None and not second.running and not browser._prepare_timer.isActive()
+
+
+def test_browser_retries_the_matrix_check_interrupted_by_playback(browser, checking):
+    from luxacris import matrix_check
+    browser.loaded = browser.paused = True
+    browser.enable_preparation()
+    renderer_known(browser, 'winvk')
+    first = browser._matrix_runner
+    assert first.started and browser.preparation is None
+    browser.unpause()
+    assert first.cancelled
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': False})
+    first.finish(matrix_check.Verdict(matrix_check.UNKNOWN, matrix_check.CANCELLED))
+    assert browser._matrix_runner is None and browser.preparation is None
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    browser._prepare_decide()
+    assert len(FakeRunner.made) == 2 and browser._matrix_runner.started
+    browser._matrix_runner.finish(matrix_check.Verdict(matrix_check.OK, '', CHECKED))
+    assert browser.preparation.state == 'background' and browser._matrix_store().row(checking.gpu)['state'] == 'ok'
+
+
+def test_browser_leaves_an_unwritable_cache_without_starting_a_worker(browser, tmp_path):
+    folder = browser.rca_warmup.cache
+    browser.gpu_context = 'd3d11'
+    current, _ = browser._prepare_fingerprint()
+    record = Record(folder)
+    record.start(current)
+    record.item('bad', 'sharpen:example.glsl:sdr', 'shader')
+    (folder / gpu_prepare.Lock.NAME).mkdir()     # readable record, unwritable lock file
+    notes = []
+    browser.backend.note = notes.append
+    browser.enable_preparation()
+    renderer_known(browser)
+    assert browser.preparation is None and not browser._prepare_timer.isActive()
+    assert browser._prepared_failed == record.failed and notes[-1].endswith('nothing is prepared this session')
+
+
+def test_browser_yields_a_plan_named_while_the_first_video_opens(browser, monkeypatch):
+    from luxacris.app import PlayerWindow
+    queued = []
+    monkeypatch.setattr(PlayerWindow, 'SHADER_WORKER', True)
+    monkeypatch.setattr(browser, '_shader_worker', lambda: types.SimpleNamespace(submit=queued.append))
+    browser.enable_preparation()
+    renderer_known(browser)
+    assert len(queued) == 1
+    browser.loading = True
+    queued.pop()()
+    assert browser.preparation is None and not browser._prepare_timer.isActive()
+    other = gpu_prepare.Lock(browser.rca_warmup.cache)
+    assert other.acquire()
+    other.release()
+
+
+def test_missing_record_keeps_a_known_failure_only_for_the_current_gpu(browser, monkeypatch):
+    from luxacris import quality_tiers
+    browser.gpu_context = 'd3d11'
+    current, _ = browser._prepare_fingerprint()
+    record = Record(browser.rca_warmup.cache)
+    record.start(current)
+    record.item('bad', 'sharpen:example.glsl:sdr', 'shader')
+    browser.loaded = True
+    browser.enable_preparation()
+    browser._prepare_decide()
+    assert browser._prepared_failed == record.failed
+    record.path.unlink()       # a later read gives no verdict
+    browser._prepare_decide()
+    assert browser._prepared_failed == record.failed
+    monkeypatch.setattr(quality_tiers, 'rendering_adapter', lambda *_: (*ADAPTER[:3], 'new driver'))
+    browser._prepare_decide()
+    assert browser._prepared_failed == {}

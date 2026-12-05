@@ -119,7 +119,10 @@ def test_the_youtube_player_sets_its_id_before_any_window(qt, monkeypatch):
             self.source, self.loading = '', False
 
         def enable_rca_warmup(self):
-            pass
+            calls.append('warm-up')
+
+        def enable_preparation(self):
+            calls.append('preparation')
 
         def show(self):
             calls.append('show')
@@ -136,7 +139,7 @@ def test_the_youtube_player_sets_its_id_before_any_window(qt, monkeypatch):
     with pytest.raises(SystemExit):
         app.main()
     assert calls == [('process', 'LuxAcris.BrowserPlayer'), 'QApplication', 'PlayerWindow',
-                     ('window', 'LuxAcris.BrowserPlayer', False), 'show']
+                     ('window', 'LuxAcris.BrowserPlayer', False), 'warm-up', 'preparation', 'show']
 
 
 @pytest.mark.parametrize('held, kind', [('own', 'info'), ('other', 'warning'), ('unknown', 'warning')])
@@ -169,7 +172,7 @@ def test_the_youtube_player_shows_why_the_browser_cannot_reach_it(qt, monkeypatc
             self.message_banner = types.SimpleNamespace(
                 show_message=lambda text, kind: warnings.append((kind, text)))
             self.source, self.loading = '', False
-        enable_rca_warmup = show = lambda self: None
+        enable_rca_warmup = enable_preparation = show = lambda self: None
 
     class Bridge:
         listening = False

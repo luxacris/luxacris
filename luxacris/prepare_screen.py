@@ -390,6 +390,11 @@ class Preparation(QObject):
             self.record.finish(gpu_prepare.DONE, objects=gpu_prepare.cache_objects(self.player.rca_warmup.cache))
         self.finished.emit()
 
+    def leave(self):
+        """Give up the background work and its checkpoint without waiting for a worker to exit."""
+        self.state = 'stopped'
+        self._drop_lanes(0)
+
     def stop(self):
         """The player closes: no warm-up mpv outlives it (what is left goes on at the next launch).
         Every lane's mpv is told to quit at once and they are waited for together

@@ -54,8 +54,7 @@ Store keeps the verdict next to mpv's shader cache, one per GPU model (the lates
 checks again, and so does a new driver or a new build of the player (its version or its mpv: the shaders and
 what compiles them are part of what is checked, so a fix reaches a GPU that failed); until that check has
 told, the kept verdict goes on deciding. recall() gives the stored verdicts to matrix_cores at a player's
-start (both players) and before the local player decides whether to check; only the local player runs the
-check (LocalPlayerWindow._matrix_check_begin). A store file another player is replacing is asked for again for
+start and before either player decides whether to check (PrepareMixin._matrix_check_begin). A store file another player is replacing is asked for again for
 0.08 s at most; one denied longer, or a newer player's, is left alone: nothing is recalled, checked or kept
 beside it (Store.unread).
 """

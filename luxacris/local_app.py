@@ -25,12 +25,11 @@ from . import (display_probe, local_addresses, local_audio_extras, local_disc, l
                local_library, local_previews, local_queue, local_refresh, local_release, local_shell, local_speed,
                local_view, local_volume, local_ytdlp, win_window)
 from . import about
-from . import (doubler, gpu_api, gpu_prepare, matrix_check, matrix_cores, media_colour, mpv_build, pmp_deband,
-               prepare_screen, quality_tiers, shader_warmup)
+from . import gpu_prepare, media_colour, prepare_screen, quality_tiers, shader_warmup
 from . import app_identity, player_log, release_check, shader_names
 from .brand import BRAND, LOCAL_PLAYER_NAME, app_icon
 from .app import PlayerWindow
-from .config import DEBANDERS, DOUBLER_MODELS, MOTION_LEVELS, SHARPEN_CONVERTED_PATCH, SHARPENERS, clock_text
+from .config import clock_text
 from .local_audio import (PASSTHROUGH, SETUP_KEYS, audio_arguments, audio_properties, audio_status,
                           can_bitstream, delay_for, device_choices, dump_setup, encode_value, encoder_command,
                           is_bitstreaming, load_setup, output_path, path_delays, reload_plan, with_delay)
@@ -109,8 +108,6 @@ class LocalPlayerWindow(PlayerWindow):
     # The captions button (C) is named by what it does, as its key is (Subtitles on/off): never like the
     # Subtitles block button, which opens the menu (CC apart from the Subtitles button).
     CAPTIONS_NAME = KEY_TABLE['captions'][0]
-    # The preparation's plan, named on the shader worker (_prepare_decide): (fingerprint, reason, items)
-    _prepare_planned = Signal(object, str, object)
     _neighbors_found = Signal(int, object)      # Next and Previous found off the GUI thread (_find_neighbors)
     SETTINGS_SCOPE = app_ids.LOCAL_SCOPE
     LOG_NAME = "local"            # %LOCALAPPDATA%\LuxAcris\Logs\local.log
@@ -154,9 +151,6 @@ class LocalPlayerWindow(PlayerWindow):
         self.local_path = ''
         self.local_key = None   # local_path's (path, size, time) as its open read it (local_open.Found.key)
         # Preparing for this GPU (design 11.22): the screen, the warm-up host, the calibration clip
-        self.prepare_overlay = self.warm_host = self._prepare_record = self._prepare_lock = None
-        self._prepare_screen = False
-        self._prepare_connected = False
         self._calibration = None         # (Calibration, done, started) while a calibration clip plays
         self._calibration_ending = False
         self._calibration_spent, self._calibration_polled = {}, 0.0
@@ -1878,17 +1872,6 @@ class LocalPlayerWindow(PlayerWindow):
         return next((f for f in getattr(self, "features", ()) if isinstance(f, local_refresh.RefreshRateFeature)),
                     None)
 
-    def _motion_prepared(self):
-        """Whether the preparation counts Motion as on (gpu_prepare.Context.motion: its programs prepared before the
-        screen's calibration): a level chosen; following Auto, where Auto gives Remove judder for the calibration
-        clips here (their rate at the speed they start from, the player's own, on the display the window is on), as
-        the clips then play with it, measured as the films of that rate get it (Fit to this GPU's chain)."""
-        if not self.motion_auto:
-            return MOTION_LEVELS[self.motion.currentText()] != "off"
-        refresh = self._refresh_feature()
-        return refresh is not None and any(refresh.auto_answer(clip.fps, self.speed.value()).level == "even"
-                                           for clip in prepare_screen.CALIBRATIONS)
-
     def pipeline_to_edit(self):
         film = local_film.feature_of(self)
         if film is not None and film.defaults is not None:
@@ -2346,7 +2329,6 @@ class LocalPlayerWindow(PlayerWindow):
         self.exit_fullscreen()
 
     # ------------------------------------------------------------ preparing for this GPU (design 11.22)
-    PREPARE_WAIT_S = 30.0       # the renderer and its GPU must be known by then, or nothing is prepared
     CALIBRATION_IDLE_S = 8.0    # a calibration clip whose chain runs neither Double nor Restore ends then
 
     def enable_preparation(self, screen=True):
@@ -2363,263 +2345,7 @@ class LocalPlayerWindow(PlayerWindow):
         self.prepare_overlay.skipRequested.connect(self.skip_preparation)
         self.prepare_overlay.openRequested.connect(self.open_file)
         self.stack.currentChanged.connect(self._pages_changed)
-        if not self._prepare_connected:
-            self._prepare_planned.connect(self._prepare_start)
-            self._prepare_connected = True
-        self._prepare_record = gpu_prepare.Record(self.rca_warmup.cache)
-        # One preparation per shader cache: a second window (--new-window) leaves it to the first
-        self._prepare_lock = self._prepare_lock or gpu_prepare.Lock(self.rca_warmup.cache)
-        if not self._prepare_lock.acquire():
-            self._prepare_screen = False
-        elif self._prepare_screen and not self._prepare_record.data:
-            # No record of an earlier preparation: the first launch (or a cleared cache), on screen at once
-            self._show_overlay()
-            self.prepare_overlay.step.setText('Starting…')
-        self._prepare_since = time.monotonic()
-        self._prepare_timer = QTimer(self)
-        self._prepare_timer.setInterval(250)
-        self._prepare_timer.timeout.connect(self._prepare_decide)
-        self._prepare_timer.start()
-
-    @property
-    def video_covered(self):
-        """The preparation screen covers the pages (the console stays hidden: player_ui.Controls)."""
-        return self.prepare_overlay is not None and not self.prepare_overlay.isHidden()
-
-    def _prepare_fingerprint(self):
-        """(gpu_prepare.fingerprint of what mpv renders with now, why nothing can be prepared):
-        (None, '') while the renderer or the Vulkan device probe is not known yet; (None, why) for
-        a renderer the preparation does not cover (only Vulkan and Direct3D 11), no Vulkan device,
-        or an unknown GPU or mpv build."""
-        if self.restart_pending or self._renderer_awaited:
-            return None, ""         # mpv is being started again: its renderer is the one it reports then
-        api = self.render_api()
-        if api is None:
-            return None, ""
-        if api not in ("vulkan", "d3d11"):
-            return None, f"mpv renders with {api}, which is not prepared"
-        device = matrix_cores.device() if api == "vulkan" else None
-        if device is matrix_cores.PENDING:
-            return None, ""
-        if api == "vulkan" and device is None:
-            return None, "no Vulkan device was found"
-        adapter = quality_tiers.rendering_adapter(api, device)
-        if adapter is None:
-            return None, "the GPU is not known"
-        build = quality_tiers.binary(getattr(self.backend, "mpv_path", None))
-        if not build:
-            return None, "the mpv build is not known"
-        return gpu_prepare.fingerprint(api, adapter, build, gpu_api.shader_compiler() if api == "d3d11" else ""), ""
-
-    def _prepare_context(self, fingerprint):
-        screen = self.screen() or QApplication.primaryScreen()
-        ratio = screen.devicePixelRatio() if screen is not None else 1.0
-        size = screen.size() if screen is not None else None
-        display = (round(size.width() * ratio), round(size.height() * ratio)) if size is not None else (1920, 1080)
-        # the matrix-core variants that run: Restore's, Double's, Double Max's (the check may have found one
-        # plugin's slower than its plain passes: matrix_cores.decide)
-        restore_mma, double_mma, max_mma = (bool(self._rca_mma()), bool(self._doubler_mma()),
-                                            bool(self._doubler_mma("max")))
-        mma = restore_mma or double_mma or max_mma
-        plain = tuple(plugin for plugin, runs in (("restore", restore_mma), ("double", double_mma))
-                      if mma and not runs)
-        # every Double model this build ships and this GPU runs (Double Stream, opt-in, too: a viewer
-        # who picks it finds it prepared); the screen takes the chosen model's 1080p bucket
-        models = tuple(model for model in ("clean", "streamed", "max")
-                       if doubler.shipped(model) and (model not in doubler.MATRIX_ONLY or max_mma))
-        chosen = ""
-        if self._doubler_chosen() and self._double_offered():
-            chosen = DOUBLER_MODELS.get(self.rescale_policy.double, "clean")
-        mode = DEBANDERS[self.debander.currentText()]
-        presets = ()
-        if self.deband.isChecked() and mode != "builtin":
-            presets = tuple(pmp_deband.PRESETS) if mode == "auto" else (mode,)
-        sharpen = SHARPENERS[self.sharpener.currentText()] if self.sharpen.isChecked() else ""
-        info = self.display.info
-        return gpu_prepare.Context(
-            fingerprint["api"], display, bool(getattr(info, "hdr_enabled", False)), mma, models,
-            self.artifacts.isChecked(), chosen, presets, self._denoise_mode() if self.denoise.isChecked() else "",
-            bool(self._chroma_chosen()), "" if sharpen == "auto" else sharpen,
-            self._motion_prepared(), self.rescale.isChecked(),
-            mpv_build.carries(getattr(self.backend, "mpv_path", None), SHARPEN_CONVERTED_PATCH)
-            and self.display_setup().output_range != "limited", plain)
-
-    def _prepare_decide(self):
-        """Once the renderer is known: what did not compile at an earlier preparation stays off, then the
-        matrix cores are checked where that is due (_matrix_check_begin), then the plan (_prepare_plan)."""
-        fingerprint, unsupported = self._prepare_fingerprint()
-        if fingerprint is None:
-            if unsupported or time.monotonic() - self._prepare_since > self.PREPARE_WAIT_S or self.backend.failed:
-                self._prepare_timer.stop()
-                self._hide_overlay()
-                self.backend.note(f"Player: preparing for this GPU: {unsupported or 'the renderer or its GPU is not known'}; "
-                                  "nothing is prepared this session")
-            elif not self._prepare_timer.isActive():
-                self._prepare_timer.start()     # asked again after the matrix cores' check (_matrix_check_done)
-            return
-        self._prepare_timer.stop()
-        record = self._prepare_record
-        # What did not compile for this fingerprint stays off, however its preparation ended
-        if not gpu_prepare.changed(record.data.get("fingerprint"), fingerprint):
-            for signature, why in record.failed.items():
-                self._prepared_failed.setdefault(signature, why or "its shader")
-        if not self._prepare_lock.acquire():
-            self._hide_overlay()
-            self.backend.note("Player: preparing for this GPU: another player window prepares it")
-            return
-        if self._matrix_check_begin(fingerprint):
-            return              # _matrix_check_done goes on with the plan
-        self._prepare_plan(fingerprint)
-
-    def _matrix_check_begin(self, fingerprint):
-        """Before the plan, once per GPU, driver and build (luxacris.matrix_check): the matrix cores' picture and
-        time against the plain passes', on Vulkan, for a GPU that has them on by its name. Only while no video
-        is open or being opened: one opened at launch leaves the check to a later launch, and one opened
-        meanwhile ends it (_preparation_yield). True while the check runs: _matrix_check_done asks again,
-        and the plan is made for the renderer as it is then."""
-        if self._matrix_checking:
-            return True
-        if fingerprint["api"] != "vulkan" or self._matrix_checking is not None:
-            return False
-        device = matrix_cores.device()
-        # Until a check has told, what is kept decides: also a verdict another player kept since this one
-        # started. Read once, for what is known and for whether a check is due (a file that cannot be read now
-        # changes neither)
-        was = self._matrix_cores_used(device)
-        store = self._matrix_store()
-        store.recall()
-        if self.loaded and was != self._matrix_cores_used(device):
-            self.apply_picture()        # a video opened at launch: its picture with the passes that run now
-        if not store.due(device) or not self.preparation_may_run() or self.opening() is not None:
-            return False
-        self._matrix_checking = device, store.build     # the build the check begins with: its verdict's
-        self._matrix_runner = matrix_check.Runner(self, getattr(self.backend, "mpv_path", None), device=device)
-        self._matrix_runner.finished.connect(self._matrix_check_done)
-        if (self._prepare_screen and not self.video_covered
-                and self._prepare_record.reason(fingerprint, gpu_prepare.cache_objects(self.rca_warmup.cache))):
-            self._show_overlay()        # the screen this preparation shows (a new GPU or driver): now, not after the check
-        if self.video_covered:
-            self.prepare_overlay.step.setText("Checking this GPU's matrix cores…")
-        self.backend.note("Player: matrix cores: checking their picture and time against the plain passes'")
-        self._matrix_runner.start()
-        return True
-
-    def _matrix_store(self, build=None):
-        """The kept verdicts, for this build of the player: its version and its mpv (the matrix shaders and
-        what compiles them are part of what the check tests). `build`: the one a check began with."""
-        if build is None:
-            build = (f'{release_check.running_version()} · '
-                     f'{quality_tiers.binary(getattr(self.backend, "mpv_path", None))}')
-        return matrix_check.Store(self.rca_warmup.cache, build)
-
-    @staticmethod
-    def _matrix_cores_used(device):
-        """What the kept check leaves in use on `device`: (the GPU's matrix cores, the plugins whose plain
-        passes run all the same)."""
-        found = matrix_cores.check_of(device)
-        return found is None or found[0], tuple(sorted(matrix_cores.slower_of(device)))
-
-    def _matrix_check_done(self, verdict):
-        """The check's verdict: kept for this GPU and driver (matrix_check.Store), followed from now on
-        (matrix_cores.decide) and said in the Playback log; then the plan, for the variants that will run and
-        the renderer as it is now (_prepare_decide)."""
-        checking, self._matrix_checking = self._matrix_checking, False      # once a session
-        self._matrix_runner = None
-        if self._local_closed or not checking:
-            return
-        device, build = checking
-        was = self._matrix_cores_used(device)
-        self._matrix_store(build).save(device, verdict)     # for the build the check began with
-        matrix_check.note(device, verdict)
-        if self.video_covered:
-            self.prepare_overlay.step.setText("Starting…")
-        if verdict.ok:
-            slower = (f", but not in {matrix_check.labels(verdict.slower)}, where they are slower than the plain "
-                      "passes" if verdict.slower else "")
-            self.backend.note(f"Player: matrix cores: in use on this GPU{slower} ({matrix_check.summary(verdict)})")
-        elif verdict.decided:
-            self.backend.note(f"Player: matrix cores: not used on this GPU: {verdict.reason()} ({verdict.why})")
-        else:
-            self.backend.note(f"Player: matrix cores: not checked ({verdict.why})")
-        if self.loaded and was != self._matrix_cores_used(device):
-            self.apply_picture()
-        self._prepare_since = time.monotonic()      # the wait for the renderer counts from here, not from the launch
-        self._prepare_decide()
-
-    def _prepare_plan(self, fingerprint):
-        """What changed since the last preparation (gpu_prepare.Record), and what to prepare now, on screen
-        or in the background. The plan's items are named (their shaders' digests: gpu_prepare.named) on the
-        shader worker, then _prepare_start goes on."""
-        record = self._prepare_record
-        folder = self.rca_warmup.cache
-        reason = record.reason(fingerprint, gpu_prepare.cache_objects(folder))
-        if reason:
-            record.start(fingerprint, fresh=reason == "cache")
-        context = self._prepare_context(fingerprint)
-        warmup = self.rca_warmup
-
-        def plan():
-            try:
-                items = gpu_prepare.named(gpu_prepare.plan(context), warmup.name)
-            except Exception:       # noqa: BLE001 -- a plan that cannot be made: nothing prepared
-                log.exception("preparing for this GPU: the plan failed")
-                items = []
-            try:
-                self._prepare_planned.emit(fingerprint, reason, items)
-            except RuntimeError:
-                pass            # the window is gone
-        if self.SHADER_WORKER:
-            try:
-                self._shader_worker().submit(plan)
-            except RuntimeError:        # the player is closing
-                pass
-            return
-        plan()
-
-    def _prepare_start(self, fingerprint, reason, items):
-        if self._local_closed or self.preparation is not None:
-            return
-        record = self._prepare_record
-        for item in items:
-            self.rca_warmup.named(item.job[0], item.name)
-        items = [item for item in items if item.key not in record.done]
-        if not items:
-            self._hide_overlay()
-            if reason:      # an interrupted preparation that had done everything: no screen next time
-                record.finish(gpu_prepare.DONE, objects=gpu_prepare.cache_objects(self.rca_warmup.cache))
-            self._prepare_lock.release()
-            return
-        busy = bool(self.local_path or self.stream_url or self.loading or self.loaded)
-        screen = bool(reason) and self._prepare_screen and not busy
-        api = fingerprint["api"]
-        self.preparation = prepare_screen.Preparation(
-            self, items, prepare_screen.CALIBRATIONS if screen else (), record, host=self.warm_host,
-            lanes=prepare_screen.lanes(api))
-        self.preparation.changed.connect(self._preparation_changed)
-        self.preparation.screen_ended.connect(self._preparation_screen_ended)
-        self.preparation.finished.connect(self._preparation_finished)
-        on_screen = sum(item.screen for item in items) if screen else 0
-        why = gpu_prepare.REASONS.get(reason, "what an earlier preparation left")
-        self.backend.note(f"Player: preparing for this GPU ({why}): {len(items)} items, {on_screen} on screen")
-        if screen:
-            self._show_overlay()
-        else:
-            self._hide_overlay()
-        self.preparation.start(screen=screen)
-
-    def _show_overlay(self):
-        overlay = self.prepare_overlay
-        if overlay is None:
-            return
-        overlay.cover()
-        overlay.show()
-        overlay.skip_button.setFocus()
-
-    def _hide_overlay(self):
-        if self.prepare_overlay is not None and not self.prepare_overlay.isHidden():
-            self.prepare_overlay.hide()
-            if self.home_visible():
-                self.home.focus_list()
+        self._watch_preparation()
 
     def _pages_changed(self, _index):
         # the video surface is a native window shown above its siblings: the screen stays on top,
@@ -2645,11 +2371,6 @@ class LocalPlayerWindow(PlayerWindow):
                               f"{', ' + str(len(failures)) + ' failed' if failures else ''}; "
                               f"{len(done.measured)} measured)")
 
-    def _preparation_finished(self):
-        self.backend.note("Player: preparing for this GPU: everything is prepared")
-        if self._prepare_lock is not None:
-            self._prepare_lock.release()
-
     def skip_preparation(self):
         """Continue in the background (the screen's button, Esc, a video opened): nothing stops."""
         if self.preparation is not None and self.preparation.active:
@@ -2664,14 +2385,12 @@ class LocalPlayerWindow(PlayerWindow):
         """A video opens: the screen goes (what it prepares goes on in the background) and the
         background lane steps aside while the video plays."""
         self.skip_preparation()      # a calibration clip playing ends first (Preparation.skip)
-        if self._matrix_runner is not None:
-            self._matrix_runner.cancel()    # the matrix cores' check never shares the GPU with a video
-        if self.preparation is not None:
-            self.preparation.pause()
+        self._yield_background_preparation()
 
     def preparation_may_run(self):
         """The background lane runs only while no video is open (home page)."""
-        return not (self.local_path or self.stream_url or self.loading or self.loaded or self._calibration)
+        return not (self.local_path or self.stream_url or self.loading or self.loaded or self._calibration
+                    or self.opening() is not None)
 
     # ------------------------------------------------------------ Fit to this GPU's calibration
     def can_calibrate(self):
@@ -2801,11 +2520,6 @@ class LocalPlayerWindow(PlayerWindow):
         done(ok)
 
     # ------------------------------------------------------------ mpv events
-    def _gpu_context_changed(self, context):
-        if context:
-            self._renderer_awaited = False      # this mpv's own word (the preparation waits for it: _prepare_fingerprint)
-        super()._gpu_context_changed(context)
-
     def _ready(self):
         pending, self.initial_source = self.initial_source, ""
         # open_path's start and title and its open, if it stored this path; else another caller's source (an
@@ -2813,8 +2527,6 @@ class LocalPlayerWindow(PlayerWindow):
         held, self._pending_open = self._pending_open, None
         start, title, record = held[1:] if held and held[0] == pending else (None, None, self.asked_open)
         resuming = self._resume is not None     # mpv was restarted (_restart_mpv): it says so
-        # A restarted mpv has connected and not yet named its renderer: the one known is the old mpv's
-        self._renderer_awaited = bool(self.restart_pending)
         asked, self._entry_asked = self._entry_asked, None
         if asked is not None:       # an entry of a page asked of the old mpv: the new one does not start it
             self._fail(asked[0], self.renderer_notice[1] if self.renderer_notice else '')
@@ -3138,11 +2850,7 @@ class LocalPlayerWindow(PlayerWindow):
                 if instance is not None:
                     instance.close()
         finally:
-            try:
-                super().closeEvent(event)
-            finally:
-                if first and self._prepare_lock is not None:
-                    self._prepare_lock.release()        # after the preparation stopped (the base's closeEvent)
+            super().closeEvent(event)
 
 
 def set_app_id(app_id=APP_ID):

@@ -134,6 +134,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     # routine tests run it inline (tests/conftest.py).
     OPEN_WORKER = True
     shader_written = Signal(object, object, str)     # generator key, path or None, error
+    _prepare_planned = Signal(object, str, object)
     matrix_cores_known = Signal()                     # the Vulkan device probe has answered
     LOG_NAME = "youtube"          # the persistent player log: %LOCALAPPDATA%\LuxAcris\Logs\youtube.log
     # Decimals the speed box keeps: the YouTube player's presets need two; the local player's
@@ -186,6 +187,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self._init_room()                   # Room's state (player_shaders)
         self._init_rca()                    # Restore's state (player_shaders)
         self._init_prepare()                # the preparation's and the warm-ups' state (player_prepare)
+        self._prepare_planned.connect(self._prepare_start)
         self._init_doubler()                # Double's state (player_shaders)
         self._init_fit()                    # Fit to this GPU's state (player_fit)
         self._init_cost()                   # the cost reading's state (player_fit)
@@ -692,6 +694,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         goes. The player holds it (win_window.keep_awake on the GUI thread), not mpv
         (--stop-screensaver=no), so one owner decides and tests can check it."""
         awake = bool(self.loaded and not self.paused and not getattr(self, "_closing", False))
+        if getattr(self, "_prepare_timer", None) is not None and self.prepare_overlay is None:
+            self._browser_preparation_playback()
         if awake != getattr(self, "_awake", False):
             self._awake = awake
             win_window.keep_awake(awake)
@@ -814,7 +818,14 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
                           f"{default} runs")
         return default
 
+    def _gpu_context_changed(self, context):
+        if context:
+            self._renderer_awaited = False      # this mpv's own word (the preparation waits for it: _prepare_fingerprint)
+        super()._gpu_context_changed(context)
+
     def _ready(self):
+        # A restarted mpv has connected and not yet named its renderer: the one known is the old mpv's
+        self._renderer_awaited = bool(self.restart_pending)
         self.restart_pending = False
         # Queries a previous mpv never answered (it died): query() callbacks get their failure reply
         # (None), and the player's own queries are asked of the new one afresh.
@@ -920,6 +931,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     def park(self):
         super().park()
         self.browser_preview.cancel_pending()
+        self._yield_background_preparation()
         self.browser_refresh.file_closed()
 
     def request_pause(self):
@@ -928,11 +940,14 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
 
     def unpause(self):
         if self.loaded:
+            self._yield_background_preparation()
             self.browser_refresh.cancel_hold()
             self.set_playback_pause(False)
 
     def toggle_pause(self):
         if self.browser_refresh is not None:
+            if self.paused:
+                self._yield_background_preparation()
             self.browser_refresh.before_unpause()
         if self._pause_request is not None:
             self._pause_request = not self.paused
@@ -1081,6 +1096,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             if self.youtube_resume:
                 self.youtube_resume.stop()
             self._closing = True
+            if self._prepare_timer is not None:
+                self._prepare_timer.stop()
             self._close_browser_refresh()
             self._opener.cancel()             # a file still being looked at does not open
             self._update_awake()              # the display may sleep again
@@ -1125,6 +1142,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             if self.rca_warmup is not None:
                 self.rca_warmup.stop()
         finally:
+            if self._prepare_lock is not None:
+                self._prepare_lock.release()
             # Whatever a step above raised: the page hears "closed" from here on, not "busy" (after the
             # settings are written: a player the switch starts now reads them), mpv quits, the sign-in
             # files go, the bridge closes.
@@ -1195,6 +1214,7 @@ def main():
     from .browser_bridge import BRIDGE_HELD_BY, BrowserBridge
     window.browser_bridge = BrowserBridge(window)
     window.enable_rca_warmup()
+    window.enable_preparation()
     if not window.browser_bridge.listening:
         # An existing instance owns the browser connection (manual extra windows are allowed,
         # but the extension always controls that first instance), or another program holds

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
 """Preparing this GPU on first launch (design 11.22): what triggers it, what it prepares, and its
-progress. No Qt and no mpv process: the local player's screen (luxacris.prepare_screen) runs it.
+progress. Both players run it through luxacris.prepare_screen.Preparation.
 
 - **What triggers the screen** (fingerprint, Record.reason): mpv's shader cache serves a program
   only to a byte-identical request, and what makes a request differ besides the shader text and
@@ -469,11 +469,8 @@ class Lock:
         """True when this process holds the lock (now or already)."""
         if self.file is not None:
             return True
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            handle = open(self.path, 'a+b')
-        except OSError:
-            return True         # a folder that cannot be written: no record either, nothing to lose
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(self.path, 'a+b')
         try:
             if os.name == 'nt':
                 import msvcrt

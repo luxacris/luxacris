@@ -124,10 +124,9 @@ the player cannot tell it from a damaged one.
   1:02:03 · Home: start over"). Its audio and subtitle choices come back too.
 - When the player is already running, opening more files hands them to that
   window.
-- **The first start on a PC** (and after a new graphics card, graphics driver or
-  mpv build, or on Direct3D 11 a Windows update to its compiler) shows
-  **Preparing for this GPU**: the player compiles its picture
-  options for this graphics card and measures what they cost (Fit to this GPU),
+- **Preparing for this GPU** appears on first launch if neither player has saved a preparation
+  for this setup. A new graphics card, graphics driver, mpv build or Direct3D 11 compiler
+  can bring the screen back. The player compiles its picture options for this graphics card and measures what they cost (Fit to this GPU),
   with a progress bar, the current step and the time left. On the PC it was
   measured on this took about 20 seconds with Vulkan and a minute with
   Direct3D 11; a slower or busy PC takes longer.
@@ -541,6 +540,10 @@ much of each frame Denoise takes. **Import presets from a
 file…** reads presets exported from the Fit to this GPU planning page. Both players share your chosen preset, Defaults, selection rules and step-down ladder.
 
 ### Preparing a step for this GPU
+
+The YouTube player uses the picture options either player has already prepared for this GPU.
+It prepares the rest while idle or while your video is paused. Fit to this GPU uses a saved
+reading for the same picture settings and size, or takes its first reading as the video plays.
 
 The first time Denoise, Restore, Deband or Double runs on a GPU, its shader is compiled once. Where that
 would stop the picture, it is prepared in the background instead and the step stays off
