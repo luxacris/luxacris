@@ -73,7 +73,11 @@ def handoff(name, extension, scratch):
             video = "document.querySelector('video.html5-main-video')"
             page.evaluate("(() => {const p = document.querySelector('#movie_player');"
                           " p.mute(); p.setVolume(0); p.playVideo()})()")
-            page.wait(f"!!{video} && {video}.muted && {video}.volume === 0 && !{video}.paused && {video}.currentTime > 0")
+            page.wait(f"!!{video} && {video}.muted && {video}.volume === 0 && !{video}.paused"
+                      f" && {video}.currentTime >= 6")
+            assert switch_ready(page) is True
+            opened = time.monotonic()
+            start = page.evaluate(f'{video}.currentTime')
             page.click(TOGGLE)
             page.wait("document.querySelector('.luxacris-toggle')?.getAttribute('aria-busy') === 'false'")
             assert page.evaluate(CHECKED) == 'true', page.evaluate("document.querySelector('.luxacris-note')?.textContent")
@@ -84,6 +88,8 @@ def handoff(name, extension, scratch):
                 return state
 
             state = until(status, lambda s: s.get('loaded') and not s.get('loading'), 95)
+            since_open = time.monotonic() - opened
+            assert start - 0.5 <= state['position'] <= start + since_open + 0.5, (start, state['position'], since_open)
             assert state['video'] == VIDEO and state['mode'] == 'detached', state
             assert not state['paused'] and state['muted'] and state['volume'] == 0, state
             page.wait(f'{CHECKED} === "true" && document.querySelector(".luxacris-timeline")'

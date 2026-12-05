@@ -731,10 +731,10 @@ the popup reopens, and the optional cookies permission. The test records the ori
 requests and supplies the permission answer in its temporary profile.
 
 The online check changes the native host name in its unpacked worker and registers the copied
-host under that unique name for the selected browser. The browser profile, player settings, logs
-and temporary files belong to the run. Closing the check removes them and its registration.
+host under that unique name for the selected browser. The browser profile, player settings, logs,
+yt-dlp and Deno caches, and temporary files belong to the run. Closing the check removes them and its registration.
 The next run cleans up interrupted sessions. The installed browser and player keep their own
-connection and settings throughout. The check hands a playing, muted page to the detached player,
+connection and settings throughout. The check opens the detached player at the muted page's playback position,
 seeks with a page shortcut, verifies that the page stays paused while the player advances, and
 switches back at the player's position. The player runs from a private copy of the checkout
 sources with the checkout's virtual environment and mpv build.

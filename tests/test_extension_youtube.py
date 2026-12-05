@@ -84,6 +84,7 @@ def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, e
         pytest.skip(f'YouTube playback needs yt-dlp: {extractor.reason}')
     root = browser_root
     env = dict(os.environ, LOCALAPPDATA=str(root), TEMP=str(root), TMP=str(root),
+               XDG_CACHE_HOME=str(root / 'cache'), DENO_DIR=str(root / 'deno'),
                LUXACRIS_LOG_DIR=str(root / 'logs'), LUXACRIS_GPU_FIT_CACHE=str(root / 'fit.json'),
                LUXACRIS_OVERLAY_LOG=str(root / 'overlay.log'), LUXACRIS_DISPLAY_MARKER=str(root / 'display.json'),
                LUXACRIS_HDR_MARKER=str(root / 'hdr.json'), LUXACRIS_YT_DLP=extractor.path, PYTHONIOENCODING='utf-8')

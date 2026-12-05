@@ -6,6 +6,7 @@ import os
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
+import stat
 import time
 import tomllib
 import uuid
@@ -54,14 +55,15 @@ def session_folder(base):
     base.mkdir(exist_ok=True, parents=True)
     flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_TEMPORARY
     for stale in base.iterdir():
-        if not re.fullmatch('[0-9a-f]{16}', stale.name) or not stale.is_dir() or stale.resolve() != stale:
+        if not re.fullmatch('[0-9a-f]{16}', stale.name):
             continue
         try:
             claim = os.open(stale.with_suffix('.lock'), flags)
         except FileExistsError:
             continue
         try:
-            discard(stale)
+            if stale.is_dir() and not (stale.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                discard(stale)
         finally:
             os.close(claim)
     root = base / uuid.uuid4().hex[:16]

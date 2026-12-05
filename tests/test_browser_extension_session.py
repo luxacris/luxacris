@@ -18,9 +18,14 @@ from test_extension_youtube import private_scopes
 pytestmark = pytest.mark.skipif(os.name != 'nt', reason='the Chromium extension checks use Windows DevTools pipes')
 
 
-def test_abandoned_connection_is_reaped_without_touching_a_live_run(tmp_path, monkeypatch):
+@pytest.mark.parametrize('replaced', [False, True])
+def test_abandoned_connection_is_reaped_without_touching_a_live_run(tmp_path, monkeypatch, replaced):
+    import _winapi
     import winreg
+    store = tmp_path / 'store'
+    store.mkdir()
     base = tmp_path / 'sessions'
+    _winapi.CreateJunction(str(store), str(base))
     # Even a regression in the host-name substitution can only touch these test keys.
     branch = 'Software\\LuxAcrisTest_' + uuid.uuid4().hex
     keys = {b: branch + '\\' + b + '\\' + register_browser.NAME for b in ('edge', 'chrome')}
@@ -56,10 +61,17 @@ with be.session_folder(Path(sys.argv[1])) as root:
             assert (stale / 'background.js').read_text() == f'const HOST = "{name}";'
             assert json.loads(manifest.read_text())['name'] == name
             assert winreg.QueryValue(winreg.HKEY_CURRENT_USER, key_name) == str(manifest)
+            if replaced:
+                replacement = tmp_path / 'replacement.json'
+                shutil.copyfile(manifest, replacement)
+                winreg.SetValue(winreg.HKEY_CURRENT_USER, key_name, winreg.REG_SZ, str(replacement))
             with be.session_folder(base) as fresh:
                 assert fresh != live and live.is_dir() and not stale.exists()
-                with pytest.raises(FileNotFoundError):
-                    winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_name)
+                if replaced:
+                    assert winreg.QueryValue(winreg.HKEY_CURRENT_USER, key_name) == str(replacement)
+                else:
+                    with pytest.raises(FileNotFoundError):
+                        winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_name)
             assert winreg.QueryValue(winreg.HKEY_CURRENT_USER, keys['chrome']) == 'existing manifest'
         assert list(base.iterdir()) == []
     finally:
@@ -101,6 +113,7 @@ def test_browser_profile_and_child_temp_belong_to_the_session(tmp_path, monkeypa
     seen = {}
 
     def capture(args, **kwargs):
+        assert '--disable-features=HardwareMediaKeyHandling' in args
         seen.update(kwargs['env'])
         raise RuntimeError('captured launch')
 

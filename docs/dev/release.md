@@ -86,9 +86,10 @@ record says which it was (`release.json`, `signed`).
      and Edge they check local pages and a signed-out YouTube hand-off to a private copy of the checkout player.
      The person's browser profile, native connection and player settings stay in place. Check both browsers'
      results and the zero foreground count. Record a skipped browser or unavailable video as unverified.
-     Create `dist/release/<v>/validation/browser/` before running the commands. Append
-     `2>&1 | Tee-Object -FilePath dist/release/<v>/validation/browser/pages.txt` to the local command
-     and use `player.txt` for the online command. Check `$LASTEXITCODE` after each;
+     Create `dist/release/<v>/validation/browser/` first. In Windows PowerShell, set
+     `$env:PYTHONIOENCODING = 'utf-8'` and `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)`.
+     Append `2>&1 | ForEach-Object { $_.ToString() } | Set-Content -Encoding UTF8 dist/release/<v>/validation/browser/pages.txt`
+     to the local command and use `player.txt` for the online command. Check `$LASTEXITCODE` and read each log.
    - by hand on the release PC, follow the zip's README.txt in Developer mode (Load unpacked), read the
      embedded site's permission prompt and try Allow and Deny. Hand a YouTube video to the installed
      player and switch back to the page. Check the picture's placement in the page, the visible picture
