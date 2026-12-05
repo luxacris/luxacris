@@ -316,9 +316,9 @@ test('handoff only pauses the browser (never mutes it), follows SPA navigation, 
 });
 
 // The host's clock and the browser's media events advance independently.
-async function endSession(t,mode='attached') {
+async function endSession(t,mode='attached',url=URL_A) {
   let now=10000;
-  const p=page(undefined,{before:w=>{w.Date.now=()=>now;}});
+  const p=page(url,{before:w=>{w.Date.now=()=>now;}});
   t.after(()=>p.w.close());await settle();
   const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',duration:104,position:103.9,
     paused:true,ended:false,speed:1,mode,volume:42,playId:'a'.repeat(32)};
@@ -397,17 +397,89 @@ test('Start over in the player during the next video’s ad keeps the player on 
   assert.deepEqual(p.calls.filter(m=>m.type==='connect').map(m=>m.url),[URL_A]);
 });
 
-test('a tab that loses the player during the next video’s ad stays silent, as a released tab does',async t=>{
+test('a takeover pauses the loading ad once and leaves later plays to YouTube',async t=>{
   const p=await followToAnAd(t);
-  assert.equal(p.playing(),true);
+  let src='loading-ad';
+  Object.defineProperty(p.video,'currentSrc',{get:()=>src});
   p.deliver({type:'released'});await settle();
   assert.equal(p.playing(),false);
-  await p.video.play(); // YouTube retries the ad when its first segment is ready.
+  p.w.document.querySelector('#like').dispatchEvent(new p.w.KeyboardEvent('keydown',{key:' ',bubbles:true}));
+  src='replacement-source';await p.video.play();
   assert.equal(p.playing(),false);
-  adEndsAndContentStarts(p);await settle();await p.tick();await settle();
-  assert.equal(p.playing(),false);
-  p.w.document.querySelector('.ytp-play-button').click();await p.video.play();
+  await p.video.play(); // YouTube's Media Session handler can start it without a DOM click or key.
+  await p.tick();
   assert.equal(p.playing(),true);
+});
+
+test('the page can start its ad immediately after takeover',async t=>{
+  for(const ready of [0,4]) await t.test(ready?'playing ad':'before the first frame',async t=>{
+    const p=await followToAnAd(t);
+    Object.defineProperty(p.video,'readyState',{value:ready});
+    let src='ad';Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+    p.deliver({type:'released'});await settle();
+    assert.equal(p.playing(),false);
+    if(ready) src='next-ad';
+    await p.video.play();assert.equal(p.playing(),true);
+    src='next-source';await p.video.play();assert.equal(p.playing(),true);
+  });
+});
+
+test('switching off during a selection leaves the selected occurrence at its own position',async t=>{
+  const p=await endSession(t);
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.history.pushState({},'',URL_A+'&list=PL1&index=2');
+  p.video.currentTime=.2;p.el('back').click();await settle();
+  assert.equal(p.video.currentTime,.2);
+});
+
+test('skipping the loading ad after release leaves its replacement playing',async t=>{
+  const p=await followToAnAd(t);
+  let src='ad';Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+  p.deliver({type:'released'});await settle();
+  p.player.classList.remove('ad-showing');src='content';
+  await p.video.play();assert.equal(p.playing(),true);
+});
+
+test('the restarted playback can finish again while its successor waits',async t=>{
+  for(const resumed of ['ad','content']) await t.test(resumed,async t=>{
+    const p=await followToAnAd(t);
+    let src='ad';Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+    const playback=end=>p.deliver({type:'playback',playId:p.host.playId,video:p.host.video,end,position:end?104:0});
+    p.player.querySelector('.ytp-mute-button button').click();await settle();
+    playback('');await settle();
+    assert.equal(p.playing(),false);
+    if(resumed==='content') {
+      p.player.classList.remove('ad-showing');src='content';await p.video.play();
+      assert.equal(p.playing(),false);
+    }
+    await p.tick();await settle();
+    assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
+    playback('finished');await settle();
+    assert.equal(p.playing(),true);
+    if(resumed==='ad') assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
+    adEndsAndContentStarts(p);await settle();
+    const opens=p.calls.filter(m=>m.type==='connect');
+    assert.deepEqual(opens.map(m=>m.url),[URL_A,URL_B]);
+    assert.deepEqual([opens[1].position,opens[1].muted],[.2,true]);
+  });
+});
+
+test('selecting another playlist occurrence owns its handoff and ignores the earlier end',async t=>{
+  for(const paired of [true,false]) await t.test(paired?'link':'index rewritten',async t=>{
+    const first=URL_A+'&list=PL1&index=1', selected=URL_A+'&list=PL1&index=2';
+    const p=await endSession(t,'attached',first), start=p.host.playId;
+    if(paired) p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    p.w.history.pushState({},'',selected);
+    p.deliver({type:'playback',playId:start,video:p.host.video,end:'finished',position:104});
+    assert.equal(p.plays.length,0);
+    p.video.currentTime=.25;p.video.dispatchEvent(new p.w.Event('timeupdate'));
+    p.host.playId='b'.repeat(32);
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();await p.tick();
+    const opens=p.calls.filter(m=>m.type==='connect');
+    assert.deepEqual(opens.map(m=>[m.url,m.position]),[[first,42],[selected,.25]]);
+    p.deliver({type:'playback',playId:start,video:p.host.video,end:'finished',position:104});
+    assert.equal(p.plays.length,0);
+  });
 });
 
 test('restoring the tail leaves replacement media playing',async t=>{
@@ -455,12 +527,54 @@ test('the following video gets the mute setting the viewer chose during its ad',
   assert.deepEqual([open.url,open.muted],[URL_B,true]);
 });
 
+test('the site mute at the end screen survives Replay and switching off',async t=>{
+  for(const action of ['replay','disconnect']) await t.test(action,async t=>{
+    const p=await endSession(t);
+    const button=p.player.querySelector('.ytp-mute-button button');
+    await p.poll({muted:false});
+    button.setAttribute('aria-label','Mute');await settle();
+    await p.poll({ended:true});
+    button.setAttribute('aria-label','Mute');await settle();
+    assert.deepEqual(p.calls.filter(m=>m.type==='mute'),[]);
+    p.player.classList.add('ended-mode');await settle();
+    button.setAttribute('aria-label','Unmute');await settle();
+    assert.deepEqual(p.calls.filter(m=>m.type==='mute').map(m=>m.value),[true]);
+    if(action==='disconnect') p.el('back').click();
+    else p.deliver({type:'playback',playId:p.host.playId,video:p.host.video,end:'',position:0});
+    await settle();assert.equal(p.video.muted,true);assert.equal(p.video.style.visibility,'');
+  });
+});
+
+test('unmuting restores the site slider without changing the desktop volume',async t=>{
+  const p=await endSession(t);
+  const mute=p.player.querySelector('.ytp-mute-button button');
+  for(const [muted,level] of [[true,0],[false,100]]) {
+    p.video.muted=muted;mute.setAttribute('aria-label',muted?'Unmute':'Mute');
+    p.slider.setAttribute('aria-valuenow',String(level));await settle();
+  }
+  assert.deepEqual(p.calls.filter(m=>m.type==='volume'),[]);
+  p.slider.setAttribute('aria-valuenow','60');await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='volume').map(m=>m.value),[84]);
+});
+
 test('a pause before the end screen returns the silent video to the page',async t=>{
   const p=await endSession(t);
   await p.poll({ended:true});
   p.video.pause();p.video.dispatchEvent(new p.w.Event('pause'));
   assert.deepEqual([p.video.muted,p.video.style.visibility],[false,'']);
   assert.match(p.el('note').textContent,/Open the YouTube tab/);
+});
+
+test('a follow waits for YouTube to commit the reported playlist entry',async t=>{
+  const p=await endSession(t);
+  await p.poll({ended:true});
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.history.pushState({},'',URL_A+'&list=PL1&index=2');
+  p.video.currentTime=.24;await p.video.play();p.video.dispatchEvent(new p.w.Event('timeupdate'));
+  assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+  p.video.dispatchEvent(new p.w.Event('timeupdate'));await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='connect').map(m=>m.position),[42,.24]);
 });
 
 test('each playlist visit can hand off the same video again at its own time',async t=>{
@@ -625,6 +739,7 @@ test('the next main video supersedes an outstanding status when it starts',async
   p.setHook(m=>m.type==='status'?new Promise(r=>{respond=r}):{...p.host});
   const waiting=p.poll({});await settle();assert.equal(typeof respond,'function');
   p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));p.w.history.pushState({},'',URL_B);
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));
   p.video.currentTime=.5;await p.video.play();p.video.dispatchEvent(new p.w.Event('timeupdate'));await settle();
   assert.equal(p.calls.filter(m=>m.type==='connect').length,2);assert.equal(p.playing(),false);
   respond({...p.host});await waiting;
@@ -1775,6 +1890,7 @@ test('back-forward cache restoration resumes session polling and follows navigat
   p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await settle();
   assert.equal(p.el('connect').getAttribute('aria-checked'),'true');
   assert.equal(p.video.muted,false);
+  await p.tick();assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
   p.w.history.pushState({},'',URL_B);await p.tick();
   assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).url,URL_B);
   p.dom.window.close();
@@ -2483,7 +2599,7 @@ for(const fails of [false,true]) test(`Quality waits for the next video until th
   const connecting=p.tick();await settle();waiting();
   const error='The desktop player did not respond.';
   answer(fails?{ok:false,error}:{...signinStatus,video:'Ab3_dE5-gH7',qualities:[{value:1080,label:'1080p'}]});
-  await connecting;
+  await connecting;await settle();
   assert.ok(menu.textContent.includes(fails?error:'1080p'));
   assert.doesNotMatch(menu.textContent,/Switching playback|720p|No account cookies/);
 });
@@ -5740,7 +5856,7 @@ test('only the desktop end changes the page mute, and the extension leaves the p
   const files=['content.js','player-controls.js','overlay.js','background.js','popup.html','popup.js','shared.js'];
   for(const name of files) {
     const text=read(name);
-    const ordinary=name==='content.js' ? text.replaceAll('\r\n','\n').replace('if(video.muted) video.muted=muted;', '')
+    const ordinary=name==='content.js' ? text.replaceAll('\r\n','\n').replace('if(video.muted && tail.muteLabel===ui.muteLabel()) video.muted=muted;', '')
       .replace("video.muted=true;\n    video.style.visibility='hidden';", '') : text;
     assert.doesNotMatch(ordinary,/\.muted\s*=(?!=)/,`${name} sets muted outside the silent finish`);
     assert.doesNotMatch(text,/muted\s*:\s*true/,`${name} mutes a tab`);

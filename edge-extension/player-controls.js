@@ -878,7 +878,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     return null;    // volume and theater stay YouTube's
   }
   document.addEventListener('click',event=>{if(!event.target.closest('.luxacris-menu,.ytp-settings-button,.luxacris-row,.luxacris-chapter-button')) close();});
-  let slider=null, muteButton=null;
+  let slider=null, siteVolume=null, muteButton=null;
+  const muteLabel=()=>muteButton?.getAttribute('aria-label');
   function sliderVolume() {
     const value=slider?.getAttribute('aria-valuenow');
     if(value==null || value.trim()==='' || !Number.isFinite(Number(value))) return null;
@@ -888,8 +889,10 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   const volumeChanges=new MutationObserver(records=>{
     if(records[0].oldValue===slider.getAttribute('aria-valuenow')) return;
     const volume=sliderVolume();
-    if(current() && ownsControls() && !(volume===0 && player.querySelector('video.html5-main-video')?.muted) &&
-        volume!==null && volume!==(queued.get('volume')?.value ?? current().volume))
+    if(volume===null || volume===0 && player.querySelector('video.html5-main-video')?.muted) return;
+    const changed=siteVolume!==null && volume!==siteVolume;
+    siteVolume=volume;
+    if(changed && current() && ownsControls() && volume!==(queued.get('volume')?.value ?? current().volume))
       latest('volume',volume);
   });
   const muteChanges=new MutationObserver(records=>{
@@ -911,6 +914,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     const volume=player.querySelector('.ytp-volume-panel[aria-valuenow]');
     if(slider!==volume) {
       volumeChanges.disconnect();slider=volume;
+      siteVolume=sliderVolume();
+      if(siteVolume===0 && player.querySelector('video.html5-main-video')?.muted) siteVolume=null;
       if(slider) volumeChanges.observe(slider,{attributes:true,attributeOldValue:true,attributeFilter:['aria-valuenow']});
     }
     // In the page (attached), the desktop player's picture takes the video's place from the first
@@ -1063,5 +1068,5 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     const pressed=String(shown && state.info);
     if(infoButton.getAttribute('aria-pressed')!==pressed) infoButton.setAttribute('aria-pressed',pressed);
   }
-  return {mount,render,close,sliderVolume,clock};
+  return {mount,render,close,sliderVolume,muteLabel,clock};
 };
