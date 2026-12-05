@@ -114,8 +114,8 @@ def test_every_module_holding_the_shader_folder_is_pointed_away_from_the_users()
 def test_a_tests_player_starts_with_the_display_switches_off():
     """keep_local_features_contained: where a test saved nothing, neither switch acts on the display, and Motion
     is Off, not Auto (which reads the display's modes)."""
-    from luxacris import local_hdr, local_refresh
-    assert (local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, local_refresh.MOTION_DEFAULT) == ('off', 'off', 'Off')
+    from luxacris import config, local_hdr, local_refresh
+    assert (local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, config.DEFAULT_MOTION) == ('off', 'off', 'Off')
     assert conftest.SHIPPED_DISPLAY_DEFAULTS == {'match': 'same', 'hdr': 'on', 'motion': 'Auto'}
 
 
@@ -140,9 +140,9 @@ def test_one_tests_matrix_verdict_is_not_the_next_tests_and_no_check_runs(turn):
 
 
 def test_the_shipped_display_defaults_come_back_for_the_tests_that_ask(shipped_display_defaults):
-    from luxacris import local_hdr, local_refresh
+    from luxacris import config, local_hdr, local_refresh
     assert shipped_display_defaults == {'match': 'same', 'hdr': 'on', 'motion': 'Auto'}
-    assert (local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, local_refresh.MOTION_DEFAULT) == ('same', 'on', 'Auto')
+    assert (local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, config.DEFAULT_MOTION) == ('same', 'on', 'Auto')
 
 
 @pytest.mark.parametrize('foreground', [False, True], ids=['routine', 'desktop focus'])

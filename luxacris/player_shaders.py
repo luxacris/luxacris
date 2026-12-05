@@ -733,22 +733,20 @@ class ShadersMixin:
         self.motion_off = ""                 # why Motion is off whatever the display's rate (motion_asks_display)
         self.motion_skips = False            # frames skipped: neither form for faster frames keeps up (below)
         level = self._motion_level()
-        matched = not bypass and self._motion_matched()       # the frames-faster forms at Match's mode
-        if bypass or level == "off" and not matched:
-            if not bypass and self.motion_fit is not None:
-                # Motion turned off is another mode: Fit to this GPU's cap on its pictures a second goes with it,
-                # whatever the size (the cap's own where the picture's is not known)
-                size = picture_status.video_rect(self.osd_dimensions) or self.motion_fit[:2]
-                self._tier_motion_keep(size, level, self.motion_display_hz())
+        if bypass:
+            return None, "Off"
+        matched = self._motion_matched()       # the frames-faster forms at Match's mode
+        size = picture_status.video_rect(self.osd_dimensions)
+        if (not matched and self.motion_slow is not None and size is not None
+                and self.motion_slow[:4] != (*size, level, self.motion_display_hz())):
+            self.motion_slow = None          # another size, level or display rate: it may keep up there
+        if not matched and self.motion_fit is not None:
+            # Off releases the cap even before the size is known.
+            fit_size = self.motion_fit[:2] if level == "off" and size is None else size
+            self._tier_motion_keep(fit_size, level, self.motion_display_hz())
+        if level == "off" and not matched:
             return None, "Off"
         hz, fps, speed = self._motion_rates()
-        size = picture_status.video_rect(self.osd_dimensions)
-        target = self.motion_display_hz()
-        if (not matched and self.motion_slow is not None and size is not None
-                and self.motion_slow[:4] != (*size, level, target)):
-            self.motion_slow = None          # another size, level or display rate: it may keep up there
-        if not matched:
-            self._tier_motion_keep(size, level, target)
         plan, reason = self._motion_picture_plan(level, matched, size, hz, fps, speed)
 
         def idle(status, why):

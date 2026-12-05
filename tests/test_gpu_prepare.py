@@ -312,7 +312,7 @@ def test_the_design_pages_counts_are_the_plans():
                       r'on either; .*?with Denoise on, (\d+) and (\d+) items, (\d+) on screen', text)
     assert found, 'design 11.22 no longer counts the plan'
     # the defaults' choices as local_app._prepare_context reads them (the switches: Deband, Sharpen, Restore's
-    # artifact pass, Chroma and Rescale on, Denoise off, the player's own presets)
+    # artifact pass, Chroma and Rescale on, Denoise off, Auto gives Motion Off for the calibration clips here)
     deband = config.DEBANDERS[config.DEFAULT_DEBANDER]
     sharpen = config.SHARPENERS[config.DEFAULT_SHARPENER]
     counted = []
@@ -325,7 +325,7 @@ def test_the_design_pages_counts_are_the_plans():
                 double=config.DOUBLER_MODELS[config.DEFAULT_RESCALE_DOUBLE],
                 deband=tuple(pmp_deband.PRESETS) if deband == 'auto' else (deband,), denoise=denoise, chroma=True,
                 sharpen='' if sharpen == 'auto' else sharpen,
-                motion=config.MOTION_LEVELS[config.DEFAULT_MOTION] != 'off', rescale=True, converted=True))
+                motion=False, rescale=True, converted=True))
             counted.append((len(items), sum(1 for item in items if item.screen)))
     (vk, vk_on), (dx, dx_on), (vk_dn, vk_dn_on), (dx_dn, dx_dn_on) = counted
     assert vk_on == dx_on and vk_dn_on == dx_dn_on

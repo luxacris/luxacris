@@ -939,7 +939,7 @@ def no_real_taskbar_identity(monkeypatch):
     monkeypatch.setattr(app_identity, 'SHELL', RecordedShell())
 
 
-# local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT and local_refresh.MOTION_DEFAULT as the player ships them
+# local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT and config.DEFAULT_MOTION as the player ships them
 SHIPPED_DISPLAY_DEFAULTS = {}
 
 
@@ -948,10 +948,10 @@ def shipped_display_defaults(monkeypatch, keep_local_features_contained):
     """Match the display to the video, Turn on Windows HDR for HDR video and Motion's Auto (which reads the
     display's modes) as a fresh install has them (keep_local_features_contained turns them off for every other
     test). Returns the three values. The display APIs stay refused: a test that lets them act brings its fakes."""
-    from luxacris import local_hdr, local_refresh
+    from luxacris import config, local_hdr, local_refresh
     monkeypatch.setattr(local_refresh, 'MATCH_DEFAULT', SHIPPED_DISPLAY_DEFAULTS['match'])
     monkeypatch.setattr(local_hdr, 'DEFAULT', SHIPPED_DISPLAY_DEFAULTS['hdr'])
-    monkeypatch.setattr(local_refresh, 'MOTION_DEFAULT', SHIPPED_DISPLAY_DEFAULTS['motion'])
+    monkeypatch.setattr(config, 'DEFAULT_MOTION', SHIPPED_DISPLAY_DEFAULTS['motion'])
     return dict(SHIPPED_DISPLAY_DEFAULTS)
 
 
@@ -961,7 +961,7 @@ def keep_local_features_contained(monkeypatch, private_folder):
     flyout (SMTC) or the jump list, or start preview or field-check helpers unless
     a test enables that explicitly; their marker and cache files go to a temp folder."""
     try:
-        from luxacris import local_features, local_hdr, local_previews, local_refresh, local_shell
+        from luxacris import config, local_features, local_hdr, local_previews, local_refresh, local_shell
     except ImportError:
         return
     data = private_folder('local-data')
@@ -978,10 +978,10 @@ def keep_local_features_contained(monkeypatch, private_folder):
     # are set): an HDR video or full screen would reach the APIs refused above, and Auto reads the display's modes
     # for every video. Their own tests take the shipped defaults back (shipped_display_defaults).
     SHIPPED_DISPLAY_DEFAULTS.update(match=local_refresh.MATCH_DEFAULT, hdr=local_hdr.DEFAULT,
-                                    motion=local_refresh.MOTION_DEFAULT)
+                                    motion=config.DEFAULT_MOTION)
     monkeypatch.setattr(local_refresh, 'MATCH_DEFAULT', 'off')
     monkeypatch.setattr(local_hdr, 'DEFAULT', 'off')
-    monkeypatch.setattr(local_refresh, 'MOTION_DEFAULT', 'Off')
+    monkeypatch.setattr(config, 'DEFAULT_MOTION', 'Off')
     # When a refresh rate last changed (local_refresh.mode_changed_recently, read where Windows HDR the
     # player turned on is found off) is each test's own: one test's rate switch is not "just now" for the
     # next.

@@ -99,15 +99,14 @@ def patch_modules(base):
     user_shader_player.SHARED_FILE = base / 'your-shaders-shared.ini'
     user_shader_player.FOLDER = base / 'your-shaders'
     backend.GPU_SHADER_CACHE = Path(os.environ.get('LUXACRIS_TEST_GPU_CACHE') or base / 'gpu-shaders')
-    # The local player's display switches where the probe saved nothing: off, and Motion Off, not Auto, which reads
-    # the display's modes (tests/conftest.py does the same).
+    config.DEFAULT_MOTION = 'Off'
+    # The local player's display switches where the probe saved nothing: off (tests/conftest.py does the same).
     try:
         from luxacris import local_hdr, local_refresh
     except ImportError:     # a player without them has no such switches
         return
     local_refresh.MATCH_DEFAULT = 'off'
     local_hdr.DEFAULT = 'off'
-    local_refresh.MOTION_DEFAULT = 'Off'
 
 
 def main(argv):

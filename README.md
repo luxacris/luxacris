@@ -44,8 +44,8 @@ How each was measured, wins and losses included: [docs/plugins/](docs/plugins/RE
 
 - **Faithful to the source.** For your own files the defaults change only what needs it: they
   remove what compression added, Sharpen's Auto sharpens by the source's quality and enlargement, and Denoise, Expand
-  to HDR and Wider colours stay off until you turn them on. Motion starts on Auto in the local player: Remove
-  judder only where the display has no mode for the video and shows its frames for uneven times. **Compare original** (B) shows the original at once.
+  to HDR and Wider colours stay off until you turn them on. Motion starts on Auto. On YouTube it removes judder where the display shows the video's frames for uneven times.
+  For local files it also checks whether the display has a mode that fits the video. **Compare original** (B) shows the original at once.
   [Picture settings](docs/user-guide.md#picture-settings)
 - **HDR.** In the desktop players (your own files, and YouTube played in the desktop player), HDR10, HLG
   and Dolby Vision video play in HDR on an HDR display, tone-mapped by the player or by the display, and
@@ -83,7 +83,7 @@ menu turns each one on or off, and **Auto** chooses per video.
 | [Double](docs/plugins/double.md) | Doubles the picture's size with a learned model, for large enlargements |
 | [Upscale](docs/plugins/upscale.md) | Enlarges the picture by any amount, keeping detail with few halos |
 | [Downscale](docs/plugins/downscale.md) | Shrinks the picture when it is shown smaller than its size |
-| [Motion](docs/plugins/motion.md) | Adds pictures between frames when the display is faster than the video. Auto by default in the local player (Remove judder only where the display has no mode for the video), off in the browser player |
+| [Motion](docs/plugins/motion.md) | Adds pictures between frames when the display is faster than the video. Auto by default. On YouTube it removes judder where frames would show for uneven times at the current refresh rate. For local files it does so where the display also lacks a mode that fits the video |
 | [Sharpen](docs/plugins/sharpen.md) | Sharpens edges and detail at the screen's resolution, and leaves flat areas and grain alone |
 | [Dither](docs/plugins/dither.md) | Reduces the finished picture to the display's bit depth without banding |
 

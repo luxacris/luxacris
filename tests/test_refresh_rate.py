@@ -3233,8 +3233,7 @@ def test_the_motion_page_says_what_runs_and_autos_answer_beside_it(tmp_path, mon
 
 
 def test_the_local_players_motion_tip_says_its_own_default(tmp_path, monkeypatch, media, shipped_display_defaults):
-    """The Motion row's tip, its page's last line and the hidden list's tooltip say this player's default: Auto (the
-    browser player's, Off: test_motion)."""
+    """The Motion row's tip, its page's last line and the hidden list's tooltip say this player's default: Auto and its rule for this display."""
     from luxacris.player_ui import MOTION_TIP, picture_rows
     window, fake, refresh, display = auto_player(tmp_path, monkeypatch, (60,))
     try:
@@ -3907,5 +3906,25 @@ def test_a_videos_own_level_does_not_run_into_the_next_videos_auto(tmp_path, mon
         QTest.qWait(1)
         assert motion_shaders_sent(fake, start, pending) == []
         assert window.motion_auto and window._motion_level() == answer and film.own() == {} and display.calls == []
+    finally:
+        window.close()
+
+
+def test_local_auto_retries_after_the_display_rate_changes(tmp_path, monkeypatch, media, shipped_display_defaults):
+    from test_motion import confirm_slow_at_60
+    _, files = media
+    window, fake, refresh, display = auto_player(tmp_path, monkeypatch, (60,))
+    try:
+        auto_playing(window, fake, files['Ep 1.mkv'], 23.976)
+        motion_running_at(window, 60)
+        confirm_slow_at_60(window)
+        display.available = [Mode(*UHD, 60), Mode(*UHD, 120)]
+        for hz, expected in ((120, 'Auto · off'), (60, 'Auto · Remove judder')):
+            display.mode[display.device] = Mode(*UHD, hz)
+            refresh.display_settled()
+            window._event({'event': 'property-change', 'name': 'display-fps', 'data': hz})
+            QTest.qWait(1)
+            assert motion_row(window) == (expected, True)
+        assert window.motion_running
     finally:
         window.close()

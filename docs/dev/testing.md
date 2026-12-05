@@ -484,9 +484,9 @@ presets and Your shaders settings. So every such script isolates itself first wi
 
 The local player ships with Match the display to the video and Turn on Windows HDR for HDR video on
 (`local_refresh.MATCH_DEFAULT`, `local_hdr.DEFAULT`): with nothing saved, a video in full screen changes the
-display's mode and an HDR video turns Windows HDR on. Motion ships on Auto (`local_refresh.MOTION_DEFAULT`): it
-reads the display's modes for each video and turns Remove judder on where none fits. Tests and probes start
-from off instead, and Motion Off:
+display's mode and an HDR video turns Windows HDR on. Both players ship with Motion on Auto (`config.DEFAULT_MOTION`). On YouTube it follows the cadence
+at the current display rate. The Local Player also checks which display modes fit the video.
+Tests and probes start with Motion and the two display switches off:
 
 - `tests/conftest.py` (`keep_local_features_contained`) sets the three defaults so for every test, besides
   refusing the real display APIs. A test of the shipped defaults asks for the `shipped_display_defaults`

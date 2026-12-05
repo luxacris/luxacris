@@ -14,14 +14,14 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, Q
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QSplitter, QPlainTextEdit, QVBoxLayout, QWidget)
 
-from . import app_ids
+from . import app_ids, config
 from .playback_log import PlaybackLog
 from . import (matrix_check, matrix_cores, picture_status, player_log, preset_player,
                quality_tiers, settings_check, shader_names, signin, user_shader_player)
 from .backend import START_VOLUME, MpvBackend
 from .brand import PLAYER_NAME, app_icon, mark_label
 from .config import (DEBAND_STRENGTHS, DEBANDERS, DEFAULT_DEBANDER, DEFAULT_DENOISER, DEFAULT_DENOISE_TEMPORAL,
-                     DENOISERS, DEFAULT_MOTION, DEFAULT_MOTION_MODE, DEFAULT_DEINTERLACER, DEFAULT_DITHER,
+                     DENOISERS, DEFAULT_MOTION_MODE, DEFAULT_DEINTERLACER, DEFAULT_DITHER,
                      DEFAULT_GPU_FIT, DEFAULT_RESTORER, DEFAULT_SHARPENER, DEINTERLACERS, DITHERS, GPU_FIT,
                      LOG_LEVEL_PATCH, MOTION_CHOICES, MOTION_LEVELS, MOTION_MODE_SETTING, MOTION_MODES, PREMIUM, RESTORERS,
                      SHARPENERS, rescale_overrides, rescale_policy, shown_choice, stored_choice)
@@ -463,7 +463,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.rescale_notes = []     # saved choices that gave way (_rescale_problem), for the editor
         self.motion = QComboBox()
         self.motion.addItems(MOTION_LEVELS)
-        self.motion.setCurrentText(DEFAULT_MOTION)
+        self.motion.setCurrentText("Off")      # the effective level until the saved choice is restored
         self.motion.setToolTip(self.motion_tip())
         # The mode the menus' Motion switch turns on (player_ui.picture_rows): the last one in effect, kept while off.
         self.motion_mode = DEFAULT_MOTION_MODE
@@ -749,8 +749,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.denoise_temporal.setChecked(self.settings.value("denoiseTemporal", DEFAULT_DENOISE_TEMPORAL, bool))
         self.sharpen.setChecked(self.settings.value("sharpen", self.sharpen.isChecked(), bool))
         self.sharpener.setCurrentText(self._saved_choice("sharpener", "sharpener", SHARPENERS, DEFAULT_SHARPENER))
-        # nothing saved: the player's own (Auto in the Local Player: motion_unsaved)
-        self.set_motion_choice(self._saved_choice("motion", "motion", MOTION_CHOICES, self.motion_unsaved()))
+        self.set_motion_choice(self._saved_choice("motion", "motion", MOTION_CHOICES, config.DEFAULT_MOTION))
         if self.motion.currentText() not in MOTION_MODES:
             # Off: the mode kept for the switch. Nothing runs from it until the switch is turned on, so a saved
             # value this build does not offer (none is ever written) gives the default without a note.

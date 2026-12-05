@@ -47,8 +47,8 @@ DEFAULTS = '''
 import sys
 sys.path[:0] = [{root!r}, {tests!r}, {scripts!r}]
 {first}
-from luxacris import local_hdr, local_refresh
-print('DEFAULTS', local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, local_refresh.MOTION_DEFAULT)
+from luxacris import config, local_hdr, local_refresh
+print('DEFAULTS', local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, config.DEFAULT_MOTION)
 '''
 
 
@@ -88,7 +88,7 @@ def test_patch_modules_starts_a_probes_player_with_the_display_switches_off(tmp_
     the two switches' defaults (shipped on) read off once the probe is isolated."""
     pytest.importorskip('PySide6')
     import importlib
-    from luxacris import backend, local_hdr, local_refresh, preset_player, user_shader_player
+    from luxacris import backend, config, local_hdr, local_refresh, preset_player, user_shader_player
     module = probe_env()
     modules = [importlib.import_module(f'luxacris.{name}') for name in module.SHADER_CACHE_USERS]
     for target, name in [*((m, 'SHADER_CACHE') for m in modules), (backend, 'GPU_SHADER_CACHE'),
@@ -96,9 +96,9 @@ def test_patch_modules_starts_a_probes_player_with_the_display_switches_off(tmp_
                          (user_shader_player, 'FOLDER')]:
         monkeypatch.setattr(target, name, getattr(target, name))       # restored after the test
     monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'temp'))
-    assert (local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, local_refresh.MOTION_DEFAULT) == ('same', 'on', 'Auto')
+    assert (local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, config.DEFAULT_MOTION) == ('same', 'on', 'Auto')
     module.patch_modules(tmp_path / 'scratch')
-    assert (local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, local_refresh.MOTION_DEFAULT) == ('off', 'off', 'Off')
+    assert (local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, config.DEFAULT_MOTION) == ('off', 'off', 'Off')
 
 
 def test_patch_modules_points_the_generated_shaders_at_the_probes_folder(tmp_path, monkeypatch):

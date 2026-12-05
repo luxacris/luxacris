@@ -1011,8 +1011,8 @@ def test_the_browser_asks_for_a_presets_page_and_sends_its_commands(tmp_path, mo
         window.close()
 
 
-def test_the_local_players_defaults_preset_holds_motions_auto(tmp_path, monkeypatch, media, shipped_display_defaults):
-    """A fresh install's Defaults preset holds Motion's Auto (the browser player's, Off), not a level: the level Auto
+def test_the_defaults_preset_holds_motions_auto(tmp_path, monkeypatch, media, shipped_display_defaults):
+    """A fresh install's Defaults preset holds Motion's Auto in both players: the level Auto
     gives is no change to the preset. A preset that holds a level puts it in effect, and the preset that holds
     Auto brings Auto back. Closing saves Auto as `auto`, in the choices and in the preset."""
     from PySide6.QtCore import QSettings
@@ -1025,7 +1025,7 @@ def test_the_local_players_defaults_preset_holds_motions_auto(tmp_path, monkeypa
     folder, files = media
     browser = youtube(tmp_path, monkeypatch)
     try:
-        assert browser.presets.defaults.values['post']['motion'] == 'Off' and not browser.motion_auto
+        assert browser.presets.defaults.values['post']['motion'] == 'Auto' and browser.motion_auto
     finally:
         browser.close()
     window, fake = make_window(tmp_path, monkeypatch)

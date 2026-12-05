@@ -14,7 +14,8 @@ from PySide6.QtCore import QTimer
 
 from . import motion, motion_rate, picture_status, quality_tiers
 from . import sharpen as sharpener
-from .config import DEFAULT_MOTION, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES, MOTION_RATE_SETTING, PIPELINE
+from .config import MOTION_AUTO, MOTION_LEVELS, MOTION_MODES, MOTION_RATE_SETTING, PIPELINE
+from .display_mode import CADENCE_TOLERANCE, rate_label
 from .picture_status import Reason
 
 # Motion (luxacris.motion): its status before the video and the rendered size are known. Why Motion does not run
@@ -25,13 +26,10 @@ WAITING = Reason("waiting for the picture size", "…")
 FASTER_SLOW = Reason("frames skipped: faster than this GPU", "faster than this GPU")
 MOTION_NAMES = {level: name for name, level in MOTION_LEVELS.items()}
 STEPPED = ("partial", "smooth")           # the modes with pictures per second (motion_rate)
-# Auto in this player, which reads no display modes (the Local Player's: local_refresh.AUTO_RULE and its lines): the
-# Motion page's Auto row's tip, and its line while Auto is chosen, with AUTO_SWITCH; MOTION_DEFAULT_TIP: this player's
-# default, after player_ui.MOTION_TIP (PlayerWindow.motion_tip).
-AUTO_HERE = ("Auto gives Off in this player. In the Local Player it gives Remove judder where the display has no mode "
-             "at the video's rate or a whole multiple of it.")
+# The Motion page's Auto tip before there is an answer for this video.
+AUTO_HERE = "Auto gives Remove judder where this display shows the video's frames for uneven times, else Off."
 AUTO_SWITCH = "Turning Motion on or off, or picking a mode, takes Auto's place; picking Auto brings it back."
-MOTION_DEFAULT_TIP = "Off by default."
+MOTION_DEFAULT_TIP = "Auto by default."
 NOT_FASTER = "the display is not faster than the video"
 NOT_15 = "the display is not 1.5 times the video's rate"
 EVEN_ALREADY = "every frame is already shown for the same time"
@@ -79,6 +77,59 @@ FULL_UP_TO = 1920 * 1080
 STALL = re.compile(r"\bSpent [0-9.]+ ms ")
 # A shader's binds of the frames after the picture at a plane's stage: NEXT_LUMA (1), NEXT2_CHROMA (2), ...
 NEXT_BIND = re.compile(r"^\s*//!BIND\s+NEXT([23]?)_(\w+)\s*$", re.MULTILINE)
+
+
+AUTO_ON = "Auto gives Remove judder here: {why}, and at {hz} the video's frames show for uneven times."
+AUTO_ON_WHY = {'none': "this display has no mode at the video's {fps} or a whole multiple of it",
+               'refused': "this display's {mode} mode for the video's {fps} could not be used",
+               'left': "this display's mode was set outside the player",
+               'held': ("another player window has changed the refresh rate, so this display's {mode} mode for the "
+                        "video's {fps} is not used")}
+AUTO_OFF = 'Auto gives Off here: {why}.'
+AUTO_OFF_WHY = {'fits': "this display has a {mode} mode for the video's {fps}",
+                'even': "at {hz} every frame of the video's {fps} already shows for the same time",
+                'slower': "at {hz} the display is not faster than the video's {fps}",
+                'unread': "this display's modes could not be read",
+                'hz': "the rate this display runs at is not known",
+                'rate': "the video's frame rate is unknown or variable"}
+
+
+@dataclass(frozen=True)
+class AutoAnswer:
+    """Motion's automatic level and the display and video rates that explain it."""
+    level: str | None = None
+    why: str = ''
+    rate: float = 0.0
+    hz: int = 0
+    mode: int = 0
+    exact: float = 0.0
+
+    def line(self, rule, fps):
+        """The Motion page's reason for this answer, or the rule while it is pending."""
+        values = {'fps': fps, 'hz': rate_label(self.hz, self.exact) if self.hz or self.exact else '',
+                  'mode': rate_label(self.mode) if self.mode else ''}
+        if self.level == 'even':
+            if self.why == 'cadence':
+                return (f"Auto gives Remove judder here: at {values['hz']} the frames of this {fps} video "
+                        "show for uneven times.")
+            return AUTO_ON.format(why=AUTO_ON_WHY[self.why].format(**values), **values)
+        if self.level == 'off':
+            return AUTO_OFF.format(why=AUTO_OFF_WHY[self.why].format(**values))
+        return rule
+
+
+def auto_answer(rate, hz=None, *, match='cadence', desktop=0, mode=0):
+    """Motion's Auto at the playback and display rates. Match supplies its mode and whether it can use it."""
+    if not rate:
+        return AutoAnswer('off', 'rate')
+    if match in ('fits', 'unread'):
+        return AutoAnswer('off', match, rate, desktop, mode)
+    if not hz:
+        return AutoAnswer('off', 'hz', rate)
+    if motion.has_new_pictures('even', hz, rate):
+        return AutoAnswer('even', match, rate, desktop, mode, hz)
+    slower = motion.vsyncs_per_frame(hz, rate) < 1 - CADENCE_TOLERANCE
+    return AutoAnswer('off', 'slower' if slower else 'even', rate, desktop, exact=hz)
 
 
 @dataclass(frozen=True)
@@ -290,10 +341,6 @@ class MotionMixin:
         return MOTION_LEVELS[self.motion.currentText()]
 
     # -- Auto (config.MOTION_AUTO): the player's default, the level it gives in effect
-    def motion_unsaved(self):
-        """Motion's choice where nothing is saved: Off in this player (the Local Player: Auto)."""
-        return DEFAULT_MOTION
-
     def set_motion_choice(self, name):
         """Motion's choice: a level of config.MOTION_LEVELS, in effect as it is, or Auto: the level the player's
         default gives for this video and display (motion_default), followed as they change (motion_default_changed).
@@ -320,10 +367,16 @@ class MotionMixin:
         if not self._motion_defaulting:
             self.motion_auto = False
 
+    def _browser_auto_answer(self):
+        rate = self.picture_rate()
+        if not self.loaded or not rate.settled:
+            return AutoAnswer()
+        fps = rate.fps if not rate.estimated else None
+        return auto_answer(fps * self.speed.value() if fps else None, self.motion_display_hz())
+
     def motion_default(self):
-        """The level Auto gives ('even' or 'off'), or None while it is not known yet: 'off' in this player, which
-        reads no display modes (the Local Player: local_refresh.motion_default)."""
-        return "off"
+        """Auto at the rate this window renders, or None until the video rate is known."""
+        return self._browser_auto_answer().level
 
     def motion_default_changed(self):
         """What Auto gives may have changed (the video's rate, the display or its modes): followed once the event
@@ -352,7 +405,16 @@ class MotionMixin:
     def motion_default_line(self):
         """The Motion page's line on Auto while Motion follows it (with AUTO_SWITCH), beside the line on the display's
         rate (motion_display_note); '' otherwise."""
-        return f"{AUTO_HERE} {AUTO_SWITCH}" if self.motion_auto else ""
+        if not self.motion_auto:
+            return ""
+        answer = self._browser_auto_answer()
+        pending = "Waiting for the video's frame rate." if self.video_params else AUTO_HERE
+        fps = f"{self._rate_text(answer.rate)} fps"
+        speed = self.speed.value()
+        if answer.rate and speed != 1:
+            fps += f" ({self._rate_text(answer.rate / speed)} fps at {speed:g}×)"
+        line = answer.line(pending, fps)
+        return f"{line} {AUTO_SWITCH}"
 
     def motion_auto_rule(self):
         """What Auto gives in this player: the tip of the Motion page's Auto row."""
@@ -886,7 +948,9 @@ class MotionMixin:
         if settle:
             self._motion_sync_after = time.monotonic() + self.MOTION_SETTLE_S
         self._motion_rate_reset()
-        if self._motion_wakes():
+        if self.motion_auto and self.motion_default() not in (None, self._motion_level()):
+            self.motion_default_changed()       # changing the effective level also applies the picture
+        elif self._motion_wakes():
             QTimer.singleShot(0, self, self.apply_picture)
         QTimer.singleShot(0, self, self._tier_rate_changed)      # Fit to this GPU's budget follows them
         QTimer.singleShot(0, self, self._dither_replan)          # and Dither's renders a second (10 bits)

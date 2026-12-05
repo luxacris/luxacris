@@ -32,8 +32,8 @@ from pathlib import Path
 sys.path[:0] = [{str(root)!r}, {str(root / 'scripts')!r}]
 import capture_user_guide
 capture_user_guide.contain(Path({str(tmp_path / 'data')!r}))
-from luxacris import local_hdr, local_refresh
-print('DEFAULTS', local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, local_refresh.MOTION_DEFAULT)
+from luxacris import config, local_hdr, local_refresh
+print('DEFAULTS', local_refresh.MATCH_DEFAULT, local_hdr.DEFAULT, config.DEFAULT_MOTION)
 ''', encoding='utf-8')
     env = {k: v for k, v in os.environ.items() if not k.startswith('PYTEST_')}
     result = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True, timeout=120,

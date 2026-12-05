@@ -1062,6 +1062,7 @@ def test_at_matchs_mode_the_motion_row_says_what_its_forms_do(tmp_path, monkeypa
         if auto:
             window.set_picture({'motion': 'Auto'})
         at_speed(window, 1.5, **change)
+        window._frame_deinterlace(window._file_serial, False)
         said = f'Auto · off · {value[:1].lower()}{value[1:]}' if auto else value
         row = next(r for r in picture_rows(window, 'post') if r.get('title') == 'Motion')
         assert (row['checked'], row['value']) == (auto, said)
