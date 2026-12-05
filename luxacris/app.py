@@ -146,7 +146,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.settings = settings or settings_check.open_store(self.SETTINGS_SCOPE)
         self.backend = MpvBackend(self)
         self.journal = player_log.PlaybackJournal(self.LOG_NAME)
-        self.backend.journal = self.journal
+        self.backend.journal = self.journal.logger
+        self.backend.privacy = self.journal
         # Whether the settings are saved (settings_check): this store from the start and after each write,
         # the shared ones (presets, Your shaders) when made. The Warning while they are not, '' while they are.
         self.settings_unsaved = ''
@@ -231,7 +232,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.backend.error.connect(self.your_shaders.mpv_stopped)       # a shader first tried in it
         self.backend.command_error.connect(self._error)
         self.backend.diagnostic.connect(self._diagnostic)
-        self.backend.apart.connect(self.log_window.add)     # the player's own record of dropped frames
+        self.backend.private_diagnostic.connect(self._inspect_diagnostic)
+        self.backend.apart.connect(self.log_window.add)
         self.backend.stopped.connect(lambda: self.play.setEnabled(False))
         self._shortcuts()
         QTimer.singleShot(0, lambda: None if self._closing else self._start_backend())

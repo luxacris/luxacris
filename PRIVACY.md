@@ -149,12 +149,19 @@ The browser player uses these positions to continue a video in the page or in it
 the position in the last 5% of a video, or in the last minute of a video longer than two minutes.
 Live streams have no saved position. InPrivate, incognito and other private windows skip saving and resuming.
 The same applies when the extension cannot tell whether the window is private, including with an older extension.
-For these windows the desktop player's logs show the video as `<hidden>`. They leave out its ID,
-address and title, including when it fails to open. The hand-off time, playback location and a
-failed open's error category can still be recorded. Detailed messages from mpv and yt-dlp, the
-overlay and the crash report are hidden during that playback. In a confirmed ordinary browser
-window, or when you open a video directly in either desktop player, the logs can name the video
-by ID. Logs written before this update can still contain IDs.
+For these windows the desktop player's logs show the video as `<hidden>`. Its ID, address and title
+stay hidden through retries, quality changes, a return to the page and a failed open. Pressing Enter
+on the same address in the player's Open box keeps that protection and saves no stop position.
+The log can still show the playback position at hand-off or release, where the picture was shown,
+dropped frames, renderer restarts and the kind of error. The player hides messages from mpv or
+yt-dlp that could name the video, including late output after it stops. Its crash report hides raw error
+output from the private hand-off until the renderer receives an ordinary source, including while
+the page has playback back.
+
+An ordinary browser tab or a different address you open in the player can be logged by video ID.
+The local player can also log a video by ID. Older log files can still contain IDs.
+Your own yt-dlp configuration and plugins also apply in private windows. A file you ask yt-dlp
+to write can contain the ID, address or title.
 
 **Open URL…** in the local player reads the clipboard when it opens, to offer the address it holds; it keeps nothing of it
 unless you open it. **Clear viewing history…** on the local player's

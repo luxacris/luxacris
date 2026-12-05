@@ -380,15 +380,17 @@ def test_browser_video_identity_in_the_player_logs(tmp_path, monkeypatch):
         'pRiVaTe_123': 'Quiet amber shapes',
         'oLdTaBs_123': 'Missing green shapes',
         'oRdNaRy_123': 'Ordinary blue shapes',
+        'oRdFaIl_123': 'Missing ordinary shapes',
     }
     for video, title in media.items():
-        if video != 'oLdTaBs_123':
+        if not title.startswith('Missing'):
             make_clip(tmp_path / f'{title} {video}.y4m')
     window = PlayerWindow(settings=settings)
     window.browser_bridge = bridge = BrowserBridge(window, name=f'luxacris-log-{os.getpid()}')
     command = window.backend.command
     output = []
-    window.backend.diagnostic.connect(output.append)
+    window.backend.event.connect(lambda m: output.append(m.get('text', '')) if m.get('event') == 'log-message' else None)
+    monkeypatch.setattr(window, 'log_messages_level', lambda: 'debug')
 
     def local_media(*args):
         if args[0] == 'loadfile':
@@ -415,28 +417,47 @@ def test_browser_video_identity_in_the_player_logs(tmp_path, monkeypatch):
 
     try:
         # The first hand-off precedes ready. The second (older extension) replaces it and fails.
-        for video, history in zip(media, [{'history': 'off'}, {}, {'history': 'page'}]):
+        for video, history in zip(media, [{'history': 'off'}, {}, {'history': 'page'}, {'history': 'auto'}]):
             url = 'https://www.youtube.com/watch?v=' + video
             bridge.handle({'action': 'open', 'url': url, 'muted': True, **history})
-            if video == 'oLdTaBs_123':
+            if media[video].startswith('Missing'):
                 wait_until(app, lambda: bool(bridge.last_error))
             else:
                 wait_until(app, lambda: window.loaded and window.position > 0)
                 assert window.title.text() == media[video]
-            bridge.overlay.trace(f'overlay message for {media[video]} at {url}')
+            bridge.overlay.trace('hidden: player loading')
+            if history == {'history': 'off'}:
+                # The actual Open box's submit signal reopens the prefilled private source.
+                window.url.returnPressed.emit()
+                wait_until(app, lambda: window.loaded)
+                window._quality_changed()
+                wait_until(app, lambda: window.loaded)
+                assert window.youtube_resume.video is None
             window.log_window.save()
             files = check_files()
             if history == {'history': 'page'}:
                 # The same writers keep identifying details for the ordinary video. The disk
                 # logs still apply their usual address scrub, including to mpv's loadfile line.
-                assert all(video in text and media[video] in text for text in files.values())
+                assert all(video in files[name] for name in ('youtube.log', 'saved.txt'))
+                assert 'hidden: player loading' in files['overlay.log']
                 assert all(url not in text for text in files.values())
+            elif video == 'oRdFaIl_123':
+                # The ordinary extractor/renderer failure keeps its identifying warning.
+                wait_until(app, lambda: media[video] in window.log_window.text())
+                window.log_window.save()
+                files = check_files()
+                assert all(media[video] in files[name] for name in ('youtube.log', 'saved.txt'))
             elif not history:
                 assert all('could not open' in files[name] for name in ('youtube.log', 'saved.txt'))
             else:
                 assert 'YouTube video <hidden>' in files['saved.txt']
                 assert any(video in line and media[video] in line for line in output)
-        bridge.handle({'action': 'release', 'video': video})
+        # Replace a failing private open before its warnings are delivered. mpv can
+        # send those warnings after start-file for the ordinary video.
+        bridge.handle({'action': 'open', 'url': 'https://youtu.be/oLdTaBs_123', 'history': 'off', 'muted': True})
+        bridge.handle({'action': 'open', 'url': 'https://youtu.be/oRdNaRy_123', 'history': 'auto', 'muted': True})
+        wait_until(app, lambda: window.loaded and window.position > 0)
+        bridge.handle({'action': 'release', 'video': 'oRdNaRy_123'})
     finally:
         window.close()
         app.processEvents()

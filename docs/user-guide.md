@@ -383,12 +383,12 @@ warnings and errors and the player's own lines for this session, newest last,
 with a line naming each file opened; a line that comes again right after itself
 is shown once with its count (`(443 times)`). It updates while it is open, and follows the
 end unless you scroll up; Esc closes it. **Copy** copies the lines and **Save…** writes them to a
-text file, both without web addresses (shown as `<url>`, since they can hold your
-IP address) and with your user folder as `%USERPROFILE%`; file names stay.
+text file. Both replace web addresses with `<url>` or, for an ordinary YouTube address,
+`<youtube ID>`. Your user folder appears as `%USERPROFILE%` and file names stay.
 **Open log folder** shows the player's log files, which are kept across sessions.
-A YouTube video opened from an ordinary browser tab or directly in the player can appear by ID.
-For a private tab, or when the extension cannot tell, the log shows `<hidden>` and omits the video's
-address, title and detailed messages, even if opening it fails. See [Privacy](../PRIVACY.md).
+For a private tab, or when the extension cannot tell, the log shows `YouTube video <hidden>`.
+That includes retries from the Open box and failed opens. The log still gives the playback
+position, overlay placement, renderer events and known failure category. See [Privacy](../PRIVACY.md).
 
 ## The menus
 

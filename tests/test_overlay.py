@@ -152,6 +152,28 @@ def test_placement_corrects_external_resize_and_follows_browser_events():
         surface.watch(None); video.close(); browser.close()
 
 
+def test_private_overlay_keeps_geometry_and_omits_external_error_text(player, monkeypatch, tmp_path):
+    path = tmp_path / 'overlay.log'
+    monkeypatch.setenv('LUXACRIS_OVERLAY_LOG', str(path))
+    surface = Surface()
+    overlay = AttachedOverlay(player, surface)
+    player.attached_overlay = overlay
+    player.journal.select('pRiVaTe_492')
+    overlay.attach()
+    player.loaded = True
+    overlay.update(frame())
+    def refused(*args):
+        raise OSError('could not place private title pRiVaTe_492')
+    monkeypatch.setattr(surface, 'place', refused)
+    overlay.refresh()
+    assert 'private title' in overlay.error
+    player.journal.select(None)
+    overlay.refresh()
+    text = path.read_text(encoding='utf-8')
+    assert 'shown (' in text and 'hidden: failed (Could not place the video window.)' in text
+    assert 'pRiVaTe_492' not in text and 'private title' not in text
+
+
 def test_overlay_binds_browser_during_loading_before_focus_can_move(player):
     surface = Surface(); seen = []
     surface.viewport = lambda f: seen.append(f) or surface.found

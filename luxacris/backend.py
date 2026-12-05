@@ -17,6 +17,10 @@ from PySide6.QtNetwork import QLocalSocket
 from .config import GPU_SHADER_CACHE, MissingOverride, executable, renderer_arguments, ytdl_raw_options
 
 
+BOT_CHECK = ("YouTube blocked the player's video request with a sign-in/bot check. "
+             "Continue in YouTube for now.")
+
+
 def playback_error(log, file_error='unknown error', started_deno=None, opened_deno=None, names=None):
     """Translate known extraction failures without exposing URLs or credentials. ``started_deno``:
     the Deno mpv started with (MpvBackend.deno_path); ``opened_deno``: the one found when the video
@@ -44,8 +48,7 @@ def playback_error(log, file_error='unknown error', started_deno=None, opened_de
     if found and found[0] == 'runtime_restart':
         return 'yt-dlp needs a JavaScript runtime for this video: Deno is there now; restart the player.'
     if 'confirm' in text and 'not a bot' in text:
-        return ("YouTube blocked the player's video request with a sign-in/bot check. "
-                "Continue in YouTube for now.")
+        return BOT_CHECK
     return 'Could not open the video: ' + file_error + '. See Playback log for details.'
 
 
@@ -134,8 +137,9 @@ class MpvBackend(QObject):
     command_error = Signal(str)
     seek_sent = Signal(int, str)    # request id and command, including frame steps
     diagnostic = Signal(str)
-    # A line of the player's own for the Playback log alone (note_apart): no listener of `diagnostic`, which read
-    # mpv's output for failures and reasons, gets it.
+    # Raw private output is needed only by the window's renderer-failure handler.
+    # Its replacement goes straight to the log, outside the renderer-failure parser.
+    private_diagnostic = Signal(str)
     apart = Signal(str)
     stopped = Signal()
     # The process has exited after close() or quit_later().
@@ -178,6 +182,13 @@ class MpvBackend(QObject):
         self.failed = False
         # Playlist-entry tracking identifies file-loaded/end-file events that
         # belong to a file replaced by a newer loadfile (fast video switching).
+        # After a private load the two untagged terminal pipes can contain that file's
+        # bytes for the life of this process. Use its ordered IPC diagnostics instead.
+        self.ipc_level = "no"
+        self.last_load_private = False
+        self.after_idle = None
+        self.ipc_diagnostics = False
+        self.private_requests = set()
         self.load_request = None
         self.load_entry = None
         self.current_entry = None
@@ -212,6 +223,7 @@ class MpvBackend(QObject):
         self.restart_owned = lambda: False
         # A logging.Logger for the persistent player log (luxacris.player_log), or None.
         self.journal = None
+        self.privacy = None   # the owning window’s PlaybackJournal, if there is one
 
     @property
     def connected(self):
@@ -359,6 +371,9 @@ class MpvBackend(QObject):
             return
         self.buffer, self.lines, self.pending, self._partial = bytearray(), deque(), {}, {}
         self.attempts, self.failed, self.closing = 0, False, False
+        self.ipc_diagnostics = self.last_load_private = False
+        self.after_idle = None
+        self.private_requests.clear()
         self.load_request = self.load_entry = self.current_entry = None
         self.expanded = set()
         self.was_ready = self._lost = False
@@ -418,17 +433,61 @@ class MpvBackend(QObject):
     def _send(self, args, extra=None):
         if not self.connected:
             return None
+        if args[0] == "request_log_messages":
+            self.ipc_level = args[1]
+        if args[0] == "loadfile" and self.privacy and self.privacy.private_video and self.ipc_level == "warn":
+            self.command("request_log_messages", "info")    # yt-dlp's ordinary info lines, too
         self.request_id += 1
-        self.pending[self.request_id] = args
-        if args and args[0] in SEEKS:
+        request = self.request_id
+        self.pending[request] = args
+        if self.privacy and self.privacy.private_video:
+            self.private_requests.add(request)
+            if args[0] == "loadfile":
+                self.ipc_diagnostics = True
+        if args[0] in SEEKS:
             self.last_seek = time.monotonic()
             self.seek_sent.emit(self.request_id, args[0])
-        if args and args[0] == "loadfile":
-            self.load_request, self.load_entry = self.request_id, None
+        if args[0] == "loadfile":
+            self.load_request, self.load_entry = request, None
             self.expanded = set()
-        payload = json.dumps({"command": args, "request_id": self.request_id, **(extra or {})}) + "\n"
-        self.socket.write(payload.encode("utf-8"))
-        return self.request_id
+        payload = json.dumps({"command": args, "request_id": request, **(extra or {})}) + "\n"
+        self._write_command(request, args[0], payload.encode("utf-8"))
+        return request
+
+    def _write_command(self, request, command, packet):
+        # Log events have no entry ID. Even a failed file's warnings can arrive after
+        # start-file for its successor. At the private-to-ordinary boundary finish the
+        # old file and replace mpv's log subscription before it receives the ordinary
+        # commands. The renderer and GPU state stay alive.
+        private = request in self.private_requests
+        if self.after_idle is not None:
+            if command == "stop":
+                self.load_request = None
+            self.after_idle.append((request, command, packet))
+        elif command == "loadfile" and self.last_load_private and not private:
+            self.command("stop")
+            self.command("observe_property", len(self.observed), "idle-active")
+            self.after_idle = [(request, command, packet)]
+        else:
+            if command == "loadfile":
+                self.last_load_private = private
+                if self.privacy:
+                    self.privacy.crash_span(private or bool(self.privacy.private_video))
+            self.socket.write(packet)
+
+    def _idle_after_private(self):
+        waiting, self.after_idle = self.after_idle, None
+        self.last_load_private = False
+        self.command("unobserve_property", len(self.observed))
+        level = self.ipc_level
+        self.command("request_log_messages", "no")
+        self.command("request_log_messages", level)
+        for request, command, packet in waiting:
+            if command == "loadfile" and request != self.load_request:
+                self.pending.pop(request, None)
+                self.private_requests.discard(request)
+            else:
+                self._write_command(request, command, packet)
 
     def set(self, prop, value):
         return self.command("set_property", prop, value)
@@ -459,8 +518,14 @@ class MpvBackend(QObject):
                 continue
             if not isinstance(message, dict):
                 continue
+            if (self.after_idle is not None and message.get("event") == "property-change"
+                    and message.get("name") == "idle-active" and message.get("data") is True):
+                self._idle_after_private()
+                continue
             request = message.get("request_id")
             args = self.pending.pop(request, None)
+            private_request = request in self.private_requests
+            self.private_requests.discard(request)
             if request is not None and request == self.load_request:
                 data = message.get("data")
                 self.load_request = None
@@ -478,6 +543,14 @@ class MpvBackend(QObject):
                 # Belongs to a file that a newer loadfile already replaced.
                 # Applying it would mark the new video loaded (or failed) early.
                 continue
+            if message.get("event") == "log-message" and self.ipc_diagnostics:
+                if (self.current_entry is None or self.current_entry != self.load_entry or self.load_request is not None
+                        or self.last_load_private and not self.privacy.private_video):
+                    continue    # a replaced file, or between the request and its entry
+                level, prefix = message.get("level"), message.get("prefix")
+                if not self.last_load_private and (level in ("warn", "error", "fatal") or
+                                                   (level == "info" and prefix == "ytdl_hook")):
+                    self._output(f"[{prefix}] {message['text']}".encode("utf-8"))
             if message.get("event") == "end-file" and message.get("reason") == "redirect":
                 self._expand(message)
             if message.get("event") == "file-loaded":
@@ -525,7 +598,8 @@ class MpvBackend(QObject):
             # estimated-vf-fps (Auto artifact removal's frame rate of last resort)
             # is unavailable until frames are timed; the player asks again later.
             if message.get("error", "success") != "success" and args != ("get_property", "estimated-vf-fps"):
-                self.command_error.emit(f"mpv: {message['error']} ({args[0:2] if args else 'command'})")
+                command = args[:1] if private_request else args[:2] if args else 'command'
+                self.command_error.emit(f"mpv: {message['error']} ({command})")
             if message.get("event") == "property-change":
                 properties[message.get("name")] = message
             else:
@@ -559,7 +633,7 @@ class MpvBackend(QObject):
 
     def note(self, message):
         """A line of the player's own in the Playback log (e.g. the GPU API fallback)."""
-        self._log(message.encode('utf-8'))
+        self._log(message.encode('utf-8'), player=True)
 
     def note_apart(self, message):
         """A line of the player's own in the Playback log and the persistent log (`apart`) that stays out of
@@ -571,13 +645,18 @@ class MpvBackend(QObject):
             self._journal(message)
             self.apart.emit(message)
 
-    def _log(self, data, keep=True):
+    def _log(self, data, keep=True, *, player=False):
         message = bytes(data).decode("utf-8", errors="replace").strip()
         if message:
             if keep:
                 self.last_log = (self.last_log + "\n" + message)[-6000:]
-            self._journal(message)
-            self.diagnostic.emit(message)
+            line = self.privacy.text(message) if self.privacy and not player else message
+            self._journal(line)
+            if line != message:
+                self.private_diagnostic.emit(message)
+                self.apart.emit(line)
+            else:
+                self.diagnostic.emit(message)
 
     def _journal(self, message):
         if self.journal is not None:
@@ -597,6 +676,9 @@ class MpvBackend(QObject):
                 data, rest = data + rest, b""   # no newline coming: don't hold it forever
             if rest:
                 self._partial[stream] = rest
+        self._output(data, terminal=True)
+
+    def _output(self, data, *, terminal=False):
         if not self._lost and not self.closing and not self._restarting:
             # Only mpv's own output: the player's notes (note()) never count.
             lost = next((line for line in bytes(data).decode("utf-8", errors="replace").splitlines()
@@ -607,8 +689,13 @@ class MpvBackend(QObject):
                     # An mpv security update that loses its device before its first frame is
                     # not run again this session (the owner's restart starts the installed one).
                     self._failed_update("its GPU device was lost before the first frame", "frame")
-                self.renderer_lost.emit(lost.strip())
-        self._log(self._combed_left_out(data))
+                detail = "GPU device lost" if terminal and self.ipc_diagnostics else lost.strip()
+                self.renderer_lost.emit(detail)
+        # A private file can use terminal warnings immediately (failure_message drains
+        # them before classifying a failed open). A mixed process can never contribute
+        # terminal text to an ordinary file, even if a partial line ends much later.
+        if not terminal or not self.ipc_diagnostics or (self.last_load_private and self.privacy.private_video):
+            self._log(self._combed_left_out(data))
 
     def _combed_left_out(self, data):
         """mpv's lines without field matching's per-frame warnings (STILL_COMBED) after the video's first."""
@@ -644,7 +731,8 @@ class MpvBackend(QObject):
             if self._fall_back("it could not be started"):
                 return
             self.failed = True
-            self.note("Player: mpv could not start: " + self.process.errorString())
+            self.note("Player: mpv could not start: " + (self.privacy.text(self.process.errorString())
+                                                        if self.privacy else self.process.errorString()))
             self.error.emit("The video renderer (mpv) could not start. Reinstall the players, or restart the PC.")
 
     def _finished(self, code, status):

@@ -17,11 +17,13 @@ describe it in an issue: a clear description of the problem and of what changes 
    video open) and choose **Save diagnostics…**. It writes a text file, `Player diagnostics <date>
    <time>.txt`, with your Windows version, graphics card and driver, displays, the decoder, what the
    player processes and how long each step takes, dropped frames, your settings and recent warnings.
-   It leaves out file and folder names, web addresses (a YouTube address keeps only its video ID) and
+   It leaves out file and folder names, web addresses, searches, video IDs and
    your user name.
 4. **Save the Playback log.** Right-click the video, choose **Playback log**, then **Save…**. In the
    browser player, the Playback log is in the right-click menu too. The saved log leaves out web
-   addresses (a YouTube address keeps only its video ID) and writes your user folder as `%USERPROFILE%`; file names stay in it, so read it first.
+   addresses and writes your user folder as `%USERPROFILE%`. An ordinary YouTube address can keep its
+   video ID. A private or unclassified browser video appears as `<hidden>`. File names stay in the
+   log, so read it first.
 5. **[Open an issue](https://github.com/luxacris/luxacris/issues/new/choose)** with the **Bug report**
    form, and attach the two files.
 

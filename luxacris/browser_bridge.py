@@ -154,15 +154,18 @@ class BrowserBridge(QObject):
             reason = event.get("file_error", "unknown error")
             self.last_error = self.window.backend.failure_message(reason)
             journal = self.window.journal
-            if journal.private_generation is not None:
-                # mpv's file errors are normally fixed strings. An unfamiliar one can contain
-                # arbitrary text, as can the translated error returned to the page.
-                kind = reason if reason in ("loading failed", "unrecognized file format",
-                                            "no audio or video data played", "audio output initialization failed",
-                                            "video output initialization failed") else "playback error"
+            if journal.private_video:
+                from .backend import BOT_CHECK
+                from .ytdlp import failure
+                cause = failure(self.window.backend.last_log)
+                kind = cause[0].replace('_', ' ') if cause and cause[0] != 'other' else reason
+                if self.last_error == BOT_CHECK:
+                    kind = "sign-in/bot check"
+                elif kind == "removed":
+                    kind = "video unavailable"
                 summary = f"YouTube video <hidden> could not open ({kind})"
                 journal.event(summary)
-                self.window.log_window.add(summary, hidden=summary)
+                self.window.log_window.add(summary)
 
         if name in ('file-loaded', 'start-file', 'end-file', 'playback-restart') or (
                 name == 'property-change' and event.get('name') in ('eof-reached', 'time-pos', 'duration', 'storyboard')):
@@ -200,7 +203,14 @@ class BrowserBridge(QObject):
 
     def _error(self, message):
         self.last_error = message[-1000:]
-        self._journal("playback error, returned to the browser: " + message.splitlines()[0][:300] if message else "")
+        if message:
+            from .player_log import scrub
+            journal = self.window.journal
+            summary = journal.text(message.splitlines()[0][:300], "The video renderer stopped." if
+                                   self.window.backend.was_ready else "The video renderer could not start.")
+            journal.event("playback error, returned to the browser: " + scrub(summary))
+            if journal.private_video:
+                self.window.log_window.add(summary)
 
     def _journal(self, text):
         from .player_log import scrub
@@ -238,10 +248,11 @@ class BrowserBridge(QObject):
             return
         line, _, _tail = data.partition(b"\n")
         data.clear()
+        incoming = detail = None
         try:
-            raw = json.loads(line)
-            if isinstance(raw, dict) and raw.get('action') == 'watch':
-                if validate(raw)['playId'] != self.play_id:
+            incoming = validate(json.loads(line))
+            if incoming['action'] == 'watch':
+                if incoming['playId'] != self.play_id:
                     raise ValueError('This playback is no longer connected.')
                 if self.watcher and self.watcher is not client:
                     self.watcher.disconnectFromServer()
@@ -249,17 +260,24 @@ class BrowserBridge(QObject):
                 self.clients.pop(client)
                 self._send_end()
                 return
-            response = self.handle(raw)
+            response = self._handle(incoming)
         except (ValueError, TypeError, KeyError, OSError) as exc:
             # OSError: Windows refused an overlay style/placement change. Always
             # answer, or the host waits for its timeout with no explanation.
             response = {"ok": False, "error": str(exc)}
+            if incoming and incoming['action'] == 'open':
+                detail = "browser request failed: " + str(exc)
         except Exception as exc:  # a fault in the player: answered, and the traceback journalled
             import traceback
             detail = "browser request failed: " + "".join(traceback.format_exception(exc))[-2000:]
-            from .player_log import scrub
-            self.window.journal.info(scrub(detail), hidden="Browser request failed for YouTube video <hidden>")
             response = {"ok": False, "error": FAILED}
+        if detail:
+            from .player_log import scrub
+            hidden = "Browser request failed for YouTube video <hidden>"
+            if incoming and incoming.get("history") == "off":
+                self.window.journal.event(hidden)
+            else:
+                self.window.journal.info(scrub(detail), hidden=hidden)
         client.write((json.dumps(response, allow_nan=False) + "\n").encode())
         client.flush()
         self.clients.pop(client, None)   # answered: closing() answers only the others
@@ -393,14 +411,14 @@ class BrowserBridge(QObject):
                 "overlayVisible": self.overlay.visible, "error": self.last_error or self.overlay.error}
 
     def handle(self, raw):
-        message = validate(raw)
+        return self._handle(validate(raw))
+
+    def _handle(self, message):
         action = message["action"]
         page = None
         if action == "open":
             if 'follow' in message and (message['follow'] != self.play_id or self.page_video != self._source_video()):
                 raise ValueError('This playback is no longer connected.')
-            if message["history"] == "off":
-                self.window.journal.select(self.window.backend.generation)
             if self.window.backend.failed and not self.window.revive():
                 # No ready() will follow; a pending open would load forever.
                 if self.window.stopped_after_loss:
@@ -428,15 +446,15 @@ class BrowserBridge(QObject):
             self.window.initial_source = ""
             message["position"], message["viewing"] = self.window.youtube_resume.choose(
                 message["url"], message["position"], message["history"])
+            self.window.url.setText(message["url"])
             self.opening = message
             self.window.forget_resume()
             self._sound(message)
-            if message["history"] != "off":
-                self.window._leave_private_renderer()
             # During a renderer restart the old mpv may still be connected, but it is about to be
             # replaced: the open waits for the new one's ready(), like a first start.
             if not self.window.backend.connected or self.window.restart_pending:
                 self.pending_open = message
+                self.window.loaded, self.window.loading = False, True
                 self.window.source = message["url"]
                 self.window.position = message["position"]
                 self.window.duration = 0
@@ -579,7 +597,6 @@ class BrowserBridge(QObject):
 
     def _open(self, message):
         w = self.window
-        w.journal.select(w.backend.generation if message["history"] == "off" else None)
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
         w.open_source(start_position=message["position"], start_paused=message["paused"], viewing=message["viewing"])

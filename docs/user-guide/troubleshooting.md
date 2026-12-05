@@ -29,8 +29,8 @@ off and says why. This page shows where to look when something goes wrong, and w
   explains each line.
 - **The Playback log** (right-click ▸ **Playback log**). mpv's warnings and errors and the player's
   own lines for this session. **Copy** and **Save…** write them without web addresses and searches
-  (a YouTube address keeps only its video ID);
-  **Open log folder** shows the log files.
+  and replace an ordinary YouTube address with its video ID. A private or unclassified browser
+  video appears as `<hidden>`. **Open log folder** shows the log files.
 - **Save diagnostics…** (the local player: right-click the video or the home page). A text file to
   attach to a bug report: Windows, the graphics card and driver, the displays, the decoder, what the
   player processes and how long each step takes, dropped frames, your settings and recent warnings. It
