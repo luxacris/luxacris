@@ -146,8 +146,8 @@ cannot run, no shader is loaded. That is mpv's own picture, bit for bit
   ([../dev/browser-processing.md](../dev/browser-processing.md)): the pass the player writes for an
   SDR output, translated to WGSL (`luxacris/web_sharpen.py`, `edge-extension/processing/sharpen.js`),
   on the picture as shown, after the levels, at the canvas's size. The popup's Sharpening row offers
-  Off (the default per site), Low, Medium and High: no Auto (the page does not know the source's
-  class) and no HDR amount (HDR video stays off there).
+  Auto, Off, Low, Medium and High. Newly enabled sites start on **Auto · Medium**, the player's
+  stream strength. HDR video stays off in the browser.
 
 ## Cost
 

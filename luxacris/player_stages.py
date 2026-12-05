@@ -281,7 +281,7 @@ class StagesMixin:
         auto = DEBANDERS[name] == "auto"
         if self.deband_active not in (None, "builtin"):
             preset = (self.deband_preset or self.deband_choice.preset) if auto else DEBANDERS[name]
-            return f"Auto · Deband {'detail' if preset == 'quality' else 'compressed'}" if auto else short
+            return picture_status.deband_auto_value(preset) if auto else short
         if self.deband_active == "builtin":
             return "mpv built-in · too slow on this GPU" if DEBANDERS[name] != "builtin" else short
         if self.deband_error:
@@ -392,7 +392,7 @@ class StagesMixin:
             luma = " · luma only" if self.rca_tier == "luma" else ""     # Fit to this GPU (design 11.20)
             if self.doubler_model == "streamed" and self._stream_stepped:
                 luma = " · no chroma · luma by Double Stream" if luma else " · luma by Double Stream"
-            return (f"Auto · Restore {'detail' if preset == 'detail' else 'compressed'}" if auto else short) + luma
+            return (picture_status.restore_auto_value(preset) if auto else short) + luma
         if self.rca_tier == "off":
             return "Off · too slow on this GPU"                 # Fit to this GPU's step, not Auto's decision
         if self.rca_error:

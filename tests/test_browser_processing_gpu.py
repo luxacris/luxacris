@@ -78,6 +78,22 @@ def edges(png):
     return sum(steps) / len(steps)
 
 
+def test_auto_times_and_draws_the_stream_presets_on_start_and_after_a_choice(browser):
+    modes = {'on': True, 'restore': 'auto', 'deband': 'auto', 'double': 'on', 'sharpen': 'auto'}
+    with open_page(browser, modes, box='1280x720') as page:
+        stages = ['restore', 'deband', 'double', 'sharpen']
+        wait(page, lambda r: r['video'] and r['video']['running'] == stages)
+        gates = page.evaluate('store.gates')
+        assert any('|restore:detail+deband:compressed+double:on+sharpen:medium@' in k for k in gates)
+        page.evaluate('setSite({on:true, sharpen:"low"})')
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['sharpen'])
+        manual = page.evaluate('store.gates')
+        assert len(manual) == len(gates) + 1 and any('|sharpen:low@' in k for k in manual)
+        page.evaluate(f'setSite({json.dumps(modes)})')
+        wait(page, lambda r: r['video'] and r['video']['running'] == stages)
+        assert page.evaluate('store.gates') == manual
+
+
 def test_the_chain_runs_over_the_video_on_this_gpu_and_keeps_the_letterbox(browser):
     """Restore, Deband and the levels run on the real GPU, each timed by the gate first; the canvas
     covers the picture only (a 16:9 video in a 4:3 box keeps its bars) and shows a brighter

@@ -180,6 +180,17 @@ def test_site_permission_and_picture(browser, video_site, embedded):
         assert set(worker.evaluate(held)) - original == {pattern}
 
         def set_saturation(popup):
+            rows = popup.evaluate("""[...document.querySelectorAll('.stage select')].map(select => {
+              const sample = select.cloneNode(false);
+              sample.append(select.selectedOptions[0].cloneNode(true));
+              sample.style.cssText = 'position:absolute;max-width:none';
+              select.after(sample);
+              const needed = sample.offsetWidth;
+              sample.remove();
+              return [select.value, select.offsetWidth, needed];
+            })""")
+            assert [value for value, _, _ in rows] == ['auto', 'auto', 'on', 'auto']
+            assert all(width >= needed for _, width, needed in rows), rows
             popup.press('#saturation', 'End')
             popup.wait("document.querySelector('#levels-state').textContent === 'On'")
 
@@ -197,6 +208,7 @@ def test_site_permission_and_picture(browser, video_site, embedded):
             def set_deband(popup):
                 popup.press('#deband', 'Home')
                 popup.press('#deband', 'ArrowDown')
+                popup.press('#deband', 'ArrowDown')
                 assert popup.evaluate("document.querySelector('#deband').value") == 'compressed'
 
             use_controls(browser, page, set_deband)
@@ -206,7 +218,8 @@ def test_site_permission_and_picture(browser, video_site, embedded):
                            v['stages'].get('deband', '').startswith('Off · too slow')), 30)
             stages = video['stages']
             gates = worker.evaluate('chrome.storage.local.get("gates").then(r => r.gates)')
-            measured, = [v['ms'] for k, v in gates.items() if k.endswith(f'|{W}x{H}|deband:compressed')]
+            prefix = 'restore:detail+' if stages['restore'] == 'On' else ''
+            measured, = [v['ms'] for k, v in gates.items() if k.endswith(f'|{W}x{H}|{prefix}deband:compressed')]
             fits = video['fps'] is None or measured <= 1000 / video['fps']
             assert measured > 0 and (stages['deband'] == 'On') == fits, (video, measured)
             assert ('deband' in video['running']) == fits, video

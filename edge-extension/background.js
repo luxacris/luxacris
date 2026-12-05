@@ -317,7 +317,7 @@ async function turnOn() {
     const {asked} = await chrome.storage.session.get('asked');
     if (!asked || !await LuxAcrisSites.granted(asked.site)) return null;
     await chrome.storage.session.remove('asked');
-    await LuxAcrisSites.set(asked.site, {on: true});
+    await LuxAcrisSites.enable(asked.site);
     await LuxAcrisSites.sync();
     return asked.tabId;
   });

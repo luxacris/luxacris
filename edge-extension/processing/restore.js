@@ -27,6 +27,7 @@ globalThis.LuxAcrisRestore = (() => {
     return Math.max(w, h) > MAX[0] || Math.min(w, h) > MAX[1] ? 'too-large' : null;
   }
   async function create(device, planes, preset, bits) {
+    if (!Object.hasOwn(PRESETS, preset)) throw Object.assign(new Error('unsupported'), {reason: 'unsupported'});
     const shared = pipelines(device);
     const pipes = await shared.ready;
     const luma = planes.find(p => p.components === 1), chroma = planes.find(p => p.components === 2);
@@ -39,7 +40,7 @@ globalThis.LuxAcrisRestore = (() => {
     const ub = new ArrayBuffer(32), ui = new Int32Array(ub), uf = new Float32Array(ub);
     ui.set([...size.Y, ...size.C]);
     uf[4] = 2 ** (bits - 8);
-    uf[5] = PRESETS[preset] ?? PRESETS.detail;
+    uf[5] = PRESETS[preset];
     const uniform = device.createBuffer({size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
     device.queue.writeBuffer(uniform, 0, ub);
     const groups = Object.fromEntries(Object.entries(NETS).map(([plane, [r]]) =>

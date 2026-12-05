@@ -81,6 +81,22 @@ def test_the_popup_choices_have_presets_in_the_scripts():
     assert {f'{p}-{b}' for p in ('quality', 'compressed') for b in (8, 10, 12)} <= set(deband)
 
 
+def test_page_auto_presets_and_labels_match_the_players_stream_choices():
+    from luxacris import picture_status, pmp_deband, sharpen
+    from luxacris.rca import auto
+
+    logic = (ROOT / 'edge-extension/processing/logic.js').read_text(encoding='utf-8')
+    table = json.loads(re.search(r'const STREAM_AUTO = (\{.*?\});', logic, re.S).group(1))
+    restore = auto.TYPICAL_STREAM_PRESET
+    assert table['restore'] == [restore, picture_status.restore_auto_value(restore)]
+    for width, height in ((1920, 1080), (2560, 1440)):
+        fmt = pmp_deband.VideoFormat(width=width, height=height, bits=8)
+        deband = pmp_deband.choose(fmt, pmp_deband.Source(streamed=True, fps=30)).preset
+        assert table['deband'] == [deband, picture_status.deband_auto_value(deband)]
+    strength, _ = sharpen.choose('auto', 'sdr', streamed=True)
+    assert table['sharpen'] == [strength, picture_status.sharpening(True, True, strength, auto=True).value]
+
+
 def test_restore_runs_each_preset_at_the_players_sdr_strength():
     gen = plugin_shaders.module('restore')
     assert _presets('restore') == {p: v['sdr'] for p, v in gen.shader.PRESETS.items()}

@@ -1064,8 +1064,12 @@ On sites other than YouTube the extension can process the picture in the page
 itself. Open the extension's popup on a page with a video and turn on
 **Picture processing**. The browser asks once for access to that site; the
 switch stays on for the site until you turn it off or remove the access.
+On a newly enabled site, **Artifact removal**, **Debanding** and **Sharpening**
+start on **Auto**, and **Upscaling** starts on **Double · learned**. The rows show **Auto · Restore detail**,
+**Auto · Deband compressed** and **Auto · Medium**. Sites already on keep all
+their choices, including stages left off.
 
-The popup then offers, for that site:
+You can change each setting for the site.
 
 - **Artifact removal**: Restore, for videos up to 1080p.
 - **Debanding**: Deband, the same as in the desktop player.
@@ -1073,10 +1077,8 @@ The popup then offers, for that site:
   size (a small player is not enlarged). The browser has no Upscale, so it keeps
   this lower threshold; the players' 1.6× threshold applies where Upscale takes
   the smaller enlargements.
-- **Sharpening**: Sharpen at Low, Medium or High, on the picture at the size it
-  is shown, as the desktop player sharpens for an ordinary (SDR) screen. There
-  is no Auto here: the page cannot tell how the video was made, so choose the
-  strength yourself (the players' Auto gives streams Medium).
+- **Sharpening** offers Auto, Off, Low, Medium and High. Sharpen runs on the picture
+  at the size it is shown, as it does on an ordinary (SDR) screen in the player.
 - **Brightness**, **Contrast**, **Saturation** and **Expand limited range**.
 
 To see what the processing changes, turn on **Compare original**. You see the
@@ -1131,8 +1133,8 @@ also if the browser closes the popup while it asks.
 
 Turning **Picture processing** off also gives back the access it asked for that site (not
 while another site of the same host, on another port, is on, nor access you
-gave the extension for all sites in the browser); turning it on again asks for
-it again.
+gave the extension for all sites in the browser). Turning it off forgets the site's
+settings. Turning it on again starts with the choices for a new site.
 
 ## New versions
 

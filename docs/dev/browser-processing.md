@@ -94,14 +94,25 @@ and document only (`documentIds: [sender.documentId]`, Chrome and Edge 106 or la
 a message from the extension itself and a frame whose site is on and granted. A script that cannot be injected leaves its row at "Off ·
 could not be loaded; reload the page to try again".
 
+Whenever a site is turned on, `LuxAcrisSites.enable` checks its saved switch. If the site was off,
+it starts with Restore, Deband and Sharpen on Auto, and Double on. A site already on keeps its
+settings. A record containing only `{on: true}` keeps all stages off. Turning the site off forgets it.
+
+The popup shows the stored mode. The page cannot read the codec or bitrate, so Restore uses the
+typical stream preset (`rca.auto.TYPICAL_STREAM_PRESET`). Deband treats the video as a stream with
+unknown bitrate, and Sharpen uses its SDR stream choice. In `processing/logic.js`, `videoSettings`
+resolves Auto before the page builds or times a chain. Auto and its matching manual choice share the
+GPU timing. The routine test in `tests/test_browser_shaders.py` compares the `STREAM_AUTO` presets
+and labels with those rules and the players' own row formatters, including Deband at 1080p and 1440p.
+
 Settings per site (`processing/logic.js` `settings`, clamped there):
 
 | Row | Choices |
 |---|---|
-| Artifact removal | Off, `Restore · compressed video`, `Restore · detail-preserving` |
-| Debanding | Off, `Deband · compressed video`, `Deband · detail-preserving` |
+| Artifact removal | `Auto · Restore detail`, Off, `Restore · compressed video`, `Restore · detail-preserving` |
+| Debanding | `Auto · Deband compressed`, Off, `Deband · compressed video`, `Deband · detail-preserving` |
 | Upscaling | Off, `Double · learned` |
-| Sharpening | Off, `Low`, `Medium`, `High` |
+| Sharpening | `Auto · Medium`, Off, `Low`, `Medium`, `High` |
 | Brightness, Contrast, Saturation | −20..20, 50..150 %, 0..200 % |
 | Expand limited range | off / on |
 
@@ -393,9 +404,7 @@ again from scratch after a change of playback rate.
   0.87–0.92 ms at 1920×1080, computing in 32-bit float as the player's passes do. Sharpen adds
   0.12 ms drawn at 1920×1080 and 0.18 ms at 3840×2160 (a 1080p video; the chain without stages
   0.014 and 0.063 ms, with Sharpen 0.13 and 0.24 ms; median of five gate timings, 2026-11-07).
-- Sharpen in the browser offers the three strengths, not Auto: Auto reads the source's class, which
-  the page cannot know (the player's Auto gives streams Medium). It has no HDR amount (HDR video stays
-  off).
+- Sharpen has no HDR amount on the page. HDR video stays off.
 - Sharpen's pass in the browser against the player's pass computed on the CPU (rings, a checker and
   fine noise, 203×117, each strength): max 0.00049, mean 0.00008, under one fp16 step at 1.0; a
   5 % larger amount would differ by 0.005–0.007. Its input is the picture as the browser shows it

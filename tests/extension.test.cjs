@@ -3302,7 +3302,20 @@ test('processing settings are validated per site and stages come in chain order'
   assert.equal(L.CHOICES.deband.quality, 'Deband · detail-preserving');
 });
 
-test('Sharpen is chosen per site, off by default, and runs last, on the picture as shown', () => {
+test('video settings resolve each Auto and preserve manual and Off choices', () => {
+  const L = processingLogic(), site = 'https://video.example';
+  for (const [saved, expected] of [
+    [['auto', 'auto', 'auto'], ['detail', 'compressed', 'medium']],
+    [['compressed', 'quality', 'high'], ['compressed', 'quality', 'high']],
+    [['off', 'off', 'off'], ['off', 'off', 'off']],
+  ]) {
+    const [restore, deband, sharpen] = saved;
+    const s = L.videoSettings({[site]: {on: true, restore, deband, sharpen}}, site);
+    assert.deepEqual([s.restore, s.deband, s.sharpen], expected);
+  }
+});
+
+test('Sharpen is chosen per site, off in older sites with no choice, and runs last, on the picture as shown', () => {
   const L = processingLogic();
   const o = 'https://video.example';
   assert.equal(L.DEFAULTS.sharpen, 'off');
@@ -3312,7 +3325,7 @@ test('Sharpen is chosen per site, off by default, and runs last, on the picture 
   assert.deepEqual([...L.wanted({...L.DEFAULTS, sharpen: 'medium', deband: 'quality', double: 'on', contrast: 110})],
     ['deband', 'double', 'levels', 'sharpen']);
   assert.deepEqual([...L.wanted({...L.DEFAULTS, sharpen: 'low'})], ['sharpen']);
-  assert.deepEqual(Object.keys(L.CHOICES.sharpen), ['off', 'low', 'medium', 'high']);
+  assert.deepEqual(Object.keys(L.CHOICES.sharpen), ['auto', 'off', 'low', 'medium', 'high']);
   // The strengths offered are the ones sharpen.js has a pass for (the player's).
   const page = vm.createContext({});
   vm.runInContext(read('processing/sharpen.js'), page);
@@ -3894,6 +3907,12 @@ function restoreScript(text = read('processing/restore.js')) {
   vm.runInContext(text, context);
   return context.LuxAcrisRestore;
 }
+
+test('Restore refuses an unknown preset before it prepares any GPU work', async () => {
+  const R = restoreScript();
+  for (const preset of ['auto', 'toString'])
+    await assert.rejects(R.create({}, [], preset, 8), {reason: 'unsupported'});
+});
 
 test('the browser Restore runs up to 1080p, and a failed translation keeps it off with its reason', async () => {
   const R = restoreScript();
@@ -4673,6 +4692,32 @@ test('the service worker starts processing in open tabs of a site the user just 
   assert.equal(c.log.filter(e => e[0] === 'execute' && e[1] !== 'func').length, 1);
 });
 
+test('turning a site on keeps enabled records and starts fresh after turning it off', async () => {
+  const site = 'https://a.example', on = {type: 'processing-on', site, tabId: 5};
+  const fresh = {on: true, restore: 'auto', deband: 'auto', double: 'on', sharpen: 'auto'};
+  const L = processingLogic();
+  for (const saved of [{on: true}, {on: true, restore: 'off', deband: 'off', double: 'off', sharpen: 'off'},
+    {on: true, deband: 'quality', sharpen: 'off', brightness: 6}]) {
+    const c = processingWorker({sites: {[site]: saved}, allSites: true});
+    await c.send(on, {});
+    assert.deepEqual(c.local.sites[site], saved);
+    assert.deepEqual([...L.wanted(L.videoSettings(c.local.sites, site))], saved.brightness ? ['deband', 'levels'] : []);
+    await c.send({type: 'processing-off', site}, {});
+    assert.equal(c.local.sites[site], undefined);
+    await c.send(on, {});
+    assert.deepEqual(c.local.sites[site], fresh);
+  }
+});
+
+test('turning a site on discards leftover choices of a site that was off', async () => {
+  const site = 'https://a.example';
+  for (const stale of [{sharpen: 'low'}, {on: false, restore: 'off', brightness: 6}]) {
+    const c = processingWorker({sites: {[site]: stale}, allSites: true});
+    await c.send({type: 'processing-on', site, tabId: 5}, {});
+    assert.deepEqual(c.local.sites[site], {on: true, restore: 'auto', deband: 'auto', double: 'on', sharpen: 'auto'});
+  }
+});
+
 test('the service worker registers before it starts a tab, and two contexts syncing at once both succeed', async () => {
   const c = processingWorker({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*'],
     frames: [tabDocument('doc-1', 'https://a.example')]});
@@ -5171,13 +5216,20 @@ test('the popup asks for the site permission in the click, then starts processin
     assert.equal(p.$('double-note').textContent, 'In the browser only Double runs, above 1.2×. Upscale, Downscale ' +
       'and the Rescale pipeline run in the desktop player.');
     assert.deepEqual([...p.$('sharpen').options].map(o => [o.value, o.textContent]),
-      [['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]);
+      [['auto', 'Auto · Medium'], ['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]);
     assert.equal(p.$('sharpen').labels[0].textContent, 'Sharpening');
     const before = p.log.length;
     p.$('power').click();
     assert.equal(p.log[before]?.[0], 'request', 'requested inside the gesture');
     assert.equal(p.log[before][1].join(), 'https://video.example/*');
     await flush();
+    for (const [stage, label] of [['restore', 'Auto · Restore detail'], ['deband', 'Auto · Deband compressed'],
+      ['sharpen', 'Auto · Medium']]) {
+      assert.equal(p.$(stage).value, 'auto');
+      assert.equal(p.$(stage).selectedIndex, 0);
+      assert.equal(p.$(stage).options[0].textContent, label);
+    }
+    assert.equal(p.$('double').value, 'on');
     assert.equal(p.local.sites['https://video.example'].on, true);
     assert.equal(p.$('power').getAttribute('aria-checked'), 'true');
     assert.equal(p.$('controls').hidden, false);
