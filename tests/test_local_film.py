@@ -139,6 +139,21 @@ def test_a_videos_own_text_choice_is_kept_by_its_key(tmp_path, monkeypatch, medi
         window.close()
 
 
+def test_a_files_deband_strength_leaves_the_shared_fine_adjustment_intact(tmp_path, monkeypatch, media):
+    _, files = media
+    window, fake, _ = film_window(tmp_path, monkeypatch, settings={'strength': 50, 'grain': 11})
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        window.set_picture({'debandStrength': 'Strong'})
+        assert (window.strength.value(), window.grain.value()) == (48, 6)
+        load(window, fake, files['Ep 2.mkv'])
+        assert (window.strength.value(), window.grain.value()) == (50, 11)
+        window.set_picture({'debandStrength': 'Mild'})
+    finally:
+        window.close()
+    assert window.settings.value('grain', 0, int) == 11 and window.settings.value('strength', 0, int) == 50
+
+
 def test_save_to_preset_and_the_settings_at_close(tmp_path, monkeypatch, media):
     folder, files = media
     window, fake, film = film_window(tmp_path, monkeypatch)

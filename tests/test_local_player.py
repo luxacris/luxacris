@@ -1981,13 +1981,16 @@ def test_clear_history_is_offered_for_files_that_are_gone(tmp_path, monkeypatch,
         window.close()
 
 
-def test_a_custom_speed_sits_between_steps_and_deband_follows_its_preset(tmp_path, monkeypatch):
+def test_a_custom_speed_sits_between_steps_and_deband_keeps_its_fine_adjustment(tmp_path, monkeypatch):
     from luxacris.app import DEBAND_STRENGTHS
     window, fake = make_window(tmp_path, monkeypatch, {'strength': '50', 'grain': '20', 'deband_strength': 'Mild'})
     try:
-        # The former Advanced fields are gone: threshold and grain come from the preset.
-        _, threshold, _, grain = DEBAND_STRENGTHS['Mild']
+        assert (window.strength.value(), window.grain.value()) == (50, 20)
+        window.set_picture({'debandStrength': 'Strong'})
+        _, threshold, _, grain = DEBAND_STRENGTHS['Strong']
         assert (window.strength.value(), window.grain.value()) == (threshold, grain)
+        window.set_picture({'debandStrength': 'Mild'})
+        assert (window.strength.value(), window.grain.value()) == (50, 20)
         window.speed.setValue(2.25)
         menu = window.settings_menu
         menu.options('speed')       # the shared presets page is the Video page's inline control here

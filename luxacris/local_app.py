@@ -326,10 +326,6 @@ class LocalPlayerWindow(PlayerWindow):
     # ------------------------------------------------------------ settings
     def _restore(self):
         super()._restore()
-        # mpv's deband threshold and grain follow the strength preset only (11.1): set from it
-        # at the start, so no saved pair stays in effect unseen under a preset the menu shows as
-        # checked.
-        self._strength_changed()
         values = self.settings
         self.audio = load_setup({key: values.value(f"audio/{key}") for key in SETUP_KEYS})
         try:

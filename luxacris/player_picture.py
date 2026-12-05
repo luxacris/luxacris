@@ -41,13 +41,25 @@ class PictureMixin:
         # (scale, cscale, loaded shader paths, mpv deband) last sent: sigmoid_rule's inputs
         self._sigmoid_inputs = (PLAIN_SCALER, PLAIN_SCALER, (), False)
         self._picture_batch = False
+        self._deband_fine = None          # (named strength, threshold, grain) from the Advanced controls
         self._chain_kinds = {}           # each of our applied files (normcase) -> its kind
         self.active_shaders = set()      # our shaders in mpv's glsl-shaders (STAGE_KINDS values)
         self._sent_deinterlace = None    # the deinterlace value mpv has (set only on a change)
 
+    def _fine_changed(self, *_):
+        self._deband_fine = (self.deband_strength.currentText(), self.strength.value(), self.grain.value())
+        self.apply_picture()
+
+    def deband_fine(self, level):
+        """The fine adjustment for its chosen strength, or another strength's named values."""
+        if self._deband_fine and self._deband_fine[0] == level:
+            return self._deband_fine[1:]
+        _, threshold, _, grain = DEBAND_STRENGTHS.get(str(level), DEBAND_STRENGTHS["Balanced"])
+        return threshold, grain
+
     def _strength_changed(self, *_):
-        """A strength level sets mpv's fine controls; they stay adjustable afterwards."""
-        _, threshold, _, grain = DEBAND_STRENGTHS[self.deband_strength.currentText()]
+        """A video's strength can temporarily put another pair of values in effect."""
+        threshold, grain = self.deband_fine(self.deband_strength.currentText())
         for widget, value in ((self.strength, threshold), (self.grain, grain)):
             widget.blockSignals(True)
             widget.setValue(value)

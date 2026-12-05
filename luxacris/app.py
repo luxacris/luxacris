@@ -2,7 +2,6 @@
 # Copyright 2026 The Lux Acris authors
 import argparse
 import gc
-import json
 import os
 from ctypes import wintypes
 import sys
@@ -24,7 +23,7 @@ from .config import (DEBAND_STRENGTHS, DEBANDERS, DEFAULT_DEBANDER, DEFAULT_DENO
                      DENOISERS, DEFAULT_MOTION_MODE, DEFAULT_DEINTERLACER, DEFAULT_DITHER,
                      DEFAULT_GPU_FIT, DEFAULT_RESTORER, DEFAULT_SHARPENER, DEINTERLACERS, DITHERS, GPU_FIT,
                      LOG_LEVEL_PATCH, MOTION_CHOICES, MOTION_LEVELS, MOTION_MODE_SETTING, MOTION_MODES, PREMIUM, RESTORERS,
-                     SHARPENERS, rescale_overrides, rescale_policy, shown_choice, stored_choice)
+                     SHARPENERS, rescale_policy, shown_choice)
 from . import win_window
 from . import design_tokens as T
 from .player_ui import (DENOISE_TEMPORAL_TIP, MENU_KEYS, MenuRow, PICTURE_TIPS, STYLE, ErrorBanner,
@@ -144,7 +143,6 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     def __init__(self, source="", settings=None):
         super().__init__()
         collect_on_gui_thread()             # before the window's threads start
-        self.settings = settings or settings_check.open_store(self.SETTINGS_SCOPE)
         self.backend = MpvBackend(self)
         self.journal = player_log.PlaybackJournal(self.LOG_NAME)
         self.backend.journal = self.journal.logger
@@ -153,7 +151,11 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         # the shared ones (presets, Your shaders) when made. The Warning while they are not, '' while they are.
         self.settings_unsaved = ''
         self.settings_check = settings_check.SettingsCheck(self._player_note, self.settings_not_saved, self)
-        self.settings_check.watch(self.settings)
+        if settings is None:
+            self.settings = settings_check.PlayerSettings(self.SETTINGS_SCOPE, self.settings_check.watch)
+        else:
+            self.settings = settings       # caller supplies the complete settings for an isolated window
+            self.settings_check.watch(settings)
         self.backend.recover = self._mpv_stopped
         # A restart this process caused is still coming (its timer), so a failed mpv security
         # update does not start a second one (MpvBackend._fall_back).
@@ -227,6 +229,9 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             from .window_previews import StoryboardPreview
             self.browser_preview = StoryboardPreview(self)
         self._restore()
+        if isinstance(self.settings, settings_check.PlayerSettings):
+            self.settings.last.update(self.presets.choices_to_save())
+            self.settings.last.update(self.display.saved_fields(self.display_setup_to_save()))
         geometry = self.settings.value("windowGeometry")
         if geometry:
             self.restoreGeometry(geometry)
@@ -411,12 +416,12 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.strength.setFont(time_font())
         self.strength.setRange(0, 128)
         self.strength.setValue(32)
-        self.strength.valueChanged.connect(self.apply_picture)
+        self.strength.valueChanged.connect(self._fine_changed)
         self.grain = QSpinBox()
         self.grain.setFont(time_font())
         self.grain.setRange(0, 32)
         self.grain.setValue(4)
-        self.grain.valueChanged.connect(self.apply_picture)
+        self.grain.valueChanged.connect(self._fine_changed)
         # Each with its caption and tooltip, while mpv's deband runs (mpv_deband_runs)
         self.mpv_deband_fields = (
             (self.strength, self._field(kept, "mpv deband threshold", self.strength), "mpv deband threshold",
@@ -781,7 +786,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             self.motion_mode = kept if kept in MOTION_MODES else DEFAULT_MOTION_MODE
         self.dither.setCurrentText(self._saved_choice("dither", "dither", DITHERS, DEFAULT_DITHER))
         self.gpu_fit.setCurrentText(self._saved_choice("gpuFit", "gpuFit", GPU_FIT, DEFAULT_GPU_FIT))
-        self.display.restore(self.settings)     # HDR output: this player's own (QSettings display/*)
+        self.display.restore(self.settings)
         self.your_shaders.restore()
         self.presets.restore()      # after the saved choices: the first start makes them the Defaults preset
 
@@ -1107,21 +1112,9 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
                 quality_tiers.stop_notify(handle)
             self._power_notify_held.clear()
             self._display_timer.stop()
-            # The window's own settings; the picture choices are the chosen preset's (presets.save below,
-            # preset_player.write_choices: text choices by their stored keys).
             for name, value in (("height", self.quality_preference), ("speed", self.speed.value()),
-                                ("volume", self.volume.value()), ("strength", self.strength.value()),
-                                ("grain", self.grain.value()),
-                                (MOTION_MODE_SETTING, stored_choice("motion", self.motion_mode))):
+                                ("volume", self.volume.value())):
                 self.settings.setValue(name, value)
-            # Rescale's policy: only what differs from the defaults, so a later build's defaults reach
-            # every field left alone.
-            overrides = rescale_overrides(self.rescale_policy)
-            if overrides:
-                self.settings.setValue("rescalePolicy", json.dumps(overrides))
-            else:
-                self.settings.remove("rescalePolicy")
-            # the chosen preset's choices (with its changes) are the saved choices; the presets' own data beside them
             self.presets.save()
             if self._matrix_runner is not None:
                 self._matrix_runner.cancel()     # the check's mpv ends with the player
@@ -1133,9 +1126,9 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             # Whatever a step above raised: the page hears "closed" from here on, not "busy" (after the
             # settings are written: a player the switch starts now reads them), mpv quits, the sign-in
             # files go, the bridge closes.
+            self.settings.sync()
             if hasattr(self, "browser_bridge"):
                 try:
-                    self.settings.sync()
                     self.browser_bridge.closing()
                 except RuntimeError:        # its sockets already gone: close() below still stops it
                     pass

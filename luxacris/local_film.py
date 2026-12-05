@@ -36,7 +36,7 @@ from .local_features import Feature
 from .player_ui import osd_literal
 from .preset_player import NAMES as POST_NAMES, PIPELINE_NAMES
 # set_picture key -> (the window's widget, how it is read); the settings name of each
-from .preset_player import SETTING_NAMES, WIDGETS, picture_values, window_values  # noqa: F401
+from .preset_player import WIDGETS, picture_values, window_values
 # DisplaySetup fields about the source, not the display.
 FILM_DISPLAY = ('input_range', 'tone_curve', 'tone_peak_detect', 'tone_contrast', 'sdr_mode', 'sdr_white',
                 'sdr_peak', 'sdr_wide', 'dolby_vision', 'enhancement_layer')
@@ -293,7 +293,7 @@ class FilmChoicesFeature(Feature):
 
     def save_to_preset(self):
         """This video's choices are saved to the preset in effect (an explicit save: design 11.20 Presets), and
-        its HDR source choices become the HDR defaults (they are this player's own, not a preset's)."""
+        its HDR source choices become the shared HDR defaults."""
         if self.defaults is None:
             return
         self._check(notify=False)

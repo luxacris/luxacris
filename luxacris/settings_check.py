@@ -2,7 +2,7 @@
 # Copyright 2026 The Lux Acris authors
 """Where both players open their settings and how they report a failed write.
 
-Normal starts use the existing native scopes. A checked player opens all five stores in the existing,
+Normal starts use the existing native scopes. A checked player opens its stores in the existing,
 writable folder named by LUXACRIS_TEST_SETTINGS_DIR, read once at start.
 
 Qt's settings store drops a write it cannot make without a word: no exception, `QSettings.status()` reads
@@ -55,6 +55,107 @@ def open_store(scope, *, player=None, sibling=None, file=None):
     if file is not None:
         return ini_store(file)
     return QtCore.QSettings(*scope)
+
+
+# Keys that describe the picture. The other display keys control Windows and the playback clock.
+POST_SETTING_NAMES = {'debandStrength': 'deband_strength'}
+
+
+class PlayerSettings:
+    """The settings a window uses, with picture choices shared across the two window scopes."""
+
+    def __init__(self, scope, watch):
+        from . import app_ids, presets
+        from .config import MOTION_MODE_SETTING, MOTION_RATE_SETTING
+        from .display_output import DisplaySetup, dump_display
+
+        self.private = open_store(scope)
+        self.picture = open_store(app_ids.PICTURE_SCOPE)
+        watch(self.private)
+        watch(self.picture)
+        self.picture_keys = {
+            *(POST_SETTING_NAMES.get(k, k) for k in presets.POST_KEYS),
+            *('display/' + k for k in dump_display(DisplaySetup())),
+            'strength', 'grain', 'rescalePolicy', MOTION_MODE_SETTING, MOTION_RATE_SETTING, 'view/auto_crop',
+            'presets/defaults', 'presets/chosen', 'presets/changes',
+        }
+        self.initial = self.picture.value('initial')
+        if self.initial is None:
+            # One immutable value publishes the whole import. Simultaneous first starts derive the same value;
+            # even a delayed import cannot replace a choice already saved under its own key.
+            local = self.private if scope == app_ids.LOCAL_SCOPE else open_store(app_ids.LOCAL_SCOPE)
+            browser = self.private if scope == app_ids.BROWSER_SCOPE else open_store(app_ids.BROWSER_SCOPE)
+            self.initial = {}
+            for key in self.picture_keys:
+                source = local if local.contains(key) else browser
+                if source.contains(key):
+                    self.initial[key] = source.value(key)
+            if all(store.status() == QSettings.Status.NoError for store in (local, browser)):
+                self.picture.setValue('initial', self.initial)
+                self.picture.sync()
+        self.last = {}       # what this window last meant to save in a bulk write
+
+    def __getattr__(self, name):
+        # The window's own file name, format and shortcut key group belong to its private store.
+        return getattr(self.private, name)
+
+    def _shared(self, key):
+        return key in self.picture_keys and not self.private.group()
+
+    def value(self, key, defaultValue=None, type=None):
+        store = self.private
+        if self._shared(key):
+            store = self.picture
+            if key in self.initial:
+                if not store.contains(key):
+                    defaultValue = self.initial[key]
+                elif store.value(key) is None:       # an imported choice explicitly reset
+                    return defaultValue
+        return store.value(key, defaultValue) if type is None else store.value(key, defaultValue, type)
+
+    def allKeys(self):
+        if self.private.group():
+            return self.private.allKeys()
+        return sorted((set(self.private.allKeys()) - self.picture_keys)
+                      | {key for key in self.picture_keys if self.contains(key)})
+
+    def contains(self, key):
+        if self._shared(key):
+            return self.value(key) is not None
+        return self.private.contains(key)
+
+    def setValue(self, key, value):
+        if self._shared(key):
+            self.picture.setValue(key, value)
+            if key in self.last:
+                self.last[key] = value
+        else:
+            self.private.setValue(key, value)
+
+    def remove(self, key):
+        if not self._shared(key):
+            self.private.remove(key)
+        elif key in self.initial:
+            self.picture.setValue(key, None)         # keep the reset across restarts
+        else:
+            self.picture.remove(key)
+
+    def sync(self):
+        self.private.sync()
+        self.picture.sync()
+
+
+def save_choices(settings, values, *, replace=False):
+    """Write a window's edited choices. A caller-supplied single store takes the complete record."""
+    for key, value in values.items():
+        if isinstance(settings, PlayerSettings):
+            if not replace and key in settings.last and settings.last[key] == value:
+                continue
+            settings.last[key] = value
+        if value is None:
+            settings.remove(key)
+        else:
+            settings.setValue(key, value)
 
 
 # Registry hives as Qt names a store's key in its file name ('\HKEY_CURRENT_USER\Software\LuxAcris\LocalPlayer'),
@@ -175,5 +276,5 @@ class SettingsCheck(QObject):
             self._show(notice(answer, what))
 
 
-__all__ = ['NOTICES', 'PRESETS', 'SETTINGS', 'SHADERS', 'SWITCHES', 'SettingsCheck', 'ini_store', 'log_line', 'notice',
-           'open_error', 'open_key', 'open_store', 'refused', 'registry_key', 'where', 'wrote']
+__all__ = ['NOTICES', 'PRESETS', 'SETTINGS', 'SHADERS', 'SWITCHES', 'PlayerSettings', 'SettingsCheck', 'ini_store', 'log_line', 'notice',
+           'open_error', 'open_key', 'open_store', 'refused', 'registry_key', 'save_choices', 'where', 'wrote']

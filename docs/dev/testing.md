@@ -747,14 +747,15 @@ Run the online check with yt-dlp available to the checkout, and Deno where the v
 
 The check sets `LUXACRIS_TEST_SETTINGS_DIR` only in the environment of the processes it starts.
 The player reads it once at startup. It names an existing, absolute, writable folder for the run's INI files.
-An unusable destination stops the checked player with the path and reason. Without the switch, each
-store uses its existing organization and application under `HKCU\Software\LuxAcris` on Windows.
+An unusable destination stops the checked player with the path and reason. Without the switch, the
+stores live under `HKCU\Software\LuxAcris` on Windows.
 Setting this switch requires control of the player's launch environment. It grants no additional Windows permissions.
 
 | Store | Contents and readers |
 |---|---|
-| `LocalPlayer` | Local window, playback, picture, display and feature choices, including local preset selection. Read by the local player. |
-| `BrowserPlayer` | Browser window, playback, picture and display choices, including browser preset selection. Read by the YouTube player. |
+| `LocalPlayer` | Local window, playback, display switching, subtitles, audio and file-player features. |
+| `BrowserPlayer` | YouTube window, stream resolution, playback and display switching. |
+| `Picture` | Both players' HDR output, Post-processing, preset selection, Defaults and changes to presets. Also the file player's automatic crop preference. The first launch imports saved picture keys from the two older stores in one value. A local value takes precedence over a YouTube value. Later edits and resets take precedence over the import. Both older stores retain their picture keys. |
 | `Presets` | User presets, selection rules and the step-down ladder. Read by both players. |
 | `YourShaders` | Shared shader list, check results and previously run texts. Read by both players. |
 | `Maintenance` | Extractor updates, mpv updates and new-version checks. Shared by both players. Browser setup also reads and writes all three switches. |

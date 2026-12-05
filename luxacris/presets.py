@@ -8,7 +8,8 @@ in-page menu shows the YouTube player's.
 - **A preset** is a named set of picture choices (the Post-processing choices, ``POST_KEYS``, and the
   Rescale pipeline, ``config.rescale_data``) with a lock per stage (``STAGES``): Fit to this GPU never
   steps a locked stage down while the preset is in effect.
-- **Defaults** is each player's own preset (made from the player's saved choices at its first start); the others, the selection rules and the step-down ladder are shared by both desktop players
+- **Defaults** is made from the saved picture choices at first start. Both players share it, the other
+  presets, the selection rules and the step-down ladder
   (``Library``), merged on save so two open players never undo each other's edits (``merge``).
 - **Selection rules** choose the preset of a video from its source and output (``choose``): the first
   rule that is on and whose conditions all hold, else the preset chosen in the menu.

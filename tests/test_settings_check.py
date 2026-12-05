@@ -13,7 +13,6 @@ from types import SimpleNamespace
 import time
 
 import pytest
-from PySide6 import QtCore
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
@@ -188,7 +187,7 @@ def test_a_switch_change_not_saved_is_answered_and_said_by_the_players_check(pla
             if module is release_check:
                 patch.setattr(release_check, '_store', maintenance)
             else:
-                patch.setattr(QtCore, 'QSettings', maintenance)
+                patch.setattr(settings_check, 'open_store', maintenance)
             return module.set_enabled(on, window.settings_check)
     assert switch(True) is True and journal.settings() == [] and banner(window) is None
     read_only(store)
@@ -338,3 +337,133 @@ def test_a_registry_store_is_logged_by_its_key_with_what_windows_answers(monkeyp
     assert fake.calls == [('OpenKeyEx', 'hkcu', 'Software\\LuxAcris\\LocalPlayer', 0,
                            fake.KEY_READ | fake.KEY_WRITE)] + ([] if refuse else [('Close',)])
     assert logs == [logged] and says == [shown]
+
+
+@pytest.mark.parametrize('first', ['LocalPlayer', 'BrowserPlayer'])
+def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypatch, first):
+    from luxacris import app_ids
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    browser = settings_check.open_store(app_ids.BROWSER_SCOPE)
+    old = {local: {'deband': False, 'motion': 'auto', 'volume': 75, 'addresses/headers': 'private'},
+           browser: {'deband': True, 'motionRate': 60, 'display/peak': '600', 'speed': 1.5,
+                     'display/refresh_sync': 'audio', 'userShaderTrial': 'private'}}
+    for store, values in old.items():
+        for key, value in values.items():
+            store.setValue(key, value)
+        store.sync()
+    scopes = {scope[1]: scope for scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE)}
+    settings = settings_check.PlayerSettings(scopes.pop(first), lambda _: None)
+    imported = {'deband': False, 'motion': 'auto', 'motionRate': 60, 'display/peak': '600'}
+    assert settings.picture.value('initial') == imported
+    assert settings.value('deband', True, bool) is False
+    assert settings.value('motionRate', 0, int) == 60
+    assert settings.value('denoise', False, bool) is False and not settings.contains('denoise')
+    assert settings.value('display/peak') == '600'
+    assert all({k: store.value(k) for k in store.allKeys()} == values for store, values in old.items())
+    settings.remove('motionRate')
+    settings.setValue('display/peak', '800')
+    settings.sync()
+    browser.setValue('denoise', True)       # a later run of the earlier version
+    other = settings_check.PlayerSettings(scopes.popitem()[1], lambda _: None)
+    assert other.picture.value('initial') == imported
+    assert other.value('display/peak') == '800' and not other.contains('denoise')
+    assert other.value('motionRate', 0, int) == 0 and not other.contains('motionRate')
+    assert 'motionRate' not in other.allKeys() and 'display/peak' in other.allKeys()
+    assert browser.value('motionRate') == 60
+
+
+@pytest.mark.parametrize('published', [False, True])
+def test_interrupted_first_import_can_restart_from_the_old_stores(tmp_path, monkeypatch, published):
+    import subprocess
+    from luxacris import app_ids
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    local.setValue('motion', 'smooth')
+    local.setValue('deband', False)
+    local.sync()
+    # Only the settings owner runs in the child. Stop immediately before publication or after its sync.
+    child = """
+import os, sys
+from luxacris import app_ids, settings_check
+from PySide6.QtCore import QCoreApplication, QSettings
+app = QCoreApplication([])
+if sys.argv[1] == 'before':
+    QSettings.setValue = lambda *args: os._exit(17)
+settings = settings_check.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
+os._exit(17)
+"""
+    stopped = subprocess.run([sys.executable, '-c', child, 'after' if published else 'before'],
+                             env={**os.environ, 'LUXACRIS_TEST_SETTINGS_DIR': str(tmp_path)},
+                             creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+    assert stopped.returncode == 17
+    assert settings_check.open_store(app_ids.PICTURE_SCOPE).contains('initial') is published
+    local.setValue('motion', 'off')
+    local.sync()
+    restarted = settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None)
+    assert restarted.value('motion') == ('smooth' if published else 'off')
+    assert restarted.value('deband', True, bool) is False
+    assert local.value('motion') == 'off'
+
+
+def test_windows_share_picture_edits_and_keep_window_settings_separate(tmp_path, monkeypatch):
+    from luxacris.app import PlayerWindow
+    from luxacris.local_app import LocalPlayerWindow
+    from luxacris import app_ids
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(MpvBackend, 'start', lambda *_args, **_kw: None)
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    # A previous browser session used a fine Deband setting outside the local player's strength presets.
+    settings_check.open_store(app_ids.BROWSER_SCOPE).setValue('grain', 11)
+    local, youtube = LocalPlayerWindow(), PlayerWindow()
+    try:
+        local.volume.setValue(31)
+        youtube.volume.setValue(17)
+        local.set_display_setup(peak=600)
+        youtube.set_display_setup(room='dim')
+        local.set_picture({'sharpen': True, 'sharpener': 'High'})
+        youtube.set_picture({'motion': 'Smooth', 'chroma': 'bilinear'})
+    finally:
+        youtube.close()
+        local.close()
+    youtube, local = PlayerWindow(), LocalPlayerWindow()
+    try:
+        for window in (youtube, local):
+            assert window.display_setup().peak == 600 and window.display_setup().room == 'dim'
+            assert window.sharpen.isChecked() and window.sharpener.currentText() == 'High'
+            assert window.motion.currentText() == 'Smooth' and window.rescale_policy.chroma == 'bilinear'
+        assert (local.volume.value(), youtube.volume.value()) == (31, 17)
+        assert local.grain.value() == youtube.grain.value() == 11
+        local.set_picture({'motion': 'Auto'})
+    finally:
+        local.close()
+        youtube.close()
+    youtube = PlayerWindow()
+    try:
+        assert youtube.motion_auto
+    finally:
+        youtube.close()
+
+
+def test_choosing_a_preset_replaces_all_its_picture_values_in_the_other_player(tmp_path, monkeypatch):
+    from luxacris.app import PlayerWindow
+    from luxacris.local_app import LocalPlayerWindow
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(MpvBackend, 'start', lambda *_args, **_kw: None)
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    local, youtube = LocalPlayerWindow(), PlayerWindow()
+    try:
+        # The local window already has Debanding on. The named preset also keeps it on.
+        local.presets.command({'op': 'new'})
+        named = local.presets.chosen
+        youtube.set_picture({'deband': False})
+        youtube.close()
+        local.presets.command({'op': 'choose', 'id': named})
+        other = PlayerWindow()
+        try:
+            assert other.presets.chosen == named and other.deband.isChecked()
+        finally:
+            other.close()
+    finally:
+        youtube.close()
+        local.close()

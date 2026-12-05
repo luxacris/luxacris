@@ -568,6 +568,11 @@ def test_with_native_settings_the_presets_are_shared_through_their_own_file(tmp_
     from PySide6.QtCore import QSettings
     from luxacris import preset_player
 
+    # Exercise native routing even when the suite runs with a private settings directory.
+    # Both shared destinations are explicit files supplied by conftest.
+    from luxacris import settings_check
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', None)
+
     class Native(QSettings):
         def format(self):
             return QSettings.Format.NativeFormat
