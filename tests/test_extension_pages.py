@@ -8,7 +8,7 @@ import pytest
 
 import golden_frames as gf
 import headless_browser as hb
-from browser_extension import browser_name, browser_root, extension, until, version
+from browser_extension import browser_build, browser_name, browser_root, extension, until, version
 from scripts.register_browser import extension_id
 
 pytestmark = [pytest.mark.integration, pytest.mark.serial]

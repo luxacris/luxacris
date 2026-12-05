@@ -9,11 +9,12 @@ import sys
 
 import pytest
 
-from browser_extension import browser_name, browser_root, extension, host_registration, version
+from browser_extension import browser_build, browser_name, browser_root, extension, host_registration
 import headless_browser as hb
 import hidden_desktop
 import youtube_handoff
 from luxacris import ytdlp
+from luxacris.settings_check import ini_store
 from scripts import register_browser
 from scripts.build_native_host import build
 
@@ -46,14 +47,6 @@ def player_copy(dest, browser, bundle):
     """The bridge name includes the app directory. Only the private copy can answer."""
     manifest = dest / f'{browser}-native-host.json'
     if bundle is not None:
-        # A core from before private settings would silently use the viewer's registry.
-        sys.path.insert(0, str(hb.ROOT / 'scripts'))
-        try:
-            from build_installer import core_inputs, reusable_core
-        finally:
-            sys.path.pop(0)
-        info = json.loads((bundle / 'build-info.json').read_text(encoding='utf-8'))
-        reusable_core(info['frozen_core'], version(), core_inputs())
         shutil.copytree(bundle, dest)
         host = json.loads(manifest.read_text(encoding='utf-8'))
         assert host['path'] == 'native-host.exe' and (dest / host['path']).is_file(), host
@@ -76,7 +69,7 @@ def player_copy(dest, browser, bundle):
 @pytest.mark.skipif(os.environ.get('LUXACRIS_ONLINE') != '1', reason='YouTube access needs LUXACRIS_ONLINE=1')
 @pytest.mark.skipif(os.environ.get('LUXACRIS_HIDDEN_DESKTOP_TESTS') != '1',
                     reason='player playback needs LUXACRIS_HIDDEN_DESKTOP_TESTS=1')
-def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, extension):
+def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, extension, browser_build):
     extractor = ytdlp.resolve('auto', downloaded=False)
     if not extractor.path:
         pytest.skip(f'YouTube playback needs yt-dlp: {extractor.reason}')
@@ -92,13 +85,13 @@ def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, e
     settings = root / 'settings'
     settings.mkdir()
     env['LUXACRIS_TEST_SETTINGS_DIR'] = str(settings)
-    bundle = os.environ.get('LUXACRIS_PLAYER_BUNDLE')
+    _, bundle = browser_build
     if bundle is not None:
         env.pop('LUXACRIS_MPV', None)     # exercise this bundle's own mpv
     (settings / 'BrowserPlayer.ini').write_text('[General]\nvolume=0\n', encoding='utf-8')
     (settings / 'Maintenance.ini').write_text(
         '[General]\nupdateMpv=false\nupdateExtractor=false\ncheckReleases=false\n', encoding='utf-8')
-    manifest = player_copy(root / 'app', browser_name, Path(bundle) if bundle is not None else None)
+    manifest = player_copy(root / 'app', browser_name, bundle)
     register_copy(root, browser_name, extension, manifest)
     code, output = hidden_desktop.run(
         [sys.executable, youtube_handoff.__file__, browser_name, str(extension), str(root)],
@@ -106,3 +99,4 @@ def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, e
     if code == 77:
         pytest.skip(output.strip())
     assert code == 0, output
+    assert set(ini_store(settings / 'BrowserPlayer.ini').allKeys()) - {'volume'}, 'Player did not write BrowserPlayer.ini'

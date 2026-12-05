@@ -374,7 +374,7 @@ stay. Small tests with descriptive names are fine; parametrize only when bodies 
 | `LUXACRIS_HWDEC` | the decoder list, e.g. `auto-safe` to avoid Vulkan Video ([design 11.10](../local-player-design.md#1110-vulkan-video-by-default)) |
 | `LUXACRIS_SUBTITLES_AS_ON_SDR` | `0`: subtitles on a PQ output blended in its signal, as upstream; otherwise as on an SDR output, where the player's mpv build carries it (on Vulkan with libplacebo 0020) ([design 8](../local-player-design.md#8-hdr--dolby-vision-display-output)) |
 | `LUXACRIS_MPV`, `LUXACRIS_YT_DLP`, `LUXACRIS_DENO` | executables to use instead of `.tools` and PATH. Off means off: one that names no file (`LUXACRIS_DENO`: no full path to a file) is an error that names the switch (`config.missing_override`), never another copy. `LUXACRIS_MPV`: the player, a helper or a check does not start (`config.MissingOverride`; Deinterlacing Auto's check gives it as its reason). `LUXACRIS_YT_DLP`: Automatic has no copy, mpv's hook gets `ytdlp.NO_COPY`, pages fail with the reason, and neither player offers Download yt-dlp (a copy the user chooses on the yt-dlp page is theirs). `LUXACRIS_DENO`: no Deno, and both players tell yt-dlp `--no-js-runtimes` (`ytdlp.runtime_options`), so it finds none on PATH itself; a page that needs one fails with the reason; no Download Deno |
-| `LUXACRIS_EXTENSION_ZIP` | extension zip for both [browser acceptance checks](#browser-acceptance-check). With it unset they load the checkout's extension |
+| `LUXACRIS_EXTENSION_ZIP`, `LUXACRIS_PLAYER_BUNDLE` | Release extension zip and matching frozen player folder for the [browser acceptance checks](#browser-acceptance-check). Set both for a release. Leave both unset to use the checkout. |
 | `LUXACRIS_FFMPEG` | the FFmpeg the tests and scripts use to make clips, instead of `.tools\ffmpeg\bin\ffmpeg.exe` (a worktree without its own `.tools` sets it) |
 | `LUXACRIS_TOOL_CHECK` | a Python file whose `check(args)` every FFmpeg call of `scripts/dv_remux.py` passes (it returns the command or raises to refuse it) and whose `refused(path)` decides `scripts/capture_user_guide.py --clip` (`scripts/tool_check.py`): for a site with files these scripts must never read. Without it nothing is checked; one that names no such file stops the script, and so does `LUXACRIS_PROTECTED_FOLDER` (a folder such a check refuses) set without it. Other programs and scripts are not checked |
 | `LUXACRIS_GPU_LOCK`, `LUXACRIS_TESTS_LOCK`, `LUXACRIS_LOCK_DIR` | where the GPU and test-suite locks are ([The locks](#the-locks)) |
@@ -709,9 +709,10 @@ variable, `PIP_CONSTRAINT` and `PIP_BUILD_CONSTRAINT` set to
 
 Run each command from the checkout in PowerShell. For a release, set `$env:LUXACRIS_EXTENSION_ZIP`
 to the release zip and `$env:LUXACRIS_PLAYER_BUNDLE` to the matching `dist/bundle/LuxAcris`
-from that build before running the commands. Without the bundle input the hand-off uses a copy of
-the checkout player. Both checks load the extension in fresh,
-muted headless Chrome and Edge profiles. Each result names the browser (`-v`) or the reason
+from that build. Setting only one stops either check and names the missing variable. Leave both
+unset for the checkout extension and player. Each command reports its inputs in a `Browser check inputs`
+line. A release result gives the zip name and the frozen player's source commit. Both checks use
+fresh, muted headless Chrome and Edge profiles. Each result names the browser (`-v`) or the reason
 it skipped (`-rs`). The foreground watcher should report zero changes.
 
 ```powershell
@@ -740,14 +741,14 @@ connection and settings throughout. The check opens the detached player at the m
 seeks with a page shortcut, verifies that the page stays paused while the player advances, and
 switches back at the player's position. The checkout copy uses its virtual environment and mpv build.
 The bundle copy uses its packaged native host, launcher, frozen core and mpv. The check compares the
-build's frozen-core fingerprint with the checkout before starting a bundle. Older cores cannot redirect settings.
+bundle's source commit and frozen-core fingerprint with the checkout before starting a bundle. Older cores cannot redirect settings.
 Run the online check with yt-dlp available to the checkout, and Deno where the video needs it.
 
 The check sets `LUXACRIS_TEST_SETTINGS_DIR` only in the environment of the processes it starts.
-The player reads it once at startup. It names an absolute, writable folder for the run's INI files.
+The player reads it once at startup. It names an existing, absolute, writable folder for the run's INI files.
 An unusable destination stops the checked player with the path and reason. Without the switch, each
 store uses its existing organization and application under `HKCU\Software\LuxAcris` on Windows.
-A process that controls the player's environment can already select the executable it runs for mpv.
+Setting this switch requires control of the player's launch environment. It grants no additional Windows permissions.
 
 | Store | Contents and readers |
 |---|---|
@@ -755,12 +756,12 @@ A process that controls the player's environment can already select the executab
 | `BrowserPlayer` | Browser window, playback, picture and display choices, including browser preset selection. Read by the YouTube player. |
 | `Presets` | User presets, selection rules and the step-down ladder. Read by both players. |
 | `YourShaders` | Shared shader list, check results and previously run texts. Read by both players. |
-| `Maintenance` | Extractor updates, mpv updates and new-version checks. Shared by both players. Browser setup also reads the new-version switch. |
+| `Maintenance` | Extractor updates, mpv updates and new-version checks. Shared by both players. Browser setup also reads and writes all three switches. |
 
-**By hand on the release PC.** With the release build installed, follow the zip's Load unpacked
-instructions in Developer mode. Read the embedded player's permission prompt and try both Allow
-and Deny. Check the signed-in Quality switch as described in release step 5, the picture's alignment
-in the page, the visible picture and sound. Use one controlling browser for the following checks.
+**By hand for a release.** Follow [release step 5](release.md#the-checklist) for Load unpacked,
+the visible permission prompt, signed-in playback, picture placement and sound.
+
+**When checking the browser controls by hand.** Use one controlling browser.
 
 1. Pause a YouTube video at a recognisable time and set 1.5× speed. Turn the
    switch on: the native player stays paused at that time and speed.

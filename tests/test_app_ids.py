@@ -186,10 +186,9 @@ def test_the_settings_scopes_are_under_one_root():
               user_shaders.SHARED_SCOPE, app_ids.MAINTENANCE_SCOPE}
     assert scopes == {('LuxAcris', 'BrowserPlayer'), ('LuxAcris', 'LocalPlayer'), ('LuxAcris', 'Presets'),
                       ('LuxAcris', 'YourShaders'), ('LuxAcris', 'Maintenance')}
-    # Every QSettings the product opens takes one of them (none spells an organization of its own).
-    for path in (ROOT / 'luxacris').rglob('*.py'):
-        text = path.read_text(encoding='utf-8')
-        assert not re.search(r"QSettings\(\s*['\"]", text), path.name
+    owners = {path.relative_to(ROOT / 'luxacris').as_posix() for path in (ROOT / 'luxacris').rglob('*.py')
+              if re.search(r'\bQSettings\(', path.read_text(encoding='utf-8'))}
+    assert owners == {'settings_check.py'}
 
 
 def test_every_vulkan_application_and_engine_name_is_the_lower_case_id():

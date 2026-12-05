@@ -187,7 +187,7 @@ class YourShaders(QObject):
         values = {us.SETTINGS_KEY: us.dump(self.entries), us.VERDICTS_KEY: us.dump_verdicts(self.verdicts),
                   us.PLAYED_KEY: ','.join(sorted(self.played))}
         # Written when they differ from what was just read: every video opened saves (sync), and with an ini
-        # file (tests, a portable profile) QSettings writes the whole file again for any
+        # file in a test QSettings writes the whole file again for any
         # setValue, even of the value it holds (a median of 8 ms, up to 26, on the UI thread). In the registry
         # (an installed player) an unchanged save costs about 0.03 ms. The settings hold the same values either way.
         if any(shared.value(key) != value for key, value in values.items()):

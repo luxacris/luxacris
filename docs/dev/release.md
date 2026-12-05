@@ -86,7 +86,9 @@ record says which it was (`release.json`, `signed`).
      [Browser acceptance check](testing.md#browser-acceptance-check). Chrome and Edge use private profiles
      to check the release extension and a signed-out hand-off to the copied frozen player and back.
      The person's browser profile, native connection and player settings stay in place. Check both browsers'
-     results and the zero foreground count. Record a skipped browser or unavailable video as unverified.
+     results and the zero foreground count. In both `pages.txt` and `player.txt`, check that the
+     `Browser check inputs` line names the release zip and the commit being released. A checkout
+     result covers development only. Record a skipped browser or unavailable video as unverified.
      Create `dist/release/<v>/validation/browser/` first. In Windows PowerShell, set
      `$env:PYTHONIOENCODING = 'utf-8'` and `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)`.
      Append `2>&1 | ForEach-Object { $_.ToString() } | Set-Content -Encoding UTF8 dist/release/<v>/validation/browser/pages.txt`
