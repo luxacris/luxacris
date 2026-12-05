@@ -28,7 +28,7 @@ import re
 import threading
 import time
 
-from PySide6.QtCore import QObject, QSettings, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from . import gpu_api, quality_tiers, settings_check
 from . import user_shaders as us
@@ -45,7 +45,7 @@ GENERIC = frozenset({'vec4 color = HOOKED_texOff(0);', 'return HOOKED_texOff(0);
                      'vec4 color = HOOKED_tex(HOOKED_pos);'})
 _NUMBERED = re.compile(r'\]\s+\[\s*\d+\] ?(.*)$')       # '[vo/gpu-next/libplacebo] [ 86]     code'
 FOLDER = SHADER_CACHE / 'yours'     # the doubler's gated copies and the check's files (tests: their own)
-SHARED_INI = 'your-shaders.ini'     # beside a player's ini file (tests, a portable profile): the shared settings
+SHARED_INI = 'your-shaders.ini'     # beside a player's ini file (injected settings): the shared settings
 SHARED_FILE = None                  # with native player settings: None is user_shaders.SHARED_SCOPE (tests: a file)
 
 
@@ -116,17 +116,10 @@ class YourShaders(QObject):
 
     @property
     def shared(self):
-        """The settings both desktop players share: the list, the verdicts, the texts already run. Beside
-        the player's ini file when it has one (tests, a portable profile), else user_shaders.SHARED_SCOPE."""
+        """The list, verdicts and previously run texts shared by both players."""
         if self._shared is None:
-            own = self.window.settings
-            if own.format() == QSettings.Format.IniFormat:
-                path = Path(own.fileName()).with_name(SHARED_INI)
-                self._shared = QSettings(str(path), QSettings.Format.IniFormat)
-            elif SHARED_FILE is not None:
-                self._shared = QSettings(str(SHARED_FILE), QSettings.Format.IniFormat)
-            else:
-                self._shared = QSettings(*us.SHARED_SCOPE)
+            self._shared = settings_check.open_store(us.SHARED_SCOPE, player=self.window.settings,
+                                                     sibling=SHARED_INI, file=SHARED_FILE)
             self.window.settings_check.watch(self._shared, settings_check.SHADERS)     # saved?
         return self._shared
 

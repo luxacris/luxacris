@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from browser_extension import browser_name, browser_root, extension, host_registration
+from browser_extension import browser_name, browser_root, extension, host_registration, version
 import headless_browser as hb
 import hidden_desktop
 import youtube_handoff
@@ -42,23 +42,23 @@ def register_copy(root, browser, extension, manifest):
         winreg.SetValueEx(key, '', 0, winreg.REG_SZ, str(manifest))
 
 
-def private_scopes(dest):
-    """Give the checkout copy's QSettings constructors file destinations before any player module loads."""
-    scopes = dest / 'luxacris' / 'app_ids.py'
-    with scopes.open('a', encoding='utf-8') as source:
-        source.write("""\nfrom PySide6.QtCore import QSettings
-def _private(scope):
-    return str(Path(__file__).resolve().parents[2] / (scope[1] + '.ini')), QSettings.Format.IniFormat
-BROWSER_SCOPE = _private(BROWSER_SCOPE)
-LOCAL_SCOPE = _private(LOCAL_SCOPE)
-MAINTENANCE_SCOPE = _private(MAINTENANCE_SCOPE)
-PRESETS_SCOPE = _private(PRESETS_SCOPE)
-YOUR_SHADERS_SCOPE = _private(YOUR_SHADERS_SCOPE)
-""")
+def player_copy(dest, browser, bundle):
+    """The bridge name includes the app directory. Only the private copy can answer."""
+    manifest = dest / f'{browser}-native-host.json'
+    if bundle is not None:
+        # A core from before private settings would silently use the viewer's registry.
+        sys.path.insert(0, str(hb.ROOT / 'scripts'))
+        try:
+            from build_installer import core_inputs, reusable_core
+        finally:
+            sys.path.pop(0)
+        info = json.loads((bundle / 'build-info.json').read_text(encoding='utf-8'))
+        reusable_core(info['frozen_core'], version(), core_inputs())
+        shutil.copytree(bundle, dest)
+        host = json.loads(manifest.read_text(encoding='utf-8'))
+        assert host['path'] == 'native-host.exe' and (dest / host['path']).is_file(), host
+        return manifest
 
-
-def player_copy(dest, browser):
-    """The bridge name includes the install directory. No existing player can answer for the copy."""
     import _winapi
     if not Path(os.environ.get('LUXACRIS_MPV', '')).is_file():
         pytest.skip('the checkout needs its mpv build for YouTube playback')
@@ -66,11 +66,9 @@ def player_copy(dest, browser):
         pytest.skip('the checkout native host needs a Windows virtual environment')
     shutil.copytree(hb.ROOT / 'luxacris', dest / 'luxacris', ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copytree(hb.ROOT / 'edge-extension', dest / 'edge-extension')
-    private_scopes(dest)
     _winapi.CreateJunction(sys.prefix, str(dest / '.venv'))
     host = register_browser.host_manifest(dest, browser)
     build(Path(host['path']))
-    manifest = dest / f'{browser}-native-host.json'
     manifest.write_text(json.dumps(host), encoding='utf-8')
     return manifest
 
@@ -91,8 +89,16 @@ def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, e
     runtime = ytdlp.deno(downloaded=False)
     if runtime.path:
         env['LUXACRIS_DENO'] = runtime.path
-    (root / 'BrowserPlayer.ini').write_text('[General]\nvolume=0\n', encoding='utf-8')
-    manifest = player_copy(root / 'app', browser_name)
+    settings = root / 'settings'
+    settings.mkdir()
+    env['LUXACRIS_TEST_SETTINGS_DIR'] = str(settings)
+    bundle = os.environ.get('LUXACRIS_PLAYER_BUNDLE')
+    if bundle is not None:
+        env.pop('LUXACRIS_MPV', None)     # exercise this bundle's own mpv
+    (settings / 'BrowserPlayer.ini').write_text('[General]\nvolume=0\n', encoding='utf-8')
+    (settings / 'Maintenance.ini').write_text(
+        '[General]\nupdateMpv=false\nupdateExtractor=false\ncheckReleases=false\n', encoding='utf-8')
+    manifest = player_copy(root / 'app', browser_name, Path(bundle) if bundle is not None else None)
     register_copy(root, browser_name, extension, manifest)
     code, output = hidden_desktop.run(
         [sys.executable, youtube_handoff.__file__, browser_name, str(extension), str(root)],

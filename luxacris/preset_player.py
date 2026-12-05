@@ -30,8 +30,6 @@ from pathlib import Path
 import re
 import time
 
-from PySide6.QtCore import QSettings
-
 from . import app_ids
 from . import config, picture_status
 from . import presets as ps
@@ -41,7 +39,7 @@ SHARED_SCOPE = app_ids.PRESETS_SCOPE
 RECHECK_S = 0.25                    # fields_known: how often the fields are looked at
 SIZE_SETTLE_S = 0.5                 # a step's size condition is judged once the size held this long
 SIZE_FIELDS = frozenset({'outH', 'ratio'})     # the conditions' fields that follow the window's size
-SHARED_INI = 'presets.ini'          # beside a player's ini file (tests, a portable profile)
+SHARED_INI = 'presets.ini'          # beside a player's ini file (injected settings)
 SHARED_FILE = None                  # with native player settings: None is SHARED_SCOPE (tests: a file)
 LIBRARY_KEY = 'library'
 DEFAULTS_KEY = 'presets/defaults'
@@ -220,16 +218,10 @@ class Presets:
 
     @property
     def shared(self):
-        """The settings both desktop players share (as Your shaders': beside the player's ini file when it has
-        one, else SHARED_FILE, else SHARED_SCOPE)."""
+        """The settings both desktop players share."""
         if self._shared is None:
-            own = self.settings
-            if own.format() == QSettings.Format.IniFormat:
-                self._shared = QSettings(str(Path(own.fileName()).with_name(SHARED_INI)), QSettings.Format.IniFormat)
-            elif SHARED_FILE is not None:
-                self._shared = QSettings(str(SHARED_FILE), QSettings.Format.IniFormat)
-            else:
-                self._shared = QSettings(*SHARED_SCOPE)
+            self._shared = settings_check.open_store(SHARED_SCOPE, player=self.settings,
+                                                     sibling=SHARED_INI, file=SHARED_FILE)
             self.window.settings_check.watch(self._shared, settings_check.PRESETS)     # saved?
         return self._shared
 

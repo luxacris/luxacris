@@ -12,8 +12,54 @@ says what is not kept, once a session for the player's settings and once for the
 (PlayerWindow.settings_not_saved). Qt keeps a store's first error: one refused stays refused for the session.
 """
 from functools import partial
+import os
+from pathlib import Path
+from tempfile import TemporaryFile
 
+from PySide6 import QtCore
 from PySide6.QtCore import QEvent, QObject, QSettings, QTimer
+
+
+def _test_directory():
+    value = os.environ.get('LUXACRIS_TEST_SETTINGS_DIR')
+    if value is None:
+        return None
+    folder = Path(value)
+    if not folder.is_absolute():
+        raise ValueError(f'LUXACRIS_TEST_SETTINGS_DIR requires an absolute folder: {value!r}')
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with TemporaryFile(dir=folder):
+            pass
+    except OSError as error:
+        raise OSError(f'LUXACRIS_TEST_SETTINGS_DIR={folder}: {error}') from error
+    return folder
+
+
+_TEST_DIRECTORY = _test_directory()
+
+
+def ini_store(path):
+    """An explicitly located store, including the package check's scratch settings."""
+    return QSettings(str(path), QSettings.Format.IniFormat)
+
+
+def open_store(scope, *, player=None, sibling=None, file=None):
+    """Open a player or shared store. An injected window INI keeps its shared stores beside it."""
+    if _TEST_DIRECTORY is not None:
+        path = _TEST_DIRECTORY / (sibling or (scope[1] + '.ini'))
+        store = ini_store(path)
+        if path.is_dir():
+            raise IsADirectoryError(f'LUXACRIS_TEST_SETTINGS_DIR: expected a settings file at {path}, found a directory')
+        if not store.isWritable() or store.status() != QSettings.Status.NoError:
+            raise OSError(f'LUXACRIS_TEST_SETTINGS_DIR: cannot read or write settings at {path}')
+        return store
+    if player is not None and player.format() == QSettings.Format.IniFormat:
+        file = Path(player.fileName()).with_name(sibling)
+    if file is not None:
+        return ini_store(file)
+    return QtCore.QSettings(*scope)
+
 
 # Registry hives as Qt names a store's key in its file name ('\HKEY_CURRENT_USER\Software\LuxAcris\LocalPlayer'),
 # and as the log names them.

@@ -708,7 +708,9 @@ variable, `PIP_CONSTRAINT` and `PIP_BUILD_CONSTRAINT` set to
 ## Browser acceptance check
 
 Run each command from the checkout in PowerShell. For a release, set `$env:LUXACRIS_EXTENSION_ZIP`
-to the release zip before running either command. Both checks load the extension in fresh,
+to the release zip and `$env:LUXACRIS_PLAYER_BUNDLE` to the matching `dist/bundle/LuxAcris`
+from that build before running the commands. Without the bundle input the hand-off uses a copy of
+the checkout player. Both checks load the extension in fresh,
 muted headless Chrome and Edge profiles. Each result names the browser (`-v`) or the reason
 it skipped (`-rs`). The foreground watcher should report zero changes.
 
@@ -736,15 +738,29 @@ yt-dlp and Deno caches, and temporary files belong to the run. Closing the check
 The next run cleans up interrupted sessions. The installed browser and player keep their own
 connection and settings throughout. The check opens the detached player at the muted page's playback position,
 seeks with a page shortcut, verifies that the page stays paused while the player advances, and
-switches back at the player's position. The player runs from a private copy of the checkout
-sources with the checkout's virtual environment and mpv build.
+switches back at the player's position. The checkout copy uses its virtual environment and mpv build.
+The bundle copy uses its packaged native host, launcher, frozen core and mpv. The check compares the
+build's frozen-core fingerprint with the checkout before starting a bundle. Older cores cannot redirect settings.
 Run the online check with yt-dlp available to the checkout, and Deno where the video needs it.
+
+The check sets `LUXACRIS_TEST_SETTINGS_DIR` only in the environment of the processes it starts.
+The player reads it once at startup. It names an absolute, writable folder for the run's INI files.
+An unusable destination stops the checked player with the path and reason. Without the switch, each
+store uses its existing organization and application under `HKCU\Software\LuxAcris` on Windows.
+A process that controls the player's environment can already select the executable it runs for mpv.
+
+| Store | Contents and readers |
+|---|---|
+| `LocalPlayer` | Local window, playback, picture, display and feature choices, including local preset selection. Read by the local player. |
+| `BrowserPlayer` | Browser window, playback, picture and display choices, including browser preset selection. Read by the YouTube player. |
+| `Presets` | User presets, selection rules and the step-down ladder. Read by both players. |
+| `YourShaders` | Shared shader list, check results and previously run texts. Read by both players. |
+| `Maintenance` | Extractor updates, mpv updates and new-version checks. Shared by both players. Browser setup also reads the new-version switch. |
 
 **By hand on the release PC.** With the release build installed, follow the zip's Load unpacked
 instructions in Developer mode. Read the embedded player's permission prompt and try both Allow
-and Deny. Hand a YouTube video to the installed player and switch back. Check the signed-in
-Quality switch as described in release step 5, the picture's alignment in the page, the visible
-picture and sound. Use one controlling browser for the following checks.
+and Deny. Check the signed-in Quality switch as described in release step 5, the picture's alignment
+in the page, the visible picture and sound. Use one controlling browser for the following checks.
 
 1. Pause a YouTube video at a recognisable time and set 1.5× speed. Turn the
    switch on: the native player stays paused at that time and speed.
