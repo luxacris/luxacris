@@ -588,3 +588,21 @@ def test_a_video_that_cannot_be_processed_stays_off_and_is_never_drawn_over(brow
         assert r['video']['frames'] == 0
         assert page.evaluate('(() => { const c = document.querySelector("canvas.luxacris-processing");'
                              ' return !c || c.style.visibility === "hidden"; })()')
+
+
+@pytest.mark.parametrize(('box', 'expected'), [('960x540', ['upscale']), ('320x180', ['downscale']),
+                                               ('1120x630', ['double', 'downscale']),
+                                               ('1440x810', ['double', 'upscale'])])
+def test_rescale_draws_at_the_selected_size(browser, box, expected):
+    with open_page(browser, {'on': True, 'double': 'rescale', 'brightness': 1}, box=box) as page:
+        page.evaluate('v.pause()')
+        result = wait(page, lambda r: r['video'] and r['video']['running'] == expected + ['levels'])
+        assert result['video']['frames'] > 0
+        assert page.evaluate('document.querySelector("canvas.luxacris-processing").width') == int(box.split('x')[0])
+        region = {'x': 0, 'y': 0, 'width': 300, 'height': 160}
+        processed = picture(page.screenshot(region))
+        mode = 'on' if 'double' in expected else 'off'
+        page.evaluate(f'setSite({{on:true,double:"{mode}",brightness:1}})')
+        plain = [s for s in expected if s == 'double'] + ['levels']
+        wait(page, lambda r: r['video'] and r['video']['running'] == plain)
+        assert processed != picture(page.screenshot(region))

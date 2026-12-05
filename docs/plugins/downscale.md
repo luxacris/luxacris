@@ -4,6 +4,9 @@ Downscale shrinks the picture when it is shown smaller than its size. It runs on
 shrinks on both axes. It is the `downscale` stage of `config.PIPELINE` (`luxacris/config.py`): after
 Denoise, Restore, Deband, custom shaders, Chroma, Double and Upscale, before Motion, Sharpen and Dither.
 
+On other sites, the extension can shrink SDR video in the page with Downscale when its GPU timing fits.
+See [picture processing in the browser](../dev/browser-processing.md).
+
 ## What ships
 
 **Switch.** Downscale is part of Rescale, Post-processing's one scaling switch, on by default

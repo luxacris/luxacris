@@ -1095,7 +1095,7 @@ itself. Open the extension's popup on a page with a video and turn on
 **Picture processing**. The browser asks once for access to that site; the
 switch stays on for the site until you turn it off or remove the access.
 On a newly enabled site, **Artifact removal**, **Debanding** and **Sharpening**
-start on **Auto**, and **Upscaling** starts on **Double · learned**. The rows show **Auto · Restore detail**,
+start on **Auto**, and **Rescale** starts on **On**. The rows show **Auto · Restore detail**,
 **Auto · Deband compressed** and **Auto · Medium**. Sites already on keep all
 their choices, including stages left off.
 
@@ -1103,10 +1103,9 @@ You can change each setting for the site.
 
 - **Artifact removal**: Restore, for videos up to 1080p.
 - **Debanding**: Deband, the same as in the desktop player.
-- **Upscaling**: Double, only while the video is shown larger than 1.2× its
-  size (a small player is not enlarged). The browser has no Upscale, so it keeps
-  this lower threshold; the players' 1.6× threshold applies where Upscale takes
-  the smaller enlargements.
+- **Rescale** uses Upscale when the picture grows and Downscale when it shrinks. Above 1.6×,
+  Double runs first when it fits this GPU. The row shows the chain, such as **On · Double → Downscale**,
+  and gives the reason when a step is off. **Double only** keeps the earlier 1.2× choice.
 - **Sharpening** offers Auto, Off, Low, Medium and High. Sharpen runs on the picture
   at the size it is shown, as it does on an ordinary (SDR) screen in the player.
 - **Brightness**, **Contrast**, **Saturation** and **Expand limited range**.

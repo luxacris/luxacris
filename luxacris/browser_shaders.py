@@ -21,7 +21,8 @@ from . import plugin_shaders
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = ROOT / 'edge-extension' / 'processing'
 # plugin -> its WGSL module under luxacris
-WGSL_MODULES = {'deband': 'web_deband', 'restore': 'web_restore', 'double': 'web_double', 'sharpen': 'web_sharpen'}
+WGSL_MODULES = {'deband': 'web_deband', 'restore': 'web_restore', 'double': 'web_double', 'sharpen': 'web_sharpen',
+                'upscale': 'web_rescale', 'downscale': 'web_rescale'}
 
 
 def script(plugin):

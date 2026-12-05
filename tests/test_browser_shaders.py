@@ -4,6 +4,7 @@
 the player's own generators, checked in up to date, with each plugin's licence and nothing else in
 comments (docs/dev/browser-processing.md)."""
 import ast
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -28,14 +29,25 @@ def test_each_plugin_is_found_through_the_registry():
         assert plugin in plugin_shaders.REGISTRY
 
 
-def test_deband_carries_the_gpl_and_no_other_comment():
-    text = browser_shaders.path('deband').read_text(encoding='utf-8')
-    lines = text.splitlines()
-    assert lines[0] == GPL
-    assert lines[1].startswith('// Copyright')
-    rest = '\n'.join(lines[2:])
-    assert '//' not in re.sub(r'https?://\S+', '', rest)
-    assert '/*' not in rest
+def test_the_gpl_only_browser_stages_carry_their_licence_and_no_other_comment():
+    for stage in ('deband', 'upscale', 'downscale'):
+        text = browser_shaders.path(stage).read_text(encoding='utf-8')
+        lines = text.splitlines()
+        assert lines[0] == GPL
+        assert lines[1].startswith('// Copyright')
+        rest = '\n'.join(lines[2:])
+        assert '//' not in re.sub(r'https?://\S+', '', rest)
+        assert '/*' not in rest
+
+
+def test_rescale_matches_the_player_versions_compared_in_the_browser():
+    versions = {
+        'upscale': ((), '0749e8f3fe8752b946530b9c1f803487f65690ff5562e2ce7a1e6b6ab0982d5d'),
+        'downscale': (('srgb',), 'a313ddbdde70c3aeb7ab442c7673587a2d98d71e837ed161d4328b1f2ab42b55'),
+    }
+    for stage, (args, digest) in versions.items():
+        player = plugin_shaders.module(stage).generate(*args)
+        assert hashlib.sha256(player.encode()).hexdigest() == digest, f'Compare {stage} with the player again'
 
 
 def _imports(module):

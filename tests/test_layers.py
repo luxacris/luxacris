@@ -72,7 +72,7 @@ LAYERS = {
                'player_source', 'player_stages', 'player_subtitles'},
     # The extension's Python side: its native host and the WGSL made from the shaders.
     'browser': {'browser_shaders', 'native_host', 'web_deband', 'web_double', 'web_glsl', 'web_restore',
-                'web_sharpen'},
+                'web_sharpen', 'web_rescale'},
     # The AI tools for the local player: an MCP server over its control channel (the extra "mcp").
     'tools': {'local_mcp'},
     # Deband for ReShade.

@@ -96,7 +96,7 @@ a message from the extension itself and a frame whose site is on and granted. A 
 could not be loaded; reload the page to try again".
 
 Whenever a site is turned on, `LuxAcrisSites.enable` checks its saved switch. If the site was off,
-it starts with Restore, Deband and Sharpen on Auto, and Double on. A site already on keeps its
+it starts with Restore, Deband and Sharpen on Auto, and Rescale on. A site already on keeps its
 settings. A record containing only `{on: true}` keeps all stages off. Turning the site off forgets it.
 
 The popup shows the stored mode. The page cannot read the codec or bitrate, so Restore uses the
@@ -112,7 +112,7 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 |---|---|
 | Artifact removal | `Auto · Restore detail`, Off, `Restore · compressed video`, `Restore · detail-preserving` |
 | Debanding | `Auto · Deband compressed`, Off, `Deband · compressed video`, `Deband · detail-preserving` |
-| Upscaling | Off, `Double · learned` |
+| Rescale | On, Off, Double only |
 | Sharpening | `Auto · Medium`, Off, `Low`, `Medium`, `High` |
 | Brightness, Contrast, Saturation | −20..20, 50..150 %, 0..200 % |
 | Expand limited range | off / on |
@@ -209,16 +209,18 @@ With a plane stage chosen:
    back to the browser's own RGB picture, so the browser's chroma upsampling and conversion
    stay as they were where nothing changed. After Double the picture is first enlarged 2×
    (bilinear) and the doubled luma replaces that enlargement's luma.
-4. **Present**: a full-screen triangle samples the result (linear) for the visible part and
+4. **Rescale** enlarges or shrinks the packed picture, or the decoded frame when no plane stage ran,
+   to the size of the whole fitted video in device pixels. Cropping to the visible part follows scaling.
+5. **Present**: a full-screen triangle samples the result (linear) for the visible part and
    applies the levels (brightness, contrast, saturation, range expansion) in Y′CbCr.
-5. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
+6. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
    levels and the scaling, at the canvas's size in device pixels. The present pass then draws into
    a 16-bit float picture of that size instead of the canvas, Sharpen reads it and writes a second
    one (`stage.encode(pass, input, output, width, height)`; the two are made again when the size
    changes), and a last pass copies the result to the canvas, clamped to 0..1. The values are the
    picture's signal as the canvas gets it (SDR, as the player's for an SDR output).
 
-With no plane stage chosen, the present pass samples the imported frame directly. Timestamps,
+With no plane stage or scaler running, the present pass samples the imported frame directly. Timestamps,
 when the gate times the chain, are written by its first pass and its last.
 
 ## The plugins' WGSL
@@ -231,6 +233,8 @@ Each plugin's browser script is generated from the player's own generator, found
 | `processing/deband.js` | `luxacris/web_deband.py` | GPL-3.0-only | Deband, both presets, 8/10/12-bit |
 | `processing/restore.js` | `luxacris/web_restore.py` | Apache-2.0 | Restore, plain path, luma and chroma, translated pass by pass from the player's GLSL; up to 1920×1088 (else Off · above 1080p in the browser) |
 | `processing/double.js` | `luxacris/web_double.py` | Apache-2.0 | Double, the clean model's plain path, translated pass by pass from the player's GLSL |
+| `processing/upscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Upscale for enlargement |
+| `processing/downscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Downscale for reduction |
 | `processing/sharpen.js` | `luxacris/web_sharpen.py` | Apache-2.0 | Sharpen, the player's OUTPUT pass for an SDR output, one module per strength, translated from the player's GLSL |
 
 **Restore, Double and Sharpen are translations.** Each pass the player's generator writes for mpv
@@ -296,22 +300,29 @@ names, in the script and in its generator, are short neutral tokens: the test fa
 other name not on its list of WebGPU, JavaScript and Python words. Matrix
 cores are not available to WebGPU, so Restore and Double run their plain paths.
 
-Double runs only while the page shows the video at more than 1.2× its size on both axes;
-otherwise its row says so. The players' threshold is 1.6× because Upscale takes
-the smaller enlargements there; the browser has no Upscale, so it keeps 1.2×
-(`luxacris/web_double.py`, `ACTIVATE`). The popup's own **Upscaling** select
-(Double on this site's page, or off) is a documented exception to the one Rescale switch: the
-player's Rescale chain (Upscale, Downscale, its chroma upscaler) does not exist in the browser, so
-the popup offers only what runs there, and says so under its select: Upscale, Downscale and the
-Rescale pipeline run in the desktop player. Chroma · detail, the desktop players' default, is one
-of them: on the page the browser upscales the chroma itself, and
-the popup names no chroma choice. YouTube in the player follows Rescale (its gear menu's
-Post-processing page, and the Rescale pipeline pages of the in-page menu: design 11.18). Double's feature maps need storage buffers of
+With **Rescale** on, the popup names the chain running on the video. Upscale enlarges through
+1.6× inclusive. Above that on both axes, Double runs first where its timing fits. Downscale
+shrinks the doubled picture below 2×, Double alone supplies 2×, and Upscale enlarges above 2×.
+When Double is too slow, the row names it and the page times Upscale from the source.
+If the final scaler is off, the row identifies the remaining picture as Bilinear when other stages draw,
+or Browser scaling when the page shows its original video. Downscale also runs when the original shrinks on both axes, each above the player's lower
+limit (0.1429×). At 1:1 the row reads **On · Not needed (1:1)**. The browser supplies the
+decoded RGB picture and its chroma. The desktop players offer the pipeline editor.
+An existing site's **Double only** choice keeps its original threshold of 1.2×.
+
+Double's feature maps need storage buffers of
 64 bytes per source pixel, so the device asks for the adapter's buffer limits; a video whose
 maps exceed the adapter's largest storage-buffer binding is "Off · this video is too large for
 Double on this GPU".
 
 ## The per-machine gate
+
+For Upscale and Downscale, the key includes a representative full-picture size. Each growing
+or shrinking side is timed at the upper end of its power-of-two ratio band, capped by the device
+limit. A shrinking side stays below its input size. An unchanged side keeps that size. The input
+is the doubled size only when Double runs. Drawing uses the actual fitted size. Resizing within
+a band reuses its timing. Moving to a different band, changing the display scale or entering a
+full-screen layout checks the new geometry even when no stage was running.
 
 Before a stage runs, the content script times the chain on a synthetic frame at the video's
 size (`LuxAcrisChain.time`: 4 warm-up frames, then the median of 24, by timestamp queries

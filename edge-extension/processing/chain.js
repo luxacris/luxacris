@@ -256,9 +256,10 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
      view, width, height)), after the levels, in the order given. */
   function create(device, video, stages, format) {
     const prog = programs(device, format);
+    const scaler = stages.find(s => s.stage.resizes)?.stage;
     const post = stages.filter(s => s.stage.shown === true);
     const shown = post.length ? programs(device, SHOWN) : null;
-    stages = stages.filter(s => s.stage.shown !== true);
+    stages = stages.filter(s => !s.stage.resizes && !s.stage.shown);
     const {width: w, height: h} = video;
     const cw = Math.ceil(w / 2), ch = Math.ceil(h / 2);
     const doubling = stages.findIndex(s => s.stage.doubles);
@@ -353,6 +354,13 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
         presentKind = 'texture';
       }
       const [tw, th] = view.size || [ow, oh];
+      if (scaler) {
+        const [width, height] = view.fullSize || [tw, th];
+        const pass = encoder.beginComputePass(writes(false));
+        presentSource = scaler.encode(pass, presentSource, presentKind, ow, oh, width, height);
+        pass.end();
+        presentKind = 'texture';
+      }
       const pics = post.length ? picturesFor(tw, th) : null;
       const pr = (pics ? shown : prog)[`present-${presentKind}`];
       const rp = encoder.beginRenderPass({colorAttachments: [{view: pics ? pics.views[0] : target, loadOp: 'clear',
@@ -383,6 +391,7 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
       encode, width: w, height: h, outWidth: ow, outHeight: oh, planes, output: post.length > 0,
       destroy() {
         stages.forEach(s => s.stage.destroy?.());
+        scaler?.destroy();
         post.forEach(s => s.stage.destroy?.());
         owned.forEach(o => o.destroy());
         pictures?.textures.forEach(t => t.destroy());
@@ -415,11 +424,11 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
      queries when the device has them, else the wall time of each frame's submission until the
      GPU is done (an upper bound). `size`: the target's size, [width, height] (by default the
      chain's picture); the picture is drawn at it, and the output stages run at it. */
-  async function time(device, chain, format, {runs = 24, warm = 4, features = [], size = null} = {}) {
+  async function time(device, chain, format, {runs = 24, warm = 4, features = [], size = null, fullSize = null} = {}) {
     const frame = syntheticFrame(device, chain.width, chain.height);
     const [tw, th] = size || [chain.outWidth || chain.width, chain.outHeight || chain.height];
     const target = device.createTexture({size: [tw, th], format, usage: GPUTextureUsage.RENDER_ATTACHMENT});
-    const view = target.createView(), source = frame.createView(), shownAt = {size: [tw, th]};
+    const view = target.createView(), source = frame.createView(), shownAt = {size: [tw, th], fullSize};
     const stamps = features.includes('timestamp-query');
     const out = [];
     try {

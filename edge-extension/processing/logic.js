@@ -10,7 +10,7 @@ globalThis.LuxAcrisLogic = (() => {
   const CHOICES = {
     deband: {off: 'Off', compressed: 'Deband · compressed video', quality: 'Deband · detail-preserving'},
     restore: {off: 'Off', compressed: 'Restore · compressed video', detail: 'Restore · detail-preserving'},
-    double: {off: 'Off', on: 'Double · learned'},
+    double: {rescale: 'On', off: 'Off', on: 'Double only'},
     sharpen: {off: 'Off', low: 'Low', medium: 'Medium', high: 'High'},
   };
   // test_browser_shaders checks the presets and row labels against the players' stream choices.
@@ -40,6 +40,11 @@ globalThis.LuxAcrisLogic = (() => {
     'not-translated': 'Off · not available in the browser in this version',
     'double-too-large': 'Off · this video is too large for Double on this GPU',
     'not-enlarged': 'Off · runs when the video is shown larger than 1.2× its size',
+    'same-size': 'On · Not needed (1:1)',
+    'no-size': 'Waiting for the video…',
+    'scale-range': 'Off · below its minimum size',
+    'scale-limit': 'Off · this picture is too large for this GPU',
+    'not-needed': 'Not needed at this size',
     'not-loaded': 'Off · could not be loaded; reload the page to try again',
     'gpu-memory': 'Off · not enough GPU memory',
     'gpu-error': 'Off · the GPU could not run it',
@@ -73,8 +78,29 @@ globalThis.LuxAcrisLogic = (() => {
   // The stages a site's settings ask for, in chain order: the plane stages, the levels, the output stages.
   function wanted(s) {
     const chosen = stage => s[stage] && s[stage] !== 'off';
-    return [...STAGES.filter(stage => !OUTPUT.includes(stage) && chosen(stage)), ...(levelsChosen(s) ? ['levels'] : []),
+    return [...STAGES.filter(stage => !OUTPUT.includes(stage) && chosen(stage)), ...(s.double === 'rescale' ? ['upscale', 'downscale'] : []),
+      ...(levelsChosen(s) ? ['levels'] : []),
       ...OUTPUT.filter(chosen)];
+  }
+
+  // Whole-picture device pixels, including the part cropped by the page.
+  function rescale(input, shown, doubled) {
+    if (!shown || shown.some(n => n < 1)) return 'no-size';
+    const [w, h] = input.map(n => doubled ? n * 2 : n);
+    const [x, y] = shown;
+    if (x === w && y === h) return 'same-size';
+    if (x >= w && y >= h) return 'upscale';
+    if (x < w && y < h) return 'downscale';
+    return 'stretched';
+  }
+  // Upper end of the output size band on each axis, keeping equal and shrinking axes distinct.
+  function timeSize(input, shown, doubled, limit) {
+    return shown.map((out, i) => {
+      const n = input[i] * (doubled ? 2 : 1);
+      if (out === n) return n;
+      const end = Math.ceil(n * 2 ** Math.ceil(Math.log2(out / n)));
+      return Math.min(limit, out < n ? Math.min(n - 1, end) : end);
+    });
   }
 
   // The video's colours as the browser decodes them: the luma weights and the code range of
@@ -239,7 +265,7 @@ globalThis.LuxAcrisLogic = (() => {
       .map(v => String(v ?? '')).join('|');
   }
 
-  return {STAGES, OUTPUT, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted,
+  return {STAGES, OUTPUT, rescale, timeSize, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
     transformed, slowText, verdictText, gateKey};
 })();
