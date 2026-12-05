@@ -120,9 +120,11 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 ## What never gets drawn over
 
 The content script (`processing/content.js`) selects a video with at least 2304 square CSS pixels
-of picture visible inside the viewport and its clipping ancestors. Hidden and fully transparent
-videos are excluded. Playing videos take priority. Of equally eligible players the current one
-keeps its session. When a new session is needed, the largest visible picture starts it. Cross-origin
+of picture visible. The browser supplies each video's current intersection with the viewport and
+the containers that clip it. The script counts the fitted picture inside that intersection and
+excludes hidden and fully transparent videos. The largest visible picture gets the session.
+At a scroll tie the current video keeps it if one CSS pixel of movement on the clipped edges
+can bring the two areas to equality. Pausing and resuming have no effect on selection. Cross-origin
 iframes get their own copy of the script (`allFrames`), which reads its own site's settings
 (`location.origin`); the popup selects its initial site as described in "The popup's site".
 A page back from the back/forward cache reads its site's settings and the gates again before it draws
@@ -150,10 +152,11 @@ in the popup, as long as they hold:
 | The browser's own controls | `video.controls` | Off · the browser's own video controls would be covered |
 | The browser's own subtitles | a text track with `mode === 'showing'` | Off · the browser's subtitles would be covered |
 | A turned, mirrored or skewed video | a transform of the video or a container that turns, skews or reflects the picture | Off · the site turns, skews or mirrors the video |
+| The video sits at its own depth in a 3D container | the video's depth differs from its sibling canvas | Off · the video and the overlay are at different depths |
 | Picture-in-picture | `document.pictureInPictureElement === video` | Off · the video plays in picture-in-picture |
 
-A transform on an ancestor applies to the canvas too (it sits next to the video), so it needs no
-case. A video that becomes protected after it started is hidden at its next frame. With no
+A shared transform may move the picture in depth while keeping its plane upright. Positive
+axis scales, zoom and these shared depth moves preserve coverage. A video that becomes protected after it started is hidden at its next frame. With no
 stage chosen nothing is drawn either.
 
 Each stage is made inside WebGPU error scopes (out of memory, then validation): a stage that
@@ -189,7 +192,7 @@ stages reaching the visible canvas. While comparing, an otherwise active stage r
 A new source, coded frame size or site setting hides the canvas until its chain is ready.
 A layout change keeps the running chain drawing while its replacement is measured and prepared.
 When the new layout leaves the active scaler’s supported range, it keeps its last supported
-raster until the replacement takes over. The original video shows when there is no drawable chain.
+raster and samples it smoothly at the new size until the replacement takes over. The original video shows when there is no drawable chain.
 
 Frames come from `requestVideoFrameCallback`; pause, seek and resize draw through
 `requestAnimationFrame`. Each draw imports the current frame (`importExternalTexture`, no copy
@@ -214,7 +217,7 @@ With a plane stage chosen:
    (bilinear) and the doubled luma replaces that enlargement's luma.
 4. **Rescale** enlarges or shrinks the packed picture, or the decoded frame when no plane stage ran,
    to the size of the whole fitted video in device pixels. Cropping to the visible part follows scaling.
-5. **Present**: the visible crop of a scaled frame uses whole texels. Other frames use bilinear sampling. This pass
+5. **Present**: the visible crop uses whole texels when the scaler raster matches the fitted device grid. Other frames use bilinear sampling. This pass
    applies the levels (brightness, contrast, saturation, range expansion) in Y′CbCr.
 6. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
    levels and the scaling, at the canvas's size in device pixels. The present pass then draws into
@@ -325,16 +328,17 @@ the whole fitted picture. The crop and both raster sizes come from the fitted ex
 the video changes only its screen origin. The canvas has the visible device-pixel dimensions
 and the CSS dimensions that cover the video inside its container, including positive scale or zoom.
 The browser’s compositor handles pinch zoom and any remaining fractional CSS placement with its
-usual sampling. A turned, skewed or mirrored video or ancestor shows the original video with
-the transform reason. An unresolved picture position reports “Off · the picture position cannot be matched”.
+usual sampling. At layout 1:1 during a pinch the Rescale row reads “On · Browser scaling”. A turned, skewed or mirrored video or ancestor shows the original video with
+the transform reason. A collapsed box reports “Off” until selection drops it. An unresolved picture position reports “Off · the picture position cannot be matched”.
 
 Before a stage runs, the content script times the chain on a synthetic frame at the video's
 size (`LuxAcrisChain.time`: 4 warm-up frames, then the median of 24, by timestamp queries
 when the device has them, else submit-to-done wall time). The gate times each stage with the earlier stages that fit. Rescale times the complete
 Double chain before trying Upscale from the source. The key records the adapter, browser version,
 source dimensions, stages and presets. Double, Sharpen and either scaler include the visible
-target dimensions. Scalers also include the whole fitted dimensions. The gate can time a larger
-target up to the screen dimensions. A passing reading covers sizes no larger on any axis,
+target dimensions. Scalers also include the whole fitted dimensions. Chains containing Downscale
+are timed at the drawn dimensions and reuse a reading only for those dimensions. For the other
+chains the gate can time a larger target up to the screen dimensions. A passing reading covers sizes no larger on any axis,
 and a slow reading covers sizes no smaller on any axis, at the current frame interval. A larger
 target that fails or is too slow cannot disable a smaller picture. An uncovered layout gets
 its own reading, and a failure applies only to its measured size. An entry is `{ms, at}` or, for a chain that could not be made

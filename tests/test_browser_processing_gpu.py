@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""Picture processing in the browser on the real GPU: headless Chrome with a throw-away profile,
+"""Picture processing in the browser on the real GPU: headless Chrome and Edge with throw-away profiles,
 the extension's processing scripts on a local test page (tests/data/browser/processing.html), and
 synthetic clips served from 127.0.0.1 (docs/dev/browser-processing.md).
 
@@ -17,7 +17,6 @@ import golden_frames as gf
 import headless_browser as hb
 
 pytestmark = [pytest.mark.integration,
-              pytest.mark.skipif(not hb.executable('chrome'), reason='Chrome is not installed'),
               pytest.mark.skipif(not hb.ffmpeg(), reason='needs FFmpeg for the test clips')]
 W, H = 640, 360
 
@@ -32,11 +31,14 @@ def clips(tmp_path_factory):
     return folder, sdr, pq
 
 
-@pytest.fixture(scope='module')
-def browser(clips):
+@pytest.fixture(scope='module', params=['chrome', 'edge'])
+def browser(clips, request, tmp_path_factory):
+    if not hb.executable(request.param):
+        pytest.skip(f'{request.param} is not installed')
     folder = clips[0]
     routes = {'/': hb.ROOT / 'tests' / 'data' / 'browser', '/ext/': hb.ROOT / 'edge-extension', '/media/': folder}
-    with hb.Server(routes) as site, hb.Server({'/media/': folder}) as other, hb.Browser('chrome') as b:
+    with hb.Server(routes) as site, hb.Server({'/media/': folder}) as other, hb.Browser(
+            request.param, scratch=tmp_path_factory.mktemp(request.param)) as b:
         yield b, site, other
 
 
@@ -610,7 +612,8 @@ def test_rescale_draws_at_the_selected_size(browser, box, expected):
 @pytest.mark.parametrize(('factor', 'stages'), [(1.25, ['upscale']), (1.5, ['double','downscale'])])
 def test_rescale_copies_the_visible_pixels_of_a_fractionally_placed_picture(browser, tmp_path, factor, stages):
     flags = (*hb.GPU_FLAGS, f'--force-device-scale-factor={factor}', '--window-size=1280,800')
-    with hb.Browser('chrome', flags=flags, scratch=tmp_path) as scaled, open_page(
+    name = 'edge' if browser[0].path == hb.executable('edge') else 'chrome'
+    with hb.Browser(name, flags=flags, scratch=tmp_path) as scaled, open_page(
             (scaled, *browser[1:]), {'on': True, 'double': 'on'}, box='768x432') as page:
         assert page.evaluate('devicePixelRatio') == factor
         page.evaluate('v.pause()')
@@ -638,22 +641,32 @@ def test_rescale_copies_the_visible_pixels_of_a_fractionally_placed_picture(brow
         assert capture(0, 432, width=704) == capture(0, 432, start=250 + round(64 * factor))
 
 
-def test_processing_keeps_the_visible_playing_video(browser):
-    with open_page(browser, {'on': True, 'brightness': 1}) as page:
+def test_largest_visible_picture_keeps_processing_through_pause_and_play(browser):
+    with open_page(browser, {'on': True, 'brightness': 1}, box='960x540') as page:
+        page.call('Emulation.setDeviceMetricsOverride', width=1400, height=800, deviceScaleFactor=1, mobile=False)
         wait(page, lambda r: r['video'] and r['video']['frames'])
-        page.evaluate("window.other = v.cloneNode(); other.removeAttribute('id'); other.muted=true;"
-                      "other.style.position='fixed';other.style.left='3000px';document.body.append(other);other.play()")
-        for style in ('left:3000px', 'top:3000px', 'visibility:hidden', 'opacity:0',
-                      'left:calc(100vw - 20px)'):
-            page.evaluate(f"other.style.cssText = 'position:fixed;top:0;left:0;width:980px;height:660px;{style}';"
+        page.evaluate("""v.pause();window.other=v.cloneNode();other.id='other';other.muted=true;
+            other.style.cssText='position:fixed;left:1000px;top:0;width:170px;height:96px';
+            document.body.append(other);other.play()""")
+        owner = "document.querySelector('.luxacris-processing')?.previousElementSibling"
+        for action in ('v.play()', 'v.pause()', 'v.play()'):
+            page.evaluate(action)
+            page.evaluate("""new Promise(resolve => {
+                v.dispatchEvent(new Event('loadedmetadata'));
+                const observer = new IntersectionObserver(() => {
+                    observer.disconnect();requestAnimationFrame(resolve);
+                });
+                observer.observe(v);
+            })""")
+            assert page.evaluate(f'{owner} === v')
+        page.evaluate("other.style.cssText='position:fixed;left:0;top:0;width:1000px;height:600px'")
+        page.wait(f'{owner} === other')
+        for css in ('left:3000px', 'top:3000px', 'visibility:hidden', 'opacity:0', 'left:calc(100vw - 7px)'):
+            page.evaluate(f"other.style.cssText+=';{css}';other.dispatchEvent(new Event('play'))")
+            page.wait(f'{owner} === v')
+            page.evaluate("other.style.cssText='position:fixed;left:0;top:0;width:1000px;height:600px';"
                           "other.dispatchEvent(new Event('play'))")
-            assert page.evaluate("v.nextElementSibling?.className === 'luxacris-processing'")
-            assert report(page)['video']['running'] == ['levels']
-        page.evaluate("other.style.cssText = 'position:fixed;top:0;left:0;width:980px;height:660px';"
-                      "other.dispatchEvent(new Event('play'))")
-        assert page.evaluate("v.nextElementSibling?.className === 'luxacris-processing'")
-        page.evaluate("v.pause();other.dispatchEvent(new Event('play'))")
-        page.wait("other.nextElementSibling?.className === 'luxacris-processing'")
+            page.wait(f'{owner} === other')
 
 
 @pytest.mark.parametrize('transform', ['transform:scale(1.25)', 'transform:scale(1.25,1.5)', 'zoom:1.25'])
@@ -685,6 +698,7 @@ def test_processing_follows_the_visible_carousel_slide_across_a_scroll_tie(brows
         # Two playing pictures on either side of an exact half-width intersection.
         for x in (201,199,201):
             page.evaluate(f"other.style.left='{x}px';v.style.left='{x-400}px';v.dispatchEvent(new Event('play'))")
+            page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
             assert page.evaluate("other.nextElementSibling?.className === 'luxacris-processing'")
         page.evaluate("other.style.left='401px';v.style.left='0';v.dispatchEvent(new Event('play'))")
         page.wait("v.nextElementSibling?.className === 'luxacris-processing'")
@@ -698,3 +712,79 @@ def test_an_unmatched_picture_position_recovers_when_the_site_moves_it_back(brow
         assert report(page)['video']['running'] == []
         page.evaluate("v.style.objectPosition='right center'")
         wait(page, lambda r: r['video']['running'] == ['upscale'])
+
+
+@pytest.mark.parametrize('sizing', ['content-box', 'border-box'])
+def test_scaled_padding_keeps_the_canvas_inside_the_picture(browser, sizing):
+    with open_page(browser, {'on': True, 'brightness': 1}) as page:
+        page.evaluate(f"box.style.cssText+=';transform:scale(1.25);transform-origin:0 0';"
+                      f"v.style.cssText='width:640px;height:360px;box-sizing:{sizing};"
+                      "padding:10px;border:6px solid black;object-fit:fill'")
+        size = (800,450) if sizing == 'content-box' else (760,410)
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['levels'])
+        page.wait(f"v.nextElementSibling.width === {size[0]}")
+        assert page.evaluate("(() => {const r=v.nextElementSibling.getBoundingClientRect();"
+                             "return [r.x,r.y,r.width,r.height]})()") == [20,20,*size]
+
+
+def test_fixed_player_and_canvas_escape_the_article_clip(browser):
+    with open_page(browser, {'on': True, 'brightness': 15}) as page:
+        wait(page, lambda r: r['video'] and r['video']['frames'])
+        page.evaluate("""v.pause();box.style.cssText='position:relative;overflow:hidden;width:20px;height:20px';
+          v.style.cssText='position:fixed;left:40px;top:30px;width:400px;height:225px';
+          v.dispatchEvent(new Event('play'))""")
+        page.wait("v.nextElementSibling?.width === 400 && v.nextElementSibling.style.visibility === 'visible'")
+        page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        patch = {'x':80,'y':60,'width':50,'height':40}
+        drawn = picture(page.screenshot(patch))
+        page.evaluate('LuxAcrisProcessing.setCompare(true)')
+        original = picture(page.screenshot(patch))
+        assert sum(drawn.values()) > sum(original.values())
+
+
+@pytest.mark.parametrize('own', ["v.style.translate='0px 0px 100px'", "v.style.transform='translateZ(100px)'"])
+def test_shared_depth_and_the_videos_own_depth(browser, own):
+    with open_page(browser, {'on': True, 'brightness': 12}) as page:
+        wait(page, lambda r: r['video'] and r['video']['frames'])
+        page.evaluate("v.pause();box.style.transform='perspective(1px) translateZ(0)';"
+                      "v.dispatchEvent(new Event('resize'))")
+        page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        assert report(page)['video']['running'] == ['levels']
+        patch = {'x':75,'y':75,'width':40,'height':40}
+        drawn = picture(page.screenshot(patch))
+        page.evaluate("box.style.cssText+=';transform:none;perspective:500px;transform-style:preserve-3d';"
+                      + own + ";v.dispatchEvent(new Event('resize'))")
+        off = wait(page, lambda r: r['video']['status'] == 'Off · the video and the overlay are at different depths')
+        assert off['video']['running'] == []
+        assert picture(page.screenshot(patch)) != drawn
+
+
+def test_resize_presents_a_smooth_picture_while_the_new_scaler_is_timed(browser):
+    with open_page(browser, {'on': True, 'double': 'on'}, box='960x540') as page:
+        page.call('Emulation.setDeviceMetricsOverride', width=1100, height=600, deviceScaleFactor=1, mobile=False)
+        page.evaluate('v.pause()')
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['upscale'])
+        page.evaluate("""const time = LuxAcrisChain.time;
+          LuxAcrisChain.time = async (...args) => {await new Promise(r=>window.releaseTiming=r);return time(...args)};
+          box.style.width='512px';box.style.height='288px'""")
+        page.wait("!!window.releaseTiming && v.nextElementSibling.width===512")
+        assert report(page)['video']['running'] == ['upscale']
+        crop = {'x':0, 'y':0, 'width':512, 'height':288}
+        shown = picture(page.screenshot(crop))
+        # Sample the same paused raster with each reference filter, through the same canvas and compositor.
+        page.evaluate("""const bind = GPUDevice.prototype.createBindGroup;
+          GPUDevice.prototype.createBindGroup = function(desc) {
+            const entries = desc.entries.map(e => e.resource instanceof GPUSampler
+              ? {...e, resource:this.createSampler({minFilter:window.filter,magFilter:window.filter})} : e);
+            return bind.call(this, {...desc, entries});
+          }""")
+        errors = []
+        for mode in ('linear', 'nearest'):
+            before = report(page)['video']['frames']
+            page.evaluate(f"window.filter='{mode}';v.dispatchEvent(new Event('resize'))")
+            wait(page, lambda r: r['video']['frames'] > before)
+            pixels = picture(page.screenshot(crop))
+            errors.append(sum(abs(value - pixels[p]) for p, value in shown.items()) / len(shown))
+        assert errors[0] < errors[1], errors
+        page.evaluate('GPUDevice.prototype.createBindGroup=bind;LuxAcrisChain.time=time;releaseTiming()')
+        wait(page, lambda r: r['video']['running'] == ['downscale'])

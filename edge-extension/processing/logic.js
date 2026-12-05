@@ -40,6 +40,7 @@ globalThis.LuxAcrisLogic = (() => {
     'not-translated': 'Off · not available in the browser in this version',
     'double-too-large': 'Off · this video is too large for Double on this GPU',
     'same-size': 'On · Not needed (1:1)',
+    empty: 'Off',
     'no-size': 'Off · the picture position cannot be matched',
     'scale-limit': 'Off · this picture is too large for this GPU',
     'not-loaded': 'Off · could not be loaded; reload the page to try again',
@@ -48,6 +49,7 @@ globalThis.LuxAcrisLogic = (() => {
     untimed: 'Off · could not be timed on this GPU',
     controls: "Off · the browser's own video controls would be covered",
     captions: "Off · the browser's subtitles would be covered",
+    depth: 'Off · the video and the overlay are at different depths',
     transformed: 'Off · the site turns, skews or mirrors the video',
     pip: 'Off · the video plays in picture-in-picture',
     unsupported: 'Off · this video format is not processed',
@@ -246,21 +248,26 @@ globalThis.LuxAcrisLogic = (() => {
     return error?.constructor?.name === 'GPUOutOfMemoryError' || /out of memory/i.test(error?.message || '')
       ? 'gpu-memory' : 'gpu-error';
   }
-  // Whether the element's own CSS transform turns, mirrors or skews its picture (a canvas next to
-  // it would not match); moving and enlarging are followed through its box.
-  function transformed(style) {
-    const t = style?.transform;
+  // The canvas shares its ancestors' transforms but stays in its own plane beside the video.
+  function transformReason(style, separateDepth = false) {
+    const t = style.transform;
+    let depth = Number.parseFloat(style.translate?.split(/\s+/)[2]) || 0;
     if (t && t !== 'none') {
-      const m = /^matrix\(([^)]*)\)$/.exec(t);
-      if (!m) return true;
-      const [a, b, c, d] = m[1].split(',').map(Number);
-      if (Math.abs(b) > 1e-6 || Math.abs(c) > 1e-6 || !(a > 0) || !(d > 0)) return true;
+      const match = /^matrix(3d)?\(([^)]*)\)$/.exec(t);
+      if (!match) return 'transformed';
+      const m = match[2].split(',').map(Number);
+      if (match[1]) {
+        if (!(m[0] > 0 && m[5] > 0 && m[15] > 0) || [1, 2, 3, 4, 6, 7].some(i => Math.abs(m[i]) > 1e-6))
+          return 'transformed';
+        depth += m[14] / m[15];
+      } else if (!(m[0] > 0 && m[3] > 0) || Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6) return 'transformed';
     }
-    const rotate = style?.rotate;
-    if (rotate && rotate !== 'none' && Number.parseFloat(rotate) !== 0) return true;
-    const scale = style?.scale;
-    if (scale && scale !== 'none' && scale.trim().split(/\s+/).some(v => !(Number.parseFloat(v) > 0))) return true;
-    return false;
+    const rotate = style.rotate;
+    if (rotate && rotate !== 'none' && Number.parseFloat(rotate.split(/\s+/).at(-1)) !== 0) return 'transformed';
+    const scale = style.scale;
+    if (scale && scale !== 'none' && scale.trim().split(/\s+/).slice(0, 2).some(v => !(Number.parseFloat(v) > 0)))
+      return 'transformed';
+    return separateDepth && depth !== 0 ? 'depth' : null;
   }
   function slowText(ms) {
     return `Off · too slow on this GPU (${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms per frame)`;
@@ -281,5 +288,5 @@ globalThis.LuxAcrisLogic = (() => {
 
   return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
-    transformed, slowText, verdictText, gateKey};
+    transformReason, slowText, verdictText, gateKey};
 })();

@@ -159,13 +159,9 @@
   function targetSize(list, info, screenSized = false) {
     const scaler = list.find(scales);
     if (!scaler && !list.includes('double') && !list.some(s => L.OUTPUT.includes(s))) return [];
-    if (!screenSized) return scaler ? [...info.visible, ...info.shown] : info.visible;
+    if (!screenSized || scaler === 'downscale') return scaler ? [...info.visible, ...info.shown] : info.visible;
     const screenSize = [screen.width, screen.height].map(n => Math.min(limit(), Math.round(n * devicePixelRatio)));
-    const full = info.shown.map((n, i) => {
-      let upper = screenSize[i];
-      if (scaler === 'downscale') upper = Math.min(upper, sourceSize(info)[i] * (list.includes('double') ? 2 : 1) - 1);
-      return Math.max(n, upper);
-    });
+    const full = info.shown.map((n, i) => Math.max(n, screenSize[i]));
     const visible = info.visible.map((n, i) => Math.max(n, Math.min(full[i], screenSize[i])));
     return scaler ? [...visible, ...full] : visible;
   }
@@ -176,7 +172,7 @@
   function reading(list, info, ms) {
     const size = targetSize(list, info), key = timingKey(list, info, size), now = Date.now();
     const exact = L.gateEntry(gates[key], now, ms);
-    if (exact !== undefined || !size.length) return exact;
+    if (exact !== undefined || !size.length || list.includes('downscale')) return exact;
     const prefix = timingKey(list, info, []) + '@';
     for (const [other, entry] of Object.entries(gates)) {
       if (!other.startsWith(prefix)) continue;
@@ -189,8 +185,7 @@
     }
   }
 
-  function fittedPicture(v, style) {
-    const r = v.getBoundingClientRect();
+  function fittedPicture(v, style, r = v.getBoundingClientRect()) {
     const box = L.contentBox({left: 0, top: 0, width: r.width, height: r.height}, style);
     // Computed width and height are local CSS lengths. The viewport rectangle includes zoom and scale.
     const borderBox = style.boxSizing === 'border-box';
@@ -266,8 +261,8 @@
       this.chainKey = null;
     }
     // Where the page shows the picture (L.fit: the whole picture and its visible part), or null.
-    geometry(style) {
-      return L.pictureGrid(fittedPicture(this.video, style), devicePixelRatio || 1);
+    geometry(style, bounds) {
+      return L.pictureGrid(fittedPicture(this.video, style, bounds), devicePixelRatio || 1);
     }
     // Reads the video again (a new source, coded size, colour space or setting): nothing is drawn
     // until the chain for what it found exists.
@@ -446,8 +441,11 @@
       if (document.pictureInPictureElement === v) return 'pip';
       if (v.controls) return 'controls';
       if (Array.from(v.textTracks || []).some(t => t.mode === 'showing')) return 'captions';
-      for (let el = v; el; el = el.parentElement)
-        if (L.transformed(el === v ? style : getComputedStyle(el))) return 'transformed';
+      for (let el = v; el; el = el.parentElement) {
+        const separate = el === v && v.parentElement && getComputedStyle(v.parentElement).transformStyle === 'preserve-3d';
+        const reason = L.transformReason(el === v ? style : getComputedStyle(el), separate);
+        if (reason) return reason;
+      }
       return null;
     }
     place(geometry, style) {
@@ -472,6 +470,7 @@
       if (v.nextSibling !== this.canvas) v.after(this.canvas);
       const [pw, ph] = geometry.size, dpr = devicePixelRatio || 1;
       const c = this.canvas, s = c.style;
+      s.position = style.position === 'fixed' ? 'fixed' : 'absolute';
       s.zIndex = style.zIndex === 'auto' ? '' : style.zIndex;
       const width = pw / dpr, height = ph / dpr;
       const now = c.getBoundingClientRect();
@@ -490,8 +489,9 @@
       if (this.reason || !this.ready || !gpu?.device || this.video.readyState < 2) return;
       const style = getComputedStyle(this.video);
       this.reasonShown = this.covered(style);
-      const geometry = this.geometry(style);
-      this.reasonShown ||= !geometry ? 'no-size' : geometry.size.some(n => n > limit()) ? 'scale-limit' : null;
+      const bounds = this.video.getBoundingClientRect();
+      const geometry = this.geometry(style, bounds);
+      this.reasonShown ||= !bounds.width || !bounds.height ? 'empty' : !geometry ? 'no-size' : geometry.size.some(n => n > limit()) ? 'scale-limit' : null;
       if (String(geometry?.fullSize) !== String(this.info.shown) || String(geometry?.size) !== String(this.info.visible)) {
         this.info = {...this.info, shown: geometry?.fullSize, visible: geometry?.size};
         this.request();
@@ -506,7 +506,7 @@
       // Keep presenting fresh frames at its last supported raster until the new chain is ready.
       const scaler = this.running.find(scales), doubled = this.running.includes('double');
       const previous = this.applied !== this.info && scaler && (direction(this.info, doubled) !== scaler || scaleReason(this.info, doubled));
-      const view = previous ? {...geometry, fullSize: this.applied.shown} : geometry;
+      const view = previous ? {...geometry, rasterSize: this.applied.shown} : geometry;
       if (!this.place(geometry, style)) return;
       if (compare) return;
       // The draw has its own error scopes, so an error it makes is never counted against a build
@@ -568,7 +568,7 @@
           if (dir === 'stretched') notes.unshift('stretched one way');
           chain.push(this.running.length ? 'Bilinear' : 'Browser scaling');
         }
-        let state = chain.length ? 'On · ' + chain.join(' → ') : dir === 'same-size' ? L.OFF[dir] : 'On';
+        let state = chain.length ? 'On · ' + chain.join(' → ') : dir === 'same-size' ? (globalThis.visualViewport?.scale > 1 ? 'On · Browser scaling' : L.OFF[dir]) : 'On';
         if (notes.length) state += ' (' + notes.join('; ') + ')';
         if (this.building && Object.keys(names).some(s => this.verdicts[s]?.state === 'measuring')) state = 'Timing this GPU…';
         stages.double = reason ? L.OFF[reason] : compare && chain.length ? 'Held while Compare original is on' : state;
@@ -583,48 +583,44 @@
     }
   }
 
-  function visibleArea(video) {
-    if (!video.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return 0;
-    const r = video.getBoundingClientRect(), fit = fittedPicture(video, getComputedStyle(video))?.visible;
-    let left = Math.max(0, fit?.x ?? r.left), top = Math.max(0, fit?.y ?? r.top);
-    let right = Math.min(innerWidth, fit ? fit.x + fit.width : r.right);
-    let bottom = Math.min(innerHeight, fit ? fit.y + fit.height : r.bottom);
-    for (let el = video.parentElement; el; el = el.parentElement) {
-      const style = getComputedStyle(el);
-      const clips = axis => style[axis] && style[axis] !== 'visible';
-      if (!clips('overflowX') && !clips('overflowY')) continue;
-      const bounds = el.getBoundingClientRect();
-      if (clips('overflowX')) {
-        const scale = el.offsetWidth ? bounds.width / el.offsetWidth : 1;
-        const x = bounds.left + el.clientLeft * scale;
-        left = Math.max(left, x);
-        right = Math.min(right, x + el.clientWidth * scale);
-      }
-      if (clips('overflowY')) {
-        const scale = el.offsetHeight ? bounds.height / el.offsetHeight : 1;
-        const y = bounds.top + el.clientTop * scale;
-        top = Math.max(top, y);
-        bottom = Math.min(bottom, y + el.clientHeight * scale);
-      }
+  function mainVideo(entries) {
+    let best = null, owner = null;
+    for (const {target: video, boundingClientRect: r, intersectionRect: clip} of entries) {
+      if (!video.isConnected || !video.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
+      const fit = fittedPicture(video, getComputedStyle(video), r)?.visible;
+      const x = fit?.x ?? r.left, y = fit?.y ?? r.top;
+      const w = fit?.width ?? r.width, h = fit?.height ?? r.height;
+      const width = Math.max(0, Math.min(clip.right, x + w) - Math.max(clip.left, x));
+      const height = Math.max(0, Math.min(clip.bottom, y + h) - Math.max(clip.top, y));
+      const area = width * height;
+      if (area < 64 * 36) continue;
+      // Either clipped edge can move one CSS pixel across an equal-area scroll position.
+      const dx = width < w ? 1 : 0, dy = height < h ? 1 : 0;
+      const candidate = {video, area, low: Math.max(0, width - dx) * Math.max(0, height - dy),
+        high: Math.min(w, width + dx) * Math.min(h, height + dy)};
+      if (!best || area > best.area) best = candidate;
+      if (video === session?.video) owner = candidate;
     }
-    return Math.max(0, right - left) * Math.max(0, bottom - top);
+    return owner && owner.high >= best.low ? owner.video : best?.video;
   }
-  function mainVideo() {
-    let best = null, area = 0, rank = -1;
-    for (const v of document.querySelectorAll('video')) {
-      const a = visibleArea(v);
-      if (a < 64 * 36) continue;
-      const priority = (v.paused || v.ended ? 0 : 2) + (v === session?.video ? 1 : 0);
-      if (priority > rank || priority === rank && a > area) {
-        best = v; rank = priority; area = a;
-      }
-    }
-    return best;
-  }
+  let selection = null;
   function refresh() {
     if (stopped) return;
     if (orphaned()) return shutdown();
-    const v = settings.on ? mainVideo() : null;
+    if (!settings.on) return selectVideo(null);
+    if (selection) return;
+    const videos = document.querySelectorAll('video');
+    if (!videos.length) return selectVideo(null);
+    // Initial entries give all candidates' current intersections in the same layout snapshot.
+    selection = new IntersectionObserver((entries, observer) => {
+      observer.disconnect();
+      if (selection !== observer) return;
+      selection = null;
+      if (settings.on && !stopped) selectVideo(mainVideo(entries));
+    });
+    for (const video of videos) selection.observe(video);
+  }
+  function selectVideo(v) {
     if (session && session.video !== v) { session.stop(); session = null; }
     if (v && !session) { session = new Session(v); session.start(); }
     else session?.schedule();
@@ -633,6 +629,8 @@
   function shutdown() {
     compare = false;
     stopped = true;
+    selection?.disconnect();
+    selection = null;
     clearInterval(scan);
     session?.stop();
     session = null;

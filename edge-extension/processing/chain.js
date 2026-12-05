@@ -356,7 +356,7 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
       }
       const [tw, th] = view.size || [ow, oh];
       if (scaler) {
-        const [width, height] = view.fullSize || [tw, th];
+        const [width, height] = view.rasterSize || view.fullSize || [tw, th];
         const pass = encoder.beginComputePass(writes(false));
         presentSource = scaler.encode(pass, presentSource, presentKind, ow, oh, width, height);
         pass.end();
@@ -368,7 +368,7 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
         storeOp: 'store', clearValue: {r: 0, g: 0, b: 0, a: 1}}], ...writes(!pics)});
       rp.setPipeline(pr.pipeline);
       rp.setBindGroup(0, device.createBindGroup({layout: pr.layout, entries: [
-        {binding: 0, resource: presentSource}, {binding: 1, resource: scaler ? prog.pixelSampler : prog.sampler},
+        {binding: 0, resource: presentSource}, {binding: 1, resource: scaler && !view.rasterSize ? prog.pixelSampler : prog.sampler},
         {binding: 2, resource: {buffer: present}}]}));
       rp.draw(3);
       rp.end();
