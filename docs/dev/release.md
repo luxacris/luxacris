@@ -51,7 +51,8 @@ record says which it was (`release.json`, `signed`).
    .\.venv\Scripts\python.exe scripts/build_release.py
    ```
 
-   It builds the installer (`scripts/build_installer.py`), then the other files, into
+   For a Firefox package, complete [Firefox signing](#firefox-signing) at this commit first.
+   It verifies the Firefox file when supplied, builds the installer with the selected Firefox version, and writes the release into
    `dist/release/<v>/` ([below](#the-release-files)). `--installer reuse` takes the installer `dist/`
    already holds, when the last build made it from this commit; `--installer none` makes everything else
    (the release is then not complete). A draft or a build without the installer says it is not a release:
@@ -106,10 +107,55 @@ record says which it was (`release.json`, `signed`).
    `RELEASE-NOTES.md`, neither a draft nor a pre-release (the players pass over both). The files: the
    installer, the extension zip, the shader pack, the source zip, the mpv build (`LuxAcris-mpv-<build>.zip`),
    its corresponding source (`LuxAcris-mpv-<build>-Source.zip`), the corresponding source of Qt, PySide6 and the
-   PyInstaller bootloader (`LuxAcris-Qt-PyInstaller-Source-<v>.zip`), their seven `.sha256` files and
+   PyInstaller bootloader (`LuxAcris-Qt-PyInstaller-Source-<v>.zip`), the Firefox XPI and update manifest
+   when present, each file’s `.sha256` and
    `SHA256SUMS`. The shader pack's source offer points to this release's source zip, the installer's to the
    source zip and the two source archives, and the mpv build's to the source zip and its own source archive:
    publish them together.
+
+## Firefox signing
+
+1. Prepare the first upload with the **next player release**. At the clean commit that dates its
+   CHANGELOG entry, run `python scripts/build_firefox_extension.py --submission`. The app and extension
+   versions must match. A release tag, if present, must point to this commit. Mozilla accepts each add-on
+   version only once, even if you delete the upload. The command checks the manifest, referenced files
+   and package size, and runs an installed `web-ext lint --self-hosted` when available.
+   [Version numbers](https://blog.mozilla.org/addons/2016/03/09/amo-updates-on-version-number-re-use/) ·
+   [Package format](https://extensionworkshop.com/documentation/publish/package-your-extension/)
+2. Sign in to the Add-ons Developer Hub with a Mozilla account that has two-step authentication.
+   Choose **Submit Your First Add-on** or **Submit a New Add-on**, then **On your own**.
+   For subsequent versions, open the existing add-on and submit a new version there.
+   Upload `build/firefox-submission/firefox-extension.xpi`. Choose desktop Firefox as the compatible
+   platform. Fix validation errors and read the warnings.
+   [Developer Hub](https://addons.mozilla.org/developers/) ·
+   [Two-step authentication](https://blog.mozilla.org/addons/2021/03/11/two-factor-authentication-required-for-extension-developers/) ·
+   [Self-distribution form](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/#self-distribution)
+3. Answer **Yes** to the source-code question. The build generates the Firefox manifest from the shared
+   extension. Attach `build/firefox-submission/firefox-extension-source.zip`. Its README gives the
+   rebuild command. In-page picture processing is off in Firefox and its scripts are omitted.
+   [Source requirements](https://extensionworkshop.com/documentation/publish/source-code-submission/)
+4. Provide testing instructions for the Windows desktop player. Give Mozilla access to the matching
+   installer, explain how to select the Firefox connection and set up yt-dlp, and give a public YouTube
+   video to open with the switch beside the gear while signed out. Describe the optional sign-in in an
+   ordinary window, the Firefox consent prompt and how to turn sign-in off. Mozilla asks for test
+   credentials for features that require an account. Supply a dedicated test account through Mozilla’s
+   submission channel. Keep personal credentials out of the archives.
+   [Mozilla’s testing requirements](https://extensionworkshop.com/documentation/publish/add-on-policies/#3-submission-guidelines)
+5. After the signing email, open **My Add-ons**, choose **View All** and open the submitted version.
+   Use **Save Link As** on the signed file and save it as `dist/firefox-signed/LuxAcris-Firefox-<version>.xpi`.
+   The release command uses desktop Firefox and Python’s `websockets` package to check its signature,
+   ID and version and compares its contents with the release commit. If the contents differ, recover
+   the matching signed file or prepare a higher version at a new release commit and submit again.
+   [Getting the signed file](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/#self-distribution)
+6. Stage the signed XPI, `firefox-updates.json` and their checksums in the same draft GitHub Release
+   before publishing it. Keep the versioned XPI available. After publishing, copy `firefox.releases`
+   from the completed `release.json` into `installer/firefox-releases.json` and commit it before preparing
+   the next release. Each entry records the signed version, its SHA-256 and its player protocol.
+   Later releases publish the feed even without a new XPI. It keeps pointing at the last published
+   signed file. Browser setup and the notes name the newest add-on that speaks this player’s protocol.
+   Firefox checks `https://github.com/luxacris/luxacris/releases/latest/download/firefox-updates.json`
+   for updates to `browser@luxacris.com`.
+   [Self-distributed updates](https://extensionworkshop.com/documentation/manage/updating-your-extension/)
 
 ## Known opt-ins
 
@@ -164,6 +210,8 @@ that holds it ([step 3](#the-checklist)).
 |---|---|---|
 | `LuxAcris-Setup-<v>-x64.exe` | the installer, from `scripts/build_installer.py` | yes |
 | `LuxAcris-Extension-<v>.zip` | the extension of the commit for **Load unpacked**: `extension/`, with the licence texts its files name inside it (`LICENSES/`, `NOTICE`), and `README.txt` (`installer/extension-readme.txt`) | yes |
+| `LuxAcris-Firefox-<version>.xpi` | exact signed add-on returned by Mozilla | when supplied |
+| `firefox-updates.json` | Firefox update manifest naming the signed XPI and its SHA-256 | from the first signed add-on onward |
 | `LuxAcris-Shader-Pack-<v>.zip` | the shader pack ([INSTALLER.md: Shader pack](../../INSTALLER.md#shader-pack)) | yes |
 | `LuxAcris-Source-<v>.zip` | the commit's files, byte for byte the bundle's `Source/LuxAcris-source.zip`, which the installer is compiled from in the same build (the build stops when they differ; the copy inside the installer is not unpacked to compare) | yes |
 | `LuxAcris-mpv-<build>.zip` | the player's mpv build the installer ships (`.tools\mpv-patched`, build `MPV_RELEASE`), packed as `scripts/mpv_update.py pack` packs it (no file times: the same build and version, the same bytes); `scripts/bootstrap.py` installs it in a checkout of `<v>`; refused unless it is that build with the files `installer/mpv-patches/SHA256SUMS` lists; with its own written offer, `SOURCE-OFFER.txt` ([third-party.md](third-party.md#source-offer)) | yes |

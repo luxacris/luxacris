@@ -35,7 +35,7 @@ QA = ROOT / '.cache/installer-qa'
 TARGET = QA / 'Installed Lux Acris – test'
 ORIGIN = 'chrome-extension://hngamgidfblpfhbdfbmfajahnjcmamhf/'
 KEYS = [rf'Software\{vendor}\NativeMessagingHosts\com.luxacris.player'
-        for vendor in (r'Microsoft\Edge', r'Google\Chrome')]
+        for vendor in (r'Microsoft\Edge', r'Google\Chrome', 'Mozilla')]
 PROGID = 'LuxAcris.LocalPlayer.Video'
 APPLICATION = r'Software\Classes\Applications\LuxAcris.exe'
 CAPABILITIES = r'Software\LuxAcris\LocalPlayerCapabilities'

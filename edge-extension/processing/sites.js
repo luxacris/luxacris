@@ -10,9 +10,7 @@ globalThis.LuxAcrisSites = (() => {
   const ID = 'luxacris-processing';
   // The content script itself; a plane stage's script is injected into a frame only when that
   // frame's site asks for the stage (STAGE_FILES, through the service worker).
-  const FILES = ['processing/logic.js', 'processing/chain.js', 'processing/content.js'];
-  const STAGE_FILES = {deband: 'processing/deband.js', restore: 'processing/restore.js', double: 'processing/double.js',
-    sharpen: 'processing/sharpen.js'};
+  const {content: FILES, stages: STAGE_FILES} = LuxAcrisPackages.processing;
   const EXCLUDE = ['*://*.youtube.com/*', '*://youtube.com/*', '*://*.youtube-nocookie.com/*', '*://youtu.be/*'];
   const pattern = origin => {
     const u = new URL(origin);

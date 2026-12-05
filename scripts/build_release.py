@@ -41,6 +41,7 @@ as validation/ (the release's results) beside a validated installer, stops the b
 aside whole (clear_folder). Nothing else is ever deleted.
 """
 import argparse
+import asyncio
 import datetime
 import fnmatch
 import hashlib
@@ -60,14 +61,17 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts'))
 import build_installer as bi  # noqa: E402
+import build_firefox_extension as firefox  # noqa: E402
 import extension_licences  # noqa: E402
 import build_shader_pack as bsp  # noqa: E402
 import bootstrap  # noqa: E402
 import mpv_update  # noqa: E402
 from archive_runtime import archive_root  # noqa: E402
 
+from luxacris import firefox_release
+from luxacris.app_ids import RELEASES, REPOSITORY
+
 OUT = ROOT / 'dist' / 'release'
-REPOSITORY = 'luxacris/luxacris'       # luxacris/release_check.py REPOSITORY: the players ask its releases
 CHANGELOG = ROOT / 'CHANGELOG.md'
 EXTENSION = 'edge-extension'
 EXTENSION_README = ROOT / 'installer' / 'extension-readme.txt'
@@ -108,6 +112,8 @@ def asset_names(version, mpv=None):
     build = bi.MPV_RELEASE if mpv is None else mpv
     return {'installer': f'LuxAcris-Setup-{version}-x64.exe',
             'extension': f'LuxAcris-Extension-{version}.zip',
+            'firefox': firefox_release.filename(version),
+            'updates': firefox.UPDATES,
             'shader_pack': f'{bsp.NAME}-{version}.zip',
             'source': f'LuxAcris-Source-{version}.zip',
             'mpv': f'LuxAcris-mpv-{build}.zip',                   # scripts/bootstrap.py mpv_archive
@@ -116,7 +122,7 @@ def asset_names(version, mpv=None):
 
 
 def release_page(version):
-    return f'https://github.com/{REPOSITORY}/releases/tag/v{version}'
+    return f'{RELEASES}/tag/v{version}'
 
 
 def sha256(path):
@@ -240,6 +246,24 @@ def app_version(root=ROOT):
     return bi.release_version(pyproject, manifest)
 
 
+def release_input(root, draft=False):
+    """The clean commit and version shared by release assembly and the signing submission."""
+    commit = bi.source_commit(root)
+    version = app_version(root)
+    heading, body = changelog_entry((root / 'CHANGELOG.md').read_text(encoding='utf-8'), version, draft)
+    if not draft:
+        tag = f'v{version}'
+        if bi._git(root, 'tag', '--list', tag).strip():
+            if bi._git(root, 'rev-list', '-1', tag, text=True).strip() != commit:
+                raise SystemExit(f'{tag} belongs to another commit. Prepare the next release version before building.')
+        else:
+            dated_at = bi._git(root, 'log', '-1', '--format=%H', '-G^' + re.escape(heading) + '$',
+                               commit, '--', 'CHANGELOG.md', text=True).strip()
+            if dated_at != commit:
+                raise SystemExit(f'Build at the commit that dates the CHANGELOG entry for {version}.')
+    return commit, version, heading, body
+
+
 def dated(heading, version):
     """Whether an entry's heading is `## <version> (YYYY-MM-DD)`, with a real date."""
     found = re.fullmatch(rf'## {re.escape(version)} \((\d{{4}}-\d{{2}}-\d{{2}})\)', heading)
@@ -306,15 +330,11 @@ def write_extension_zip(target, version, root=ROOT, commit='HEAD'):
     it, every entry dated by the commit. Returns the zip's entry names."""
     commit = bi._git(root, 'rev-parse', '--verify', f'{commit}^{{commit}}', text=True).strip()
     folder = Path(target).stem
-    files = commit_files(root, commit, prefix=f'{EXTENSION}/')
+    files = {f'{EXTENSION}/{k}': v for k, v in bi.extension_files(root, commit, 'chromium').items()}
     if f'{EXTENSION}/manifest.json' not in files:
         raise SystemExit(f'Commit {commit[:10]} has no {EXTENSION}/manifest.json.')
     if json.loads(files[f'{EXTENSION}/manifest.json'][1]).get('version') != version:
         raise SystemExit(f"The extension's manifest at {commit[:10]} is not version {version}.")
-    keys = bi.key_files(files)
-    if keys:
-        raise SystemExit(f'The extension folder holds a key or a packed extension: {keys}. The release never '
-                         'carries the private key; remove it from the commit.')
     clash = extension_licences.clashes(path.removeprefix(f'{EXTENSION}/') for path in files)
     if clash:
         raise SystemExit(f'The extension has files of its own at {clash}, where its licence texts go '
@@ -381,13 +401,15 @@ def write_sums(folder, digests):
     return text
 
 
-def notes_text(version, body, files, signed, draft=False, undated=False):
+def notes_text(version, body, files, signed, draft=False, undated=False, firefox_record=None):
     """RELEASE-NOTES.md: the release's description on GitHub. A draft's first line says it is not one to
     publish, and that the CHANGELOG entry is not dated yet only when that is so (`undated`)."""
     names = asset_names(version)
     what = {'installer': 'The installer: both players, for Windows 10 and 11 (x64).',
             'extension': 'The browser extension, to load unpacked; the installer holds it too. Its README.txt '
                          'says how.',
+            'firefox': 'The Mozilla-signed add-on for Firefox on Windows. Open it from about:addons.',
+            'updates': 'Firefox checks this file for add-on updates.',
             'shader_pack': 'Shaders for other mpv players, with a sample mpv.conf.',
             'source': 'The source code of this version; the installer carries the same zip.',
             'mpv': "The player's mpv build the installer holds, for a checkout of the source (scripts/bootstrap.py). "
@@ -409,10 +431,109 @@ def notes_text(version, body, files, signed, draft=False, undated=False):
     if signed is False:
         lines += ['', 'The installer is not signed. Windows may warn about an unknown publisher or an uncommon '
                       'download: download it only from this page and compare its checksum.']
+    firefox_note = firefox_release.notice(firefox_record or {})
+    if not (firefox_record or {}).get('compatible'):
+        firefox_note = 'You can enable the Firefox connection in Setup. ' + firefox_note
+    lines += ['', firefox_note]
     return '\n'.join(lines) + '\n'
 
 
-def installer_from_build(version, commit, dist=ROOT / 'dist'):
+def verify_firefox_signature(path, version):
+    """Ask desktop Firefox to verify the XPI against its production signing roots without installing it."""
+    expression = f'''(async () => {{
+          const {{AddonManager}} = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+          const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+          file.initWithPath({json.dumps(str(path.resolve()))});
+          const install = await AddonManager.getInstallForFile(file);
+          return install?.error === 0 && install.addon?.id === {json.dumps(firefox.FIREFOX_ADDON_ID)}
+            && install.addon.version === {json.dumps(version)}
+            && install.addon.signedState === AddonManager.SIGNEDSTATE_SIGNED;
+        }})()'''
+    result = asyncio.run(firefox_signature_result(expression))
+    if result.get('type') == 'exception':
+        raise RuntimeError(f"Firefox signature check failed: {result['exceptionDetails']['text']}")
+    if result.get('result', {}).get('value') is not True:
+        raise ValueError(f'Firefox could not verify the production signature, ID and version of {path.name}')
+
+
+async def firefox_signature_result(expression):
+    """Run the signature query in a fresh headless Firefox profile through its loopback WebDriver endpoint."""
+    from websockets.asyncio.client import connect
+    installed = [Path(os.environ[key]) / 'Mozilla Firefox/firefox.exe'
+                 for key in ('ProgramFiles', 'ProgramFiles(x86)') if key in os.environ]
+    exe = shutil.which('firefox') or next((p for p in installed if p.is_file()), None)
+    if not exe:
+        raise FileNotFoundError('Desktop Firefox is needed to verify the signed XPI; add firefox.exe to PATH.')
+    with tempfile.TemporaryDirectory(prefix='firefox-signature-') as profile:
+        prefs = {'xpinstall.signatures.required': True, 'xpinstall.signatures.dev-root': False,
+                 'browser.aboutwelcome.enabled': False, 'browser.shell.checkDefaultBrowser': False,
+                 'browser.cache.disk.enable': False,
+                 'media.volume_scale': '0.0', 'datareporting.policy.dataSubmissionEnabled': False,
+                 'app.update.disabledForTesting': True, 'extensions.update.enabled': False}
+        (Path(profile) / 'user.js').write_text(''.join(f'user_pref("{k}", {json.dumps(v)});\n'
+                                                      for k, v in prefs.items()), encoding='utf-8')
+        process = await asyncio.create_subprocess_exec(
+            exe, '--headless', '--no-remote', '--profile', profile, '--remote-debugging-port', '0', 'about:blank',
+            env={**os.environ, 'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS': '1', 'MOZ_CRASHREPORTER_DISABLE': '1'},
+            creationflags=subprocess.CREATE_NO_WINDOW, stdout=asyncio.subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            async with asyncio.timeout(45):
+                while line := await process.stdout.readline():
+                    endpoint = re.search(rb'WebDriver BiDi listening on (ws://127\.0\.0\.1:\d+)', line)
+                    if endpoint:
+                        break
+                else:
+                    raise RuntimeError('Firefox closed before it could check the add-on')
+                async with connect(endpoint[1].decode() + '/session', proxy=None) as ws:
+                    async def call(method, **params):
+                        await ws.send(json.dumps({'id': 1, 'method': method, 'params': params}))
+                        reply = json.loads(await ws.recv())
+                        if reply.get('type') != 'success':
+                            raise RuntimeError(f"Firefox {method}: {reply}")
+                        return reply['result']
+                    await call('session.new', capabilities={})
+                    tree = await call('browsingContext.getTree', **{'moz:scope': 'chrome'})
+                    result = await call('script.evaluate', expression=expression, awaitPromise=True,
+                                        target={'context': tree['contexts'][0]['context']})
+                    await call('browser.close')
+                    await process.wait()
+                    return result
+        finally:
+            if process.returncode is None:
+                subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)], capture_output=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+            await process.wait()
+
+
+def write_firefox_release(root, commit, version, folder, names):
+    """Include the returned bytes only when Firefox trusts them and the submitted files match this commit."""
+    supplied = root / 'dist' / 'firefox-signed' / names['firefox']
+    digest = None
+    if supplied.exists():
+        with tempfile.TemporaryDirectory() as work:
+            work = Path(work)
+            signed = work / names['firefox']
+            shutil.copyfile(supplied, signed)
+            verify_firefox_signature(signed, version)
+            expected, _ = firefox.submission(root, commit, version, work)
+            with zipfile.ZipFile(signed) as received, zipfile.ZipFile(expected) as built:
+                files = [p for p in received.namelist() if not p.startswith('META-INF/') and not p.endswith('/')]
+                if sorted(files) != sorted(built.namelist()) or any(received.read(p) != built.read(p) for p in files):
+                    raise ValueError('The signed Firefox add-on differs from the submission built from this commit')
+            digest = sha256(signed)
+            shutil.copyfile(signed, folder / signed.name)
+    record = bi.firefox_record(root, version, digest)
+    if not record['releases']:
+        return record
+    latest = record['releases'][-1]
+    update = {'version': latest['version'], 'update_link': firefox_release.download(latest['version']),
+              'update_hash': 'sha256:' + latest['sha256']}
+    manifest = {'addons': {firefox.FIREFOX_ADDON_ID: {'updates': [update]}}}
+    (folder / names['updates']).write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
+    return record
+
+
+def installer_from_build(version, commit, dist=ROOT / 'dist', firefox_record=None):
     """The installer dist/ holds, when the last build made it from `commit` (its bundle's build-info.json)
     and it is complete (its .sha256 matches); else the build stops."""
     setup = dist / asset_names(version)['installer']
@@ -423,6 +544,8 @@ def installer_from_build(version, commit, dist=ROOT / 'dist'):
     if info.get('version') != version or info.get('source_commit') != commit:
         raise SystemExit(f"{setup.name} was built from {str(info.get('source_commit'))[:10]} "
                          f"(version {info.get('version')}), not {commit[:10]}: build it again.")
+    if firefox_record is not None and info.get('firefox', {'releases': [], 'compatible': None}) != firefox_record:
+        raise SystemExit('The installer names a different Firefox add-on. Build the installer again.')
     if setup.stat().st_mtime < info_path.stat().st_mtime:
         raise SystemExit(f'{setup.name} is older than its bundle: the last build did not finish; build it again.')
     checksum = setup.with_suffix('.exe.sha256')
@@ -433,13 +556,16 @@ def installer_from_build(version, commit, dist=ROOT / 'dist'):
     return setup, info_path.parent / bi.SOURCE_ARCHIVE
 
 
-def build_installer(iscc=None, sign_command=None):
+def build_installer(firefox_record, iscc=None, sign_command=None):
     command = [sys.executable, str(ROOT / 'scripts' / 'build_installer.py')]
     if iscc:
         command += ['--iscc', str(iscc)]
     if sign_command:
         command += ['--sign-command', sign_command]
-    subprocess.run(command, cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as work:
+        record = Path(work) / 'firefox.json'
+        record.write_text(json.dumps(firefox_record), encoding='utf-8')
+        subprocess.run([*command, '--firefox-record', str(record)], cwd=ROOT, check=True)
 
 
 def own_files(version):
@@ -509,9 +635,7 @@ def shader_pack(root, out, version):
 def build(out=OUT, installer='build', iscc=None, sign_command=None, draft=False, root=ROOT, replace=False,
           store=None):
     """Write dist/release/<version>/ and return the record (release.json's content)."""
-    commit = bi.source_commit(root)                        # a clean tree: the files are the commit's
-    version = app_version(root)
-    heading, body = changelog_entry((root / 'CHANGELOG.md').read_text(encoding='utf-8'), version, draft)
+    commit, version, heading, body = release_input(root, draft)
     store = offer_store() if store is None else Path(store)
     manifest = offer_manifest(root)
     kept, missing, why = offer_sources(manifest, store)
@@ -533,10 +657,11 @@ def build(out=OUT, installer='build', iscc=None, sign_command=None, draft=False,
     bundle_source = None
     signed = None
     outside = []
+    firefox_record = write_firefox_release(root, commit, version, folder, names)
     if installer == 'build':
-        build_installer(iscc, sign_command)
+        build_installer(firefox_record, iscc, sign_command)
     if installer in ('build', 'reuse'):
-        setup, bundle_source = installer_from_build(version, commit, root / 'dist')
+        setup, bundle_source = installer_from_build(version, commit, root / 'dist', firefox_record)
         outside = uncovered(root / 'dist' / 'bundle' / 'LuxAcris', manifest)
         if outside and not draft:
             raise SystemExit(f'The installer ships Qt or PySide6 files no source in {OFFER_SOURCES} covers: '
@@ -567,10 +692,10 @@ def build(out=OUT, installer='build', iscc=None, sign_command=None, draft=False,
                          f"{', '.join(large)}.")
     digests = {name: write_checksum(folder / name) for name in uploaded}
     write_sums(folder, digests)
-    notes = notes_text(version, body, digests, signed, draft, undated=not dated(heading, version))
+    notes = notes_text(version, body, digests, signed, draft, undated=not dated(heading, version), firefox_record=firefox_record)
     (folder / NOTES).write_text(notes, encoding='utf-8', newline='\n')
     record = dict(version=version, tag=f'v{version}', commit=commit, page=release_page(version), draft=draft,
-                  installer=installer, signed=signed, files=digests, offer_sources=kept, mpv_sources=mpv_kept)
+                  installer=installer, signed=signed, firefox=firefox_record, files=digests, offer_sources=kept, mpv_sources=mpv_kept)
     if missing:
         record['offer_sources_missing'] = missing
     if mpv_missing:

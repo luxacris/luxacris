@@ -55,12 +55,18 @@ def test_the_firefox_manifest_differs_only_where_firefox_needs_it():
     assert firefox['background'] == {'scripts': [*re.findall(r'"([^"]+)"', imported), 'background.js']}
     assert all((SOURCE / s).is_file() for s in firefox['background']['scripts'])
     assert firefox['browser_specific_settings'] == {'gecko': {
-        'id': ADDON, 'strict_min_version': '140.0', 'data_collection_permissions': {'required': ['none']}}}
+        'id': ADDON, 'strict_min_version': '140.0',
+        'update_url': 'https://github.com/luxacris/luxacris/releases/latest/download/firefox-updates.json',
+        'data_collection_permissions': {'required': ['browsingActivity', 'websiteActivity'],
+                                        'optional': ['authenticationInfo', 'websiteContent']}}}
     assert all('use_dynamic_url' not in e for e in firefox['web_accessible_resources'])
     # Processing stays off in Firefox, so its description names only what runs there.
     assert edge['description'].startswith('Play YouTube videos in the desktop player.')
     assert firefox['description'] == 'Play YouTube videos in the desktop player. For Firefox.'
-    changed = {'key', 'background', 'browser_specific_settings', 'web_accessible_resources', 'description'}
+    assert 'optional_host_permissions' not in firefox
+    changed = {'key', 'background', 'browser_specific_settings', 'web_accessible_resources', 'description',
+               'optional_host_permissions', 'permissions'}
+    assert set(edge['permissions']) - set(firefox['permissions']) == {'scripting'}
     assert {k: v for k, v in firefox.items() if k not in changed} == {k: v for k, v in edge.items() if k not in changed}
     assert [{k: v for k, v in e.items() if k != 'use_dynamic_url'} for e in edge['web_accessible_resources']] \
         == firefox['web_accessible_resources']
@@ -74,7 +80,7 @@ def test_the_package_holds_the_extension_s_files_and_is_the_same_each_build(tmp_
     texts = bfe.extension_licences.TEXTS             # the licence texts the extension carries in its folder
     assert not set(texts) & set(source)
     with zipfile.ZipFile(package) as z:
-        assert sorted(z.namelist()) == sorted([*source, *texts])
+        assert sorted(z.namelist()) == sorted([*(n for n in source if not n.startswith('processing/')), *texts])
         for name in z.namelist():
             expected = (folder / name).read_bytes()
             assert z.read(name) == expected, name
@@ -94,6 +100,61 @@ def test_the_build_stops_on_a_background_it_cannot_read(tmp_path):
     (tmp_path / 'background.js').write_text('importScripts("a.js");\n', encoding='utf-8')
     with pytest.raises(ValueError, match='service worker'):
         bfe.firefox_manifest({'background': {'scripts': ['x.js']}, 'description': 'x'}, tmp_path)
+
+
+def release_repo(tmp_path):
+    import shutil
+    from scripts import build_installer as bi
+    # Also runs in an exported source tree, where there is no repository to read.
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    for folder in ('edge-extension', 'LICENSES'):
+        shutil.copytree(ROOT / folder, repo / folder)
+    for name in ('NOTICE', 'scripts/build_firefox_extension.py', 'scripts/extension_licences.py', 'scripts/extension_package.py',
+                 'luxacris/__init__.py', 'luxacris/app_ids.py', 'luxacris/atomic_file.py'):
+        (repo / name).parent.mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / name, repo / name)
+    css = repo / 'edge-extension/processing/site-defaults.css'
+    css.write_text('body { color: white; }', encoding='utf-8')
+    popup = repo / 'edge-extension/popup.html'
+    popup.write_text(popup.read_text(encoding='utf-8').replace('<style>', '<link rel="stylesheet" href="processing/site-defaults.css"><style>'), encoding='utf-8')
+    version = json.loads((repo / 'edge-extension/manifest.json').read_bytes())['version']
+    (repo / 'CHANGELOG.md').write_text(f'## {version} (2026-12-05)\n\nTest release.\n')
+    (repo / 'pyproject.toml').write_text(f'[project]\nversion = "{version}"\n')
+    for args in (['init', '-q'], ['add', '.'],
+                 ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'extension']):
+        bi._git(repo, *args)
+    return repo, version
+
+
+def test_submission_sources_rebuild_the_same_xpi_without_inactive_picture_code(tmp_path):
+    repo, version = release_repo(tmp_path)
+    (repo / 'edge-extension/secret.key').write_text('untracked')
+    package, sources = bfe.submission(repo, 'HEAD', version, tmp_path / 'upload')
+    with zipfile.ZipFile(package) as xpi, zipfile.ZipFile(sources) as inputs:
+        assert 'processing/site-defaults.css' in xpi.namelist() and 'edge-extension/processing/site-defaults.css' in inputs.namelist()
+        assert {n for n in xpi.namelist() if n.startswith('processing/')} == {'processing/site-defaults.css'}
+        assert b'\r' not in xpi.read('manifest.json')
+        assert xpi.read('background.js') == inputs.read('edge-extension/background.js')
+        assert not any(n.endswith(('secret.key', '/deband.js')) for n in [*xpi.namelist(), *inputs.namelist()])
+        inputs.extractall(tmp_path / 'rebuild')
+    subprocess.run([sys.executable, '-I', '-S', 'scripts/build_firefox_extension.py'], cwd=tmp_path / 'rebuild',
+                   check=True, capture_output=True, timeout=30)
+    assert package.read_bytes() == (tmp_path / 'rebuild/build/firefox-extension.xpi').read_bytes()
+
+
+@pytest.mark.parametrize(('field', 'value', 'error'), [
+    ('name', '', 'name'), ('manifest_version', 2, 'Manifest V3'), ('version', '1.02', 'version'),
+    ('content_scripts', [{'js': ['missing.js']}], 'missing file'),
+])
+def test_submission_rejects_an_invalid_manifest(tmp_path, field, value, error):
+    import shutil
+    source = tmp_path / 'source'
+    shutil.copytree(SOURCE, source)
+    manifest = source / 'manifest.json'
+    manifest.write_text(json.dumps({**json.loads(manifest.read_bytes()), field: value}), encoding='utf-8')
+    with pytest.raises(ValueError, match=error):
+        bfe.build(tmp_path / 'out', source)
 
 
 def test_a_file_of_the_extension_s_own_where_a_licence_text_goes_stops_the_build(tmp_path):
@@ -329,12 +390,19 @@ def popup_state(popup):
 
 @pytest.mark.integration
 @pytest.mark.skipif(not FIREFOX, reason='Firefox is not installed')
-@pytest.mark.parametrize('form', ['folder', 'package'])
+@pytest.mark.parametrize('form', ['folder', 'package', 'submission'])
 def test_firefox_installs_the_extension_and_its_pages_run(tmp_path, form):
     """The folder (a temporary add-on, as a developer loads it) and the unsigned package install; the popup
     shows In the page off with its reason, the background scripts answer, and Firefox reports no error of
     ours."""
     folder, package = bfe.build(tmp_path / 'firefox-extension')
+    if form == 'submission':
+        from scripts import build_release
+        repo, version = release_repo(tmp_path)
+        package, _ = bfe.submission(repo, 'HEAD', version, tmp_path / 'submission')
+        version = json.loads((folder / 'manifest.json').read_bytes())['version']
+        with pytest.raises(ValueError, match='production signature'):
+            build_release.verify_firefox_signature(package, version)
     with hb.Firefox(extension_id=ADDON, system=True) as firefox:
         data = {'type': 'path', 'path': str(folder)} if form == 'folder' else \
             {'type': 'archivePath', 'path': str(package)}
@@ -346,6 +414,15 @@ def test_firefox_installs_the_extension_and_its_pages_run(tmp_path, form):
             assert state['inPage'] is False and state['processing'] is False
             assert state['manifest']['description'] == bfe.FIREFOX_DESCRIPTION
             assert state['manifest']['browser_specific_settings']['gecko']['id'] == ADDON
+            # A refused request: capture the popup's actual API argument without showing a prompt or reading cookies.
+            request = popup.evaluate('''(async () => {
+              let requested;
+              chrome.permissions.request = async p => { requested = p; return false; };
+              document.querySelector('#signin').click();
+              await Promise.resolve();
+              return requested;
+            })()''')
+            assert request == {'permissions': ['cookies'], 'data_collection': ['authenticationInfo', 'websiteContent']}
             # The background scripts (shared.js among them) run and answer: only a YouTube tab controls the player.
             answer = popup.evaluate('chrome.runtime.sendMessage({type: "session"})')
             assert answer == {'ok': False, 'error': 'Only a YouTube tab can control the desktop player.'}
@@ -473,3 +550,43 @@ def test_firefox_processing_on_hidden_desktop():
                          env=env, cwd=ROOT, timeout=300)
     assert status == 0, output[-6000:]
     assert ' passed' in output and 'skipped' not in output, output[-3000:]
+
+@pytest.mark.parametrize(('field','value','reason'), [
+    ('id','other@example.org','ID'), ('update_url','https://example.org','update address'),
+    ('data_collection_permissions', {'required':['none']}, 'data declaration'),
+])
+def test_submission_checks_its_identity_and_data_declaration(tmp_path, field, value, reason):
+    folder, xpi = bfe.build(tmp_path / 'out')
+    manifest = json.loads((folder / 'manifest.json').read_bytes())
+    manifest['browser_specific_settings']['gecko'][field] = value
+    invalid = tmp_path / 'invalid.xpi'
+    with zipfile.ZipFile(xpi) as original, zipfile.ZipFile(invalid, 'w') as changed:
+        for name in original.namelist():
+            changed.writestr(name, json.dumps(manifest) if name == 'manifest.json' else original.read(name))
+    with pytest.raises(ValueError, match=reason):
+        bfe.validate_submission(manifest, invalid)
+
+
+def test_submission_refuses_unreferenced_or_missing_resources(tmp_path):
+    repo, _ = release_repo(tmp_path)
+    source = repo / 'edge-extension'
+    (source / 'unreferenced.js').write_text('void 0')
+    with pytest.raises(ValueError, match='unreferenced.js'):
+        bfe.build(tmp_path / 'out',source)
+    (source / 'unreferenced.js').unlink()
+    (source / 'icons/alert.png').unlink()
+    with pytest.raises(ValueError, match='missing file: icons/alert.png'):
+        bfe.build(tmp_path / 'out',source)
+
+def test_upload_command_checks_the_release_before_creating_either_file(tmp_path, monkeypatch):
+    from scripts import build_installer as bi
+    repo, version = release_repo(tmp_path)
+    dest = tmp_path / 'upload'
+    monkeypatch.setattr(bfe, 'ROOT', repo)
+    monkeypatch.setattr(sys, 'argv', ['build_firefox_extension.py','--submission','--out',str(dest)])
+    bi._git(repo, 'tag', f'v{version}')
+    bi._git(repo, '-c','user.name=Test','-c','user.email=test@example.invalid',
+            'commit','--allow-empty','-qm','Between releases')
+    with pytest.raises(SystemExit, match='another commit'):
+        bfe.main()
+    assert not dest.exists()

@@ -2,7 +2,10 @@
 // Copyright 2026 The Lux Acris authors
 // Firefox has no extension service worker: its manifest loads these as background scripts before this one
 // (scripts/build_firefox_extension.py reads them from this line).
-if (typeof importScripts === "function") importScripts("shared.js", "processing/sites.js");
+if (typeof importScripts === "function") {
+  importScripts("shared.js");
+  if (LuxAcris.processing) globalThis.importScripts(...LuxAcrisPackages.processing.worker);
+}
 
 const HOST = "com.luxacris.player";
 let port = null;
@@ -50,21 +53,23 @@ async function youtubeCookies(tab) {
 }
 const SIGNED_IN=['SAPISID','__Secure-1PAPISID','__Secure-3PAPISID'];
 // Incognito shares storage.local with normal windows; it keeps its own opt-in.
-const signInKey=tab=>tab?.incognito ? 'signInIncognito' : 'signIn';
-const SIGN_IN_KEYS=['signIn','signInIncognito'];
-const COOKIES={permissions:['cookies']};
+const signInKey=tab=>LuxAcris.privateSignInOff(tab) ? null : tab?.incognito ? 'signInIncognito' : 'signIn';
+const SIGN_IN_KEYS=LuxAcris.capabilities.privateSignIn ? ['signIn','signInIncognito'] : ['signIn'];
+const COOKIES=LuxAcris.signInGrant;
 const NOT_ALLOWED="Allow the browser sign-in first, in this extension's menu (its button in the toolbar).";
 async function cookiesAllowed() {
   try { return !!chrome.cookies && await chrome.permissions.contains(COOKIES); } catch { return false; }
 }
 const permissionIssue={value:'Permission needed',tip:NOT_ALLOWED,disabled:true};
+const privateSignInIssue={value:'Off in private windows',tip:LuxAcris.PRIVATE_SIGN_IN_OFF,disabled:true};
 const accountIssue={value:'No account cookies received',
   tip:'The browser supplied no YouTube account cookies. Sign in to YouTube in this browser if needed and try again.'};
 const unusedIssue={value:'Sign-in unavailable',tip:'The desktop player could not use your browser sign-in.'};
 // The reason only the browser can supply for the current video. Consent lives in storage.
 let browserIssue=null;
 const stillInUse={value:'Still in use',tip:'The desktop player is still using a browser sign-in. Turn the switch off again or close the desktop player.'};
-async function signinView(reply, wanted) {
+async function signinView(reply, wanted, tab) {
+  if (LuxAcris.privateSignInOff(tab)) return {...reply, signedIn:false, signinIssue:privateSignInIssue};
   const allowed=await cookiesAllowed();
   if(reply.signedIn) browserIssue=null;
   if(reply.signedIn && (!wanted || !allowed)) reply.signinIssue=stillInUse;
@@ -97,7 +102,7 @@ async function requestSignin(tab, request, wanted) {
 // The opt-in of a tab, kept only while the permission is there.
 async function signInOn(tab) {
   const key=signInKey(tab);
-  if(!(await chrome.storage.local.get(key))[key]) return false;
+  if(!key || !(await chrome.storage.local.get(key))[key]) return false;
   if(await cookiesAllowed()) return true;
   await chrome.storage.local.set({[key]:false});
   return false;
@@ -203,7 +208,8 @@ async function handle(message, sender) {
     if (!video || video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
     const running=await native({action:'status'});
     if(running.ok && running.protocol!==7)
-      return {ok:false,error:'Restart the desktop player to finish this update, then enable the switch again.'};
+      return {ok:false,error:LuxAcris.browser === 'chromium' ? 'Restart the desktop player to finish this update, then enable the switch again.'
+        : 'This Firefox add-on and player use different connection versions. Open Browser setup to find the matching add-on.'};
     const wanted=await signInOn(sender.tab);
     // The page's volume and mute only when the switch sent them (a video that follows sends none).
     const sound = {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
@@ -216,7 +222,7 @@ async function handle(message, sender) {
         chrome.tabs.sendMessage(ownerTab, {type: "released"}).catch(() => {});
       }
     }
-    return response.ok ? signinView(response,wanted) : response;
+    return response.ok ? signinView(response,wanted,sender.tab) : response;
   }
   if (ownerTab !== tabId) return {ok: false, released: true, error: "Another tab is playing in the desktop player. Turn on the switch to play this video there."};
   if(message.type==='overlay') {
@@ -245,11 +251,12 @@ async function handle(message, sender) {
       await native({action:'release',video:state.video});
     if (!state.ok || state.error) {await chrome.storage.session.remove(['ownerTab','ownerVideo']);closeNative();return state;}
     const key=signInKey(sender.tab);
-    return signinView(state,!!(await chrome.storage.local.get(key))[key]);
+    return signinView(state,key && !!(await chrome.storage.local.get(key))[key],sender.tab);
   }
   if (message.type === "signin") {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
     const key=signInKey(sender.tab);
+    if (!key) return {ok:false, signedIn:false, error:privateSignInIssue.tip, signinIssue:privateSignInIssue};
     // Off takes effect at once; on is kept only once the player accepted it.
     if(message.value!==true) await chrome.storage.local.set({[key]:false});
     const response=await requestSignin(sender.tab,{action:'signin',video:message.video,...revisions(message)},message.value===true);
@@ -269,7 +276,8 @@ async function handle(message, sender) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (typeof message?.type === 'string' && message.type.startsWith('processing-')) {
-    processingMessage(message, sender).then(reply, () => reply({ok: false}));
+    if (LuxAcris.processing) processingMessage(message, sender).then(reply, () => reply({ok: false}));
+    else reply({ok: false});
     return true;
   }
   // Serialize ownership changes, including simultaneous requests from two tabs.
@@ -290,110 +298,25 @@ chrome.tabs.onRemoved.addListener(tabId => {
   }).catch(() => {});
 });
 
-// Picture processing on other sites (processing/sites.js): the content script follows the sites
-// that are on and the permissions the user granted or removed in the browser. A site turned on or off
-// and the registration change one step at a time; tabs are started after the step, outside it (a
-// document that runs the script already is not started again).
-let turns = Promise.resolve();
-const inTurn = step => (turns = turns.then(step).catch(() => {}));
-// Starts the content script in the documents of a tab whose site is on and allowed and that do not
-// run it yet: never in a frame of another site (the page around an embedded player turned on from
-// its popup, which that click lets the extension reach), and a second site of the tab starts too.
-async function startTab(tabId) {
-  const frames = await chrome.scripting.executeScript({target: {tabId, allFrames: true},
-    func: () => !globalThis.LuxAcrisProcessing && location.origin}).catch(() => []);
-  for (const {documentId, result} of frames)
-    if (result && await LuxAcrisSites.allowed(result))
-      await chrome.scripting.executeScript({target: {tabId, documentIds: [documentId]}, files: LuxAcrisSites.FILES})
-        .catch(() => {});
-}
-// The switch's click waiting for the browser's answer (`asked`, in storage.session): the browser may
-// close the popup while it asks, so its grant's work is the worker's. Its grant (now, where the access
-// is held already, or on permissions.onAdded) saves the site on and starts the tab the click was made
-// in; the popup's own "no" (`processing-off`), the next popup's open (`processing-open`), another click
-// and the end of the browser's session drop it.
-async function turnOn() {
-  const tabId = await inTurn(async () => {
-    const {asked} = await chrome.storage.session.get('asked');
-    if (!asked || !await LuxAcrisSites.granted(asked.site)) return null;
-    await chrome.storage.session.remove('asked');
-    await LuxAcrisSites.enable(asked.site);
-    await LuxAcrisSites.sync();
-    return asked.tabId;
-  });
-  if (Number.isInteger(tabId)) await startTab(tabId);
-}
-async function syncSites(origins) {
-  const matches = await inTurn(() => LuxAcrisSites.sync());
-  if (!origins?.length || !matches) return;
-  // A site just allowed: start in its open tabs.
-  const wanted = origins.filter(o => matches.includes(o));
-  if (!wanted.length) return;    // an empty url list would match every tab
-  for (const tab of await chrome.tabs.query({url: wanted}).catch(() => [])) await startTab(tab.id);
-}
-// A content script asks for a stage's script in its own frame; the popup's switch turns a site on or off.
-async function processingMessage(message, sender) {
-  if (sender.id !== chrome.runtime.id) return {ok: false};
-  if (message.type === 'processing-stage') {
-    const file = LuxAcrisSites.STAGE_FILES[message.stage];
-    // Into the document that asked (not whatever the frame shows by the time it runs). Firefox names no
-    // document: there, into the frame that asked. A stage's script runs nothing by itself (it defines its stage
-    // for the processing content script of its document), so one that lands in a page the frame went on to
-    // shows nothing.
-    const target = !sender.tab ? null
-      : typeof sender.documentId === 'string' ? {tabId: sender.tab.id, documentIds: [sender.documentId]}
-      : !LuxAcris.inPage && Number.isInteger(sender.frameId) ? {tabId: sender.tab.id, frameIds: [sender.frameId]}
-      : null;
-    if (!file || !target || !(await LuxAcrisSites.allowed(sender.url))) return {ok: false};
-    await chrome.scripting.executeScript({target, files: [file]});
-    return {ok: true};
-  }
-  // From the popup (no tab): its click, right after the request it made, waits for the answer.
-  if (message.type === 'processing-on' && !sender.tab && Number.isInteger(message.tabId)) {
-    await inTurn(() => chrome.storage.session.set({asked: {site: message.site, tabId: message.tabId}}));
-    await turnOn();
-    return {ok: true};
-  }
-  // The popup opened: a click before it waits no longer.
-  if (message.type === 'processing-open' && !sender.tab) {
-    await inTurn(() => chrome.storage.session.remove('asked'));
-    return {ok: true};
-  }
-  // Off, or the access not given: the site is forgotten and its access given back (unless another port
-  // of the host is on).
-  if (message.type === 'processing-off' && !sender.tab) {
-    await inTurn(async () => {
-      const {asked} = await chrome.storage.session.get('asked');
-      if (asked?.site === message.site) await chrome.storage.session.remove('asked');
-      await LuxAcrisSites.remove(message.site);
-      await LuxAcrisSites.release(message.site);
-      await LuxAcrisSites.sync();
-    });
-    return {ok: true};
-  }
-  return {ok: false};
-}
 // The extension installed or updated: a cookies permission no sign-in uses is given back (a build that
 // asked for it at install leaves it granted). A browser update keeps it: the user may just have allowed it.
 chrome.runtime.onInstalled?.addListener(details => {
-  syncSites();
+  if (LuxAcris.processing) syncSites();
   if(['install','update'].includes(details?.reason)) chain = chain.then(releaseCookies).catch(() => {});
 });
-chrome.runtime.onStartup?.addListener(() => syncSites());
-chrome.permissions?.onAdded?.addListener(change => {
-  turnOn();
-  syncSites(change.origins || []);
-});
 chrome.permissions?.onRemoved?.addListener(change => {
+  if (LuxAcris.processing) syncSites();
   // The cookies permission taken back (in the popup or the browser's settings): the sign-in is off, and
   // the player drops it for the video it plays, as when it is turned off in the page.
   // (Turned off in the page, both opt-ins were off already and the player was told.)
-  if(change?.permissions?.includes('cookies')) chain = chain.then(async () => {
+  if(change?.permissions?.includes('cookies') || change?.data_collection?.some(k => COOKIES.data_collection?.includes(k))) chain = chain.then(async () => {
     const stored=await chrome.storage.local.get(SIGN_IN_KEYS);
-    if(!SIGN_IN_KEYS.some(k=>stored[k])) return;
-    await chrome.storage.local.set({signIn:false,signInIncognito:false});
-    const {ownerTab=null,ownerVideo=null}=await chrome.storage.session.get(['ownerTab','ownerVideo']);
-    if(ownerTab!==null && ownerVideo) await native({action:'signin',video:ownerVideo,value:null});
+    if(SIGN_IN_KEYS.some(k=>stored[k])) {
+      await chrome.storage.local.set({signIn:false,signInIncognito:false});
+      const {ownerTab=null,ownerVideo=null}=await chrome.storage.session.get(['ownerTab','ownerVideo']);
+      if(ownerTab!==null && ownerVideo) await native({action:'signin',video:ownerVideo,value:null});
+    }
+    // Firefox can revoke one part by itself. Finish returning the grant after turning sign-in off.
+    if (COOKIES.data_collection) await releaseCookies();
   }).catch(() => {});
-  syncSites();
 });

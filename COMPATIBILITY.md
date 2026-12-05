@@ -15,7 +15,7 @@ host registration, live YouTube handoff, a picture setting change and keyboard p
 | Chrome / Windows x64 | Live handoff and controls verified | Same MV3 extension and stable ID; separate Chrome registry key. Launched the player, changed a picture setting, paused via keyboard and switched back. See ad return note below. |
 | Safari / macOS | Not supported | Needs a Safari app extension, native handler and a macOS player port |
 | Edge or Chrome / macOS | Not supported | Extension code is reusable, but Windows installer/launcher and native rendering must be ported |
-| Firefox 140+ / Windows x64 | Live handoff and controls verified, in a detached window | A package built from the same folder, with its own add-on ID and registry key; a temporary add-on: no package signed by Mozilla is published. In Firefox 159 (2026-11-05): the folder and the package installed, and the browser checklist passed in a visible Firefox, except the points listed under Firefox on Windows. YouTube plays in a detached window only; picture processing stays off. See [Firefox on Windows](#firefox-on-windows). |
+| Firefox 140+ / Windows x64 | Live handoff and controls verified, in a detached window | Windows Setup offers the Firefox connection. The release notes name the compatible signed add-on when available. Firefox 159 passed the visible browser checks below. Firefox 161.0.1 loaded the folder and XPI in a temporary profile. YouTube plays in a separate window and in-page picture processing stays off. See [Firefox on Windows](#firefox-on-windows). |
 | Mobile browsers | Not supported | This project starts a desktop Python/mpv process |
 
 On YouTube the browser only sends control messages; mpv in the native app performs
@@ -52,22 +52,22 @@ Remove the browser extension separately.
 
 ### Firefox on Windows
 
+Select **Enable the Firefox connection** in Windows Setup. Browser setup and the release notes give the
+compatible signed add-on and its download instructions when available. Firefox 140 or later is required.
+For a temporary add-on from a checkout, run the following commands.
+
 ```powershell
 .\install-browser.ps1 -Browser firefox -DryRun
 .\install-browser.ps1 -Browser firefox
 ```
 
-The installer registers the native host for Firefox (its own current-user registry key and
-manifest, which allow only the add-on ID `browser@luxacris.com`). It also builds the Firefox
-package from `edge-extension` into `build\firefox-extension` (a folder, and the same files as
-`build\firefox-extension.xpi`). Its files are Edge's and Chrome's, with Firefox's manifest in place
-of theirs and the licence texts its files name added (`scripts/build_firefox_extension.py`). Its
-manifest asks for Firefox 140 or later; only 159 was tested.
+The checkout script registers its own current-user Mozilla host manifest for `browser@luxacris.com`
+and builds the extension in `build\firefox-extension`, with an XPI beside the folder.
 
 In Firefox open `about:debugging`, choose **This Firefox**, then **Load Temporary Add-on…**,
 and select `build\firefox-extension\manifest.json`. Refresh YouTube and enable the Lux Acris
 switch. Firefox removes a temporary add-on when it closes, so load it again after a restart.
-A permanent install needs a package signed by Mozilla, and none is published yet.
+A permanent installation needs a package signed by Mozilla.
 
 Differences from Edge and Chrome:
 

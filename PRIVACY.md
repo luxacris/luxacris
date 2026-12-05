@@ -73,12 +73,15 @@ Both sign-ins are off by default.
   When the player receives the request to turn sign-in off or closes, it stops using the file
   and tries to delete it. If yt-dlp still holds the file or writes it back, the player tries
   again when the video loads and at close. At its next start the player tries to remove files left by a crash.
-  Cookies are never logged.
+  In Edge InPrivate and Chrome incognito windows, turning sign-in on uses the same temporary-file
+  mechanism. The player removes the file when you turn sign-in off, open the next video or close the
+  player, with the retries described above. Sign-in stays off in private Firefox windows so their
+  cookies never go to the player. Cookies are never logged.
 
 ## The browser extension
 
 The extension asks for these permissions at install: native messaging (to talk to the player),
-storage (its settings), scripting, the active tab, and access to YouTube's pages (`youtube.com`,
+storage (its settings), scripting (Edge and Chrome), the active tab, and access to YouTube's pages (`youtube.com`,
 `www.youtube.com`, `m.youtube.com`). Cookies is an optional permission, for
 **Use my browser sign-in** alone: the extension holds it only after you allow **Browser sign-in** in
 its toolbar menu, and gives it back when you turn that off, or turn the sign-in off in every kind of
@@ -92,11 +95,17 @@ to that site alone. While the browser asks, the extension remembers that site an
 your yes turns it on even if the browser closes the menu meanwhile. You can take the access back at
 any time.
 
+Firefox’s install prompt lists browsing activity and website activity for the video address and
+playback actions sent to the player on your PC. Optional browser sign-in also asks for cookies,
+authentication information and website content. Taking back any part turns sign-in off and gives
+back the remaining permissions. Firefox contacts GitHub for the signed add-on’s update feed and file.
+GitHub receives the update request and your IP address.
+
 The extension makes no network requests of its own, apart from the seek-bar preview pictures above.
 What it keeps stays in the browser on this PC, in the extension's own storage; it is not synced to
 your browser account, and removing the extension deletes it:
 
-- whether **Use my browser sign-in** is on (for normal and for InPrivate or incognito windows), and,
+- whether **Use my browser sign-in** is on (for ordinary windows and, in Edge and Chrome, for private windows), and,
   until the browser closes, the playback location and which tab plays in the player;
 - while the browser asks for a site's access after you turned on **Picture processing**, that site and
   the tab: until the browser's yes, until the menu hears its no, or until you open the menu again,
@@ -146,8 +155,9 @@ seek-bar preview cache. Uninstalling removes the
 `Updates` folder, which every copy of the players on your Windows account shares, a copy run from
 its own folder too (it downloads yt-dlp and Deno again when you ask). Uninstalling keeps your
 settings, history, logs and screenshots; delete the folders and the registry key above, and `%TEMP%\LuxAcris`, to remove them. The installer's own entries in the registry
-(the file types and folders the local player opens, the browser connection for Edge and Chrome, as you
-chose them in Setup) name the players' programs, nothing about you.
+(the file types and folders the local player opens, the browser connections you chose in Setup) name the players' programs. Firefox uses the current-user
+registry key `HKCU\Software\Mozilla\NativeMessagingHosts\com.luxacris.player`. Its value points to the
+host manifest in the installation folder.
 
 **Shown by Windows.** While the local player has a video open, Windows' media controls show its title
 (a file's name, or a web video's title) in the volume and media flyout and **on the lock screen**, so

@@ -106,6 +106,14 @@ To sign, pass an Inno-style command; `$f` is the file and `$q` a quote:
 This signs `LuxAcris-Browser.exe`, `LuxAcris.exe`, `luxacris-core.exe`, `native-host.exe`, the
 uninstaller and the installer.
 
+The bundle contains a native-host manifest for each browser. Setup offers the Firefox connection on
+every installation and selects it by default when Windows lists Firefox. Selecting it registers
+`firefox-native-host.json` under the current user’s Mozilla NativeMessagingHosts key. Deselecting it
+or uninstalling removes the registration only while it points to this installation. The setup page
+and Browser setup use the build’s Firefox release record to name the compatible signed add-on.
+[Windows native manifests](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_manifests#registry_location) ·
+[Firefox installation](docs/user-guide/install.md#firefox)
+
 ### The player's mpv build
 
 The installer ships the player's own mpv: mpv at e470f8986e, the revision of

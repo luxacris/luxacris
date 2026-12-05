@@ -83,7 +83,7 @@ RestartApplications=no
 SetupLogging=yes
 ; Refreshes Explorer after the optional "Open with" registration changes.
 ChangesAssociations=yes
-InfoBeforeFile=extension-setup.txt
+InfoBeforeFile={#BundleDir}\START-HERE.txt
 #ifdef SignTool
 ; build_installer.py --sign-command defines this tool with ISCC /S.
 SignTool={#SignTool}
@@ -115,6 +115,8 @@ PrepareToInstallNeedsRestart=Setup must restart your computer. After restarting 
 [Tasks]
 Name: "edge"; Description: "Enable the Microsoft Edge connection"; GroupDescription: "Browser connections (add the extension after installation):"
 Name: "chrome"; Description: "Enable the Google Chrome connection"; GroupDescription: "Browser connections (add the extension after installation):"
+Name: "firefox"; Description: "Enable the Firefox connection"; GroupDescription: "Browser connections (add the extension after installation):"; Check: FirefoxInstalled
+Name: "firefox"; Description: "Enable the Firefox connection"; GroupDescription: "Browser connections (add the extension after installation):"; Flags: unchecked; Check: not FirefoxInstalled
 Name: "openwith"; Description: "Add the local-files player to ""Open with"" for video files (your default apps are not changed)"; GroupDescription: "Local files:"
 Name: "folderentry"; Description: "Add ""Play with"" the local-files player to folders in Explorer"; GroupDescription: "Local files:"
 Name: "desktop"; Description: "Create a desktop shortcut for the browser player"; GroupDescription: "Shortcuts:"; Flags: unchecked
@@ -149,6 +151,7 @@ Name: "{autodesktop}\{#LocalTitle}"; Filename: "{app}\{#LocalExe}"; Tasks: deskt
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\{#HostName}"; ValueType: string; ValueName: ""; ValueData: "{app}\edge-native-host.json"; Tasks: edge
 Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\{#HostName}"; ValueType: string; ValueName: ""; ValueData: "{app}\chrome-native-host.json"; Tasks: chrome
+Root: HKCU; Subkey: "Software\Mozilla\NativeMessagingHosts\{#HostName}"; ValueType: string; ValueName: ""; ValueData: "{app}\firefox-native-host.json"; Tasks: firefox
 ; "Open with" for the local player, per user. Only adds a choice: never the
 ; default value of a .ext key and never UserChoice, so default apps stay as
 ; they are. Removed by RemoveOwnFileAssociations ([Code]), never by flags.
@@ -220,6 +223,19 @@ begin
   Result := '';
   if not StopPlayer then
     Result := 'Close both players and their browser connection, then retry installation.';
+end;
+
+function FirefoxIn(Root: Integer): Boolean;
+var
+  Exe: String;
+begin
+  Result := RegQueryStringValue(Root, 'Software\Microsoft\Windows\CurrentVersion\App Paths\firefox.exe', '', Exe)
+            and FileExists(RemoveQuotes(Exe));
+end;
+
+function FirefoxInstalled: Boolean;
+begin
+  Result := FirefoxIn(HKCU64) or FirefoxIn(HKLM64) or FirefoxIn(HKCU32) or FirefoxIn(HKLM32);
 end;
 
 procedure RemoveOwnConnection(Vendor, Browser: String);
@@ -335,6 +351,8 @@ begin
       RemoveOwnConnection('Microsoft\Edge', 'edge');
     if not WizardIsTaskSelected('chrome') then
       RemoveOwnConnection('Google\Chrome', 'chrome');
+    if not WizardIsTaskSelected('firefox') then
+      RemoveOwnConnection('Mozilla', 'firefox');
     // Likewise "Open with" left unselected on upgrade.
     if not WizardIsTaskSelected('openwith') then
       RemoveOwnFileAssociations;
@@ -352,6 +370,7 @@ begin
         'If a player does not close, end luxacris-core.exe in Task Manager.');
     RemoveOwnConnection('Microsoft\Edge', 'edge');
     RemoveOwnConnection('Google\Chrome', 'chrome');
+    RemoveOwnConnection('Mozilla', 'firefox');
     RemoveOwnFileAssociations;
     RemoveOwnFolderEntry;
   end;

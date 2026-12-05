@@ -57,7 +57,7 @@ def test_opens_on_an_installed_browser_when_no_connection_exists(guide):
     assert 'Run the installer again and select the Chrome connection' in window.connection.text()
     window.tabs.setCurrentIndex(0)
     assert window.address.text() == 'edge://extensions'
-    assert window.connection.text() == 'Microsoft Edge was not found on this PC. Install it, or choose the other browser.'
+    assert window.connection.text() == 'Microsoft Edge was not found on this PC. Install it, or choose another browser.'
     assert guide(browser='edge').tabs.currentIndex() == 0
 
 
@@ -96,6 +96,27 @@ def test_missing_extension_files_are_reported(guide):
     assert watcher.shown == []
     assert not window.missing.isHidden()
     assert not window.open_folder.isEnabled()
+
+
+def test_firefox_shows_the_signed_file_steps_and_the_connection_separately(guide):
+    guide.installed.clear()
+    guide.installed.add('firefox')
+    window = guide()
+    assert window.tabs.tabText(window.tabs.currentIndex()) == 'Mozilla Firefox'
+    assert window.chromium_steps.isHidden() and window.chromium_help.isHidden()
+    assert not window.firefox_steps.isHidden()
+    assert 'needs Mozilla’s signature' in window.firefox_steps.text()
+    assert 'Install Add-on From File' not in window.firefox_steps.text()
+    assert 'select the Firefox connection' in window.connection.text()
+    guide.configured.add('firefox')
+    window.refresh_browser()
+    assert window.connection.isHidden() and 'Your Firefox connection is ready.' in window.firefox_steps.text()
+    assert window.next_note.isHidden()
+    (guide.root / 'build-info.json').write_text('{"firefox":{"compatible":"1.0.2"}}')
+    window = guide()
+    assert 'Install Add-on From File' in window.firefox_steps.text() and '1.0.2' in window.firefox_steps.text()
+    window.tabs.setCurrentIndex(0)
+    assert window.firefox_steps.isHidden() and not window.chromium_steps.isHidden()
 
 
 def test_the_guide_names_the_brand_once_even_in_its_longest_state(guide):
@@ -415,3 +436,13 @@ def test_a_switch_change_windows_did_not_save_shows_the_setting_in_use(opener, g
     monkeypatch.setattr(module, 'set_enabled', lambda on, check=None: held.append(on) or True)      # kept now
     box.setChecked(False)
     assert not box.isChecked() and warning.isHidden()
+
+def test_firefox_connection_reads_the_mozilla_registration(tmp_path, monkeypatch):
+    manifest = tmp_path / 'firefox-native-host.json'
+    manifest.touch()
+    import winreg
+    key = r'Software\Mozilla\NativeMessagingHosts\com.luxacris.player'
+    monkeypatch.setattr(extension_setup, '_registry_default',lambda hive, path:
+                        str(manifest) if (hive,path) == (winreg.HKEY_CURRENT_USER,key) else None)
+    assert extension_setup.connection_configured(tmp_path,'firefox')
+    assert not extension_setup.connection_configured(tmp_path / 'other','firefox')

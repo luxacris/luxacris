@@ -34,7 +34,7 @@ BUILD = (ROOT / 'scripts/build_installer.py').read_text(encoding='utf-8')
 LAUNCHER = (ROOT / 'scripts/app_launcher.cs').read_text(encoding='utf-8')
 
 
-def test_the_browser_host_name_is_one_value_everywhere():
+def test_the_browser_host_name_is_one_value_everywhere(tmp_path):
     host = browser_protocol.HOST_NAME
     assert host == 'com.luxacris.player'
     background = (ROOT / 'edge-extension/background.js').read_text(encoding='utf-8')
@@ -45,26 +45,31 @@ def test_the_browser_host_name_is_one_value_everywhere():
     assert HOST_DESCRIPTION == 'Lux Acris browser connection'
     assert register_browser.host_manifest(ROOT)['description'] == HOST_DESCRIPTION
     # The built bundle's host manifest (build_installer) and the installer's registration.
-    assert re.findall(r"host = dict\(name='([^']+)', description=(\w+), path=(\w+)", BUILD) == \
-        [(host, 'HOST_DESCRIPTION', 'HOST_EXE')]
+    bi.write_hosts(tmp_path, 'id')
+    for browser in ('edge', 'chrome', 'firefox'):
+        built = json.loads((tmp_path / f'{browser}-native-host.json').read_bytes())
+        assert (built['name'], built['description'], built['path']) == (host, HOST_DESCRIPTION, bi.HOST_EXE)
     assert bi.HOST_EXE == 'native-host.exe' and bi.host_version_strings('1.2.3')['FileDescription'] == HOST_DESCRIPTION
     assert IDS['HostName'] == host
     keys = [line for line in section('Registry') if 'NativeMessagingHosts' in line]
-    assert len(keys) == 2 and all(rf'NativeMessagingHosts\{host}"' in line for line in keys)
+    assert len(keys) == 3 and all(rf'NativeMessagingHosts\{host}"' in line for line in keys)
     assert "Key := 'Software\\' + Vendor + '\\NativeMessagingHosts\\' + HostName;" in ISS
 
 
-def test_the_allowed_origin_is_the_extension_keys_id():
+def test_the_allowed_origin_is_the_extension_keys_id(tmp_path):
     manifest = json.loads((ROOT / 'edge-extension/manifest.json').read_text(encoding='utf-8'))
     origin = f"chrome-extension://{bi.extension_id(manifest['key'])}/"
     assert register_browser.extension_id(ROOT) == bi.extension_id(manifest['key'])
-    assert "allowed_origins=[f\"chrome-extension://{extension_id(extension['key'])}/\"]" in BUILD
+    bi.write_hosts(tmp_path, bi.extension_id(manifest['key']))
+    for browser in ('edge', 'chrome'):
+        assert json.loads((tmp_path / f'{browser}-native-host.json').read_bytes())['allowed_origins'] == [origin]
     sys.path.insert(0, str(ROOT / 'scripts'))
     try:
         import check_installer
     finally:
         sys.path.remove(str(ROOT / 'scripts'))
     assert check_installer.ORIGIN == origin
+    assert r'Software\Mozilla\NativeMessagingHosts\com.luxacris.player' in check_installer.KEYS
 
 
 def test_the_exe_names_and_the_registry_root_are_app_ids():
