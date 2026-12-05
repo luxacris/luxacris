@@ -49,6 +49,17 @@ BUTTON_KEYS = {'play': K.Key_MediaPlay, 'pause': K.Key_MediaPause, 'next': K.Key
                'previous': K.Key_MediaPrevious}
 
 
+def duplicate_media_key(pressed, kind, source):
+    """The other delivery of the same physical press, through Qt and SMTC."""
+    now = clock()
+    last = pressed.get(kind)
+    if last is not None and last[0] != source and now - last[1] < MEDIA_KEY_SECONDS:
+        pressed.pop(kind)
+        return True
+    pressed[kind] = (source, now)
+    return False
+
+
 def media_controls(hwnd):
     """The window's win_smtc.MediaControls (tests replace this factory)."""
     from .win_smtc import MediaControls
@@ -265,13 +276,7 @@ class ShellFeature(Feature):
     def _duplicate(self, kind, source):
         """Record a ``kind`` press from ``source``; True when the other source had
         it within MEDIA_KEY_SECONDS (the same physical key, seen twice)."""
-        now = clock()
-        last = self.pressed.get(kind)
-        if last is not None and last[0] != source and now - last[1] < MEDIA_KEY_SECONDS:
-            self.pressed.pop(kind)
-            return True
-        self.pressed[kind] = (source, now)
-        return False
+        return duplicate_media_key(self.pressed, kind, source)
 
     # -- jump list
     def schedule_jumplist(self):

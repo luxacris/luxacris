@@ -112,7 +112,7 @@ function background(options={}) {
   const cookieQueries=[];
   // The optional cookies permission, given unless a test takes it back.
   const apis=new Set(['cookies', ...(options.firefox ? ['websiteContent','authenticationInfo'] : [])]), removed=[];
-  let onRemoved=null,onInstalled=null;
+  let onRemoved=null,onInstalled=null,tabRemoved,tabUpdated;
   const chrome = {
     permissions:{contains:async q=>[...(q.permissions||[]), ...(q.data_collection||[])].every(p=>apis.has(p)),
       remove:async q=>{const parts=[...q.permissions,...(q.data_collection||[])];removed.push(...parts);parts.forEach(p=>apis.delete(p));return true;},
@@ -129,7 +129,7 @@ function background(options={}) {
         cookieQueries.push(query);
         return jar.filter(c=>c.storeId===query.storeId && hostPermitted(c.domain.replace(/^\./,'')));
       }},
-    tabs:{get:async()=>({active:tabActive,windowId:1,url:URL_A}),sendMessage:async(id,msg)=>released.push([id,msg]),onRemoved:{addListener(){}}},
+    tabs:{get:async()=>({active:tabActive,windowId:1,url:URL_A}),sendMessage:async(id,msg)=>released.push([id,msg]),onRemoved:{addListener(fn){tabRemoved=fn;}},onUpdated:{addListener(fn){tabUpdated=fn;}}},
     windows:{get:async()=>({focused,state:'normal'})},
     runtime:{...(options.firefox?{getURL:path=>'moz-extension://uuid/'+path}:{}),
       onMessage:{addListener(fn){listener=fn}},onInstalled:{addListener(fn){onInstalled=fn;}},connectNative(){return {
@@ -140,7 +140,7 @@ function background(options={}) {
   };
   const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto')});
   runBackground(context, options.firefox);
-  return {storage,local,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
+  return {storage,local,tabRemoved,tabUpdated,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
     push:msg=>nativeListener(msg),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response={protocol:7,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
     send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve))};
 }
@@ -6979,4 +6979,148 @@ test('Rescale with no Double threshold offers the source scaler', async () => {
     await flush();
     assert.equal(p.report().video.stages.double, 'On · Upscale');
   } finally { p.dom.window.close(); }
+});
+
+test('a media track button uses the current YouTube control in either location and yields to a browser ad',async t=>{
+  for(const mode of ['attached','detached']) await t.test(mode,async t=>{
+    const p=await endSession(t,mode);
+    const buttons={}, clicked=[];
+    for(const track of ['previous','next']) {
+      const button=buttons[track]=p.w.document.createElement('a');
+      button.className=track==='previous'?'ytp-prev-button':'ytp-next-button';
+      button.getClientRects=()=>button.hidden?[]:[{}];
+      button.onclick=()=>clicked.push(track);p.player.append(button);
+    }
+    await p.poll({mediaControls:true});
+    const requests=()=>p.calls.filter(m=>m.type==='transport');
+    const event=track=>({type:'playback',playId:p.host.playId,video:p.host.video,track});
+    assert.deepEqual(Array.from(requests().at(-1).value),['previous','next']);
+    p.deliver(event('previous'));p.deliver(event('next'));
+    buttons.next.setAttribute('aria-disabled','true');p.deliver(event('next'));
+    buttons.previous.hidden=true;p.deliver(event('previous'));
+    await p.tick();
+    assert.deepEqual(Array.from(requests().at(-1).value),[]);
+    buttons.next.removeAttribute('aria-disabled');
+    buttons.next.hidden=true;
+    buttons.next.setAttribute('href',new URL(URL_B).pathname+new URL(URL_B).search);
+    await p.tick();
+    assert.deepEqual(Array.from(requests().at(-1).value),['next']);
+    p.deliver(event('next'));
+    p.deliver({...event('next'),playId:'b'.repeat(32)});
+    await p.poll({ended:true});
+    p.player.classList.add('ad-showing');await settle();
+    assert.equal(requests().at(-1).value,null);
+    p.deliver(event('next'));
+    assert.deepEqual(clicked,['previous','next','next']);
+  });
+});
+
+test('media ownership follows the connected visit and survives closing a detached tab',async()=>{
+  for(const firefox of [false,true]) {
+    const b=background({firefox}), video='aqz-KE-bpKQ', playId='a'.repeat(32);
+    b.setResponse({ok:true,mediaControls:true,video,playId,mode:'detached'});
+    const opened=await b.send({type:'connect',url:URL_A},1,URL_A,0,{incognito:true,mutedInfo:{muted:true}});
+    assert.equal('privateMedia' in opened,false);
+    assert.equal(opened.tabSilenced,!firefox);
+    const claim={type:'transport',value:['next'],video,playId};
+    for(const [msg,id] of [[{...claim,playId:'b'.repeat(32)},1],[claim,2]])
+      assert.equal((await b.send(msg,id)).ok,false);
+    assert.equal(b.messages.some(m=>m.action==='transport'),false);
+    await b.send(claim);
+    assert.deepEqual(Array.from(b.messages.at(-1).value),['next']);
+    b.tabRemoved(1);
+    await b.send({type:'session'});
+    assert.deepEqual(Array.from(b.messages.at(-1).value),[]);
+    assert.equal(b.storage.ownerTab,undefined);
+    b.setResponse({ok:true,mediaControls:true,video,playId,mode:'attached'});
+    await b.send({type:'connect',url:URL_A},1,URL_A,0,{incognito:false});
+    b.tabUpdated(1,{url:'https://www.youtube.com/'},{id:1,url:'https://www.youtube.com/'});
+    await b.send({type:'session'});
+    assert.equal(b.messages.at(-1).action,'release');
+  }
+});
+
+test('the tab forwards media actions and restores the latest site settings on handback',async t=>{
+  for(const privateMedia of [false,true]) await t.test(privateMedia?'private':'regular',async t=>{
+    const actions=new Map(), sitePlay=()=>{}, newPause=()=>{}, siteNext=()=>{},clicked=[];
+    let rep,revoked=false;
+    let userState='none',metadata={title:'Site title',artist:'Channel',artwork:[{src:'cover'}]},main;
+    const originalMetadata=metadata;
+    const nativeSession={
+      setActionHandler(action,handler){actions.set(action,handler);},
+      get playbackState(){return userState;},set playbackState(value){userState=value;},
+      get metadata(){return metadata;},set metadata(value){metadata=value;}
+    };
+    const p=page(URL_A,{before(w){
+      w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>{revoked=true;};
+      w.Audio=class {
+        constructor(){rep=this;this.paused=true;}
+        async play(){this.paused=false;}
+        pause(){this.paused=true;}
+        removeAttribute(){}
+        load(){this.pause();}
+      };
+      main=Object.create(nativeSession);
+      Object.defineProperty(w.navigator,'mediaSession',{value:main,configurable:true});
+      w.MediaMetadata=class {constructor(values){Object.assign(this,values);}};
+      w.eval(read('media-session.js'));
+      main.setActionHandler('play',sitePlay);
+      main.setActionHandler('nexttrack',siteNext);
+      Object.defineProperty(w.navigator,'mediaSession',{value:Object.create(nativeSession)});
+    }});
+    t.after(()=>p.w.close());await settle();
+    Object.defineProperty(p.video,'played',{value:{length:1}});
+    const button=p.w.document.createElement('button');button.className='ytp-next-button';
+    button.getClientRects=()=>[{}];button.onclick=()=>clicked.push('next');
+    p.w.document.querySelector('#movie_player').append(button);
+    const host={ok:true,mediaControls:true,mediaTitle:privateMedia?'Private video':'Public title',loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:false};
+    p.setHook(msg=>({...host}));p.el('connect').click();await settle();
+    assert.equal(userState,'playing');
+    assert.equal(p.calls.filter(m=>m.type==='transport').at(-1).value,null);
+    assert.equal(rep.paused,false);
+    assert.deepEqual({...metadata},{title:host.mediaTitle});
+    if(privateMedia) {
+      assert.equal(main.metadata,originalMetadata);
+      main.metadata.title='Changed site title';
+      assert.equal(metadata.title,'Private video');
+    }
+    const latest={title:'Next title',artist:'Next channel',artwork:[{src:'next cover'}]};
+    main.metadata=latest;
+    assert.equal(metadata.title,host.mediaTitle);
+    main.playbackState='paused';main.setActionHandler('pause',newPause);
+    assert.equal(userState,'playing');
+    actions.get('pause')();await settle();assert.equal(userState,'paused');assert.equal(rep.paused,true);
+    actions.get('play')();await settle();
+    assert.equal(rep.paused,false);
+    assert.deepEqual(p.calls.filter(m=>m.type==='pause').map(m=>m.value),[true,false]);
+    actions.get('nexttrack')();
+    button.disabled=true;actions.get('nexttrack')();
+    assert.deepEqual(clicked,['next']);
+    p.el('back').click();await settle();
+    assert.equal(actions.get('play'),sitePlay);assert.equal(actions.get('pause'),newPause);
+    assert.equal(actions.get('nexttrack'),siteNext);
+    assert.equal(metadata,latest);assert.equal(userState,'paused');assert.ok(revoked);assert.ok(rep.paused);
+  });
+});
+test('a refused browser media session uses the window only if the page has no session to leave behind',async t=>{
+  for(const played of [false,true]) await t.test(played?'held page':'new page',async t=>{
+    const p=page(URL_A,{before(w){
+      Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
+      w.MediaMetadata=class {};
+      w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>{};
+      w.Audio=class {async play(){throw Error('blocked');}removeAttribute(){}load(){}};
+    }});
+    t.after(()=>p.w.close());await settle();
+    Object.defineProperty(p.video,'played',{value:{length:Number(played)}});
+    const host={ok:true,mediaControls:true,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:true};
+    p.setHook(()=>({...host}));p.el('connect').click();await settle();
+    const claims=p.calls.filter(m=>m.type==='transport' && m.value!==null);
+    if(played) {
+      assert.equal(claims.length,0);assert.ok(p.calls.some(m=>m.type==='disconnect'));
+      assert.match(p.el('note').textContent,/browser blocked media controls/);
+    } else {
+      assert.equal(claims.length,1);assert.deepEqual(Array.from(claims[0].value),[]);
+      assert.equal(p.calls.some(m=>m.type==='disconnect'),false);
+    }
+  });
 });

@@ -66,8 +66,8 @@ def validate(message):
     action = message.get("action")
     if action == "status":
         return {"action": action, **revisions(message)}
-    if action == 'watch' or action == 'open' and 'follow' in message:
-        token = message.get('playId' if action == 'watch' else 'follow')
+    if action in ('watch', 'transport') or action == 'open' and 'follow' in message:
+        token = message.get('follow' if action == 'open' else 'playId')
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
             raise ValueError('This playback is no longer connected.')
         if action == 'watch':
@@ -115,7 +115,7 @@ def validate(message):
         return opened
     if action not in ("pause", "seek", "speed", "picture", "quality", "signin", "subtitle", "volume", "mute", "compare",
                       "fullscreen", "release", "mode", "overlay", "subtitleDelay", "info", "display", "key", "preset",
-                      "page", "followNote"):
+                      "page", "followNote", "transport"):
         raise ValueError("Unsupported browser action.")
     video = message.get("video", "")
     if not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
@@ -123,6 +123,11 @@ def validate(message):
     value = message.get("value")
     if action == "release":
         return {"action": action, "video": video}
+    if action == 'transport':
+        if value is not None and (not isinstance(value, list) or len(value) > 2
+                                  or any(button not in ('previous', 'next') for button in value)):
+            raise ValueError('Unknown media control.')
+        return {'action': action, 'video': video, 'playId': token, 'value': value}
     if action == 'followNote':
         if value not in ('ad', 'unavailable', 'blocked', 'prompt'):
             raise ValueError('Unknown playback message.')

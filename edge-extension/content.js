@@ -154,6 +154,92 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     return {phase,siteAd:siteAd(),state:current,seekable:phase==='loaded' && current.duration>0,error:here?.error,
       active,switching,signinPending:signinRequest===revision,mode:state?.mode || preferredMode};
   }
+  // The actual controls for this visit decide where a track key can go.
+  function trackButton(track) {
+    const selector=track==='previous' ? '.ytp-prev-button' : '.ytp-next-button';
+    return [...document.querySelectorAll('#movie_player '+selector)].find(button=>
+      !button.disabled && button.getAttribute('aria-disabled')!=='true' &&
+      (LuxAcris.videoId(button.href) ||
+       button.getClientRects().length && getComputedStyle(button).visibility!=='hidden'));
+  }
+  function desktopTransport() {
+    return pageView().phase==='loaded' && !siteAd() && !nextPage();
+  }
+  const mediaSession=navigator.mediaSession;
+  let representative=null, pageSession='', pageTitle='', lastTransport='';
+  const playPause={
+    play:()=>{if(desktopTransport()) control('pause',false);},
+    pause:()=>{if(desktopTransport()) control('pause',true);}
+  };
+  // Chromium ignores Pause on a suspended audio-focus session even when the page
+  // declares itself playing. Represent the desktop stream in the tab's one session.
+  // Eight seconds of 8 kHz 16-bit mono digital silence qualifies as media playback.
+  function browserTransport(wanted,paused) {
+    if(!wanted) {
+      if(representative) {
+        const {audio,url}=representative;
+        representative=null;
+        audio.removeAttribute('src');audio.load();URL.revokeObjectURL(url);
+      }
+      return false;
+    }
+    if(!representative) {
+      const header=Uint8Array.from(atob('UklGRiT0AQBXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQD0AQA='),c=>c.charCodeAt(0));
+      const url=URL.createObjectURL(new Blob([header,new Uint8Array(128000)],{type:'audio/wav'}));
+      const audio=new Audio(url);
+      audio.loop=true;
+      representative={audio,url,starting:false,started:false,refused:false};
+    }
+    const r=representative;
+    if(!r.starting && !r.refused && (!r.started || !paused && r.audio.paused)) {
+      r.starting=true;
+      r.audio.play().then(()=>{r.started=true;},()=>{r.refused=true;}).finally(()=>{
+        if(representative===r) {r.starting=false;syncTransport();}
+      });
+    } else if(r.started && paused && !r.starting && !r.audio.paused) r.audio.pause();
+    return !r.refused;
+  }
+  function syncTransport() {
+    const current=desktopTransport() && state?.mediaControls && state.playId;
+    const tracks=current ? ['previous','next'].filter(trackButton) : [];
+    const paused=state?.paused || !!state?.end;
+    const browser=browserTransport(current && mediaSession && !state.tabSilenced,paused);
+    const video=mainVideo();
+    if(representative?.refused && (representative.started || video && !video.ended && (video.played.length || !video.paused))) {
+      // The site's existing session would remain in Windows beside a native one.
+      disconnect('The browser blocked media controls. Playback returned to YouTube.');
+      return;
+    }
+    const connected=active && state?.mediaControls && mediaSession;
+    const description=connected ? JSON.stringify({
+      tracks:browser ? tracks : [], playback:browser ? (paused ? 'paused' : 'playing') : null
+    }) : '';
+    if(description!==pageSession) {
+      // Only the isolated script sends playback commands. The page-world listener
+      // remembers YouTube's registrations and restores them as ownership changes.
+      document.dispatchEvent(new CustomEvent('luxacris-media-owner',{detail:description}));
+      if(browser) {
+        for(const [name,handler] of Object.entries(playPause)) mediaSession.setActionHandler(name,handler);
+        for(const track of tracks) mediaSession.setActionHandler(track+'track',()=>{
+          if(desktopTransport()) trackButton(track)?.click();
+        });
+      }
+      pageSession=description;
+    }
+    // The window's journal already chose the publishable title. No private-window
+    // flag, channel, image or address crosses into the page.
+    const title=connected ? (current && state.mediaTitle || 'Video') : '';
+    if(title && title!==pageTitle) mediaSession.metadata=new MediaMetadata({title});
+    pageTitle=title;
+    if(!active || !state?.mediaControls || !state.playId) {lastTransport='';return;}
+    const value=current && !browser ? tracks : null;
+    const key=JSON.stringify([state.playId,value]);
+    if(key===lastTransport) return;
+    lastTransport=key;
+    send({type:'transport',playId:state.playId,video:state.video,value}).then(reply=>{
+      if(!reply?.ok && lastTransport===key && active && reply?.error) ui.render(reply.error);
+    });
+  }
   const ui=LuxAcrisControls({getState:pageView,connect,disconnect,control,notify:render});
   // Who wrote the note last: a return writes its later lines (say) only while the note is still its own; any
   // other message, the page navigating or leaving ends that.
@@ -161,6 +247,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   function render(message,owner=null) {
     if(message!==undefined) noteOwner=owner;
     ui.render(message);
+    syncTransport();
   }
   function confirmLoad(response) {
     if(noteOwner==='opening' && response?.ok && loaded(response) && response.video===LuxAcris.videoId(location.href))
@@ -175,9 +262,10 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
         timelineClasses(r.oldValue)!==timelineClasses(r.target.className))) return;
     mount();scheduleOverlay();
     if(pageEnd) followPage();
+    syncTransport();
   });
   observer.observe(document.documentElement,mutations);
-  async function disconnect() {
+  async function disconnect(reason='') {
     if(switching) return;
     const operation=++revision;
     switching=true;
@@ -189,7 +277,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     ui.close();
     // A release the desktop player refused (it has another video now) says why; the page returns at the
     // last time it knew.
-    release(true,response?.ok?response:state,response?.ok?'':response?.error);
+    release(true,response?.ok?response:state,response?.ok?reason:response?.error);
   }
   async function send(message) {
     try { return await chrome.runtime.sendMessage(message); }
@@ -685,6 +773,11 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   document.addEventListener('visibilitychange',event=>{if(pageEnd) followPage(event);});
   chrome.runtime.onMessage.addListener(message => {
     if(message.type==='playback' && active && state?.playId===message.playId && state.video===message.video) {
+      if('track' in message) {
+        if(desktopTransport() && ['previous','next'].includes(message.track))
+          trackButton(message.track)?.click();
+        return;
+      }
       ++controlRevision; // a status already in flight predates this playback change
       Object.assign(state,{end:message.end,endNote:message.endNote,position:message.position,seeking:false});
       if(message.end) Object.assign(state,{loaded:true,loading:false,paused:true});
@@ -704,6 +797,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     restorePlayback();
     mount();
     hold();
+    syncTransport();
     syncOverlay();
     if(active) ui.clock();     // the clock runs between the once-a-second statuses
     if (busy || navigating) return;

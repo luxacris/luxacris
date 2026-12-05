@@ -69,6 +69,7 @@ const unusedIssue={value:'Sign-in unavailable',tip:'The desktop player could not
 let browserIssue=null;
 const stillInUse={value:'Still in use',tip:'The desktop player is still using a browser sign-in. Turn the switch off again or close the desktop player.'};
 async function signinView(reply, wanted, tab) {
+  if(tab && reply.mediaControls) reply.tabSilenced=LuxAcris.browser==='chromium' && !!tab.mutedInfo?.muted;
   if (LuxAcris.privateSignInOff(tab)) return {...reply, signedIn:false, signinIssue:privateSignInIssue};
   const allowed=await cookiesAllowed();
   if(reply.signedIn) browserIssue=null;
@@ -241,6 +242,11 @@ async function handle(message, sender) {
     return response.ok ? signinView(response,wanted,sender.tab) : response;
   }
   if (ownerTab !== tabId) return {ok: false, released: true, error: "Another tab is playing in the desktop player. Turn on the switch to play this video there."};
+  if(message.type==='transport') {
+    if(message.playId!==stored.playId || message.video!==ownerVideo ||
+       (message.value!==null && message.video!==LuxAcris.videoId(pageUrl(sender)))) return {ok:false};
+    return native({action:'transport',playId:stored.playId,video:ownerVideo,value:message.value});
+  }
   if(message.type==='followNote') {
     if(message.playId!==stored.playId || message.video!==ownerVideo) return {ok:false};
     return native({action:'followNote',video:ownerVideo,value:message.value});
@@ -305,17 +311,24 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   chain.then(reply);
   return true;
 });
-chrome.tabs.onRemoved.addListener(tabId => {
+function tabLeft(tabId) {
   chain = chain.then(async () => {
-    const {ownerTab,ownerVideo} = await chrome.storage.session.get(['ownerTab','ownerVideo']);
-    if (ownerTab === tabId) {
-      const state=await native({action:'status'});
-      if(state.ok && state.mode==='attached' && state.video===ownerVideo)
-        await native({action:'release',video:ownerVideo});
-      await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);
-      closeNative();
+    const {ownerTab,ownerVideo,playId}=await chrome.storage.session.get(['ownerTab','ownerVideo','playId']);
+    if(ownerTab!==tabId) return;
+    const state=await native({action:'status'});
+    if(state.ok && state.video===ownerVideo) {
+      if(state.mode==='attached') await native({action:'release',video:ownerVideo});
+      else if(state.mediaControls && playId)
+        await native({action:'transport',video:ownerVideo,playId,value:[]});
     }
-  }).catch(() => {});
+    await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);
+    closeNative();
+  }).catch(()=>{});
+}
+chrome.tabs.onRemoved.addListener(tabLeft);
+chrome.tabs.onUpdated?.addListener((tabId,change,tab)=>{
+  // Outside the allowed hosts the browser may omit the new URL entirely.
+  if((change.url || change.status==='loading') && (!trustedTab({tab,frameId:0}) || !LuxAcris.videoId(tab.url))) tabLeft(tabId);
 });
 
 // The extension installed or updated: a cookies permission no sign-in uses is given back (a build that

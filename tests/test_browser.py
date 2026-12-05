@@ -1496,3 +1496,97 @@ def test_private_hand_off_that_faults_before_load_is_hidden(bridge, monkeypatch)
     assert not json.loads(client.written)['ok']
     text = Path(bridge.window.journal.logger.handlers[0].baseFilename).read_text(encoding='utf-8')
     assert 'Browser request failed for YouTube video <hidden>' in text and video not in text
+
+
+@pytest.fixture
+def windows_sessions(monkeypatch):
+    from luxacris import local_shell
+    from test_local_shell import FakeControls
+    made = []
+    monkeypatch.setattr(local_shell, 'SMTC_ENABLED', True)
+    def create(hwnd):
+        made.append(FakeControls(hwnd))
+        return made[-1]
+    monkeypatch.setattr(local_shell, 'media_controls', create)
+    return made
+
+
+@pytest.mark.parametrize('private', [False, True])
+def test_browser_window_publishes_only_the_current_videos_title(bridge, windows_sessions, private):
+    w = bridge.window
+    w.journal.select(bridge._source_video() if private else None)
+    w.loaded, w.loading, w.paused = True, False, False
+    bridge._event({'event': 'file-loaded'})
+    session, = windows_sessions
+    bridge._event({'event': 'property-change', 'name': 'media-title', 'data': 'Sample title'})
+    assert bridge.state()['mediaTitle'] == ('Private video' if private else 'Sample title')
+    w.paused = True
+    bridge._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    bridge.handle({'action': 'release', 'video': bridge._source_video()})
+    bridge._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    first = 'Private video' if private else 'Video'
+    title = 'Private video' if private else 'Sample title'
+    def update(name, state):
+        return [('set_title', name), ('set_buttons', False, False), ('set_status', state)]
+    assert session.calls == (update(first, 'playing') + [('set_enabled', True)]
+                             + ([] if private else update(title, 'playing')) + update(title, 'paused') + [('close',)])
+    assert windows_sessions == [session]
+
+
+def test_media_keys_from_qt_and_windows_act_once_and_play_replays(bridge, windows_sessions, monkeypatch):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication
+    from luxacris import local_shell
+    w = bridge.window
+    w.loaded, w.paused = True, False
+    actions = []
+    monkeypatch.setattr(w, 'request_pause', lambda: actions.append('pause'))
+    monkeypatch.setattr(w, 'unpause', lambda: actions.append('play'))
+    monkeypatch.setattr(w.backend, 'command', lambda *args: actions.append(args))
+    monkeypatch.setattr(QApplication, 'activeWindow', staticmethod(lambda: w))
+    now = [5.0]
+    monkeypatch.setattr(local_shell, 'clock', lambda: now[0])
+    bridge._event({'event': 'file-loaded'})
+    session, = windows_sessions
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_MediaTogglePlayPause, Qt.KeyboardModifier.NoModifier)
+    session.buttonPressed.emit('pause')
+    assert bridge.media_filter.eventFilter(w, event)
+    now[0] += 1
+    w.display.at_end = True
+    monkeypatch.setattr(w, 'page_end', lambda: 'finished')
+    assert bridge.media_filter.eventFilter(w, event)
+    session.buttonPressed.emit('play')
+    assert actions == ['pause', ('seek', 0, 'absolute+exact'), 'play']
+
+
+def test_only_the_connected_page_can_offer_track_buttons_or_yield_to_an_ad(bridge, windows_sessions):
+    w = bridge.window
+    video = bridge.page_video = bridge._source_video()
+    token = bridge.play_id = 'a' * 32
+    w.loaded, w.loading = True, False
+    bridge._event({'event': 'file-loaded'})
+    assert windows_sessions == []
+    request = {'action': 'transport', 'video': video, 'playId': token, 'value': ['previous']}
+    for bad in ({'playId': 'b' * 32}, {'video': 'Ab3_dE5-gH7'}, {'value': ['seek']}, {'playId': None}):
+        with pytest.raises(ValueError):
+            bridge.handle({**request, **bad})
+    stream = bridge.watcher = io.BytesIO()
+    try:
+        assert bridge.handle(request)['ok']
+        session, = windows_sessions
+        assert ('set_buttons', True, False) in session.calls
+        session.buttonPressed.emit('previous')
+        session.buttonPressed.emit('next')
+        bridge.handle({**request, 'value': ['next']})
+        assert ('set_buttons', False, True) in session.calls
+        session.buttonPressed.emit('next')
+        bridge.handle({**request, 'value': None})
+        session.buttonPressed.emit('next')
+        assert session.calls[-1] == ('close',)
+        assert [json.loads(line) for line in stream.getvalue().splitlines()] == [
+            {'video': video, 'playId': token, 'track': button} for button in ('previous', 'next')]
+        bridge.handle({**request, 'value': []})
+        assert len(windows_sessions) == 2 and ('set_buttons', False, False) in windows_sessions[-1].calls
+    finally:
+        bridge.watcher = None
