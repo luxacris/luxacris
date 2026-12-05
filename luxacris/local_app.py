@@ -2299,7 +2299,7 @@ class LocalPlayerWindow(PlayerWindow):
         if paused:
             self.request_pause()
         elif not self.unpause_waiting and not (self.paused and self._unpause_deferred()):
-            self.backend.set("pause", False)
+            self.set_playback_pause(False)
 
     def request_pause(self):
         """Every pause path: features first drop what they planned
@@ -2309,13 +2309,13 @@ class LocalPlayerWindow(PlayerWindow):
         self.unpause_waiting = False
         for feature in self.features:
             feature.before_pause()
-        self.backend.set("pause", True)
+        self.set_playback_pause(True)
 
     def unpause(self):
         """Unpause without asking the features (one finishing a deferred unpause)."""
         self.unpause_waiting = False
         if self.loaded:
-            self.backend.set("pause", False)
+            self.set_playback_pause(False)
 
     def _unpause_deferred(self):
         """True when a feature takes this unpause over (Feature.before_unpause);

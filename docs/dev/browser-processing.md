@@ -7,7 +7,7 @@ how it decides, where the code is. What the user sees is in the
 
 YouTube itself never goes this way: it plays in the YouTube player (`LuxAcris-Browser.exe`) with the full picture
 chain. Its own fullscreen window can match the display to the video. In the page it keeps the desktop rate
-because the browser is under the picture. See [Refresh rate](../user-guide.md#refresh-rate). A site with DRM cannot be processed at all.
+because the browser is under the picture. Sync in the Motion menu times playback to that rate. See [Refresh rate](../user-guide.md#refresh-rate). A site with DRM cannot be processed at all.
 
 ## Turning it on
 

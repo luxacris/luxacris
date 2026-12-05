@@ -364,18 +364,21 @@
     "text": "Refresh rate"
    },
    {
-    "kind": "choice",
+    "kind": "toggle",
     "title": "Match the display to the video",
     "enabled": false,
     "value": "Page keeps the desktop rate",
-    "tip": "The page keeps the desktop's refresh rate because the browser is under the picture. Use the player's own window for Match and Sync."
+    "tip": "The page keeps the desktop's refresh rate because the browser is under the picture. Choose Playback location → Detached window to match the display in full screen."
    },
    {
-    "kind": "choice",
+    "kind": "toggle",
     "title": "Sync video to the display",
-    "enabled": false,
-    "value": "Page keeps the desktop rate",
-    "tip": "The page keeps the desktop's refresh rate because the browser is under the picture. Use the player's own window for Match and Sync."
+    "value": "for Motion",
+    "checked": true,
+    "action": "display",
+    "change": {
+     "sync": false
+    }
    }
   ]
  },

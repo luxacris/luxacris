@@ -244,7 +244,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         picture_status.fit wraps the I overlay for (mpv's default is 30); then the HDR
         output (DisplayIntegration.arguments, design section 8)."""
         arguments = [f"--osd-font-size={picture_status.OSD_FONT_SIZE}", *self.display.arguments()]
-        if self.browser_refresh and self._refresh_feature():
+        if self.browser_refresh:
             arguments += self.browser_refresh.arguments()
         return arguments
 
@@ -538,8 +538,6 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.browser_refresh = local_refresh.BrowserRefreshRate(self)
         self.features = (self.browser_refresh,)
         self.browser_refresh.restore(self.settings)
-        self.backend.stopped.connect(self.browser_refresh.file_closed)
-        self.backend.renderer_lost.connect(lambda _: self.browser_refresh.file_closed())
         QApplication.instance().aboutToQuit.connect(self._close_browser_refresh)
 
     def _close_browser_refresh(self):
@@ -842,7 +840,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             resume, self._resume = self._resume, None
             # The same file at the same place, paused or not; the subtitle choice and the
             # picture settings (Compare included) are the window's and are sent again.
-            self.position, self.paused = resume["position"], resume["paused"]
+            self.position = resume["position"]
+            self.set_load_pause(resume["paused"])
             self.url.setText(resume["source"])
             self.open_source(resume=True)
             self.status.setText(self.renderer_notice[1] if self.renderer_notice else "")
@@ -860,29 +859,43 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         return "v" if verbose else "warn"
 
     def _refresh_feature(self):
-        """The viewer's window owns refresh controls. A page or released player keeps the desktop rate."""
+        return self.browser_refresh
+
+    def _match_feature(self):
+        """Only the player's own window may switch the display."""
         overlay = getattr(self, 'attached_overlay', None)
         if self._parked or overlay is not None and overlay.mode == 'attached':
             return None
-        return self.browser_refresh
+        return self._refresh_feature()
 
     def refresh_location_changed(self):
         refresh = self.browser_refresh
         if refresh.closed:
             return
-        refresh.location_changed()
+        refresh.window_state(bool(self._match_feature()) and self.isFullScreen() and self.isVisible(), self.isMinimized())
         self._motion_follow_default()
-        self.apply_video_sync()
-        self.apply_picture()
 
     def _refresh_window_state(self):
-        if self.browser_refresh is not None and not self.browser_refresh.closed:
+        if self.browser_refresh is not None and not self._closing and self._match_feature():
             self.browser_refresh.window_state(self.isFullScreen() and self.isVisible(), self.isMinimized())
 
     def _event(self, message):
         super()._event(message)
         if self.browser_refresh is not None:
-            self.browser_refresh.playback_event(message)
+            event = message.get('event')
+            if event == 'file-loaded':
+                self.browser_refresh.file_loaded()
+            elif event == 'property-change':
+                self.browser_refresh.property(message.get('name'), message.get('data'))
+            elif event == 'end-file' and message.get('reason') == 'error':
+                self.browser_refresh.file_closed()
+            else:
+                self.browser_refresh.event(message)
+
+    def _restart_failed(self, message):
+        super()._restart_failed(message)
+        if self.browser_refresh and self.backend.failed:
+            self.browser_refresh.file_closed()
 
     def picture_rate_changed(self):
         self.browser_refresh.picture_rate_changed()
@@ -890,19 +903,22 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
 
     def park(self):
         super().park()
-        self.refresh_location_changed()
+        self.browser_refresh.file_closed()
 
     def request_pause(self):
         self.browser_refresh.before_pause()
-        self.backend.set('pause', True)
+        self.set_playback_pause(True)
 
     def unpause(self):
         if self.loaded:
-            self.backend.set('pause', False)
+            self.browser_refresh.cancel_hold()
+            self.set_playback_pause(False)
 
     def toggle_pause(self):
         if self.browser_refresh is not None:
             self.browser_refresh.before_unpause()
+        if self._pause_request is not None:
+            self._pause_request = not self.paused
         super().toggle_pause()
 
     def calibrating(self):
@@ -910,7 +926,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
 
     def apply_picture(self, *args):
         result = super().apply_picture(*args)
-        refresh = self._refresh_feature()
+        refresh = self._match_feature()
         if refresh is not None:
             wish = (self._motion_level(), self.motion_auto, self.compare.isChecked(), self.motion_failed,
                     self.motion_cap(), self.motion_off, self.motion_slow, self.motion_fit)

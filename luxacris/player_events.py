@@ -280,6 +280,8 @@ class EventsMixin:
             if getattr(self, "signin_leftovers", None):
                 self.remove_signin_leftovers()      # yt-dlp's run for the last video has ended
             self.loading = False
+            if self.paused == self._pause_request:
+                self._pause_request = None
             self._update_awake()
             self._drops_start()                 # the Playback log's record of dropped frames
             self.play.setEnabled(True)
@@ -332,6 +334,9 @@ class EventsMixin:
                 if self.paused and not data:
                     self._tier_rendering_again()
                 self.paused = bool(data)
+                refresh = self._refresh_feature()
+                if not self.loading and self.paused == self._pause_request and not (refresh and refresh.held):
+                    self._pause_request = None
                 if self.paused and self.youtube_resume:
                     self.youtube_resume.save()
                 if not self.paused:
@@ -572,7 +577,8 @@ class EventsMixin:
         self.restart_pending = True
         self._restart_generation = self.backend.generation
         resume = bool(self.source) and (self.loaded or self.loading) and not self._parked
-        self._resume = {"source": self.source, "position": self.position, "paused": self.paused} if resume else None
+        self._resume = {"source": self.source, "position": self.position, "paused": self.viewer_paused} if resume else None
+        self.cancel_switch_hold()
         serial = (self.renderer_notice[0] + 1) if self.renderer_notice else 1
         self._notice_base = f"{what} at {time.strftime('%H:%M')}. The player restarted its video renderer."
         text = (self._notice_base[:-1] + f" and is resuming at {clock_text(self.position)}; "

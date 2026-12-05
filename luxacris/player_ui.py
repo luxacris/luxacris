@@ -1331,11 +1331,12 @@ def menu_pages(p):
              'sub_delay': {'title': PAGE_TITLES['sub_delay'], 'parent': 'subtitles',
                            'value': delay_text(p.subtitle_delay()), 'rows': subtitle_delay_rows(p)},
              **display_menu.display_menu(p)}
-    if p.browser_refresh is not None and p._refresh_feature() is None:
-        from .local_refresh import MATCH_TITLE, PAGE_RATE, SYNC_TITLE
+    if p.browser_refresh is not None and p._match_feature() is None:
+        from .local_refresh import MATCH_TITLE, PAGE_RATE
         rows = pages['motion']['rows']
         rows.append({'kind': 'section', 'text': 'Refresh rate'})
-        rows.extend({'kind': 'choice', 'title': title, **PAGE_RATE.row()} for title in (MATCH_TITLE, SYNC_TITLE))
+        rows.append({'kind': 'toggle', 'title': MATCH_TITLE, **PAGE_RATE.row()})
+        rows.append(p.browser_refresh.sync_row())
     return {page: compact_page(model) for page, model in pages.items()}
 
 
@@ -1774,7 +1775,7 @@ class SettingsMenu(QWidget):
         return [('Subtitles/CC', p.subtitles.currentText(), 'closed-caption-outline', 'subtitles'),
                 ('Playback speed', 'Normal' if p.speed.value() == 1 else f'{p.speed.value():g}×', 'play-speed', 'speed'),
                 ('Quality', p.quality.currentText() if quality else f'Auto · {playing}p' if playing else 'Auto', 'tune', 'quality'),
-                ('Video', '', 'video-outline', 'video'),
+                ('Video', p.browser_refresh.menu_value(), 'video-outline', 'video'),
                 display_menu.main_row(p),
                 ('Post-processing', p.picture_summary(), 'auto-fix', 'post')]
 

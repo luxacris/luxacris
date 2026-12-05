@@ -345,6 +345,8 @@ class AttachedOverlay(QObject):
         self.saved_geometry = p.saveGeometry()
         self.saved_minimum = p.minimumSize()
         p.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        held = p.browser_refresh.held
+        p.cancel_switch_hold()
         self.mode = 'attached'
         p.refresh_location_changed()
         p.exit_fullscreen()
@@ -373,6 +375,9 @@ class AttachedOverlay(QObject):
             self._restore_window()      # enter left the window hidden: the detached window comes back whole
             p.refresh_location_changed()
             raise
+        finally:
+            if held:       # the same renderer carries the viewer's playback into its new location
+                p.set_playback_pause(p.viewer_paused)
         self.reset()
         self.hide("hidden: attaching")
         self.timer.start()
@@ -446,7 +451,7 @@ class AttachedOverlay(QObject):
     def fail(self, message):
         self.hide(f"hidden: failed ({message})")
         if not self.error:
-            self.recovery_paused = self.player.paused
+            self.recovery_paused = self.player.viewer_paused
             self.player.backend.set('pause', True)
             self.error = message + ' Browser playback will resume; you can also choose Detached window.'
 

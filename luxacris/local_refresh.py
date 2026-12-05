@@ -106,7 +106,7 @@ MATCH_DEFAULT = 'same'
 MATCH_TITLE = 'Match the display to the video'
 SYNC_TITLE = 'Sync video to the display'
 PAGE_RATE = Reason("The page keeps the desktop's refresh rate because the browser is under the picture. "
-                   "Use the player's own window for Match and Sync.", "Page keeps the desktop rate")
+                   "Choose Playback location → Detached window to match the display in full screen.", "Page keeps the desktop rate")
 EVERY_FRAME_TITLE = 'Even motion at faster speeds'
 NEEDS_MATCH = Reason(f"Even motion at faster speeds works while {MATCH_TITLE} is on: then the display keeps the "
                      "video's rate.", 'Needs Match on')
@@ -366,6 +366,7 @@ class RefreshRateFeature(Feature):
     def event(self, message):
         event = message.get('event')
         if event == 'start-file':
+            self.cancel_hold()
             self._forget_sync()
         elif event in ('seek', 'playback-restart'):
             self._discard_sync_polls()
@@ -408,7 +409,7 @@ class RefreshRateFeature(Feature):
 
     def _polling(self):
         window = self.window
-        return (window.video_sync_choice() == 'display-resample' and window.loaded and not window.paused
+        return (self.sync == 'display-resample' and window.loaded and not window.paused
                 and self.backend.connected)
 
     def _sync_changed(self):
@@ -424,7 +425,7 @@ class RefreshRateFeature(Feature):
                 timer.start()
         elif timer is not None:
             timer.stop()
-        if self.window.video_sync_choice() == 'display-resample' and self.window.loaded:
+        if self.sync == 'display-resample' and self.window.loaded:
             generation = self._sync_generation
 
             def settled_poll():
@@ -434,14 +435,14 @@ class RefreshRateFeature(Feature):
             QTimer.singleShot(SYNC_SETTLE_MS, self.window, settled_poll)   # paused: once
 
     def poll_sync(self, check=None):
-        if self.window.video_sync_choice() != 'display-resample' or not self.window.loaded or not self.backend.connected:
+        if self.sync != 'display-resample' or not self.window.loaded or not self.backend.connected:
             if check is self._sync_check:
                 self._cancel_sync_check()
             return
         generation = self._sync_generation
 
         def reply(value):
-            if (generation == self._sync_generation and self.window.video_sync_choice() == 'display-resample' and self.window.loaded
+            if (generation == self._sync_generation and self.sync == 'display-resample' and self.window.loaded
                     and (check is None or check is self._sync_check)):
                 self._active_reply(value, check is not None)
 
@@ -543,6 +544,13 @@ class RefreshRateFeature(Feature):
         # Running, but mpv has not reported (yet) that it syncs: none of its reasons applies.
         return f'{name} · …' if active is None else f'{name} · not active'
 
+    def sync_row(self):
+        on = self.sync == 'display-resample'
+        value = self.sync_value()
+        detail = value.partition(' · ')[2] if value.startswith(('On', 'Off')) else value
+        return {'kind': 'toggle', 'title': SYNC_TITLE, 'value': detail, 'checked': on,
+                'action': 'display', 'change': {'sync': not on}}
+
     def set_hold(self, seconds):
         if seconds not in HOLD_SECONDS:
             return
@@ -601,6 +609,7 @@ class RefreshRateFeature(Feature):
             self._refresh_menu()
 
     def file_closed(self):
+        self.cancel_hold()
         self.ended = self._replay_choice = False
         self._forget_sync()
         if self._sync_timer is not None:
@@ -796,14 +805,15 @@ class RefreshRateFeature(Feature):
 
     def before_unpause(self):
         # The user unpauses during the TV's switch: theirs wins.
-        self._cancel_hold()
+        self.cancel_hold()
         return False
 
     def before_pause(self):
         # The user pauses during the TV's switch: the hold must not resume it.
-        self._cancel_hold()
+        self.cancel_hold()
 
     def close(self):
+        self.cancel_hold()
         self.closed = True              # first: a choice queued before the close switches nothing
         if self._rate_timer is not None:
             self._rate_timer.stop()     # a picture rate changed just before the close is not followed
@@ -1231,7 +1241,7 @@ class RefreshRateFeature(Feature):
             self.pending.append(switch)     # tried again when the player closes, and at exit
         if not self.pending:
             _ACTIVE.pop(id(self), None)
-        self._cancel_hold(resume=True)
+        self.cancel_hold(resume=True)
         try:
             # mpv gets the rate the display runs at now (the desktop's, or another program's change since);
             # unreadable: mpv's own reading again
@@ -1250,10 +1260,10 @@ class RefreshRateFeature(Feature):
     # -- pause while the TV switches
     def _hold_playback(self):
         window = self.window
-        if not self.hold or not window.loaded or window.paused or self.held:
+        if not self.hold or not window.loaded or window.paused or window.viewer_paused or self.held:
             return
-        self.window.request_pause()        # before held: our own before_pause would cancel it
         self.held = True
+        window.set_playback_pause(True, for_switch=True)
         self._hold_token += 1
         token = self._hold_token
         QTimer.singleShot(self.hold * 1000, window, lambda: self._release_hold(token))
@@ -1263,7 +1273,7 @@ class RefreshRateFeature(Feature):
             self.held = False
             self.window.unpause()
 
-    def _cancel_hold(self, resume=False):
+    def cancel_hold(self, resume=False):
         if self.held:
             self.held = False
             self._hold_token += 1
@@ -1339,10 +1349,11 @@ class RefreshRateFeature(Feature):
             return f'{kept} · {self.why}' if kept else f'{policy} · {self.why}'
         return f'{policy} · {kept}' if kept else policy
 
+    def menu_value(self):
+        return self.row_value() + (' · display sync off' if self.sync != SYNC_DEFAULT else '')
+
     def main_rows(self):
-        # the Video page's row names Sync to the display only where the viewer turned it from its default
-        value = self.row_value() + (' · display sync off' if self.sync != SYNC_DEFAULT else '')
-        return [('video', ('Refresh rate', value, 'sine-wave', 'refresh'))]
+        return [('video', ('Refresh rate', self.menu_value(), 'sine-wave', 'refresh'))]
 
     def status_text(self, page):
         return self.status_line() if page in self.PAGES else None
@@ -1386,11 +1397,9 @@ class RefreshRateFeature(Feature):
                       'the file or quit. Not needed with VRR (G-Sync/FreeSync) when your TV keeps it on '
                       'for video.', 'muted')
             menu.section('Sync to the display')
-            on = self.sync == 'display-resample'
-            value = self.sync_value()        # the switch says On / Off: the row names only the detail
-            detail = value.partition(' · ')[2] if value.startswith(('On', 'Off')) else value
-            menu.toggle_row(SYNC_TITLE, detail, on,
-                            menu._stay(page, lambda: self.set_sync('audio' if on else 'display-resample'),
+            row = self.sync_row()
+            menu.toggle_row(SYNC_TITLE, row['value'], row['checked'],
+                            menu._stay(page, lambda: self.set_sync('audio' if row['checked'] else 'display-resample'),
                                        SYNC_TITLE))
             menu.note('Shows each frame for whole refreshes of the display and plays up to 1 % faster or '
                       'slower to fit its rate (the sound is resampled to match), so no frame is dropped or '
@@ -1407,34 +1416,12 @@ class RefreshRateFeature(Feature):
 class BrowserRefreshRate(RefreshRateFeature):
     """The YouTube window feeds the shared feature its stream and playback location."""
     def _applies(self):
-        return super()._applies() and not self.ended and self.window._refresh_feature() is self
+        return super()._applies() and self.window._match_feature() is self
 
     def _read_default(self):
-        if self.window._refresh_feature() is None:
+        if self.window._match_feature() is None:
             return self.window._browser_auto_answer()
         return super()._read_default()
-
-    def location_changed(self):
-        self._forget_sync()
-        self._sync_changed()
-        self.evaluate()
-
-    def playback_event(self, message):
-        event = message.get('event')
-        if event == 'file-loaded':
-            self.file_loaded()
-        elif event == 'end-file' and not self.window.loading:
-            self.window.loaded = False
-            self.window._update_awake()
-            self.file_closed()
-        elif event == 'property-change':
-            name = message.get('name')
-            ended = self.ended
-            self.property(name, message.get('data'))
-            if name == 'eof-reached' and ended != self.ended:
-                self.evaluate()
-        else:
-            self.event(message)
 
 
 FEATURES = (RefreshRateFeature,)

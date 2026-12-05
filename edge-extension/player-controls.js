@@ -456,8 +456,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       if(item.kind==='bands') {menu.appendChild(bandPicture(item));continue;}
       if(item.kind==='slider') {menu.appendChild(stepSlider(item,type,id)).dataset.row=item.title;continue;}
       if(item.kind==='toggle') {
-        element=toggleRow(item.title,item.value,item.checked,apply(type,item.change,item.next || id),
-          item.page ? ()=>show(item.page) : null);
+        element=toggleRow(item.title,item.value,item.checked,apply(item.action || type,item.change,item.next || id),
+          item.page ? ()=>show(item.page) : null,item.enabled===false);
         if(tip) element.querySelector('.luxacris-toggle-row').title=tip;
       } else if(item.kind==='link') {
         element=setGlyph(row(item.title,item.value,()=>show(item.page),null,false,true),item.glyph);

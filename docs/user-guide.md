@@ -430,9 +430,10 @@ Left and Right on the slider change the speed, Page Up and Page Down by five
 steps, Home and End to the slowest and the fastest. Escape while typing in the
 box puts the speed back; a second Escape closes the menu.
 
-The browser player keeps one gear menu: Subtitles/CC, Playback speed, Quality
-(the stream's resolution), HDR output and Post-processing. On YouTube in the
-browser, the gear menu over the video has the same rows.
+The YouTube player's own window has Subtitles/CC, Playback speed, Quality (the stream's
+resolution), Video, HDR output and Post-processing in its gear menu. In the page, open
+Post-processing ▸ Motion for the refresh-rate controls. Playback location lets you move the
+picture into the detached window.
 
 ## Picture settings
 
@@ -601,7 +602,8 @@ default) switches the display to the video's rate, or the nearest whole multiple
 while the video plays full screen, so no frame is held longer than another; the desktop rate comes back when you leave full screen, minimize the window, close
 the file or quit. Returning YouTube to the page also restores the desktop rate. The page keeps that
 rate because the browser sits under the picture, even in YouTube fullscreen. Its Motion menu shows
-why Match and Sync are unavailable. Choose **Playback location → Detached window** to use them.
+why Match is unavailable and lets you switch **Sync video to the display** on or off.
+Choose **Playback location → Detached window** to use Match in full screen.
 With the switch off the display keeps its own rate, unless a Motion mode is on
 (Motion asks for the display's rate itself). Deinterlaced video counts at its field rate (1080i25 at 50);
 **Video ▸ Refresh rate ▸ Pause while the TV switches** holds the picture while the TV changes mode.
@@ -626,8 +628,8 @@ switched, the player switches to the video's rate again.
 
 ### Sync to the display
 
-In the Local Player and the YouTube player's own window, **Video ▸ Refresh rate ▸ Sync video to the
-display** (on by default) times each frame to the display's refresh and changes the
+**Sync video to the display** (on by default) is under **Video ▸ Refresh rate** in either
+player's own window and under **Post-processing ▸ Motion** in the YouTube page. It times each frame to the display's refresh and changes the
 playback speed slightly, at most 1 %, with the sound resampled to match. Without it
 the player keeps the picture with the sound by dropping a frame now and then, which
 shows as a small jump, most of all when the display runs at the video's own rate

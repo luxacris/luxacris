@@ -477,6 +477,57 @@ def test_a_real_mpv_shows_the_youtube_overlay_and_takes_z_and_x(tmp_path):
         window.close()
 
 
+@pytest.mark.integration
+def test_the_page_sync_switch_controls_the_renderers_clock(tmp_path):
+    from PySide6.QtWidgets import QWidget
+    from conftest import background_window, styled_app
+    from luxacris.app import PlayerWindow
+    from luxacris.browser_bridge import BrowserBridge
+    from test_overlay import frame
+    from test_player import make_clip, wait_until
+    app = styled_app()
+    clip = tmp_path / 'gradient.y4m'
+    make_clip(clip)
+    window = PlayerWindow(str(clip), QSettings(str(tmp_path / 'page.ini'), QSettings.Format.IniFormat))
+    bridge = window.browser_bridge = BrowserBridge(window, name=f'luxacris-page-sync-{os.getpid()}')
+    browser = QWidget()
+    browser.resize(1000, 700)
+    background_window(browser)
+    browser.show()
+    rect = browser.frameGeometry()
+    bridge.overlay.surface.viewport = lambda _: (int(browser.winId()), (rect.x(), rect.y(), rect.width(), rect.height()))
+    responses = {}
+    window.backend.event.connect(lambda m: responses.update({m['request_id']: m}) if 'request_id' in m else None)
+
+    def query(name):
+        request = window.backend.command('get_property', name)
+        wait_until(app, lambda: request in responses)
+        return responses.pop(request).get('data')
+
+    try:
+        window.show()
+        wait_until(app, lambda: window.loaded and window.position > 0 and window.display_fps)
+        window.set_picture({'motion': 'Off'})
+        hz = query('display-fps')
+        bridge.overlay.attach()
+        value = frame()
+        value.update(dpr=1, rect=dict(x=20, y=30, width=800, height=450))
+        bridge.overlay.update(value)
+        bridge.overlay.timer.stop()
+        assert bridge.overlay.visible and not any(window.frameGeometry().intersects(s.geometry()) for s in app.screens())
+        # A local test clip has no YouTube ID. The menu dispatch itself is covered at the bridge with a YouTube source.
+        for mode, active in [('audio', False), ('display-resample', True)]:
+            row = menu_pages(window)['motion']['rows'][-1]
+            window.set_display_setup(**row['change'])
+            wait_until(app, lambda: query('display-sync-active') is active)
+            assert query('video-sync') == mode
+        assert query('display-fps') == pytest.approx(hz, abs=0.1)
+        assert not window.motion_running and window.refresh_rate_now() is None
+    finally:
+        window.close()
+        browser.close()
+
+
 def test_both_players_start_mpv_with_the_osd_size_the_overlay_wraps_for(tmp_path, monkeypatch):
     """picture_status.fit wraps the I overlay at 80 characters for osd-font-size 28; mpv's default
     is 30, so both players pass the same size."""
