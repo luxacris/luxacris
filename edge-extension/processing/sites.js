@@ -24,9 +24,15 @@ globalThis.LuxAcrisSites = (() => {
   }
   async function set(origin, changes) {
     const sites = await all();
-    sites[origin] = {...(sites[origin] || {}), ...changes};
+    sites[origin] = {...sites[origin], ...changes};
     await chrome.storage.local.set({sites});
     return sites[origin];
+  }
+  async function enable(origin) {
+    const sites = await all();
+    if (sites[origin]?.on === true) return;
+    sites[origin] = {on: true, restore: 'auto', deband: 'auto', double: 'on', sharpen: 'auto'};
+    await chrome.storage.local.set({sites});
   }
   // Forgets `origin`: picture processing is off there, and its settings go with it.
   async function remove(origin) {
@@ -88,5 +94,5 @@ globalThis.LuxAcrisSites = (() => {
     }
     return unique;
   }
-  return {ID, FILES, STAGE_FILES, EXCLUDE, pattern, all, set, remove, granted, allowed, release, sync};
+  return {ID, FILES, STAGE_FILES, EXCLUDE, pattern, all, set, enable, remove, granted, allowed, release, sync};
 })();

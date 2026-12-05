@@ -13,6 +13,16 @@ globalThis.LuxAcrisLogic = (() => {
     double: {off: 'Off', on: 'Double · learned'},
     sharpen: {off: 'Off', low: 'Low', medium: 'Medium', high: 'High'},
   };
+  // test_browser_shaders checks the presets and row labels against the players' stream choices.
+  // Store the mode, use the preset to draw and time the video.
+  const STREAM_AUTO = {
+    "restore": ["detail", "Auto · Restore detail"],
+    "deband": ["compressed", "Auto · Deband compressed"],
+    "sharpen": ["medium", "Auto · Medium"]
+  };
+  for (const [stage, [, label]] of Object.entries(STREAM_AUTO))
+    CHOICES[stage] = {auto: label, ...CHOICES[stage]};
+  // Missing fields in a saved site keep their original meaning, including every stage off.
   const DEFAULTS = {on: false, deband: 'off', restore: 'off', double: 'off', sharpen: 'off',
     brightness: 0, contrast: 100, saturation: 100, expand: false};
   const LIMITS = {brightness: [-20, 20], contrast: [50, 150], saturation: [0, 200]};
@@ -51,6 +61,11 @@ globalThis.LuxAcrisLogic = (() => {
       if (Number.isFinite(own[key])) out[key] = Math.min(hi, Math.max(lo, Math.round(own[key])));
     out.expand = own.expand === true;
     return out;
+  }
+  function videoSettings(sites, origin) {
+    const s = settings(sites, origin);
+    for (const [stage, [preset]] of Object.entries(STREAM_AUTO)) if (s[stage] === 'auto') s[stage] = preset;
+    return s;
   }
   function levelsChosen(s) {
     return s.brightness !== 0 || s.contrast !== 100 || s.saturation !== 100 || s.expand;
@@ -233,7 +248,7 @@ globalThis.LuxAcrisLogic = (() => {
       .map(v => String(v ?? '')).join('|');
   }
 
-  return {STAGES, OUTPUT, CHOICES, DEFAULTS, LIMITS, OFF, settings, levelsChosen, wanted, excluded,
+  return {STAGES, OUTPUT, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted, excluded,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
     transformed, slowText, verdictText, gateKey};
 })();

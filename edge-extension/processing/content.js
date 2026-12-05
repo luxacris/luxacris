@@ -21,7 +21,7 @@
   async function load() {
     try {
       const got = await storage()?.get(['sites', 'gates']);
-      settings = L.settings(got?.sites, origin);
+      settings = L.videoSettings(got?.sites, origin);
       gates = got?.gates && typeof got.gates === 'object' ? got.gates : {};
     } catch { settings = {...L.DEFAULTS}; }
   }
@@ -575,7 +575,7 @@
       gates = changes.gates.newValue && typeof changes.gates.newValue === 'object' ? changes.gates.newValue : {};
     if (changes.sites) {
       const before = JSON.stringify(settings);
-      settings = L.settings(changes.sites.newValue, origin);
+      settings = L.videoSettings(changes.sites.newValue, origin);
       if (JSON.stringify(settings) !== before) {
         if (!settings.on) { compare = false; session?.stop(); session = null; return report(); }
         if (session) session.start(); else refresh();

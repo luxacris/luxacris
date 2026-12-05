@@ -384,6 +384,14 @@ def rescale(scale, on, upscale='', doubling=False, doubler_off='', activate=DOUB
     return Stage(True, f'On · {" → ".join(steps)}{tail}', '')
 
 
+def restore_auto_value(preset):
+    return f"Auto · Restore {'detail' if preset == 'detail' else 'compressed'}"
+
+
+def deband_auto_value(preset):
+    return f"Auto · Deband {'detail' if preset == 'quality' else 'compressed'}"
+
+
 SHARPEN_HDR = 'HDR amount'     # Sharpen runs its own amount for a PQ source on a PQ output (luxacris.sharpen)
 
 
