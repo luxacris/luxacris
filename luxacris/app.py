@@ -119,6 +119,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
                    EventsMixin, FailuresMixin, QMainWindow):
     # Subclasses (the local-file player) override these and the hook methods
     # below; the base values are the YouTube player's.
+    browser_preview = None
     browser_refresh = None
     features = ()
     _clock_keep_bitstream = False     # only the local audio output can retain a bitstream clock
@@ -222,6 +223,9 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.setAcceptDrops(True)
         self._build()
         install(self)
+        if self.youtube_resume is not None:
+            from .window_previews import StoryboardPreview
+            self.browser_preview = StoryboardPreview(self)
         self._restore()
         geometry = self.settings.value("windowGeometry")
         if geometry:
@@ -881,8 +885,21 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         if self.browser_refresh is not None and not self._closing and self._match_feature():
             self.browser_refresh.window_state(self.isFullScreen() and self.isVisible(), self.isMinimized())
 
+    @property
+    def source(self):
+        return self._playback_source
+
+    @source.setter
+    def source(self, source):
+        # A quality reload can repeat or temporarily lose the storyboard for the same video.
+        if self.browser_preview is not None and source != self._playback_source:
+            self.browser_preview.clear_sheets()
+        self._playback_source = source
+
     def _event(self, message):
         super()._event(message)
+        if self.browser_preview is not None and message.get('name') in ('storyboard', 'duration'):
+            self.browser_preview.refresh()
         if self.browser_refresh is not None:
             event = message.get('event')
             if event == 'file-loaded':
@@ -1066,6 +1083,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             if self.youtube_resume:
                 self.youtube_resume.stop()
             self._closing = True
+            if self.browser_preview is not None:
+                self.browser_preview.clear_sheets()
             self._close_browser_refresh()
             self._opener.cancel()             # a file still being looked at does not open
             self._update_awake()              # the display may sleep again
