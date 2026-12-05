@@ -222,7 +222,7 @@ async function handle(message, sender) {
       return {ok:false,error:LuxAcris.browser === 'chromium' ? 'Restart the desktop player to finish this update, then enable the switch again.'
         : 'This Firefox add-on and player use different connection versions. Open Browser setup to find the matching add-on.'};
     const wanted=await signInOn(sender.tab);
-    // The page's volume and mute only when the switch sent them (a video that follows sends none).
+    // Only the sound settings carried by this handoff.
     const sound = {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
       ...(typeof message.muted === "boolean" ? {muted: message.muted} : {})};
     const response = await requestSignin(sender.tab,{action: "open", watchPlay:true, url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',

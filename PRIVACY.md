@@ -119,10 +119,10 @@ your browser account, and removing the extension deletes it:
   the browser's toolbar) deletes them.
 
 The extension's controls on YouTube act only on your own clicks and keys: a script of the page
-cannot press them. The desktop player follows YouTube's volume slider and takes its mute
-when the switch is turned on. At the end of a recording the page plays its last moment
+cannot press them. The desktop player takes the page's volume and mute when you turn on the switch.
+It follows changes you make with YouTube's volume slider, mute button or M key. At the end of a recording the page plays its last moment
 silently and out of view. YouTube can receive that progress and record the video as watched.
-YouTube chooses the next video and plays any ads on the page with your usual sound settings. The icons the controls show must be loadable by the YouTube page, which displays them; the
+YouTube chooses the next video and plays any ads on the page with the sound you set on YouTube. The icons the controls show must be loadable by the YouTube page, which displays them; the
 browser gives them an address that changes with each browser session, so a page cannot load them
 from a fixed address to test for the extension. YouTube can still see the extension's controls in
 its page while it runs there.

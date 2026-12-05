@@ -31,7 +31,7 @@
     }
     return visit;
   }
-  document.addEventListener('yt-navigate-start',()=>{gesture=null;visit.picked=false;},true);
+  document.addEventListener('yt-navigate-start',()=>{gesture=null;visit=newVisit(stampKey(location.href));},true);
   document.addEventListener('yt-navigate-finish',currentVisit);
   window.addEventListener('pagehide',()=>{
     if(clicked) try {sessionStorage.setItem('luxacris-followed-stamp',JSON.stringify(clicked));} catch {}
@@ -112,7 +112,7 @@
 
 function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   document.documentElement.dataset.luxacrisInstalled = 'true';
-  let active=false, busy=false, switching=false, lastVideo=null, lastNotice, settingsShown, state=null, lastPoll=0;
+  let active=false, busy=false, switching=false, lastVideo=null, lastVisit=null, lastNotice, settingsShown, state=null, lastPoll=0;
   let restored=false, suppress=false, navigating=false, lastSeen=LuxAcris.videoId(location.href);
   let pendingReturn=null;
   // The page's own player may not come back after a long hold: its video never loads, or it stalls
@@ -132,9 +132,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   const held=new Map();
   // One desktop completion, until Replay, release or the following handoff. Its tail owns
   // only the temporary mute and visibility of the media element it actually started.
-  let pageEnd=null;
+  let pageEnd=null, releasedVisit=null;
   const siteAd=()=>!!pageEnd && otherTimeline();
-  const nextPage=()=>pageEnd && LuxAcris.videoId(location.href)!==pageEnd.id;
+  const nextPage=()=>pageEnd && currentVisit()!==pageEnd.visit;
   const loaded=response=>response?.loaded && !response.loading;
   function pageView() {
     const video=LuxAcris.videoId(location.href);
@@ -210,6 +210,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   }
   function videos() { return [...document.querySelectorAll("#movie_player video.html5-main-video")]; }
   function hold(event) {
+    // YouTube can retry an ad's first play after the desktop has moved to another tab.
+    if(releasedVisit && releasedVisit===currentVisit() && event?.target===mainVideo() &&
+        !event.target.paused) event.target.pause();
     if(!suppress || !LuxAcris.videoId(location.href)) return;
     if(pageEnd) followPage(event);
     if((pageEnd && navigating) || siteAd() || nextPage()) return;
@@ -249,7 +252,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     if(!end || !active || switching) return;
     const video=videos()[0], tail=end.tail;
     if(tail && (navigating || video!==tail.video || video?.currentSrc!==tail.src || otherTimeline() ||
-        !video.muted || video.currentTime<tail.start)) {
+        !video.muted || video.currentTime<tail.start ||
+        event?.type==='pause' && event.target===video && video.paused && !video.ended &&
+        !document.querySelector('#movie_player.ended-mode'))) {
       parkTail();
       if(video===tail.video && !navigating && !otherTimeline() && video.currentSrc===tail.src) {
         end.phase='blocked';followNote('blocked','Open the YouTube tab or turn off the switch to continue.');
@@ -263,7 +268,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
       if(video?.paused && pausedAd===video.currentSrc) video.play().catch(()=>{});
       return;
     }
-    if((navigating && !nextPage()) || end.phase==='replay') return;
+    if((navigating && LuxAcris.videoId(location.href)===lastVideo) || end.phase==='replay') return;
     if(pageWaits()) {parkTail();followNote('prompt','YouTube is waiting for you in the browser.');return;}
     if(video?.error || pageError()) {
       parkTail();followNote('unavailable','The video is unavailable in the browser.');return;
@@ -310,15 +315,18 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   }
   function syncPageEnd() {
     const view=pageView();
+    if(pageEnd && !state.seeking && state.end!=='finished') {
+      if(nextPage()) lastVisit=currentVisit();  // This destination no longer has the desktop's permission.
+      else if(pageEnd.phase!=='replay') replayPage(state.position);
+      parkTail();pageEnd=null;
+      if(noteOwner==='ad') render('');
+      hold();
+    }
     if(view.phase!=='loaded') return;
     if(view.state.end==='finished' && !view.state.seeking) {
-      if(!pageEnd) pageEnd={id:view.state.video,phase:'pending',tail:null};
+      if(!pageEnd) pageEnd={visit:currentVisit(),phase:'pending',tail:null};
       followPage();
     } else if(!view.state.seeking) {
-      if(pageEnd) {
-        if(pageEnd.phase!=='replay') replayPage(view.state.position);
-        pageEnd=null;
-      }
       if(view.state.endNote && noteOwner!=='stopped') render(view.state.endNote,'stopped');
       else if(!view.state.endNote && ['ad','unavailable','blocked','prompt','stopped'].includes(noteOwner)) render('');
     }
@@ -328,6 +336,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   // return, the note says why the session ended, or that the switch is off.
   function release(resume = false, playback = null, reason = '') {
     const siteOwnsEnd=pageEnd && (pageEnd.phase==='delivered' || nextPage() || siteAd());
+    if(siteOwnsEnd && !resume) {releasedVisit=currentVisit();mainVideo()?.pause();}
     parkTail();pageEnd=null;
     suppress = false;
     for (const [video, previous] of held) {
@@ -417,6 +426,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     if (!videoId) return;
     const operation=++revision;
     const predecessor=manual ? {} : {fromVideo:lastVideo, follow:state?.playId || null};
+    releasedVisit=null;
+    const adMute=pageEnd?.adMute;
     parkTail();pageEnd=null;
     // The time playback came back at, while the restore waits for the page's video or watches it.
     const restoring=pendingReturn?.video===videoId ? pendingReturn : null;
@@ -444,10 +455,10 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     const paused = waited ? !!waited.paused : manual && !other && !ended ? !!browserVideo?.paused : false;
     // The switch also carries the page's sound: the main player's volume (as YouTube's slider sets
     // its video's, in the player's scale, as a slider change sends it) and mute; never a preview's.
-    // A video that follows keeps the player's own.
+    // A video that follows keeps the player's own unless the viewer changed mute during an ad.
     const volume=ui.sliderVolume();
     const sound = manual && browserVideo
-      ? {...(volume===null ? {} : {volume}), muted: !!browserVideo.muted} : {};
+      ? {...(volume===null ? {} : {volume}), muted: !!browserVideo.muted} : typeof adMute==='boolean' ? {muted:adMute} : {};
     hold();
     render("Connecting to the desktop player…");
     const language=document.documentElement.lang || navigator.language || 'en';
@@ -464,7 +475,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
         try {history.replaceState({...history.state,luxacrisTimestampUsed:true},'');} catch {}
       }
       active = true;
-      lastVideo = videoId;
+      lastVideo = videoId;lastVisit=visit;
       state = response;
       lastNotice = response.notice?.id;   // a restart before this connection is old news
       syncOverlay();
@@ -522,6 +533,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   async function control(type, value) {
     const video=LuxAcris.videoId(location.href);
     const view=pageView();
+    if(type==='mute' && view.siteAd) {pageEnd.adMute=value;return;}
     if(type==='mode' && view.phase==='off') {
       const response=await send({type:'preference',value});
       if(response?.ok) {preferredMode=value;if(state) state.mode=value;render();}
@@ -627,6 +639,16 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     const response=await send({type:'session'});
     if(!active && response?.mode && response.mode!==preferredMode) {preferredMode=response.mode;render();}
   });
+  function allowSitePlay(event) {
+    if(!releasedVisit || !LuxAcris.trusted(event)) return;
+    if(event.type==='keydown') {
+      if(event.ctrlKey || event.altKey || event.metaKey || event.target.isContentEditable ||
+          event.target.closest?.('input,textarea,select,[role=textbox]')) return;
+      if([' ','k','K','MediaPlayPause'].includes(event.key) || event.code==='KeyK') releasedVisit=null;
+    } else if(event.target.closest?.('#movie_player video,.ytp-play-button,.ytp-large-play-button')) releasedVisit=null;
+  }
+  window.addEventListener('keydown',allowSitePlay,true);
+  window.addEventListener('click',allowSitePlay,true);
   document.addEventListener("play",hold,true);
   document.addEventListener("seeked",hold,true);
   // A page reloaded at a paused video's time holds its main video's first play (not an ad's) unless
@@ -641,8 +663,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   if(startedVideo && !startedVideo.paused) holdReloadedPause(startedVideo);
   document.addEventListener("playing", hold, true);
   document.addEventListener('timeupdate',event=>{if(nextPage()) followPage(event);},true);
-  for(const name of ['ended','loadedmetadata','volumechange','error']) document.addEventListener(name,hold,true);
-  document.addEventListener("yt-navigate-start", () => { navigating = true;parkTail();noteOwner=null;render();syncOverlay(true); });
+  for(const name of ['ended','pause','loadedmetadata','volumechange','error']) document.addEventListener(name,hold,true);
+  document.addEventListener("yt-navigate-start", () => { releasedVisit=null;navigating = true;parkTail();noteOwner=null;render();syncOverlay(true); });
   document.addEventListener("yt-navigate-finish", () => { navigating = false;render();if(pageEnd) tick(); });
   document.addEventListener('visibilitychange',event=>{if(pageEnd) followPage(event);});
   chrome.runtime.onMessage.addListener(message => {
@@ -672,7 +694,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     const video = LuxAcris.videoId(location.href);
     if(active && !video) release();
     else if(active) suppress=true;
-    if (active && video && video !== lastVideo) {
+    if (active && state && video && video !== lastVideo && currentVisit()!==lastVisit) {
       if(!pageEnd) return connect(false);
       return;
     }
@@ -713,6 +735,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
         state = current;
         state.receivedAt=(sent+Date.now())/2;
         lastVideo = current.video;
+        lastVisit=current.video===LuxAcris.videoId(location.href) ? currentVisit() : null;
         if(currentVisit().arrival) return connect(false);
         lastNotice = current.notice?.id;
         confirmLoad(current);syncPageEnd();

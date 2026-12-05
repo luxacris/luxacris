@@ -269,6 +269,16 @@ function page(url=URL_A, options={}) {
   // jsdom's events are never isTrusted: here the user's are those a test does not mark as the
   // page's own (`fromPage`), as a real browser tells them apart.
   const pageEvents=new WeakSet();
+  const mute=w.document.querySelector('.ytp-mute-button button');
+  function siteMute(event) {
+    if(pageEvents.has(event) || event.defaultPrevented) return;
+    video.muted=!video.muted;
+    mute.setAttribute('aria-label',video.muted?'Unmute (m)':'Mute (m)');
+  }
+  mute.addEventListener('click',siteMute);
+  w.document.addEventListener('keydown',event=>{
+    if((event.key==='m' || event.code==='KeyM') && !event.ctrlKey && !event.altKey) siteMute(event);
+  });
   const browserTrusted=w.LuxAcris.trusted;
   w.LuxAcris.trusted=event=>['play','playing','ended','volumechange'].includes(event.type) || !pageEvents.has(event);
   w.eval(read('seek-preview.js'));
@@ -348,6 +358,129 @@ test('desktop EOF lets the page finish once in silence and follows the address Y
     await p.video.play();await settle();
     assert.deepEqual(p.calls.filter(m=>m.type==='connect').map(m=>[m.url,m.position]),[[URL_A,42],[URL_B+'&list=PL1&index=3',0]]);
   });
+});
+
+test('an end short of the video (a broken stream) is not followed, and the page says why',async t=>{
+  const p=await endSession(t);
+  Object.assign(p.host,{end:'early',endNote:'Playback stopped before the end of the video.',position:36,paused:true});
+  p.deliver({type:'playback',playId:'a'.repeat(32),video:'aqz-KE-bpKQ',end:'early',
+    endNote:'Playback stopped before the end of the video.',position:36});
+  await settle();await p.tick();await settle();
+  assert.deepEqual(p.plays,[]);
+  assert.match(p.el('note').textContent,/stopped before the end/);
+});
+
+async function followToAnAd(t) {
+  const p=await endSession(t,'detached');
+  await p.poll({ended:true});
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.history.pushState({},'',URL_B);
+  p.player.classList.add('ad-showing');
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();
+  p.video.currentTime=0;await p.video.play();await settle();
+  return p;
+}
+function adEndsAndContentStarts(p) {
+  p.player.classList.remove('ad-showing');
+  p.video.currentTime=.2;
+  for(const type of ['playing','timeupdate','timeupdate']) p.video.dispatchEvent(new p.w.Event(type));
+}
+
+test('Start over in the player during the next video’s ad keeps the player on the video it restarted',async t=>{
+  const p=await followToAnAd(t);
+  assert.equal(p.playing(),true);   // YouTube's ad plays on the page
+  Object.assign(p.host,{ended:false,end:'',position:0,paused:false});
+  p.deliver({type:'playback',playId:'a'.repeat(32),video:'aqz-KE-bpKQ',end:'',endNote:'',position:0});
+  await settle();
+  adEndsAndContentStarts(p);await settle();await p.tick();await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='connect').map(m=>m.url),[URL_A]);
+});
+
+test('a tab that loses the player during the next video’s ad stays silent, as a released tab does',async t=>{
+  const p=await followToAnAd(t);
+  assert.equal(p.playing(),true);
+  p.deliver({type:'released'});await settle();
+  assert.equal(p.playing(),false);
+  await p.video.play(); // YouTube retries the ad when its first segment is ready.
+  assert.equal(p.playing(),false);
+  adEndsAndContentStarts(p);await settle();await p.tick();await settle();
+  assert.equal(p.playing(),false);
+  p.w.document.querySelector('.ytp-play-button').click();await p.video.play();
+  assert.equal(p.playing(),true);
+});
+
+test('restoring the tail leaves replacement media playing',async t=>{
+  const p=await endSession(t);
+  let src='first';
+  Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+  await p.poll({ended:true});
+  assert.equal(p.playing(),true);
+  p.w.history.pushState({},'',URL_B);
+  src='second';
+  p.player.append(p.w.document.createElement('span'));
+  await settle();
+  assert.deepEqual([p.playing(),p.video.muted,p.video.style.visibility],[true,false,'']);
+});
+
+test('an ad already held never starts another paused ad',async t=>{
+  const p=await endSession(t);
+  let src='first-ad';
+  Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+  p.player.classList.add('ad-showing');
+  await p.video.play();await settle();
+  assert.equal(p.playing(),false);
+  src='other-ad';
+  await p.poll({ended:true});
+  assert.equal(p.playing(),false);
+  assert.equal(p.plays.length,1);
+});
+
+test('returning to a new paused destination does not restart it',async t=>{
+  const p=await endSession(t);
+  await p.poll({ended:true});
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.history.pushState({},'',URL_B);
+  p.el('back').click();await settle();
+  assert.equal(p.playing(),false);
+  assert.equal(p.plays.length,1);
+});
+
+test('the following video gets the mute setting the viewer chose during its ad',async t=>{
+  const p=await followToAnAd(t);
+  p.w.document.querySelector('.ytp-mute-button button').click();await settle();
+  assert.equal(p.video.muted,true);
+  adEndsAndContentStarts(p);await settle();
+  const open=p.calls.filter(m=>m.type==='connect').at(-1);
+  assert.deepEqual([open.url,open.muted],[URL_B,true]);
+});
+
+test('a pause before the end screen returns the silent video to the page',async t=>{
+  const p=await endSession(t);
+  await p.poll({ended:true});
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('pause'));
+  assert.deepEqual([p.video.muted,p.video.style.visibility],[false,'']);
+  assert.match(p.el('note').textContent,/Open the YouTube tab/);
+});
+
+test('each playlist visit can hand off the same video again at its own time',async t=>{
+  const p=await endSession(t);
+  for(const index of [1,2,2]) {
+    await p.poll({ended:true});
+    p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    const url=URL_A+'&list=PL1&index='+index;
+    p.w.history.pushState({},'',url);
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+    const before=p.calls.filter(m=>m.type==='connect').length;
+    p.video.currentTime=.23;await p.video.play();await settle();
+    assert.equal(p.calls.filter(m=>m.type==='connect').length,before);
+    p.host.end='';p.host.ended=false;
+    p.video.dispatchEvent(new p.w.Event('timeupdate'));await settle();
+    const opens=p.calls.filter(m=>m.type==='connect');
+    assert.equal(opens.length,before+1);
+    assert.deepEqual([opens.at(-1).url,opens.at(-1).position,opens.at(-1).pageStart],[url,.23,false]);
+  }
 });
 
 test('the page waits for a loaded matching video with its own end',async t=>{
@@ -645,9 +778,10 @@ test('YouTube play controls are forwarded',async()=>{
   p.w.document.querySelector('.ytp-play-button').click();await settle();
   assert.equal(p.calls.find(m=>m.type==='pause').value,true);
   const mute=p.w.document.querySelector('.ytp-volume-icon');
-  assert.equal(mute.querySelectorAll('.luxacris-transport-icon').length,1);
+  assert.equal(mute.querySelectorAll('.luxacris-transport-icon').length,0);
   assert.equal(p.w.document.querySelectorAll('.ytp-mute-button > .luxacris-transport-icon').length,0);
-  mute.click();await settle();
+  mute.click();p.slider.setAttribute('aria-valuenow','0');await settle();
+  assert.equal(p.video.muted,true);assert.equal(p.calls.some(m=>m.type==='volume'),false);
   assert.equal(p.calls.find(m=>m.type==='mute').value,true);
   assert.equal(p.w.document.getElementById('like').textContent,'Like');
   p.dom.window.close();
@@ -711,7 +845,7 @@ test('refused play presses show the player’s reason and keep its confirmed pau
   const play=p.w.document.querySelector('.ytp-play-button'),note=p.el('note'),start=p.calls.length;
   play.click();play.click();await settle();
   assert.equal(note.hidden,false);assert.equal(note.textContent,reason);assert.equal(play.title,'Play (k)');
-  play.click();p.w.document.querySelector('.ytp-mute-button').click();await settle();
+  play.click();p.w.document.querySelector('.ytp-mute-button button').click();await settle();
   assert.equal(play.title,'Play (k)','a mute request cannot take ownership of the play state');
   host.loaded=true;host.loading=false;
   play.click();await settle();
@@ -732,7 +866,7 @@ test('the opening timeline explains a click while time links, relative seeks and
   for(const key of ['ArrowRight','m']) {
     doc.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));await settle();
   }
-  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),[['seek',35],['seek',40],['key','mute']]);
+  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),[['seek',35],['seek',40],['mute',true]]);
 });
 
 test('the gear explains a pending switch and follows the current video through a reload',async t=>{
@@ -815,7 +949,7 @@ test('a loaded status retires only the wait for playback',async t=>{
   Object.assign(host,{loaded:true,loading:false});now+=1000;await p.tick();
   assert.equal(note.hidden,true);
   Object.assign(host,{loaded:false,loading:true});now+=1000;await p.tick();play.click();await settle();
-  doc.querySelector('.ytp-mute-button').click();await settle();
+  doc.querySelector('.ytp-mute-button button').click();await settle();
   Object.assign(host,{loaded:true,loading:false});now+=1000;await p.tick();
   assert.equal(note.hidden,false);assert.equal(note.textContent,'The audio output is unavailable.');
 });
@@ -868,11 +1002,11 @@ test('volume, detached double-click and CC reach the player while its timeline i
 test('forwarded keys for the next video run independently of the previous video’s queue',async t=>{
   const p=page();t.after(()=>p.w.close());await settle();
   const old='aqz-KE-bpKQ',next='Ab3_dE5-gH7';
-  const host={ok:true,video:old,loaded:false,loading:true,keys:{m:'mute'}};
+  const host={ok:true,video:old,loaded:false,loading:true,keys:{n:'next_chapter'}};
   let finish;
   p.setHook(msg=>msg.type==='key' && msg.video===old ? new Promise(resolve=>finish=resolve) : {...host});
   p.el('connect').click();await settle();
-  const press=()=>p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'m',bubbles:true}));
+  const press=()=>p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'n',bubbles:true}));
   const videos=()=>p.calls.filter(m=>m.type==='key').map(m=>m.video);
   press();press();assert.deepEqual(videos(),[old]);
   p.w.history.pushState({},'',URL_B);host.video=next;await p.tick();await settle();
@@ -1075,7 +1209,7 @@ test('owned controls retain native size and time padding and keep the thumb belo
   assert.equal(time.nextElementSibling.nextElementSibling,nativeTime);
   assert.equal(nativeTime.nextElementSibling,chapter);
   const svg=doc.querySelector('.ytp-mute-button svg');
-  assert.equal(p.w.getComputedStyle(svg).visibility,'hidden');
+  assert.equal(p.w.getComputedStyle(svg).visibility,'visible');
   assert.notEqual(p.w.getComputedStyle(svg).display,'none'); // Preserve the volume button's layout slot.
   const timeline=p.w.getComputedStyle(doc.querySelector('.luxacris-timeline'));
   const thumb=p.w.getComputedStyle(doc.querySelector('.luxacris-timeline-thumb'));
@@ -2606,8 +2740,7 @@ test('switching off restores YouTube play/mute/fullscreen labels; a picture clic
     p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:1,duration:100,paused:false,muted:true});
     p.el('connect').click();await settle();
     assert.equal(play.title,'Pause (k)');
-    // Mute names what a click does while the desktop player's sound is off.
-    assert.equal(mute.title,'Unmute (m)');assert.equal(mute.getAttribute('aria-label'),'Unmute (m)');
+    assert.equal(mute.getAttribute('aria-label'),'Stummschalten (m)');
     doc.querySelector('.ytp-settings-button').click();
     const menu=doc.querySelector('.luxacris-menu');assert.equal(menu.hidden,false);
     p.video.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,cancelable:true}));await settle();
@@ -2663,8 +2796,8 @@ test('page keys reach the player first, on any keyboard layout, and Space after 
     // A Russian layout types л on the K key and ь on M: YouTube's shortcuts go by the physical key.
     key('л',{code:'KeyK'});await settle();
     assert.equal(count('pause'),2);
-    key('ь',{code:'KeyM'});await settle();
-    assert.equal(count('mute'),1);
+    assert.equal(key('ь',{code:'KeyM'}).defaultPrevented,false);await settle();
+    assert.equal(pageSaw,1);
     key('Б',{code:'Comma',shiftKey:true});await settle();
     assert.equal(count('speed'),1);
     // The switch was clicked with the mouse and keeps the focus: Space plays/pauses, as on
@@ -3318,10 +3451,12 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
     assert.equal(key('ArrowLeft',{ctrlKey:true}).defaultPrevented,true);await settle();
     assert.equal(p.calls.findLast(m=>m.type==='seek').value,40,'Ctrl+Left: back 1 min');
     for(const [k,action] of [['PageDown','next_chapter'],['PageUp','previous_chapter'],[',','previous_frame'],['.','next_frame'],
-        ['s','next_subtitles'],['z','subtitles_earlier'],['x','subtitles_later'],['b','compare'],['m','mute']]) {
+        ['s','next_subtitles'],['z','subtitles_earlier'],['x','subtitles_later'],['b','compare']]) {
       assert.equal(key(k).defaultPrevented,true,k);await settle();
       assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
     }
+    assert.equal(key('m').defaultPrevented,false);await settle();
+    assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['mute',true]);
     key('i');await settle();
     assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['info',true]);
     const sent=p.calls.length;
@@ -3512,8 +3647,8 @@ test('the page keeps the menu and keys it holds and sends their revisions; a key
     // position or the pause state, which the next status brings.
     p.setHook(msg=>msg.type==='key' ? {...light,position:500,paused:false,muted:true,compare:true,subtitleDelay:0.2,
       menu:{...MODEL},keys:{...keys,n:'next_chapter'},menuRevision:8} : {...light});
-    press('m');await settle();await settle();
-    assert.deepEqual(p.calls.findLast(m=>m.type==='key').value,'mute');
+    press('PageDown');await settle();await settle();
+    assert.deepEqual(p.calls.findLast(m=>m.type==='key').value,'next_chapter');
     press('ArrowRight');await settle();
     assert.equal(p.calls.findLast(m=>m.type==='seek').value,105,'the position stays the status one');
     assert.equal(press('n').defaultPrevented,true,'the new keys apply');await settle();
@@ -5776,7 +5911,7 @@ test('the page hands over its current time and only a viewer seek claims that ti
     await settle();  // the input above can happen before the controls are installed
     p.el('connect').click();await settle();
     const open=p.calls.find(m=>m.type==='connect');
-    assert.deepEqual([open.position,open.pageStart],[kind==='ad' ? 0 : 120,['timeline','keyboard'].includes(kind)],kind);
+    assert.deepEqual([open.position,open.pageStart],[['ad','next visit'].includes(kind) ? 0 : 120,['timeline','keyboard'].includes(kind)],kind);
     p.dom.window.close();
   }
 });

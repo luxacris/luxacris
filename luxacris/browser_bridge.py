@@ -487,7 +487,7 @@ class BrowserBridge(QObject):
                 if message["value"]:
                     self.window.request_pause()
                 else:
-                    if self.window.display.at_end:
+                    if self.window.page_end() == 'finished':
                         self.window.backend.command("seek", 0, "absolute+exact")
                     self.window.unpause()
             elif action == "seek":

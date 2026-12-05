@@ -498,6 +498,13 @@ def test_page_follows_only_a_finished_recording(bridge, position, duration, live
         assert bridge.state()['end'] == ''
 
 
+def test_a_new_video_waits_for_its_own_stream_metadata(bridge, viewing):
+    w = bridge.window
+    w.page_stream = 'recorded'
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7'})
+    assert w.page_stream == ''
+
+
 def test_end_during_an_unsettled_seek_belongs_to_the_old_frame(bridge):
     import time
     w = bridge.window
@@ -512,6 +519,11 @@ def test_end_during_an_unsettled_seek_belongs_to_the_old_frame(bridge):
         bridge._send_end()
         assert watcher.getvalue() == b''
         bridge.seeking = None
+        bridge.page_video = 'Ab3_dE5-gH7'
+        bridge.last_end = ''
+        bridge._send_end()
+        assert watcher.getvalue() == b''
+        bridge.page_video = 'aqz-KE-bpKQ'
         bridge._send_end()
         assert json.loads(watcher.getvalue())['end'] == 'finished'
     finally:
@@ -606,16 +618,18 @@ def test_detached_window_says_why_youtube_is_waiting_only_for_its_video(bridge, 
     assert len(seen) == 1
 
 
-def test_page_replay_starts_at_zero_only_after_eof(bridge, monkeypatch):
+@pytest.mark.parametrize(('kind', 'position', 'replay'), [
+    ('recorded', 155.7, True), ('recorded', 36, False), ('live', 156, False), ('', 156, False)])
+def test_page_play_restarts_only_a_finished_video(bridge, monkeypatch, kind, position, replay):
     w = bridge.window
-    w.loaded = True
+    w.loaded, w.page_stream, w.position, w.duration = True, kind, position, 156
     sent = []
     monkeypatch.setattr(w.backend, 'set', lambda *args: sent.append(args))
     monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args))
     for ended, pause in ((False, False), (True, True), (True, False)):
         w.display.end_reached(ended)
         bridge.handle({'action': 'pause', 'video': 'aqz-KE-bpKQ', 'value': pause})
-    assert sent == [('pause', False), ('pause', True), ('seek', 0, 'absolute+exact'), ('pause', False)]
+    assert sent == [('pause', False), ('pause', True)] + ([('seek', 0, 'absolute+exact')] if replay else []) + [('pause', False)]
 
 
 @pytest.mark.parametrize('follow', [True, False])

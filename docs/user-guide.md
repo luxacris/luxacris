@@ -978,7 +978,8 @@ Reloading the tab while the desktop player is playing lets it carry on where it 
 video ends replays it from the beginning. **Resumed at** appears when the saved stop takes you further
 ahead. **Home** always starts the video over.
 A return to the page still in progress keeps its position. An ad's time is ignored. A video that follows keeps
-the desktop player's volume and mute. Turning it off pauses the desktop player and hands the position, speed and pause
+the desktop player's sound settings. If you mute or unmute during a YouTube ad, that choice carries
+into the video. Turning the switch off pauses the desktop player and hands the position, speed and pause
 state back to the browser: YouTube's player resumes as it is, and once it shows the video
 itself again, the video moves to the desktop player's position. If
 the desktop player closes or its connection fails, YouTube resumes from the
@@ -1024,8 +1025,9 @@ turn YouTube's **Autoplay** on to play its Up next video, or off to stop on the
 last picture. While the tab is in view, choose **Cancel** if YouTube shows a
 countdown, or press Replay to watch again. Switching off during the countdown
 leaves it running on the page. A background tab can go straight to the next video.
-If YouTube plays an ad first, it plays in the browser with your usual sound
-settings. The desktop player takes the video when the ad finishes. In a detached
+If YouTube plays an ad first, it plays in the browser at YouTube's volume.
+Use YouTube's mute button or press M in the tab to mute the video and any ads that follow.
+The desktop player takes the video when the ad finishes. In a detached
 window a message tells you when YouTube is playing an ad or waiting for you.
 If playback stops early, the player stays on that video.
 A video opened directly in the desktop player stops at its end.
