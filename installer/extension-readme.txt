@@ -28,7 +28,7 @@ Licences: the extension's scripts and its page say theirs in their first
 lines, and the extension folder holds the texts (its LICENSES folder and
 NOTICE). Most files are under the GNU GPL version 3 or later
 (extension/LICENSES/GPL-3.0-or-later.txt), manifest.json among them;
-processing/deband.js under version 3 only
+processing/deband.js, processing/upscale.js and processing/downscale.js under version 3 only
 (extension/LICENSES/GPL-3.0-only.txt); processing/restore.js,
 processing/double.js and processing/sharpen.js under the Apache License,
 Version 2.0 (extension/LICENSES/Apache-2.0.txt, extension/NOTICE).
