@@ -18,8 +18,9 @@ from luxacris.display_probe import DisplayInfo
 from luxacris.local_refresh import RefreshRateFeature
 from luxacris.player_motion import MOTION_WAITING
 from step_sliders import pick, slider_names, step_titles as slider_steps
+from test_browser import bridge  # noqa: F401
 from test_hdr_switch import FakeHdr
-from test_local_player import load, make_window, media, no_display_probe, qapp  # noqa: F401
+from test_local_player import Fake, load, make_window, media, no_display_probe, qapp  # noqa: F401
 from test_picture_status import youtube  # noqa: F401
 
 UHD = (3840, 2160, 32)
@@ -3928,3 +3929,139 @@ def test_local_auto_retries_after_the_display_rate_changes(tmp_path, monkeypatch
         assert window.motion_running
     finally:
         window.close()
+
+
+@pytest.fixture
+def browser_video(shipped_display_defaults, modes, bridge, monkeypatch):
+    """The real window and bridge, with a recorded mpv and two ordinary Qt window states off-screen."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QWindowStateChangeEvent
+    from test_overlay import Surface
+    window = bridge.window
+    bridge.overlay.surface = Surface()
+    fake = Fake()
+    monkeypatch.setattr(MpvBackend, 'connected', property(lambda _: True))
+    monkeypatch.setattr(window.backend, 'command', fake.command)
+    window.browser_refresh.set_hold(0)
+    window.show()
+
+    def fullscreen(on):
+        monkeypatch.setattr(window, 'isFullScreen', lambda: on)
+        window.changeEvent(QWindowStateChangeEvent(Qt.WindowState.WindowNoState))
+
+    def play(fps):
+        window.loading, window.loaded = True, False
+        window._event({'event': 'start-file'})
+        window._event({'event': 'file-loaded'})
+        pictures(window, fake, fps)
+
+    return window, fake, modes, fullscreen, play
+
+
+def test_youtube_refresh_choices_in_the_window(browser_video):
+    window, fake, modes, fullscreen, play = browser_video
+    menu = window.settings_menu
+    menu.options('video')
+
+    def button(title):
+        return next(b for b in menu.focus_stops() if b.property('title') == title)
+
+    button('Refresh rate').click()
+    match, sync = local_refresh.MATCH_TITLE, local_refresh.SYNC_TITLE
+    assert menu.page == 'refresh' and menu.PARENTS['refresh'] == 'video'
+    assert window.browser_refresh.policy == 'same' and window.video_sync_choice() == 'display-resample'
+    button(sync).click()
+    assert window.settings.value('display/refresh_sync') == 'audio' and sets(fake, 'video-sync')[-1] == 'audio'
+    button(match).click()
+    assert window.settings.value('display/refresh_match') == 'off'
+    play(24)
+    fullscreen(True)
+    assert modes.calls == []
+    button(match).click()
+    assert window.motion_matched_hold() and window.refresh_rate_now() == '24 Hz'
+    assert menu.status_note.text() == 'Now 24 Hz for 24 fps video · desktop 60 Hz'
+    fullscreen(False)
+    assert modes.calls == [('switch', modes.device, 24), ('restore', modes.device)]
+
+
+def test_youtube_fullscreen_uses_each_videos_mode_and_releases_at_its_end(browser_video):
+    window, fake, modes, fullscreen, play = browser_video
+    fullscreen(True)
+    play(24)
+    play(25)
+    window._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+    assert window.refresh_rate_now() is None
+    window._event({'event': 'property-change', 'name': 'eof-reached', 'data': False})
+    assert window.refresh_rate_now() == '50 Hz'
+    window.backend.stopped.emit()
+    assert modes.calls == [('switch', modes.device, 24), ('switch', modes.device, 50),
+                           ('restore', modes.device), ('switch', modes.device, 50), ('restore', modes.device)]
+    assert not local_refresh.MARKER.exists()
+
+
+@pytest.mark.parametrize('level', ['Partial', 'Smooth'])
+def test_youtube_motion_uses_the_highest_mode_and_returns_to_match(browser_video, level):
+    window, fake, modes, fullscreen, play = browser_video
+    modes.available.append(Mode(*UHD, 120))
+    play(24)
+    window._event({'event': 'property-change', 'name': 'display-fps', 'data': 60})
+    assert window.motion_default() == 'off'   # 24 Hz is available for full screen
+    fullscreen(True)
+    assert window.motion_default() == 'off' and '24 Hz' in window.motion_default_line()
+    window.set_picture({'motion': level})
+    assert window.motion_display_hz() == 120 and window.refresh_rate_now() == '120 Hz'
+    assert window.motion_display_note() == "The display runs at 120 Hz for Motion; the video's rate again when Motion is off."
+    window.set_picture({'motion': 'Auto'})
+    assert window.motion_matched_hold() and window.refresh_rate_now() == '24 Hz'
+    window.close()
+    assert modes.calls == [('switch', modes.device, 24), ('switch', modes.device, 120),
+                           ('switch', modes.device, 24), ('restore', modes.device)]
+
+
+def test_the_page_and_a_released_tab_cannot_hold_a_display_mode(browser_video):
+    window, fake, modes, fullscreen, play = browser_video
+    bridge = window.browser_bridge
+    play(24)
+    fullscreen(True)
+    assert window.refresh_rate_now() == '24 Hz'
+    video = {'video': 'aqz-KE-bpKQ'}
+    state = bridge.handle(dict(video, action='mode', value='attached'))
+    fullscreen(True)    # even a later fullscreen notification cannot switch under the page
+    assert window.video_sync_choice() == 'audio' and sets(fake, 'video-sync')[-1] == 'audio'
+    assert not window.motion_matched_hold()
+    disabled = [r for r in state['menu']['motion']['rows'] if r.get('title') in
+                (local_refresh.MATCH_TITLE, local_refresh.SYNC_TITLE)]
+    assert [r['title'] for r in disabled] == [local_refresh.MATCH_TITLE, local_refresh.SYNC_TITLE]
+    assert all(r['enabled'] is False and 'change' not in r and 'browser is under the picture' in r['tip']
+               for r in disabled)
+    window._event({'event': 'property-change', 'name': 'display-fps', 'data': 60})
+    window._motion_follow_default()
+    assert window.motion_default() == 'even'
+    assert modes.calls == [('switch', modes.device, 24), ('restore', modes.device)]
+    bridge.handle(dict(video, action='mode', value='detached'))
+    assert window.video_sync_choice() == 'display-resample' and window.refresh_rate_now() == '24 Hz'
+    # The tab gives playback back while the TV is switching. It was playing before the hold.
+    window.browser_refresh.set_hold(2)
+    window.browser_refresh.set_policy('off')
+    window.browser_refresh.set_policy('same')
+    window._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    assert window.browser_refresh.held
+    reply = bridge.handle(dict(video, action='release'))
+    assert reply['paused'] is False
+    fullscreen(True)
+    assert window.refresh_rate_now() is None and not local_refresh.MARKER.exists()
+    assert modes.calls == [('switch', modes.device, 24), ('restore', modes.device)] * 3
+
+
+@pytest.mark.parametrize('ending', ['end-file', 'renderer_lost'])
+def test_browser_renderer_exit_releases_the_mode_before_late_rate_reports(browser_video, ending):
+    window, fake, modes, fullscreen, play = browser_video
+    play(24)
+    fullscreen(True)
+    if ending == 'renderer_lost':
+        window.backend.renderer_lost.emit('display driver reset')
+    else:
+        window._event({'event': 'end-file', 'reason': 'stop'})
+    window.picture_rate_changed()
+    assert window.refresh_rate_now() is None
+    assert modes.calls == [('switch', modes.device, 24), ('restore', modes.device)]

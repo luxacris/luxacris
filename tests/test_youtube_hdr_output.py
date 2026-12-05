@@ -119,11 +119,9 @@ def test_youtube_sends_the_local_players_display_properties(tmp_path, monkeypatc
                 local.local_path = str(tmp_path / 'hdr.mkv')    # a file is open: its video-params count
             change(w, 'video-params', PQ)
             w.display.apply()
-        # Two differences: the subtitles' white is the Local Player's own setting
-        # (SUBTITLE_WHITE), where the YouTube player leaves mpv's auto; and the sync: Sync to the
-        # display, on by default in the Local Player, where the YouTube player keeps mpv's audio clock.
+        # The local player's subtitle white has its own setting. Both windows sync to the display.
         assert sent[id(local)].pop('sub-hdr-peak') == 203 and sent[id(youtube)].pop('sub-hdr-peak') == 'auto'
-        assert sent[id(local)].pop('video-sync') == 'display-resample' and sent[id(youtube)].pop('video-sync') == 'audio'
+        assert sent[id(youtube)]['video-sync'] == 'display-resample'
         assert sent[id(youtube)] and sent[id(youtube)] == sent[id(local)]
         assert sent[id(youtube)]['hdr-reference-white'] == 240     # Windows' SDR white, as in the Local Player
     finally:

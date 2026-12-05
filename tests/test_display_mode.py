@@ -230,8 +230,8 @@ def test_launcher_restores_the_display_after_the_core_exits():
     # After the core exited, before the error box (a crash dialog waits for a click).
     assert waited < restore < main.index('MessageBox.Show(problem')
     assert main.index('int core = child.Id;') < waited
-    guard = main[:restore]
-    assert guard.rindex('#if LOCAL_PLAYER') > waited and main.index('#endif', restore) > restore
+    assert '#if' not in main[waited:restore]
+    assert restore < main.index('#if LOCAL_PLAYER', restore) < main.index('RestoreHdr(core);')
     # Windows HDR (local_hdr) right after the mode: a mode reset may change HDR by itself.
     assert restore < main.index('RestoreHdr(core);') < main.index('#endif', restore)
     body = source[source.index('private static string MarkerPath'):source.index('private static string Quote')]

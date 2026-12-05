@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, Q
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QSplitter, QPlainTextEdit, QVBoxLayout, QWidget)
 
-from . import app_ids, config
+from . import app_ids, config, local_refresh
 from .playback_log import PlaybackLog
 from . import (matrix_check, matrix_cores, picture_status, player_log, preset_player,
                quality_tiers, settings_check, shader_names, signin, user_shader_player)
@@ -119,6 +119,9 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
                    EventsMixin, FailuresMixin, QMainWindow):
     # Subclasses (the local-file player) override these and the hook methods
     # below; the base values are the YouTube player's.
+    browser_refresh = None
+    features = ()
+    _clock_keep_bitstream = False     # only the local audio output can retain a bitstream clock
     SETTINGS_SCOPE = app_ids.BROWSER_SCOPE
     WINDOW_TITLE = PLAYER_NAME
     SUBTITLE_FILTER = "Subtitles (*.srt *.ass *.ssa *.vtt);;All files (*)"
@@ -240,7 +243,10 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         """mpv arguments of this player, after the backend's own. The OSD size is the one
         picture_status.fit wraps the I overlay for (mpv's default is 30); then the HDR
         output (DisplayIntegration.arguments, design section 8)."""
-        return [f"--osd-font-size={picture_status.OSD_FONT_SIZE}", *self.display.arguments()]
+        arguments = [f"--osd-font-size={picture_status.OSD_FONT_SIZE}", *self.display.arguments()]
+        if self.browser_refresh and self._refresh_feature():
+            arguments += self.browser_refresh.arguments()
+        return arguments
 
     def _start_backend(self):
         self.backend.start(int(self.video.winId()), self.mpv_arguments())   # positional: tests patch start(*_)
@@ -528,7 +534,20 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             widget.setToolTip(tip if runs else MPV_DEBAND_OFF)
 
     def _build_extra(self, controls):
-        """Extra Advanced sections, added above the stats and log button."""
+        """The YouTube window's refresh controls. The local window builds its feature list here."""
+        self.browser_refresh = local_refresh.BrowserRefreshRate(self)
+        self.features = (self.browser_refresh,)
+        self.browser_refresh.restore(self.settings)
+        self.backend.stopped.connect(self.browser_refresh.file_closed)
+        self.backend.renderer_lost.connect(lambda _: self.browser_refresh.file_closed())
+        QApplication.instance().aboutToQuit.connect(self._close_browser_refresh)
+
+    def _close_browser_refresh(self):
+        refresh = self.browser_refresh
+        if refresh is not None and not refresh.closed:
+            QApplication.instance().aboutToQuit.disconnect(self._close_browser_refresh)
+            refresh.close()
+
 
     @staticmethod
     def _field(layout, text, widget):
@@ -840,8 +859,88 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         verbose = mpv_build.carries(getattr(self.backend, "mpv_path", None), LOG_LEVEL_PATCH)
         return "v" if verbose else "warn"
 
+    def _refresh_feature(self):
+        """The viewer's window owns refresh controls. A page or released player keeps the desktop rate."""
+        overlay = getattr(self, 'attached_overlay', None)
+        if self._parked or overlay is not None and overlay.mode == 'attached':
+            return None
+        return self.browser_refresh
+
+    def refresh_location_changed(self):
+        refresh = self.browser_refresh
+        if refresh.closed:
+            return
+        refresh.location_changed()
+        self._motion_follow_default()
+        self.apply_video_sync()
+        self.apply_picture()
+
+    def _refresh_window_state(self):
+        if self.browser_refresh is not None and not self.browser_refresh.closed:
+            self.browser_refresh.window_state(self.isFullScreen() and self.isVisible(), self.isMinimized())
+
+    def _event(self, message):
+        super()._event(message)
+        if self.browser_refresh is not None:
+            self.browser_refresh.playback_event(message)
+
+    def picture_rate_changed(self):
+        self.browser_refresh.picture_rate_changed()
+        super().picture_rate_changed()
+
+    def park(self):
+        super().park()
+        self.refresh_location_changed()
+
+    def request_pause(self):
+        self.browser_refresh.before_pause()
+        self.backend.set('pause', True)
+
+    def unpause(self):
+        if self.loaded:
+            self.backend.set('pause', False)
+
+    def toggle_pause(self):
+        if self.browser_refresh is not None:
+            self.browser_refresh.before_unpause()
+        super().toggle_pause()
+
+    def calibrating(self):
+        return False
+
+    def apply_picture(self, *args):
+        result = super().apply_picture(*args)
+        refresh = self._refresh_feature()
+        if refresh is not None:
+            wish = (self._motion_level(), self.motion_auto, self.compare.isChecked(), self.motion_failed,
+                    self.motion_cap(), self.motion_off, self.motion_slow, self.motion_fit)
+            if wish != getattr(self, "_motion_wish_sent", None):
+                # Motion's mode, Auto, its cap, Compare, or Motion off or slower here: the display follows (never the
+                # speed)
+                self._motion_wish_sent = wish
+                refresh.motion_changed()
+        return result
+
+    def _screen_changed(self, _screen=None):
+        super()._screen_changed(_screen)
+        for feature in self.features:
+            feature.screen_changed()
+
+    def display_message(self):
+        super().display_message()
+        if not self._closing:
+            for feature in self.features:
+                feature.display_noticed()
+
+    def _display_settled(self):
+        super()._display_settled()
+        if not self._closing:
+            for feature in self.features:
+                feature.display_settled()
+
     def showEvent(self, event):
         super().showEvent(event)
+        self._refresh_window_state()
         self._tier_rendering_again()
         handle = self.windowHandle()
         if handle is not None and not getattr(self, "_screen_hooked", False):
@@ -850,12 +949,18 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() == QEvent.Type.WindowStateChange and not self.isMinimized():
-            self._tier_rendering_again()
-            self._drops_restart()       # full screen, maximised or back: the swapchain changes, not a stutter
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._refresh_window_state()
+            if not self.isMinimized():
+                self._tier_rendering_again()
+                self._drops_restart()   # the swapchain changes
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
             # Windows HDR may have been toggled (or calibrated) meanwhile.
             self.display.maybe_reprobe()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._refresh_window_state()
 
     def show_log(self):
         """The Playback log (right-click, the error banner's Show log, the Advanced window)."""
@@ -943,6 +1048,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             if self.youtube_resume:
                 self.youtube_resume.stop()
             self._closing = True
+            self._close_browser_refresh()
             self._opener.cancel()             # a file still being looked at does not open
             self._update_awake()              # the display may sleep again
             self._restart_timer.stop()

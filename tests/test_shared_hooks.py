@@ -195,7 +195,7 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
         rows = menu.main_rows()
         assert [(name, glyph, page) for name, _, glyph, page in rows] == [
             ('Subtitles/CC', 'closed-caption-outline', 'subtitles'), ('Playback speed', 'play-speed', 'speed'),
-            ('Quality', 'tune', 'quality'), ('HDR output', 'hdr', 'display'), ('Post-processing', 'auto-fix', 'post')]
+            ('Quality', 'tune', 'quality'), ('Video', 'video-outline', 'video'), ('HDR output', 'hdr', 'display'), ('Post-processing', 'auto-fix', 'post')]
         assert SettingsMenu.PARENTS == {**PARENT_PAGES, **DISPLAY_PARENTS, **preset_menu.PARENTS}
         assert set(SettingsMenu.TITLES) == {'subtitles', 'subtitle_more', 'sub_delay', 'speed', 'quality', 'post',
                                             'denoise', 'deband', 'artifacts', 'motion', 'sharpen',
@@ -243,7 +243,7 @@ def test_start_backend_calls_start_positionally(tmp_path, monkeypatch):
     monkeypatch.setattr(window.display, 'arguments', lambda: ['--display-arg'])   # not this machine's display
     try:
         window._start_backend()
-        assert calls == [((int(window.video.winId()), ['--osd-font-size=28', '--display-arg']), {})]
+        assert calls == [((int(window.video.winId()), ['--osd-font-size=28', '--display-arg', '--video-sync=display-resample']), {})]
     finally:
         window.close()
 

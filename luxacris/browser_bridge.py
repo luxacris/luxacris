@@ -367,6 +367,8 @@ class BrowserBridge(QObject):
             if self.pending_open:
                 self.signin_error = self.window.set_signin(None)
             state = self.state()
+            if self.window.browser_refresh.held and not state["loading"]:
+                state["paused"] = False     # only paused for the TV to switch
             self._journal(f"browser release at {state['position']:.1f} s")
             self.pending_open = None
             self.opening = None
@@ -411,7 +413,11 @@ class BrowserBridge(QObject):
                     reply[setting] = state[setting]
                 return reply
             if action == "pause":
-                self.window.backend.set("pause", message["value"])
+                if message["value"]:
+                    self.window.request_pause()
+                else:
+                    self.window.browser_refresh.before_unpause()
+                    self.window.unpause()
             elif action == "seek":
                 self.window.seek_to(message["value"])
                 self.seeking = (message["value"], time.monotonic(), False)

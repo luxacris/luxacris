@@ -376,7 +376,8 @@ class MotionMixin:
 
     def motion_default(self):
         """Auto at the rate this window renders, or None until the video rate is known."""
-        return self._browser_auto_answer().level
+        refresh = self._refresh_feature()
+        return refresh.motion_default() if refresh is not None else self._browser_auto_answer().level
 
     def motion_default_changed(self):
         """What Auto gives may have changed (the video's rate, the display or its modes): followed once the event
@@ -407,6 +408,9 @@ class MotionMixin:
         rate (motion_display_note); '' otherwise."""
         if not self.motion_auto:
             return ""
+        refresh = self._refresh_feature()
+        if refresh is not None:
+            return f"{refresh.motion_default_line()} {AUTO_SWITCH}"
         answer = self._browser_auto_answer()
         pending = "Waiting for the video's frame rate." if self.video_params else AUTO_HERE
         fps = f"{self._rate_text(answer.rate)} fps"
@@ -418,12 +422,14 @@ class MotionMixin:
 
     def motion_auto_rule(self):
         """What Auto gives in this player: the tip of the Motion page's Auto row."""
-        return AUTO_HERE
+        from .local_refresh import AUTO_RULE
+        return AUTO_RULE if self._refresh_feature() is not None else AUTO_HERE
 
     def motion_tip(self):
         """Motion's tip with this player's default (the Post-processing row, its page, the hidden list)."""
         from .player_ui import MOTION_TIP
-        return f"{MOTION_TIP} {MOTION_DEFAULT_TIP}"
+        from .local_refresh import AUTO_TIP
+        return f"{MOTION_TIP} {AUTO_TIP if self._refresh_feature() is not None else MOTION_DEFAULT_TIP}"
 
     def motion_switch_on(self):
         """Whether the menus' Motion switch is on: it shows the setting (design 10 R2), Auto or a mode; its row's
@@ -450,7 +456,9 @@ class MotionMixin:
     def motion_display_hz(self):
         """The display rate Partial's and Smooth's steps divide: the rate it runs at (the Local Player:
         the one it switches to for them in full screen)."""
-        return self._motion_rates()[0]
+        refresh = self._refresh_feature()
+        target = refresh.motion_target_hz() if refresh is not None else None
+        return target or self._motion_rates()[0]
 
     def motion_asks_display(self):
         """Whether Motion's mode may ask the display for a rate (the Local Player's local_refresh): not
@@ -485,9 +493,9 @@ class MotionMixin:
         return "highest"
 
     def motion_matched_hold(self):
-        """Whether Match the display to the video holds the display at the video's mode, with Every frame at
-        faster speeds on (the Local Player's local_refresh); never in this player, which keeps the display."""
-        return False
+        """Match holds the video's mode with Even motion at faster speeds enabled."""
+        refresh = self._refresh_feature()
+        return refresh is not None and refresh.holds_video_rate()
 
     def motion_hold_changed(self):
         """Match's hold on the video's mode started or ended (motion_matched_hold): the picture is set again."""
@@ -526,8 +534,9 @@ class MotionMixin:
         return motion_offered(self.motion_display_hz(), fps, now if speed is None else speed)
 
     def motion_display_note(self):
-        """A line on the Motion page about the display's rate ('' here: this player never changes it)."""
-        return ""
+        """What the display is doing for Motion."""
+        refresh = self._refresh_feature()
+        return refresh.motion_note(self._motion_level()) if refresh is not None else ""
 
     def motion_menu(self):
         """The Motion pages' state (player_ui.picture_rows): why a mode cannot help for this video
@@ -1043,8 +1052,9 @@ class MotionMixin:
         self._send_sub_delay()
 
     def video_sync_choice(self):
-        """The viewer's own video-sync: mpv's default here (the Local Player's Sync to the display)."""
-        return "audio"
+        """Motion can temporarily take over the viewer's Sync choice."""
+        refresh = self._refresh_feature()
+        return refresh.sync if refresh is not None else "audio"
 
     def audio_clock_pending(self):
         """Whether the local sound output is still choosing between audio and display timing."""
@@ -1055,9 +1065,9 @@ class MotionMixin:
         return False
 
     def display_sync_said_off(self):
-        """mpv said it does not sync to the display though the viewer's Sync to the display asks it to: the YouTube
-        player has no such choice."""
-        return False
+        """The viewer asked for Sync and mpv confirmed it is using the audio clock."""
+        refresh = self._refresh_feature()
+        return bool(self.loaded and refresh and refresh.sync == "display-resample" and refresh.sync_inactive)
 
     def motion_sync_mode(self):
         """The video-sync Motion asks for while it has pictures to show, and while the too-slow rule's check

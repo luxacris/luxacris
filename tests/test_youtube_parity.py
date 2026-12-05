@@ -210,6 +210,9 @@ def test_the_browser_status_carries_the_pages_and_keeps_every_old_field(tmp_path
     bridge = None
     try:
         bridge = BrowserBridge(window, name=f'luxacris-parity-{os.getpid()}-{id(window)}')
+        from test_overlay import Surface
+        bridge.overlay.surface = Surface()
+        bridge.overlay.attach()
         window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
         state = bridge.state()
         assert state['protocol'] == 7
@@ -246,6 +249,8 @@ def fixture_menu(tmp_path, monkeypatch):
     """The model the extension test renders: the YouTube player with every optional line."""
     window = make_youtube(tmp_path, monkeypatch, 'fixture')
     try:
+        from types import SimpleNamespace
+        window.attached_overlay = SimpleNamespace(mode='attached', visible=True, close=lambda: None)
         window.set_picture({'debander': 'mpv built-in'})
         window.set_subtitle_delay(0.2, osd=False)
         # Motion's Pictures per second page, with a mode and a step greyed: Smooth for 23.976 fps on 120 Hz (as
@@ -452,6 +457,9 @@ def test_a_real_mpv_shows_the_youtube_overlay_and_takes_z_and_x(tmp_path):
         return responses[request].get('data')
     try:
         wait_until(app, lambda: window.loaded and window.position > 0 and window.gpu_context, 20)
+        assert query('video-sync') == 'display-resample'
+        window.browser_refresh.set_sync('audio')
+        assert query('video-sync') == 'audio'
         window.key_action(Qt.Key.Key_X, Qt.KeyboardModifier.NoModifier)()
         window.key_action(Qt.Key.Key_X, Qt.KeyboardModifier.NoModifier)()
         assert abs(query('sub-delay') - 0.2) < 1e-6 and shown[-1] == 'Subtitle delay +200 ms'

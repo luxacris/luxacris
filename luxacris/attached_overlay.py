@@ -345,6 +345,8 @@ class AttachedOverlay(QObject):
         self.saved_geometry = p.saveGeometry()
         self.saved_minimum = p.minimumSize()
         p.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.mode = 'attached'
+        p.refresh_location_changed()
         p.exit_fullscreen()
         if p.isMaximized() or p.isMinimized():
             p.showNormal()
@@ -367,9 +369,10 @@ class AttachedOverlay(QObject):
         try:
             self.styles = self.surface.enter(self.hwnd)
         except Exception:
+            self.mode = 'detached'
             self._restore_window()      # enter left the window hidden: the detached window comes back whole
+            p.refresh_location_changed()
             raise
-        self.mode = 'attached'
         self.reset()
         self.hide("hidden: attaching")
         self.timer.start()
@@ -397,6 +400,7 @@ class AttachedOverlay(QObject):
         self.error = ''
         self.recovery_paused = None
         self._restore_window()
+        p.refresh_location_changed()
         if show:
             p.show()
 

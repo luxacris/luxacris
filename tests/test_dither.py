@@ -236,7 +236,9 @@ def player(tmp_path, monkeypatch):
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(MpvBackend, "start", lambda *_: None)
     monkeypatch.setattr(display_probe, "display_info", lambda target=None: None)
-    window = PlayerWindow(settings=QSettings(str(tmp_path / "player.ini"), QSettings.Format.IniFormat))
+    settings = QSettings(str(tmp_path / "player.ini"), QSettings.Format.IniFormat)
+    settings.setValue("display/refresh_sync", "audio")    # dither runs at the video rate
+    window = PlayerWindow(settings=settings)
     props, notes = {}, []
     monkeypatch.setattr(window.backend, "set", lambda key, value: props.__setitem__(key, value))
     monkeypatch.setattr(window.backend, "command", lambda *args: None)

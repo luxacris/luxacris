@@ -234,9 +234,13 @@ def youtube_player(tmp_path, monkeypatch):
     monkeypatch.setattr('luxacris.player_shaders.SHADER_CACHE', tmp_path / 'shaders')
     settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
     window = player.PlayerWindow(settings=settings)
+    # This fixture plays in the page, where Motion supplies Sync only while it needs it.
+    from types import SimpleNamespace
+    window.attached_overlay = SimpleNamespace(mode='attached', visible=True, close=lambda: None)
     props = {}
     monkeypatch.setattr(window.backend, 'set', lambda key, value: props.__setitem__(key, value))
     monkeypatch.setattr(window.backend, 'command', lambda *args: None)
+    window.refresh_location_changed()    # tell the window the page now owns playback
     return window, props, settings
 
 

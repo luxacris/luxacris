@@ -358,6 +358,24 @@
    {
     "kind": "section",
     "text": "Motion makes movement smoother when the display is faster than the video. Remove judder shows every frame for the same time (24 fps on a 60 Hz display) and keeps the film look; Partial makes motion smoother part of the way; Smooth makes it fully smooth. Scene cuts stay cuts. Sound and subtitles follow one frame later. Auto by default."
+   },
+   {
+    "kind": "section",
+    "text": "Refresh rate"
+   },
+   {
+    "kind": "choice",
+    "title": "Match the display to the video",
+    "enabled": false,
+    "value": "Page keeps the desktop rate",
+    "tip": "The page keeps the desktop's refresh rate because the browser is under the picture. Use the player's own window for Match and Sync."
+   },
+   {
+    "kind": "choice",
+    "title": "Sync video to the display",
+    "enabled": false,
+    "value": "Page keeps the desktop rate",
+    "tip": "The page keeps the desktop's refresh rate because the browser is under the picture. Use the player's own window for Match and Sync."
    }
   ]
  },
