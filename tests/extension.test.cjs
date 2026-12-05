@@ -2247,11 +2247,29 @@ test('hover preview picks the right sheet and cell without changing playback',as
   assert.equal(card.hidden,false);assert.equal(card.textContent,'0:32');
   assert.equal(p.w.getComputedStyle(card.querySelector('.luxacris-preview-time')).fontVariantNumeric,'tabular-nums');
   assert.equal(img.src,'https://i.ytimg.com/1.jpg');
+  function loaded(width,height){
+    Object.defineProperties(img,{complete:{configurable:true,value:true},
+      naturalWidth:{configurable:true,value:width},naturalHeight:{configurable:true,value:height}});
+    img.dispatchEvent(new p.w.Event('load'));
+  }
+  loaded(800,450);
   assert.equal(img.style.left,'-384px');assert.equal(img.style.top,'-108px');
   assert.equal(p.calls.some(m=>m.type==='seek'),false);
   bar.dispatchEvent(new p.w.MouseEvent('pointerleave'));assert.equal(card.hidden,true);
   bar.dispatchEvent(new p.w.MouseEvent('pointermove',{bubbles:true,clientX:1000}));
   assert.equal(img.src,'https://i.ytimg.com/3.jpg');assert.equal(card.textContent,'1:40');
+  const crop=img.parentElement;
+  loaded(480,90); // the final image has just three thumbnails in one row
+  assert.equal(crop.hidden,true);
+  bar.dispatchEvent(new p.w.MouseEvent('pointermove',{bubbles:true,clientX:760}));
+  assert.equal(crop.hidden,false);
+  assert.deepEqual([img.style.width,img.style.height,img.style.left,img.style.top],
+    ['576px','108px','-192px','0px']);
+  for(const clientX of [790,800]){
+    bar.dispatchEvent(new p.w.MouseEvent('pointermove',{bubbles:true,clientX}));
+    assert.equal(crop.hidden,true);
+    assert.equal(card.hidden,false);
+  }
   p.el('back').click();await settle();assert.equal(card.hidden,true);
   p.dom.window.close();
 });

@@ -454,6 +454,8 @@ class BrowserBridge(QObject):
             # replaced: the open waits for the new one's ready(), like a first start.
             if not self.window.backend.connected or self.window.restart_pending:
                 self.pending_open = message
+                self.window.seek.setEnabled(False)
+                self.window.set_storyboard(None)
                 self.window.loaded, self.window.loading = False, True
                 self.window.source = message["url"]
                 self.window.position = message["position"]

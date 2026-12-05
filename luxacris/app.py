@@ -885,17 +885,6 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         if self.browser_refresh is not None and not self._closing and self._match_feature():
             self.browser_refresh.window_state(self.isFullScreen() and self.isVisible(), self.isMinimized())
 
-    @property
-    def source(self):
-        return self._playback_source
-
-    @source.setter
-    def source(self, source):
-        # A quality reload can repeat or temporarily lose the storyboard for the same video.
-        if self.browser_preview is not None and source != self._playback_source:
-            self.browser_preview.clear_sheets()
-        self._playback_source = source
-
     def _event(self, message):
         super()._event(message)
         if self.browser_preview is not None and message.get('name') in ('storyboard', 'duration'):
@@ -1083,8 +1072,6 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             if self.youtube_resume:
                 self.youtube_resume.stop()
             self._closing = True
-            if self.browser_preview is not None:
-                self.browser_preview.clear_sheets()
             self._close_browser_refresh()
             self._opener.cancel()             # a file still being looked at does not open
             self._update_awake()              # the display may sleep again

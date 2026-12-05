@@ -8,9 +8,20 @@ globalThis.LuxAcrisSeekPreview = function (getState) {
   const stamp=document.createElement('div');stamp.className='luxacris-preview-time';
   const chapter=document.createElement('div');chapter.className='luxacris-preview-chapter';chapter.hidden=true;
   crop.append(picture);element.append(crop,chapter,stamp);
-  let player=null,bar=null,lastUrl='',video=null;
+  let player=null,bar=null,lastUrl='',video=null,tile=null;
   function layout(){document.dispatchEvent(new Event('luxacris-layout'));}
-  picture.onload=()=>{if(!element.hidden && picture.naturalWidth){crop.hidden=false;layout();}};
+  function drawTile(){
+    crop.hidden=!tile || !picture.complete || tile.x+tile.width>picture.naturalWidth ||
+      tile.y+tile.height>picture.naturalHeight;
+    if(crop.hidden) return;
+    const {x,y,height,scale}=tile;
+    crop.style.height=`${height*scale}px`;
+    picture.style.width=`${picture.naturalWidth*scale}px`;
+    picture.style.height=`${picture.naturalHeight*scale}px`;
+    picture.style.left=`${-x*scale}px`;
+    picture.style.top=`${-y*scale}px`;
+  }
+  picture.onload=()=>{if(!element.hidden){drawTile();layout();}};
   picture.onerror=()=>{crop.hidden=true;layout();};
   function hide(){if(!element.hidden){element.hidden=true;layout();}}
   function show(event){
@@ -28,17 +39,17 @@ globalThis.LuxAcrisSeekPreview = function (getState) {
     chapter.hidden=!chapter.textContent;
     element.hidden=false;
     const b=state.storyboard;
+    tile=null;
     if(video!==state.video){video=state.video;lastUrl='';crop.hidden=true;picture.removeAttribute('src');}
     if(b?.sheets?.length && b.columns>0 && b.rows>0 && b.fps>0 && b.width>0 && b.height>0) {
       const index=Math.floor(Math.max(0,Math.min(time,state.duration-.001))*b.fps);
       const perSheet=b.columns*b.rows,sheet=Math.floor(index/perSheet),url=b.sheets[sheet];
       if(url && LuxAcris.storyboardUrl(url)) {
-        const height=width*b.height/b.width,cell=index%perSheet;
-        crop.style.height=`${height}px`;
-        picture.style.width=`${width*b.columns}px`;picture.style.height=`${height*b.rows}px`;
-        picture.style.left=`${-(cell%b.columns)*width}px`;
-        picture.style.top=`${-Math.floor(cell/b.columns)*height}px`;
+        const cell=index%perSheet;
+        tile={x:(cell%b.columns)*b.width,y:Math.floor(cell/b.columns)*b.height,
+          width:b.width,height:b.height,scale:width/b.width};
         if(lastUrl!==url){lastUrl=url;crop.hidden=true;picture.src=url;}
+        else drawTile();
       } else crop.hidden=true;
     } else crop.hidden=true;
     layout();

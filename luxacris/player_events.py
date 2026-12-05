@@ -364,7 +364,7 @@ class EventsMixin:
                                 self.youtube_resume.timer.start()
                             else:
                                 self.youtube_resume.timer.stop()
-                        self.storyboard = data.get('storyboard')
+                        self.set_storyboard(data.get('storyboard'))
                         self.chapters = data.get('chapters', [])
                         self.set_qualities(*data.get('qualities') or (None,))
                         # The selected format's video bitrate, for both Auto choices. It

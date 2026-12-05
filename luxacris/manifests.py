@@ -686,6 +686,14 @@ def base_of(text, url):
     return url
 
 
+def environment_proxies(host=None):
+    """The player's environment routes. ProxyHandler checks no_proxy on each request
+    and redirect. A client choosing the route itself supplies the destination host."""
+    from urllib.request import getproxies_environment, proxy_bypass_environment
+    proxies = getproxies_environment()
+    return {} if host and proxy_bypass_environment(host, proxies) else proxies
+
+
 def fetch(url, headers=(), limit=LIMIT, timeout=TIMEOUT, cut=False, origin=None):
     """The text at ``url`` (UTF-8, at most ``limit`` bytes; a longer answer is refused, or with
     ``cut`` its first ``limit`` bytes are kept: a WebVTT segment's head). ``headers`` go only to
@@ -704,7 +712,7 @@ def fetch(url, headers=(), limit=LIMIT, timeout=TIMEOUT, cut=False, origin=None)
     handlers = {name: globals().get(name) or handler for name, handler in _handlers().items()}
     deadline = _Deadline(timeout)
     opener = urllib.request.OpenerDirector()
-    for handler in (urllib.request.ProxyHandler(urllib.request.getproxies_environment()),
+    for handler in (urllib.request.ProxyHandler(environment_proxies()),
                     urllib.request.UnknownHandler(), handlers['_Http'](deadline), handlers['_Https'](deadline),
                     urllib.request.HTTPDefaultErrorHandler(), handlers['_Redirect'](origin),
                     urllib.request.HTTPErrorProcessor()):

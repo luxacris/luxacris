@@ -236,7 +236,7 @@ A feature reaches `self.window`, `self.backend`, `self.settings`, `self.library`
 
 #### WP-F Seek-bar previews
 
-The YouTube window uses the same popup for the hovered time and chapter. It takes pictures from YouTube’s storyboard, loading each sheet on demand and keeping it in memory for the current video.
+The YouTube window uses the same popup for the hovered time and chapter. It takes thumbnails from YouTube's storyboard, loading each sheet on demand and cropping the tile at its original size. The window keeps the current storyboard's sheets in memory.
 
 `previews.py` (buckets, cache, `ThumbnailHelper`), `preview_popup.py`, `local_previews.PreviewsFeature` (page `previews`, titled Seek-bar thumbnails, on the Video page): modes Off / On hover (default) / On hover + prepare (`previews/mode`). The popup is non-activating and input-transparent, with time, chapter and a thumbnail once ready. A second mpv (lazy, below-normal priority, the player's renderer and `hwdec`, sRGB/BT.709 target so HDR is tone-mapped) takes `screenshot-to-file … window` frames into a never-shown child: buckets of max(10 s, duration/200), a 120 ms hover debounce, ±2 neighbouring buckets; preparation only on local fixed drives (bus type checked), paused while the user hovers, the player buffers or seeks, or the window is minimized. It quits after 60 s idle or on another file; a file it gives up on gets no more helpers. Cache `%LOCALAPPDATA%\LuxAcris\Local\previews\<hash>\<bucket>.jpg`, LRU per file folder, capped at 300 MB (`CACHE_LIMIT`). Only plain files mpv plays get thumbnails (no ISO or `bd://`).
 
