@@ -482,6 +482,172 @@ def test_play_press_is_decided_by_the_current_video_at_the_player(bridge, monkey
     assert sent == [('pause', False)]
 
 
+@pytest.mark.parametrize(('position', 'duration', 'live', 'end'), [
+    (634.579, 635, False, 'finished'), (36, 156, False, 'early'), (100, 156, False, 'early'),
+    (2, 156, False, 'early'), (.05, .6, False, 'early'),
+    (6, 6, True, 'live'), (2, 0, False, 'unknown'), (634, 635, None, 'unknown')])
+def test_page_follows_only_a_finished_recording(bridge, position, duration, live, end):
+    w = bridge.window
+    w._event({'event': 'property-change', 'name': 'storyboard', 'data': {
+        'video': 'aqz-KE-bpKQ', 'recorded': live is False, 'live': live is True}})
+    w.loaded, w.duration, w.position, w.paused = True, duration, position, True
+    assert bridge.state()['end'] == ''
+    w._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+    assert bridge.state()['end'] == end
+    for w.loading, w.loaded in ((True, True), (False, False)):
+        assert bridge.state()['end'] == ''
+
+
+def test_a_new_video_waits_for_its_own_stream_metadata(bridge, viewing):
+    w = bridge.window
+    w.page_stream = 'recorded'
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7'})
+    assert w.page_stream == ''
+
+
+def test_end_during_an_unsettled_seek_belongs_to_the_old_frame(bridge):
+    import time
+    w = bridge.window
+    w.loaded, w.page_stream, w.position, w.duration = True, 'recorded', 60, 60
+    w.display.end_reached(True)
+    bridge.seeking = (20, time.monotonic(), False)
+    assert bridge.state()['end'] == ''
+    bridge.page_video = 'aqz-KE-bpKQ'
+    from io import BytesIO
+    watcher = bridge.watcher = BytesIO()
+    try:
+        bridge._send_end()
+        assert watcher.getvalue() == b''
+        bridge.seeking = None
+        bridge.page_video = 'Ab3_dE5-gH7'
+        bridge.last_end = ''
+        bridge._send_end()
+        assert watcher.getvalue() == b''
+        bridge.page_video = 'aqz-KE-bpKQ'
+        bridge._send_end()
+        assert json.loads(watcher.getvalue())['end'] == 'finished'
+    finally:
+        bridge.watcher = None
+
+
+def test_native_host_delivers_the_owning_playbacks_end_and_replay_without_status(bridge):
+    import time
+    from PySide6.QtCore import QProcess
+    from PySide6.QtWidgets import QApplication
+    from luxacris.app_ids import FIREFOX_ADDON_ID
+
+    # A separate framed host on the fixture's pipe. Its player has a stopped renderer.
+    name = bridge.server.serverName()
+    bootstrap = ("from luxacris import browser_bridge as b, native_host as h; "
+                 f"b.request.__defaults__=({name!r},2000); b.watch_playback.__defaults__=({name!r},); "
+                 "h.start_player=lambda *a: sys.exit(2); import sys; sys.exit(h.main())")
+    host = QProcess()
+    host.start(sys.executable, ['-c', bootstrap, FIREFOX_ADDON_ID])
+    assert host.waitForStarted(5000)
+    buffer = bytearray()
+
+    def send(message):
+        body = json.dumps(message).encode()
+        host.write(struct.pack('<I', len(body)) + body)
+
+    def receive():
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            QApplication.processEvents()
+            buffer.extend(bytes(host.readAllStandardOutput()))
+            if len(buffer) >= 4:
+                size, = struct.unpack('<I', buffer[:4])
+                if len(buffer) >= 4 + size:
+                    result = json.loads(buffer[4:4 + size])
+                    del buffer[:4 + size]
+                    return result
+            time.sleep(.005)
+        pytest.fail(bytes(host.readAllStandardError()).decode(errors='replace') or 'No native message')
+
+    try:
+        send({'action': 'open', 'url': 'https://youtu.be/aqz-KE-bpKQ', 'watchPlay': True, 'requestId': 7})
+        opened = receive()
+        assert opened['ok'] and opened['requestId'] == 7
+        token = opened['playId']
+        assert receive()['playback']['end'] == ''
+        w = bridge.window
+        bridge.pending_open = bridge.opening = None
+        w.loaded, w.loading, w.page_stream, w.position, w.duration = True, False, 'recorded', 634.579, 635
+        for reached, end in [(True, 'finished'), (False, '')]:
+            w.backend.event.emit({'event': 'property-change', 'name': 'eof-reached', 'data': reached})
+            assert receive()['playback'] == {'playId': token, 'video': 'aqz-KE-bpKQ', 'end': end,
+                                             'endNote': '', 'position': w.position}
+        send({'action': 'release', 'video': 'aqz-KE-bpKQ', 'requestId': 8})
+        assert receive()['requestId'] == 8
+        send({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'follow': token, 'requestId': 9})
+        assert receive()['ok'] is False
+    finally:
+        host.closeWriteChannel()
+        if not host.waitForFinished(4000):
+            host.kill()
+            host.waitForFinished()
+
+
+@pytest.mark.parametrize('reply', ['closed', 'gone'])
+def test_follow_never_launches_another_player(monkeypatch, reply):
+    from luxacris import browser_bridge, native_host
+
+    def request(_message):
+        if reply == 'gone':
+            raise ConnectionError
+        return dict(browser_bridge.CLOSED)
+
+    monkeypatch.setattr(browser_bridge, 'request', request)
+    monkeypatch.setattr(native_host, 'browser_process', lambda _: None)
+    monkeypatch.setattr(native_host, 'start_player', lambda *_: pytest.fail('A follow launched a player'))
+    assert native_host.dispatch({'action': 'open', 'follow': 'a' * 32,
+                                 'url': 'https://youtu.be/aqz-KE-bpKQ'}) == browser_bridge.CLOSED
+
+
+def test_detached_window_says_why_youtube_is_waiting_only_for_its_video(bridge, monkeypatch):
+    bridge.page_video = 'aqz-KE-bpKQ'
+    seen = []
+    monkeypatch.setattr(bridge.window, 'show_text', lambda text, ms: seen.append(text))
+    request = {'action': 'followNote', 'video': bridge.page_video, 'value': 'ad'}
+    bridge.handle(request)
+    assert seen == ['YouTube is playing an ad in the browser.']
+    with pytest.raises(ValueError):
+        bridge.handle({**request, 'video': 'Ab3_dE5-gH7'})
+    with pytest.raises(ValueError):
+        bridge.handle({**request, 'value': 'arbitrary text'})
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize(('kind', 'position', 'replay'), [
+    ('recorded', 155.7, True), ('recorded', 36, False), ('live', 156, False), ('', 156, False)])
+def test_page_play_restarts_only_a_finished_video(bridge, monkeypatch, kind, position, replay):
+    w = bridge.window
+    w.loaded, w.page_stream, w.position, w.duration = True, kind, position, 156
+    sent = []
+    monkeypatch.setattr(w.backend, 'set', lambda *args: sent.append(args))
+    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args))
+    for ended, pause in ((False, False), (True, True), (True, False)):
+        w.display.end_reached(ended)
+        bridge.handle({'action': 'pause', 'video': 'aqz-KE-bpKQ', 'value': pause})
+    assert sent == [('pause', False), ('pause', True)] + ([('seek', 0, 'absolute+exact')] if replay else []) + [('pause', False)]
+
+
+@pytest.mark.parametrize('follow', [True, False])
+def test_only_an_explicit_open_restores_a_minimized_window(bridge, monkeypatch, follow):
+    w = bridge.window
+    shown = []
+    monkeypatch.setattr(w, 'open_source', lambda **kw: shown.append(('open', kw)))
+    monkeypatch.setattr(w, 'isVisible', lambda: True)
+    monkeypatch.setattr(w, 'isMinimized', lambda: True)
+    for name in ('showNormal', 'show'):
+        monkeypatch.setattr(w, name, lambda name=name: shown.append(name))
+    monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: True))
+    bridge.play_id, bridge.page_video = 'a' * 32, 'aqz-KE-bpKQ'
+    source = {'follow': bridge.play_id} if follow else {}
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'mode': 'detached', **source})
+    assert shown == ([] if follow else ['showNormal']) + [('open', {'start_position': 0, 'start_paused': False, 'viewing': (None, 0)})]
+
+
 def test_page_clock_holds_a_seek_target_and_stops_while_buffering(bridge, monkeypatch):
     """An exact seek reports the old position until its frame is rendered: the status holds the
     target until mpv restarts playback near it, so the page clock does not snap back."""
@@ -707,6 +873,33 @@ def test_pending_page_open_respects_the_viewing_choice(bridge, viewing, monkeypa
     elapsed(window, 75)
     window.close()
     assert library.youtube_position(video) == (kept if history == 'off' else 75)
+
+
+@pytest.mark.parametrize('history,page_time,expected', [('auto', .375, 293), ('auto', 310, 310), ('off', .375, .375)])
+def test_playlist_follow_uses_the_next_videos_own_stop(bridge, viewing, history, page_time, expected):
+    window, library, commands = viewing
+    first, following = 'aqz-KE-bpKQ', 'Ab3_dE5-gH7'
+    library.record_youtube(first, 120, 600)
+    library.record_youtube(following, 293, 600)
+    opened = bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + first, 'history': history})
+    loaded_youtube(window, first)
+    # mpv can pause before reporting its last frame. An older sample may already have been saved.
+    elapsed(window, 280)
+    window._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    elapsed(window, 599.6)
+    window._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+    assert bridge.state()['end'] == 'finished'
+    assert library.youtube_position(first) == (120 if history == 'off' else 0)
+    commands.clear()
+    bridge.handle({'action': 'open', 'follow': opened['playId'], 'url': 'https://youtu.be/' + following,
+                   'history': history, 'position': page_time})
+    assert float(next(args[-1]['start'] for args in commands if args[0] == 'loadfile')) == expected
+    loaded_youtube(window, following)
+    notices = [args[1] for args in commands if args[0] == 'show-text' and args[1].startswith('Resumed at')]
+    assert notices == (['Resumed at 4:53 · Home: start over'] if expected == 293 else [])
+    elapsed(window, 350)
+    bridge.handle({'action': 'release', 'video': following})
+    assert library.youtube_position(following) == (293 if history == 'off' else 350)
 
 
 @pytest.mark.parametrize('address,start', [

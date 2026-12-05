@@ -498,14 +498,20 @@ class MpvBackend(QObject):
                 try:
                     result = message.get('data') or {}
                     info = json.loads(result.get('stdout', '{}'))
-                    source_language = original_audio_language(info)
-                    preview = {'video': info.get('id'), 'storyboard': storyboard(info), 'chapters': chapters(info),
-                               'qualities': qualities(info), 'bitrate': declared_video_bitrate(info),
+                    preview = {'video': info.get('id'),
+                               'live': info.get('is_live') is True or info.get('live_status') == 'is_live',
                                'recorded': info.get('live_status') in ('not_live', 'was_live', 'post_live')
                                or info.get('is_live') is False and not info.get('live_status')}
                 except (ValueError, TypeError, AttributeError):
-                    source_language = ''
                     preview = None
+                source_language = ''
+                if preview is not None:
+                    try:
+                        source_language = original_audio_language(info)
+                        preview.update(storyboard=storyboard(info), chapters=chapters(info),
+                                       qualities=qualities(info), bitrate=declared_video_bitrate(info))
+                    except (ValueError, TypeError, AttributeError):
+                        pass
                 if self.first_track_request is not None and request >= self.first_track_request:
                     self.ytdl_extracted = preview is not None and bool(info) and result.get('status') == 0
                 self.event.emit({'event':'property-change', 'name':'source-language', 'data':source_language})

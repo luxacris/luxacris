@@ -105,9 +105,10 @@ class YoutubeResume:
         if self.video and seconds is not None and self.window.loaded and not self.window.paused:
             self.sample = seconds
 
-    def save(self):
-        if self.timer.isActive() and self.sample is not None and self.window.duration > 0:
-            self.library.record_youtube(self.video, self.sample, self.window.duration)
+    def save(self, *, finished=False):
+        position = self.window.duration if finished else self.sample
+        if self.timer.isActive() and position is not None and self.window.duration > 0:
+            self.library.record_youtube(self.video, position, self.window.duration)
         self.sample = None
 
     def stop(self):
@@ -164,10 +165,24 @@ class SourceMixin:
         # the browser's (browser_bridge, with each open); subtitle_menu reads it
         self.account_language = QLocale.system().bcp47Name()
         self.original_language = ''
+        self.page_stream = ''
         self.storyboard = None
         self.chapters = []
         self._open_count = 0          # open_source calls: a late header read belongs to one
         self._opener = Opener(self)   # the open of a local file being looked at, off the GUI thread
+
+    def page_end(self):
+        """What the page may follow. mpv also reaches EOF on a broken segment or an ended broadcast."""
+        if not self.loaded or self.loading or not self.display.at_end:
+            return ''
+        if self.page_stream == 'live':
+            return 'live'
+        if self.page_stream != 'recorded' or not self.duration:
+            return 'unknown'
+        # The watch position and declared duration can differ by a fractional last second.
+        # The library also treats skipped credits as watched; those seconds never reached the page.
+        finished = local_library.is_finished(self.position, self.duration) and self.duration - self.position < 1
+        return 'finished' if finished else 'early'
 
     def resolve_source(self, text):
         """What loadfile plays for the source box's text (the local player adds disc URLs)."""
@@ -225,6 +240,7 @@ class SourceMixin:
             self.external_subtitles.clear()
             self.media_tracks = []
             self.original_language = ''
+            self.page_stream = ''
             self.storyboard = None
             self.chapters = []
             self.last_sid = None

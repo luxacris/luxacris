@@ -5,8 +5,9 @@ import json
 import os
 import random
 import time
+import uuid
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QEventLoop, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
@@ -17,6 +18,18 @@ from .player_ui import YOUTUBE_ACTIONS, key_bindings, menu_pages
 # extension refuses a host whose protocol differs (background.js), so a bump would lock out every
 # installed extension. The status also carries 'menu' (the Post-processing pages).
 PROTOCOL = 7
+
+END_NOTES = {
+    'early': 'Playback stopped before the end of the video.',
+    'live': 'The live stream has stopped.',
+    'unknown': 'The player could not confirm the end of this video.',
+}
+FOLLOW_NOTES = {
+    'ad': 'YouTube is playing an ad in the browser.',
+    'unavailable': 'The video is unavailable in the browser.',
+    'blocked': 'Open the YouTube tab or turn off the switch to continue.',
+    'prompt': 'YouTube is waiting for you in the browser.',
+}
 
 # The player's message when it cannot serve the browser (local_pipes.holder's answers): a Note for
 # 'own' (a normal state), a Warning for the others (app.main).
@@ -81,6 +94,7 @@ class BrowserBridge(QObject):
         self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         self.server.newConnection.connect(self._accept)
         self.clients = {}
+        self.play_id = self.page_video = self.watcher = self.last_end = None
         self._closing = False                # closing() runs: a request read meanwhile hears CLOSED from it
         self.reservation = None
         self.refusal = self._listen(name)    # why this player does not serve the browser ('' when it does)
@@ -139,6 +153,40 @@ class BrowserBridge(QObject):
         if event.get("event") == "end-file" and event.get("reason") == "error":
             self.last_error = self.window.backend.failure_message(event.get("file_error", "unknown error"))
 
+        if name in ('file-loaded', 'start-file', 'end-file', 'playback-restart') or (
+                name == 'property-change' and event.get('name') in ('eof-reached', 'time-pos', 'duration', 'storyboard')):
+            if self.watcher and (self.last_end or self.window.display.at_end):
+                self._send_end()
+
+    def _seek_target(self):
+        if self.seeking:
+            target, since, restarted = self.seeking
+            if (restarted and abs(self.window.position - target) < 3) or time.monotonic() - since > self.SEEK_HOLD_S:
+                self.seeking = None
+            else:
+                return target
+        return None
+
+    def _send_end(self):
+        if self._seek_target() is not None:
+            return  # the old frame still shows while an exact seek is rendering
+        end = self.window.page_end() if self.page_video == self._source_video() and not self.pending_open else ''
+        if end in END_NOTES and end != self.last_end and self.overlay.mode == 'detached':
+            self.window.status.setText(END_NOTES[end])
+            self.window.show_text(END_NOTES[end], 5000)
+        if end == self.last_end:
+            return
+        self.last_end = end
+        event = {'playId': self.play_id, 'video': self.page_video, 'end': end, 'endNote': END_NOTES.get(end, ''), 'position': self.window.position}
+        self.watcher.write((json.dumps(event) + "\n").encode())
+        self.watcher.flush()
+
+    def _end_watch(self):
+        if self.watcher:
+            client, self.watcher = self.watcher, None
+            client.disconnectFromServer()
+        self.play_id = self.page_video = self.last_end = None
+
     def _error(self, message):
         self.last_error = message[-1000:]
         self._journal("playback error, returned to the browser: " + message.splitlines()[0][:300] if message else "")
@@ -163,6 +211,8 @@ class BrowserBridge(QObject):
 
     def _remove(self, client):
         self.clients.pop(client, None)
+        if self.watcher is client:
+            self.watcher = None
         client.deleteLater()
 
     def _read(self, client):
@@ -178,7 +228,17 @@ class BrowserBridge(QObject):
         line, _, _tail = data.partition(b"\n")
         data.clear()
         try:
-            response = self.handle(json.loads(line))
+            raw = json.loads(line)
+            if isinstance(raw, dict) and raw.get('action') == 'watch':
+                if validate(raw)['playId'] != self.play_id:
+                    raise ValueError('This playback is no longer connected.')
+                if self.watcher and self.watcher is not client:
+                    self.watcher.disconnectFromServer()
+                self.watcher, self.last_end = client, None
+                self.clients.pop(client)
+                self._send_end()
+                return
+            response = self.handle(raw)
         except (ValueError, TypeError, KeyError, OSError) as exc:
             # OSError: Windows refused an overlay style/placement change. Always
             # answer, or the host waits for its timeout with no explanation.
@@ -236,17 +296,16 @@ class BrowserBridge(QObject):
         if self.overlay.recovery_paused is not None:
             state['paused'] = self.overlay.recovery_paused
         state["buffering"] = self.buffering and not state["loading"]
-        state["seeking"] = False
-        if self.seeking:
-            # mpv reports the old position until an exact seek has rendered its frame (hundreds of
-            # ms with heavy shaders); a status meanwhile would snap the page clock back. Hold the
-            # target until mpv has restarted playback near it.
-            target, since, restarted = self.seeking
-            if (restarted and abs(w.position - target) < 3) or time.monotonic() - since > self.SEEK_HOLD_S:
-                self.seeking = None
-            else:
-                # The target stands still in the page (LuxAcris.livePosition) until mpv is there.
-                state["position"], state["seeking"] = target, True
+        state["end"] = '' if state["loading"] else w.page_end()
+        state['endNote'] = END_NOTES.get(state['end'], '')
+        if self.page_video == state['video'] and self.play_id:
+            state['playId'] = self.play_id
+        # Hold an exact seek's target until mpv restarts near it. An old EOF meanwhile belongs
+        # to the frame we left, just as on the playback change sent to the tab.
+        target = self._seek_target()
+        state["seeking"] = target is not None
+        if target is not None:
+            state.update(position=target, end='', endNote='')
         return state
 
     def state(self, known_revision=None, known_menu=None):
@@ -325,20 +384,26 @@ class BrowserBridge(QObject):
         action = message["action"]
         page = None
         if action == "open":
+            if 'follow' in message and (message['follow'] != self.play_id or self.page_video != self._source_video()):
+                raise ValueError('This playback is no longer connected.')
             if self.window.backend.failed and not self.window.revive():
                 # No ready() will follow; a pending open would load forever.
                 if self.window.stopped_after_loss:
                     raise ValueError(self.window.stopped_message())
                 raise ValueError(self.last_error or "The video renderer is not running. Restart the desktop player.")
             self.window.cancel_switch_hold()     # a new load owns its own pause
+            self._end_watch()
+            self.play_id, self.page_video = uuid.uuid4().hex, message['video']
             self.window.account_language = message['language']
             if message['mode'] == 'attached':
                 self.overlay.attach()
                 self.overlay.reset()
             else:
                 self.overlay.detach()
-                if not self.window.isVisible():
-                    self.window.show()  # A browser-launched player starts hidden.
+                if 'follow' not in message and self.window.isMinimized():
+                    self.window.showNormal()
+                elif not self.window.isVisible():
+                    self.window.show()
             self.watch_browser(message.get("browser"))
             # This log records the handoff without the address or video id.
             self._journal(f"browser open at {message['position']:.1f} s, "
@@ -368,6 +433,7 @@ class BrowserBridge(QObject):
             if self.pending_open:
                 self.signin_error = self.window.set_signin(None)
             state = self.state()
+            self._end_watch()
             self._journal(f"browser release at {state['position']:.1f} s")
             self.pending_open = None
             self.opening = None
@@ -385,6 +451,12 @@ class BrowserBridge(QObject):
                 self.window.backend.set("pause", True)
             # Return the original pause state, before silencing native playback.
             return state
+        elif action == 'followNote':
+            if message['video'] != self.page_video or self.page_video != self._source_video():
+                raise ValueError('This playback is no longer connected.')
+            if self.overlay.mode == 'detached':
+                self.window.show_text(FOLLOW_NOTES[message['value']], 5000)
+            return {'ok': True}
         elif action in ('overlay', 'mode'):
             if message['video'] != self.overlay_state()['video']:
                 raise ValueError('This browser video is no longer playing in the desktop player.')
@@ -415,6 +487,8 @@ class BrowserBridge(QObject):
                 if message["value"]:
                     self.window.request_pause()
                 else:
+                    if self.window.page_end() == 'finished':
+                        self.window.backend.command("seek", 0, "absolute+exact")
                     self.window.unpause()
             elif action == "seek":
                 self.window.seek_to(message["value"])
@@ -491,12 +565,6 @@ class BrowserBridge(QObject):
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
         w.open_source(start_position=message["position"], start_paused=message["paused"], viewing=message["viewing"])
-        if self.overlay.mode == 'attached':
-            return
-        if w.isMinimized():
-            w.showNormal()
-        # Keep browser focus and the user's chosen player screen/fullscreen mode.
-        w.show()
 
     def watch_browser(self, pid):
         """Wait (without polling) for the owning browser process to exit."""
@@ -573,6 +641,7 @@ class BrowserBridge(QObject):
         self.close()
 
     def close(self):
+        self._end_watch()
         self._unwatch_browser()
         self.overlay.close()
         for client in list(self.clients):
@@ -595,14 +664,8 @@ def request(message, name=SERVER_NAME, timeout=2000):
     turns can take longer than a short connect probe, so replies get >= 2 s.
     Nothing is written to a pipe that is not this user's own player in this
     session (it may carry the browser sign-in): local_pipes.PipeRefused."""
-    socket = QLocalSocket()
-    socket.connectToServer(name)
-    if not socket.waitForConnected(timeout):
-        raise ConnectionError("The desktop player is not running.")
-    local_pipes.check_server(socket)
+    socket = _send_request(message, name, timeout)
     reply_timeout = max(timeout, 2000)
-    socket.write((json.dumps(message, allow_nan=False) + "\n").encode())
-    socket.waitForBytesWritten(reply_timeout)
     data = bytearray()
     while b"\n" not in data:
         if not socket.bytesAvailable() and not socket.waitForReadyRead(reply_timeout):
@@ -613,3 +676,38 @@ def request(message, name=SERVER_NAME, timeout=2000):
             raise ValueError("Player response is too large.")
     socket.abort()
     return json.loads(data.split(b"\n", 1)[0])
+
+
+def watch_playback(play_id, receive, name=SERVER_NAME):
+    """The host's reader for one open. Replacing or releasing it closes this socket."""
+    socket = _send_request({'action': 'watch', 'playId': play_id}, name, 2000)
+    # Qt's event loop leaves the native host's request thread free to read its next command.
+    wake = QEventLoop()
+    socket.readyRead.connect(wake.quit)
+    socket.disconnected.connect(wake.quit)
+    socket.setReadBufferSize(MAX_MESSAGE + 1)
+    while True:
+        if not socket.canReadLine():
+            if socket.bytesAvailable() >= MAX_MESSAGE or socket.state() != QLocalSocket.ConnectedState:
+                return
+            wake.exec()
+            continue
+        line = bytes(socket.readLine(MAX_MESSAGE + 1))
+        if not line.endswith(b'\n'):
+            return
+        event = json.loads(line)
+        if event.get('playId') != play_id:
+            return
+        receive(event)
+
+
+def _send_request(message, name, timeout):
+    socket = QLocalSocket()
+    socket.connectToServer(name)
+    if not socket.waitForConnected(timeout):
+        raise ConnectionError("The desktop player is not running.")
+    local_pipes.check_server(socket)
+    reply_timeout = max(timeout, 2000)
+    socket.write((json.dumps(message, allow_nan=False) + "\n").encode())
+    socket.waitForBytesWritten(reply_timeout)
+    return socket

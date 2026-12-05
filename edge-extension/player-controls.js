@@ -70,9 +70,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       text-align:center;font:12px/16px Arial;color:#f5f5f7;overflow-wrap:anywhere}
     .luxacris-band[data-current]{border:2px solid #ffd60a;background:#403a1c;padding:5px 3px}
     .luxacris-band-title{display:block;color:#a3a3ad}
-    .luxacris-native-active .ytp-play-button svg,.luxacris-native-active .ytp-mute-button svg{visibility:hidden!important}
-    .luxacris-native-active .ytp-play-button,.luxacris-native-active .ytp-mute-button button,
-    .luxacris-native-active button.ytp-mute-button{position:relative}
+    .luxacris-native-active .ytp-play-button svg{visibility:hidden!important}
+    .luxacris-native-active .ytp-play-button{position:relative}
     /* The player's caption state replaces YouTube's indicator, which reflects the held browser video. */
     .ytp-subtitles-button[data-luxacris-cc]{position:relative}
     .ytp-subtitles-button[data-luxacris-cc]::after{content:none!important}
@@ -633,15 +632,10 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   }
   for(const event of ['pointermove','pointerdown','keydown','focusin','fullscreenchange'])
     document.addEventListener(event,wakeControls,true);
-  function closeNative() {
-    const gear=player?.querySelector('.ytp-settings-button');
-    if(gear?.getAttribute('aria-expanded')==='true') press(gear);
-  }
-  // content.js supplies state only for the video on this page, outside a switch or navigation.
-  function ownsControls() {return getState().phase!=='off';}
-  function current() {return getState().state;}
-  function loaded() {return getState().phase==='loaded';}
-  function canSeek() {return getState().seekable;}
+  function ownsControls() {const view=getState();return view.phase!=='off' && !view.siteAd;}
+  function current() {const view=getState();return view.siteAd ? null : view.state;}
+  function loaded() {const view=getState();return !view.siteAd && view.phase==='loaded';}
+  function canSeek() {const view=getState();return !view.siteAd && view.seekable;}
   const switchingNote='Switching playback… Try again in a moment.';
   function take(event,action) {
     event.preventDefault();event.stopImmediatePropagation();
@@ -709,7 +703,6 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       event.preventDefault();event.stopImmediatePropagation();close();return;
     }
     if (event.target.closest('.ytp-play-button') || event.target.matches('video')) action=()=>control('pause',!getState().state?.paused);
-    if (event.target.closest('.ytp-mute-button')) action=()=>control('mute',!getState().state?.muted);
     if (event.target.closest('.ytp-subtitles-button')) action=subtitles;
     if (event.target.closest('.ytp-fullscreen-button') && getState().mode!=='attached') action=()=>control('fullscreen',!getState().state?.fullscreen);
     // pointerdown/pointerup already seeked; the trailing click must not seek again.
@@ -843,7 +836,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   },true);
   // The player's keys come with its status ('keys': key -> action, player_ui.KEY_TABLE as the
   // window binds it). Hosts before it send none: these are the keys the page always had.
-  const pageKeys={' ':'pause',k:'pause',m:'mute',b:'compare',f:'fullscreen',c:'captions',
+  const pageKeys={' ':'pause',k:'pause',b:'compare',f:'fullscreen',c:'captions',
     ArrowLeft:'back_5',ArrowRight:'forward_5',j:'back_10',l:'forward_10',Home:'start_over'};
   for(let n=0;n<10;n++) pageKeys[n]='seek_percent';
   // What the host runs with the window's own callback and OSD text (browser_protocol.PAGE_KEY_ACTIONS).
@@ -861,6 +854,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     const origin=event.composedPath?.()[0]?.closest ? event.composedPath()[0] : event.target;
     const attached=getState().mode==='attached';
     const combo=keyCombo(key,event);
+    if(combo==='m') return null;  // YouTube applies its own mute to videos and ads.
     // YouTube's speed keys and End stay the page's own; Escape leaves the detached window's full screen.
     const extras={'<':()=>stepSpeed(-1),'>':()=>stepSpeed(1),
       Escape:!attached && s.fullscreen ? ()=>control('fullscreen',false) : null};
@@ -878,25 +872,52 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       fullscreen:attached ? null : ()=>control('fullscreen',!s.fullscreen),   // YouTube owns browser fullscreen
       // Home only from inside the player: elsewhere it scrolls the page.
       start_over:s.duration>0 && player?.contains(origin) ? (forward ? ()=>forwardKey('start_over',event.repeat) : ()=>seekTo(0)) : null};
-    // Without the 'key' action, mute and compare as the page always did (no OSD text).
-    if(!forward) Object.assign(local,{mute:()=>control('mute',!s.muted),compare:()=>control('compare',!s.compare)});
+    if(!forward) local.compare=()=>control('compare',!s.compare);
     if(action in local) return local[action];       // null: not here (YouTube's, or not from this focus)
     if(forward && forwardedKeys.includes(action)) return ()=>forwardKey(action,event.repeat);
     return null;    // volume and theater stay YouTube's
   }
   document.addEventListener('click',event=>{if(!event.target.closest('.luxacris-menu,.ytp-settings-button,.luxacris-row,.luxacris-chapter-button')) close();});
-  document.addEventListener('volumechange',event=>{
-    // Only the main player's slider: inline hover previews have their own media.
-    // Muting by hold() changes no volume, and slider drags are coalesced.
-    if (!current() || !event.target.matches('video') || !player?.contains(event.target)) return;
-    const volume=LuxAcris.playerVolume(event.target.volume);
-    if(volume!==(queued.get('volume')?.value ?? getState().state.volume)) latest('volume',volume);
-  },true);
+  let slider=null, siteVolume=null, muteButton=null;
+  const muteLabel=()=>muteButton?.getAttribute('aria-label');
+  function sliderVolume() {
+    const value=slider?.getAttribute('aria-valuenow');
+    if(value==null || value.trim()==='' || !Number.isFinite(Number(value))) return null;
+    return LuxAcris.playerVolume(Number(value)/100);
+  }
+  // YouTube adjusts each video's media volume for loudness, separately from its slider.
+  const volumeChanges=new MutationObserver(records=>{
+    if(records[0].oldValue===slider.getAttribute('aria-valuenow')) return;
+    const volume=sliderVolume();
+    if(volume===null || volume===0 && player.querySelector('video.html5-main-video')?.muted) return;
+    const changed=siteVolume!==null && volume!==siteVolume;
+    siteVolume=volume;
+    if(changed && current() && ownsControls() && volume!==(queued.get('volume')?.value ?? current().volume))
+      latest('volume',volume);
+  });
+  const muteChanges=new MutationObserver(records=>{
+    const video=player?.querySelector('video.html5-main-video');
+    if(!video || records[0].oldValue===muteButton.getAttribute('aria-label')) return;
+    if(getState().siteAd) control('mute',video.muted);
+    else if(current() && video.muted!==(queued.get('mute')?.value ?? current().muted)) latest('mute',video.muted);
+  });
   function mount() {
     const next = document.querySelector('#movie_player');
     if(player!==next) player?.classList.remove('luxacris-native-active','luxacris-attached','luxacris-controls-idle');
     if (!next) {player=null;return;}
     player = next;
+    const button=player.querySelector('.ytp-mute-button button,button.ytp-mute-button');
+    if(muteButton!==button) {
+      muteChanges.disconnect();muteButton=button;
+      if(button) muteChanges.observe(button,{attributes:true,attributeOldValue:true,attributeFilter:['aria-label']});
+    }
+    const volume=player.querySelector('.ytp-volume-panel[aria-valuenow]');
+    if(slider!==volume) {
+      volumeChanges.disconnect();slider=volume;
+      siteVolume=sliderVolume();
+      if(siteVolume===0 && player.querySelector('video.html5-main-video')?.muted) siteVolume=null;
+      if(slider) volumeChanges.observe(slider,{attributes:true,attributeOldValue:true,attributeFilter:['aria-valuenow']});
+    }
     // In the page (attached), the desktop player's picture takes the video's place from the first
     // handoff frame, also while it starts. Failure/release removes it through render().
     const owned=ownsControls();
@@ -987,7 +1008,6 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       setting.querySelector('.luxacris-value').textContent=value(setting.dataset.setting);
     const fullscreen=player?.querySelector('.ytp-fullscreen-button');
     const play=player?.querySelector('.ytp-play-button'),cc=player?.querySelector('.ytp-subtitles-button');
-    const mute=player?.querySelector('.ytp-mute-button button,button.ytp-mute-button');
     if(fullscreen && (!loaded() || getState().mode==='attached')) restore(fullscreen);
     if(cc && !loaded()) restore(cc);
     if(message!==undefined) {
@@ -1004,15 +1024,13 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       timeline.setAttribute('aria-valuetext',timeline.title);
     }
     const transport=current();
-    for(const [button,name,label] of [[play,state?.paused?'play':'pause',state?.paused?'Play (k)':'Pause (k)'],
-        [mute,state?.muted?'volume-off':'volume-high',state?.muted?'Unmute (m)':'Mute (m)']]) {
-      if(!button) continue;
-      if(!ownsControls()) {restore(button);continue;}
-      const title=transport ? label : switchingNote;
-      override(button,{'aria-label':title,title});
-      const icon=transport ? name : 'timer-outline';
-      let img=button.querySelector('.luxacris-transport-icon');
-      if(!img){img=asset(icon,'luxacris-transport-icon');button.appendChild(img);}
+    if(play && !ownsControls()) restore(play);
+    if(play && ownsControls()) {
+      const title=transport ? (state.paused?'Play (k)':'Pause (k)') : switchingNote;
+      override(play,{'aria-label':title,title});
+      const icon=transport ? (state.paused?'play':'pause') : 'timer-outline';
+      let img=play.querySelector('.luxacris-transport-icon');
+      if(!img){img=asset(icon,'luxacris-transport-icon');play.appendChild(img);}
       const url=chrome.runtime.getURL(`icons/${icon}.png`);if(img.src!==url)img.src=url;
     }
     if (loaded()) {
@@ -1050,5 +1068,5 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     const pressed=String(shown && state.info);
     if(infoButton.getAttribute('aria-pressed')!==pressed) infoButton.setAttribute('aria-pressed',pressed);
   }
-  return {mount,render,close,closeNative,clock};
+  return {mount,render,close,sliderVolume,muteLabel,clock};
 };

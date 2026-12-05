@@ -126,6 +126,25 @@ def test_an_ipc_line_that_is_not_utf8_still_counts():
     assert 7 not in backend.pending
 
 
+def test_live_status_survives_unreadable_preview_metadata(monkeypatch):
+    from luxacris.backend import MpvBackend
+    from luxacris import storyboards
+
+    app()
+    backend = MpvBackend()
+    events = []
+    backend.event.connect(events.append)
+    def unreadable(info):
+        raise ValueError('missing preview')
+    monkeypatch.setattr(storyboards, 'storyboard', unreadable)
+    backend.pending[1] = ('get_property', 'user-data/mpv/ytdl/json-subprocess-result')
+    info = {'id': 'live-video', 'live_status': 'is_live'}
+    backend.lines.append(json.dumps({'request_id': 1, 'data': {'stdout': json.dumps(info)}}).encode())
+    backend._dispatch()
+    metadata = next(e['data'] for e in events if e.get('name') == 'storyboard')
+    assert metadata == {'video': 'live-video', 'live': True, 'recorded': False}
+
+
 def test_web_extraction_result_belongs_to_the_loaded_file(monkeypatch):
     from luxacris.backend import MpvBackend
 

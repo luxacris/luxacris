@@ -358,8 +358,9 @@ class EventsMixin:
                 from .browser_protocol import youtube_id
                 try:
                     if data.get('video') == youtube_id(self.source, direct=True):
+                        self.page_stream = 'live' if data.get('live') else 'recorded' if data.get('recorded') else ''
                         if self.youtube_resume and self.youtube_resume.video and self.loaded:
-                            if data.get('recorded'):
+                            if self.page_stream == 'recorded':
                                 self.youtube_resume.timer.start()
                             else:
                                 self.youtube_resume.timer.stop()
@@ -475,7 +476,7 @@ class EventsMixin:
                 self.display.end_reached(bool(data))   # no new video output at the end (end_reached)
                 if data:
                     if self.youtube_resume:
-                        self.youtube_resume.save()
+                        self.youtube_resume.save(finished=self.page_end() == 'finished')
                     self.status.setText("End of video · seek backward to replay")
             self.presets.fields_known()     # a field a rule asks about, known late: the rules choose again
             self._show_clock()

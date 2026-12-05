@@ -141,7 +141,7 @@ function background(options={}) {
   const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto')});
   runBackground(context, options.firefox);
   return {storage,local,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
-    installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response={protocol:7,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
+    push:msg=>nativeListener(msg),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response={protocol:7,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
     send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve))};
 }
 
@@ -214,12 +214,27 @@ test('only one tab owns playback; failed handoff preserves its owner',async()=>{
   assert.equal(b.released[0][0],1);
 });
 
+test('playback changes and following opens belong to the tab and open that requested them',async()=>{
+  const b=background(),a='a'.repeat(32),c='c'.repeat(32),video='aqz-KE-bpKQ';
+  b.setResponse({ok:true,loaded:true,video,playId:a});await b.send({type:'connect',url:URL_A});
+  b.push({playback:{playId:a,video,end:'finished'}});await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(b.released)),[[1,{type:'playback',playId:a,video,end:'finished'}]]);
+  b.setResponse({ok:true,loaded:true,video,playId:c});await b.send({type:'connect',url:URL_A},2);
+  const count=b.released.length,sent=b.messages.length;
+  b.push({playback:{playId:a,video,end:'finished'}});await settle();
+  assert.equal(b.released.length,count);
+  assert.equal((await b.send({type:'connect',url:URL_B,fromVideo:video,follow:a},1,URL_B)).released,true);
+  assert.equal(b.messages.length,sent);
+  assert.equal((await b.send({type:'connect',url:URL_B,fromVideo:video,follow:c},2,URL_B)).ok,true);
+  assert.equal(b.messages.at(-1).follow,c);
+});
+
 test('return to browser pauses native playback and clears ownership',async()=>{
   const b=background();
   await b.send({type:'connect',url:URL_A});
   const state=await b.send({type:'disconnect'});
   assert.equal(state.position,42);
-  assert.equal(b.storage.ownerTab,undefined);
+  assert.equal(b.storage.ownerTab,undefined);assert.equal('playId' in b.storage,false);
   assert.equal(b.messages.at(-1).action,'release');
   assert.equal(b.messages.at(-1).video,'aqz-KE-bpKQ');
   assert.equal(b.disconnects(),1);
@@ -229,6 +244,8 @@ function page(url=URL_A, options={}) {
   const dom=new JSDOM(`<html><body><div id="movie_player"><video class="html5-main-video"></video><div class="ytp-right-controls"><button class="ytp-settings-button">Settings</button></div><button class="ytp-play-button">Play</button><div class="ytp-mute-button"><button class="ytp-volume-icon ytp-button"><svg></svg></button></div><div class="ytp-chrome-bottom"><div class="ytp-left-controls"><span class="ytp-time-display"><span class="ytp-time-current">0:03</span> / <span class="ytp-time-duration">0:20</span></span></div><div class="ytp-progress-bar-container"><div class="ytp-progress-bar"><div class="ytp-play-progress"></div></div></div></div><div class="ytp-settings-menu"><div class="ytp-panel-menu">${['Subtitles','Playback speed','Quality'].map(t=>'<div aria-haspopup="true" class="ytp-menuitem">'+t+'</div>').join('')}</div></div></div><button id="like">Like</button></body></html>`,{url,runScripts:'outside-only'});
   const w=dom.window;
   const calls=[];
+  const slider=w.document.createElement('div');slider.className='ytp-volume-panel';
+  slider.setAttribute('aria-valuenow','100');w.document.querySelector('#movie_player').append(slider);
   let tick,playing=true,sendHook=null,sessionActive=false,listener;
   w.performance.getEntriesByType=kind=>kind==='navigation' ? [{type:options.navigation || 'navigate'}] : [];
   const video=w.document.querySelector('video');
@@ -252,14 +269,24 @@ function page(url=URL_A, options={}) {
   // jsdom's events are never isTrusted: here the user's are those a test does not mark as the
   // page's own (`fromPage`), as a real browser tells them apart.
   const pageEvents=new WeakSet();
+  const mute=w.document.querySelector('.ytp-mute-button button');
+  function siteMute(event) {
+    if(pageEvents.has(event) || event.defaultPrevented) return;
+    video.muted=!video.muted;
+    mute.setAttribute('aria-label',video.muted?'Unmute (m)':'Mute (m)');
+  }
+  mute.addEventListener('click',siteMute);
+  w.document.addEventListener('keydown',event=>{
+    if((event.key==='m' || event.code==='KeyM') && !event.ctrlKey && !event.altKey) siteMute(event);
+  });
   const browserTrusted=w.LuxAcris.trusted;
-  w.LuxAcris.trusted=event=>!pageEvents.has(event);
+  w.LuxAcris.trusted=event=>['play','playing','ended','volumechange'].includes(event.type) || !pageEvents.has(event);
   w.eval(read('seek-preview.js'));
   w.eval(read('player-controls.js'));
   w.eval(read('overlay.js'));
   options.before?.(w);
   w.eval(read('content.js'));
-  return {w,video,calls,dom,tick:()=>tick(),playing:()=>playing,browserTrusted,
+  return {w,video,slider,calls,dom,tick:()=>tick(),playing:()=>playing,browserTrusted,
     fromPage:event=>{pageEvents.add(event);return event;},
     el:id=>w.document.querySelector(({connect:'.luxacris-toggle',back:'.luxacris-toggle',note:'.luxacris-note'})[id]),
     setResponse:r=>response=r,setHook:fn=>sendHook=fn,setSessionActive:v=>sessionActive=v,
@@ -288,6 +315,505 @@ test('handoff only pauses the browser (never mutes it), follows SPA navigation, 
   p.dom.window.close();
 });
 
+// The host's clock and the browser's media events advance independently.
+async function endSession(t,mode='attached',url=URL_A) {
+  let now=10000;
+  const p=page(url,{before:w=>{w.Date.now=()=>now;}});
+  t.after(()=>p.w.close());await settle();
+  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',duration:104,position:103.9,
+    paused:true,ended:false,speed:1,mode,volume:42,playId:'a'.repeat(32)};
+  p.setHook(()=>({...host}));
+  p.el('connect').click();await settle();
+  const plays=[],play=p.video.play;
+  p.video.play=async()=>{
+    plays.push([p.video.currentTime,p.video.muted]);
+    await play();p.video.dispatchEvent(new p.w.Event('play'));
+  };
+  const poll=async changes=>{Object.assign(host,changes);
+    host.end=host.ended?'finished':'';now+=1200;await p.tick();await settle();};
+  return {...p,host,poll,plays,player:p.w.document.querySelector('#movie_player')};
+}
+
+test('desktop EOF lets the page finish once in silence and follows the address YouTube opens',async t=>{
+  for(const mode of ['attached','detached']) await t.test(mode,async t=>{
+    const p=await endSession(t,mode);
+    await p.poll({position:104,ended:false}); // paused or seeked to the reported duration
+    assert.deepEqual(p.plays,[]);assert.equal(p.video.currentTime,42);
+    await p.poll({ended:true,position:87});
+    assert.equal(p.plays.length,1);const [[start,muted]]=p.plays;
+    assert.ok(start>=98 && start<100);assert.equal(muted,true);assert.equal(p.playing(),true);
+    await p.poll({});assert.equal(p.playing(),true);assert.equal(p.video.style.visibility,'hidden');
+    p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));
+    assert.equal(p.video.muted,false);assert.equal(p.video.style.visibility,'');
+    await p.poll({});assert.equal(p.plays.length,1);assert.equal(p.playing(),false);
+    assert.deepEqual(p.calls.filter(m=>m.type==='connect').map(m=>m.url),[URL_A]);
+    const dialog=p.w.document.createElement('dialog');dialog.open=true;dialog.getClientRects=()=>[{}];p.player.append(dialog);
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    p.w.history.pushState({},'',URL_B+'&list=PL1&index=3');
+    Object.assign(p.host,{video:'Ab3_dE5-gH7',ended:false,position:0,paused:false});
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();
+    assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
+    dialog.remove();p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+    p.video.currentTime=0;p.video.dispatchEvent(new p.w.Event('timeupdate'));
+    await p.video.play();await settle();
+    assert.deepEqual(p.calls.filter(m=>m.type==='connect').map(m=>[m.url,m.position]),[[URL_A,42],[URL_B+'&list=PL1&index=3',0]]);
+  });
+});
+
+test('an end short of the video (a broken stream) is not followed, and the page says why',async t=>{
+  const p=await endSession(t);
+  Object.assign(p.host,{end:'early',endNote:'Playback stopped before the end of the video.',position:36,paused:true});
+  p.deliver({type:'playback',playId:'a'.repeat(32),video:'aqz-KE-bpKQ',end:'early',
+    endNote:'Playback stopped before the end of the video.',position:36});
+  await settle();await p.tick();await settle();
+  assert.deepEqual(p.plays,[]);
+  assert.match(p.el('note').textContent,/stopped before the end/);
+});
+
+async function followToAnAd(t) {
+  const p=await endSession(t,'detached');
+  await p.poll({ended:true});
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.history.pushState({},'',URL_B);
+  p.player.classList.add('ad-showing');
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();
+  p.video.currentTime=0;await p.video.play();await settle();
+  return p;
+}
+function adEndsAndContentStarts(p) {
+  p.player.classList.remove('ad-showing');
+  p.video.currentTime=.2;
+  for(const type of ['playing','timeupdate','timeupdate']) p.video.dispatchEvent(new p.w.Event(type));
+}
+
+test('Start over in the player during the next video’s ad keeps the player on the video it restarted',async t=>{
+  const p=await followToAnAd(t);
+  assert.equal(p.playing(),true);   // YouTube's ad plays on the page
+  Object.assign(p.host,{ended:false,end:'',position:0,paused:false});
+  p.deliver({type:'playback',playId:'a'.repeat(32),video:'aqz-KE-bpKQ',end:'',endNote:'',position:0});
+  await settle();
+  adEndsAndContentStarts(p);await settle();await p.tick();await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='connect').map(m=>m.url),[URL_A]);
+});
+
+test('a takeover pauses the loading ad once and leaves later plays to YouTube',async t=>{
+  const p=await followToAnAd(t);
+  let src='loading-ad';
+  Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+  p.deliver({type:'released'});await settle();
+  assert.equal(p.playing(),false);
+  p.w.document.querySelector('#like').dispatchEvent(new p.w.KeyboardEvent('keydown',{key:' ',bubbles:true}));
+  src='replacement-source';await p.video.play();
+  assert.equal(p.playing(),false);
+  await p.video.play(); // YouTube's Media Session handler can start it without a DOM click or key.
+  await p.tick();
+  assert.equal(p.playing(),true);
+});
+
+test('the page can start its ad immediately after takeover',async t=>{
+  for(const ready of [0,4]) await t.test(ready?'playing ad':'before the first frame',async t=>{
+    const p=await followToAnAd(t);
+    Object.defineProperty(p.video,'readyState',{value:ready});
+    let src='ad';Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+    p.deliver({type:'released'});await settle();
+    assert.equal(p.playing(),false);
+    if(ready) src='next-ad';
+    await p.video.play();assert.equal(p.playing(),true);
+    src='next-source';await p.video.play();assert.equal(p.playing(),true);
+  });
+});
+
+test('switching off during a selection leaves the selected occurrence at its own position',async t=>{
+  const p=await endSession(t);
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.history.pushState({},'',URL_A+'&list=PL1&index=2');
+  p.video.currentTime=.2;p.el('back').click();await settle();
+  assert.equal(p.video.currentTime,.2);
+});
+
+test('skipping the loading ad after release leaves its replacement playing',async t=>{
+  const p=await followToAnAd(t);
+  let src='ad';Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+  p.deliver({type:'released'});await settle();
+  p.player.classList.remove('ad-showing');src='content';
+  await p.video.play();assert.equal(p.playing(),true);
+});
+
+test('the restarted playback can finish again while its successor waits',async t=>{
+  for(const resumed of ['ad','content']) await t.test(resumed,async t=>{
+    const p=await followToAnAd(t);
+    let src='ad';Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+    const playback=end=>p.deliver({type:'playback',playId:p.host.playId,video:p.host.video,end,position:end?104:0});
+    p.player.querySelector('.ytp-mute-button button').click();await settle();
+    playback('');await settle();
+    assert.equal(p.playing(),false);
+    if(resumed==='content') {
+      p.player.classList.remove('ad-showing');src='content';await p.video.play();
+      assert.equal(p.playing(),false);
+    }
+    await p.tick();await settle();
+    assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
+    playback('finished');await settle();
+    assert.equal(p.playing(),true);
+    if(resumed==='ad') assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
+    adEndsAndContentStarts(p);await settle();
+    const opens=p.calls.filter(m=>m.type==='connect');
+    assert.deepEqual(opens.map(m=>m.url),[URL_A,URL_B]);
+    assert.deepEqual([opens[1].position,opens[1].muted],[.2,true]);
+  });
+});
+
+test('selecting another playlist occurrence owns its handoff and ignores the earlier end',async t=>{
+  for(const paired of [true,false]) await t.test(paired?'link':'index rewritten',async t=>{
+    const first=URL_A+'&list=PL1&index=1', selected=URL_A+'&list=PL1&index=2';
+    const p=await endSession(t,'attached',first), start=p.host.playId;
+    if(paired) p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    p.w.history.pushState({},'',selected);
+    p.deliver({type:'playback',playId:start,video:p.host.video,end:'finished',position:104});
+    assert.equal(p.plays.length,0);
+    p.video.currentTime=.25;p.video.dispatchEvent(new p.w.Event('timeupdate'));
+    p.host.playId='b'.repeat(32);
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();await p.tick();
+    const opens=p.calls.filter(m=>m.type==='connect');
+    assert.deepEqual(opens.map(m=>[m.url,m.position]),[[first,42],[selected,.25]]);
+    p.deliver({type:'playback',playId:start,video:p.host.video,end:'finished',position:104});
+    assert.equal(p.plays.length,0);
+  });
+});
+
+test('restoring the tail leaves replacement media playing',async t=>{
+  const p=await endSession(t);
+  let src='first';
+  Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+  await p.poll({ended:true});
+  assert.equal(p.playing(),true);
+  p.w.history.pushState({},'',URL_B);
+  src='second';
+  p.player.append(p.w.document.createElement('span'));
+  await settle();
+  assert.deepEqual([p.playing(),p.video.muted,p.video.style.visibility],[true,false,'']);
+});
+
+test('an ad already held never starts another paused ad',async t=>{
+  const p=await endSession(t);
+  let src='first-ad';
+  Object.defineProperty(p.video,'currentSrc',{get:()=>src});
+  p.player.classList.add('ad-showing');
+  await p.video.play();await settle();
+  assert.equal(p.playing(),false);
+  src='other-ad';
+  await p.poll({ended:true});
+  assert.equal(p.playing(),false);
+  assert.equal(p.plays.length,1);
+});
+
+test('returning to a new paused destination does not restart it',async t=>{
+  const p=await endSession(t);
+  await p.poll({ended:true});
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.history.pushState({},'',URL_B);
+  p.el('back').click();await settle();
+  assert.equal(p.playing(),false);
+  assert.equal(p.plays.length,1);
+});
+
+test('the following video gets the mute setting the viewer chose during its ad',async t=>{
+  const p=await followToAnAd(t);
+  p.w.document.querySelector('.ytp-mute-button button').click();await settle();
+  assert.equal(p.video.muted,true);
+  adEndsAndContentStarts(p);await settle();
+  const open=p.calls.filter(m=>m.type==='connect').at(-1);
+  assert.deepEqual([open.url,open.muted],[URL_B,true]);
+});
+
+test('the site mute at the end screen survives Replay and switching off',async t=>{
+  for(const action of ['replay','disconnect']) await t.test(action,async t=>{
+    const p=await endSession(t);
+    const button=p.player.querySelector('.ytp-mute-button button');
+    await p.poll({muted:false});
+    button.setAttribute('aria-label','Mute');await settle();
+    await p.poll({ended:true});
+    button.setAttribute('aria-label','Mute');await settle();
+    assert.deepEqual(p.calls.filter(m=>m.type==='mute'),[]);
+    p.player.classList.add('ended-mode');await settle();
+    button.setAttribute('aria-label','Unmute');await settle();
+    assert.deepEqual(p.calls.filter(m=>m.type==='mute').map(m=>m.value),[true]);
+    if(action==='disconnect') p.el('back').click();
+    else p.deliver({type:'playback',playId:p.host.playId,video:p.host.video,end:'',position:0});
+    await settle();assert.equal(p.video.muted,true);assert.equal(p.video.style.visibility,'');
+  });
+});
+
+test('unmuting restores the site slider without changing the desktop volume',async t=>{
+  const p=await endSession(t);
+  const mute=p.player.querySelector('.ytp-mute-button button');
+  for(const [muted,level] of [[true,0],[false,100]]) {
+    p.video.muted=muted;mute.setAttribute('aria-label',muted?'Unmute':'Mute');
+    p.slider.setAttribute('aria-valuenow',String(level));await settle();
+  }
+  assert.deepEqual(p.calls.filter(m=>m.type==='volume'),[]);
+  p.slider.setAttribute('aria-valuenow','60');await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='volume').map(m=>m.value),[84]);
+});
+
+test('a pause before the end screen returns the silent video to the page',async t=>{
+  const p=await endSession(t);
+  await p.poll({ended:true});
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('pause'));
+  assert.deepEqual([p.video.muted,p.video.style.visibility],[false,'']);
+  assert.match(p.el('note').textContent,/Open the YouTube tab/);
+});
+
+test('a follow waits for YouTube to commit the reported playlist entry',async t=>{
+  const p=await endSession(t);
+  await p.poll({ended:true});
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.history.pushState({},'',URL_A+'&list=PL1&index=2');
+  p.video.currentTime=.24;await p.video.play();p.video.dispatchEvent(new p.w.Event('timeupdate'));
+  assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+  p.video.dispatchEvent(new p.w.Event('timeupdate'));await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='connect').map(m=>m.position),[42,.24]);
+});
+
+test('each playlist visit can hand off the same video again at its own time',async t=>{
+  const p=await endSession(t);
+  for(const index of [1,2,2]) {
+    await p.poll({ended:true});
+    p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    const url=URL_A+'&list=PL1&index='+index;
+    p.w.history.pushState({},'',url);
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+    const before=p.calls.filter(m=>m.type==='connect').length;
+    p.video.currentTime=.23;await p.video.play();await settle();
+    assert.equal(p.calls.filter(m=>m.type==='connect').length,before);
+    p.host.end='';p.host.ended=false;
+    p.video.dispatchEvent(new p.w.Event('timeupdate'));await settle();
+    const opens=p.calls.filter(m=>m.type==='connect');
+    assert.equal(opens.length,before+1);
+    assert.deepEqual([opens.at(-1).url,opens.at(-1).position,opens.at(-1).pageStart],[url,.23,false]);
+  }
+});
+
+test('the page waits for a loaded matching video with its own end',async t=>{
+  const p=await endSession(t);
+  await p.poll({loading:true,ended:true});
+  await p.poll({loading:false,seeking:true});
+  p.player.classList.add('ad-showing');await p.video.play(); // the explicit handoff holds this ad
+  await p.poll({seeking:false});
+  assert.equal(p.video.currentTime,42);assert.equal(p.video.muted,false);
+  assert.match(p.el('note').textContent,/ad in the browser/);
+  p.player.classList.remove('ad-showing');
+  Object.defineProperty(p.video,'duration',{value:Infinity,configurable:true});
+  await p.poll({});assert.deepEqual(p.plays,[[42,false],[42,false]],'the held ad resumed at its own time');
+  p.plays.length=0;
+  Object.defineProperty(p.video,'duration',{value:65,configurable:true});
+  await p.poll({});assert.equal(p.plays.length,1);assert.ok(p.video.currentTime<65);
+  p.player.classList.add('ad-interrupting');await p.tick();
+  assert.equal(p.playing(),true);assert.equal(p.video.muted,false);
+  assert.equal(p.video.currentTime,p.plays[0][0]);
+});
+
+test('replay withdraws the page countdown and lets the same video finish again',async t=>{
+  const p=await endSession(t);
+  const frames=()=>p.calls.filter(m=>m.type==='overlay');
+  Object.defineProperty(p.w.document,'visibilityState',{value:'visible'});
+  p.player.getBoundingClientRect=()=>({left:0,top:0,width:500,height:300});
+  p.video.muted=true;
+  await p.poll({ended:true});await p.tick();
+  assert.equal(frames().at(-1).value.visible,true);
+  const cancel=p.w.document.createElement('button');cancel.className='ytp-autonav-endscreen-upnext-cancel-button';
+  let cancelled=0;cancel.onclick=()=>{cancelled++;p.player.classList.remove('countdown-running');};p.player.append(cancel);
+  p.player.classList.add('ended-mode','countdown-running');await p.poll({});
+  assert.equal(frames().at(-1).value.visible,false);
+  assert.equal(p.playing(),true,'the countdown can appear before the last sample plays');
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));assert.equal(p.video.muted,true);
+  p.video.currentTime=0;await p.video.play();await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='pause'),[],'a site play is a trusted media event');
+  p.video.currentTime=99;p.player.querySelector('.ytp-play-button').click();
+  assert.equal(p.video.currentTime,0,'Replay withdraws the countdown before the player replies');
+  assert.deepEqual(p.calls.filter(m=>m.type==='pause').map(m=>m.value),[false]);
+  assert.equal(p.playing(),false);
+  await p.poll({ended:false,paused:false,position:3});
+  assert.equal(cancelled,0);
+  p.player.classList.remove('ended-mode');await p.poll({ended:true,paused:true});
+  assert.equal(p.plays.length,3);assert.equal(frames().at(-1).value.visible,true);
+});
+
+test('a modal stop waits for the viewer before repeating the media YouTube set to loop',async t=>{
+  const p=await endSession(t);
+  p.video.loop=true;
+  const dialog=p.w.document.createElement('div');dialog.setAttribute('aria-modal','true');
+  dialog.getClientRects=()=>[{}];p.player.append(dialog);
+  await p.poll({ended:true});
+  assert.deepEqual(p.calls.filter(m=>m.type==='pause'),[]);assert.deepEqual(p.plays,[]);
+  dialog.remove();await p.poll({});await p.poll({});
+  assert.deepEqual(p.calls.filter(m=>m.type==='pause').map(m=>m.value),[false]);
+  assert.deepEqual(p.plays,[]);assert.equal(p.video.muted,false);
+});
+
+test('a temporary page mute preserves the desktop volume and the next slider change still reaches it',async t=>{
+  const p=await endSession(t);p.video.volume=.5;
+  await p.poll({ended:true});
+  p.video.dispatchEvent(new p.w.Event('volumechange'));await settle();
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));
+  p.video.dispatchEvent(new p.w.Event('volumechange'));await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='volume'),[]);
+  p.video.volume=.125;p.video.dispatchEvent(new p.w.Event('volumechange'));await settle();
+  p.slider.setAttribute('aria-valuenow','100');await settle(); // YouTube refreshed its unchanged slider
+  assert.deepEqual(p.calls.filter(m=>m.type==='volume'),[]);
+  p.slider.setAttribute('aria-valuenow','12.5');await settle();
+  p.slider.setAttribute('aria-valuenow','50');await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='volume').map(m=>m.value),[50,79]);
+});
+
+test('losing the tab or a refused finish restores the page mute',async t=>{
+  const p=await endSession(t);let refuse;
+  p.video.play=()=>new Promise((_ok,no)=>{refuse=no;});
+  await p.poll({ended:true});
+  assert.equal(p.video.muted,true);refuse(Error('blocked'));await settle();
+  assert.equal(p.video.muted,false);assert.equal(p.playing(),false);
+  assert.match(p.el('note').textContent,/Open the YouTube tab/);
+  await p.poll({ended:false});await p.poll({ended:true});
+  p.deliver({type:'released'});
+  assert.equal(p.video.muted,false);assert.equal(p.video.style.visibility,'');
+  refuse(Error('released'));await settle();
+  assert.equal(p.video.muted,false);assert.equal(p.el('note').textContent,'Playback moved to another tab.');
+});
+
+test('a pushed end reaches a hidden page without its timer and a pushed replay leaves the end',async t=>{
+  const p=await endSession(t,'detached'),event={type:'playback',video:p.host.video,playId:p.host.playId};
+  p.deliver({...event,playId:'old',end:'finished',position:100});assert.deepEqual(p.plays,[]);
+  p.deliver({...event,end:'finished',position:104});
+  assert.equal(p.video.muted,true);assert.equal(p.plays.length,1);
+  p.deliver({...event,end:'',position:2});
+  assert.equal(p.video.currentTime,2);assert.equal(p.video.muted,false);assert.equal(p.playing(),false);
+});
+
+test('turning off once the page finished leaves its own countdown and position alone',async t=>{
+  const p=await endSession(t);await p.poll({ended:true});
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));
+  const time=p.video.currentTime;p.player.classList.add('ended-mode','countdown-running');
+  const cancel=p.w.document.createElement('button');cancel.className='ytp-autonav-endscreen-upnext-cancel-button';
+  cancel.onclick=()=>assert.fail('an extension click on Cancel');p.player.append(cancel);
+  p.el('back').click();await settle();
+  assert.equal(p.video.currentTime,time);assert.equal(p.playing(),false);assert.equal(p.plays.length,1);
+});
+
+test('YouTube owns a following pre-roll and post-roll until the main video starts',async t=>{
+  const p=await endSession(t,'detached');await p.poll({ended:true});
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));
+  p.player.classList.add('ad-showing');await p.video.play();await settle();
+  assert.equal(p.playing(),true);assert.equal(p.video.muted,false);
+  assert.equal(p.player.classList.contains('luxacris-native-active'),false);
+  assert.ok(p.calls.some(m=>m.type==='followNote' && m.value==='ad' && m.playId===p.host.playId));
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));p.w.history.pushState({},'',URL_B);
+  p.video.pause();p.player.classList.remove('ad-showing');
+  p.video.currentTime=0;p.video.dispatchEvent(new p.w.Event('timeupdate'));
+  p.player.classList.add('ad-showing');p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+  await p.video.play();p.video.currentTime=13;p.video.dispatchEvent(new p.w.Event('timeupdate'));await p.tick();
+  assert.equal(p.playing(),true);assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
+  p.player.classList.remove('ad-showing');await p.video.play();await settle();
+  assert.equal(p.calls.filter(m=>m.type==='connect').length,1,'the reused element still has the ad clock');
+  p.video.currentTime=.375;p.video.dispatchEvent(new p.w.Event('timeupdate'));await settle();
+  const next=p.calls.filter(m=>m.type==='connect');assert.equal(next.length,2);
+  assert.deepEqual([next[1].url,next[1].position,next[1].pageStart,next[1].follow],[URL_B,.375,false,p.host.playId]);
+  assert.equal(p.playing(),false);
+});
+
+test('dismissing a stop on the new page leaves its paused video alone',async t=>{
+  const p=await endSession(t);await p.poll({ended:true});
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));p.w.history.pushState({},'',URL_B);
+  const dialog=p.w.document.createElement('dialog');dialog.open=true;dialog.getClientRects=()=>[{}];p.player.append(dialog);
+  await p.video.play();p.video.pause();
+  p.video.currentTime=1;p.video.dispatchEvent(new p.w.Event('timeupdate'));
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));dialog.remove();await p.tick();await settle();
+  assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
+  await p.video.play();await settle();assert.equal(p.calls.filter(m=>m.type==='connect').length,2);
+});
+
+test('the next main video supersedes an outstanding status when it starts',async t=>{
+  const p=await endSession(t);await p.poll({ended:true});let respond;
+  p.setHook(m=>m.type==='status'?new Promise(r=>{respond=r}):{...p.host});
+  const waiting=p.poll({});await settle();assert.equal(typeof respond,'function');
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));p.w.history.pushState({},'',URL_B);
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+  p.video.currentTime=.5;await p.video.play();p.video.dispatchEvent(new p.w.Event('timeupdate'));await settle();
+  assert.equal(p.calls.filter(m=>m.type==='connect').length,2);assert.equal(p.playing(),false);
+  respond({...p.host});await waiting;
+});
+
+test('an interrupted silent finish restores the element and waits for another opportunity',async t=>{
+  for(const stop of ['unmute','rewind','new source','navigation','pagehide','other ended','ad']) await t.test(stop,async t=>{
+    const p=await endSession(t);let src='recording';
+    Object.defineProperty(p.video,'currentSrc',{get:()=>src});await p.poll({ended:true});
+    const ev=name=>p.video.dispatchEvent(new p.w.Event(name));
+    if(stop==='other ended') {
+      const other=p.w.document.createElement('video');p.player.append(other);
+      other.dispatchEvent(new p.w.Event('ended'));assert.equal(p.video.muted,true);return;
+    }
+    if(stop==='new source') {src='replacement';Object.defineProperty(p.video,'duration',{value:NaN});ev('loadedmetadata');}
+    if(stop==='unmute') {p.video.muted=false;ev('volumechange');assert.equal(p.playing(),false);}
+    if(stop==='rewind') {p.video.currentTime=20;ev('seeked');assert.equal(p.playing(),false);}
+    if(stop==='navigation') p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    if(stop==='pagehide') p.w.dispatchEvent(new p.w.Event('pagehide'));
+    if(stop==='ad') {p.player.classList.add('ad-showing');await settle();}
+    assert.equal(p.video.muted,false);assert.equal(p.video.style.visibility,'');
+    if(['navigation','pagehide'].includes(stop)) assert.equal(p.playing(),false);
+    if(stop==='ad') {
+      p.player.classList.remove('ad-showing');ev('loadedmetadata');await settle();
+      assert.equal(p.video.muted,true);assert.equal(p.playing(),true);
+    }
+  });
+});
+
+test('the attached picture uncovers a post-roll and its controls',async t=>{
+  const p=await endSession(t);
+  Object.defineProperty(p.w.document,'visibilityState',{value:'visible'});
+  p.player.getBoundingClientRect=()=>({left:0,top:0,width:500,height:300});
+  await p.poll({ended:true});
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));await p.tick();
+  const frame=()=>p.calls.filter(m=>m.type==='overlay').at(-1).value.visible;
+  assert.equal(frame(),true);
+  p.player.classList.add('ad-showing');await p.video.play();await p.tick();await settle();
+  assert.equal(frame(),false);assert.equal(p.playing(),true);assert.equal(p.video.muted,false);
+  assert.equal(p.player.classList.contains('luxacris-attached'),false);
+});
+
+test('a visible YouTube error replaces the waiting message without finishing the video',async t=>{
+  const p=await endSession(t,'detached');let reject;
+  p.video.play=()=>new Promise((_resolve,no)=>{reject=no;});await p.poll({ended:true});
+  reject(Error('blocked'));await settle();
+  const error=p.w.document.createElement('div');error.className='ytp-error-content-wrap';error.getClientRects=()=>[{}];
+  p.player.append(error);await settle();
+  assert.match(p.el('note').textContent,/unavailable/);
+  assert.equal(p.calls.filter(m=>m.type==='followNote').at(-1).value,'unavailable');
+  assert.equal(p.video.muted,false);
+});
+
+test('a page with no usable video waits for its own media and explains the stop',async t=>{
+  for(const kind of ['error','zero']) await t.test(kind,async t=>{
+    const p=await endSession(t);
+    const field=kind==='error'?'error':'duration';
+    Object.defineProperty(p.video,field,{configurable:true,value:kind==='error'?{code:4}:0});await p.poll({ended:true});
+    assert.deepEqual(p.plays,[]);assert.match(p.el('note').textContent,/unavailable/);
+    Object.defineProperty(p.video,field,{value:kind==='error'?null:100});
+    p.video.dispatchEvent(new p.w.Event('loadedmetadata'));await settle();
+    assert.equal(p.plays.length,1);assert.equal(p.el('note').textContent,'');
+  });
+});
+
+test('a refused finish retries when the tab becomes visible and clears the waiting message',async t=>{
+  const p=await endSession(t);const play=p.video.play;p.video.play=async()=>{throw Error('blocked');};
+  await p.poll({ended:true});assert.match(p.el('note').textContent,/Open the YouTube tab/);
+  const dialog=p.w.document.createElement('div');dialog.setAttribute('aria-modal','true');dialog.hidden=true;p.player.append(dialog);
+  p.video.play=play;Object.defineProperty(p.w.document,'hidden',{value:false});
+  p.w.document.dispatchEvent(new p.w.Event('visibilitychange'));await settle();
+  assert.equal(p.playing(),true);assert.equal(p.video.muted,true);assert.equal(p.el('note').textContent,'');
+});
+
 test('the player volume plays the page level: a page volume multiplies, mpv cubes its own',()=>{
   const p=page();
   try {
@@ -304,7 +830,7 @@ test('the switch carries the main player volume and mute; a video that follows c
     // A hover preview before the main player, muted with its own volume: never the one read.
     const preview=p.w.document.createElement('video');preview.className='html5-main-video';
     preview.volume=.1;preview.muted=true;p.w.document.body.prepend(preview);
-    p.video.volume=.37;p.video.muted=false;
+    p.slider.setAttribute('aria-valuenow','37');p.video.volume=.37;p.video.muted=false;
     p.el('connect').click();await settle();
     const first=p.calls.find(m=>m.type==='connect');
     assert.equal(first.volume,72);assert.equal(first.muted,false);
@@ -367,9 +893,10 @@ test('YouTube play controls are forwarded',async()=>{
   p.w.document.querySelector('.ytp-play-button').click();await settle();
   assert.equal(p.calls.find(m=>m.type==='pause').value,true);
   const mute=p.w.document.querySelector('.ytp-volume-icon');
-  assert.equal(mute.querySelectorAll('.luxacris-transport-icon').length,1);
+  assert.equal(mute.querySelectorAll('.luxacris-transport-icon').length,0);
   assert.equal(p.w.document.querySelectorAll('.ytp-mute-button > .luxacris-transport-icon').length,0);
-  mute.click();await settle();
+  mute.click();p.slider.setAttribute('aria-valuenow','0');await settle();
+  assert.equal(p.video.muted,true);assert.equal(p.calls.some(m=>m.type==='volume'),false);
   assert.equal(p.calls.find(m=>m.type==='mute').value,true);
   assert.equal(p.w.document.getElementById('like').textContent,'Like');
   p.dom.window.close();
@@ -433,7 +960,7 @@ test('refused play presses show the player’s reason and keep its confirmed pau
   const play=p.w.document.querySelector('.ytp-play-button'),note=p.el('note'),start=p.calls.length;
   play.click();play.click();await settle();
   assert.equal(note.hidden,false);assert.equal(note.textContent,reason);assert.equal(play.title,'Play (k)');
-  play.click();p.w.document.querySelector('.ytp-mute-button').click();await settle();
+  play.click();p.w.document.querySelector('.ytp-mute-button button').click();await settle();
   assert.equal(play.title,'Play (k)','a mute request cannot take ownership of the play state');
   host.loaded=true;host.loading=false;
   play.click();await settle();
@@ -454,7 +981,7 @@ test('the opening timeline explains a click while time links, relative seeks and
   for(const key of ['ArrowRight','m']) {
     doc.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));await settle();
   }
-  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),[['seek',35],['seek',40],['key','mute']]);
+  assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),[['seek',35],['seek',40],['mute',true]]);
 });
 
 test('the gear explains a pending switch and follows the current video through a reload',async t=>{
@@ -537,7 +1064,7 @@ test('a loaded status retires only the wait for playback',async t=>{
   Object.assign(host,{loaded:true,loading:false});now+=1000;await p.tick();
   assert.equal(note.hidden,true);
   Object.assign(host,{loaded:false,loading:true});now+=1000;await p.tick();play.click();await settle();
-  doc.querySelector('.ytp-mute-button').click();await settle();
+  doc.querySelector('.ytp-mute-button button').click();await settle();
   Object.assign(host,{loaded:true,loading:false});now+=1000;await p.tick();
   assert.equal(note.hidden,false);assert.equal(note.textContent,'The audio output is unavailable.');
 });
@@ -582,7 +1109,7 @@ test('volume, detached double-click and CC reach the player while its timeline i
   p.el('connect').click();await settle();
   const cc=p.w.document.createElement('button');cc.className='ytp-subtitles-button';p.video.parentElement.append(cc);
   const start=p.calls.length;
-  p.video.volume=.125;p.video.dispatchEvent(new p.w.Event('volumechange'));await settle();
+  p.slider.setAttribute('aria-valuenow','12.5');await settle();
   p.video.dispatchEvent(new p.w.MouseEvent('dblclick',{bubbles:true,cancelable:true}));cc.click();await settle();
   assert.deepEqual(p.calls.slice(start).map(m=>[m.type,m.value]),[['volume',50],['fullscreen',true],['subtitle','no']]);
 });
@@ -590,11 +1117,11 @@ test('volume, detached double-click and CC reach the player while its timeline i
 test('forwarded keys for the next video run independently of the previous video’s queue',async t=>{
   const p=page();t.after(()=>p.w.close());await settle();
   const old='aqz-KE-bpKQ',next='Ab3_dE5-gH7';
-  const host={ok:true,video:old,loaded:false,loading:true,keys:{m:'mute'}};
+  const host={ok:true,video:old,loaded:false,loading:true,keys:{n:'next_chapter'}};
   let finish;
   p.setHook(msg=>msg.type==='key' && msg.video===old ? new Promise(resolve=>finish=resolve) : {...host});
   p.el('connect').click();await settle();
-  const press=()=>p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'m',bubbles:true}));
+  const press=()=>p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'n',bubbles:true}));
   const videos=()=>p.calls.filter(m=>m.type==='key').map(m=>m.video);
   press();press();assert.deepEqual(videos(),[old]);
   p.w.history.pushState({},'',URL_B);host.video=next;await p.tick();await settle();
@@ -797,7 +1324,7 @@ test('owned controls retain native size and time padding and keep the thumb belo
   assert.equal(time.nextElementSibling.nextElementSibling,nativeTime);
   assert.equal(nativeTime.nextElementSibling,chapter);
   const svg=doc.querySelector('.ytp-mute-button svg');
-  assert.equal(p.w.getComputedStyle(svg).visibility,'hidden');
+  assert.equal(p.w.getComputedStyle(svg).visibility,'visible');
   assert.notEqual(p.w.getComputedStyle(svg).display,'none'); // Preserve the volume button's layout slot.
   const timeline=p.w.getComputedStyle(doc.querySelector('.luxacris-timeline'));
   const thumb=p.w.getComputedStyle(doc.querySelector('.luxacris-timeline-thumb'));
@@ -1363,6 +1890,7 @@ test('back-forward cache restoration resumes session polling and follows navigat
   p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await settle();
   assert.equal(p.el('connect').getAttribute('aria-checked'),'true');
   assert.equal(p.video.muted,false);
+  await p.tick();assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
   p.w.history.pushState({},'',URL_B);await p.tick();
   assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).url,URL_B);
   p.dom.window.close();
@@ -2071,7 +2599,7 @@ for(const fails of [false,true]) test(`Quality waits for the next video until th
   const connecting=p.tick();await settle();waiting();
   const error='The desktop player did not respond.';
   answer(fails?{ok:false,error}:{...signinStatus,video:'Ab3_dE5-gH7',qualities:[{value:1080,label:'1080p'}]});
-  await connecting;
+  await connecting;await settle();
   assert.ok(menu.textContent.includes(fails?error:'1080p'));
   assert.doesNotMatch(menu.textContent,/Switching playback|720p|No account cookies/);
 });
@@ -2313,7 +2841,7 @@ test('volume forwarding ignores muting and preview players and coalesces slider 
     const inline=p.w.document.createElement('video');inline.volume=.2;p.w.document.body.appendChild(inline);change(inline);
     await settle();assert.equal(p.calls.filter(m=>m.type==='volume').length,0);
     let finish;p.setHook(msg=>msg.type==='volume'?new Promise(resolve=>finish=resolve):{ok:true});
-    for(const v of [.9,.8,.7,.6]) {p.video.volume=v;change(p.video);}
+    for(const v of [90,80,70,60]) {p.slider.setAttribute('aria-valuenow',String(v));await settle();}
     finish({ok:true});await settle();finish({ok:true});await settle();
     // In the player's scale (LuxAcris.playerVolume): 0.9 is 97, 0.6 is 84.
     assert.deepEqual(p.calls.filter(m=>m.type==='volume').map(m=>m.value),[97,84]);
@@ -2328,8 +2856,7 @@ test('switching off restores YouTube play/mute/fullscreen labels; a picture clic
     p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:1,duration:100,paused:false,muted:true});
     p.el('connect').click();await settle();
     assert.equal(play.title,'Pause (k)');
-    // Mute names what a click does while the desktop player's sound is off.
-    assert.equal(mute.title,'Unmute (m)');assert.equal(mute.getAttribute('aria-label'),'Unmute (m)');
+    assert.equal(mute.getAttribute('aria-label'),'Stummschalten (m)');
     doc.querySelector('.ytp-settings-button').click();
     const menu=doc.querySelector('.luxacris-menu');assert.equal(menu.hidden,false);
     p.video.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true,cancelable:true}));await settle();
@@ -2385,8 +2912,8 @@ test('page keys reach the player first, on any keyboard layout, and Space after 
     // A Russian layout types л on the K key and ь on M: YouTube's shortcuts go by the physical key.
     key('л',{code:'KeyK'});await settle();
     assert.equal(count('pause'),2);
-    key('ь',{code:'KeyM'});await settle();
-    assert.equal(count('mute'),1);
+    assert.equal(key('ь',{code:'KeyM'}).defaultPrevented,false);await settle();
+    assert.equal(pageSaw,1);
     key('Б',{code:'Comma',shiftKey:true});await settle();
     assert.equal(count('speed'),1);
     // The switch was clicked with the mouse and keeps the focus: Space plays/pauses, as on
@@ -3040,10 +3567,12 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
     assert.equal(key('ArrowLeft',{ctrlKey:true}).defaultPrevented,true);await settle();
     assert.equal(p.calls.findLast(m=>m.type==='seek').value,40,'Ctrl+Left: back 1 min');
     for(const [k,action] of [['PageDown','next_chapter'],['PageUp','previous_chapter'],[',','previous_frame'],['.','next_frame'],
-        ['s','next_subtitles'],['z','subtitles_earlier'],['x','subtitles_later'],['b','compare'],['m','mute']]) {
+        ['s','next_subtitles'],['z','subtitles_earlier'],['x','subtitles_later'],['b','compare']]) {
       assert.equal(key(k).defaultPrevented,true,k);await settle();
       assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
     }
+    assert.equal(key('m').defaultPrevented,false);await settle();
+    assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['mute',true]);
     key('i');await settle();
     assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['info',true]);
     const sent=p.calls.length;
@@ -3234,8 +3763,8 @@ test('the page keeps the menu and keys it holds and sends their revisions; a key
     // position or the pause state, which the next status brings.
     p.setHook(msg=>msg.type==='key' ? {...light,position:500,paused:false,muted:true,compare:true,subtitleDelay:0.2,
       menu:{...MODEL},keys:{...keys,n:'next_chapter'},menuRevision:8} : {...light});
-    press('m');await settle();await settle();
-    assert.deepEqual(p.calls.findLast(m=>m.type==='key').value,'mute');
+    press('PageDown');await settle();await settle();
+    assert.deepEqual(p.calls.findLast(m=>m.type==='key').value,'next_chapter');
     press('ArrowRight');await settle();
     assert.equal(p.calls.findLast(m=>m.type==='seek').value,105,'the position stays the status one');
     assert.equal(press('n').defaultPrevented,true,'the new keys apply');await settle();
@@ -5323,15 +5852,17 @@ test('Double runs only while the page shows the video enlarged', async () => {
   } finally { big.dom.window.close(); }
 });
 
-test('the extension never mutes, hides or skips what the page plays, and its text never speaks of ads',()=>{
-  // While the desktop player plays, the page's video is only paused.
+test('only the desktop end changes the page mute, and the extension leaves the page’s own elements in place',()=>{
   const files=['content.js','player-controls.js','overlay.js','background.js','popup.html','popup.js','shared.js'];
   for(const name of files) {
     const text=read(name);
-    assert.doesNotMatch(text,/\.muted\s*=(?!=)/,`${name} sets muted`);
+    const ordinary=name==='content.js' ? text.replaceAll('\r\n','\n').replace('if(video.muted && tail.muteLabel===ui.muteLabel()) video.muted=muted;', '')
+      .replace("video.muted=true;\n    video.style.visibility='hidden';", '') : text;
+    assert.doesNotMatch(ordinary,/\.muted\s*=(?!=)/,`${name} sets muted outside the silent finish`);
     assert.doesNotMatch(text,/muted\s*:\s*true/,`${name} mutes a tab`);
     assert.doesNotMatch(text,/ytp-ad-|\.video-ads|ad-showing[^,']*video|ad-interrupting[^,']*video/,`${name} hides the page's own elements`);
-    for(const literal of text.match(/(['"`])(?:(?!\1).)*\1/g) || [])
+    const messages=text.replaceAll("'YouTube is playing an ad in the browser.'",'').replaceAll("'ad'",'');
+    for(const literal of messages.match(/(['"`])(?:(?!\1).)*\1/g) || [])
       assert.doesNotMatch(literal,/(?<![-.\w])ads?(?![-\w])/i,`${name}: ${literal}`);   // words, not class names
   }
 });
@@ -5496,7 +6027,7 @@ test('the page hands over its current time and only a viewer seek claims that ti
     await settle();  // the input above can happen before the controls are installed
     p.el('connect').click();await settle();
     const open=p.calls.find(m=>m.type==='connect');
-    assert.deepEqual([open.position,open.pageStart],[kind==='ad' ? 0 : 120,['timeline','keyboard'].includes(kind)],kind);
+    assert.deepEqual([open.position,open.pageStart],[['ad','next visit'].includes(kind) ? 0 : 120,['timeline','keyboard'].includes(kind)],kind);
     p.dom.window.close();
   }
 });
@@ -5578,7 +6109,8 @@ test('a cold timestamp opens a new handoff only when the viewer followed it',asy
     await settle();
     const opens=p.calls.filter(m=>m.type==='connect');
     assert.deepEqual(opens.map(m=>[m.position,m.pageStart]),picked ? [[90,true]] : [],referrer);
-    if(!picked) assert.ok(p.calls.some(m=>m.type==='status'));
+    if(picked) assert.equal(opens[0].fromVideo,'aqz-KE-bpKQ');
+    else assert.ok(p.calls.some(m=>m.type==='status'));
     p.dom.window.close();
   }
 });

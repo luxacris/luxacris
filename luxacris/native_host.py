@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import time
+import threading
 
 from . import app_ids
 from .browser_protocol import MAX_MESSAGE, validate
@@ -166,6 +167,8 @@ def dispatch(raw, browser="chromium"):
     from .browser_bridge import CLOSED, REFUSED, NoResponse, request
     from .local_pipes import PipeRefused
     message = validate(raw)
+    if message['action'] == 'watch':
+        raise ValueError('Unsupported browser action.')
     if browser == "firefox" and (message.get("mode") == "attached"
                                  or message["action"] == "mode" and message.get("value") == "attached"):
         return {"ok": False, "error": IN_PAGE_OFF}
@@ -183,11 +186,11 @@ def dispatch(raw, browser="chromium"):
         # would only leave an orphan window that cannot own the bridge.
         return BUSY
     except ConnectionError:
-        if message["action"] != "open":
+        if message["action"] != "open" or "follow" in message:
             return dict(CLOSED)
     else:
         # An open the player took as it closed: it starts again, as for a player that is gone.
-        if message["action"] != "open" or answer != CLOSED:
+        if message["action"] != "open" or "follow" in message or answer != CLOSED:
             return answer
     start_player(player_command(), browser)
     delivered = False
@@ -222,13 +225,31 @@ def main():
         msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
     from PySide6.QtCore import QCoreApplication
     app = QCoreApplication([])
+    # Requests and playback changes share framed stdout. The reader thread belongs to one open;
+    # release, another open or the player closing ends its socket. Browser EOF ends the host.
+    from .browser_bridge import watch_playback
+    writing = threading.Lock()
+    watches = set()
+
+    def send(message):
+        with writing:
+            write_message(sys.stdout.buffer, message)
+
+    def follow(play_id):
+        try:
+            watch_playback(play_id, lambda event: send({'playback': event}))
+        except (ValueError, OSError):
+            pass  # a later status can reconnect to the same playback
+        finally:
+            watches.discard(play_id)
+
     while True:
         try:
             raw = read_message(sys.stdin.buffer)
             if raw is None:
                 return 0
         except TooLarge as exc:
-            write_message(sys.stdout.buffer, {"ok": False, "error": str(exc), "requestId": exc.request_id})
+            send({"ok": False, "error": str(exc), "requestId": exc.request_id})
             continue
         except (ValueError, UnicodeError):
             return 1
@@ -237,7 +258,13 @@ def main():
         except (ValueError, TypeError, OSError) as exc:
             response = {"ok": False, "error": str(exc)}
         response["requestId"] = raw.get("requestId") if isinstance(raw, dict) else None
-        write_message(sys.stdout.buffer, response)
+        send(response)
+        play_id = response.get('playId')
+        if play_id and response.get('ok') and play_id not in watches:
+            requested = raw.get('watchPlay')
+            if requested == play_id or (raw.get('action') == 'open' and requested is True):
+                watches.add(play_id)
+                threading.Thread(target=follow, args=(play_id,), daemon=True).start()
 
 
 if __name__ == "__main__":

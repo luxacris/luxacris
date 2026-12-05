@@ -776,7 +776,8 @@ the visible permission prompt, signed-in playback, picture placement and sound.
    normally in comments.
 5. Switch back during normal playback and, where available, while YouTube's player shows
    something other than the video. Check position, speed and pause once the video shows again;
-   the page's sound is never muted.
+   YouTube keeps its volume and mute settings. At the end of a recording only the last
+   moment of the page's video plays silently. An ad that follows plays on the page.
 6. Scroll and resize the browser, change zoom, open settings, switch tabs and
    apps, minimise and restore. The video stays aligned or hides; it never covers
    another app. Detach and reattach while paused and while playing: no seek or

@@ -62,6 +62,12 @@ def validate(message):
     action = message.get("action")
     if action == "status":
         return {"action": action, **revisions(message)}
+    if action == 'watch' or action == 'open' and 'follow' in message:
+        token = message.get('playId' if action == 'watch' else 'follow')
+        if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
+            raise ValueError('This playback is no longer connected.')
+        if action == 'watch':
+            return {'action': action, 'playId': token}
     if action == "open":
         video = youtube_id(message.get("url"))
         paused = message.get("paused", False)
@@ -84,6 +90,8 @@ def validate(message):
         # The page's volume (0-100, on the player's scale: the extension's LuxAcris.playerVolume) and
         # mute at a handoff the switch started; a video that follows, and an older extension, send
         # neither: the player keeps its own.
+        if 'follow' in message:
+            opened['follow'] = token
         if "volume" in message:
             opened["volume"] = number(message["volume"], 0, 100)
         if "muted" in message:
@@ -100,7 +108,7 @@ def validate(message):
         return opened
     if action not in ("pause", "seek", "speed", "picture", "quality", "signin", "subtitle", "volume", "mute", "compare",
                       "fullscreen", "release", "mode", "overlay", "subtitleDelay", "info", "display", "key", "preset",
-                      "page"):
+                      "page", "followNote"):
         raise ValueError("Unsupported browser action.")
     video = message.get("video", "")
     if not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
@@ -108,6 +116,10 @@ def validate(message):
     value = message.get("value")
     if action == "release":
         return {"action": action, "video": video}
+    if action == 'followNote':
+        if value not in ('ad', 'unavailable', 'blocked', 'prompt'):
+            raise ValueError('Unknown playback message.')
+        return {'action': action, 'video': video, 'value': value}
     if action == 'overlay':
         value = validate_frame(value)
     elif action == 'mode':
