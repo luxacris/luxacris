@@ -49,7 +49,7 @@ _UP = """
     }
   }
   c /= v;
-  if (!@FIRST@) {
+@X@@Y@  if (!@FIRST@) {
     var l = vec3f(1e30); var h = -l; var m = l; var n = h;
     for (var j = select(-1,0,u.y == u.w); j <= select(2,0,u.y == u.w); j++) {
       for (var i = select(-1,0,u.x == u.z); i <= select(2,0,u.x == u.z); i++) {
@@ -176,6 +176,19 @@ def script(gen):
         n, r = gen.N0, d['p5']
         t = gen.t0(*(d[f'p{i}'] for i in range(7)))
         code = _UP.replace('@I@', str(r))
+        x = """  if (@FIRST@ && u.x != u.z && u.y != u.w) {
+    let a = f0(vec2i(q.x,p.y)); let b1 = f0(vec2i(q.x+1,p.y));
+    c = mix(c,clamp(c,min(a,b1),max(a,b1)),@K@);
+  }
+"""
+        y = """  if (!@FIRST@ && u.x != u.z && u.y != u.w) {
+    let a = textureLoad(a3,vec2i(p.x,clamp(q.y,0,i32(u.y)-1)),0).rgb;
+    let b1 = textureLoad(a3,vec2i(p.x,clamp(q.y+1,0,i32(u.y)-1)),0).rgb;
+    c = mix(c,clamp(c,min(a,b1),max(a,b1)),@K@);
+  }
+"""
+        for token, key, body in (('@X@', 'p11', x), ('@Y@', 'p12', y)):
+            code = code.replace(token, body.replace('@K@', str(float(d[key]))) if d.get(key) else '')
         for i in (7, 8, 9, 10):
             code = code.replace(f'@P{i}@', str(float(d[f'p{i}'])))
     else:
@@ -184,6 +197,5 @@ def script(gen):
         code = _DOWN.replace('@A@', str(float(gen.A5)))
     code = (_COMMON + code).replace('@N@', str(n)).replace('@R@', str(float(r)))
     return (HEADER + _HOST.lstrip().replace('@NAME@', 'Upscale' if up else 'Downscale')
-            .replace('@CODE@', json.dumps(code)).replace('@V@', json.dumps([float(f'{v:.9g}') for v in t], separators=(',', ':')))
+            .replace('@CODE@', json.dumps(code)).replace('@V@', json.dumps(t, separators=(',', ':')))
             .replace('@EXTRA@', '' if up else f', minimum:{gen.R_MIN}'))
-

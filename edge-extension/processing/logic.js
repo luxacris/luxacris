@@ -10,7 +10,7 @@ globalThis.LuxAcrisLogic = (() => {
   const CHOICES = {
     deband: {off: 'Off', compressed: 'Deband · compressed video', quality: 'Deband · detail-preserving'},
     restore: {off: 'Off', compressed: 'Restore · compressed video', detail: 'Restore · detail-preserving'},
-    double: {rescale: 'On', off: 'Off', on: 'Double only'},
+    double: {on: 'On', off: 'Off'},
     sharpen: {off: 'Off', low: 'Low', medium: 'Medium', high: 'High'},
   };
   // test_browser_shaders checks the presets and row labels against the players' stream choices.
@@ -39,12 +39,8 @@ globalThis.LuxAcrisLogic = (() => {
     'too-large': 'Off · above 1080p in the browser',
     'not-translated': 'Off · not available in the browser in this version',
     'double-too-large': 'Off · this video is too large for Double on this GPU',
-    'not-enlarged': 'Off · runs when the video is shown larger than 1.2× its size',
     'same-size': 'On · Not needed (1:1)',
-    'no-size': 'Waiting for the video…',
-    'scale-range': 'Off · below its minimum size',
     'scale-limit': 'Off · this picture is too large for this GPU',
-    'not-needed': 'Not needed at this size',
     'not-loaded': 'Off · could not be loaded; reload the page to try again',
     'gpu-memory': 'Off · not enough GPU memory',
     'gpu-error': 'Off · the GPU could not run it',
@@ -62,6 +58,7 @@ globalThis.LuxAcrisLogic = (() => {
     if (!own || typeof own !== 'object') return out;
     out.on = own.on === true;
     for (const stage of STAGES) if (own[stage] in CHOICES[stage]) out[stage] = own[stage];
+    if (own.double === 'rescale') out.double = 'on';
     for (const [key, [lo, hi]] of Object.entries(LIMITS))
       if (Number.isFinite(own[key])) out[key] = Math.min(hi, Math.max(lo, Math.round(own[key])));
     out.expand = own.expand === true;
@@ -78,7 +75,7 @@ globalThis.LuxAcrisLogic = (() => {
   // The stages a site's settings ask for, in chain order: the plane stages, the levels, the output stages.
   function wanted(s) {
     const chosen = stage => s[stage] && s[stage] !== 'off';
-    return [...STAGES.filter(stage => !OUTPUT.includes(stage) && chosen(stage)), ...(s.double === 'rescale' ? ['upscale', 'downscale'] : []),
+    return [...STAGES.filter(stage => !OUTPUT.includes(stage) && chosen(stage)), ...(s.double === 'on' ? ['upscale', 'downscale'] : []),
       ...(levelsChosen(s) ? ['levels'] : []),
       ...OUTPUT.filter(chosen)];
   }
@@ -93,14 +90,16 @@ globalThis.LuxAcrisLogic = (() => {
     if (x < w && y < h) return 'downscale';
     return 'stretched';
   }
-  // Upper end of the output size band on each axis, keeping equal and shrinking axes distinct.
-  function timeSize(input, shown, doubled, limit) {
-    return shown.map((out, i) => {
-      const n = input[i] * (doubled ? 2 : 1);
-      if (out === n) return n;
-      const end = Math.ceil(n * 2 ** Math.ceil(Math.log2(out / n)));
-      return Math.min(limit, out < n ? Math.min(n - 1, end) : end);
-    });
+  // Both rectangles use the same device-pixel edges, including when the page crops the picture.
+  function pictureGrid(fit, dpr) {
+    if (!fit) return null;
+    const edges = r => [r.x, r.y, r.x + r.width, r.y + r.height].map(n => Math.round(n * dpr));
+    const [left, top, right, bottom] = edges(fit.dest);
+    const [x, y, endX, endY] = edges(fit.visible);
+    const w = right - left, h = bottom - top, width = endX - x, height = endY - y;
+    if (!width || !height) return null;
+    return {x: x / dpr, y: y / dpr, size: [width, height], fullSize: [w, h],
+      rect: {x: (x - left) / w, y: (y - top) / h, width: width / w, height: height / h}};
   }
 
   // The video's colours as the browser decodes them: the luma weights and the code range of
@@ -196,15 +195,26 @@ globalThis.LuxAcrisLogic = (() => {
   // reason key when the last stage cannot run here); `ms`: the frame interval
   // (null: unknown, as while paused before playback: nothing is too slow yet). A stage runs only
   // when the chain with it and the earlier stages that run fits the interval.
-  function gate(wanted, timing, ms) {
+  function gate(wanted, timing, ms, rescale) {
     const running = [], verdicts = {};
     for (const stage of wanted) {
-      const t = timing([...running, stage]);
-      if (t === undefined) { verdicts[stage] = {state: 'measuring'}; continue; }
-      if (t === null || typeof t === 'string') { verdicts[stage] = {state: 'off', reason: t || 'unsupported'}; continue; }
-      if (ms !== null && t > ms) { verdicts[stage] = {state: 'off', reason: 'slow', ms: t}; continue; }
-      running.push(stage);
-      verdicts[stage] = {state: 'on', ms: t};
+      if (rescale && (stage === 'upscale' || stage === 'downscale')) continue;
+      const choices = stage === 'double' && rescale ? rescale : [[stage]];
+      for (const steps of choices) {
+        const list = [...running, ...steps], t = timing(list);
+        const first = steps[0];
+        if (t === undefined) {
+          verdicts[first] = {state: 'measuring'};
+          return {running, verdicts, pending: list};
+        }
+        if (t === null || typeof t === 'string') verdicts[first] = {state: 'off', reason: t || 'unsupported'};
+        else if (ms !== null && t > ms) verdicts[first] = {state: 'off', reason: 'slow', ms: t};
+        else {
+          running.push(...steps);
+          for (const name of steps) verdicts[name] = {state: 'on', ms: t};
+          break;
+        }
+      }
     }
     return {running, verdicts};
   }
@@ -265,7 +275,7 @@ globalThis.LuxAcrisLogic = (() => {
       .map(v => String(v ?? '')).join('|');
   }
 
-  return {STAGES, OUTPUT, rescale, timeSize, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted,
+  return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
     transformed, slowText, verdictText, gateKey};
 })();

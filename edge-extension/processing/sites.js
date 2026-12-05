@@ -29,7 +29,7 @@ globalThis.LuxAcrisSites = (() => {
   async function enable(origin) {
     const sites = await all();
     if (sites[origin]?.on === true) return;
-    sites[origin] = {on: true, restore: 'auto', deband: 'auto', double: 'rescale', sharpen: 'auto'};
+    sites[origin] = {on: true, restore: 'auto', deband: 'auto', double: 'on', sharpen: 'auto'};
     await chrome.storage.local.set({sites});
   }
   // Forgets `origin`: picture processing is off there, and its settings go with it.

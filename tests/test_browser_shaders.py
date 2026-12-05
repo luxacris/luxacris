@@ -9,6 +9,7 @@ import io
 import json
 from pathlib import Path
 import re
+import struct
 import tokenize
 
 from luxacris import browser_shaders, plugin_shaders, web_glsl
@@ -40,14 +41,42 @@ def test_the_gpl_only_browser_stages_carry_their_licence_and_no_other_comment():
         assert '/*' not in rest
 
 
-def test_rescale_matches_the_player_versions_compared_in_the_browser():
-    versions = {
-        'upscale': ((), '0749e8f3fe8752b946530b9c1f803487f65690ff5562e2ce7a1e6b6ab0982d5d'),
-        'downscale': (('srgb',), 'a313ddbdde70c3aeb7ab442c7673587a2d98d71e837ed161d4328b1f2ab42b55'),
-    }
-    for stage, (args, digest) in versions.items():
-        player = plugin_shaders.module(stage).generate(*args)
-        assert hashlib.sha256(player.encode()).hexdigest() == digest, f'Compare {stage} with the player again'
+def test_rescale_matches_the_player_versions_compared_in_the_browser(monkeypatch):
+    cases = [
+        ('upscale', '', {},
+         ['ae92ac461efe99ee', '9d689b8f92bf2ac7', '681e883d36df1c32', '3323101674a87dba']),
+        ('upscale', '', {'p11': 0.4, 'p12': 0.7},
+         ['1b05356b3cef386a', '3a915d277dcdc772', '070b4d66119435e5', 'aca59bd96aad06a9']),
+        ('downscale', 'srgb', {},
+         ['b8b74814356771f9', '0d1bf7a6514490b8', '83d56e94fe4aca90', '120def58bcfa12d3', 'dd119941849ab0dc', 'ebc49a8ee9c5f8d9']),
+        ('downscale', 'bt.1886', {},
+         ['6eb5ca0a47717950', '931eee13a7bbd0de', '6acc0f41a44c2362', 'c5f4ab661c0e125f', '7819ec098ff19682', '159b70fb7a886bd4']),
+    ]
+    for stage, trc, extra, expected in cases:
+        gen = plugin_shaders.module(stage)
+        with monkeypatch.context() as patch:
+            patch.setattr(gen, 'DESIGN', {**gen.DESIGN, **extra})
+            player = gen.generate(trc) if trc else gen.generate()
+            page = browser_shaders.script(stage)
+        source = json.loads(re.search(r'const code = (.*);', page).group(1))
+        values = json.loads(re.search(r'new Float32Array\((\[.*?\])\)', page).group(1))
+        assert struct.pack(f'<{len(values)}f', *values).hex() in player
+        if not extra and trc in ('', 'srgb'):
+            expected_version = ('0749e8f3fe8752b946530b9c1f803487f65690ff5562e2ce7a1e6b6ab0982d5d' if not trc
+                                else 'a313ddbdde70c3aeb7ab442c7673587a2d98d71e837ed161d4328b1f2ab42b55')
+            assert hashlib.sha256(player.encode()).hexdigest() == expected_version
+        passes = player.split('//!TEXTURE')[0].split('//!HOOK MAIN')[1:]
+        order = ('true', 'false', 'true false', 'true false') if stage == 'upscale' else ('true',) * 3 + ('false',) * 3
+        assert len(passes) == len(order)
+        for part, modes, match in zip(passes, order, expected):
+            pair = part + ''.join(source.replace('@FIRST@', mode) for mode in modes.split())
+            assert hashlib.sha256(pair.encode()).hexdigest()[:16] == match, f'Compare {stage} with the player again'
+
+
+def test_double_uses_the_players_rescale_threshold():
+    from luxacris.config import RescalePolicy
+    script = browser_shaders.script('double')
+    assert float(re.search(r'ACTIVATE = ([0-9.]+);', script).group(1)) == RescalePolicy().double_above
 
 
 def _imports(module):

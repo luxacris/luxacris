@@ -1103,9 +1103,9 @@ You can change each setting for the site.
 
 - **Artifact removal**: Restore, for videos up to 1080p.
 - **Debanding**: Deband, the same as in the desktop player.
-- **Rescale** uses Upscale when the picture grows and Downscale when it shrinks. Above 1.6×,
-  Double runs first when it fits this GPU. The row shows the chain, such as **On · Double → Downscale**,
-  and gives the reason when a step is off. **Double only** keeps the earlier 1.2× choice.
+- **Rescale** uses Upscale when the picture grows and Downscale when it shrinks. Above 1.6× on both axes,
+  Double runs first when its complete chain fits this GPU. The row shows the chain, such as **On · Double → Downscale**,
+  and gives the reason when a step is off.
 - **Sharpening** offers Auto, Off, Low, Medium and High. Sharpen runs on the picture
   at the size it is shown, as it does on an ordinary (SDR) screen in the player.
 - **Brightness**, **Contrast**, **Saturation** and **Expand limited range**.

@@ -112,15 +112,16 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 |---|---|
 | Artifact removal | `Auto · Restore detail`, Off, `Restore · compressed video`, `Restore · detail-preserving` |
 | Debanding | `Auto · Deband compressed`, Off, `Deband · compressed video`, `Deband · detail-preserving` |
-| Rescale | On, Off, Double only |
+| Rescale | On, Off |
 | Sharpening | `Auto · Medium`, Off, `Low`, `Medium`, `High` |
 | Brightness, Contrast, Saturation | −20..20, 50..150 %, 0..200 % |
 | Expand limited range | off / on |
 
 ## What never gets drawn over
 
-The content script (`processing/content.js`) picks the page's main video: the largest
-`<video>` whose area is at least 64×36 CSS pixels (2304; the sides are not checked one by one). Cross-origin
+The content script (`processing/content.js`) selects the video with the largest visible element
+area inside the viewport. It skips hidden and fully transparent videos and requires at least
+2304 visible square CSS pixels. Cross-origin
 iframes get their own copy of the script (`allFrames`), which reads its own site's settings
 (`location.origin`); the popup selects its initial site as described in "The popup's site".
 A page back from the back/forward cache reads its site's settings and the gates again before it draws
@@ -303,12 +304,12 @@ cores are not available to WebGPU, so Restore and Double run their plain paths.
 With **Rescale** on, the popup names the chain running on the video. Upscale enlarges through
 1.6× inclusive. Above that on both axes, Double runs first where its timing fits. Downscale
 shrinks the doubled picture below 2×, Double alone supplies 2×, and Upscale enlarges above 2×.
-When Double is too slow, the row names it and the page times Upscale from the source.
+When the complete chain with Double is too slow, the row names it and the page times Upscale from the source.
 If the final scaler is off, the row identifies the remaining picture as Bilinear when other stages draw,
 or Browser scaling when the page shows its original video. Downscale also runs when the original shrinks on both axes, each above the player's lower
 limit (0.1429×). At 1:1 the row reads **On · Not needed (1:1)**. The browser supplies the
 decoded RGB picture and its chroma. The desktop players offer the pipeline editor.
-An existing site's **Double only** choice keeps its original threshold of 1.2×.
+An existing site that had Double on has Rescale on.
 
 Double's feature maps need storage buffers of
 64 bytes per source pixel, so the device asks for the adapter's buffer limits; a video whose
@@ -317,28 +318,18 @@ Double on this GPU".
 
 ## The per-machine gate
 
-For Upscale and Downscale, the key includes a representative full-picture size. Each growing
-or shrinking side is timed at the upper end of its power-of-two ratio band, capped by the device
-limit. A shrinking side stays below its input size. An unchanged side keeps that size. The input
-is the doubled size only when Double runs. Drawing uses the actual fitted size. Resizing within
-a band reuses its timing. Moving to a different band, changing the display scale or entering a
-full-screen layout checks the new geometry even when no stage was running.
+The fitted picture and visible crop share one device-pixel grid. Upscale and Downscale draw
+the whole fitted picture. The canvas presents the visible pixels at their original spacing.
+The timing key includes both sizes where the page crops the picture. Sharpen draws only the
+visible part. A resize, full-screen change or display-scale change checks the current sizes,
+even when the previous size needed no stage. A position change that keeps the sizes reuses the timing.
 
 Before a stage runs, the content script times the chain on a synthetic frame at the video's
 size (`LuxAcrisChain.time`: 4 warm-up frames, then the median of 24, by timestamp queries
-when the device has them, else submit-to-done wall time). Each chain prefix is timed: the
-stage with the earlier stages that run. Timings are kept in `chrome.storage.local` `gates`
-under the adapter (vendor, architecture, device, description), the browser and version, the
-size and the stage list, so a new GPU, driver-visible adapter
-or browser version measures again. An output stage (Sharpen) runs at the size shown, not the
-video's: the chain with it is timed drawn, on each side, at the larger of the screen's size and the
-visible picture's (the canvas's size; a page zoomed in can show it larger than the screen; a side
-at most 2 px past the screen's counts as the screen's), in device pixels, at most the device's
-largest texture. That size is part of its stage in the key
-(`sharpen:medium@3840x2160`); when it changes while an output stage is wanted (another screen, a
-zoom past the screen's size or back), the chain is built again for the new size, also when the gate
-had let nothing run: a size with no entry yet is timed first, and nothing is drawn while it is timed
-(with an entry, the chain in use draws until the new one is made). An entry is `{ms, at}` or, for a chain that could not be made
+when the device has them, else submit-to-done wall time). The gate times each stage with the earlier stages that fit. Rescale times the complete
+Double chain before trying Upscale from the source. The key records the adapter, browser version,
+source dimensions, stages, presets and their output dimensions. A new size is measured while
+the original video is visible. Returning to a measured size reuses its reading. An entry is `{ms, at}` or, for a chain that could not be made
 or timed, `{fail, at}` with its reason (`at`: when, in ms since 1970). A failure or a timing too
 slow for the video is timed again after a day, any timing after 30 days; older entries are
 dropped and at most 200 are kept. **Time again** in the popup clears them all and the open
@@ -361,9 +352,7 @@ again from scratch after a change of playback rate.
 - `node --test tests/extension.test.cjs`: the decisions (settings, fit, colours, the gate),
   the content script over fake WebGPU (each guard case, the gate and its re-timing, error
   scopes and GPU errors, one build at a time, Double's enlargement rule, Sharpen timed and keyed at
-  the screen's size or a larger visible picture's (a cropped one at the part shown), at most the
-  largest texture, timed again when that size changes (a zoom back after too slow too), and drawn at
-  the canvas's, the controls, subtitles, transform and
+  its visible size, the controls, subtitles, transform and
   picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off), the real chain over a fake
   WebGPU device that records its passes (an output stage's pictures, the copy to the canvas, where
   the timestamps go, the size the gate draws at), the registration, on-demand stage scripts, the
@@ -384,7 +373,7 @@ again from scratch after a change of playback rate.
   throw-away profile (`tests/headless_browser.py`), the test page
   `tests/data/browser/processing.html` and synthetic clips from 127.0.0.1; the chain on, the
   letterbox kept, the focused document's B key and its Original or Processed message, Double with Deband on an enlarged video (and off at its own size), Sharpen after
-  Deband and the levels (timed at the screen's size) and alone (the plain picture within a few
+  Deband and the levels (timed at the visible size) and alone (the plain picture within a few
   codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
   the CPU (`_sharpen_model`), and the guard cases (Clear Key media keys, a second origin without
   CORS, a PQ-tagged clip, no WebGPU). `scripts/test_impact.py` routes changes to the extension's

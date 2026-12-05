@@ -28,7 +28,11 @@ WGSL_MODULES = {'deband': 'web_deband', 'restore': 'web_restore', 'double': 'web
 def script(plugin):
     """The text of the plugin's browser script."""
     web = importlib.import_module(f'luxacris.{WGSL_MODULES[plugin]}')
-    return web.script(plugin_shaders.module(plugin))
+    gen = plugin_shaders.module(plugin)
+    if plugin == 'double':
+        from .config import RescalePolicy
+        return web.script(gen, RescalePolicy().double_above)
+    return web.script(gen)
 
 
 def path(plugin):

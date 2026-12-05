@@ -300,7 +300,7 @@ def test_compare_return_reports_why_the_chosen_stage_stayed_off(browser):
         wait(page, lambda r: r['video'] and r['video']['running'] == ['double'])
         press(page)
         page.evaluate("document.querySelector('#box').style.cssText = 'width:640px;height:360px'")
-        stage = wait(page, lambda r: 'runs when the video is shown larger' in r['video']['stages']['double'])
+        stage = wait(page, lambda r: 'Not needed (1:1)' in r['video']['stages']['double'])
         press(page)
         picture = report(page)['video']
         assert not picture['compare']
@@ -334,7 +334,7 @@ def test_double_runs_on_this_gpu_when_the_video_is_shown_enlarged(browser):
         r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 10)
         assert 'swiftshader' not in str(r['adapter']).lower()
         assert r['video']['status'] is None
-        assert r['video']['stages'] == {'deband': 'On', 'double': 'On'}
+        assert r['video']['stages'] == {'deband': 'On', 'double': 'On · Double'}
         assert r['video']['running'] == ['deband', 'double']
         gates = page.evaluate('store.gates')
         assert any(k.endswith('deband:quality+double:on') and g['ms'] > 0 for k, g in gates.items()), gates
@@ -344,7 +344,7 @@ def test_double_runs_on_this_gpu_when_the_video_is_shown_enlarged(browser):
     with open_page(browser, site) as page:
         r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 5)
         assert r['video']['stages'] == {'deband': 'On',
-                                        'double': 'Off · runs when the video is shown larger than 1.2× its size'}
+                                        'double': 'On · Not needed (1:1)'}
         assert r['video']['running'] == ['deband']
 
 
@@ -405,6 +405,7 @@ def test_restore_on_the_planes_of_its_golden_input(browser, clips, name, bits):
                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
     (clips[0] / 'restore-planes.raw').write_bytes(raw)
     with open_page(browser, {'on': False}) as page:
+        page.evaluate("loadFile(LuxAcrisSites.STAGE_FILES.restore)")
         r = page.evaluate(RESTORE_PLANES.replace('@BITS@', str(bits)), timeout=120)
     (detail, again), compressed = r['detail'], r['compressed']
     for result in (detail, compressed):
@@ -426,7 +427,8 @@ def test_sharpen_runs_on_this_gpu_on_the_picture_as_shown(browser):
         assert r['video']['status'] is None
         assert r['video']['stages'] == {'deband': 'On', 'levels': 'On', 'sharpen': 'On'}
         assert r['video']['running'] == ['deband', 'levels', 'sharpen']
-        screen = page.evaluate('[screen.width, screen.height].map(v => Math.round(v * devicePixelRatio)).join("x")')
+        screen = page.evaluate('(() => {const c = document.querySelector("canvas.luxacris-processing");'
+                               'return [c.width,c.height].join("x")})()')
         gates = page.evaluate('store.gates')
         assert any(k.endswith(f'deband:quality+levels+sharpen:high@{screen}') and g['ms'] > 0
                    for k, g in gates.items()), gates
@@ -550,6 +552,7 @@ def test_sharpen_on_a_picture_is_the_players_pass(browser, clips):
     flat = [v for row in rgb for px in row for v in (*px, 1.0)]
     (clips[0] / 'sharpen-in.raw').write_bytes(struct.pack(f'<{len(flat)}f', *flat))
     with open_page(browser, {'on': False}) as page:
+        page.evaluate("loadFile(LuxAcrisSites.STAGE_FILES.sharpen)")
         r = page.evaluate(SHARPEN_PICTURE.replace('@W@', str(w)).replace('@H@', str(h)), timeout=120)
     assert list(r) == list(sharpen.STRENGTHS)
     change = {}
@@ -601,8 +604,47 @@ def test_rescale_draws_at_the_selected_size(browser, box, expected):
         assert page.evaluate('document.querySelector("canvas.luxacris-processing").width') == int(box.split('x')[0])
         region = {'x': 0, 'y': 0, 'width': 300, 'height': 160}
         processed = picture(page.screenshot(region))
-        mode = 'on' if 'double' in expected else 'off'
-        page.evaluate(f'setSite({{on:true,double:"{mode}",brightness:1}})')
-        plain = [s for s in expected if s == 'double'] + ['levels']
-        wait(page, lambda r: r['video'] and r['video']['running'] == plain)
+        page.evaluate('setSite({on:true,double:"off",brightness:1})')
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['levels'])
         assert processed != picture(page.screenshot(region))
+
+def test_rescale_copies_the_visible_pixels_of_a_fractionally_placed_picture(browser):
+    with open_page(browser, {'on': True, 'double': 'on'}, box='768x432') as page:
+        page.call('Emulation.setDeviceMetricsOverride', width=1280, height=800, deviceScaleFactor=1.25, mobile=False)
+        page.evaluate('v.pause()')
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['upscale'])
+        def capture(x, height, y=0):
+            page.evaluate(f"""(async () => {{
+              const before = LuxAcrisProcessing.report().video.frames;
+              box.style.cssText = 'width:768px;height:{height}px;left:{x}px;top:{y}px';
+              v.style.objectFit = 'cover';
+              v.dispatchEvent(new Event('resize'));
+              await until(() => LuxAcrisProcessing.report().video.frames > before &&
+                document.querySelector('canvas.luxacris-processing')?.height === {height} * 1.25);
+            }})()""")
+            from PySide6.QtGui import QImage
+            frame = QImage.fromData(page.screenshot())
+            left = int(x * 1.25 + 0.5)
+            top = int(height * 1.25) // 2 + int(y * 1.25)
+            return [frame.pixel(left + i, top + j) for j in range(-20, 20) for i in range(250, 400)]
+        reference = capture(0, 432)
+        assert len(set(reference)) > 2
+        for x in (1, 2, 3):
+            aligned = int(x * 1.25 + 0.5) / 1.25
+            assert capture(x, 432) == capture(aligned, 432)
+        assert capture(1, 400) == capture(0.8, 432, -16)
+
+
+def test_processing_selects_the_video_with_the_largest_visible_area(browser):
+    with open_page(browser, {'on': True, 'brightness': 1}) as page:
+        wait(page, lambda r: r['video'] and r['video']['frames'])
+        page.evaluate("window.other = v.cloneNode(); other.removeAttribute('id'); document.body.append(other)")
+        for style in ('left:3000px', 'top:3000px', 'visibility:hidden', 'opacity:0',
+                      'left:calc(100vw - 20px)'):
+            page.evaluate(f"other.style.cssText = 'position:fixed;top:0;left:0;width:980px;height:660px;{style}';"
+                          "other.dispatchEvent(new Event('play'))")
+            assert page.evaluate("v.nextElementSibling?.className === 'luxacris-processing'")
+            assert report(page)['video']['running'] == ['levels']
+        page.evaluate("other.style.cssText = 'position:fixed;top:0;left:0;width:980px;height:660px';"
+                      "other.dispatchEvent(new Event('play'))")
+        assert page.evaluate("v.nextElementSibling?.className !== 'luxacris-processing'")

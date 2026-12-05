@@ -243,6 +243,7 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
       layout: device.createPipelineLayout({bindGroupLayouts: [blitLayout]}),
       vertex: {module: blit, entryPoint: 'vs'}, fragment: {module: blit, entryPoint: 'fs', targets: [{format}]},
       primitive: {topology: 'triangle-list'}})};
+    p.pixelSampler = device.createSampler();
     p.sampler = device.createSampler({magFilter: 'linear', minFilter: 'linear'});
     cache.set(device, {...cache.get(device), [format]: p});
     return p;
@@ -367,7 +368,7 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
         storeOp: 'store', clearValue: {r: 0, g: 0, b: 0, a: 1}}], ...writes(!pics)});
       rp.setPipeline(pr.pipeline);
       rp.setBindGroup(0, device.createBindGroup({layout: pr.layout, entries: [
-        {binding: 0, resource: presentSource}, {binding: 1, resource: prog.sampler},
+        {binding: 0, resource: presentSource}, {binding: 1, resource: scaler ? prog.pixelSampler : prog.sampler},
         {binding: 2, resource: {buffer: present}}]}));
       rp.draw(3);
       rp.end();

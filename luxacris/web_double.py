@@ -5,7 +5,7 @@
 The player's Double passes (the clean model's plain path, luxacris/doubler/glsl.py) translated to
 WGSL by luxacris.web_glsl, one compute module per pass (shared with Restore, luxacris.web_restore). The
 translation maps the small GLSL subset the player's generators emit and fails on anything else, so
-a new construct in the generator stops the build instead of producing wrong code. `script(gen)`
+a new construct in the generator stops the build instead of producing wrong code. `script(gen, activate)`
 returns the file's text; `gen` is the player's Double package (luxacris.doubler), passed in by
 luxacris.browser_shaders.
 
@@ -18,11 +18,6 @@ from . import web_glsl
 
 HEADER = '// SPDX-' 'License-Identifier: Apache-2.0\n// Copyright 2026 The Lux Acris authors\n'
 MODEL = 'clean'
-# The page shows Double above this enlargement. Not the player's ACTIVATE (1.6, its scaling policy):
-# the policy gives 1.2-1.6x to Upscale, which the browser does not have; there
-# the alternative is the browser's own scaling, so Double keeps its own gate (docs/dev/browser-processing.md).
-ACTIVATE = 1.2
-
 PRELUDE = '''struct U { img: vec2i, s8: f32, r0: f32 }
 @group(0) @binding(0) var<uniform> dbl: U;
 @group(0) @binding(1) var<storage, read_write> FA: array<vec4u>;
@@ -92,8 +87,6 @@ globalThis.LuxAcrisDouble = (() => {
     const bytes = video.width * video.height * CHANNELS * 2;
     const limit = gpu?.device?.limits?.maxStorageBufferBindingSize ?? 134217728;
     if (bytes > limit) return 'double-too-large';
-    if (!video.shown || !(video.shown[0] > video.width * ACTIVATE && video.shown[1] > video.height * ACTIVATE))
-      return 'not-enlarged';
     return null;
   }
   async function create(device, planes, preset, bits) {
@@ -132,14 +125,14 @@ globalThis.LuxAcrisDouble = (() => {
       destroy() { [fa, fb, doubled, uniform].forEach(b => b.destroy()); bind.clear(); },
     };
   }
-  return {create, available, warm: device => pipelines(device).ready};
+  return {create, available, activate: ACTIVATE, warm: device => pipelines(device).ready};
 })();
 '''
 
 
-def script(gen):
+def script(gen, activate):
     """The text of edge-extension/processing/double.js."""
     ps = [[name, module] for name, module in passes(gen)]
-    host = (HOST.replace('@CHANNELS@', str(channels(gen))).replace('@ACTIVATE@', repr(float(ACTIVATE)))
+    host = (HOST.replace('@CHANNELS@', str(channels(gen))).replace('@ACTIVATE@', repr(float(activate)))
             .replace('@PASSES@', json.dumps(ps, separators=(',', ':'))))
     return HEADER + host
