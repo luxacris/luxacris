@@ -47,7 +47,7 @@ LAYERS = {
                 'shader_names', 'shader_write', 'sharpen', 'upscale'},
     # What both players and the tools share, without Qt: the display, the GPU, the picture's status,
     # Fit to this GPU, presets, user shaders' rules, media facts.
-    'core': {'app_ids', 'chapters', 'child_jobs', 'design_tokens', 'display_hdr', 'display_menu', 'display_mode', 'display_output',
+    'core': {'app_ids', 'firefox_release', 'chapters', 'child_jobs', 'design_tokens', 'display_hdr', 'display_menu', 'display_mode', 'display_output',
              'display_probe', 'enhancement_layer', 'gpu_api', 'local_library', 'local_sdr', 'local_tone',
              'manifests', 'matrix_cores', 'media_colour', 'motion_rate', 'mpv_build', 'mpv_probe', 'openpgp',
              'picture_rate',
@@ -81,7 +81,7 @@ LAYERS = {
     'installer': {'installer/', 'scripts/app_icon.py', 'scripts/archive_runtime.py', 'scripts/bootstrap.py',
                   'scripts/build_firefox_extension.py', 'scripts/build_installer.py', 'scripts/build_native_host.py',
                   'scripts/build_release.py', 'scripts/build_shader_pack.py', 'scripts/check_installer.py',
-                  'scripts/exe_resources.py', 'scripts/extension_licences.py', 'scripts/frozen_entry.py',
+                  'scripts/exe_resources.py', 'scripts/extension_licences.py', 'scripts/extension_package.py', 'scripts/frozen_entry.py',
                   'scripts/microsoft_runtime_terms.py', 'scripts/mpv_update.py', 'scripts/qt_third_party.py',
                   'scripts/register_browser.py', 'scripts/run_from_source.py'},
 }

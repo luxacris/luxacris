@@ -71,9 +71,9 @@ def _git(repo, *args, text=False):
     return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=text).stdout
 
 
-def _commit(repo, message='one'):
+def _commit(repo, message='one', *, amend=False):
     _git(repo, 'add', '-A')
-    _git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', message)
+    _git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', *(['--amend'] if amend else []), '-q', '-m', message)
     return _git(repo, 'rev-parse', 'HEAD', text=True).strip()
 
 
@@ -98,6 +98,7 @@ def repo(tmp_path, monkeypatch):
     _git(repo, 'init', '-q', '-b', 'main')
     _git(repo, 'config', 'core.autocrlf', 'true')        # a Windows checkout: the files keep the committed LF
     files = {
+        'installer/firefox-releases.json': '[]\n',
         'pyproject.toml': f'[project]\nname = "luxacris"\nversion = "{VERSION}"\n',
         'CHANGELOG.md': CHANGELOG,
         'edge-extension/manifest.json': json.dumps({'manifest_version': 3, 'version': VERSION}),
@@ -160,7 +161,7 @@ def _more_sources(repo, mpv=None, offer=None):
     (repo / br.OFFER_SOURCES).write_text(json.dumps({**OFFER_MANIFEST, 'files': {**OFFER_MANIFEST['files'], **files}}))
     for name, data in (offer or {}).items():
         (store / name).write_bytes(data)
-    _commit(repo, 'more sources')
+    _commit(repo, 'more sources', amend=True)
 
 
 def _built_installer(repo, commit, signed=False, source=None):
@@ -200,9 +201,8 @@ def test_the_names_and_the_page():
     assert br.release_page('1.0.0') == release_check.release_page('v1.0.0')
     assert br.REPOSITORY == release_check.REPOSITORY
     names = (ROOT / 'docs/dev/names.md').read_text(encoding='utf-8')
-    release = (ROOT / 'docs/dev/release.md').read_text(encoding='utf-8')
     for kind, name in br.asset_names('<version>', '<build>').items():
-        assert f'`{name}`' in (release if kind in ('firefox', 'updates') else names), name
+        assert f'`{name}`' in names, name
 
 
 def test_the_versions_and_the_changelog_agree():
@@ -275,7 +275,7 @@ def test_a_release_without_the_installer(repo):
                                              'RELEASE-NOTES.md', 'release.json'])
     assert record == json.loads((folder / 'release.json').read_text()) == {
         'version': VERSION, 'tag': f'v{VERSION}', 'commit': head, 'page': br.release_page(VERSION), 'draft': False,
-        'installer': 'none', 'signed': None, 'files': {n: br.sha256(folder / n) for n in uploaded},
+        'installer': 'none', 'signed': None, 'firefox': {'compatible':None, 'releases':[]}, 'files': {n: br.sha256(folder / n) for n in uploaded},
         'offer_sources': {OFFER_FILE: hashlib.sha256(OFFER_BYTES).hexdigest()},
         'mpv_sources': {MPV_FILE: hashlib.sha256(MPV_BYTES).hexdigest()}}
     sums = (folder / 'SHA256SUMS').read_bytes()
@@ -287,7 +287,7 @@ def test_a_release_without_the_installer(repo):
     notes = (folder / 'RELEASE-NOTES.md').read_text(encoding='utf-8')
     assert notes.startswith('The first release.\n\n- Plays files.\n\n## Files\n')
     assert 'Older.' not in notes and names['installer'] not in notes and 'not signed' not in notes
-    assert 'no Mozilla-signed package was supplied' in notes
+    assert 'You can enable the Firefox connection in Setup.' in notes and 'needs Mozilla’s signature' in notes
     assert all(f'`{n}`' in notes for n in uploaded) and 'Get-FileHash' in notes
     rows = {line.split('`')[1]: line for line in notes.splitlines() if line.startswith('| `')}
     assert 'corresponding-source.txt' in rows[names['mpv_source']] and 'Qt' not in rows[names['mpv_source']]
@@ -322,8 +322,9 @@ def test_release_carries_the_returned_xpi_and_its_update_manifest(repo, tmp_path
                      f'https://github.com/luxacris/luxacris/releases/download/v{VERSION}/{supplied.name}'}]}}}
     notes = (out / VERSION / br.NOTES).read_text(encoding='utf-8')
     assert supplied.name in notes and 'no Mozilla-signed package' not in notes
-    with zipfile.ZipFile(supplied, 'a') as archive:
-        archive.writestr('another.js', 'other build')
+    with zipfile.ZipFile(supplied, 'w') as archive:
+        archive.writestr('manifest.json', '{}')
+        archive.writestr('background.js', 'different script')
     with pytest.raises(ValueError, match='differs from the submission'):
         br.build(out, installer='none', root=repo)
     assert not (out / VERSION / supplied.name).exists()
@@ -630,7 +631,7 @@ def test_the_source_zips(repo, monkeypatch):
         'part': 'PyInstaller', 'url': 'https://files.pythonhosted.org/p', 'size': len(bootloader),
         'sha256': hashlib.sha256(bootloader).hexdigest(), 'shipped': []}}}    # qtbase first: not in name order
     (repo / br.OFFER_SOURCES).write_text(json.dumps(manifest))
-    _commit(repo, 'two sources each')
+    _commit(repo, 'two sources each', amend=True)
     # a Windows checkout's record: CRLF in the tree, LF in the commit, the tree still clean
     (repo / br.MPV_CORRESPONDING).unlink()
     _git(repo, 'checkout', '--', br.MPV_CORRESPONDING)
@@ -748,14 +749,14 @@ def test_the_mpv_source_zip_carries_the_builds_own_record(repo):
     """A committed corresponding-source.txt that is not the one installer/mpv-patches/SHA256SUMS pins for the
     build (here naming the same files) stops a release and a draft, before any file is written."""
     (repo / br.MPV_CORRESPONDING).write_text(MPV_CORRESPONDING + '\n')
-    _commit(repo, 'another record')
+    _commit(repo, 'another record', amend=True)
     out = repo / 'dist' / 'release'
     for draft in (False, True):
         with pytest.raises(SystemExit, match=re.escape(f'{br.MPV_CORRESPONDING} is not the record {br.MPV_PINS} pins')):
             br.build(out, installer='none', root=repo, draft=draft)
         assert not (out / VERSION).exists()
     (repo / br.MPV_PINS).write_text(_pins(MPV_CORRESPONDING + '\n'))
-    _commit(repo, 'its pin')
+    _commit(repo, 'its pin', amend=True)
     assert br.build(out, installer='none', root=repo)['files']
 
 
@@ -914,3 +915,45 @@ def test_the_mpv_build_is_packed_as_shipped(tmp_path):
     with pytest.raises(SystemExit, match='not the ones installer/mpv-patches/SHA256SUMS lists'):
         br.mpv_build_zip(tmp_path / 'e.zip', '0.0.0', rebuilt)
     assert not (tmp_path / 'e.zip').exists()
+
+def test_signing_and_release_share_the_version_commit_and_date(repo):
+    head = br.release_input(repo)[0]
+    _git(repo, 'tag', f'v{VERSION}', head)
+    (repo / 'next.txt').write_text('next change')
+    _commit(repo)
+    with pytest.raises(SystemExit, match='another commit'):
+        br.release_input(repo)
+    assert br.release_input(repo, draft=True)[1] == VERSION
+    _git(repo, 'tag', '-d', f'v{VERSION}')
+    with pytest.raises(SystemExit, match='commit that dates'):
+        br.release_input(repo)
+
+
+def test_a_release_retains_the_published_feed_and_names_the_compatible_addon(repo):
+    from luxacris.browser_bridge import PROTOCOL
+    history = repo / 'installer/firefox-releases.json'
+    older = dict(version='1.0.10',protocol=PROTOCOL,sha256='a'*64)
+    latest = dict(version='1.2.0',protocol=PROTOCOL+1,sha256='b'*64)
+    history.write_text(json.dumps([latest, older, dict(older,version='1.0.9')]))
+    _commit(repo, amend=True)
+    out = repo / 'dist/release'
+    result = br.build(out, installer='none', root=repo)
+    assert result['firefox']['compatible'] == older['version']
+    folder = out / VERSION
+    update = json.loads((folder / 'firefox-updates.json').read_bytes())['addons']['browser@luxacris.com']['updates']
+    assert update == [{'version':'1.2.0','update_hash':'sha256:'+'b'*64,
+                       'update_link':br.firefox_release.download('1.2.0')}]
+    assert not list(folder.glob('*.xpi'))
+    assert br.release_page('1.0.10') in (folder / br.NOTES).read_text(encoding='utf-8')
+    assert 'Firefox add-on 1.0.10 works with this player' in (folder / br.NOTES).read_text(encoding='utf-8')
+    history.write_text(json.dumps([latest]))
+    _commit(repo, amend=True)
+    record = br.build(out, installer='none', root=repo)['firefox']
+    assert record['compatible'] is None and (folder / 'firefox-updates.json').exists()
+    assert 'compatible Firefox add-on for this player is not available' in (folder / br.NOTES).read_text(encoding='utf-8')
+
+def test_reuse_requires_the_installers_firefox_record(repo):
+    head = br.release_input(repo)[0]
+    _built_installer(repo, head)
+    with pytest.raises(SystemExit, match='different Firefox add-on'):
+        br.installer_from_build(VERSION, head, repo / 'dist', {'compatible':'1.0.2','releases':[]})

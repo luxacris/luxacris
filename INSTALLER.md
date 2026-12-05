@@ -106,6 +106,14 @@ To sign, pass an Inno-style command; `$f` is the file and `$q` a quote:
 This signs `LuxAcris-Browser.exe`, `LuxAcris.exe`, `luxacris-core.exe`, `native-host.exe`, the
 uninstaller and the installer.
 
+The bundle contains a native-host manifest for each browser. Setup offers the Firefox connection on
+every installation and selects it by default when Windows lists Firefox. Selecting it registers
+`firefox-native-host.json` under the current user’s Mozilla NativeMessagingHosts key. Deselecting it
+or uninstalling removes the registration only while it points to this installation. The setup page
+and Browser setup use the build’s Firefox release record to name the compatible signed add-on.
+[Windows native manifests](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_manifests#registry_location) ·
+[Firefox installation](docs/user-guide/install.md#firefox)
+
 ### The player's mpv build
 
 The installer ships the player's own mpv: mpv at e470f8986e, the revision of
@@ -332,13 +340,6 @@ shader that runs in a plain mpv, a sample `mpv.conf`, the README (the user page
   `LUXACRIS_RELEASE_TESTS=1`, and the sample `mpv.conf` on three videos.
 
 ## Validate a build
-
-On systems with a registered Firefox installation, Setup offers the Firefox connection. The task
-installs `firefox-native-host.json` beside `native-host.exe`. Its per-user Mozilla NativeMessagingHosts
-key points to that manifest, which allows the add-on ID `browser@luxacris.com`. Deselecting the
-task on upgrade or uninstalling removes the connection if it still points to this installation.
-The viewer adds the separately signed XPI from the release. [Windows native manifests](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_manifests#registry_location) ·
-[Firefox installation](docs/user-guide/install.md#firefox)
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/test_tiers.py --integration --hidden-desktop --release

@@ -24,6 +24,8 @@ YOUR_SHADERS_SCOPE = (ORGANIZATION, 'YourShaders')  # your shaders, both desktop
 
 # The Firefox add-on's ID (its manifest's browser_specific_settings.gecko.id: scripts/build_firefox_extension.py),
 # which Firefox gives the native host; Edge's and Chrome's ID comes from edge-extension/manifest.json's key.
+REPOSITORY = 'luxacris/luxacris'
+RELEASES = f'https://github.com/{REPOSITORY}/releases'
 FIREFOX_ADDON_ID = 'browser@luxacris.com'
 
 BROWSER_EXE = 'LuxAcris-Browser.exe'    # the browser player's launcher

@@ -111,11 +111,11 @@ function background(options={}) {
   let focused=true,tabActive=true,disconnects=0;
   const cookieQueries=[];
   // The optional cookies permission, given unless a test takes it back.
-  const apis=new Set(['cookies']), removed=[];
+  const apis=new Set(['cookies', ...(options.firefox ? ['websiteContent','authenticationInfo'] : [])]), removed=[];
   let onRemoved=null,onInstalled=null;
   const chrome = {
-    permissions:{contains:async q=>(q.permissions||[]).every(p=>apis.has(p)),
-      remove:async q=>{removed.push(...q.permissions);q.permissions.forEach(p=>apis.delete(p));return true;},
+    permissions:{contains:async q=>[...(q.permissions||[]), ...(q.data_collection||[])].every(p=>apis.has(p)),
+      remove:async q=>{const parts=[...q.permissions,...(q.data_collection||[])];removed.push(...parts);parts.forEach(p=>apis.delete(p));return true;},
       onAdded:{addListener(){}},onRemoved:{addListener(fn){onRemoved=fn;}}},
     storage:{session:{get:async()=>({...storage}),set:async obj=>Object.assign(storage,obj),remove:async keys=>{
       for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];
@@ -3289,12 +3289,13 @@ test('processing settings are validated per site and stages come in chain order'
   assert.deepEqual([...L.wanted(s)], ['deband', 'double', 'levels']);
   assert.deepEqual([...L.wanted({...L.DEFAULTS, restore: 'detail', deband: 'compressed'})], ['restore', 'deband']);
   assert.equal(L.settings({'https://other.example': {on: true}}, o).on, false);
-  assert.equal(L.excluded('https://www.youtube.com/watch?v=x'), 'youtube');
-  assert.equal(L.excluded('https://m.youtube.com/'), 'youtube');
-  assert.equal(L.excluded('chrome://extensions'), 'page');
-  assert.equal(L.excluded('https://notyoutube.com/'), null);
   const sites = vm.createContext({chrome: {}, URL});
+  vm.runInContext(read('shared.js'), sites);
   vm.runInContext(read('processing/sites.js'), sites);
+  assert.equal(sites.LuxAcris.excluded('https://www.youtube.com/watch?v=x'), 'youtube');
+  assert.equal(sites.LuxAcris.excluded('https://m.youtube.com/'), 'youtube');
+  assert.equal(sites.LuxAcris.excluded('chrome://extensions'), 'page');
+  assert.equal(sites.LuxAcris.excluded('https://notyoutube.com/'), null);
   assert.equal(sites.LuxAcrisSites.pattern('https://a.example:8080/x?y'), 'https://a.example/*');
   assert.equal(sites.LuxAcrisSites.pattern('http://a.example/'), 'http://a.example/*');   // the scheme is kept
   for (const label of Object.values(L.OFF)) assert.ok(!label.includes('Lux Acris'), label);
@@ -4525,7 +4526,7 @@ test('the gate times a chain at the size asked for, the picture drawn at it', as
 
 // `allSites`: the user gave the extension access to every site in the browser (getAll then lists
 // https://*/* instead of each site). `frames`: the tab's documents (tabDocument), the page first.
-function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.example/watch', allow = true,
+function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.example/watch', incognito = false, allow = true,
   allSites = false, apis = [], frames = []} = {}) {
   const local = {sites}, session = {};
   const log = [];
@@ -4617,7 +4618,7 @@ function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.exa
       },
     },
     // The tab the popup is opened on (5); a query by address finds it where its site's pattern is asked.
-    tabs: {query: async q => [{id: 5, url: tabUrl}].filter(t => q.active || q.url?.includes(own(t.url)))},
+    tabs: {query: async q => [{id: 5, url: tabUrl, incognito}].filter(t => q.active || q.url?.includes(own(t.url)))},
   };
   return {chrome, local, log, on, registered: () => registered};
 }
@@ -4635,6 +4636,7 @@ test('the content script is registered for the sites that are on and still allow
   const c = processingChrome({sites: {'https://a.example': {on: true}, 'https://b.example': {on: true},
     'https://c.example': {on: false}}, granted: ['https://a.example/*']});
   const context = vm.createContext({chrome: c.chrome, URL});
+  vm.runInContext(read('shared.js'), context);
   vm.runInContext(read('processing/sites.js'), context);
   const S = context.LuxAcrisSites;
   assert.deepEqual([...await S.sync()], ['https://a.example/*']);
@@ -4662,6 +4664,7 @@ test('the content script is registered for the sites that are on and still allow
 test('a site stays on when the browser gives the extension access to all sites', async () => {
   const c = processingChrome({sites: {'https://a.example': {on: true}}, allSites: true});
   const context = vm.createContext({chrome: c.chrome, URL});
+  vm.runInContext(read('shared.js'), context);
   vm.runInContext(read('processing/sites.js'), context);
   assert.deepEqual([...await context.LuxAcrisSites.sync()], ['https://a.example/*']);
   assert.equal(c.local.sites['https://a.example'].on, true);
@@ -4726,7 +4729,7 @@ test('the service worker registers before it starts a tab, and two contexts sync
   // The popup's copy of sites.js and the worker's sync at the same time (a permission just added).
   const d = processingChrome({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*']});
   const contexts = [0, 1].map(() => vm.createContext({chrome: d.chrome, URL}));
-  for (const context of contexts) vm.runInContext(read('processing/sites.js'), context);
+  for (const context of contexts) { vm.runInContext(read('shared.js'), context); vm.runInContext(read('processing/sites.js'), context); }
   const results = await Promise.all(contexts.map(context => context.LuxAcrisSites.sync()));
   assert.deepEqual(results.map(r => [...r]), [['https://a.example/*'], ['https://a.example/*']]);
   assert.deepEqual(d.log.map(e => e[0]), ['register', 'update']);
@@ -4818,8 +4821,18 @@ function processingPopup(options, c = options?.worker ? processingWorker(options
   const scheme = options?.firefox ? 'moz-extension' : 'chrome-extension';
   const dom = new JSDOM(read('popup.html'), {url: `${scheme}://id/popup.html`, runScripts: 'outside-only'});
   dom.window.chrome = {...c.chrome, runtime: {...c.chrome.runtime, getURL: path => `${scheme}://id/${path}`}};
-  // The scripts popup.html loads, in its order.
-  for (const [, f] of read('popup.html').matchAll(/<script src="([^"]+)"><\/script>/g)) dom.window.eval(read(f));
+  // jsdom runs outside scripts explicitly, including the popup's local picture modules.
+  const head = dom.window.document.head;
+  const append = head.appendChild.bind(head);
+  head.appendChild = script => {
+    append(script);
+    if (script.src) {
+      dom.window.eval(read(new URL(script.src).pathname.slice(1)));
+      script.onload();
+    }
+    return script;
+  };
+  for (const script of dom.window.document.querySelectorAll('script[src]')) dom.window.eval(read(script.getAttribute('src')));
   return {...c, dom, $: id => dom.window.document.getElementById(id)};
 }
 
@@ -5376,17 +5389,11 @@ test('Firefox: the sign-in names the first party where first-party isolation ask
   assert.equal(c.cookieQueries.at(-1).firstPartyDomain, undefined);
 });
 
-test('Firefox: a stage goes into the frame that asked, which Firefox names without a document', async () => {
-  const c = processingWorker({sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*'], firefox: true});
-  const frame = {tab: {id: 3}, frameId: 2, url: 'https://a.example/watch'};
-  assert.equal((await c.send({type: 'processing-stage', stage: 'deband'}, frame)).ok, true);
-  const run = c.log.find(e => e[0] === 'execute');
-  assert.equal(run[1], 'processing/deband.js');
-  assert.deepEqual([...run[2].frameIds], [2]);
-  assert.equal(run[2].documentIds, undefined);
-  for (const sender of [{...frame, frameId: undefined}, {...frame, url: 'https://c.example/'}, {...frame, tab: undefined}])
-    assert.equal((await c.send({type: 'processing-stage', stage: 'deband'}, sender)).ok, false, JSON.stringify(sender));
-  assert.equal(c.log.filter(e => e[0] === 'execute').length, 1);
+test('Firefox refuses a picture stage without injecting a script', async () => {
+  const c = processingWorker({firefox:true});
+  const sender = {tab:{id:3}, frameId:2, url:'https://a.example/watch'};
+  assert.equal((await c.send({type:'processing-stage', stage:'deband'}, sender)).ok, false);
+  assert.equal(c.log.some(entry => entry[0] === 'execute'), false);
 });
 
 test('Firefox: the popup shows In the page off with its reason, and Detached window chosen', async () => {
@@ -5745,4 +5752,40 @@ test('the timestamp supplies the starting time until the page seeks there',async
   const open=p.calls.find(m=>m.type==='connect');
   assert.deepEqual([open.position,open.pageStart],[120,true]);
   p.dom.window.close();
+});
+
+test('private Firefox tabs stay signed out even with a saved choice and a granted ordinary window', async () => {
+  const b=background({firefox:true}), tab={incognito:true};
+  b.local.signInIncognito=true;
+  const send=message=>b.send(message,1,URL_A,0,tab);
+  assert.equal((await send({type:'connect',url:URL_A,position:0})).ok,true);
+  assert.equal(b.messages.find(m=>m.action==='open').cookies,null);
+  const issue=(await send({type:'signin',value:true,video:'aqz-KE-bpKQ'})).signinIssue;
+  assert.equal(issue.disabled,true);
+  assert.match(issue.tip,/private Firefox windows/);
+  assert.deepEqual(b.cookieQueries,[]);
+  assert.equal(b.messages.some(m=>m.action==='signin'),false);
+  assert.equal((await send({type:'status'})).signinIssue.tip,issue.tip);
+});
+
+test('Firefox releases the complete sign-in grant and tells the active player when either part is revoked', async () => {
+  for (const change of [{permissions:['cookies']},{data_collection:['websiteContent']}]) {
+    const b=background({firefox:true});
+    b.storage.ownerTab=1; b.storage.ownerVideo='aqz-KE-bpKQ'; b.local.signIn=true;
+    b.permissionRemoved(change);
+    await settle(); await settle();
+    assert.equal(b.local.signIn,false);
+    assert.deepEqual([...b.apis],[]);
+    assert.deepEqual(b.messages.filter(m=>m.action==='signin').map(m=>[m.video,m.value]), [[b.storage.ownerVideo,null]]);
+  }
+});
+
+test('the private Firefox popup shows why browser sign-in is off', async () => {
+  const p = processingPopup({firefox:true,incognito:true});
+  try {
+    await flush();
+    assert.equal(p.$('signin').disabled,true);
+    assert.equal(p.$('signin').getAttribute('aria-checked'),'false');
+    assert.match(p.$('signin-state').textContent,/private Firefox windows.*temporary file/);
+  } finally { p.dom.window.close(); }
 });

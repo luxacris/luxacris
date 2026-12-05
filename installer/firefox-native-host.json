@@ -1,7 +1,0 @@
-{
-  "name": "com.luxacris.player",
-  "description": "Lux Acris browser connection",
-  "path": "native-host.exe",
-  "type": "stdio",
-  "allowed_extensions": ["browser@luxacris.com"]
-}

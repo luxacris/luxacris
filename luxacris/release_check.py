@@ -30,9 +30,8 @@ from urllib.parse import urlsplit
 from . import app_ids
 from . import component_updates as updates
 
-REPOSITORY = 'luxacris/luxacris'
+from .app_ids import RELEASES, REPOSITORY
 API = f'https://api.github.com/repos/{REPOSITORY}/releases/latest'
-RELEASES = f'https://github.com/{REPOSITORY}/releases'
 DAY = 24 * 3600
 START_DELAY = 30            # seconds after launch before the check: the player starts first
 LIMIT = 1024 * 1024         # the latest release's JSON (its notes included) is a few KiB

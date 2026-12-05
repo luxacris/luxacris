@@ -14,7 +14,7 @@ the [system requirements](../../README.md#system-requirements) first.
    [releases page](https://github.com/luxacris/luxacris/releases) and run it. It installs for your Windows user, into
    `%LOCALAPPDATA%\Programs\Lux Acris`, and needs no administrator rights.
 2. Choose what to set up:
-   - **Browser connections** include Microsoft Edge, Google Chrome and Firefox when Setup detects it.
+   - **Browser connections** include Microsoft Edge, Google Chrome and Firefox. Setup selects Firefox by default when it finds it.
      Choose the browsers whose extensions should be able to reach the player.
    - **Local files**: adds the local-files player to Explorer's **Open with** menu for video files
      (your default apps are not changed), and adds **Play with Lux Acris** to a folder's right-click
@@ -33,13 +33,14 @@ beside it.
 
 ### Firefox
 
-Use Firefox 140 or later on Windows. Select the Firefox connection in Setup. Download the signed
-`LuxAcris-Firefox-<version>.xpi` from the same release as the player. If the release notes say that the
-Firefox package is unavailable, the connection is ready but the YouTube switch needs the signed add-on.
+Use Firefox 140 or later on Windows. Select the Firefox connection in Setup. Browser setup and the
+release notes name the signed add-on that works with this player and where to download its `.xpi`.
+If you already have that version, keep it. Before a compatible signed add-on is available, you can
+set up the connection and add the extension later.
 
 Open `about:addons`, choose **Extensions**, then open the gear menu and choose **Install Add-on From
 File…**. Select the XPI and confirm. Refresh YouTube and turn on the switch next to the gear. Videos
-open in a separate player window. In-page picture processing, including Deband, is off in Firefox.
+open in a separate player window. In-page picture processing is off in Firefox.
 
 ### Edge and Chrome
 

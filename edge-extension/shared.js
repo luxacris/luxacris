@@ -1,20 +1,83 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 The Lux Acris authors
 /* Shared by the service worker (Firefox: the background scripts), the popup and isolated content script. */
+// Source of the browser capabilities and the files each capability loads.
+globalThis.LuxAcrisPackages = {
+  "browsers": {
+    "chromium": {
+      "processing": true,
+      "inPage": true,
+      "privateSignIn": true
+    },
+    "firefox": {
+      "processing": false,
+      "inPage": false,
+      "privateSignIn": false,
+      "signInData": [
+        "authenticationInfo",
+        "websiteContent"
+      ]
+    }
+  },
+  "processing": {
+    "permissions": [
+      "scripting"
+    ],
+    "optional_hosts": [
+      "http://*/*",
+      "https://*/*"
+    ],
+    "popup": ["processing/logic.js", "processing/sites.js", "processing/popup.js"],
+    "worker": [
+      "processing/sites.js",
+      "processing/worker.js"
+    ],
+    "content": [
+      "processing/logic.js",
+      "processing/chain.js",
+      "processing/content.js"
+    ],
+    "stages": {
+      "deband": "processing/deband.js",
+      "restore": "processing/restore.js",
+      "double": "processing/double.js",
+      "sharpen": "processing/sharpen.js"
+    }
+  }
+};
 globalThis.LuxAcris = {
+  get browser() {
+    return String(globalThis.chrome?.runtime?.getURL?.('') || '').startsWith('moz-extension:') ? 'firefox' : 'chromium';
+  },
+  get capabilities() { return LuxAcrisPackages.browsers[this.browser]; },
+  get signInGrant() {
+    const data = this.capabilities.signInData;
+    return data ? {permissions: ['cookies'], data_collection: data} : {permissions: ['cookies']};
+  },
+  privateSignInOff(tab) { return !this.capabilities.privateSignIn && tab?.incognito === true; },
+  PRIVATE_SIGN_IN_OFF: 'Sign-in is off in private Firefox windows because the desktop player saves sign-in data to a temporary file.',
+
   // In the page (the attached mode) lays the desktop player's picture over the page's video in the
   // browser's own window, which the player finds in Edge and Chrome only (luxacris/attached_overlay.py).
   // In Firefox (a moz-extension address) the video plays in a detached window, and In the page stays off
   // with IN_PAGE_OFF; its greyed choice says IN_PAGE_NEEDS beside it (design 10 R6).
-  inPage: !String(globalThis.chrome?.runtime?.getURL?.('') || '').startsWith('moz-extension:'),
+  get inPage() { return this.capabilities.inPage; },
   IN_PAGE_OFF: 'In the page needs Edge or Chrome. In Firefox, videos play in a detached window.',
   IN_PAGE_NEEDS: 'Needs Edge or Chrome',
   // Picture processing (processing/) needs the browser to say what colours a video's frames have: Firefox says
   // nothing (no colour space at all), so an HDR video could not be told from SDR. In Firefox the popup shows the
   // processing off with PROCESSING_OFF and asks for no site; the content script turns off any video whose
   // frames carry no colour information at all ('colours-unknown', processing/logic.js) in any browser.
-  processing: !String(globalThis.chrome?.runtime?.getURL?.('') || '').startsWith('moz-extension:'),
+  get processing() { return this.capabilities.processing; },
   PROCESSING_OFF: 'Picture processing needs Edge or Chrome: Firefox does not say whether a video is HDR.',
+  // A site we never process: YouTube plays in the desktop player instead.
+  excluded(url) {
+    try {
+      const u = new URL(url);
+      if (!['http:', 'https:'].includes(u.protocol)) return 'page';
+      return /(^|\.)youtube\.com$|(^|\.)youtube-nocookie\.com$|^youtu\.be$/.test(u.hostname) ? 'youtube' : null;
+    } catch { return 'page'; }
+  },
   defaultMode() {
     return this.inPage ? 'attached' : 'detached';
   },

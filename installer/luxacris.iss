@@ -83,7 +83,7 @@ RestartApplications=no
 SetupLogging=yes
 ; Refreshes Explorer after the optional "Open with" registration changes.
 ChangesAssociations=yes
-InfoBeforeFile=extension-setup.txt
+InfoBeforeFile={#BundleDir}\START-HERE.txt
 #ifdef SignTool
 ; build_installer.py --sign-command defines this tool with ISCC /S.
 SignTool={#SignTool}
@@ -116,6 +116,7 @@ PrepareToInstallNeedsRestart=Setup must restart your computer. After restarting 
 Name: "edge"; Description: "Enable the Microsoft Edge connection"; GroupDescription: "Browser connections (add the extension after installation):"
 Name: "chrome"; Description: "Enable the Google Chrome connection"; GroupDescription: "Browser connections (add the extension after installation):"
 Name: "firefox"; Description: "Enable the Firefox connection"; GroupDescription: "Browser connections (add the extension after installation):"; Check: FirefoxInstalled
+Name: "firefox"; Description: "Enable the Firefox connection"; GroupDescription: "Browser connections (add the extension after installation):"; Flags: unchecked; Check: not FirefoxInstalled
 Name: "openwith"; Description: "Add the local-files player to ""Open with"" for video files (your default apps are not changed)"; GroupDescription: "Local files:"
 Name: "folderentry"; Description: "Add ""Play with"" the local-files player to folders in Explorer"; GroupDescription: "Local files:"
 Name: "desktop"; Description: "Create a desktop shortcut for the browser player"; GroupDescription: "Shortcuts:"; Flags: unchecked
@@ -128,7 +129,6 @@ Name: "desktoplocal"; Description: "Create a desktop shortcut for the local-file
 
 [Files]
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "firefox-native-host.json"; DestDir: "{app}"; Tasks: firefox; Flags: ignoreversion; AfterInstall: RecordFirefoxManifest
 
 [UninstallDelete]
 ; The yt-dlp and Deno the player downloaded when the user asked, their updates, mpv updates and their check state
@@ -236,12 +236,6 @@ end;
 function FirefoxInstalled: Boolean;
 begin
   Result := FirefoxIn(HKCU64) or FirefoxIn(HKLM64) or FirefoxIn(HKCU32) or FirefoxIn(HKLM32);
-end;
-
-procedure RecordFirefoxManifest;
-begin
-  if not SaveStringToFile(ExpandConstant('{app}\') + PayloadManifest, 'firefox-native-host.json' + #13#10, True) then
-    RaiseException('Could not record the installed Firefox connection.');
 end;
 
 procedure RemoveOwnConnection(Vendor, Browser: String);

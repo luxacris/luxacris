@@ -1458,15 +1458,25 @@ def test_iss_registers_and_cleans_the_browser_connections():
     assert 'uninsdelete' not in '\n'.join(registry)
 
 
-def test_firefox_task_installs_the_manifest_for_the_signed_addon():
+def test_all_browser_manifests_are_in_the_bundle(tmp_path):
     from scripts import register_browser
-    path = 'firefox-native-host.json'
-    manifest = json.loads((ROOT / 'installer' / path).read_bytes())
-    assert manifest == {**register_browser.host_manifest(browser='firefox'), 'path': bi.HOST_EXE}
-    assert any('Name: "firefox"' in line and 'Check: FirefoxInstalled' in line for line in section('Tasks'))
-    assert any(f'Source: "{path}"' in line and 'DestDir: "{app}"' in line and 'Tasks: firefox' in line
-               and 'AfterInstall: RecordFirefoxManifest' in line for line in section('Files'))
-    assert f"PayloadManifest, '{path}' + #13#10, True)" in ISS
+    bi.write_hosts(tmp_path, 'chromium-id')
+    host = json.loads((tmp_path / 'firefox-native-host.json').read_bytes())
+    assert host == {**register_browser.host_manifest(browser='firefox'), 'path': bi.HOST_EXE}
+    assert sorted(bi.write_manifest(tmp_path)) == sorted(f'{b}-native-host.json' for b in ('edge','chrome','firefox'))
+
+
+def test_firefox_detection_sets_only_the_default_and_cleanup_checks_ownership():
+    tasks = [line for line in section('Tasks') if 'Name: "firefox"' in line]
+    assert len(tasks) == 2
+    assert any('Check: FirefoxInstalled' in line and 'unchecked' not in line for line in tasks)
+    assert any('Check: not FirefoxInstalled' in line and 'unchecked' in line for line in tasks)
+    detection = ISS.split('function FirefoxInstalled: Boolean;',1)[1].split('end;',1)[0]
+    assert re.search(r'Result := FirefoxIn\(HKCU64\) or FirefoxIn\(HKLM64\) or FirefoxIn\(HKCU32\) or FirefoxIn\(HKLM32\);', detection)
+    lookup = ISS.split('function FirefoxIn(Root: Integer): Boolean;',1)[1].split('end;',1)[0]
+    assert 'RegQueryStringValue(Root,' in lookup and 'FileExists(' in lookup
+    removal = ISS.split('procedure RemoveOwnConnection',1)[1].split('end;',1)[0]
+    assert re.search(r"if CompareText\(Value, ExpandConstant\('\{app\}\\'\) \+ Browser \+ '-native-host.json'\) = 0 then\s+begin\s+RegDeleteValue", removal)
 
 
 def test_iss_uninstall_removes_update_cache_but_not_settings():
@@ -1504,6 +1514,7 @@ def test_iss_compiles_against_a_stub_bundle(tmp_path):
     from scripts import app_icon
     icon = app_icon.write_icons(tmp_path / 'icons')['LuxAcris-Browser.exe']
     wizard, small = app_icon.write_wizard_images(tmp_path / 'wizard')
+    (bundle / 'START-HERE.txt').write_text('Firefox connection')
     bi.write_manifest(bundle)
     command = [str(ISCC), '/Q', f'/O{tmp_path / "out"}', f'/DBundleDir={bundle}', f'/DSetupIcon={icon}',
                f"/DWizardImages={','.join(map(str, wizard))}", f"/DWizardSmallImages={','.join(map(str, small))}",

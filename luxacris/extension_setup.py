@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
 """Offline, reusable installation guide. No browser settings are automated."""
+import json
 from pathlib import Path
 import sys
 
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFrame, QHBoxLa
 
 from . import design_tokens as T
 from .config import ROOT
+from . import firefox_release
 from .player_ui import MessageLabel
 from .ytdlp import (DENO_NOTE, DENO_ORIGINS, DENO_QUESTION, DENO_TITLE, DOWNLOAD_NOTE, DOWNLOAD_QUESTION,
                     DOWNLOAD_TITLE, ORIGINS, TERMS_NOTE, installed, names_runtime, resolve)
@@ -85,7 +87,7 @@ def browser_installed(browser):
 
 
 def connection_configured(root, browser):
-    """True when this app's view of the registry points to this installation's host manifest."""
+    """Whether the registered host manifest belongs to this installation."""
     if sys.platform != 'win32':
         return False
     import winreg
@@ -224,12 +226,14 @@ class ExtensionSetup(QDialog):
         steps.addWidget(label)
         outer.addWidget(card)
         self.chromium_steps = card
-        self.firefox_steps = QLabel(
-            "1   Get the signed .xpi from this version’s release on github.com/luxacris/luxacris/releases. "
-            "If the release says the signed add-on is unavailable, the YouTube switch is unavailable too.\n\n"
-            "2   Open about:addons in Firefox and choose Extensions.\n\n"
-            "3   Open the gear menu, choose Install Add-on From File…, select the .xpi and confirm.\n\n"
-            "4   Refresh YouTube and turn on the switch next to the gear. Videos open in a separate window.")
+        info = self.root / 'build-info.json'
+        firefox = json.loads(info.read_bytes()).get('firefox', {}) if info.is_file() else {}
+        steps = firefox_release.notice(firefox)
+        if firefox.get('compatible'):
+            steps += ("\n\nIn Firefox, open about:addons. In the gear menu, choose Install Add-on From File…, "
+                      "select the downloaded .xpi and confirm. Refresh YouTube and turn on the switch next to the gear.")
+        self.firefox_instructions = steps
+        self.firefox_steps = QLabel(steps)
         self.firefox_steps.setWordWrap(True)
         self.firefox_steps.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         outer.addWidget(self.firefox_steps)
@@ -566,17 +570,22 @@ class ExtensionSetup(QDialog):
         self.chromium_steps.setVisible(not firefox)
         self.chromium_help.setVisible(not firefox)
         self.firefox_steps.setVisible(firefox)
-        self.address.setText('about:addons' if firefox else f'{browser}://extensions')
-        self.step_one.setText(f'1   Paste this address into {name} and press Enter.')
-        self.step_two.setText(f'2   Turn on Developer mode ({BROWSERS[browser][3]}).')
-        if connection_configured(self.root, browser):
-            message = "This app’s view shows the Firefox connection is configured." if firefox else ''
-        elif not browser_installed(browser):
-            message = f'{BROWSERS[browser][0]} was not found on this PC. Install it, or choose another browser.'
+        if not firefox:
+            self.address.setText(f'{browser}://extensions')
+            self.step_one.setText(f'1   Paste this address into {name} and press Enter.')
+            self.step_two.setText(f'2   Turn on Developer mode ({BROWSERS[browser][3]}).')
+        self.next_note.setVisible(not firefox)
+        configured = connection_configured(self.root, browser)
+        if firefox:
+            ready = 'Your Firefox connection is ready. ' if configured else ''
+            self.firefox_steps.setText(ready + self.firefox_instructions)
+        if configured:
+            message = ''
         else:
             message = f'Run the installer again and select the {name} connection.'
-            if firefox:
-                message = 'The Firefox connection is missing in this app’s view. ' + message
+            if not browser_installed(browser):
+                message = (f'{BROWSERS[browser][0]} was not found on this PC. ' +
+                           (message if firefox else 'Install it, or choose another browser.'))
         self.connection.setText(message)
         self.connection.setVisible(bool(message))
 

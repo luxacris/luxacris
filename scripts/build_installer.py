@@ -33,7 +33,10 @@ from app_icon import SIZES as ICON_SIZES, write_icons, write_wizard_images
 from archive_runtime import archive_root
 from build_native_host import build
 import exe_resources
+import extension_package
 import extension_licences
+from luxacris import firefox_release
+from luxacris.app_ids import FIREFOX_ADDON_ID
 from luxacris.brand import BRAND, HOST_DESCRIPTION, LOCAL_PLAYER_NAME, PLAYER_NAME
 from luxacris.icons import MDI6
 
@@ -364,6 +367,20 @@ UNUSED_MODULES = ('pytest', 'PySide6.QtDataVisualization', 'PySide6.QtOpenGL',
 ICON_EXES = ('luxacris-core.exe', 'LuxAcris-Browser.exe', 'LuxAcris.exe')
 
 
+def firefox_record(root, version, digest=None):
+    from luxacris.browser_bridge import PROTOCOL
+    published = json.loads((root / 'installer/firefox-releases.json').read_bytes())
+    return firefox_release.select(published, version, PROTOCOL, digest)
+
+
+def write_hosts(bundle, chromium_id):
+    common = dict(name='com.luxacris.player', description=HOST_DESCRIPTION, path=HOST_EXE, type='stdio')
+    for browser in ('edge', 'chrome', 'firefox'):
+        allowed = ({'allowed_extensions': [FIREFOX_ADDON_ID]} if browser == 'firefox'
+                   else {'allowed_origins': [f'chrome-extension://{chromium_id}/']})
+        (bundle / f'{browser}-native-host.json').write_text(json.dumps({**common, **allowed}, indent=2), encoding='utf-8')
+
+
 def core_version_strings(version):
     """luxacris-core.exe's version strings: the brand (docs/dev/names.md: publisher and product
     Lux Acris; the exe name stays internal) and the project version."""
@@ -611,10 +628,20 @@ def commit_files(root, commit, paths=None, prefix=None):
     return out
 
 
+def extension_files(root, commit, browser):
+    prefix = 'edge-extension/'
+    entries = commit_files(root, commit, prefix=prefix)
+    keys = key_files(entries)
+    if keys:
+        raise SystemExit(f'The extension folder holds a key or a packed extension: {keys}. The release never carries the private key. Remove it from the commit.')
+    return extension_package.files_for(browser, {p.removeprefix(prefix): v for p, v in entries.items()})
+
+
 def write_commit_folder(target, folder, root=ROOT, commit='HEAD'):
     """Write the files `commit` holds under `folder` (a repository path) to `target`, byte for byte as
     committed, and nothing of the working tree. Returns their paths relative to `folder`; an empty folder stops."""
-    files = commit_files(root, commit, prefix=f'{folder}/')
+    files = ({f'{folder}/{k}': v for k, v in extension_files(root, commit, 'chromium').items()}
+             if folder == EXTENSION_FOLDER else commit_files(root, commit, prefix=f'{folder}/'))
     if not files:
         raise SystemExit(f'Commit {commit[:10]} has no files in {folder}/.')
     keys = key_files(files)
@@ -996,6 +1023,7 @@ and where each of its sources came from in .tools/mpv/corresponding-source.txt.
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--firefox-record', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--iscc', type=Path, default=ROOT / '.tools/inno/ISCC.exe')
     parser.add_argument('--skip-freeze', action='store_true', help='Reuse the existing frozen core when only installer files changed')
     parser.add_argument('--sign-command', help='Inno-style sign command, e.g. "signtool sign /a /fd sha256 $f" '
@@ -1081,21 +1109,20 @@ def main():
             shutil.copy2(ROOT / '.tools' / pin.get('folder', name) / file, target / file)
     written = write_commit_folder(bundle / EXTENSION_FOLDER, EXTENSION_FOLDER, ROOT, source['source_commit'])
     write_extension_licences(bundle / EXTENSION_FOLDER, ROOT, source['source_commit'], written)
-    host = dict(name='com.luxacris.player', description=HOST_DESCRIPTION, path=HOST_EXE,
-                type='stdio', allowed_origins=[f"chrome-extension://{extension_id(extension['key'])}/"])
-    for browser in ('edge', 'chrome'):
-        (bundle / f'{browser}-native-host.json').write_text(json.dumps(host, indent=2), encoding='utf-8')
+    write_hosts(bundle, extension_id(extension['key']))
+    firefox = json.loads(args.firefox_record.read_bytes()) if args.firefox_record else firefox_record(ROOT, version)
     versions = bundle_licenses(bundle, args.iscc.parent, version)
     offer_unfilled = unfilled((bundle / 'Licenses' / SOURCE_OFFER[0]).read_text(encoding='utf-8'))
     if offer_unfilled:
         print(f'Warning: {SOURCE_OFFER[1].relative_to(ROOT)} still has {len(offer_unfilled)} fields to fill in '
               f'before a release: {offer_unfilled}')
-    info = dict(version=version, python=sys.version, packages=versions, pyinstaller=metadata.version('pyinstaller'),
+    info = dict(version=version, firefox=firefox, python=sys.version, packages=versions, pyinstaller=metadata.version('pyinstaller'),
                 source_commit=source['source_commit'],
                 source_offer_unfilled=offer_unfilled,
                 frozen_core=frozen, **runtimes)
     (bundle / 'build-info.json').write_text(json.dumps(info, indent=2), encoding='utf-8')
-    shutil.copy2(ROOT / 'installer/extension-setup.txt', bundle / 'START-HERE.txt')
+    setup_page = (ROOT / 'installer/extension-setup.txt').read_text(encoding='utf-8')
+    (bundle / 'START-HERE.txt').write_text(setup_page.replace('$firefox', firefox_release.notice(firefox)), encoding='utf-8-sig')
     (bundle / 'Source').mkdir()
     bundle_mpv_source(bundle)      # the changed mpv's source, when MPV_SOURCE names it
     # Again at the end: the tree may have changed during the build.

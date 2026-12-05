@@ -77,15 +77,6 @@ globalThis.LuxAcrisLogic = (() => {
       ...OUTPUT.filter(chosen)];
   }
 
-  // A site we never process: YouTube plays in the desktop player instead.
-  function excluded(url) {
-    try {
-      const u = new URL(url);
-      if (!['http:', 'https:'].includes(u.protocol)) return 'page';
-      return /(^|\.)youtube\.com$|(^|\.)youtube-nocookie\.com$|^youtu\.be$/.test(u.hostname) ? 'youtube' : null;
-    } catch { return 'page'; }
-  }
-
   // The video's colours as the browser decodes them: the luma weights and the code range of
   // the planes the plane stages work on (the player's own code units: 8-bit codes for 8-bit video).
   const MATRICES = {bt709: [0.2126, 0.0722], bt470bg: [0.299, 0.114], smpte170m: [0.299, 0.114],
@@ -248,7 +239,7 @@ globalThis.LuxAcrisLogic = (() => {
       .map(v => String(v ?? '')).join('|');
   }
 
-  return {STAGES, OUTPUT, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted, excluded,
+  return {STAGES, OUTPUT, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
     transformed, slowText, verdictText, gateKey};
 })();

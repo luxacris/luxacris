@@ -1030,8 +1030,9 @@ with the sign-in off. Turn on **Quality → Use my browser sign-in** to use your
 account: the video reloads with the browser's sign-in, and the quality list
 shows the streams your account may play.
 
-- It is off by default and remembered per browser profile; private windows
-  have their own switch.
+- Sign-in is off by default. Edge and Chrome remember a separate choice for private windows.
+  In private Firefox windows the switch stays off because the player saves sign-in data to a temporary file.
+  You can use browser sign-in in an ordinary Firefox window.
 - It needs the extension's access to cookies, which is not part of the
   install: allow **Browser sign-in** in the extension's toolbar menu first.
   Without access, an unsigned video shows **Permission needed**. Turning **Browser sign-in**
