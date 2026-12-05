@@ -284,7 +284,8 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert prep == {'preparation', '_prepared_failed', '_preparing', '_warm_failed', '_hdr_ahead_timer',
                     '_hdr_ahead_fit_since', '_matrix_runner', '_matrix_checking', '_renderer_awaited', 'prepare_overlay',
                     'warm_host', '_prepare_record', '_prepare_lock', '_prepare_timer', '_prepare_screen',
-                    '_prepare_waiting_idle', '_failed_fingerprint'}
+                    '_prepare_waiting_idle', '_failed_fingerprint', '_playback', '_work_watch', '_prepare_waiting_peer',
+                    '_prepare_pause'}
     assert not init & prep, sorted(init & prep)
     assert not prep & (motion | fit | restore | double | cost | store | dith | restart | sharp | noise | scale
                        | chro | band | rate | fail)
@@ -295,7 +296,9 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
                                                    '_matrix_checking': None, '_renderer_awaited': False,
                                                    'prepare_overlay': None, 'warm_host': None, '_prepare_record': None,
                                                    '_prepare_lock': None, '_prepare_timer': None, '_prepare_screen': False,
-                                                   '_prepare_waiting_idle': False, '_failed_fingerprint': None}
+                                                   '_prepare_waiting_idle': False, '_failed_fingerprint': None,
+                                                   '_playback': None, '_work_watch': None, '_prepare_waiting_peer': False,
+                                                   '_prepare_pause': False}
     from luxacris.player_passes import PassesMixin
     passes = stored(PassesMixin._init_passes)
     assert passes == {'_passes_generation', '_passes_after', '_passes_first', '_shown_params', '_passes_timer',

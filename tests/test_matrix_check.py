@@ -764,8 +764,15 @@ def test_cancelling_the_runner_ends_the_check_and_a_check_that_breaks_could_not_
     runner = check.Runner(None, 'mpv.exe', 'clip.mkv', check=waits)
     runner.finished.connect(seen.append)
     runner.start()
+    joined = []
+    join = runner.thread.join
+    def wait_for_exit():
+        assert runner._cancel.is_set()
+        join(5)
+        joined.append(not runner.thread.is_alive())
+    runner.thread.join = wait_for_exit
     runner.cancel()
-    runner.thread.join(5)
+    assert joined == [True]
     app.processEvents()
     assert [verdict.cancelled for verdict in seen] == [True]
 

@@ -426,6 +426,34 @@ class MpvBackend(QObject):
     def command(self, *args):
         return self._send(args)
 
+    def stop_calibration(self):
+        """Stop the screen's clip and confirm the renderer is idle before another player can play."""
+        self.command('stop')
+        if self.socket.state() != QLocalSocket.LocalSocketState.ConnectedState:
+            return
+        observer = len(self.observed) + 1
+        idle = False
+
+        def observed(message):
+            nonlocal idle
+            if message.get('event') == 'property-change' and message.get('id') == observer:
+                idle = message.get('name') == 'idle-active' and message.get('data') is True
+
+        self.event.connect(observed)
+        try:
+            self.command('observe_property', observer, 'idle-active')
+            self.socket.flush()
+            while self.connected and not idle:
+                if self.lines:
+                    self._dispatch()
+                elif self.socket.bytesAvailable():
+                    self._read()
+                elif not self.socket.waitForReadyRead(-1):
+                    break
+        finally:
+            self.event.disconnect(observed)
+            self.command('unobserve_property', observer)
+
     def command_async(self, *args):
         """command() that mpv runs without blocking its core (screenshot-to-file,
         slow commands); the reply carries the request id when it has finished."""

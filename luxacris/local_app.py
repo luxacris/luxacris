@@ -507,6 +507,7 @@ class LocalPlayerWindow(PlayerWindow):
         it and shows the home page (Close file does more)."""
         self._failed_load = None
         self.local_path = self.stream_url = ''
+        self._playback_state_changed()
         self.subtitle_outcome = None
         self.setWindowTitle(self.WINDOW_TITLE)
         self._forget_video()        # a file that failed after its first frames: its statuses go with it
@@ -610,6 +611,7 @@ class LocalPlayerWindow(PlayerWindow):
         if why is not None:
             self._error(why)
         self._fail(record)
+        self._playback_state_changed()
         if self.local_path:
             self._update_neighbor_buttons()
 
@@ -932,7 +934,10 @@ class LocalPlayerWindow(PlayerWindow):
         if self.info_visible:
             self.toggle_info()
         if self.backend.connected and (self.local_path or self.loaded or self.loading):
-            self.backend.command("stop")
+            if self._calibration_ending:
+                self.backend.stop_calibration()
+            else:
+                self.backend.command("stop")
         self.local_path = self.stream_url = ''
         self.source = ''
         self.loaded = self.loading = False
@@ -2354,8 +2359,8 @@ class LocalPlayerWindow(PlayerWindow):
             self.prepare_overlay.cover()
         if self.warm_host is not None:
             self.warm_host.lower()
-        if self.preparation is not None and self.home_visible():
-            self.preparation.resume()
+        if self._prepare_waiting_idle and self.home_visible():
+            self._playback_state_changed()
 
     def _preparation_changed(self):
         if self.prepare_overlay is not None and self.preparation is not None and self.preparation.active:
@@ -2385,12 +2390,7 @@ class LocalPlayerWindow(PlayerWindow):
         """A video opens: the screen goes (what it prepares goes on in the background) and the
         background lane steps aside while the video plays."""
         self.skip_preparation()      # a calibration clip playing ends first (Preparation.skip)
-        self._yield_background_preparation()
-
-    def preparation_may_run(self):
-        """The background lane runs only while no video is open (home page)."""
-        return not (self.local_path or self.stream_url or self.loading or self.loaded or self._calibration
-                    or self.opening() is not None)
+        self._playback_state_changed(starting=True)
 
     # ------------------------------------------------------------ Fit to this GPU's calibration
     def can_calibrate(self):
@@ -2500,6 +2500,10 @@ class LocalPlayerWindow(PlayerWindow):
         self._calibration_timer.stop()
         self._calibration_count()      # the last stretch too (the screen's 45 s limit, a video opened)
         calibration, done, _ = self._calibration
+        if ok and self._prepare_record is not None and self.calibration_measured():
+            self._prepare_record.data.setdefault("calibrations", {})[calibration.path.name] = (
+                self._tier_key, self._tier_renders())
+            self._prepare_record.save()
         # what became of the clip's readings, most first (closing the file forgets them; a new mpv during the clip
         # starts them again with its file, so they are the readings since then)
         readings = sorted(getattr(self, "_tier_outcomes", {}).items(), key=lambda item: -item[1])

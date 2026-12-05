@@ -240,15 +240,16 @@ def test_screen_continues_in_the_background(tmp_path, monkeypatch):
         assert prep.state == 'background' and len(prep.lanes) <= prepare_screen.BACKGROUND_LANES
         assert gpu_prepare.Record(tmp_path / 'gpu').data['state'] == gpu_prepare.BACKGROUND
         assert window.home_visible()
-        # A video opens: the background lane steps aside while it plays, and goes on after it
+        # Opening a video stops the worker. Returning home finishes its outstanding items.
+        planned = {item.key for item in prep.items}
         window.open_path(str(video))
         assert wait(lambda: window.loaded, 20)
         pump(500)
-        assert not prep.running and not overlay.isVisible()
+        assert window.preparation is None and not prep.running and not overlay.isVisible()
         window.close_file()
         assert wait(lambda: window.home_visible(), 10)
-        assert wait(lambda: prep.state == gpu_prepare.DONE, 400), (prep.state, len(prep.pending), window.notes)
-        assert set(gpu_prepare.Record(tmp_path / 'gpu').done) == {item.key for item in prep.items}
+        assert wait(lambda: gpu_prepare.Record(tmp_path / 'gpu').done == planned, 400), window.notes
+        assert gpu_prepare.Record(tmp_path / 'gpu').data['state'] == gpu_prepare.BACKGROUND
     finally:
         window.close()
         pump(200)

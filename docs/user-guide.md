@@ -124,8 +124,9 @@ the player cannot tell it from a damaged one.
   1:02:03 · Home: start over"). Its audio and subtitle choices come back too.
 - When the player is already running, opening more files hands them to that
   window.
-- **Preparing for this GPU** appears on first launch if neither player has saved a preparation
-  for this setup. A new graphics card, graphics driver, mpv build or Direct3D 11 compiler
+- **Preparing for this GPU** appears when the local player first opens on its home page.
+  It reuses options already compiled by the YouTube player and takes any outstanding Fit readings.
+  A new graphics card, graphics driver, mpv build or Direct3D 11 compiler
   can bring the screen back. The player compiles its picture options for this graphics card and measures what they cost (Fit to this GPU),
   with a progress bar, the current step and the time left. On the PC it was
   measured on this took about 20 seconds with Vulkan and a minute with
@@ -542,7 +543,8 @@ file…** reads presets exported from the Fit to this GPU planning page. Both pl
 ### Preparing a step for this GPU
 
 The YouTube player uses the picture options either player has already prepared for this GPU.
-It prepares the rest while idle or while your video is paused. Fit to this GPU uses a saved
+It prepares the rest when both players are idle or you have paused their videos.
+Starting or resuming a video in either player stops this work. Fit to this GPU uses a saved
 reading for the same picture settings and size, or takes its first reading as the video plays.
 
 The first time Denoise, Restore, Deband or Double runs on a GPU, its shader is compiled once. Where that

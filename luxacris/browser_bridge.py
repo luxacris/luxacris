@@ -645,6 +645,7 @@ class BrowserBridge(QObject):
                 self.window.seek.setEnabled(False)
                 self.window.set_storyboard(None)
                 self.window.loaded, self.window.loading = False, True
+                self.window._update_awake()
                 self.window.source = message["url"]
                 self.window.position = message["position"]
                 self.window.duration = 0

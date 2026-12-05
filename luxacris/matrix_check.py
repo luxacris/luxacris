@@ -531,7 +531,7 @@ class Runner(QObject):
             pass                        # the player is gone
 
     def cancel(self):
-        """End the check at once (a video opens, the player closes): its mpv is killed, `finished` says
-        UNKNOWN / CANCELLED. A verdict the check had already reached and sent (`finished` on its way to the
-        player) is kept: every run of it had the GPU to itself."""
+        """Stop the check and wait for its mpv to exit before returning the GPU to playback."""
         self._cancel.set()
+        if self.thread is not None:
+            self.thread.join()          # the GPU cannot be handed to playback until the measurement mpv exits

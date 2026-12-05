@@ -100,10 +100,10 @@ class Record:
         why = changed(self.data.get('fingerprint'), current)
         if why:
             return why
-        if self.data.get('state') not in (DONE, BACKGROUND):
-            return FIRST
         if cache_objects is not None and cache_objects == 0 and self.data.get('objects', 0) > 0:
             return 'cache'
+        if self.data.get('state') not in (DONE, BACKGROUND):
+            return FIRST
         return ''
 
     @property
@@ -124,11 +124,10 @@ class Record:
         if changed(self.data.get('fingerprint'), current):
             self.data = {}
         elif fresh:
-            self.data = {'failed': self.failed}
+            self.data = {'failed': self.failed, 'calibrations': self.data.get('calibrations', {})}
         self.data.update({'version': VERSION, 'fingerprint': current})
         self.data.setdefault('items', [])
         self.data.setdefault('failed', {})
-        self.data.setdefault('state', '')
         self.save()
 
     def item(self, key, failed_shader=None, why=''):
@@ -141,7 +140,8 @@ class Record:
         self.save()
 
     def finish(self, state, objects=None, seconds=None):
-        self.data['state'] = state
+        if state is not None:       # only a local screen can finish or skip its calibration
+            self.data['state'] = state
         self.data['when'] = time.strftime('%Y-%m-%d %H:%M:%S')
         if objects is not None:
             self.data['objects'] = int(objects)
@@ -469,8 +469,11 @@ class Lock:
         """True when this process holds the lock (now or already)."""
         if self.file is not None:
             return True
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(self.path, 'a+b')
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            handle = open(self.path, 'a+b')
+        except OSError:
+            return True             # GPU activity is excluded independently of the checkpoint file
         try:
             if os.name == 'nt':
                 import msvcrt
@@ -497,6 +500,87 @@ class Lock:
         except OSError:
             pass
         handle.close()
+
+
+def _lease(path, *, shared=False, wait=False):
+    """A byte held by readers together or by one writer. Closing the handle releases it, also on exit."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.open('a+b')
+    try:
+        if os.name == 'nt':
+            import ctypes
+            import msvcrt
+            flags = (0 if shared else 2) | (0 if wait else 1)  # LOCKFILE_EXCLUSIVE_LOCK / FAIL_IMMEDIATELY
+            overlapped = ctypes.create_string_buffer(32)     # zero offset, synchronous file handle
+            if not ctypes.windll.kernel32.LockFileEx(ctypes.c_void_p(msvcrt.get_osfhandle(handle.fileno())),
+                                                    flags, 0, 1, 0, ctypes.byref(overlapped)):
+                raise ctypes.WinError()
+        else:
+            import fcntl
+            mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+            fcntl.flock(handle, mode if wait else mode | fcntl.LOCK_NB)
+    except OSError as error:
+        handle.close()
+        if isinstance(error, BlockingIOError) or getattr(error, 'winerror', None) == 33:
+            return None
+        raise
+    return handle
+
+
+class Playback:
+    """A viewer announces playback before waiting for a GPU worker to finish. New work yields to
+    the announcement. The two empty files carry no source, window identifier or playback history."""
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.intent = self.folder / 'luxacris-playing.lock'
+        self.work = self.folder / 'luxacris-preparing.lock'
+        self.playing = self.working = None
+        self.error = ''
+
+    def _open(self, path, **mode):
+        try:
+            return _lease(path, **mode)
+        except OSError as error:
+            self.error = f"{path.name} ({error.strerror})"
+            return None
+
+    def announce(self):
+        if self.playing is None:
+            self.playing = self._open(self.intent, shared=True, wait=True)
+            return self.playing is not None
+        return False
+
+    def wait_for_workers(self):
+        granted = self._open(self.work, shared=True, wait=True)
+        if granted is not None:
+            granted.close()
+
+    def idle(self):
+        probe = self._open(self.intent)
+        if probe is None:
+            return False
+        probe.close()
+        return True
+
+    def begin(self):
+        if self.working is not None:
+            return self.idle()      # the owner keeps its lease until its existing workers have exited
+        self.working = self._open(self.work)
+        if self.working is not None and self.idle():
+            return True
+        self.end()
+        return False
+
+    def end(self):
+        if self.working is not None:
+            self.working.close()
+            self.working = None
+
+    def paused(self):
+        if self.playing is not None:
+            self.playing.close()
+            self.playing = None
 
 
 class Progress:
