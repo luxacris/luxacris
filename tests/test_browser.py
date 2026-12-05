@@ -1194,22 +1194,87 @@ def test_private_playback_stays_hidden_until_the_next_ordinary_open(bridge, view
     journal = Path(window.journal.logger.handlers[0].baseFilename).read_text(encoding='utf-8')
     assert 'browser open at 42.0 s, detached, playing' in journal
     assert 'browser release at 4.0 s' in journal
-    for text in (window.log_window.text(), window.log_window.shared_text(), journal):
+    for text in (window.log_window.text(), window.log_window.shared_text()):
         assert f'── <youtube {ordinary}> ──' in text
+    for text in (window.log_window.text(), window.log_window.shared_text(), journal):
         assert ordinary + ': ordinary details' in text
         assert all(secret not in text for secret in (video, title, url))
 
 
-def test_releasing_a_queued_ordinary_open_never_loads_it(bridge, viewing):
+def test_ordinary_video_id_reaches_disk_only_in_an_identifying_diagnostic(bridge, viewing):
+    window, _, _ = viewing
+    video = 'oRdNaRy_451'
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
+    loaded_youtube(window, video)
+    log = Path(window.journal.logger.handlers[0].baseFilename)
+    for text in (window.log_window.text(), window.log_window.shared_text()):
+        assert f'── <youtube {video}> ──' in text
+    assert video not in log.read_text(encoding='utf-8')
+    warning = f'[ytdl_hook] ERROR: [youtube] {video}: Video unavailable'
+    window.backend._lines('stderr', (warning + '\n').encode())
+    lines = log.read_text(encoding='utf-8').splitlines()
+    assert [line.partition('] ')[2] for line in lines if video in line] == [warning]
+
+
+@pytest.mark.parametrize('address,start', [
+    ('https://www.youtube.com/watch?v={}&t=1m15s', 75),
+    ('https://youtu.be/{}?t=75', 75),
+    ('https://youtu.be/{}', 0),
+    ('https://www.youtube.com/watch/?v={}', 0),
+])
+def test_private_window_retry_uses_the_link_time_and_keeps_no_position(bridge, viewing, address, start):
+    window, library, commands = viewing
+    video = 'pRiVaTe_675'
+    library.record_youtube(video, 160, 600)
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'off'})
+    url = address.format(video)
+    window.url.setText(url)
+    window.url.returnPressed.emit()
+    load = [cmd for cmd in commands if cmd[0] == 'loadfile'][-1]
+    assert load[1] == url and float(load[-1]['start']) == start
+    loaded_youtube(window, video)
+    elapsed(window, 93)
+    window.youtube_resume.save()
+    assert library.youtube_position(video) == 160
+    assert window.journal.private_video == video
+    window.backend._lines('stderr', f'[ytdl_hook] {video}: unavailable\n'.encode())
+    disk = Path(window.journal.logger.handlers[0].baseFilename).read_text(encoding='utf-8')
+    for text in (disk, window.log_window.text(), window.log_window.shared_text()):
+        assert video not in text
+
+
+def test_confirmed_ordinary_tab_can_reopen_the_same_private_video(bridge, viewing):
+    window, library, _ = viewing
+    video = 'sAmEvId_492'
+    hand_off = {'action': 'open', 'url': 'https://youtu.be/' + video}
+    bridge.handle({**hand_off, 'history': 'off'})
+    bridge.handle({**hand_off, 'history': 'auto'})
+    window.backend.lines.append(b'{"event":"property-change","name":"idle-active","data":true}')
+    window.backend._dispatch()
+    loaded_youtube(window, video)
+    elapsed(window, 97)
+    window.youtube_resume.save()
+    assert library.youtube_position(video) == 97
+    assert f'── <youtube {video}> ──' in window.log_window.text()
+
+
+@pytest.mark.parametrize('newer', [None, 'nEwViDe_492'], ids=['release', 'replacement'])
+def test_only_the_latest_open_loads_after_private_playback_becomes_idle(bridge, viewing, newer):
     window, _, commands = viewing
     private, ordinary = 'pRiVaTe_492', 'oRdNaRy_492'
     bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + private, 'history': 'off'})
     loaded_youtube(window, private)
     bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + ordinary, 'history': 'auto'})
-    bridge.handle({'action': 'release', 'video': ordinary})
-    window.backend.lines.append(b'{"event":"property-change","name":"idle-active","data":true}')
+    if newer:
+        bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + newer, 'history': 'auto'})
+    else:
+        bridge.handle({'action': 'release', 'video': ordinary})
+    window.backend.lines.append(b'{"event":"property-change","name":"idle-active","data":false}')
     window.backend._dispatch()
     assert [c[1].split('=')[-1] for c in commands if c[0] == 'loadfile'] == [private]
+    window.backend.lines.append(b'{"event":"property-change","name":"idle-active","data":true}')
+    window.backend._dispatch()
+    assert [c[1].split('=')[-1] for c in commands if c[0] == 'loadfile'] == ([private, newer] if newer else [private])
 
 
 def test_a_closed_crash_reader_does_not_stop_a_private_or_ordinary_open(bridge, viewing, monkeypatch):

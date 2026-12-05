@@ -456,9 +456,9 @@ class MpvBackend(QObject):
 
     def _write_command(self, request, command, packet):
         # Log events have no entry ID. Even a failed file's warnings can arrive after
-        # start-file for its successor. At the private-to-ordinary boundary finish the
-        # old file and replace mpv's log subscription before it receives the ordinary
-        # commands. The renderer and GPU state stay alive.
+        # start-file for its successor. At the private-to-ordinary boundary wait for
+        # idle and replace mpv's log subscription before sending the ordinary commands.
+        # A hook that writes new output after that boundary still supplies no entry ID.
         private = request in self.private_requests
         if self.after_idle is not None:
             if command == "stop":
@@ -544,8 +544,7 @@ class MpvBackend(QObject):
                 # Applying it would mark the new video loaded (or failed) early.
                 continue
             if message.get("event") == "log-message" and self.ipc_diagnostics:
-                if (self.current_entry is None or self.current_entry != self.load_entry or self.load_request is not None
-                        or self.last_load_private and not self.privacy.private_video):
+                if self.current_entry is None or self.current_entry != self.load_entry or self.load_request is not None:
                     continue    # a replaced file, or between the request and its entry
                 level, prefix = message.get("level"), message.get("prefix")
                 if not self.last_load_private and (level in ("warn", "error", "fatal") or

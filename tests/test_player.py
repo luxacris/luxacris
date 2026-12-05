@@ -378,8 +378,8 @@ def test_browser_video_identity_in_the_player_logs(tmp_path, monkeypatch):
     settings.setValue('rescale', False)
     media = {
         'pRiVaTe_123': 'Quiet amber shapes',
-        'oLdTaBs_123': 'Missing green shapes',
         'oRdNaRy_123': 'Ordinary blue shapes',
+        'oLdTaBs_123': 'Missing green shapes',
         'oRdFaIl_123': 'Missing ordinary shapes',
     }
     for video, title in media.items():
@@ -389,7 +389,15 @@ def test_browser_video_identity_in_the_player_logs(tmp_path, monkeypatch):
     window.browser_bridge = bridge = BrowserBridge(window, name=f'luxacris-log-{os.getpid()}')
     command = window.backend.command
     output = []
-    window.backend.event.connect(lambda m: output.append(m.get('text', '')) if m.get('event') == 'log-message' else None)
+    framed = set()
+
+    def observe(message):
+        if message.get('event') == 'playback-restart':
+            framed.add(window.backend.current_entry)
+        elif message.get('event') == 'log-message':
+            output.append(message.get('text', ''))
+
+    window.backend.event.connect(observe)
     monkeypatch.setattr(window, 'log_messages_level', lambda: 'debug')
 
     def local_media(*args):
@@ -416,14 +424,14 @@ def test_browser_video_identity_in_the_player_logs(tmp_path, monkeypatch):
         return files
 
     try:
-        # The first hand-off precedes ready. The second (older extension) replaces it and fails.
-        for video, history in zip(media, [{'history': 'off'}, {}, {'history': 'page'}, {'history': 'auto'}]):
+        # Replace a playing private file with an ordinary one, then exercise both failures.
+        for video, history in zip(media, [{'history': 'off'}, {'history': 'page'}, {}, {'history': 'auto'}]):
             url = 'https://www.youtube.com/watch?v=' + video
             bridge.handle({'action': 'open', 'url': url, 'muted': True, **history})
             if media[video].startswith('Missing'):
                 wait_until(app, lambda: bool(bridge.last_error))
             else:
-                wait_until(app, lambda: window.loaded and window.position > 0)
+                wait_until(app, lambda: window.loaded and window.position > 0 and window.backend.load_entry in framed)
                 assert window.title.text() == media[video]
             bridge.overlay.trace('hidden: player loading')
             if history == {'history': 'off'}:
@@ -431,14 +439,13 @@ def test_browser_video_identity_in_the_player_logs(tmp_path, monkeypatch):
                 window.url.returnPressed.emit()
                 wait_until(app, lambda: window.loaded)
                 window._quality_changed()
-                wait_until(app, lambda: window.loaded)
+                wait_until(app, lambda: window.loaded and window.position > 0 and window.backend.load_entry in framed)
                 assert window.youtube_resume.video is None
             window.log_window.save()
             files = check_files()
             if history == {'history': 'page'}:
-                # The same writers keep identifying details for the ordinary video. The disk
-                # logs still apply their usual address scrub, including to mpv's loadfile line.
-                assert all(video in files[name] for name in ('youtube.log', 'saved.txt'))
+                assert video not in files['youtube.log']
+                assert f'── <youtube {video}> ──' in files['saved.txt']
                 assert 'hidden: player loading' in files['overlay.log']
                 assert all(url not in text for text in files.values())
             elif video == 'oRdFaIl_123':

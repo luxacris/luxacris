@@ -387,7 +387,9 @@ text file. Both replace web addresses with `<url>` or, for an ordinary YouTube a
 `<youtube ID>`. Your user folder appears as `%USERPROFILE%` and file names stay.
 **Open log folder** shows the player's log files, which are kept across sessions.
 For a private tab, or when the extension cannot tell, the log shows `YouTube video <hidden>`.
-That includes retries from the Open box and failed opens. The log still gives the playback
+Retrying the current private video from the Open box keeps its heading hidden, including when it fails to open.
+An ordinary video's ID appears in the heading you can copy or save. The automatic log file can
+name an ordinary video in a warning or a failure. The log still gives the playback
 position, overlay placement, renderer events and known failure category. See [Privacy](../PRIVACY.md).
 
 ## The menus

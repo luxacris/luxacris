@@ -18,6 +18,13 @@ MAX_MESSAGE = 64 * 1024
 SERVER_NAME = local_pipes.pipe_name("browser", ROOT)  # this user, this session, this install
 
 
+def youtube_address(parts):
+    """Whether a player-window address belongs to YouTube, even when it has no recognised video ID."""
+    host = parts.hostname or ''
+    return parts.scheme in ('http', 'https') and (host in ('youtu.be', 'youtube.com', 'youtube-nocookie.com')
+                                                  or host.endswith(('.youtube.com', '.youtube-nocookie.com')))
+
+
 def youtube_id(url, *, direct=False):
     """The video's case-sensitive ID. Direct player opens also accept YouTube's music and embed URLs."""
     if not isinstance(url, str) or len(url) > 2048:
@@ -26,10 +33,7 @@ def youtube_id(url, *, direct=False):
     if not direct and (parts.scheme != "https" or parts.username or parts.password or parts.port not in (None, 443)):
         raise ValueError("Only HTTPS YouTube video URLs are accepted.")
     host = parts.hostname or ''
-    youtube = host in ("youtube.com", "www.youtube.com", "m.youtube.com")
-    if direct:
-        youtube = (host == "youtube.com" or host.endswith(".youtube.com") or host == "youtube-nocookie.com"
-                   or host.endswith(".youtube-nocookie.com"))
+    youtube = youtube_address(parts) if direct else host in ("youtube.com", "www.youtube.com", "m.youtube.com")
     if parts.scheme not in ("http", "https"):
         raise ValueError("A YouTube video URL is required.")
     if host == "youtu.be":

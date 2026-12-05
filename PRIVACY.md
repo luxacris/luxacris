@@ -149,16 +149,23 @@ The browser player uses these positions to continue a video in the page or in it
 the position in the last 5% of a video, or in the last minute of a video longer than two minutes.
 Live streams have no saved position. InPrivate, incognito and other private windows skip saving and resuming.
 The same applies when the extension cannot tell whether the window is private, including with an older extension.
-For these windows the desktop player's logs show the video as `<hidden>`. Its ID, address and title
-stay hidden through retries, quality changes, a return to the page and a failed open. Pressing Enter
-on the same address in the player's Open box keeps that protection and saves no stop position.
+For these windows the Playback log shows `YouTube video <hidden>`, including when the video fails to open.
+The player keeps that protection through quality changes, a return to the page and retries from the Open box.
+A link to the same video can specify a start time without saving a stop position.
+If the player cannot identify the video in a YouTube address you enter, it keeps the current protection.
+This protection lasts until you open another video or close the player. A new hand-off uses the sending tab's privacy setting.
 The log can still show the playback position at hand-off or release, where the picture was shown,
-dropped frames, renderer restarts and the kind of error. The player hides messages from mpv or
-yt-dlp that could name the video, including late output after it stops. Its crash report hides raw error
+dropped frames, renderer restarts and the kind of error. While that source is protected, the player keeps the video's
+ID, address and title out of its automatic logs and hides messages from mpv or yt-dlp that could identify it.
+If a custom mpv hook writes a new message after ordinary playback starts, that message can appear in
+the ordinary video's log. Its crash report hides raw error
 output from the private hand-off until the renderer receives an ordinary source, including while
 the page has playback back.
 
-An ordinary browser tab or a different address you open in the player can be logged by video ID.
+For an ordinary browser tab, the Playback log shows the video ID in its heading and in the text you
+copy or save. The same applies if you open an address of another video and the player recognises its
+YouTube ID. The automatic log file can name an ordinary video in a warning or a failure. A video
+that plays without a warning leaves no ID there.
 The local player can also log a video by ID. Older log files can still contain IDs.
 Your own yt-dlp configuration and plugins also apply in private windows. A file you ask yt-dlp
 to write can contain the ID, address or title.

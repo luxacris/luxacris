@@ -38,19 +38,23 @@ class YoutubeResume:
         window.backend.seek_sent.connect(self.seek_sent)
 
     def choose(self, source, position, history):
-        from .browser_protocol import youtube_id
+        from .browser_protocol import youtube_address, youtube_id
         self.stop()
         try:
             video = youtube_id(source, direct=True)
         except ValueError:
             video = None
         journal = self.window.journal
-        private = history == 'off' or (history == 'window' and video == journal.private_video)
-        journal.select(video if private else None)
-        if not video or journal.private_video:
-            return position, (None, 0)
-        if history == 'window':
-            query = parse_qs(urlsplit(source).query)
+        parts = urlsplit(source)
+        window_address = history == 'window' and youtube_address(parts)
+        private_video = video if history == 'off' else None
+        if window_address and video in (None, journal.private_video):
+            private_video = journal.private_video
+        journal.select(private_video)
+        if private_video:
+            video = None    # no position to read or save for this playback
+        if window_address:
+            query = parse_qs(parts.query)
             stamp = (query.get('t') or query.get('start') or [''])[0]
             if re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', stamp):
                 return min(604800, float(stamp)), (video, 0)
@@ -58,6 +62,8 @@ class YoutubeResume:
             if match:
                 h, m, s = (int(part or 0) for part in match.groups())
                 return min(604800, h * 3600 + m * 60 + s), (video, 0)
+        if not video:
+            return position, (None, 0)
         kept = self.library.youtube_position(video) if history != 'page' else 0
         return max(position, kept), (video, kept if kept > position else 0)
 
@@ -282,8 +288,6 @@ class SourceMixin:
         if not resume:
             heading = self.journal.text(self.log_heading(source), 'YouTube video <hidden>')
             self.log_window.heading(heading)
-            if self.youtube_resume:
-                self.journal.event(f'── {heading} ──')
             self.frame_counts = {}          # mpv counts each file's dropped and late frames anew
         self._film_before_load()            # the last file's film filter, out of mpv's chain first
         self.backend.command("loadfile", source, "replace", -1, options)
