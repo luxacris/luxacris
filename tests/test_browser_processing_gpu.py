@@ -657,15 +657,14 @@ def test_playing_the_chosen_video_takes_processing_from_an_autoplaying_picture(b
           other.play()""")
         # The letterboxed element has the larger box but the smaller fitted picture.
         page.wait(f"{owner} === other && !other.paused")
-        for kind in ('mousePressed', 'mouseReleased'):
-            page.call('Input.dispatchMouseEvent', type=kind, x=10, y=8, button='left', clickCount=1)
+        page.click('#box button')
         page.wait(f"!v.paused && {owner} === v")
         page.evaluate("v.pause();other.pause();other.play()")
         page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
         assert page.evaluate(f'v.paused && !other.paused && {owner} === v')
         page.evaluate("""other.pause();other.style.width='360px';other.style.height='200px';
           document.body.insertAdjacentHTML('beforeend','<button id="second">Play next</button>');
-          second.onclick=()=>other.play();second.focus()""")
+          second.onclick=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>other.play()));second.focus()""")
         page.call('Input.dispatchKeyEvent', type='keyDown', key='Enter', code='Enter', windowsVirtualKeyCode=13,
                   text='\r')
         page.call('Input.dispatchKeyEvent', type='keyUp', key='Enter', code='Enter', windowsVirtualKeyCode=13)
@@ -673,8 +672,99 @@ def test_playing_the_chosen_video_takes_processing_from_an_autoplaying_picture(b
         page.evaluate("other.style.visibility='hidden';other.dispatchEvent(new Event('loadedmetadata'))")
         page.wait(f"{owner} === v")
         page.evaluate("other.style.visibility='visible';other.dispatchEvent(new Event('loadedmetadata'))")
-        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
-        assert page.evaluate(f'{owner} === v')
+        page.wait(f"{owner} === other")
+
+
+@pytest.mark.parametrize(('videos', 'directed'), [(1, False), (1, True), (2, False)])
+def test_play_from_a_page_control_updates_only_the_intended_picture(browser, videos, directed):
+    with open_page(browser, {'on': True, 'brightness': 12}, box='640x360') as page:
+        page.call('Emulation.setDeviceMetricsOverride', width=1400, height=800, deviceScaleFactor=1, mobile=False)
+        wait(page, lambda r: r['video'] and r['video']['frames'])
+        if videos == 1:
+            page.evaluate("v.pause();v.onplaying=()=>window.contentStarted=true;v.onclick=()=>v.play()")
+            page.click('#v')
+            page.wait('window.contentStarted === true')
+        page.evaluate(f"""document.body.insertAdjacentHTML('beforeend',
+          '<button id="details" style="position:fixed;left:0;top:710px">Product details</button>');
+          const previews=Array.from({{length:{videos}}},(_,i)=>{{
+            const preview=v.cloneNode();preview.id='preview'+i;preview.muted=true;
+            preview.style.cssText='position:absolute;left:800px;width:240px;height:135px;top:'+(i*150)+'px';
+            document.body.append(preview);return preview;
+          }});
+          details.onclick=()=>previews.forEach(preview=>preview.play())""")
+        page.wait('previews.every(preview=>preview.readyState>=2)')
+        if directed:
+            page.evaluate("details.textContent='Play preview';details.setAttribute('aria-controls','preview0')")
+        page.click('#details')
+        page.wait('previews.every(preview=>!preview.paused && preview.currentTime>0.15)')
+        page.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+        selected = 'previews[0]' if directed else 'v'
+        assert page.evaluate(f"{selected}.nextElementSibling?.className === 'luxacris-processing'")
+
+
+def test_a_larger_video_loaded_paused_can_process_its_first_presented_frame(browser):
+    with open_page(browser, {'on': True, 'double':'on', 'brightness':12}, box='960x300') as page:
+        page.call('Emulation.setDeviceMetricsOverride', width=1400, height=800, deviceScaleFactor=1, mobile=False)
+        wait(page, lambda r: r['video'] and r['video']['frames'])
+        page.evaluate("""window.nextVideo=v.cloneNode();nextVideo.muted=true;
+          nextVideo.style.cssText='position:absolute;left:0;top:320px;width:1000px;height:563px';
+          document.body.append(nextVideo)""")
+        page.wait('nextVideo.paused && nextVideo.readyState >= 2')
+        page.wait("""!box.querySelector('canvas') && (nextVideo.nextElementSibling?.style.visibility === 'visible'
+          || LuxAcrisProcessing.report().video?.stages.double === 'Waiting for the video…')""")
+        page.evaluate('nextVideo.play()')
+        page.wait("nextVideo.nextElementSibling?.style.visibility === 'visible'")
+        assert report(page)['video']['running'] == ['upscale', 'levels']
+
+
+def test_poster_can_create_the_chosen_video_after_the_click(browser):
+    with open_page(browser, {'on': True, 'brightness': 1}, box='960x540') as page:
+        wait(page, lambda r: r['video'] and r['video']['frames'])
+        page.evaluate("""document.body.insertAdjacentHTML('beforeend',
+          '<button id="poster" style="position:absolute;left:0;top:0">Play</button>');
+          poster.onclick=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+            const next=v.cloneNode();next.id='content';next.muted=true;
+            next.style.cssText='position:absolute;left:0;top:0;width:320px;height:180px';
+            poster.replaceWith(next);next.play();
+          }))""")
+        page.click('#poster')
+        page.wait("document.querySelector('.luxacris-processing')?.previousElementSibling?.id === 'content'")
+
+
+@pytest.mark.parametrize('position', ['same', 'elsewhere'])
+def test_playlist_replacement_takes_the_chosen_videos_place(browser, position):
+    with open_page(browser, {'on': True, 'brightness': 12}, box='320x180') as page:
+        page.call('Emulation.setDeviceMetricsOverride', width=1400, height=800, deviceScaleFactor=1, mobile=False)
+        wait(page, lambda r: r['video'] and r['video']['frames'])
+        owner = "document.querySelector('.luxacris-processing')?.previousElementSibling"
+        page.evaluate("""v.pause();v.onclick=()=>v.play();window.other=v.cloneNode();other.id='other';other.muted=true;
+          other.style.cssText='position:absolute;left:700px;top:0;width:640px;height:360px';
+          document.body.append(other);other.play()""")
+        page.wait(f"{owner} === other")
+        page.click('#v')
+        page.wait(f"{owner} === v && !v.paused")
+        page.wait('!navigator.userActivation.isActive', 12)
+        page.evaluate(f"""v.addEventListener('ended',()=>{{
+          window.nextVideo=v.cloneNode();nextVideo.id='next';nextVideo.muted=true;nextVideo.loop=true;
+          nextVideo.style.cssText='position:absolute;left:{0 if position == "same" else 350}px;top:0';
+          v.replaceWith(nextVideo);nextVideo.play();
+        }},{{once:true}});v.loop=false;v.currentTime=v.duration-0.1""")
+        next_owner = 'nextVideo' if position == 'same' else 'other'
+        page.wait(f"window.nextVideo?.currentTime>0.15 && {owner} === {next_owner}")
+
+
+def test_expired_player_input_leaves_a_later_browser_play_its_choice(browser):
+    with open_page(browser, {'on': True, 'brightness': 12}, box='640x360') as page:
+        wait(page, lambda r: r['video'] and r['video']['frames'])
+        page.evaluate("""window.other=v.cloneNode();other.muted=true;other.id='next';
+          other.style.cssText='position:absolute;top:0;left:0;width:160px;height:90px';
+          document.body.append(other)""")
+        page.wait('other.readyState>=2')
+        page.click('#v')
+        page.wait('!navigator.userActivation.isActive', 12)
+        page.evaluate("v.dispatchEvent(new Event('loadedmetadata'))")
+        page.call('Runtime.evaluate', expression='other.play()', userGesture=True, awaitPromise=True)
+        page.wait("other.nextElementSibling?.className==='luxacris-processing'")
 
 
 def test_browser_activated_play_selects_the_smaller_video_without_a_page_control(browser):

@@ -6391,20 +6391,24 @@ test('Rescale enlarges from the source and names Double when its timing exceeds 
   } finally { p.dom.window.close(); }
 });
 
-test('a newly playing video is checked on its first presented frame when its source is not ready', async () => {
-  for (const error of [null, 'InvalidStateError']) {
-    const p = processingPage({site:{on:false}, frameError:'InvalidStateError'});
-    try {
-      await flush();
-      Object.defineProperty(p.video, 'paused', {value:false});
-      await p.change({on:true,brightness:1});
-      assert.deepEqual([...p.report().video.running], []);
-      assert.notEqual(p.report().video.status, 'Off · protected video');
-      p.state.frameError = error;
-      await p.frame(0);
-      assert.deepEqual([...p.report().video.running], error ? [] : ['levels']);
-      assert.equal(p.report().video.status, error ? 'Off · protected video' : null);
-    } finally { p.dom.window.close(); }
+test('a video whose first frame is unreadable waits for presentation, including while paused', async () => {
+  for (const paused of [true, false]) {
+    for (const error of [null, 'InvalidStateError']) {
+      const p = processingPage({site:{on:false}, size:[640,360], rect:[640,360], frameError:'InvalidStateError'});
+      try {
+        await flush();
+        Object.defineProperty(p.video, 'paused', {value:paused, configurable:true});
+        await p.change({on:true,double:'on',brightness:1});
+        assert.deepEqual({...p.report().video.stages}, {double:'Waiting for the video…', levels:'Waiting for the video…'});
+        assert.deepEqual([...p.report().video.running], []);
+        Object.defineProperty(p.video, 'paused', {value:false});
+        await p.event('play');
+        p.state.frameError = error;
+        await p.frame(0);
+        assert.deepEqual([...p.report().video.running], error ? [] : ['levels']);
+        assert.equal(p.report().video.status, error ? 'Off · protected video' : null);
+      } finally { p.dom.window.close(); }
+    }
   }
 });
 

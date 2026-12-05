@@ -122,12 +122,20 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 The content script (`processing/content.js`) selects a video with at least 2304 square CSS pixels
 of picture visible. The browser supplies each video's current intersection with the viewport and
 the containers that clip it. The script counts the fitted picture inside that intersection and
-excludes hidden and fully transparent videos. A video the viewer starts from its controls
-keeps processing through pause and resume while its picture qualifies. Starting another video
-selects it. Otherwise the largest visible picture gets the session. At a tie on clipped picture
-edges the current video keeps it if one CSS pixel of movement can bring the areas to equality.
-Scrolling and resizing update the selection. If playback has started but its first frame cannot
-yet be read, the session checks again when the browser presents a frame. Cross-origin
+excludes hidden and fully transparent videos. The video the viewer starts keeps its choice through
+pause, hiding and scrolling away. While it is out of view, the largest qualifying picture gets
+processing. The chosen video gets it back when it returns. A playlist successor that starts at
+the same position in the same container inherits the choice after the previous video ends or is removed.
+
+A play directed at a video or its player selects it during the browser's user activation. A separate
+control, keyboard shortcut or poster may start a single video later in that activation. Such a start
+selects the video when the previous choice is vacant or paused. A playing choice keeps processing
+when an unrelated control opens a preview. With no visible choice, the largest visible picture wins.
+At a tie on clipped picture edges the current video keeps processing if one CSS pixel of movement can
+bring the areas to equality. Scrolling and resizing update the selection.
+
+A paused or playing video can report ready before its first frame is readable. Its rows then show
+“Waiting for the video…” until the browser presents a frame and the session can check it again. Cross-origin
 iframes get their own copy of the script (`allFrames`), which reads its own site's settings
 (`location.origin`); the popup selects its initial site as described in "The popup's site".
 A page back from the back/forward cache reads its site's settings and the gates again before it draws

@@ -286,7 +286,7 @@
       this.waiting = null;
       let frame;
       try { frame = new VideoFrame(v); } catch (error) {
-        if (error.name === 'InvalidStateError' && !presented && !v.paused && v.requestVideoFrameCallback) {
+        if (!presented && !v.mediaKeys && error.name !== 'SecurityError' && v.requestVideoFrameCallback) {
           this.waiting = 'frame';
           this.loop();
           return report();
@@ -579,7 +579,7 @@
         let state = chain.length ? 'On · ' + chain.join(' → ') : dir === 'same-size' ? (globalThis.visualViewport?.scale > 1 ? 'On · Browser scaling (pinch zoom)' : L.OFF[dir]) : 'On';
         if (notes.length) state += ' (' + notes.join('; ') + ')';
         if (this.building && Object.keys(names).some(s => this.verdicts[s]?.state === 'measuring')) state = 'Timing this GPU…';
-        stages.double = reason ? L.OFF[reason] : compare && chain.length ? 'Held while Compare original is on' : state;
+        stages.double = reason || this.waiting ? stages.double : compare && chain.length ? 'Held while Compare original is on' : state;
         delete stages.upscale;
         delete stages.downscale;
       }
@@ -591,26 +591,44 @@
     }
   }
 
-  let chosen = null, playbackIntent;
+  let choice = null, playbackIntent;
+  function playerAt(video) {
+    return {video, parent: video.parentElement, left: video.offsetLeft, top: video.offsetTop};
+  }
+  function samePlayer(player, video) {
+    return player && (player.video === video || ((!player.video.isConnected || player.video.ended) &&
+      video.parentElement === player.parent && video.offsetLeft === player.left && video.offsetTop === player.top));
+  }
   function playbackInput(event) {
     if (!settings.on || stopped || !event.isTrusted) return;
     for (const element of event.composedPath()) {
       if (element === document.body || !element.querySelectorAll) break;
-      if (element instanceof HTMLVideoElement) { playbackIntent = element; return; }
-      const videos = element.querySelectorAll('video');
-      if (videos.length === 1) { playbackIntent = videos[0]; return; }
+      const controlled = element.ariaControlsElements;
+      const player = controlled?.length === 1 ? controlled[0] : element;
+      if (player instanceof HTMLVideoElement) { playbackIntent = playerAt(player); return; }
+      const videos = player.querySelectorAll('video');
+      if (videos.length === 1) { playbackIntent = playerAt(videos[0]); return; }
       if (videos.length) break;
     }
-    // A separate control can start a video without sharing its container.
-    if (playbackIntent instanceof Set) return;
-    const playing = new Set([...document.querySelectorAll('video')].filter(video => !video.paused));
-    playbackIntent = playing;
-    requestAnimationFrame(() => {
-      if (playbackIntent !== playing) return;
-      const started = [...document.querySelectorAll('video')].filter(video => !video.paused && !playing.has(video));
-      playbackIntent = started.length === 1 ? started[0] : null;
-      if (playbackIntent) { chosen = playbackIntent; refresh(); }
-    });
+    playbackIntent = new Set([...document.querySelectorAll('video')].filter(video => !video.paused));
+  }
+  function viewerStarted(video) {
+    if (!navigator.userActivation?.isActive) return false;
+    if (playbackIntent?.video) return samePlayer(playbackIntent, video);
+    const previous = choice?.video;
+    if (previous?.isConnected && !previous.paused && !previous.ended) return false;
+    if (!playbackIntent) return true;
+    return ![...document.querySelectorAll('video')].some(other =>
+      other !== video && !other.paused && !playbackIntent.has(other));
+  }
+  function playbackStarted(event) {
+    const video = event.target;
+    if (settings.on && !stopped && event.isTrusted && video instanceof HTMLVideoElement) {
+      if (viewerStarted(video)) {
+        choice = playbackIntent = playerAt(video);
+      } else if (samePlayer(choice, video)) choice = playerAt(video);
+    }
+    refresh();
   }
   function mainVideo(entries) {
     let best = null, owner = null;
@@ -623,7 +641,10 @@
       const height = Math.max(0, Math.min(clip.bottom, y + h) - Math.max(clip.top, y));
       const area = width * height;
       if (area < 64 * 36) continue;
-      if (video === chosen) return video;
+      if (video === choice?.video) {
+        choice = playerAt(video);
+        return video;
+      }
       // Either clipped edge can move one CSS pixel across equal visible areas.
       const dx = width < w ? 1 : 0, dy = height < h ? 1 : 0;
       const candidate = {video, area, low: Math.max(0, width - dx) * Math.max(0, height - dy),
@@ -631,7 +652,6 @@
       if (!best || area > best.area) best = candidate;
       if (video === session?.video) owner = candidate;
     }
-    if (!chosen?.isConnected || entries.some(entry => entry.target === chosen)) chosen = null;
     return owner && owner.high >= best.low ? owner.video : best?.video;
   }
   let selection = null;
@@ -639,10 +659,11 @@
     if (stopped) return;
     if (orphaned()) return shutdown();
     if (!settings.on) return selectVideo(null);
+    if (choice && !choice.video.isConnected && !choice.parent?.isConnected) choice = null;
     if (!navigator.userActivation?.isActive) playbackIntent = undefined;
     if (selection) return;
     const videos = document.querySelectorAll('video');
-    if (!videos.length) return selectVideo(mainVideo([]));
+    if (!videos.length) return selectVideo(null);
     // Initial entries give all candidates' current intersections in the same layout snapshot.
     selection = new IntersectionObserver((entries, observer) => {
       observer.disconnect();
@@ -661,7 +682,7 @@
   function shutdown() {
     compare = false;
     stopped = true;
-    chosen = null;
+    choice = null;
     playbackIntent = undefined;
     selection?.disconnect();
     selection = null;
@@ -695,7 +716,7 @@
       settings = L.videoSettings(changes.sites.newValue, origin);
       if (JSON.stringify(settings) !== before) {
         if (!settings.on) {
-          compare = false; chosen = null; playbackIntent = undefined;
+          compare = false; choice = null; playbackIntent = undefined;
           session?.stop(); session = null; return report();
         }
         if (session) session.start(); else refresh();
@@ -744,14 +765,7 @@
   document.addEventListener('fullscreenchange', () => session?.schedule());
   for (const e of ['scroll', 'resize']) addEventListener(e, refresh, {capture: true, passive: true});
   for (const e of ['pointerdown', 'click', 'keydown']) addEventListener(e, playbackInput, true);
-  document.addEventListener('play', event => {
-    const video = event.target;
-    if (settings.on && !stopped && event.isTrusted && video instanceof HTMLVideoElement &&
-        navigator.userActivation?.isActive && (playbackIntent === undefined || playbackIntent === video)) {
-      chosen = playbackIntent = video;
-    }
-    refresh();
-  }, true);
+  document.addEventListener('play', playbackStarted, true);
   document.addEventListener('loadedmetadata', refresh, true);
   load().then(() => {
     refresh();
