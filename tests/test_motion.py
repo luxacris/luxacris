@@ -233,10 +233,14 @@ def youtube_player(tmp_path, monkeypatch):
     monkeypatch.setattr(MpvBackend, 'connected', property(lambda self: True))
     monkeypatch.setattr('luxacris.player_shaders.SHADER_CACHE', tmp_path / 'shaders')
     settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
+    settings.setValue('display/refresh_sync', 'audio')    # Motion takes the clock only while it needs it
     window = player.PlayerWindow(settings=settings)
+    from types import SimpleNamespace
+    window.attached_overlay = SimpleNamespace(mode='attached', visible=True, close=lambda: None)
     props = {}
     monkeypatch.setattr(window.backend, 'set', lambda key, value: props.__setitem__(key, value))
     monkeypatch.setattr(window.backend, 'command', lambda *args: None)
+    window.refresh_location_changed()    # tell the window the page now owns playback
     return window, props, settings
 
 

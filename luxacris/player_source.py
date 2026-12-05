@@ -127,9 +127,32 @@ class SourceMixin:
         self.source = ""
         self.position = 0.0
         self.duration = 0.0
-        self.paused = False
+        self.paused = False            # observed renderer state, including the TV's temporary pause
+        self._pause_request = None     # viewer choice while the renderer is held or acknowledging a request
         self.loaded = False
         self.loading = False
+
+    @property
+    def viewer_paused(self):
+        return self.paused if self._pause_request is None else self._pause_request
+
+    def set_playback_pause(self, paused, *, for_switch=False):
+        if for_switch:
+            self._pause_request = self.viewer_paused
+        else:
+            # mpv only reports a property change when the requested state differs.
+            self._pause_request = None if paused == self.paused else paused
+        self.backend.set('pause', paused)
+
+    def set_load_pause(self, paused):
+        """A new load takes its starting pause from its caller, including a renderer restart."""
+        self.cancel_switch_hold()
+        self.paused = self._pause_request = paused
+
+    def cancel_switch_hold(self):
+        refresh = self._refresh_feature()
+        if refresh is not None:
+            refresh.cancel_hold()
 
     def _init_source(self):
         """The source's state on a new window (PlayerWindow.__init__); the sign-in files a past session left
@@ -196,7 +219,7 @@ class SourceMixin:
                 if viewing is None:
                     position, viewing = self.youtube_resume.choose(source, position, 'window')
                 self.youtube_resume.video, self.youtube_resume.resumed = viewing
-        paused = self.paused if resume else start_paused
+        paused = self.viewer_paused if resume else start_paused
         if not resume:
             self.subtitle_preference = None
             self.external_subtitles.clear()
@@ -209,7 +232,7 @@ class SourceMixin:
         self.restore_subtitle = resume and self.subtitle_preference is not None
         self.source = source
         self.position = position
-        self.paused = paused
+        self.set_load_pause(paused)
         if not resume:
             self.duration = 0
         self.source_dialog.hide()

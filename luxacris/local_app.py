@@ -48,7 +48,6 @@ from . import diagnostics
 from .display_output import OVERLAY_PROPERTIES
 from .local_shell import OPEN_DIALOG
 from .local_ui import BLOCK_LIST, OVERFLOW_NAME, HomePage, LocalSettingsMenu, UpNextCard, delay_text
-from .player_motion import AUTO_SWITCH
 from .player_ui import KEY_TABLE, STYLE, icon_button, osd_literal
 from .subtitles import language, language_name
 
@@ -1814,10 +1813,6 @@ class LocalPlayerWindow(PlayerWindow):
             self.audio_extras.ensure_release_timer()
         self.settings_menu.refresh_status()
 
-    def video_sync_choice(self):
-        """Sync to the display (local_refresh): the viewer's video-sync."""
-        return next((f.sync for f in self.features if isinstance(f, local_refresh.RefreshRateFeature)), "audio")
-
     def _start_clock_wait(self):
         if can_bitstream(self.audio) and self.video_sync_choice() == "display-resample":
             self._clock_start.start()
@@ -1854,10 +1849,6 @@ class LocalPlayerWindow(PlayerWindow):
         refresh = self._refresh_feature()
         return bool(self.loaded and refresh and refresh.sync == "display-resample" and self.clock_said_off())
 
-    def refresh_rate_now(self):
-        """The refresh rate matched to the video, None when not switched (local_refresh)."""
-        return next((f.rate_now() for f in self.features if isinstance(f, local_refresh.RefreshRateFeature)), None)
-
     def input_container(self):
         """Blu-ray, DVD, the file's extension, or a stream's HLS / DASH (else Stream), for the Input line."""
         media = self.media
@@ -1865,23 +1856,6 @@ class LocalPlayerWindow(PlayerWindow):
             Path(self.local_path).suffix.lstrip(".").upper() if self.local_path else
             STREAM_FORMATS.get(self.file_format, "Stream") + (" · live" if local_addresses.is_live(self) else "")
             if self.stream_url else "")
-
-    def _screen_changed(self, _screen=None):
-        super()._screen_changed(_screen)
-        for feature in self.features:
-            feature.screen_changed()
-
-    def display_message(self):
-        super().display_message()
-        if not self._closing:
-            for feature in getattr(self, "features", ()):     # also while the window is built
-                feature.display_noticed()
-
-    def _display_settled(self):
-        super()._display_settled()
-        if not self._closing:
-            for feature in self.features:
-                feature.display_settled()
 
     def hdr_switched(self, device, on):
         """Windows took the player's request to turn HDR on or off on `device` (local_hdr): a refresh rate switched
@@ -1902,44 +1876,11 @@ class LocalPlayerWindow(PlayerWindow):
         film = local_film.feature_of(self)
         if film is not None:
             film.watch()               # a Post-processing or Rescale choice may have changed (local_film)
-        result = super().apply_picture(*args)
-        refresh = self._refresh_feature()
-        if refresh is not None:
-            wish = (self._motion_level(), self.motion_auto, self.compare.isChecked(), self.motion_failed,
-                    self.motion_cap(), self.motion_off, self.motion_slow, self.motion_fit)
-            if wish != getattr(self, "_motion_wish_sent", None):
-                # Motion's mode, Auto, its cap, Compare, or Motion off or slower here: the display follows (never the
-                # speed)
-                self._motion_wish_sent = wish
-                refresh.motion_changed()
-        return result
+        return super().apply_picture(*args)
 
     def _refresh_feature(self):
         return next((f for f in getattr(self, "features", ()) if isinstance(f, local_refresh.RefreshRateFeature)),
                     None)
-
-    def motion_display_note(self):
-        refresh = self._refresh_feature()
-        return refresh.motion_note(self._motion_level()) if refresh is not None else ""
-
-    def motion_default(self):
-        """What Motion's Auto gives on this display for this video (local_refresh's motion_default); None while
-        that is not known (before the features are made, too)."""
-        refresh = self._refresh_feature()
-        return refresh.motion_default() if refresh is not None else None
-
-    def motion_default_line(self):
-        refresh = self._refresh_feature()
-        if not self.motion_auto or refresh is None:
-            return ""
-        return f"{refresh.motion_default_line()} {AUTO_SWITCH}"
-
-    def motion_auto_rule(self):
-        return local_refresh.AUTO_RULE
-
-    def motion_tip(self):
-        from .player_ui import MOTION_TIP
-        return f"{MOTION_TIP} {local_refresh.AUTO_TIP}"
 
     def _motion_prepared(self):
         """Whether the preparation counts Motion as on (gpu_prepare.Context.motion: its programs prepared before the
@@ -1951,19 +1892,6 @@ class LocalPlayerWindow(PlayerWindow):
         refresh = self._refresh_feature()
         return refresh is not None and any(refresh.auto_answer(clip.fps, self.speed.value()).level == "even"
                                            for clip in prepare_screen.CALIBRATIONS)
-
-    def motion_matched_hold(self):
-        """Whether Match the display to the video holds the display at the video's mode, with Every frame at
-        faster speeds on (local_refresh.holds_video_rate)."""
-        refresh = self._refresh_feature()
-        return refresh is not None and refresh.holds_video_rate()
-
-    def motion_display_hz(self):
-        """In full screen, the rate Partial and Smooth switch the display to (local_refresh), else the
-        display's own."""
-        refresh = self._refresh_feature()
-        target = refresh.motion_target_hz() if refresh is not None else None
-        return target or super().motion_display_hz()
 
     def preset_working(self):
         """The preset in effect's working state: while a video plays, what it started from (local_film's defaults:
@@ -2371,7 +2299,7 @@ class LocalPlayerWindow(PlayerWindow):
         if paused:
             self.request_pause()
         elif not self.unpause_waiting and not (self.paused and self._unpause_deferred()):
-            self.backend.set("pause", False)
+            self.set_playback_pause(False)
 
     def request_pause(self):
         """Every pause path: features first drop what they planned
@@ -2381,13 +2309,13 @@ class LocalPlayerWindow(PlayerWindow):
         self.unpause_waiting = False
         for feature in self.features:
             feature.before_pause()
-        self.backend.set("pause", True)
+        self.set_playback_pause(True)
 
     def unpause(self):
         """Unpause without asking the features (one finishing a deferred unpause)."""
         self.unpause_waiting = False
         if self.loaded:
-            self.backend.set("pause", False)
+            self.set_playback_pause(False)
 
     def _unpause_deferred(self):
         """True when a feature takes this unpause over (Feature.before_unpause);

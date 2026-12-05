@@ -215,8 +215,12 @@ class DisplayMixin:
         return self.display.setup
 
     def set_display_setup(self, osd=True, **changes):
-        """An HDR output setting changed (either player's gear menu, the browser's in-page
+        """A display setting changed (either player's gear menu, the browser's in-page
         menu): saved, sent to mpv live, and said on the OSD (``osd``)."""
+        if "sync" in changes:
+            self._refresh_feature().set_sync("display-resample" if changes.pop("sync") else "audio")
+            if not changes:
+                return
         if "peak" in changes:
             peak = changes["peak"]
             peak = int(peak) if isinstance(peak, (int, float)) and not isinstance(peak, bool) else 0

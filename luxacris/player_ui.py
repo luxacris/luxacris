@@ -1331,6 +1331,12 @@ def menu_pages(p):
              'sub_delay': {'title': PAGE_TITLES['sub_delay'], 'parent': 'subtitles',
                            'value': delay_text(p.subtitle_delay()), 'rows': subtitle_delay_rows(p)},
              **display_menu.display_menu(p)}
+    if p.browser_refresh is not None and p._match_feature() is None:
+        from .local_refresh import MATCH_TITLE, PAGE_RATE
+        rows = pages['motion']['rows']
+        rows.append({'kind': 'section', 'text': 'Refresh rate'})
+        rows.append({'kind': 'toggle', 'title': MATCH_TITLE, **PAGE_RATE.row()})
+        rows.append(p.browser_refresh.sync_row())
     return {page: compact_page(model) for page, model in pages.items()}
 
 
@@ -1388,6 +1394,9 @@ class SettingsMenu(QWidget):
     def __init__(self, player):
         super().__init__(player, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.player = player
+        if player.browser_refresh is not None:
+            self.TITLES = {**self.TITLES, 'video': 'Video', **player.browser_refresh.PAGES}
+            self.PARENTS = {**self.PARENTS, **player.browser_refresh.PARENTS}
         # A click on the gear while the menu is open closes the popup; replaying
         # that press would reach the gear and open the menu again. This does not
         # cover the gear itself: it is in another window (Controls), and Qt
@@ -1766,6 +1775,7 @@ class SettingsMenu(QWidget):
         return [('Subtitles/CC', p.subtitles.currentText(), 'closed-caption-outline', 'subtitles'),
                 ('Playback speed', 'Normal' if p.speed.value() == 1 else f'{p.speed.value():g}×', 'play-speed', 'speed'),
                 ('Quality', p.quality.currentText() if quality else f'Auto · {playing}p' if playing else 'Auto', 'tune', 'quality'),
+                ('Video', p.browser_refresh.menu_value(), 'video-outline', 'video'),
                 display_menu.main_row(p),
                 ('Post-processing', p.picture_summary(), 'auto-fix', 'post')]
 
@@ -1844,6 +1854,11 @@ class SettingsMenu(QWidget):
                 self.subtitle_delay_row()
         elif page == 'sub_delay':
             self.fill_sub_delay()
+        elif page == 'video':
+            for _, row in p.browser_refresh.main_rows():
+                self.main_row(*row)
+        elif page == 'refresh':
+            p.browser_refresh.fill(self, page)
         elif page == 'quality':
             # Only the source's own resolutions: this is the stream (input), not the output size.
             playing = p.playing_height()
@@ -2035,6 +2050,12 @@ class SettingsMenu(QWidget):
 
     def picture_view(self, page):
         """What `page` shows of what runs (None for a page that shows none of it)."""
+        refresh = self.player.browser_refresh
+        if refresh is not None:
+            if page == 'video':
+                return refresh.row_value(), refresh.sync
+            if page == 'refresh':
+                return refresh.status_line(), refresh.sync_value(), refresh.policy, refresh.every_frame, refresh.hold
         if page == 'main' and not hasattr(self, 'live_values'):
             return tuple(value for _, value, _, _ in self.main_rows())
         if page in DISPLAY_PAGES:

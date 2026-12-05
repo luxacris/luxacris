@@ -342,9 +342,9 @@ class InfoMixin:
         return Path(source).suffix.lstrip(".").upper() if source and "://" not in source else ""
 
     def refresh_rate_now(self):
-        """The refresh rate matched to the video ('23.976 Hz'), None when not switched (the
-        Local Player's refresh-rate matching)."""
-        return None
+        """The display rate held by Match or Motion, if any."""
+        refresh = self._refresh_feature()
+        return refresh.rate_now() if refresh is not None else None
 
     def audio_line(self):
         """'English · Opus 2.0 · 48 kHz' of the playing audio stream ('none' without one)."""

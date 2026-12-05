@@ -206,7 +206,7 @@ class BrowserBridge(QObject):
         """Current playback and settings, including the requested timeline while a video opens."""
         w = self.window
         state = {"ok": True, "protocol": PROTOCOL, "video": self._source_video(), "loaded": w.loaded, "loading": w.loading or bool(self.pending_open),
-                "position": w.position, "duration": w.duration, "paused": w.paused,
+                "position": w.position, "duration": w.duration, "paused": w.viewer_paused,
                 "speed": w.speed.value(), "error": self.last_error or self.overlay.error,
                 "mode": self.overlay.mode, "overlayVisible": self.overlay.visible,
                 "picture": w.picture_state(), "pictureSummary": w.picture_summary(),
@@ -232,7 +232,7 @@ class BrowserBridge(QObject):
             # mpv emits old/empty time-pos values while replacing a stream.
             # A return during extraction must use the requested new timeline.
             state.update(video=self.opening["video"], position=self.opening["position"],
-                         duration=0, paused=self.opening["paused"], speed=self.opening["speed"])
+                         duration=0, speed=self.opening["speed"])
         if self.overlay.recovery_paused is not None:
             state['paused'] = self.overlay.recovery_paused
         state["buffering"] = self.buffering and not state["loading"]
@@ -330,6 +330,7 @@ class BrowserBridge(QObject):
                 if self.window.stopped_after_loss:
                     raise ValueError(self.window.stopped_message())
                 raise ValueError(self.last_error or "The video renderer is not running. Restart the desktop player.")
+            self.window.cancel_switch_hold()     # a new load owns its own pause
             self.window.account_language = message['language']
             if message['mode'] == 'attached':
                 self.overlay.attach()
@@ -357,7 +358,7 @@ class BrowserBridge(QObject):
                 self.window.source = message["url"]
                 self.window.position = message["position"]
                 self.window.duration = 0
-                self.window.paused = message["paused"]
+                self.window.set_load_pause(message["paused"])
                 self.window.speed.setValue(message["speed"])
             else:
                 self._open(message)
@@ -411,7 +412,10 @@ class BrowserBridge(QObject):
                     reply[setting] = state[setting]
                 return reply
             if action == "pause":
-                self.window.backend.set("pause", message["value"])
+                if message["value"]:
+                    self.window.request_pause()
+                else:
+                    self.window.unpause()
             elif action == "seek":
                 self.window.seek_to(message["value"])
                 self.seeking = (message["value"], time.monotonic(), False)

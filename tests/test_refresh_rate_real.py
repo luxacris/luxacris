@@ -125,7 +125,8 @@ def test_a_rate_changed_by_another_program_reaches_mpv(tmp_path, monkeypatch):
 
 
 @pytest.mark.integration
-def test_launcher_restores_a_switch_left_by_a_dead_core(tmp_path):
+@pytest.mark.parametrize('name, defines', [('LuxAcris.exe', ('LOCAL_PLAYER',)), ('LuxAcris-Browser.exe', ())])
+def test_launcher_restores_a_switch_left_by_a_dead_core(tmp_path, name, defines):
     from scripts import build_native_host
     from test_launcher_scripts import recorder
     # conftest points LUXACRIS_DISPLAY_MARKER (read by the launcher too) at a temp file.
@@ -136,8 +137,8 @@ def test_launcher_restores_a_switch_left_by_a_dead_core(tmp_path):
     original = api.current(device)
     fps, mode = other_rate(api, device)
     root = tmp_path / 'app'
-    launcher = build_native_host.build(root / 'LuxAcris.exe', Path(__file__).parents[1] / 'scripts/app_launcher.cs',
-                                       defines=('LOCAL_PLAYER',))
+    launcher = build_native_host.build(root / name, Path(__file__).parents[1] / 'scripts/app_launcher.cs',
+                                       defines=defines)
     recorder(tmp_path, root / 'luxacris-core.exe')                # a core that exits at once (exit code 0)
     dead = subprocess.Popen(['cmd', '/c', 'exit'], creationflags=subprocess.CREATE_NO_WINDOW)
     dead.wait(10)
@@ -150,3 +151,38 @@ def test_launcher_restores_a_switch_left_by_a_dead_core(tmp_path):
         if api.current(device).hz != original.hz:
             api.restore(device)
         clear_marker(marker)
+
+
+@pytest.mark.integration
+def test_youtube_window_switches_and_restores_once(tmp_path, monkeypatch):
+    """One muted 24 fps gradient in the YouTube window, fullscreen only until the mode is read back."""
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    from luxacris.app import PlayerWindow
+    from test_player import make_clip, wait_until
+    api = ModeApi()
+    monkeypatch.setattr(local_refresh, 'SYSTEM', api)
+    app = QApplication.instance() or QApplication([])
+    clip = tmp_path / 'gradient.y4m'
+    make_clip(clip)
+    settings = QSettings(str(tmp_path / 'window.ini'), QSettings.Format.IniFormat)
+    settings.setValue('display/refresh_match', 'same')
+    settings.setValue('display/refresh_hold', 0)
+    window = PlayerWindow(str(clip), settings=settings)
+    window.show()
+    device = api.device_for_window(int(window.winId()))
+    original = api.current(device)
+    try:
+        mode = choose_mode(24, api.modes(device), original, 'same')
+        if not mode or mode.hz == original.hz:
+            pytest.skip('no different matching mode for the 24 fps clip')
+        wait_until(app, lambda: window.browser_refresh.fps_known)
+        window.toggle_fullscreen()
+        wait_until(app, lambda: window.isFullScreen() and api.current(device).hz == mode.hz, timeout=3)
+        assert window.browser_refresh.switched.device == device
+        window.exit_fullscreen()
+        wait_until(app, lambda: api.current(device) == original and not local_refresh.MARKER.exists(), timeout=3)
+    finally:
+        window.close()
+        if api.current(device) != original:
+            api.restore(device)

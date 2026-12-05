@@ -889,7 +889,9 @@ def player(tmp_path, monkeypatch):
     from luxacris.backend import MpvBackend
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(MpvBackend, 'start', lambda *_: None)
-    window = PlayerWindow(settings=QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat))
+    settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
+    settings.setValue('display/refresh_sync', 'audio')    # the video rate sets the frame budget
+    window = PlayerWindow(settings=settings)
     props, notes = {}, []
     monkeypatch.setattr(window.backend, 'set', lambda key, value: props.__setitem__(key, value))
     monkeypatch.setattr(window.backend, 'command', lambda *args: None)

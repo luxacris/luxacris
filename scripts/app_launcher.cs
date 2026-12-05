@@ -709,8 +709,8 @@ internal static class AppLauncher {
                 var errors = Tail(child.StandardError.BaseStream, 256 * 1024);
                 var output = child.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
                 child.WaitForExit();
-#if LOCAL_PLAYER
                 RestoreDisplayMode(core);
+#if LOCAL_PLAYER
                 RestoreHdr(core);
 #endif
                 string detail = errors.GetAwaiter().GetResult();

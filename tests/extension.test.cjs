@@ -2539,8 +2539,8 @@ test('every Post-processing page renders exactly the rows the player sends',asyn
     }
     assert.equal(d.querySelector('.luxacris-menu .luxacris-row .luxacris-name').textContent,entry.title);
     assert.deepEqual(shown(d),entry.rows.map(modelRow),id);
-    for(const r of entry.rows.filter(r=>r.kind==='choice'))
-      assert.equal(rowNamed(d,r.title).disabled,r.enabled===false,`${id}: ${r.title} can be chosen`);
+    for(const r of entry.rows.filter(r=>r.kind==='choice' || r.kind==='toggle'))
+      assert.equal((rowNamed(d,r.title).querySelector('.luxacris-toggle-row') || rowNamed(d,r.title)).disabled,r.enabled===false,`${id}: ${r.title} can be chosen`);
     for(const r of entry.rows.filter(r=>r.tip)) {
       const el=rowNamed(d,r.title);
       assert.equal((el.querySelector('.luxacris-toggle-row') || el).title,r.tip,`${id}: ${r.title} tooltip`);
@@ -2555,6 +2555,16 @@ test('every Post-processing page renders exactly the rows the player sends',asyn
       assert.notEqual(d.querySelector('.luxacris-menu .luxacris-name').textContent,at,'Back leaves the page');
     }
   }
+  p.dom.window.close();
+});
+
+test('the page clock switch sends the display setting and Match explains the playback location',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();
+  const match=rowNamed(d,'Match the display to the video').querySelector('button');
+  assert.ok(match.disabled && match.title.includes('Playback location → Detached window'));
+  rowNamed(d,'Sync video to the display').querySelector('button').click();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='display').value)),{sync:false});
   p.dom.window.close();
 });
 

@@ -204,7 +204,8 @@ def test_hidden_player_receives_only_its_session_settings(tmp_path, monkeypatch,
         folder = Path(env['LUXACRIS_TEST_SETTINGS_DIR'])
         assert folder.parent == tmp_path
         player = folder / 'BrowserPlayer.ini'
-        assert player.read_text().splitlines() == ['[General]', 'volume=0']
+        assert player.read_text().splitlines() == [
+            '[General]', 'volume=0', '', '[display]', 'refresh_match=off', 'hdr_switch=off']
         assert (folder / 'Maintenance.ini').read_text().splitlines() == [
             '[General]', 'updateMpv=false', 'updateExtractor=false', 'checkReleases=false']
         if player_writes:

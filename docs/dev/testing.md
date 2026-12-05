@@ -484,10 +484,11 @@ presets and Your shaders settings. So every such script isolates itself first wi
 
 ### The display switches
 
-The local player ships with Match the display to the video and Turn on Windows HDR for HDR video on
+Both players ship with Match the display to the video on in their own windows. The local player also ships with Turn on Windows HDR for HDR video on
 (`local_refresh.MATCH_DEFAULT`, `local_hdr.DEFAULT`): with nothing saved, a video in full screen changes the
-display's mode and an HDR video turns Windows HDR on. Both players ship with Motion on Auto (`config.DEFAULT_MOTION`). On YouTube it follows the cadence
-at the current display rate. The Local Player also checks which display modes fit the video.
+display's mode and an HDR video turns Windows HDR on. Both players ship with Motion on Auto (`config.DEFAULT_MOTION`). In the YouTube page Auto follows the current display rate. Both players' own windows check which modes fit the video.
+The off-screen YouTube window and bridge tests use recorded display modes. The separate opt-in
+`test_youtube_window_switches_and_restores_once` uses a muted 24 fps gradient and reads back the real mode before and after fullscreen.
 Tests and probes start with Motion and the two display switches off:
 
 - `tests/conftest.py` (`keep_local_features_contained`) sets the three defaults so for every test, besides

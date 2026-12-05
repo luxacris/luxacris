@@ -88,7 +88,8 @@ def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, e
     _, bundle = browser_build
     if bundle is not None:
         env.pop('LUXACRIS_MPV', None)     # exercise this bundle's own mpv
-    (settings / 'BrowserPlayer.ini').write_text('[General]\nvolume=0\n', encoding='utf-8')
+    (settings / 'BrowserPlayer.ini').write_text(
+        '[General]\nvolume=0\n\n[display]\nrefresh_match=off\nhdr_switch=off\n', encoding='utf-8')
     (settings / 'Maintenance.ini').write_text(
         '[General]\nupdateMpv=false\nupdateExtractor=false\ncheckReleases=false\n', encoding='utf-8')
     manifest = player_copy(root / 'app', browser_name, bundle)
@@ -99,4 +100,5 @@ def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, e
     if code == 77:
         pytest.skip(output.strip())
     assert code == 0, output
-    assert set(ini_store(settings / 'BrowserPlayer.ini').allKeys()) - {'volume'}, 'Player did not write BrowserPlayer.ini'
+    seeded = {'volume', 'display/refresh_match', 'display/hdr_switch'}
+    assert set(ini_store(settings / 'BrowserPlayer.ini').allKeys()) - seeded, 'Player did not write BrowserPlayer.ini'
