@@ -53,8 +53,8 @@ NO_RELEASE = 'no release is published yet'
 
 
 def _store():
-    from PySide6.QtCore import QSettings
-    return QSettings(*app_ids.MAINTENANCE_SCOPE)
+    from .settings_check import open_store
+    return open_store(app_ids.MAINTENANCE_SCOPE)
 
 
 def enabled():

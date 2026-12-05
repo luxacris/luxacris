@@ -79,21 +79,22 @@ record says which it was (`release.json`, `signed`).
    each under `scripts/fgwatch.py` (0 foreground changes) and `scripts/locked_run.py --class gate`, as
    [INSTALLER.md: Validate a build](../../INSTALLER.md#validate-a-build) shows:
    - install `LuxAcris-Setup-<v>-x64.exe`, then run `--package-check` on the installed copy;
-   - `python scripts/check_installer.py dist/LuxAcris-Setup-<v>-x64.exe --with-openwith`. Its `--online`
-     probe starts the installed browser player on screen, with sound, and plays a YouTube video: on a PC
-     in use, leave it out; the person at the PC runs it when they want it;
+   - run `python scripts/check_installer.py dist/LuxAcris-Setup-<v>-x64.exe --with-openwith` for the installer checks.
    - from the checkout, set `$env:LUXACRIS_EXTENSION_ZIP = 'dist/release/<v>/LuxAcris-Extension-<v>.zip'`
-     and run both commands in [Browser acceptance check](testing.md#browser-acceptance-check). In headless Chrome
-     and Edge they check local pages and a signed-out YouTube hand-off to a private copy of the checkout player.
+     and `$env:LUXACRIS_PLAYER_BUNDLE = 'dist/bundle/LuxAcris'` from the build being released. Run
+     `tests/test_extension_pages.py` and `tests/test_extension_youtube.py` with the commands and switches in
+     [Browser acceptance check](testing.md#browser-acceptance-check). Chrome and Edge use private profiles
+     to check the release extension and a signed-out hand-off to the copied frozen player and back.
      The person's browser profile, native connection and player settings stay in place. Check both browsers'
-     results and the zero foreground count. Record a skipped browser or unavailable video as unverified.
+     results and the zero foreground count. In both `pages.txt` and `player.txt`, check that the
+     `Browser check inputs` line names the release zip and the commit being released. A checkout
+     result covers development only. Record a skipped browser or unavailable video as unverified.
      Create `dist/release/<v>/validation/browser/` first. In Windows PowerShell, set
      `$env:PYTHONIOENCODING = 'utf-8'` and `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)`.
      Append `2>&1 | ForEach-Object { $_.ToString() } | Set-Content -Encoding UTF8 dist/release/<v>/validation/browser/pages.txt`
      to the local command and use `player.txt` for the online command. Check `$LASTEXITCODE` and read each log.
    - by hand on the release PC, follow the zip's README.txt in Developer mode (Load unpacked), read the
-     embedded site's permission prompt and try Allow and Deny. Hand a YouTube video to the installed
-     player and switch back to the page. Check the picture's placement in the page, the visible picture
+     embedded site's permission prompt and try Allow and Deny. Check the picture's placement in the page, the visible picture
      and sound on the real display.
      Signed in to YouTube, turn on **Browser sign-in** in the extension's popup, then at once **Use my browser
      sign-in** in the playing video's Quality menu (it turns on); then turn **Browser sign-in** off again in

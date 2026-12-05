@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
 """Ownership of the installed-extension check's temporary browser and native connection."""
+from contextlib import nullcontext
 import json
 import os
 import shutil
@@ -13,7 +14,7 @@ import pytest
 
 import browser_extension as be
 from scripts import register_browser
-from test_extension_youtube import private_scopes
+import test_extension_youtube as yt
 
 pytestmark = pytest.mark.skipif(os.name != 'nt', reason='the Chromium extension checks use Windows DevTools pipes')
 
@@ -83,28 +84,138 @@ with be.session_folder(Path(sys.argv[1])) as root:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, branch)
 
 
-def test_missing_extension_zip_names_the_switch_and_path(tmp_path, monkeypatch):
+@pytest.mark.parametrize('missing', ['LUXACRIS_PLAYER_BUNDLE', 'LUXACRIS_EXTENSION_ZIP'])
+def test_release_inputs_are_a_pair(tmp_path, monkeypatch, pytestconfig, missing):
+    for name in ('LUXACRIS_EXTENSION_ZIP', 'LUXACRIS_PLAYER_BUNDLE'):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.delenv(missing)
+    with pytest.raises(pytest.fail.Exception, match=missing):
+        be.browser_build.__wrapped__(pytestconfig)
+
+
+def test_missing_extension_zip_names_the_switch_and_path(tmp_path, monkeypatch, pytestconfig):
     missing = tmp_path / f'LuxAcris-Extension-{be.version()}.zip'
     monkeypatch.setenv('LUXACRIS_EXTENSION_ZIP', str(missing))
+    monkeypatch.setenv('LUXACRIS_PLAYER_BUNDLE', str(tmp_path))
     with pytest.raises(AssertionError) as failed:
-        be.extension.__wrapped__(tmp_path)
+        be.browser_build.__wrapped__(pytestconfig)
     assert f'LUXACRIS_EXTENSION_ZIP={missing}' in str(failed.value)
 
 
-def test_player_scopes_use_only_files_in_the_copy(tmp_path):
+def test_private_stores_share_the_startup_folder_and_keep_distinct_values(tmp_path, monkeypatch):
     import runpy
-    from luxacris import app_ids
-    from PySide6.QtCore import QSettings
-    dest = tmp_path / 'app'
-    folder = dest / 'luxacris'
-    folder.mkdir(parents=True)
-    scopes = folder / 'app_ids.py'
-    shutil.copyfile(app_ids.__file__, scopes)
-    private_scopes(dest)
-    copied = runpy.run_path(str(scopes))
-    for key, scope in vars(app_ids).items():
-        if key.endswith('_SCOPE'):
-            assert copied[key] == (str(tmp_path / (scope[1] + '.ini')), QSettings.Format.IniFormat)
+    from luxacris import app_ids, preset_player, settings_check, user_shader_player
+    from PySide6 import QtCore
+    folder = tmp_path / 'settings'
+    folder.mkdir()
+    monkeypatch.setenv('LUXACRIS_TEST_SETTINGS_DIR', str(folder))
+    owner = runpy.run_path(settings_check.__file__)['open_store']
+    monkeypatch.setenv('LUXACRIS_TEST_SETTINGS_DIR', str(tmp_path / 'other'))
+    # A regression cannot open the viewer's native settings during the check.
+    monkeypatch.setattr(QtCore, 'QSettings', lambda *args: pytest.fail(f'native settings: {args}'))
+    stores = [(app_ids.BROWSER_SCOPE, None), (app_ids.LOCAL_SCOPE, None), (app_ids.MAINTENANCE_SCOPE, None),
+              (app_ids.PRESETS_SCOPE, preset_player.SHARED_INI), (app_ids.YOUR_SHADERS_SCOPE, user_shader_player.SHARED_INI)]
+    for scope, sibling in stores:
+        store = owner(scope, sibling=sibling)
+        assert Path(store.fileName()) == folder / (sibling or (scope[1] + '.ini'))
+        store.setValue('saved', scope[1])
+        store.sync()
+    for scope, sibling in stores:
+        assert owner(scope, sibling=sibling).value('saved') == scope[1]
+
+
+def test_normal_stores_use_the_existing_native_scopes(monkeypatch):
+    import runpy
+    from luxacris import app_ids, settings_check
+    from PySide6 import QtCore
+    monkeypatch.delenv('LUXACRIS_TEST_SETTINGS_DIR', raising=False)
+    owner = runpy.run_path(settings_check.__file__)['open_store']
+    monkeypatch.setattr(QtCore, 'QSettings', lambda *args: args)
+    for scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE, app_ids.PRESETS_SCOPE,
+                  app_ids.YOUR_SHADERS_SCOPE, app_ids.MAINTENANCE_SCOPE):
+        assert owner(scope) == scope
+
+
+@pytest.mark.parametrize('bad', ['relative', 'blocked', 'missing'])
+def test_unusable_private_settings_stop_with_the_path(tmp_path, monkeypatch, bad):
+    import runpy
+    from luxacris import settings_check
+    folder = tmp_path / 'settings'
+    if bad == 'blocked':
+        folder.write_bytes(b'')
+    value = '.' if bad == 'relative' else str(folder)
+    monkeypatch.setenv('LUXACRIS_TEST_SETTINGS_DIR', value)
+    with pytest.raises((ValueError, OSError), match='LUXACRIS_TEST_SETTINGS_DIR') as error:
+        runpy.run_path(settings_check.__file__)
+    assert value in str(error.value)
+
+
+@pytest.mark.parametrize('commit, fingerprint, reason', [
+    ('previous', 'current inputs', 'Bundle commit previous, checkout commit current'),
+    ('current', 'older inputs', 'The frozen core differs from the checkout'),
+    ('current', 'current inputs', None),
+    (None, None, None),
+])
+def test_browser_build_identifies_the_selected_inputs(tmp_path, monkeypatch, pytestconfig, commit, fingerprint, reason):
+    from unittest.mock import patch
+    monkeypatch.syspath_prepend(str(be.hb.ROOT / 'scripts'))
+    import build_installer
+    monkeypatch.setattr(build_installer, 'core_inputs', lambda: 'current inputs')
+    monkeypatch.setattr(be.subprocess, 'check_output', lambda *args, **kw: 'current\n')
+    archive = tmp_path / f'LuxAcris-Extension-{be.version()}.zip'
+    if commit is None:
+        monkeypatch.delenv('LUXACRIS_EXTENSION_ZIP', raising=False)
+        monkeypatch.delenv('LUXACRIS_PLAYER_BUNDLE', raising=False)
+        expected = (None, None)
+        label = 'checkout extension and player'
+    else:
+        archive.touch()
+        monkeypatch.setenv('LUXACRIS_EXTENSION_ZIP', str(archive))
+        monkeypatch.setenv('LUXACRIS_PLAYER_BUNDLE', str(tmp_path))
+        info = {'source_commit': commit, 'frozen_core': {'version': be.version(), 'core_inputs': fingerprint}}
+        (tmp_path / 'build-info.json').write_text(json.dumps(info))
+        expected = (archive, tmp_path)
+        label = f'{archive.name}, frozen player from {commit}'
+    if reason:
+        with pytest.raises(pytest.fail.Exception, match=reason) as failure:
+            be.browser_build.__wrapped__(pytestconfig)
+        assert f'Bundle commit {commit}, checkout commit current' in str(failure.value)
+        assert 'scripts/build_release.py' in str(failure.value)
+    else:
+        with patch.object(pytestconfig.pluginmanager, 'getplugin') as reporter:
+            assert be.browser_build.__wrapped__(pytestconfig) == expected
+        reporter.return_value.write_line.assert_called_once_with(f'Browser check inputs: {label}')
+
+
+@pytest.mark.parametrize('packaged, player_writes', [(False, True), (True, True), (True, False)])
+def test_hidden_player_receives_only_its_session_settings(tmp_path, monkeypatch, packaged, player_writes):
+    from types import SimpleNamespace
+    bundle = tmp_path / 'bundle' if packaged else None
+    monkeypatch.setenv('LUXACRIS_MPV', 'checkout-mpv')
+    monkeypatch.setattr(yt.ytdlp, 'resolve', lambda *a, **kw: SimpleNamespace(path='extractor'))
+    monkeypatch.setattr(yt.ytdlp, 'deno', lambda **kw: SimpleNamespace(path='runtime'))
+    copied = []
+    def copy(dest, browser, source):
+        copied.append((dest, browser, source))
+        return dest / 'manifest'
+    monkeypatch.setattr(yt, 'player_copy', copy)
+    monkeypatch.setattr(yt, 'register_copy', lambda *args: None)
+    def launch(argv, *, env, cwd, timeout):
+        folder = Path(env['LUXACRIS_TEST_SETTINGS_DIR'])
+        assert folder.parent == tmp_path
+        player = folder / 'BrowserPlayer.ini'
+        assert player.read_text().splitlines() == ['[General]', 'volume=0']
+        assert (folder / 'Maintenance.ini').read_text().splitlines() == [
+            '[General]', 'updateMpv=false', 'updateExtractor=false', 'checkReleases=false']
+        if player_writes:
+            with player.open('a') as file:
+                file.write('windowGeometry=geometry\n')
+        assert env.get('LUXACRIS_MPV') == (None if packaged else 'checkout-mpv')
+        return 0, ''
+    monkeypatch.setattr(yt.hidden_desktop, 'run', launch)
+    with nullcontext() if player_writes else pytest.raises(AssertionError, match='Player did not write BrowserPlayer.ini'):
+        yt.test_youtube_hands_playback_to_player_and_back('chrome', tmp_path, tmp_path / 'extension', (None, bundle))
+    assert copied == [(tmp_path / 'app', 'chrome', bundle)]
 
 
 def test_browser_profile_and_child_temp_belong_to_the_session(tmp_path, monkeypatch):

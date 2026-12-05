@@ -104,15 +104,14 @@ def cache_root():
 
 
 def enabled():
-    from PySide6.QtCore import QSettings
-    return QSettings(*app_ids.MAINTENANCE_SCOPE).value('updateExtractor', True, type=bool)
+    from .settings_check import open_store
+    return open_store(app_ids.MAINTENANCE_SCOPE).value('updateExtractor', True, type=bool)
 
 
 def set_enabled(value, check=None):
     """True when the change was saved; `check`, a player's, says one that was not (settings_check.wrote)."""
-    from PySide6.QtCore import QSettings
     from . import settings_check
-    settings = QSettings(*app_ids.MAINTENANCE_SCOPE)
+    settings = settings_check.open_store(app_ids.MAINTENANCE_SCOPE)
     settings.setValue('updateExtractor', bool(value))
     settings.sync()
     return settings_check.wrote(settings, check)

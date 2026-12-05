@@ -243,11 +243,12 @@ def test_attached_to_the_page_the_warning_goes_to_the_pages_note(tmp_path, monke
     from luxacris.browser_bridge import BrowserBridge
     QApplication.instance() or QApplication([])
     monkeypatch.setattr(MpvBackend, 'start', lambda *_: None)
-    store, switches = tmp_path / 'local.ini', tmp_path / 'maintenance.ini'
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    store, switches = tmp_path / 'BrowserPlayer.ini', tmp_path / 'maintenance.ini'
     monkeypatch.setattr(release_check, '_store', lambda: QSettings(str(switches), QSettings.Format.IniFormat))
     read_only(store)
     read_only(switches)
-    window = PlayerWindow(settings=QSettings(str(store), QSettings.Format.IniFormat))
+    window = PlayerWindow()
     try:
         window.backend.journal = Journal()
         bridge = window.browser_bridge = BrowserBridge(window, name=f'luxacris-unit-{os.getpid()}-{id(window)}')

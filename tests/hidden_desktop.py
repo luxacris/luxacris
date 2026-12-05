@@ -98,7 +98,7 @@ def run(command, env=None, cwd=None, timeout=600):
         raise ctypes.WinError(error)
     log = None
     try:
-        handle, name = tempfile.mkstemp(prefix='luxacris-hidden-', suffix='.log')
+        handle, name = tempfile.mkstemp(prefix='luxacris-hidden-', suffix='.log', dir=(env or {}).get('TEMP'))
         log = Path(name)
         os.close(handle)                        # the wrapper writes it; open here, it could not be removed after
         return _run_in_job(command, env, cwd, timeout, job, user32, kernel32, log)

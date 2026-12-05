@@ -60,7 +60,7 @@ def handoff(name, extension, scratch):
             popup.wait('chrome.storage.session.get("preferredMode").then(r => r.preferredMode === "detached")')
         worker = browser.worker()
         with browser.page('about:blank') as page:
-            nav = page.call('Page.navigate', url=f'https://www.youtube.com/watch?v={VIDEO}&hl=en', timeout=60)
+            nav = page.call('Page.navigate', url=f'https://www.youtube.com/watch?v={VIDEO}&hl=en&t=30', timeout=60)
             if 'errorText' in nav:
                 return f'YouTube watch page unavailable: {nav["errorText"]}'
             page.wait('document.readyState === "complete" && location.protocol === "https:"', 45)
@@ -74,7 +74,7 @@ def handoff(name, extension, scratch):
             page.evaluate("(() => {const p = document.querySelector('#movie_player');"
                           " p.mute(); p.setVolume(0); p.playVideo()})()")
             page.wait(f"!!{video} && {video}.muted && {video}.volume === 0 && !{video}.paused"
-                      f" && {video}.currentTime >= 6")
+                      f" && {video}.currentTime >= 30")
             assert switch_ready(page) is True
             opened = time.monotonic()
             start = page.evaluate(f'{video}.currentTime')

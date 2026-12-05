@@ -8,7 +8,7 @@ from ctypes import wintypes
 import sys
 import time
 
-from PySide6.QtCore import Qt, QSettings, QTimer, QEvent, Signal
+from PySide6.QtCore import Qt, QTimer, QEvent, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, QCheckBox, QComboBox, QDoubleSpinBox,
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSlider,
@@ -140,7 +140,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     def __init__(self, source="", settings=None):
         super().__init__()
         collect_on_gui_thread()             # before the window's threads start
-        self.settings = settings or QSettings(*self.SETTINGS_SCOPE)
+        self.settings = settings or settings_check.open_store(self.SETTINGS_SCOPE)
         self.backend = MpvBackend(self)
         self.journal = player_log.get(self.LOG_NAME)
         self.backend.journal = self.journal

@@ -233,8 +233,8 @@ def check_settings(folder, name):
     the display (on where nothing is saved) are saved off, so the check's clip, whatever it is, changes
     neither the display's mode nor Windows HDR. (A start still puts back what a player that ended
     unexpectedly left switched, as every start does.)"""
-    from PySide6.QtCore import QSettings
-    settings = QSettings(str(Path(folder) / name), QSettings.Format.IniFormat)
+    from .settings_check import ini_store
+    settings = ini_store(Path(folder) / name)
     settings.setValue('motion', 'off')
     settings.setValue('display/refresh_match', 'off')
     settings.setValue('display/hdr_switch', 'off')

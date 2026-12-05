@@ -2,11 +2,14 @@
 # Copyright 2026 The Lux Acris authors
 """Shared inputs for installed Chromium extension tests."""
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import stat
+import subprocess
+import sys
 import time
 import tomllib
 import uuid
@@ -17,8 +20,45 @@ import pytest
 import headless_browser as hb
 
 
+@pytest.fixture(scope='session')
+def browser_build(pytestconfig):
+    archive = os.environ.get('LUXACRIS_EXTENSION_ZIP')
+    bundle = os.environ.get('LUXACRIS_PLAYER_BUNDLE')
+    if archive is None and bundle is None:
+        description = 'checkout extension and player'
+    else:
+        if archive is None or bundle is None:
+            missing = 'LUXACRIS_EXTENSION_ZIP' if archive is None else 'LUXACRIS_PLAYER_BUNDLE'
+            pytest.fail(f'Set {missing} to use the release extension and player together.')
+        archive, bundle = Path(archive), Path(bundle)
+        expected = f'LuxAcris-Extension-{version()}.zip'
+        assert archive.is_file() and archive.name == expected, f'LUXACRIS_EXTENSION_ZIP={archive}'
+        info = json.loads((bundle / 'build-info.json').read_text(encoding='utf-8'))
+        commit = info['source_commit']
+        checkout = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=hb.ROOT, text=True).strip()
+        remedy = (f'Bundle commit {commit}, checkout commit {checkout}. '
+                  'Rebuild the release pair with scripts/build_release.py.')
+        if commit != checkout:
+            pytest.fail(remedy)
+        # A core from before private settings would silently use the viewer's registry.
+        sys.path.insert(0, str(hb.ROOT / 'scripts'))
+        try:
+            from build_installer import core_inputs, reusable_core
+        finally:
+            sys.path.pop(0)
+        try:
+            reusable_core(info['frozen_core'], version(), core_inputs())
+        except SystemExit:
+            pytest.fail(f'The frozen core differs from the checkout. {remedy}')
+        description = f'{archive.name}, frozen player from {commit}'
+    reporter = pytestconfig.pluginmanager.getplugin('terminalreporter')
+    if reporter is not None:
+        reporter.write_line(f'Browser check inputs: {description}')
+    return archive, bundle
+
+
 @pytest.fixture(params=['chrome', 'edge'])
-def browser_name(request):
+def browser_name(request, browser_build):
     if os.name != 'nt':
         pytest.skip('the Chromium extension checks use Windows DevTools pipes')
     if not hb.executable(request.param):
@@ -86,13 +126,11 @@ def browser_root(browser_name):
 
 
 @pytest.fixture
-def extension(browser_root):
+def extension(browser_root, browser_build):
     dest = browser_root
-    archive = os.environ.get('LUXACRIS_EXTENSION_ZIP')
-    if not archive:
+    path, _ = browser_build
+    if path is None:
         return shutil.copytree(hb.ROOT / 'edge-extension', dest / 'extension')
-    path = Path(archive)
-    assert path.is_file() and path.name == f'LuxAcris-Extension-{version()}.zip', f'LUXACRIS_EXTENSION_ZIP={path}'
     with zipfile.ZipFile(path) as source:
         source.extractall(dest)
     folder = dest / path.stem

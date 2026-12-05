@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""Whether the players' settings are saved (both players).
+"""Where both players open their settings and how they report a failed write.
+
+Normal starts use the existing native scopes. A checked player opens all five stores in the existing,
+writable folder named by LUXACRIS_TEST_SETTINGS_DIR, read once at start.
 
 Qt's settings store drops a write it cannot make without a word: no exception, `QSettings.status()` reads
 AccessError and `isWritable()` false (a registry key Windows will not open for writing is opened read-only, and
@@ -12,8 +15,47 @@ says what is not kept, once a session for the player's settings and once for the
 (PlayerWindow.settings_not_saved). Qt keeps a store's first error: one refused stays refused for the session.
 """
 from functools import partial
+import os
+from pathlib import Path
+from tempfile import TemporaryFile
 
+from PySide6 import QtCore
 from PySide6.QtCore import QEvent, QObject, QSettings, QTimer
+
+
+def _test_directory():
+    value = os.environ.get('LUXACRIS_TEST_SETTINGS_DIR')
+    if value is None:
+        return None
+    folder = Path(value)
+    if not folder.is_absolute():
+        raise ValueError(f'LUXACRIS_TEST_SETTINGS_DIR requires an absolute folder: {value!r}')
+    try:
+        with TemporaryFile(dir=folder):
+            pass
+    except OSError as error:
+        raise OSError(f'LUXACRIS_TEST_SETTINGS_DIR={folder}: {error}') from error
+    return folder
+
+
+_TEST_DIRECTORY = _test_directory()
+
+
+def ini_store(path):
+    """An explicitly located store, including the package check's scratch settings."""
+    return QSettings(str(path), QSettings.Format.IniFormat)
+
+
+def open_store(scope, *, player=None, sibling=None, file=None):
+    """Open a player or shared store. An injected window INI keeps its shared stores beside it."""
+    if _TEST_DIRECTORY is not None:
+        return ini_store(_TEST_DIRECTORY / (sibling or (scope[1] + '.ini')))
+    if player is not None and player.format() == QSettings.Format.IniFormat:
+        file = Path(player.fileName()).with_name(sibling)
+    if file is not None:
+        return ini_store(file)
+    return QtCore.QSettings(*scope)
+
 
 # Registry hives as Qt names a store's key in its file name ('\HKEY_CURRENT_USER\Software\LuxAcris\LocalPlayer'),
 # and as the log names them.
@@ -133,5 +175,5 @@ class SettingsCheck(QObject):
             self._show(notice(answer, what))
 
 
-__all__ = ['NOTICES', 'PRESETS', 'SETTINGS', 'SHADERS', 'SWITCHES', 'SettingsCheck', 'log_line', 'notice',
-           'open_error', 'open_key', 'refused', 'registry_key', 'where', 'wrote']
+__all__ = ['NOTICES', 'PRESETS', 'SETTINGS', 'SHADERS', 'SWITCHES', 'SettingsCheck', 'ini_store', 'log_line', 'notice',
+           'open_error', 'open_key', 'open_store', 'refused', 'registry_key', 'where', 'wrote']
