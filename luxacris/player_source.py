@@ -137,7 +137,11 @@ class SourceMixin:
         return self.paused if self._pause_request is None else self._pause_request
 
     def set_playback_pause(self, paused, *, for_switch=False):
-        self._pause_request = self.viewer_paused if for_switch else paused
+        if for_switch:
+            self._pause_request = self.viewer_paused
+        else:
+            # mpv only reports a property change when the requested state differs.
+            self._pause_request = None if paused == self.paused else paused
         self.backend.set('pause', paused)
 
     def set_load_pause(self, paused):

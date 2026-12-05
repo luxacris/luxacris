@@ -56,6 +56,24 @@ def reconnect(w):
     w.backend.ready.emit()
 
 
+@pytest.mark.parametrize('paused', [False, True], ids=['already-playing', 'already-paused'])
+def test_repeated_pause_choice_follows_the_next_renderer_change(player, paused):
+    w, bridge = player, player.browser_bridge
+    w.backend.event.emit({'event': 'property-change', 'name': 'pause', 'data': paused})
+    start = len(w.sent)
+    reply = bridge.handle({'action': 'pause', 'video': 'aqz-KE-bpKQ', 'value': paused})
+    assert reply['paused'] is paused
+    request = w.sent.index(('set_property', 'pause', paused), start) + 1
+    # mpv acknowledges the command. An unchanged property has no change event.
+    w.backend.event.emit({'request_id': request, 'error': 'success'})
+    if not paused:   # mpv pauses on the last frame with keep-open
+        w.backend.event.emit({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+    w.backend.event.emit({'event': 'property-change', 'name': 'pause', 'data': not paused})
+    status = bridge.state()
+    w.backend._lines('stderr', LOST)
+    assert (status['paused'], w._resume['paused']) == (not paused, not paused)
+
+
 def test_device_loss_restarts_mpv_says_so_and_resumes_where_it_was(player):
     w, bridge = player, player.browser_bridge
     w.paused = True
