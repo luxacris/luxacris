@@ -648,7 +648,7 @@ def viewing(bridge, monkeypatch):
     window = bridge.window
     commands = []
     monkeypatch.setattr(type(window.backend), 'connected', property(lambda _: True))
-    monkeypatch.setattr(window.backend, 'command', lambda *args: commands.append(args))
+    monkeypatch.setattr(window.backend.socket, 'write', lambda payload: commands.append(tuple(json.loads(payload)['command'])))
     monkeypatch.setattr(window.backend, 'set', lambda *_: None)
     return window, window.youtube_resume.library, commands
 
@@ -745,7 +745,7 @@ def test_browser_eof_records_the_actual_stop(bridge, viewing, end, kept):
 
 @pytest.mark.parametrize('first,other,want', [(0, 'clear', 0), (93, 'clear', 0), (0, 'save', 293),
                                                (93, 'another video', 104)])
-def test_pause_commits_and_only_a_viewer_seek_writes_again(bridge, viewing, first, other, want):
+def test_paused_checkpoint_and_close_keep_other_windows_changes(bridge, viewing, first, other, want):
     window, library, _ = viewing
     video = 'Ab3_dE5-gH7'
     bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
@@ -763,11 +763,8 @@ def test_pause_commits_and_only_a_viewer_seek_writes_again(bridge, viewing, firs
         second.record_youtube(video if other == 'save' else 'aqz-KE-bpKQ', 293, 600)
     window.youtube_resume.timer.timeout.emit()
     assert library.youtube_position(video) == want
-    bridge.handle({'action': 'seek', 'video': video, 'value': 111})
-    elapsed(window, 111)
-    assert library.youtube_position(video) == 111  # a paused seek is committed before close
     window.close()
-    assert library.youtube_position(video) == 111
+    assert library.youtube_position(video) == want
 
 
 @pytest.mark.parametrize('reason', ['live', 'unknown duration', 'missing privacy', 'other video metadata'])
@@ -846,3 +843,88 @@ def test_position_events_do_not_open_the_database(bridge, viewing, monkeypatch, 
     moved.rename(db)  # a viewing keeps no Windows file handle
     window.close()
     assert bool(opens) == (not live)
+
+
+def mpv_reply(window, request, data=None, error='success'):
+    window.backend.lines.append(json.dumps({'request_id': request, 'data': data, 'error': error}).encode())
+    window.backend._dispatch()
+
+
+@pytest.mark.parametrize('control,target', [('Home', 0), ('page', 211), ('forward frame', 93.04),
+                                            ('backward frame', 92.96), ('backend', 111)])
+def test_resume_saves_the_confirmed_seek_including_a_pause_after_the_command(bridge, viewing, control, target):
+    window, library, _ = viewing
+    video = 'Ab3_dE5-gH7'
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
+    loaded_youtube(window, video)
+    elapsed(window, 93)
+    pause = {'event': 'property-change', 'name': 'pause', 'data': True}
+    if control != 'page':
+        window._event(pause)
+    if control == 'Home':
+        window.start_over()
+    elif control == 'page':
+        bridge.handle({'action': 'seek', 'video': video, 'value': target})
+    elif control == 'backend':
+        window.backend.command('sub-seek', 1)
+    else:
+        window.frame_step(forward=control == 'forward frame')
+    request = next(i for i, args in reversed(window.backend.pending.items())
+                   if args[0] in ('seek', 'sub-seek', 'frame-step', 'frame-back-step'))
+    if control == 'page':
+        window._event(pause)
+    elapsed(window, 94)  # an older clock still in the IPC stream
+    mpv_reply(window, request)
+    assert library.youtube_position(video) == 93
+    if control == 'forward frame':
+        elapsed(window, target)
+    else:
+        elapsed(window, 95)
+        assert library.youtube_position(video) == 93
+        before = window.backend.request_id
+        window._event({'event': 'playback-restart'})
+        request, = [i for i, args in window.backend.pending.items()
+                    if i > before and args == ('get_property', 'time-pos')]
+        mpv_reply(window, request, target)
+    assert library.youtube_position(video) == target
+
+
+@pytest.mark.parametrize('finish', ['same time', 'failed', 'reload', 'superseded'])
+def test_obsolete_or_unmoved_seek_cannot_write_after_clear(bridge, viewing, finish):
+    window, library, _ = viewing
+    video = 'Ab3_dE5-gH7'
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
+    loaded_youtube(window, video)
+    elapsed(window, 93)
+    window._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    library.clear()
+    request = window.backend.command('seek', 93, 'absolute+exact')
+    mpv_reply(window, request, error='command failed' if finish == 'failed' else 'success')
+    before = window.backend.request_id
+    window._event({'event': 'playback-restart'})
+    if finish == 'failed':
+        assert window.backend.request_id == before
+    else:
+        clock = window.backend.request_id
+        if finish == 'reload':
+            window._quality_changed()
+            loaded_youtube(window, video)
+        elif finish == 'superseded':
+            window.seek_to(200)
+        mpv_reply(window, clock, 93 if finish == 'same time' else 130)
+    elapsed(window, 131)
+    window.close()
+    assert not library.youtube_position(video)
+
+
+def test_an_unchanged_playback_clock_does_not_repeat_a_checkpoint(bridge, viewing, monkeypatch):
+    window, library, _ = viewing
+    video = 'Ab3_dE5-gH7'
+    writes = []
+    monkeypatch.setattr(library, 'record_youtube', lambda *args: writes.append(args))
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
+    loaded_youtube(window, video)
+    for seconds in (93, 93, 97):
+        elapsed(window, seconds)
+        window.youtube_resume.timer.timeout.emit()
+    assert writes == [(video, 93, 600), (video, 97, 600)]

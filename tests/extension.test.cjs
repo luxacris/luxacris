@@ -230,6 +230,7 @@ function page(url=URL_A, options={}) {
   const w=dom.window;
   const calls=[];
   let tick,playing=true,sendHook=null,sessionActive=false,listener;
+  w.performance.getEntriesByType=kind=>kind==='navigation' ? [{type:options.navigation || 'navigate'}] : [];
   const video=w.document.querySelector('video');
   Object.defineProperty(video,'paused',{get:()=>!playing});
   Object.defineProperty(video,'readyState',{value:1,configurable:true});
@@ -5526,7 +5527,7 @@ test('a timestamp supplied on YouTube navigation is an ordinary start',async()=>
 
 test('a seek gesture belongs to the current interaction and main video',async()=>{
   for(const kind of ['digit','typing','unused key','key released','cancelled','pointer released','ad',
-    'new video element','held drag','replay','pagehide']) {
+    'new video element','held drag','landing drag','replay','pagehide']) {
     const p=page();await settle();
     const w=p.w,d=w.document,player=d.querySelector('#movie_player'),bar=player.querySelector('.ytp-progress-bar');
     let video=p.video;
@@ -5544,7 +5545,8 @@ test('a seek gesture belongs to the current interaction and main video',async()=
       control.dispatchEvent(new w.MouseEvent('pointerdown',{button:0,bubbles:true}));
       if(kind==='held drag') video.dispatchEvent(new w.Event('timeupdate'));
       if(kind==='cancelled') bar.dispatchEvent(new w.Event('pointercancel',{bubbles:true}));
-      if(kind==='pointer released') {
+      if(kind==='pointer released' || kind==='landing drag') {
+        if(kind==='landing drag') Object.defineProperty(video,'seeking',{value:true});
         bar.dispatchEvent(new w.Event('pointerup',{bubbles:true}));
         await new Promise(resolve=>w.setTimeout(resolve,0));
       }
@@ -5564,7 +5566,7 @@ test('a seek gesture belongs to the current interaction and main video',async()=
       await settle();
     }
     p.el('connect').click();await settle();
-    assert.equal(p.calls.find(m=>m.type==='connect').pageStart,['digit','held drag','replay'].includes(kind),kind);
+    assert.equal(p.calls.find(m=>m.type==='connect').pageStart,['digit','held drag','landing drag','replay'].includes(kind),kind);
     p.dom.window.close();
   }
 });
@@ -5575,4 +5577,114 @@ test('the YouTube controls can install when the document root arrives',async()=>
   assert.equal(html.dataset.luxacrisInstalled,undefined);
   p.w.document.appendChild(html);await settle();
   assert.ok(p.el('connect'));p.dom.window.close();
+});
+
+
+test('the owning tab keeps its paused viewing across reload, history and tab restoration',async()=>{
+  const url=URL_A+'&t=120';
+  const p=page(url);await settle();
+  p.w.history.replaceState({pageData:17},'');
+  p.el('connect').click();await settle();
+  const used=p.w.history.state;
+  assert.equal(used.pageData,17);
+  p.dom.window.close();
+  for(const [navigation,state,active] of [['reload',null,true],['back_forward',null,true],
+    ['navigate',used,true],['navigate',used,false],['navigate',null,true]]) {
+    const q=page(url,{navigation,before:w=>{
+      w.history.replaceState(state,'');
+      const send=w.chrome.runtime.sendMessage;
+      w.chrome.runtime.sendMessage=msg=>msg.type==='session' ? Promise.resolve({ok:true,active}) : send(msg);
+    }});
+    q.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:400,duration:900,paused:true,speed:1.75});
+    await settle();
+    if(!active) {q.el('connect').click();await settle();}
+    const opens=q.calls.filter(m=>m.type==='connect');
+    if(active && (state || navigation!=='navigate')) {
+      assert.deepEqual(opens,[]);
+      assert.ok(q.calls.some(m=>m.type==='status'));
+    } else assert.deepEqual(opens.map(m=>m.pageStart),[active]);
+    q.dom.window.close();
+  }
+});
+
+test('a clicked timestamp in text travels to the next video; a listing is ordinary progress',async()=>{
+  for(const kind of ['description','comment','thumbnail','title','card title','playlist','unobserved']) {
+    const p=page();await settle();
+    const d=p.w.document, link=d.body.appendChild(d.createElement('a'));
+    link.href=URL_B+'&t=720';link.textContent='Part 1 recap at 12:00';link.onclick=e=>e.preventDefault();
+    if(kind==='thumbnail') link.appendChild(d.createElement('img'));
+    if(kind==='title') link.id='video-title';
+    if(kind==='card title') link.className='yt-lockup-metadata-view-model__title';
+    if(kind==='playlist') d.body.appendChild(d.createElement('ytd-playlist-panel-video-renderer')).append(link);
+    if(kind!=='unobserved') link.click();
+    d.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    p.w.history.pushState({},'',link.href);
+    d.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+    p.el('connect').click();await settle();
+    const open=p.calls.find(m=>m.type==='connect');
+    assert.deepEqual([open.position,open.pageStart],[720,['description','comment'].includes(kind)],kind);
+    p.dom.window.close();
+  }
+});
+
+test('a followed text link survives a new document in the same tab once',async()=>{
+  const p=page();await settle();
+  const link=p.w.document.body.appendChild(p.w.document.createElement('a'));
+  link.href=URL_B+'&t=720';link.onclick=e=>e.preventDefault();link.click();
+  p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide'));
+  const storage=Object.entries(p.w.sessionStorage);
+  p.dom.window.close();
+  const q=page(link.href,{before:w=>{
+    for(const [key,value] of storage) w.sessionStorage.setItem(key,value);
+    Object.defineProperty(w.document,'referrer',{value:URL_A});
+  }});
+  await settle();q.el('connect').click();await settle();
+  assert.equal(q.calls.find(m=>m.type==='connect').pageStart,true);
+  assert.equal(q.w.sessionStorage.length,0);
+  q.dom.window.close();
+});
+
+test('an automatic handoff uses only a clock reported for the incoming playlist entry',async()=>{
+  for(const [target,reported,want] of [[URL_B,700,700],[URL_B,null,0],[URL_B+'&t=80',null,80],[URL_B+'&t=80',0,0]]) {
+    const p=page();await settle();
+    p.video.currentTime=110;p.video.dispatchEvent(new p.w.Event('timeupdate'));
+    p.el('connect').click();await settle();
+    const d=p.w.document;
+    d.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    p.w.history.pushState({},'',target);
+    if(reported!==null) {
+      p.video.currentTime=reported;p.video.dispatchEvent(new p.w.Event('timeupdate'));
+    }
+    d.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+    await p.tick();await settle();
+    const open=p.calls.filter(m=>m.type==='connect').at(-1);
+    assert.deepEqual([open.url,open.position,open.pageStart],[target,want,false]);
+    p.dom.window.close();
+  }
+});
+
+test('going back to a timestamp by history does not pick it again',async()=>{
+  for(const mode of ['in-page back','back-forward cache']) {
+    const p=page(URL_A+'&t=120');await settle();
+    const d=p.w.document;
+    if(mode==='in-page back') {
+      p.w.history.pushState({},'',URL_B);d.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+      p.w.history.replaceState({},'',URL_A+'&t=120');d.dispatchEvent(new p.w.Event('yt-navigate-finish'));
+    } else {
+      p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide',{persisted:true}));
+      p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await settle();
+    }
+    p.el('connect').click();await settle();
+    assert.equal(p.calls.find(m=>m.type==='connect').pageStart,false,mode);
+    p.dom.window.close();
+  }
+});
+
+test('the timestamp supplies the starting time until the page seeks there',async()=>{
+  const p=page(URL_A+'&t=120');await settle();p.video.currentTime=0;
+  p.video.dispatchEvent(new p.w.Event('timeupdate'));
+  p.el('connect').click();await settle();
+  const open=p.calls.find(m=>m.type==='connect');
+  assert.deepEqual([open.position,open.pageStart],[120,true]);
+  p.dom.window.close();
 });

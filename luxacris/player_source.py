@@ -34,7 +34,8 @@ class YoutubeResume:
         self.video = None
         self.resumed = 0
         self.sample = None
-        self.seek_pending = False
+        self.pending_seek = None  # (outstanding request ID, command, position before the seek)
+        window.backend.seek_sent.connect(self.seek_sent)
 
     def choose(self, source, position, history):
         from .browser_protocol import youtube_id
@@ -64,12 +65,45 @@ class YoutubeResume:
             self.window.show_text(f'Resumed at {clock_text(self.resumed)}' + (f' · {key}: start over' if key else ''))
             self.resumed = 0
 
-    def observe(self, seconds):
-        if self.video and seconds is not None and self.window.loaded and (not self.window.paused or self.seek_pending):
+    def seek_sent(self, request, command):
+        if self.video and self.window.loaded:
+            self.pending_seek = (request, command, self.window.position)
+
+    def seek_event(self, message):
+        request, command, origin = self.pending_seek
+        if request is not None:
+            if request != message.get('request_id'):
+                return
+            if message.get('error') != 'success':
+                self.pending_seek = None
+                return
+            if command != 'time-pos':
+                self.pending_seek = (None, command, origin)  # mpv accepted this seek
+                return
+            seconds = message.get('data')
+        elif command == 'frame-step':
+            # A forward step advances one frame without a playback-restart.
+            if message.get('event') != 'property-change' or message.get('name') != 'time-pos':
+                return
+            seconds = message.get('data')
+            if seconds is None or seconds == origin:
+                return
+        elif message.get('event') == 'playback-restart':
+            # mpv can deliver the final time-pos either side of this event. Read the frame it reached.
+            clock = self.window.backend.command('get_property', 'time-pos')
+            self.pending_seek = (clock, 'time-pos', origin) if clock is not None else None
+            return
+        else:
+            return
+        self.pending_seek = None
+        if seconds is not None and seconds != origin and self.window.loaded:
             self.sample = seconds
-            self.seek_pending = False
             if self.window.paused:
                 self.save()
+
+    def observe(self, seconds):
+        if self.video and seconds is not None and self.window.loaded and not self.window.paused:
+            self.sample = seconds
 
     def save(self):
         if self.timer.isActive() and self.sample is not None and self.window.duration > 0:
@@ -81,7 +115,7 @@ class YoutubeResume:
         self.timer.stop()
         self.video = None
         self.resumed = 0
-        self.seek_pending = False
+        self.pending_seek = None
 
 
 class SourceMixin:
@@ -157,7 +191,7 @@ class SourceMixin:
         self._parked = False
         position = self.position if resume else start_position
         if self.youtube_resume:
-            self.youtube_resume.seek_pending = False
+            self.youtube_resume.pending_seek = None
             if not resume:
                 if viewing is None:
                     position, viewing = self.youtube_resume.choose(source, position, 'window')

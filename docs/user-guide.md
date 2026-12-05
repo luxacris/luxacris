@@ -892,7 +892,8 @@ the video's subtitle languages under **Subtitles/CC**, and plays the stream's au
   A timestamp pasted into **Open video** opens at that time. Live streams have no saved position.
   InPrivate, incognito and other private windows skip saving and resuming. So does a connection that cannot
   tell whether the window is private, including an older extension. To forget the positions, right-click the
-  local player's home page and choose **Clear viewing history…**.
+  local player's home page and choose **Clear viewing history…**. A YouTube video still playing when you
+  clear history saves its current position the next time the player saves.
 
 ## Videos from the browser
 
@@ -963,8 +964,10 @@ turn on.
 ### Switching
 
 Turning the switch on takes the page's pause state, speed, volume and mute. The desktop player
-uses whichever is later, the page's current time or its saved stop. If you followed a timestamp link
-or sought on the page during this visit, it continues from the page's time. Switching on after the
+uses whichever is later, the page's current time or its saved stop. Opening a timestamp link directly
+or from outside YouTube, following a timestamp in YouTube's text in the same tab, or seeking on the
+page chooses the time for this visit. A video title or thumbnail uses the ordinary start rule.
+Reloading the tab while the desktop player is playing lets it carry on where it is. Switching on after the
 video ends replays it from the beginning. **Resumed at** appears when the saved stop takes you further
 ahead. **Home** always starts the video over.
 A return to the page still in progress keeps its position. An ad's time is ignored. A video that follows keeps

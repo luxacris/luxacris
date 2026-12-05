@@ -211,6 +211,8 @@ class EventsMixin:
         self._forget_target()
 
     def _event(self, message):
+        if self.youtube_resume and self.youtube_resume.pending_seek is not None:
+            self.youtube_resume.seek_event(message)
         request = message.get("request_id")
         if request is not None and request in self._requests:
             callback = self._requests.pop(request)
