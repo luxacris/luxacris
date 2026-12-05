@@ -54,6 +54,7 @@ QTabBar::tab:selected:focus {{ border-bottom: 3px solid {T.FOCUS_RING}; }}
 BROWSERS = {
     'edge': ('Microsoft Edge', r'Microsoft\Edge', 'msedge.exe', 'in the left sidebar'),
     'chrome': ('Google Chrome', r'Google\Chrome', 'chrome.exe', 'in the top-right corner'),
+    'firefox': ('Mozilla Firefox', 'Mozilla', 'firefox.exe', ''),
 }
 
 
@@ -84,7 +85,7 @@ def browser_installed(browser):
 
 
 def connection_configured(root, browser):
-    """True when this copy's native host is registered for the browser."""
+    """True when this app's view of the registry points to this installation's host manifest."""
     if sys.platform != 'win32':
         return False
     import winreg
@@ -222,6 +223,16 @@ class ExtensionSetup(QDialog):
         label.setWordWrap(True)
         steps.addWidget(label)
         outer.addWidget(card)
+        self.chromium_steps = card
+        self.firefox_steps = QLabel(
+            "1   Get the signed .xpi from this version’s release on github.com/luxacris/luxacris/releases. "
+            "If the release says the signed add-on is unavailable, the YouTube switch is unavailable too.\n\n"
+            "2   Open about:addons in Firefox and choose Extensions.\n\n"
+            "3   Open the gear menu, choose Install Add-on From File…, select the .xpi and confirm.\n\n"
+            "4   Refresh YouTube and turn on the switch next to the gear. Videos open in a separate window.")
+        self.firefox_steps.setWordWrap(True)
+        self.firefox_steps.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        outer.addWidget(self.firefox_steps)
         self._ytdlp_card(outer)
         more = QPushButton('More options')
         more.setCheckable(True)
@@ -234,10 +245,12 @@ class ExtensionSetup(QDialog):
         outer.addWidget(details)
         more.toggled.connect(details.setVisible)
         more.toggled.connect(lambda opened: more.setText('Fewer options' if opened else 'More options'))
-        help_text = QLabel('If the browser asks to turn off developer mode extensions, keep this one on.\n'
+        self.chromium_help = QLabel('If the browser asks to turn off developer mode extensions, keep this one on.\n'
                            'If Developer mode cannot be turned on, your organization manages this browser.\n'
-                           'After an app update: reload the extension and refresh YouTube.\n'
-                           'Reopen this guide: Start → Lux Acris → Browser setup.\n'
+                           'After an app update: reload the extension and refresh YouTube.')
+        self.chromium_help.setWordWrap(True)
+        details_layout.addWidget(self.chromium_help)
+        help_text = QLabel('Reopen this guide: Start → Lux Acris → Browser setup.\n'
                            'Uninstall: remove the extension, then the app in Windows Settings → Apps → Installed apps.')
         help_text.setObjectName('muted')
         help_text.setWordWrap(True)
@@ -549,15 +562,21 @@ class ExtensionSetup(QDialog):
     def refresh_browser(self, *_):
         browser = self.browsers[max(0, self.tabs.currentIndex())]
         name = BROWSERS[browser][0].split()[-1]
-        self.address.setText(f'{browser}://extensions')
+        firefox = browser == 'firefox'
+        self.chromium_steps.setVisible(not firefox)
+        self.chromium_help.setVisible(not firefox)
+        self.firefox_steps.setVisible(firefox)
+        self.address.setText('about:addons' if firefox else f'{browser}://extensions')
         self.step_one.setText(f'1   Paste this address into {name} and press Enter.')
         self.step_two.setText(f'2   Turn on Developer mode ({BROWSERS[browser][3]}).')
         if connection_configured(self.root, browser):
-            message = ''
+            message = "This app’s view shows the Firefox connection is configured." if firefox else ''
         elif not browser_installed(browser):
-            message = f'{BROWSERS[browser][0]} was not found on this PC. Install it, or choose the other browser.'
+            message = f'{BROWSERS[browser][0]} was not found on this PC. Install it, or choose another browser.'
         else:
             message = f'Run the installer again and select the {name} connection.'
+            if firefox:
+                message = 'The Firefox connection is missing in this app’s view. ' + message
         self.connection.setText(message)
         self.connection.setVisible(bool(message))
 

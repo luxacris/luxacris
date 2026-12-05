@@ -6,9 +6,13 @@ JavaScript runtime that is not included either: use your own, or download it
 from the same places. Follow the terms of each site whose videos you open.
 
 On the next pages, choose the browser connections to enable: Microsoft Edge,
-Google Chrome, or both.
+Google Chrome and, when detected, Firefox.
 
-After installation, add the browser extension once:
+After installation, add the browser extension once. For Firefox, get the signed
+.xpi from this version's release and use Install Add-on From File in about:addons.
+If the release has no signed Firefox package, the YouTube switch is unavailable.
+
+For Edge and Chrome:
 
 1. Paste edge://extensions or chrome://extensions into the browser's address bar.
 2. Turn on Developer mode (Edge: left sidebar; Chrome: top-right corner).

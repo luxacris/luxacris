@@ -1445,16 +1445,28 @@ def test_iss_names_are_the_lux_acris_names_and_install_paths_stay_valid():
     assert "setup = ROOT / f'dist/LuxAcris-Setup-{version}-x64.exe'" in script
 
 
-def test_iss_registers_and_cleans_both_browsers():
+def test_iss_registers_and_cleans_the_browser_connections():
     registry = section('Registry')
-    for vendor, browser in ((r'Microsoft\Edge', 'edge'), (r'Google\Chrome', 'chrome')):
+    for vendor, browser in ((r'Microsoft\Edge', 'edge'), (r'Google\Chrome', 'chrome'), ('Mozilla', 'firefox')):
         key = rf'Software\{vendor}\NativeMessagingHosts\com.luxacris.player'
         assert any(key in line and f'{browser}-native-host.json' in line and f'Tasks: {browser}' in line
                    and line.startswith('Root: HKCU') for line in registry), browser
-        assert f"RemoveOwnConnection('{vendor}', '{browser}')" in ISS
-        assert f"WizardIsTaskSelected('{browser}')" in ISS
+        removal = f"RemoveOwnConnection('{vendor}', '{browser}');"
+        assert f"if not WizardIsTaskSelected('{browser}') then\n      {removal}" in ISS
+        assert removal in ISS.split('procedure CurUninstallStepChanged', 1)[1]
     # Registrations are removed only by the ownership-checking [Code], never by flag.
     assert 'uninsdelete' not in '\n'.join(registry)
+
+
+def test_firefox_task_installs_the_manifest_for_the_signed_addon():
+    from scripts import register_browser
+    path = 'firefox-native-host.json'
+    manifest = json.loads((ROOT / 'installer' / path).read_bytes())
+    assert manifest == {**register_browser.host_manifest(browser='firefox'), 'path': bi.HOST_EXE}
+    assert any('Name: "firefox"' in line and 'Check: FirefoxInstalled' in line for line in section('Tasks'))
+    assert any(f'Source: "{path}"' in line and 'DestDir: "{app}"' in line and 'Tasks: firefox' in line
+               and 'AfterInstall: RecordFirefoxManifest' in line for line in section('Files'))
+    assert f"PayloadManifest, '{path}' + #13#10, True)" in ISS
 
 
 def test_iss_uninstall_removes_update_cache_but_not_settings():

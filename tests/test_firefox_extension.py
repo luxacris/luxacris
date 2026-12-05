@@ -55,12 +55,17 @@ def test_the_firefox_manifest_differs_only_where_firefox_needs_it():
     assert firefox['background'] == {'scripts': [*re.findall(r'"([^"]+)"', imported), 'background.js']}
     assert all((SOURCE / s).is_file() for s in firefox['background']['scripts'])
     assert firefox['browser_specific_settings'] == {'gecko': {
-        'id': ADDON, 'strict_min_version': '140.0', 'data_collection_permissions': {'required': ['none']}}}
+        'id': ADDON, 'strict_min_version': '140.0',
+        'update_url': 'https://github.com/luxacris/luxacris/releases/latest/download/firefox-updates.json',
+        'data_collection_permissions': {'required': ['browsingActivity', 'websiteActivity'],
+                                        'optional': ['authenticationInfo', 'websiteContent']}}}
     assert all('use_dynamic_url' not in e for e in firefox['web_accessible_resources'])
     # Processing stays off in Firefox, so its description names only what runs there.
     assert edge['description'].startswith('Play YouTube videos in the desktop player.')
     assert firefox['description'] == 'Play YouTube videos in the desktop player. For Firefox.'
-    changed = {'key', 'background', 'browser_specific_settings', 'web_accessible_resources', 'description'}
+    assert 'optional_host_permissions' not in firefox
+    changed = {'key', 'background', 'browser_specific_settings', 'web_accessible_resources', 'description',
+               'optional_host_permissions'}
     assert {k: v for k, v in firefox.items() if k not in changed} == {k: v for k, v in edge.items() if k not in changed}
     assert [{k: v for k, v in e.items() if k != 'use_dynamic_url'} for e in edge['web_accessible_resources']] \
         == firefox['web_accessible_resources']
@@ -80,6 +85,8 @@ def test_the_package_holds_the_extension_s_files_and_is_the_same_each_build(tmp_
             assert z.read(name) == expected, name
             if name in texts:
                 assert expected == (ROOT / texts[name]).read_bytes(), name
+            elif name in ('background.js', 'popup.js'):
+                assert expected.decode() == bfe.firefox_signin((SOURCE / name).read_bytes().decode(), name)
             elif name != 'manifest.json':
                 assert expected == (SOURCE / name).read_bytes(), name
         manifest = json.loads(z.read('manifest.json'))
@@ -94,6 +101,65 @@ def test_the_build_stops_on_a_background_it_cannot_read(tmp_path):
     (tmp_path / 'background.js').write_text('importScripts("a.js");\n', encoding='utf-8')
     with pytest.raises(ValueError, match='service worker'):
         bfe.firefox_manifest({'background': {'scripts': ['x.js']}, 'description': 'x'}, tmp_path)
+
+
+def test_firefox_signin_uses_the_optional_data_grants_for_access_and_revocation(tmp_path):
+    _, package = bfe.build(tmp_path / 'firefox')
+    with zipfile.ZipFile(package) as archive:
+        gecko = json.loads(archive.read('manifest.json'))['browser_specific_settings']['gecko']
+        for name in ('popup.js', 'background.js'):
+            script = archive.read(name).decode()
+            declaration = re.search(r'const COOKIES\s*=\s*(\{[^}]+\})', script)[1]
+            grants = json.loads(re.search(r'data_collection:\s*(\[[^\]]+\])', declaration)[1])
+            assert grants == gecko['data_collection_permissions']['optional'] == ['authenticationInfo', 'websiteContent']
+            assert 'chrome.permissions.contains(COOKIES)' in script and 'chrome.permissions.remove(COOKIES)' in script
+        assert 'chrome.permissions.request(COOKIES)' in archive.read('popup.js').decode()
+        assert "change?.data_collection?.some(k => COOKIES.data_collection.includes(k))" in script
+    with pytest.raises(ValueError, match='permission declaration'):
+        bfe.firefox_signin('const COOKIES = {};', 'popup.js')
+
+
+def test_submission_sources_rebuild_the_same_xpi_without_inactive_picture_code(tmp_path):
+    import shutil
+    from scripts import build_installer as bi
+    # Also runs in an exported source tree, where there is no repository to read.
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    for folder in ('edge-extension', 'LICENSES'):
+        shutil.copytree(ROOT / folder, repo / folder)
+    for name in ('NOTICE', 'scripts/build_firefox_extension.py', 'scripts/extension_licences.py',
+                 'luxacris/__init__.py', 'luxacris/app_ids.py', 'luxacris/atomic_file.py'):
+        (repo / name).parent.mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / name, repo / name)
+    (repo / 'edge-extension/next.js').write_text('// next release\n', encoding='utf-8')
+    for args in (['init', '-q'], ['add', '.'],
+                 ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'extension']):
+        bi._git(repo, *args)
+    (repo / 'edge-extension/secret.key').write_text('untracked')
+    package, sources = bfe.submission(repo, 'HEAD', tmp_path / 'upload')
+    with zipfile.ZipFile(package) as xpi, zipfile.ZipFile(sources) as inputs:
+        assert 'next.js' in xpi.namelist() and 'edge-extension/next.js' in inputs.namelist()
+        assert {n for n in xpi.namelist() if n.startswith('processing/')} == {'processing/logic.js', 'processing/sites.js'}
+        assert not any(n.endswith(('secret.key', '/deband.js')) for n in [*xpi.namelist(), *inputs.namelist()])
+        inputs.extractall(tmp_path / 'rebuild')
+    subprocess.run([sys.executable, '-I', '-S', 'scripts/build_firefox_extension.py'], cwd=tmp_path / 'rebuild',
+                   check=True, capture_output=True, timeout=30)
+    assert package.read_bytes() == (tmp_path / 'rebuild/build/firefox-extension.xpi').read_bytes()
+
+
+@pytest.mark.parametrize(('field', 'value', 'error'), [
+    ('name', '', 'name'), ('manifest_version', 2, 'Manifest V3'), ('version', '1.02', 'version'),
+    ('content_scripts', [{'js': ['missing.js']}], 'missing file'),
+])
+def test_submission_rejects_an_invalid_manifest(tmp_path, field, value, error):
+    import shutil
+    source = tmp_path / 'source'
+    shutil.copytree(SOURCE, source)
+    manifest = source / 'manifest.json'
+    manifest.write_text(json.dumps({**json.loads(manifest.read_bytes()), field: value}), encoding='utf-8')
+    folder, package = bfe.build(tmp_path / 'out', source)
+    with pytest.raises(ValueError, match=error):
+        bfe.validate_submission(json.loads((folder / 'manifest.json').read_bytes()), package)
 
 
 def test_a_file_of_the_extension_s_own_where_a_licence_text_goes_stops_the_build(tmp_path):
@@ -329,12 +395,18 @@ def popup_state(popup):
 
 @pytest.mark.integration
 @pytest.mark.skipif(not FIREFOX, reason='Firefox is not installed')
-@pytest.mark.parametrize('form', ['folder', 'package'])
+@pytest.mark.parametrize('form', ['folder', 'package', 'submission'])
 def test_firefox_installs_the_extension_and_its_pages_run(tmp_path, form):
     """The folder (a temporary add-on, as a developer loads it) and the unsigned package install; the popup
     shows In the page off with its reason, the background scripts answer, and Firefox reports no error of
     ours."""
     folder, package = bfe.build(tmp_path / 'firefox-extension')
+    if form == 'submission':
+        from scripts import build_release
+        package, _ = bfe.submission(ROOT, 'HEAD', tmp_path / 'submission')
+        version = json.loads((folder / 'manifest.json').read_bytes())['version']
+        with pytest.raises(ValueError, match='production signature'):
+            build_release.verify_firefox_signature(package, version)
     with hb.Firefox(extension_id=ADDON, system=True) as firefox:
         data = {'type': 'path', 'path': str(folder)} if form == 'folder' else \
             {'type': 'archivePath', 'path': str(package)}
@@ -346,6 +418,15 @@ def test_firefox_installs_the_extension_and_its_pages_run(tmp_path, form):
             assert state['inPage'] is False and state['processing'] is False
             assert state['manifest']['description'] == bfe.FIREFOX_DESCRIPTION
             assert state['manifest']['browser_specific_settings']['gecko']['id'] == ADDON
+            # A refused request: capture the popup's actual API argument without showing a prompt or reading cookies.
+            request = popup.evaluate('''(async () => {
+              let requested;
+              chrome.permissions.request = async p => { requested = p; return false; };
+              document.querySelector('#signin').click();
+              await Promise.resolve();
+              return requested;
+            })()''')
+            assert request == {'permissions': ['cookies'], 'data_collection': ['authenticationInfo', 'websiteContent']}
             # The background scripts (shared.js among them) run and answer: only a YouTube tab controls the player.
             answer = popup.evaluate('chrome.runtime.sendMessage({type: "session"})')
             assert answer == {'ok': False, 'error': 'Only a YouTube tab can control the desktop player.'}

@@ -333,6 +333,13 @@ shader that runs in a plain mpv, a sample `mpv.conf`, the README (the user page
 
 ## Validate a build
 
+On systems with a registered Firefox installation, Setup offers the Firefox connection. The task
+installs `firefox-native-host.json` beside `native-host.exe`. Its per-user Mozilla NativeMessagingHosts
+key points to that manifest, which allows the add-on ID `browser@luxacris.com`. Deselecting the
+task on upgrade or uninstalling removes the connection if it still points to this installation.
+The viewer adds the separately signed XPI from the release. [Windows native manifests](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_manifests#registry_location) ·
+[Firefox installation](docs/user-guide/install.md#firefox)
+
 ```powershell
 .\.venv\Scripts\python.exe scripts/test_tiers.py --integration --hidden-desktop --release
 node --test tests/extension.test.cjs

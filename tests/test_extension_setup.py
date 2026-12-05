@@ -57,7 +57,7 @@ def test_opens_on_an_installed_browser_when_no_connection_exists(guide):
     assert 'Run the installer again and select the Chrome connection' in window.connection.text()
     window.tabs.setCurrentIndex(0)
     assert window.address.text() == 'edge://extensions'
-    assert window.connection.text() == 'Microsoft Edge was not found on this PC. Install it, or choose the other browser.'
+    assert window.connection.text() == 'Microsoft Edge was not found on this PC. Install it, or choose another browser.'
     assert guide(browser='edge').tabs.currentIndex() == 0
 
 
@@ -96,6 +96,23 @@ def test_missing_extension_files_are_reported(guide):
     assert watcher.shown == []
     assert not window.missing.isHidden()
     assert not window.open_folder.isEnabled()
+
+
+def test_firefox_shows_the_signed_file_steps_and_the_connection_separately(guide):
+    guide.installed.clear()
+    guide.installed.add('firefox')
+    window = guide()
+    assert window.tabs.tabText(window.tabs.currentIndex()) == 'Mozilla Firefox'
+    assert window.chromium_steps.isHidden() and window.chromium_help.isHidden()
+    assert not window.firefox_steps.isHidden()
+    assert 'Install Add-on From File' in window.firefox_steps.text()
+    assert 'unavailable' in window.firefox_steps.text()
+    assert 'missing in this app’s view' in window.connection.text()
+    guide.configured.add('firefox')
+    window.refresh_browser()
+    assert 'connection is configured' in window.connection.text()
+    window.tabs.setCurrentIndex(0)
+    assert window.firefox_steps.isHidden() and not window.chromium_steps.isHidden()
 
 
 def test_the_guide_names_the_brand_once_even_in_its_longest_state(guide):

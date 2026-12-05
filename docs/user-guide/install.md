@@ -14,8 +14,8 @@ the [system requirements](../../README.md#system-requirements) first.
    [releases page](https://github.com/luxacris/luxacris/releases) and run it. It installs for your Windows user, into
    `%LOCALAPPDATA%\Programs\Lux Acris`, and needs no administrator rights.
 2. Choose what to set up:
-   - **Browser connections**: Microsoft Edge, Google Chrome or both. A connection lets the browser
-     extension talk to the player.
+   - **Browser connections** include Microsoft Edge, Google Chrome and Firefox when Setup detects it.
+     Choose the browsers whose extensions should be able to reach the player.
    - **Local files**: adds the local-files player to Explorer's **Open with** menu for video files
      (your default apps are not changed), and adds **Play with Lux Acris** to a folder's right-click
      menu (on Windows 11 under **Show more options**). Both are on by default.
@@ -31,7 +31,19 @@ beside it.
 
 ## Add the browser extension
 
-The extension is added once, by hand, through the browser's Developer mode. **Browser setup** shows
+### Firefox
+
+Use Firefox 140 or later on Windows. Select the Firefox connection in Setup. Download the signed
+`LuxAcris-Firefox-<version>.xpi` from the same release as the player. If the release notes say that the
+Firefox package is unavailable, the connection is ready but the YouTube switch needs the signed add-on.
+
+Open `about:addons`, choose **Extensions**, then open the gear menu and choose **Install Add-on From
+File…**. Select the XPI and confirm. Refresh YouTube and turn on the switch next to the gear. Videos
+open in a separate player window. In-page picture processing, including Deband, is off in Firefox.
+
+### Edge and Chrome
+
+Add the extension once through the browser's Developer mode. **Browser setup** shows
 the folder to choose and has buttons to copy it.
 
 1. Paste `edge://extensions` or `chrome://extensions` into the browser's address bar.
@@ -72,13 +84,15 @@ Run the newer installer into the same folder. It closes both players and their b
 first, removes the files the earlier version installed and copies the new ones. Your settings,
 viewing history and files of your own in the folder stay.
 
-Then reload the extension: open `edge://extensions` or `chrome://extensions`, click **Reload** on its
+Firefox can update the signed extension when the release publishes its update file. You can also add
+the newer signed XPI using **Install Add-on From File…**. In Edge and Chrome, open
+`edge://extensions` or `chrome://extensions`, click **Reload** on its
 card and refresh YouTube. An extension added through Developer mode does not update by itself.
 
 ## Uninstall
 
 1. Remove the extension in the browser (**Remove** on its card in `edge://extensions` or
-   `chrome://extensions`).
+   `chrome://extensions`, or its menu under **Extensions** in Firefox’s `about:addons`).
 2. In Windows Settings ▸ Apps, uninstall **Lux Acris**.
 
 Uninstalling removes the program, the browser connection, the Explorer entries and the copies of
@@ -111,8 +125,8 @@ why.
 Instead of the downloaded runtimes you can put yt-dlp and Deno on PATH, or set `LUXACRIS_YT_DLP` and
 `LUXACRIS_DENO` to their executables; `LUXACRIS_MPV` names an mpv to run in place of `.tools\mpv-patched`. A variable that names no file stops with a message that names it; no other copy is used in its place.
 
-To use the extension from a checkout, register the browser connection, then load the checkout's
-`edge-extension` folder as in [Add the browser extension](#add-the-browser-extension):
+To use the extension from a checkout, register the connection for your browser. In Edge and Chrome,
+load the checkout’s `edge-extension` folder as in [Edge and Chrome](#edge-and-chrome).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-browser.ps1                  # Edge
@@ -124,7 +138,9 @@ For Firefox (140 or later) the script also builds the add-on into `build\firefox
 Firefox open `about:debugging`, choose **This Firefox**, then **Load Temporary Add-on…**, and
 select `build\firefox-extension\manifest.json`. Firefox removes the add-on when it closes, so
 load it again after a restart. In Firefox, videos play in a detached window and picture
-processing stays off ([COMPATIBILITY.md](../../COMPATIBILITY.md#firefox-on-windows)).
+processing stays off. The checkout needs its own yt-dlp and, for sites that require it, Deno.
+Browser setup’s downloads and update controls are available with the installed player.
+([COMPATIBILITY.md](../../COMPATIBILITY.md#firefox-on-windows))
 
 Keep the checkout where it is, or run the script again after moving it.
 `install-browser.ps1 -Uninstall` removes the registration. No browser policies are changed.

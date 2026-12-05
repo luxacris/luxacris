@@ -50,7 +50,7 @@ def test_the_browser_host_name_is_one_value_everywhere():
     assert bi.HOST_EXE == 'native-host.exe' and bi.host_version_strings('1.2.3')['FileDescription'] == HOST_DESCRIPTION
     assert IDS['HostName'] == host
     keys = [line for line in section('Registry') if 'NativeMessagingHosts' in line]
-    assert len(keys) == 2 and all(rf'NativeMessagingHosts\{host}"' in line for line in keys)
+    assert len(keys) == 3 and all(rf'NativeMessagingHosts\{host}"' in line for line in keys)
     assert "Key := 'Software\\' + Vendor + '\\NativeMessagingHosts\\' + HostName;" in ISS
 
 

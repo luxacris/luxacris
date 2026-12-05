@@ -41,6 +41,7 @@ as validation/ (the release's results) beside a validated installer, stops the b
 aside whole (clear_folder). Nothing else is ever deleted.
 """
 import argparse
+import asyncio
 import datetime
 import fnmatch
 import hashlib
@@ -60,6 +61,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts'))
 import build_installer as bi  # noqa: E402
+import build_firefox_extension as firefox  # noqa: E402
 import extension_licences  # noqa: E402
 import build_shader_pack as bsp  # noqa: E402
 import bootstrap  # noqa: E402
@@ -108,6 +110,8 @@ def asset_names(version, mpv=None):
     build = bi.MPV_RELEASE if mpv is None else mpv
     return {'installer': f'LuxAcris-Setup-{version}-x64.exe',
             'extension': f'LuxAcris-Extension-{version}.zip',
+            'firefox': f'LuxAcris-Firefox-{version}.xpi',
+            'updates': firefox.UPDATES,
             'shader_pack': f'{bsp.NAME}-{version}.zip',
             'source': f'LuxAcris-Source-{version}.zip',
             'mpv': f'LuxAcris-mpv-{build}.zip',                   # scripts/bootstrap.py mpv_archive
@@ -388,6 +392,8 @@ def notes_text(version, body, files, signed, draft=False, undated=False):
     what = {'installer': 'The installer: both players, for Windows 10 and 11 (x64).',
             'extension': 'The browser extension, to load unpacked; the installer holds it too. Its README.txt '
                          'says how.',
+            'firefox': 'The Mozilla-signed add-on for Firefox on Windows. Open it from about:addons.',
+            'updates': 'Firefox checks this file for add-on updates.',
             'shader_pack': 'Shaders for other mpv players, with a sample mpv.conf.',
             'source': 'The source code of this version; the installer carries the same zip.',
             'mpv': "The player's mpv build the installer holds, for a checkout of the source (scripts/bootstrap.py). "
@@ -409,7 +415,99 @@ def notes_text(version, body, files, signed, draft=False, undated=False):
     if signed is False:
         lines += ['', 'The installer is not signed. Windows may warn about an unknown publisher or an uncommon '
                       'download: download it only from this page and compare its checksum.']
+    if names['firefox'] not in files:
+        lines += ['', 'The Firefox add-on is unavailable in this release because no Mozilla-signed package '
+                      'was supplied for this version.']
     return '\n'.join(lines) + '\n'
+
+
+def verify_firefox_signature(path, version):
+    """Ask desktop Firefox to verify the XPI against its production signing roots without installing it."""
+    expression = f'''(async () => {{
+          const {{AddonManager}} = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+          const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+          file.initWithPath({json.dumps(str(path.resolve()))});
+          const install = await AddonManager.getInstallForFile(file);
+          return install?.error === 0 && install.addon?.id === {json.dumps(firefox.FIREFOX_ADDON_ID)}
+            && install.addon.version === {json.dumps(version)}
+            && install.addon.signedState === AddonManager.SIGNEDSTATE_SIGNED;
+        }})()'''
+    result = asyncio.run(firefox_signature_result(expression))
+    if result.get('type') == 'exception':
+        raise RuntimeError(f"Firefox signature check failed: {result['exceptionDetails']['text']}")
+    if result.get('result', {}).get('value') is not True:
+        raise ValueError(f'Firefox could not verify the production signature, ID and version of {path.name}')
+
+
+async def firefox_signature_result(expression):
+    """Run the signature query in a fresh headless Firefox profile through its loopback WebDriver endpoint."""
+    from websockets.asyncio.client import connect
+    installed = [Path(os.environ[key]) / 'Mozilla Firefox/firefox.exe'
+                 for key in ('ProgramFiles', 'ProgramFiles(x86)') if key in os.environ]
+    exe = shutil.which('firefox') or next((p for p in installed if p.is_file()), None)
+    if not exe:
+        raise FileNotFoundError('Desktop Firefox is needed to verify the signed XPI; add firefox.exe to PATH.')
+    with tempfile.TemporaryDirectory(prefix='firefox-signature-') as profile:
+        prefs = {'xpinstall.signatures.required': True, 'xpinstall.signatures.dev-root': False,
+                 'browser.aboutwelcome.enabled': False, 'browser.shell.checkDefaultBrowser': False,
+                 'browser.cache.disk.enable': False,
+                 'media.volume_scale': '0.0', 'datareporting.policy.dataSubmissionEnabled': False,
+                 'app.update.disabledForTesting': True, 'extensions.update.enabled': False}
+        (Path(profile) / 'user.js').write_text(''.join(f'user_pref("{k}", {json.dumps(v)});\n'
+                                                      for k, v in prefs.items()), encoding='utf-8')
+        process = await asyncio.create_subprocess_exec(
+            exe, '--headless', '--no-remote', '--profile', profile, '--remote-debugging-port', '0', 'about:blank',
+            env={**os.environ, 'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS': '1', 'MOZ_CRASHREPORTER_DISABLE': '1'},
+            creationflags=subprocess.CREATE_NO_WINDOW, stdout=asyncio.subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            async with asyncio.timeout(45):
+                while line := await process.stdout.readline():
+                    endpoint = re.search(rb'WebDriver BiDi listening on (ws://127\.0\.0\.1:\d+)', line)
+                    if endpoint:
+                        break
+                else:
+                    raise RuntimeError('Firefox closed before it could check the add-on')
+                async with connect(endpoint[1].decode() + '/session', proxy=None) as ws:
+                    async def call(method, **params):
+                        await ws.send(json.dumps({'id': 1, 'method': method, 'params': params}))
+                        reply = json.loads(await ws.recv())
+                        if reply.get('type') != 'success':
+                            raise RuntimeError(f"Firefox {method}: {reply}")
+                        return reply['result']
+                    await call('session.new', capabilities={})
+                    tree = await call('browsingContext.getTree', **{'moz:scope': 'chrome'})
+                    result = await call('script.evaluate', expression=expression, awaitPromise=True,
+                                        target={'context': tree['contexts'][0]['context']})
+                    await call('browser.close')
+                    await process.wait()
+                    return result
+        finally:
+            if process.returncode is None:
+                subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)], capture_output=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+            await process.wait()
+
+
+def write_firefox_release(root, commit, version, folder, names):
+    """Include the returned bytes only when Firefox trusts them and the submitted files match this commit."""
+    supplied = root / 'dist' / 'firefox-signed' / names['firefox']
+    if not supplied.exists():
+        return
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        signed = work / names['firefox']
+        shutil.copyfile(supplied, signed)
+        verify_firefox_signature(signed, version)
+        expected, _ = firefox.submission(root, commit, work)
+        with zipfile.ZipFile(signed) as received, zipfile.ZipFile(expected) as built:
+            files = [p for p in received.namelist() if not p.startswith('META-INF/') and not p.endswith('/')]
+            if sorted(files) != sorted(built.namelist()) or any(received.read(p) != built.read(p) for p in files):
+                raise ValueError('The signed Firefox add-on differs from the submission built from this commit')
+        shutil.copyfile(signed, folder / signed.name)
+    update = {'version': version, 'update_link': f'{firefox.RELEASES}/download/v{version}/{signed.name}',
+              'update_hash': 'sha256:' + sha256(folder / signed.name)}
+    manifest = {'addons': {firefox.FIREFOX_ADDON_ID: {'updates': [update]}}}
+    (folder / names['updates']).write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def installer_from_build(version, commit, dist=ROOT / 'dist'):
@@ -547,6 +645,7 @@ def build(out=OUT, installer='build', iscc=None, sign_command=None, draft=False,
     if bundle_source is not None and sha256(bundle_source) != sha256(folder / names['source']):
         raise SystemExit(f"The installer's {bi.SOURCE_ARCHIVE} is not the commit's source zip: build it again.")
     write_extension_zip(folder / names['extension'], version, root, commit)
+    write_firefox_release(root, commit, version, folder, names)
     mpv_build_zip(folder / names['mpv'], version, root)
     if not mpv_missing:                 # each zip only whole: a draft's record lists what is missing
         kept_folder = mpv_source_folder()

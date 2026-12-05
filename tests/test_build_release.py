@@ -187,6 +187,8 @@ def _files(folder):
 def test_the_names_and_the_page():
     assert br.asset_names('1.0.0') == {'installer': 'LuxAcris-Setup-1.0.0-x64.exe',
                                        'extension': 'LuxAcris-Extension-1.0.0.zip',
+                                       'firefox': 'LuxAcris-Firefox-1.0.0.xpi',
+                                       'updates': 'firefox-updates.json',
                                        'shader_pack': 'LuxAcris-Shader-Pack-1.0.0.zip',
                                        'source': 'LuxAcris-Source-1.0.0.zip',
                                        'mpv': f'LuxAcris-mpv-{br.bi.MPV_RELEASE}.zip',
@@ -198,8 +200,9 @@ def test_the_names_and_the_page():
     assert br.release_page('1.0.0') == release_check.release_page('v1.0.0')
     assert br.REPOSITORY == release_check.REPOSITORY
     names = (ROOT / 'docs/dev/names.md').read_text(encoding='utf-8')
-    for name in br.asset_names('<version>', '<build>').values():
-        assert f'`{name}`' in names, name
+    release = (ROOT / 'docs/dev/release.md').read_text(encoding='utf-8')
+    for kind, name in br.asset_names('<version>', '<build>').items():
+        assert f'`{name}`' in (release if kind in ('firefox', 'updates') else names), name
 
 
 def test_the_versions_and_the_changelog_agree():
@@ -284,10 +287,46 @@ def test_a_release_without_the_installer(repo):
     notes = (folder / 'RELEASE-NOTES.md').read_text(encoding='utf-8')
     assert notes.startswith('The first release.\n\n- Plays files.\n\n## Files\n')
     assert 'Older.' not in notes and names['installer'] not in notes and 'not signed' not in notes
+    assert 'no Mozilla-signed package was supplied' in notes
     assert all(f'`{n}`' in notes for n in uploaded) and 'Get-FileHash' in notes
     rows = {line.split('`')[1]: line for line in notes.splitlines() if line.startswith('| `')}
     assert 'corresponding-source.txt' in rows[names['mpv_source']] and 'Qt' not in rows[names['mpv_source']]
     assert 'PyInstaller bootloader' in rows[names['offer_source']] and 'mpv' not in rows[names['offer_source']]
+
+
+def test_release_carries_the_returned_xpi_and_its_update_manifest(repo, tmp_path, monkeypatch):
+    names = br.asset_names(VERSION)
+    supplied = repo / 'dist/firefox-signed' / names['firefox']
+    supplied.parent.mkdir(parents=True)
+    expected = tmp_path / 'unsigned.xpi'
+    with zipfile.ZipFile(expected, 'w') as archive:
+        archive.writestr('manifest.json', '{}')
+        archive.writestr('background.js', 'script')
+    import shutil
+    shutil.copyfile(expected, supplied)
+    with zipfile.ZipFile(supplied, 'a') as archive:
+        archive.writestr('META-INF/cose.sig', 'fixture')
+    checked = []
+    monkeypatch.setattr(br, 'verify_firefox_signature',
+                        lambda path, version: checked.append((path.read_bytes(), version)))
+    monkeypatch.setattr(br.firefox, 'submission', lambda *args: (expected, None))
+    out = repo / 'dist/release'
+    record = br.build(out, installer='none', root=repo)
+    assert checked == [(supplied.read_bytes(), VERSION)]
+    assert (out / VERSION / supplied.name).read_bytes() == supplied.read_bytes()
+    digest = br.sha256(supplied)
+    assert record['files'][supplied.name] == digest
+    assert record['files'][names['updates']] == br.sha256(out / VERSION / names['updates'])
+    assert json.loads((out / VERSION / names['updates']).read_bytes()) == {'addons': {'browser@luxacris.com': {
+        'updates': [{'version': VERSION, 'update_hash': 'sha256:' + digest, 'update_link':
+                     f'https://github.com/luxacris/luxacris/releases/download/v{VERSION}/{supplied.name}'}]}}}
+    notes = (out / VERSION / br.NOTES).read_text(encoding='utf-8')
+    assert supplied.name in notes and 'no Mozilla-signed package' not in notes
+    with zipfile.ZipFile(supplied, 'a') as archive:
+        archive.writestr('another.js', 'other build')
+    with pytest.raises(ValueError, match='differs from the submission'):
+        br.build(out, installer='none', root=repo)
+    assert not (out / VERSION / supplied.name).exists()
 
 
 def test_the_same_commit_gives_the_same_files(repo, tmp_path, monkeypatch):
@@ -682,7 +721,7 @@ def test_a_file_at_githubs_limit_stops_the_build(repo, monkeypatch):
     out = repo / 'dist' / 'release'
     files = br.build(out, installer='reuse', root=repo)['files']
     sizes = {name: (out / VERSION / name).stat().st_size for name in files}
-    assert sorted(sizes) == sorted(br.asset_names(VERSION).values())
+    assert sorted(sizes) == sorted(n for kind, n in br.asset_names(VERSION).items() if kind not in ('firefox', 'updates'))
     largest = max(sizes, key=sizes.get)
     assert list(sizes.values()).count(sizes[largest]) == 1
     for limit in (min(sizes.values()), sizes[largest]):

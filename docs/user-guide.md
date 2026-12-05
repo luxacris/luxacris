@@ -6,9 +6,9 @@ two players that look and work alike:
 - **Lux Acris** plays your own files: films, series folders, remuxes,
   Blu-ray and DVD folders or images. This guide mostly shows it.
 - **Lux Acris for the browser** is the browser player and its browser
-  extension for Edge and Chrome. The player plays a web video from its URL, on
+  extension for Edge, Chrome and Firefox. The player plays a web video from its URL, on
   its own or driven from YouTube through the extension; on other sites the
-  extension processes the picture in the page itself.
+  extension processes the picture in the page in Edge and Chrome.
 
 Installing, updating and removing the players: [Installing Lux Acris](user-guide/install.md).
 When something goes wrong: [Diagnostics and troubleshooting](user-guide/troubleshooting.md).
@@ -1054,8 +1054,8 @@ The video in the page is a native window aligned over it, not the
 page's own video, so YouTube's watch history and progress are not updated. The
 extension adds no reactions or comments, imports no browser cookies except
 with the sign-in above, and does not promise access to age-restricted or
-private videos. The installer sets up Edge and Chrome on Windows. Firefox works from a
-checkout as a temporary add-on, with videos in a detached window only
+private videos. The installer offers a Firefox connection on Windows. Firefox plays videos in a
+detached window. For the signed add-on and its availability, see [Install](user-guide/install.md#firefox)
 ([COMPATIBILITY.md](../COMPATIBILITY.md#firefox-on-windows)).
 
 ## Picture processing on other sites

@@ -129,7 +129,7 @@ OUTSIDE = {
     'browser': QT,
     'tools': QT | {'mcp', 'anyio'},
     'games': set(),
-    'installer': QT | {'Cryptodome', 'PyInstaller'},
+    'installer': QT | {'Cryptodome', 'PyInstaller', 'websockets'},  # offline Firefox signature check
 }
 PRODUCT_TORCH = TORCH       # the product imports no torch anywhere (it ships none)
 
