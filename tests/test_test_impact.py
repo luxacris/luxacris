@@ -84,3 +84,8 @@ def test_a_base_commit_counts_new_files_not_yet_added(monkeypatch):
     calls.clear()
     assert test_impact.changed('main..HEAD') == ['luxacris/a.py']       # a range: commits only
     assert [c[1] for c in calls] == ['diff']
+
+
+def test_extension_changes_pick_the_runnable_local_page_checks():
+    assert test_impact.select(['edge-extension/background.js'])[0] == {'test_extension_pages.py'}
+    assert test_impact.select(['edge-extension/content.js'])[0] == set()

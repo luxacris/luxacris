@@ -485,8 +485,8 @@ Before a release, run the routine, real-GPU and hidden-desktop Python suites in 
 (`scripts/test_tiers.py --integration --hidden-desktop --release`, no `--impact`), the
 browser-control tests, `--package-check` on the installed copy and
 `check_installer.py` (with `--with-openwith`) on the built installer, and record
-their results with the release ([docs/dev/release.md](docs/dev/release.md), the checklist). The updated extension still requires a manual
-reload for a live browser check.
+their results with the release ([docs/dev/release.md](docs/dev/release.md), the checklist). Step 5 runs the release extension zip against local pages and the checkout player.
+It also covers the by-hand checks with the installed player.
 
 ## Sign and publish an mpv update
 

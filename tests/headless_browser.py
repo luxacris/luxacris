@@ -5,12 +5,13 @@ headless Firefox driven over WebDriver BiDi (Firefox), with the same page calls.
 
 Used by tests/test_browser_processing_gpu.py and tests/test_firefox_extension.py.
 The browser never shows a window (`--headless=new` / `--headless`, CREATE_NO_WINDOW) and never uses
-the user's profile; audio is muted. Pages and media are served on 127.0.0.1 only, with
-HTTP Range support so that a video can seek.
+the user's profile. Audio is muted. The local HTTP server serves pages and media on
+127.0.0.1 and supports HTTP Range so a video can seek.
 
     with Server({'/': folder, '/ext/': ROOT / 'edge-extension'}) as server, Browser('chrome') as b:
         value = b.evaluate(server.url('/page.html'), 'window.result()')
 """
+from contextlib import ExitStack
 import http.server
 import json
 import mimetypes
@@ -141,32 +142,126 @@ class Server:
 class Browser:
     """A headless browser process with its own profile; `evaluate` opens a page in a new tab."""
 
-    def __init__(self, name='chrome', flags=GPU_FLAGS, extension=None):
+    def __init__(self, name='chrome', flags=GPU_FLAGS, extension=None, scratch=None):
         self.path = executable(name)
         if not self.path:
             raise FileNotFoundError(f'{name} is not installed')
         self.flags = list(flags)
         self.extension = extension
+        self.extension_id = None
+        self.scratch = scratch
+        self.errors = []
+        self.resources = ExitStack()
+        self.sequence = 0
         self.process = None
 
     def __enter__(self):
-        self.profile = Path(tempfile.mkdtemp(prefix='luxacris-headless-'))
+        self.profile = Path(tempfile.mkdtemp(prefix='p-', dir=self.scratch))
         args = [self.path, '--headless=new', '--remote-debugging-port=0', f'--user-data-dir={self.profile}',
                 '--no-first-run', '--no-default-browser-check', '--autoplay-policy=no-user-gesture-required',
                 '--mute-audio', '--disable-background-networking', '--disable-sync', *self.flags]
-        if self.extension:
-            args += [f'--load-extension={self.extension}', f'--disable-extensions-except={self.extension}']
-        args.append('about:blank')
         try:
-            self.process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                            stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+            with ExitStack() as child_ends:
+                startup = self._extension_pipe(args, child_ends) if self.extension else None
+                # With a compatibility layer Edge restarts outside the process tree we own.
+                env = {k: v for k, v in os.environ.items() if k.upper() != '__COMPAT_LAYER'}
+                if self.scratch is not None:
+                    env.update(TEMP=str(self.scratch), TMP=str(self.scratch), LOCALAPPDATA=str(self.scratch))
+                    args.append('--disable-features=HardwareMediaKeyHandling')
+                self.process = subprocess.Popen([*args, 'about:blank'], stdin=subprocess.DEVNULL,
+                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                creationflags=NO_WINDOW, startupinfo=startup, env=env)
             self.port = self._wait_for_port(self.profile / 'DevToolsActivePort', START_SECONDS)
+            if self.extension:
+                path = str(Path(self.extension).resolve())
+                self.extension_id = self.pipe_call('Extensions.loadUnpacked', path=path)['id']
         except BaseException:
             # `with` calls __exit__ only after __enter__ returned: a failed start cleans up here,
             # so no browser keeps running and no profile stays behind.
             self.__exit__(None, None, None)
             raise
         return self
+
+    def _extension_pipe(self, args, child_ends):
+        """Windows Chrome accepts Extensions.loadUnpacked on the DevTools pipe."""
+        import msvcrt
+        handles = []
+        for parent_reads in (False, True):
+            reader, writer = os.pipe()
+            parent, child = (reader, writer) if parent_reads else (writer, reader)
+            child_ends.callback(os.close, child)
+            self.resources.callback(os.close, parent)
+            if parent_reads:
+                self.pipe_reader = parent
+            else:
+                self.pipe_writer = parent
+            handle = msvcrt.get_osfhandle(child)
+            os.set_handle_inheritable(handle, True)
+            handles.append(handle)
+        args.extend(('--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
+                     f'--remote-debugging-io-pipes={handles[0]},{handles[1]}'))
+        return subprocess.STARTUPINFO(lpAttributeList={'handle_list': handles})
+
+    def pipe_call(self, method, **params):
+        import _winapi
+        import msvcrt
+        self.sequence += 1
+        message = {'id': self.sequence, 'method': method, 'params': params}
+        os.write(self.pipe_writer, json.dumps(message).encode() + b'\0')
+        handle = msvcrt.get_osfhandle(self.pipe_reader)
+        deadline = time.monotonic() + START_SECONDS
+        pending = b''
+        while time.monotonic() < deadline:
+            available, _ = _winapi.PeekNamedPipe(handle, 0)
+            if not available:
+                time.sleep(0.02)
+                continue
+            pending += os.read(self.pipe_reader, available)
+            *messages, pending = pending.split(b'\0')
+            for raw in messages:
+                reply = json.loads(raw)
+                if reply.get('id') == self.sequence:
+                    if 'error' in reply:
+                        raise RuntimeError(f"{method}: {reply['error']}")
+                    return reply['result']
+        raise TimeoutError(method)
+
+    def extension_url(self, path):
+        return f'chrome-extension://{self.extension_id}/{path}'
+
+    def targets(self):
+        with urllib.request.urlopen(f'http://127.0.0.1:{self.port}/json/list', timeout=5) as response:
+            return json.load(response)
+
+    def _attach(self, kind, url, previous=()):
+        deadline = time.monotonic() + START_SECONDS
+        while time.monotonic() < deadline:
+            for target in self.targets():
+                if target['type'] == kind and target['url'] == url and target['id'] not in previous:
+                    page = Page(self, target)
+                    page.call('Runtime.enable')
+                    return page
+            time.sleep(0.1)
+        raise TimeoutError(f'{kind} did not open: {url}')
+
+    def worker(self):
+        page = self._attach('service_worker', self.extension_url('background.js'))
+        page.wait('!!globalThis.chrome?.runtime?.id', START_SECONDS)
+        return page
+
+    def popup(self, page):
+        """Trigger the installed extension's toolbar action on this headless tab."""
+        url = page.evaluate('location.href')
+        tabs = self.pipe_call('Target.getTargets', filter=[{'type': 'tab'}])['targetInfos']
+        tab, = [t for t in tabs if t['type'] == 'tab' and t['url'] == url]
+        previous = {t['id'] for t in self.targets()}
+        self.pipe_call('Target.activateTarget', targetId=page.target['id'])
+        self.pipe_call('Extensions.triggerAction', id=self.extension_id, targetId=tab['targetId'])
+        popup = self._attach('page', self.extension_url('popup.html'), previous)
+        popup.call('Emulation.setFocusEmulationEnabled', enabled=True)
+        url = json.dumps(self.extension_url('popup.html'))
+        popup.wait(f'location.href === {url} && document.readyState === "complete"')
+        return popup
 
     def _wait_for_port(self, port_file, seconds):
         deadline = time.monotonic() + seconds
@@ -183,7 +278,8 @@ class Browser:
         raise RuntimeError(f'{Path(self.path).name} did not open DevTools within {seconds} s')
 
     def __exit__(self, *exc):
-        if self.process:
+        self.resources.close()
+        if self.process and self.process.poll() is None:
             # The whole tree at once: the GPU and renderer processes too. Under load Windows can
             # take more than 10 s to finish a killed browser with GPU work in flight (seen once
             # in a full test run).
@@ -191,7 +287,7 @@ class Browser:
                            stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
             self.process.kill()
             self.process.wait(60)
-        shutil.rmtree(self.profile, ignore_errors=True)
+        remove_profile(self.profile)
 
     def page(self, url, ready='document.readyState === "complete"', timeout=30):
         """Open `url` in a new tab (a Page; close it, or use it as a context manager)."""
@@ -237,6 +333,10 @@ class Page:
             if message.get('method') == 'Runtime.consoleAPICalled':
                 self.console.append(' '.join(str(a.get('value', a.get('description', '')))
                                              for a in message['params'].get('args', [])))
+                if message['params']['type'] in ('error', 'assert'):
+                    self.browser.errors.append(self.console[-1])
+            elif message.get('method') == 'Runtime.exceptionThrown':
+                self.browser.errors.append(message['params']['exceptionDetails'])
             if message.get('id') == number:
                 if 'error' in message:
                     raise RuntimeError(message['error'])
@@ -260,6 +360,19 @@ class Page:
                 return
             time.sleep(0.1)
         raise TimeoutError(expression)
+
+    def click(self, selector):
+        center = self.evaluate(f'(() => {{ const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();'
+                               ' return [r.x + r.width / 2, r.y + r.height / 2]; })()')
+        for kind in ('mousePressed', 'mouseReleased'):
+            self.call('Input.dispatchMouseEvent', type=kind, x=center[0], y=center[1], button='left', clickCount=1)
+
+    def press(self, selector, key):
+        self.evaluate(f'document.querySelector({json.dumps(selector)}).focus()')
+        code = {'End': 35, 'Home': 36, 'ArrowDown': 40}[key]
+        for kind in ('rawKeyDown', 'keyUp'):
+            self.call('Input.dispatchKeyEvent', type=kind, key=key, code=key, windowsVirtualKeyCode=code,
+                      nativeVirtualKeyCode=code)
 
     def screenshot(self, clip=None):
         """A PNG (bytes) of what the page shows: the compositor's output, overlays included.

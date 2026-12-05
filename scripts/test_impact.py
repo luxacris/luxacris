@@ -15,8 +15,8 @@ Rules, in order, for each changed file:
 3. A product module that neither rule reaches picks the whole tier: an unknown change is not a free
    pass.
 4. A test file or test helper picks itself and the tier files that import it; a script picks the
-   tier files that name it. The extension's processing scripts pick EXTENSION_MAP's files, the games
-   add-on's sources GAMES_MAP's; the rest of the extension and the add-on pick nothing.
+   tier files that name it. EXTENSION_MAP selects browser checks for extension changes, and
+   GAMES_MAP selects the games add-on's GPU tests.
 5. Test data (any other file under tests/: golden references, fixtures, nets) picks the tier files
    that name it, or its nearest folder they name (names_data, with the helpers they import); data that
    no tier file names picks the whole tier.
@@ -142,9 +142,13 @@ MAP = {
     'luxacris/component_updates.py': ('test_mpv_updates_mpv.py', 'test_local_ytdlp_mpv.py',
                                       'test_local_addresses_mpv.py', 'test_local_integration.py'),
 }
-# The extension's picture processing for other sites runs in a real browser on the GPU; the rest of
-# the extension has no real-GPU test (rule 4).
-EXTENSION_MAP = {'edge-extension/processing/*': _BROWSER}
+# Local pages run in the integration tier. Release checks run the online hand-off separately.
+_PAGES = ('test_extension_pages.py',)
+EXTENSION_MAP = {
+    'edge-extension/processing/*': _BROWSER + _PAGES,
+    **{f'edge-extension/{name}': _PAGES for name in
+       ('manifest.json', 'background.js', 'popup.html', 'popup.js', 'shared.js')},
+}
 # Deband's ReShade add-on for games (C# and IL, built by scripts/build_reshade_addon.py).
 GAMES_MAP = {'games/reshade/*': ('test_reshade_addon_gpu.py',)}
 INTEGRATION_MARK = re.compile(r'mark\.integration\b')
