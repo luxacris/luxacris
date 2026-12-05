@@ -40,6 +40,7 @@ globalThis.LuxAcrisLogic = (() => {
     'not-translated': 'Off · not available in the browser in this version',
     'double-too-large': 'Off · this video is too large for Double on this GPU',
     'same-size': 'On · Not needed (1:1)',
+    'no-size': 'Off · the picture position cannot be matched',
     'scale-limit': 'Off · this picture is too large for this GPU',
     'not-loaded': 'Off · could not be loaded; reload the page to try again',
     'gpu-memory': 'Off · not enough GPU memory',
@@ -47,7 +48,7 @@ globalThis.LuxAcrisLogic = (() => {
     untimed: 'Off · could not be timed on this GPU',
     controls: "Off · the browser's own video controls would be covered",
     captions: "Off · the browser's subtitles would be covered",
-    transformed: 'Off · the site turns or mirrors the video',
+    transformed: 'Off · the site turns, skews or mirrors the video',
     pip: 'Off · the video plays in picture-in-picture',
     unsupported: 'Off · this video format is not processed',
   };
@@ -90,16 +91,17 @@ globalThis.LuxAcrisLogic = (() => {
     if (x < w && y < h) return 'downscale';
     return 'stretched';
   }
-  // Both rectangles use the same device-pixel edges, including when the page crops the picture.
+  // The picture keeps its raster size as it moves. Its crop starts on the same raster.
   function pictureGrid(fit, dpr) {
     if (!fit) return null;
-    const edges = r => [r.x, r.y, r.x + r.width, r.y + r.height].map(n => Math.round(n * dpr));
-    const [left, top, right, bottom] = edges(fit.dest);
-    const [x, y, endX, endY] = edges(fit.visible);
-    const w = right - left, h = bottom - top, width = endX - x, height = endY - y;
-    if (!width || !height) return null;
-    return {x: x / dpr, y: y / dpr, size: [width, height], fullSize: [w, h],
-      rect: {x: (x - left) / w, y: (y - top) / h, width: width / w, height: height / h}};
+    const {dest, visible} = fit;
+    const px = n => Math.round(n * dpr);
+    const w = px(dest.width), h = px(dest.height), width = px(visible.width), height = px(visible.height);
+    if (!(width > 0 && height > 0)) return null;
+    const left = Math.min(w - width, -px(dest.x - visible.x));
+    const top = Math.min(h - height, -px(dest.y - visible.y));
+    return {x: px(visible.x) / dpr, y: px(visible.y) / dpr, size: [width, height], fullSize: [w, h],
+      rect: {x: left / w, y: top / h, width: width / w, height: height / h}};
   }
 
   // The video's colours as the browser decodes them: the luma weights and the code range of
@@ -159,12 +161,14 @@ globalThis.LuxAcrisLogic = (() => {
       'scale-down': Math.min(1, box.width / width, box.height / height)}[objectFit];
     if (scale === null) { w = box.width; h = box.height; }
     else { const k = scale ?? Math.min(box.width / width, box.height / height); w = width * k; h = height * k; }
-    const [px, py] = String(objectPosition || '50% 50%').split(/\s+/);
+    const parts = String(objectPosition || '50% 50%').split(/\s+/);
+    if (parts.length > 2 || parts.some(p => p.includes('('))) return null;
+    const [px, py] = parts;
     const dest = {x: box.x + position(px, box.width - w), y: box.y + position(py ?? '50%', box.height - h),
       width: w, height: h};
     const x0 = Math.max(dest.x, box.x), y0 = Math.max(dest.y, box.y);
     const x1 = Math.min(dest.x + w, box.x + box.width), y1 = Math.min(dest.y + h, box.y + box.height);
-    if (x1 - x0 < 1 || y1 - y0 < 1) return null;
+    if (!(x1 - x0 >= 1 && y1 - y0 >= 1)) return null;
     const visible = {x: x0, y: y0, width: x1 - x0, height: y1 - y0};
     // The visible part in the picture's own coordinates (0..1): what the canvas shows.
     const uv = {x: (x0 - dest.x) / w, y: (y0 - dest.y) / h, width: (x1 - x0) / w, height: (y1 - y0) / h};

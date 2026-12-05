@@ -41,7 +41,7 @@ def test_the_gpl_only_browser_stages_carry_their_licence_and_no_other_comment():
         assert '/*' not in rest
 
 
-def test_rescale_matches_the_player_versions_compared_in_the_browser(monkeypatch):
+def test_rescale_pins_the_page_and_player_shader_texts(monkeypatch):
     cases = [
         ('upscale', '', {},
          ['ae92ac461efe99ee', '9d689b8f92bf2ac7', '681e883d36df1c32', '3323101674a87dba']),

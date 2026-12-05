@@ -1129,8 +1129,9 @@ the extension cannot identify keep the key. If focus is on a control below the
 video or elsewhere on the page, or the video is out of view, use **Compare
 original** in the popup. For a player from another site, select its site there.
 
-Under each row the popup says whether it is on. The first time a stage is
-used at a video size, the extension times it on your graphics card. A stage
+Under each row the popup says whether it is on. The extension times each stage on your
+graphics card. When you resize the player, the processed picture keeps playing while the
+extension checks whether the new size needs another timing. A stage
 that does not keep up with the video's frame rate stays off and says
 "too slow on this GPU" with the time it took; a stage the card has not enough
 memory for says so. A new graphics card or browser version is timed again, a
@@ -1143,7 +1144,7 @@ video the site loads from another address without allowing it to be read;
 HDR video; a browser without WebGPU; a video with non-square pixels; and a
 site that puts the video element alone in full screen. Processing also stays
 off while it would cover the browser's own video controls or subtitles, while
-the site turns or mirrors the video, and while the video plays in
+the site turns, skews or mirrors the video, and while the video plays in
 picture-in-picture.
 
 A video inside an embedded player from another site follows that site: it is
