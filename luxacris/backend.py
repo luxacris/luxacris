@@ -132,6 +132,7 @@ class MpvBackend(QObject):
     # it can be shown without ending the browser's playback session.
     error = Signal(str)
     command_error = Signal(str)
+    seek_sent = Signal(int, str)    # request id and command, including frame steps
     diagnostic = Signal(str)
     # A line of the player's own for the Playback log alone (note_apart): no listener of `diagnostic`, which read
     # mpv's output for failures and reasons, gets it.
@@ -421,6 +422,7 @@ class MpvBackend(QObject):
         self.pending[self.request_id] = args
         if args and args[0] in SEEKS:
             self.last_seek = time.monotonic()
+            self.seek_sent.emit(self.request_id, args[0])
         if args and args[0] == "loadfile":
             self.load_request, self.load_entry = self.request_id, None
             self.expanded = set()
@@ -498,7 +500,9 @@ class MpvBackend(QObject):
                     info = json.loads(result.get('stdout', '{}'))
                     source_language = original_audio_language(info)
                     preview = {'video': info.get('id'), 'storyboard': storyboard(info), 'chapters': chapters(info),
-                               'qualities': qualities(info), 'bitrate': declared_video_bitrate(info)}
+                               'qualities': qualities(info), 'bitrate': declared_video_bitrate(info),
+                               'recorded': info.get('live_status') in ('not_live', 'was_live', 'post_live')
+                               or info.get('is_live') is False and not info.get('live_status')}
                 except (ValueError, TypeError, AttributeError):
                     source_language = ''
                     preview = None

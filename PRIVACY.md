@@ -125,6 +125,7 @@ settings from the extension: it cannot open your files or run other commands.
 |---|---|
 | Settings of both players | The registry, `HKCU\Software\LuxAcris` |
 | The local player's viewing history and resume positions, its seek-bar preview cache, and the notes it uses to put Windows HDR and the display's refresh rate back after a crash | `%LOCALAPPDATA%\LuxAcris\Local` |
+| YouTube videos stopped at least 30 seconds in and before the final stretch: only the video ID and playback position | `%LOCALAPPDATA%\LuxAcris\Local\library.youtube.sqlite` |
 | Recent addresses (off by default) | The local player's settings, without sign-in names and passwords and without what follows `?` or `#`, except that a YouTube address (`youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be`) keeps its first `v`, `list` and `index`: a video alone is kept as `https://youtu.be/ID`, a video in a playlist as `https://<host>/watch?v=ID&list=LIST&index=N`, a playlist as `https://<host>/playlist?list=LIST` |
 | Logs | `%LOCALAPPDATA%\LuxAcris\Logs`: at most three files of 2 MB each per player (`local.log`, `youtube.log`), and the same for the browser player's log of its picture in the YouTube page (`overlay.log`: when it was shown, moved or hidden, where on the screen, and why). Web addresses in them are left out (a YouTube address keeps only its video ID), and so is a yt-dlp search with what it looked for; your user folder is written as `%USERPROFILE%`; file names stay, and a line for dropped frames can hold the file name of a program whose window came to the front just before them (`example.exe`). When a player cannot start or closes unexpectedly, its last error output goes to `startup-error.txt` (the browser player) or `startup-error-local.txt`, without file and folder names, web addresses, searches or your user name, as in Save diagnostics |
 | The GPU measurements | `%LOCALAPPDATA%\LuxAcris\gpu-fit.json` |
@@ -133,11 +134,14 @@ settings from the extension: it cannot open your files or run other commands.
 | Screenshots you take in the local player | `Pictures\Lux Acris`, or the folder you choose; each is named after its video (the file's name, a web video's title) and the time in it |
 | The test pack, when you run it | `Documents\Player test pack <date> <time>.zip` (below) |
 
-The browser player keeps its settings, but no addresses and no history; its log names a video only
-where mpv's or yt-dlp's messages name it (as the video ID, above). **Open URL…** in the local
+The browser player uses these positions to continue a video in the page or in its own window. It forgets
+the position in the last 5% of a video, or in the last minute of a video longer than two minutes.
+Live streams have no saved position. InPrivate, incognito and other private windows skip saving and resuming.
+The same applies when the extension cannot tell whether the window is private, including with an older extension.
+The log can name a video by its ID where mpv or yt-dlp names it. **Open URL…** in the local
 player reads the clipboard when it opens, to offer the address it holds; it keeps nothing of it
 unless you open it. **Clear viewing history…** on the local player's
-home page removes the history and resume positions, an older history it could not read, and the
+home page removes the local history and both players' resume positions, an older history it could not read, and the
 seek-bar preview cache. Uninstalling removes the
 `Updates` folder, which every copy of the players on your Windows account shares, a copy run from
 its own folder too (it downloads yt-dlp and Deno again when you ask). Uninstalling keeps your

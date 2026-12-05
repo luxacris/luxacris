@@ -885,8 +885,15 @@ the video's subtitle languages under **Subtitles/CC**, and plays the stream's au
   as in the local player. Every other setting is in the gear
   menu.
 - Hover over the video information to see the decoder in use.
-- Resolution, speed, volume and picture settings are kept between sessions; URLs
-  and history are not saved.
+- Resolution, speed, volume and picture settings are kept between sessions. When you stop a YouTube video at
+  least 30 seconds in, the player keeps its ID and position in `%LOCALAPPDATA%\LuxAcris\Local\library.youtube.sqlite`.
+  It forgets the position in the last 5% of the video, or in the final minute if the video is longer
+  than two minutes. When it uses a saved stop, **Resumed at** shows the time and **Home** starts over.
+  A timestamp pasted into **Open video** opens at that time. Live streams have no saved position.
+  InPrivate, incognito and other private windows skip saving and resuming. So does a connection that cannot
+  tell whether the window is private, including an older extension. To forget the positions, right-click the
+  local player's home page and choose **Clear viewing history…**. A YouTube video still playing when you
+  clear history saves its current position the next time the player saves.
 
 ## Videos from the browser
 
@@ -956,9 +963,14 @@ turn on.
 
 ### Switching
 
-Turning the switch on keeps the position, pause state and speed
-(while YouTube's player shows something other than the video, that time is not taken as the
-position), and the desktop player takes YouTube's volume and mute. A video that follows keeps
+Turning the switch on takes the page's pause state, speed, volume and mute. The desktop player
+uses whichever is later, the page's current time or its saved stop. Opening a timestamp link directly
+or from outside YouTube, following a timestamp in YouTube's text in the same tab, or seeking on the
+page chooses the time for this visit. A video title or thumbnail uses the ordinary start rule.
+Reloading the tab while the desktop player is playing lets it carry on where it is. Switching on after the
+video ends replays it from the beginning. **Resumed at** appears when the saved stop takes you further
+ahead. **Home** always starts the video over.
+A return to the page still in progress keeps its position. An ad's time is ignored. A video that follows keeps
 the desktop player's volume and mute. Turning it off pauses the desktop player and hands the position, speed and pause
 state back to the browser: YouTube's player resumes as it is, and once it shows the video
 itself again, the video moves to the desktop player's position. If

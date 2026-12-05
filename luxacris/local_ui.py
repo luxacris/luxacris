@@ -965,7 +965,7 @@ class HomePage(QWidget):
         """The question before clearing (tests replace it; no dialog is shown there)."""
         answer = QMessageBox.question(
             self, 'Clear viewing history',
-            'Forget where every video was left, its audio and subtitle choices, the Continue '
+            'Forget saved YouTube positions, where local videos were left, their audio and subtitle choices, the Continue '
             'watching list and the seek-bar thumbnails? Settings are kept.',
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
         return answer == QMessageBox.StandardButton.Yes

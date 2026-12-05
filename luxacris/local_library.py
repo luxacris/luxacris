@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""Per-file resume state and viewing history for the local player (a small JSON file)."""
+"""Local file viewing history and the browser player's YouTube resume positions."""
 import json
 import logging
 import math
 import os
+import sqlite3
 import threading
+from contextlib import closing
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -17,6 +19,7 @@ DEFAULT_PATH = app_ids.local_data() / 'Local' / 'library.json'
 LIMIT = 500
 VERSION = 1
 # Read at call time so tests with short clips can patch them.
+SAVE_INTERVAL_MS = 30000
 RESUME_SECONDS = 30
 END_SECONDS = 60
 END_FRACTION = 0.95
@@ -395,15 +398,47 @@ class Library:
         key = self._key(path)
         return key is not None and key in self._entries()
 
+    def _youtube(self, statement, params=(), *, create=False, clear=False):
+        """One transaction on just the requested video. Local file records can be written
+        by another player at the same time. Reading an unknown video creates no file."""
+        path = self.path.with_suffix('.youtube.sqlite')
+        try:
+            if create:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            elif not path.exists():
+                return None
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute('BEGIN')
+                if create:
+                    db.execute('CREATE TABLE IF NOT EXISTS positions '
+                               '(id TEXT PRIMARY KEY, seconds REAL NOT NULL) WITHOUT ROWID')
+                db.execute('PRAGMA secure_delete=ON')
+                if clear:
+                    db.execute('PRAGMA user_version=0')  # also clear the header of an older positions file
+                return db.execute(statement, params).fetchone()
+        except (OSError, sqlite3.Error):
+            return None
+
+    def youtube_position(self, video):
+        row = self._youtube('SELECT seconds FROM positions WHERE id=?', (video,))
+        return _number(row[0]) if row else 0.0
+
+    def record_youtube(self, video, position, duration):
+        if should_resume(position, duration):
+            self._youtube('INSERT OR REPLACE INTO positions VALUES (?, ?)', (video, position), create=True)
+        else:
+            self._youtube('DELETE FROM positions WHERE id=?', (video,))
+
     def has_entries(self):
         """Anything stored, also files that no longer exist (recent() skips those)."""
         try:
-            return bool(self._entries())
+            return bool(self._entries() or self._youtube('SELECT 1 FROM positions LIMIT 1'))
         except Exception:   # an unreadable store: nothing to offer
             return False
 
     def clear(self):
         """Clear viewing history: every entry, and an older history set aside as unreadable."""
+        self._youtube('DELETE FROM positions', clear=True)
         self._save({})
         try:
             self.path.with_name(self.path.name + '.bad').unlink(missing_ok=True)

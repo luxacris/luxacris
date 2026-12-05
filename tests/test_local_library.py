@@ -323,3 +323,52 @@ def test_subtitles_off_is_remembered(library, tmp_path):
     assert library.record(path, 100, 7200, sid=None).sid is None
     assert library.record(path, 100, 7200, sid=False).sid is None
     assert library.record(path, 7190, 7200, sid=0).sid is None     # finished clears it
+
+
+def test_youtube_history_contains_only_ids_and_resumable_seconds(library):
+    import sqlite3
+    from contextlib import closing
+    video = 'Ab3_dE5-gH7'
+    library.record_youtube(video, 75, 600)
+    library.record_youtube(video.lower(), 86, 600)
+    assert library.has_entries() and not library.recent()
+    with closing(sqlite3.connect(library.path.with_suffix('.youtube.sqlite'))) as db:
+        cursor = db.execute('SELECT * FROM positions')
+        assert [column[0] for column in cursor.description] == ['id', 'seconds']
+        assert dict(cursor) == {video: 75, video.lower(): 86}
+    library.record_youtube(video, 545, 600)
+    assert not library.youtube_position(video) and library.youtube_position(video.lower()) == 86
+    library.record_youtube(video.lower(), 29, 600)
+    assert not library.has_entries()
+
+
+@pytest.mark.parametrize('operation', ['finish', 'clear'])
+def test_removing_a_youtube_position_erases_its_bytes(library, operation):
+    import struct
+    video, position = 'Ab3_dE5-gH7', 105.125
+    db = library.path.with_suffix('.youtube.sqlite')
+    assert library.youtube_position(video) == 0 and not db.exists()
+    library.record_youtube(video, position, 600)
+    markers = (video.encode(), struct.pack('>d', position))
+    assert all(marker in db.read_bytes() for marker in markers)
+    if operation == 'clear':
+        library.clear()
+    else:
+        library.record_youtube(video, 598, 600)
+    assert not any(marker in db.read_bytes() for marker in markers)
+    assert not db.with_name(db.name + '-journal').exists()
+
+
+def test_clear_leaves_no_youtube_file_or_clear_count(library):
+    import sqlite3
+    from contextlib import closing
+    db = library.path.with_suffix('.youtube.sqlite')
+    library.clear()
+    assert not db.exists()
+    library.record_youtube('Ab3_dE5-gH7', 104, 600)
+    with closing(sqlite3.connect(db)) as old:
+        old.execute('PRAGMA user_version=3')
+    library.clear()
+    with closing(sqlite3.connect(db)) as cleared:
+        assert cleared.execute('PRAGMA user_version').fetchone() == (0,)
+        assert list(cleared.execute('SELECT * FROM positions')) == []

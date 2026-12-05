@@ -339,12 +339,14 @@ class BrowserBridge(QObject):
                 if not self.window.isVisible():
                     self.window.show()  # A browser-launched player starts hidden.
             self.watch_browser(message.get("browser"))
-            # Which video is not written, here or at its release: the browser player keeps no history
-            # (PRIVACY.md).
+            # This log records the handoff without the address or video id.
             self._journal(f"browser open at {message['position']:.1f} s, "
                           f"{message['mode']}, {'paused' if message['paused'] else 'playing'}")
             self.last_error = ""
             self.signin_error = self.window.set_signin(message.pop("cookies"))
+            self.window.initial_source = ""
+            message["position"], message["viewing"] = self.window.youtube_resume.choose(
+                message["url"], message["position"], message["history"])
             self.opening = message
             self.window.forget_resume()
             self._sound(message)
@@ -368,6 +370,7 @@ class BrowserBridge(QObject):
             self._journal(f"browser release at {state['position']:.1f} s")
             self.pending_open = None
             self.opening = None
+            self.window.youtube_resume.stop()
             self.window.park()
             self.overlay.detach(False)
             self.window.settings_menu.hide()
@@ -410,7 +413,7 @@ class BrowserBridge(QObject):
             if action == "pause":
                 self.window.backend.set("pause", message["value"])
             elif action == "seek":
-                self.window.backend.command("seek", message["value"], "absolute+exact")
+                self.window.seek_to(message["value"])
                 self.seeking = (message["value"], time.monotonic(), False)
             elif action == "speed":
                 self.window.speed.setValue(message["value"])
@@ -483,7 +486,7 @@ class BrowserBridge(QObject):
         w = self.window
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
-        w.open_source(start_position=message["position"], start_paused=message["paused"])
+        w.open_source(start_position=message["position"], start_paused=message["paused"], viewing=message["viewing"])
         if self.overlay.mode == 'attached':
             return
         if w.isMinimized():
