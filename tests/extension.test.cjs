@@ -5627,21 +5627,27 @@ test('a clicked timestamp in text travels to the next video; a listing is ordina
   }
 });
 
-test('a followed text link survives a new document in the same tab once',async()=>{
-  const p=page();await settle();
-  const link=p.w.document.body.appendChild(p.w.document.createElement('a'));
-  link.href=URL_B+'&t=720';link.onclick=e=>e.preventDefault();link.click();
-  p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide'));
-  const storage=Object.entries(p.w.sessionStorage);
-  p.dom.window.close();
-  const q=page(link.href,{before:w=>{
-    for(const [key,value] of storage) w.sessionStorage.setItem(key,value);
-    Object.defineProperty(w.document,'referrer',{value:URL_A});
-  }});
-  await settle();q.el('connect').click();await settle();
-  assert.equal(q.calls.find(m=>m.type==='connect').pageStart,true);
-  assert.equal(q.w.sessionStorage.length,0);
-  q.dom.window.close();
+test('an observed timestamp click takes precedence over the new document referrer',async()=>{
+  for(const listing of [false,true]) {
+    const p=page();await settle();
+    const link=p.w.document.body.appendChild(p.w.document.createElement('a'));
+    link.href=URL_B+'&t=720';link.onclick=e=>e.preventDefault();
+    if(listing) link.id='video-title';
+    link.click();
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide'));
+    const storage=Object.entries(p.w.sessionStorage);
+    p.dom.window.close();
+    const q=page(link.href,{before:w=>{
+      for(const [key,value] of storage) w.sessionStorage.setItem(key,value);
+      Object.defineProperty(w.document,'referrer',{value:listing ? '' : URL_A});
+    }});
+    await settle();q.el('connect').click();await settle();
+    assert.equal(q.calls.find(m=>m.type==='connect').pageStart,!listing);
+    assert.equal(q.w.sessionStorage.length,0);
+    // Even an ordinary timestamped listing is a used entry if the browser restores it with no referrer.
+    assert.equal(q.w.history.state.luxacrisTimestampUsed,true);
+    q.dom.window.close();
+  }
 });
 
 test('an automatic handoff uses only a clock reported for the incoming playlist entry',async()=>{

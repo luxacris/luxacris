@@ -6,9 +6,9 @@
   const mainVideo=()=>document.querySelector('#movie_player video.html5-main-video');
   const otherTimeline=()=>!!document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting');
   const stampKey=href=>JSON.stringify([LuxAcris.videoId(href), LuxAcris.timestamp(href,null)]);
-  let followed=null, recovery=null;
+  let clicked=null, recovery=null;
   try {
-    followed=sessionStorage.getItem('luxacris-followed-stamp');
+    clicked=JSON.parse(sessionStorage.getItem('luxacris-followed-stamp'));
     sessionStorage.removeItem('luxacris-followed-stamp');
     recovery=sessionStorage.getItem('luxacris-return-stamp');
     sessionStorage.removeItem('luxacris-return-stamp');
@@ -17,26 +17,26 @@
   const fromYoutube=referrer && /(^|\.)youtube\.com$|^youtu\.be$/.test(new URL(referrer).hostname);
   const fresh=performance.getEntriesByType?.('navigation')[0]?.type==='navigate';
   const arrival=fresh && LuxAcris.timestamp(location.href,null)!==null && recovery!==key &&
-    (followed===key || (!history.state?.luxacrisTimestampUsed &&
-      (!fromYoutube || LuxAcris.videoId(referrer)===LuxAcris.videoId(location.href))));
+    (clicked?.key===key ? clicked.picked : !history.state?.luxacrisTimestampUsed &&
+      (!fromYoutube || LuxAcris.videoId(referrer)===LuxAcris.videoId(location.href)));
   // A reused video element may still be showing the previous visit's frame.
   const newVisit=(key,arrival=false,cold=false)=>({key,arrival,cold,picked:false,reported:null});
   let visit=newVisit(key,arrival,true), gesture=null;
-  followed=null;
+  clicked=null;
   function currentVisit() {
     const next=stampKey(location.href);
     if(visit.key!==next) {
-      visit=newVisit(next,followed===next);
-      followed=null;gesture=null;
+      visit=newVisit(next,clicked?.key===next && clicked.picked);
+      clicked=null;gesture=null;
     }
     return visit;
   }
   document.addEventListener('yt-navigate-start',()=>{gesture=null;visit.picked=false;},true);
   document.addEventListener('yt-navigate-finish',currentVisit);
   window.addEventListener('pagehide',()=>{
-    if(followed) try {sessionStorage.setItem('luxacris-followed-stamp',followed);} catch {}
+    if(clicked) try {sessionStorage.setItem('luxacris-followed-stamp',JSON.stringify(clicked));} catch {}
     visit=newVisit(stampKey(location.href));
-    gesture=followed=null;
+    gesture=clicked=null;
   });
   function seekInput(event) {
     if(!LuxAcris.trusted(event)) return;
@@ -71,15 +71,14 @@
     if(!LuxAcris.trusted(event) || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey ||
         event.altKey || otherTimeline()) return;
     const link=event.target.closest?.('a[href]');
-    followed=null;
+    clicked=null;
     if(!link || (link.target && link.target!=='_self') || link.hasAttribute('download') ||
         !LuxAcris.videoId(link.href) || LuxAcris.timestamp(link.href,null)===null) return;
     // A listing can carry YouTube's own progress in its thumbnail or title.
     const listing='#thumbnail, ytd-thumbnail, #video-title, #video-title-link, ytd-playlist-panel-video-renderer, ' +
       '[class*="lockup-metadata-view-model"][class*="__title"]';
-    if(event.target.closest(listing) || link.querySelector('img')) return;
-    followed=stampKey(link.href);
-    if(LuxAcris.videoId(link.href)===LuxAcris.videoId(location.href)) {
+    clicked={key:stampKey(link.href),picked:!event.target.closest(listing) && !link.querySelector('img')};
+    if(clicked.picked && LuxAcris.videoId(link.href)===LuxAcris.videoId(location.href)) {
       gesture={href:location.href,video:mainVideo()};
       endInput();
     }
@@ -91,7 +90,7 @@
     current.reported=event.target;
     if(event.type==='seeking' && gesture?.href===location.href && gesture.video===event.target) {
       current.picked=true;
-      followed=null;
+      clicked=null;
     }
     if(event.type==='seeking' || gesture?.input!=='pointerdown') gesture=null;
   }
@@ -336,7 +335,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     busy = false;
     switching = false;
     if (response?.ok) {
-      if(visit.arrival && visit===currentVisit()) {
+      if(visit===currentVisit() && LuxAcris.timestamp(location.href,null)!==null) {
         // Only a used flag goes into this history entry, alongside YouTube's own state.
         try {history.replaceState({...history.state,luxacrisTimestampUsed:true},'');} catch {}
       }
