@@ -5,7 +5,6 @@ path, the sign-in and the quality list."""
 import logging
 import os
 import re
-import sqlite3
 from urllib.parse import parse_qs, urlsplit
 import threading
 import time
@@ -34,29 +33,29 @@ class YoutubeResume:
         self.timer.timeout.connect(self.save)
         self.video = None
         self.resumed = 0
-        self.sample = self.reader = None
+        self.sample = None
+        self.seek_pending = False
 
-    def open(self, source, position, history):
+    def choose(self, source, position, history):
         from .browser_protocol import youtube_id
         self.stop()
         try:
-            self.video = youtube_id(source, direct=True) if history != 'off' else None
+            video = youtube_id(source, direct=True) if history != 'off' else None
         except ValueError:
-            self.video = None
-        if not self.video:
-            return position
+            video = None
+        if not video:
+            return position, (None, 0)
         if history == 'window':
             query = parse_qs(urlsplit(source).query)
             stamp = (query.get('t') or query.get('start') or [''])[0]
             if re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', stamp):
-                return min(604800, float(stamp))
+                return min(604800, float(stamp)), (video, 0)
             match = re.fullmatch(r'(?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?', stamp)
             if match:
                 h, m, s = (int(part or 0) for part in match.groups())
-                return min(604800, h * 3600 + m * 60 + s)
-        if history != 'page':
-            self.resumed = self.library.youtube_position(self.video)
-        return self.resumed or position
+                return min(604800, h * 3600 + m * 60 + s), (video, 0)
+        kept = self.library.youtube_position(video) if history != 'page' else 0
+        return max(position, kept), (video, kept if kept > position else 0)
 
     def file_loaded(self):
         if self.resumed:
@@ -66,28 +65,23 @@ class YoutubeResume:
             self.resumed = 0
 
     def observe(self, seconds):
-        if self.video and seconds is not None and self.window.loaded:
-            try:
-                if self.reader is None:
-                    self.reader = self.library.youtube_reader()
-                self.sample = (seconds, self.library.youtube_snapshot(self.reader, self.video))
-            except (OSError, sqlite3.Error):
-                self.sample = None   # an unreadable history cannot establish who owns this sample
+        if self.video and seconds is not None and self.window.loaded and (not self.window.paused or self.seek_pending):
+            self.sample = seconds
+            self.seek_pending = False
+            if self.window.paused:
+                self.save()
 
     def save(self):
         if self.timer.isActive() and self.sample is not None and self.window.duration > 0:
-            seconds, observed = self.sample
-            self.library.record_youtube(self.video, seconds, self.window.duration, observed)
-            self.sample = None
+            self.library.record_youtube(self.video, self.sample, self.window.duration)
+        self.sample = None
 
     def stop(self):
         self.save()
         self.timer.stop()
-        self.video = self.sample = None
+        self.video = None
         self.resumed = 0
-        if self.reader is not None:
-            self.reader.close()
-            self.reader = None
+        self.seek_pending = False
 
 
 class SourceMixin:
@@ -123,7 +117,7 @@ class SourceMixin:
         return media_source(text)
 
     def open_source(self, checked=False, *, resume=False, start_position=0, start_paused=False, status=None,
-                    prepared=None, from_page=False):
+                    prepared=None, viewing=None):
         """Open the source box's text; `resume` reopens the playing file where it is, `status` says why
         (the status line; by default "Opening video…", or "Reopening the video…" with `resume`).
         A local file is looked at off the GUI thread first (`_open_local`); `prepared` is what that
@@ -146,6 +140,9 @@ class SourceMixin:
         if self.backend.failed and not self.revive():
             self._error(self.stopped_message() if self.stopped_after_loss else "The video renderer is not running. Restart the player.")
             return
+        bridge = getattr(self, 'browser_bridge', None)
+        if bridge and not resume and viewing is None:
+            bridge.opening = bridge.pending_open = None
         if self.restart_pending:
             # The old mpv is still connected but about to be replaced: open in the new one.
             if not resume:            # (a reload of the playing file is what the restart does anyway)
@@ -159,8 +156,12 @@ class SourceMixin:
             return
         self._parked = False
         position = self.position if resume else start_position
-        if self.youtube_resume and not resume and not from_page:
-            position = self.youtube_resume.open(source, position, 'window')
+        if self.youtube_resume:
+            self.youtube_resume.seek_pending = False
+            if not resume:
+                if viewing is None:
+                    position, viewing = self.youtube_resume.choose(source, position, 'window')
+                self.youtube_resume.video, self.youtube_resume.resumed = viewing
         paused = self.paused if resume else start_paused
         if not resume:
             self.subtitle_preference = None

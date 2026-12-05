@@ -58,19 +58,24 @@ class ControlsMixin:
         return next((k for k in KEY_TABLE[action][2] if k not in self.SHORTCUT_KEYS), "")
 
     # ------------------------------------------------------------ what the keys do (the Local Player's OSD texts)
+    def _move_position(self, *command):
+        if self.youtube_resume and self.paused:
+            self.youtube_resume.seek_pending = True
+        self.backend.command(*command)
+
     def start_over(self):
         if self.loaded:
-            self.backend.command("seek", 0, "absolute+exact")
+            self._move_position("seek", 0, "absolute+exact")
             self.show_text("Start")
 
     def seek_percent(self, percent):
         if self.loaded:
-            self.backend.command("seek", percent, "absolute-percent+exact")
+            self._move_position("seek", percent, "absolute-percent+exact")
 
     def seek_to(self, seconds):
         """An exact seek to ``seconds``, as the seek bar's (the local player's control channel)."""
         if self.loaded:
-            self.backend.command("seek", float(seconds), "absolute+exact")
+            self._move_position("seek", float(seconds), "absolute+exact")
 
     # The wheel over the picture and the volume slider (both players): up and down change the
     # volume by the Up / Down keys' step, left and right seek by mpv's WHEEL_LEFT / WHEEL_RIGHT
@@ -129,21 +134,21 @@ class ControlsMixin:
         if target >= len(chapters):
             return                  # mpv would end the video; a stream keeps playing
         target = max(0, target)
-        self.backend.command("seek", chapters[target]["start"], "absolute+exact")
+        self._move_position("seek", chapters[target]["start"], "absolute+exact")
         self.show_text(f"Chapter {target + 1}/{len(chapters)} · {osd_literal(chapters[target]['title'])}")
 
     def frame_step(self, forward=True):
         if not self.loaded:
             return
         if forward:
-            self.backend.command("frame-step")
+            self._move_position("frame-step")
             QTimer.singleShot(100, self, self._show_frame)
         else:
             # Stepping back decodes from the previous keyframe (slow on long-GOP
             # UHD HEVC); report the frame once mpv finished (playback-restart).
             self._frame_back = True
             self.show_text("Stepping back…", 1500)
-            self.backend.command("frame-back-step")
+            self._move_position("frame-back-step")
             QTimer.singleShot(2500, self, lambda: self._show_frame() if self._frame_back else None)
 
     def _show_frame(self):
@@ -166,8 +171,8 @@ class ControlsMixin:
         interval away (mpv's relative seeks go to key frames unless asked to be exact)."""
         # mpv rejects seeks while idle or opening; that is not a playback error.
         if self.loaded:
-            self.backend.command("seek", seconds, "relative+exact")
+            self._move_position("seek", seconds, "relative+exact")
 
     def _seek(self):
         if self.duration:
-            self.backend.command("seek", self.seek.value() / 10000 * self.duration, "absolute+exact")
+            self._move_position("seek", self.seek.value() / 10000 * self.duration, "absolute+exact")

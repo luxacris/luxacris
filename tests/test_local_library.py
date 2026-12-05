@@ -357,3 +357,18 @@ def test_removing_a_youtube_position_erases_its_bytes(library, operation):
         library.record_youtube(video, 598, 600)
     assert not any(marker in db.read_bytes() for marker in markers)
     assert not db.with_name(db.name + '-journal').exists()
+
+
+def test_clear_leaves_no_youtube_file_or_clear_count(library):
+    import sqlite3
+    from contextlib import closing
+    db = library.path.with_suffix('.youtube.sqlite')
+    library.clear()
+    assert not db.exists()
+    library.record_youtube('Ab3_dE5-gH7', 104, 600)
+    with closing(sqlite3.connect(db)) as old:
+        old.execute('PRAGMA user_version=3')
+    library.clear()
+    with closing(sqlite3.connect(db)) as cleared:
+        assert cleared.execute('PRAGMA user_version').fetchone() == (0,)
+        assert list(cleared.execute('SELECT * FROM positions')) == []

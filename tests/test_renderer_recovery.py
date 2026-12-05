@@ -432,3 +432,62 @@ def test_youtube_position_tracking_follows_a_reload(player, reload, history):
     elapsed(w, 196)
     w.close()
     assert library.youtube_position(video) == (293 if history == 'off' else 196)
+
+
+@pytest.mark.parametrize('reload', ['quality', 'renderer'])
+@pytest.mark.parametrize('forget', ['clear', 'finished elsewhere'])
+def test_paused_reload_cannot_restore_a_forgotten_stop(player, reload, forget):
+    from test_browser import elapsed, loaded_youtube
+    w = player
+    video = 'aqz-KE-bpKQ'
+    library = w.youtube_resume.library
+    w.browser_bridge.handle({'action': 'open', 'url': URL, 'history': 'auto'})
+    loaded_youtube(w, video)
+    elapsed(w, 104)
+    w._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    other = type(library)(library.path)
+    if forget == 'clear':
+        other.clear()
+    else:
+        other.record_youtube(video, 293, 600)
+        other.record_youtube(video, 598, 600)
+    if reload == 'renderer':
+        w.backend._lines('stderr', LOST)
+        w.app.processEvents()
+        reconnect(w)
+    else:
+        w._quality_changed()
+    loaded_youtube(w, video)
+    elapsed(w, 104.01)  # mpv reports the loaded frame, even when it stays paused
+    w.close()
+    assert library.youtube_position(video) == 0
+
+
+@pytest.mark.parametrize('last', ['page', 'window'])
+def test_latest_queued_open_owns_playback_and_position(player, last):
+    from test_browser import elapsed, loaded_youtube
+    w = player
+    library = w.youtube_resume.library
+    w.backend._lines('stderr', LOST)
+    def page_open():
+        w.browser_bridge.handle({'action': 'open', 'url': OTHER, 'position': 71, 'history': 'page'})
+    def window_open():
+        w.url.setText(URL + '&t=64')
+        w.open_source()
+    if last == 'page':
+        window_open()
+        page_open()
+        source, video, seconds = OTHER, 'Ab3_dE5-gH7', 71
+    else:
+        page_open()
+        window_open()
+        source, video, seconds = URL + '&t=64', 'aqz-KE-bpKQ', 64
+    w.app.processEvents()
+    reconnect(w)
+    load, = loadfiles(w.sent)
+    assert load[1] == source and float(load[-1]['start']) == seconds
+    loaded_youtube(w, video)
+    elapsed(w, 151)
+    w.close()
+    assert library.youtube_position(video) == 151
+    assert not library.youtube_position('Ab3_dE5-gH7' if last == 'window' else 'aqz-KE-bpKQ')

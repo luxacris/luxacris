@@ -186,7 +186,7 @@ Desktop only: Import presets from a file… (a file exported from [dev/fit-to-gp
 - Open file… (Ctrl+O)
 - Open folder… (Ctrl+F)
 - Open URL… (Ctrl+L)
-- Clear viewing history… (available for local history or saved YouTube positions; it asks before clearing both and the seek-bar thumbnails)
+- Clear viewing history… (available for local history or saved YouTube positions; it asks before clearing both and the seek-bar thumbnails). On YouTube the later of the page time and the saved stop is used, unless you chose a time or replay on this visit.
 - Settings ▸ the six blocks, as on the video (the home page hides the control bar)
 - Always on top (Shift+T)
 - Playback log

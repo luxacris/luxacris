@@ -136,7 +136,8 @@ settings from the extension: it cannot open your files or run other commands.
 
 The browser player uses these positions to continue a video in the page or in its own window. It forgets
 the position in the last 5% of a video, or in the last minute of a video longer than two minutes.
-Live streams and videos opened from InPrivate, incognito or other private windows leave no saved position.
+Live streams have no saved position. InPrivate, incognito and other private windows skip saving and resuming.
+The same applies when the connection cannot tell whether the window is private, including with an older extension.
 The log can name a video by its ID where mpv or yt-dlp names it. **Open URL…** in the local
 player reads the clipboard when it opens, to offer the address it holds; it keeps nothing of it
 unless you open it. **Clear viewing history…** on the local player's

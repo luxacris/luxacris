@@ -198,7 +198,7 @@ class BrowserBridge(QObject):
 
     def _source_video(self):
         try:
-            return youtube_id(self.window.source, direct=True)
+            return youtube_id(self.window.source)
         except ValueError:
             return None
 
@@ -344,7 +344,9 @@ class BrowserBridge(QObject):
                           f"{message['mode']}, {'paused' if message['paused'] else 'playing'}")
             self.last_error = ""
             self.signin_error = self.window.set_signin(message.pop("cookies"))
-            message["position"] = self.window.youtube_resume.open(message["url"], message["position"], message["history"])
+            self.window.initial_source = ""
+            message["position"], message["viewing"] = self.window.youtube_resume.choose(
+                message["url"], message["position"], message["history"])
             self.opening = message
             self.window.forget_resume()
             self._sound(message)
@@ -411,7 +413,7 @@ class BrowserBridge(QObject):
             if action == "pause":
                 self.window.backend.set("pause", message["value"])
             elif action == "seek":
-                self.window.backend.command("seek", message["value"], "absolute+exact")
+                self.window.seek_to(message["value"])
                 self.seeking = (message["value"], time.monotonic(), False)
             elif action == "speed":
                 self.window.speed.setValue(message["value"])
@@ -484,7 +486,7 @@ class BrowserBridge(QObject):
         w = self.window
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
-        w.open_source(start_position=message["position"], start_paused=message["paused"], from_page=True)
+        w.open_source(start_position=message["position"], start_paused=message["paused"], viewing=message["viewing"])
         if self.overlay.mode == 'attached':
             return
         if w.isMinimized():

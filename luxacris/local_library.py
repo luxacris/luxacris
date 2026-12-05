@@ -398,22 +398,7 @@ class Library:
         key = self._key(path)
         return key is not None and key in self._entries()
 
-    def youtube_reader(self):
-        """A viewing's read-only connection; opening an unknown video creates nothing."""
-        path = self.path.with_suffix('.youtube.sqlite')
-        if not path.exists():
-            return None
-        return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
-
-    @staticmethod
-    def youtube_snapshot(db, video):
-        """The last clear and this video's row, read together when its position is observed."""
-        if db is None:
-            return (0, None)
-        return db.execute('SELECT user_version, (SELECT seconds FROM positions WHERE id=?) '
-                          'FROM pragma_user_version', (video,)).fetchone()
-
-    def _youtube(self, statement, params=(), *, create=False, observed=None, clear=False):
+    def _youtube(self, statement, params=(), *, create=False, clear=False):
         """One transaction on just the requested video. Local file records can be written
         by another player at the same time. Reading an unknown video creates no file."""
         path = self.path.with_suffix('.youtube.sqlite')
@@ -423,16 +408,13 @@ class Library:
             elif not path.exists():
                 return None
             with closing(sqlite3.connect(path)) as db, db:
-                db.execute('BEGIN IMMEDIATE' if create or observed is not None else 'BEGIN')
+                db.execute('BEGIN')
                 if create:
                     db.execute('CREATE TABLE IF NOT EXISTS positions '
                                '(id TEXT PRIMARY KEY, seconds REAL NOT NULL) WITHOUT ROWID')
                 db.execute('PRAGMA secure_delete=ON')
                 if clear:
-                    generation, = db.execute('PRAGMA user_version').fetchone()
-                    db.execute(f'PRAGMA user_version={(generation + 1) & 0x7fffffff}')
-                elif observed is not None and observed != self.youtube_snapshot(db, params[0]):
-                    return None   # Clear or another window committed since this sample
+                    db.execute('PRAGMA user_version=0')  # also clear the header of an older positions file
                 return db.execute(statement, params).fetchone()
         except (OSError, sqlite3.Error):
             return None
@@ -441,12 +423,11 @@ class Library:
         row = self._youtube('SELECT seconds FROM positions WHERE id=?', (video,))
         return _number(row[0]) if row else 0.0
 
-    def record_youtube(self, video, position, duration, observed=None):
+    def record_youtube(self, video, position, duration):
         if should_resume(position, duration):
-            self._youtube('INSERT OR REPLACE INTO positions VALUES (?, ?)', (video, position), create=True,
-                          observed=observed)
+            self._youtube('INSERT OR REPLACE INTO positions VALUES (?, ?)', (video, position), create=True)
         else:
-            self._youtube('DELETE FROM positions WHERE id=?', (video,), observed=observed)
+            self._youtube('DELETE FROM positions WHERE id=?', (video,))
 
     def has_entries(self):
         """Anything stored, also files that no longer exist (recent() skips those)."""
@@ -457,7 +438,7 @@ class Library:
 
     def clear(self):
         """Clear viewing history: every entry, and an older history set aside as unreadable."""
-        self._youtube('DELETE FROM positions', create=True, clear=True)
+        self._youtube('DELETE FROM positions', clear=True)
         self._save({})
         try:
             self.path.with_name(self.path.name + '.bad').unlink(missing_ok=True)

@@ -12,12 +12,17 @@
     recovery=sessionStorage.getItem('luxacris-return-stamp');
     sessionStorage.removeItem('luxacris-return-stamp');
   } catch {}
+  // A direct or external arrival can be a shared timestamp. An internal navigation can supply its own start.
+  const referrer=document.referrer;
+  const fromYoutube=referrer && /(^|\.)youtube\.com$|^youtu\.be$/.test(new URL(referrer).hostname);
+  let arrival=LuxAcris.timestamp(location.href,null)!==null && recovery!==stampKey(location.href) &&
+    (!fromYoutube || LuxAcris.videoId(referrer)===LuxAcris.videoId(location.href)) ? stampKey(location.href) : null;
   const newVisit=()=>{gesture=picked=null;};
   document.addEventListener('yt-navigate-start',newVisit,true);
   document.addEventListener('yt-navigate-finish',()=>{
-    if(recovery!==stampKey(location.href)) recovery=null;
+    if(arrival!==stampKey(location.href)) arrival=null;
   });
-  window.addEventListener('pagehide',newVisit);
+  window.addEventListener('pagehide',()=>{newVisit();arrival=null;clock=null;});
   function seekInput(event) {
     if(!LuxAcris.trusted(event)) return;
     gesture=null;
@@ -34,38 +39,48 @@
           !(video.ended && /^(?:k| |Enter)$/i.test(event.key))) return;
       if(!bar && origin.closest('[role=slider],button,a[href]') && !play) return;
     } else if(event.button!==0 || (!bar && !(play && video.ended))) return;
-    gesture={href:location.href,video};
+    gesture={href:location.href,video,input:event.type};
     if(video.ended && play) picked=location.href;
   }
   window.addEventListener('pointerdown',seekInput,true);
   window.addEventListener('keydown',seekInput,true);
+  window.addEventListener('pointercancel',()=>{gesture=null;},true);
+  function endInput() {
+    const ending=gesture;
+    if(ending) setTimeout(()=>{if(gesture===ending) gesture=null;},0);
+  }
+  window.addEventListener('pointerup',endInput,true);
+  window.addEventListener('keyup',endInput,true);
   document.addEventListener('click',event=>{
     if(!LuxAcris.trusted(event) || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey ||
         event.altKey || otherTimeline()) return;
     const link=event.target.closest?.('a[href]');
     if(link && (!link.target || link.target==='_self') && !link.hasAttribute('download') &&
-        LuxAcris.videoId(link.href)===LuxAcris.videoId(location.href) && LuxAcris.timestamp(link.href,null)!==null)
+        LuxAcris.videoId(link.href)===LuxAcris.videoId(location.href) && LuxAcris.timestamp(link.href,null)!==null) {
+      arrival=stampKey(link.href);
       gesture={href:location.href,video:mainVideo()};
+      endInput();
+    }
   },true);
   function timeChanged(event) {
-    if(event.target!==mainVideo() || otherTimeline()) return;
+    if(event.target!==mainVideo()) return;
+    if(otherTimeline()) {gesture=null;return;}
     clock={video:event.target,href:location.href,seconds:event.target.currentTime};
     if(event.type==='seeking' && gesture?.href===clock.href && gesture.video===clock.video) {
       picked=clock.href;
-      gesture=null;
     }
+    if(event.type==='seeking' || gesture?.input!=='pointerdown') gesture=null;
   }
   document.addEventListener('timeupdate',timeChanged,true);
   document.addEventListener('seeking',timeChanged,true);
   // A new timestamp may already be in the address while the clock still belongs to the old visit.
   const pageTime=video=>{
-    if(!video || video.readyState<1) return 0;
+    if(!video || video.readyState<1 || (video.error && !video.currentTime)) return null;
     if(clock?.video===video && clock.href!==location.href && clock.seconds===video.currentTime &&
-        LuxAcris.timestamp(location.href,null)!==null && stampKey(clock.href)!==stampKey(location.href)) return 0;
+        LuxAcris.timestamp(location.href,null)!==null && stampKey(clock.href)!==stampKey(location.href)) return null;
     return video.currentTime;
   };
-  LuxAcris.pageStart=()=>picked===location.href ||
-    (LuxAcris.timestamp(location.href,null)!==null && recovery!==stampKey(location.href));
+  LuxAcris.pageStart=()=>picked===location.href || arrival===stampKey(location.href);
   LuxAcris.returnStamp=href=>{
     try {sessionStorage.setItem('luxacris-return-stamp',stampKey(href));} catch {}
   };
@@ -272,14 +287,14 @@ function installYoutubePlayer(mainVideo,otherTimeline,pageTime) {
     // start and playing, not parked on the final frame.
     const ended = manual && !other && !!browserVideo?.ended;
     // While the restore waits (an ad first too), the time, speed and play state playback came back with;
-    // else the page video's own time once it has one (loaded and moved, even if it failed after),
+    // else the page video's own measured time (including zero),
     // or the watched restore's; else the address's.
     const waited = manual && !ended ? restoring : null;
     const own = pageTime(browserVideo);
-    const known = own || watched?.position || 0;
+    const known = own ?? watched?.position;
     // Within the 7 days the player takes (a long-running live stream's timeline can pass them).
     const position = Math.min(604800, Math.max(0, ended ? 0 : waited ? waited.position || 0 : manual && !other
-      ? (known || LuxAcris.timestamp(location.href)) : LuxAcris.timestamp(location.href)));
+      ? (known ?? LuxAcris.timestamp(location.href)) : LuxAcris.timestamp(location.href)));
     const speed = manual ? Math.min(4, Math.max(0.25, (waited ? waited.speed : browserVideo?.playbackRate) || 1))
       : (state?.speed || 1);
     const paused = waited ? !!waited.paused : manual && !other && !ended ? !!browserVideo?.paused : false;
@@ -524,6 +539,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,pageTime) {
     preferredMode=response?.mode || preferredMode;
     if (response?.active) {
       active = true;
+      if(LuxAcris.pageStart()) return connect(false);
       suppress = true;
       hold();
       const sent=Date.now();

@@ -188,7 +188,7 @@ def test_signin_reply_and_status_follow_the_cookie_file(bridge, monkeypatch, tmp
         assert reply["ok"] and not reply["error"] and reply["signedIn"] is expected
         assert bridge.handle({"action": "status"})["signedIn"] is expected
         assert bool(list(tmp_path.glob(f"{signin.PREFIX}*"))) is expected
-    assert reloads == [{"start_position": 0, "start_paused": False, "from_page": True},
+    assert reloads == [{"start_position": 0, "start_paused": False, "viewing": (None, 0)},
                        {"resume": True, "status": "Reloading with your sign-in…"},
                        {"resume": True, "status": "Reloading without your sign-in…"}]
     assert bridge.window.signin_file is None
@@ -686,7 +686,7 @@ def test_browser_remembers_the_outgoing_video(bridge, viewing, stop):
 
 
 @pytest.mark.parametrize('history,initial,kept,expected', [
-    ('auto', 31, 293, 293), ('auto', 120, 293, 293), ('auto', 31, 0, 31),
+    ('auto', 31, 293, 293), ('auto', 120, 293, 293), ('auto', 31, 0, 31), ('auto', 700, 400, 700), ('auto', 293, 293, 293),
     ('page', 0, 293, 0), ('page', 900, 293, 900), ('off', 2, 293, 2)])
 def test_pending_page_open_respects_the_viewing_choice(bridge, viewing, monkeypatch, history, initial, kept, expected):
     window, library, commands = viewing
@@ -700,8 +700,10 @@ def test_pending_page_open_respects_the_viewing_choice(bridge, viewing, monkeypa
     assert float(next(args[-1]['start'] for args in commands if args[0] == 'loadfile')) == expected
     loaded_youtube(window, video)
     assert not any(args[0] == 'seek' for args in commands)
-    assert any(args[:2] == ('show-text', 'Resumed at 4:53 · Home: start over') for args in commands) == (
-        history == 'auto' and bool(kept))
+    notices = [args[1] for args in commands if args[0] == 'show-text' and args[1].startswith('Resumed at')]
+    assert notices == (['Resumed at 4:53 · Home: start over'] if history == 'auto' and kept > initial else [])
+    window.start_over()
+    assert ('seek', 0, 'absolute+exact') in commands
     elapsed(window, 75)
     window.close()
     assert library.youtube_position(video) == (kept if history == 'off' else 75)
@@ -709,7 +711,8 @@ def test_pending_page_open_respects_the_viewing_choice(bridge, viewing, monkeypa
 
 @pytest.mark.parametrize('address,start', [
     ('https://music.youtube.com/watch?v={}', 81), ('https://www.youtube.com/embed/{}', 81),
-    ('https://www.youtube-nocookie.com/embed/{}', 81), ('https://youtu.be/{}?t=0', 0),
+    ('https://www.youtube-nocookie.com/embed/{}', 81), ('https://youtube.com/watch_popup?v={}', 81),
+    ('https://youtube.com/v/{}', 81), ('https://youtube.com/e/{}', 81), ('https://youtu.be/{}?t=0', 0),
     ('https://youtu.be/{}?start=1m4s', 64)])
 def test_open_video_window_uses_its_link_or_saved_position(viewing, address, start):
     window, library, commands = viewing
@@ -742,7 +745,7 @@ def test_browser_eof_records_the_actual_stop(bridge, viewing, end, kept):
 
 @pytest.mark.parametrize('first,other,want', [(0, 'clear', 0), (93, 'clear', 0), (0, 'save', 293),
                                                (93, 'another video', 104)])
-def test_pending_sample_belongs_to_the_history_it_observed(bridge, viewing, first, other, want):
+def test_pause_commits_and_only_a_viewer_seek_writes_again(bridge, viewing, first, other, want):
     window, library, _ = viewing
     video = 'Ab3_dE5-gH7'
     bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
@@ -752,6 +755,7 @@ def test_pending_sample_belongs_to_the_history_it_observed(bridge, viewing, firs
         window.youtube_resume.timer.timeout.emit()
     elapsed(window, 104)
     window._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    assert library.youtube_position(video) == 104
     second = type(library)(library.path)
     if other == 'clear':
         second.clear()
@@ -759,18 +763,20 @@ def test_pending_sample_belongs_to_the_history_it_observed(bridge, viewing, firs
         second.record_youtube(video if other == 'save' else 'aqz-KE-bpKQ', 293, 600)
     window.youtube_resume.timer.timeout.emit()
     assert library.youtube_position(video) == want
-    elapsed(window, 111)   # a new seek after Clear is a new observation
+    bridge.handle({'action': 'seek', 'video': video, 'value': 111})
+    elapsed(window, 111)
+    assert library.youtube_position(video) == 111  # a paused seek is committed before close
     window.close()
     assert library.youtube_position(video) == 111
 
 
-@pytest.mark.parametrize('reason', ['live', 'unknown duration', 'missing privacy'])
+@pytest.mark.parametrize('reason', ['live', 'unknown duration', 'missing privacy', 'other video metadata'])
 def test_unrecordable_viewing_leaves_no_position_file(bridge, viewing, reason):
     window, library, _ = viewing
     video = 'Ab3_dE5-gH7'
     privacy = {} if reason == 'missing privacy' else {'history': 'auto'}
     bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, **privacy})
-    loaded_youtube(window, video, live=reason == 'live')
+    loaded_youtube(window, 'aqz-KE-bpKQ' if reason == 'other video metadata' else video, live=reason == 'live')
     if reason == 'unknown duration':
         window._event({'event': 'property-change', 'name': 'duration', 'data': None})
     elapsed(window, 110)
@@ -803,3 +809,40 @@ def test_a_failed_load_contributes_no_late_position(bridge, viewing):
     elapsed(window, 0)
     window.close()
     assert library.youtube_position(video) == 93
+
+
+def test_watching_on_after_clear_keeps_the_new_position(bridge, viewing):
+    window, library, _ = viewing
+    video = 'Ab3_dE5-gH7'
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
+    loaded_youtube(window, video)
+    elapsed(window, 104)
+    window.youtube_resume.timer.timeout.emit()
+    library.clear()
+    elapsed(window, 140)
+    window.close()
+    assert library.youtube_position(video) == 140
+
+
+@pytest.mark.parametrize('live', [True, False])
+def test_position_events_do_not_open_the_database(bridge, viewing, monkeypatch, live):
+    import sqlite3
+    window, library, _ = viewing
+    video = 'Ab3_dE5-gH7'
+    library.record_youtube(video, 93, 600)
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/' + video, 'history': 'auto'})
+    loaded_youtube(window, video, live=live)
+    connect = sqlite3.connect
+    opens = []
+    def counted(*args, **kwargs):
+        opens.append(args[0])
+        return connect(*args, **kwargs)
+    monkeypatch.setattr(sqlite3, 'connect', counted)
+    elapsed(window, 104)
+    elapsed(window, 110)
+    assert opens == []
+    db = library.path.with_suffix('.youtube.sqlite')
+    moved = db.rename(db.with_suffix('.moved'))
+    moved.rename(db)  # a viewing keeps no Windows file handle
+    window.close()
+    assert bool(opens) == (not live)

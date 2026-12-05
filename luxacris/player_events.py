@@ -312,9 +312,9 @@ class EventsMixin:
                 # quality change or return to the browser does not jump to 0.
                 if self.loading:
                     return
-                self.position = float(data or 0)
-                if self.youtube_resume:
+                if self.youtube_resume and data != self.position:
                     self.youtube_resume.observe(data)
+                self.position = float(data or 0)
                 self._stages_rendered(shown=True)   # a new frame shown: the 32-bit output stages' check counts it
                 if not self.seek.isSliderDown():
                     self.seek.setValue(int(self.position / self.duration * 10000) if self.duration else 0)
@@ -330,6 +330,8 @@ class EventsMixin:
                 if self.paused and not data:
                     self._tier_rendering_again()
                 self.paused = bool(data)
+                if self.paused and self.youtube_resume:
+                    self.youtube_resume.save()
                 if not self.paused:
                     self.display.playing_again()    # a check of the output left due while paused
                     self._drops_restart()           # mpv catches up with the sound

@@ -888,9 +888,10 @@ the video's subtitle languages under **Subtitles/CC**, and plays the stream's au
 - Resolution, speed, volume and picture settings are kept between sessions. When you stop a YouTube video at
   least 30 seconds in, the player keeps its ID and position in `%LOCALAPPDATA%\LuxAcris\Local\library.youtube.sqlite`.
   It forgets the position in the last 5% of the video, or in the final minute if the video is longer
-  than two minutes. When it continues, **Resumed at** shows the time and **Home** starts over.
-  A timestamp pasted into **Open video** opens at that time. Live streams and videos from InPrivate,
-  incognito or other private windows are excluded. To forget the positions, right-click the
+  than two minutes. When it uses a saved stop, **Resumed at** shows the time and **Home** starts over.
+  A timestamp pasted into **Open video** opens at that time. Live streams have no saved position.
+  InPrivate, incognito and other private windows skip saving and resuming. So does a connection that cannot
+  tell whether the window is private, including an older extension. To forget the positions, right-click the
   local player's home page and choose **Clear viewing history…**.
 
 ## Videos from the browser
@@ -962,8 +963,10 @@ turn on.
 ### Switching
 
 Turning the switch on takes the page's pause state, speed, volume and mute. The desktop player
-continues from its saved stop. If you followed a timestamp link, sought in the page or chose replay
-on this visit, it takes the page's current time. It also takes that time if it has no saved stop.
+uses whichever is later, the page's current time or its saved stop. If you followed a timestamp link
+or sought on the page during this visit, it continues from the page's time. Switching on after the
+video ends replays it from the beginning. **Resumed at** appears when the saved stop takes you further
+ahead. **Home** always starts the video over.
 A return to the page still in progress keeps its position. An ad's time is ignored. A video that follows keeps
 the desktop player's volume and mute. Turning it off pauses the desktop player and hands the position, speed and pause
 state back to the browser: YouTube's player resumes as it is, and once it shows the video
