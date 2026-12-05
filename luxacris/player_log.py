@@ -7,11 +7,12 @@ text dies with it. This file keeps mpv's warnings and errors, mpv starts and exi
 restarts and the browser handoffs, so the next crash leaves evidence.
 It rotates by size: at most MAX_BYTES per file and
 BACKUPS older files (three files of 2 MB). Lines are scrubbed: web addresses become the
-YouTube video id or `<url>`, and the user's profile folder becomes %USERPROFILE% (with either
+ordinary YouTube video id or `<url>`, and the user's profile folder becomes %USERPROFILE% (with either
 slash: Qt dialogs give forward slashes, and mpv echoes them), and the values of Cookie,
 Authorization and Proxy-Authorization headers and of the request headers the user typed (``hide``)
 become `<hidden>`. Local file names are kept: which file played is part of what a crash report
-needs.
+needs. For a private browser source the journal replaces its heading and outside text before
+anything is written. Fixed player events and overlay positions remain available.
 The browser player's in-page window keeps its own file there, overlay.log (`write_line`,
 attached_overlay.trace_path), scrubbed and rotated the same way.
 LUXACRIS_LOG_DIR moves the folder (tests point it at a temporary one).
@@ -207,6 +208,50 @@ def scrub(text):
     if home and len(home) > 3:
         text = replace_folder(text, home, '%USERPROFILE%')
     return text
+
+
+HIDDEN = 'Playback details <hidden>'
+
+
+class PlaybackJournal:
+    """The browser source whose identity must stay out of logs and saved positions."""
+    def __init__(self, name):
+        self.logger = get(name)
+        self.crash_marker = os.environ.pop('LUXACRIS_CRASH_LOG_MARKER', None) if name == 'youtube' else None
+        self.private_video = None
+        self.crash_private = False
+
+    def select(self, private_video):
+        self.private_video = private_video
+        if private_video:
+            self.crash_span(True)
+
+    def crash_span(self, private):
+        # Enter before a private source can produce stderr. Leave only when mpv can
+        # actually receive the ordinary load, after the outgoing private file is idle.
+        if private != self.crash_private and self.crash_marker:
+            # The launcher's reader can go away while its player continues.
+            import sys
+            if sys.stderr is not None:
+                try:
+                    sys.stderr.flush()
+                except (OSError, ValueError):
+                    pass    # the stream was closed; fd 2 may still have the launcher
+            try:
+                os.write(2, self.crash_marker.encode('ascii'))
+            except OSError:
+                self.crash_marker = None
+        self.crash_private = private
+
+    def text(self, message, hidden=HIDDEN):
+        return hidden if self.private_video else message
+
+    def info(self, message, *, hidden=HIDDEN):
+        self.logger.info(self.text(message, hidden))
+
+    def event(self, summary):
+        """A player event made solely from fixed labels and numeric values."""
+        self.logger.info(summary)
 
 
 def get(name):

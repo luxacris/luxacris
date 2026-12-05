@@ -10,7 +10,7 @@ error messages. A line that comes again right after itself is kept once, with it
 (`… (443 times)`): a file can make mpv or FFmpeg say the same thing for every frame. Lines that
 come while it is open are added together every FLUSH_MS. Esc closes it, as it closes a dialog. Copy and
 Save write the lines scrubbed as the persistent log is (player_log.scrub: web addresses become
-`<url>` or the YouTube id, the user's profile folder `%USERPROFILE%`; local file names stay).
+`<url>` or the ordinary YouTube id, private video details stay hidden, the user's profile folder `%USERPROFILE%`; local file names stay).
 Tests replace set_clipboard,
 PlaybackLog.ask_path, PlaybackLog.come_forward and player_log.open_folder (tests/conftest.py):
 none of them may touch the user's clipboard, open a dialog or bring a window to the front.

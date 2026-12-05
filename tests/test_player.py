@@ -366,3 +366,107 @@ def test_youtube_av1_at_auto_quality_is_not_green(tmp_path):
         print("YouTube Auto quality:", codec, window.hwdec, (round(red), round(green), round(blue)))
     finally:
         window.close()
+
+
+def test_browser_video_identity_in_the_player_logs(tmp_path, monkeypatch):
+    """Keep the real hand-off and mpv. Only the media source passed over IPC is local."""
+    folder = tmp_path / 'logs'
+    monkeypatch.setenv('LUXACRIS_LOG_DIR', str(folder))
+    monkeypatch.delenv('LUXACRIS_OVERLAY_LOG')
+    app = styled_app()
+    settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
+    settings.setValue('rescale', False)
+    media = {
+        'pRiVaTe_123': 'Quiet amber shapes',
+        'oRdNaRy_123': 'Ordinary blue shapes',
+        'oLdTaBs_123': 'Missing green shapes',
+        'oRdFaIl_123': 'Missing ordinary shapes',
+    }
+    for video, title in media.items():
+        if not title.startswith('Missing'):
+            make_clip(tmp_path / f'{title} {video}.y4m')
+    window = PlayerWindow(settings=settings)
+    window.browser_bridge = bridge = BrowserBridge(window, name=f'luxacris-log-{os.getpid()}')
+    command = window.backend.command
+    output = []
+    framed = set()
+
+    def observe(message):
+        if message.get('event') == 'playback-restart':
+            framed.add(window.backend.current_entry)
+        elif message.get('event') == 'log-message':
+            output.append(message.get('text', ''))
+
+    window.backend.event.connect(observe)
+    monkeypatch.setattr(window, 'log_messages_level', lambda: 'debug')
+
+    def local_media(*args):
+        if args[0] == 'loadfile':
+            url = args[1]
+            video = url.rsplit('=', 1)[-1]
+            title = media[video]
+            args = ('loadfile', str(tmp_path / f'{title} {video}.y4m'), *args[2:-1],
+                    {**args[-1], 'force-media-title': title, 'referrer': url})
+        return command(*args)
+
+    monkeypatch.setattr(window.backend, 'command', local_media)
+    arguments = window.mpv_arguments
+    monkeypatch.setattr(window, 'mpv_arguments', lambda: [*arguments(), '--ytdl=no', '--msg-level=cplayer=debug'])
+    saved = folder / 'saved.txt'
+    monkeypatch.setattr(window.log_window, 'ask_path', lambda: str(saved))
+
+    def check_files():
+        files = {f.name: f.read_text(encoding='utf-8') for f in folder.rglob('*') if f.is_file()}
+        assert {'youtube.log', 'overlay.log', 'saved.txt'} <= files.keys()
+        for text in [*files.values(), window.log_window.text()]:
+            for video in ('pRiVaTe_123', 'oLdTaBs_123'):
+                assert not any(s in text for s in (video, media[video], 'https://www.youtube.com/watch?v=' + video))
+        return files
+
+    try:
+        # Replace a playing private file with an ordinary one, then exercise both failures.
+        for video, history in zip(media, [{'history': 'off'}, {'history': 'page'}, {}, {'history': 'auto'}]):
+            url = 'https://www.youtube.com/watch?v=' + video
+            bridge.handle({'action': 'open', 'url': url, 'muted': True, **history})
+            if media[video].startswith('Missing'):
+                wait_until(app, lambda: bool(bridge.last_error))
+            else:
+                wait_until(app, lambda: window.loaded and window.position > 0 and window.backend.load_entry in framed)
+                assert window.title.text() == media[video]
+            bridge.overlay.trace('hidden: player loading')
+            if history == {'history': 'off'}:
+                # The actual Open box's submit signal reopens the prefilled private source.
+                window.url.returnPressed.emit()
+                wait_until(app, lambda: window.loaded)
+                window._quality_changed()
+                wait_until(app, lambda: window.loaded and window.position > 0 and window.backend.load_entry in framed)
+                assert window.youtube_resume.video is None
+            window.log_window.save()
+            files = check_files()
+            if history == {'history': 'page'}:
+                assert video not in files['youtube.log']
+                assert f'── <youtube {video}> ──' in files['saved.txt']
+                assert 'hidden: player loading' in files['overlay.log']
+                assert all(url not in text for text in files.values())
+            elif video == 'oRdFaIl_123':
+                # The ordinary extractor/renderer failure keeps its identifying warning.
+                wait_until(app, lambda: media[video] in window.log_window.text())
+                window.log_window.save()
+                files = check_files()
+                assert all(media[video] in files[name] for name in ('youtube.log', 'saved.txt'))
+            elif not history:
+                assert all('could not open' in files[name] for name in ('youtube.log', 'saved.txt'))
+            else:
+                assert 'YouTube video <hidden>' in files['saved.txt']
+                assert any(video in line and media[video] in line for line in output)
+        # Replace a failing private open before its warnings are delivered. mpv can
+        # send those warnings after start-file for the ordinary video.
+        bridge.handle({'action': 'open', 'url': 'https://youtu.be/oLdTaBs_123', 'history': 'off', 'muted': True})
+        bridge.handle({'action': 'open', 'url': 'https://youtu.be/oRdNaRy_123', 'history': 'auto', 'muted': True})
+        wait_until(app, lambda: window.loaded and window.position > 0)
+        bridge.handle({'action': 'release', 'video': 'oRdNaRy_123'})
+    finally:
+        window.close()
+        app.processEvents()
+    window.log_window.save()
+    check_files()

@@ -448,8 +448,8 @@ class AttachedOverlay(QObject):
         self.traced, self.traced_at = state, now
         player_log.write_line(trace_path(), state)
 
-    def fail(self, message):
-        self.hide(f"hidden: failed ({message})")
+    def fail(self, message, *, log_reason=None):
+        self.hide(f"hidden: failed ({log_reason or message})")
         if not self.error:
             self.recovery_paused = self.player.viewer_paused
             self.player.backend.set('pause', True)
@@ -476,13 +476,15 @@ class AttachedOverlay(QObject):
 
     def track(self):
         now = self.clock()
-        if self.error or now-self.last_seen > 2:
-            self.hide(f'hidden: {"error " + self.error if self.error else "no frame from the page for over 2s"}')
+        if self.error:
+            return    # fail() already hid the surface and recorded the reason
+        if now-self.last_seen > 2:
+            self.hide('hidden: no frame from the page for over 2s')
             # A hidden tab's timers are throttled to about once a minute (or
             # frozen by sleeping tabs), so its silence is not lost contact.
             # Closing the tab is reported separately by the extension worker.
             hidden_tab = self.frame is not None and not self.frame['visible']
-            if not self.error and not hidden_tab and now-self.last_seen > 10:
+            if not hidden_tab and now-self.last_seen > 10:
                 self.fail('Lost contact with the YouTube tab.')
             return
         if not self.frame or not self.frame['visible']:
@@ -527,7 +529,7 @@ class AttachedOverlay(QObject):
             self.visible = True
             self.trace(f'shown {geometry} clip={clip} holes={holes}', moving=moving)
         except OSError as exc:
-            self.fail(str(exc))
+            self.fail(str(exc), log_reason=self.player.journal.text(str(exc), "Could not place the video window."))
 
     def close(self):
         self.timer.stop()

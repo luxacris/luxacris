@@ -246,7 +246,7 @@ class EventsMixin:
                 self._output_float32_refused(message.get("text") or "")
             failed = HWDEC_FAILED.search(message.get("text") or "")
             if failed:
-                self.backend.note(f"Player: hardware decoding ({failed.group(1)}) failed during play; "
+                self.backend.note(f"Player: hardware decoding ({self.journal.text(failed.group(1), '<hidden>')}) failed during play; "
                                   "mpv decodes with its next method from here")
             self.display.log_message(message)     # a colour profile mpv cannot open
             return
@@ -563,14 +563,15 @@ class EventsMixin:
     def _restart_mpv(self, what, detail):
         if self._closing:
             return False
+        detail = self.journal.text(detail)
         if self.restart_pending and self.backend.generation == self._restart_generation:
             # The process that caused the restart (its loss line, then its exit).
-            self.journal.info(player_log.scrub(f"{what} while restarting (same restart): {detail}"))
+            self.journal.event(player_log.scrub(f"{what} while restarting (same restart): {detail}"))
             return True
         # Otherwise a new process: one that loses its device before it even connects (a reset
         # still going on, or a second one) is a second loss, within the window by definition.
         now = time.monotonic()
-        self.journal.info(player_log.scrub(f"{what}: {detail}"))
+        self.journal.event(player_log.scrub(f"{what}: {detail}"))
         if self._restarts and now - self._restarts[-1] < self.RESTART_WINDOW_S:
             self._stop_after_loss(what, detail, now - self._restarts[-1])
             return True
@@ -608,7 +609,7 @@ class EventsMixin:
         else:       # mpv itself stopped: nothing says the GPU did
             why = f"The player does not restart it again so soon: {again}"
         message = f"Playback stopped: {what[0].lower() + what[1:]} again, {since} after the last restart. {why}"
-        self.journal.info("not restarting: " + player_log.scrub(f"{message} ({detail})"))
+        self.journal.event("not restarting: " + player_log.scrub(f"{message} ({detail})"))
         self.backend.note(f"Player: not restarting the video renderer: {detail}")
         self.stopped_after_loss = True
         self._stop_what = what
@@ -639,7 +640,7 @@ class EventsMixin:
         self._restarts.append(time.monotonic())
         self.restart_pending = True
         self._restart_generation = self.backend.generation
-        self.journal.info("starting the renderer again after the stop")
+        self.journal.event("starting the renderer again after the stop")
         self.backend.restart(self._start_backend)
         return not self.backend.failed
 

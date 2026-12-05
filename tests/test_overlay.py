@@ -27,7 +27,9 @@ def test_a_moving_overlay_logs_its_place_once_a_second(monkeypatch):
     most, the last place written before the next state's line."""
     lines, now = [], [0.0]
     monkeypatch.setattr(attached_overlay.player_log, 'write_line', lambda path, line: lines.append(line))
-    overlay = types.SimpleNamespace(traced=None, traced_at=float('-inf'), trace_pending=None, clock=lambda: now[0])
+    from luxacris.player_log import PlaybackJournal
+    player = types.SimpleNamespace(journal=PlaybackJournal('youtube'))
+    overlay = types.SimpleNamespace(player=player, traced=None, traced_at=float('-inf'), trace_pending=None, clock=lambda: now[0])
     AttachedOverlay.trace(overlay, 'shown A')
     for n in range(10):
         now[0] += 0.05
@@ -148,6 +150,28 @@ def test_placement_corrects_external_resize_and_follows_browser_events():
         assert not surface.hooks and surface.hooked is None
     finally:
         surface.watch(None); video.close(); browser.close()
+
+
+def test_private_overlay_keeps_geometry_and_omits_external_error_text(player, monkeypatch, tmp_path):
+    path = tmp_path / 'overlay.log'
+    monkeypatch.setenv('LUXACRIS_OVERLAY_LOG', str(path))
+    surface = Surface()
+    overlay = AttachedOverlay(player, surface)
+    player.attached_overlay = overlay
+    player.journal.select('pRiVaTe_492')
+    overlay.attach()
+    player.loaded = True
+    overlay.update(frame())
+    def refused(*args):
+        raise OSError('could not place private title pRiVaTe_492')
+    monkeypatch.setattr(surface, 'place', refused)
+    overlay.refresh()
+    assert 'private title' in overlay.error
+    player.journal.select(None)
+    overlay.refresh()
+    text = path.read_text(encoding='utf-8')
+    assert 'shown (' in text and 'hidden: failed (Could not place the video window.)' in text
+    assert 'pRiVaTe_492' not in text and 'private title' not in text
 
 
 def test_overlay_binds_browser_during_loading_before_focus_can_move(player):

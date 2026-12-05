@@ -85,13 +85,17 @@ class FailuresMixin:
         # belong in the log, not the error banner; so do Playback info's own requests (its frame
         # counters, its backdrop's OSD style).
         if message.startswith("mpv: ") and any(mark in message for mark in self.LOG_ONLY_REQUESTS):
-            self._diagnostic(message)
+            self._diagnostic(self.journal.text(message))
             return
         self.error_banner.show_error(message[-1600:])
         self.status.setText("Playback needs attention · see message above")
-        self._diagnostic(message)
+        self._diagnostic(self.journal.text(message))
 
     def _diagnostic(self, message):
+        self._inspect_diagnostic(message)
+        self.log_window.add(message)
+
+    def _inspect_diagnostic(self, message):
         # A GPU that cannot compile a generated shader drops it for the rest of
         # this file instead of showing a broken picture: the error-diffusion
         # dither falls back to libplacebo's dither, the downscaler to mpv's
@@ -101,7 +105,6 @@ class FailuresMixin:
         if self._closing:
             # mpv's last output as the window closes (backend.close waits for it): logged only, no
             # shader is blamed or turned off and the picture is not applied again on a closed window.
-            self.log_window.add(message)
             return
         for line in message.splitlines():
             self._motion_log_line(line)
@@ -121,7 +124,6 @@ class FailuresMixin:
                 self._shader_failed(line)
             else:
                 self._compile_log_line(line)
-        self.log_window.add(message)
 
     def _parse_failed(self):
         """A parse failure read with the source lines after it (_diagnostic): blame it now."""
@@ -146,7 +148,8 @@ class FailuresMixin:
             # a shader that failed to compile or run is disabled by libplacebo, and mpv names it: the
             # failure goes to the shaders it names (a parse failure disables nothing: the shader never loads)
             self._compile_log = None
-            if self.query(DISABLED_SHADERS, lambda value: self._disabled_reply(value, line)) is not None:
+            detail = self.journal.text(line)
+            if self.query(DISABLED_SHADERS, lambda value: self._disabled_reply(value, detail)) is not None:
                 return
         culprit = self._shader_culprit(line, parsed)
         self._culprit_failed(culprit, line)
@@ -181,7 +184,7 @@ class FailuresMixin:
             # (user_shader_player.YourShaders.fail); nothing of the player's is turned off
             error, at = self._glsl_error
             recent = error and time.monotonic() - at < COMPILE_LOG_S
-            self.your_shaders.fail(culprit, error if recent else line)
+            self.your_shaders.fail(culprit, error if recent else self.journal.text(line))
             self._glsl_error = ("", 0.0)
             self._fallback_at = time.monotonic()
             self.apply_picture()
@@ -314,7 +317,7 @@ class FailuresMixin:
         and closes it. Lines more than COMPILE_LOG_S after it opened are not its own."""
         now = time.monotonic()
         if GLSL_ERROR.search(line):         # the compiler's own line, printed before the source
-            self._glsl_error = (line, now)
+            self._glsl_error = (self.journal.text(line), now)
         if COMPILE_LOG in line:
             self._compile_log = {"kinds": [], "matrix": None, "at": now}
         log = self._compile_log

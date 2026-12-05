@@ -5995,7 +5995,7 @@ test('Firefox: the in-page Playback location shows In the page off, saying why',
 
 test('only a normal tab can ask the desktop player to remember a video',async()=>{
   for(const [tab,pageStart,want] of [[{incognito:false},false,'auto'],[{incognito:false},true,'page'],
-    [{incognito:true},false,'off'],[{},false,'off']]) {
+    [{incognito:true},false,'off'],[{incognito:true},true,'off'],[{},false,'off'],[{},true,'off']]) {
     const b=background();
     await b.send({type:'connect',url:URL_A,pageStart},1,URL_A,0,tab);
     assert.equal(b.messages.find(m=>m.action==='open').history,want);

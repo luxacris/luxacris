@@ -151,7 +151,21 @@ class BrowserBridge(QObject):
         if event.get("event") == "file-loaded":
             self.opening = None
         if event.get("event") == "end-file" and event.get("reason") == "error":
-            self.last_error = self.window.backend.failure_message(event.get("file_error", "unknown error"))
+            reason = event.get("file_error", "unknown error")
+            self.last_error = self.window.backend.failure_message(reason)
+            journal = self.window.journal
+            if journal.private_video:
+                from .backend import BOT_CHECK
+                from .ytdlp import failure
+                cause = failure(self.window.backend.last_log)
+                kind = cause[0].replace('_', ' ') if cause and cause[0] != 'other' else reason
+                if self.last_error == BOT_CHECK:
+                    kind = "sign-in/bot check"
+                elif kind == "removed":
+                    kind = "video unavailable"
+                summary = f"YouTube video <hidden> could not open ({kind})"
+                journal.event(summary)
+                self.window.log_window.add(summary)
 
         if name in ('file-loaded', 'start-file', 'end-file', 'playback-restart') or (
                 name == 'property-change' and event.get('name') in ('eof-reached', 'time-pos', 'duration', 'storyboard')):
@@ -189,7 +203,14 @@ class BrowserBridge(QObject):
 
     def _error(self, message):
         self.last_error = message[-1000:]
-        self._journal("playback error, returned to the browser: " + message.splitlines()[0][:300] if message else "")
+        if message:
+            from .player_log import scrub
+            journal = self.window.journal
+            summary = journal.text(message.splitlines()[0][:300], "The video renderer stopped." if
+                                   self.window.backend.was_ready else "The video renderer could not start.")
+            journal.event("playback error, returned to the browser: " + scrub(summary))
+            if journal.private_video:
+                self.window.log_window.add(summary)
 
     def _journal(self, text):
         from .player_log import scrub
@@ -227,10 +248,11 @@ class BrowserBridge(QObject):
             return
         line, _, _tail = data.partition(b"\n")
         data.clear()
+        incoming = detail = None
         try:
-            raw = json.loads(line)
-            if isinstance(raw, dict) and raw.get('action') == 'watch':
-                if validate(raw)['playId'] != self.play_id:
+            incoming = validate(json.loads(line))
+            if incoming['action'] == 'watch':
+                if incoming['playId'] != self.play_id:
                     raise ValueError('This playback is no longer connected.')
                 if self.watcher and self.watcher is not client:
                     self.watcher.disconnectFromServer()
@@ -238,15 +260,24 @@ class BrowserBridge(QObject):
                 self.clients.pop(client)
                 self._send_end()
                 return
-            response = self.handle(raw)
+            response = self._handle(incoming)
         except (ValueError, TypeError, KeyError, OSError) as exc:
             # OSError: Windows refused an overlay style/placement change. Always
             # answer, or the host waits for its timeout with no explanation.
             response = {"ok": False, "error": str(exc)}
+            if incoming and incoming['action'] == 'open':
+                detail = "browser request failed: " + str(exc)
         except Exception as exc:  # a fault in the player: answered, and the traceback journalled
             import traceback
-            self._journal("browser request failed: " + "".join(traceback.format_exception(exc))[-2000:])
+            detail = "browser request failed: " + "".join(traceback.format_exception(exc))[-2000:]
             response = {"ok": False, "error": FAILED}
+        if detail:
+            from .player_log import scrub
+            hidden = "Browser request failed for YouTube video <hidden>"
+            if incoming and incoming.get("history") == "off":
+                self.window.journal.event(hidden)
+            else:
+                self.window.journal.info(scrub(detail), hidden=hidden)
         client.write((json.dumps(response, allow_nan=False) + "\n").encode())
         client.flush()
         self.clients.pop(client, None)   # answered: closing() answers only the others
@@ -380,7 +411,9 @@ class BrowserBridge(QObject):
                 "overlayVisible": self.overlay.visible, "error": self.last_error or self.overlay.error}
 
     def handle(self, raw):
-        message = validate(raw)
+        return self._handle(validate(raw))
+
+    def _handle(self, message):
         action = message["action"]
         page = None
         if action == "open":
@@ -406,13 +439,14 @@ class BrowserBridge(QObject):
                     self.window.show()
             self.watch_browser(message.get("browser"))
             # This log records the handoff without the address or video id.
-            self._journal(f"browser open at {message['position']:.1f} s, "
+            self.window.journal.event(f"browser open at {message['position']:.1f} s, "
                           f"{message['mode']}, {'paused' if message['paused'] else 'playing'}")
             self.last_error = ""
             self.signin_error = self.window.set_signin(message.pop("cookies"))
             self.window.initial_source = ""
             message["position"], message["viewing"] = self.window.youtube_resume.choose(
                 message["url"], message["position"], message["history"])
+            self.window.url.setText(message["url"])
             self.opening = message
             self.window.forget_resume()
             self._sound(message)
@@ -420,6 +454,7 @@ class BrowserBridge(QObject):
             # replaced: the open waits for the new one's ready(), like a first start.
             if not self.window.backend.connected or self.window.restart_pending:
                 self.pending_open = message
+                self.window.loaded, self.window.loading = False, True
                 self.window.source = message["url"]
                 self.window.position = message["position"]
                 self.window.duration = 0
@@ -434,7 +469,7 @@ class BrowserBridge(QObject):
                 self.signin_error = self.window.set_signin(None)
             state = self.state()
             self._end_watch()
-            self._journal(f"browser release at {state['position']:.1f} s")
+            self.window.journal.event(f"browser release at {state['position']:.1f} s")
             self.pending_open = None
             self.opening = None
             self.window.youtube_resume.stop()

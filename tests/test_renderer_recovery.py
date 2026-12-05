@@ -99,7 +99,7 @@ def test_device_loss_restarts_mpv_says_so_and_resumes_where_it_was(player):
     w._event({'event': 'file-loaded'})
     assert ['show-text', notice['text'], 8000] in [list(args) for args in w.sent]
     assert w.status.text() == notice['text']
-    log = (w.backend.journal.handlers[0].baseFilename)
+    log = w.journal.logger.handlers[0].baseFilename
     text = open(log, encoding='utf-8').read()
     assert 'Device lost!' in text and 'The display driver reset' in text and 'watch?v=' not in text
 
@@ -238,9 +238,12 @@ def test_a_browser_open_during_the_restart_delay_plays_in_the_new_mpv(player):
 def test_the_log_of_a_browser_open_names_no_video(player):
     """The handoff log records the playback location, time and pause state."""
     w, bridge = player, player.browser_bridge
-    bridge.handle({'action': 'open', 'url': OTHER, 'position': 42, 'paused': False, 'mode': 'detached'})
-    bridge.handle({'action': 'release', 'video': bridge.state()['video']})
-    text = open(w.journal.handlers[0].baseFilename, encoding='utf-8').read()
+    # An earlier ordinary open may legitimately have named the same video.
+    with open(w.journal.logger.handlers[0].baseFilename, 'a+', encoding='utf-8') as log:
+        log.seek(0, os.SEEK_END)
+        bridge.handle({'action': 'open', 'url': OTHER, 'position': 42, 'paused': False, 'mode': 'detached'})
+        bridge.handle({'action': 'release', 'video': bridge.state()['video']})
+        text = log.read()
     assert 'browser open at 42.0 s, detached, playing' in text and 'browser release at ' in text
     assert 'Ab3_dE5-gH7' not in text
 
