@@ -122,9 +122,12 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 The content script (`processing/content.js`) selects a video with at least 2304 square CSS pixels
 of picture visible. The browser supplies each video's current intersection with the viewport and
 the containers that clip it. The script counts the fitted picture inside that intersection and
-excludes hidden and fully transparent videos. The largest visible picture gets the session.
-At a scroll tie the current video keeps it if one CSS pixel of movement on the clipped edges
-can bring the two areas to equality. Pausing and resuming have no effect on selection. Cross-origin
+excludes hidden and fully transparent videos. A video the viewer starts from its controls
+keeps processing through pause and resume while its picture qualifies. Starting another video
+selects it. Otherwise the largest visible picture gets the session. At a tie on clipped picture
+edges the current video keeps it if one CSS pixel of movement can bring the areas to equality.
+Scrolling and resizing update the selection. If playback has started but its first frame cannot
+yet be read, the session checks again when the browser presents a frame. Cross-origin
 iframes get their own copy of the script (`allFrames`), which reads its own site's settings
 (`location.origin`); the popup selects its initial site as described in "The popup's site".
 A page back from the back/forward cache reads its site's settings and the gates again before it draws
@@ -152,7 +155,7 @@ in the popup, as long as they hold:
 | The browser's own controls | `video.controls` | Off · the browser's own video controls would be covered |
 | The browser's own subtitles | a text track with `mode === 'showing'` | Off · the browser's subtitles would be covered |
 | A turned, mirrored or skewed video | a transform of the video or a container that turns, skews or reflects the picture | Off · the site turns, skews or mirrors the video |
-| The video sits at its own depth in a 3D container | the video's depth differs from its sibling canvas | Off · the video and the overlay are at different depths |
+| The video sits at its own depth in a 3D container | the video's depth differs from its sibling canvas | Off · the site moves the video in depth |
 | Picture-in-picture | `document.pictureInPictureElement === video` | Off · the video plays in picture-in-picture |
 
 A shared transform may move the picture in depth while keeping its plane upright. Positive
@@ -328,8 +331,8 @@ the whole fitted picture. The crop and both raster sizes come from the fitted ex
 the video changes only its screen origin. The canvas has the visible device-pixel dimensions
 and the CSS dimensions that cover the video inside its container, including positive scale or zoom.
 The browser’s compositor handles pinch zoom and any remaining fractional CSS placement with its
-usual sampling. At layout 1:1 during a pinch the Rescale row reads “On · Browser scaling”. A turned, skewed or mirrored video or ancestor shows the original video with
-the transform reason. A collapsed box reports “Off” until selection drops it. An unresolved picture position reports “Off · the picture position cannot be matched”.
+usual sampling. At layout 1:1 during a pinch the Rescale row reads “On · Browser scaling (pinch zoom)”. A turned, skewed or mirrored video or ancestor shows the original video with
+the transform reason. A collapsed box reports “Off · the picture has no visible size” until selection drops it. An unresolved picture position reports “Off · the picture position cannot be matched”.
 
 Before a stage runs, the content script times the chain on a synthetic frame at the video's
 size (`LuxAcrisChain.time`: 4 warm-up frames, then the median of 24, by timestamp queries
