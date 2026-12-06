@@ -316,7 +316,7 @@ class FilmChoicesFeature(Feature):
         presets = self.window.presets
         pipeline = own.get('pipeline', {})
         if 'bands' in pipeline:
-            # A file owns its entire band table. Publish only the controls it changed over this preset.
+            # A file owns its entire band table. Compare its controls with the preset used as this file's defaults.
             base = config.read_rescale_policy(self.defaults['pipeline'])[0]
             before = rescale_pipeline.controls(base)
             current = rescale_pipeline.controls(self.window.rescale_policy)

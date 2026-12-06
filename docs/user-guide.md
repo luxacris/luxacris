@@ -448,10 +448,10 @@ its title appears too. When YouTube has a thumbnail for that moment, it appears 
 When you change an HDR or Post-processing choice, the other player uses it the next time it opens a video.
 Each player still chooses what Auto runs for the video and display.
 A choice marked “this video only” stays with that file unless you save it to a preset.
-The first time you open either player after updating from 1.0.1, it copies the picture choices saved in either player.
+The first time you open either player after updating from 1.0.1, it brings the two players’ picture choices together.
 Each preset keeps the changes you made while using it.
 If the two players had different presets selected, the local player's preset stays selected. You can choose the other preset to use its changes.
-If both players saved the same choice for a preset or the same choice shared by all presets, the local player's value wins. For this copy, Double from, Below 1× and From 1× count as one Rescale choice.
+A choice you changed in just one player carries over. If you changed the same choice in both players, the local player's choice stays. For this copy, Double from, Below 1× and From 1× count as one Rescale choice.
 If you go back to 1.0.1, each player uses its original settings, and each file keeps its own Rescale choices. Updating again keeps your shared choices.
 
 The Post-processing rows are listed in the order the steps run. A switch turns

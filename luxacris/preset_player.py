@@ -361,7 +361,7 @@ class Presets:
         return self.library.ladder or ps.default_ladder(quality_tiers.LADDER, quality_tiers.ON_AS_SHIPPED)
 
     # ---------------------------------------------------------------------------------- in effect
-    def switch(self, pid, rule=None, why='', *, force=False):
+    def switch(self, pid, rule=None, why='', *, force=False, announce=False):
         """Put preset `pid` in effect (its values with the changes it has), keeping the unsaved changes of the one
         it replaces. Said in the Playback log."""
         self.rule = rule
@@ -375,7 +375,7 @@ class Presets:
         for problem in problems:
             self.window._player_note(f'Presets: {self.name(pid)}: not used, the default runs: {problem}')
         self.window._player_note(f'Presets: {self.name(pid)}' + (f' ({why})' if why else ''))
-        if self.window.video_params:
+        if announce or self.window.video_params:
             self.window.show_text(f'Preset: {self.name(pid)}', 2000)     # the picture changes: said on it too
         self.window.presets_changed()
         return True
@@ -443,10 +443,10 @@ class Presets:
         chosen = self._chosen()
         self.chosen = chosen if self.get(chosen) is not None else ps.DEFAULTS
         # With enabled rules, keep the current picture until this source can be matched.
-        if not any(rule.on for rule in self.library.rules):
-            self.effect = self.chosen
-            self.rule = None
-        self.window.apply_preset(self.saved_working(self.effect, report=True))
+        if any(rule.on for rule in self.library.rules):
+            self.switch(self.effect, self.rule)
+        else:
+            self.switch(self.chosen, why='chosen in the menu', announce=True)
         self.window.restore_motion_mode()
 
     def file_closed(self):
@@ -548,8 +548,7 @@ class Presets:
             self.chosen = pid
             if w.video_params:
                 self.manual, self.unknown = True, frozenset()       # holds for this video (no late re-decide)
-            if not self.switch(pid, None, 'chosen in the menu', force=True) or not w.video_params:
-                w.show_text(f'Preset: {self.name(pid)}', 2000)      # (switch says it while a video plays)
+            self.switch(pid, why='chosen in the menu', force=True, announce=True)
             self.select(pid)
         elif op == 'save':
             values = self.saved_working(self.effect)

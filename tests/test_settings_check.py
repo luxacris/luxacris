@@ -784,6 +784,40 @@ def test_a_new_source_reads_changes_to_the_same_or_a_different_preset(windows, m
     assert local.denoise.isChecked() and local.deband.isChecked()
 
 
+def test_a_source_start_reads_working_choices_under_rules_and_announces_a_removed_rule(windows, monkeypatch):
+    from luxacris.picture_status import Scaling
+    from luxacris.presets import DEFAULTS
+    youtube, local = windows(), windows(True)
+    youtube.presets.command({'op': 'new'})
+    sd = youtube.presets.effect
+    youtube.presets.command({'op': 'choose', 'id': DEFAULTS})
+    youtube.presets.command({'op': 'rule', 'condition': 'sd', 'preset': sd})
+
+    def video():
+        youtube._event({'event': 'start-file'})
+        youtube.video_params = {'w': 720, 'h': 576, 'gamma': 'bt.1886'}
+        youtube.scale_state = Scaling((720, 576), (1920, 1080))
+        youtube.presets.video_known()
+
+    video()
+    assert youtube.presets.effect == sd and youtube.sharpen.isChecked()
+    local.presets.command({'op': 'choose', 'id': sd})
+    local.set_picture({'sharpen': False})
+    local.presets.command({'op': 'choose', 'id': DEFAULTS})
+    notes, messages = [], []
+    monkeypatch.setattr(youtube, '_player_note', notes.append)
+    monkeypatch.setattr(youtube, 'show_text', lambda text, *_: messages.append(text))
+    video()
+    assert youtube.presets.effect == sd and not youtube.sharpen.isChecked()
+    assert not [n for n in notes if n.startswith('Presets:')]
+    assert not [m for m in messages if m.startswith('Preset:')]
+    local.presets.command({'op': 'rule', 'condition': 'sd', 'preset': None})
+    video()
+    assert youtube.presets.effect == DEFAULTS and youtube.sharpen.isChecked()
+    assert [n for n in notes if n.startswith('Presets:')] == ['Presets: Defaults (chosen in the menu)']
+    assert [m for m in messages if m.startswith('Preset:')] == ['Preset: Defaults']
+
+
 def test_back_to_preset_reads_defaults_saved_in_the_other_window(windows):
     local, youtube = windows(True), windows()
     youtube.set_picture({'deband': False})
@@ -817,26 +851,74 @@ def test_each_rescale_control_keeps_the_edits_of_the_other_window(windows, monke
 
 
 
-@pytest.mark.parametrize('youtube_bands', [False, True])
-def test_import_of_a_selected_presets_return_to_the_shipped_pipeline(windows, youtube_bands):
+@pytest.mark.parametrize('local_chroma, youtube_chroma, youtube_gate, expected_chroma, expected_gate', [
+    (None, 'bilinear', 1.8, 'bilinear', 1.8),
+    ('bilinear', 'spline36', None, 'bilinear', 1.6),
+    (None, None, None, 'chroma', 1.6),
+])
+def test_import_of_explicit_and_omitted_selected_rescale_choices(
+        windows, local_chroma, youtube_chroma, youtube_gate, expected_chroma, expected_gate):
     from luxacris import app_ids, config, presets as ps
-    before = config.rescale_data(config.RescalePolicy(config.rescale_bands(2.0), chroma='bilinear'))
+    before = config.rescale_data(config.RescalePolicy(config.rescale_bands(2.0), chroma='spline36', double=config.DOUBLER_MAX))
     shared = settings_check.open_store(app_ids.PRESETS_SCOPE)
     shared.setValue('library', ps.dump_library(ps.Library(presets=(ps.Preset('a', 'Film', {'pipeline': before}),))))
     shared.sync()
+    for scope, chroma, gate in ((app_ids.LOCAL_SCOPE, local_chroma, None),
+                                (app_ids.BROWSER_SCOPE, youtube_chroma, youtube_gate)):
+        store = settings_check.open_store(scope)
+        store.setValue('presets/chosen', 'a')
+        pipeline = {'chroma': chroma} if chroma else {}
+        if chroma:
+            pipeline['double'] = config.DOUBLER_STREAM if chroma == 'bilinear' else config.DOUBLER_MAX
+        if gate:
+            pipeline.update(config.rescale_overrides(config.RescalePolicy(config.rescale_bands(gate))))
+        if pipeline:
+            store.setValue('rescalePolicy', json.dumps(pipeline))
+        store.sync()
+    policy = windows().rescale_policy
+    assert (policy.chroma, policy.double_above) == (expected_chroma, expected_gate)
+    assert policy.double == (config.DOUBLER_STREAM if expected_chroma == 'bilinear' else config.DOUBLER)
+
+
+def test_an_inactive_presets_omitted_fields_follow_its_saved_definition(windows):
+    from luxacris import app_ids, config, presets as ps
+    before = config.rescale_data(config.RescalePolicy(config.rescale_bands(2.0), chroma='spline36'))
+    shared = settings_check.open_store(app_ids.PRESETS_SCOPE)
+    preset = ps.Preset('a', 'Film', {'pipeline': before})
+    shared.setValue('library', ps.dump_library(ps.Library(presets=(preset,))))
+    shared.sync()
     local = settings_check.open_store(app_ids.LOCAL_SCOPE)
-    local.setValue('presets/chosen', 'a')    # the shipped pipeline has no overrides in 1.0.1
+    local.setValue('presets/chosen', ps.DEFAULTS)
+    local.setValue('presets/changes', json.dumps({'a': {'pipeline': {'chroma': 'bilinear'}}}))
     local.sync()
-    if youtube_bands:
-        browser = settings_check.open_store(app_ids.BROWSER_SCOPE)
-        browser.setValue('presets/chosen', 'a')
-        policy = config.RescalePolicy(config.rescale_bands(3.0, downscale=False))
-        browser.setValue('rescalePolicy', json.dumps(config.rescale_overrides(policy)))
-        browser.sync()
     window = windows()
-    assert window.rescale_policy.chroma == 'chroma'
-    assert window.rescale_policy.double_above == (3.0 if youtube_bands else 1.6)
-    assert window.rescale_policy.bands[0].chain == (() if youtube_bands else ('downscale',))
+    window.presets.command({'op': 'choose', 'id': 'a'})
+    assert (window.rescale_policy.chroma, window.rescale_policy.double_above) == ('bilinear', 2.0)
+
+
+def test_imported_band_fields_equal_to_the_preset_follow_a_later_saved_definition(windows):
+    from luxacris import app_ids, config, presets as ps
+    shared = settings_check.open_store(app_ids.PRESETS_SCOPE)
+
+    def saved_preset(gate):
+        policy = config.RescalePolicy(config.rescale_bands(gate))
+        preset = ps.Preset('a', 'Film', {'pipeline': config.rescale_data(policy)})
+        shared.setValue('library', ps.dump_library(ps.Library(presets=(preset,))))
+        shared.sync()
+
+    saved_preset(2.0)
+    local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    local.setValue('presets/chosen', 'a')
+    policy = config.RescalePolicy(config.rescale_bands(2.0, downscale=False))
+    local.setValue('rescalePolicy', json.dumps(config.rescale_overrides(policy)))
+    local.sync()
+    first = windows()
+    assert first.rescale_policy.double_above == 2.0 and first.rescale_policy.bands[0].chain == ()
+    first.close()
+    # A previous version still publishes into the same named preset library.
+    saved_preset(3.0)
+    reopened = windows()
+    assert reopened.rescale_policy.double_above == 3.0 and reopened.rescale_policy.bands[0].chain == ()
 
 
 def test_a_named_presets_shrink_edit_and_back_to_preset(windows):

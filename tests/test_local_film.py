@@ -209,7 +209,7 @@ def test_saving_a_files_choices_keeps_the_other_windows_working_edits(tmp_path, 
         window.close()
 
 
-def test_only_the_files_rescale_control_is_promoted(tmp_path, monkeypatch, media):
+def test_saving_a_files_shrink_keeps_a_threshold_changed_in_the_other_window(tmp_path, monkeypatch, media):
     from luxacris import config, rescale_pipeline
     from luxacris.app import PlayerWindow
     window, fake, film = film_window(tmp_path, monkeypatch)
@@ -228,6 +228,21 @@ def test_only_the_files_rescale_control_is_promoted(tmp_path, monkeypatch, media
         window.close()
         youtube.close()
 
+
+
+def test_promoting_a_files_bands_keeps_its_enlarge_and_independent_chroma(tmp_path, monkeypatch, media):
+    from luxacris import rescale_pipeline
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    try:
+        window.set_picture({'rescaleDoubleFrom': None})
+        load(window, fake, media[1]['Ep 1.mkv'])
+        window.set_picture({'rescaleEnlarge': 'plain', 'chroma': 'bilinear'})
+        film.save_to_preset()
+        load(window, fake, media[1]['Ep 2.mkv'])
+        fields = rescale_pipeline.fields(window.rescale_policy)
+        assert (fields.enlarge, fields.chroma) == ('plain', 'bilinear')
+    finally:
+        window.close()
 
 
 def test_file_keeps_its_band_table_through_preset_changes_and_library_writes(tmp_path, monkeypatch, media):
