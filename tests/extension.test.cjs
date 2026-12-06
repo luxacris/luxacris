@@ -4075,7 +4075,6 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
     const [width, height, left = 0, top = 0] = state.rect;
     return {left, top, width, height, right: left + width, bottom: top + height};
   };
-  w.HTMLVideoElement.prototype.checkVisibility = () => true;
   video.requestVideoFrameCallback = cb => { frameCallback = cb; return 1; };
   video.cancelVideoFrameCallback = () => { frameCallback = null; };
   // `canvasFormats`: the formats the browser's WebGPU canvas takes (null: all); Firefox's takes no rgba16float.
@@ -4086,19 +4085,7 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   }, unconfigure() {}, getCurrentTexture: () => ({createView: () => ({})})});
   Object.defineProperty(w.navigator, 'gpu', {value: {getPreferredCanvasFormat: () => 'bgra8unorm'}, configurable: true});
   w.requestAnimationFrame = fn => setImmediate(fn);
-  w.IntersectionObserver = class {
-    constructor(callback) {
-      this.targets = [];
-      queueMicrotask(() => {
-        if (this.targets.length) callback(this.targets.map(target => {
-          const r = target.getBoundingClientRect();
-          return {target, boundingClientRect: r, intersectionRect: r, intersectionRatio: 1};
-        }), this);
-      });
-    }
-    observe(target) { this.targets.push(target); }
-    disconnect() { this.targets = []; }
-  };
+  w.IntersectionObserver = class { observe() {} disconnect() {} };
   const observers = [];
   w.ResizeObserver = class { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.off = true; } };
   w.VideoFrame = class {
@@ -4214,6 +4201,26 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
     },
   };
 }
+
+test('a larger video box is eligible until its metadata shows it has no picture', async () => {
+  const p = processingPage({site: {on:false}});
+  try {
+    await flush();
+    const other = p.w.document.createElement('video');
+    other.getBoundingClientRect = () => ({width:960, height:540});
+    let ready = other.HAVE_NOTHING;
+    Object.defineProperty(other, 'readyState', {get: () => ready});
+    p.w.document.body.append(other);
+    await p.change({on:true, brightness:1});
+    assert.equal(p.report().video.width, 0);
+    assert.equal(p.report().video.stages.levels, 'Waiting for the video…');
+    ready = other.HAVE_METADATA;
+    other.dispatchEvent(new p.w.Event('loadedmetadata'));
+    await flush();
+    assert.equal(p.canvas()?.previousElementSibling, p.video);
+    assert.deepEqual([...p.report().video.running], ['levels']);
+  } finally { p.dom.window.close(); }
+});
 
 test('processing draws over the main video only after the gate measured the chain', async () => {
   const p = processingPage({site: {on: true, deband: 'quality', contrast: 110}});
@@ -6410,6 +6417,23 @@ test('a video whose first frame is unreadable waits for presentation, including 
       } finally { p.dom.window.close(); }
     }
   }
+});
+
+test('Rescale keeps a confirmed source refusal while Compare original is on', async () => {
+  const p = processingPage({site:{on:true,double:'on',brightness:1}, size:[640,360], rect:[960,540],
+    stages:['upscale'], cost:{upscale:1,levels:1}});
+  try {
+    await flush();
+    assert.deepEqual([...p.report().video.running], ['upscale','levels']);
+    p.w.LuxAcrisProcessing.setCompare(true);
+    assert.equal(p.report().video.stages.double, 'Held while Compare original is on');
+    p.state.frameError = 'SecurityError';
+    await p.event('loadeddata');
+    const video = p.report().video;
+    assert.equal(video.compare, true);
+    assert.equal(video.stages.double, "Off · this site's video cannot be read");
+    assert.deepEqual([...video.running], []);
+  } finally { p.dom.window.close(); }
 });
 
 test('Rescale explains browser pinch zoom at layout 1:1', async () => {

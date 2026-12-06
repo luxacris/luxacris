@@ -591,89 +591,21 @@
     }
   }
 
-  let choice = null, playbackIntent;
-  function playerAt(video) {
-    return {video, parent: video.parentElement, left: video.offsetLeft, top: video.offsetTop};
-  }
-  function samePlayer(player, video) {
-    return player && (player.video === video || ((!player.video.isConnected || player.video.ended) &&
-      video.parentElement === player.parent && video.offsetLeft === player.left && video.offsetTop === player.top));
-  }
-  function playbackInput(event) {
-    if (!settings.on || stopped || !event.isTrusted) return;
-    for (const element of event.composedPath()) {
-      if (element === document.body || !element.querySelectorAll) break;
-      const controlled = element.ariaControlsElements;
-      const player = controlled?.length === 1 ? controlled[0] : element;
-      if (player instanceof HTMLVideoElement) { playbackIntent = playerAt(player); return; }
-      const videos = player.querySelectorAll('video');
-      if (videos.length === 1) { playbackIntent = playerAt(videos[0]); return; }
-      if (videos.length) break;
+  // The page's main video: the largest one on screen.
+  function mainVideo() {
+    let best = null, area = 0;
+    for (const v of document.querySelectorAll('video')) {
+      if (v.readyState >= v.HAVE_METADATA && v.videoWidth === 0) continue;
+      const r = v.getBoundingClientRect();
+      const a = Math.max(0, r.width) * Math.max(0, r.height);
+      if (a > area && a >= 64 * 36) { best = v; area = a; }
     }
-    playbackIntent = new Set([...document.querySelectorAll('video')].filter(video => !video.paused));
+    return best;
   }
-  function viewerStarted(video) {
-    if (!navigator.userActivation?.isActive) return false;
-    if (playbackIntent?.video) return samePlayer(playbackIntent, video);
-    const previous = choice?.video;
-    if (previous?.isConnected && !previous.paused && !previous.ended) return false;
-    if (!playbackIntent) return true;
-    return ![...document.querySelectorAll('video')].some(other =>
-      other !== video && !other.paused && !playbackIntent.has(other));
-  }
-  function playbackStarted(event) {
-    const video = event.target;
-    if (settings.on && !stopped && event.isTrusted && video instanceof HTMLVideoElement) {
-      if (viewerStarted(video)) {
-        choice = playbackIntent = playerAt(video);
-      } else if (samePlayer(choice, video)) choice = playerAt(video);
-    }
-    refresh();
-  }
-  function mainVideo(entries) {
-    let best = null, owner = null;
-    for (const {target: video, boundingClientRect: r, intersectionRect: clip} of entries) {
-      if (!video.isConnected || !video.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue;
-      const fit = fittedPicture(video, getComputedStyle(video), r)?.visible;
-      const x = fit?.x ?? r.left, y = fit?.y ?? r.top;
-      const w = fit?.width ?? r.width, h = fit?.height ?? r.height;
-      const width = Math.max(0, Math.min(clip.right, x + w) - Math.max(clip.left, x));
-      const height = Math.max(0, Math.min(clip.bottom, y + h) - Math.max(clip.top, y));
-      const area = width * height;
-      if (area < 64 * 36) continue;
-      if (video === choice?.video) {
-        choice = playerAt(video);
-        return video;
-      }
-      // Either clipped edge can move one CSS pixel across equal visible areas.
-      const dx = width < w ? 1 : 0, dy = height < h ? 1 : 0;
-      const candidate = {video, area, low: Math.max(0, width - dx) * Math.max(0, height - dy),
-        high: Math.min(w, width + dx) * Math.min(h, height + dy)};
-      if (!best || area > best.area) best = candidate;
-      if (video === session?.video) owner = candidate;
-    }
-    return owner && owner.high >= best.low ? owner.video : best?.video;
-  }
-  let selection = null;
   function refresh() {
     if (stopped) return;
     if (orphaned()) return shutdown();
-    if (!settings.on) return selectVideo(null);
-    if (choice && !choice.video.isConnected && !choice.parent?.isConnected) choice = null;
-    if (!navigator.userActivation?.isActive) playbackIntent = undefined;
-    if (selection) return;
-    const videos = document.querySelectorAll('video');
-    if (!videos.length) return selectVideo(null);
-    // Initial entries give all candidates' current intersections in the same layout snapshot.
-    selection = new IntersectionObserver((entries, observer) => {
-      observer.disconnect();
-      if (selection !== observer) return;
-      selection = null;
-      if (settings.on && !stopped) selectVideo(mainVideo(entries));
-    });
-    for (const video of videos) selection.observe(video);
-  }
-  function selectVideo(v) {
+    const v = settings.on ? mainVideo() : null;
     if (session && session.video !== v) { session.stop(); session = null; }
     if (v && !session) { session = new Session(v); session.start(); }
     else session?.schedule();
@@ -682,10 +614,6 @@
   function shutdown() {
     compare = false;
     stopped = true;
-    choice = null;
-    playbackIntent = undefined;
-    selection?.disconnect();
-    selection = null;
     clearInterval(scan);
     session?.stop();
     session = null;
@@ -715,10 +643,7 @@
       const before = JSON.stringify(settings);
       settings = L.videoSettings(changes.sites.newValue, origin);
       if (JSON.stringify(settings) !== before) {
-        if (!settings.on) {
-          compare = false; choice = null; playbackIntent = undefined;
-          session?.stop(); session = null; return report();
-        }
+        if (!settings.on) { compare = false; session?.stop(); session = null; return report(); }
         if (session) session.start(); else refresh();
         return;
       }
@@ -763,9 +688,8 @@
   addEventListener('keyup', compareKey, true);
   addEventListener('blur', () => { handledKey = null; });
   document.addEventListener('fullscreenchange', () => session?.schedule());
-  for (const e of ['scroll', 'resize']) addEventListener(e, refresh, {capture: true, passive: true});
-  for (const e of ['pointerdown', 'click', 'keydown']) addEventListener(e, playbackInput, true);
-  document.addEventListener('play', playbackStarted, true);
+  for (const e of ['scroll', 'resize']) addEventListener(e, () => session?.schedule(), {capture: true, passive: true});
+  document.addEventListener('play', refresh, true);
   document.addEventListener('loadedmetadata', refresh, true);
   load().then(() => {
     refresh();
