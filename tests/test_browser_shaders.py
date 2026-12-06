@@ -122,9 +122,9 @@ def test_denoise_pins_the_page_and_player_shader_texts():
         'Compare Denoise with the player again'
 
 
-def _player_passes(gen, level, bits=8):
-    """{(plane, pass): text} of the player's passes for a 640x360 picture."""
-    text = gen.generate(640, 360, bits, (2, 2), level)
+def _player_passes(gen, level, bits=8, size=(640, 360)):
+    """{(plane, pass): text} of the player's passes for a picture of `size`."""
+    text = gen.generate(*size, bits, (2, 2), level)
     return {tuple(re.search(r'//!DESC luxacris denoise (\w) (\d+)', p).groups()): p
             for p in re.split(r'(?=//!HOOK )', text)[1:]}
 
@@ -140,13 +140,43 @@ def _page_passes(script):
     return out
 
 
+_FLOAT = re.compile(r'(?<![\w.])(\d+\.\d*(?:e[+-]?\d+)?|\d+e[+-]?\d+)(?![\w.])')
+
+
+def _floats(text):
+    """The values of the float literals in shader text, its //! lines left out."""
+    return {float(m) for line in text.splitlines() if not line.startswith('//!') for m in _FLOAT.findall(line)}
+
+
+def _mask(text):
+    """The 64 bits g2 tests, as two 32-bit halves: the player's (1u << n) terms, or the page's numbers."""
+    player = re.search(r'bool g2\(uint k\) \{ return k < 32u \? (.*) : (.*); \}', text)
+    if player:
+        return [sum(1 << int(n) for n in re.findall(r'1u << (\d+)', h)) for h in player.groups()]
+    return [int(h, 16) for h in re.search(r'fn g2\(k: u32\) -> bool \{\s*if \(k < 32u\) \{ return \(\((0x[0-9a-f]+)u >> k\)'
+                                          r'.*?return \(\((0x[0-9a-f]+)u >>', text, re.S).groups()]
+
+
 def test_each_plane_and_level_of_the_page_carries_the_players_values():
     """What the pin holds whole, held part by part, so that a change compared and pinned again cannot leave one
-    plane or level behind: the values each plane and level of the player's passes carry, each depth's value, and how
-    it rounds what it stores and reads past the picture's edges, against the page's."""
+    plane, level or depth behind: for each plane, level and depth, every value of the player's passes is the page's
+    (its passes, the block they share, its depth tables), the page has no value of its own, and the page's passes
+    follow the player's part by part."""
     gen = plugin_shaders.module('denoise')
     script = browser_shaders.script('denoise')
     page = _page_passes(script)
+    shared = re.search(r'const D = `([^`]*)`', script).group(1)
+    scale, term = (json.loads(t) for t in re.search(r'const K = (\{[^}]*\}), L = (\{[^}]*\});', script).groups())
+    for bits in (8, 10, 12):
+        for size in ((640, 360), (641, 361)):
+            for level in ('medium', 'strong'):
+                player = _player_passes(gen, level, bits, size)
+                for plane in ('Y', 'C'):
+                    theirs = ''.join(t for (p, _), t in player.items() if p == plane)
+                    ours = ''.join(page[plane, n, None] for n in '123') + page[plane, '4', level] + shared
+                    want = _floats(ours) | {scale[str(bits)], term[str(bits)]}
+                    assert _floats(theirs) == want, (bits, size, level, plane, sorted(_floats(theirs) ^ want))
+                    assert _mask(player[plane, '2']) == _mask(page[plane, '2', None]), (plane, level)
     num = r'(-?\d[\d.e+-]*)'
     for level in ('medium', 'strong'):
         player = _player_passes(gen, level)
