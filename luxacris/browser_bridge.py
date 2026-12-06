@@ -741,8 +741,8 @@ class BrowserBridge(QObject):
                     self.window.toggle_fullscreen()
             elif action == "picture":
                 self.window.set_picture(message["value"])
-            elif action == "preview":
-                self.window.preview_picture(message["value"])
+            elif action == "preview":       # the in-page menu's drag: the bridge owns it on the player
+                self.window.preview_picture(message["value"], self)
             elif action == "display":
                 self.window.set_display_setup(**message["value"])
             elif action == "preset":
@@ -807,6 +807,7 @@ class BrowserBridge(QObject):
         if pid != self.host_pid:
             return
         self.host_pid = self.host_watch = None
+        self.window.end_drag(self)          # the page's drag lost its connection: nothing saved
         w = self.window
         if self.play_id and self.track_buttons is None and self.page_video == self._source_video() and not w.viewer_paused:
             # The tab may be returning to YouTube after its extension disappeared.
@@ -831,6 +832,7 @@ class BrowserBridge(QObject):
         if pid != self.browser_pid:
             return  # a browser replaced by a later handoff
         self._unwatch_browser()
+        self.window.end_drag(self)          # the page's drag went with its browser: nothing saved
         if self.overlay.mode == 'detached' and self.window.isVisible():
             self._continue_host_playback()
         self._end_watch()

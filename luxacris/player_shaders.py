@@ -36,8 +36,8 @@ from .player_stages import downscale_off
 log = logging.getLogger(__name__)
 
 # Why Brightness, Contrast and Saturation do not run on an output whose signal they have no form for
-# (luxacris.levels.form; sharpen.transfer's values; the player itself asks for SDR or PQ)
-LEVELS_OFF = {'hlg': 'not on an HLG output', None: 'not on a linear-light output'}
+# (luxacris.levels.form; DisplayIntegration.output_signal's transfers; the player itself asks for SDR or PQ)
+LEVELS_OFF = {'hlg': 'not on an HLG output', 'linear': 'not on a linear-light output'}
 
 # Fit to this GPU's Restore steps (design 11.20), as the Artifact removal status says them.
 RESTORE_LUMA_ONLY = "luma only for this GPU"
@@ -590,7 +590,6 @@ class ShadersMixin:
 
     def _init_sharpen(self):
         """Sharpen's state on a new window (PlayerWindow.__init__)."""
-        self.sharpen_trc = sharpener.transfer(None)   # the output signal the sharpener works on
         self.sharpen_failed = False
         self.sharpen_strength = None     # the strength preset in glsl-shaders, None when off
         self.sharpen_hdr = False         # that preset runs with the HDR amount (a PQ source on a PQ output)
@@ -604,7 +603,7 @@ class ShadersMixin:
     def _sharpen_choice(self, hdr, *, unstepped=False):
         mode = SHARPENERS[self.sharpener.currentText()]
         source = self._sharpen_source(hdr, unstepped)
-        return sharpener.choose(mode, self.sharpen_trc, self._streamed(), source)
+        return sharpener.choose(mode, self.stage_trc(), self._streamed(), source)
 
     def _sharpen_setting(self, bypass=False):
         """(shader path or None, strength or None, status) for the Sharpening switch and
@@ -616,7 +615,7 @@ class ShadersMixin:
             return None, None, "Sharpening off"
         mode = SHARPENERS[self.sharpener.currentText()]
         # A PQ source on a PQ output gets its own, measured amount (sharpen.HDR_SCALE), and says so.
-        hdr = sharpener.hdr_amount(self.sharpen_trc, (self.video_params or {}).get("gamma"))
+        hdr = sharpener.hdr_amount(self.stage_trc(), (self.video_params or {}).get("gamma"))
         strength, reason = self._sharpen_choice(hdr)
         unstepped, _ = self._sharpen_choice(hdr, unstepped=True)
         self.sharpen_chosen = ((strength, reason), unstepped)
@@ -641,20 +640,24 @@ class ShadersMixin:
             return None, None, f"Sharpening off · shader could not be written: {_reason(error)}"
         self.sharpen_hdr = hdr
         self.sharpen_at = stage
-        signal = {"pq": "PQ", "hlg": "HLG"}.get(self.sharpen_trc, "SDR")
+        signal = {"pq": "PQ", "hlg": "HLG"}.get(self.stage_trc(), "SDR")
         amount = f" · {picture_status.SHARPEN_HDR}" if hdr else ""
         return shader, strength, (f"{strength.capitalize()}{amount} · {auto}{reason + ' · ' if reason else ''}"
                                   f"{signal} output")
 
     def _levels_setting(self, bypass=False):
         """(shader path or None, why Brightness, Contrast and Saturation do not run) for the levels in effect
-        (luxacris.levels): no shader at no change and in Compare; off where they cannot run, saying why, and
-        nothing in their place."""
+        (luxacris.levels): no shader at no change and in Compare; none either until the output's signal
+        (output_trc) and the video's own colours (its decoded frames) are known: meanwhile the picture is the
+        video as mpv shows it, nothing assumed; off where they cannot run, saying why, and nothing in their place."""
         if bypass or not self.levels_changed():
             return None, ""
-        form = levels.form(self.sharpen_trc)
-        if form is None:
-            return None, LEVELS_OFF.get(self.sharpen_trc, "not on this output")
+        trc = self.output_trc()
+        form = levels.form(trc)
+        if trc is not None and form is None:
+            return None, LEVELS_OFF[trc]
+        if form is None or self.display.source() is None:
+            return None, ""
         if self.levels_failed:
             return None, "failed on this GPU"
         try:
@@ -664,24 +667,27 @@ class ShadersMixin:
             return None, "its shader could not be written"
 
     def _send_levels_opts(self):
-        """The levels' values while their shader runs (luxacris.levels.shader_opts): the luma weights of SDR video's
-        own colours on an SDR output (the video decoded: its colour matrix; before then BT.709), else the output's,
-        and on a PQ output the SDR white mpv is given (hdr-reference-white)."""
-        form = levels.form(self.sharpen_trc) if "levels" in self.active_shaders else None
-        if form is None:
+        """The levels' values while their shader runs (luxacris.levels.shader_opts), in the video's own colours
+        (levels.working, from its decoded frames): the transform from the output's primaries
+        (DisplayIntegration.output_signal) into the working ones, their luma weights and, on a PQ output, the white
+        the light is relative to: SDR video's as mpv shows it (hdr-reference-white), HDR video's 203 nits. None of
+        them while the output's signal or the video is not known: the shader's own values change nothing."""
+        signal = self.display.output_signal() if "levels" in self.active_shaders else None
+        form, kind = levels.form(signal[0]) if signal else None, self.display.source()
+        if form is None or kind is None:
             return self._send_shader_opts("levels", {})
-        if form == "pq":
-            weights, sent = levels.BT2020, self.display.sent.get("hdr-reference-white")
+        primaries, weights, white = levels.working(kind, self.video_params or {})
+        if form == "pq" and white is None:
+            sent = self.display.sent.get("hdr-reference-white")
             white = float(sent) if isinstance(sent, (int, float)) and not isinstance(sent, bool) else levels.WHITE
-        else:
-            own = self.display.source() == "sdr"
-            weights, white = (levels.MATRICES.get((self.video_params or {}).get("colormatrix"), levels.BT709)
-                              if own else levels.BT709), None
-        self._send_shader_opts("levels", levels.shader_opts(**self.level_values(), weights=weights, white=white))
+        self._send_shader_opts("levels", levels.shader_opts(
+            **self.level_values(), weights=weights, into=levels.transform(signal[1], primaries),
+            white=white if form == "pq" else None))
 
     def _sharpen_file(self, strength, hdr, stage):
-        return self._cached(('sharpen', strength, self.sharpen_trc, hdr, stage),
-                            lambda: sharpener.shader_file(strength, self.sharpen_trc, SHADER_CACHE, hdr, stage))
+        trc = self.stage_trc()
+        return self._cached(('sharpen', strength, trc, hdr, stage),
+                            lambda: sharpener.shader_file(strength, trc, SHADER_CACHE, hdr, stage))
 
     def _sharpen_source(self, hdr, unstepped=False):
         """What Sharpen's Auto reads for a local file (sharpen.Source): the quality class Restore's Auto reads
@@ -706,9 +712,10 @@ class ShadersMixin:
         if (self.compare.isChecked() or not self.sharpen.isChecked() or self._streamed()
                 or SHARPENERS[self.sharpener.currentText()] != "auto"):
             return False
-        hdr = sharpener.hdr_amount(self.sharpen_trc, (self.video_params or {}).get("gamma"))
-        now = (sharpener.choose("auto", self.sharpen_trc, False, self._sharpen_source(hdr)),
-               sharpener.choose("auto", self.sharpen_trc, False, self._sharpen_source(hdr, True))[0])
+        trc = self.stage_trc()
+        hdr = sharpener.hdr_amount(trc, (self.video_params or {}).get("gamma"))
+        now = (sharpener.choose("auto", trc, False, self._sharpen_source(hdr)),
+               sharpener.choose("auto", trc, False, self._sharpen_source(hdr, True))[0])
         return now != self.sharpen_chosen
 
     def _sharpen_stage(self):
@@ -742,7 +749,7 @@ class ShadersMixin:
         elif self.motion_slow is not None and self.motion_slow[4] == "even":
             # Remove judder too: nothing is left to try
             reason = Reason("too slow on this GPU at this size", "too slow on this GPU")
-        elif self.sharpen_trc is None:
+        elif self.stage_trc() is None:
             reason = Reason("linear-light output")
         elif "motion" in self.hook_idle:
             reason = Reason("did not run at the output size", "did not run")
@@ -811,7 +818,7 @@ class ShadersMixin:
             self._motion_wants_sync = True
             return idle("Off · display sync not active", Reason("display sync not active"))
         stepped = plan.step is not None and plan.step.every > 1
-        key = (*size, self.sharpen_trc)
+        key = (*size, self.stage_trc())
         try:
             shader = self._cached(("motion", *key, stepped, plan.faster),
                                   lambda: motion.shader_file(*key, SHADER_CACHE, stepped=stepped, faster=plan.faster))

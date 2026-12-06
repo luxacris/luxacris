@@ -6619,7 +6619,8 @@ def test_fit_follows_the_monitors_sdr_white_at_the_same_size(display_picture, mo
 def test_fit_follows_mpvs_report_of_the_new_output(display_picture, monkeypatch, event):
     from test_sdr_to_hdr import SDR, SDR_OUT
     player = display_picture(restore=True)
-    player.sharpen_trc = 'pq'
+    player.display.target_seen({'gamma': 'pq', 'primaries': 'bt.2020'})
+    player.display.target = player.display.signal_report[0]  # mpv reported a PQ output
     hdr = player._tier_key
     submitted = record_shaders(player, monkeypatch)
     if event == 'Windows HDR poll':

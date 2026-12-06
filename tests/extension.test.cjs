@@ -7755,3 +7755,106 @@ test('a slider pick keeps the open page where it was scrolled',async()=>{
   assert.equal(menu.scrollTop,200,'the page keeps its scroll');
   p.dom.window.close();
 });
+
+// A drag in the in-page menu: one owner, tied to its menu and its video (player-controls.js startDrag).
+async function levelsPage() {
+  const p=modelPage(MODEL);await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  await openPost(d);rowNamed(d,'Brightness and colour').click();await settle();
+  const brightness=MODEL.levels.rows.find(r=>r.title==='Brightness');
+  const at=title=>String(brightness.steps.findIndex(s=>s.title===title));
+  const range=rowNamed(d,'Brightness').querySelector('.luxacris-step-range');
+  const event=(type,init)=>new p.w.Event(type,{bubbles:true,...init});
+  return {p,d,range,
+    press:(init)=>range.dispatchEvent(event('pointerdown',init)),
+    move:(title,page=false)=>{range.value=at(title);const e=event('input');range.dispatchEvent(page?p.fromPage(e):e);},
+    // let go over `title`: the release, then the range's own change event where its value moved
+    release:title=>{range.value=at(title);p.w.dispatchEvent(new p.w.Event('pointerup'));
+      if(title!=='0') range.dispatchEvent(event('change'));},
+    previews:()=>p.calls.filter(m=>m.type==='preview').map(m=>JSON.parse(JSON.stringify(m.value))),
+    picks:()=>p.calls.filter(m=>m.type==='picture').map(m=>JSON.parse(JSON.stringify(m.value)))};
+}
+
+for(const end of ['release on the step in effect','pointer cancelled','Escape','the menu closed','the menu drawn again',
+                  'the window lost','another video'])
+  test(`an in-page drag ends without saving: ${end}`,async()=>{
+    const {p,d,range,press,move,release,previews,picks}=await levelsPage();
+    press();move('+5');await settle();
+    if(end==='release on the step in effect') {move('0');release('0');}
+    else if(end==='pointer cancelled') p.w.dispatchEvent(new p.w.Event('pointercancel'));
+    else if(end==='Escape') d.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    else if(end==='the menu closed') d.body.dispatchEvent(new p.w.MouseEvent('click',{bubbles:true}));
+    else if(end==='the menu drawn again') d.querySelector('.luxacris-chapter-button').click();
+    else if(end==='the window lost') p.w.dispatchEvent(new p.w.Event('blur'));
+    else {p.w.history.pushState({},'','/watch?v=Ab3_dE5-gH7');move('+10');}
+    if(end!=='release on the step in effect') release('+10');      // its release picks nothing
+    await settle();await settle();
+    // another video: the page has no player state for the drag's any more (content.js sends nothing for it); the
+    // tab's new address ends it on the player (background.js dragLeft)
+    assert.deepEqual(previews(),end==='another video' ? [{brightness:5}] : [{brightness:5},{}]);
+    assert.deepEqual(picks(),[],'nothing kept');
+    assert.ok(range.value===String(MODEL.levels.rows[0].steps.findIndex(s=>s.checked)) || !range.isConnected);
+    move('+5');await settle();                     // the drag is over: a later step of its handle shows nothing
+    assert.equal(previews().length,end==='another video' ? 1 : 2);
+    p.dom.window.close();
+  });
+
+test('an in-page drag sends one step at a time: the newest waits, and its end or a pick goes first',async()=>{
+  for(const finish of ['pick','end']) {
+    const {p,d,press,move,release,previews,picks}=await levelsPage();
+    const held=[];
+    const reply={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+      compare:false,picture:{artifacts:true,deband:true},pictureSummary:'Restore · Deband',menu:MODEL};
+    p.setHook(m=>m.type==='preview' ? new Promise(r=>held.push(()=>r({...reply}))) : {...reply});
+    press();move('+5');move('+10');move('+15');await settle();
+    assert.deepEqual(previews(),[{brightness:5}],'one in flight');
+    held.shift()();await settle();
+    assert.deepEqual(previews(),[{brightness:5},{brightness:15}],'the newest step only');
+    move('+20');await settle();
+    if(finish==='pick') {
+      release('+20');await settle();
+      assert.deepEqual(picks(),[{brightness:20}],'the pick goes at once');
+      held.shift()();await settle();await settle();
+      assert.deepEqual(previews(),[{brightness:5},{brightness:15}],'the waiting step dropped');
+    } else {
+      d.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      held.shift()();await settle();await settle();
+      assert.deepEqual(previews(),[{brightness:5},{brightness:15},{}],'the end in place of the waiting step');
+      assert.deepEqual(picks(),[]);
+    }
+    p.dom.window.close();
+  }
+});
+
+test("only the user's own input drags a slider: a page script's shows nothing",async()=>{
+  const {p,range,move,previews}=await levelsPage();
+  range.dispatchEvent(p.fromPage(new p.w.Event('pointerdown',{bubbles:true})));
+  move('+5');await settle();
+  assert.deepEqual(previews(),[],'no drag from a page script\'s press');
+  range.dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
+  move('+5',true);await settle();
+  assert.deepEqual(previews(),[],'a page script\'s step shows nothing');
+  move('+5');await settle();
+  assert.deepEqual(previews(),[{brightness:5}]);
+  p.dom.window.close();
+});
+
+test('a page that goes under a held slider ends its drag on the player',async()=>{
+  for(const gone of ['tab closed','another address','reloaded','picked first']) {
+    const b=background();
+    b.setResponse({ok:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),mode:'detached'});
+    await b.send({type:'connect',url:URL_A},1,URL_A,0,{incognito:false});
+    await b.send({type:'preview',video:'aqz-KE-bpKQ',value:{brightness:5}});
+    if(gone==='picked first') await b.send({type:'picture',video:'aqz-KE-bpKQ',value:{brightness:5}});
+    const before=b.messages.length;
+    if(gone==='tab closed') b.tabRemoved(1);
+    else if(gone==='another address') b.tabUpdated(1,{url:URL_B},{id:1,url:URL_B});
+    else b.tabUpdated(1,{status:'loading'},{id:1,url:URL_A});
+    await b.send({type:'session'});
+    const ends=b.messages.slice(before).filter(m=>m.action==='preview');
+    assert.deepEqual(ends.map(m=>[m.video,JSON.parse(JSON.stringify(m.value))]),
+                     gone==='picked first' ? [] : [['aqz-KE-bpKQ',{}]],gone);
+    b.tabUpdated(1,{url:URL_A},{id:1,url:URL_A});await b.send({type:'session'});
+    assert.equal(b.messages.slice(before).filter(m=>m.action==='preview').length,ends.length,'once');
+  }
+});

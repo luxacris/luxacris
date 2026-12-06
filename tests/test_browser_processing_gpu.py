@@ -661,36 +661,54 @@ def pixels(image, step=4):
             for y in range(8, image.height() - 8, step) for x in range(8, image.width() - 8, step)}
 
 
-def test_the_levels_give_the_same_picture_on_the_page_and_in_the_players(browser, colours, tmp_path):
+def page_shot(browser, site):
+    """{(x, y): (r, g, b)} of the page's picture of the colours clip's frame at 0.5 s with `site`'s choices."""
+    from PySide6.QtGui import QImage
+    with open_page(browser, site, src='/media/colours.mp4') as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == (['levels'] if len(site) > 1 else [])
+             and page.evaluate('document.getElementById("v").currentTime') > 0.3)
+        page.evaluate('(async () => { const v = document.getElementById("v"); v.pause(); v.currentTime = 0.5;'
+                      ' await new Promise(r => v.onseeked = r); await new Promise(r => setTimeout(r, 500)); })()')
+        return pixels(QImage.fromData(page.screenshot({'x': 0, 'y': 0, 'width': W, 'height': H})))
+
+
+def mpv_shot(clip, folder, name, output, levels_opts=None, form='sdr'):
+    """The QImage of our mpv's picture of `clip`'s frame at 0.5 s for an `output` (its options), the players' levels
+    shader in its `form` with `levels_opts` (None: none)."""
+    from PySide6.QtGui import QImage
+    from luxacris import levels, mpv_probe
+    args = ['--vo=gpu-next', '--gpu-api=vulkan', '--hwdec=no', '--ytdl=no', '--start=0.5', *gf.PLAIN, *output]
+    passes = ()
+    if levels_opts is not None:
+        args += ['--glsl-shaders=' + str(levels.shader_file(form, folder)),
+                 '--glsl-shader-opts=' + ','.join(f'{key}={value}' for key, value in levels_opts.items())]
+        passes = ('luxacris levels',)
+    shot = folder / f'{name}.png'
+    result = mpv_probe.run(gf.mpv_exe(), clip, args, size=(W, H), shot=shot, passes=passes, paused=True, timeout=180)
+    assert shot.exists() and result.get('reason') == 'passes', result
+    return QImage(str(shot))
+
+
+SDR_TARGET = ('--target-trc=bt.1886', '--target-prim=bt.709', '--target-colorspace-hint=no')
+# A PQ BT.2020 output with the SDR white at 203 nits, the shot taken in its own colours at 16 bits per channel
+PQ_TARGET = ('--target-trc=pq', '--target-prim=bt.2020', '--target-peak=1000', '--target-colorspace-hint=no',
+             '--hdr-reference-white=203', '--tone-mapping=clip', '--hdr-compute-peak=no', '--gamut-mapping-mode=clip',
+             '--screenshot-tag-colorspace=yes', '--screenshot-high-bit-depth=yes')
+
+
+def test_the_levels_change_the_frame_alike_on_the_page_and_in_the_players(browser, colours, tmp_path):
     """Brightness, Contrast and Saturation are one definition (luxacris.levels.apply, the page's as it shipped): on
     the same frame a site's saved levels give the definition's picture on the page, and the players' shader in our
     mpv gives the same: each within the rounding of its 8-bit frame of the definition on its own unchanged frame, and
     the two changes within a code of each other (measured on the RX 9070 XT, Vulkan, Chrome and Edge: the page 0.6,
     the players 1.2, the changes 1; repeats 0)."""
-    from PySide6.QtGui import QImage
-    from luxacris import levels, mpv_probe
+    from luxacris import levels
     chosen = {'brightness': 6, 'contrast': 130, 'saturation': 60}
     shown = {}
     for name, site in (('plain', {'on': True}), ('levels', {'on': True, **chosen})):
-        with open_page(browser, site, src='/media/colours.mp4') as page:
-            wait(page, lambda r: r['video'] and r['video']['running'] == (['levels'] if name == 'levels' else [])
-                 and page.evaluate('document.getElementById("v").currentTime') > 0.3)
-            page.evaluate('(async () => { const v = document.getElementById("v"); v.pause(); v.currentTime = 0.5;'
-                          ' await new Promise(r => v.onseeked = r); await new Promise(r => setTimeout(r, 500)); })()')
-            shown[f'page {name}'] = pixels(QImage.fromData(page.screenshot({'x': 0, 'y': 0, 'width': W, 'height': H})))
-        args = ['--vo=gpu-next', '--gpu-api=vulkan', '--hwdec=no', '--ytdl=no', '--start=0.5', *gf.PLAIN,
-                '--target-trc=bt.1886', '--target-prim=bt.709', '--target-colorspace-hint=no']
-        passes = ()
-        if name == 'levels':
-            opts = levels.shader_opts(**chosen)
-            args += ['--glsl-shaders=' + str(levels.shader_file('sdr', tmp_path)),
-                     '--glsl-shader-opts=' + ','.join(f'{key}={value}' for key, value in opts.items())]
-            passes = ('luxacris levels',)
-        shot = tmp_path / f'{name}.png'
-        result = mpv_probe.run(gf.mpv_exe(), colours, args, size=(W, H), shot=shot, passes=passes, paused=True,
-                               timeout=180)
-        assert shot.exists() and result.get('reason') == 'passes', result
-        shown[f'mpv {name}'] = pixels(QImage(str(shot)))
+        shown[f'page {name}'] = page_shot(browser, site)
+        shown[f'mpv {name}'] = pixels(mpv_shot(colours, tmp_path, name, SDR_TARGET,
+                                               levels.shader_opts(**chosen) if name == 'levels' else None))
     worst = {'page': 0, 'mpv': 0, 'between': 0}
     for at, page_plain in shown['page plain'].items():
         assert max(abs(a - b) for a, b in zip(page_plain, shown['mpv plain'][at])) <= 1, at      # the same frame
@@ -702,6 +720,34 @@ def test_the_levels_give_the_same_picture_on_the_page_and_in_the_players(browser
                    for place in ('page', 'mpv')]
         worst['between'] = max(worst['between'], *(abs(a - b) for a, b in zip(*changes)))
     assert worst['page'] <= 1 and worst['mpv'] <= 1.5 and worst['between'] <= 1, worst
+
+
+def test_on_a_pq_output_the_players_levels_give_the_sdr_outputs_picture_and_the_pages(browser, colours, tmp_path):
+    """SDR video on an HDR display: the players' levels work in the video's own BT.709 colours relative to the SDR
+    white (luxacris.levels), so the frame our mpv renders for a PQ BT.2020 output, taken back to BT.709 relative to
+    the SDR white (203 nits here) and coded with gamma 2.4, is the picture the same levels give on an SDR output and
+    on the page, where the frame's colours lie inside the RGB range: within PQ_SAME codes of 255 (measured on the
+    RX 9070 XT, Vulkan, Chrome and Edge: the SDR output 1.3 and the page 1.6 at most; repeats 0)."""
+    from luxacris import levels
+    back = levels.transform('bt.2020', 'bt.709')
+    for case, chosen in enumerate(({'brightness': 6, 'contrast': 130, 'saturation': 60},
+                                   {'brightness': 0, 'contrast': 150, 'saturation': 0})):
+        sdr = pixels(mpv_shot(colours, tmp_path, f'sdr{case}', SDR_TARGET, levels.shader_opts(**chosen)))
+        pq = mpv_shot(colours, tmp_path, f'pq{case}', PQ_TARGET,
+                      levels.shader_opts(**chosen, into=back, white=203.0), form='pq')
+        page = page_shot(browser, {'on': True, **chosen})
+        worst = {'sdr': 0, 'page': 0}
+        for (x, y), want in sdr.items():
+            colour = pq.pixelColor(x, y)
+            light = levels._apply_matrix(back, [levels.pq_to_nits(c) / 203.0
+                                                for c in (colour.redF(), colour.greenF(), colour.blueF())])
+            got = [255 * min(max(levels._power(c, 1 / 2.4), 0.0), 1.0) for c in light]
+            worst['sdr'] = max(worst['sdr'], *(abs(a - b) for a, b in zip(got, want)))
+            worst['page'] = max(worst['page'], *(abs(a - b) for a, b in zip(got, page[(x, y)])))
+        assert worst['sdr'] <= PQ_SAME and worst['page'] <= PQ_SAME, (chosen, worst)
+
+
+PQ_SAME = 2
 
 
 def test_sharpen_runs_on_this_gpu_on_the_picture_as_shown(browser):

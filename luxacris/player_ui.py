@@ -744,9 +744,9 @@ class TitleValue(QWidget):
 
 # What a row's click does beyond the menu, by the ``opens`` its builder gives (SettingsMenu.row): the
 # row's 'opens' property. The control channel (local_control) never clicks such a row and says this.
-# A row's height in the settings sheet (docs/brand/design-code.md, "The settings sheet"): Post-processing's rows
-# fit a 1536x864 window
-ROW = 44
+# A row's height in the settings sheet (docs/brand/design-code.md, "The settings sheet"); Post-processing's own
+# are lower, so its rows fit a 1536x864 window (SettingsMenu.row_height)
+ROW, POST_ROW = 48, 44
 OPENS = {'dialog': 'opens a dialog', 'window': 'opens a window', 'explorer': 'opens Explorer',
          'browser': 'opens the web browser', 'download': 'starts a download', 'network': 'reaches the network',
          'address': 'opens a web address'}
@@ -1116,9 +1116,10 @@ def auto_pick(name, value):
 # sliders, each step shown on the picture while the handle is dragged.
 LEVEL_TITLES = {'brightness': 'Brightness', 'contrast': 'Contrast', 'saturation': 'Saturation'}
 LEVELS_TIP = ('Brightness, Contrast and Saturation of the picture as it is shown, after scaling, HDR video included. '
-              'On an HDR display they work relative to the SDR white, so raising them can make whites brighter '
-              "than SDR white. This extension's menu on other sites has the same three with the same values; there "
-              'the browser cuts off colours below black and above white first.')
+              "They work in the video's own colours: on an HDR display SDR video changes as on an SDR display, "
+              'relative to the SDR white, and raising them can make whites brighter than SDR white. The browser '
+              "extension's popup on other sites has the same three with the same values; there the browser cuts off "
+              'colours below black and above white first.')
 
 
 def levels_value(values, off):
@@ -1533,7 +1534,13 @@ class SettingsMenu(QWidget):
             self.main() if self.page == 'main' else self.options(self.page)
         return True
 
+    def end_drags(self):
+        """The open page's slider drags end without a pick: the menu closes or draws its page again."""
+        for control in self.page_widgets(StepSlider):
+            control.cancel()
+
     def reset(self):
+        self.end_drags()
         self.status_note = None     # the open page's live status line (fill_display)
         self._picture_shown = self.picture_view(self.page)
         self._scroll_goal = None
@@ -1563,6 +1570,10 @@ class SettingsMenu(QWidget):
         self._stretched = self.rows         # the layout, not its item: a kept item wrapper outlives its item
         self.scroll.setWidget(self.body)
 
+    def row_height(self):
+        """The open page's row height: Post-processing's lower (POST_ROW), every other page's ROW."""
+        return POST_ROW if self.page == 'post' else ROW
+
     def add_to_page(self, widget):
         """Put ``widget`` on the open page after its last row (before the stretch that keeps them at the top)."""
         # A layout without that stretch (a test's stand-in page) takes the widget at its end.
@@ -1578,7 +1589,7 @@ class SettingsMenu(QWidget):
         px = self.px
         button = MenuRow()
         button.setProperty('opens', OPENS[opens] if opens else '')
-        button.setFixedHeight(px(ROW))
+        button.setFixedHeight(px(self.row_height()))
         button.setAccessibleName(f'{title} {value}'.strip())
         button.setProperty('title', title)   # refresh_picture() refocuses the row by it
         # Mouse clicks must not leave a focus highlight that looks like hover;
@@ -1640,8 +1651,8 @@ class SettingsMenu(QWidget):
         line = QWidget()
         # A plain QWidget otherwise takes the application's dark window background.
         line.setStyleSheet('background: transparent;')
-        px = self.px
-        line.setFixedHeight(px(ROW))
+        px, height = self.px, self.row_height()
+        line.setFixedHeight(px(height))
         layout = QHBoxLayout(line)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -1658,7 +1669,7 @@ class SettingsMenu(QWidget):
         layout.addWidget(button, 1)
         if advanced:
             more = SheetButton()
-            more.setFixedSize(px(ROW), px(ROW))
+            more.setFixedSize(px(height), px(height))
             more.setIcon(icon('chevron-right'))
             if self.k != 1:
                 more.setIconSize(QSize(px(16), px(16)))
@@ -1670,7 +1681,7 @@ class SettingsMenu(QWidget):
             layout.addWidget(more)
             button.setProperty('advanced', more)
         else:
-            layout.addSpacing(px(ROW))
+            layout.addSpacing(px(height))
         if pinned:
             self.footer_rows.addWidget(line)
             self.footer.show()
@@ -1726,7 +1737,8 @@ class SettingsMenu(QWidget):
         control.shown.setFont(time_font(self.px(T.TYPE_BODY[0])))
         control.picked.connect(pick)
         if item.get('live'):        # each step on the picture while the handle is dragged; the pick saves it
-            control.previewed.connect(lambda step: self.player.preview_picture(step['change'] if step else {}))
+            control.previewed.connect(lambda step: self.player.preview_picture(step['change'] if step else {},
+                                                                               control, control.end_drag))
         self.add_to_page(control)
         control.show()
         return control
@@ -2261,6 +2273,7 @@ class SettingsMenu(QWidget):
     def hideEvent(self, event):
         QApplication.instance().removeEventFilter(self)
         self._hidden_at = time.monotonic()
+        self.end_drags()
         super().hideEvent(event)
 
     def eventFilter(self, watched, event):

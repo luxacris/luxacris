@@ -186,6 +186,7 @@ class EventsMixin:
                 return
             self.deband.setToolTip(self.deband_status)
             self.artifacts.setToolTip(self.artifact_status)
+        self._send_levels_opts()            # the levels work in the video's own colours
         self._update_stats()
 
     def _forget_video(self):
@@ -203,6 +204,7 @@ class EventsMixin:
         self._forget_video_failures()
         self._forget_video_hooks()
         self._forget_video_motion()
+        self._player_ends_drag()        # a drag shows its step on this file only
         self._forget_video_info()
         self._tier_reset()
         self.scale_state = None     # the next video's size is not known yet

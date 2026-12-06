@@ -146,13 +146,6 @@ class StepTrack(QSlider):
     def wheelEvent(self, event):
         event.ignore()      # the wheel scrolls the page
 
-    def hideEvent(self, event):
-        if self.isSliderDown():         # the menu closed under a drag: no pick, the step in effect again
-            self.setSliderDown(False)
-            self.show_index(self.chosen)
-            self.parent_control().restore()
-        super().hideEvent(event)
-
     def parent_control(self):
         widget = self.parentWidget()
         while widget is not None and not isinstance(widget, StepSlider):
@@ -267,6 +260,23 @@ class StepSlider(QWidget):
     def restore(self):
         self.shown.setText(self.value)
         self.previewed.emit(None)
+
+    def end_drag(self):
+        """The handle's drag ends without a pick (the player ended it: a new file): the step in effect shows again
+        and the release picks nothing. Whether a drag was held."""
+        track = self.track
+        if track is None or not track.isSliderDown():
+            return False
+        track.setSliderDown(False)
+        track.show_index(track.chosen)
+        self.shown.setText(self.value)
+        return True
+
+    def cancel(self):
+        """Its menu ends the drag (it closed, or drew its page again: Escape on a page goes back): as end_drag, and
+        a step shown on the picture goes."""
+        if self.end_drag():
+            self.previewed.emit(None)
 
     def pick_title(self, title):
         """Pick the step titled ``title`` as the slider would (the control channel); False where no step that

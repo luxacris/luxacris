@@ -23,7 +23,7 @@ from .display_output import (ASS_COLOUR_COMPAT, ASS_COLOUR_SPACE, OUTPUT_MODES, 
                              TONE_CURVES, TONE_PROPERTIES, DisplaySetup, ass_matrix_named, build_options,
                              display_arguments, display_properties, display_summary, display_tone_maps,
                              dump_display, filter_commands, icc_plan, input_summary, load_display, output_summary,
-                             mpv_curve, room_plan, same_path, sdr_plan, sdr_status, video_filter)
+                             mpv_curve, room_plan, same_path, sdr_plan, sdr_status, video_filter, hdr_output)
 from .local_media import codec_label
 from .media_colour import HDR_TRANSFERS, RPU_CODECS
 from .local_tone import AUTO_CURVE, contrast_label, curve_in_use
@@ -34,6 +34,19 @@ log = logging.getLogger(__name__)
 MODE_SHORT = {'auto': 'Auto', 'hdr10': 'HDR10', 'hdr-p3': 'HDR · P3', 'sdr': 'SDR', 'dolby-vision': 'Dolby Vision'}
 # FFmpeg's codec profiles too long for the Input line, shortened rather than dropped.
 PROFILE_SHORT = {"High 4:4:4 Predictive": "High 4:4:4"}
+# The primaries libplacebo keeps for an SDR output given none (its others are wide gamut: BT.709 there).
+NARROW_PRIMARIES = ('bt.601-525', 'bt.601-625', 'bt.709', 'bt.470m', 'ebu3213')
+# The properties sent to mpv that its choice of output follows (vo_gpu_next's target and colour-space hint)
+OUTPUT_CHOICE = ('target-trc', 'target-prim', 'target-colorspace-hint', 'target-colorspace-hint-mode',
+                 'inverse-tone-mapping', 'icc-profile', 'icc-profile-auto')
+
+
+def _signal(target):
+    """(transfer, primaries) of mpv's video-target-params: 'pq', 'hlg', 'linear' (linear light, scRGB included) or
+    'sdr' (BT.1886, sRGB, a gamma)."""
+    gamma = str(target.get('gamma') or '').lower()
+    transfer = gamma if gamma in ('pq', 'hlg') else 'linear' if gamma in ('linear', 'scrgb') else 'sdr'
+    return transfer, target.get('primaries') or None
 
 
 class DisplayIntegration:
@@ -111,6 +124,7 @@ class DisplayIntegration:
         self.hdr10plus_seen = False  # a decoded frame of this file carried HDR10+ (tone_source; cleared with it)
         self.files = 0            # start-file events seen (file_started): which file a report of mpv's is of
         self.room_report = None   # (target, file, key) of mpv's last report for a frame of HDR video (room_target)
+        self.signal_report = None   # (target, key) of mpv's last report of its output (output_signal)
         self.starting = False     # a file was opened and its start-file has not come (opening)
         self.leaving_kind = None  # Room's kind for the outgoing video's picture meanwhile (room_kind)
         self.leaving_source = None  # its decoded frames' kind (source) when the next file was opened (room_reported)
@@ -391,6 +405,36 @@ class DisplayIntegration:
         the swapchain did, so only Auto counts."""
         if isinstance(target, dict) and target.get("gamma") == "pq" and self.setup.mode == "auto":
             self.vo_pq = True
+        if isinstance(target, dict) and target.get("gamma"):
+            self.signal_report = (target, self._signal_key())
+
+    def _signal_key(self):
+        """What mpv's choice of output follows: the display, what is sent to mpv for it (OUTPUT_CHOICE), the API,
+        and the video's transfer where mpv's output follows the video's (the display maps it: the colour-space
+        hint's mode is the source's)."""
+        follows = self.sent.get("target-colorspace-hint-mode", "target") != "target"
+        api = getattr(self.window, "render_api", None)
+        return (self.info, tuple(self.sent.get(key) for key in OUTPUT_CHOICE), api() if api is not None else None,
+                self._decoded().get("gamma") if follows else None)
+
+    def output_signal(self):
+        """The output's signal, which the stages that work on the picture as shown are made for (the levels, Sharpen's
+        form): (transfer, primaries), transfer 'sdr', 'pq', 'hlg' or 'linear' and the primaries mpv's name (None
+        where not known), or None while the transfer is not known. mpv's report for this video first (target, read
+        again at each file), while what its choice follows is the same (_signal_key); before it, the output the
+        plan names: the HDR formats' PQ BT.2020 target, or an SDR output (the SDR format, or Auto while Windows HDR
+        is off) in the video's own primaries, BT.709 for a wide-gamut video, as libplacebo takes them where mpv is
+        given none; where mpv chooses (Auto on an HDR display, or a display not known yet), its last report for the
+        same choice; else None: the first video after the choice changed, until mpv reports its output."""
+        same = self.signal_report is not None and self.signal_report[1] == self._signal_key()
+        if same and isinstance(self.target, dict) and self.target.get("gamma"):
+            return _signal(self.target)
+        if self.sent.get("target-trc") == "pq":
+            return "pq", self.sent.get("target-prim") or "bt.2020"
+        if hdr_output(self.setup, self.info) is False:
+            primaries = self._decoded().get("primaries")
+            return "sdr", (primaries if primaries in NARROW_PRIMARIES else "bt.709") if primaries else None
+        return _signal(self.signal_report[0]) if same else None
 
     def renewal_due(self):
         """The probe's HDR state is not the one mpv's output was made for (follow_swapchain would renew)."""

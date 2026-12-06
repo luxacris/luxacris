@@ -63,7 +63,7 @@
     "title": "Brightness and colour",
     "value": "No change",
     "page": "levels",
-    "tip": "Brightness, Contrast and Saturation of the picture as it is shown, after scaling, HDR video included. On an HDR display they work relative to the SDR white, so raising them can make whites brighter than SDR white. This extension's menu on other sites has the same three with the same values; there the browser cuts off colours below black and above white first."
+    "tip": "Brightness, Contrast and Saturation of the picture as it is shown, after scaling, HDR video included. They work in the video's own colours: on an HDR display SDR video changes as on an SDR display, relative to the SDR white, and raising them can make whites brighter than SDR white. The browser extension's popup on other sites has the same three with the same values; there the browser cuts off colours below black and above white first."
    },
    {
     "kind": "toggle",

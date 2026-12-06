@@ -304,10 +304,12 @@ def test_motion_runs_only_where_it_has_pictures_to_show_and_says_why(tmp_path, m
         assert not ours() and window.motion_status == 'Off · display rate unknown'
         playing(window, fps=None)
         assert not ours() and window.motion_status == 'Off · video rate unknown'
-        window.sharpen_trc = None
+        window.display.target_seen({'gamma': 'linear'})
+        window.display.target = window.display.signal_report[0]  # mpv reports a linear-light output
         playing(window)
         assert not ours() and window.picture_values()['motion'] == 'Off · linear-light output'
-        window.sharpen_trc = 'sdr'
+        window.display.target_seen({'gamma': 'bt.1886', 'primaries': 'bt.709'})
+        window.display.target = window.display.signal_report[0]
         # mpv not syncing to the display (judged after it settled): off and said
         window.set_picture({'motion': 'Partial'})
         assert ours()
@@ -575,9 +577,11 @@ def test_motion_asks_for_display_sync_only_while_it_runs_or_may_run(tmp_path, mo
             elif case == 'fps':
                 playing(window, fps=None)
             elif case == 'linear':
-                window.sharpen_trc = None
+                window.display.target_seen({'gamma': 'linear'})
+                window.display.target = window.display.signal_report[0]
                 playing(window)
-                window.sharpen_trc = 'sdr'
+                window.display.target_seen({'gamma': 'bt.1886', 'primaries': 'bt.709'})
+                window.display.target = window.display.signal_report[0]
             elif case == 'size':
                 window.osd_dimensions = {'w': 8000, 'h': 4500, 'ml': 0, 'mr': 0, 'mt': 0, 'mb': 0}
                 window.apply_picture()

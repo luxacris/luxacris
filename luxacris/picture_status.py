@@ -42,6 +42,7 @@ from typing import NamedTuple
 from . import dither
 from .doubler import ACTIVATE as DOUBLER_ACTIVATE
 from .downscale import R_MIN
+from .levels import PRIMARY_XY
 
 __all__ = ['DOUBLER_NAMES', 'INDENT', 'Reason', 'Scaling', 'Stage', 'SCALER_NAMES', 'SHARPEN_HDR', 'WIDTH', 'chroma_line', 'chroma_value', 'doubled', 'downscaling', 'enlarger', 'fit', 'keeps_up', 'render_cost',
            'depth_label', 'input_line', 'rescale', 'shrinker',
@@ -1042,20 +1043,6 @@ def tone_line(video_params, target_params, mapper, curve, dolby_vision=False, pa
 
 
 _GAMUT_PASS = re.compile(r'gamut map \((\w+)\)')
-# CIE xy of the red, green and blue primaries mpv names (libplacebo colorspace.c).
-PRIMARY_XY = {
-    'bt.709': ((0.640, 0.330), (0.300, 0.600), (0.150, 0.060)),
-    'bt.2020': ((0.708, 0.292), (0.170, 0.797), (0.131, 0.046)),
-    'dci-p3': ((0.680, 0.320), (0.265, 0.690), (0.150, 0.060)),
-    'display-p3': ((0.680, 0.320), (0.265, 0.690), (0.150, 0.060)),
-    'bt.601-525': ((0.630, 0.340), (0.310, 0.595), (0.155, 0.070)),     # SMPTE C
-    'bt.601-625': ((0.640, 0.330), (0.290, 0.600), (0.150, 0.060)),     # EBU
-    'bt.470m': ((0.670, 0.330), (0.210, 0.710), (0.140, 0.080)),
-    'ebu3213': ((0.630, 0.340), (0.295, 0.605), (0.155, 0.077)),
-    'apple': ((0.625, 0.340), (0.280, 0.595), (0.155, 0.070)),
-    'adobe': ((0.640, 0.330), (0.210, 0.710), (0.150, 0.060)),
-    'film-c': ((0.681, 0.319), (0.243, 0.692), (0.145, 0.049)),
-}
 # How far (in xy) a primary may lie outside the output's triangle and still count as
 # inside: BT.601 NTSC's red is 0.0023 outside BT.709 (a matrix excursion under 1 %),
 # DCI-P3's red 0.0013 outside BT.2020; BT.601 PAL's green, 0.0096 outside BT.709, clips.

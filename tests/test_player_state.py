@@ -101,7 +101,7 @@ class Typed:
 def test_each_part_sets_up_its_own_state(player, monkeypatch):
     """A part that has moved its start values out of PlayerWindow.__init__ (`_init_<part>`) keeps them all
     there: __init__ sets none of them, and every one its `_forget_video_<part>` resets starts there."""
-    from luxacris import chroma, denoise, downscale, field_check, pmp_deband, sharpen
+    from luxacris import chroma, denoise, downscale, field_check, pmp_deband
     from luxacris.app import PlayerWindow
     from luxacris.player_events import EventsMixin
     from luxacris.player_failures import FailuresMixin, PARSE_WAIT_MS
@@ -200,12 +200,12 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
             player._notice_osd) == ([], False, None, None, False, False, "", None, "", None)
     assert player._restart_timer.isSingleShot() and player._restart_timer.receivers('2timeout()') == 1
     sharp = stored(ShadersMixin._init_sharpen)
-    assert sharp == {'sharpen_trc', 'sharpen_failed', 'sharpen_strength', 'sharpen_hdr', 'sharpen_source',
+    assert sharp == {'sharpen_failed', 'sharpen_strength', 'sharpen_hdr', 'sharpen_source',
                      'sharpen_status', 'sharpen_at', 'sharpen_chosen', 'sharpen_restored'}
     assert not init & sharp, sorted(init & sharp)
     assert not sharp & (motion | fit | restore | double | cost | store | dith | restart)
     assert started(ShadersMixin._init_sharpen) == {
-        'sharpen_trc': sharpen.transfer(None), 'sharpen_failed': False, 'sharpen_strength': None,
+        'sharpen_failed': False, 'sharpen_strength': None,
         'sharpen_hdr': False, 'sharpen_source': False, 'sharpen_status': '',
         'sharpen_at': 'OUTPUT', 'sharpen_chosen': None, 'sharpen_restored': (False, False)}
     noise = stored(ShadersMixin._init_denoise)
@@ -400,7 +400,8 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert started(PictureMixin._init_picture) == {
         '_picture_signature': None, '_sigmoid_inputs': (PLAIN_SCALER, PLAIN_SCALER, (), False),
         '_picture_batch': False, '_chain_kinds': {}, 'active_shaders': set(),
-        '_sent_deinterlace': None, '_levels_preview': {}, 'levels_status': '', 'levels_failed': False,
+        '_sent_deinterlace': None, '_drag': None, 'output_built': None, 'levels_status': '',
+        'levels_failed': False,
         '_shader_opts': {}, '_shader_opts_sent': None}
     from luxacris.player_subtitles import SubtitlesMixin
     subs = stored(SubtitlesMixin._init_subtitles)

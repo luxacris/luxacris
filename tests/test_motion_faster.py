@@ -316,7 +316,8 @@ def test_on_an_hdr_output_every_frame_is_used_too(tmp_path, monkeypatch):
     window, props = faster_player(tmp_path, monkeypatch)
     try:
         window.set_picture({'motion': 'Smooth'})
-        window.sharpen_trc = 'pq'
+        window.display.target_seen({'gamma': 'pq', 'primaries': 'bt.2020'})
+        window.display.target = window.display.signal_report[0]  # mpv reports a PQ output
         playing(window)
         assert ours(props) == [motion.shader_name(1920, 1080, 'pq', faster=motion.FULL)]
         assert window.motion_status.startswith('Smooth · every frame used')

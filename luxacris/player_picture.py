@@ -44,7 +44,8 @@ class PictureMixin:
         self._chain_kinds = {}           # each of our applied files (normcase) -> its kind
         self.active_shaders = set()      # our shaders in mpv's glsl-shaders (STAGE_KINDS values)
         self._sent_deinterlace = None    # the deinterlace value mpv has (set only on a change)
-        self._levels_preview = {}        # a level slider's step while it is dragged (preview_picture)
+        self._drag = None                # the level drag the picture shows: (owner, step, ended) (preview_picture)
+        self.output_built = None         # (stage_trc, output_trc) the chain was last made for (_output_follows)
         self.levels_status = ""          # why Brightness, Contrast and Saturation do not run ('' where they do)
         self.levels_failed = False       # their shader failed on this GPU (for this file)
         # glsl-shader-opts, one property for every shader's options: each owner's (Motion's, the levels'), and the
@@ -294,7 +295,7 @@ class PictureMixin:
         video's own choices in place, local_film)."""
         pipeline = set()
         if changes.keys() & LEVELS.keys():
-            self._levels_preview = {}       # a pick ends the drag's preview
+            self._drag = None               # a pick ends the drag: only a pick saves
         self._picture_batch = True
         try:
             if end_compare:
@@ -431,6 +432,7 @@ class PictureMixin:
     def apply_picture(self, *_):
         if self._picture_batch:
             return
+        self.output_built = (self.stage_trc(), self.output_trc())    # the output's signal the chain is made for
         bypass = self.compare.isChecked()
         if bypass and self._tier_compare_mode is None:
             self._tier_compare_mode = self.gpu_fit_auto()
@@ -604,20 +606,44 @@ class PictureMixin:
 
     def level_values(self):
         """Brightness, Contrast and Saturation in effect: the chosen ones, a dragged slider's step over them."""
-        return {key: self._levels_preview.get(key, getattr(self, key).value()) for key in LEVELS}
+        step = self._drag[1] if self._drag else {}
+        return {key: step.get(key, getattr(self, key).value()) for key in LEVELS}
 
     def levels_changed(self):
         """Whether a level in effect is away from no change (only then their shader runs)."""
         return any(value != LEVELS[key][3] for key, value in self.level_values().items())
 
-    def preview_picture(self, changes):
-        """A level slider's step while its handle is dragged (both players' menus, the in-page menu's 'preview'):
-        the picture shows it at once and nothing is saved; {} ends it (the handle let go on the step in effect), as
-        a pick does (set_picture, which saves it)."""
-        preview = {key: value for key, value in changes.items() if key in LEVELS}
-        if preview == self._levels_preview:
+    def preview_picture(self, changes, owner, ended=None):
+        """A level slider's step while its handle is dragged: the picture shows it at once, nothing is saved. Each
+        drag has one owner (`owner`: a menu's slider; the bridge, for the in-page menu's) and ends without saving:
+        by its owner ({}, end_drag: its handle let go without a pick, Escape and any close of its menu, its source
+        gone) or by the player (a new file: _player_ends_drag, which calls `ended`, so a menu's slider lets go of
+        its handle and its release picks nothing). Only a pick saves (set_picture, which ends it too)."""
+        step = {key: value for key, value in changes.items() if key in LEVELS}
+        if not step:
+            self.end_drag(owner)
             return
-        self._levels_preview = preview
+        if self._drag is not None and self._drag[0] is not owner:
+            self._player_ends_drag()            # another owner's drag ends
+        self._show_drag((owner, step, ended))
+
+    def end_drag(self, owner):
+        """`owner`'s drag ends without saving: the picture shows the levels chosen again."""
+        if self._drag is not None and self._drag[0] is owner:
+            self._show_drag(None)
+
+    def _player_ends_drag(self):
+        """The player ends the drag shown without saving, and tells its owner: a new file, or none (_forget_video),
+        or another owner's drag. What follows makes the picture again (start-file, the other drag's step)."""
+        drag, self._drag = self._drag, None
+        if drag is not None and drag[2] is not None:
+            drag[2]()
+
+    def _show_drag(self, drag):
+        before = self._drag[1] if self._drag else None
+        self._drag = drag
+        if before == (drag[1] if drag else None):
+            return
         if (self._levels_setting(self.compare.isChecked())[0] is None) == ("levels" in self.active_shaders):
             self.apply_picture()        # their shader comes or goes
         else:

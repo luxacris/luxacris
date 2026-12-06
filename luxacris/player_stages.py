@@ -96,7 +96,7 @@ class StagesMixin:
                 "sharpen": picture_status.sharpening(self.sharpen.isChecked() and not bypass, video,
                                                      self.sharpen_strength, self._sharpen_reason(),
                                                      SHARPENERS[self.sharpener.currentText()] == "auto",
-                                                     self.sharpen_trc, self.sharpen_hdr)}
+                                                     self.stage_trc(), self.sharpen_hdr)}
 
     def _upscale_state(self):
         """picture_status.enlarger's `upscale`: '' while Upscale's shader is loaded, why it is not
