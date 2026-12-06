@@ -88,6 +88,8 @@ HDR_LABELS = {'tone_curve': TONE_CURVES, 'input_range': RANGES, 'sdr_mode': SDR_
 def _label(part, key, value):
     """A stored choice as its row names it: 'Chroma', 'Double Movie', 'Spline', 'Limited (16–235)', '203 nits'
     (never the stored value: 'chroma', 'double-movie', 'spline')."""
+    if part == 'post' and key in config.LEVELS and type(value) is int:
+        return config.level_text(key, value)
     if part == 'pipeline' and key == 'chroma' and isinstance(value, str):
         return rescale_pipeline.short(config.CHROMA_SCALERS.get(value, value))
     if part == 'pipeline' and key == 'double' and isinstance(value, str):

@@ -49,6 +49,1060 @@
     "tip": "Deband smooths banding in gradients such as skies and dark walls. Auto picks a preset, or none, from the source's quality. Where the Deband shader cannot run (4:4:4, RGB, or a Dolby Vision full enhancement layer added or not identified) debanding is off; no other debander is substituted."
    },
    {
+    "kind": "slider",
+    "title": "Brightness",
+    "value": "0",
+    "tip": "Lifts or lowers the whole picture: each step adds a hundredth of white to every colour. For SDR video; HDR video is shown as it is. The same value gives the same picture in the extension's popup on other sites.",
+    "steps": [
+     {
+      "label": "−20",
+      "title": "−20",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -20
+      }
+     },
+     {
+      "label": "",
+      "title": "−19",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -19
+      }
+     },
+     {
+      "label": "",
+      "title": "−18",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -18
+      }
+     },
+     {
+      "label": "",
+      "title": "−17",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -17
+      }
+     },
+     {
+      "label": "",
+      "title": "−16",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -16
+      }
+     },
+     {
+      "label": "",
+      "title": "−15",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -15
+      }
+     },
+     {
+      "label": "",
+      "title": "−14",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -14
+      }
+     },
+     {
+      "label": "",
+      "title": "−13",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -13
+      }
+     },
+     {
+      "label": "",
+      "title": "−12",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -12
+      }
+     },
+     {
+      "label": "",
+      "title": "−11",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -11
+      }
+     },
+     {
+      "label": "",
+      "title": "−10",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -10
+      }
+     },
+     {
+      "label": "",
+      "title": "−9",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -9
+      }
+     },
+     {
+      "label": "",
+      "title": "−8",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -8
+      }
+     },
+     {
+      "label": "",
+      "title": "−7",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -7
+      }
+     },
+     {
+      "label": "",
+      "title": "−6",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -6
+      }
+     },
+     {
+      "label": "",
+      "title": "−5",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -5
+      }
+     },
+     {
+      "label": "",
+      "title": "−4",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -4
+      }
+     },
+     {
+      "label": "",
+      "title": "−3",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -3
+      }
+     },
+     {
+      "label": "",
+      "title": "−2",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -2
+      }
+     },
+     {
+      "label": "",
+      "title": "−1",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": -1
+      }
+     },
+     {
+      "label": "0",
+      "title": "0",
+      "checked": true,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 0
+      }
+     },
+     {
+      "label": "",
+      "title": "+1",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 1
+      }
+     },
+     {
+      "label": "",
+      "title": "+2",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 2
+      }
+     },
+     {
+      "label": "",
+      "title": "+3",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 3
+      }
+     },
+     {
+      "label": "",
+      "title": "+4",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 4
+      }
+     },
+     {
+      "label": "",
+      "title": "+5",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 5
+      }
+     },
+     {
+      "label": "",
+      "title": "+6",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 6
+      }
+     },
+     {
+      "label": "",
+      "title": "+7",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 7
+      }
+     },
+     {
+      "label": "",
+      "title": "+8",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 8
+      }
+     },
+     {
+      "label": "",
+      "title": "+9",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 9
+      }
+     },
+     {
+      "label": "",
+      "title": "+10",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 10
+      }
+     },
+     {
+      "label": "",
+      "title": "+11",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 11
+      }
+     },
+     {
+      "label": "",
+      "title": "+12",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 12
+      }
+     },
+     {
+      "label": "",
+      "title": "+13",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 13
+      }
+     },
+     {
+      "label": "",
+      "title": "+14",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 14
+      }
+     },
+     {
+      "label": "",
+      "title": "+15",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 15
+      }
+     },
+     {
+      "label": "",
+      "title": "+16",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 16
+      }
+     },
+     {
+      "label": "",
+      "title": "+17",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 17
+      }
+     },
+     {
+      "label": "",
+      "title": "+18",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 18
+      }
+     },
+     {
+      "label": "",
+      "title": "+19",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 19
+      }
+     },
+     {
+      "label": "+20",
+      "title": "+20",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "brightness": 20
+      }
+     }
+    ]
+   },
+   {
+    "kind": "slider",
+    "title": "Contrast",
+    "value": "100 %",
+    "tip": "Spreads the tones away from mid-grey, or brings them closer: 100 % leaves them as they are. For SDR video; HDR video is shown as it is. The same value gives the same picture in the extension's popup on other sites.",
+    "steps": [
+     {
+      "label": "50 %",
+      "title": "50 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 50
+      }
+     },
+     {
+      "label": "",
+      "title": "55 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 55
+      }
+     },
+     {
+      "label": "",
+      "title": "60 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 60
+      }
+     },
+     {
+      "label": "",
+      "title": "65 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 65
+      }
+     },
+     {
+      "label": "",
+      "title": "70 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 70
+      }
+     },
+     {
+      "label": "",
+      "title": "75 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 75
+      }
+     },
+     {
+      "label": "",
+      "title": "80 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 80
+      }
+     },
+     {
+      "label": "",
+      "title": "85 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 85
+      }
+     },
+     {
+      "label": "",
+      "title": "90 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 90
+      }
+     },
+     {
+      "label": "",
+      "title": "95 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 95
+      }
+     },
+     {
+      "label": "100 %",
+      "title": "100 %",
+      "checked": true,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 100
+      }
+     },
+     {
+      "label": "",
+      "title": "105 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 105
+      }
+     },
+     {
+      "label": "",
+      "title": "110 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 110
+      }
+     },
+     {
+      "label": "",
+      "title": "115 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 115
+      }
+     },
+     {
+      "label": "",
+      "title": "120 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 120
+      }
+     },
+     {
+      "label": "",
+      "title": "125 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 125
+      }
+     },
+     {
+      "label": "",
+      "title": "130 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 130
+      }
+     },
+     {
+      "label": "",
+      "title": "135 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 135
+      }
+     },
+     {
+      "label": "",
+      "title": "140 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 140
+      }
+     },
+     {
+      "label": "",
+      "title": "145 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 145
+      }
+     },
+     {
+      "label": "150 %",
+      "title": "150 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "contrast": 150
+      }
+     }
+    ]
+   },
+   {
+    "kind": "slider",
+    "title": "Saturation",
+    "value": "100 %",
+    "tip": "More or less colour: 0 % is black and white, 100 % the video's own colour. For SDR video; HDR video is shown as it is. The same value gives the same picture in the extension's popup on other sites.",
+    "steps": [
+     {
+      "label": "0 %",
+      "title": "0 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 0
+      }
+     },
+     {
+      "label": "",
+      "title": "5 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 5
+      }
+     },
+     {
+      "label": "",
+      "title": "10 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 10
+      }
+     },
+     {
+      "label": "",
+      "title": "15 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 15
+      }
+     },
+     {
+      "label": "",
+      "title": "20 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 20
+      }
+     },
+     {
+      "label": "",
+      "title": "25 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 25
+      }
+     },
+     {
+      "label": "",
+      "title": "30 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 30
+      }
+     },
+     {
+      "label": "",
+      "title": "35 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 35
+      }
+     },
+     {
+      "label": "",
+      "title": "40 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 40
+      }
+     },
+     {
+      "label": "",
+      "title": "45 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 45
+      }
+     },
+     {
+      "label": "",
+      "title": "50 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 50
+      }
+     },
+     {
+      "label": "",
+      "title": "55 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 55
+      }
+     },
+     {
+      "label": "",
+      "title": "60 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 60
+      }
+     },
+     {
+      "label": "",
+      "title": "65 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 65
+      }
+     },
+     {
+      "label": "",
+      "title": "70 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 70
+      }
+     },
+     {
+      "label": "",
+      "title": "75 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 75
+      }
+     },
+     {
+      "label": "",
+      "title": "80 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 80
+      }
+     },
+     {
+      "label": "",
+      "title": "85 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 85
+      }
+     },
+     {
+      "label": "",
+      "title": "90 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 90
+      }
+     },
+     {
+      "label": "",
+      "title": "95 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 95
+      }
+     },
+     {
+      "label": "100 %",
+      "title": "100 %",
+      "checked": true,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 100
+      }
+     },
+     {
+      "label": "",
+      "title": "105 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 105
+      }
+     },
+     {
+      "label": "",
+      "title": "110 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 110
+      }
+     },
+     {
+      "label": "",
+      "title": "115 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 115
+      }
+     },
+     {
+      "label": "",
+      "title": "120 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 120
+      }
+     },
+     {
+      "label": "",
+      "title": "125 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 125
+      }
+     },
+     {
+      "label": "",
+      "title": "130 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 130
+      }
+     },
+     {
+      "label": "",
+      "title": "135 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 135
+      }
+     },
+     {
+      "label": "",
+      "title": "140 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 140
+      }
+     },
+     {
+      "label": "",
+      "title": "145 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 145
+      }
+     },
+     {
+      "label": "",
+      "title": "150 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 150
+      }
+     },
+     {
+      "label": "",
+      "title": "155 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 155
+      }
+     },
+     {
+      "label": "",
+      "title": "160 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 160
+      }
+     },
+     {
+      "label": "",
+      "title": "165 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 165
+      }
+     },
+     {
+      "label": "",
+      "title": "170 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 170
+      }
+     },
+     {
+      "label": "",
+      "title": "175 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 175
+      }
+     },
+     {
+      "label": "",
+      "title": "180 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 180
+      }
+     },
+     {
+      "label": "",
+      "title": "185 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 185
+      }
+     },
+     {
+      "label": "",
+      "title": "190 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 190
+      }
+     },
+     {
+      "label": "",
+      "title": "195 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 195
+      }
+     },
+     {
+      "label": "200 %",
+      "title": "200 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "saturation": 200
+      }
+     }
+    ]
+   },
+   {
     "kind": "toggle",
     "title": "Rescale",
     "checked": true,

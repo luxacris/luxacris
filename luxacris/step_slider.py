@@ -198,6 +198,8 @@ class StepScale(QWidget):
         order = [0, len(steps) - 1] + list(range(1, len(steps) - 1)) if len(steps) > 1 else list(range(len(steps)))
         for index in order:
             label = steps[index]['label']
+            if not label:
+                continue            # a step without a label takes no place (the levels label a few of theirs)
             width = metrics.horizontalAdvance(label)
             x = round(inset + index / last * travel - width / 2)
             x = min(max(0, x), self.width() - width)     # the end labels stay inside

@@ -331,3 +331,22 @@ def test_the_labels_never_overlap(qapp, k):
         assert all(0 <= x and x + metrics.horizontalAdvance(label) <= scale.width() for _, x, label in placed)
     finally:
         control.close()
+
+
+def test_a_step_without_a_label_takes_no_place(qapp):
+    """The levels label a few of their many steps: the others leave room for them (Brightness: 41 steps)."""
+    from conftest import background_window
+    from PySide6.QtGui import QFont, QFontMetrics
+    steps = [{'label': f'{v}' if v in (-20, 0, 20) else '', 'title': f'{v}', 'checked': v == 0, 'enabled': True,
+              'tip': '', 'change': {'brightness': v}} for v in range(-20, 21)]
+    control = StepSlider('Brightness', '0', steps)
+    background_window(control)
+    control.resize(300, 80)
+    control.show()
+    try:
+        scale = control.findChild(StepScale)
+        font = QFont(scale.font())
+        font.setPixelSize(ss.T.TYPE_CAPTION[0])
+        assert [index for index, _, _ in scale.placed(QFontMetrics(font))] == [0, 20, 40]
+    finally:
+        control.close()

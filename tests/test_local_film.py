@@ -452,6 +452,23 @@ def test_a_remembered_value_this_build_cannot_read_is_named_as_stored(tmp_path, 
         window.close()
 
 
+def test_a_level_changed_during_a_video_is_its_own(tmp_path, monkeypatch, media):
+    folder, files = media
+    one, two = files['Ep 1.mkv'], files['Ep 2.mkv']
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    try:
+        load(window, fake, one)
+        window.set_picture({'brightness': 5})
+        assert film.own() == {'post': {'brightness': 5}}
+        assert film.describe(film.own()) == 'Brightness: +5 (default 0)'
+        load(window, fake, two)
+        assert window.brightness.value() == 0
+        load(window, fake, one)
+        assert window.brightness.value() == 5
+    finally:
+        window.close()
+
+
 def test_a_videos_choices_are_named_by_their_labels(tmp_path, monkeypatch, media):
     """The page, the OSD and the Playback log name a choice as its row does, never by its stored value."""
     folder, files = media

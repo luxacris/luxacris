@@ -398,7 +398,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert started(PictureMixin._init_picture) == {
         '_picture_signature': None, '_sigmoid_inputs': (PLAIN_SCALER, PLAIN_SCALER, (), False),
         '_picture_batch': False, '_chain_kinds': {}, 'active_shaders': set(),
-        '_sent_deinterlace': None}
+        '_sent_deinterlace': None, '_levels_sent': {'brightness': 0, 'contrast': 0, 'saturation': 0}}
     from luxacris.player_subtitles import SubtitlesMixin
     subs = stored(SubtitlesMixin._init_subtitles)
     assert not init & subs, sorted(init & subs)

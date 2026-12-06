@@ -223,7 +223,21 @@ With a plane stage chosen:
    the chain makes first: the browser's picture at each pixel of the chain's grid, read as above, plus
    the change. Cropping to the visible part follows scaling.
 5. **Present**: the visible crop uses whole texels when the scaler raster matches the fitted device grid. Other frames use bilinear sampling. This pass
-   applies the levels (brightness, contrast, saturation, range expansion) in Y′CbCr.
+   applies the levels (brightness, contrast, saturation, range expansion) in Y′CbCr. Brightness, Contrast and
+   Saturation are the players' definition ([local-player-menus.md](../local-player-menus.md), Post-processing):
+   contrast scales each channel's distance from mid-grey, the colour with the luma. The players apply theirs as
+   the video is decoded, before it is scaled; here they follow Rescale. Measured 2026-12-06 on the RX 9070 XT
+   (Chrome; the players' mpv on Vulkan and Direct3D 11; repeats differ by 0), on the same frame at 1:1, a later
+   run can fall a little outside: where its colours lie inside the RGB range, the page and the players change
+   each pixel by the same amount within 1 code of 255 (2 with Saturation changed, 3 at Brightness +20,
+   Contrast 150 %, Saturation 200 %), and each matches the definition applied to its own unchanged frame within
+   rounding (the page 0.6 code; the players, which round once at the end, 1.7, 2.8 at those extremes). The
+   browser hands the page its colours already cut off at 0 and 1, while the players keep colours below black, above white or
+   beyond the most saturated through the levels: on a test pattern of saturated colours the two differed there
+   by up to 38 codes (Brightness −15). The order changes only edges: with the levels before mpv's scaler
+   instead of after it, flat areas stay within rounding, edges differ by up to 7 codes enlarged 2× (sigmoid
+   Lanczos) and up to 12 shrunk to half (linear-light Mitchell, Contrast 130 %); Upscale, Downscale and Double
+   were not measured so.
 6. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
    levels and the scaling, at the canvas's size in device pixels. The present pass then draws into
    a 16-bit float picture of that size instead of the canvas, Sharpen reads it and writes a second
@@ -404,7 +418,8 @@ again from scratch after a change of playback rate.
   codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
   the CPU (`_sharpen_model`), Denoise's two levels on noisy planes (through the device the chain opens) and first
   on a video before Restore, a plane stage that changes nothing leaving the picture as shown on an H.264 and a VP9
-  clip, and the guard cases (Clear Key media keys, a second origin without
+  clip, the levels against the players' mpv on the same frame (each pixel's change
+  within a code), and the guard cases (Clear Key media keys, a second origin without
   CORS, a PQ-tagged clip, no WebGPU). `scripts/test_impact.py` routes changes to the extension's
   processing, its generators and the player's Restore, Double, Sharpen and Denoise to it.
 - `tests/test_firefox_extension.py` (hidden desktop): a windowed Firefox with a throw-away profile on a

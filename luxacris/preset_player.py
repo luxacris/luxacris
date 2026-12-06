@@ -44,7 +44,8 @@ CHOSEN_KEY = 'presets/chosen'
 WIDGETS = {'deinterlace': ('deinterlace', 'text'), 'denoise': ('denoise', 'check'), 'denoiser': ('denoiser', 'text'),
            'denoiseTemporal': ('denoise_temporal', 'check'), 'artifacts': ('artifacts', 'check'),
            'restorer': ('restorer', 'text'), 'deband': ('deband', 'check'), 'debander': ('debander', 'text'),
-           'debandStrength': ('deband_strength', 'text'), 'rescale': ('rescale', 'check'),
+           'debandStrength': ('deband_strength', 'text'), 'brightness': ('brightness', 'number'),
+           'contrast': ('contrast', 'number'), 'saturation': ('saturation', 'number'), 'rescale': ('rescale', 'check'),
            'motion': ('motion', 'text'), 'sharpen': ('sharpen', 'check'), 'sharpener': ('sharpener', 'text'),
            'dither': ('dither', 'text'), 'gpuFit': ('gpu_fit', 'text')}
 assert tuple(WIDGETS) == tuple(k for k in ps.POST_KEYS if k in WIDGETS) and set(WIDGETS) == set(ps.POST_KEYS)
@@ -52,7 +53,8 @@ assert tuple(WIDGETS) == tuple(k for k in ps.POST_KEYS if k in WIDGETS) and set(
 NAMES = {'deinterlace': 'Deinterlacing', 'denoise': 'Noise reduction', 'denoiser': 'Noise reduction',
          'denoiseTemporal': 'Noise reduction · Temporal', 'artifacts': 'Artifact removal',
          'restorer': 'Artifact removal', 'deband': 'Debanding', 'debander': 'Debanding',
-         'debandStrength': 'Debanding · mpv strength', 'rescale': 'Rescale', 'motion': 'Motion',
+         'debandStrength': 'Debanding · mpv strength', 'brightness': 'Brightness', 'contrast': 'Contrast',
+         'saturation': 'Saturation', 'rescale': 'Rescale', 'motion': 'Motion',
          'sharpen': 'Sharpening', 'sharpener': 'Sharpening', 'dither': 'Dithering', 'gpuFit': 'Fit to this GPU'}
 PIPELINE_NAMES = {'bands': 'Rescale pipeline · its steps', 'chroma': 'Rescale pipeline · chroma upscaler',
                   'double': 'Rescale pipeline · Double model'}
@@ -63,7 +65,8 @@ def picture_values(window):
     values = {}
     for key, (name, kind) in WIDGETS.items():
         widget = getattr(window, name)
-        values[key] = bool(widget.isChecked()) if kind == 'check' else widget.currentText()
+        values[key] = (bool(widget.isChecked()) if kind == 'check' else widget.value() if kind == 'number'
+                       else widget.currentText())
     if getattr(window, 'motion_auto', False):
         values['motion'] = config.MOTION_AUTO      # the choice, not the level it gives now (PlayerWindow.motion_default)
     return values
@@ -74,9 +77,11 @@ def window_values(window):
     return ps.values_of(picture_values(window), config.rescale_data(window.rescale_policy))
 
 
-def _shown(value):
+def _shown(key, value):
     if isinstance(value, bool):
         return 'On' if value else 'Off'
+    if key in config.LEVELS and isinstance(value, int):
+        return config.level_text(key, value)
     return str(value)
 
 
@@ -85,7 +90,7 @@ def describe(changes, base=None):
     parts = []
     for key, value in (changes.get('post') or {}).items():
         was = (base or {}).get('post', {}).get(key)
-        parts.append(f'{NAMES.get(key, key)}: {_shown(value)}' + (f' (preset {_shown(was)})' if base is not None
+        parts.append(f'{NAMES.get(key, key)}: {_shown(key, value)}' + (f' (preset {_shown(key, was)})' if base is not None
                                                                   and was is not None else ''))
     for key in (changes.get('pipeline') or {}):
         parts.append(PIPELINE_NAMES.get(key, 'Rescale pipeline'))
@@ -164,6 +169,7 @@ class Presets:
         self.window = window
         self._shared = None
         self.defaults = ps.Preset(ps.DEFAULTS, ps.DEFAULTS_NAME)
+        self.shipped = {}              # the choices as shipped: the window's controls before its restore (PlayerWindow)
         self.library = ps.Library(ladder=ps.default_ladder(quality_tiers.LADDER, quality_tiers.ON_AS_SHIPPED))
         self._base = self.library      # the shared library as this window last read or wrote it (merge)
         self.chosen = ps.DEFAULTS      # the menu's choice: in effect where no rule chooses
@@ -254,7 +260,8 @@ class Presets:
         w = self.window
         for key, (name, kind) in WIDGETS.items():
             widget = getattr(w, name)
-            signal = widget.toggled if kind == 'check' else widget.currentTextChanged
+            signal = (widget.toggled if kind == 'check' else widget.valueChanged if kind == 'number'
+                      else widget.currentTextChanged)
             signal.connect(lambda _, k=key: w.widget_edited(k))
         for key in ('strength', 'grain'):
             getattr(w, key).valueChanged.connect(lambda _, k=key: w.picture_edited(fine=(k,)))
@@ -330,11 +337,11 @@ class Presets:
         return preset.name if preset is not None else ps.DEFAULTS_NAME
 
     def full(self, pid):
-        """A preset's values over the Defaults' (a preset saved by an older build may lack a choice)."""
+        """A preset's values over the Defaults', and the Defaults' over the choices as shipped: a preset saved by an
+        older build may lack a choice (1.0.1's the levels), which then runs as Defaults has it, else as shipped."""
+        defaults = ps.over(self.shipped, self.defaults.values)
         preset = self.get(pid) or self.defaults
-        if preset.id == ps.DEFAULTS:
-            return ps.over({}, preset.values)
-        return ps.over(self.defaults.values, preset.values)
+        return defaults if preset.id == ps.DEFAULTS else ps.over(defaults, preset.values)
 
     def runnable(self, pid):
         """(values, problems) of a preset as this build can run them."""

@@ -7,8 +7,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import local_pipes, signin
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DEINTERLACERS, DENOISERS, DITHERS,
-                     DOUBLER_STREAM, DOUBLERS, GPU_FIT, MOTION_CHOICES, PREMIUM, RESCALE_GATE_RANGE, RESTORERS, ROOT,
-                     SHARPENERS)
+                     DOUBLER_STREAM, DOUBLERS, GPU_FIT, LEVELS, MOTION_CHOICES, PREMIUM, RESCALE_GATE_RANGE, RESTORERS,
+                     ROOT, SHARPENERS)
 from .rescale_pipeline import ENLARGE, SHRINK
 from .display_output import (CONTRAST_RECOVERY, OUTPUT_MODES, PEAK_RANGE, RANGES, SDR_MODES, SDR_WHITE_RANGE,
                              ROOMS, TONE_CURVES, TONE_MAPPERS)
@@ -272,10 +272,11 @@ def revisions(message):
 # The rescale* keys are the Rescale pipeline editor's (rescale_pipeline.PICTURE_KEYS): "rescaleDoubleFrom"
 # is a threshold in RESCALE_GATE_RANGE or None (never), "rescaleReset" only True, "rescaleDouble" not Double Stream (opt-in in the desktop
 # players' editor window only: rescale_pipeline.BROWSER_DOUBLERS). "motionRate" is Motion's cap of pictures a
-# second (luxacris.motion_rate; 0: none).
+# second (luxacris.motion_rate; 0: none). A "level" is a whole number within its limits (config.LEVELS).
 PICTURE = {"denoise": bool, "denoiser": tuple(DENOISERS), "denoiseTemporal": bool, "deband": bool, "artifacts": bool, "rescale": bool,
            "sharpen": bool,
            "debander": tuple(DEBANDERS), "restorer": tuple(RESTORERS), "debandStrength": tuple(DEBAND_STRENGTHS),
+           "brightness": "level", "contrast": "level", "saturation": "level",
            "dither": tuple(DITHERS), "sharpener": tuple(SHARPENERS),
            "chroma": tuple(CHROMA_SCALERS), "deinterlace": tuple(DEINTERLACERS), "motion": tuple(MOTION_CHOICES),
            "gpuFit": tuple(GPU_FIT), "motionRate": "rate",
@@ -305,6 +306,9 @@ def validate_picture(changes):
         elif rule == "rate":       # Motion's pictures a second: 0 (the display's rate) or a cap
             valid = (not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
                      and (value == 0 or 1 <= value <= 1000))
+        elif rule == "level":
+            low, high = LEVELS[key][:2]
+            valid = type(value) is int and low <= value <= high
         elif rule == (True,):
             valid = value is True
         else:

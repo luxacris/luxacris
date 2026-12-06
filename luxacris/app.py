@@ -33,7 +33,7 @@ from .player_controls import ControlsMixin
 from .player_info import InfoMixin
 from .player_subtitles import SubtitlesMixin
 from .player_source import SourceMixin, YoutubeResume
-from .player_picture import PictureMixin
+from .player_picture import MPV_LEVELS, PictureMixin
 from .player_stages import StagesMixin
 from .player_passes import PassesMixin
 from .player_motion import MotionMixin
@@ -469,6 +469,10 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
                                  "ready. Later videos start with it at once.")
         self.restorer.currentTextChanged.connect(self.apply_picture)
         self._field(controls, "Artifact removal method", self.restorer)
+        # Brightness, Contrast and Saturation (config.LEVELS), sent apart from the chain (PictureMixin.send_levels)
+        self.brightness = self._level_box(controls, "brightness", "Brightness")
+        self.contrast = self._level_box(controls, "contrast", "Contrast")
+        self.saturation = self._level_box(controls, "saturation", "Saturation")
         # Rescale: one switch for Double, Upscale and Downscale, by the policy
         # in rescale_policy (config.RescalePolicy: the bands, the chroma upscaler and the Double
         # model), which the Rescale pipeline editor changes (rescale_pipeline, change_rescale).
@@ -563,6 +567,20 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         layout.addWidget(caption)
         layout.addWidget(widget)
         return caption
+
+    def _level_box(self, layout, key, title):
+        """A level's field (config.LEVELS): whole numbers within its limits, its sliders' step, neutral at first."""
+        low, high, step, neutral = config.LEVELS[key]
+        box = QSpinBox()
+        box.setRange(low, high)
+        box.setSingleStep(step)
+        box.setValue(neutral)
+        if key != "brightness":
+            box.setSuffix(" %")
+        box.setToolTip(PICTURE_TIPS[title])
+        box.valueChanged.connect(self.apply_picture)
+        self._field(layout, title, box)
+        return box
 
     def _shortcuts(self):
         for key, callback in (("F11", self.toggle_fullscreen),
@@ -848,6 +866,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         if self.mute.isChecked():
             self.backend.set("mute", True)
         self._sent_deinterlace = None       # a new mpv: send every property
+        self._levels_sent = MPV_LEVELS      # (--no-config: its levels are neutral)
         self._film_sent = ''                # and it has none of our filters for the film's frames
         self.place_subtitles(fresh=True)
         self.display.read_ass_colour_space()    # the player's own mpv build draws ASS greys as over HDR video

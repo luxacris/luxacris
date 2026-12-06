@@ -644,6 +644,56 @@ def test_a_stage_that_changes_nothing_leaves_the_picture_as_shown(browser, clips
         assert found['largest'] <= 2 ** -11 and found['apart'] == 0, (case, found)
 
 
+@pytest.fixture(scope='module')
+def colours(clips):
+    """A clip whose colours all lie inside the RGB range: the test scene at mid levels, chroma with detail."""
+    folder = clips[0]
+    luma = [[16 + round(219 * (0.2 + 0.6 * c / 255)) for c in row] for row in gf.scene(W, H, 255)]
+    u, v = ([[128 + round((c - 128) * 0.4) for c in row] for row in plane] for plane in gf.colour_planes(W, H, 8))
+    y4m = folder / 'colours.y4m'
+    gf.write_y4m(y4m, luma, frames=30, chroma=(u, v))
+    return hb.encode(y4m, folder / 'colours.mp4', '-crf', '18', '-preset', 'veryfast', '-g', '30', '-r', '30')
+
+
+def pixels(image, step=4):
+    """{(x, y): (r, g, b)} of a QImage on a `step`-pixel grid, 8 pixels in from its edges."""
+    return {(x, y): image.pixelColor(x, y).getRgb()[:3]
+            for y in range(8, image.height() - 8, step) for x in range(8, image.width() - 8, step)}
+
+
+def test_the_levels_change_the_picture_as_in_the_players(browser, colours, tmp_path):
+    """Brightness, Contrast and Saturation are one definition (config.LEVELS): on the same frame, the page and
+    our mpv with the players' properties (config.levels_properties) change each pixel by the same amount, within
+    the 1 code measured (the RX 9070 XT, Vulkan; repeats 0)."""
+    from PySide6.QtGui import QImage
+    from luxacris import config, mpv_probe
+    levels = {'brightness': 6, 'contrast': 130, 'saturation': 60}
+    shown = {}
+    for name, site in (('plain', {'on': True}), ('levels', {'on': True, **levels})):
+        with open_page(browser, site, src='/media/colours.mp4') as page:
+            wait(page, lambda r: r['video'] and r['video']['running'] == (['levels'] if name == 'levels' else [])
+                 and page.evaluate('document.getElementById("v").currentTime') > 0.3)
+            page.evaluate('(async () => { const v = document.getElementById("v"); v.pause(); v.currentTime = 0.5;'
+                          ' await new Promise(r => v.onseeked = r); await new Promise(r => setTimeout(r, 500)); })()')
+            shown[f'page {name}'] = pixels(QImage.fromData(page.screenshot({'x': 0, 'y': 0, 'width': W, 'height': H})))
+        args = ['--vo=gpu-next', '--gpu-api=vulkan', '--hwdec=no', '--ytdl=no', '--start=0.5', *gf.PLAIN,
+                '--target-trc=bt.1886', '--target-prim=bt.709', '--target-colorspace-hint=no']
+        if name == 'levels':
+            args += [f'--{key}={value}' for key, value in config.levels_properties(**levels).items()]
+        shot = tmp_path / f'{name}.png'
+        result = mpv_probe.run(gf.mpv_exe(), colours, args, size=(W, H), shot=shot, paused=True, timeout=180)
+        assert shot.exists(), result
+        shown[f'mpv {name}'] = pixels(QImage(str(shot)))
+    worst = 0
+    for at, page_plain in shown['page plain'].items():
+        mpv_plain = shown['mpv plain'][at]
+        assert max(abs(a - b) for a, b in zip(page_plain, mpv_plain)) <= 1, at       # the same frame
+        changes = [[after - before for after, before in zip(shown[f'{place} levels'][at], shown[f'{place} plain'][at])]
+                   for place in ('page', 'mpv')]
+        worst = max(worst, *(abs(a - b) for a, b in zip(*changes)))
+    assert worst <= 1, worst
+
+
 def test_sharpen_runs_on_this_gpu_on_the_picture_as_shown(browser):
     """Sharpen, after Deband and the levels, runs on the real GPU on the picture as shown, timed by
     the gate first at the screen's size; alone, it shows the video's own picture sharpened: no

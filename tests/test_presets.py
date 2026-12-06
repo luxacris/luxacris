@@ -594,6 +594,36 @@ def test_with_native_settings_the_presets_are_shared_through_their_own_file(tmp_
     assert [p['name'] for p in json.loads(stored)['presets']] == ['Preset 1']
 
 
+def test_a_preset_carries_the_levels_and_one_saved_before_them_runs_them_neutral(tmp_path, monkeypatch):
+    """Defaults as 1.0.1 saved it holds no levels: it runs them neutral, unchanged, and a preset made with them
+    brings them back; the Preset page names a changed level as its row does."""
+    from PySide6.QtCore import QSettings
+    from luxacris import config
+    youtube(tmp_path, monkeypatch).close()              # its Defaults preset, made from the saved choices
+    settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
+    defaults = json.loads(settings.value('presets/defaults'))
+    for key in config.LEVELS:
+        del defaults['values']['post'][key]             # as 1.0.1 saved it
+    settings.setValue('presets/defaults', json.dumps(defaults))
+    settings.sync()
+    window = youtube(tmp_path, monkeypatch)
+    try:
+        presets = window.presets
+        levels = (window.brightness, window.contrast, window.saturation)
+        assert [box.value() for box in levels] == [0, 100, 100] and presets.changed() == {}
+        window.set_picture({'brightness': 5, 'contrast': 110})
+        assert presets.status() == ('In effect: Defaults · changed: Brightness: +5 (preset 0); '
+                                    'Contrast: 110 % (preset 100 %)')
+        presets.command({'op': 'new'})
+        new = presets.effect
+        presets.command({'op': 'choose', 'id': ps.DEFAULTS})
+        assert [box.value() for box in levels] == [0, 100, 100]
+        presets.command({'op': 'choose', 'id': new})
+        assert [box.value() for box in levels] == [5, 110, 100]
+    finally:
+        window.close()
+
+
 def test_a_change_with_nothing_playing_is_the_presets_change_until_saved_or_dropped(tmp_path, monkeypatch):
     from PySide6.QtCore import QSettings
     window = youtube(tmp_path, monkeypatch)

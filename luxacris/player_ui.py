@@ -21,7 +21,8 @@ from . import display_menu
 from . import preset_menu
 from . import rescale_pipeline
 from . import youtube_audio
-from .config import DEBAND_STRENGTHS, DENOISERS, DITHERS, GPU_FIT, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES, SHARPENERS
+from .config import (DEBAND_STRENGTHS, DENOISERS, DITHERS, GPU_FIT, LEVELS, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES,
+                     SHARPENERS, level_text)
 from .picture_status import switch_value
 from .step_slider import StepSlider
 from .display_menu import DISPLAY_PAGES, DISPLAY_PARENTS, DISPLAY_TITLES, display_rows
@@ -1108,6 +1109,25 @@ def auto_pick(name, value):
     return value.removeprefix('Auto · ') if name == 'Auto' and isinstance(value, str) and value.startswith('Auto · ') else ''
 
 
+# Brightness, Contrast and Saturation (config.LEVELS): what their tips add to what each does.
+LEVELS_TIP = ('For SDR video; HDR video is shown as it is. The same value gives the same picture in the '
+              "extension's popup on other sites.")
+LEVEL_TITLES = {'brightness': 'Brightness', 'contrast': 'Contrast', 'saturation': 'Saturation'}
+
+
+def level_row(key, value, off):
+    """A level's slider row (picture_rows): its steps on the sliders' grid (config.LEVELS), and the value in
+    effect where it is off the grid, labelled at the ends and at neutral. Its value says the level and, where the
+    level would change the picture but cannot apply to this video, why (`off`, PictureMixin.levels_off)."""
+    low, high, step, neutral = LEVELS[key]
+    title = LEVEL_TITLES[key]
+    said = level_text(key, value) + (f' · {off}' if off and value != neutral else '')
+    return {'kind': 'slider', 'title': title, 'value': said, 'tip': PICTURE_TIPS[title],
+            'steps': [{'label': level_text(key, v) if v in (low, neutral, high) else '', 'title': level_text(key, v),
+                       'checked': v == value, 'enabled': True, 'tip': '', 'change': {key: v}}
+                      for v in sorted({*range(low, high + 1, step), value})]}
+
+
 # The Post-processing rows' tooltips: the same in every menu and on the YouTube player's
 # Advanced window controls.
 PICTURE_TIPS = {
@@ -1150,6 +1170,10 @@ PICTURE_TIPS = {
     'Your shaders': ('mpv shaders of your own: each runs where you place it (Source, in place of Double, after '
                      'scaling, or on the output), after a check on this GPU. One that cannot run stays off and says why.'),
     'Compare original': 'Shows the original picture with every effect off. Turn it off again to bring them back.',
+    **{title: f'{what} {LEVELS_TIP}' for title, what in (
+        ('Brightness', 'Lifts or lowers the whole picture: each step adds a hundredth of white to every colour.'),
+        ('Contrast', 'Spreads the tones away from mid-grey, or brings them closer: 100 % leaves them as they are.'),
+        ('Saturation', "More or less colour: 0 % is black and white, 100 % the video's own colour."))},
 }
 
 
@@ -1210,6 +1234,8 @@ def picture_rows(p, page, state=None):
         toggle('Noise reduction', 'denoise', page='denoise')
         toggle('Artifact removal', 'artifacts', page='artifacts')
         toggle('Debanding', 'deband', page='deband')
+        # The levels: mpv's own, as the video is decoded to RGB (PictureMixin.send_levels)
+        rows += [level_row(key, state[key], state['levelsOff']) for key in LEVELS]
         toggle('Rescale', 'rescale', page='pipeline')
         section(state['scaling'])
         section(state['tone'])

@@ -41,7 +41,8 @@ MAX_PRESETS = 24            # a storage bound for the menus, not a target
 NAME_LIMIT = 40
 # The Post-processing choices a preset holds: set_picture's keys (local_film.WIDGETS reads them).
 POST_KEYS = ('deinterlace', 'denoise', 'denoiser', 'denoiseTemporal', 'artifacts', 'restorer', 'deband',
-             'debander', 'debandStrength', 'rescale', 'motion', 'sharpen', 'sharpener', 'dither', 'gpuFit')
+             'debander', 'debandStrength', 'brightness', 'contrast', 'saturation', 'rescale', 'motion', 'sharpen',
+             'sharpener', 'dither', 'gpuFit')
 # The stages a preset can lock against Fit to this GPU, in pipeline order (config.PIPELINE), and their names.
 STAGES = ('denoise', 'restore', 'deband', 'chroma', 'double', 'downscale', 'sharpen', 'dither')
 STAGE_NAMES = {'denoise': 'Denoise', 'restore': 'Restore', 'deband': 'Deband', 'chroma': 'Chroma', 'double': 'Double',

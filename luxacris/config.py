@@ -327,6 +327,31 @@ def denoise_mode(label, temporal=False):
 RESTORERS = {"Auto": "auto", "Restore · compressed video": "compressed",
              "Restore · detail-preserving": "detail"}
 DEFAULT_RESTORER = "Auto"
+# Brightness, Contrast and Saturation (docs/local-player-menus.md, Post-processing): one definition for both
+# players and the extension's page (edge-extension/processing/chain.js, its present pass), on the video's SDR
+# signal (gamma-encoded R'G'B', 0..1 of the full range) in the video's own luma weights. Brightness adds
+# brightness/100 of white to every channel; Contrast scales each channel's distance from mid-grey by contrast/100
+# (luma and colour alike); Saturation scales the colour (the difference from the grey of the same luma) by
+# saturation/100. set_picture key -> (lowest, highest, the sliders' step, neutral); whole numbers.
+LEVELS = {"brightness": (-20, 20, 1, 0), "contrast": (50, 150, 5, 100), "saturation": (0, 200, 5, 100)}
+
+
+def levels_properties(brightness, contrast, saturation):
+    """mpv's brightness, contrast and saturation for the levels (LEVELS). libplacebo applies them as it decodes
+    the video to RGB: its contrast scales every channel around black and its brightness adds to each, so contrast
+    around mid-grey is mpv's contrast with half of what it takes from white added as brightness; saturation
+    scales the colour alone. Neutral levels give mpv's own 0, 0, 0."""
+    return {"brightness": brightness + (100 - contrast) / 2, "contrast": contrast - 100,
+            "saturation": saturation - 100}
+
+
+def level_text(key, value):
+    """A level as its row says it: Brightness '0', '+5', '−5'; Contrast and Saturation '100 %'."""
+    if key == "brightness":
+        return f"{value:+d}".replace("-", "\u2212") if value else "0"
+    return f"{value} %"
+
+
 # The text choices as they are saved (QSettings, the presets' data), by set_picture key: each label
 # by its key (the right-hand side of its table), so a label's wording can change without resetting
 # a saved choice. Everything else (switches, numbers) is saved as it is.
@@ -343,8 +368,13 @@ def stored_choice(key, value):
 
 
 def shown_choice(key, value):
-    """The label a saved text choice stands for; a value this build does not offer is returned as it is
-    (its reader says it cannot run and runs the default)."""
+    """The label a saved text choice stands for, a level saved as text (an INI file's) its number; a value this
+    build does not offer is returned as it is (its reader says it cannot run and runs the default)."""
+    if key in LEVELS and isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return value
     table = STORED_CHOICES.get(key)
     if table is None:
         return value
