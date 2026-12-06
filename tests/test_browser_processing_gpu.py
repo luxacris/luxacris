@@ -661,15 +661,17 @@ def pixels(image, step=4):
             for y in range(8, image.height() - 8, step) for x in range(8, image.width() - 8, step)}
 
 
-def test_the_levels_change_the_picture_as_in_the_players(browser, colours, tmp_path):
-    """Brightness, Contrast and Saturation are one definition (config.LEVELS): on the same frame, the page and
-    our mpv with the players' properties (config.levels_properties) change each pixel by the same amount, within
-    the 1 code measured (the RX 9070 XT, Vulkan; repeats 0)."""
+def test_the_levels_give_the_same_picture_on_the_page_and_in_the_players(browser, colours, tmp_path):
+    """Brightness, Contrast and Saturation are one definition (luxacris.levels.apply, the page's as it shipped): on
+    the same frame a site's saved levels give the definition's picture on the page, and the players' shader in our
+    mpv gives the same: each within the rounding of its 8-bit frame of the definition on its own unchanged frame, and
+    the two changes within a code of each other (measured on the RX 9070 XT, Vulkan, Chrome and Edge: the page 0.6,
+    the players 1.2, the changes 1; repeats 0)."""
     from PySide6.QtGui import QImage
-    from luxacris import config, mpv_probe
-    levels = {'brightness': 6, 'contrast': 130, 'saturation': 60}
+    from luxacris import levels, mpv_probe
+    chosen = {'brightness': 6, 'contrast': 130, 'saturation': 60}
     shown = {}
-    for name, site in (('plain', {'on': True}), ('levels', {'on': True, **levels})):
+    for name, site in (('plain', {'on': True}), ('levels', {'on': True, **chosen})):
         with open_page(browser, site, src='/media/colours.mp4') as page:
             wait(page, lambda r: r['video'] and r['video']['running'] == (['levels'] if name == 'levels' else [])
                  and page.evaluate('document.getElementById("v").currentTime') > 0.3)
@@ -678,20 +680,28 @@ def test_the_levels_change_the_picture_as_in_the_players(browser, colours, tmp_p
             shown[f'page {name}'] = pixels(QImage.fromData(page.screenshot({'x': 0, 'y': 0, 'width': W, 'height': H})))
         args = ['--vo=gpu-next', '--gpu-api=vulkan', '--hwdec=no', '--ytdl=no', '--start=0.5', *gf.PLAIN,
                 '--target-trc=bt.1886', '--target-prim=bt.709', '--target-colorspace-hint=no']
+        passes = ()
         if name == 'levels':
-            args += [f'--{key}={value}' for key, value in config.levels_properties(**levels).items()]
+            opts = levels.shader_opts(**chosen)
+            args += ['--glsl-shaders=' + str(levels.shader_file('sdr', tmp_path)),
+                     '--glsl-shader-opts=' + ','.join(f'{key}={value}' for key, value in opts.items())]
+            passes = ('luxacris levels',)
         shot = tmp_path / f'{name}.png'
-        result = mpv_probe.run(gf.mpv_exe(), colours, args, size=(W, H), shot=shot, paused=True, timeout=180)
-        assert shot.exists(), result
+        result = mpv_probe.run(gf.mpv_exe(), colours, args, size=(W, H), shot=shot, passes=passes, paused=True,
+                               timeout=180)
+        assert shot.exists() and result.get('reason') == 'passes', result
         shown[f'mpv {name}'] = pixels(QImage(str(shot)))
-    worst = 0
+    worst = {'page': 0, 'mpv': 0, 'between': 0}
     for at, page_plain in shown['page plain'].items():
-        mpv_plain = shown['mpv plain'][at]
-        assert max(abs(a - b) for a, b in zip(page_plain, mpv_plain)) <= 1, at       # the same frame
+        assert max(abs(a - b) for a, b in zip(page_plain, shown['mpv plain'][at])) <= 1, at      # the same frame
+        for place in ('page', 'mpv'):
+            want = levels.apply([c / 255 for c in shown[f'{place} plain'][at]], **chosen)
+            worst[place] = max(worst[place], *(abs(min(w, 1.0) * 255 - got)
+                                               for w, got in zip(want, shown[f'{place} levels'][at])))
         changes = [[after - before for after, before in zip(shown[f'{place} levels'][at], shown[f'{place} plain'][at])]
                    for place in ('page', 'mpv')]
-        worst = max(worst, *(abs(a - b) for a, b in zip(*changes)))
-    assert worst <= 1, worst
+        worst['between'] = max(worst['between'], *(abs(a - b) for a, b in zip(*changes)))
+    assert worst['page'] <= 1 and worst['mpv'] <= 1.5 and worst['between'] <= 1, worst
 
 
 def test_sharpen_runs_on_this_gpu_on_the_picture_as_shown(browser):

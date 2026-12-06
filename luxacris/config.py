@@ -327,22 +327,9 @@ def denoise_mode(label, temporal=False):
 RESTORERS = {"Auto": "auto", "Restore · compressed video": "compressed",
              "Restore · detail-preserving": "detail"}
 DEFAULT_RESTORER = "Auto"
-# Brightness, Contrast and Saturation (docs/local-player-menus.md, Post-processing): one definition for both
-# players and the extension's page (edge-extension/processing/chain.js, its present pass), on the video's SDR
-# signal (gamma-encoded R'G'B', 0..1 of the full range) in the video's own luma weights. Brightness adds
-# brightness/100 of white to every channel; Contrast scales each channel's distance from mid-grey by contrast/100
-# (luma and colour alike); Saturation scales the colour (the difference from the grey of the same luma) by
-# saturation/100. set_picture key -> (lowest, highest, the sliders' step, neutral); whole numbers.
+# Brightness, Contrast and Saturation (luxacris.levels, their definition and shader): set_picture key ->
+# (lowest, highest, the sliders' step, neutral); whole numbers, as this extension's menu on other sites has them.
 LEVELS = {"brightness": (-20, 20, 1, 0), "contrast": (50, 150, 5, 100), "saturation": (0, 200, 5, 100)}
-
-
-def levels_properties(brightness, contrast, saturation):
-    """mpv's brightness, contrast and saturation for the levels (LEVELS). libplacebo applies them as it decodes
-    the video to RGB: its contrast scales every channel around black and its brightness adds to each, so contrast
-    around mid-grey is mpv's contrast with half of what it takes from white added as brightness; saturation
-    scales the colour alone. Neutral levels give mpv's own 0, 0, 0."""
-    return {"brightness": brightness + (100 - contrast) / 2, "contrast": contrast - 100,
-            "saturation": saturation - 100}
 
 
 def level_text(key, value):
@@ -368,13 +355,8 @@ def stored_choice(key, value):
 
 
 def shown_choice(key, value):
-    """The label a saved text choice stands for, a level saved as text (an INI file's) its number; a value this
-    build does not offer is returned as it is (its reader says it cannot run and runs the default)."""
-    if key in LEVELS and isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            return value
+    """The label a saved text choice stands for; a value this build does not offer is returned as it is
+    (its reader says it cannot run and runs the default)."""
     table = STORED_CHOICES.get(key)
     if table is None:
         return value
@@ -655,6 +637,8 @@ def _executable(name: str) -> str | None:
 #   downscale  Downscale: the picture to the output size wherever it is made smaller
 #   custom_scaled  Your shaders placed After scaling (POSTKERNEL, SCALED): the picture at the
 #              output size
+#   levels     Brightness, Contrast and Saturation (luxacris.levels), CONVERTED: the displayed picture, before
+#              Motion (OUTPUT) and Sharpen
 #   motion     Motion: the displayed picture at the output size, before Dither (and before Sharpen at OUTPUT)
 #   sharpen    Sharpen, OUTPUT: the displayed signal after every scaler (measured:
 #              fewer halos, less shimmer and noise gain than before scaling); at CONVERTED,
@@ -665,7 +649,7 @@ def _executable(name: str) -> str | None:
 #   room       Room (luxacris.room), OUTPUT: the finished picture for the room it is watched in, before Dither
 #   dither     Dither (error diffusion), OUTPUT, always last
 PIPELINE = ("denoise", "restore", "deband", "custom", "chroma", "double", "custom_double", "upscale", "downscale",
-            "custom_scaled", "motion", "sharpen", "custom_output", "room", "dither")
+            "custom_scaled", "levels", "motion", "sharpen", "custom_output", "room", "dither")
 
 
 class ShaderChain(list):
@@ -804,6 +788,14 @@ def with_denoiser(props: dict, shader) -> dict:
     if not shader:
         return props
     return with_stage(props, "denoise", shader)
+
+
+def with_levels(props: dict, shader) -> dict:
+    """Add Brightness, Contrast and Saturation (luxacris.levels) at the "levels" place of PIPELINE: on the
+    displayed picture (CONVERTED), before Sharpen. None adds nothing."""
+    if not shader:
+        return props
+    return with_stage(props, "levels", shader)
 
 
 def with_sharpener(props: dict, shader) -> dict:

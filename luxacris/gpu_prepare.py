@@ -225,9 +225,9 @@ DOWNSCALE_WINDOWS = ((40, 40), (20, 20), (12, 12))
 # The progress bar's weights; the time left is re-estimated from the time so far.
 WEIGHTS = {
     'vulkan': {'picture': 0.6, 'restore': 0.9, 'double': 1.9, 'deband': 1.5, 'denoise': 1.1, 'chroma': 0.6,
-               'sharpen': 0.6, 'dither': 0.6, 'downscale': 0.7, 'upscale': 0.6, 'motion': 0.8},
+               'sharpen': 0.6, 'levels': 0.6, 'dither': 0.6, 'downscale': 0.7, 'upscale': 0.6, 'motion': 0.8},
     'd3d11': {'picture': 0.4, 'restore': 13.4, 'double': 24.7, 'deband': 6.0, 'denoise': 3.5, 'chroma': 0.4,
-              'sharpen': 0.4, 'dither': 0.8, 'downscale': 0.5, 'upscale': 0.4, 'motion': 1.1},
+              'sharpen': 0.4, 'levels': 0.3, 'dither': 0.8, 'downscale': 0.5, 'upscale': 0.4, 'motion': 1.1},
 }
 
 
@@ -255,7 +255,7 @@ def signature(group, cls, source, name):
         return f'deband:{cls.width}x{cls.height}:{cls.bits}:{tuple(cls.sub)}:{cls.preset}:{trc}@{name}'
     if group == 'chroma':
         return f'chroma:{cls.siting}:{cls.bits}:{bool(cls.double)}:{trc}@{name}'
-    if group in ('sharpen', 'dither', 'downscale', 'upscale', 'motion'):
+    if group in ('sharpen', 'levels', 'dither', 'downscale', 'upscale', 'motion'):
         return f'{group}:{name}:{trc}'
     return None
 
@@ -407,6 +407,9 @@ def plan(context):
                         f'-{kind}', f'Sharpen · {KIND_NAMES[kind]}',
                         sw.PluginClass('sharpen', (strength, trc, hdr, stage), bits=BITS[kind]), kind, 'sharpen',
                         screen)
+            # Brightness, Contrast and Saturation (luxacris.levels): off by default, in the background
+            add(f'levels-{trc}-{kind}', f'Brightness and colour · {KIND_NAMES[kind]}',
+                sw.PluginClass('levels', (trc,), bits=BITS[kind]), kind, 'levels', False)
             add(f'motion-{pw}x{ph}-{trc}-{kind}', f'Motion · {KIND_NAMES[kind]}',
                 sw.PluginClass('motion', (pw, ph, trc), 1920, 1080, BITS[kind], (width, height)),
                 kind, 'motion', context.motion and kind in SCREEN_KINDS)

@@ -180,7 +180,7 @@ def test_every_option_kind_and_size_is_planned_once():
         assert len({item.key for item in items}) == len(items)
         assert len({item.job for item in items}) == len(items)
         assert {item.group for item in items} == {'picture', 'restore', 'double', 'deband', 'denoise', 'chroma',
-                                                  'sharpen', 'dither', 'downscale', 'upscale', 'motion'}
+                                                  'sharpen', 'levels', 'dither', 'downscale', 'upscale', 'motion'}
         assert {item.kind for item in items} == set(gpu_prepare.SOURCES)
         assert all(item.weight == gpu_prepare.WEIGHTS[context.api][item.group] for item in items)
 
@@ -399,8 +399,8 @@ def test_an_hdr_desktop_prepares_both_forms_of_hdr10s_output_pass():
         sdr = plan(context)
         assert not any(item.key.endswith('-above-peak') for item in sdr)
         hdr = {item.key: item for item in plan(context._replace(hdr_display=True))}
-        assert len(hdr) == len(sdr) + 3 + sum(1 for item in sdr if item.group == 'sharpen' or
-                                               item.group == 'motion')     # the later stages' PQ output too
+        assert len(hdr) == len(sdr) + 3 + sum(1 for item in sdr if item.group in ('sharpen', 'levels', 'motion'))
+        # the later stages' PQ output too
         for size in ('1080p', '4K', '4K-window'):
             grey, above = hdr[f'picture-hdr10-{size}'], hdr[f'picture-hdr10-{size}-above-peak']
             assert above.job[0] == replace(grey.job[0], variant=shader_warmup.ABOVE_PEAK)

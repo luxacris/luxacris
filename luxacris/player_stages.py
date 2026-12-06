@@ -154,7 +154,7 @@ class StagesMixin:
         deband = "mpv deband" if self.deband_active == "builtin" else "Deband"
         return [name for name, on in (("Deinterlace", deinterlace), ("Denoise", "denoise" in self.active_shaders),
                                       ("Restore", "rca" in self.active_shaders), (deband, self.deband_active is not None),
-                                      (rescale, scales),
+                                      (rescale, scales), ("Brightness and colour", "levels" in self.active_shaders),
                                       ("Motion", self.motion_running),
                                       ("Sharpen", stages["sharpen"].active)) if on]
 

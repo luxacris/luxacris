@@ -303,10 +303,17 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
         if(!delaysInFlight) live.subtitleDelay=response.subtitleDelay;
       }
       if(menu.hidden || revision!==menuRevision) return;
-      show(next);
-      if(name) [...menu.querySelectorAll('button')].find(b=>b.querySelector('.luxacris-name')?.textContent===name)?.focus({preventScroll:true});
-      if(slider) [...menu.querySelectorAll('[data-row]')].find(row=>row.dataset.row===slider)?.querySelector('.luxacris-step-range')?.focus({preventScroll:true});
+      reshow(next,name,slider);
     };
+  }
+  // Show `target`: the page that was open keeps its scroll, and the row (by name) or slider that had the focus
+  // gets it again, whatever brought the change (its own action, or a status that changed what it says).
+  function reshow(target,name,slider) {
+    const scroll=target===page ? menu.scrollTop : null;
+    show(target);
+    if(scroll!==null) menu.scrollTop=scroll;
+    if(name) [...menu.querySelectorAll('button')].find(b=>b.querySelector('.luxacris-name')?.textContent===name)?.focus({preventScroll:true});
+    if(slider) [...menu.querySelectorAll('[data-row]')].find(row=>row.dataset.row===slider)?.querySelector('.luxacris-step-range')?.focus({preventScroll:true});
   }
   function qualityName(state, v) {
     return state?.qualities?.find(q=>q.value===v)?.label || (v==='premium' ? 'Premium' : v ? `${v}p` : 'Auto');
@@ -411,7 +418,14 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       showAt(index);range.dataset.held='';
       Promise.resolve(apply(type,steps[index].change,id)()).finally(()=>{delete range.dataset.held;});
     };
-    range.oninput=()=>{const index=nearest(Number(range.value));if(index!=null) showAt(index);};
+    // A live row (Brightness, Contrast, Saturation) shows each step on the picture while the handle moves
+    // ('preview', nothing saved); the pick saves it, and a handle let go without one takes the preview away.
+    let previewed=null;
+    const preview=index=>{
+      const change=index==null || index===chosen ? {} : steps[index].change, sent=JSON.stringify(change);
+      if(item.live && sent!==(previewed ?? '{}')) {previewed=sent;control('preview',change);}
+    };
+    range.oninput=()=>{const index=nearest(Number(range.value));if(index!=null) {showAt(index);preview(index);}};
     // While the thumb is held the open page is not drawn again (that would drop the drag).
     range.onpointerdown=event=>{
       if(event.button!==undefined && event.button!==0) return;      // only the main button moves or picks
@@ -420,6 +434,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
         delete range.dataset.held;window.removeEventListener('pointerup',up,true);window.removeEventListener('pointercancel',up,true);
         // Released on the step in effect: no change event comes; a row that repicks sends it all the same.
         if(item.repick && event.type==='pointerup' && nearest(Number(range.value))===chosen) {pick(chosen,event);return;}
+        if(event.type==='pointercancel' || nearest(Number(range.value))===chosen) preview(chosen);
         setTimeout(()=>render(),0);     // after the release's own change event: what changed meanwhile shows
       };
       window.addEventListener('pointerup',up,true);window.addEventListener('pointercancel',up,true);
@@ -1009,11 +1024,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       const active=menu.contains(document.activeElement) ? document.activeElement : null;
       const focused=active?.querySelector('.luxacris-name')?.textContent;
       const slider=active?.matches('.luxacris-step-range') ? active.closest('[data-row]')?.dataset.row : null;
-      const scroll=menu.scrollTop;
-      show(page);
-      menu.scrollTop=scroll;
-      if(focused) [...menu.querySelectorAll('button')].find(b=>b.querySelector('.luxacris-name')?.textContent===focused)?.focus({preventScroll:true});
-      if(slider) [...menu.querySelectorAll('[data-row]')].find(row=>row.dataset.row===slider)?.querySelector('.luxacris-step-range')?.focus({preventScroll:true});
+      reshow(page,focused,slider);
     }
     for(const setting of menu.querySelectorAll('[data-setting]'))
       setting.querySelector('.luxacris-value').textContent=value(setting.dataset.setting);

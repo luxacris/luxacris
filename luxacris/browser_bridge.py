@@ -741,6 +741,8 @@ class BrowserBridge(QObject):
                     self.window.toggle_fullscreen()
             elif action == "picture":
                 self.window.set_picture(message["value"])
+            elif action == "preview":
+                self.window.preview_picture(message["value"])
             elif action == "display":
                 self.window.set_display_setup(**message["value"])
             elif action == "preset":

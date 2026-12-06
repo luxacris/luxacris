@@ -7709,3 +7709,49 @@ test('Firefox matches a sound report to this document and media before handing o
     assert.equal(claim.value===null,['event','reply','early','after pause','already audible'].includes(evidence));
   });
 });
+
+// Brightness, Contrast and Saturation: live sliders (picture_rows' 'live'), each step on the picture while dragged.
+test('a live slider shows each step on the picture while dragged and keeps nothing until the pick',async()=>{
+  const p=modelPage(MODEL);await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  await openPost(d);rowNamed(d,'Brightness and colour').click();await settle();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Brightness and colour');
+  const brightness=MODEL.levels.rows.find(r=>r.title==='Brightness');
+  assert.ok(brightness.live);
+  const at=title=>String(brightness.steps.findIndex(s=>s.title===title));
+  const range=()=>rowNamed(d,'Brightness').querySelector('.luxacris-step-range');
+  const previews=()=>p.calls.filter(m=>m.type==='preview').map(m=>JSON.parse(JSON.stringify(m.value)));
+  const move=title=>{range().value=at(title);range().dispatchEvent(new p.w.Event('input',{bubbles:true}));};
+  range().dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
+  move('+5');move('+5');move('0');          // the same step once; back on the step in effect
+  p.w.dispatchEvent(new p.w.Event('pointerup'));await settle();
+  assert.deepEqual(previews(),[{brightness:5},{}]);
+  assert.ok(!p.calls.some(m=>m.type==='picture'),'nothing kept while dragged');
+  // the drag cancelled away from the step in effect: no pick, the preview taken back
+  range().dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
+  move('\u22123');
+  p.w.dispatchEvent(new p.w.Event('pointercancel'));await settle();
+  assert.deepEqual(previews(),[{brightness:5},{},{brightness:-3},{}]);
+  p.dom.window.close();
+});
+
+test('a slider pick keeps the open page where it was scrolled',async()=>{
+  const p=modelPage(MODEL);await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  await openPost(d);rowNamed(d,'Brightness and colour').click();await settle();
+  const menu=d.querySelector('.luxacris-menu');
+  let top=0;Object.defineProperty(menu,'scrollTop',{get:()=>top,set:v=>{top=v;},configurable:true});
+  menu.scrollTop=200;
+  const saturation=MODEL.levels.rows.find(r=>r.title==='Saturation');
+  const range=rowNamed(d,'Saturation').querySelector('.luxacris-step-range');
+  range.dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
+  range.value=String(saturation.steps.findIndex(s=>s.title==='60 %'));
+  range.dispatchEvent(new p.w.Event('input',{bubbles:true}));
+  p.w.dispatchEvent(new p.w.Event('pointerup'));
+  range.dispatchEvent(new p.w.Event('change',{bubbles:true}));
+  await settle();await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{saturation:60});
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Brightness and colour');
+  assert.equal(menu.scrollTop,200,'the page keeps its scroll');
+  p.dom.window.close();
+});

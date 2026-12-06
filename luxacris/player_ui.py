@@ -744,6 +744,9 @@ class TitleValue(QWidget):
 
 # What a row's click does beyond the menu, by the ``opens`` its builder gives (SettingsMenu.row): the
 # row's 'opens' property. The control channel (local_control) never clicks such a row and says this.
+# A row's height in the settings sheet (docs/brand/design-code.md, "The settings sheet"): Post-processing's rows
+# fit a 1536x864 window
+ROW = 44
 OPENS = {'dialog': 'opens a dialog', 'window': 'opens a window', 'explorer': 'opens Explorer',
          'browser': 'opens the web browser', 'download': 'starts a download', 'network': 'reaches the network',
          'address': 'opens a web address'}
@@ -923,7 +926,7 @@ class FoldCue(QWidget):
 
 
 PARENT_PAGES = {'subtitle_more': 'subtitles', 'sub_delay': 'subtitles', 'denoise': 'post', 'deband': 'post',
-                'artifacts': 'post',
+                'artifacts': 'post', 'levels': 'post',
                 'motion': 'post', 'sharpen': 'post', 'dither': 'post', 'deinterlace': 'post',
                 'gpufit': 'post', 'shaders': 'post',
                 **rescale_pipeline.PAGE_PARENTS, **youtube_audio.PARENTS}
@@ -933,7 +936,7 @@ PAGE_TITLES = {'subtitles': 'Subtitles/CC', 'subtitle_more': 'More languages', '
                'denoise': 'Noise reduction', 'artifacts': 'Artifact removal', 'motion': 'Motion',
                'sharpen': 'Sharpening',
                'dither': 'Dithering', 'deinterlace': 'Deinterlacing', 'gpufit': 'Fit to this GPU',
-               'shaders': 'Your shaders',
+               'shaders': 'Your shaders', 'levels': 'Brightness and colour',
                **rescale_pipeline.PAGE_TITLES, **youtube_audio.TITLES}
 DEBANDER_NAMES = {'Auto': 'Auto', 'Deband · compressed video': 'Deband · compressed',
                   'Deband · detail-preserving': 'Deband · detail', 'mpv built-in': 'mpv built-in'}
@@ -946,7 +949,7 @@ RESTORER_NAMES = {'Auto': 'Auto', 'Restore · compressed video': 'Restore · com
 # model) are the Rescale pipeline editor's, behind the switch's chevron (design 11.18). The desktop
 # players' gear menus open its window (pipeline_editor); the browser's in-page menu gets its pages
 # (PIPELINE_PAGES, rescale_pipeline.menu_rows) from the same model.
-PICTURE_PAGES = ('post', 'deinterlace', 'denoise', 'artifacts', 'deband', 'motion', 'sharpen',
+PICTURE_PAGES = ('post', 'deinterlace', 'denoise', 'artifacts', 'deband', 'levels', 'motion', 'sharpen',
                  'dither', 'gpufit', 'shaders')
 PIPELINE_PAGES = rescale_pipeline.PAGES
 
@@ -1109,23 +1112,35 @@ def auto_pick(name, value):
     return value.removeprefix('Auto · ') if name == 'Auto' and isinstance(value, str) and value.startswith('Auto · ') else ''
 
 
-# Brightness, Contrast and Saturation (config.LEVELS): what their tips add to what each does.
-LEVELS_TIP = ('For SDR video; HDR video is shown as it is. The same value gives the same picture in the '
-              "extension's popup on other sites.")
+# Brightness, Contrast and Saturation (luxacris.levels): a row on Post-processing opening their page of three
+# sliders, each step shown on the picture while the handle is dragged.
 LEVEL_TITLES = {'brightness': 'Brightness', 'contrast': 'Contrast', 'saturation': 'Saturation'}
+LEVELS_TIP = ('Brightness, Contrast and Saturation of the picture as it is shown, after scaling, HDR video included. '
+              'On an HDR display they work relative to the SDR white, so raising them can make whites brighter '
+              "than SDR white. This extension's menu on other sites has the same three with the same values; there "
+              'the browser cuts off colours below black and above white first.')
+
+
+def levels_value(values, off):
+    """The Brightness and colour row's value (and the I overlay's line): the levels away from no change by name
+    ('Brightness +5 · Contrast 110 %'), else 'No change'; with `off` (PictureMixin.levels_status), why they do
+    not run."""
+    changed = [f'{LEVEL_TITLES[key]} {level_text(key, value)}' for key, value in values.items()
+               if value != LEVELS[key][3]]
+    return ' · '.join(changed + ([off] if off else [])) if changed else 'No change'
 
 
 def level_row(key, value, off):
-    """A level's slider row (picture_rows): its steps on the sliders' grid (config.LEVELS), and the value in
-    effect where it is off the grid, labelled at the ends and at neutral. Its value says the level and, where the
-    level would change the picture but cannot apply to this video, why (`off`, PictureMixin.levels_off)."""
+    """A level's slider row on their page: its steps (config.LEVELS), labelled at the ends and at no change; its
+    value the level and, where it would change the picture but does not run, why (`off`). 'live': each step
+    shows on the picture while the handle is dragged (PictureMixin.preview_picture); a pick saves it."""
     low, high, step, neutral = LEVELS[key]
     title = LEVEL_TITLES[key]
     said = level_text(key, value) + (f' · {off}' if off and value != neutral else '')
-    return {'kind': 'slider', 'title': title, 'value': said, 'tip': PICTURE_TIPS[title],
+    return {'kind': 'slider', 'title': title, 'value': said, 'tip': PICTURE_TIPS[title], 'live': True,
             'steps': [{'label': level_text(key, v) if v in (low, neutral, high) else '', 'title': level_text(key, v),
                        'checked': v == value, 'enabled': True, 'tip': '', 'change': {key: v}}
-                      for v in sorted({*range(low, high + 1, step), value})]}
+                      for v in range(low, high + 1, step)]}
 
 
 # The Post-processing rows' tooltips: the same in every menu and on the YouTube player's
@@ -1170,10 +1185,11 @@ PICTURE_TIPS = {
     'Your shaders': ('mpv shaders of your own: each runs where you place it (Source, in place of Double, after '
                      'scaling, or on the output), after a check on this GPU. One that cannot run stays off and says why.'),
     'Compare original': 'Shows the original picture with every effect off. Turn it off again to bring them back.',
-    **{title: f'{what} {LEVELS_TIP}' for title, what in (
-        ('Brightness', 'Lifts or lowers the whole picture: each step adds a hundredth of white to every colour.'),
-        ('Contrast', 'Spreads the tones away from mid-grey, or brings them closer: 100 % leaves them as they are.'),
-        ('Saturation', "More or less colour: 0 % is black and white, 100 % the video's own colour."))},
+    'Brightness and colour': LEVELS_TIP,
+    'Brightness': 'Lifts or lowers the whole picture: each step adds a hundredth of white.',
+    'Contrast': ('Spreads the tones away from mid-grey, or brings them closer, and leaves the colours as they are: '
+                 '100 % changes nothing.'),
+    'Saturation': "Less or more colour: 0 % is black and white, 100 % the video's own colour.",
 }
 
 
@@ -1234,11 +1250,11 @@ def picture_rows(p, page, state=None):
         toggle('Noise reduction', 'denoise', page='denoise')
         toggle('Artifact removal', 'artifacts', page='artifacts')
         toggle('Debanding', 'deband', page='deband')
-        # The levels: mpv's own, as the video is decoded to RGB (PictureMixin.send_levels)
-        rows += [level_row(key, state[key], state['levelsOff']) for key in LEVELS]
         toggle('Rescale', 'rescale', page='pipeline')
         section(state['scaling'])
         section(state['tone'])
+        # Brightness, Contrast and Saturation on the picture as shown (after scaling and tone mapping): their page
+        link('Brightness and colour', levels_value({key: state[key] for key in LEVELS}, state['levelsOff']), 'levels')
         # Motion's switch is its Off; turned on, it puts back the mode kept while off (motionMode). Following Auto it
         # shows the level Auto gives (off with nothing playing), and either way it chooses in Auto's place.
         motion_on = state['motionOn']
@@ -1327,6 +1343,8 @@ def picture_rows(p, page, state=None):
             choice(name, state['sharpener'] == name, {'sharpen': True, 'sharpener': name},
                    auto_pick(name, values['sharpen']))
         section(state['sharpenStatus'] if state['sharpen'] else kept_line(state['sharpener']))
+    elif page == 'levels':
+        rows += [level_row(key, state[key], state['levelsOff']) for key in LEVELS]
     elif page == 'dither':
         for name in DITHERS:
             choice(name, state['dither'] == name, {'dither': name}, auto_pick(name, values['dither']), stay=True)
@@ -1560,7 +1578,7 @@ class SettingsMenu(QWidget):
         px = self.px
         button = MenuRow()
         button.setProperty('opens', OPENS[opens] if opens else '')
-        button.setFixedHeight(px(48))
+        button.setFixedHeight(px(ROW))
         button.setAccessibleName(f'{title} {value}'.strip())
         button.setProperty('title', title)   # refresh_picture() refocuses the row by it
         # Mouse clicks must not leave a focus highlight that looks like hover;
@@ -1623,7 +1641,7 @@ class SettingsMenu(QWidget):
         # A plain QWidget otherwise takes the application's dark window background.
         line.setStyleSheet('background: transparent;')
         px = self.px
-        line.setFixedHeight(px(48))
+        line.setFixedHeight(px(ROW))
         layout = QHBoxLayout(line)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -1640,7 +1658,7 @@ class SettingsMenu(QWidget):
         layout.addWidget(button, 1)
         if advanced:
             more = SheetButton()
-            more.setFixedSize(px(48), px(48))
+            more.setFixedSize(px(ROW), px(ROW))
             more.setIcon(icon('chevron-right'))
             if self.k != 1:
                 more.setIconSize(QSize(px(16), px(16)))
@@ -1652,7 +1670,7 @@ class SettingsMenu(QWidget):
             layout.addWidget(more)
             button.setProperty('advanced', more)
         else:
-            layout.addSpacing(px(48))
+            layout.addSpacing(px(ROW))
         if pinned:
             self.footer_rows.addWidget(line)
             self.footer.show()
@@ -1707,6 +1725,8 @@ class SettingsMenu(QWidget):
                              glyph=icon(glyph) if glyph else None, repick=bool(item.get('repick')))
         control.shown.setFont(time_font(self.px(T.TYPE_BODY[0])))
         control.picked.connect(pick)
+        if item.get('live'):        # each step on the picture while the handle is dragged; the pick saves it
+            control.previewed.connect(lambda step: self.player.preview_picture(step['change'] if step else {}))
         self.add_to_page(control)
         control.show()
         return control

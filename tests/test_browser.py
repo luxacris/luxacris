@@ -114,6 +114,16 @@ def bridge(tmp_path, monkeypatch):
     app.processEvents()
 
 
+def test_a_level_and_its_drag_reach_the_player_from_the_page(bridge):
+    """The in-page menu's pick saves a level; a step while its slider is dragged only shows on the picture."""
+    w = bridge.window
+    w.loaded = True
+    reply = bridge.handle({'action': 'preview', 'video': 'aqz-KE-bpKQ', 'value': {'contrast': 135}})
+    assert reply['ok'] and w.level_values()['contrast'] == 135 and w.contrast.value() == 100
+    reply = bridge.handle({'action': 'picture', 'video': 'aqz-KE-bpKQ', 'value': {'contrast': 135}})
+    assert reply['ok'] and w.contrast.value() == 135 and w.presets.changed() == {'post': {'contrast': 135}}
+
+
 def test_no_subtitles_is_said_only_of_a_loaded_video(bridge):
     """The window's Subtitles/CC page (the gear menu) says "No subtitles for this video" once a video
     without subtitles has loaded and its tracks are read, as a line that cannot be picked; while a

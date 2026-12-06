@@ -175,8 +175,8 @@ def test_both_players_have_the_same_post_processing_rows(tmp_path, monkeypatch):
         for page in PICTURE_PAGES:
             assert expected(picture_rows(youtube, page))[0] == expected(picture_rows(local, page))[0], page
         post = expected(picture_rows(youtube, 'post'))[0]
-        assert post == ['Preset', 'Deinterlacing', 'Noise reduction', 'Artifact removal', 'Debanding', 'Brightness',
-                        'Contrast', 'Saturation', 'Rescale', 'Motion',
+        assert post == ['Preset', 'Deinterlacing', 'Noise reduction', 'Artifact removal', 'Debanding', 'Rescale',
+                        'Brightness and colour', 'Motion',
                         'Sharpening', 'Dithering', 'Fit to this GPU', 'Your shaders',
                         'Compare original']
     finally:

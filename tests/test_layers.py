@@ -43,7 +43,7 @@ PACKAGE = ROOT / 'luxacris'
 LAYERS = {
     # The shader generators and what they share; no Qt, no mpv, no torch.
     'shaders': {'__init__', 'atomic_file', 'chroma', 'denoise', 'dither', 'doubler', 'gpu_context', 'hook_gate', 'motion',
-                'downscale', 'pixel_formats', 'plugin_shaders', 'pmp_deband', 'rca', 'room', 'shader_forms',
+                'downscale', 'levels', 'pixel_formats', 'plugin_shaders', 'pmp_deband', 'rca', 'room', 'shader_forms',
                 'shader_names', 'shader_write', 'sharpen', 'upscale'},
     # What both players and the tools share, without Qt: the display, the GPU, the picture's status,
     # Fit to this GPU, presets, user shaders' rules, media facts.

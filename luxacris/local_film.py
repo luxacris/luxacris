@@ -370,7 +370,11 @@ class FilmChoicesFeature(Feature):
                     parts.append(PIPELINE_NAMES.get(key, NAMES['pipeline'])
                                  + ('' if key == 'bands' else f': {_label(part, key, value)}{default}'))
                     continue
-                parts.append(f'{NAMES[key]}: {_label(part, key, value)}' + (default if defaults else ''))
+                # a level that does not run says why, as its row does
+                off = (self.window.levels_status if part == 'post' and key in config.LEVELS
+                       and value != config.LEVELS[key][3] and self.window.levels_status else '')
+                parts.append(f'{NAMES[key]}: {_label(part, key, value)}' + (f' · {off}' if off else '')
+                             + (default if defaults else ''))
         return '; '.join(dict.fromkeys(parts))
 
     def short_value(self):

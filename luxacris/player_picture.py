@@ -11,9 +11,9 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog
 from . import matrix_cores, preset_player, rescale_pipeline, settings_check, shader_warmup, shader_write
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DENOISERS, DEINTERLACERS, DOUBLER_MAX,
                      GPU_FIT, LEVELS, MOTION_CHOICES, MOTION_LEVELS, PLAIN_SCALER, RESCALE_SCALER, RESTORERS, SCALERS,
-                     SHARPENERS, levels_properties, picture_properties, read_rescale_policy, rescale_policy,
-                     said_value, stored_choice, with_chroma, with_debander, with_denoiser, with_doubler,
-                     with_downscaler, with_motion, with_restorer, with_upscaler, with_sharpener)
+                     SHARPENERS, picture_properties, read_rescale_policy, rescale_policy, said_value, stored_choice,
+                     with_chroma, with_debander, with_denoiser, with_doubler, with_downscaler, with_levels,
+                     with_motion, with_restorer, with_upscaler, with_sharpener)
 from .player_ui import PICTURE_TIPS
 from .player_motion import reads_output_ahead
 from .player_passes import STAGE_KINDS
@@ -25,12 +25,6 @@ WARM_FAILURES = {shader_warmup.TIMED_OUT: "timed out", shader_warmup.NO_MPV: "it
                  shader_warmup.NO_PASSES: "the shader names none of its passes",
                  shader_warmup.NO_OUTPUT: "its video output could not start",
                  shader_warmup.NOT_PLAYED: "its mpv played nothing"}
-
-
-# Brightness, Contrast and Saturation at neutral, as mpv's properties: what a new mpv has (--no-config) and what
-# HDR video and Compare original get (send_levels)
-NEUTRAL_LEVELS = {key: neutral for key, (*_, neutral) in LEVELS.items()}
-MPV_LEVELS = levels_properties(**NEUTRAL_LEVELS)
 
 
 def listed(names):
@@ -50,7 +44,13 @@ class PictureMixin:
         self._chain_kinds = {}           # each of our applied files (normcase) -> its kind
         self.active_shaders = set()      # our shaders in mpv's glsl-shaders (STAGE_KINDS values)
         self._sent_deinterlace = None    # the deinterlace value mpv has (set only on a change)
-        self._levels_sent = MPV_LEVELS   # mpv's brightness, contrast and saturation (send_levels)
+        self._levels_preview = {}        # a level slider's step while it is dragged (preview_picture)
+        self.levels_status = ""          # why Brightness, Contrast and Saturation do not run ('' where they do)
+        self.levels_failed = False       # their shader failed on this GPU (for this file)
+        # glsl-shader-opts, one property for every shader's options: each owner's (Motion's, the levels'), and the
+        # whole last sent (_send_shader_opts; None: a new mpv has none of ours)
+        self._shader_opts = {}
+        self._shader_opts_sent = None
 
     def deband_fine(self, level):
         """Use the stored fine pair only for the strength it belongs to."""
@@ -239,7 +239,7 @@ class PictureMixin:
                 "motionStatus": self.motion_status, "motionMenu": self.motion_menu(),
                 "dither": self.dither.currentText(), "ditherStatus": self.dither_status,
                 # Brightness, Contrast and Saturation, and why they do not apply to this video ('' where they do)
-                **{key: getattr(self, key).value() for key in LEVELS}, "levelsOff": self.levels_off(),
+                **{key: getattr(self, key).value() for key in LEVELS}, "levelsOff": self.levels_status,
                 # Fit to this GPU (design 11.20): the choice, and what it did for this video.
                 "gpuFit": self.gpu_fit.currentText(), "gpuFits": list(GPU_FIT), "gpuFitStatus": self.gpu_fit_line(),
                 "compare": self.compare.isChecked(),
@@ -293,6 +293,8 @@ class PictureMixin:
         Compare, so the result is visible (``end_compare``; not when the Local Player puts a
         video's own choices in place, local_film)."""
         pipeline = set()
+        if changes.keys() & LEVELS.keys():
+            self._levels_preview = {}       # a pick ends the drag's preview
         self._picture_batch = True
         try:
             if end_compare:
@@ -500,6 +502,8 @@ class PictureMixin:
         self.sharpen_restored = (restore is not None, bool(self._tier_wants.get("restore")))
         sharpen, self.sharpen_strength, self.sharpen_status = self._sharpen_setting(bypass)
         props = with_sharpener(props, sharpen)
+        levels_shader, self.levels_status = self._levels_setting(bypass)
+        props = with_levels(props, levels_shader)
         self._denoise_wait = False
         denoise = None if bypass else self._denoise_shader()
         props = with_denoiser(props, denoise)
@@ -552,9 +556,9 @@ class PictureMixin:
         self._tier_applied = None if bypass else (chain, props)
         self._chain_known(chain)
         self._track_cost(chain.paths_of("double"))
+        self._send_levels_opts()        # before the shader list, so the levels' first frame has them
         for key, value in props.items():
             self.backend.set(key, value)
-        self.send_levels()
         self._send_film()       # film in 3:2 pulldown: its filter with deinterlace=no, or out of mpv's chain
         if self._tier_note_budget is not None:
             budget, self._tier_note_budget = self._tier_note_budget, None
@@ -598,24 +602,35 @@ class PictureMixin:
         if self.display.source_kind is not None:
             self.display.source_changed()
 
-    def levels_off(self):
-        """Why Brightness, Contrast and Saturation do not apply to the video now ('' where they do, and with nothing
-        playing): they are defined on SDR video's signal (config.LEVELS), where HDR video's holds PQ or HLG codes."""
-        return "SDR video only" if self.display.kind() == "hdr" else ""
+    def level_values(self):
+        """Brightness, Contrast and Saturation in effect: the chosen ones, a dragged slider's step over them."""
+        return {key: self._levels_preview.get(key, getattr(self, key).value()) for key in LEVELS}
 
-    def send_levels(self):
-        """Brightness, Contrast and Saturation to mpv, whose own apply them as the video is decoded to RGB
-        (config.levels_properties): the chosen levels for SDR video, neutral for HDR video, before the video's kind
-        is known and while Compare shows the original. Apart from the picture properties: they cost nothing, so
-        they are no part of Fit to this GPU's cache key and start no new readings. Sent at each re-apply and when
-        the video's kind changes (DisplayIntegration.apply); only what mpv does not have."""
-        runs = self.display.kind() == "sdr" and not self.compare.isChecked()
-        wanted = (levels_properties(**{key: getattr(self, key).value() for key in LEVELS}) if runs
-                  else MPV_LEVELS)
-        for key, value in wanted.items():
-            if self._levels_sent[key] != value:
-                self.backend.set(key, value)
-        self._levels_sent = wanted
+    def levels_changed(self):
+        """Whether a level in effect is away from no change (only then their shader runs)."""
+        return any(value != LEVELS[key][3] for key, value in self.level_values().items())
+
+    def preview_picture(self, changes):
+        """A level slider's step while its handle is dragged (both players' menus, the in-page menu's 'preview'):
+        the picture shows it at once and nothing is saved; {} ends it (the handle let go on the step in effect), as
+        a pick does (set_picture, which saves it)."""
+        preview = {key: value for key, value in changes.items() if key in LEVELS}
+        if preview == self._levels_preview:
+            return
+        self._levels_preview = preview
+        if (self._levels_setting(self.compare.isChecked())[0] is None) == ("levels" in self.active_shaders):
+            self.apply_picture()        # their shader comes or goes
+        else:
+            self._send_levels_opts()
+
+    def _send_shader_opts(self, owner, opts):
+        """glsl-shader-opts holds every shader's options: `owner`'s ('motion', 'levels') are kept with the
+        others', and all of them are sent when they changed."""
+        self._shader_opts[owner] = opts
+        merged = {key: value for part in self._shader_opts.values() for key, value in part.items()}
+        if merged != self._shader_opts_sent and (merged or self._shader_opts_sent):
+            self._shader_opts_sent = merged
+            self.backend.set("glsl-shader-opts", merged)
 
     def preparing(self):
         """The plugins that wait while their GPU programs are compiled in the background (one

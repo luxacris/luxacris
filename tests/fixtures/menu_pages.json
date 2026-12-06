@@ -49,10 +49,246 @@
     "tip": "Deband smooths banding in gradients such as skies and dark walls. Auto picks a preset, or none, from the source's quality. Where the Deband shader cannot run (4:4:4, RGB, or a Dolby Vision full enhancement layer added or not identified) debanding is off; no other debander is substituted."
    },
    {
+    "kind": "toggle",
+    "title": "Rescale",
+    "checked": true,
+    "change": {
+     "rescale": false
+    },
+    "page": "pipeline",
+    "tip": "Scales the picture to the window. By default: shown smaller, Downscale; enlarged up to 1.6×, Upscale; enlarged more, Double to twice the size, then Downscale to the window up to 2× or Upscale beyond. Where this GPU is too slow for Double, Fit to this GPU puts Upscale in its place and the row says so. Double does not run where a Dolby Vision full enhancement layer is added or could not be identified. Off scales plainly, as Compare original shows it. The arrow opens the Rescale pipeline: where Double starts, the scaler below and from 1×, the chroma upscaler and the Double model."
+   },
+   {
+    "kind": "link",
+    "title": "Brightness and colour",
+    "value": "No change",
+    "page": "levels",
+    "tip": "Brightness, Contrast and Saturation of the picture as it is shown, after scaling, HDR video included. On an HDR display they work relative to the SDR white, so raising them can make whites brighter than SDR white. This extension's menu on other sites has the same three with the same values; there the browser cuts off colours below black and above white first."
+   },
+   {
+    "kind": "toggle",
+    "title": "Motion",
+    "value": "Smooth · 60 fps (120 fps too slow on this GPU)",
+    "checked": true,
+    "change": {
+     "motion": "Off"
+    },
+    "page": "motion",
+    "tip": "Motion makes movement smoother when the display is faster than the video. Remove judder shows every frame for the same time (24 fps on a 60 Hz display) and keeps the film look; Partial makes motion smoother part of the way; Smooth makes it fully smooth. Scene cuts stay cuts. Sound and subtitles follow one frame later. Auto by default."
+   },
+   {
+    "kind": "toggle",
+    "title": "Sharpening",
+    "value": "Auto · off",
+    "checked": true,
+    "change": {
+     "sharpen": false
+    },
+    "page": "sharpen",
+    "tip": "Sharpen crisps edges and detail at the screen's resolution without halos, leaving flat areas, grain and compression noise alone. Auto sharpens streams, and a local file where it measured that Sharpen helps its kind of source (compressed, or a high-quality SDR one enlarged about 2×). PQ video (HDR10, Dolby Vision) on an HDR output gets a lighter amount of its own (HDR amount)."
+   },
+   {
+    "kind": "link",
+    "title": "Dithering",
+    "value": "Auto · …",
+    "page": "dither",
+    "tip": "How the picture is reduced to the display's bit depth. Auto: error diffusion (the Dither shader) for video up to 30 fps on 8-bit output, and on 10-bit output where mpv's output stages are 32-bit float, up to 60 pictures a second; otherwise temporal blue noise."
+   },
+   {
+    "kind": "link",
+    "title": "Fit to this GPU",
+    "value": "Auto",
+    "page": "gpufit",
+    "tip": "Auto steps down only when frames would drop on this GPU, giving up the least that is enough: first blue noise in place of error diffusion at 10 bits, then Spline36 in place of Chroma, Denoise without Temporal, Restore luma only, Restore off, Double Movie in place of Double Max, Double Stream in place of Double Movie, Upscale in place of Double, Mitchell in place of Downscale, and last Sharpen off and mpv built-in in place of Deband. Each step is shown in its row and in the I overlay, and remembered for this GPU and driver, and on battery or energy saver for that power source. Keep my choices never steps down; frames may then drop, and this row says so."
+   },
+   {
+    "kind": "link",
+    "title": "Your shaders",
+    "value": "None",
+    "page": "shaders",
+    "tip": "mpv shaders of your own: each runs where you place it (Source, in place of Double, after scaling, or on the output), after a check on this GPU. One that cannot run stays off and says why."
+   },
+   {
+    "kind": "compare",
+    "title": "Compare original",
+    "value": "B",
+    "tip": "Shows the original picture with every effect off. Turn it off again to bring them back."
+   }
+  ]
+ },
+ "deinterlace": {
+  "title": "Deinterlacing",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "checked": true,
+    "change": {
+     "deinterlace": "Auto"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Off",
+    "change": {
+     "deinterlace": "Off"
+    }
+   }
+  ]
+ },
+ "denoise": {
+  "title": "Noise reduction",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Denoise · keeps grain",
+    "checked": true,
+    "change": {
+     "denoise": true,
+     "denoiser": "Denoise · keeps grain"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Denoise · removes grain",
+    "change": {
+     "denoise": true,
+     "denoiser": "Denoise · removes grain"
+    }
+   },
+   {
+    "kind": "toggle",
+    "title": "Temporal",
+    "change": {
+     "denoiseTemporal": true
+    },
+    "tip": "Temporal makes the picture steadier and a little cleaner at either level, moving areas and scene cuts included. It adds no delay. It does not run with a Dolby Vision full enhancement layer, nor on a GPU with too little video memory for it."
+   },
+   {
+    "kind": "section",
+    "text": "Off: nothing runs. Turned on, it uses Denoise · keeps grain."
+   }
+  ]
+ },
+ "artifacts": {
+  "title": "Artifact removal",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "checked": true,
+    "change": {
+     "artifacts": true,
+     "restorer": "Auto"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Restore · compressed video",
+    "change": {
+     "artifacts": true,
+     "restorer": "Restore · compressed video"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Restore · detail-preserving",
+    "change": {
+     "artifacts": true,
+     "restorer": "Restore · detail-preserving"
+    }
+   },
+   {
+    "kind": "section",
+    "text": "Artifact removal off · no video"
+   }
+  ]
+ },
+ "deband": {
+  "title": "Debanding",
+  "parent": "post",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "change": {
+     "deband": true,
+     "debander": "Auto"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Deband · compressed video",
+    "change": {
+     "deband": true,
+     "debander": "Deband · compressed video"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Deband · detail-preserving",
+    "change": {
+     "deband": true,
+     "debander": "Deband · detail-preserving"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "mpv built-in",
+    "checked": true,
+    "change": {
+     "deband": true,
+     "debander": "mpv built-in"
+    }
+   },
+   {
+    "kind": "section",
+    "text": "mpv strength"
+   },
+   {
+    "kind": "choice",
+    "title": "Mild",
+    "change": {
+     "deband": true,
+     "debandStrength": "Mild"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Balanced",
+    "checked": true,
+    "change": {
+     "deband": true,
+     "debandStrength": "Balanced"
+    }
+   },
+   {
+    "kind": "choice",
+    "title": "Strong",
+    "change": {
+     "deband": true,
+     "debandStrength": "Strong"
+    }
+   },
+   {
+    "kind": "section",
+    "text": "mpv deband"
+   }
+  ]
+ },
+ "levels": {
+  "title": "Brightness and colour",
+  "parent": "post",
+  "rows": [
+   {
     "kind": "slider",
     "title": "Brightness",
     "value": "0",
-    "tip": "Lifts or lowers the whole picture: each step adds a hundredth of white to every colour. For SDR video; HDR video is shown as it is. The same value gives the same picture in the extension's popup on other sites.",
+    "tip": "Lifts or lowers the whole picture: each step adds a hundredth of white.",
+    "live": true,
     "steps": [
      {
       "label": "−20",
@@ -470,7 +706,8 @@
     "kind": "slider",
     "title": "Contrast",
     "value": "100 %",
-    "tip": "Spreads the tones away from mid-grey, or brings them closer: 100 % leaves them as they are. For SDR video; HDR video is shown as it is. The same value gives the same picture in the extension's popup on other sites.",
+    "tip": "Spreads the tones away from mid-grey, or brings them closer, and leaves the colours as they are: 100 % changes nothing.",
+    "live": true,
     "steps": [
      {
       "label": "50 %",
@@ -688,7 +925,8 @@
     "kind": "slider",
     "title": "Saturation",
     "value": "100 %",
-    "tip": "More or less colour: 0 % is black and white, 100 % the video's own colour. For SDR video; HDR video is shown as it is. The same value gives the same picture in the extension's popup on other sites.",
+    "tip": "Less or more colour: 0 % is black and white, 100 % the video's own colour.",
+    "live": true,
     "steps": [
      {
       "label": "0 %",
@@ -1101,228 +1339,6 @@
       }
      }
     ]
-   },
-   {
-    "kind": "toggle",
-    "title": "Rescale",
-    "checked": true,
-    "change": {
-     "rescale": false
-    },
-    "page": "pipeline",
-    "tip": "Scales the picture to the window. By default: shown smaller, Downscale; enlarged up to 1.6×, Upscale; enlarged more, Double to twice the size, then Downscale to the window up to 2× or Upscale beyond. Where this GPU is too slow for Double, Fit to this GPU puts Upscale in its place and the row says so. Double does not run where a Dolby Vision full enhancement layer is added or could not be identified. Off scales plainly, as Compare original shows it. The arrow opens the Rescale pipeline: where Double starts, the scaler below and from 1×, the chroma upscaler and the Double model."
-   },
-   {
-    "kind": "toggle",
-    "title": "Motion",
-    "value": "Smooth · 60 fps (120 fps too slow on this GPU)",
-    "checked": true,
-    "change": {
-     "motion": "Off"
-    },
-    "page": "motion",
-    "tip": "Motion makes movement smoother when the display is faster than the video. Remove judder shows every frame for the same time (24 fps on a 60 Hz display) and keeps the film look; Partial makes motion smoother part of the way; Smooth makes it fully smooth. Scene cuts stay cuts. Sound and subtitles follow one frame later. Auto by default."
-   },
-   {
-    "kind": "toggle",
-    "title": "Sharpening",
-    "value": "Auto · off",
-    "checked": true,
-    "change": {
-     "sharpen": false
-    },
-    "page": "sharpen",
-    "tip": "Sharpen crisps edges and detail at the screen's resolution without halos, leaving flat areas, grain and compression noise alone. Auto sharpens streams, and a local file where it measured that Sharpen helps its kind of source (compressed, or a high-quality SDR one enlarged about 2×). PQ video (HDR10, Dolby Vision) on an HDR output gets a lighter amount of its own (HDR amount)."
-   },
-   {
-    "kind": "link",
-    "title": "Dithering",
-    "value": "Auto · …",
-    "page": "dither",
-    "tip": "How the picture is reduced to the display's bit depth. Auto: error diffusion (the Dither shader) for video up to 30 fps on 8-bit output, and on 10-bit output where mpv's output stages are 32-bit float, up to 60 pictures a second; otherwise temporal blue noise."
-   },
-   {
-    "kind": "link",
-    "title": "Fit to this GPU",
-    "value": "Auto",
-    "page": "gpufit",
-    "tip": "Auto steps down only when frames would drop on this GPU, giving up the least that is enough: first blue noise in place of error diffusion at 10 bits, then Spline36 in place of Chroma, Denoise without Temporal, Restore luma only, Restore off, Double Movie in place of Double Max, Double Stream in place of Double Movie, Upscale in place of Double, Mitchell in place of Downscale, and last Sharpen off and mpv built-in in place of Deband. Each step is shown in its row and in the I overlay, and remembered for this GPU and driver, and on battery or energy saver for that power source. Keep my choices never steps down; frames may then drop, and this row says so."
-   },
-   {
-    "kind": "link",
-    "title": "Your shaders",
-    "value": "None",
-    "page": "shaders",
-    "tip": "mpv shaders of your own: each runs where you place it (Source, in place of Double, after scaling, or on the output), after a check on this GPU. One that cannot run stays off and says why."
-   },
-   {
-    "kind": "compare",
-    "title": "Compare original",
-    "value": "B",
-    "tip": "Shows the original picture with every effect off. Turn it off again to bring them back."
-   }
-  ]
- },
- "deinterlace": {
-  "title": "Deinterlacing",
-  "parent": "post",
-  "rows": [
-   {
-    "kind": "choice",
-    "title": "Auto",
-    "checked": true,
-    "change": {
-     "deinterlace": "Auto"
-    }
-   },
-   {
-    "kind": "choice",
-    "title": "Off",
-    "change": {
-     "deinterlace": "Off"
-    }
-   }
-  ]
- },
- "denoise": {
-  "title": "Noise reduction",
-  "parent": "post",
-  "rows": [
-   {
-    "kind": "choice",
-    "title": "Denoise · keeps grain",
-    "checked": true,
-    "change": {
-     "denoise": true,
-     "denoiser": "Denoise · keeps grain"
-    }
-   },
-   {
-    "kind": "choice",
-    "title": "Denoise · removes grain",
-    "change": {
-     "denoise": true,
-     "denoiser": "Denoise · removes grain"
-    }
-   },
-   {
-    "kind": "toggle",
-    "title": "Temporal",
-    "change": {
-     "denoiseTemporal": true
-    },
-    "tip": "Temporal makes the picture steadier and a little cleaner at either level, moving areas and scene cuts included. It adds no delay. It does not run with a Dolby Vision full enhancement layer, nor on a GPU with too little video memory for it."
-   },
-   {
-    "kind": "section",
-    "text": "Off: nothing runs. Turned on, it uses Denoise · keeps grain."
-   }
-  ]
- },
- "artifacts": {
-  "title": "Artifact removal",
-  "parent": "post",
-  "rows": [
-   {
-    "kind": "choice",
-    "title": "Auto",
-    "checked": true,
-    "change": {
-     "artifacts": true,
-     "restorer": "Auto"
-    }
-   },
-   {
-    "kind": "choice",
-    "title": "Restore · compressed video",
-    "change": {
-     "artifacts": true,
-     "restorer": "Restore · compressed video"
-    }
-   },
-   {
-    "kind": "choice",
-    "title": "Restore · detail-preserving",
-    "change": {
-     "artifacts": true,
-     "restorer": "Restore · detail-preserving"
-    }
-   },
-   {
-    "kind": "section",
-    "text": "Artifact removal off · no video"
-   }
-  ]
- },
- "deband": {
-  "title": "Debanding",
-  "parent": "post",
-  "rows": [
-   {
-    "kind": "choice",
-    "title": "Auto",
-    "change": {
-     "deband": true,
-     "debander": "Auto"
-    }
-   },
-   {
-    "kind": "choice",
-    "title": "Deband · compressed video",
-    "change": {
-     "deband": true,
-     "debander": "Deband · compressed video"
-    }
-   },
-   {
-    "kind": "choice",
-    "title": "Deband · detail-preserving",
-    "change": {
-     "deband": true,
-     "debander": "Deband · detail-preserving"
-    }
-   },
-   {
-    "kind": "choice",
-    "title": "mpv built-in",
-    "checked": true,
-    "change": {
-     "deband": true,
-     "debander": "mpv built-in"
-    }
-   },
-   {
-    "kind": "section",
-    "text": "mpv strength"
-   },
-   {
-    "kind": "choice",
-    "title": "Mild",
-    "change": {
-     "deband": true,
-     "debandStrength": "Mild"
-    }
-   },
-   {
-    "kind": "choice",
-    "title": "Balanced",
-    "checked": true,
-    "change": {
-     "deband": true,
-     "debandStrength": "Balanced"
-    }
-   },
-   {
-    "kind": "choice",
-    "title": "Strong",
-    "change": {
-     "deband": true,
-     "debandStrength": "Strong"
-    }
-   },
-   {
-    "kind": "section",
-    "text": "mpv deband"
    }
   ]
  },

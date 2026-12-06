@@ -417,6 +417,7 @@ class EventsMixin:
             elif prop in SDR_PROPERTIES or prop in ICC_PROPERTIES or prop in OVERLAY_PROPERTIES:
                 if self.display.readback.get(prop) != data:
                     self.display.readback[prop] = data
+                    self._send_levels_opts()        # on a PQ output the levels follow the SDR white
                     self.display_changed()
             elif prop == "osd-dimensions":
                 self.osd_dimensions = data

@@ -576,11 +576,11 @@ def test_a_title_or_value_on_two_lines_is_split_evenly():
 def test_compare_follows_the_last_row_on_a_page_that_fits(kind, tmp_path, monkeypatch):
     """In a window (scale 1) where the Post-processing page fits, Compare original comes right after
     the last row, not at the sheet's bottom edge. (The YouTube player's Advanced… row is on its main page,
-    so the page with the Preset row and the three level sliders fits 1920×1200.)"""
+    so the page with the Preset row fits 1536×864, Brightness and colour's row too: rows are 44 px.)"""
     from luxacris.player_ui import MenuRow
     window = make_window(kind, tmp_path, monkeypatch)
     try:
-        place(window, 1920, 1200)
+        place(window, 1536, 864)
         menu = window.settings_menu
         menu.show()
         menu.open_block('post') if kind == 'local' else menu.options('post')

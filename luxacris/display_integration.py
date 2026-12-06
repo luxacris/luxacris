@@ -279,7 +279,6 @@ class DisplayIntegration:
         for key, value in changed.items():
             backend.set(key, value)
         self.sent, self.sent_white, self.sent_kind = props, white, kind
-        self.window.send_levels()           # Brightness, Contrast and Saturation follow the kind (SDR video only)
         if "hdr-scene-ahead" in changed:
             # mpv starts or stops measuring ahead (also where the display took over the tone mapping or gave it
             # back): what it said before no longer holds

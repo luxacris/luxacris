@@ -77,6 +77,15 @@ def window_values(window):
     return ps.values_of(picture_values(window), config.rescale_data(window.rescale_policy))
 
 
+def _number(value):
+    """A number-kind field as saved: an INI file keeps it as text; text that is no whole number stays as it is
+    (read_values says it is not offered)."""
+    try:
+        return int(value) if isinstance(value, str) else value
+    except ValueError:
+        return value
+
+
 def _shown(key, value):
     if isinstance(value, bool):
         return 'On' if value else 'Off'
@@ -240,6 +249,7 @@ class Presets:
             name = settings_check.working_key(pid, settings_check.POST_SETTING_NAMES.get(key, key))
             if self.settings.contains(name):
                 post[key] = (self.settings.value(name, False, bool) if kind == 'check'
+                             else _number(self.settings.value(name)) if kind == 'number'
                              else config.shown_choice(key, self.settings.value(name)))
         values, problems = read_values(ps.over(base, {'post': post}), self.shipped)
         if report:

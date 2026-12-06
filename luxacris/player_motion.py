@@ -322,7 +322,6 @@ class MotionMixin:
         self._motion_wants_sync = False
         self.motion_sync_active = None
         self._motion_sync_after = 0.0       # display-sync-active replies before this are not a verdict
-        self._motion_opts_sent = None
         self._sent_video_sync = None
         self._screen_lag_sent = 0.0         # the screen's share in the audio delay last sent (screen_lag)
         self._motion_epoch = 1
@@ -1113,9 +1112,7 @@ class MotionMixin:
             opts = motion.shader_opts(plan.level, hz, fps, speed, self._motion_epoch, self.paused,
                                       step=plan.step.every if plan.step else 1,
                                       faster=bool(plan.faster))
-        if opts != self._motion_opts_sent and (opts or self._motion_opts_sent):
-            self._motion_opts_sent = opts
-            self.backend.set("glsl-shader-opts", opts)
+        self._send_shader_opts("motion", opts)
 
     def _motion_restart(self, seek=True):
         """A seek, a new file, a pause change or a new sync mode: Motion starts afresh after a

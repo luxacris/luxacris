@@ -156,8 +156,8 @@ ${change ? '@group(0) @binding(3) var dv: texture_2d<f32>;\n' : ''}@fragment fn 
   var cb = (v.b - y) / (2.0 * (1.0 - k.z));
   var cr = (v.r - y) / (2.0 * (1.0 - k.x));
   y = (y - 0.5) * pr.lv.y + 0.5 + pr.lv.x;
-  cb *= pr.lv.y * pr.lv.z;
-  cr *= pr.lv.y * pr.lv.z;
+  cb *= pr.lv.z;
+  cr *= pr.lv.z;
   let r = y + 2.0 * (1.0 - k.x) * cr;
   let b = y + 2.0 * (1.0 - k.z) * cb;
   let g = (y - k.x * r - k.z * b) / k.y;

@@ -624,6 +624,36 @@ def test_a_preset_carries_the_levels_and_one_saved_before_them_runs_them_neutral
         window.close()
 
 
+def test_a_named_preset_from_before_the_levels_takes_defaults_levels_unchanged(tmp_path, monkeypatch):
+    """A preset 1.0.1 saved holds no levels: it runs Defaults' and reads as not changed."""
+    from PySide6.QtCore import QSettings
+    from luxacris import config, preset_player
+    window = youtube(tmp_path, monkeypatch)
+    try:
+        window.set_picture({'brightness': 8, 'contrast': 120})
+        window.presets.command({'op': 'save'})
+        window.presets.command({'op': 'new'})
+        named = window.presets.effect
+    finally:
+        window.close()
+    shared = QSettings(str(tmp_path / preset_player.SHARED_INI), QSettings.Format.IniFormat)
+    library = json.loads(shared.value(preset_player.LIBRARY_KEY))
+    entry = next(p for p in library['presets'] if p['id'] == named)
+    for key in config.LEVELS:
+        entry['values']['post'].pop(key, None)              # as 1.0.1 saved it
+    shared.setValue(preset_player.LIBRARY_KEY, json.dumps(library))
+    shared.sync()
+    window = youtube(tmp_path, monkeypatch)
+    try:
+        presets = window.presets
+        presets.command({'op': 'choose', 'id': ps.DEFAULTS})
+        presets.command({'op': 'choose', 'id': named})
+        assert (window.brightness.value(), window.contrast.value(), window.saturation.value()) == (8, 120, 100)
+        assert presets.changed() == {}
+    finally:
+        window.close()
+
+
 def test_a_change_with_nothing_playing_is_the_presets_change_until_saved_or_dropped(tmp_path, monkeypatch):
     from PySide6.QtCore import QSettings
     window = youtube(tmp_path, monkeypatch)

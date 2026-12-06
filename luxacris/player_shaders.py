@@ -12,8 +12,9 @@ import os
 
 from PySide6.QtCore import Qt, QTimer
 
-from . import (chroma, dither, doubler, gpu_api, matrix_cores, motion, motion_rate, downscale, picture_status,
-               pmp_deband, quality_tiers, rca, room, shader_forms, shader_names, shader_warmup, shader_write, upscale)
+from . import (chroma, dither, doubler, gpu_api, levels, matrix_cores, motion, motion_rate, downscale,
+               picture_status, pmp_deband, quality_tiers, rca, room, shader_forms, shader_names, shader_warmup,
+               shader_write, upscale)
 from . import sharpen as sharpener
 from . import denoise as dnz
 from .rca import auto as rca_auto
@@ -33,6 +34,10 @@ from .player_passes import SCALER_IDLE
 from .player_stages import downscale_off
 
 log = logging.getLogger(__name__)
+
+# Why Brightness, Contrast and Saturation do not run on an output whose signal they have no form for
+# (luxacris.levels.form; sharpen.transfer's values; the player itself asks for SDR or PQ)
+LEVELS_OFF = {'hlg': 'not on an HLG output', None: 'not on a linear-light output'}
 
 # Fit to this GPU's Restore steps (design 11.20), as the Artifact removal status says them.
 RESTORE_LUMA_ONLY = "luma only for this GPU"
@@ -640,6 +645,39 @@ class ShadersMixin:
         amount = f" · {picture_status.SHARPEN_HDR}" if hdr else ""
         return shader, strength, (f"{strength.capitalize()}{amount} · {auto}{reason + ' · ' if reason else ''}"
                                   f"{signal} output")
+
+    def _levels_setting(self, bypass=False):
+        """(shader path or None, why Brightness, Contrast and Saturation do not run) for the levels in effect
+        (luxacris.levels): no shader at no change and in Compare; off where they cannot run, saying why, and
+        nothing in their place."""
+        if bypass or not self.levels_changed():
+            return None, ""
+        form = levels.form(self.sharpen_trc)
+        if form is None:
+            return None, LEVELS_OFF.get(self.sharpen_trc, "not on this output")
+        if self.levels_failed:
+            return None, "failed on this GPU"
+        try:
+            return self._cached(("levels", form), lambda: levels.shader_file(form, SHADER_CACHE)), ""
+        except (OSError, ValueError) as error:
+            self._player_note(f"Brightness and colour are off: their shader could not be written: {_reason(error)}")
+            return None, "its shader could not be written"
+
+    def _send_levels_opts(self):
+        """The levels' values while their shader runs (luxacris.levels.shader_opts): the luma weights of SDR video's
+        own colours on an SDR output (the video decoded: its colour matrix; before then BT.709), else the output's,
+        and on a PQ output the SDR white mpv is given (hdr-reference-white)."""
+        form = levels.form(self.sharpen_trc) if "levels" in self.active_shaders else None
+        if form is None:
+            return self._send_shader_opts("levels", {})
+        if form == "pq":
+            weights, sent = levels.BT2020, self.display.sent.get("hdr-reference-white")
+            white = float(sent) if isinstance(sent, (int, float)) and not isinstance(sent, bool) else levels.WHITE
+        else:
+            own = self.display.source() == "sdr"
+            weights, white = (levels.MATRICES.get((self.video_params or {}).get("colormatrix"), levels.BT709)
+                              if own else levels.BT709), None
+        self._send_shader_opts("levels", levels.shader_opts(**self.level_values(), weights=weights, white=white))
 
     def _sharpen_file(self, strength, hdr, stage):
         return self._cached(('sharpen', strength, self.sharpen_trc, hdr, stage),

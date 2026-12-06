@@ -11,17 +11,18 @@ from . import gpu_api, picture_status
 from . import denoise as dnz
 from .plugin_shaders import SHADER_NAMES
 from .config import DEINTERLACERS, MOTION_LEVELS
-from .player_ui import osd_literal
+from .player_ui import levels_value, osd_literal
 from .player_failures import DISABLED_SHADERS
 
 # Our shaders by the config.PIPELINE stage they are added at (never by file name: the
 # user's own shaders are stage "custom", whatever they are called); how libplacebo errors
 # name each kind's passes and textures is plugin_shaders.SHADER_NAMES.
 STAGE_KINDS = {"denoise": "denoise", "restore": "rca", "deband": "pmp", "chroma": "chroma", "double": "double", "upscale": "upscale", "downscale": "downscale",
-               "motion": "motion", "sharpen": "sharpen", "room": "room", "dither": "dither"}
+               "motion": "motion", "levels": "levels", "sharpen": "sharpen", "room": "room", "dither": "dither"}
 # The phase of a frame each kind's passes are listed in, in render order: a pass listed from a
 # later phase proves that every pass of an earlier one was listed too.
-RENDER_PHASE = {"denoise": 0, "rca": 0, "pmp": 0, "chroma": 0, "double": 0, "upscale": 1, "downscale": 1, "motion": 2,
+RENDER_PHASE = {"denoise": 0, "rca": 0, "pmp": 0, "chroma": 0, "double": 0, "upscale": 1, "downscale": 1,
+                "levels": 1.5, "motion": 2,
                 "sharpen": 3, "room": 4, "dither": 5}
 # Sharpen at CONVERTED renders after the scalers and before Motion (OUTPUT), in the once-a-frame passes
 CONVERTED_PHASE = 1.5
@@ -393,6 +394,9 @@ class PassesMixin:
                 lines.append(picture_status.INDENT + scene)
         if gamut:
             lines.append(gamut)
+        # Brightness, Contrast and Saturation on the displayed picture (CONVERTED), before Motion and the sharpener
+        if "levels" in self.active_shaders:
+            lines.append("Brightness and colour: " + levels_value(self.level_values(), ""))
         # Motion runs before the sharpener: shown whenever a level is chosen, running or
         # off with its reason, and with Motion off where its forms run at Match's mode (or say why not).
         if (MOTION_LEVELS[self.motion.currentText()] != "off" or self.motion_status != "Off") and not bypass:

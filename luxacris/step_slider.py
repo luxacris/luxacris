@@ -146,6 +146,13 @@ class StepTrack(QSlider):
     def wheelEvent(self, event):
         event.ignore()      # the wheel scrolls the page
 
+    def hideEvent(self, event):
+        if self.isSliderDown():         # the menu closed under a drag: no pick, the step in effect again
+            self.setSliderDown(False)
+            self.show_index(self.chosen)
+            self.parent_control().restore()
+        super().hideEvent(event)
+
     def parent_control(self):
         widget = self.parentWidget()
         while widget is not None and not isinstance(widget, StepSlider):
@@ -210,9 +217,11 @@ class StepScale(QWidget):
 
 class StepSlider(QWidget):
     """The inline control: title and value, then the slider and its labels. ``picked`` carries the
-    step picked (its dict). With fewer than two steps there is no slider: the title and value alone.
-    ``glyph``: a QIcon for the rows' glyph column (None: the column stays empty)."""
+    step picked (its dict); ``previewed`` the step under the handle while it is dragged, None once it is back on
+    the step in effect or let go without a pick. With fewer than two steps there is no slider: the title and
+    value alone. ``glyph``: a QIcon for the rows' glyph column (None: the column stays empty)."""
     picked = Signal(dict)
+    previewed = Signal(object)
 
     def __init__(self, title, value, steps, k=1.0, tip='', parent=None, glyph=None, repick=False):
         super().__init__(parent)
@@ -253,9 +262,11 @@ class StepSlider(QWidget):
     def preview(self, index):
         """While the handle is dragged: the value of the step under it."""
         self.shown.setText(self.steps[index]['title'])
+        self.previewed.emit(self.steps[index])
 
     def restore(self):
         self.shown.setText(self.value)
+        self.previewed.emit(None)
 
     def pick_title(self, title):
         """Pick the step titled ``title`` as the slider would (the control channel); False where no step that

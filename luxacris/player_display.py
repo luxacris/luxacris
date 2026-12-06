@@ -69,9 +69,9 @@ class DisplayMixin:
             self.sharpen_trc = trc
             self.apply_picture()        # Sharpen's stage follows the output's range (_sharpen_stage)
         elif trc != self.sharpen_trc:
-            # The sharpener's units follow the output signal (SDR / PQ / HLG), and Motion's.
+            # The sharpener's units follow the output signal (SDR / PQ / HLG), and Motion's, and the levels' form.
             self.sharpen_trc = trc
-            if (self.sharpen.isChecked() and not self.compare.isChecked()) or motion_changes:
+            if ((self.sharpen.isChecked() or self.levels_changed()) and not self.compare.isChecked()) or motion_changes:
                 self.apply_picture()
         elif motion_changes:
             self.apply_picture()        # the frames faster than the refreshes follow the output's colours

@@ -888,7 +888,7 @@ class PrepareMixin:
         where = self.chroma_siting[0]       # chroma.siting's (siting, why): the siting, None where it cannot run
         if "chroma" in kinds and where and any_failed("chroma", self._chroma_jobs(where, "double" in kinds)):
             return "chroma"
-        for stage in ("sharpen", "dither", "downscale", "upscale", "motion"):
+        for stage in ("sharpen", "levels", "dither", "downscale", "upscale", "motion"):
             if stage in kinds and any(gpu_prepare.signature(stage, None, params, Path(path).name) in failed
                                       for path in chain.paths_of(stage)):
                 return stage
