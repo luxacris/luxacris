@@ -309,7 +309,7 @@ def default_ladder(order, shipped):
 def with_new_steps(stored, order):
     """A stored or imported step order with the steps it lacks put in at their shipped place (`order`): each right
     after the nearest step before it in `order` that is there, or first. A stored ladder holds every step the
-    players had when it was written (Presets.save writes it at every close), and the planning page exports its
+    players had when it was written, and the planning page exports its
     whole ladder, so a step one lacks is newer than it, and no user can have moved it. Steps not in `order` are
     dropped."""
     seq = list(dict.fromkeys(s for s in stored if s in order))

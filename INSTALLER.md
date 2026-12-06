@@ -459,12 +459,11 @@ display and HDR markers (`LUXACRIS_DISPLAY_MARKER`, `LUXACRIS_HDR_MARKER`), so a
 redoes a display or HDR change from the user's own markers; the logs (`LUXACRIS_LOG_DIR`, which the
 launchers' startup-error log follows too, `LUXACRIS_OVERLAY_LOG`); Fit to this GPU's cache
 (`LUXACRIS_GPU_FIT_CACHE`); and `TEMP` (`%TEMP%\LuxAcris`: the shader texts, mpv's compiled programs,
-Your shaders' files). Not moved: `LOCALAPPDATA` (the uninstaller removes the real
+Your shaders' files). The installed player uses a private settings folder throughout the check, including the online handoff.
+`LOCALAPPDATA` stays in place (the uninstaller removes the real
 `%LOCALAPPDATA%\LuxAcris\Updates`, which check_installer copies first and puts back file by file: a Lux
 Acris running meanwhile holds the yt-dlp and Deno it uses open, and those stay where they match the copy; a
-file it cannot put back is named, and the copy is kept for the next check to restore first), and the players'
-settings in the registry (the browser player's, which it saves and restores around the online probe, and
-the shared presets and Your shaders lists). locked_run pauses it while a video player is in front, as it does the package check:
+file it cannot put back is named, and the copy is kept for the next check to restore first). locked_run pauses it while a video player is in front, as it does the package check:
 a pause during an install suspends the installer, whose 120 s limit then ends it half done, and the
 check uninstalls and fails; run it again (after removing what it names, if it left any). With `--online` it also tests a real YouTube
 handoff: the probe starts the installed browser player, on screen and with sound, and plays a video (it

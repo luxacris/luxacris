@@ -15,6 +15,7 @@ says what is not kept, once a session for the player's settings and once for the
 (PlayerWindow.settings_not_saved). Qt keeps a store's first error: one refused stays refused for the session.
 """
 from functools import partial
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -75,7 +76,6 @@ class PlayerSettings:
             'strength', 'grain', 'rescalePolicy', MOTION_MODE_SETTING, MOTION_RATE_SETTING, 'view/auto_crop',
             'presets/defaults', 'presets/chosen', 'presets/changes',
         }
-        self.last = {}       # what this window last meant to save in a bulk write
         self.private = store if store is not None else open_store(scope)
         watch(self.private)
         if store is not None:
@@ -85,14 +85,21 @@ class PlayerSettings:
         watch(self.picture)
         if not self.picture.contains('imported'):
             # Read the local choices first. A failed read can be retried before a lower-priority value takes its place.
+            records = {}
             for old_scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE):
                 old = self.private if scope == old_scope else open_store(old_scope)
                 values = {key: old.value(key) for key in self.picture_keys.intersection(old.allKeys())}
                 if old.status() != QSettings.Status.NoError:
                     return
                 for key, value in values.items():
-                    if not self.picture.contains(key):
+                    if self.picture.contains(key):
+                        continue
+                    if key in ('rescalePolicy', 'presets/changes'):
+                        records[key] = merge_record(records[key], value) if key in records else value
+                    else:
                         self.picture.setValue(key, value)
+            for key, value in records.items():
+                self.picture.setValue(key, value)
             if self.picture.status() == QSettings.Status.NoError:
                 self.picture.setValue('imported', True)
             self.picture.sync()
@@ -102,14 +109,12 @@ class PlayerSettings:
         return getattr(self.private, name)
 
     def _store(self, key):
-        return self.picture if key in self.picture_keys and not self.private.group() else self.private
+        return self.picture if key in self.picture_keys else self.private
 
     def value(self, key, *args, **kwargs):
         return self._store(key).value(key, *args, **kwargs)
 
     def allKeys(self):
-        if self.private.group():
-            return self.private.allKeys()
         return sorted((set(self.private.allKeys()) - self.picture_keys)
                       | self.picture_keys.intersection(self.picture.allKeys()))
 
@@ -118,8 +123,6 @@ class PlayerSettings:
 
     def setValue(self, key, value):
         self._store(key).setValue(key, value)
-        if key in self.last and not self.private.group():
-            self.last[key] = value
 
     def remove(self, key):
         self._store(key).remove(key)
@@ -128,16 +131,19 @@ class PlayerSettings:
         for store in {self.private, self.picture}:
             store.sync()
 
-    def save_choices(self, values, *, replace=False):
-        """Write the choices this window edited or the complete picture it explicitly selected."""
-        for key, value in values.items():
-            if not replace and key in self.last and self.last[key] == value:
-                continue
-            self.last[key] = value
-            if value is None:
-                self.remove(key)
-            else:
-                self.setValue(key, value)
+
+def merge_record(preferred, other):
+    """Combine legacy records without replacing any field the preferred player saved."""
+    def merge(first, second):
+        if not isinstance(first, dict) or not isinstance(second, dict):
+            return first
+        return {**second, **{k: merge(v, second.get(k)) for k, v in first.items()}}
+
+    try:
+        first, second = json.loads(preferred), json.loads(other)
+    except (TypeError, ValueError):
+        return preferred
+    return json.dumps(merge(first, second)) if isinstance(first, dict) and isinstance(second, dict) else preferred
 
 
 # Registry hives as Qt names a store's key in its file name ('\HKEY_CURRENT_USER\Software\LuxAcris\LocalPlayer'),
@@ -246,8 +252,12 @@ class SettingsCheck(QObject):
 
     def check(self, settings, what=SETTINGS):
         """A store that cannot be written is logged once, and said once a session for its kind."""
+        if refused(settings):
+            self.write_failed(settings, what)
+
+    def write_failed(self, settings, what=SETTINGS):
         name = where(settings)
-        if name in self._refused or not refused(settings):
+        if name in self._refused:
             return
         self._refused.add(name)
         answer = open_error(settings)

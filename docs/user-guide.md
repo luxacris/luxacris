@@ -445,10 +445,12 @@ its title appears too. When YouTube has a thumbnail for that moment, it appears 
 
 ![The Post-processing page](user-guide/post-processing.png)
 
-After you close either player, the other uses your saved HDR and Post-processing choices the next time it opens.
+When you change an HDR or Post-processing choice, the other player uses it the next time it opens.
 Each player still chooses what Auto runs for the video and display.
 A choice marked “this video only” stays with that file unless you save it to a preset.
-When you update from 1.0.1, a choice saved in just one player carries over, and the local player's choice wins if both saved one.
+The first time you open either player after updating from 1.0.1, it copies the picture choices saved in either player.
+If both saved the same choice, the local player's value wins.
+If you go back to 1.0.1, it uses its original choices. Updating again keeps your shared choices.
 
 The Post-processing rows are listed in the order the steps run. A switch turns
 a step on or off; the arrow (or Right) opens its choices. Turned off, a step

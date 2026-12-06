@@ -471,13 +471,16 @@ def unattended(command, report=None, **kw):
 def qa_environment(qa, environ=None):
     """`environ` (default: this process's) with the players' per-user state in the QA folder: the display
     and HDR markers (a check never undoes or redoes a real display or HDR change from the user's markers),
-    the logs (the launchers' startup errors, the Playback log, the overlay log), Fit to this GPU's cache, and
+    the settings stores, logs (startup errors, Playback log and overlay log), Fit to this GPU's cache, and
     TEMP (%TEMP%\\LuxAcris: the shader texts, mpv's compiled programs, Your shaders' files). LOCALAPPDATA
     stays: the uninstaller removes the real %LOCALAPPDATA%\\LuxAcris\\Updates, which main() keeps a copy
-    of and puts back (put_back). Made: the temporary folder."""
+    of and puts back (put_back)."""
     temp = qa / 'temp'
     temp.mkdir(parents=True, exist_ok=True)
+    settings = qa / 'settings'
+    settings.mkdir(exist_ok=True)
     return {**(os.environ if environ is None else environ),
+            'LUXACRIS_TEST_SETTINGS_DIR': str(settings),
             'LUXACRIS_DISPLAY_MARKER': str(qa / 'display-restore.json'),
             'LUXACRIS_HDR_MARKER': str(qa / 'hdr-restore.json'), 'LUXACRIS_LOG_DIR': str(qa / 'logs'),
             'LUXACRIS_OVERLAY_LOG': str(qa / 'logs' / 'overlay.log'),
@@ -514,10 +517,6 @@ def main():
     assert not associations['progid'], 'Lux Acris "Open with" is already registered; use a clean test account.'
     installer = args.installer.resolve()
     report = {'installer': str(installer), 'sha256': hashlib.sha256(installer.read_bytes()).hexdigest(), 'ok': False}
-    # Settings saved on a real normal exit are restored after the online probe.
-    from PySide6.QtCore import QSettings
-    settings = QSettings('LuxAcris', 'BrowserPlayer')
-    saved = {key: settings.value(key) for key in settings.allKeys()}
     # Uninstalling removes the shared extractor update cache; keep the developer's.
     updates = Path(os.environ['LOCALAPPDATA']) / 'LuxAcris' / 'Updates'
     updates_backup = QA / 'updates-backup'
@@ -600,17 +599,11 @@ def main():
             return {'browser_connections_preserved': registration_snapshot() == original,
                     'file_associations_restored': association_snapshot() == associations}
 
-        def restore_settings():
-            settings.clear()
-            for key, value in saved.items():
-                settings.setValue(key, value)
-            settings.sync()
-
         def restore_updates():
             if updates_backup.is_dir():
                 put_back(updates_backup, updates)   # restored: a later run must not take this copy for one left over
         finish(report, lambda report: uninstall_qa(TARGET, QA / 'temp', QA / 'uninstall.log', report), snapshots,
-               [('settings', restore_settings), ('updates', restore_updates)],
+               [('updates', restore_updates)],
                lambda report: (QA / 'installer-report.json').write_text(json.dumps(report, indent=2), encoding='utf-8'))
     assert report.get('uninstalled') and report.get('browser_connections_preserved'), report
     assert report.get('file_associations_restored') and not report['end_errors'], report

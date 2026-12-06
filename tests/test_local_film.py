@@ -186,6 +186,43 @@ def test_save_to_preset_and_the_settings_at_close(tmp_path, monkeypatch, media):
         window.close()
 
 
+def test_saving_a_files_choices_keeps_the_other_windows_working_edits(tmp_path, monkeypatch, media):
+    from luxacris.app import PlayerWindow
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    youtube = PlayerWindow(settings=QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat))
+    try:
+        load(window, fake, media[1]['Ep 1.mkv'])
+        window.set_picture({'deband': False})
+        window.set_display_setup(tone_curve='spline')
+        youtube.set_picture({'sharpen': True, 'sharpener': 'High', 'chroma': 'bilinear'})
+        youtube.set_display_setup(peak=600)
+        assert not youtube.settings.contains('deband') and not youtube.settings.contains('display/tone_curve')
+        film.save_to_preset()
+        assert film.own() == {} and window.presets.changed() == {}
+        assert window.sharpener.currentText() == 'High' and window.rescale_policy.chroma == 'bilinear'
+        assert youtube.settings.value('display/peak', 0, int) == 600
+        assert youtube.settings.value('display/tone_curve') == 'spline'
+        assert not youtube.settings.value('deband', True, bool)
+    finally:
+        youtube.close()
+        window.close()
+
+
+def test_a_file_keeps_its_choices_if_the_preset_write_cannot_start(tmp_path, monkeypatch, media):
+    from PySide6.QtCore import QLockFile
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    try:
+        load(window, fake, media[1]['Ep 1.mkv'])
+        window.set_picture({'deband': False})
+        monkeypatch.setattr(QLockFile, 'lock', lambda _: False)
+        film.save_to_preset()
+        assert 'not being saved' in window.settings_unsaved
+        assert film.own() == {'post': {'deband': False}}
+        assert window.presets.defaults.values['post']['deband'] is True
+    finally:
+        window.close()
+
+
 def test_a_remembered_choice_this_build_no_longer_offers_is_said(tmp_path, monkeypatch, media):
     folder, files = media
     window, fake, film = film_window(tmp_path, monkeypatch)

@@ -23,7 +23,7 @@ from .config import (DEBAND_STRENGTHS, DEBANDERS, DEFAULT_DEBANDER, DEFAULT_DENO
                      DENOISERS, DEFAULT_MOTION_MODE, DEFAULT_DEINTERLACER, DEFAULT_DITHER,
                      DEFAULT_GPU_FIT, DEFAULT_RESTORER, DEFAULT_SHARPENER, DEINTERLACERS, DITHERS, GPU_FIT,
                      LOG_LEVEL_PATCH, MOTION_CHOICES, MOTION_LEVELS, MOTION_MODE_SETTING, MOTION_MODES, PREMIUM, RESTORERS,
-                     SHARPENERS, rescale_policy, shown_choice)
+                     SHARPENERS, rescale_policy, shown_choice, stored_choice)
 from . import win_window
 from . import design_tokens as T
 from .player_ui import (DENOISE_TEMPORAL_TIP, MENU_KEYS, MenuRow, PICTURE_TIPS, STYLE, ErrorBanner,
@@ -225,8 +225,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             from .window_previews import StoryboardPreview
             self.browser_preview = StoryboardPreview(self)
         self._restore()
-        self.settings.last.update(self.presets.choices_to_save())
-        self.settings.last.update(self.display.saved_fields(self.display_setup_to_save()))
+        self.presets.connect_edits()
         geometry = self.settings.value("windowGeometry")
         if geometry:
             self.restoreGeometry(geometry)
@@ -411,12 +410,12 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.strength.setFont(time_font())
         self.strength.setRange(0, 128)
         self.strength.setValue(32)
-        self.strength.valueChanged.connect(self._fine_changed)
+        self.strength.valueChanged.connect(self.apply_picture)
         self.grain = QSpinBox()
         self.grain.setFont(time_font())
         self.grain.setRange(0, 32)
         self.grain.setValue(4)
-        self.grain.valueChanged.connect(self._fine_changed)
+        self.grain.valueChanged.connect(self.apply_picture)
         # Each with its caption and tooltip, while mpv's deband runs (mpv_deband_runs)
         self.mpv_deband_fields = (
             (self.strength, self._field(kept, "mpv deband threshold", self.strength), "mpv deband threshold",
@@ -762,8 +761,6 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.artifacts.setChecked(self.settings.value("artifacts", self.artifacts.isChecked(), bool))
         self.restorer.setCurrentText(self._saved_choice("restorer", "restorer", RESTORERS, DEFAULT_RESTORER))
         self.debander.setCurrentText(self._saved_choice("debander", "debander", DEBANDERS, DEFAULT_DEBANDER))
-        self.strength.setValue(self.settings.value("strength", self.strength.value(), int))
-        self.grain.setValue(self.settings.value("grain", self.grain.value(), int))
         self.rescale.setChecked(self.settings.value("rescale", True, bool))
         self.rescale_policy = self._saved_rescale_policy()
         self.deinterlace.setCurrentText(self._saved_choice("deinterlace", "deinterlace", DEINTERLACERS,
@@ -790,6 +787,10 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         switch turns on again after Off; not the one Auto puts there (the viewer's own stays)."""
         if name in MOTION_MODES and not self._motion_defaulting:
             self.motion_mode = name
+
+    def remember_motion_mode(self, name):
+        if name in MOTION_MODES and not self._motion_defaulting:
+            self.settings.setValue(MOTION_MODE_SETTING, stored_choice('motion', name))
 
     def _saved_choice(self, setting, key, labels, default):
         """The label of a text choice saved under `setting` (its stored key: config.stored_choice), else
@@ -1096,7 +1097,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             self.source_dialog.close()
             if self.advanced is not None:   # None in the Local Player (no Advanced window)
                 self.advanced.close()
-            self.pipeline_editor.close()    # before the policy is saved: a threshold still settling is applied
+            self.pipeline_editor.close()    # a threshold still settling is applied by its setter
             self.shader_editor.close()
             self.your_shaders.stop()        # a check cut short: its shader is checked again at the next start
             QApplication.instance().removeEventFilter(self)
@@ -1110,7 +1111,6 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             for name, value in (("height", self.quality_preference), ("speed", self.speed.value()),
                                 ("volume", self.volume.value())):
                 self.settings.setValue(name, value)
-            self.presets.save()
             if self._matrix_runner is not None:
                 self._matrix_runner.cancel()     # the check's mpv ends with the player
             if self.preparation is not None:

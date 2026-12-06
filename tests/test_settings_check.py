@@ -5,6 +5,7 @@ written, at the start or after a write, is named in the player log (with what Wi
 and the window's Warning says what is not kept, on its settings banner or, attached to the browser's page, in the
 page's note. No test opens a registry key: stores are files of the test's own, made read-only, and a registry
 store is a stand-in (tests/conftest.py refuses any key a test does not answer for)."""
+import json
 import os
 from pathlib import Path
 import stat
@@ -520,3 +521,236 @@ def test_choosing_a_preset_replaces_all_its_picture_values_in_the_other_player(t
     finally:
         youtube.close()
         local.close()
+
+
+@pytest.fixture
+def windows(tmp_path, monkeypatch):
+    from luxacris.app import PlayerWindow
+    from luxacris.local_app import LocalPlayerWindow
+    QApplication.instance() or QApplication([])
+    monkeypatch.setattr(MpvBackend, 'start', lambda *_args, **_kw: None)
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    opened = []
+
+    def make(local=False):
+        window = LocalPlayerWindow() if local else PlayerWindow()
+        opened.append(window)
+        return window
+
+    yield make
+    for window in reversed(opened):
+        window.close()
+
+
+@pytest.mark.parametrize('local_closes_first', [False, True])
+def test_the_latest_picture_edit_is_visible_before_and_after_either_close_order(windows, local_closes_first):
+    local, youtube = windows(True), windows()
+    local.set_picture({'sharpen': True, 'sharpener': 'Low', 'chroma': 'bilinear'})
+    youtube.set_picture({'sharpener': 'High', 'rescaleDoubleFrom': 3.0})
+    youtube.presets.command({'op': 'save'})
+
+    def check(window):
+        assert window.sharpen.isChecked() and window.sharpener.currentText() == 'High'
+        assert (window.rescale_policy.chroma, window.rescale_policy.double_above) == ('bilinear', 3.0)
+        assert window.presets.changed() == {}
+
+    check(windows(True))
+    first, second = (local, youtube) if local_closes_first else (youtube, local)
+    first.close()
+    second.close()
+    check(windows())
+
+
+def test_a_new_window_reads_an_open_players_edits_before_save_to_preset(windows):
+    youtube = windows()
+    enabled = not youtube.sharpen.isChecked()
+    youtube.sharpen.setChecked(enabled)
+    youtube.set_picture({'sharpener': 'High', 'motion': 'Smooth', 'rescaleDoubleFrom': 3.0})
+    youtube.set_display_setup(peak=600)
+    local = windows(True)
+    assert local.sharpen.isChecked() == enabled and local.sharpener.currentText() == 'High'
+    assert local.motion.currentText() == 'Smooth' and local.rescale_policy.double_above == 3.0
+    assert local.display_setup().peak == 600 and local.presets.changed()
+    local.set_display_setup(peak=800, room='dim')
+    youtube.set_display_setup(peak=600)
+    youtube.set_picture({'motion': 'Off'})
+    again = windows()
+    assert again.motion.currentText() == 'Off' and again.motion_mode == 'Smooth'
+    assert (again.display_setup().peak, again.display_setup().room) == (600, 'dim')
+
+
+def test_overlapping_edits_in_two_processes_keep_both_rescale_fields(windows, tmp_path, monkeypatch):
+    import subprocess
+    from PySide6.QtCore import QLockFile
+    local = windows(True)
+    # Pause the child after reading the record. The parent edits a different field while that read is outstanding.
+    child = """
+import sys
+from pathlib import Path
+from PySide6.QtWidgets import QApplication
+from luxacris.app import PlayerWindow
+from luxacris.backend import MpvBackend
+app = QApplication([])
+MpvBackend.start = lambda *a, **k: None
+window = PlayerWindow()
+read = window.presets._record
+def pause(key):
+    record = read(key)
+    if key == 'rescalePolicy':
+        Path(sys.argv[1]).touch()
+        input()
+    return record
+window.presets._record = pause
+window.set_picture({'rescaleDoubleFrom': 3.0})
+window.close()
+"""
+    reading = tmp_path / 'reading'
+    env = {**os.environ, 'QT_QPA_PLATFORM': 'offscreen', 'LUXACRIS_TEST_SETTINGS_DIR': str(tmp_path),
+           'LOCALAPPDATA': str(tmp_path), 'LUXACRIS_LOG_DIR': str(tmp_path / 'logs'),
+           'LUXACRIS_GPU_FIT_CACHE': str(tmp_path / 'gpu-fit.json')}
+    with subprocess.Popen([sys.executable, '-c', child, str(reading)], env=env, stdin=subprocess.PIPE,
+                          creationflags=subprocess.CREATE_NO_WINDOW) as proc:
+        def finish_read():
+            if not proc.stdin.closed:
+                proc.stdin.write(b'go\n')
+                proc.stdin.close()
+
+        lock = QLockFile.lock
+        def enter(store_lock):
+            if store_lock.tryLock(0):
+                return True
+            finish_read()
+            return lock(store_lock)
+
+        try:
+            wait('child reading Rescale', lambda: reading.exists() or proc.poll() is not None, seconds=25)
+            assert reading.exists()
+            monkeypatch.setattr(QLockFile, 'lock', enter)
+            local.set_picture({'chroma': 'bilinear'})
+        finally:
+            finish_read()
+            assert proc.wait(timeout=25) == 0
+    local.settings.sync()
+    record = json.loads(local.settings.value('rescalePolicy'))
+    assert record['chroma'] == 'bilinear' and record['bands'][1]['upto'] == 3.0
+
+
+def test_each_edit_belongs_to_the_preset_in_effect_in_its_window(windows):
+    from luxacris.presets import DEFAULTS
+    local, youtube = windows(True), windows()
+    youtube.presets.command({'op': 'new'})
+    named = youtube.presets.chosen
+    local.set_picture({'denoise': True, 'chroma': 'bilinear'})
+    youtube.set_picture({'sharpener': 'High'})
+    again = windows()
+    assert again.presets.effect == named and not again.denoise.isChecked()
+    assert again.rescale_policy.chroma != 'bilinear' and again.sharpener.currentText() == 'High'
+    again.presets.command({'op': 'choose', 'id': DEFAULTS})
+    assert again.denoise.isChecked() and again.rescale_policy.chroma == 'bilinear'
+    local.set_picture({'deband': False})
+    youtube.set_picture({'rescaleDoubleFrom': 3.0})
+    again.presets.command({'op': 'choose', 'id': named})
+    assert again.rescale_policy.double_above == 3.0 and again.sharpener.currentText() == 'High'
+    assert again.deband.isChecked()
+
+
+def test_a_named_deband_strength_replaces_the_fine_pair_in_both_players(windows):
+    youtube = windows()
+    youtube.strength.setValue(70)
+    youtube.grain.setValue(11)
+    local = windows(True)
+    assert (local.strength.value(), local.grain.value()) == (70, 11)
+    local.set_picture({'debandStrength': 'Strong'})
+    assert (local.strength.value(), local.grain.value()) == (48, 6)
+    local.set_picture({'debandStrength': 'Balanced'})
+    for window in (local, windows()):
+        assert (window.strength.value(), window.grain.value()) == (32, 4)
+    youtube.strength.setValue(71)
+    assert local.settings.value('strength', 0, int) == 71
+    local.set_picture({'debandStrength': 'Balanced'})
+    assert windows().strength.value() == 32
+
+
+def test_a_refused_write_to_the_shared_picture_store_warns_the_window(windows, monkeypatch, checked):
+    window = windows()
+    picture = window.settings.picture
+    wait('initial reading', lambda: settings_check.where(picture) in checked)
+    writable = QSettings.isWritable
+    monkeypatch.setattr(QSettings, 'isWritable', lambda s: False if s is picture else writable(s))
+    window.set_picture({'denoise': True})
+    wait('warning after the edit', lambda: window.settings_unsaved)
+    assert banner(window)[1] == NOTICE
+
+
+@pytest.mark.parametrize('local', [False, True])
+def test_close_flushes_both_stores_without_writing_a_picture_choice(windows, monkeypatch, local):
+    window = windows(local)
+    settings = window.settings
+    writes, flushes = [], []
+    for name in ('setValue', 'remove'):
+        method = getattr(QSettings, name)
+        def record(store, key, *args, call=method):
+            if store is settings.picture:
+                writes.append(key)
+            return call(store, key, *args)
+        monkeypatch.setattr(QSettings, name, record)
+    sync = QSettings.sync
+    def flush(store):
+        flushes.append(store)
+        return sync(store)
+    monkeypatch.setattr(QSettings, 'sync', flush)
+    window.close()
+    assert not writes
+    assert {settings.private, settings.picture} <= set(flushes)
+
+
+def test_the_two_window_stores_route_each_kind_of_choice(windows):
+    local, youtube = windows(True).settings, windows().settings
+    picture_keys = set("""deinterlace denoise denoiser denoiseTemporal artifacts restorer deband debander
+        deband_strength strength grain rescale rescalePolicy motion motionMode motionRate sharpen sharpener
+        dither gpuFit view/auto_crop presets/defaults presets/chosen presets/changes""".split())
+    picture_keys.update('display/' + k for k in """mode tone_mapper peak input_range output_range dolby_vision
+        enhancement_layer tone_curve tone_peak_detect tone_contrast scene_ahead dv_offsets dv_trims dv_levels
+        sdr_mode sdr_white sdr_peak sdr_wide sub_white icc_mode icc_file room""".split())
+    assert picture_keys == local.picture_keys
+    for key in picture_keys:
+        local.setValue(key, 'saved picture')
+        assert youtube.value(key) == 'saved picture' and not local.private.contains(key), key
+    private_keys = """windowGeometry window/on_top height speed volume userShaderTrial keys/play previews/mode
+        home/tour_done display/refresh_match display/refresh_every_frame display/refresh_hold display/refresh_sync
+        display/hdr_switch audio/device audio/passthrough audio/channels audio/exclusive audio/encode_ac3
+        audio/delays audio/output_path audio/silence audio/wait_open audio/release_paused audio/night
+        audio/volume_max audio/replaygain languages/audio languages/subtitles subtitles/mode subtitles/scale
+        subtitles/position subtitles/position_bars subtitles/text_colour subtitles/text_edge subtitles/text_outline
+        subtitles/text_ass screenshot/format screenshot/hdr screenshot/hdr_output screenshot/folder queue/items
+        queue/repeat queue/shuffle library/seasons library/folder library/autoplay shell/removed addresses/headers
+        addresses/header_sites addresses/recent_on addresses/recent ytdlp/source ytdlp/own ytdlp/user_config
+        ytdlp/quality ytdlp/signin ytdlp/browser ytdlp/profile ytdlp/container ytdlp/sites ytdlp/extra""".split()
+    for key in private_keys:
+        youtube.setValue(key, 'window choice')
+        assert youtube.private.value(key) == 'window choice' and not youtube.picture.contains(key), key
+        assert local.value(key) != 'window choice', key
+
+
+def test_the_first_copy_merges_rescale_and_preset_working_fields(tmp_path, monkeypatch):
+    from luxacris import app_ids, config
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    local, youtube = (settings_check.open_store(scope) for scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE))
+    bands = config.rescale_overrides(config.rescale_policy({'bands': config.rescale_bands(3.0)}))['bands']
+    first = {'rescalePolicy': {'chroma': 'bilinear'}, 'presets/changes': {
+        'p1': {'post': {'sharpen': True, 'deband': False}}, 'p2': {'pipeline': {'chroma': 'bilinear'}}}}
+    second = {'rescalePolicy': {'chroma': 'spline36', 'bands': bands}, 'presets/changes': {
+        'p1': {'post': {'deband': True, 'denoise': True}, 'pipeline': {'bands': bands}},
+        'p3': {'post': {'denoise': True}}}}
+    for store, values in ((local, first), (youtube, second)):
+        for key, record in values.items():
+            store.setValue(key, json.dumps(record))
+        store.sync()
+    for scope in (app_ids.BROWSER_SCOPE, app_ids.LOCAL_SCOPE):
+        settings = settings_check.PlayerSettings(scope, lambda _: None)
+        assert json.loads(settings.value('rescalePolicy')) == {'chroma': 'bilinear', 'bands': bands}
+        assert json.loads(settings.value('presets/changes')) == {
+            'p1': {'post': {'sharpen': True, 'deband': False, 'denoise': True}, 'pipeline': {'bands': bands}},
+            'p2': first['presets/changes']['p2'], 'p3': second['presets/changes']['p3']}
+    for store, values in ((local, first), (youtube, second)):
+        assert {k: json.loads(store.value(k)) for k in store.allKeys()} == values

@@ -50,7 +50,7 @@ Each ID has one source; where an ID is written twice, a test holds the two equal
 
 | ID | Value | Source |
 |---|---|---|
-| Settings | `HKCU\Software\LuxAcris\BrowserPlayer`, `\LocalPlayer`, `\Maintenance`, `\Presets`, `\YourShaders` (QSettings `("LuxAcris", …)`) | `luxacris/app_ids.py` `ORGANIZATION`, `*_SCOPE`; the `.iss` defines `Organization`, `RegistryRoot` |
+| Settings | `HKCU\Software\LuxAcris\BrowserPlayer`, `\LocalPlayer`, `\Picture`, `\Maintenance`, `\Presets`, `\YourShaders` (QSettings `("LuxAcris", …)`) | `luxacris/app_ids.py` `ORGANIZATION`, `*_SCOPE`; the `.iss` defines `Organization`, `RegistryRoot` |
 | Data | `%LOCALAPPDATA%\LuxAcris`: `Local\` (history, resume, `library.json`), `Updates\`, `Logs\`, `gpu-fit.json` | `app_ids.local_data()` |
 | Caches | `%TEMP%\LuxAcris`: `Shaders\`, `GpuShaders\`, the sign-in folder | `app_ids.temp_data()` |
 | Launchers and core | `LuxAcris-Browser.exe` (the browser player), `LuxAcris.exe` (the local-files player), `luxacris-core.exe` (both run as it), `native-host.exe`; in a checkout `LuxAcris-Browser.cmd`, `LuxAcris.cmd` | `app_ids.BROWSER_EXE`, `LOCAL_EXE`, `CORE_EXE`; `.iss` `BrowserExe`, `LocalExe` |

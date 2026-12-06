@@ -204,14 +204,16 @@ class DisplayMixin:
 
     MIN_PEAK = 10  # mpv rejects target-peak below 10 nits
 
-    def save_display(self):
-        """Save this window's edits to its HDR defaults."""
-        self.settings.save_choices(self.display.saved_fields(self.display_setup_to_save()))
+    def save_display(self, keys):
+        fields = self.display.saved_fields(self.display.setup)
+        for key in keys:
+            name = 'display/' + key
+            self.settings.setValue(name, fields[name])
+        if keys:
+            self.settings.sync()
 
-    def display_setup_to_save(self):
-        """The DisplaySetup the settings keep: the one in effect (the Local Player keeps the
-        defaults while a video's own choices are in effect, local_film)."""
-        return self.display.setup
+    def shared_display_keys(self, changes):
+        return changes
 
     def set_display_setup(self, osd=True, **changes):
         """A display setting changed (either player's gear menu, the browser's in-page
@@ -226,11 +228,11 @@ class DisplayMixin:
             changes["peak"] = None if peak <= 0 else min(10000, max(self.MIN_PEAK, peak))
         old_mode = self.display.setup.mode
         new = replace(self.display.setup, **changes)
-        if new == self.display.setup:
-            return
         old = self.display.setup
         self.display.setup = new
-        self.save_display()
+        self.save_display(self.shared_display_keys(changes))
+        if new == old:
+            return
         self._room_leaves()                 # before the output's signal or range changes under it
         if new.mode != old_mode and self.loaded:
             self.display.switching()

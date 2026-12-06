@@ -15,7 +15,7 @@ The defaults here are what was in effect when a video opened from the home page:
 effect's working state (with the HDR source choices); when the selection rules choose another
 preset for the video, or one is chosen while it plays, they become that preset's (rebase) and the
 video's own choices stay on top. The settings keep the HDR defaults while a video's own choices are
-in effect (LocalPlayerWindow.display_setup_to_save, and save_defaults at close); the presets keep the
+in effect (LocalPlayerWindow.shared_display_keys); the presets keep the
 rest. The menus show it (Post-processing and HDR: This video's choices, with Save to preset and Back
 to the preset), the resume message says it, and the Playback log lists the choices. The first choice
 changed during a video says it is for this video only (its message ends ` · this video only`; the
@@ -25,8 +25,6 @@ change of the defaults does not change that video. Off means off: a remembered c
 used, its default runs and the page and the log say why; a choice that cannot run for this
 video says so on its own row, as a default would.
 """
-from dataclasses import replace
-
 from PySide6.QtCore import QTimer
 
 from . import config, rescale_pipeline
@@ -36,7 +34,7 @@ from .local_features import Feature
 from .player_ui import osd_literal
 from .preset_player import NAMES as POST_NAMES, PIPELINE_NAMES
 # set_picture key -> (the window's widget, how it is read); the settings name of each
-from .preset_player import WIDGETS, picture_values, window_values
+from .preset_player import WIDGETS, picture_values
 # DisplaySetup fields about the source, not the display.
 FILM_DISPLAY = ('input_range', 'tone_curve', 'tone_peak_detect', 'tone_contrast', 'sdr_mode', 'sdr_white',
                 'sdr_peak', 'sdr_wide', 'dolby_vision', 'enhancement_layer')
@@ -281,7 +279,7 @@ class FilmChoicesFeature(Feature):
                 policy, _ = config.read_rescale_policy(target['pipeline'])
                 window._set_rescale_policy(policy, apply=False)
             if post:
-                window.set_picture(post, end_compare=False)
+                window.set_picture(post, end_compare=False, save=False)
             elif pipeline:
                 window.apply_picture()
             hdr = {key: value for key, value in target['hdr'].items() if now['hdr'].get(key) != value}
@@ -297,11 +295,15 @@ class FilmChoicesFeature(Feature):
         if self.defaults is None:
             return
         self._check(notify=False)
-        self.defaults = snapshot(self.window)
-        self.restored, self.problems, self.explicit = {}, [], {}
+        own = self.own()
         presets = self.window.presets
-        presets.save_values(window_values(self.window))
-        self.window.save_display()
+        values = presets.save_file_choices(own)
+        if values is None:
+            return
+        self.defaults = {**snapshot(self.window), **values}
+        self.restored, self.problems, self.explicit = {}, [], {}
+        self._apply(self.defaults)
+        self.window.save_display(own.get('hdr', {}))
         self.window.show_text(f'These picture choices are now the preset {presets.name()}')
 
     def back_to_defaults(self):
@@ -325,19 +327,6 @@ class FilmChoicesFeature(Feature):
         return True
 
     # ------------------------------------------------------------ settings
-    def setup_to_save(self, setup):
-        """The DisplaySetup the settings keep: the defaults' source fields while a video plays."""
-        if self.defaults is None:
-            return setup
-        return replace(setup, **self.defaults['hdr'])
-
-    def save_defaults(self):
-        """Write the HDR defaults to the settings (after PlayerWindow.closeEvent wrote what is in effect; the
-        Post-processing choices and the pipeline are the presets', written there: preset_player.Presets.save)."""
-        if self.defaults is None:
-            return
-        self.window.save_display()
-
     # ------------------------------------------------------------ the menus
     def describe(self, own=None, defaults=True):
         """'Debanding: Off (default On); Tone curve: Spline (default Auto)': each choice by its row's label."""

@@ -22,10 +22,13 @@ and the step-down ladder, says which preset is in effect, and runs the menus' co
 """
 from __future__ import annotations
 
+from functools import wraps
 import json
 from pathlib import Path
 import re
 import time
+
+from PySide6.QtCore import QLockFile, QSettings, QStandardPaths
 
 from . import app_ids
 from . import config, picture_status
@@ -185,6 +188,28 @@ def context(window):
             'kind': 'local' if local else 'stream'}
 
 
+def picture_write(method):
+    """Two processes can edit different fields of the same JSON record at the same time."""
+    @wraps(method)
+    def write(self, *args, **kwargs):
+        store = self.settings.picture
+        if store.format() == QSettings.Format.IniFormat:
+            path = store.fileName() + '.edits.lock'
+        else:
+            folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
+            path = str(Path(folder) / (app_ids.ORGANIZATION + '-picture-edits.lock'))
+        lock = QLockFile(path)
+        lock.setStaleLockTime(0)     # a suspended process still owns its edit
+        if not lock.lock():
+            self.window.settings_check.write_failed(store)
+            return
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            lock.unlock()
+    return write
+
+
 class Presets:
     def __init__(self, window):
         self.window = window
@@ -195,7 +220,6 @@ class Presets:
         self.chosen = ps.DEFAULTS      # the menu's choice: in effect where no rule chooses
         self.effect = ps.DEFAULTS      # in effect now
         self.rule = None               # the rule that chose it for this video (None: the menu's choice)
-        self.changes = {}              # preset id -> its changes, for presets not in effect
         self.decided = False           # the rules have chosen for the video playing
         self.unknown = frozenset()     # the fields the rules ask about that were not known when they chose
         self.manual = False            # a preset chosen by hand while this video plays: it holds for the video
@@ -243,44 +267,115 @@ class Presets:
             self.problems.append(f'the preset chosen before is no longer there: {ps.DEFAULTS_NAME} is chosen')
             chosen = ps.DEFAULTS
         self.chosen = self.effect = chosen
-        try:
-            changes = json.loads(own.value(CHANGES_KEY, '') or '{}')
-        except (TypeError, ValueError):
-            changes = {}
-        self.changes = {k: _shown_values(v) for k, v in changes.items() if isinstance(v, dict) and k != chosen
-                        and self.get(k) is not None} if isinstance(changes, dict) else {}
         for problem in self.problems:
             self.window._player_note(f'Presets: {problem}')
         if self.migrated:
             self.window._player_note(f'Presets: your picture choices are the {ps.DEFAULTS_NAME} preset')
 
-    def choices_to_save(self):
-        """The chosen preset's working choices, even while a rule or a file overrides them."""
-        live = self.changed(self.effect)
-        changes = dict(self.changes)
-        if live:
-            changes[self.effect] = live
+    @property
+    def changes(self):
+        return {pid: _shown_values(values) for pid, values in self._record(CHANGES_KEY).items()
+                if isinstance(values, dict)}
+
+    def _record(self, key):
+        try:
+            values = json.loads(self.settings.value(key, '') or '{}')
+        except (TypeError, ValueError):
+            return {}
+        return values if isinstance(values, dict) else {}
+
+    def _chosen(self):
+        return self.settings.value(CHOSEN_KEY, ps.DEFAULTS) or ps.DEFAULTS
+
+    def saved_working(self, pid):
+        """Read the selected preset's ordinary keys or another preset's saved working edits."""
+        base, _ = self.runnable(pid)
+        if pid != self._chosen():
+            return ps.over(base, self.changes.get(pid, {}))
+        post = {}
+        for key, (_, kind) in WIDGETS.items():
+            name = settings_check.POST_SETTING_NAMES.get(key, key)
+            if self.settings.contains(name):
+                post[key] = (self.settings.value(name, False, bool) if kind == 'check'
+                             else config.shown_choice(key, self.settings.value(name)))
+        pipeline = config.rescale_data(config.read_rescale_policy(self._record('rescalePolicy'))[0])
+        return read_values(ps.over(base, {'post': post, 'pipeline': pipeline}), self.defaults.values)[0]
+
+    def _keep_changes(self, pid, changes):
+        records = self._record(CHANGES_KEY)
+        if changes:
+            records[pid] = _stored_values(changes)
         else:
-            changes.pop(self.effect, None)
-        chosen_values = ps.over(self.full(self.chosen), changes.pop(self.chosen, {}))
-        changes = {k: _stored_values(v) for k, v in changes.items() if self.get(k) is not None}
-        threshold, grain = self.window.deband_fine(chosen_values.get('post', {}).get('debandStrength'))
-        return {**stored_choices(chosen_values), CHOSEN_KEY: self.chosen,
-                DEFAULTS_KEY: ps.dump_defaults(self.defaults, config.stored_post),
-                CHANGES_KEY: json.dumps(changes) if changes else None,
-                'strength': threshold, 'grain': grain,
-                config.MOTION_MODE_SETTING: config.stored_choice('motion', self.window.motion_mode)}
+            records.pop(pid, None)
+        if records:
+            self.settings.setValue(CHANGES_KEY, json.dumps(records))
+        else:
+            self.settings.remove(CHANGES_KEY)
 
-    def save(self):
-        self.settings.save_choices(self.choices_to_save())
-        self.save_shared()
+    def connect_edits(self):
+        """After restore, the controls also save direct edits made in the desktop window."""
+        w = self.window
+        for key, (name, kind) in WIDGETS.items():
+            widget = getattr(w, name)
+            signal = widget.toggled if kind == 'check' else widget.currentTextChanged
+            signal.connect(lambda _, k=key: w.widget_edited(k))
+        for key in ('strength', 'grain'):
+            getattr(w, key).valueChanged.connect(lambda _, k=key: w.picture_edited(fine=(k,)))
 
-    def save_selection(self):
-        """Selecting a preset selects all its working values, including ones an open window last saw unchanged."""
-        values = self.choices_to_save()
-        values.pop(DEFAULTS_KEY)             # an explicit save to Defaults already wrote it
-        self.settings.save_choices({CHANGES_KEY: values.pop(CHANGES_KEY)})
-        self.settings.save_choices(values, replace=True)
+    @picture_write
+    def edit(self, post, pipeline, fine):
+        """Write just the fields the viewer chose, under the preset this window is editing."""
+        self.settings.sync()
+        w = self.window
+        edits = {'post': {k: v for k, v in picture_values(w).items() if k in post},
+                 'pipeline': {k: v for k, v in config.rescale_data(w.rescale_policy).items() if k in pipeline}}
+        if self.effect != self._chosen():
+            self.sync()
+            base, _ = self.runnable(self.effect)
+            working = ps.over(ps.over(base, self.changes.get(self.effect, {})), edits)
+            self._keep_changes(self.effect, ps.difference(working, base))
+        else:
+            for key, value in stored_choices({'post': edits['post']}).items():
+                self.settings.setValue(key, value)
+            if pipeline:
+                record = self._record('rescalePolicy')
+                overrides = config.rescale_overrides(w.rescale_policy)
+                for key in pipeline:
+                    if key in overrides:
+                        record[key] = overrides[key]
+                    else:
+                        record.pop(key, None)
+                if record:
+                    self.settings.setValue('rescalePolicy', json.dumps(record))
+                else:
+                    self.settings.remove('rescalePolicy')
+        if 'debandStrength' in post and self.effect == self._chosen():
+            fine = ('strength', 'grain')
+        for key in fine:
+            self.settings.setValue(key, getattr(w, key).value())
+        self.settings.sync()
+
+    def _write_selected(self, values):
+        threshold, grain = self.window.deband_fine(values['post'].get('debandStrength'))
+        for key, value in stored_choices(values).items():
+            if value is None:
+                self.settings.remove(key)
+            else:
+                self.settings.setValue(key, value)
+        self.settings.setValue('strength', threshold)
+        self.settings.setValue('grain', grain)
+
+    def select(self, pid, values, *, discard=None):
+        previous = self._chosen()
+        if previous != pid and previous != discard and self.get(previous) is not None:
+            base, _ = self.runnable(previous)
+            self._keep_changes(previous, ps.difference(self.saved_working(previous), base))
+        if discard is not None:
+            self._keep_changes(discard, {})
+        self._keep_changes(pid, {})
+        self.settings.setValue(CHOSEN_KEY, pid)
+        self._write_selected(values)
+        self.settings.sync()
 
     def save_shared(self):
         """Write this window's changes into the shared library as saved now (the other player's stay). True when
@@ -297,6 +392,10 @@ class Presets:
 
     def sync(self):
         """The other player's edits, taken in (a video opens, the presets page shows). True when some came in."""
+        self.settings.sync()
+        defaults = ps.read_defaults(self.settings.value(DEFAULTS_KEY, '') or '', config.shown_post)
+        if defaults is not None:
+            self.defaults = defaults
         theirs, _ = self._load_shared()
         if theirs == self._base:
             return False
@@ -353,20 +452,15 @@ class Presets:
         return self.library.ladder or ps.default_ladder(quality_tiers.LADDER, quality_tiers.ON_AS_SHIPPED)
 
     # ---------------------------------------------------------------------------------- in effect
-    def switch(self, pid, rule=None, why=''):
+    def switch(self, pid, rule=None, why='', *, force=False):
         """Put preset `pid` in effect (its values with the changes it has), keeping the unsaved changes of the one
         it replaces. Said in the Playback log."""
         self.rule = rule
-        if pid == self.effect:
+        if pid == self.effect and not force:
             return False
-        live = self.changed(self.effect)
-        if live:
-            self.changes[self.effect] = live
-        else:
-            self.changes.pop(self.effect, None)
         self.effect = pid
-        values, problems = self.runnable(pid)
-        target = ps.over(values, self.changes.pop(pid, {}))
+        _, problems = self.runnable(pid)
+        target = self.saved_working(pid)
         self.window.apply_preset(target)
         for problem in problems:
             self.window._player_note(f'Presets: {self.name(pid)}: not used, the default runs: {problem}')
@@ -439,12 +533,10 @@ class Presets:
 
     def _gone(self, pid):
         """The preset in effect was deleted (here or by the other player): Defaults (or the chosen) instead."""
-        self.changes.pop(pid, None)     # its working state is not kept: there is nothing to keep it for
         target = self.chosen if self.get(self.chosen) is not None else ps.DEFAULTS
-        values, _ = self.runnable(target)
         self.effect = target
         self.rule = None
-        self.window.apply_preset(ps.over(values, self.changes.pop(target, {})))
+        self.window.apply_preset(self.saved_working(target))
         self.window._player_note(f'Presets: the preset in effect was deleted: {self.name(target)}')
 
     # ---------------------------------------------------------------------------------- texts
@@ -486,10 +578,23 @@ class Presets:
         pid = self.effect if pid is None else pid
         preset = self.get(pid)
         self._store(ps.replace(preset, values=values))
-        self.changes.pop(pid, None)
+        self._keep_changes(pid, {})
+        if pid == self._chosen():
+            self._write_selected(values)
+        self.settings.sync()
         self.window._player_note(f'Presets: saved to {preset.name}')
         self.window.presets_changed()
 
+    @picture_write
+    def save_file_choices(self, own):
+        self.sync()
+        values = self.saved_working(self.effect)
+        for part in ('post', 'pipeline'):
+            values[part].update(own.get(part, {}))
+        self.save_values(values)
+        return values
+
+    @picture_write
     def command(self, change):
         """A menu command (preset_menu rows' `change`; validated for the browser by browser_protocol)."""
         op = change.get('op')
@@ -502,19 +607,24 @@ class Presets:
             self.chosen = pid
             if w.video_params:
                 self.manual, self.unknown = True, frozenset()       # holds for this video (no late re-decide)
-            if not self.switch(pid, None, 'chosen in the menu') or not w.video_params:
+            if not self.switch(pid, None, 'chosen in the menu', force=True) or not w.video_params:
                 w.show_text(f'Preset: {self.name(pid)}', 2000)      # (switch says it while a video plays)
-            self.save_selection()
+            self.select(pid, self.working())
         elif op == 'save':
-            self.save_values(self.working())
+            values = self.saved_working(self.effect)
+            self.save_values(values)
+            w.apply_preset(values)
             w.show_text(f'Saved to the preset {self.name()}', 2500)
         elif op == 'back':
             values, _ = self.runnable(self.effect)
             w.apply_preset(values)
-            self.changes.pop(self.effect, None)
+            self._keep_changes(self.effect, {})
+            if self.effect == self._chosen():
+                self._write_selected(values)
+            self.settings.sync()
             w.show_text(f'Picture choices: back to the preset {self.name()}', 2500)
         elif op == 'new':
-            self.new_preset(self.working())
+            self.new_preset(self.saved_working(self.effect))
         elif op == 'delete':
             pid = change['id']
             if pid == ps.DEFAULTS or self.get(pid) is None:
@@ -522,15 +632,15 @@ class Presets:
             name = self.name(pid)
             self.library = ps.replace(self.library, presets=tuple(p for p in self.library.presets if p.id != pid),
                                       rules=tuple(r for r in self.library.rules if r.preset != pid))
-            self.changes.pop(pid, None)
-            selected = self.chosen == pid
+            self._keep_changes(pid, {})
+            selected = self._chosen() == pid
             if selected:
                 self.chosen = ps.DEFAULTS
             self.save_shared()
             if self.effect == pid:
                 self._gone(pid)
             if selected:
-                self.save_selection()
+                self.select(ps.DEFAULTS, self.saved_working(ps.DEFAULTS), discard=pid)
             w._player_note(f'Presets: {name} deleted')
             w.show_text(f'Preset deleted: {name}', 2500)
         elif op == 'rename':
@@ -581,10 +691,11 @@ class Presets:
         preset = ps.Preset(pid, name, values, self.locks())
         self.library = ps.replace(self.library, presets=(*self.library.presets, preset))
         self.save_shared()
-        self.changes.pop(self.effect, None)
+        previous = self.effect
         self.effect = self.chosen = pid
         self.rule = None
-        self.save_selection()
+        self.select(pid, values, discard=previous)
+        self.window.apply_preset(values)
         self.window._player_note(f'Presets: {name} made from the choices in effect')
         self.window.show_text(f'New preset: {name}', 2500)
         self.window.presets_changed()

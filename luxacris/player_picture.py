@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog
 from . import matrix_cores, preset_player, rescale_pipeline, shader_warmup, shader_write
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DENOISERS, DEINTERLACERS, DOUBLER_MAX,
                      GPU_FIT, MOTION_CHOICES, MOTION_LEVELS, PLAIN_SCALER, RESCALE_SCALER, RESTORERS, SCALERS,
-                     SHARPENERS, picture_properties, read_rescale_policy, rescale_overrides, rescale_policy, said_value,
+                     SHARPENERS, picture_properties, read_rescale_policy, rescale_policy, said_value, shown_choice,
                      with_chroma, with_debander, with_denoiser, with_doubler, with_downscaler, with_motion,
                      with_restorer, with_upscaler, with_sharpener)
 from .player_ui import PICTURE_TIPS
@@ -41,25 +41,24 @@ class PictureMixin:
         # (scale, cscale, loaded shader paths, mpv deband) last sent: sigmoid_rule's inputs
         self._sigmoid_inputs = (PLAIN_SCALER, PLAIN_SCALER, (), False)
         self._picture_batch = False
-        self._deband_fine = None          # (named strength, threshold, grain) from the Advanced controls
         self._chain_kinds = {}           # each of our applied files (normcase) -> its kind
         self.active_shaders = set()      # our shaders in mpv's glsl-shaders (STAGE_KINDS values)
         self._sent_deinterlace = None    # the deinterlace value mpv has (set only on a change)
 
-    def _fine_changed(self, *_):
-        self._deband_fine = (self.deband_strength.currentText(), self.strength.value(), self.grain.value())
-        self.apply_picture()
-
     def deband_fine(self, level):
-        """The fine adjustment for its chosen strength, or another strength's named values."""
-        if self._deband_fine and self._deband_fine[0] == level:
-            return self._deband_fine[1:]
-        _, threshold, _, grain = DEBAND_STRENGTHS.get(str(level), DEBAND_STRENGTHS["Balanced"])
+        """Use the stored fine pair only for the strength it belongs to."""
+        _, threshold, _, grain = DEBAND_STRENGTHS.get(level, DEBAND_STRENGTHS["Balanced"])
+        if level == shown_choice("debandStrength", self.settings.value("deband_strength", "balanced")):
+            return self.settings.value("strength", threshold, int), self.settings.value("grain", grain, int)
         return threshold, grain
 
-    def _strength_changed(self, *_):
+    def _strength_changed(self, *_, named=False):
         """A video's strength can temporarily put another pair of values in effect."""
-        threshold, grain = self.deband_fine(self.deband_strength.currentText())
+        level = self.deband_strength.currentText()
+        if named:
+            _, threshold, _, grain = DEBAND_STRENGTHS[level]
+        else:
+            threshold, grain = self.deband_fine(level)
         for widget, value in ((self.strength, threshold), (self.grain, grain)):
             widget.blockSignals(True)
             widget.setValue(value)
@@ -69,7 +68,7 @@ class PictureMixin:
     def _saved_rescale_policy(self):
         """Rescale's policy from settings ("rescalePolicy", the data the Rescale pipeline editor
         writes: config.rescale_overrides); none saved is the defaults. Saved data holds only what
-        differs from the defaults (closeEvent). A field that cannot run (a hand-edited file, an
+        differs from the defaults. A field that cannot run (a hand-edited file, an
         editor of a later build) is said, and its default runs; the other fields are kept
         (config.read_rescale_policy)."""
         saved = self.settings.value("rescalePolicy", "")
@@ -91,10 +90,6 @@ class PictureMixin:
             return rescale_policy()
         for problem in problems:
             self._rescale_problem(problem)
-        # Older full policies must leave today's default fields free to follow later defaults.
-        overrides = rescale_overrides(policy)
-        if data != overrides:
-            self.settings.save_choices({'rescalePolicy': json.dumps(overrides) if overrides else None})
         return policy
 
     def _player_note(self, text):
@@ -133,13 +128,17 @@ class PictureMixin:
             if policy == self.rescale_policy:
                 self.apply_picture()
         self._set_rescale_policy(policy, apply)
+        fields = (('chroma', 'double', 'bands') if key == 'reset' else
+                  (key,) if key in ('chroma', 'double') else ('bands',))
+        if apply:
+            self.picture_edited(pipeline=fields)
         if said:
             self._pipeline_changed()
+        return fields
 
     def _set_rescale_policy(self, policy, apply=True):
         """Run `policy` from now on, through the same re-apply path as every Post-processing change
-        (apply_picture), and refresh every view of it. Saved at close (only what differs from the
-        defaults: config.rescale_overrides)."""
+        (apply_picture), and refresh every view of it."""
         if policy == self.rescale_policy:
             return
         self.rescale_policy = policy
@@ -254,10 +253,24 @@ class PictureMixin:
             return " · ".join(names) or "Off"
         return " · ".join(self.active_stages()) or "Nothing needed for this video"
 
-    def set_picture(self, changes, end_compare=True):
+    def widget_edited(self, key):
+        if self._picture_batch or (key == 'motion' and self._motion_defaulting):
+            return
+        if key == 'debandStrength':
+            self._strength_changed(named=True)
+        if key == 'motion':
+            self.remember_motion_mode(self.motion.currentText())
+        self.picture_edited((key,))
+
+    def picture_edited(self, post=(), pipeline=(), fine=()):
+        if post or pipeline or fine:
+            self.presets.edit(post, pipeline, fine)
+
+    def set_picture(self, changes, end_compare=True, *, save=True):
         """Apply several Post-processing changes at once. Choosing an effect ends
         Compare, so the result is visible (``end_compare``; not when the Local Player puts a
         video's own choices in place, local_film)."""
+        pipeline = set()
         self._picture_batch = True
         try:
             if end_compare:
@@ -275,25 +288,30 @@ class PictureMixin:
                     self.restorer.setCurrentText(value)
                 elif key == "debandStrength":
                     self.deband_strength.setCurrentText(value)
+                    if save:
+                        self._strength_changed(named=True)
                 elif key == "dither":
                     self.dither.setCurrentText(value)
                 elif key == "sharpener":
                     self.sharpener.setCurrentText(value)
                 elif key == "motion":
                     self.set_motion_choice(value)
+                    self.remember_motion_mode(value)
                 elif key == "motionRate":
                     self.set_motion_cap(value, apply=False)
                 elif key == "gpuFit":
                     self.gpu_fit.setCurrentText(value)
                 elif key in rescale_pipeline.PICTURE_KEYS and (key != "chroma" or value in CHROMA_SCALERS):
                     try:
-                        self.change_rescale(rescale_pipeline.PICTURE_KEYS[key], value, apply=False)
+                        pipeline.update(self.change_rescale(rescale_pipeline.PICTURE_KEYS[key], value, apply=False))
                     except ValueError:
                         pass        # said in the Playback log; nothing else is changed in its place
                 elif key == "deinterlace":
                     self.deinterlace.setCurrentText(value)
         finally:
             self._picture_batch = False
+        if save:
+            self.picture_edited(changes.keys() & preset_player.WIDGETS.keys(), pipeline)
         self.apply_picture()
 
     # ------------------------------------------------------------------ presets (preset_player.Presets)
@@ -316,7 +334,7 @@ class PictureMixin:
             if not post:
                 self.apply_picture()
         if post:
-            self.set_picture(post, end_compare=False)
+            self.set_picture(post, end_compare=False, save=False)
 
     def preset_dialog(self, name):
         """The presets page's Rename… and Import presets from a file… (desktop menus only; the file is the
