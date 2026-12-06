@@ -4036,10 +4036,10 @@ def test_the_page_and_a_released_tab_cannot_hold_a_display_mode(browser_video, m
     fullscreen(True)
     assert window.refresh_rate_now() == '24 Hz'
     video = {'video': 'aqz-KE-bpKQ'}
-    state = bridge.handle(dict(video, action='mode', value='attached'))
+    state = bridge.handle(dict(video, action='mode', value='attached', page='motion'))
     fullscreen(True)    # even a later fullscreen notification cannot switch under the page
     assert not window.motion_matched_hold()
-    match, sync = state['menu']['motion']['rows'][-2:]
+    match, sync = state['pages']['motion']['rows'][-2:]
     assert match['kind'] == sync['kind'] == 'toggle'
     assert match['title'] == local_refresh.MATCH_TITLE and match['enabled'] is False
     assert 'change' not in match and 'browser is under the picture' in match['tip']
@@ -4047,8 +4047,8 @@ def test_the_page_and_a_released_tab_cannot_hold_a_display_mode(browser_video, m
     assert sync['title'] == local_refresh.SYNC_TITLE and sync['checked']
     assert '--video-sync=display-resample' in window.mpv_arguments()
     assert sets(fake, 'video-sync')[-1] == 'display-resample'
-    sync_off = bridge.handle(dict(video, action=sync['action'], value=sync['change']))
-    assert not sync_off['menu']['motion']['rows'][-1].get('checked')
+    sync_off = bridge.handle(dict(video, action=sync['action'], value=sync['change'], page='motion'))
+    assert not sync_off['pages']['motion']['rows'][-1].get('checked')
     assert sets(fake, 'video-sync')[-1] == 'audio'
     window._event({'event': 'property-change', 'name': 'display-fps', 'data': 60})
     window._motion_follow_default()

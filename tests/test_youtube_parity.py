@@ -16,8 +16,8 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 from luxacris import preset_menu
 from luxacris.browser_protocol import validate, validate_picture
 from luxacris.display_menu import DISPLAY_PAGES
-from luxacris.player_ui import (PICTURE_PAGES, PIPELINE_PAGES, SUBTITLE_DELAY_NOTE, ElideLabel, MenuRow, menu_pages,
-                             picture_menu, picture_rows, subtitle_delay_rows)
+from luxacris.player_ui import (MENU_PAGES, PICTURE_PAGES, PIPELINE_PAGES, SUBTITLE_DELAY_NOTE, ElideLabel, MenuRow,
+                             menu_page, menu_pages, picture_rows, subtitle_delay_rows)
 from isolation import require_isolated
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'menu_pages.json'
@@ -177,7 +177,7 @@ def test_both_players_have_the_same_post_processing_rows(tmp_path, monkeypatch):
 
 
 def test_rows_carry_tooltips_and_every_change_is_allowlisted(window):
-    for page, entry in picture_menu(window).items():
+    for page, entry in menu_pages(window, (*PICTURE_PAGES, *PIPELINE_PAGES)).items():
         assert entry['parent'] in (*PICTURE_PAGES, *PIPELINE_PAGES, 'main') and entry['title']
         for row in entry['rows']:
             if row['kind'] in ('toggle', 'link', 'compare') and page == 'post':
@@ -201,10 +201,14 @@ def test_choosing_from_the_model_changes_the_setting_and_stays_where_the_row_say
     menu.hide()
 
 
-def test_the_browser_status_carries_the_pages_and_keeps_every_old_field(tmp_path, monkeypatch, shipped_display_defaults):
-    """An older extension reads only the fields it knows (protocol 7 is unchanged); a newer
-    one renders 'menu'."""
+def test_the_browser_status_carries_no_page_and_keeps_every_old_field(tmp_path, monkeypatch, shipped_display_defaults):
+    """An older extension reads only the fields it knows (protocol 7 is unchanged). The status of
+    the extension that names the page its menu shows carries no page's rows, whatever the pages
+    hold: every page's revision, the rows that lead to the player's pages (menuRows) and the keys;
+    the page named, alone (test_browser.py). So a row a later change adds to a page leaves the
+    status as it is, but for that page's revision."""
     import os
+    from luxacris import browser_bridge
     from luxacris.browser_bridge import BrowserBridge
     window = make_youtube(tmp_path, monkeypatch)
     bridge = None
@@ -214,34 +218,61 @@ def test_the_browser_status_carries_the_pages_and_keeps_every_old_field(tmp_path
         bridge.overlay.surface = Surface()
         bridge.overlay.attach()
         window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
-        state = bridge.state()
+        state = bridge.handle({'action': 'status', 'page': None})
         assert state['protocol'] == 7
         for key in ('picture', 'pictureSummary', 'compare', 'quality', 'qualities', 'subtitle', 'subtitleMenu'):
             assert key in state
-        assert set(state['menu']) == {*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_delay', *DISPLAY_PAGES}   # presets: fetched
-        assert state['menu'] == json.loads(json.dumps(menu_pages(window)))
         assert state['subtitleDelay'] == 0
-        # The menu holds every page with its notes (the HDR output pages' notes, the Rescale pipeline's
-        # blocked reasons once per page, empty fields left out, Chroma's and Double Max's choices). It
-        # goes out only when it changed (menuRevision), after the optional lists (more subtitles,
-        # storyboard, chapters), so they keep their room (test_browser.py).
-        assert len(json.dumps(state['menu'])) < 31000
-        assert len(json.dumps(state)) < 34800
+        assert not {'menu', 'menuRevision', 'pages'} & set(state) and set(state['pageRevisions']) == set(MENU_PAGES)
+        # Each row as its page says it (its title and value): the main page and Subtitles show it before it opens.
+        pages = menu_pages(window)
+        assert state['menuRows'] == {page: {'title': pages[page]['title'], 'value': pages[page]['value']}
+                                     for page in ('display', 'sub_delay')}
+        assert state['menuRows']['display']['value'] == window.display_status()[0]
+        # A page that grows (a later row) does not reach the status: only its revision moves.
+        real = browser_bridge.menu_pages
+        monkeypatch.setattr(browser_bridge, 'menu_pages', lambda w: {**real(w), 'post': {'rows': ['x' * 60000]}})
+        grown = bridge.handle({'action': 'status', 'page': None})
+        assert grown.pop('pageRevisions').keys() == state.pop('pageRevisions').keys() and grown == state
+        monkeypatch.setattr(browser_bridge, 'menu_pages', real)
 
-        # The playing menu also fits with Auto's answer and the reason for this video.
+        # The page the menu shows comes alone, with Auto's answer and the reason for this video.
         from test_motion import playing
         playing(window, hz=None, fps=23.976)
         window._frame_deinterlace(window._file_serial, False)
         window._event({'event': 'property-change', 'name': 'display-fps', 'data': 59.94})
         QApplication.processEvents()
-        menu = bridge.state()['menu']
-        row = next(r for r in menu['post']['rows'] if r.get('title') == 'Motion')
+        sent = bridge.handle({'action': 'status', 'page': 'post'})['pages']
+        assert list(sent) == ['post']
+        row = next(r for r in sent['post']['rows'] if r.get('title') == 'Motion')
         assert row['value'] == 'Auto · Remove judder'
-        assert menu['motion'] == json.loads(json.dumps(menu_pages(window)['motion']))
-        assert len(json.dumps(menu)) < 31000
+        motion = bridge.handle({'action': 'status', 'page': 'motion'})['pages']['motion']
+        assert {k: v for k, v in motion.items() if k != 'revision'} == json.loads(json.dumps(menu_page(window, 'motion')))
     finally:
         if bridge is not None:
             bridge.close()
+        window.close()
+
+
+def test_every_page_of_the_in_page_menu_comes_alone(tmp_path, monkeypatch):
+    """Each page the in-page menu reaches is one the player gives on request (MENU_PAGES, the
+    browser's allowlist): the pages older extensions get in 'menu' and the presets pages."""
+    from luxacris.browser_protocol import shown_page, validate_page
+    window = make_youtube(tmp_path, monkeypatch)
+    try:
+        pages = menu_pages(window)
+        assert set(MENU_PAGES) == set(pages) == {*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_delay', *DISPLAY_PAGES,
+                                                 *preset_menu.PAGES}
+        for page in MENU_PAGES:
+            model = menu_page(window, page)
+            assert validate_page(page) == page and model['title'] and isinstance(model['rows'], list), page
+            assert model == pages[page] and shown_page(page) == page, page
+            for row in model['rows']:
+                assert row.get('page') in (None, *MENU_PAGES), (page, row)
+        with pytest.raises(ValueError):
+            validate_page('subtitles')       # the extension's own page, asked for: refused
+        assert [shown_page(page) for page in ('subtitles', 'chapters', ['post'])] == [None] * 3   # named: nothing
+    finally:
         window.close()
 
 
@@ -261,7 +292,7 @@ def fixture_menu(tmp_path, monkeypatch):
         window.motion.setCurrentText('Smooth')
         window.motion_slow = (1920, 1080, 'smooth', 120.0, 120.0)
         window.apply_picture()
-        return json.loads(json.dumps(menu_pages(window)))
+        return json.loads(json.dumps(menu_pages(window, [p for p in MENU_PAGES if p not in preset_menu.PAGES])))
     finally:
         window.close()
 

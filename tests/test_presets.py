@@ -982,6 +982,27 @@ def test_motions_row_on_never_step_down_is_greyed_saying_why(tmp_path, monkeypat
         window.close()
 
 
+def test_the_browsers_presets_page_takes_in_the_other_players_edits(tmp_path, monkeypatch):
+    """As the gear menu's: a presets page the in-page menu shows has the other player's edits."""
+    import os
+    from luxacris.browser_bridge import BrowserBridge
+    from test_local_player import make_window
+    one = youtube(tmp_path, monkeypatch)
+    two, _ = make_window(tmp_path, monkeypatch)
+    bridge = None
+    try:
+        bridge = BrowserBridge(one, name=f'luxacris-presets-{os.getpid()}-{id(one)}')
+        one.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+        two.presets.command({'op': 'new'})
+        rows = bridge.handle({'action': 'status', 'page': 'presets'})['pages']['presets']['rows']
+        assert two.presets.name() in [r.get('title') for r in rows]
+    finally:
+        if bridge is not None:
+            bridge.close()
+        one.close()
+        two.close()
+
+
 def test_the_browser_asks_for_a_presets_page_and_sends_its_commands(tmp_path, monkeypatch):
     import os
     from luxacris.browser_bridge import BrowserBridge
@@ -993,18 +1014,23 @@ def test_the_browser_asks_for_a_presets_page_and_sends_its_commands(tmp_path, mo
         window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
         window.loaded = True
         video = bridge.overlay_state()['video']
-        reply = bridge.handle({'action': 'page', 'video': video, 'value': 'presets'})
-        assert reply['pages']['presets']['title'] == 'Preset' and 'presets' not in reply['menu']   # fetched, not in the status
-        reply = bridge.handle({'action': 'preset', 'video': video,
-                               'value': {'change': {'op': 'new'}, 'page': 'presets'}})
-        assert len(window.presets.library.presets) == 1 and reply['pages']['presets']['rows']
+        reply = bridge.handle({'action': 'page', 'video': video, 'value': 'presets', 'page': 'presets'})
+        assert reply['pages']['presets']['title'] == 'Preset' and 'menu' not in reply
+        # A command's reply carries the page named, the one shown after it (not its value's, an older extension's).
+        reply = bridge.handle({'action': 'preset', 'video': video, 'value': {'change': {'op': 'new'}, 'page': None},
+                               'page': 'presets', 'pageRevision': reply['pages']['presets']['revision']})
+        assert len(window.presets.library.presets) == 1 and list(reply['pages']) == ['presets']
+        assert any(r.get('title') == window.presets.library.presets[0].name for r in reply['pages']['presets']['rows'])
+        # An older extension names the page in the command's value.
+        reply = bridge.handle({'action': 'preset', 'video': video, 'value': {'change': {'op': 'new'}, 'page': 'presets'}})
+        assert len(window.presets.library.presets) == 2 and reply['pages']['presets']['rows'] and 'menu' in reply
         for bad in ({'op': 'rename', 'id': 'defaults', 'name': 'x'}, {'op': 'choose', 'id': '../x'},
                     {'op': 'lock', 'stage': 'nope', 'on': True}, {'op': 'move', 'id': 'sharpen', 'by': 5},
                     {'op': 'step', 'id': 'sharpen', 'on': 1}, {'op': 'save', 'extra': 1}):
             with pytest.raises(ValueError):
                 validate({'action': 'preset', 'video': video, 'value': {'change': bad, 'page': None}})
         with pytest.raises(ValueError):
-            validate({'action': 'page', 'video': video, 'value': 'post'})
+            validate({'action': 'page', 'video': video, 'value': 'subtitles'})      # the extension's own page
     finally:
         if bridge is not None:
             bridge.close()

@@ -186,7 +186,8 @@ def test_every_change_the_pages_offer_passes_the_allowlist(tmp_path, monkeypatch
     try:
         for info in (None, HDR_DESKTOP):
             window.display.info = info
-            for page, entry in display_menu.display_menu(window).items():
+            for page in DISPLAY_PAGES:
+                entry = display_menu.display_page(window, page)
                 assert entry['action'] == 'display'
                 for row in entry['rows']:
                     for change in [row.get('change')] + [step['change'] for step in row.get('steps', ())]:
@@ -211,11 +212,11 @@ def bridge(tmp_path, monkeypatch):
 
 def test_the_browser_changes_hdr_output_and_the_reply_shows_it(bridge):
     w = bridge.window
-    state = bridge.state()
-    assert set(DISPLAY_PAGES) <= set(state['menu']) and state['menu']['display']['value'] == w.display_status()[0]
-    reply = bridge.handle({'action': 'display', 'video': VIDEO, 'value': {'tone_curve': 'hable'}})
+    state = bridge.handle({'action': 'page', 'video': VIDEO, 'value': 'display', 'page': 'display'})
+    assert state['pages']['display']['value'] == state['menuRows']['display']['value'] == w.display_status()[0]
+    reply = bridge.handle({'action': 'display', 'video': VIDEO, 'value': {'tone_curve': 'hable'}, 'page': 'tone_curve'})
     assert w.display_setup().tone_curve == 'hable'
-    hable = next(r for r in reply['menu']['tone_curve']['rows'] if r.get('title') == 'Hable')
+    hable = next(r for r in reply['pages']['tone_curve']['rows'] if r.get('title') == 'Hable')
     assert hable['checked'] is True
     with pytest.raises(ValueError):
         bridge.handle({'action': 'display', 'video': VIDEO, 'value': {'mode': 'dolby-vision'}})

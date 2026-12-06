@@ -96,6 +96,9 @@ def validate(message):
         # neither: the player keeps its own.
         if 'follow' in message:
             opened['follow'] = token
+        # The page this extension's menu shows (none yet): it takes the player's pages one at a time (revisions).
+        if 'page' in message:
+            opened['page'] = shown_page(message['page'])
         if "volume" in message:
             opened["volume"] = number(message["volume"], 0, 100)
         if "muted" in message:
@@ -170,12 +173,19 @@ def validate(message):
 PRESET_ID = re.compile(r"defaults|p[1-9][0-9]{0,3}")
 
 
+def shown_page(page):
+    """The page a request names (revisions): a page the player gives, else None, so that a page the
+    player does not have (the extension's own, or a newer player's) gets nothing, never an error."""
+    from .player_ui import MENU_PAGES
+    return page if page in MENU_PAGES else None
+
+
 def validate_page(page, optional=False):
-    """A presets page the in-page menu fetches when it shows it (preset_menu.PAGES)."""
-    from .preset_menu import PAGES
+    """A page the in-page menu gets from the player when it shows it (player_ui.MENU_PAGES)."""
+    from .player_ui import MENU_PAGES
     if optional and page is None:
         return None
-    if page not in PAGES:
+    if page not in MENU_PAGES:
         raise ValueError("Unsupported menu page.")
     return page
 
@@ -221,16 +231,21 @@ def validate_preset(change):
 
 def revisions(message):
     """The optional revisions of what the extension already holds: metaRevision (the heavy
-    storyboard, subtitle and chapter fields) and menuRevision (the status keys 'menu' and
-    'keys'). A current one leaves those fields out of the reply."""
+    storyboard, subtitle and chapter fields), menuRevision (an older extension's status keys
+    'menu' and 'keys') and pageRevision (of the page it names); a current one leaves those fields
+    out of the reply. And the player's page the extension's menu shows, or shows after this
+    request ('page', None for none: shown_page), which the reply carries while the revision held
+    is not its own; an extension that sends no 'page' gets every page but the presets' ('menu')."""
     held = {}
-    for key in ("metaRevision", "menuRevision"):
+    for key in ("metaRevision", "menuRevision", "pageRevision"):
         revision = message.get(key)
         if revision is None:
             continue
         if isinstance(revision, bool) or not isinstance(revision, int) or not 0 <= revision < 2 ** 31:
             raise ValueError("Expected a metadata revision.")
         held[key] = revision
+    if "page" in message:
+        held["page"] = shown_page(message["page"])
     return held
 
 

@@ -306,7 +306,7 @@ def this_video(scale, row_value, video=True, compare=False):
 
 
 # ---------------------------------------------------------------- the browser's in-page pages
-# The editor as menu pages, for the browser's in-page menu (player_ui.picture_menu, status key 'menu'):
+# The editor as menu pages, for the browser's in-page menu (player_ui.menu_page):
 # the desktop players' gear menus open the editor window instead (pipeline_editor), from the same
 # model. Each choice's change is a set_picture() dict (PICTURE_KEYS) and returns to 'pipeline' ('next');
 # one that cannot run now is a disabled row ('enabled' False), and the page says each reason once, in a

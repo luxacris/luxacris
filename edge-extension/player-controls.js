@@ -290,21 +290,20 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       const delay=type==='subtitleDelay';
       if(delay) delaysInFlight++;
       let response;
-      // A presets page's command carries the page shown after it: the reply brings that page (lazyPage).
-      const sent=type==='preset' ? {change:value,page:lazyPage(next) ? next : null} : value;
-      try {response=await control(type,sent);} finally {if(delay) delaysInFlight--;}
-      if(response?.ok && response.pages && typeof response.pages==='object') Object.assign(fetchedPages,response.pages);
+      // The request names the page shown after it: the reply brings it where it changed. A presets command
+      // also names it in its value, as an older host reads it (olderHostGives).
+      const sent=type==='preset' ? {change:value,page:olderHostGives(next) ? next : null} : value;
+      try {response=await control(type,sent,next);} finally {if(delay) delaysInFlight--;}
       // The reply is the player's status after the change: its pages say what runs now.
       const live=getState().state;
-      if(response?.ok && live && response.menu) {
-        Object.assign(live,{menu:response.menu,picture:response.picture,pictureSummary:response.pictureSummary,
-          compare:response.compare});
+      if(response?.ok && live && (response.menu || response.menuRows)) {
+        for(const key of ['menu','menuRows','picture','pictureSummary','compare']) if(key in response) live[key]=response[key];
         // A newer step is still on its way: the delay it applied here stands until the last reply lands
         // (that one is the host's delay after every step).
         if(!delaysInFlight) live.subtitleDelay=response.subtitleDelay;
       }
       if(menu.hidden || revision!==menuRevision) return;
-      show(next,!!response?.pages?.[next]);
+      show(next);
       if(name) [...menu.querySelectorAll('button')].find(b=>b.querySelector('.luxacris-name')?.textContent===name)?.focus({preventScroll:true});
       if(slider) [...menu.querySelectorAll('[data-row]')].find(row=>row.dataset.row===slider)?.querySelector('.luxacris-step-range')?.focus({preventScroll:true});
     };
@@ -323,27 +322,40 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       return tracks.find(t=>t.id===state.subtitle)?.name || 'Off';
     }
     if (key === 'post') return state?.compare ? 'Original · comparison' : state?.pictureSummary || '';
-    if (key === 'display') return modelPage('display')?.value || '';
+    if (key === 'display') return menuRow('display')?.value || '';
     return '';
   }
-  // The Post-processing pages as the player's own gear menu has them (player_ui.picture_rows):
-  // the same rows, order, values, statuses and tooltips (the status's 'menu').
+  // The player's pages as its own gear menu has them (player_ui.menu_page): the same rows, order, values,
+  // statuses and tooltips. Each is kept as the player last sent it, with its revision, and drawn only while it
+  // is the player's: its revision the one the latest reply gives for it (pageRevisions). Otherwise the page is
+  // asked for ('page'); while it shows, every request names it (shown()) and a reply brings it where it changed.
+  // An older host (no menuRows) sends every page but the presets' with its status ('menu') and gives the presets
+  // pages on request; it sends no revisions, of them or with them: those count as current and are asked for each
+  // time they show, as before.
+  const pages={};
+  const olderHostGives=id=>/^(preset|fit_)/.test(id);
+  const fresh=id=>!!pages[id] && getState().state?.pageRevisions?.[id]===pages[id].revision;
   function modelPage(id) {
-    const pages=getState().state?.menu;
-    if(pages && typeof pages==='object' && pages[id] && Array.isArray(pages[id].rows)) return pages[id];
-    return lazyPage(id) && Array.isArray(fetchedPages[id]?.rows) ? fetchedPages[id] : null;
+    const older=getState().state?.menu;
+    if(older && typeof older==='object' && older[id] && Array.isArray(older[id].rows)) return older[id];
+    return fresh(id) && Array.isArray(pages[id].rows) ? pages[id] : null;
   }
-  // The presets pages (player preset_menu) are not in the status's menu: each is fetched when it shows
-  // (the 'page' request) and kept until the next fetch, so the status stays within its size.
-  const fetchedPages={};
-  const lazyPage=id=>typeof id==='string' && /^(preset|fit_)/.test(id);
-  async function fetchPage(id) {
-    const revision=menuRevision;
-    const response=await control('page',id);
-    if(!response?.ok || !response.pages?.[id]) return;
-    Object.assign(fetchedPages,response.pages);
-    if(!menu.hidden && revision===menuRevision && page===id && JSON.stringify(response.pages[id])!==pageSignature)
-      show(id,true);
+  // A page opened from a row: until the page is drawn, its heading and Back are that row's (at the click).
+  const opened={};
+  function open(id,title) {opened[id]={title,parent:page};show(id);}
+  // The row that opens a player's page from this menu's own pages (HDR output, Subtitle delay): the status's
+  // menuRows; an older host's page carries it.
+  const menuRow=id=>getState().state?.menuRows?.[id] || modelPage(id);
+  // The page a request names: the one shown after it (`next`), else the one open, with the revision held of
+  // it; null for none. A page that is this menu's own gets nothing from the player.
+  function shown(next) {
+    const id=next===undefined ? (menu.hidden ? null : page) : next;
+    if(id==null) return {page:null};
+    return Number.isInteger(pages[id]?.revision) ? {page:id,pageRevision:pages[id].revision} : {page:id};
+  }
+  // Every reply that brings pages (content.js hands each one here).
+  function received(response) {
+    if(response?.ok && response.pages && typeof response.pages==='object') Object.assign(pages,response.pages);
   }
   const pageIds={subtitles:'subtitle'};   // the player's page ids that are this menu's own pages
   // A page's explanatory text. 'info' and 'warning' (player_ui.SettingsMenu.note) start with their
@@ -456,10 +468,10 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       if(item.kind==='slider') {menu.appendChild(stepSlider(item,type,id)).dataset.row=item.title;continue;}
       if(item.kind==='toggle') {
         element=toggleRow(item.title,item.value,item.checked,apply(item.action || type,item.change,item.next || id),
-          item.page ? ()=>show(item.page) : null,item.enabled===false);
+          item.page ? ()=>open(item.page,item.title) : null,item.enabled===false);
         if(tip) element.querySelector('.luxacris-toggle-row').title=tip;
       } else if(item.kind==='link') {
-        element=setGlyph(row(item.title,item.value,()=>show(item.page),null,false,true),item.glyph);
+        element=setGlyph(row(item.title,item.value,()=>open(item.page,item.title),null,false,true),item.glyph);
       } else if(item.kind==='choice') {
         // A row without a change only shows a value (a custom peak); a disabled one says why in its tip.
         const next=item.next || (item.stay ? id : 'post');
@@ -484,13 +496,13 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       menu.appendChild(element);
     }
   }
-  function show(next='main', fetched=false) {
+  function show(next='main') {
     ++menuRevision;
     wakeControls();
     page = next;
     menu.replaceChildren();
     const {phase,state,error} = getState();
-    subtitleSignature=JSON.stringify([state?.subtitleMenu,modelPage('sub_delay')?.value]);
+    subtitleSignature=JSON.stringify([state?.subtitleMenu,menuRow('sub_delay')?.value]);
     qualitySignature=qualityState(state);
     menuChapterSignature=JSON.stringify(state?.chapters);
     menuPhase=phase;
@@ -498,14 +510,14 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       menu.appendChild(pageNote(switchingNote));
     } else if (page === 'main') {
       // HDR output: hosts that send its pages (display_menu); older ones have none.
-      for (const key of ['subtitle','speed','quality',...(modelPage('display') ? ['display'] : []),'post','mode']) {
+      for (const key of ['subtitle','speed','quality',...(menuRow('display') ? ['display'] : []),'post','mode']) {
         const setting=row(labels[key],value(key),()=>show(key),key,false,true);
         setting.dataset.setting=key;menu.appendChild(setting);
       }
     } else {
       const model=modelPage(page);
-      menu.appendChild(row(model ? model.title : labels[page],'',
-        ()=>show(model ? pageIds[model.parent] || model.parent : parents[page] || 'main'),'back'));
+      const route=model ? {title:model.title,parent:pageIds[model.parent] || model.parent} : opened[page];
+      menu.appendChild(row(route ? route.title : labels[page],'',()=>show(route ? route.parent : parents[page] || 'main'),'back'));
       if(page==='mode') {
         for(const [mode,name] of [['attached','In the page'],['detached','Detached window']]) {
           const off=mode==='attached' && !LuxAcris.inPage;      // Firefox: greyed, saying why (design 10 R6)
@@ -537,15 +549,13 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
           menu.appendChild(option);
         }
         if(!state.chapters?.length) menu.appendChild(row('No chapters available','',()=>{}));
-      } else if(model) {
-        renderModel(page,model);
-        if(lazyPage(page) && !fetched) fetchPage(page);
-      } else if(lazyPage(page)) {
-        menu.appendChild(row('…','',()=>{}));
-        fetchPage(page);
-      } else if(!['quality','speed','subtitle','subtitleMore'].includes(page)) {
-        // A player page the status has not carried yet (the menu comes with the next status).
-        menu.appendChild(row('…','',()=>{}));
+      } else if(model || !['quality','speed','subtitle','subtitleMore'].includes(page)) {
+        // A player's page: its copy here while it is the player's, else '…' until it comes; asked for where
+        // the host gives it (this host: a page not current here; an older host: the presets pages, the others
+        // come with its status).
+        if(model) renderModel(page,model);
+        else menu.appendChild(row('…','',()=>{}));
+        if(state.menuRows ? !model : olderHostGives(page)) control('page',page,page);
       } else {
         const choices = {
           // Only the source's own resolutions (input); the output always fills the player.
@@ -565,9 +575,9 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
         }
         if(page==='subtitle' && state.subtitleMenu?.more?.length)
           menu.appendChild(row('More languages',String(state.subtitleMenu.more.length),()=>show('subtitleMore'),null,false,true));
-        const delay=page==='subtitle' ? modelPage('sub_delay') : null;
+        const delay=page==='subtitle' ? menuRow('sub_delay') : null;
         if(delay) {     // as the player's Subtitles page
-          const line=row(delay.title,delay.value,()=>show('sub_delay'),'delay',false,true);
+          const line=row(delay.title,delay.value,()=>open('sub_delay',delay.title),'delay',false,true);
           line.dataset.row=delay.title;menu.appendChild(line);
         }
       }
@@ -990,7 +1000,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     toggle.setAttribute('aria-busy',String(switching));
     toggle.title = switching?'Switching playback…':active?'Playing in the desktop player · switch off to return to YouTube':'Play in the desktop player · GPU processing';
     if(!menu.hidden && ['subtitle','subtitleMore'].includes(page) && loaded() &&
-       subtitleSignature!==JSON.stringify([state?.subtitleMenu,modelPage('sub_delay')?.value])) show(page);
+       subtitleSignature!==JSON.stringify([state?.subtitleMenu,menuRow('sub_delay')?.value])) show(page);
     const qualityChanged=!menu.hidden && page==='quality' && qualitySignature!==qualityState(state);
     // What runs changed (an Auto pick, a resize, a fallback): re-render the open page, keeping focus.
     const model=!menu.hidden && loaded() ? modelPage(page) : null;
@@ -1068,5 +1078,5 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     const pressed=String(shown && state.info);
     if(infoButton.getAttribute('aria-pressed')!==pressed) infoButton.setAttribute('aria-pressed',pressed);
   }
-  return {mount,render,close,sliderVolume,muteLabel,clock};
+  return {mount,render,close,sliderVolume,muteLabel,clock,shown,received};
 };

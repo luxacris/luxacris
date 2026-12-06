@@ -6,8 +6,7 @@ for both desktop players' gear menus and the browser's in-page menu.
 Rows are dicts as picture_rows' ('section', 'note', 'choice', 'toggle', 'link'); a row's `change` is a
 preset_player.Presets.command dict (the browser sends it as the 'preset' action, browser_protocol.validate_preset)
 and `next` the page shown after it. Rows of kind 'command' (Rename…, Import…) open a dialog: the desktop players
-only. The browser fetches these pages when it shows them (the 'page' action), so they add nothing to the
-status's menu (its size budget, tests/test_youtube_parity.py).
+only. The browser's in-page menu gets each when it shows it, as every page (player_ui.menu_page).
 """
 from __future__ import annotations
 

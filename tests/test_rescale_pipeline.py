@@ -404,12 +404,12 @@ def test_the_browser_pages_offer_what_the_model_offers(tmp_path, monkeypatch):
     """Every pipeline page's choices are rescale_pipeline.options, a blocked one disabled with its reason as its
     tip, each returning to the pipeline page; the main page links every field and says each reason a threshold
     of Double from cannot be chosen once, under its slider."""
-    from luxacris.player_ui import picture_menu
+    from luxacris.player_ui import PIPELINE_PAGES, menu_pages
     window = _window(tmp_path, monkeypatch)
     try:
         window.change_rescale('double_from', None)
         window.change_rescale('enlarge', 'plain')
-        menu = picture_menu(window)
+        menu = menu_pages(window, PIPELINE_PAGES)
         main = menu['pipeline']
         assert main['parent'] == 'post' and main['title'] == 'Rescale pipeline'
         assert main['rows'][0]['kind'] == 'bands' and [b['chain'] for b in main['rows'][0]['bands']] == [
@@ -570,7 +570,7 @@ def test_the_editor_window_offers_what_the_pages_offer(tmp_path, monkeypatch, lo
     browser's pages, from the same model, and show the same live line and lines, in a build with Double Max
     and in one without it."""
     from PySide6.QtCore import Qt
-    from luxacris.player_ui import picture_menu
+    from luxacris.player_ui import PIPELINE_PAGES, menu_pages
     double_max(monkeypatch, ships)
     window = _window(tmp_path, monkeypatch, local=local)
     try:
@@ -581,7 +581,7 @@ def test_the_editor_window_offers_what_the_pages_offer(tmp_path, monkeypatch, lo
             for key, value in state.items():
                 window.change_rescale(key, value)
             editor.refresh()
-            menu = picture_menu(window)
+            menu = menu_pages(window, PIPELINE_PAGES)
             for combo, reason, page in ((editor.shrink, None, 'pipeline_shrink'),
                                         (editor.enlarge, None, 'pipeline_enlarge'),
                                         (editor.chroma, None, 'pipeline_chroma'),

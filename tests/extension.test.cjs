@@ -240,7 +240,32 @@ test('return to browser pauses native playback and clears ownership',async()=>{
   assert.equal(b.disconnects(),1);
 });
 
+// This host gives the player's pages one at a time: a test's reply that carries the whole model ('menu', as an
+// older host's status), or pages ('pages'), is answered as this host answers, from the pages it has: every
+// page's revision, the rows that lead to the pages (menuRows) and the page the request names, while the tab
+// holds another revision of it; a page it does not have is refused when asked for. The pages stay the host's
+// until a reply carries others. page()'s options.older: an older host, which sends 'menu' itself.
+function currentHost() {
+  let model=null;
+  const revisions=new Map();
+  const revision=text=>{if(!revisions.has(text)) revisions.set(text,revisions.size+1);return revisions.get(text);};
+  return (reply,msg)=>{
+    if(!reply || typeof reply!=='object' || !reply.ok || ['session','preference'].includes(msg.type)) return reply;
+    const {menu,menuRevision:_revision,pages:given,...answer}=reply;
+    if(menu) model={...menu};
+    if(given) model={...model,...given};
+    if(!model) return reply;
+    if(msg.type==='page' && !model[msg.value]) return {ok:false,error:'Unsupported menu page.'};
+    answer.menuRows={};
+    for(const id of ['display','sub_delay']) if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
+    answer.pageRevisions=Object.fromEntries(Object.entries(model).map(([id,entry])=>[id,revision(JSON.stringify(entry))]));
+    if(typeof msg.page==='string' && model[msg.page] && msg.pageRevision!==answer.pageRevisions[msg.page])
+      answer.pages={[msg.page]:{...model[msg.page],revision:answer.pageRevisions[msg.page]}};
+    return answer;
+  };
+}
 function page(url=URL_A, options={}) {
+  const host=options.older ? reply=>reply : currentHost();
   const dom=new JSDOM(`<html><body><div id="movie_player"><video class="html5-main-video"></video><div class="ytp-right-controls"><button class="ytp-settings-button">Settings</button></div><button class="ytp-play-button">Play</button><div class="ytp-mute-button"><button class="ytp-volume-icon ytp-button"><svg></svg></button></div><div class="ytp-chrome-bottom"><div class="ytp-left-controls"><span class="ytp-time-display"><span class="ytp-time-current">0:03</span> / <span class="ytp-time-duration">0:20</span></span></div><div class="ytp-progress-bar-container"><div class="ytp-progress-bar"><div class="ytp-play-progress"></div></div></div></div><div class="ytp-settings-menu"><div class="ytp-panel-menu">${['Subtitles','Playback speed','Quality'].map(t=>'<div aria-haspopup="true" class="ytp-menuitem">'+t+'</div>').join('')}</div></div></div><button id="like">Like</button></body></html>`,{url,runScripts:'outside-only'});
   const w=dom.window;
   const calls=[];
@@ -263,7 +288,7 @@ function page(url=URL_A, options={}) {
   w.clearInterval=()=>{};
   w.chrome={runtime:{getURL:path=>(options.firefox?'moz-extension':'chrome-extension')+'://test/'+path,sendMessage:async msg=>{
     calls.push(msg);
-    return sendHook ? sendHook(msg) : msg.type==='session'?{ok:true,active:sessionActive}:{...response};
+    return host(await (sendHook ? sendHook(msg) : msg.type==='session'?{ok:true,active:sessionActive}:{...response}),msg);
   },onMessage:{addListener(fn){listener=fn;}}}};
   w.eval(read('shared.js'));
   // jsdom's events are never isTrusted: here the user's are those a test does not mark as the
@@ -1889,6 +1914,8 @@ test('back-forward cache restoration resumes session polling and follows navigat
   p.setSessionActive(true);
   p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await settle();
   assert.equal(p.el('connect').getAttribute('aria-checked'),'true');
+  // Its first status names what the tab holds (no page shown): the player answers in this extension's form.
+  assert.equal(p.calls.findLast(m=>m.type==='status').page,null);
   assert.equal(p.video.muted,false);
   await p.tick();assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
   p.w.history.pushState({},'',URL_B);await p.tick();
@@ -1907,7 +1934,7 @@ test('comparison preserves selections; detached fullscreen keys target native pl
   p.w.document.querySelector('.ytp-settings-button').click();
   const clickText=text=>[...p.w.document.querySelectorAll('.luxacris-menu button')].find(b=>b.textContent.includes(text)).click();
   assert.match(p.w.document.querySelector('.luxacris-menu').textContent,/Original · comparison/);
-  clickText('Post-processing');
+  clickText('Post-processing');await settle();
   assert.match(p.w.document.querySelector('.luxacris-menu').textContent,/Sharpening/);
   const compareRow=[...p.w.document.querySelectorAll('.luxacris-menu [role=menuitemcheckbox]')].find(b=>b.textContent.includes('Compare original'));
   assert.equal(compareRow.getAttribute('aria-checked'),'true');
@@ -1969,6 +1996,24 @@ test('a reported native playback error silences native audio before browser reco
   assert.equal(result.error,'Renderer error');
   assert.equal(b.messages.at(-1).action,'release');
   assert.equal(b.storage.ownerTab,undefined);
+});
+
+test('the background forwards the page a request names with the revision held; its check and its open name none',async()=>{
+  const b=background();
+  await b.send({type:'connect',url:URL_A});
+  assert.deepEqual(b.messages.filter(m=>['status','open'].includes(m.action)).map(m=>[m.action,m.page]),
+    [['status',null],['open',null]]);
+  await b.send({type:'status',page:'motion',pageRevision:12,metaRevision:3});
+  let sent=b.messages.at(-1);
+  assert.deepEqual([sent.action,sent.page,sent.pageRevision,sent.metaRevision],['status','motion',12,3]);
+  await b.send({type:'page',video:'aqz-KE-bpKQ',value:'post',page:'post'});
+  sent=b.messages.at(-1);
+  assert.deepEqual([sent.action,sent.value,sent.page,'pageRevision' in sent],['page','post','post',false]);
+  await b.send({type:'picture',video:'aqz-KE-bpKQ',value:{sharpen:true},page:null,pageRevision:-1});
+  sent=b.messages.at(-1);
+  assert.deepEqual([sent.action,sent.page,'pageRevision' in sent],['picture',null,false],'only whole numbers pass');
+  await b.send({type:'status',page:{id:'post'}});
+  assert.equal('page' in b.messages.at(-1),false,'a page is a name or null');
 });
 
 test('YouTube sign-in is opt-in and uses only the tab own cookie store',async()=>{
@@ -2689,9 +2734,9 @@ test('arrow keys open a switch row options and return to the previous page',asyn
   const menu=p.w.document.querySelector('.luxacris-menu');
   const key=k=>p.w.document.activeElement.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
   p.w.document.querySelector('.ytp-settings-button').click();
-  menu.querySelector('[data-setting=post]').click();
+  menu.querySelector('[data-setting=post]').click();await settle();
   [...menu.querySelectorAll('.luxacris-toggle-row')].find(b=>b.textContent.includes('Debanding')).focus();
-  key('ArrowRight');
+  key('ArrowRight');await settle();
   assert.match(menu.querySelector('button').textContent,/Debanding/);
   assert.match(menu.textContent,/mpv built-in/);
   key('ArrowLeft');
@@ -2703,7 +2748,7 @@ test("the script's own click passes, and a click a page listener makes during it
   const p=modelPage();await settle();p.el('connect').click();await settle();
   const d=p.w.document, menu=d.querySelector('.luxacris-menu');
   d.querySelector('.ytp-settings-button').click();
-  menu.querySelector('[data-setting=post]').click();
+  menu.querySelector('[data-setting=post]').click();await settle();
   // From here as in a browser: only the events the user makes are trusted (the key below), and
   // a .click() of the page's is not.
   const user=new WeakSet();
@@ -2716,7 +2761,8 @@ test("the script's own click passes, and a click a page listener makes during it
     p.el('connect').click();               // the page turns Lux Acris off, inside our click
   },true);
   [...menu.querySelectorAll('.luxacris-toggle-row')].find(b=>b.textContent.includes('Debanding')).focus();
-  const before=p.calls.length;
+  const sent=()=>p.calls.filter(m=>m.type!=='page').length;     // our click opens a page: it asks for it
+  const before=sent();
   const key=new p.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true});
   user.add(key);
   d.activeElement.dispatchEvent(key);
@@ -2724,11 +2770,11 @@ test("the script's own click passes, and a click a page listener makes during it
   assert.equal(nested,1,'the page saw our click');
   assert.match(menu.querySelector('button').textContent,/Debanding/,'our own click opened the options');
   assert.equal(p.el('connect').getAttribute('aria-checked'),'true','the page\'s click did not turn it off');
-  assert.equal(p.calls.length,before,'nothing was sent');
+  assert.equal(sent(),before,'nothing was sent');
   // The page kept our click and sends it again later, on the switch: no longer ours, refused.
   p.el('connect').dispatchEvent(kept);await settle();
   assert.equal(p.el('connect').getAttribute('aria-checked'),'true','a replayed click of ours did nothing');
-  assert.equal(p.calls.length,before,'nothing was sent');
+  assert.equal(sent(),before,'nothing was sent');
   p.dom.window.close();
 });
 
@@ -2736,7 +2782,7 @@ test('late menu selections never reopen a dismissed menu',async()=>{
   const p=modelPage();await settle();p.el('connect').click();await settle();
   const menu=p.w.document.querySelector('.luxacris-menu');
   const choose=text=>[...menu.querySelectorAll('button')].find(b=>b.textContent.includes(text)).click();
-  p.w.document.querySelector('.ytp-settings-button').click();choose('Post-processing');
+  p.w.document.querySelector('.ytp-settings-button').click();choose('Post-processing');await settle();
   let finish;p.setHook(msg=>msg.type==='picture'?new Promise(resolve=>finish=resolve):{ok:true});
   choose('Sharpening');await settle();
   p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
@@ -3097,13 +3143,14 @@ const shown=d=>[...d.querySelectorAll('.luxacris-menu > *')].slice(1).map(e=>
 const modelRow=r=>r.kind==='bands' ? {bands:r.bands.map(b=>`${b.title}: ${b.chain}`).join(', ')} :
   r.kind==='note' ? {text:(r.tone==='info' ? 'Note: ' : r.tone==='warning' ? 'Warning: ' : '')+r.text} :
   ['section','status'].includes(r.kind) ? {text:r.text} : {title:r.title,value:r.value || ''};
-const openPost=d=>{d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();};
+// A player's page shows once the player's reply to the page's request has come (one settle).
+const openPost=async d=>{d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();await settle();};
 const rowNamed=(d,title)=>d.querySelector(`.luxacris-menu [data-row="${title}"]`);
 
 test('every Post-processing page renders exactly the rows the player sends',async()=>{
   const p=modelPage();await settle();p.el('connect').click();await settle();
   const d=p.w.document;
-  openPost(d);
+  await openPost(d);
   for(const [id,entry] of Object.entries(MODEL)) {
     if(entry.parent==='subtitles') continue;     // Subtitle delay: its own test below
     if(entry.action==='display') continue;       // HDR output: from the main page, below
@@ -3115,7 +3162,7 @@ test('every Post-processing page renders exactly the rows the player sends',asyn
         const opener=MODEL[MODEL[step].parent].rows.find(r=>r.page===step);
         assert.ok(opener,`${step} is reachable from ${MODEL[step].parent}`);
         const el=rowNamed(d,opener.title);
-        (el.querySelector('.luxacris-more') || el).click();
+        (el.querySelector('.luxacris-more') || el).click();await settle();
       }
     }
     assert.equal(d.querySelector('.luxacris-menu .luxacris-row .luxacris-name').textContent,entry.title);
@@ -3141,7 +3188,7 @@ test('every Post-processing page renders exactly the rows the player sends',asyn
 
 test('the page clock switch sends the display setting and Match explains the playback location',async()=>{
   const p=modelPage();await settle();p.el('connect').click();await settle();
-  const d=p.w.document;openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();
+  const d=p.w.document;await openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();await settle();
   const match=rowNamed(d,'Match the display to the video').querySelector('button');
   assert.ok(match.disabled && match.title.includes('Playback location → Detached window'));
   rowNamed(d,'Sync video to the display').querySelector('button').click();await settle();
@@ -3162,9 +3209,9 @@ test('a presets page is fetched when it shows and its commands bring the next pa
     {kind:'link',title:'Step-down ladder',value:'As shipped',page:'fit_ladder'}]});
   let changed=true;
   const base={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',compare:false,picture:{}};
-  p.setHook(msg=>msg.type==='page' ? {...base,pages:{[msg.value]:presets(changed)}} :
-    msg.type==='preset' ? (changed=false,{...base,pages:{[msg.value.page]:presets(changed)}}) : null);
-  openPost(d);
+  p.setHook(msg=>msg.type==='page' && msg.value==='presets' ? {...base,pages:{presets:presets(changed)}} :
+    msg.type==='preset' ? (changed=false,{...base,pages:{[msg.value.page]:presets(changed)}}) : {...base});
+  await openPost(d);
   assert.ok(MODEL.post.rows.find(r=>r.title==='Preset' && r.page==='presets'),'the Post-processing row leads to it');
   assert.ok(!MODEL.presets,'fetched, not in the status');
   rowNamed(d,'Preset').click();await settle();await settle();
@@ -3176,6 +3223,170 @@ test('a presets page is fetched when it shows and its commands bring the next pa
   assert.deepEqual(shown(d),presets(false).rows.map(modelRow),'the reply re-renders the page');
   d.querySelector('.luxacris-menu .luxacris-row').click();     // Back: Post-processing
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Post-processing');
+  p.dom.window.close();
+});
+
+// The player's pages come one at a time (player_ui.menu_page): asked for when one opens, drawn from the copy
+// held only while every reply says it is the player's, and kept current while it shows by every request,
+// which names the page and the revision held.
+test('a player page comes when it opens, is drawn from the copy held only while it is current, and follows the player',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const d=p.w.document;
+  const names=()=>[...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent);
+  const asks=()=>p.calls.filter(m=>m.type==='page').length;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();
+  assert.deepEqual(names(),['Post-processing','…'],'not held yet: a placeholder until the reply');
+  const asked=p.calls.findLast(m=>m.type==='page');
+  assert.deepEqual([asked.value,asked.page,'pageRevision' in asked],['post','post',false]);
+  await settle();
+  assert.deepEqual(shown(d),MODEL.post.rows.map(modelRow),'the reply shows it');
+  d.querySelector('.ytp-settings-button').click();
+  now+=2000;await p.tick();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='status').page,null,'a closed menu names no page');
+  // Nothing changed: drawn at once, nothing asked for.
+  let before=asks();
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();
+  assert.deepEqual(shown(d),MODEL.post.rows.map(modelRow),'held and current: shown at once');
+  assert.equal(asks(),before);
+  d.querySelector('.ytp-settings-button').click();
+  // Changed while closed (in the window, by a key, by Auto, another video): the status says so, and the copy
+  // held is not drawn: '…' until the player's page comes.
+  const later={...MODEL,post:{...MODEL.post,rows:MODEL.post.rows.map(r=>r.title==='Motion' ? {...r,value:'set in the window'} : r)}};
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:43,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'x',menu:later});
+  now+=2000;await p.tick();await settle();
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();
+  assert.deepEqual(names(),['Post-processing','…'],'the copy held is old: not drawn');
+  const again=p.calls.findLast(m=>m.type==='page');
+  assert.ok(Number.isInteger(again.pageRevision),'asked for with the revision held');
+  await settle();
+  assert.equal(rowNamed(d,'Motion').querySelector('.luxacris-value').textContent,'set in the window');
+  // While it shows, the status names it and brings a change made elsewhere.
+  const still={...later,post:{...later.post,rows:later.post.rows.map(r=>r.title==='Motion' ? {...r,value:'set by Auto'} : r)}};
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:44,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'y',menu:still});
+  const focused=rowNamed(d,'Rescale').querySelector('.luxacris-toggle-row');focused.focus();
+  before=asks();
+  now+=2000;await p.tick();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='status').page,'post');
+  assert.equal(rowNamed(d,'Motion').querySelector('.luxacris-value').textContent,'set by Auto');
+  assert.equal(d.activeElement.querySelector('.luxacris-name').textContent,'Rescale','focus kept');
+  assert.equal(asks(),before,'drawn again from the reply: nothing asked for');
+  // A change from a page names the page shown after it (Sharpening's choices return to Post-processing).
+  rowNamed(d,'Sharpening').querySelector('.luxacris-more').click();await settle();
+  before=asks();
+  rowNamed(d,'High').click();await settle();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='picture').page,'post');
+  assert.equal(asks(),before,'the change\'s reply brought it: nothing asked for');
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Post-processing');
+  p.dom.window.close();
+});
+
+test('a page held for one video is not drawn for the next, nor made current by a reply that comes late for the first',async()=>{
+  const status=(video,on)=>({ok:true,loaded:true,loading:false,video,position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',keys:{x:'subtitles_later'},
+    menu:{...MODEL,post:{...MODEL.post,rows:MODEL.post.rows.map(r=>r.title==='Sharpening' ?
+      {...r,checked:on,value:on ? 'On' : 'Off',change:{sharpen:!on}} : r)}}});
+  const p=page();p.setResponse(status('aqz-KE-bpKQ',true));await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  const sharpening=()=>rowNamed(d,'Sharpening')?.querySelector('.luxacris-toggle-row').getAttribute('aria-checked');
+  await openPost(d);
+  assert.equal(sharpening(),'true');
+  d.querySelector('.ytp-settings-button').click();
+  // A key whose reply comes after the playback moved to the next video.
+  let late;
+  p.setHook(msg=>msg.type==='key' ? new Promise(resolve=>late=resolve) : status('Ab3_dE5-gH7',false));
+  pressOn(p)('x');await settle();
+  p.w.history.pushState({},'',URL_B);await p.tick();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='connect').url,URL_B);
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();
+  assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Post-processing','…'],
+    'the copy held is the first video\'s: not drawn');
+  await settle();
+  assert.equal(sharpening(),'false');
+  d.querySelector('.ytp-settings-button').click();
+  late(status('aqz-KE-bpKQ',true));await settle();
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();
+  assert.equal(sharpening(),'false','the late reply makes nothing of the first video current');
+  rowNamed(d,'Sharpening').querySelector('.luxacris-toggle-row').click();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{sharpen:true});
+  p.dom.window.close();
+});
+
+test('an open presets page follows a change of a row\'s target alone, and the row then sends the new one',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const d=p.w.document;
+  const presets=id=>({title:'Preset',parent:'post',action:'preset',
+    rows:[{kind:'choice',title:'Cinema',change:{op:'choose',id},next:'presets'}]});
+  const base={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},menu:{...MODEL}};
+  p.setResponse({...base,pages:{presets:presets('p1')}});
+  await openPost(d);rowNamed(d,'Preset').click();await settle();
+  // In the player Cinema is now another preset of the same name: the status brings the page.
+  p.setResponse({...base,pages:{presets:presets('p2')}});
+  now+=2000;await p.tick();await settle();
+  rowNamed(d,'Cinema').click();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='preset').value)),
+    {change:{op:'choose',id:'p2'},page:'presets'});
+  p.dom.window.close();
+});
+
+test('a page opened before its copy comes takes its heading and Back from the row that opened it',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  await openDisplay(d);
+  let release;p.setHook(msg=>msg.type==='page' ? new Promise(resolve=>release=resolve) : null);
+  rowNamed(d,'Tone curve').click();
+  assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Tone curve','…']);
+  d.querySelector('.luxacris-menu .luxacris-row').click();      // Back, before the reply
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'HDR output');
+  release({ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},menu:{...MODEL}});await settle();
+  // A switch row's chevron the same: Motion, from Post-processing.
+  p.setHook(null);
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  d.querySelector('[data-setting="post"]').click();await settle();
+  p.setHook(msg=>msg.type==='page' ? new Promise(resolve=>release=resolve) : null);
+  rowNamed(d,'Motion').querySelector('.luxacris-more').click();
+  assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Motion','…']);
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Post-processing');
+  release({ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},menu:{...MODEL}});await settle();
+  p.dom.window.close();
+});
+
+test('an older host: its status shows the pages, only its presets pages are asked for, a presets command names its page in its value',async()=>{
+  const p=page(URL_A,{older:true});
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},menu:{...MODEL}});
+  await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();
+  assert.equal(d.querySelector('[data-setting="display"] .luxacris-value').textContent,MODEL.display.value,'HDR output: its page says');
+  d.querySelector('[data-setting="subtitle"]').click();
+  assert.equal(rowNamed(d,'Subtitle delay').querySelector('.luxacris-value').textContent,MODEL.sub_delay.value);
+  d.querySelector('.luxacris-menu .luxacris-row').click();d.querySelector('[data-setting="post"]').click();
+  assert.deepEqual(shown(d),MODEL.post.rows.map(modelRow),'from its status, at once');
+  await settle();
+  assert.equal(p.calls.filter(m=>m.type==='page').length,0,'nothing asked for');
+  const presets={title:'Preset',parent:'post',action:'preset',rows:[
+    {kind:'choice',title:'Save to preset',value:'Defaults',change:{op:'save'},next:'presets'},
+    {kind:'choice',title:'Defaults',checked:true,change:{op:'choose',id:'defaults'}},
+    {kind:'link',title:'Step-down ladder',value:'As shipped',page:'fit_ladder'}]};
+  p.setHook(msg=>['page','preset'].includes(msg.type) ? {ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},pages:{presets}} : null);
+  rowNamed(d,'Preset').click();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='page').value,'presets');
+  rowNamed(d,'Save to preset').click();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='preset').value)),{change:{op:'save'},page:'presets'});
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Preset');
+  rowNamed(d,'Step-down ladder').click();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='page').value,'fit_ladder','the ladder pages too');
+  d.querySelector('.luxacris-menu .luxacris-row').click();await settle();     // Back: the page the row was on
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Preset');
+  rowNamed(d,'Defaults').click();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='preset').value)),
+    {change:{op:'choose',id:'defaults'},page:null},'shown after it: Post-processing, which an older host gives in its status');
   p.dom.window.close();
 });
 
@@ -3218,9 +3429,9 @@ test('a click or key a page script makes does nothing: the switch, the sign-in, 
   // Deleting a preset, and a row of the player's own page.
   const presets={title:'Preset',parent:'post',action:'preset',rows:[
     {kind:'choice',title:'Delete Mine',value:'',change:{op:'delete',id:'mine'},next:'presets'}]};
-  p.setHook(msg=>msg.type==='page' ? {...state,pages:{[msg.value]:presets}} : msg.type==='session' ? {ok:true,active:false} : {...state});
+  p.setHook(msg=>msg.type==='page' && msg.value==='presets' ? {...state,pages:{presets}} : msg.type==='session' ? {ok:true,active:false} : {...state});
   d.querySelector('.ytp-settings-button').click();d.querySelector('.ytp-settings-button').click();
-  openPost(d);
+  await openPost(d);
   let before=p.calls.length;
   pageClick(rowNamed(d,'Artifact removal'));await settle();
   assert.equal(p.calls.length,before,'a row of the player sends nothing');
@@ -3259,7 +3470,7 @@ test('a page script cannot press "Play in the desktop player to use GPU settings
 test('rows from the player send their own change, and the reply re-renders the page',async()=>{
   const p=modelPage();await settle();p.el('connect').click();await settle();
   const d=p.w.document;
-  openPost(d);
+  await openPost(d);
   const title='Artifact removal';
   const after={...MODEL,post:{...MODEL.post,rows:MODEL.post.rows.map(r=>r.title===title ?
     {...r,checked:false,value:'Off',change:{artifacts:true}} : r)}};
@@ -3273,12 +3484,12 @@ test('rows from the player send their own change, and the reply re-renders the p
   assert.equal(d.activeElement,now,'focus stays on the row that was used');
   p.setHook(null);
   // A choice that stays (Dithering) keeps its page; the others return to Post-processing.
-  rowNamed(d,'Dithering').click();
+  rowNamed(d,'Dithering').click();await settle();
   rowNamed(d,'Error diffusion').click();await settle();await settle();
   assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{dither:'Error diffusion'});
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Dithering');
-  d.querySelector('.luxacris-menu .luxacris-row').click();
-  rowNamed(d,'Sharpening').querySelector('.luxacris-more').click();
+  d.querySelector('.luxacris-menu .luxacris-row').click();await settle();     // the host's page changed back meanwhile
+  rowNamed(d,'Sharpening').querySelector('.luxacris-more').click();await settle();
   rowNamed(d,'High').click();await settle();await settle();
   assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{sharpen:true,sharpener:'High'});
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Post-processing');
@@ -3289,7 +3500,7 @@ test('rows from the player send their own change, and the reply re-renders the p
   assert.equal(p.calls.findLast(m=>m.type==='compare').value,true);
   // The Rescale pipeline: Double from is a slider that stays on the page; a choice sends its rescale key
   // and returns to the pipeline page; one that cannot run with the others is a disabled row (it sends nothing).
-  rowNamed(d,'Rescale').querySelector('.luxacris-more').click();
+  rowNamed(d,'Rescale').querySelector('.luxacris-more').click();await settle();
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Rescale pipeline');
   const gate=MODEL.pipeline.rows.find(r=>r.kind==='slider' && r.title==='Double from');
   const range=rowNamed(d,'Double from').querySelector('.luxacris-step-range');
@@ -3297,7 +3508,7 @@ test('rows from the player send their own change, and the reply re-renders the p
   range.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();await settle();
   assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{rescaleDoubleFrom:2.5});
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Rescale pipeline');
-  rowNamed(d,'Below 1×').click();
+  rowNamed(d,'Below 1×').click();await settle();
   const before=p.calls.length;
   assert.ok(rowNamed(d,"Mitchell · mpv's scaler").disabled);
   rowNamed(d,"Mitchell · mpv's scaler").click();await settle();
@@ -3314,7 +3525,7 @@ test('a step slider shows its steps, skips a greyed one, and sends a pick by key
   const menu={...MODEL,motion:{...MODEL.motion,rows:MODEL.motion.rows.map(r=>r.kind==='slider' ? slider : r)}};
   const p=modelPage(menu);await settle();p.el('connect').click();await settle();
   const d=p.w.document;
-  openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();
+  await openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();await settle();
   const control=rowNamed(d,'Pictures per second');
   assert.equal(control.title,'How many pictures');
   assert.equal(control.querySelector('.luxacris-value').textContent,'120 fps · 5×');
@@ -3359,7 +3570,7 @@ test('a step slider leaves Up, Down and Escape to the menu; with no step in effe
   const menu={...MODEL,motion:{...MODEL.motion,rows:MODEL.motion.rows.map(r=>r.kind==='slider' ? slider : r)}};
   const p=modelPage(menu);await settle();p.el('connect').click();await settle();
   const d=p.w.document;
-  openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();
+  await openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();await settle();
   const range=()=>rowNamed(d,'Pictures per second').querySelector('.luxacris-step-range');
   const key=(target,name)=>{const event=new p.w.KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true});
     target.dispatchEvent(event);return event;};
@@ -3392,7 +3603,7 @@ test('a live re-render keeps the step slider focused, and waits while its thumb 
   const menu={...MODEL,motion:{...MODEL.motion,rows:MODEL.motion.rows.map(r=>r.kind==='slider' ? slider : r)}};
   const p=modelPage(menu);await settle();p.el('connect').click();await settle();
   const d=p.w.document;
-  openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();await settle();
+  await openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();await settle();
   const range=()=>rowNamed(d,'Pictures per second').querySelector('.luxacris-step-range');
   range().focus();
   assert.equal(d.activeElement,range());
@@ -3426,7 +3637,7 @@ test('a pick from the step slider shows the new step, not a status from before i
   const menu=withSlider(MODEL,slider);
   const p=modelPage(menu);await settle();p.el('connect').click();await settle();
   const d=p.w.document;
-  openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();await settle();
+  await openPost(d);rowNamed(d,'Motion').querySelector('.luxacris-more').click();await settle();
   const range=()=>rowNamed(d,'Pictures per second').querySelector('.luxacris-step-range');
   const val=()=>rowNamed(d,'Pictures per second').querySelector('.luxacris-value').textContent;
   // held; a poll brings a changed page (same step in effect, another value)
@@ -3461,7 +3672,7 @@ test('a pick from the step slider shows the new step, not a status from before i
 test('an open page follows what runs without losing the focused row',async()=>{
   const p=modelPage();await settle();p.el('connect').click();await settle();
   const d=p.w.document;
-  openPost(d);
+  await openPost(d);
   rowNamed(d,'Rescale').querySelector('.luxacris-toggle-row').focus();
   const later={...MODEL,post:{...MODEL.post,rows:MODEL.post.rows.map(r=>r.title==='Rescale' ? {...r,value:'On · Double → Upscale'} : r)}};
   p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:43,duration:100,paused:false,speed:1,
@@ -3475,7 +3686,7 @@ test('an open page follows what runs without losing the focused row',async()=>{
 
 // HDR output (display_menu): the same pages as the player's gear menus, reached from the main page.
 const noteText=r=>r.kind==='note' && r.tone==='info' ? `Note: ${r.text}` : r.kind==='note' && r.tone==='warning' ? `Warning: ${r.text}` : r.text;
-const openDisplay=d=>{d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="display"]').click();};
+const openDisplay=async d=>{d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="display"]').click();await settle();};
 
 test('every HDR output page renders exactly the rows the player sends',async()=>{
   const p=modelPage();await settle();p.el('connect').click();await settle();
@@ -3488,19 +3699,19 @@ test('every HDR output page renders exactly the rows the player sends',async()=>
   assert.equal(hdr.querySelector('.luxacris-value').textContent,MODEL.display.value);
   assert.match(hdr.querySelector('.luxacris-icon img').src,/icons\/hdr\.png$/);
   d.querySelector('.ytp-settings-button').click();
-  const reach=id=>{     // the way a user gets there: the main row, then each parent's link
+  const reach=async id=>{     // the way a user gets there: the main row, then each parent's link
     const path=[];for(let at=id;at!=='display';at=MODEL[at].parent) path.unshift(at);
-    openDisplay(d);
+    await openDisplay(d);
     for(const step of path) {
       const opener=MODEL[MODEL[step].parent].rows.find(r=>r.kind==='link' && r.page===step);
       assert.ok(opener,`${step} is reachable from ${MODEL[step].parent}`);
-      rowNamed(d,opener.title).click();
+      rowNamed(d,opener.title).click();await settle();
     }
   };
   const displayPages=Object.entries(MODEL).filter(([,entry])=>entry.action==='display');
   assert.equal(displayPages.length,8);      // the levels are sliders on their pages
   for(const [id,entry] of displayPages) {
-    reach(id);
+    await reach(id);
     assert.equal(d.querySelector('.luxacris-menu .luxacris-row .luxacris-name').textContent,entry.title,id);
     const want=entry.rows.map(r=>['section','note','status'].includes(r.kind) ? {text:noteText(r)} : {title:r.title,value:r.value || ''});
     assert.deepEqual(shown(d),want,id);
@@ -3530,7 +3741,7 @@ test('a settings slider released during navigation cannot change the previous vi
   const display={...MODEL.display,rows:MODEL.display.rows.map(row=>row.kind==='slider' ? {...row,repick:true} : row)};
   const p=modelPage({...MODEL,display});t.after(()=>p.w.close());await settle();
   p.el('connect').click();await settle();
-  const doc=p.w.document;openDisplay(doc);
+  const doc=p.w.document;await openDisplay(doc);
   const range=rowNamed(doc,'Peak brightness').querySelector('.luxacris-step-range');
   range.dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));
   doc.dispatchEvent(new p.w.Event('yt-navigate-start'));
@@ -3541,8 +3752,8 @@ test('a settings slider released during navigation cannot change the previous vi
 test('an HDR output row sends its change with the display action and shows the page it names',async()=>{
   const p=modelPage();await settle();p.el('connect').click();await settle();
   const d=p.w.document;
-  openDisplay(d);
-  rowNamed(d,'Tone curve').click();
+  await openDisplay(d);
+  rowNamed(d,'Tone curve').click();await settle();
   const hable=MODEL.tone_curve.rows.find(r=>r.title==='Hable');
   rowNamed(d,'Hable').focus();rowNamed(d,'Hable').click();await settle();await settle();
   assert.deepEqual(p.calls.findLast(m=>m.type==='display').value,hable.change);
@@ -3594,7 +3805,7 @@ test('an HDR output row sends its change with the display action and shows the p
   assert.equal(p.calls.filter(m=>m.type==='display').length,count+1,'a release on the step in effect');
   p.setHook(null);
   // Output format: Dolby Vision cannot be chosen (no change, disabled), and its tip says why.
-  rowNamed(d,'Output format').click();
+  rowNamed(d,'Output format').click();await settle();
   const vision=MODEL.display_mode.rows.find(r=>r.kind==='choice' && r.enabled===false);
   assert.ok(vision && vision.change===null && vision.tip);
   const sent=p.calls.length;
@@ -3651,11 +3862,11 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
 });
 
 test('a status that has not carried the pages yet shows a placeholder, never pages of its own',async()=>{
-  const p=page();await settle();
+  const p=page(URL_A,{older:true});await settle();
   p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{deband:true,sharpen:true}});
   p.el('connect').click();await settle();
   const d=p.w.document;
-  openPost(d);
+  await openPost(d);
   const names=[...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent);
   assert.deepEqual(names,['Post-processing','…']);
   assert.equal(d.querySelectorAll('.luxacris-menu [data-row]').length,0);
@@ -3669,20 +3880,22 @@ test('Subtitle delay: the Subtitles/CC row opens the player page, and quick step
     subtitleDelay:0.2,menu:MODEL});
   await settle();p.el('connect').click();await settle();
   const d=p.w.document,entry=MODEL.sub_delay;
+  // The host's reply: the delay it set, and the Subtitle delay row that says it.
+  const set=value=>({ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},subtitleDelay:value,
+    menu:{...MODEL,sub_delay:{...entry,value:`set ${value}`}}});
   d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
   const opener=rowNamed(d,'Subtitle delay');
   assert.equal(opener.querySelector('.luxacris-value').textContent,entry.value);
   // readings in the menu hold their width
   assert.equal(p.w.getComputedStyle(opener.querySelector('.luxacris-value')).fontVariantNumeric,'tabular-nums');
   assert.equal(entry.value,'+200 ms');
-  opener.click();
+  opener.click();await settle();
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Subtitle delay');
   assert.deepEqual(shown(d),entry.rows.map(r=>r.kind==='section' || r.kind==='note' ? {text:r.text} : {title:r.title,value:''}));
   assert.ok(d.querySelector('.luxacris-page-note').textContent.startsWith('Positive values show subtitles later'));
   assert.equal(p.w.getComputedStyle(d.querySelector('.luxacris-section')).fontVariantNumeric,'tabular-nums');
   // The host answers with the delay it set; two presses before any reply still add up.
-  p.setHook(msg=>msg.type==='subtitleDelay' ? new Promise(resolve=>setTimeout(()=>resolve({ok:true,loaded:true,
-    video:'aqz-KE-bpKQ',compare:false,picture:{},subtitleDelay:msg.value,menu:MODEL}),5)) : null);
+  p.setHook(msg=>msg.type==='subtitleDelay' ? new Promise(resolve=>setTimeout(()=>resolve(set(msg.value)),5)) : null);
   const plus=[...d.querySelectorAll('.luxacris-menu .luxacris-row')].find(b=>b.querySelector('.luxacris-name').textContent==='+100 ms');
   plus.focus();plus.click();plus.click();
   await new Promise(r=>setTimeout(r,20));await settle();
@@ -3695,6 +3908,7 @@ test('Subtitle delay: the Subtitles/CC row opens the player page, and quick step
   p.setHook(null);
   d.querySelector('.luxacris-menu .luxacris-row').click();
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Subtitles/CC','Back returns to Subtitles/CC');
+  assert.equal(rowNamed(d,'Subtitle delay').querySelector('.luxacris-value').textContent,'set 0','its row as the last reply says');
   p.dom.window.close();
 });
 
@@ -3706,7 +3920,7 @@ test('Subtitle delay: a reply between quick steps does not undo the newer step',
   await settle();p.el('connect').click();await settle();
   const d=p.w.document;
   d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
-  rowNamed(d,'Subtitle delay').click();
+  rowNamed(d,'Subtitle delay').click();await settle();
   // The host answers each step with the delay it set; the test decides when each reply lands.
   const replies=[];
   p.setHook(msg=>msg.type==='subtitleDelay' ? new Promise(resolve=>replies.push(()=>resolve({ok:true,loaded:true,
@@ -3789,9 +4003,9 @@ test('Playback info: an older host gets no button',async()=>{
 
 const pressOn=p=>(k,options={})=>{const e=new p.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...options});p.w.document.body.dispatchEvent(e);return e;};
 
-test('the page keeps the menu and keys it holds and sends their revisions; a key reply merges what a key changes',async()=>{
+test('an older host: the page keeps the menu and keys it holds and sends their revisions; a key reply merges what a key changes',async()=>{
   const keys={PageDown:'next_chapter',ArrowRight:'forward_5',m:'mute'};
-  const p=page();await settle();
+  const p=page(URL_A,{older:true});await settle();
   let now=Date.now();p.w.Date.now=()=>now;
   const full={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:100,duration:600,paused:true,muted:false,
     speed:1,compare:false,info:false,picture:{},metaRevision:3,menu:{...MODEL},keys,menuRevision:7};
@@ -3810,7 +4024,7 @@ test('the page keeps the menu and keys it holds and sends their revisions; a key
     assert.deepEqual([forwarded.value,forwarded.metaRevision,forwarded.menuRevision],['next_chapter',3,7],
       'a control carries the revisions too, so its reply is light');
     const d=p.w.document;
-    openDisplay(d);
+    await openDisplay(d);
     assert.ok(rowNamed(d,'Tone curve'),'the held pages still render');
     d.body.click();
     // A key reply: what a key changes is merged (the menu and keys with their revision), not the
@@ -3827,6 +4041,72 @@ test('the page keeps the menu and keys it holds and sends their revisions; a key
     now+=2000;await p.tick();await settle();
     assert.equal(p.calls.findLast(m=>m.type==='status').menuRevision,8);
   } finally {p.dom.window.close();}
+});
+
+test('a key reply brings the rows a key changes: Subtitle delay on Subtitles/CC',async()=>{
+  const p=modelPage();
+  const status={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
+    subtitleDelay:0.2,keys:{x:'subtitles_later'},menu:MODEL};
+  p.setResponse(status);
+  await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
+  rowNamed(d,'Subtitle delay').click();await settle();       // the page, held from here on
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  const later={...MODEL,sub_delay:{...MODEL.sub_delay,value:'+300 ms',rows:[{kind:'section',text:'Now +300 ms'}]}};
+  p.setHook(msg=>msg.type==='key' ? {...status,subtitleDelay:0.3,menu:later} : null);
+  try {
+    pressOn(p)('x');await settle();
+    assert.equal(p.calls.findLast(m=>m.type==='key').value,'subtitles_later');
+    assert.equal(rowNamed(d,'Subtitle delay').querySelector('.luxacris-value').textContent,'+300 ms');
+    // The key's reply says the page changed too: the copy held is not drawn.
+    rowNamed(d,'Subtitle delay').click();
+    assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Subtitle delay','…']);
+  } finally {p.dom.window.close();}
+});
+
+test('a status that leaves the menu\'s part out (for room) keeps the rows and keys, and counts no copy held as current',async()=>{
+  const p=page(URL_A,{older:true});      // replies as written here
+  const base={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{}};
+  const part={menuRows:{display:{title:'HDR output',value:'HDR10 · 1000 nits'},sub_delay:{title:'Subtitle delay',value:'0 ms'}},
+    keys:{x:'subtitles_later'},pageRevisions:{post:1}};
+  let full=true;
+  p.setHook(msg=>!full ? {...base} : {...base,...part,...(msg.page==='post' && msg.pageRevision!==1 ? {pages:{post:{...MODEL.post,revision:1}}} : {})});
+  await settle();p.el('connect').click();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const d=p.w.document;
+  await openPost(d);
+  assert.deepEqual(shown(d),MODEL.post.rows.map(modelRow));
+  d.querySelector('.ytp-settings-button').click();
+  full=false;now+=2000;await p.tick();await settle();
+  d.querySelector('.ytp-settings-button').click();
+  assert.equal(d.querySelector('[data-setting="display"] .luxacris-value').textContent,'HDR10 · 1000 nits');
+  d.querySelector('[data-setting="post"]').click();
+  assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Post-processing','…']);
+  d.querySelector('.ytp-settings-button').click();
+  pressOn(p)('x');await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='key')?.value,'subtitles_later','the keys kept');
+  p.dom.window.close();
+});
+
+test('an open reply in the older form (a player that starts slowly answers with its own status) gives way to the next status',async()=>{
+  // The host's own status names no page, so it carries 'menu'; the extension's next status names the page.
+  const p=page(URL_A,{older:true});
+  const base={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{}};
+  const rows={display:{title:MODEL.display.title,value:MODEL.display.value},sub_delay:{title:MODEL.sub_delay.title,value:MODEL.sub_delay.value}};
+  const later={...MODEL.post,rows:MODEL.post.rows.map(r=>r.title==='Motion' ? {...r,value:'set in the window'} : r),revision:2};
+  p.setHook(msg=>msg.type==='connect' ? {...base,menu:{...MODEL},keys:{},menuRevision:5} :
+    {...base,menuRows:rows,keys:{},pageRevisions:{post:2},...(msg.page==='post' && msg.pageRevision!==2 ? {pages:{post:later}} : {})});
+  await settle();p.el('connect').click();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();await settle();
+  now+=2000;await p.tick();await settle();
+  assert.equal(rowNamed(d,'Motion').querySelector('.luxacris-value').textContent,'set in the window');
+  p.dom.window.close();
 });
 
 test('a held forwarded key runs one request at a time and stops with the key; separate presses all run',async()=>{
