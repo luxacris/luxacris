@@ -7,6 +7,9 @@ every measured enlargement (measured below). It is part of Rescale, on by defaul
 (the README's "Licence"). It is the `upscale` stage of `config.PIPELINE` (`luxacris/config.py`): after
 Denoise, Restore, Deband, custom shaders, Chroma and Double, before Downscale, Motion, Sharpen and Dither.
 
+On other sites, the extension can enlarge SDR video in the page with Upscale when its GPU timing fits.
+See [picture processing in the browser](../dev/browser-processing.md).
+
 ## What ships
 
 **Rescale.** Post-processing has one scaling switch, Rescale (on by default; saved as `rescale`), in the

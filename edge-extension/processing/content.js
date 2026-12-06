@@ -68,6 +68,8 @@
     if (name === 'deband') return globalThis.LuxAcrisDeband;
     if (name === 'restore') return globalThis.LuxAcrisRestore;
     if (name === 'double') return globalThis.LuxAcrisDouble;
+    if (name === 'upscale') return globalThis.LuxAcrisUpscale;
+    if (name === 'downscale') return globalThis.LuxAcrisDownscale;
     if (name === 'sharpen') return globalThis.LuxAcrisSharpen;
     return null;
   }
@@ -82,13 +84,38 @@
       .then(ok => { if (!ok) delete loading[name]; return ok; });
     return loading[name];
   }
-  // Whether Double would run at the size the video is shown at (it runs only when that enlarges it).
-  function enlarges(info) {
-    return !!globalThis.LuxAcrisDouble && settings.double !== 'off' && !LuxAcrisDouble.available?.(gpu, info);
+  const scales = name => name === 'upscale' || name === 'downscale';
+  const limit = () => gpu?.device?.limits?.maxTextureDimension2D || 8192;
+  const sourceSize = video => [video.width, video.height];
+  function direction(video, doubled) {
+    return L.rescale(sourceSize(video), video.shown, doubled);
   }
-  // Why stage `name` cannot run on this video here (a reason key of LuxAcrisLogic.OFF), or null.
-  function unavailable(name, video) {
+  function scaleReason(video, doubled) {
+    const dir = direction(video, doubled);
+    if (!scales(dir)) return dir;
+    if (video.shown.some(n => n > limit())) return 'scale-limit';
+    if (dir === 'downscale' && video.shown.some((n, i) =>
+      n <= sourceSize(video)[i] * (doubled ? 2 : 1) * globalThis.LuxAcrisDownscale?.minimum)) return 'scale-range';
+    return null;
+  }
+  function rescaleChoices(video) {
+    const dir = direction(video, false);
+    if (!scales(dir)) return [];
+    const choices = [];
+    const activate = stageFactory('double')?.activate;
+    if (dir === 'upscale' && video.shown.every((n, i) => n > sourceSize(video)[i] * activate)) {
+      const after = direction(video, true);
+      choices.push(scales(after) ? ['double', after] : ['double']);
+    }
+    choices.push([dir]);
+    return choices;
+  }
+  function unavailable(name, video, doubled) {
     if (name === 'levels') return null;
+    if (scales(name)) {
+      const reason = scaleReason(video, doubled);
+      if (reason) return reason;
+    }
     if (!video.square) return 'anamorphic';
     const factory = stageFactory(name);
     if (!factory) return 'not-loaded';
@@ -105,7 +132,7 @@
     try {
       for (name of list) {
         if (name === 'levels') continue;
-        const why = unavailable(name, video);
+        const why = unavailable(name, video, out.some(s => s.name === 'double'));
         if (why) throw Object.assign(new Error(why), {reason: why});
         out.push({name, stage: await stageFactory(name).create(gpu.device, planes, settings[name], video.bits, gpu)});
       }
@@ -124,29 +151,55 @@
       catch (error) { stages.forEach(s => s.stage.destroy?.()); throw error; }
     });
   }
-  // The size an output stage (Sharpen) is timed at, in device pixels (it runs at the size shown): on
-  // each side the larger of the screen's and the visible picture's (`visible`, the canvas's size; a page
-  // zoomed in can show it larger than the screen), at most the largest texture the device makes. The
-  // screen's size keeps it the same through the layout changes within the screen; a side at most SNAP_PX
-  // past the screen's counts as the screen's (a screen-wide picture at a fractional position or zoom, its
-  // canvas snapped outwards), so the stage draws at most that much wider than it was timed.
-  const SNAP_PX = 2;
-  function outputSize(visible) {
-    const dpr = devicePixelRatio || 1, sc = globalThis.screen;
-    const most = gpu?.device?.limits?.maxTextureDimension2D || 8192;
-    const screen = [Math.round((sc?.width || 1920) * dpr), Math.round((sc?.height || 1080) * dpr)];
-    const past = (n, v) => (v > n + SNAP_PX ? v : n);
-    return screen.map((n, i) => Math.min(most, Math.max(1, past(n, visible?.[i] || 0))));
+  function label(list) {
+    return list.map(s => s === 'levels' || scales(s) ? s : s + ':' + settings[s]);
   }
-  // The canvas's size (device pixels) for the visible part of the picture (L.fit's `visible`, CSS
-  // pixels): its edges snapped outwards to device pixels.
-  function canvasPixels(visible, dpr) {
-    const side = (a, n) => Math.max(1, Math.ceil((a + n) * dpr) - Math.floor(a * dpr));
-    return [side(visible.x, visible.width), side(visible.y, visible.height)];
+
+  // The visible target, followed by the whole picture when a scaler draws it.
+  function targetSize(list, info, screenSized = false) {
+    const scaler = list.find(scales);
+    if (!scaler && !list.includes('double') && !list.some(s => L.OUTPUT.includes(s))) return [];
+    if (!screenSized || scaler === 'downscale') return scaler ? [...info.visible, ...info.shown] : info.visible;
+    const screenSize = [screen.width, screen.height].map(n => Math.min(limit(), Math.round(n * devicePixelRatio)));
+    const full = info.shown.map((n, i) => Math.max(n, screenSize[i]));
+    const visible = info.visible.map((n, i) => Math.max(n, Math.min(full[i], screenSize[i])));
+    return scaler ? [...visible, ...full] : visible;
   }
-  // A chain's stages as the gate keys them; an output stage with the size it is timed at (`at`).
-  const label = (list, at) => list.map(s => s === 'levels' ? s
-    : L.OUTPUT.includes(s) ? `${s}:${settings[s]}@${at.join('x')}` : `${s}:${settings[s]}`);
+  function timingKey(list, info, size) {
+    const base = L.gateKey(gpu.info, browser, info.width, info.height, label(list));
+    return size.length ? base + '@' + size.join('x') : base;
+  }
+  function reading(list, info, ms) {
+    const size = targetSize(list, info), key = timingKey(list, info, size), now = Date.now();
+    const exact = L.gateEntry(gates[key], now, ms);
+    if (exact !== undefined || !size.length || list.includes('downscale')) return exact;
+    const prefix = timingKey(list, info, []) + '@';
+    for (const [other, entry] of Object.entries(gates)) {
+      if (!other.startsWith(prefix)) continue;
+      const at = other.slice(prefix.length).split('x').map(Number);
+      if (at.length !== size.length) continue;
+      const time = L.gateEntry(entry, now, ms);
+      if (typeof time !== 'number') continue;
+      const fits = ms === null || time <= ms;
+      if (size.every((n, i) => fits ? n <= at[i] : n >= at[i])) return time;
+    }
+  }
+
+  function fittedPicture(v, style, r = v.getBoundingClientRect()) {
+    const box = L.contentBox({left: 0, top: 0, width: r.width, height: r.height}, style);
+    // Computed width and height are local CSS lengths. The viewport rectangle includes zoom and scale.
+    const borderBox = style.boxSizing === 'border-box';
+    const local = (css, shown, content) => css?.endsWith('px')
+      ? parseFloat(css) + (borderBox ? 0 : shown - content) : shown;
+    const w = local(style.width, r.width, box.width), h = local(style.height, r.height, box.height);
+    if (!(w > 0 && h > 0)) return null;
+    const fit = L.fit(L.contentBox({left: 0, top: 0, width: w, height: h}, style),
+      v.videoWidth, v.videoHeight, style.objectFit, style.objectPosition);
+    if (!fit) return null;
+    const project = p => ({x: r.left + p.x * r.width / w, y: r.top + p.y * r.height / h,
+      width: p.width * r.width / w, height: p.height * r.height / h});
+    return {dest: project(fit.dest), visible: project(fit.visible)};
+  }
 
   class Session {
     constructor(video) {
@@ -208,33 +261,12 @@
       this.chainKey = null;
     }
     // Where the page shows the picture (L.fit: the whole picture and its visible part), or null.
-    fitted() {
-      const v = this.video, style = getComputedStyle(v);
-      return L.fit(L.contentBox(v.getBoundingClientRect(), style), v.videoWidth, v.videoHeight,
-        style.objectFit, style.objectPosition);
+    geometry(style, bounds) {
+      return L.pictureGrid(fittedPicture(this.video, style, bounds), devicePixelRatio || 1);
     }
-    // The size (device pixels) the page shows the whole picture at, or null.
-    shown() {
-      const f = this.fitted(), dpr = devicePixelRatio || 1;
-      return f ? [Math.round(f.dest.width * dpr), Math.round(f.dest.height * dpr)] : null;
-    }
-    // The size (device pixels) of the canvas that holds the part of it that is visible, or null.
-    visible() {
-      const f = this.fitted();
-      return f ? canvasPixels(f.visible, devicePixelRatio || 1) : null;
-    }
-    // An output stage wanted, built for a size the page's picture no longer fits (another screen, a
-    // zoom past the screen's size, or back): a new build for the new size, timed first if that size has
-    // no entry (nothing drawn while it is timed; with one, the chain in use draws until then). True then.
-    retime() {
-      if (!L.wanted(settings).some(s => L.OUTPUT.includes(s))) return false;
-      if (String(outputSize(this.visible())) === String(this.outputAt)) return false;
-      this.request();
-      return true;
-    }
-    // Reads the video again (a new source, size, colour space or setting): nothing is drawn
+    // Reads the video again (a new source, coded size, colour space or setting): nothing is drawn
     // until the chain for what it found exists.
-    async start() {
+    async start(presented = false) {
       this.notice?.remove();
       const v = this.video, version = ++this.version;
       this.ready = false;
@@ -250,10 +282,17 @@
       const g = gpu || await openGpu();
       if (version !== this.version) return;
       if (g.error) return this.off(g.error);
-      if (v.readyState < 2) { this.waiting = true; return report(); }
-      this.waiting = false;
+      if (v.readyState < 2) { this.waiting = 'data'; return report(); }
+      this.waiting = null;
       let frame;
-      try { frame = new VideoFrame(v); } catch (error) { return this.off(L.readFailure(error, v)); }
+      try { frame = new VideoFrame(v); } catch (error) {
+        if (!presented && !v.mediaKeys && error.name !== 'SecurityError' && v.requestVideoFrameCallback) {
+          this.waiting = 'frame';
+          this.loop();
+          return report();
+        }
+        return this.off(L.readFailure(error, v));
+      }
       const space = frame.colorSpace, format = frame.format, rect = frame.visibleRect;
       const square = frame.displayWidth === rect.width && frame.displayHeight === rect.height;
       frame.close();
@@ -263,9 +302,9 @@
       await Promise.all(L.wanted(settings).map(loadStage));
       if (version !== this.version) return;
       const bits = L.bits(format);
+      const geometry = this.geometry(getComputedStyle(v));
       this.info = {width: rect.width, height: rect.height, bits, colour: L.colours(space, bits), square,
-        shown: this.shown()};
-      this.enlarged = enlarges(this.info);
+        shown: geometry?.fullSize, visible: geometry?.size};
       this.reason = null;
       return this.request();
     }
@@ -284,38 +323,38 @@
     }
     timingOf(info) {
       return list => {
-        const why = unavailable(list[list.length - 1], info);
-        if (why) return why;
-        return L.gateEntry(gates[L.gateKey(gpu.info, browser, info.width, info.height, label(list, this.outputAt))],
-          Date.now(), this.interval());
+        for (const [i, name] of list.entries()) {
+          if (!info.visible) return 'no-size';
+          if (info.visible.some(n => n > limit())) return 'scale-limit';
+          const why = unavailable(name, info, list.indexOf('double') >= 0 && list.indexOf('double') < i);
+          if (why) return why;
+        }
+        return reading(list, info, this.interval());
       };
     }
     // Times what is not timed yet, then builds the chain of the stages the gate lets run.
     async build(version) {
       const info = this.info;
       if (!info || this.reason || !gpu?.device) return;
-      // The output stages are timed and keyed at this size; place() asks for a new build when it changes.
-      const at = this.outputAt = outputSize(this.visible());
-      const wanted = L.wanted(settings);
+      const wanted = L.wanted(settings), choices = rescaleChoices(info);
       const timing = this.timingOf(info);
-      for (let guard = 0; guard < 8; guard++) {
-        const frameMs = this.interval();
-        const {verdicts} = L.gate(wanted, timing, frameMs);
-        const pending = wanted.find(s => verdicts[s].state === 'measuring');
-        if (!pending) break;
-        const running = L.gate(wanted.slice(0, wanted.indexOf(pending)), timing, frameMs).running;
-        const list = [...running, pending];
-        const key = L.gateKey(gpu.info, browser, info.width, info.height, label(list, at));
+      while (this.info === info && this.version === version) {
+        const {verdicts, pending: list} = L.gate(wanted, timing, this.interval(), choices);
+        if (!list) break;
+        let at = targetSize(list, info, true);
+        if (L.gateEntry(gates[timingKey(list, info, at)], Date.now(), this.interval()) !== undefined)
+          at = targetSize(list, info);
+        const key = timingKey(list, info, at);
         this.verdicts = verdicts;
-        // The running chain is let go first, so the one timed has the GPU memory to itself.
-        this.dropChain();
+        if (!this.ready) this.dropChain();
         report();
         let entry;
         try {
           const ms = await Chain.guarded(gpu.device, async () => {
             const chain = await makeChain(list, info);
-            const size = list.some(s => L.OUTPUT.includes(s)) ? at : null;
-            try { return await Chain.time(gpu.device, chain, gpu.format, {features: gpu.features, size}); }
+            const size = at.length ? at.slice(0, 2) : null;
+            const fullSize = at.length === 4 ? at.slice(2) : null;
+            try { return await Chain.time(gpu.device, chain, gpu.format, {features: gpu.features, size, fullSize}); }
             finally { chain.destroy(); }
           });
           entry = ms > 0 ? {ms} : {fail: 'untimed'};
@@ -323,9 +362,9 @@
         if (version !== this.version || gpu.error) return;
         await saveGate(key, entry);
       }
-      if (version !== this.version) return;
-      const decision = L.gate(wanted, timing, this.interval());
-      const key = `${label(decision.running, at).join('+')}@${info.width}x${info.height}:${info.bits}:` +
+      if (version !== this.version || info !== this.info) return;
+      const decision = L.gate(wanted, timing, this.interval(), choices);
+      const key = `${label(decision.running).join('+')}@${info.width}x${info.height}:${info.bits}:` +
         JSON.stringify(info.colour);
       if (key !== this.chainKey || !this.chain) {
         let chain = null;
@@ -338,22 +377,23 @@
             if (gpu.error) return this.off(gpu.error);
             const reason = error?.reason || 'gpu-error';
             const failed = decision.running.includes(error?.stage) ? error.stage : decision.running.at(-1);
-            const prefix = decision.running.slice(0, decision.running.indexOf(failed) + 1);
-            if ((this.rebuilt = (this.rebuilt || 0) + 1) > L.STAGES.length + 1) return this.off(reason);
-            await saveGate(L.gateKey(gpu.info, browser, info.width, info.height, label(prefix, at)), {fail: reason});
+            const end = decision.running.indexOf(failed) + 1;
+            const prefix = decision.running.slice(0, failed === 'double' && scales(decision.running[end]) ? end + 1 : end);
+            if ((this.rebuilt = (this.rebuilt || 0) + 1) > wanted.length) return this.off(reason);
+            await saveGate(timingKey(prefix, info, targetSize(prefix, info)), {fail: reason});
             if (version !== this.version) return;
             return this.build(version);
           }
         }
-        if (version !== this.version) { chain?.destroy(); return; }
+        if (version !== this.version || info !== this.info) { chain?.destroy(); return; }
         this.chain?.destroy();
         this.chain = chain;
         this.chainKey = key;
       }
       this.rebuilt = 0;
-      this.timing = timing;
       this.verdicts = decision.verdicts;
       this.running = decision.running;
+      this.applied = info;
       this.ready = true;
       if (!this.chain) this.hide();
       this.loop();
@@ -364,10 +404,10 @@
     // A new interval can make a stage too slow, or fast enough again.
     regate() {
       // Not while start() reads the video again: its own build follows.
-      if (!this.timing || !this.info || !this.ready) return;
+      if (!this.info || !this.ready) return;
       if (this.building) { this.dirty = true; return; }
-      const decision = L.gate(L.wanted(settings), this.timing, this.interval());
-      if (decision.running.join() !== this.running.join()) this.request();
+      const decision = L.gate(L.wanted(settings), this.timingOf(this.info), this.interval(), rescaleChoices(this.info));
+      if (decision.pending || decision.running.join() !== this.running.join()) this.request();
     }
     loop() {
       if (this.handle !== null || !this.video.requestVideoFrameCallback) return;
@@ -375,6 +415,7 @@
         this.handle = null;
         if (this !== session) return;
         if (orphaned()) return shutdown();
+        if (this.waiting === 'frame') return this.start(true);
         this.times.push(meta.mediaTime);
         if (this.times.length > 13) this.times.shift();
         this.seen++;
@@ -396,7 +437,7 @@
       requestAnimationFrame(() => {
         this.scheduled = false;
         if (this !== session) return;
-        if (this.waiting && this.video.readyState >= 2) return this.start();
+        if (this.waiting === 'data' && this.video.readyState >= 2) return this.start();
         if (this.video.mediaKeys && this.reason !== 'protected') return this.off('protected');
         this.draw();
       });
@@ -408,17 +449,21 @@
       if (document.pictureInPictureElement === v) return 'pip';
       if (v.controls) return 'controls';
       if (Array.from(v.textTracks || []).some(t => t.mode === 'showing')) return 'captions';
-      if (L.transformed(style)) return 'transformed';
+      for (let el = v; el; el = el.parentElement) {
+        const separate = el === v && v.parentElement && getComputedStyle(v.parentElement).transformStyle === 'preserve-3d';
+        const reason = L.transformReason(el === v ? style : getComputedStyle(el), separate);
+        if (reason) return reason;
+      }
       return null;
     }
-    place() {
+    place(geometry, style) {
       const v = this.video;
       if (!this.canvas) {
         const c = document.createElement('canvas');
         c.className = 'luxacris-processing';
         c.setAttribute('aria-hidden', 'true');
         Object.assign(c.style, {position: 'absolute', left: '0px', top: '0px', margin: '0', padding: '0', border: '0',
-          pointerEvents: 'none', display: 'block', visibility: 'hidden'});
+          pointerEvents: 'none', display: 'block', visibility: 'hidden', width: '1px', height: '1px'});
         // A canvas the browser does not configure is never kept: nothing could be drawn on it.
         try {
           const context = c.getContext('webgpu');
@@ -430,50 +475,47 @@
           return null;
         }
       }
-      const style = getComputedStyle(v);
-      this.reasonShown = this.covered(style);
-      if (this.reasonShown) return null;
       if (v.nextSibling !== this.canvas) v.after(this.canvas);
-      if (style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility) || style.opacity === '0') return null;
-      const f = L.fit(L.contentBox(v.getBoundingClientRect(), style), v.videoWidth, v.videoHeight,
-        style.objectFit, style.objectPosition);
-      if (!f) return null;
-      const dpr = devicePixelRatio || 1;
-      const snap = (a, b) => [Math.floor(a * dpr) / dpr, Math.ceil(b * dpr) / dpr];
-      if (this.info && settings.double !== 'off') {
-        const info = {...this.info, shown: [Math.round(f.dest.width * dpr), Math.round(f.dest.height * dpr)]};
-        if (enlarges(info) !== this.enlarged) {
-          this.enlarged = !this.enlarged;
-          this.start();
-          return null;
-        }
-      }
-      const [x0, x1] = snap(f.visible.x, f.visible.x + f.visible.width);
-      const [y0, y1] = snap(f.visible.y, f.visible.y + f.visible.height);
+      const [pw, ph] = geometry.size, dpr = devicePixelRatio || 1;
       const c = this.canvas, s = c.style;
+      s.position = style.position === 'fixed' ? 'fixed' : 'absolute';
       s.zIndex = style.zIndex === 'auto' ? '' : style.zIndex;
-      const width = x1 - x0, height = y1 - y0;
-      s.width = `${width}px`;
-      s.height = `${height}px`;
+      const width = pw / dpr, height = ph / dpr;
       const now = c.getBoundingClientRect();
-      const k = now.width > 0 ? width / now.width : 1;
-      s.left = `${(Number.parseFloat(s.left) || 0) + (x0 - now.left) * k}px`;
-      s.top = `${(Number.parseFloat(s.top) || 0) + (y0 - now.top) * k}px`;
-      const [pw, ph] = canvasPixels(f.visible, dpr);
+      const used = getComputedStyle(c);
+      const kx = now.width > 0 ? Number.parseFloat(used.width) / now.width : 1;
+      const ky = now.height > 0 ? Number.parseFloat(used.height) / now.height : 1;
+      s.left = `${Number.parseFloat(s.left) + (geometry.x - now.left) * kx}px`;
+      s.top = `${Number.parseFloat(s.top) + (geometry.y - now.top) * ky}px`;
+      s.width = `${width * kx}px`;
+      s.height = `${height * ky}px`;
       if (c.width !== pw) c.width = pw;
       if (c.height !== ph) c.height = ph;
-      const fx = (x0 - f.dest.x) / f.dest.width, fy = (y0 - f.dest.y) / f.dest.height;
-      return {rect: {x: fx, y: fy, width: width / f.dest.width, height: height / f.dest.height}, size: [pw, ph]};
+      return true;
     }
     draw() {
       if (this.reason || !this.ready || !gpu?.device || this.video.readyState < 2) return;
-      // Also when the gate let no stage run: an output stage too slow at a zoomed size may fit back at it.
-      if (this.retime()) return this.hide();
-      if (!this.chain) return;
+      const style = getComputedStyle(this.video);
+      this.reasonShown = this.covered(style);
+      const bounds = this.video.getBoundingClientRect();
+      const geometry = this.geometry(style, bounds);
+      this.reasonShown ||= !bounds.width || !bounds.height ? 'empty' : !geometry ? 'no-size' : geometry.size.some(n => n > limit()) ? 'scale-limit' : null;
+      if (String(geometry?.fullSize) !== String(this.info.shown) || String(geometry?.size) !== String(this.info.visible)) {
+        this.info = {...this.info, shown: geometry?.fullSize, visible: geometry?.size};
+        this.request();
+      }
+      if (!this.chain || this.reasonShown || !geometry || style.display === 'none' ||
+          ['hidden', 'collapse'].includes(style.visibility) || style.opacity === '0') {
+        this.hide();
+        return;
+      }
       if (this.video.mediaKeys) return this.off('protected');
-      const geometry = this.place();
-      if (this.reason) return;
-      if (!geometry) { this.hide(); return report(); }
+      // A replacement may still be timing when a resize crosses a stage's supported range.
+      // Keep presenting fresh frames at its last supported raster until the new chain is ready.
+      const scaler = this.running.find(scales), doubled = this.running.includes('double');
+      const previous = this.applied !== this.info && scaler && (direction(this.info, doubled) !== scaler || scaleReason(this.info, doubled));
+      const view = previous ? {...geometry, rasterSize: this.applied.shown} : geometry;
+      if (!this.place(geometry, style)) return;
       if (compare) return;
       // The draw has its own error scopes, so an error it makes is never counted against a build
       // whose scopes are open at the same time; it stops drawing like an uncaught one.
@@ -485,7 +527,7 @@
         catch (error) { return this.off(L.readFailure(error, this.video)); }
         const encoder = device.createCommandEncoder();
         this.chain.encode(encoder, source, 'external', this.context.getCurrentTexture().createView(),
-          {...geometry, levels: settings});
+          {...view, levels: this.running.includes('levels') ? settings : undefined});
         device.queue.submit([encoder.finish()]);
       } finally {
         if (scoped) {
@@ -518,6 +560,29 @@
       const stages = {};
       for (const s of L.wanted(settings))
         stages[s] = reason ? L.OFF[reason] : this.waiting ? 'Waiting for the video…' : L.verdictText(this.verdicts[s], compare);
+      if (settings.double === 'on') {
+        const names = {double: 'Double', upscale: 'Upscale', downscale: 'Downscale'};
+        const doubled = this.verdicts.double?.state === 'on';
+        const dir = this.info && direction(this.info, doubled);
+        const chain = [], notes = [];
+        for (const s of [dir, 'double']) {
+          const v = this.verdicts[s];
+          if (v?.state !== 'off') continue;
+          notes.push(v.reason === 'scale-range' ? 'very small picture' : v.reason === 'slow'
+            ? names[s] + ' too slow on this GPU' : names[s] + ' off · ' + L.verdictText(v).replace(/^Off · /, ''));
+        }
+        for (const s of ['double', dir]) if (this.verdicts[s]?.state === 'on') chain.push(names[s]);
+        if (dir === 'stretched' || scales(dir) && this.verdicts[dir]?.state === 'off') {
+          if (dir === 'stretched') notes.unshift('stretched one way');
+          chain.push(this.running.length ? 'Bilinear' : 'Browser scaling');
+        }
+        let state = chain.length ? 'On · ' + chain.join(' → ') : dir === 'same-size' ? (globalThis.visualViewport?.scale > 1 ? 'On · Browser scaling (pinch zoom)' : L.OFF[dir]) : 'On';
+        if (notes.length) state += ' (' + notes.join('; ') + ')';
+        if (this.building && Object.keys(names).some(s => this.verdicts[s]?.state === 'measuring')) state = 'Timing this GPU…';
+        stages.double = reason || this.waiting ? stages.double : compare && chain.length ? 'Held while Compare original is on' : state;
+        delete stages.upscale;
+        delete stages.downscale;
+      }
       const status = reason ? L.OFF[reason] : this.ready && !this.chain && !this.building ? Object.values(stages)[0] : null;
       const ms = this.interval();
       return {width: this.info?.width ?? this.video.videoWidth, height: this.info?.height ?? this.video.videoHeight,
@@ -526,10 +591,11 @@
     }
   }
 
-  // The page's main video: the largest one on screen.
+  // The largest eligible video element by box area, including elements outside the viewport.
   function mainVideo() {
     let best = null, area = 0;
     for (const v of document.querySelectorAll('video')) {
+      if (v.readyState >= v.HAVE_METADATA && v.videoWidth === 0) continue;
       const r = v.getBoundingClientRect();
       const a = Math.max(0, r.width) * Math.max(0, r.height);
       if (a > area && a >= 64 * 36) { best = v; area = a; }

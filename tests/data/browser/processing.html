@@ -45,10 +45,21 @@ window.until = async (test, ms = 30000) => {
 </script>
 <script src="/ext/processing/logic.js"></script>
 <script src="/ext/processing/chain.js"></script>
-<script src="/ext/processing/deband.js"></script>
-<script src="/ext/processing/restore.js"></script>
-<script src="/ext/processing/double.js"></script>
-<script src="/ext/processing/sharpen.js"></script>
+<script src="/ext/shared.js"></script>
+<script src="/ext/processing/sites.js"></script>
+<script>
+chrome.runtime = {id: 'local', sendMessage: m => processingMessage(m,
+  {id: 'local', tab: {id: 1}, documentId: 'page', url: location.href})};
+chrome.permissions = {contains: async () => true};
+chrome.scripting = {executeScript: ({files}) => Promise.all(files.map(loadFile))};
+function loadFile(file) {
+  return new Promise((ok, fail) => {
+    const tag = document.createElement('script');
+    tag.onload = ok; tag.onerror = fail; tag.src = '/ext/' + file; document.head.append(tag);
+  });
+}
+</script>
+<script src="/ext/processing/worker.js"></script>
 <script src="/ext/processing/content.js"></script>
 <script>
 const v = document.getElementById('v');

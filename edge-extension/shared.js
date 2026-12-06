@@ -41,7 +41,9 @@ globalThis.LuxAcrisPackages = {
       "deband": "processing/deband.js",
       "restore": "processing/restore.js",
       "double": "processing/double.js",
-      "sharpen": "processing/sharpen.js"
+      "sharpen": "processing/sharpen.js",
+      "upscale": "processing/upscale.js",
+      "downscale": "processing/downscale.js"
     }
   }
 };

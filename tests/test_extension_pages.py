@@ -195,7 +195,9 @@ def test_site_permission_and_picture(browser, video_site, embedded):
             popup.wait("document.querySelector('#levels-state').textContent === 'On'")
 
         use_controls(browser, page, set_saturation)
-        states = frames(worker, asked['tabId'])
+        states = until(lambda: frames(worker, asked['tabId']), lambda rows: any(
+            row['site'] == origin and (video := (row.get('report') or {}).get('video')) and
+            'levels' in video['running'] for row in rows))
         assert {f['site'] for f in states if f['processing']} == {origin}, states
         if embedded:
             assert any(f['site'] == url.rsplit('/', 1)[0] for f in states), states
@@ -213,7 +215,7 @@ def test_site_permission_and_picture(browser, video_site, embedded):
 
             use_controls(browser, page, set_deband)
             video = until(lambda: frames(worker, asked['tabId'])[0]['report']['video'],
-                          lambda v: v['stages'].get('levels') == 'On' and
+                          lambda v: 'levels' in v['running'] and
                           (v['stages'].get('deband') == 'On' or
                            v['stages'].get('deband', '').startswith('Off · too slow')), 30)
             stages = video['stages']

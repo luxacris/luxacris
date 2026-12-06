@@ -10,7 +10,7 @@ globalThis.LuxAcrisLogic = (() => {
   const CHOICES = {
     deband: {off: 'Off', compressed: 'Deband · compressed video', quality: 'Deband · detail-preserving'},
     restore: {off: 'Off', compressed: 'Restore · compressed video', detail: 'Restore · detail-preserving'},
-    double: {off: 'Off', on: 'Double · learned'},
+    double: {on: 'On', off: 'Off'},
     sharpen: {off: 'Off', low: 'Low', medium: 'Medium', high: 'High'},
   };
   // test_browser_shaders checks the presets and row labels against the players' stream choices.
@@ -39,14 +39,18 @@ globalThis.LuxAcrisLogic = (() => {
     'too-large': 'Off · above 1080p in the browser',
     'not-translated': 'Off · not available in the browser in this version',
     'double-too-large': 'Off · this video is too large for Double on this GPU',
-    'not-enlarged': 'Off · runs when the video is shown larger than 1.2× its size',
+    'same-size': 'On · Not needed (1:1)',
+    empty: 'Off · the picture has no visible size',
+    'no-size': 'Off · the picture position cannot be matched',
+    'scale-limit': 'Off · this picture is too large for this GPU',
     'not-loaded': 'Off · could not be loaded; reload the page to try again',
     'gpu-memory': 'Off · not enough GPU memory',
     'gpu-error': 'Off · the GPU could not run it',
     untimed: 'Off · could not be timed on this GPU',
     controls: "Off · the browser's own video controls would be covered",
     captions: "Off · the browser's subtitles would be covered",
-    transformed: 'Off · the site turns or mirrors the video',
+    depth: 'Off · the site moves the video in depth',
+    transformed: 'Off · the site turns, skews or mirrors the video',
     pip: 'Off · the video plays in picture-in-picture',
     unsupported: 'Off · this video format is not processed',
   };
@@ -57,6 +61,7 @@ globalThis.LuxAcrisLogic = (() => {
     if (!own || typeof own !== 'object') return out;
     out.on = own.on === true;
     for (const stage of STAGES) if (own[stage] in CHOICES[stage]) out[stage] = own[stage];
+    if (own.double === 'rescale') out.double = 'on';
     for (const [key, [lo, hi]] of Object.entries(LIMITS))
       if (Number.isFinite(own[key])) out[key] = Math.min(hi, Math.max(lo, Math.round(own[key])));
     out.expand = own.expand === true;
@@ -73,8 +78,32 @@ globalThis.LuxAcrisLogic = (() => {
   // The stages a site's settings ask for, in chain order: the plane stages, the levels, the output stages.
   function wanted(s) {
     const chosen = stage => s[stage] && s[stage] !== 'off';
-    return [...STAGES.filter(stage => !OUTPUT.includes(stage) && chosen(stage)), ...(levelsChosen(s) ? ['levels'] : []),
+    return [...STAGES.filter(stage => !OUTPUT.includes(stage) && chosen(stage)), ...(s.double === 'on' ? ['upscale', 'downscale'] : []),
+      ...(levelsChosen(s) ? ['levels'] : []),
       ...OUTPUT.filter(chosen)];
+  }
+
+  // Whole-picture device pixels, including the part cropped by the page.
+  function rescale(input, shown, doubled) {
+    if (!shown || shown.some(n => n < 1)) return 'no-size';
+    const [w, h] = input.map(n => doubled ? n * 2 : n);
+    const [x, y] = shown;
+    if (x === w && y === h) return 'same-size';
+    if (x >= w && y >= h) return 'upscale';
+    if (x < w && y < h) return 'downscale';
+    return 'stretched';
+  }
+  // The picture keeps its raster size as it moves. Its crop starts on the same raster.
+  function pictureGrid(fit, dpr) {
+    if (!fit) return null;
+    const {dest, visible} = fit;
+    const px = n => Math.round(n * dpr);
+    const w = px(dest.width), h = px(dest.height), width = px(visible.width), height = px(visible.height);
+    if (!(width > 0 && height > 0)) return null;
+    const left = Math.min(w - width, -px(dest.x - visible.x));
+    const top = Math.min(h - height, -px(dest.y - visible.y));
+    return {x: px(visible.x) / dpr, y: px(visible.y) / dpr, size: [width, height], fullSize: [w, h],
+      rect: {x: left / w, y: top / h, width: width / w, height: height / h}};
   }
 
   // The video's colours as the browser decodes them: the luma weights and the code range of
@@ -134,12 +163,14 @@ globalThis.LuxAcrisLogic = (() => {
       'scale-down': Math.min(1, box.width / width, box.height / height)}[objectFit];
     if (scale === null) { w = box.width; h = box.height; }
     else { const k = scale ?? Math.min(box.width / width, box.height / height); w = width * k; h = height * k; }
-    const [px, py] = String(objectPosition || '50% 50%').split(/\s+/);
+    const parts = String(objectPosition || '50% 50%').split(/\s+/);
+    if (parts.length > 2 || parts.some(p => p.includes('('))) return null;
+    const [px, py] = parts;
     const dest = {x: box.x + position(px, box.width - w), y: box.y + position(py ?? '50%', box.height - h),
       width: w, height: h};
     const x0 = Math.max(dest.x, box.x), y0 = Math.max(dest.y, box.y);
     const x1 = Math.min(dest.x + w, box.x + box.width), y1 = Math.min(dest.y + h, box.y + box.height);
-    if (x1 - x0 < 1 || y1 - y0 < 1) return null;
+    if (!(x1 - x0 >= 1 && y1 - y0 >= 1)) return null;
     const visible = {x: x0, y: y0, width: x1 - x0, height: y1 - y0};
     // The visible part in the picture's own coordinates (0..1): what the canvas shows.
     const uv = {x: (x0 - dest.x) / w, y: (y0 - dest.y) / h, width: (x1 - x0) / w, height: (y1 - y0) / h};
@@ -170,15 +201,26 @@ globalThis.LuxAcrisLogic = (() => {
   // reason key when the last stage cannot run here); `ms`: the frame interval
   // (null: unknown, as while paused before playback: nothing is too slow yet). A stage runs only
   // when the chain with it and the earlier stages that run fits the interval.
-  function gate(wanted, timing, ms) {
+  function gate(wanted, timing, ms, rescale) {
     const running = [], verdicts = {};
     for (const stage of wanted) {
-      const t = timing([...running, stage]);
-      if (t === undefined) { verdicts[stage] = {state: 'measuring'}; continue; }
-      if (t === null || typeof t === 'string') { verdicts[stage] = {state: 'off', reason: t || 'unsupported'}; continue; }
-      if (ms !== null && t > ms) { verdicts[stage] = {state: 'off', reason: 'slow', ms: t}; continue; }
-      running.push(stage);
-      verdicts[stage] = {state: 'on', ms: t};
+      if (rescale && (stage === 'upscale' || stage === 'downscale')) continue;
+      const choices = stage === 'double' && rescale ? rescale : [[stage]];
+      for (const steps of choices) {
+        const list = [...running, ...steps], t = timing(list);
+        const first = steps[0];
+        if (t === undefined) {
+          verdicts[first] = {state: 'measuring'};
+          return {running, verdicts, pending: list};
+        }
+        if (t === null || typeof t === 'string') verdicts[first] = {state: 'off', reason: t || 'unsupported'};
+        else if (ms !== null && t > ms) verdicts[first] = {state: 'off', reason: 'slow', ms: t};
+        else {
+          running.push(...steps);
+          for (const name of steps) verdicts[name] = {state: 'on', ms: t};
+          break;
+        }
+      }
     }
     return {running, verdicts};
   }
@@ -206,21 +248,26 @@ globalThis.LuxAcrisLogic = (() => {
     return error?.constructor?.name === 'GPUOutOfMemoryError' || /out of memory/i.test(error?.message || '')
       ? 'gpu-memory' : 'gpu-error';
   }
-  // Whether the element's own CSS transform turns, mirrors or skews its picture (a canvas next to
-  // it would not match); moving and enlarging are followed through its box.
-  function transformed(style) {
-    const t = style?.transform;
+  // The canvas shares its ancestors' transforms but stays in its own plane beside the video.
+  function transformReason(style, separateDepth = false) {
+    const t = style.transform;
+    let depth = Number.parseFloat(style.translate?.split(/\s+/)[2]) || 0;
     if (t && t !== 'none') {
-      const m = /^matrix\(([^)]*)\)$/.exec(t);
-      if (!m) return true;
-      const [a, b, c, d] = m[1].split(',').map(Number);
-      if (Math.abs(b) > 1e-6 || Math.abs(c) > 1e-6 || !(a > 0) || !(d > 0)) return true;
+      const match = /^matrix(3d)?\(([^)]*)\)$/.exec(t);
+      if (!match) return 'transformed';
+      const m = match[2].split(',').map(Number);
+      if (match[1]) {
+        if (!(m[0] > 0 && m[5] > 0 && m[15] > 0) || [1, 2, 3, 4, 6, 7].some(i => Math.abs(m[i]) > 1e-6))
+          return 'transformed';
+        depth += m[14] / m[15];
+      } else if (!(m[0] > 0 && m[3] > 0) || Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6) return 'transformed';
     }
-    const rotate = style?.rotate;
-    if (rotate && rotate !== 'none' && Number.parseFloat(rotate) !== 0) return true;
-    const scale = style?.scale;
-    if (scale && scale !== 'none' && scale.trim().split(/\s+/).some(v => !(Number.parseFloat(v) > 0))) return true;
-    return false;
+    const rotate = style.rotate;
+    if (rotate && rotate !== 'none' && Number.parseFloat(rotate.split(/\s+/).at(-1)) !== 0) return 'transformed';
+    const scale = style.scale;
+    if (scale && scale !== 'none' && scale.trim().split(/\s+/).slice(0, 2).some(v => !(Number.parseFloat(v) > 0)))
+      return 'transformed';
+    return separateDepth && depth !== 0 ? 'depth' : null;
   }
   function slowText(ms) {
     return `Off · too slow on this GPU (${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms per frame)`;
@@ -239,7 +286,7 @@ globalThis.LuxAcrisLogic = (() => {
       .map(v => String(v ?? '')).join('|');
   }
 
-  return {STAGES, OUTPUT, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted,
+  return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
-    transformed, slowText, verdictText, gateKey};
+    transformReason, slowText, verdictText, gateKey};
 })();

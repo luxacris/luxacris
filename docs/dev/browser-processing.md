@@ -96,7 +96,7 @@ a message from the extension itself and a frame whose site is on and granted. A 
 could not be loaded; reload the page to try again".
 
 Whenever a site is turned on, `LuxAcrisSites.enable` checks its saved switch. If the site was off,
-it starts with Restore, Deband and Sharpen on Auto, and Double on. A site already on keeps its
+it starts with Restore, Deband and Sharpen on Auto, and Rescale on. A site already on keeps its
 settings. A record containing only `{on: true}` keeps all stages off. Turning the site off forgets it.
 
 The popup shows the stored mode. The page cannot read the codec or bitrate, so Restore uses the
@@ -112,7 +112,7 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 |---|---|
 | Artifact removal | `Auto · Restore detail`, Off, `Restore · compressed video`, `Restore · detail-preserving` |
 | Debanding | `Auto · Deband compressed`, Off, `Deband · compressed video`, `Deband · detail-preserving` |
-| Upscaling | Off, `Double · learned` |
+| Rescale | On, Off |
 | Sharpening | `Auto · Medium`, Off, `Low`, `Medium`, `High` |
 | Brightness, Contrast, Saturation | −20..20, 50..150 %, 0..200 % |
 | Expand limited range | off / on |
@@ -120,7 +120,11 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 ## What never gets drawn over
 
 The content script (`processing/content.js`) picks the page's main video: the largest
-`<video>` whose area is at least 64×36 CSS pixels (2304; the sides are not checked one by one). Cross-origin
+`<video>` whose area is at least 64×36 CSS pixels (2304; the sides are not checked one by one).
+Once metadata is loaded, an element with no video picture is excluded.
+
+A paused or playing video can report ready before its first frame is readable. Its rows then show
+“Waiting for the video…” until the browser presents a frame and the session can check it again. Cross-origin
 iframes get their own copy of the script (`allFrames`), which reads its own site's settings
 (`location.origin`); the popup selects its initial site as described in "The popup's site".
 A page back from the back/forward cache reads its site's settings and the gates again before it draws
@@ -147,11 +151,12 @@ in the popup, as long as they hold:
 |---|---|---|
 | The browser's own controls | `video.controls` | Off · the browser's own video controls would be covered |
 | The browser's own subtitles | a text track with `mode === 'showing'` | Off · the browser's subtitles would be covered |
-| A turned, mirrored or skewed video | the element's own `transform` (other than moving and enlarging) or `rotate` | Off · the site turns or mirrors the video |
+| A turned, mirrored or skewed video | a transform of the video or a container that turns, skews or reflects the picture | Off · the site turns, skews or mirrors the video |
+| The video sits at its own depth in a 3D container | the video's depth differs from its sibling canvas | Off · the site moves the video in depth |
 | Picture-in-picture | `document.pictureInPictureElement === video` | Off · the video plays in picture-in-picture |
 
-A transform on an ancestor applies to the canvas too (it sits next to the video), so it needs no
-case. A video that becomes protected after it started is hidden at its next frame. With no
+A shared transform may move the picture in depth while keeping its plane upright. Positive
+axis scales, zoom and these shared depth moves preserve coverage. A video that becomes protected after it started is hidden at its next frame. With no
 stage chosen nothing is drawn either.
 
 Each stage is made inside WebGPU error scopes (out of memory, then validation): a stage that
@@ -184,9 +189,10 @@ the current frame with the measured chain, including while paused. The report li
 stages reaching the visible canvas. While comparing, an otherwise active stage reports
 `Held while Compare original is on`. A stage or video already off keeps its reason.
 
-A new size, a new source (`loadstart`, `emptied`, `loadeddata`) or new settings hide the canvas
-until the chain for them exists; nothing is drawn with a chain made for another size, bit depth
-or colour space (all three are part of the chain's key).
+A new source, coded frame size or site setting hides the canvas until its chain is ready.
+A layout change keeps the running chain drawing while its replacement is measured and prepared.
+When the new layout leaves the active scaler’s supported range, it keeps its last supported
+raster and samples it smoothly at the new size until the replacement takes over. The original video shows when there is no drawable chain.
 
 Frames come from `requestVideoFrameCallback`; pause, seek and resize draw through
 `requestAnimationFrame`. Each draw imports the current frame (`importExternalTexture`, no copy
@@ -209,16 +215,18 @@ With a plane stage chosen:
    back to the browser's own RGB picture, so the browser's chroma upsampling and conversion
    stay as they were where nothing changed. After Double the picture is first enlarged 2×
    (bilinear) and the doubled luma replaces that enlargement's luma.
-4. **Present**: a full-screen triangle samples the result (linear) for the visible part and
+4. **Rescale** enlarges or shrinks the packed picture, or the decoded frame when no plane stage ran,
+   to the size of the whole fitted video in device pixels. Cropping to the visible part follows scaling.
+5. **Present**: the visible crop uses whole texels when the scaler raster matches the fitted device grid. Other frames use bilinear sampling. This pass
    applies the levels (brightness, contrast, saturation, range expansion) in Y′CbCr.
-5. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
+6. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
    levels and the scaling, at the canvas's size in device pixels. The present pass then draws into
    a 16-bit float picture of that size instead of the canvas, Sharpen reads it and writes a second
    one (`stage.encode(pass, input, output, width, height)`; the two are made again when the size
    changes), and a last pass copies the result to the canvas, clamped to 0..1. The values are the
    picture's signal as the canvas gets it (SDR, as the player's for an SDR output).
 
-With no plane stage chosen, the present pass samples the imported frame directly. Timestamps,
+With no plane stage or scaler running, the present pass samples the imported frame directly. Timestamps,
 when the gate times the chain, are written by its first pass and its last.
 
 ## The plugins' WGSL
@@ -231,6 +239,8 @@ Each plugin's browser script is generated from the player's own generator, found
 | `processing/deband.js` | `luxacris/web_deband.py` | GPL-3.0-only | Deband, both presets, 8/10/12-bit |
 | `processing/restore.js` | `luxacris/web_restore.py` | Apache-2.0 | Restore, plain path, luma and chroma, translated pass by pass from the player's GLSL; up to 1920×1088 (else Off · above 1080p in the browser) |
 | `processing/double.js` | `luxacris/web_double.py` | Apache-2.0 | Double, the clean model's plain path, translated pass by pass from the player's GLSL |
+| `processing/upscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Upscale for enlargement |
+| `processing/downscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Downscale for reduction |
 | `processing/sharpen.js` | `luxacris/web_sharpen.py` | Apache-2.0 | Sharpen, the player's OUTPUT pass for an SDR output, one module per strength, translated from the player's GLSL |
 
 **Restore, Double and Sharpen are translations.** Each pass the player's generator writes for mpv
@@ -296,47 +306,50 @@ names, in the script and in its generator, are short neutral tokens: the test fa
 other name not on its list of WebGPU, JavaScript and Python words. Matrix
 cores are not available to WebGPU, so Restore and Double run their plain paths.
 
-Double runs only while the page shows the video at more than 1.2× its size on both axes;
-otherwise its row says so. The players' threshold is 1.6× because Upscale takes
-the smaller enlargements there; the browser has no Upscale, so it keeps 1.2×
-(`luxacris/web_double.py`, `ACTIVATE`). The popup's own **Upscaling** select
-(Double on this site's page, or off) is a documented exception to the one Rescale switch: the
-player's Rescale chain (Upscale, Downscale, its chroma upscaler) does not exist in the browser, so
-the popup offers only what runs there, and says so under its select: Upscale, Downscale and the
-Rescale pipeline run in the desktop player. Chroma · detail, the desktop players' default, is one
-of them: on the page the browser upscales the chroma itself, and
-the popup names no chroma choice. YouTube in the player follows Rescale (its gear menu's
-Post-processing page, and the Rescale pipeline pages of the in-page menu: design 11.18). Double's feature maps need storage buffers of
+With **Rescale** on, the popup names the chain running on the video. Upscale enlarges through
+1.6× inclusive. Above that on both axes, Double runs first where its timing fits. Downscale
+shrinks the doubled picture below 2×, Double alone supplies 2×, and Upscale enlarges above 2×.
+When the complete chain with Double is too slow, the row names it and the page times Upscale from the source.
+If the final scaler is off, the row identifies the remaining picture as Bilinear when other stages draw,
+or Browser scaling when the page shows its original video. Downscale also runs when the original shrinks on both axes, each above the player's lower
+limit (0.1429×). At 1:1 the row reads **On · Not needed (1:1)**. The browser supplies the
+decoded RGB picture and its chroma. The desktop players offer the pipeline editor.
+An existing site that had Double on has Rescale on.
+
+Double's feature maps need storage buffers of
 64 bytes per source pixel, so the device asks for the adapter's buffer limits; a video whose
 maps exceed the adapter's largest storage-buffer binding is "Off · this video is too large for
 Double on this GPU".
 
 ## The per-machine gate
 
+The fitted picture and visible crop share one device-pixel grid. Upscale and Downscale draw
+the whole fitted picture. The crop and both raster sizes come from the fitted extents. Moving
+the video changes only its screen origin. The canvas has the visible device-pixel dimensions
+and the CSS dimensions that cover the video inside its container, including positive scale or zoom.
+The browser’s compositor handles pinch zoom and any remaining fractional CSS placement with its
+usual sampling. At layout 1:1 during a pinch the Rescale row reads “On · Browser scaling (pinch zoom)”. A turned, skewed or mirrored video or ancestor shows the original video with
+the transform reason. A collapsed box reports “Off · the picture has no visible size” until selection drops it. An unresolved picture position reports “Off · the picture position cannot be matched”.
+
 Before a stage runs, the content script times the chain on a synthetic frame at the video's
 size (`LuxAcrisChain.time`: 4 warm-up frames, then the median of 24, by timestamp queries
-when the device has them, else submit-to-done wall time). Each chain prefix is timed: the
-stage with the earlier stages that run. Timings are kept in `chrome.storage.local` `gates`
-under the adapter (vendor, architecture, device, description), the browser and version, the
-size and the stage list, so a new GPU, driver-visible adapter
-or browser version measures again. An output stage (Sharpen) runs at the size shown, not the
-video's: the chain with it is timed drawn, on each side, at the larger of the screen's size and the
-visible picture's (the canvas's size; a page zoomed in can show it larger than the screen; a side
-at most 2 px past the screen's counts as the screen's), in device pixels, at most the device's
-largest texture. That size is part of its stage in the key
-(`sharpen:medium@3840x2160`); when it changes while an output stage is wanted (another screen, a
-zoom past the screen's size or back), the chain is built again for the new size, also when the gate
-had let nothing run: a size with no entry yet is timed first, and nothing is drawn while it is timed
-(with an entry, the chain in use draws until the new one is made). An entry is `{ms, at}` or, for a chain that could not be made
+when the device has them, else submit-to-done wall time). The gate times each stage with the earlier stages that fit. Rescale times the complete
+Double chain before trying Upscale from the source. The key records the adapter, browser version,
+source dimensions, stages and presets. Double, Sharpen and either scaler include the visible
+target dimensions. Scalers also include the whole fitted dimensions. Chains containing Downscale
+are timed at the drawn dimensions and reuse a reading only for those dimensions. For the other
+chains the gate can time a larger target up to the screen dimensions. A passing reading covers sizes no larger on any axis,
+and a slow reading covers sizes no smaller on any axis, at the current frame interval. A larger
+target that fails or is too slow cannot disable a smaller picture. An uncovered layout gets
+its own reading, and a failure applies only to its measured size. An entry is `{ms, at}` or, for a chain that could not be made
 or timed, `{fail, at}` with its reason (`at`: when, in ms since 1970). A failure or a timing too
 slow for the video is timed again after a day, any timing after 30 days; older entries are
 dropped and at most 200 are kept. **Time again** in the popup clears them all and the open
 pages time again at once.
 
-Timing first drops the chain that runs, so the chain being timed has its memory. One build
-(timing and making the chain) runs at a time: a change while one runs marks it dirty and a
-single build follows. The interval is not checked again while the video is being read again
-(`start()` after a new source, size or setting): its own build follows.
+One candidate is prepared at a time. A layout change during preparation requests the latest
+layout. Only a current decision can replace the chain. Source and settings changes recheck
+the video before drawing resumes.
 
 A stage runs only if its chain fits the video's frame interval: the median `mediaTime` step
 of the presented frames, divided by the playback rate. Until three steps are known (a paused
@@ -349,10 +362,7 @@ again from scratch after a change of playback rate.
 
 - `node --test tests/extension.test.cjs`: the decisions (settings, fit, colours, the gate),
   the content script over fake WebGPU (each guard case, the gate and its re-timing, error
-  scopes and GPU errors, one build at a time, Double's enlargement rule, Sharpen timed and keyed at
-  the screen's size or a larger visible picture's (a cropped one at the part shown), at most the
-  largest texture, timed again when that size changes (a zoom back after too slow too), and drawn at
-  the canvas's, the controls, subtitles, transform and
+  scopes and GPU errors, one build at a time, Double's enlargement rule, the measured sizes of Sharpen and Rescale, the controls, subtitles, transform and
   picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off), the real chain over a fake
   WebGPU device that records its passes (an output stage's pictures, the copy to the canvas, where
   the timestamps go, the size the gate draws at), the registration, on-demand stage scripts, the
@@ -373,7 +383,7 @@ again from scratch after a change of playback rate.
   throw-away profile (`tests/headless_browser.py`), the test page
   `tests/data/browser/processing.html` and synthetic clips from 127.0.0.1; the chain on, the
   letterbox kept, the focused document's B key and its Original or Processed message, Double with Deband on an enlarged video (and off at its own size), Sharpen after
-  Deband and the levels (timed at the screen's size) and alone (the plain picture within a few
+  Deband and the levels (timed with a visible target) and alone (the plain picture within a few
   codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
   the CPU (`_sharpen_model`), and the guard cases (Clear Key media keys, a second origin without
   CORS, a PQ-tagged clip, no WebGPU). `scripts/test_impact.py` routes changes to the extension's

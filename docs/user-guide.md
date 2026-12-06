@@ -1095,7 +1095,7 @@ itself. Open the extension's popup on a page with a video and turn on
 **Picture processing**. The browser asks once for access to that site; the
 switch stays on for the site until you turn it off or remove the access.
 On a newly enabled site, **Artifact removal**, **Debanding** and **Sharpening**
-start on **Auto**, and **Upscaling** starts on **Double · learned**. The rows show **Auto · Restore detail**,
+start on **Auto**, and **Rescale** starts on **On**. The rows show **Auto · Restore detail**,
 **Auto · Deband compressed** and **Auto · Medium**. Sites already on keep all
 their choices, including stages left off.
 
@@ -1103,10 +1103,9 @@ You can change each setting for the site.
 
 - **Artifact removal**: Restore, for videos up to 1080p.
 - **Debanding**: Deband, the same as in the desktop player.
-- **Upscaling**: Double, only while the video is shown larger than 1.2× its
-  size (a small player is not enlarged). The browser has no Upscale, so it keeps
-  this lower threshold; the players' 1.6× threshold applies where Upscale takes
-  the smaller enlargements.
+- **Rescale** uses Upscale when the picture grows and Downscale when it shrinks. Above 1.6× on both axes,
+  Double runs first when its complete chain fits this GPU. The row shows the chain, such as **On · Double → Downscale**,
+  and gives the reason when a step is off.
 - **Sharpening** offers Auto, Off, Low, Medium and High. Sharpen runs on the picture
   at the size it is shown, as it does on an ordinary (SDR) screen in the player.
 - **Brightness**, **Contrast**, **Saturation** and **Expand limited range**.
@@ -1130,8 +1129,9 @@ the extension cannot identify keep the key. If focus is on a control below the
 video or elsewhere on the page, or the video is out of view, use **Compare
 original** in the popup. For a player from another site, select its site there.
 
-Under each row the popup says whether it is on. The first time a stage is
-used at a video size, the extension times it on your graphics card. A stage
+Under each row the popup says whether it is on. The extension times each stage on your
+graphics card. When you resize the player, the processed picture keeps playing while the
+extension checks whether the new size needs another timing. A stage
 that does not keep up with the video's frame rate stays off and says
 "too slow on this GPU" with the time it took; a stage the card has not enough
 memory for says so. A new graphics card or browser version is timed again, a
@@ -1144,7 +1144,7 @@ video the site loads from another address without allowing it to be read;
 HDR video; a browser without WebGPU; a video with non-square pixels; and a
 site that puts the video element alone in full screen. Processing also stays
 off while it would cover the browser's own video controls or subtitles, while
-the site turns or mirrors the video, and while the video plays in
+the site turns, skews or mirrors the video, and while the video plays in
 picture-in-picture.
 
 A video inside an embedded player from another site follows that site: it is

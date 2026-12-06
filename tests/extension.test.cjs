@@ -3879,7 +3879,7 @@ test('processing settings are validated per site and stages come in chain order'
   assert.equal(s.contrast, 50);
   assert.equal(s.saturation, 120);
   assert.equal(s.expand, false);
-  assert.deepEqual([...L.wanted(s)], ['deband', 'double', 'levels']);
+  assert.deepEqual([...L.wanted(s)], ['deband', 'double', 'upscale', 'downscale', 'levels']);
   assert.deepEqual([...L.wanted({...L.DEFAULTS, restore: 'detail', deband: 'compressed'})], ['restore', 'deband']);
   assert.equal(L.settings({'https://other.example': {on: true}}, o).on, false);
   const sites = vm.createContext({chrome: {}, URL});
@@ -3892,7 +3892,8 @@ test('processing settings are validated per site and stages come in chain order'
   assert.equal(sites.LuxAcrisSites.pattern('https://a.example:8080/x?y'), 'https://a.example/*');
   assert.equal(sites.LuxAcrisSites.pattern('http://a.example/'), 'http://a.example/*');   // the scheme is kept
   for (const label of Object.values(L.OFF)) assert.ok(!label.includes('Lux Acris'), label);
-  assert.equal(L.CHOICES.double.on, 'Double · learned');
+  assert.deepEqual({...L.CHOICES.double}, {on: 'On', off: 'Off'});
+  assert.equal(L.settings({[o]: {double: 'rescale'}}, o).double, 'on');
   assert.equal(L.CHOICES.deband.quality, 'Deband · detail-preserving');
 });
 
@@ -3917,7 +3918,7 @@ test('Sharpen is chosen per site, off in older sites with no choice, and runs la
   assert.equal(L.settings({[o]: {on: true, sharpen: 'high'}}, o).sharpen, 'high');
   assert.deepEqual([...L.OUTPUT], ['sharpen']);
   assert.deepEqual([...L.wanted({...L.DEFAULTS, sharpen: 'medium', deband: 'quality', double: 'on', contrast: 110})],
-    ['deband', 'double', 'levels', 'sharpen']);
+    ['deband', 'double', 'upscale', 'downscale', 'levels', 'sharpen']);
   assert.deepEqual([...L.wanted({...L.DEFAULTS, sharpen: 'low'})], ['sharpen']);
   assert.deepEqual(Object.keys(L.CHOICES.sharpen), ['auto', 'off', 'low', 'medium', 'high']);
   // The strengths offered are the ones sharpen.js has a pass for (the player's).
@@ -4035,14 +4036,14 @@ test('stored gate timings: failures and too-slow timings are timed again after a
   assert.equal(L.gpuFailure({message: 'Out of memory'}), 'gpu-memory');
   assert.equal(L.gpuFailure({message: 'Invalid buffer'}), 'gpu-error');
   assert.equal(L.verdictText({state: 'off', reason: 'gpu-memory'}), 'Off · not enough GPU memory');
-  assert.equal(L.transformed({transform: 'none'}), false);
-  assert.equal(L.transformed({transform: 'matrix(1.5, 0, 0, 1.5, 10, 20)'}), false, 'moved and enlarged');
-  assert.equal(L.transformed({transform: 'matrix(-1, 0, 0, 1, 0, 0)'}), true, 'mirrored');
-  assert.equal(L.transformed({transform: 'matrix(0, 1, -1, 0, 0, 0)'}), true, 'turned');
-  assert.equal(L.transformed({transform: 'scaleX(-1)'}), true);
-  assert.equal(L.transformed({transform: 'none', rotate: '90deg'}), true);
-  assert.equal(L.transformed({transform: 'none', rotate: 'none', scale: '-1 1'}), true);
-  assert.equal(L.transformed({transform: 'none', rotate: '0deg', scale: '2'}), false);
+  assert.equal(L.transformReason({transform: 'none'}), null);
+  assert.equal(L.transformReason({transform: 'matrix(1.5, 0, 0, 1.5, 10, 20)'}), null, 'moved and enlarged');
+  assert.equal(L.transformReason({transform: 'matrix(-1, 0, 0, 1, 0, 0)'}), 'transformed', 'mirrored');
+  assert.equal(L.transformReason({transform: 'matrix(0, 1, -1, 0, 0, 0)'}), 'transformed', 'turned');
+  assert.equal(L.transformReason({transform: 'scaleX(-1)'}), 'transformed');
+  assert.equal(L.transformReason({transform: 'none', rotate: '90deg'}), 'transformed');
+  assert.equal(L.transformReason({transform: 'none', rotate: 'none', scale: '-1 1'}), 'transformed');
+  assert.equal(L.transformReason({transform: 'none', rotate: '0deg', scale: '2'}), null);
 });
 
 // The content script on a page with one video, over fake WebGPU, VideoFrame and frame callbacks.
@@ -4051,7 +4052,7 @@ test('stored gate timings: failures and too-slow timings are timed again after a
 function processingPage({origin = 'https://video.example', site = {on: true, deband: 'quality'}, gpu = true, frameError = null, transfer = 'bt709',
   space = null,
   mediaKeys = null, cost = {deband: 3, levels: 0.5, restore: 6, double: 9, sharpen: 2}, square = true, gates = {},
-  rect = [640, 360], double = false, oom = [], slowTime = 0, slowCreate = 0, runtime = null,
+  size = [1920, 1080], rect = [640, 360], double = false, oom = [], slowTime = 0, slowCreate = 0, runtime = null,
   stages = ['deband', 'restore'], canvasFormats = null, screen = null, textureMost = 8192, slowAbove = null} = {}) {
   const dom = new JSDOM('<html><body><div id="box" style="position:relative"><video></video></div></body></html>',
     {url: `${origin}/watch`, runScripts: 'outside-only'});
@@ -4060,7 +4061,7 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   const changed = [];
   const counts = {submits: 0, created: [], timed: [], destroyed: 0, inflight: 0, maxInflight: 0, creating: 0,
     maxCreating: 0, configured: [], formats: [], timeOptions: [], views: []};
-  let frameCallback = null, ready = 4, size = [1920, 1080], tracks = [], rate = 1;
+  let frameCallback = null, ready = 4, tracks = [], rate = 1;
   // `drawError`: the chain's draw makes a validation error.
   const state = {frameError, transfer, space, rect, drawError: false};
   Object.defineProperty(video, 'readyState', {get: () => ready});
@@ -4157,6 +4158,8 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   };
   if (stages.includes('deband')) w.LuxAcrisDeband = {create: make};
   if (stages.includes('restore')) w.LuxAcrisRestore = {create: make, available: () => null};
+  if (stages.includes('upscale')) w.LuxAcrisUpscale = {create: make};
+  if (stages.includes('downscale')) w.LuxAcrisDownscale = {create: make, minimum: 0.1429};
   if (stages.includes('sharpen')) w.LuxAcrisSharpen = {create: async () => ({shown: true, encode() {}, destroy() {}}),
     available: () => null};
   // `screen`: [width, height, devicePixelRatio] of the screen the page is on (the test may change it).
@@ -4166,7 +4169,7 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
     Object.defineProperty(w, 'devicePixelRatio', {get: () => screen[2], configurable: true});
   }
   if (double) w.LuxAcrisDouble = {create: async () => ({doubles: true, encode() {}, destroy() {}}),
-    available: (g, v) => (v.shown && v.shown[0] > v.width * 1.2 && v.shown[1] > v.height * 1.2 ? null : 'not-enlarged')};
+    activate: 1.6, available: () => null};
   w.eval(read('processing/logic.js'));
   w.eval(read('processing/content.js'));
   async function changeSites(sites) {
@@ -4199,6 +4202,26 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   };
 }
 
+test('a larger video box is eligible until its metadata shows it has no picture', async () => {
+  const p = processingPage({site: {on:false}});
+  try {
+    await flush();
+    const other = p.w.document.createElement('video');
+    other.getBoundingClientRect = () => ({width:960, height:540});
+    let ready = other.HAVE_NOTHING;
+    Object.defineProperty(other, 'readyState', {get: () => ready});
+    p.w.document.body.append(other);
+    await p.change({on:true, brightness:1});
+    assert.equal(p.report().video.width, 0);
+    assert.equal(p.report().video.stages.levels, 'Waiting for the video…');
+    ready = other.HAVE_METADATA;
+    other.dispatchEvent(new p.w.Event('loadedmetadata'));
+    await flush();
+    assert.equal(p.canvas()?.previousElementSibling, p.video);
+    assert.deepEqual([...p.report().video.running], ['levels']);
+  } finally { p.dom.window.close(); }
+});
+
 test('processing draws over the main video only after the gate measured the chain', async () => {
   const p = processingPage({site: {on: true, deband: 'quality', contrast: 110}});
   try {
@@ -4229,7 +4252,7 @@ test('processing draws over the main video only after the gate measured the chai
 });
 
 test('Compare original reveals the video and resumes the same measured chain while paused', async () => {
-  const p = processingPage({site: {on: true, deband: 'quality', brightness: 5, double: 'on'}, double: true});
+  const p = processingPage({site: {on: true, deband: 'quality', brightness: 5, double: 'on'}, rect: [1920,1080], double: true});
   try {
     await flush();
     const canvas = p.canvas(), toggle = p.w.LuxAcrisProcessing.toggleCompare;
@@ -4245,7 +4268,7 @@ test('Compare original reveals the video and resumes the same measured chain whi
     assert.equal(v.compare, true);
     assert.deepEqual([...v.running], []);
     assert.deepEqual({...v.stages}, {deband: 'Held while Compare original is on',
-      double: 'Off · runs when the video is shown larger than 1.2× its size', levels: 'Held while Compare original is on'});
+      double: 'On · Not needed (1:1)', levels: 'Held while Compare original is on'});
     assert.equal(v.fps, 25);
     assert.equal(canvas.style.visibility, 'hidden');
     assert.equal(p.counts.submits, submits);
@@ -4539,7 +4562,7 @@ test('a stage whose script cannot be loaded stays off with its reason; other sta
   try {
     await flush();
     const r = p.report();
-    assert.equal(r.video.stages.double, 'Off · could not be loaded; reload the page to try again');
+    assert.equal(r.video.stages.double, 'On · Bilinear (Downscale off · could not be loaded; reload the page to try again)');
     assert.equal(r.video.stages.deband, 'On');
     assert.deepEqual([...r.video.running], ['deband']);
   } finally { p.dom.window.close(); }
@@ -4550,19 +4573,19 @@ test('a stage script is asked for only when the site uses it, into the frame tha
   let page;
   const runtime = {id: 'ext', sendMessage: async message => {
     asked.push(message);
-    if (message.stage === 'double') page.w.LuxAcrisDouble = {create: async () => ({doubles: true, encode() {}, destroy() {}}),
+    if (message.stage === 'double') page.w.LuxAcrisDouble = {activate: 1.6, create: async () => ({doubles: true, encode() {}, destroy() {}}),
       available: () => null};
     return {ok: true};
   }};
   page = processingPage({site: {on: true, deband: 'quality', double: 'on'}, runtime, rect: [3840, 2160]});
   try {
     await flush();
-    assert.deepEqual(asked.map(m => [m.type, m.stage]), [['processing-stage', 'double']], 'Deband was there already');
-    assert.equal(page.report().video.stages.double, 'On');
+    assert.deepEqual(asked.map(m => [m.type, m.stage]), [['processing-stage', 'double'], ['processing-stage', 'upscale'], ['processing-stage', 'downscale']], 'Deband was there already');
+    assert.equal(page.report().video.stages.double, 'On · Double');
   } finally { page.dom.window.close(); }
 });
 
-test("Sharpen runs at the size shown: timed and keyed at the screen's size, drawn at the canvas's", async () => {
+test("Sharpen draws the visible canvas within its measured screen size", async () => {
   const p = processingPage({site: {on: true, deband: 'quality', sharpen: 'medium'}, stages: ['deband', 'sharpen'],
     screen: [2560, 1440, 1.5]});
   try {
@@ -4596,50 +4619,7 @@ test("Sharpen runs at the size shown: timed and keyed at the screen's size, draw
   } finally { q.dom.window.close(); }
 });
 
-test('an output stage is timed at the screen\'s size or a larger visible picture\'s, and again when that size changes', async () => {
-  // The page zoomed in: the video's element is larger than the screen, so it is timed at the element's size.
-  const screen = [1280, 720, 1];
-  const p = processingPage({site: {on: true, sharpen: 'low'}, stages: ['sharpen'], screen, rect: [1600, 900]});
-  try {
-    await flush();
-    assert.deepEqual(p.counts.timeOptions.map(o => [...o.size]), [[1600, 900]]);
-    await p.frame(0.04);
-    assert.deepEqual([...p.counts.views.at(-1).size], [1600, 900]);
-    // The page zoomed out: back to the screen's size, timed again at it.
-    p.state.rect = [640, 360];
-    await p.frame(0.08);
-    await flush();
-    assert.deepEqual(p.counts.timeOptions.map(o => [...o.size]), [[1600, 900], [1280, 720]]);
-    // A layout change within the screen's size is not timed again.
-    p.state.rect = [960, 540];
-    await p.frame(0.1);
-    await flush();
-    assert.equal(p.counts.timed.length, 2);
-    // Another screen: timed again at its size, and keyed with it.
-    screen.splice(0, 3, 2560, 1440, 1);
-    await p.frame(0.12);
-    await flush();
-    assert.deepEqual(p.counts.timeOptions.map(o => [...o.size]), [[1600, 900], [1280, 720], [2560, 1440]]);
-    assert.deepEqual(Object.keys(p.local.gates).map(k => k.split('|').at(-1)).sort(),
-      ['sharpen:low@1280x720', 'sharpen:low@1600x900', 'sharpen:low@2560x1440']);
-    await p.frame(0.14);
-    assert.deepEqual([...p.counts.views.at(-1).size], [960, 540]);
-    assert.equal(p.report().video.stages.sharpen, 'On');
-    // Without an output stage the size is not looked at: nothing is timed again.
-    await p.change({on: true, sharpen: 'off', deband: 'quality'});
-    const timed = p.counts.timed.length;
-    screen.splice(0, 3, 1920, 1080, 1);
-    await p.frame(0.16);
-    await flush();
-    assert.equal(p.counts.timed.length, timed);
-  } finally { p.dom.window.close(); }
-  // Each side at most the largest texture the device makes.
-  const q = processingPage({site: {on: true, sharpen: 'low'}, stages: ['sharpen'], screen: [2560, 1440, 2],
-    textureMost: 4096});
-  try {
-    await flush();
-    assert.deepEqual(q.counts.timeOptions.map(o => [...o.size]), [[4096, 2880]]);
-  } finally { q.dom.window.close(); }
+test('output stages follow the visible size and reuse its measured timing', async () => {
   // Too slow at a zoomed size, so nothing runs: zoomed back, it is timed again and runs.
   const z = processingPage({site: {on: true, sharpen: 'low'}, stages: ['sharpen'], screen: [1280, 720, 1],
     rect: [1600, 900], slowAbove: 1500});
@@ -4664,25 +4644,22 @@ test('an output stage is timed at the screen\'s size or a larger visible picture
     await c.frame(0.04);
     assert.deepEqual([...c.counts.views.at(-1).size], [720, 1280]);
   } finally { c.dom.window.close(); }
-  // A picture at a fractional position: its canvas is snapped outwards to device pixels, one wider than
-  // its width here, and it is timed at that size.
   const f = processingPage({site: {on: true, sharpen: 'low'}, stages: ['sharpen'], screen: [1280, 720, 1],
     rect: [1600, 900, 0.5, 0]});
   try {
     await flush();
-    assert.deepEqual(f.counts.timeOptions.map(o => [...o.size]), [[1601, 900]]);
+    assert.deepEqual(f.counts.timeOptions.map(o => [...o.size]), [[1600, 900]]);
     await f.frame(0.04);
-    assert.deepEqual([...f.counts.views.at(-1).size], [1601, 900]);
+    assert.deepEqual([...f.counts.views.at(-1).size], [1600, 900]);
     await f.frame(0.08);
     assert.equal(f.counts.timed.length, 1);
-    // A screen-wide picture there: its canvas one past the screen's width, timed at the screen's size.
     f.state.rect = [1280, 720, 0.5, 0];
     await f.frame(0.12);
     await flush();
-    assert.deepEqual(f.counts.timeOptions.map(o => [...o.size]), [[1601, 900], [1280, 720]]);
+    assert.deepEqual(f.counts.timeOptions.map(o => [...o.size]), [[1600, 900]]);
     await f.frame(0.16);
-    assert.deepEqual([...f.counts.views.at(-1).size], [1281, 720]);
-    assert.equal(f.counts.timed.length, 2);
+    assert.deepEqual([...f.counts.views.at(-1).size], [1280, 720]);
+    assert.equal(f.counts.timed.length, 1);
   } finally { f.dom.window.close(); }
 });
 
@@ -4707,7 +4684,7 @@ test('nothing is drawn over the browser\'s own controls, its subtitles, a turned
   for (const [name, setup, text] of [
     ['controls', p => { p.video.controls = true; }, "Off · the browser's own video controls would be covered"],
     ['subtitles', p => p.setTracks([{mode: 'hidden'}, {mode: 'showing'}]), "Off · the browser's subtitles would be covered"],
-    ['mirrored', p => { p.video.style.transform = 'scaleX(-1)'; }, 'Off · the site turns or mirrors the video'],
+    ['mirrored', p => { p.video.style.transform = 'scaleX(-1)'; }, 'Off · the site turns, skews or mirrors the video'],
     ['picture-in-picture', p => Object.defineProperty(p.w.document, 'pictureInPictureElement',
       {get: () => p.video, configurable: true}), 'Off · the video plays in picture-in-picture'],
   ]) {
@@ -4732,10 +4709,10 @@ test('a stage the GPU has no memory for is off with its reason, and an uncaught 
     await flush();
     const r = p.report();
     assert.equal(r.video.stages.deband, 'On');
-    assert.equal(r.video.stages.double, 'Off · not enough GPU memory');
+    assert.equal(r.video.stages.double, 'On · Bilinear (Upscale off · could not be loaded; reload the page to try again; Double off · not enough GPU memory)');
     assert.deepEqual([...r.video.running], ['deband']);
     assert.equal(p.scopes.length, 0, 'every error scope pushed was popped');
-    const stored = Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on'))[1];
+    const stored = Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on@3840x2160'))[1];
     assert.equal(stored.fail, 'gpu-memory');
     assert.equal(p.canvas().style.visibility, 'visible');
     p.raise('validation', 'Invalid CommandBuffer');
@@ -4758,9 +4735,9 @@ test('a stage whose final chain cannot be made is off with its reason, and the o
     const r = p.report();
     assert.equal(r.video.status, null);
     assert.equal(r.video.stages.deband, 'On');
-    assert.equal(r.video.stages.double, 'Off · not enough GPU memory');
+    assert.equal(r.video.stages.double, 'On · Bilinear (Upscale off · could not be loaded; reload the page to try again; Double off · not enough GPU memory)');
     assert.deepEqual([...r.video.running], ['deband']);
-    const stored = Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on'))[1];
+    const stored = Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on@3840x2160'))[1];
     assert.equal(stored.fail, 'gpu-memory');
     assert.equal(p.canvas().style.visibility, 'visible');
     assert.equal(p.scopes.length, 0);
@@ -4813,11 +4790,12 @@ test('the interval is not checked again while the video is being read again', as
   let release = null, page;
   const runtime = {id: 'ext', sendMessage: message => new Promise(resolve => {
     release = () => {
-      page.w.LuxAcrisDouble = {create: async () => ({doubles: true, encode() {}, destroy() {}}), available: () => null};
+      page.w.LuxAcrisDouble = {activate: 1.6, create: async () => ({doubles: true, encode() {}, destroy() {}}), available: () => null};
       resolve({ok: true});
     };
   })};
-  page = processingPage({site: {on: true, deband: 'quality'}, runtime, rect: [3840, 2160]});
+  page = processingPage({site: {on: true, deband: 'quality'}, runtime, rect: [3840, 2160],
+    stages: ['deband','restore','upscale','downscale']});
   try {
     await flush();
     for (let i = 0; i < 14; i++) await page.frame(i / 30);
@@ -4832,7 +4810,7 @@ test('the interval is not checked again while the video is being read again', as
     release();
     await flush();
     for (let i = 0; i < 4; i++) await page.frame(2 + i / 30);
-    assert.equal(page.report().video.stages.double, 'On');
+    assert.equal(page.report().video.stages.double, 'On · Double');
     assert.equal(page.report().video.stages.restore, 'On');
   } finally { page.dom.window.close(); }
 });
@@ -5816,11 +5794,9 @@ test('the popup asks for the site permission in the click, then starts processin
     assert.equal(p.$('site').hidden, false);
     assert.equal(p.$('host').textContent, 'video.example');
     assert.equal(p.$('controls').hidden, true);
-    assert.equal(p.$('double').options[1].textContent, 'Double · learned');
-    // The browser offers only what runs here, and says what does not (the Rescale pipeline's chains).
-    assert.deepEqual([...p.$('double').options].map(o => o.value), ['off', 'on']);
-    assert.equal(p.$('double-note').textContent, 'In the browser only Double runs, above 1.2×. Upscale, Downscale ' +
-      'and the Rescale pipeline run in the desktop player.');
+    assert.equal(p.$('double').labels[0].textContent, 'Rescale');
+    assert.deepEqual([...p.$('double').options].map(o => [o.value, o.textContent]),
+      [['on', 'On'], ['off', 'Off']]);
     assert.deepEqual([...p.$('sharpen').options].map(o => [o.value, o.textContent]),
       [['auto', 'Auto · Medium'], ['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]);
     assert.equal(p.$('sharpen').labels[0].textContent, 'Sharpening');
@@ -5891,16 +5867,16 @@ test('the popup keeps a site off when the permission is refused, and points YouT
 });
 
 test('Double runs only while the page shows the video enlarged', async () => {
-  const small = processingPage({site: {on: true, double: 'on'}, double: true});
+  const small = processingPage({site: {on: true, double: 'on'}, rect: [1920,1080], double: true});
   try {
     await flush();
-    assert.equal(small.report().video.stages.double, 'Off · runs when the video is shown larger than 1.2× its size');
+    assert.equal(small.report().video.stages.double, 'On · Not needed (1:1)');
     assert.equal(small.counts.timed.length, 0);
   } finally { small.dom.window.close(); }
   const big = processingPage({site: {on: true, double: 'on'}, double: true, rect: [3840, 2160]});
   try {
     await flush();
-    assert.equal(big.report().video.stages.double, 'On');
+    assert.equal(big.report().video.stages.double, 'On · Double');
     assert.deepEqual([...big.report().video.running], ['double']);
     assert.deepEqual(big.counts.timed.map(n => n.join('+')), ['double']);
   } finally { big.dom.window.close(); }
@@ -6383,5 +6359,344 @@ test('the private Firefox popup shows why browser sign-in is off', async () => {
     assert.equal(p.$('signin').disabled,true);
     assert.equal(p.$('signin').getAttribute('aria-checked'),'false');
     assert.match(p.$('signin-state').textContent,/private Firefox windows.*temporary file/);
+  } finally { p.dom.window.close(); }
+});
+
+test('Rescale follows the fitted picture and the Double that fits this GPU', async () => {
+  const size = [640, 360], site = {on: true, double: 'on'};
+  const p = processingPage({size, rect: size, site, double: true, stages: ['upscale', 'downscale'],
+    cost: {double: 3, upscale: 2, downscale: 2}});
+  try {
+    await flush();
+    for (const [ratio, expected] of [[1, []], [1.6, ['upscale']], [1.75, ['double', 'downscale']],
+      [2, ['double']], [2.25, ['double', 'upscale']], [0.25, ['downscale']], [0.125, []]]) {
+      p.state.rect = size.map(n => Math.round(n * ratio));
+      await p.event('resize');
+      assert.deepEqual([...p.report().video.running], expected, String(ratio));
+      const status = expected.length ? 'On · ' + expected.map(s => s[0].toUpperCase() + s.slice(1)).join(' → ')
+        : ratio === 1 ? 'On · Not needed (1:1)' : 'On · Browser scaling (very small picture)';
+      assert.equal(p.report().video.stages.double, status);
+    }
+    p.state.rect = [800, 450];
+    await p.event('resize');
+    const before = p.counts.timed.length;
+    p.state.rect = [880, 495];
+    await p.event('resize');
+    assert.equal(p.counts.timed.length, before);
+    assert.deepEqual([...p.counts.views.at(-1).fullSize], [880, 495]);
+  } finally { p.dom.window.close(); }
+});
+
+test('Rescale enlarges from the source and names Double when its timing exceeds the interval', async () => {
+  const p = processingPage({site: {on: true, double: 'on'}, size: [640,360], rect: [1120,630],
+    stages: ['upscale', 'downscale'], double: true, cost: {double: 100, upscale: 2, downscale: 2}});
+  try {
+    await flush();
+    for (let i=0; i<5; i++) await p.frame(i/30);
+    assert.deepEqual([...p.report().video.running], ['upscale']);
+    assert.match(p.report().video.stages.double, /^On · Upscale \(Double too slow on this GPU/);
+  } finally { p.dom.window.close(); }
+});
+
+test('a video whose first frame is unreadable waits for presentation, including while paused', async () => {
+  for (const paused of [true, false]) {
+    for (const error of [null, 'InvalidStateError']) {
+      const p = processingPage({site:{on:false}, size:[640,360], rect:[640,360], frameError:'InvalidStateError'});
+      try {
+        await flush();
+        Object.defineProperty(p.video, 'paused', {value:paused, configurable:true});
+        await p.change({on:true,double:'on',brightness:1});
+        assert.deepEqual({...p.report().video.stages}, {double:'Waiting for the video…', levels:'Waiting for the video…'});
+        assert.deepEqual([...p.report().video.running], []);
+        Object.defineProperty(p.video, 'paused', {value:false});
+        await p.event('play');
+        p.state.frameError = error;
+        await p.frame(0);
+        assert.deepEqual([...p.report().video.running], error ? [] : ['levels']);
+        assert.equal(p.report().video.status, error ? 'Off · protected video' : null);
+      } finally { p.dom.window.close(); }
+    }
+  }
+});
+
+test('Rescale keeps a confirmed source refusal while Compare original is on', async () => {
+  const p = processingPage({site:{on:true,double:'on',brightness:1}, size:[640,360], rect:[960,540],
+    stages:['upscale'], cost:{upscale:1,levels:1}});
+  try {
+    await flush();
+    assert.deepEqual([...p.report().video.running], ['upscale','levels']);
+    p.w.LuxAcrisProcessing.setCompare(true);
+    assert.equal(p.report().video.stages.double, 'Held while Compare original is on');
+    p.state.frameError = 'SecurityError';
+    await p.event('loadeddata');
+    const video = p.report().video;
+    assert.equal(video.compare, true);
+    assert.equal(video.stages.double, "Off · this site's video cannot be read");
+    assert.deepEqual([...video.running], []);
+  } finally { p.dom.window.close(); }
+});
+
+test('Rescale explains browser pinch zoom at layout 1:1', async () => {
+  const p = processingPage({site: {on:true,double:'on',brightness:1}, size:[640,360], rect:[640,360]});
+  try {
+    await flush();
+    Object.defineProperty(p.w, 'visualViewport', {value:{scale:1.25}});
+    assert.equal(p.report().video.stages.double, 'On · Browser scaling (pinch zoom)');
+  } finally { p.dom.window.close(); }
+});
+
+test('Rescale explains an empty picture until another video is selected', async () => {
+  const p = processingPage({site:{on:true,double:'on',brightness:1}, size:[640,360], rect:[640,360]});
+  try {
+    await flush();
+    p.state.rect = [0,360];
+    await p.frame(1/30);
+    assert.equal(p.report().video.stages.double, 'Off · the picture has no visible size');
+  } finally { p.dom.window.close(); }
+});
+
+test('a slow scaler stays off and the row names what draws the picture', async () => {
+  for (const [width, height, stage] of [[960, 540, 'Upscale'], [320, 180, 'Downscale']]) {
+    const p = processingPage({site: {on: true, double: 'on', brightness: 1}, size: [640, 360],
+      rect: [width, height], stages: ['upscale', 'downscale'], cost: {upscale: 100, downscale: 100}});
+    try {
+      await flush();
+      for (let i=0; i<5; i++) await p.frame(i/30);
+      assert.deepEqual([...p.report().video.running], ['levels']);
+      assert.ok(p.report().video.stages.double.startsWith('On · Bilinear (' + stage + ' too slow on this GPU'));
+    } finally { p.dom.window.close(); }
+  }
+});
+
+test('Rescale tries the source scaler when the complete Double chain exceeds the interval', async () => {
+  for (const [width, height] of [[1120,630], [1600,900]]) {
+    const p = processingPage({size: [640,360], rect: [width,height], site: {on:true,double:'on'}, double: true,
+      stages: ['upscale','downscale'], cost: {double:20,upscale:20,downscale:20}});
+    try {
+      await flush();
+      for (let i=0; i<5; i++) await p.frame(i/30);
+      assert.deepEqual([...p.report().video.running], ['upscale']);
+      assert.equal(p.report().video.stages.double, 'On · Upscale (Double too slow on this GPU)');
+    } finally { p.dom.window.close(); }
+  }
+});
+
+test('Rescale follows each fitted axis, its minimum and the device limit', async () => {
+  const p = processingPage({size:[10000,10000], rect:[1500,1500], textureMost:12000, double:true,
+    site:{on:true,double:'on'}, stages:['upscale','downscale'], cost:{upscale:1,downscale:1}});
+  try {
+    p.video.style.objectFit = 'fill';
+    for (const [rect, expected] of [
+      [[1429,1429], 'Browser scaling (very small picture)'], [[1430,1430], 'Downscale'],
+      [[10001,10000], 'Upscale'], [[10000,10001], 'Upscale'],
+      [[9999,10001], 'Browser scaling (stretched one way)'],
+      [[12001,12001], 'Off · this picture is too large for this GPU'], [[10001,10000], 'Upscale']]) {
+      p.state.rect = rect;
+      await p.event('resize');
+      assert.equal(p.report().video.stages.double, expected.startsWith('Off') ? expected : 'On · ' + expected);
+    }
+  } finally { p.dom.window.close(); }
+});
+
+test('Rescale follows the current picture after leaving video fullscreen at its own size', async () => {
+  const p = processingPage({size:[640,360], rect:[800,450], site:{on:true,double:'on'}, double:true,
+    stages:['upscale','downscale'], cost:{upscale:1}});
+  try {
+    await flush();
+    let full = p.video;
+    Object.defineProperty(p.w.document, 'fullscreenElement', {get: () => full});
+    await p.frame(0);
+    assert.equal(p.report().video.stages.double, 'Off · the site shows the video alone in full screen');
+    p.state.rect = [640,360];
+    await p.frame(1/30);
+    assert.deepEqual([...p.report().video.running], []);
+    full = null;
+    await p.frame(2/30);
+    assert.equal(p.report().video.stages.double, 'On · Not needed (1:1)');
+    p.state.rect = [800,450];
+    await p.frame(2/30);
+    assert.deepEqual([...p.report().video.running], ['upscale']);
+  } finally { p.dom.window.close(); }
+});
+
+test('the scaler timing and cache key use the same fitted dimensions in both directions', async () => {
+  const p = processingPage({size:[640,360], rect:[641,361], site:{on:true,double:'on'}, double:true,
+    stages:['upscale','downscale'], cost:{upscale:1,downscale:1}, slowAbove:641});
+  try {
+    p.video.style.objectFit = 'fill';
+    await flush();
+    for (let i=0; i<5; i++) await p.frame(i/30);
+    for (const [width,height,stage] of [[641,361,'upscale'],[800,450,'upscale'],[639,359,'downscale'],[320,180,'downscale']]) {
+      p.state.rect = [width,height];
+      await p.event('resize');
+      const view = p.counts.timeOptions.at(-1);
+      assert.deepEqual([...view.fullSize], [width,height]);
+      const dimensions = [...view.size, ...view.fullSize].join('x');
+      assert.ok(Object.keys(p.local.gates).some(k => k.endsWith('|' + stage + '@' + dimensions)));
+      assert.equal(p.report().video.running.includes(stage), width <= 641);
+    }
+    const before = p.counts.timed.length;
+    p.state.rect = [641,361];
+    await p.event('resize');
+    assert.equal(p.counts.timed.length, before);
+    assert.deepEqual([...p.report().video.running], ['upscale']);
+  } finally { p.dom.window.close(); }
+});
+
+test('Rescale retimes the full fitted picture when a crop keeps the same visible size', async () => {
+  const p = processingPage({size:[640,360], rect:[960,400], site:{on:true,double:'on'}, double:true,
+    stages:['upscale','downscale'], cost:{upscale:1}});
+  try {
+    p.video.style.objectFit = 'fill';
+    await p.event('resize');
+    assert.deepEqual([...p.counts.timeOptions.at(-1).fullSize], [960,400]);
+    p.video.style.objectFit = 'cover';
+    await p.event('resize');
+    const view = p.counts.timeOptions.at(-1);
+    assert.deepEqual([...view.fullSize], [960,540]);
+    assert.deepEqual([...view.size], [960,400]);
+  } finally { p.dom.window.close(); }
+});
+
+test('Rescale places the canvas and its crop on the fitted device pixels', () => {
+  const L = processingLogic();
+  for (const [left, pixel] of [[1,1],[2,3],[3,4]]) {
+    const fit = L.fit({x:left,y:1,width:768,height:400}, 640,360,'cover');
+    const grid = L.pictureGrid(fit, 1.25);
+    assert.deepEqual([grid.x*1.25,grid.y*1.25], [pixel,1]);
+    assert.deepEqual([...grid.fullSize], [960,540]);
+    assert.deepEqual([...grid.size], [960,500]);
+    assert.equal(grid.rect.y, 20/540);
+    const horizontal = L.pictureGrid(L.fit({x:left,y:1,width:700,height:432}, 640,360,'cover','100% 50%'), 1.25);
+    assert.equal(horizontal.rect.x, 85/960);
+  }
+  const clipped = L.pictureGrid(L.fit({x:0,y:0,width:9.6,height:10.4}, 10,10,'cover','right center'), 1);
+  assert.deepEqual([...clipped.size], [10,10]);
+  assert.equal(clipped.rect.x, 0);
+});
+
+test('scrolling changes only the screen origin of the processed picture', () => {
+  const L = processingLogic();
+  for (const [dpr, height] of [[1.25,450], [1.5,451]]) {
+    for (let y = 0; y < 20; y++) {
+      const grid = L.pictureGrid(L.fit({x:0, y, width:800, height}, 640,360,'fill'), dpr);
+      assert.deepEqual([...grid.size], [800*dpr, Math.round(height*dpr)]);
+      assert.deepEqual([...grid.fullSize], [...grid.size]);
+      assert.equal(Math.round(grid.y*dpr), Math.round(y*dpr));
+    }
+  }
+});
+
+test('a running picture draws throughout a resize that needs a new timing', async () => {
+  const p = processingPage({size:[640,360], rect:[800,450], site:{on:true,double:'on'}, double:true,
+    stages:['upscale','downscale'], cost:{double:1,upscale:1,downscale:1}, slowTime:300});
+  try {
+    await flush(1500);
+    const c = p.canvas(), before = p.counts.submits;
+    p.state.rect = [1120,630];
+    await p.frame(0);
+    assert.ok(p.counts.inflight);
+    assert.equal(c.style.visibility, 'visible');
+    assert.ok(p.counts.submits > before);
+    await flush(1500);
+    assert.deepEqual([...p.report().video.running], ['double','downscale']);
+    p.state.rect = [1600,900];
+    await p.frame(0.04);
+    assert.ok(p.counts.inflight);
+    assert.deepEqual([...p.counts.views.at(-1).rasterSize], [1120,630]);
+    assert.deepEqual([...p.counts.views.at(-1).fullSize], [1600,900]);
+    await flush(1500);
+    assert.deepEqual([...p.report().video.running], ['double','upscale']);
+    assert.deepEqual([...p.counts.views.at(-1).fullSize], [1600,900]);
+  } finally { p.dom.window.close(); }
+});
+
+test('a failed Double chain keeps the source scaler after its timing succeeded', async () => {
+  const p = processingPage({size:[640,360], rect:[1120,630], site:{on:true,double:'on'}, double:true,
+    stages:['upscale','downscale'], cost:{double:1,upscale:1,downscale:1}});
+  let creates = 0;
+  p.w.LuxAcrisDouble.create = async () => {
+    if (++creates > 1) throw Object.assign(new Error(), {reason:'gpu-memory'});
+    return {doubles:true, encode() {}, destroy() {}};
+  };
+  try {
+    await flush();
+    assert.deepEqual([...p.report().video.running], ['upscale']);
+    assert.equal(p.report().video.stages.double, 'On · Upscale (Double off · not enough GPU memory)');
+  } finally { p.dom.window.close(); }
+});
+
+test('a cropped target can fit when showing the same full picture is too slow', async () => {
+  for (const [width, height, steps] of [[1280,720,['double']], [960,540,['upscale']]]) {
+    const p = processingPage({size:[640,360],rect:[width,height],site:{on:true,double:'on'},double:true,
+      stages:['upscale','downscale'],cost:{double:1,upscale:1,downscale:1},slowAbove:720});
+    try {
+      p.video.style.objectFit = 'cover';
+      await flush();
+      for (let i=0; i<5; i++) await p.frame(i/30);
+      assert.deepEqual([...p.report().video.running], []);
+      p.state.rect = [720,height];
+      await p.event('resize');
+      assert.deepEqual([...p.report().video.running], steps);
+      assert.deepEqual([...p.counts.timeOptions.at(-1).size], [720,height]);
+      p.state.rect = [width,height];
+      await p.event('resize');
+      assert.deepEqual([...p.report().video.running], []);
+    } finally { p.dom.window.close(); }
+  }
+});
+
+test('Downscale times the drawn target even when a larger target passed', async () => {
+  const size = [1920,1080], larger = [960,540];
+  const options = {site:{on:true,double:'on'}, size, screen:[1280,720,1], stages:['downscale'], cost:{downscale:1}};
+  const first = processingPage({...options, rect:larger});
+  try {
+    await flush();
+    assert.deepEqual([...first.counts.timeOptions[0].fullSize], larger);
+    const p = processingPage({...options, rect:[640,360], gates:first.local.gates});
+    try {
+      await flush();
+      assert.deepEqual([...p.counts.timeOptions[0].fullSize], [640,360]);
+      assert.deepEqual([...p.report().video.running], ['downscale']);
+    } finally { p.dom.window.close(); }
+  } finally { first.dom.window.close(); }
+});
+
+test('a slower smaller target rules out a larger one at the same frame interval', async () => {
+  const p = processingPage({size:[640,360], rect:[800,450], site:{on:true,double:'on'}, stages:['upscale'],
+    cost:{upscale:60}});
+  try {
+    await flush();
+    for (let i=0; i<5; i++) await p.frame(i/30);
+    assert.deepEqual([...p.report().video.running], []);
+    const count = p.counts.timed.length;
+    p.state.rect = [960,540];
+    await p.event('resize');
+    assert.deepEqual([...p.report().video.running], []);
+    assert.equal(p.counts.timed.length, count);
+  } finally { p.dom.window.close(); }
+});
+
+test('a failed screen estimate leaves the drawn size to be measured', async () => {
+  const opts = {size:[640,360], rect:[800,450], screen:[960,540,1], site:{on:true,double:'on'},
+    stages:['upscale'], cost:{upscale:1}};
+  const first = processingPage(opts);
+  try {
+    await flush();
+    const [key] = Object.keys(first.local.gates);
+    const p = processingPage({...opts, gates:{[key]:{fail:'gpu-memory', at:Date.now()}}});
+    try {
+      await flush();
+      assert.deepEqual([...p.counts.timeOptions[0].fullSize], [800,450]);
+      assert.deepEqual([...p.report().video.running], ['upscale']);
+    } finally { p.dom.window.close(); }
+  } finally { first.dom.window.close(); }
+});
+
+test('Rescale with no Double threshold offers the source scaler', async () => {
+  const p = processingPage({size:[640,360],rect:[704,396],site:{on:true,double:'on'},stages:['upscale'],cost:{upscale:1}});
+  try {
+    await flush();
+    assert.equal(p.report().video.stages.double, 'On · Upscale');
   } finally { p.dom.window.close(); }
 });
