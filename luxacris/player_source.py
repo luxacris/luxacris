@@ -193,6 +193,11 @@ class SourceMixin:
         finished = local_library.is_finished(self.position, self.duration) and self.duration - self.position < 1
         return 'finished' if finished else 'early'
 
+    def set_storyboard(self, board):
+        self.storyboard = board
+        if self.browser_preview is not None:
+            self.browser_preview.keep_sheets(board)
+
     def resolve_source(self, text):
         """What loadfile plays for the source box's text (the local player adds disc URLs)."""
         return media_source(text)
@@ -250,7 +255,7 @@ class SourceMixin:
             self.media_tracks = []
             self.original_language = ''
             self.page_stream = ''
-            self.storyboard = None
+            self.set_storyboard(None)
             self.chapters = []
             self.last_sid = None
             self.set_qualities(None)

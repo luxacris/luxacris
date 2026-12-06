@@ -65,7 +65,7 @@ LAYERS = {
                'mpv_updates', 'offscreen', 'package_check', 'pipeline_editor', 'playback_log', 'player_log', 'player_ui',
                'prepare_screen', 'preset_player', 'preview_popup', 'previews', 'release_check', 'rescale_pipeline',
                'settings_check', 'shader_warmup', 'step_slider', 'subtitles', 'test_pack', 'user_shader_check', 'user_shader_editor',
-               'user_shader_player', 'win_smtc', 'ytdlp',
+               'user_shader_player', 'win_smtc', 'window_previews', 'ytdlp',
                # PlayerWindow's parts, the mixins app.py builds it from
                'player_controls', 'player_display', 'player_events', 'player_failures', 'player_fit', 'player_info',
                'player_motion', 'player_passes', 'player_picture', 'player_prepare', 'player_rate', 'player_shaders',

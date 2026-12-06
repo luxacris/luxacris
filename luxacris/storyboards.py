@@ -6,6 +6,20 @@ import math
 from urllib.parse import urlsplit
 
 
+def sheet_url(url):
+    """The image addresses accepted by the page (shared.js, storyboardUrl)."""
+    if not isinstance(url, str) or len(url) > 2048:
+        return False
+    try:
+        parsed = urlsplit(url)
+        return (parsed.scheme == 'https'
+                and not parsed.username and not parsed.password and parsed.port in (None, 443)
+                and '\\' not in parsed.netloc and bool(parsed.hostname)
+                and (parsed.hostname == 'ytimg.com' or parsed.hostname.endswith('.ytimg.com')))
+    except ValueError:
+        return False
+
+
 def storyboard(info):
     candidates = []
     for item in info.get('formats', []):
@@ -23,10 +37,7 @@ def storyboard(info):
             urls = []
             for fragment in fragments:
                 url = fragment['url']
-                parsed = urlsplit(url)
-                if (len(url) > 2048 or parsed.scheme != 'https' or parsed.username or parsed.password
-                        or parsed.port not in (None, 443) or not parsed.hostname
-                        or not (parsed.hostname == 'ytimg.com' or parsed.hostname.endswith('.ytimg.com'))):
+                if not sheet_url(url):
                     raise ValueError('Unexpected storyboard image host')
                 urls.append(url)
             result = dict(width=width, height=height, columns=columns, rows=rows, fps=fps, sheets=urls)

@@ -119,6 +119,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
                    EventsMixin, FailuresMixin, QMainWindow):
     # Subclasses (the local-file player) override these and the hook methods
     # below; the base values are the YouTube player's.
+    browser_preview = None
     browser_refresh = None
     features = ()
     _clock_keep_bitstream = False     # only the local audio output can retain a bitstream clock
@@ -222,6 +223,9 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.setAcceptDrops(True)
         self._build()
         install(self)
+        if self.youtube_resume is not None:
+            from .window_previews import StoryboardPreview
+            self.browser_preview = StoryboardPreview(self)
         self._restore()
         geometry = self.settings.value("windowGeometry")
         if geometry:
@@ -883,6 +887,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
 
     def _event(self, message):
         super()._event(message)
+        if self.browser_preview is not None and message.get('name') in ('storyboard', 'duration'):
+            self.browser_preview.refresh()
         if self.browser_refresh is not None:
             event = message.get('event')
             if event == 'file-loaded':
@@ -905,6 +911,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
 
     def park(self):
         super().park()
+        self.browser_preview.cancel_pending()
         self.browser_refresh.file_closed()
 
     def request_pause(self):

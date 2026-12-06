@@ -438,7 +438,8 @@ box puts the speed back; a second Escape closes the menu.
 The YouTube player's own window has Subtitles/CC, Playback speed, Quality (the stream's
 resolution), Video, HDR output and Post-processing in its gear menu. In the page, open
 Post-processing ▸ Motion for the refresh-rate controls. Playback location lets you move the
-picture into the detached window.
+picture into the detached window. Hover over the seek bar there to see the time. If that moment is in a chapter,
+its title appears too. When YouTube has a thumbnail for that moment, it appears above the time.
 
 ## Picture settings
 

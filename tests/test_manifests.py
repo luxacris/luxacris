@@ -375,6 +375,10 @@ class _Served:
             def log_message(self, *args):
                 pass
 
+            def do_CONNECT(self):
+                served.seen.append((self.path, dict(self.headers.items())))
+                self.send_error(502)  # record the tunnel destination without opening it
+
             def do_GET(self):
                 served.seen.append((self.path, dict(self.headers.items())))
                 answer = served.routes.get(self.path.split('?', 1)[0], (404, None))
@@ -563,6 +567,14 @@ def test_the_reads_use_the_environments_proxy_never_the_systems(monkeypatch):
         with pytest.raises(ManifestError, match='HTTP 404'):
             manifests.fetch(f'{target.address}/a.m3u8')
         assert proxy.seen and proxy.seen[0][0] == f'{target.address}/a.m3u8'
+        tunnel = f'127.0.0.1:{target.port}'
+        with pytest.raises(ManifestError):
+            manifests.fetch(f'https://{tunnel}/a.m3u8')
+        assert [path for path, _ in proxy.seen] == [f'{target.address}/a.m3u8', tunnel]
+        monkeypatch.setenv('https_proxy', target.address)
+        with pytest.raises(ManifestError):
+            manifests.fetch(f'https://{tunnel}/a.m3u8')
+        assert [path for path, _ in target.seen] == ['/a.m3u8', tunnel]
     finally:
         target.close()
         proxy.close()

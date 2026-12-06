@@ -384,8 +384,7 @@ class SeekBar(QSlider):
     seekRequested = Signal()
     wheeled = Signal(int, int)
     # Pointer over the bar (not dragging): the fraction 0-1 under it and the
-    # pointer's global position, e.g. for a preview popup. Nothing listens in
-    # the YouTube player.
+    # pointer's global position for the preview popup.
     hoverMoved = Signal(float, QPoint)
     hoverLeft = Signal()
 
@@ -455,6 +454,10 @@ class SeekBar(QSlider):
                 self.hoverMoved.emit(self._fraction(event),
                                      self.mapToGlobal(event.position().toPoint()))
             super().mouseMoveEvent(event)
+
+    def hideEvent(self, event):
+        self._end_hover()
+        super().hideEvent(event)
 
     def leaveEvent(self, event):
         self._end_hover()

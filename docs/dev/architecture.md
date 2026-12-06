@@ -109,6 +109,8 @@ test does not check: `config` with `mpv_updates` and `ytdlp`, `component_updates
 
   A test patches a module-level name where it is used now (`player_shaders.SHADER_CACHE`).
 - `player_ui.py`: the chrome over the mpv surface (controls, gear menu).
+- Both players show seek-bar thumbnails with `preview_popup.py`. The YouTube window gets its tiles from
+  the video's storyboard through `window_previews.py`.
 - `backend.py`: the mpv process and nonblocking JSON IPC.
 - `config.py`: source and quality selection, the post-processing properties,
   `PIPELINE` and `with_stage`.
@@ -157,7 +159,7 @@ size, format and options.
 - `shader_warmup.py`: the background compile (in the player layer: it runs mpv).
 
 **Local player only:** `local_app.py` and the `local_*.py` modules (addresses, audio, audio extras, control, discs, features, film, HDR, instance, keys, library, media, open, pipes, previews, queue, refresh, release, SDR, shell, speed, tone, tour, UI, view, volume, yt-dlp), plus `display_mode.py`, `previews.py`,
-`preview_popup.py`, `view_math.py`, `win_com.py`, `win_smtc.py` and
+`view_math.py`, `win_com.py`, `win_smtc.py` and
 `win_jumplist.py`. Their design sections are named in each module's docstring.
 `gpu_prepare.py` (no Qt: what to prepare for this GPU, its record and progress) and
 `prepare_screen.py` (the preparation's lanes, the warm-up mpvs it runs side by side, and its screen) are the first-launch preparation

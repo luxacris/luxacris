@@ -2247,13 +2247,67 @@ test('hover preview picks the right sheet and cell without changing playback',as
   assert.equal(card.hidden,false);assert.equal(card.textContent,'0:32');
   assert.equal(p.w.getComputedStyle(card.querySelector('.luxacris-preview-time')).fontVariantNumeric,'tabular-nums');
   assert.equal(img.src,'https://i.ytimg.com/1.jpg');
+  function loaded(width,height){
+    Object.defineProperties(img,{complete:{configurable:true,value:true},
+      naturalWidth:{configurable:true,value:width},naturalHeight:{configurable:true,value:height}});
+    img.dispatchEvent(new p.w.Event('load'));
+  }
+  loaded(800,450);
   assert.equal(img.style.left,'-384px');assert.equal(img.style.top,'-108px');
   assert.equal(p.calls.some(m=>m.type==='seek'),false);
   bar.dispatchEvent(new p.w.MouseEvent('pointerleave'));assert.equal(card.hidden,true);
   bar.dispatchEvent(new p.w.MouseEvent('pointermove',{bubbles:true,clientX:1000}));
   assert.equal(img.src,'https://i.ytimg.com/3.jpg');assert.equal(card.textContent,'1:40');
+  const crop=img.parentElement;
+  // While the new image loads, the browser can still report the old image's dimensions.
+  Object.defineProperty(img,'complete',{configurable:true,value:false});
+  bar.dispatchEvent(new p.w.MouseEvent('pointermove',{bubbles:true,clientX:1000}));
+  assert.equal(crop.hidden,true);
+  loaded(480,90); // the final image has just three thumbnails in one row
+  assert.equal(crop.hidden,true);
+  bar.dispatchEvent(new p.w.MouseEvent('pointermove',{bubbles:true,clientX:760}));
+  assert.equal(crop.hidden,false);
+  assert.deepEqual([img.style.width,img.style.height,img.style.left,img.style.top],
+    ['576px','108px','-192px','0px']);
+  for(const clientX of [790,800]){
+    bar.dispatchEvent(new p.w.MouseEvent('pointermove',{bubbles:true,clientX}));
+    assert.equal(crop.hidden,true);
+    assert.equal(card.hidden,false);
+  }
   p.el('back').click();await settle();assert.equal(card.hidden,true);
   p.dom.window.close();
+});
+
+test('hover preview retries a failed image only on a new hover',async()=>{
+  const p=page();await settle();
+  p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',duration:8,position:0,
+    storyboard:{width:160,height:90,columns:5,rows:5,fps:1,sheets:['https://i.ytimg.com/0.jpg']}});
+  p.el('connect').click();await settle();
+  const bar=p.w.document.querySelector('.luxacris-timeline'),card=p.w.document.querySelector('.luxacris-preview');
+  bar.getBoundingClientRect=()=>({left:0,top:540,width:1000});
+  const move=()=>bar.dispatchEvent(new p.w.MouseEvent('pointermove',{bubbles:true,clientX:500}));
+  const leave=()=>bar.dispatchEvent(new p.w.MouseEvent('pointerleave'));
+  const img=card.querySelector('img'),crop=img.parentElement;
+  move();
+  assert.equal(img.src,'https://i.ytimg.com/0.jpg');
+  const changes=new p.w.MutationObserver(()=>{});
+  changes.observe(img,{attributes:true,attributeFilter:['src']});
+  Object.defineProperties(img,{complete:{configurable:true,value:false},
+    naturalWidth:{configurable:true,value:0},naturalHeight:{configurable:true,value:0}});
+  leave();move();  // still loading
+  assert.equal(changes.takeRecords().length,0);
+  Object.defineProperty(img,'complete',{configurable:true,value:true});
+  img.dispatchEvent(new p.w.Event('error'));
+  move();move();
+  assert.equal(card.textContent,'0:04');assert.equal(crop.hidden,true);
+  assert.equal(changes.takeRecords().length,0);
+  leave();move();
+  assert.equal(changes.takeRecords().length,1);
+  Object.defineProperties(img,{naturalWidth:{value:800},naturalHeight:{value:450}});
+  img.dispatchEvent(new p.w.Event('load'));
+  leave();move();
+  assert.equal(crop.hidden,false);assert.equal(changes.takeRecords().length,0);
+  changes.disconnect();p.dom.window.close();
 });
 
 test('overlay geometry clips player UI, survives focus loss, and hides a background tab',async()=>{
