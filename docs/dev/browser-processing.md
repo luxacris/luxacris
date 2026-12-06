@@ -214,9 +214,10 @@ With a plane stage chosen:
    (`logic.colours`).
 2. **Plane stages**, in the player's order (`config.PIPELINE`): Denoise, Restore, Deband, Double.
 3. **Pack**: the planes' change (final minus unpacked, chroma upsampled bilinearly) is added
-   back to the browser's own RGB picture, so the browser's chroma upsampling and conversion
-   stay as they were where nothing changed. After Double the picture is first enlarged 2×
-   (bilinear) and the doubled luma replaces that enlargement's luma.
+   back to the browser's own RGB picture, sampled as the picture is shown without a plane stage,
+   so a stage that changes nothing leaves the picture as the browser shows it, its chroma
+   upsampling and conversion included. After Double that picture is sampled at twice its size
+   (bilinear) and the doubled luma replaces its luma.
 4. **Rescale** enlarges or shrinks the packed picture, or the decoded frame when no plane stage ran,
    to the size of the whole fitted video in device pixels. Cropping to the visible part follows scaling.
 5. **Present**: the visible crop uses whole texels when the scaler raster matches the fitted device grid. Other frames use bilinear sampling. This pass
@@ -400,7 +401,8 @@ again from scratch after a change of playback rate.
   Deband and the levels (timed with a visible target) and alone (the plain picture within a few
   codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
   the CPU (`_sharpen_model`), Denoise's two levels on noisy planes (through the device the chain opens) and first
-  on a video before Restore, and the guard cases (Clear Key media keys, a second origin without
+  on a video before Restore, a plane stage that changes nothing leaving the picture as shown on an H.264 and a VP9
+  clip, and the guard cases (Clear Key media keys, a second origin without
   CORS, a PQ-tagged clip, no WebGPU). `scripts/test_impact.py` routes changes to the extension's
   processing, its generators and the player's Restore, Double, Sharpen and Denoise to it.
 - `tests/test_firefox_extension.py` (hidden desktop): a windowed Firefox with a throw-away profile on a
@@ -440,18 +442,21 @@ again from scratch after a change of playback rate.
   offscreen OpenGL context, the same planes; six frames, 640×360 to 1920×1080, 8- and 10-bit, both
   presets): max 0.024 8-bit codes on luma and 0.018 on chroma, PSNR 108.9 dB or more; against the
   planes mpv stores (16-bit float) max 0.12, mean 0.013–0.024.
-- Denoise in the browser against the player's Denoise on the same planes (six 1920×1080 and 1440×1080 frames of
-  film grain and low-light digital video, 8-bit, two of them also at 10 bits; both levels; RX 9070 XT, Chrome,
-  2026-12-06): at 8 bits the page's luma equals the player's, both as stored, on 92.9-99.97 % of the compared
-  pixels and the rest are one stored step apart, rarely two, under each frame's measured floor; the colour
-  planes likewise under an even luma (99.6 % equal on two frames). Removing grain is told apart from a page that
-  does nothing on every frame, keeping grain on the three where it changes more than the comparison resolves.
-  At 10 bits removing grain is one or two stored steps apart on 8.5-14.8 % of the pixels, beyond the floor; no
-  video element reached that path in these browsers. On decoded video the page's planes come
-  from the browser's picture: there its luma differed from the decoded luma by 0.19-0.33 codes RMS and its
-  colour is the browser's upsampled chroma, so with the level that removes grain the luma change differs
-  from the player's by 0.10-0.14 codes mean, and the colour change on colour noise is smaller than the
-  player's (0.03-0.14 against 0.10-0.25 codes). Cost, either level: 0.64 ms at 1280×720, 1.3 ms at 1920×1080, 4.9 ms at 3840×2160
+- Denoise in the browser against the player's Denoise on the same planes, each given the samples the player's
+  planes hold (six 1920×1080 and 1440×1080 frames of film grain and low-light digital video, 8-bit, two of them
+  also at 10 bits; both levels; RX 9070 XT, Chrome, 2026-12-06): the page's luma equals the player's, both as
+  stored, on 92.8-99.97 % of the compared pixels at 8 bits and on 99.72-100 % at 10 bits; the rest are one stored
+  step apart, rarely two, under each frame's measured floor. The colour planes likewise under an even luma
+  (99.6 % equal on two frames). Wherever the player's change is larger than that floor, the page makes the same
+  change, within it. No video element reached the 10-bit path in these browsers. On decoded video the page's planes come
+  from the browser, in one of two ways. VP9 and AV1 that the graphics card decodes reach the page as decoded
+  (within 0.0002 codes RMS of the file's planes; Chrome and Edge alike): there the page's change differs from
+  the player's by 0.011-0.034 codes mean on luma and 0.011-0.020 on the colour of colour frames. H.264, and VP9 or AV1 the browser
+  decodes itself, reach it converted to RGB (luma 0.19-0.33 codes RMS from the file's, colour 0.26-0.56 on colour
+  frames): there, with the level that removes grain, the luma change differs from the player's by 0.10-0.14 codes
+  mean, and the colour change on colour noise is smaller than the player's (0.03-0.14 against 0.10-0.25 codes).
+  On both, a plane stage that changes nothing leaves the picture as it is shown, within one half-float step.
+  Cost, either level: 0.64 ms at 1280×720, 1.3 ms at 1920×1080, 4.9 ms at 3840×2160
   (the chain without stages 0.013-0.094 ms; three gate timings each, the same card and day).
 - Deband in the browser matches the player's Deband on 10-bit planes at 640×360 and 1920×1080
   (coded and clean bands, and a scene of ramps and rings): mean ≤ 0.024, p99 ≤ 0.062, max ≤ 0.069
