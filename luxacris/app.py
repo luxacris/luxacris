@@ -822,6 +822,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         if context:
             self._renderer_awaited = False      # this mpv's own word (the preparation waits for it: _prepare_fingerprint)
         super()._gpu_context_changed(context)
+        if self.prepare_overlay is not None and self._screen_skipped and self._prepare_timer is not None:
+            self._prepare_decide()
 
     def _ready(self):
         # A restarted mpv has connected and not yet named its renderer: the one known is the old mpv's
@@ -933,7 +935,9 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     def park(self):
         super().park()
         self.browser_preview.cancel_pending()
-        if self._playback is not None and self._playback.working is not None:
+        if self._playback is not None:
+            self._playback.closed()
+            self._stop_warmups()
             self._interrupt_preparation()
         self.browser_refresh.file_closed()
 
@@ -953,8 +957,9 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             self._pause_request = not self.paused
         if self.loaded:
             self._prepare_pause = not self.paused
-            if self.paused:
-                self._playback_state_changed(starting=True)
+            if self.paused and self._playback is not None:
+                self._playback.observed_pause = None
+                self._playback.ask('playing')
         super().toggle_pause()
 
     def set_playback_pause(self, paused, *, for_switch=False):
@@ -1109,6 +1114,15 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         user32.SetWindowPos(int(self.winId()), None, self.VANISH_AT, self.VANISH_AT, 0, 0, 0x0001 | 0x0004 | 0x0010)
 
     def closeEvent(self, event):
+        if self._playback is not None:
+            self._closing = True
+            if self.preparation is not None:
+                self._watch_children(self.preparation.interrupt())
+            self._stop_warmups()
+            if any(isinstance(child, MpvBackend) for child in self._draining):
+                self._close_after_workers = True
+                event.ignore()
+                return
         try:
             if self.youtube_resume:
                 self.youtube_resume.stop()

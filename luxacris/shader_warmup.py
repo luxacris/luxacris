@@ -1055,6 +1055,11 @@ class RcaWarmup(QObject):
     def _launch(self):
         # One mpv per job: every class has the same pass names, so vo-passes of
         # a reused mpv could still list the previous clip's passes.
+        backend = mpv_backend.MpvBackend(self)
+        if self.admit is not None and not self.admit(backend):
+            backend.deleteLater()
+            self.yield_to_playback()
+            return
         ahead, src = self.current
         cls = base(ahead)
         window = tuple(cls.window) if isinstance(cls, PluginClass) else SMALL
@@ -1079,7 +1084,7 @@ class RcaWarmup(QObject):
         self.gpu_class_status = None
         convert = ':'.join(f'{VF_NAMES.get(k, k)}={v:g}' if isinstance(v, float) else f'{VF_NAMES.get(k, k)}={v}'
                            for k, v in src)
-        self.backend = mpv_backend.MpvBackend(self)
+        self.backend = backend
         self.backend.ready.connect(self._load)
         self.backend.event.connect(self._event)
         self.backend.diagnostic.connect(self._diagnostic)

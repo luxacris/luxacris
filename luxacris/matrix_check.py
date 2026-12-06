@@ -512,10 +512,10 @@ class Runner(QObject):
         super().__init__(parent)
         self.mpv, self.clip, self._check, self.device = mpv, clip, check, device
         self._cancel = threading.Event()
-        self.thread = None
+        self.thread = self.renderer = None
 
     def start(self):
-        self.thread = threading.Thread(target=self._run, name='matrix-check', daemon=True)
+        self.thread = threading.Thread(target=self._run, name='matrix-check', daemon=False)
         self.thread.start()
 
     def _run(self):
@@ -523,6 +523,8 @@ class Runner(QObject):
             verdict = self._check(self.mpv, self.clip, cancel=self._cancel, device=self.device)
         except Exception as error:      # noqa: BLE001 - a check that breaks is a check that could not tell
             verdict = Verdict(UNKNOWN, f'the check failed ({type(error).__name__}: {error})')
+        if self.renderer is not None:
+            self.renderer.close()
         if self._cancel.is_set():       # also where the last run had ended: a cancelled check keeps nothing
             verdict = Verdict(UNKNOWN, CANCELLED)
         try:
@@ -530,8 +532,6 @@ class Runner(QObject):
         except RuntimeError:
             pass                        # the player is gone
 
-    def cancel(self, wait=True):
-        """Stop the check. During a handoff its finished signal acknowledges exit."""
+    def cancel(self):
+        """Ask the worker to stop. It releases its renderer after its child exits."""
         self._cancel.set()
-        if wait and self.thread is not None:
-            self.thread.join()          # the GPU cannot be handed to playback until the measurement mpv exits

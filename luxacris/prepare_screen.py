@@ -167,6 +167,7 @@ class Preparation(QObject):
     def _lane(self):
         main = self.player.rca_warmup
         lane = shader_warmup.RcaWarmup(self.host, arguments=main.arguments, executor=main.executor)
+        lane.admit = main.admit
         lane.warm = main.warm               # one record: what a lane warms, the player knows is warm
         # a clip of its own: two lanes on jobs of one clip (10-bit SDR and HDR10 at one size) must
         # not write or remove each other's (measured: the second lane's mpv waited for its timeout)
@@ -356,7 +357,7 @@ class Preparation(QObject):
         self.later = []
         self.state = 'background'
         if self.record is not None:
-            disposition = state if self.local and not quiet else None
+            disposition = state if self.local else None
             self.record.finish(disposition, objects=gpu_prepare.cache_objects(self.player.rca_warmup.cache),
                                seconds=time.monotonic() - (self.started_at or time.monotonic()))
         if not quiet:

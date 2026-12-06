@@ -502,7 +502,7 @@ class Lock:
         handle.close()
 
 
-def _lease(path, *, shared=False, wait=False):
+def _lease(path, *, shared=False):
     """A byte held by readers together or by one writer. Closing the handle releases it, also on exit."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = path.open('a+b')
@@ -510,7 +510,7 @@ def _lease(path, *, shared=False, wait=False):
         if os.name == 'nt':
             import ctypes
             import msvcrt
-            flags = (0 if shared else 2) | (0 if wait else 1)  # LOCKFILE_EXCLUSIVE_LOCK / FAIL_IMMEDIATELY
+            flags = (0 if shared else 2) | 1  # LOCKFILE_EXCLUSIVE_LOCK / FAIL_IMMEDIATELY
             overlapped = ctypes.create_string_buffer(32)     # zero offset, synchronous file handle
             if not ctypes.windll.kernel32.LockFileEx(ctypes.c_void_p(msvcrt.get_osfhandle(handle.fileno())),
                                                     flags, 0, 1, 0, ctypes.byref(overlapped)):
@@ -518,7 +518,7 @@ def _lease(path, *, shared=False, wait=False):
         else:
             import fcntl
             mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
-            fcntl.flock(handle, mode if wait else mode | fcntl.LOCK_NB)
+            fcntl.flock(handle, mode | fcntl.LOCK_NB)
     except OSError as error:
         handle.close()
         if isinstance(error, BlockingIOError) or getattr(error, 'winerror', None) == 33:
@@ -534,12 +534,12 @@ class Playback:
     def __init__(self, folder):
         self.folder = Path(folder)
         self.intent = self.folder / 'luxacris-playing.lock'
-        self.work = self.folder / 'luxacris-preparing.lock'
         self.render = self.folder / 'luxacris-preparation-renderer.lock'
-        self.playing = self.working = self.rendering = None
+        self.playing = self.rendering = None
         self.error = ''
 
     def _open(self, path, **mode):
+        self.error = ''
         try:
             return _lease(path, **mode)
         except OSError as error:
@@ -552,12 +552,12 @@ class Playback:
             return self.playing is not None
         return False
 
-    def workers_stopped(self, *, renderers_only=False):
-        granted = self._open(self.render if renderers_only else self.work, shared=True)
-        if granted is None:
-            return False
-        granted.close()
-        return True
+    def renderer_busy(self):
+        probe = self._open(self.render, shared=True)
+        if probe is None:
+            return not self.error       # only a held lock can delay the viewer
+        probe.close()
+        return False
 
     def idle(self):
         probe = self._open(self.intent)
@@ -566,29 +566,19 @@ class Playback:
         probe.close()
         return True
 
-    def begin(self):
-        if self.working is not None:
-            return self.idle()      # the owner keeps its lease until its existing workers have exited
-        self.working = self._open(self.work)
-        if self.working is not None and self.idle():
+    def start_renderer(self):
+        if self.rendering is not None:
+            return self.idle()
+        self.rendering = self._open(self.render)
+        if self.rendering is not None and self.idle():
             return True
         self.end()
         return False
-
-    def start_renderer(self):
-        if self.working is None:
-            return False
-        if self.rendering is None:
-            self.rendering = self._open(self.render)
-        return self.rendering is not None and self.idle()
 
     def end(self):
         if self.rendering is not None:
             self.rendering.close()
             self.rendering = None
-        if self.working is not None:
-            self.working.close()
-            self.working = None
 
     def paused(self):
         if self.playing is not None:

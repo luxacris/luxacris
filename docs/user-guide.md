@@ -124,11 +124,10 @@ the player cannot tell it from a damaged one.
   1:02:03 · Home: start over"). Its audio and subtitle choices come back too.
 - When the player is already running, opening more files hands them to that
   window.
-- **Preparing for this GPU** appears on the local home page until you finish it or choose **Continue in the background** for this GPU, driver and mpv build.
-  If you close the player during preparation, it picks up where it left off the next time you open it on the home page.
-  It reuses options already compiled by the YouTube player.
-  A new graphics card, graphics driver, mpv build or Direct3D 11 compiler
-  can bring the screen back. The player compiles its picture options for this graphics card and measures what they cost (Fit to this GPU),
+- **The first start on a PC** (and after a new graphics card, graphics driver or
+  mpv build, or on Direct3D 11 a Windows update to its compiler) shows
+  **Preparing for this GPU**: the player compiles its picture
+  options for this graphics card and measures what they cost (Fit to this GPU),
   with a progress bar, the current step and the time left. On the PC it was
   measured on this took about 20 seconds with Vulkan and a minute with
   Direct3D 11; a slower or busy PC takes longer.
@@ -543,10 +542,10 @@ file…** reads presets exported from the Fit to this GPU planning page. Both pl
 
 ### Preparing a step for this GPU
 
-The YouTube player uses the picture options either player has already prepared for this GPU.
-The YouTube player can prepare while idle or while you have paused its video. The local player prepares on its home page.
-Starting or resuming a video in either player stops this work. Fit to this GPU uses a saved
-reading for the same picture settings and size, or takes its first reading as the video plays.
+The YouTube player reuses picture options either player has prepared for this GPU. It prepares missing options while idle or when you pause its video. The local player prepares on its home page.
+When you open, play or seek a video, a running preparation renderer gets up to 359 ms to stop. If it takes longer, playback starts and the Playback log says “GPU preparation did not stop in time. Playback is starting.”
+When you return a video to YouTube, the hidden player stops preparing. The local player treats the page's video like video in any other program.
+Fit to this GPU uses a saved reading for the same picture settings and size, or takes its first reading as the video plays.
 
 The first time Denoise, Restore, Deband or Double runs on a GPU, its shader is compiled once. Where that
 would stop the picture, it is prepared in the background instead and the step stays off

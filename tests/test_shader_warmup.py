@@ -690,6 +690,9 @@ class FakeWarmup:
     def request(self, job=None, prewarm=None, behind=False):
         self.requested.append(job)
 
+    def yield_to_playback(self):
+        return []
+
     def drop_ahead(self):
         self.dropped = getattr(self, 'dropped', 0) + 1
 

@@ -1303,7 +1303,6 @@ class ShadersMixin:
         from . import backend, player_prepare
         self._playback = player_prepare.PlaybackSession(self, backend.GPU_SHADER_CACHE)
         self.backend.session = self._playback
-        self.backend.stopped.connect(self._playback.closed)
         self.rca_warmup.admit = self._admit_warmup
         self.rca_warmup.target = shader_warmup.target(self.target_params, self.render_api())
         self.rca_warmup.white = self.display.plugin_white()

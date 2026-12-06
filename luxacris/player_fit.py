@@ -1608,7 +1608,7 @@ class FitMixin:
         if case is not None and quality_tiers.verdict_fps(case[2]) is not None:
             text = f"too few refreshes at {case[1]} Hz with Double Max and Motion"     # its frames a second: fps
             if not quality_tiers.cache().put(quality_tiers.late_key(*case[:2]), quality_tiers.Costs(0.0), text,
-                                             quality_tiers.UP_STEPS, fps=case[2], initial=self.calibrating()):
+                                             quality_tiers.UP_STEPS, fps=case[2]):
                 self._tier_up_late[case] = time.time()
         self._tier_up_end(why)
         self.apply_picture()
@@ -1794,7 +1794,7 @@ class FitMixin:
         quality_tiers.cache().put(key, cost._replace(luma_back=0.0, movie=0.0, stream=0.0, mitchell=0.0,
                                                      temporal=0.0, builtin=0.0),
                                   f"{self._tier_what()} · {quality_tiers.UP_NAME}", quality_tiers.UP_STEPS,
-                                  play=self._tier_play, initial=self.calibrating())
+                                  play=self._tier_play)
 
     def _tier_what(self):
         """The chain in words, for its cache entry's `what` (a reader of the file, not the player, reads it)."""
@@ -2120,7 +2120,7 @@ class FitMixin:
         # the estimates are of the chain as it is now (_with_estimates), never written
         quality_tiers.cache().put(key, cost._replace(luma_back=0.0, movie=0.0, stream=0.0, mitchell=0.0,
                                                      temporal=0.0, builtin=0.0), what, steps,
-                                  over=again, play=self._tier_play, initial=self.calibrating())
+                                  over=again, play=self._tier_play)
 
     def _gpu_fit_value(self):
         """The Fit to this GPU row: 'Auto', 'Auto · 1 step down', 'Keep my choices · frames drop'."""

@@ -766,6 +766,9 @@ class MpvBackend(QObject):
         self._stderr(final=True)
         crashed = status == QProcess.ExitStatus.CrashExit
         self._journal(f"mpv exited (code {code}{', crashed' if crashed else ''})")
+        if self.session is not None:
+            self.session.closed()
+        self._idle_confirmed()
         if self._restarting:
             if self._restart_start is not None:
                 self._start_new()
@@ -774,7 +777,6 @@ class MpvBackend(QObject):
         self.retry.stop()
         self.socket.abort()
         self.pending.clear()
-        self._idle_confirmed()
         self.stopped.emit()
         if not self.closing:
             if self.was_ready and not self._framed:

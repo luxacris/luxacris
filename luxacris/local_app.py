@@ -2342,7 +2342,7 @@ class LocalPlayerWindow(PlayerWindow):
         if self.rca_warmup is None or self.prepare_overlay is not None:
             return
         self._prepare_screen = bool(screen)
-        self._screen_skipped = False
+        self._screen_skipped = not screen
         self.warm_host = prepare_screen.WarmHost(self.stack)
         self.prepare_overlay = prepare_screen.PrepareOverlay(self.stack)
         self.prepare_overlay.skipRequested.connect(self.skip_preparation)
@@ -2395,7 +2395,7 @@ class LocalPlayerWindow(PlayerWindow):
     # ------------------------------------------------------------ Fit to this GPU's calibration
     def _can_prepare_here(self):
         return self.calibrating() or not (self.local_path or self.stream_url or self.loading or self.loaded
-                                          or self.initial_source or self._opener.pending is not None)
+                                          or self.initial_source)
 
     def can_calibrate(self):
         missing = [c.path.name for c in prepare_screen.CALIBRATIONS if not c.path.is_file()]
@@ -2417,6 +2417,9 @@ class LocalPlayerWindow(PlayerWindow):
         are watched at), until Fit to this GPU has its whole chain's cost (with steps taken, also the
         stepped chain's; design 11.20) or finds nothing to measure; then done(ok). No history,
         resume or title."""
+        if self.preparation is not None and not self._begin_gpu_work():
+            self._interrupt_preparation()
+            return
         self._calibration = (calibration, done, time.monotonic())
         self._calibration_ending = False
         # how the clip's time went (_calibration_poll): the reason Fit to this GPU took no reading, or measurable
