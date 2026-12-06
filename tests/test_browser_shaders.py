@@ -270,6 +270,17 @@ def test_page_auto_presets_and_labels_match_the_players_stream_choices():
     table = json.loads(re.search(r'const STREAM_AUTO = (\{.*?\});', logic, re.S).group(1))
     restore = auto.TYPICAL_STREAM_PRESET
     assert table['restore'] == [restore, picture_status.restore_auto_value(restore)]
+    # Restore's Auto by size: the page's frame is the smallest usual web stream the players leave off; every
+    # usual stream that holds it is off, and every other one gets the page's preset. The 1440p and 2160p
+    # streams the tiers are anchored on are among them.
+    assert {((2560, 1440), 'vp9', 9e6, 60), ((3840, 2160), 'vp9', 16e6, 60)} <= set(auto.USUAL_STREAMS)
+    frames = json.loads(re.search(r'const AUTO_OFF = (\{.*?\});', logic, re.S).group(1))
+    assert set(frames) == {'restore'}
+    off = tuple(frames['restore'])
+    answers = [(frame, auto.choose(codec, rate, *frame, fps).preset) for frame, codec, rate, fps in auto.USUAL_STREAMS]
+    holds = [frame[0] >= off[0] and frame[1] >= off[1] for frame, _ in answers]
+    assert [preset for _, preset in answers] == [None if held else restore for held in holds]
+    assert off == min((frame for frame, preset in answers if preset is None), key=lambda f: f[0] * f[1])
     for width, height in ((1920, 1080), (2560, 1440)):
         fmt = pmp_deband.VideoFormat(width=width, height=height, bits=8)
         deband = pmp_deband.choose(fmt, pmp_deband.Source(streamed=True, fps=30)).preset

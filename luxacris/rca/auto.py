@@ -38,10 +38,15 @@ FPS_EXPONENT = 0.585
 EFFICIENCY = {'h264': 1.0, 'hevc': 1.52, 'vp9': 1.64, 'av1': 2.25, 'mpeg2video': 0.40, 'mpeg4': 0.55}
 # PQ/HLG: HDR BD-rate against HDR HEVC, times HEVC's SDR efficiency.
 HDR_EFFICIENCY = {'hevc': 1.52, 'vp9': 1.39, 'av1': 2.21}
-OFF_FROM = 0.10         # remuxes 0.5-0.8, 4K YouTube 0.13-0.15, 1080p YouTube about 0.07
+OFF_FROM = 0.10         # remuxes 0.5-0.8, 4K YouTube 0.13-0.15, 1440p60 YouTube 0.12, 1080p YouTube about 0.07
 COMPRESSED_BELOW = 0.020
 # Also the page's choice when the codec and bitrate cannot be read. The players wait for their reading.
 TYPICAL_STREAM_PRESET = 'detail'
+# The usual web stream of each size, the YouTube streams the tiers above are anchored on: frame, codec, bitrate,
+# frame rate. A page, which cannot read the codec or the bitrate, assumes a video is the usual stream of the
+# largest of these frames it holds and answers it as choose() does (edge-extension/processing/logic.js, AUTO_OFF).
+USUAL_STREAMS = (((640, 360), 'h264', 0.5e6, 30), ((1920, 1080), 'vp9', 2.5e6, 30), ((2560, 1440), 'vp9', 9e6, 60),
+                 ((3840, 2160), 'vp9', 16e6, 60))
 # H.264-equivalent quality below which the compressed preset restores more than the
 # detail one (minimum regret); where not measured, COMPRESSED_BELOW alone decides.
 CROSSING = {'sdr': {'h264': 0.0247, 'hevc': 0.0109, 'vp9': 0.0234, 'av1': 0.0066, 'mpeg2video': 0.0308,

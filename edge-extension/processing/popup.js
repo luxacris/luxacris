@@ -32,6 +32,11 @@ globalThis.showProcessing = async function (tab, page, host, $) {
     for (const stage of [...L.STAGES, 'levels']) $(`${stage}-state`).textContent = '';
     const own = seen.filter(r => r.site === view.site), best = videoFor(own);
     const v = best?.video;
+    // The Auto choice says what Auto picks for the video shown (its fixed label while none is shown).
+    for (const stage of L.STAGES) {
+      const auto = [...$(stage).options].find(o => o.value === 'auto');
+      if (auto) auto.text = L.autoLabel(stage, v?.auto?.[stage]);
+    }
     view.documentId = best?.documentId;
     $('compare').setAttribute('aria-checked', String(view.s.on && !!v?.compare));
     $('compare').disabled = !view.s.on || !v?.canCompare;

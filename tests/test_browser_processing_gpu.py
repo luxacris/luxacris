@@ -417,6 +417,79 @@ def test_restore_on_the_planes_of_its_golden_input(browser, clips, name, bits):
     assert again == detail
 
 
+RESTORE_TILED = '''(async () => {
+  const {device} = await LuxAcrisChain.open();
+  const tw = 640, th = 360, n = 6, planes = LuxAcrisChain.stagePlanes(tw * n, th * n);
+  const [{width: w, height: h}, {width: cw, height: ch}] = planes;
+  const raw = new Uint8Array(await (await fetch('/media/restore-4k-planes.raw')).arrayBuffer());
+  const y = Float32Array.from(raw.subarray(0, w * h)), c = Float32Array.from(raw.subarray(w * h));
+  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+  const sets = [0, 1].map(k => [y, c].map((a, p) => {
+    const b = device.createBuffer({size: a.byteLength, usage, label: `p${k}${p}`});
+    if (k === 0) device.queue.writeBuffer(b, 0, a);
+    return b;
+  }));
+  device.pushErrorScope('validation');
+  const stage = await LuxAcrisRestore.create(device, planes, 'detail', 8);
+  const e = device.createCommandEncoder();
+  const pass = e.beginComputePass();
+  stage.encode(pass, sets[0], sets[1]);
+  pass.end();
+  const reads = [y, c].map(a => device.createBuffer({size: a.byteLength, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST}));
+  reads.forEach((r, k) => e.copyBufferToBuffer(sets[1][k], 0, r, 0, r.size));
+  device.queue.submit([e.finish()]);
+  const error = await device.popErrorScope();
+  if (error) throw new Error(error.message);
+  const out = [];
+  for (const r of reads) { await r.mapAsync(GPUMapMode.READ); out.push(new Float32Array(r.getMappedRange()).slice()); r.unmap(); }
+  stage.destroy();
+  // Per plane (chroma: Cb above Cr, one plane cw wide and 2 * ch high), per tile: the mean change, and the
+  // largest difference from the same place in the centre tile (2, 2) of its own plane.
+  const result = {};
+  for (const [name, o, a, pw, tx, ty, rows] of [['luma', out[0], y, w, tw, th, n], ['chroma', out[1], c, cw, tw / 2, th / 2, 2 * n]]) {
+    const tiles = [];
+    for (let j = 0; j < rows; j++) for (let i = 0; i < n; i++) {
+      let change = 0, diff = 0;
+      const cj = j < n ? 2 : n + 2;
+      for (let yy = 0; yy < ty; yy++) for (let xx = 0; xx < tx; xx++) {
+        const k = (j * ty + yy) * pw + i * tx + xx, centre = (cj * ty + yy) * pw + 2 * tx + xx;
+        change += Math.abs(o[k] - a[k]);
+        diff = Math.max(diff, Math.abs(o[k] - o[centre]));
+      }
+      tiles.push({i, j, change: change / (tx * ty), diff, inside: i > 0 && i < n - 1 && j % n > 0 && j % n < n - 1});
+    }
+    result[name] = tiles;
+  }
+  return result;
+})()'''
+
+
+def test_restore_restores_every_part_of_a_4k_picture(browser, clips):
+    """Restore on 3840x2160 planes tiled 6x6 from its golden input's 640x360 frame: each tile inside the picture
+    sees the same neighbourhood and must come out as the centre tile does, and the tiles on the picture's edges
+    change about as much (a pass run on part of the picture, or told another plane size, fails it)."""
+    raw = subprocess.run([hb.ffmpeg(), '-hide_banner', '-loglevel', 'error', '-i',
+                          str(hb.ROOT / 'tests' / 'data' / 'golden' / 'inputs' / 'restore.mkv'), '-frames:v', '1', '-f',
+                          'rawvideo', '-pix_fmt', 'yuv420p', '-'],
+                         check=True, capture_output=True, stdin=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    tw, th, n = 640, 360, 6
+
+    def tiled(plane, pw, ph):
+        return b''.join(plane[r * pw:(r + 1) * pw] * n for r in range(ph)) * n
+    y, u, v = raw[:tw * th], raw[tw * th:tw * th * 5 // 4], raw[tw * th * 5 // 4:]
+    (clips[0] / 'restore-4k-planes.raw').write_bytes(tiled(y, tw, th) + tiled(u, tw // 2, th // 2)
+                                                     + tiled(v, tw // 2, th // 2))
+    with open_page(browser, {'on': False}) as page:
+        page.evaluate("loadFile(LuxAcrisSites.STAGE_FILES.restore)")
+        r = page.evaluate(RESTORE_TILED, timeout=180)
+    for name, tiles in r.items():
+        centre = [t['change'] for t in tiles if (t['i'], t['j']) == (2, 2)][0]
+        assert 0.01 < centre < 5, (name, centre)
+        assert max(t['diff'] for t in tiles if t['inside']) <= 1e-3, name
+        assert all(0.5 < t['change'] / centre < 2 for t in tiles if not t['inside']), (name, centre, tiles)
+
+
 DENOISE_PLANES = """(async () => {
   const {device} = await LuxAcrisChain.open();
   const w = 640, h = 360, cw = 320, ch = 180;
@@ -460,6 +533,21 @@ DENOISE_PLANES = """(async () => {
   }
   return out;
 })()"""
+
+
+def test_restore_runs_on_a_4k_video_on_this_gpu(browser, clips):
+    """Restore chosen by hand is not held to 1080p: on a 3840x2160 video it runs, timed by the gate at that size."""
+    uhd = clips[0] / 'banded-2160.mp4'
+    if not uhd.exists():
+        hb.encode(clips[0] / 'banded.y4m', uhd, '-vf', 'scale=3840:2160', '-crf', '18', '-preset', 'veryfast',
+                  '-g', '30', '-r', '30')
+    with open_page(browser, {'on': True, 'restore': 'detail'}, src='/media/banded-2160.mp4') as page:
+        r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 5, timeout=60)
+        assert (r['video']['width'], r['video']['height']) == (3840, 2160)
+        assert r['video']['stages'] == {'restore': 'On'}
+        assert r['video']['running'] == ['restore']
+        gates = page.evaluate('store.gates')
+        assert [g['ms'] > 0 for k, g in gates.items() if k.endswith('|3840x2160|restore:detail')] == [True], gates
 
 
 def _denoise_planes(folder):

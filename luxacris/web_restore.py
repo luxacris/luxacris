@@ -21,8 +21,6 @@ import json
 from . import web_glsl
 
 HEADER = '// SPDX-' 'License-Identifier: Apache-2.0\n// Copyright 2026 The Lux Acris authors\n'
-# The largest video the browser runs Restore on (long side, short side).
-MAX = (1920, 1088)
 
 PRELUDE = '''struct U { img: vec2i, imgc: vec2i, s8: f32, sigma: f32 }
 @group(0) @binding(0) var<uniform> rst: U;
@@ -118,7 +116,7 @@ HOST = r'''
 globalThis.LuxAcrisRestore = (() => {
   const PASSES = @PASSES@;
   const PRESETS = @PRESETS@;
-  const NETS = @NETS@, TW = @TW@, MAX = @MAX@, UNTRANSLATED = @UNTRANSLATED@;
+  const NETS = @NETS@, TW = @TW@, UNTRANSLATED = @UNTRANSLATED@;
   const compiled = new WeakMap();
   function pipelines(device) {
     let p = compiled.get(device);
@@ -134,11 +132,19 @@ globalThis.LuxAcrisRestore = (() => {
     compiled.set(device, p);
     return p;
   }
-  // Why Restore cannot run for this video here, or null.
+  // The bytes of each of Restore's two feature maps on these planes.
+  function featureBytes(planes) {
+    return Math.max(...planes.map(p => {
+      const [r, c] = NETS[p.components === 1 ? 'Y' : 'C'];
+      return Math.ceil(p.width / r) * Math.ceil(p.height / r) * c * 2;
+    }));
+  }
+  // Why Restore cannot run on this video here, or null: its feature maps must fit the device's storage
+  // buffer binding (WebGPU's smallest when no device is given); frame time and memory are the gate's.
   function available(gpu, video) {
     if (UNTRANSLATED) return 'not-translated';
-    const w = video.width, h = video.height;
-    return Math.max(w, h) > MAX[0] || Math.min(w, h) > MAX[1] ? 'too-large' : null;
+    const limit = gpu?.device?.limits?.maxStorageBufferBindingSize ?? 134217728;
+    return featureBytes(video.planes) > limit ? 'too-large' : null;
   }
   async function create(device, planes, preset, bits) {
     if (!Object.hasOwn(PRESETS, preset)) throw Object.assign(new Error('unsupported'), {reason: 'unsupported'});
@@ -147,8 +153,7 @@ globalThis.LuxAcrisRestore = (() => {
     const luma = planes.find(p => p.components === 1), chroma = planes.find(p => p.components === 2);
     const size = {Y: [luma.width, luma.height], C: [chroma.width, chroma.height]};
     const storage = GPUBufferUsage.STORAGE;
-    const features = Math.max(...Object.entries(NETS).map(([plane, [r, c]]) =>
-      Math.ceil(size[plane][0] / r) * Math.ceil(size[plane][1] / r) * c * 2));
+    const features = featureBytes(planes);
     const fa = device.createBuffer({size: features, usage: storage});
     const fb = device.createBuffer({size: features, usage: storage});
     const ub = new ArrayBuffer(32), ui = new Int32Array(ub), uf = new Float32Array(ub);
@@ -205,6 +210,6 @@ def script(gen):
         ps, why = [], str(e)
     host =(HOST.replace('@PASSES@', json.dumps(ps, separators=(',', ':')))
             .replace('@PRESETS@', json.dumps(presets(gen))).replace('@NETS@', json.dumps(layout(gen)))
-            .replace('@TW@', str(gen.glsl.TW)).replace('@MAX@', json.dumps(list(MAX)))
+            .replace('@TW@', str(gen.glsl.TW))
             .replace('@UNTRANSLATED@', json.dumps(why)))
     return HEADER + host

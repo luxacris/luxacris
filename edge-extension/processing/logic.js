@@ -23,6 +23,11 @@ globalThis.LuxAcrisLogic = (() => {
   };
   for (const [stage, [, label]] of Object.entries(STREAM_AUTO))
     CHOICES[stage] = {auto: label, ...CHOICES[stage]};
+  // The page cannot read a video's bitrate: it takes the video for the usual web stream of the largest usual
+  // size whose frame (long side, short side) it holds, and answers as the players answer that stream. Auto
+  // leaves these stages off on a video that holds this frame, the smallest usual stream the players leave off
+  // (test_browser_shaders checks it), and runs them on a smaller one.
+  const AUTO_OFF = {"restore": [2560, 1440]};
   // Missing fields in a saved site keep their original meaning, including every stage off.
   const DEFAULTS = {on: false, denoise: 'off', deband: 'off', restore: 'off', double: 'off', sharpen: 'off',
     brightness: 0, contrast: 100, saturation: 100, expand: false};
@@ -37,7 +42,8 @@ globalThis.LuxAcrisLogic = (() => {
     'device-lost': 'Off · the GPU stopped; reload the page to try again',
     'video-fullscreen': 'Off · the site shows the video alone in full screen',
     anamorphic: "Off · this video's pixels are not square",
-    'too-large': 'Off · above 1080p in the browser',
+    'too-large': 'Off · this video is too large for Restore on this GPU',
+    'auto-source': 'Auto · off · web video of this size is usually a high quality source',
     'too-small': 'Off · picture too small',
     'not-translated': 'Off · not available in the browser in this version',
     'double-too-large': 'Off · this video is too large for Double on this GPU',
@@ -69,10 +75,25 @@ globalThis.LuxAcrisLogic = (() => {
     out.expand = own.expand === true;
     return out;
   }
-  function videoSettings(sites, origin) {
-    const s = settings(sites, origin);
-    for (const [stage, [preset]] of Object.entries(STREAM_AUTO)) if (s[stage] === 'auto') s[stage] = preset;
-    return s;
+  // The preset a stage runs at on a video of this size: the site's choice, or Auto's answer; null where
+  // Auto leaves the stage off for this video.
+  function preset(s, stage, width, height) {
+    if (s[stage] !== 'auto') return s[stage];
+    const frame = AUTO_OFF[stage];
+    if (frame && Math.max(width, height) >= frame[0] && Math.min(width, height) >= frame[1]) return null;
+    return STREAM_AUTO[stage][0];
+  }
+  // What a video of this size runs with these settings: each stage at its preset.
+  function resolved(s, width, height) {
+    return {...s, ...Object.fromEntries(STAGES.map(stage => [stage, preset(s, stage, width, height)]))};
+  }
+  // Auto's pick for each stage that has an Auto, on a video of this size (null: off).
+  function autoPicks(width, height) {
+    return Object.fromEntries(Object.keys(STREAM_AUTO).map(stage => [stage, preset({[stage]: 'auto'}, stage, width, height)]));
+  }
+  // The Auto choice's label for Auto's pick, in the players' words; the fixed label with no pick (no video).
+  function autoLabel(stage, pick) {
+    return pick === null ? 'Auto · off' : CHOICES[stage].auto;
   }
   function levelsChosen(s) {
     return s.brightness !== 0 || s.contrast !== 100 || s.saturation !== 100 || s.expand;
@@ -288,7 +309,8 @@ globalThis.LuxAcrisLogic = (() => {
       .map(v => String(v ?? '')).join('|');
   }
 
-  return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted,
+  return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, DEFAULTS, LIMITS, OFF, settings, preset, resolved, autoPicks, autoLabel,
+    levelsChosen, wanted,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
     transformReason, slowText, verdictText, gateKey};
 })();
