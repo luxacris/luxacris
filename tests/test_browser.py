@@ -531,7 +531,7 @@ def test_end_during_an_unsettled_seek_belongs_to_the_old_frame(bridge):
         bridge.watcher = None
 
 
-def test_native_host_delivers_the_owning_playbacks_end_and_replay_without_status(bridge):
+def test_native_host_delivers_the_owning_playbacks_end_and_replay_without_status(bridge, windows_sessions):
     import time
     from PySide6.QtCore import QProcess
     from PySide6.QtWidgets import QApplication
@@ -541,7 +541,8 @@ def test_native_host_delivers_the_owning_playbacks_end_and_replay_without_status
     name = bridge.server.serverName()
     bootstrap = ("from luxacris import browser_bridge as b, native_host as h; "
                  f"b.request.__defaults__=({name!r},2000); b.watch_playback.__defaults__=({name!r},); "
-                 "h.start_player=lambda *a: sys.exit(2); import sys; sys.exit(h.main())")
+                 "import os,sys; print('host pid',os.getpid(),file=sys.stderr,flush=True); "
+                 "h.start_player=lambda *a: sys.exit(2); sys.exit(h.main())")
     host = QProcess()
     host.start(sys.executable, ['-c', bootstrap, FIREFOX_ADDON_ID])
     assert host.waitForStarted(5000)
@@ -571,6 +572,8 @@ def test_native_host_delivers_the_owning_playbacks_end_and_replay_without_status
         assert opened['ok'] and opened['requestId'] == 7
         token = opened['playId']
         assert receive()['playback']['end'] == ''
+        if sys.platform == 'win32':
+            assert f'host pid {bridge.host_pid}' in bytes(host.readAllStandardError()).decode().splitlines()
         w = bridge.window
         bridge.pending_open = bridge.opening = None
         w.loaded, w.loading, w.page_stream, w.position, w.duration = True, False, 'recorded', 634.579, 635
@@ -1515,12 +1518,21 @@ def windows_sessions(monkeypatch):
 def test_browser_window_publishes_only_the_current_videos_title(bridge, windows_sessions, private):
     w = bridge.window
     w.journal.select(bridge._source_video() if private else None)
+    w.backend.event.emit({'event': 'start-file'})
     w.loaded, w.loading, w.paused = True, False, False
     bridge._event({'event': 'file-loaded'})
     session, = windows_sessions
-    bridge._event({'event': 'property-change', 'name': 'media-title', 'data': 'watch?v=aqz-KE-bpKQ'})
+    w.backend.event.emit({'event': 'property-change', 'name': 'media-title', 'data': 'watch?v=aqz-KE-bpKQ'})
+    assert w.title.text() == 'Video'
     assert bridge.state()['mediaTitle'] == ('Private video' if private else 'Video')
-    bridge._event({'event': 'property-change', 'name': 'force-media-title', 'data': 'A title about https://'})
+    w.backend.event.emit({'event': 'property-change', 'name': 'force-media-title', 'data': ''})
+    w.backend.event.emit({'event': 'property-change', 'name': 'metadata/by-key/title', 'data': 'A title about https://'})
+    assert w.title.text() == 'A title about https://'
+    assert bridge.state()['mediaTitle'] == ('Private video' if private else 'A title about https://')
+    # A multipart selection can name the current part explicitly as well as supplying global tags.
+    w.backend.event.emit({'event': 'property-change', 'name': 'force-media-title', 'data': 'A title about https://'})
+    w.backend.event.emit({'event': 'property-change', 'name': 'metadata/by-key/title', 'data': 'Collection title'})
+    assert w.title.text() == 'A title about https://'
     assert bridge.state()['mediaTitle'] == ('Private video' if private else 'A title about https://')
     w.paused = True
     bridge._event({'event': 'property-change', 'name': 'pause', 'data': True})
@@ -1533,7 +1545,7 @@ def test_browser_window_publishes_only_the_current_videos_title(bridge, windows_
     assert session.calls == (update(first, 'playing') + [('set_enabled', True)]
                              + ([] if private else update(title, 'playing')) + update(title, 'paused') + [('close',)])
     assert windows_sessions == [session]
-    bridge._event({'event': 'start-file'})
+    w.backend.event.emit({'event': 'start-file'})
     assert bridge.state()['mediaTitle'] == first
 
 
@@ -1609,11 +1621,12 @@ def test_media_session_follows_the_page_channel_and_the_detached_window(bridge, 
     bridge._event({'event': 'file-loaded'})
     assert not windows_sessions
     bridge._remove(client)
-    session, = windows_sessions
-    assert ('set_status', 'playing') in session.calls and not w.paused
+    assert not windows_sessions and not w.paused
     request = {'action': 'transport', 'video': video, 'playId': token, 'value': ['next']}
     # A claim can arrive before the new watch socket is attached.
     bridge.handle(request)
+    session, = windows_sessions
+    assert ('set_status', 'playing') in session.calls and not w.paused
     assert ('set_buttons', False, True) not in session.calls
     sent = []
     monkeypatch.setattr(bridge, '_notify_page', sent.append)
@@ -1690,3 +1703,118 @@ def test_checked_settings_disable_the_browser_window_media_session(bridge, windo
     bridge.window.loaded, bridge.window.loading = True, False
     bridge._event({'event': 'file-loaded'})
     assert not bridge.state()['mediaControls'] and not windows_sessions
+
+
+@pytest.mark.integration
+def test_split_youtube_edl_title_reaches_the_player_and_both_sessions(tmp_path, monkeypatch, windows_sessions):
+    import wave
+    from PySide6.QtCore import QSettings
+    from conftest import background_window, styled_app
+    from luxacris.app import PlayerWindow
+    from luxacris.browser_bridge import BrowserBridge
+    from test_player import make_clip, wait_until
+
+    clip, audio = tmp_path / 'video.y4m', tmp_path / 'audio.wav'
+    make_clip(clip)
+    with wave.open(str(audio), 'wb') as wav:
+        wav.setparams((1, 2, 8000, 0, 'NONE', ''))
+        wav.writeframes(bytes(16000 * 12))
+
+    def field(value):
+        return f'%{len(value.encode("utf-8"))}%{value}'
+
+    title = 'Sample title'
+    edl = ('edl://!new_stream;!no_clip;!no_chapters;' + field(clip.as_posix())
+           + ';!new_stream;!no_clip;!no_chapters;' + field(audio.as_posix())
+           + ';!global_tags,title=' + field(title))
+    video = 'aqz-KE-bpKQ'
+    url = 'https://www.youtube.com/watch?v=' + video
+    arguments = PlayerWindow.mpv_arguments
+    monkeypatch.setattr(PlayerWindow, 'mpv_arguments', lambda self: [*arguments(self), '--ao=null'])
+    app = styled_app()
+    settings = QSettings(str(tmp_path / 'browser.ini'), QSettings.Format.IniFormat)
+    settings.setValue('rescale', False)
+    w = PlayerWindow(settings=settings)
+    background_window(w)
+    bridge = w.browser_bridge = BrowserBridge(w, name=f'luxacris-title-{id(w)}')
+    backend = w.backend
+    command = backend.command
+    selected = []
+    def load_fixture(*args):
+        if args[:2] == ('loadfile', url):
+            selected.append(args[4]['ytdl-format'])
+            return command('loadfile', edl, *args[2:])
+        return command(*args)
+    monkeypatch.setattr(backend, 'command', load_fixture)
+    try:
+        wait_until(app, lambda: backend.connected)
+        bridge.handle({'action':'open', 'url':url, 'paused':True, 'history':'auto',
+                       'mode':'detached', 'muted':True})
+        claim = {'action':'transport', 'playId':bridge.play_id, 'video':video}
+        bridge.handle({**claim, 'value':[]})
+        wait_until(app, lambda: w.loaded and w.title.text() == title, timeout=20)
+        assert selected and not w.source_titles.get('force-media-title')
+        assert w.source_titles['metadata/by-key/title'] == title
+        assert ('set_title', title) in windows_sessions[-1].calls
+        bridge.handle({**claim, 'value':None})
+        assert windows_sessions[-1].calls[-1] == ('close',)
+        assert bridge.state()['mediaTitle'] == w.title.text()
+    finally:
+        w.close()
+        app.processEvents()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows native host process')
+def test_disappearing_native_host_pauses_borrowed_playback_and_a_new_watch_continues_it(bridge, windows_sessions, monkeypatch):
+    from luxacris.browser_bridge import BrowserWatch
+    from unittest.mock import Mock
+    w = bridge.window
+    w.loaded, w.loading, w.paused = True, False, False
+    token = bridge.play_id = 'a' * 32
+    bridge.page_video = bridge._source_video()
+    writes = []
+    monkeypatch.setattr(w.backend, 'set', lambda name, value: writes.append((name, value)))
+    starts = []
+    def monitor(pid, exited):
+        starts.append(pid)
+        return Mock()
+    monkeypatch.setattr(BrowserWatch, 'start', monitor)
+    def watch(pid):
+        message = {'action':'watch', 'playId':token, 'hostPid':pid}
+        socket = FakeClient((json.dumps(message) + '\n').encode())
+        bridge.clients[socket] = bytearray()
+        bridge._read(socket)
+        return socket
+    first = watch(21)
+    assert starts == [21]
+    bridge.host_gone.emit(22)
+    assert not writes
+    bridge.host_gone.emit(21)
+    assert writes == [('pause', True)] and not w.viewer_paused
+    w.paused = True  # mpv acknowledges the hold
+    watch(22)
+    assert starts == [21, 22] and writes[-1] == ('pause', False)
+    first.deleteLater = lambda: None
+    bridge._remove(first)
+    assert bridge.host_pid == 22
+    # A pause chosen by the viewer belongs to the viewer through a host replacement.
+    w.paused, w._pause_request = True, None
+    writes.clear()
+    bridge.host_exited(22)
+    watch(23)
+    assert not writes
+
+
+def test_native_track_buttons_expire_with_their_notification_socket(bridge, windows_sessions):
+    w = bridge.window
+    w.loaded, w.loading = True, False
+    bridge.page_video = bridge._source_video()
+    bridge.play_id = 'a' * 32
+    client = bridge.watcher = FakeClient(b'')
+    client.deleteLater = lambda: None
+    bridge.handle({'action':'transport', 'video':bridge.page_video, 'playId':bridge.play_id, 'value':['next']})
+    session, = windows_sessions
+    assert ('set_buttons', False, True) in session.calls
+    bridge._remove(client)
+    assert bridge.state()['mediaButtons'] == []
+    assert ('set_buttons', False, False) in session.calls

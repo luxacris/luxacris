@@ -71,7 +71,8 @@ def validate(message):
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
             raise ValueError('This playback is no longer connected.')
         if action == 'watch':
-            return {'action': action, 'playId': token}
+            pid = message.get('hostPid')
+            return {'action': action, 'playId': token, **({'hostPid': pid} if type(pid) is int and 0 < pid < 2**32 else {})}
     if action == "open":
         video = youtube_id(message.get("url"))
         paused = message.get("paused", False)

@@ -194,16 +194,15 @@ function trustedTab(sender) {
   } catch { return false; }
 }
 
-// Firefox activates a tab's controller when it hears media. The silent player can keep
-// that controller playing, but cannot activate a fresh one. Remember only this visit in memory.
-const audibleVideos=new Map();
+// Firefox reports audibility for the tab. Only the document can match it to its player.
+function tabAudibleFor(tab,video) {
+  return !!tab.audible && !!video && LuxAcris.videoId(tab.url)===video;
+}
 function mediaView(reply,tab) {
   if(reply.mediaControls) {
-    if(LuxAcris.browser==='firefox') {
-      const video=LuxAcris.videoId(tab.url);
-      if(tab.audible && video) audibleVideos.set(tab.id,video);
-      reply.tabMedia=!!video && audibleVideos.get(tab.id)===video;
-    } else reply.tabMedia=!tab.mutedInfo?.muted;
+    reply.tabMedia=!tab.mutedInfo?.muted;
+    if(LuxAcris.browser==='firefox')
+      reply.audible=tabAudibleFor(tab,reply.video);
   }
   return reply;
 }
@@ -216,6 +215,7 @@ function closeNative() {
 
 async function handle(message, sender) {
   if (!trustedTab(sender)) return {ok: false, error: "Only a YouTube tab can control the desktop player."};
+  if(message.type==='audibility') return {audible:tabAudibleFor(sender.tab,message.video)};
   const tabId = sender.tab.id;
   const stored = await chrome.storage.session.get(['ownerTab','ownerVideo','preferredMode','playId']);
   const {ownerTab = null,ownerVideo = null} = stored;
@@ -260,6 +260,12 @@ async function handle(message, sender) {
     if(message.playId!==stored.playId || message.video!==ownerVideo ||
        (message.value!==null && here!==ownerVideo && (here || message.value.length))) return {ok:false};
     return native({action:'transport',playId:stored.playId,video:ownerVideo,value:message.value});
+  }
+  if(message.type==='mediaPause') {
+    const here=LuxAcris.videoId(pageUrl(sender));
+    if(message.playId!==stored.playId || message.video!==ownerVideo || (here && here!==ownerVideo))
+      return {ok:false};
+    return native({action:'pause',video:ownerVideo,value:message.value,...revisions(message)});
   }
   if(message.type==='followNote') {
     if(message.playId!==stored.playId || message.video!==ownerVideo) return {ok:false};
@@ -326,7 +332,6 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   return true;
 });
 function tabLeft(tabId) {
-  audibleVideos.delete(tabId);
   chain = chain.then(async () => {
     const {ownerTab,ownerVideo,playId}=await chrome.storage.session.get(['ownerTab','ownerVideo','playId']);
     if(ownerTab!==tabId) return;
@@ -345,11 +350,10 @@ chrome.tabs.onUpdated?.addListener((tabId,change,tab)=>{
   // Outside the allowed hosts the browser may omit the new URL entirely.
   if(change.url || change.status==='loading') {
     if(!trustedTab({tab,frameId:0})) {tabLeft(tabId);return;}
-    if(change.status==='loading' || LuxAcris.videoId(tab.url)!==audibleVideos.get(tabId)) audibleVideos.delete(tabId);
   }
   if(change.audible && LuxAcris.browser==='firefox' && trustedTab({tab,frameId:0})) {
     const video=LuxAcris.videoId(tab.url);
-    if(video) audibleVideos.set(tabId,video);
+    if(video) chrome.tabs.sendMessage(tabId,{type:'audible',video},{frameId:0}).catch(()=>{});
   }
 });
 

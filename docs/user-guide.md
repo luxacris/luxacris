@@ -880,8 +880,9 @@ the video's subtitle languages under **Subtitles/CC**, and plays the stream's au
 Use the keyboard's media keys, the Windows media flyout or the lock screen to play
 or pause the video, including when its picture is in the page. Next and Previous
 use the connected YouTube page's controls. During a browser ad, YouTube handles
-the keys. If you browse YouTube Home or close the tab and keep the player window,
-Play and Pause still work.
+the keys. A tab that handles Play and Pause keeps doing so on YouTube Home. If
+you close the tab and keep the player window, the window handles Play and Pause.
+If the browser blocks playback for its media controls, the video returns to YouTube.
 
 The media controls show the video title, or **Video** until a title is available.
 For a private window's video the player sends only **Private video** as its title.

@@ -266,6 +266,9 @@ class EventsMixin:
                 self._cost_from(message.get("data"), asked)
             return
         if event == 'start-file':
+            self.source_titles.clear()
+            if self.youtube_source():
+                self.title.setText('Video')
             self.display.file_started()
             self._forget_video()
             # A file checked earlier this session (reopened, resumed, the playlist again) is not
@@ -383,7 +386,11 @@ class EventsMixin:
                 self.subtitles.blockSignals(False)
                 self.place_subtitles()          # text, styled and image subtitles rise differently
                 self.read_subtitle_header()
-            elif prop == "media-title" and data:
+            elif prop in ('force-media-title', 'metadata/by-key/title'):
+                self.source_titles[prop] = data
+                if self.youtube_source():
+                    self.title.setText(self.source_title())
+            elif prop == "media-title" and data and not self.youtube_source():
                 self.title.setText(data)
             elif prop == "video-params":
                 hdr = self.display.source() == "hdr"
