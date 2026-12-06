@@ -1518,19 +1518,23 @@ def test_browser_window_publishes_only_the_current_videos_title(bridge, windows_
     w.loaded, w.loading, w.paused = True, False, False
     bridge._event({'event': 'file-loaded'})
     session, = windows_sessions
-    bridge._event({'event': 'property-change', 'name': 'media-title', 'data': 'Sample title'})
-    assert bridge.state()['mediaTitle'] == ('Private video' if private else 'Sample title')
+    bridge._event({'event': 'property-change', 'name': 'media-title', 'data': 'watch?v=aqz-KE-bpKQ'})
+    assert bridge.state()['mediaTitle'] == ('Private video' if private else 'Video')
+    bridge._event({'event': 'property-change', 'name': 'force-media-title', 'data': 'A title about https://'})
+    assert bridge.state()['mediaTitle'] == ('Private video' if private else 'A title about https://')
     w.paused = True
     bridge._event({'event': 'property-change', 'name': 'pause', 'data': True})
     bridge.handle({'action': 'release', 'video': bridge._source_video()})
     bridge._event({'event': 'property-change', 'name': 'pause', 'data': True})
     first = 'Private video' if private else 'Video'
-    title = 'Private video' if private else 'Sample title'
+    title = 'Private video' if private else 'A title about https://'
     def update(name, state):
         return [('set_title', name), ('set_buttons', False, False), ('set_status', state)]
     assert session.calls == (update(first, 'playing') + [('set_enabled', True)]
                              + ([] if private else update(title, 'playing')) + update(title, 'paused') + [('close',)])
     assert windows_sessions == [session]
+    bridge._event({'event': 'start-file'})
+    assert bridge.state()['mediaTitle'] == first
 
 
 def test_media_keys_from_qt_and_windows_act_once_and_play_replays(bridge, windows_sessions, monkeypatch):
@@ -1544,12 +1548,15 @@ def test_media_keys_from_qt_and_windows_act_once_and_play_replays(bridge, window
     monkeypatch.setattr(w, 'request_pause', lambda: actions.append('pause'))
     monkeypatch.setattr(w, 'unpause', lambda: actions.append('play'))
     monkeypatch.setattr(w.backend, 'command', lambda *args: actions.append(args))
-    monkeypatch.setattr(QApplication, 'activeWindow', staticmethod(lambda: w))
     now = [5.0]
     monkeypatch.setattr(local_shell, 'clock', lambda: now[0])
     bridge._event({'event': 'file-loaded'})
     session, = windows_sessions
     event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_MediaTogglePlayPause, Qt.KeyboardModifier.NoModifier)
+    monkeypatch.setattr(QApplication, 'activeWindow', staticmethod(lambda: None))
+    assert not bridge.media_filter.eventFilter(w, event)
+    assert not actions
+    monkeypatch.setattr(QApplication, 'activeWindow', staticmethod(lambda: w))
     session.buttonPressed.emit('pause')
     assert bridge.media_filter.eventFilter(w, event)
     now[0] += 1
@@ -1565,13 +1572,13 @@ def test_only_the_connected_page_can_offer_track_buttons_or_yield_to_an_ad(bridg
     video = bridge.page_video = bridge._source_video()
     token = bridge.play_id = 'a' * 32
     w.loaded, w.loading = True, False
+    stream = bridge.watcher = io.BytesIO()
     bridge._event({'event': 'file-loaded'})
     assert windows_sessions == []
     request = {'action': 'transport', 'video': video, 'playId': token, 'value': ['previous']}
     for bad in ({'playId': 'b' * 32}, {'video': 'Ab3_dE5-gH7'}, {'value': ['seek']}, {'playId': None}):
         with pytest.raises(ValueError):
             bridge.handle({**request, **bad})
-    stream = bridge.watcher = io.BytesIO()
     try:
         assert bridge.handle(request)['ok']
         session, = windows_sessions
@@ -1590,3 +1597,96 @@ def test_only_the_connected_page_can_offer_track_buttons_or_yield_to_an_ad(bridg
         assert len(windows_sessions) == 2 and ('set_buttons', False, False) in windows_sessions[-1].calls
     finally:
         bridge.watcher = None
+
+
+def test_media_session_follows_the_page_channel_and_the_detached_window(bridge, windows_sessions, monkeypatch):
+    w = bridge.window
+    w.loaded, w.loading, w.paused = True, False, False
+    video = bridge.page_video = bridge._source_video()
+    token = bridge.play_id = 'a' * 32
+    client = bridge.watcher = FakeClient(b'')
+    client.deleteLater = lambda: None
+    bridge._event({'event': 'file-loaded'})
+    assert not windows_sessions
+    bridge._remove(client)
+    session, = windows_sessions
+    assert ('set_status', 'playing') in session.calls and not w.paused
+    request = {'action': 'transport', 'video': video, 'playId': token, 'value': ['next']}
+    # A claim can arrive before the new watch socket is attached.
+    bridge.handle(request)
+    assert ('set_buttons', False, True) not in session.calls
+    sent = []
+    monkeypatch.setattr(bridge, '_notify_page', sent.append)
+    session.buttonPressed.emit('next')
+    assert sent == []
+    bridge.watcher = client
+    bridge.handle({**request, 'value': None})
+    assert session.calls[-1] == ('close',)
+    bridge.browser_pid = 25
+    monkeypatch.setattr(w, 'isVisible', lambda: True)
+    bridge.browser_exited(25)
+    assert bridge.play_id is None and bridge.watcher is None
+    assert ('set_status', 'playing') in windows_sessions[-1].calls
+    assert not w.paused
+
+
+def test_media_session_waits_for_the_open_and_closes_on_renderer_failure(bridge, windows_sessions, tmp_path):
+    w = bridge.window
+    w.loaded, w.loading = True, False
+    bridge.pending_open = {'url': w.source}
+    bridge._event({'event': 'file-loaded'})
+    assert not windows_sessions
+    bridge.pending_open = None
+    w.source = str(tmp_path / 'Example.mkv')
+    bridge._event({'event': 'file-loaded'})
+    session, = windows_sessions
+    assert ('set_title', 'Example') in session.calls
+    w.backend.failed = True
+    bridge._error('The video renderer stopped.')
+    assert session.calls[-1] == ('close',)
+
+
+def test_media_session_removes_the_window_key_filter_on_close(bridge, windows_sessions, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    w = bridge.window
+    w.loaded, w.loading = True, False
+    bridge._event({'event': 'file-loaded'})
+    installed = bridge.media_filter
+    app = QApplication.instance()
+    removed = []
+    remove = app.removeEventFilter
+    def track(obj):
+        removed.append(obj)
+        remove(obj)
+    monkeypatch.setattr(app, 'removeEventFilter', track)
+    bridge.close()
+    assert installed in removed and bridge.media_filter is None
+
+
+def test_media_session_failure_lasts_only_for_the_windows_turn(bridge, windows_sessions, monkeypatch, caplog):
+    from luxacris import local_shell
+    w = bridge.window
+    w.loaded, w.loading = True, False
+    video = bridge.page_video = bridge._source_video()
+    bridge.watcher = FakeClient(b'')
+    token = bridge.play_id = 'a' * 32
+    request = {'action': 'transport', 'video': video, 'playId': token, 'value': []}
+    factory = local_shell.media_controls
+    def refused(hwnd):
+        raise OSError('refused')
+    monkeypatch.setattr(local_shell, 'media_controls', refused)
+    monkeypatch.setattr(w.message_banner, 'show_message', lambda *args: pytest.fail(str(args)))
+    bridge.handle(request)
+    assert 'Windows media controls unavailable' in caplog.text
+    monkeypatch.setattr(local_shell, 'media_controls', factory)
+    bridge._sync_transport()
+    assert not windows_sessions
+    assert bridge.handle({**request, 'value': None})['ok']
+    assert bridge.handle(request)['ok'] and len(windows_sessions) == 1
+
+
+def test_checked_settings_disable_the_browser_window_media_session(bridge, windows_sessions, monkeypatch, tmp_path):
+    monkeypatch.setenv('LUXACRIS_TEST_SETTINGS_DIR', str(tmp_path))
+    bridge.window.loaded, bridge.window.loading = True, False
+    bridge._event({'event': 'file-loaded'})
+    assert not bridge.state()['mediaControls'] and not windows_sessions

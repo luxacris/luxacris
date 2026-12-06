@@ -69,7 +69,6 @@ const unusedIssue={value:'Sign-in unavailable',tip:'The desktop player could not
 let browserIssue=null;
 const stillInUse={value:'Still in use',tip:'The desktop player is still using a browser sign-in. Turn the switch off again or close the desktop player.'};
 async function signinView(reply, wanted, tab) {
-  if(tab && reply.mediaControls) reply.tabSilenced=LuxAcris.browser==='chromium' && !!tab.mutedInfo?.muted;
   if (LuxAcris.privateSignInOff(tab)) return {...reply, signedIn:false, signinIssue:privateSignInIssue};
   const allowed=await cookiesAllowed();
   if(reply.signedIn) browserIssue=null;
@@ -195,6 +194,20 @@ function trustedTab(sender) {
   } catch { return false; }
 }
 
+// Firefox activates a tab's controller when it hears media. The silent player can keep
+// that controller playing, but cannot activate a fresh one. Remember only this visit in memory.
+const audibleVideos=new Map();
+function mediaView(reply,tab) {
+  if(reply.mediaControls) {
+    if(LuxAcris.browser==='firefox') {
+      const video=LuxAcris.videoId(tab.url);
+      if(tab.audible && video) audibleVideos.set(tab.id,video);
+      reply.tabMedia=!!video && audibleVideos.get(tab.id)===video;
+    } else reply.tabMedia=!tab.mutedInfo?.muted;
+  }
+  return reply;
+}
+
 function closeNative() {
   if(pending.size) return;
   const connection=port;port=null;
@@ -239,12 +252,13 @@ async function handle(message, sender) {
         chrome.tabs.sendMessage(ownerTab, {type: "released"}).catch(() => {});
       }
     }
-    return response.ok ? signinView(response,wanted,sender.tab) : response;
+    return response.ok ? signinView(mediaView(response,sender.tab),wanted,sender.tab) : response;
   }
   if (ownerTab !== tabId) return {ok: false, released: true, error: "Another tab is playing in the desktop player. Turn on the switch to play this video there."};
   if(message.type==='transport') {
+    const here=LuxAcris.videoId(pageUrl(sender));
     if(message.playId!==stored.playId || message.video!==ownerVideo ||
-       (message.value!==null && message.video!==LuxAcris.videoId(pageUrl(sender)))) return {ok:false};
+       (message.value!==null && here!==ownerVideo && (here || message.value.length))) return {ok:false};
     return native({action:'transport',playId:stored.playId,video:ownerVideo,value:message.value});
   }
   if(message.type==='followNote') {
@@ -277,7 +291,7 @@ async function handle(message, sender) {
       await native({action:'release',video:state.video});
     if (!state.ok || state.error) {await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);closeNative();return state;}
     const key=signInKey(sender.tab);
-    return signinView(state,key && !!(await chrome.storage.local.get(key))[key],sender.tab);
+    return signinView(mediaView(state,sender.tab),key && !!(await chrome.storage.local.get(key))[key],sender.tab);
   }
   if (message.type === "signin") {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
@@ -312,6 +326,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   return true;
 });
 function tabLeft(tabId) {
+  audibleVideos.delete(tabId);
   chain = chain.then(async () => {
     const {ownerTab,ownerVideo,playId}=await chrome.storage.session.get(['ownerTab','ownerVideo','playId']);
     if(ownerTab!==tabId) return;
@@ -328,7 +343,14 @@ function tabLeft(tabId) {
 chrome.tabs.onRemoved.addListener(tabLeft);
 chrome.tabs.onUpdated?.addListener((tabId,change,tab)=>{
   // Outside the allowed hosts the browser may omit the new URL entirely.
-  if((change.url || change.status==='loading') && (!trustedTab({tab,frameId:0}) || !LuxAcris.videoId(tab.url))) tabLeft(tabId);
+  if(change.url || change.status==='loading') {
+    if(!trustedTab({tab,frameId:0})) {tabLeft(tabId);return;}
+    if(change.status==='loading' || LuxAcris.videoId(tab.url)!==audibleVideos.get(tabId)) audibleVideos.delete(tabId);
+  }
+  if(change.audible && LuxAcris.browser==='firefox' && trustedTab({tab,frameId:0})) {
+    const video=LuxAcris.videoId(tab.url);
+    if(video) audibleVideos.set(tabId,video);
+  }
 });
 
 // The extension installed or updated: a cookies permission no sign-in uses is given back (a build that

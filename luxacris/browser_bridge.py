@@ -6,6 +6,7 @@ import os
 import random
 import time
 import uuid
+from pathlib import Path
 
 from PySide6.QtCore import QEventLoop, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -103,7 +104,7 @@ class BrowserBridge(QObject):
         self.track_buttons = None  # a connected tab owns the controls until it hands them over
         self.media_filter = None
         self.media_presses = {}
-        self.media_failure = ''
+        self.media_failed = False
         self._closing = False                # closing() runs: a request read meanwhile hears CLOSED from it
         self.reservation = None
         self.refusal = self._listen(name)    # why this player does not serve the browser ('' when it does)
@@ -166,12 +167,11 @@ class BrowserBridge(QObject):
         if name == 'start-file':
             self._drop_transport()
             self.transport_title = ''
-        if name == 'property-change' and event.get('name') == 'media-title':
-            title = event.get('data')
-            self.transport_title = (title[:512] if isinstance(title, str) and '://' not in title
-                                    and not self.window.journal.private_video else '')
+        if name == 'property-change' and event.get('name') == 'force-media-title':
+            # mpv's yt-dlp hook sets this file-local option only when the page supplies a title.
+            self.transport_title = self.window.journal.text(event.get('data') or '', '')
         if name in ('start-file', 'file-loaded', 'end-file') or (
-                name == 'property-change' and event.get('name') in ('media-title', 'pause', 'eof-reached')):
+                name == 'property-change' and event.get('name') in ('force-media-title', 'pause', 'eof-reached')):
             self._sync_transport()
         if event.get("event") == "file-loaded":
             self.opening = None
@@ -197,19 +197,19 @@ class BrowserBridge(QObject):
             if self.watcher and (self.last_end or self.window.display.at_end):
                 self._send_end()
 
-    @staticmethod
-    def _media_enabled():
-        # A player launched outside pytest with isolated test settings shares the user's Windows session.
-        return local_shell.SMTC_ENABLED and os.name == 'nt' and 'LUXACRIS_TEST_SETTINGS_DIR' not in os.environ
-
     def _media_title(self):
-        return self.window.journal.text(self.transport_title or 'Video', 'Private video')
+        source = self.window.source
+        title = self.transport_title or 'Video'
+        if source and not self._source_video():
+            from .local_media import stream_name
+            title = stream_name(source, self.transport_title) if source.startswith(('https://', 'http://')) else Path(source).stem
+        return self.window.journal.text(title, 'Private video')
 
     def _owns_transport(self):
         w = self.window
         return (w.loaded and not w.loading and not w._parked and not w._closing and not self._closing
                 and not w.backend.failed and not self.pending_open
-                and (not self.play_id or self.page_video != self._source_video() or self.track_buttons is not None))
+                and (not self.watcher or self.page_video != self._source_video() or self.track_buttons is not None))
 
     def _drop_transport(self):
         if self.transport is not None:
@@ -221,8 +221,9 @@ class BrowserBridge(QObject):
     def _sync_transport(self):
         if not self._owns_transport():
             self._drop_transport()
+            self.media_failed = False
             return
-        if not self._media_enabled() or self.media_failure:
+        if not local_shell.media_controls_enabled() or self.media_failed:
             return
         w = self.window
         title = self._media_title()
@@ -233,7 +234,10 @@ class BrowserBridge(QObject):
             return
         try:
             if self.transport is None:
-                self.transport = local_shell.media_controls(int(w.winId()))
+                self.transport = local_shell.open_media_controls(int(w.winId()))
+                if self.transport is None:
+                    self.media_failed = True
+                    return
                 self.transport.buttonPressed.connect(self._media_button)
             self.transport.set_title(title)
             self.transport.set_buttons(*state[2:])
@@ -245,10 +249,9 @@ class BrowserBridge(QObject):
                     self.media_filter = local_shell.MediaKeyFilter(self)
                     QApplication.instance().installEventFilter(self.media_filter)
             self.transport_state = state
-        except (OSError, ValueError):
+        except OSError as exc:
             self._drop_transport()
-            self.media_failure = 'Windows media controls are unavailable.'
-            w.message_banner.show_message(self.media_failure, 'warning')
+            local_shell.log.warning('media controls: %s', exc)
 
     def qt_media_key(self, kind, event):
         from PySide6.QtWidgets import QApplication
@@ -344,6 +347,7 @@ class BrowserBridge(QObject):
         self.clients.pop(client, None)
         if self.watcher is client:
             self.watcher = None
+            self.track_buttons = []
             self._sync_transport()
         client.deleteLater()
 
@@ -408,7 +412,8 @@ class BrowserBridge(QObject):
         w = self.window
         state = {"ok": True, "protocol": PROTOCOL, "video": self._source_video(), "loaded": w.loaded, "loading": w.loading or bool(self.pending_open),
                 "position": w.position, "duration": w.duration, "paused": w.viewer_paused,
-                "mediaControls": self._media_enabled(), "mediaTitle": self._media_title(),
+                "mediaControls": local_shell.media_controls_enabled(), "mediaTitle": self._media_title(),
+                "mediaButtons": self.track_buttons, "mediaWatching": self.watcher is not None,
                 "speed": w.speed.value(), "error": self.last_error or self.overlay.error,
                 "mode": self.overlay.mode, "overlayVisible": self.overlay.visible,
                 "picture": w.picture_state(), "pictureSummary": w.picture_summary(),
@@ -642,7 +647,7 @@ class BrowserBridge(QObject):
                 raise ValueError('This playback is no longer connected.')
             self.track_buttons = message['value']
             self._sync_transport()
-            return {'ok': not self.media_failure, 'error': self.media_failure}
+            return {'ok': True}
         elif action == 'followNote':
             if message['video'] != self.page_video or self.page_video != self._source_video():
                 raise ValueError('This playback is no longer connected.')

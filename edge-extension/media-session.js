@@ -5,39 +5,54 @@
   const session=navigator.mediaSession;
   if(!session) return;
   const register=session.setActionHandler.bind(session);
-  const site=new Map();
-  let owned=new Set(), playback=null, metadata=null, connected=false;
-  session.setActionHandler=function(action,handler) {
-    if(['play','pause','previoustrack','nexttrack'].includes(action)) site.set(action,handler);
-    if(!owned.has(action)) register(action,handler);
-  };
-  // YouTube can update either property while its video is held. Save its latest value
-  // for handback. The isolated script supplies the same title the window would publish.
+  const position=session.setPositionState.bind(session);
   const prototype=Object.getPrototypeOf(session);
   const state=Object.getOwnPropertyDescriptor(prototype,'playbackState');
   const media=Object.getOwnPropertyDescriptor(prototype,'metadata');
+  const site=new Map();
+  let desktop=null, siteState, siteMetadata, sitePosition;
+  session.setActionHandler=function(action,handler) {
+    if(!desktop) register(action,handler);
+    else if(action!=='play' && action!=='pause' && !desktop.tracks.some(track=>action===track+'track'))
+      register(action,null);  // preserve the browser's unsupported-action exception
+    site.set(action,handler);
+  };
+  session.setPositionState=function(value) {
+    if(!desktop) position(value);
+    sitePosition=value && {...value};
+  };
   Object.defineProperties(session,{
     playbackState:{configurable:true,get:()=>state.get.call(session),set:value=>{
-      if(owned.size) playback=value;
+      if(desktop) siteState=value;
       else state.set.call(session,value);
     }},
-    metadata:{configurable:true,get:()=>connected ? metadata : media.get.call(session),set:value=>{
-      if(connected) metadata=value;
+    metadata:{configurable:true,get:()=>desktop ? siteMetadata : media.get.call(session),set:value=>{
+      if(desktop) siteMetadata=value;
       else media.set.call(session,value);
     }}
   });
   document.addEventListener('luxacris-media-owner',event=>{
-    const settings=event.detail ? JSON.parse(event.detail) : null;
-    const actions=new Set(settings?.playback ? ['play','pause',...settings.tracks.map(track=>track+'track')] : []);
-    if(!owned.size && actions.size) playback=session.playbackState;
-    for(const action of owned) if(!actions.has(action)) register(action,site.get(action) || null);
-    if(settings && !connected) metadata=session.metadata;
-    if(!settings && connected) {
-      media.set.call(session,metadata);
-      metadata=null;
+    const next=event.detail ? JSON.parse(event.detail) : null;
+    if(next) {
+      if(!desktop) {
+        siteState=session.playbackState;
+        siteMetadata=session.metadata;
+        for(const action of site.keys()) register(action,null);
+      } else {
+        for(const track of desktop.tracks) if(!next.tracks.includes(track)) register(track+'track',null);
+      }
+      if(next.title!==desktop?.title) media.set.call(session,new MediaMetadata({title:next.title}));
+      state.set.call(session,next.playback);
+      const duration=next.duration>0 ? next.duration : Infinity;
+      position({duration,playbackRate:next.speed,position:Math.min(duration,Math.max(0,next.position))});
+    } else if(desktop) {
+      for(const action of ['play','pause',...desktop.tracks.map(track=>track+'track')]) register(action,null);
+      for(const [action,handler] of site) register(action,handler);
+      media.set.call(session,siteMetadata);
+      state.set.call(session,siteState);
+      position(sitePosition);
+      siteMetadata=null;
     }
-    connected=!!settings;
-    if(actions.size || owned.size) state.set.call(session,actions.size ? settings.playback : playback);
-    owned=actions;
+    desktop=next;
   });
 })();

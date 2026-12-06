@@ -7001,6 +7001,9 @@ test('a media track button uses the current YouTube control in either location a
     await p.tick();
     assert.deepEqual(Array.from(requests().at(-1).value),[]);
     buttons.next.removeAttribute('aria-disabled');
+    buttons.next.style.visibility='hidden';
+    await p.tick();assert.deepEqual(Array.from(requests().at(-1).value),[]);
+    buttons.next.style.visibility='';
     buttons.next.hidden=true;
     buttons.next.setAttribute('href',new URL(URL_B).pathname+new URL(URL_B).search);
     await p.tick();
@@ -7021,11 +7024,16 @@ test('media ownership follows the connected visit and survives closing a detache
     b.setResponse({ok:true,mediaControls:true,video,playId,mode:'detached'});
     const opened=await b.send({type:'connect',url:URL_A},1,URL_A,0,{incognito:true,mutedInfo:{muted:true}});
     assert.equal('privateMedia' in opened,false);
-    assert.equal(opened.tabSilenced,!firefox);
+    assert.equal(opened.tabMedia,false);
+    const tab={url:URL_A,mutedInfo:{muted:false}};
+    assert.equal((await b.send({type:'status'},1,URL_A,0,tab)).tabMedia,!firefox);
+    b.tabUpdated(1,{audible:true},{...tab,id:1});
+    assert.equal((await b.send({type:'status'},1,URL_A,0,tab)).tabMedia,true);
     const claim={type:'transport',value:['next'],video,playId};
     for(const [msg,id] of [[{...claim,playId:'b'.repeat(32)},1],[claim,2]])
       assert.equal((await b.send(msg,id)).ok,false);
     assert.equal(b.messages.some(m=>m.action==='transport'),false);
+    assert.equal((await b.send(claim,1,URL_B)).ok,false);
     await b.send(claim);
     assert.deepEqual(Array.from(b.messages.at(-1).value),['next']);
     b.tabRemoved(1);
@@ -7034,20 +7042,26 @@ test('media ownership follows the connected visit and survives closing a detache
     assert.equal(b.storage.ownerTab,undefined);
     b.setResponse({ok:true,mediaControls:true,video,playId,mode:'attached'});
     await b.send({type:'connect',url:URL_A},1,URL_A,0,{incognito:false});
-    b.tabUpdated(1,{url:'https://www.youtube.com/'},{id:1,url:'https://www.youtube.com/'});
+    b.tabUpdated(1,{status:'loading'},{id:1});
     await b.send({type:'session'});
     assert.equal(b.messages.at(-1).action,'release');
   }
 });
 
 test('the tab forwards media actions and restores the latest site settings on handback',async t=>{
-  for(const privateMedia of [false,true]) await t.test(privateMedia?'private':'regular',async t=>{
+  for(const handback of ['release','pagehide','ad','successor']) await t.test(handback,async t=>{
+    const privateMedia=handback==='pagehide';
     const actions=new Map(), sitePlay=()=>{}, newPause=()=>{}, siteNext=()=>{},clicked=[];
     let rep,revoked=false;
     let userState='none',metadata={title:'Site title',artist:'Channel',artwork:[{src:'cover'}]},main;
     const originalMetadata=metadata;
+    let position;const seeks=['seekto','seekbackward','seekforward'];const siteSeek=()=>{};
     const nativeSession={
-      setActionHandler(action,handler){actions.set(action,handler);},
+      setActionHandler(action,handler){
+        if(action==='unsupported') throw TypeError('unsupported action');
+        actions.set(action,handler);
+      },
+      setPositionState(value){position=value;},
       get playbackState(){return userState;},set playbackState(value){userState=value;},
       get metadata(){return metadata;},set metadata(value){metadata=value;}
     };
@@ -7064,6 +7078,8 @@ test('the tab forwards media actions and restores the latest site settings on ha
       Object.defineProperty(w.navigator,'mediaSession',{value:main,configurable:true});
       w.MediaMetadata=class {constructor(values){Object.assign(this,values);}};
       w.eval(read('media-session.js'));
+      for(const name of seeks) main.setActionHandler(name,siteSeek);
+      main.setPositionState({duration:600,position:30});main.playbackState='playing';
       main.setActionHandler('play',sitePlay);
       main.setActionHandler('nexttrack',siteNext);
       Object.defineProperty(w.navigator,'mediaSession',{value:Object.create(nativeSession)});
@@ -7073,7 +7089,7 @@ test('the tab forwards media actions and restores the latest site settings on ha
     const button=p.w.document.createElement('button');button.className='ytp-next-button';
     button.getClientRects=()=>[{}];button.onclick=()=>clicked.push('next');
     p.w.document.querySelector('#movie_player').append(button);
-    const host={ok:true,mediaControls:true,mediaTitle:privateMedia?'Private video':'Public title',loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:false};
+    const host={ok:true,mediaControls:true,tabMedia:true,position:42,duration:privateMedia?0:200,speed:1.5,mediaTitle:privateMedia?'Private video':'Public title',loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:false};
     p.setHook(msg=>({...host}));p.el('connect').click();await settle();
     assert.equal(userState,'playing');
     assert.equal(p.calls.filter(m=>m.type==='transport').at(-1).value,null);
@@ -7084,10 +7100,15 @@ test('the tab forwards media actions and restores the latest site settings on ha
       main.metadata.title='Changed site title';
       assert.equal(metadata.title,'Private video');
     }
+    assert.deepEqual({...position},{duration:privateMedia?Infinity:200,position:42,playbackRate:1.5});
+    for(const name of seeks) {assert.equal(actions.get(name),null);main.setActionHandler(name,siteSeek);assert.equal(actions.get(name),null);}
+    assert.throws(()=>main.setActionHandler('unsupported',siteSeek),/unsupported action/);
+    main.setPositionState({duration:800,position:80});assert.equal(position.duration,privateMedia?Infinity:200);
     const latest={title:'Next title',artist:'Next channel',artwork:[{src:'next cover'}]};
     main.metadata=latest;
     assert.equal(metadata.title,host.mediaTitle);
-    main.playbackState='paused';main.setActionHandler('pause',newPause);
+    if(privateMedia) main.playbackState='paused';
+    main.setActionHandler('pause',newPause);
     assert.equal(userState,'playing');
     actions.get('pause')();await settle();assert.equal(userState,'paused');assert.equal(rep.paused,true);
     actions.get('play')();await settle();
@@ -7096,31 +7117,118 @@ test('the tab forwards media actions and restores the latest site settings on ha
     actions.get('nexttrack')();
     button.disabled=true;actions.get('nexttrack')();
     assert.deepEqual(clicked,['next']);
-    p.el('back').click();await settle();
+    await p.tick();assert.equal(actions.get('nexttrack'),null);
+    if(handback==='pagehide') p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide'));
+    else if(handback==='release') p.el('back').click();
+    else {
+      p.deliver({type:'playback',playId:host.playId,video:host.video,end:'finished',position:host.duration});
+      if(handback==='ad') p.w.document.querySelector('#movie_player').classList.add('ad-showing');
+      else p.w.history.pushState({},'',URL_B);
+      await p.tick();
+    }
+    await settle();
     assert.equal(actions.get('play'),sitePlay);assert.equal(actions.get('pause'),newPause);
     assert.equal(actions.get('nexttrack'),siteNext);
-    assert.equal(metadata,latest);assert.equal(userState,'paused');assert.ok(revoked);assert.ok(rep.paused);
+    assert.equal(metadata,latest);assert.equal(userState,privateMedia?'paused':'playing');
+    assert.deepEqual({...position},{duration:800,position:80});
+    for(const name of seeks) assert.equal(actions.get(name),siteSeek);
+    assert.ok(revoked);assert.ok(rep.paused);
   });
 });
-test('a refused browser media session uses the window only if the page has no session to leave behind',async t=>{
-  for(const played of [false,true]) await t.test(played?'held page':'new page',async t=>{
+test('an ineligible tab or a blocked silent element leaves desktop playback and keys in the window',async t=>{
+  for(const tabMedia of [false,true]) await t.test(tabMedia?'blocked playback':'ineligible tab',async t=>{
+    let attempts=0;
     const p=page(URL_A,{before(w){
       Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
-      w.MediaMetadata=class {};
       w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>{};
-      w.Audio=class {async play(){throw Error('blocked');}removeAttribute(){}load(){}};
+      w.Audio=class {async play(){attempts++;throw Error('blocked');}removeAttribute(){}load(){}};
     }});
     t.after(()=>p.w.close());await settle();
-    Object.defineProperty(p.video,'played',{value:{length:Number(played)}});
-    const host={ok:true,mediaControls:true,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:true};
+    Object.defineProperty(p.video,'played',{value:{length:1}});
+    const host={ok:true,mediaControls:true,tabMedia,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:true};
     p.setHook(()=>({...host}));p.el('connect').click();await settle();
-    const claims=p.calls.filter(m=>m.type==='transport' && m.value!==null);
-    if(played) {
-      assert.equal(claims.length,0);assert.ok(p.calls.some(m=>m.type==='disconnect'));
-      assert.match(p.el('note').textContent,/browser blocked media controls/);
-    } else {
-      assert.equal(claims.length,1);assert.deepEqual(Array.from(claims[0].value),[]);
-      assert.equal(p.calls.some(m=>m.type==='disconnect'),false);
-    }
+    assert.equal(attempts,Number(tabMedia));
+    assert.deepEqual(Array.from(p.calls.filter(m=>m.type==='transport').at(-1).value),[]);
+    assert.equal(p.calls.some(m=>m.type==='disconnect'),false);
   });
+});
+
+test('the connected tab follows from a video through YouTube Home to the next selection',async t=>{
+  for(const mode of ['attached','detached']) await t.test(mode,async t=>{
+    const b=background(),first='aqz-KE-bpKQ',second='Ab3_dE5-gH7';
+    const host={ok:true,loaded:true,video:first,playId:'a'.repeat(32),mode,mediaControls:true};
+    b.setResponse(host);
+    let now=10000;
+    const p=page(URL_A,{before:w=>{
+      w.Date.now=()=>now;
+      Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
+      w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>{};
+      w.Audio=class {async play(){this.paused=false;}pause(){this.paused=true;}removeAttribute(){}load(){}};
+    }});
+    t.after(()=>p.w.close());
+    p.setHook(msg=>b.send(msg,1,p.w.location.href,0,{url:p.w.location.href}));
+    async function navigate(url) {
+      p.w.history.pushState({},'',url);b.tabUpdated(1,{url},{id:1,url});
+      now+=1200;await p.tick();await settle();await settle();
+    }
+    await settle();p.el('connect').click();await settle();await settle();
+    assert.equal(b.storage.ownerTab,1);
+    // The browser held the previous session. Home must explicitly return it to the window.
+    assert.equal(b.messages.filter(m=>m.action==='transport').at(-1).value,null);
+    await navigate('https://www.youtube.com/');
+    assert.equal(b.storage.ownerTab,1);assert.equal(b.messages.some(m=>m.action==='release'),false);
+    assert.deepEqual(Array.from(b.messages.filter(m=>m.action==='transport').at(-1).value),[]);
+    b.setResponse({...host,video:second,playId:'b'.repeat(32)});
+    await navigate(URL_B);
+    assert.deepEqual(b.messages.filter(m=>m.action==='open').map(m=>m.url),[URL_A,URL_B]);
+    assert.equal(b.storage.ownerVideo,second);
+  });
+});
+
+
+test('a resumed browser session that loses audio focus hands the playing video to the window',async t=>{
+  let audio, revoked=0;
+  const p=page(URL_A,{before(w){
+    Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
+    w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>revoked++;
+    w.Audio=class {
+      constructor(){audio=this;this.paused=true;this.started=false;}
+      async play(){if(this.started) throw Error('blocked');this.started=true;this.paused=false;}
+      pause(){this.paused=true;}removeAttribute(){}load(){this.paused=true;}
+    };
+  }});
+  t.after(()=>p.w.close());await settle();
+  const host={ok:true,mediaControls:true,tabMedia:true,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:true};
+  p.setHook(msg=>{
+    if(msg.type==='pause') host.paused=msg.value;
+    return {...host};
+  });
+  p.el('connect').click();await settle();
+  assert.ok(audio.started && audio.paused);
+  assert.equal(p.calls.filter(m=>m.type==='transport').at(-1).value,null);
+  p.w.document.querySelector('.ytp-play-button').click();await settle();
+  assert.equal(host.paused,false);
+  assert.deepEqual(Array.from(p.calls.filter(m=>m.type==='transport').at(-1).value),[]);
+  assert.equal(revoked,1);assert.equal(p.calls.some(m=>m.type==='disconnect'),false);
+});
+
+test('the tab reacquires its session only after the desktop watcher reconnects',async t=>{
+  let now=10000, created=0;
+  const p=page(URL_A,{before(w){
+    w.Date.now=()=>now;
+    Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
+    w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>{};
+    w.Audio=class {constructor(){created++;}async play(){this.paused=false;}pause(){}removeAttribute(){}load(){}};
+  }});
+  t.after(()=>p.w.close());await settle();
+  const host={ok:true,mediaControls:true,tabMedia:true,mediaWatching:false,mediaButtons:[],loaded:true,
+    video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:false};
+  p.setHook(m=>{if(m.type==='transport') host.mediaButtons=m.value;return {...host};});
+  const poll=async()=>{now+=1500;await p.tick();await settle();};
+  p.el('connect').click();await settle();
+  assert.equal(created,0);
+  host.mediaWatching=true;await poll();assert.equal(created,1);assert.equal(host.mediaButtons,null);
+  // A new native watcher may already be connected when the next status reaches the page.
+  host.mediaButtons=[];await poll();assert.equal(host.mediaButtons,null);
+  assert.equal(created,1);
 });

@@ -877,13 +877,15 @@ the video's subtitle languages under **Subtitles/CC**, and plays the stream's au
 
 ## The browser player window
 
-Use the keyboard’s media keys, the Windows media flyout or the lock screen to play
+Use the keyboard's media keys, the Windows media flyout or the lock screen to play
 or pause the video, including when its picture is in the page. Next and Previous
-use the connected YouTube page’s controls. During a browser ad, YouTube handles
-the keys. If you close the tab and keep the player window, Play and Pause still work.
+use the connected YouTube page's controls. During a browser ad, YouTube handles
+the keys. If you browse YouTube Home or close the tab and keep the player window,
+Play and Pause still work.
 
-The media controls show the video title when available. A private window supplies
-only “Private video”. The player sends no channel name or video artwork.
+The media controls show the video title, or **Video** until a title is available.
+For a private window's video the player sends only **Private video** as its title.
+The player sends no channel name or video artwork.
 
 - **Opening.** Paste a video URL (Ctrl+L), open a local file (Ctrl+O), or drop
   either on the window.
@@ -1274,8 +1276,8 @@ messages on the picture. These keys cannot be changed here.
 |---|---|
 | **Playback** | |
 | Space, K | Play / pause |
-| Media Play / Pause | Play or pause the video |
-| Media Next / Previous | Use Next or Previous when available on the connected YouTube page |
+| Media keys | Play, pause, play/pause (fixed) |
+| Previous track key / Next track key | Use Previous or Next when available on the connected YouTube page |
 | Left / Right | Back / forward 5 s |
 | J / L | Back / forward 10 s |
 | Ctrl+Left / Ctrl+Right | Back / forward 1 min |

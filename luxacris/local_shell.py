@@ -60,6 +60,18 @@ def duplicate_media_key(pressed, kind, source):
     return False
 
 
+def media_controls_enabled():
+    return SMTC_ENABLED and os.name == 'nt' and 'LUXACRIS_TEST_SETTINGS_DIR' not in os.environ
+
+
+def open_media_controls(hwnd):
+    try:
+        return media_controls(hwnd)
+    except (OSError, ValueError) as exc:
+        log.warning('Windows media controls unavailable: %s', exc)
+        return None
+
+
 def media_controls(hwnd):
     """The window's win_smtc.MediaControls (tests replace this factory)."""
     from .win_smtc import MediaControls
@@ -165,12 +177,10 @@ class ShellFeature(Feature):
         """The session for the viewer's open video, created on its first load."""
         if not self.window.opened:
             return None
-        if self.controls is None and SMTC_ENABLED and not self.smtc_failed and os.name == 'nt':
-            try:
-                self.controls = media_controls(int(self.window.winId()))
-            except (OSError, ValueError) as exc:
+        if self.controls is None and media_controls_enabled() and not self.smtc_failed:
+            self.controls = open_media_controls(int(self.window.winId()))
+            if self.controls is None:
                 self.smtc_failed = True
-                log.warning('Windows media controls unavailable: %s', exc)
                 return None
             self.controls.buttonPressed.connect(self.button)
             if self.key_filter is None:

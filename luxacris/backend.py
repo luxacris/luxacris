@@ -78,7 +78,7 @@ RESAMPLER = ("--audio-swresample-o=filter_size=512,kaiser_beta=14", "--audio-res
 
 
 # Properties every player observes; start(observe=...) adds app-specific ones.
-OBSERVED = ("video-sync", "time-pos", "duration", "pause", "sid", "media-title", "video-params",
+OBSERVED = ("video-sync", "time-pos", "duration", "pause", "sid", "media-title", "force-media-title", "video-params",
             "hwdec-current", "paused-for-cache", "eof-reached", "container-fps",
             # Bitrate signals for Auto debanding and artifact removal:
             # mpv's measured video bitrate and the file size.

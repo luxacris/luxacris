@@ -166,7 +166,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     return pageView().phase==='loaded' && !siteAd() && !nextPage();
   }
   const mediaSession=navigator.mediaSession;
-  let representative=null, pageSession='', pageTitle='', lastTransport='';
+  let representative=null, pageSession='', lastTransport='';
   const playPause={
     play:()=>{if(desktopTransport()) control('pause',false);},
     pause:()=>{if(desktopTransport()) control('pause',true);}
@@ -175,12 +175,13 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   // declares itself playing. Represent the desktop stream in the tab's one session.
   // Eight seconds of 8 kHz 16-bit mono digital silence qualifies as media playback.
   function browserTransport(wanted,paused) {
-    if(!wanted) {
-      if(representative) {
+    if(!wanted || representative?.refused) {
+      if(representative?.url) {
         const {audio,url}=representative;
-        representative=null;
         audio.removeAttribute('src');audio.load();URL.revokeObjectURL(url);
+        representative.url=null;
       }
+      if(!wanted) representative=null;
       return false;
     }
     if(!representative) {
@@ -191,32 +192,25 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
       representative={audio,url,starting:false,started:false,refused:false};
     }
     const r=representative;
-    if(!r.starting && !r.refused && (!r.started || !paused && r.audio.paused)) {
+    if(!r.starting && (!r.started || !paused && r.audio.paused)) {
       r.starting=true;
       r.audio.play().then(()=>{r.started=true;},()=>{r.refused=true;}).finally(()=>{
         if(representative===r) {r.starting=false;syncTransport();}
       });
     } else if(r.started && paused && !r.starting && !r.audio.paused) r.audio.pause();
-    return !r.refused;
+    return r.started && !r.refused;
   }
   function syncTransport() {
     const current=desktopTransport() && state?.mediaControls && state.playId;
     const tracks=current ? ['previous','next'].filter(trackButton) : [];
     const paused=state?.paused || !!state?.end;
-    const browser=browserTransport(current && mediaSession && !state.tabSilenced,paused);
-    const video=mainVideo();
-    if(representative?.refused && (representative.started || video && !video.ended && (video.played.length || !video.paused))) {
-      // The site's existing session would remain in Windows beside a native one.
-      disconnect('The browser blocked media controls. Playback returned to YouTube.');
-      return;
-    }
-    const connected=active && state?.mediaControls && mediaSession;
-    const description=connected ? JSON.stringify({
-      tracks:browser ? tracks : [], playback:browser ? (paused ? 'paused' : 'playing') : null
+    const browser=browserTransport(current && state.mediaWatching!==false && mediaSession && state.tabMedia,paused);
+    const description=browser ? JSON.stringify({
+      tracks, playback:paused ? 'paused' : 'playing', title:state.mediaTitle || 'Video',
+      duration:state.duration, speed:state.speed || 1, position:state.position || 0
     }) : '';
     if(description!==pageSession) {
-      // Only the isolated script sends playback commands. The page-world listener
-      // remembers YouTube's registrations and restores them as ownership changes.
+      // The page world swaps the complete site session. Only isolated handlers issue commands.
       document.dispatchEvent(new CustomEvent('luxacris-media-owner',{detail:description}));
       if(browser) {
         for(const [name,handler] of Object.entries(playPause)) mediaSession.setActionHandler(name,handler);
@@ -226,13 +220,10 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
       }
       pageSession=description;
     }
-    // The window's journal already chose the publishable title. No private-window
-    // flag, channel, image or address crosses into the page.
-    const title=connected ? (current && state.mediaTitle || 'Video') : '';
-    if(title && title!==pageTitle) mediaSession.metadata=new MediaMetadata({title});
-    pageTitle=title;
     if(!active || !state?.mediaControls || !state.playId) {lastTransport='';return;}
-    const value=current && !browser ? tracks : null;
+    if(representative?.starting && !representative.started) return;
+    const windowOwns=current ? !browser : !LuxAcris.videoId(location.href);
+    const value=windowOwns ? tracks : null;
     const key=JSON.stringify([state.playId,value]);
     if(key===lastTransport) return;
     lastTransport=key;
@@ -614,6 +605,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     if(controls!==controlRevision) return;
     if (!response?.ok || response.error) {
       active = false;
+      syncTransport();
       ++revision;
       ui.close();
       release(!response?.released,response?.ok && response.video===state?.video ? response : state,
@@ -622,6 +614,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     }
     state = response;
     ui.received(response);
+    // A replacement native port has its own watcher. Reassert the page's claim if it expired.
+    if('mediaButtons' in state && JSON.stringify([state.playId,state.mediaButtons])!==lastTransport) lastTransport='';
     confirmLoad(response);
     // The player restarted its renderer (a display-driver reset or an mpv crash): say so once.
     const notice = state.notice && state.notice.id !== lastNotice ? state.notice.text : undefined;
@@ -816,6 +810,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
   let timer=setInterval(tick,200);
   window.addEventListener("pagehide", () => {
     syncOverlay(true);
+    if(active && state?.mediaControls && state.playId)
+      send({type:'transport',playId:state.playId,video:state.video,value:[]});
     suspended=true;++revision;active=false;busy=false;switching=false;pendingReturn=null;noteOwner=null;
     clearInterval(timer);observer.disconnect();release();render();
   });
