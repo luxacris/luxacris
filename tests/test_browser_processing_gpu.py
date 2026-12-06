@@ -462,6 +462,21 @@ DENOISE_PLANES = """(async () => {
 })()"""
 
 
+def test_restore_runs_on_a_4k_video_on_this_gpu(browser, clips):
+    """Restore is not held to 1080p: on a 3840x2160 video it runs, timed by the gate at that size."""
+    uhd = clips[0] / 'banded-2160.mp4'
+    if not uhd.exists():
+        hb.encode(clips[0] / 'banded.y4m', uhd, '-vf', 'scale=3840:2160', '-crf', '18', '-preset', 'veryfast',
+                  '-g', '30', '-r', '30')
+    with open_page(browser, {'on': True, 'restore': 'detail'}, src='/media/banded-2160.mp4') as page:
+        r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 5, timeout=60)
+        assert (r['video']['width'], r['video']['height']) == (3840, 2160)
+        assert r['video']['stages'] == {'restore': 'On'}
+        assert r['video']['running'] == ['restore']
+        gates = page.evaluate('store.gates')
+        assert [g['ms'] > 0 for k, g in gates.items() if k.endswith('|3840x2160|restore:detail')] == [True], gates
+
+
 def _denoise_planes(folder):
     """A noisy 8-bit 4:2:0 frame (a ramp with steps, camera-like noise of 4 codes on luma and 2 on chroma) and the
     same frame clean, as the raw planes DENOISE_PLANES reads."""

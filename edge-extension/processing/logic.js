@@ -37,7 +37,7 @@ globalThis.LuxAcrisLogic = (() => {
     'device-lost': 'Off · the GPU stopped; reload the page to try again',
     'video-fullscreen': 'Off · the site shows the video alone in full screen',
     anamorphic: "Off · this video's pixels are not square",
-    'too-large': 'Off · above 1080p in the browser',
+    'too-large': 'Off · this video is too large for Restore on this GPU',
     'too-small': 'Off · picture too small',
     'not-translated': 'Off · not available in the browser in this version',
     'double-too-large': 'Off · this video is too large for Double on this GPU',

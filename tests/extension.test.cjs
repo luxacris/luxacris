@@ -5070,8 +5070,8 @@ test('a stage too slow for the frame interval turns off with its measured time',
 
 // processing/restore.js is generated (luxacris/web_restore.py): the player's passes translated, or, when a
 // pass cannot be translated, no passes and the reason (UNTRANSLATED), so Restore stays off and says so.
-function restoreScript(text = read('processing/restore.js')) {
-  const context = vm.createContext({});
+function restoreScript(text = read('processing/restore.js'), globals = {}) {
+  const context = vm.createContext(globals);
   vm.runInContext(text, context);
   return context.LuxAcrisRestore;
 }
@@ -5082,11 +5082,34 @@ test('Restore refuses an unknown preset before it prepares any GPU work', async 
     await assert.rejects(R.create({}, [], preset, 8), {reason: 'unsupported'});
 });
 
-test('the browser Restore runs up to 1080p, and a failed translation keeps it off with its reason', async () => {
+test('the browser Restore runs at every size whose feature maps fit the device, and a failed translation keeps it off with its reason', async () => {
   const R = restoreScript();
-  assert.equal(R.available(null, {width: 1920, height: 1080}), null);
-  assert.equal(R.available(null, {width: 1080, height: 1920}), null);
-  assert.equal(R.available(null, {width: 2560, height: 1440}), 'too-large');
+  // WebGPU's smallest storage binding (128 MiB, the limit when no device is given) holds 1440p and 4K either way round.
+  for (const [width, height] of [[1920, 1080], [2560, 1440], [3840, 2160], [2160, 3840]])
+    assert.equal(R.available(null, {width, height}), null, `${width}x${height}`);
+  assert.equal(R.available(null, {width: 7680, height: 4320}), 'too-large');
+  // The check weighs the feature maps create() makes: a device whose binding limit is their size runs
+  // Restore, one byte less keeps it off. Odd sides, whose half planes round up.
+  const made = [];
+  const device = {createBindGroupLayout: d => d, createPipelineLayout: d => d, createShaderModule: d => d,
+    createComputePipelineAsync: async d => d, createBuffer: d => { made.push(d); return {...d, destroy() {}}; },
+    queue: {writeBuffer() {}}};
+  const w = 5793, h = 3259;
+  const sized = restoreScript(undefined, {GPUShaderStage: {COMPUTE: 4}, GPUBufferUsage: {STORAGE: 128, UNIFORM: 64, COPY_DST: 8}});
+  (await sized.create(device, [{index: 0, width: w, height: h, components: 1},
+    {index: 1, width: Math.ceil(w / 2), height: Math.ceil(h / 2), components: 2}], 'detail', 8)).destroy();
+  const maps = made.filter(b => b.usage === 128).map(b => b.size);
+  // Each map holds the larger net's cells times its channels in 16-bit floats (the nets as generated).
+  const nets = JSON.parse(/const NETS = (\{.*?\}),/.exec(read('processing/restore.js'))[1]);
+  const side = {Y: [w, h], C: [Math.ceil(w / 2), Math.ceil(h / 2)]};
+  const bytes = Math.max(...Object.entries(nets).map(([plane, [r, c]]) =>
+    Math.ceil(side[plane][0] / r) * Math.ceil(side[plane][1] / r) * c * 2));
+  assert.deepEqual(maps, [bytes, bytes]);
+  const gpu = limit => ({device: {limits: {maxStorageBufferBindingSize: limit}}});
+  assert.equal(R.available(gpu(maps[0]), {width: w, height: h}), null);
+  assert.equal(R.available(gpu(maps[0] - 1), {width: w, height: h}), 'too-large');
+  assert.equal(processingLogic().verdictText({state: 'off', reason: 'too-large'}),
+    'Off · this video is too large for Restore on this GPU');
   assert.deepEqual([...R.presets], ['detail', 'compressed']);
   const text = read('processing/restore.js');
   assert.match(text, /UNTRANSLATED = null;/);
