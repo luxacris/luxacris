@@ -714,7 +714,7 @@ def test_upgrading_keeps_the_working_picture_under_each_original_preset(tmp_path
     shared.sync()
     local = settings_check.open_store(app_ids.LOCAL_SCOPE)
     browser = settings_check.open_store(app_ids.BROWSER_SCOPE)
-    for store, pid, gate, shrink in ((local, 'a', 2.0, False), (browser, 'a' if same else 'b', 3.0, True)):
+    for store, pid, gate, shrink in ((local, 'a', 2.0, False), (browser, 'a' if same else 'b', 1.8 if same else 3.0, True)):
         store.setValue('presets/chosen', pid)
         store.setValue('sharpen', True)
         store.setValue('rescalePolicy', json.dumps({'bands': config.rescale_data(config.rescale_policy(
@@ -733,7 +733,7 @@ def test_upgrading_keeps_the_working_picture_under_each_original_preset(tmp_path
     browser.sync()
     window = windows()
     assert window.presets.chosen == 'a' and not window.denoise.isChecked()
-    assert window.rescale_policy.double_above == (3.0 if same else 2.0)
+    assert window.rescale_policy.double_above == 2.0
     assert window.rescale_policy.bands[0].chain == ()
     assert window.deband.isChecked() != same
     assert window.sharpen.isChecked()
@@ -751,7 +751,7 @@ def test_upgrading_keeps_the_working_picture_under_each_original_preset(tmp_path
 
 
 def test_a_new_source_reads_changes_to_the_same_or_a_different_preset(windows, monkeypatch, media):
-    from luxacris import local_film
+    from luxacris import config, local_film
     from test_local_player import Fake, load
     youtube, local = windows(), windows(True)
     youtube.source = 'https://youtu.be/aqz-KE-bpKQ'
@@ -769,7 +769,8 @@ def test_a_new_source_reads_changes_to_the_same_or_a_different_preset(windows, m
     one = media[1]['Ep 1.mkv']
     youtube.set_picture({'rescaleDoubleFrom': 3.0})
     youtube.set_display_setup(tone_curve='spline')
-    local.library.record(one, 0.0, 1000.0, extras={'picture': {'pipeline': {'shrink': 'plain'}}})
+    stored = config.rescale_data(config.RescalePolicy(config.rescale_bands(3.0, downscale=False)))
+    local.library.record(one, 0.0, 1000.0, extras={'picture': {'pipeline': {'bands': stored['bands']}}})
     load(local, fake, one)
     assert local.rescale_policy.double_above == 3.0 and local.rescale_policy.bands[0].chain == ()
     assert local.display_setup().tone_curve == 'spline'
@@ -813,6 +814,57 @@ def test_each_rescale_control_keeps_the_edits_of_the_other_window(windows, monke
     other.set_picture({'rescaleDoubleFrom': None, 'rescaleEnlarge': 'plain'})
     first.set_picture({'rescaleShrink': 'downscale'})
     assert rescale_pipeline.fields(windows().rescale_policy)[:3] == (float('inf'), 'downscale', 'plain')
+
+
+
+@pytest.mark.parametrize('youtube_bands', [False, True])
+def test_import_of_a_selected_presets_return_to_the_shipped_pipeline(windows, youtube_bands):
+    from luxacris import app_ids, config, presets as ps
+    before = config.rescale_data(config.RescalePolicy(config.rescale_bands(2.0), chroma='bilinear'))
+    shared = settings_check.open_store(app_ids.PRESETS_SCOPE)
+    shared.setValue('library', ps.dump_library(ps.Library(presets=(ps.Preset('a', 'Film', {'pipeline': before}),))))
+    shared.sync()
+    local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    local.setValue('presets/chosen', 'a')    # the shipped pipeline has no overrides in 1.0.1
+    local.sync()
+    if youtube_bands:
+        browser = settings_check.open_store(app_ids.BROWSER_SCOPE)
+        browser.setValue('presets/chosen', 'a')
+        policy = config.RescalePolicy(config.rescale_bands(3.0, downscale=False))
+        browser.setValue('rescalePolicy', json.dumps(config.rescale_overrides(policy)))
+        browser.sync()
+    window = windows()
+    assert window.rescale_policy.chroma == 'chroma'
+    assert window.rescale_policy.double_above == (3.0 if youtube_bands else 1.6)
+    assert window.rescale_policy.bands[0].chain == (() if youtube_bands else ('downscale',))
+
+
+def test_a_named_presets_shrink_edit_and_back_to_preset(windows):
+    youtube = windows()
+    youtube.set_picture({'rescaleDoubleFrom': 2.0})
+    youtube.presets.command({'op': 'save'})
+    youtube.presets.command({'op': 'new'})
+    named = youtube.presets.effect
+    youtube.set_picture({'rescaleShrink': 'plain'})
+    local = windows(True)
+    assert local.presets.effect == named and local.rescale_policy.bands[0].chain == ()
+    local.presets.command({'op': 'choose', 'id': 'defaults'})
+    assert local.rescale_policy.bands[0].chain == ('downscale',)
+    local.presets.command({'op': 'choose', 'id': named})
+    local.presets.command({'op': 'back'})
+    assert windows().rescale_policy.bands[0].chain == ('downscale',)
+
+
+def test_next_source_reads_the_mode_the_motion_switch_will_restore(windows):
+    local = windows(True)
+    local.set_picture({'motion': 'Partial'})
+    local.set_picture({'motion': 'Off'})
+    youtube = windows()
+    assert youtube.motion_mode == 'Partial'
+    local.set_picture({'motion': 'Smooth'})
+    local.set_picture({'motion': 'Off'})
+    youtube._event({'event': 'start-file'})
+    assert (youtube.motion.currentText(), youtube.motion_mode) == ('Off', 'Smooth')
 
 
 def test_fine_controls_belong_to_their_strength_and_preset(windows):

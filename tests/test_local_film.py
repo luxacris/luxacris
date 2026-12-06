@@ -210,7 +210,7 @@ def test_saving_a_files_choices_keeps_the_other_windows_working_edits(tmp_path, 
 
 
 def test_only_the_files_rescale_control_is_promoted(tmp_path, monkeypatch, media):
-    from luxacris import rescale_pipeline
+    from luxacris import config, rescale_pipeline
     from luxacris.app import PlayerWindow
     window, fake, film = film_window(tmp_path, monkeypatch)
     youtube = PlayerWindow(settings=QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat))
@@ -218,7 +218,7 @@ def test_only_the_files_rescale_control_is_promoted(tmp_path, monkeypatch, media
         window.set_picture({'rescaleDoubleFrom': 2.0})
         load(window, fake, media[1]['Ep 1.mkv'])
         window.set_picture({'rescaleShrink': 'plain'})
-        assert film.own()['pipeline'] == {'shrink': 'plain'}
+        assert film.own()['pipeline'] == {'bands': config.rescale_data(window.rescale_policy)['bands']}
         youtube.set_picture({'rescaleDoubleFrom': 3.0})
         film.save_to_preset()
         youtube.presets.file_changed()
@@ -227,6 +227,33 @@ def test_only_the_files_rescale_control_is_promoted(tmp_path, monkeypatch, media
     finally:
         window.close()
         youtube.close()
+
+
+
+def test_file_keeps_its_band_table_through_preset_changes_and_library_writes(tmp_path, monkeypatch, media):
+    from luxacris import config
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    one, two = (media[1][name] for name in ('Ep 1.mkv', 'Ep 2.mkv'))
+    try:
+        window.presets.command({'op': 'new'})
+        named = window.presets.effect                       # 1.6× with Downscale
+        window.presets.command({'op': 'choose', 'id': 'defaults'})
+        window.set_picture({'rescaleDoubleFrom': 2.0})
+        load(window, fake, one)
+        window.set_picture({'rescaleShrink': 'plain'})
+        saved = {'bands': config.rescale_data(config.RescalePolicy(config.rescale_bands(2.0, False)))['bands']}
+        assert film.entry_state()['picture']['pipeline'] == saved
+        window.presets.command({'op': 'choose', 'id': named})   # while the file plays
+        assert film.entry_state()['picture']['pipeline'] == saved
+        load(window, fake, two)
+        assert window.rescale_policy.double_above == 1.6
+        assert window.library.entry(one).extras['picture']['pipeline'] == saved
+        load(window, fake, one)
+        assert window.rescale_policy.double_above == 2.0 and window.rescale_policy.bands[0].chain == ()
+        load(window, fake, two)
+        assert window.library.entry(one).extras['picture']['pipeline'] == saved
+    finally:
+        window.close()
 
 
 def test_reselecting_a_strength_only_changes_that_files_fine_pair(tmp_path, monkeypatch, media):
@@ -424,9 +451,8 @@ def test_a_videos_choices_are_named_by_their_labels(tmp_path, monkeypatch, media
                          'Input range: Limited (16–235) (default Auto)', 'Tone curve: BT.2390 (default Auto)',
                          'SDR video: Expand to HDR (default As SDR)',
                          'SDR video · white level: 250 nits (default 203 nits)'], parts
-        assert film.describe({'pipeline': {'double_from': 'off', 'shrink': 'plain', 'enlarge': 'plain'},
-                              'fine': {'strength': 70, 'grain': 11}}, defaults=False) == (
-            'Double from: Off; Below 1×: Mitchell; From 1×: Lanczos; Debanding threshold: 70; Debanding grain: 11')
+        assert film.describe({'fine': {'strength': 70, 'grain': 11}}, defaults=False) == (
+            'Debanding threshold: 70; Debanding grain: 11')
         assert film.describe({'pipeline': {'chroma': 'chroma'}}, defaults=False) == \
             'Rescale pipeline · chroma upscaler: Chroma'
     finally:

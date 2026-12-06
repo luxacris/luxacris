@@ -72,7 +72,7 @@ def working_key(pid, key):
 _IN_PRESET = object()  # a saved local field equal to its definition still wins a collision
 
 
-def legacy_fields(old, library, defaults):
+def legacy_fields(old, library, defaults, implied_bands):
     """Project this store's selected and inactive working fields onto their original preset owners."""
     from . import config, presets, rescale_pipeline
     chosen = str(old.value('presets/chosen', presets.DEFAULTS) or presets.DEFAULTS)
@@ -99,11 +99,17 @@ def legacy_fields(old, library, defaults):
             if key in data:
                 after[key] = data[key]
         for key, value in after.items():
-            present = key in data or (key in ('double_from', 'shrink', 'enlarge') and 'bands' in data)
-            if value != before[key] and (selected or present):
-                result[working_key(pid, 'pipeline/' + key)] = value
-            elif key in data:
-                result[working_key(pid, 'pipeline/' + key)] = _IN_PRESET
+            band = key in ('double_from', 'shrink', 'enlarge')
+            present = ('bands' if band else key) in data
+            path = working_key(pid, 'pipeline/' + key)
+            if present:
+                result[path] = value if value != before[key] else _IN_PRESET
+            elif selected and value != before[key]:
+                if band:
+                    # An omitted table runs the shipped bands. Either player's explicit table takes precedence.
+                    implied_bands.setdefault(path, value)
+                else:
+                    result[path] = value
         if 'bands' in data and any(p.startswith('bands:') for p in problems):
             result[working_key(pid, 'rescalePolicy')] = json.dumps({'bands': data['bands']})
 
@@ -171,19 +177,23 @@ class PlayerSettings:
             library, _ = presets.read_library(shared.value('library', ''), quality_tiers.LADDER, quality_tiers.ON_AS_SHIPPED)
             post = {POST_SETTING_NAMES.get(k, k) for k in presets.POST_KEYS}
             claimed = set()
+            implied_bands = {}
             defaults = None
             for old_scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE):
                 old = self.private if scope == old_scope else open_store(old_scope)
                 if defaults is None:
                     defaults = presets.read_defaults(old.value('presets/defaults', ''))
                 values = {k: old.value(k) for k in (self.picture_keys - post - {'rescalePolicy'}).intersection(old.allKeys())}
-                values.update(legacy_fields(old, library, defaults.values if defaults else {}))
+                values.update(legacy_fields(old, library, defaults.values if defaults else {}, implied_bands))
                 if old.status() != QSettings.Status.NoError or shared.status() != QSettings.Status.NoError:
                     return
                 for key, value in values.items():
                     if key not in claimed and value is not _IN_PRESET and not self.picture.contains(key):
                         self.picture.setValue(key, value)
                     claimed.add(key)
+            for key, value in implied_bands.items():
+                if key not in claimed and not self.picture.contains(key):
+                    self.picture.setValue(key, value)
             if self.picture.status() == QSettings.Status.NoError:
                 self.picture.setValue('imported', True)
             self.picture.sync()

@@ -45,7 +45,6 @@ NAMES = {**POST_NAMES, 'strength': 'Debanding threshold', 'grain': 'Debanding gr
          'sdr_mode': 'SDR video', 'sdr_white': 'SDR video · white level', 'sdr_peak': 'SDR video · expansion peak',
          'sdr_wide': 'SDR video · wider colours', 'dolby_vision': 'Dolby Vision metadata',
          'enhancement_layer': 'Dolby Vision · enhancement layer'}
-PIPELINE_PARTS = {**rescale_pipeline.CHANGE_NAMES, **PIPELINE_NAMES}
 PAGES = {'film': "This video's choices", 'film_hdr': "This video's choices"}
 ROW = "This video's choices"
 ONLY = ' · this video only'
@@ -57,7 +56,7 @@ EXTRAS_KEY = 'picture'
 def snapshot(window):
     """The post, pipeline, fine and HDR fields currently in effect."""
     setup = window.display.setup
-    return {'post': picture_values(window), 'pipeline': rescale_pipeline.controls(window.rescale_policy),
+    return {'post': picture_values(window), 'pipeline': config.rescale_data(window.rescale_policy),
             'fine': {'strength': window.strength.value(), 'grain': window.grain.value()},
             'hdr': {field: getattr(setup, field) for field in FILM_DISPLAY}}
 
@@ -89,11 +88,6 @@ HDR_LABELS = {'tone_curve': TONE_CURVES, 'input_range': RANGES, 'sdr_mode': SDR_
 def _label(part, key, value):
     """A stored choice as its row names it: 'Chroma', 'Double Movie', 'Spline', 'Limited (16–235)', '203 nits'
     (never the stored value: 'chroma', 'double-movie', 'spline')."""
-    if part == 'pipeline' and key == 'double_from' and value is not None:
-        return rescale_pipeline.gate_text(None if value == 'off' else float(value))
-    if part == 'pipeline' and key in ('shrink', 'enlarge'):
-        labels = rescale_pipeline.SHRINK if key == 'shrink' else rescale_pipeline.ENLARGE
-        return rescale_pipeline.short(labels.get(value, str(value)))
     if part == 'pipeline' and key == 'chroma' and isinstance(value, str):
         return rescale_pipeline.short(config.CHROMA_SCALERS.get(value, value))
     if part == 'pipeline' and key == 'double' and isinstance(value, str):
@@ -142,18 +136,11 @@ def read_own(stored, defaults):
             problems.append(f'{NAMES[key]}: {_raw(value)} is no longer offered')
     pipeline = stored.get('pipeline')
     if isinstance(pipeline, dict) and pipeline:
-        edits = {k: pipeline[k] for k in rescale_pipeline.Fields._fields if k in pipeline}
-        if 'bands' in pipeline:
-            legacy, notes = config.read_rescale_policy({'bands': pipeline['bands']})
-            problems.extend(f'{NAMES["pipeline"]}: {text}' for text in notes)
-            bands = rescale_pipeline.controls(legacy)
-            for key in ('double_from', 'shrink', 'enlarge'):
-                edits.setdefault(key, bands[key])
-        base, _ = rescale_pipeline.from_controls(config.RescalePolicy(), defaults['pipeline'])
-        policy, said = rescale_pipeline.from_controls(base, edits)
+        policy, said = config.read_rescale_policy({**defaults['pipeline'], **pipeline})
         problems.extend(f'{NAMES["pipeline"]}: {text}' for text in said)
-        read = rescale_pipeline.controls(policy)
-        kept = {k: read[k] for k in edits if read[k] == edits[k] or read[k] != defaults['pipeline'].get(k)}
+        read = config.rescale_data(policy)
+        kept = {k: read[k] for k in pipeline if k in read
+                and (read[k] == pipeline[k] or read[k] != defaults['pipeline'].get(k))}
         if kept:
             choices['pipeline'] = kept
     fine = stored.get('fine')
@@ -305,7 +292,7 @@ class FilmChoicesFeature(Feature):
         self.applying = True
         try:
             if pipeline:
-                policy, _ = rescale_pipeline.from_controls(window.rescale_policy, target['pipeline'])
+                policy, _ = config.read_rescale_policy(target['pipeline'])
                 window._set_rescale_policy(policy, apply=False)
             if post:
                 window.set_picture(post, end_compare=False, save=False)
@@ -327,13 +314,21 @@ class FilmChoicesFeature(Feature):
         self._check(notify=False)
         own = self.own()
         presets = self.window.presets
+        pipeline = own.get('pipeline', {})
+        if 'bands' in pipeline:
+            # A file owns its entire band table. Publish only the controls it changed over this preset.
+            base = config.read_rescale_policy(self.defaults['pipeline'])[0]
+            before = rescale_pipeline.controls(base)
+            current = rescale_pipeline.controls(self.window.rescale_policy)
+            del pipeline['bands']
+            pipeline.update({k: current[k] for k in ('double_from', 'shrink', 'enlarge') if current[k] != before[k]})
         values = presets.save_file_choices(own)
         if values is None:
             return
         self.defaults = snapshot(self.window)
         self.defaults['post'] = values['post']
         self.defaults['fine'] = dict(zip(('strength', 'grain'), self.window.deband_fine(values['post']['debandStrength'])))
-        self.defaults['pipeline'] = rescale_pipeline.controls(config.read_rescale_policy(values['pipeline'])[0])
+        self.defaults['pipeline'] = values['pipeline']
         self.restored, self.problems, self.explicit = {}, [], {}
         self._apply(self.defaults)
         self.window.show_text(f'These picture choices are now the preset {presets.name()}')
@@ -354,7 +349,7 @@ class FilmChoicesFeature(Feature):
         self._check(notify=False)
         own = self.own()
         self.defaults = {**self.defaults, 'post': {**self.defaults['post'], **(values.get('post') or {})},
-                         'pipeline': rescale_pipeline.controls(config.read_rescale_policy(values['pipeline'])[0]),
+                         'pipeline': values['pipeline'],
                          'fine': dict(zip(('strength', 'grain'), self.window.deband_fine(values['post']['debandStrength'])))}
         self._apply(self.target(own))
         return True
@@ -370,7 +365,7 @@ class FilmChoicesFeature(Feature):
                 base = (self.defaults or {}).get(part, {}).get(key)
                 default = f' (default {_label(part, key, base)})' if defaults and self.defaults else ''
                 if part == 'pipeline':
-                    parts.append(PIPELINE_PARTS.get(key, NAMES['pipeline'])
+                    parts.append(PIPELINE_NAMES.get(key, NAMES['pipeline'])
                                  + ('' if key == 'bands' else f': {_label(part, key, value)}{default}'))
                     continue
                 parts.append(f'{NAMES[key]}: {_label(part, key, value)}' + (default if defaults else ''))

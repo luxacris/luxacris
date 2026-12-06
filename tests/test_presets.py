@@ -660,6 +660,41 @@ def test_two_open_players_never_undo_each_others_preset_edits(tmp_path, monkeypa
         two.close()
 
 
+
+@pytest.mark.parametrize('already_selected', [False, True])
+def test_consecutive_videos_keep_the_rules_preset_without_switching_twice(tmp_path, monkeypatch, already_selected):
+    window = youtube(tmp_path, monkeypatch)
+    try:
+        window.set_picture({'sharpen': False})
+        model = window.presets
+        model.command({'op': 'new'})
+        named = model.effect
+        if not already_selected:
+            model.command({'op': 'choose', 'id': ps.DEFAULTS})
+        model.command({'op': 'rule', 'condition': 'sd', 'preset': named})
+        toggles, notes, messages = [], [], []
+        window.sharpen.toggled.connect(toggles.append)
+        monkeypatch.setattr(window, '_player_note', notes.append)
+        monkeypatch.setattr(window, 'show_text', lambda text, *_: messages.append(text))
+        for index in range(2):
+            window.source = f'https://www.youtube.com/watch?v=fixture000{index}'
+            window._event({'event': 'start-file'})
+            window.video_params = {'w': 720, 'h': 576, 'pixelformat': 'yuv420p', 'gamma': 'bt.1886'}
+            window.scale_state = Scaling((720, 576), (1920, 1080))
+            model.video_known()
+            switch = index == 0 and not already_selected
+            assert toggles == ([False] if switch else [])
+            assert [n for n in notes if n.startswith('Presets:')] == (
+                [f'Presets: {model.name()} (rule: Source 576p or less)'] if switch else [])
+            assert [m for m in messages if m.startswith('Preset:')] == ([f'Preset: {model.name()}'] if switch else [])
+            assert model.effect == named and 'by rule' in model.row_value()
+            toggles.clear()
+            notes.clear()
+            messages.clear()
+    finally:
+        window.close()
+
+
 def test_a_rule_chooses_the_videos_preset_and_its_own_choices_stay_on_top(tmp_path, monkeypatch, media):
     from test_local_film import film_window
     from test_local_player import load

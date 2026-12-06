@@ -20,7 +20,7 @@ from PySide6.QtCore import QEvent, QLocale, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLineEdit, QStackedWidget
 
-from . import app_ids, config, rescale_pipeline
+from . import app_ids
 from . import (display_probe, local_addresses, local_audio_extras, local_disc, local_film, local_hdr, local_keys,
                local_library, local_previews, local_queue, local_refresh, local_release, local_shell, local_speed,
                local_view, local_volume, local_ytdlp, win_window)
@@ -1905,8 +1905,7 @@ class LocalPlayerWindow(PlayerWindow):
         a change then is the video's own), else the choices in effect."""
         film = local_film.feature_of(self)
         if film is not None and film.defaults is not None:
-            return {"post": dict(film.defaults["post"]),
-                    "pipeline": config.rescale_data(rescale_pipeline.from_controls(self.rescale_policy, film.defaults["pipeline"])[0])}
+            return {"post": dict(film.defaults["post"]), "pipeline": dict(film.defaults["pipeline"])}
         return super().preset_working()
 
     def apply_preset(self, values):

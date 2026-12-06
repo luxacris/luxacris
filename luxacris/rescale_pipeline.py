@@ -93,7 +93,7 @@ def fields(policy):
 
 
 def controls(policy):
-    """The five independent editor choices, suitable for settings and a video's library entry."""
+    """The five independent editor choices in a preset's working settings."""
     values = fields(policy)._asdict()
     if values['double_from'] == math.inf:
         values['double_from'] = 'off'

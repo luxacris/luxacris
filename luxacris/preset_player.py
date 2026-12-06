@@ -442,7 +442,11 @@ class Presets:
             self.window.set_display_setup(osd=False, save=False, **changes)
         chosen = self._chosen()
         self.chosen = chosen if self.get(chosen) is not None else ps.DEFAULTS
-        self.switch(self.chosen)
+        # With enabled rules, keep the current picture until this source can be matched.
+        if not any(rule.on for rule in self.library.rules):
+            self.effect = self.chosen
+            self.rule = None
+        self.window.apply_preset(self.saved_working(self.effect, report=True))
         self.window.restore_motion_mode()
 
     def file_closed(self):
@@ -517,7 +521,7 @@ class Presets:
                                                          own.get('pipeline', {}))
         for problem in problems:
             self.window._rescale_problem(problem)
-        if problems and 'pipeline' in own:
+        if problems and own.get('pipeline'):
             return None
         values['pipeline'] = config.rescale_data(policy)
         level = config.stored_choice('debandStrength', values['post']['debandStrength'])
