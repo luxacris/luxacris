@@ -189,7 +189,7 @@ def test_site_permission_and_picture(browser, video_site, embedded):
               sample.remove();
               return [select.value, select.offsetWidth, needed];
             })""")
-            assert [value for value, _, _ in rows] == ['auto', 'auto', 'on', 'auto']
+            assert [value for value, _, _ in rows] == ['off', 'auto', 'auto', 'on', 'auto']
             assert all(width >= needed for _, width, needed in rows), rows
             popup.press('#saturation', 'End')
             popup.wait("document.querySelector('#levels-state').textContent === 'On'")
