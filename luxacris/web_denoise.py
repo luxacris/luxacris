@@ -233,7 +233,7 @@ globalThis.LuxAcrisDenoise = (() => {
   const P = @P@;
   const G = @G@;
   const K = @K@, L = @L@;
-  const B = @B@, M0 = @M0@, F1 = @F1@, C0 = @C0@, H0 = @H0@;
+  const B = @B@, M0 = @M0@, F1 = @F1@, C0 = @C0@, H0 = @H0@, Z = @Z@;
   const Y23 = new WeakMap();
   function Y0(device) {
     let p = Y23.get(device);
@@ -256,7 +256,7 @@ globalThis.LuxAcrisDenoise = (() => {
     return p;
   }
   function available(gpu, video) {
-    return video.width < 2 * B || video.height < 2 * B ? 'too-small' : null;
+    return video.width < Z[0] || video.height < Z[1] ? 'too-small' : null;
   }
   async function create(device, Y46, preset, bits) {
     if (!(preset in P.Y[3]) || !(bits in K)) throw Object.assign(new Error('unsupported'), {reason: 'unsupported'});
@@ -391,6 +391,8 @@ def script(gen):
     p = {'Y': _p(gen, 1, 32, True), 'C': _p(gen, 2, 16, False)}
     k = {b: float(gen._f(gen.code_scale(b))) for b in BITS}
     m = {b: float(gen._f((1.0 / (1 << (b - 8))) ** 2 / 12.0 + gen.F0 * gen.F0)) for b in BITS}
+    z = [next(n for n in range(1, 4097) if gen.video_format({'w': n, 'h': 4096, 'pixelformat': 'yuv420p'}).supported),
+         next(n for n in range(1, 4097) if gen.video_format({'w': 4096, 'h': n, 'pixelformat': 'yuv420p'}).supported)]
     return HEADER + _r(_J, D=_js(_bd(gen))[1:-1], P=_js(p), G=json.dumps({'Y': [1, 32], 'C': [2, 16]}),
                        K=json.dumps(k), L=json.dumps(m), B=gen.B, M0=gen.M0, F1=gen._f(gen.F1),
-                       C0=gen._f(gen.C0), H0=gen.H0)
+                       C0=gen._f(gen.C0), H0=gen.H0, Z=json.dumps(z))

@@ -1398,7 +1398,7 @@ fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
 `}]};
   const G = {"Y": [1, 32], "C": [2, 16]};
   const K = {"8": 255.0, "10": 255.75, "12": 255.9375}, L = {"8": 1.08333333, "10": 1.00520833, "12": 1.00032552};
-  const B = 8, M0 = 40000, F1 = 4096.0, C0 = 256.0, H0 = 128;
+  const B = 8, M0 = 40000, F1 = 4096.0, C0 = 256.0, H0 = 128, Z = [16, 16];
   const Y23 = new WeakMap();
   function Y0(device) {
     let p = Y23.get(device);
@@ -1421,7 +1421,7 @@ fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
     return p;
   }
   function available(gpu, video) {
-    return video.width < 2 * B || video.height < 2 * B ? 'too-small' : null;
+    return video.width < Z[0] || video.height < Z[1] ? 'too-small' : null;
   }
   async function create(device, Y46, preset, bits) {
     if (!(preset in P.Y[3]) || !(bits in K)) throw Object.assign(new Error('unsupported'), {reason: 'unsupported'});

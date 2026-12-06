@@ -479,7 +479,7 @@ def _denoise_planes(folder):
 def test_denoise_on_noisy_planes_runs_both_levels_on_this_gpu(browser, clips):
     """Both levels compile and run on the real GPU through the device the chain opens (Denoise needs more
     workgroup memory than WebGPU's default), lower the luma error against the clean picture (measured: 4.0
-    codes of noise to 1.2 keeping grain, 0.4 removing it) and on chroma, the level that removes grain the more
+    codes of noise to 1.2 keeping grain, 0.6 removing it) and on chroma, the level that removes grain the more
     on luma, and give the same output for the same input. How close it is to the player's own output is checked
     outside this repository (docs/dev/browser-processing.md, Limits)."""
     _denoise_planes(clips[0])

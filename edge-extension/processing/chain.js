@@ -177,14 +177,17 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
   }
 
   // Runs `work` (async) with the device's out-of-memory and validation errors caught: its result,
-  // or a thrown {reason: 'gpu-memory' | 'gpu-error' | a reason `work` threw}. Only one runs at a
-  // time per device (the content script builds one chain at a time), so the scopes stay paired.
+  // or a thrown {reason: 'gpu-memory' | 'gpu-error' | a reason the extension threw in `work`}. Only
+  // one runs at a time per device (the content script builds one chain at a time), so the scopes
+  // stay paired. The browser's own exceptions are the GPU's: a pipeline the GPU cannot make rejects
+  // with a GPUPipelineError, whose reason ('validation', 'internal') is the browser's, not one of ours.
   async function guarded(device, work) {
     // The stage a failure names ({stage}, from the work) stays on it.
     let thrown = null;
     const fail = reason => Object.assign(new Error(reason), {reason, stage: thrown?.stage});
+    const own = () => (thrown instanceof DOMException ? null : thrown?.reason);
     if (!device.pushErrorScope) {
-      try { return await work(); } catch (error) { thrown = error; throw fail(error?.reason || 'gpu-error'); }
+      try { return await work(); } catch (error) { thrown = error; throw fail(own() || 'gpu-error'); }
     }
     device.pushErrorScope('out-of-memory');
     device.pushErrorScope('validation');
@@ -193,7 +196,7 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
     const invalid = await device.popErrorScope().catch(() => null);
     const memory = await device.popErrorScope().catch(() => null);
     if (memory) throw fail('gpu-memory');
-    if (thrown?.reason) throw fail(thrown.reason);
+    if (own()) throw fail(own());
     if (invalid || thrown) throw fail('gpu-error');
     return value;
   }
