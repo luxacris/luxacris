@@ -764,8 +764,10 @@ def test_cancelling_the_runner_ends_the_check_and_a_check_that_breaks_could_not_
     runner = check.Runner(None, 'mpv.exe', 'clip.mkv', check=waits)
     runner.finished.connect(seen.append)
     runner.start()
+    join = runner.thread.join
+    runner.thread.join = lambda *a: pytest.fail("the interface waited for the matrix worker")
     runner.cancel()
-    runner.thread.join(5)
+    join(5)
     app.processEvents()
     assert [verdict.cancelled for verdict in seen] == [True]
 
@@ -788,6 +790,30 @@ def test_cancelling_the_runner_ends_the_check_and_a_check_that_breaks_could_not_
     runner.thread.join(5)
     app.processEvents()
     assert seen[-1] == check.Verdict(check.UNKNOWN, 'the check failed (ValueError: boom)')
+
+
+def test_the_matrix_worker_holds_its_renderer_until_the_cancelled_check_returns(tmp_path):
+    import threading
+    from luxacris.gpu_prepare import Playback
+    last_child = threading.Event()
+    entered = threading.Event()
+    def check_child(mpv, clip, cancel=None, device=None):
+        entered.set()
+        assert last_child.wait(5)
+        return check.Verdict(check.UNKNOWN, check.CANCELLED)
+    peer = Playback(tmp_path)
+    assert peer.start_renderer()
+    runner = check.Runner(None, 'mpv.exe', check=check_child)
+    runner.renderer, peer.rendering = peer.rendering, None
+    runner.start()
+    try:
+        assert entered.wait(5)
+        runner.cancel()
+        assert peer.renderer_busy()
+    finally:
+        last_child.set()
+        runner.thread.join(5)
+    assert not peer.renderer_busy()
 
 
 def test_the_checks_clip_is_fit_to_this_gpus_1080p_sdr_clip():

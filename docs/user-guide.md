@@ -542,6 +542,11 @@ file…** reads presets exported from the Fit to this GPU planning page. Both pl
 
 ### Preparing a step for this GPU
 
+The YouTube player reuses picture options either player has prepared for this GPU. It prepares missing options while idle or when you pause its video. The local player prepares on its home page.
+When you open, play or seek a video, playback waits briefly for GPU preparation to stop. If preparation is still running, playback starts anyway and the Playback log tells you why.
+When you return a video to YouTube, the hidden player stops preparing. The local player treats the page's video like video in any other program.
+Fit to this GPU uses a saved reading for the same picture settings and size, or takes its first reading as the video plays.
+
 The first time Denoise, Restore, Deband or Double runs on a GPU, its shader is compiled once. Where that
 would stop the picture, it is prepared in the background instead and the step stays off
 meanwhile: its row reads "Preparing for this GPU…" (or "Auto · preparing…"), and the picture

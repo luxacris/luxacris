@@ -54,8 +54,7 @@ Store keeps the verdict next to mpv's shader cache, one per GPU model (the lates
 checks again, and so does a new driver or a new build of the player (its version or its mpv: the shaders and
 what compiles them are part of what is checked, so a fix reaches a GPU that failed); until that check has
 told, the kept verdict goes on deciding. recall() gives the stored verdicts to matrix_cores at a player's
-start (both players) and before the local player decides whether to check; only the local player runs the
-check (LocalPlayerWindow._matrix_check_begin). A store file another player is replacing is asked for again for
+start and before either player decides whether to check (PrepareMixin._matrix_check_begin). A store file another player is replacing is asked for again for
 0.08 s at most; one denied longer, or a newer player's, is left alone: nothing is recalled, checked or kept
 beside it (Store.unread).
 """
@@ -513,10 +512,10 @@ class Runner(QObject):
         super().__init__(parent)
         self.mpv, self.clip, self._check, self.device = mpv, clip, check, device
         self._cancel = threading.Event()
-        self.thread = None
+        self.thread = self.renderer = None
 
     def start(self):
-        self.thread = threading.Thread(target=self._run, name='matrix-check', daemon=True)
+        self.thread = threading.Thread(target=self._run, name='matrix-check', daemon=False)
         self.thread.start()
 
     def _run(self):
@@ -524,6 +523,8 @@ class Runner(QObject):
             verdict = self._check(self.mpv, self.clip, cancel=self._cancel, device=self.device)
         except Exception as error:      # noqa: BLE001 - a check that breaks is a check that could not tell
             verdict = Verdict(UNKNOWN, f'the check failed ({type(error).__name__}: {error})')
+        if self.renderer is not None:
+            self.renderer.close()
         if self._cancel.is_set():       # also where the last run had ended: a cancelled check keeps nothing
             verdict = Verdict(UNKNOWN, CANCELLED)
         try:
@@ -532,7 +533,5 @@ class Runner(QObject):
             pass                        # the player is gone
 
     def cancel(self):
-        """End the check at once (a video opens, the player closes): its mpv is killed, `finished` says
-        UNKNOWN / CANCELLED. A verdict the check had already reached and sent (`finished` on its way to the
-        player) is kept: every run of it had the GPU to itself."""
+        """Ask the worker to stop. It releases its renderer after its child exits."""
         self._cancel.set()

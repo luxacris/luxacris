@@ -137,12 +137,14 @@ class Preparation(QObject):
     screen_ended = Signal(str)
     finished = Signal()
 
-    def __init__(self, player, items, calibrations=(), record=None, host=None, lanes=1, make_lane=None):
+    def __init__(self, player, items, calibrations=(), record=None, host=None, lanes=1, make_lane=None,
+                 local=True):
         super().__init__(player)
         self.player = player
         self.items = list(items)
         self.calibrations = list(calibrations)
         self.record = record
+        self.local = local
         self.host = host
         self.lane_count = max(1, int(lanes))
         self._make_lane = make_lane or self._lane
@@ -150,6 +152,7 @@ class Preparation(QObject):
         self.pending = [item for item in self.items if item.screen]
         self.later = [item for item in self.items if not item.screen]
         self.lanes = []
+        self.retiring = set()
         self.running = {}               # lane -> item
         self.state = 'idle'             # idle, compiling, measuring, background, done, stopped
         self.calibrating = None
@@ -164,6 +167,7 @@ class Preparation(QObject):
     def _lane(self):
         main = self.player.rca_warmup
         lane = shader_warmup.RcaWarmup(self.host, arguments=main.arguments, executor=main.executor)
+        lane.admit = main.admit
         lane.warm = main.warm               # one record: what a lane warms, the player knows is warm
         # a clip of its own: two lanes on jobs of one clip (10-bit SDR and HDR10 at one size) must
         # not write or remove each other's (measured: the second lane's mpv waited for its timeout)
@@ -187,14 +191,15 @@ class Preparation(QObject):
                     self.progress.current.remove(item)
             self._retire(lane)
 
-    @staticmethod
-    def _retire(lane):
+    def _retire(self, lane):
         """The lane goes without the GUI thread waiting: its mpv quits in the background and the
         lane is deleted then (stop() waited up to 1.5 s for each)."""
         try:
             lane.done.disconnect()
         except (RuntimeError, TypeError):
             pass
+        self.retiring.add(lane)
+        lane.destroyed.connect(lambda: self.retiring.discard(lane))
         lane.retire()
 
     @property
@@ -221,10 +226,7 @@ class Preparation(QObject):
             self._to_background(gpu_prepare.BACKGROUND, quiet=True)
 
     def _dispatch(self):
-        if self.state == 'background':
-            if not self.player.preparation_may_run():
-                return
-        elif self.state != 'compiling':
+        if self.state not in ('background', 'compiling') or not self.player.preparation_may_run():
             return
         target = getattr(self.player.rca_warmup, 'target', None)
         for lane in self.lanes:
@@ -253,21 +255,6 @@ class Preparation(QObject):
             elif self.state == 'background':
                 self._all_done()
         self.changed.emit()
-
-    def resume(self):
-        """The player may run the background lane again (back on the home page)."""
-        if self.state == 'background' and not self.running:
-            QTimer.singleShot(0, self._dispatch)
-
-    def pause(self):
-        """A video opens: the background lane's running job is put back (its mpv quits at once) and
-        waits until the player may run it again (resume)."""
-        if self.state != 'background':
-            return
-        for lane, item in list(self.running.items()):
-            del self.running[lane]
-            self.pending.insert(0, item)
-            lane.withdraw()
 
     def _lane_done(self, lane, job, ok, why):
         item = self.running.get(lane)
@@ -370,7 +357,8 @@ class Preparation(QObject):
         self.later = []
         self.state = 'background'
         if self.record is not None:
-            self.record.finish(state, objects=gpu_prepare.cache_objects(self.player.rca_warmup.cache),
+            disposition = state if self.local else None
+            self.record.finish(disposition, objects=gpu_prepare.cache_objects(self.player.rca_warmup.cache),
                                seconds=time.monotonic() - (self.started_at or time.monotonic()))
         if not quiet:
             self.screen_ended.emit(state)
@@ -387,8 +375,22 @@ class Preparation(QObject):
         self._drop_lanes(0)
         self.state = 'done'
         if self.record is not None:
-            self.record.finish(gpu_prepare.DONE, objects=gpu_prepare.cache_objects(self.player.rca_warmup.cache))
+            self.record.finish(None, objects=gpu_prepare.cache_objects(self.player.rca_warmup.cache))
         self.finished.emit()
+
+    def interrupt(self):
+        """End discardable work. Each helper reports its actual exit to the playback session."""
+        self._timer.stop()
+        if self.state != 'done':
+            self.state = 'stopped'
+        self.running.clear()
+        self._drop_lanes(0)
+        children = []
+        for lane in self.retiring:
+            for backend in lane.retiring:
+                backend.process.kill()
+                children.append(backend)
+        return children
 
     def stop(self):
         """The player closes: no warm-up mpv outlives it (what is left goes on at the next launch).
@@ -402,6 +404,8 @@ class Preparation(QObject):
                 lane.done.disconnect()
             except (RuntimeError, TypeError):
                 pass
+        lanes.extend(self.retiring)
+        self.retiring.clear()
         shader_warmup.stop_all(lanes)
         for lane in lanes:
             lane.deleteLater()

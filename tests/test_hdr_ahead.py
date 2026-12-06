@@ -622,9 +622,9 @@ def test_a_video_starts_the_wait_again(d3d11):
     timer = window._hdr_ahead_timer
     timer.start(5)
     window._hdr_ahead_later()                # a picture change while a check is due: it stays due
-    assert timer.remainingTime() <= 5
+    assert timer.isActive() and timer.interval() == 5
     window._event({'event': 'file-loaded'})
-    assert timer.isActive() and timer.remainingTime() > window.HDR_AHEAD_MS - 2000
+    assert timer.isActive() and timer.interval() == window.HDR_AHEAD_MS
     assert window.rca_warmup.dropped == 1    # the last video's ahead jobs never run while this one starts
 
 

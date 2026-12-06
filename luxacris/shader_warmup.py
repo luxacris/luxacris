@@ -587,6 +587,10 @@ class RcaWarmup(QObject):
         self.clip_tag = ''      # in the clip's file name: several warm-ups at once (prepare_screen's lanes)
         self.state_file = self.cache / 'luxacris-rca-warm.json'
         self.queue, self.finished, self._stems = [], set(), {}
+        self.admit = None           # the player's warm-up shares idle GPU time with its preparation
+        self.playback_retry = QTimer(self)
+        self.playback_retry.setSingleShot(True)
+        self.playback_retry.timeout.connect(self._next)
         self.current = self.backend = self.widget = self.clip = self.shader = None
         self.before = []
         self.retiring = {}      # finished jobs' mpvs still quitting -> (widget, clip)
@@ -808,6 +812,20 @@ class RcaWarmup(QObject):
         self.token = None
         self._shutdown()
 
+    def yield_to_playback(self):
+        """Stop the helper mpvs before handing over the GPU. Keep the queue and its waiting options."""
+        if self.current is not None or self.retiring:
+            queue = ([self.current] if self.current is not None else []) + self.queue
+            urgent = self.urgent.copy()
+            self.withdraw()
+            self.queue, self.urgent = queue, urgent
+        if self.queue:
+            self.playback_retry.start(250)
+        children = list(self.retiring)
+        for backend in children:
+            backend.process.kill()
+        return children
+
     def retire(self):
         """withdraw(), then delete this warm-up once its mpv has quit and its clip writer has ended,
         both in the background: nothing waits on the GUI thread (prepare_screen drops its lanes so
@@ -823,6 +841,7 @@ class RcaWarmup(QObject):
 
     def stop(self):
         """Stop warming (the player closes): no warm-up mpv outlives it."""
+        self.playback_retry.stop()
         self.queue.clear()
         self.naming = None
         self.urgent.clear()
@@ -860,6 +879,9 @@ class RcaWarmup(QObject):
     def _next(self):
         if self.current is not None or (self.host is not None and not self.host.isVisible()):
             return      # a job runs, or the surface is hidden (Show resumes the queue)
+        if self.queue and self.admit is not None and not self.admit():
+            self.playback_retry.start(250)
+            return
         while self.queue:
             if self._unknown(self.queue[0]):
                 if self.naming is None:
@@ -1033,6 +1055,11 @@ class RcaWarmup(QObject):
     def _launch(self):
         # One mpv per job: every class has the same pass names, so vo-passes of
         # a reused mpv could still list the previous clip's passes.
+        backend = mpv_backend.MpvBackend(self)
+        if self.admit is not None and not self.admit(backend):
+            backend.deleteLater()
+            self.yield_to_playback()
+            return
         ahead, src = self.current
         cls = base(ahead)
         window = tuple(cls.window) if isinstance(cls, PluginClass) else SMALL
@@ -1057,7 +1084,7 @@ class RcaWarmup(QObject):
         self.gpu_class_status = None
         convert = ':'.join(f'{VF_NAMES.get(k, k)}={v:g}' if isinstance(v, float) else f'{VF_NAMES.get(k, k)}={v}'
                            for k, v in src)
-        self.backend = mpv_backend.MpvBackend(self)
+        self.backend = backend
         self.backend.ready.connect(self._load)
         self.backend.event.connect(self._event)
         self.backend.diagnostic.connect(self._diagnostic)

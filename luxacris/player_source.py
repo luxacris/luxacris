@@ -240,6 +240,7 @@ class SourceMixin:
                 source = self.resolve_source(self.url.text())
             except (ValueError, OSError) as exc:
                 self._error(str(exc))
+                self._playback_state_changed()
                 return
         if self.backend.failed and not self.revive():
             self._error(self.stopped_message() if self.stopped_after_loss else "The video renderer is not running. Restart the player.")
@@ -350,12 +351,14 @@ class SourceMixin:
         def deliver(result):
             if isinstance(result, Exception):
                 self._error(str(result))
+                self._playback_state_changed()
                 return
             self.open_source(start_position=start_position, start_paused=start_paused, status=status,
                              prepared=result)
         self.status.setText(status or "Opening video…")
         self._opener.start(os.path.basename(text.rstrip('\\/')) or text, work, deliver, worker=self.OPEN_WORKER,
-                           path=text)
+                           path=text, failed=self._playback_state_changed)
+        self._playback_state_changed()
         return True
 
     @staticmethod

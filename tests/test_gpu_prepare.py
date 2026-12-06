@@ -114,6 +114,15 @@ def test_a_cleared_cache_prepares_again_from_scratch(tmp_path):
     again.start(FP, fresh=True)
     assert again.done == set()
     assert again.failed == {'sharpen:x.glsl:sdr': 'shader'}     # still the same GPU, driver and mpv build
+    assert again.data['state'] == gpu_prepare.DONE
+
+
+def test_a_cleared_shader_cache_is_detected_before_an_interrupted_screen(tmp_path):
+    record = Record(tmp_path)
+    record.start(FP)
+    record.item('old program')
+    record.finish(None, objects=1)
+    assert Record(tmp_path).reason(FP, cache_objects=0) == 'cache'
 
 
 def test_a_new_fingerprint_drops_what_the_old_one_prepared_and_failed(tmp_path):
@@ -501,6 +510,8 @@ def test_the_time_left_is_said_in_plain_words():
 
 # ---------------------------------------------------------------- the screen's state machine
 class FakeLane(QObject):
+    released = Signal()
+    admit = None
     done = Signal(object, bool, str)
     made = []
 
@@ -536,17 +547,21 @@ class FakeLane(QObject):
         return self.names.get(cls) or 'stem'
 
     def request(self, prewarm=()):
+        if self.admit is not None and not self.admit(self):
+            return
         self.requests.append(prewarm)
         self.current = prewarm[0]
 
     def finish(self, ok=True, why=''):
         job, self.current = self.current, None
+        self.released.emit()
         self.tried.add(job)
         self.done.emit(job, ok, why)
 
     def retire(self):
         self.retired = True
         self.current = None
+        self.released.emit()
 
     def withdraw(self):
         self.withdrawn += 1
@@ -762,23 +777,6 @@ def test_a_job_a_lane_tried_already_ends_unrecorded(tmp_path, lanes):
     assert prep.progress.done == 1 and 'a' in prep.retried
 
 
-def test_the_background_lane_waits_while_a_video_plays(tmp_path, lanes):
-    items = [item('a', screen=False), item('b', screen=False)]
-    player, record, prep = preparation(tmp_path, items)
-    prep.start(screen=False)
-    settle()
-    assert prep.state == 'background' and running(prep) == {lanes[0]: 'a'}
-    player.may_run = False
-    prep.pause()                                       # a video opens
-    assert lanes[0].withdrawn == 1 and running(prep) == {} and [i.key for i in prep.pending] == ['a', 'b']
-    prep._dispatch()
-    assert running(prep) == {}
-    player.may_run = True
-    prep.resume()                                      # back on the home page
-    settle()
-    assert running(prep) == {lanes[0]: 'a'}
-
-
 def test_stopping_leaves_no_warm_up_running(tmp_path, lanes):
     player, record, prep = preparation(tmp_path, [item('a'), item('b')])
     prep.start()
@@ -991,7 +989,11 @@ def window(tmp_path, monkeypatch):
     mpv = tmp_path / 'mpv.exe'
     mpv.write_bytes(b'mpv')
     FakeLane.made = []
-    monkeypatch.setattr(prepare_screen.Preparation, '_lane', lambda self: FakeLane())
+    def fake_lane(prep):
+        lane = FakeLane()
+        lane.admit = prep.player._admit_warmup
+        return lane
+    monkeypatch.setattr(prepare_screen.Preparation, '_lane', fake_lane)
     # the warm-up jobs' names (their shaders' builds): 'v1', or what a test sets per class type
     names = {}
     monkeypatch.setattr(shader_warmup.RcaWarmup, 'name', lambda self, cls: names.get(type(cls).__name__, 'v1'))
@@ -999,9 +1001,23 @@ def window(tmp_path, monkeypatch):
     win.names = names
     win.backend.mpv_path = str(mpv)
     win.enable_rca_warmup(delay_ms=10 ** 6)
+    render_packets(win, fake, monkeypatch)
     win.fake = fake
     yield win
     win.close()
+
+
+def render_packets(window, fake, monkeypatch):
+    # Keep mpv's public command and admission path; only the transport is fake.
+    backend = window.backend
+    backend.request_id = fake.request
+    monkeypatch.setattr(backend, 'command', type(backend).command.__get__(backend))
+    def write(request, command, packet):
+        args = tuple(json.loads(packet)['command'])
+        fake.calls.append(args)
+        fake.by_id[request] = args
+        fake.request = request
+    monkeypatch.setattr(backend, '_write_command', write)
 
 
 def renderer_known(win, api='d3d11'):
@@ -1077,7 +1093,9 @@ def test_a_second_window_leaves_the_preparation_to_the_first(window, tmp_path):
         window.enable_preparation(screen=True)
         assert not window.video_covered             # no screen in this window
         renderer_known(window)
-        assert window.preparation is None and 'another player window prepares it' in notes[-1]
+        assert window.preparation is None and 'waiting for another player window' in notes[-1]
+        renderer_known(window)
+        assert len(notes) == 1
         assert Record(tmp_path / 'gpu').data == {}  # nor a record written
     finally:
         other.release()
@@ -1105,13 +1123,13 @@ def test_a_video_opened_during_the_screen_plays_and_the_preparation_steps_aside(
     renderer_known(window)
     load(window, window.fake, video)
     assert not window.video_covered and not window.home_visible()
-    prep = window.preparation
-    assert prep.state == 'background' and prep.running == {} and not window.preparation_may_run()
+    assert window.preparation is None and not window.preparation_may_run()
     assert any(call[:2] == ('loadfile', str(video)) for call in window.fake.calls)
     window.close_file()                         # back home: the background lane goes on
     assert window.preparation_may_run()
+    renderer_known(window)
     settle()
-    assert len(prep.running) == 1
+    assert len(window.preparation.running) == 1
 
 
 def test_a_video_opened_at_launch_is_prepared_for_in_the_background(window):
@@ -1142,9 +1160,12 @@ class FakeRunner(QObject):
         self.started = True
 
     def cancel(self):
+        from luxacris import matrix_check
         self.cancelled = True
+        self.finish(matrix_check.Verdict(matrix_check.UNKNOWN, matrix_check.CANCELLED))
 
     def finish(self, verdict):
+        self.renderer.close()
         self.finished.emit(verdict)
 
 
@@ -1248,6 +1269,9 @@ def test_continue_in_the_background_before_the_check_keeps_the_screen_away(check
     window.escape()
     renderer_known(window, 'winvk')
     assert len(FakeRunner.made) == 1 and not window.video_covered
+    from luxacris import matrix_check
+    FakeRunner.made[0].finish(matrix_check.Verdict(matrix_check.OK, '', CHECKED))
+    assert Record(window.rca_warmup.cache).data['state'] == gpu_prepare.BACKGROUND
 
 
 @pytest.mark.parametrize('state, why', [('differs', "in Restore their picture differs from the plain passes'"),
@@ -1368,7 +1392,7 @@ def test_no_check_on_another_api_with_a_video_open_or_where_none_is_due(checking
         monkeypatch.setattr(window, VIDEOS[case][0], VIDEOS[case][1])
     elif case == 'opening':
         # a file asked for before the renderer was known: its open is still being looked at (local_open)
-        monkeypatch.setattr(window, 'opening', lambda: object())
+        monkeypatch.setattr(window._opener, 'pending', ('video', None, None, 'video', None))
     elif case == 'not due':
         window._matrix_store().save(window.gpu, matrix_check.Verdict(matrix_check.OK, '', CHECKED))
     elif case == 'off':
@@ -1387,7 +1411,7 @@ def test_no_check_on_another_api_with_a_video_open_or_where_none_is_due(checking
     monkeypatch.setattr(window, 'apply_picture', lambda *args, **kwargs: None)
     window.enable_preparation(screen=not video)
     renderer_known(window, 'd3d11' if case == 'd3d11' else 'winvk')
-    assert FakeRunner.made == [] and window.preparation is not None and window._matrix_runner is None
+    assert FakeRunner.made == [] and (window.preparation is None) is video and window._matrix_runner is None
     if video:
         # left to a later launch: nothing is stored, and the session may still check
         assert window._matrix_checking is None and window._matrix_store().due(window.gpu)
@@ -1529,6 +1553,11 @@ def test_a_verdict_another_player_kept_meanwhile_decides(checking, tmp_path, mon
     assert FakeRunner.made == [] and len(calls) == applied
     assert matrix_cores.decide('winvk')[0] is (state != 'differs')
     assert matrix_cores.decide('winvk', 'restore')[0] is (state == 'ok')
+    if playing:
+        assert window.preparation is None
+        window.loaded = False
+        window._playback_state_changed()
+        window._prepare_decide()
     keys = [item.key for item in window.preparation.items]
     assert any(key.startswith('restore-') and '-mma' in key for key in keys) is (state == 'ok')
     assert any('-mma' in key for key in keys) is (state != 'differs')
@@ -1547,10 +1576,9 @@ def test_a_video_opened_during_the_check_ends_it_and_plays(checking, tmp_path):
     assert runner.cancelled and not window.video_covered
     assert any(call[:2] == ('loadfile', str(video)) for call in window.fake.calls)
     runner.finish(matrix_check.Verdict(matrix_check.UNKNOWN, matrix_check.CANCELLED))
-    # nothing kept: due again at a later launch; what is prepared goes on in the background
+    # Nothing from an interrupted check is saved or run beside the film.
     assert not (tmp_path / 'gpu' / matrix_check.STORE_NAME).exists()
-    assert window.preparation is not None and window.preparation.state == 'background'
-    assert len(FakeRunner.made) == 1
+    assert window.preparation is None and len(FakeRunner.made) == 1
 
 
 def test_a_video_opened_after_continue_in_the_background_ends_the_check_too(checking, tmp_path):
@@ -1742,7 +1770,7 @@ def test_a_calibration_clip_plays_quietly_beneath_the_screen(window):
     [load] = [call for call in window.fake.calls if call[0] == 'loadfile']
     assert load[1] == str(calibration.path) and calibration.path.parent.name == 'calibration'
     assert load[4]['loop-file'] == 'inf' and load[4]['aid'] == 'no' and load[4]['sid'] == 'no'
-    assert window.local_path == '' and not window.home_visible() and not window.preparation_may_run()
+    assert window.local_path == '' and not window.home_visible() and window.calibrating()
     window._event({'event': 'file-loaded'})          # the clip has no path of its own: still loaded
     assert window.loaded
     window.end_calibration(True)
@@ -2041,3 +2069,965 @@ def test_the_calibration_clips_ship_beside_the_code_not_the_brand_drawings():
     assert all(c.path.is_file() and c.path.stat().st_size < 3_000_000 for c in prepare_screen.CALIBRATIONS)
     script = (root / 'scripts/make_calibration.py').read_text(encoding='utf-8')
     assert 'PQ_WHITE = 0.58' in script and 'testsrc2' in script
+
+
+@pytest.fixture
+def browser(window, tmp_path, monkeypatch):
+    """Both real window classes, with the same private cache and fake renderer as window."""
+    from luxacris.app import PlayerWindow
+    player = PlayerWindow(settings=QSettings(str(tmp_path / 'youtube.ini'), QSettings.Format.IniFormat))
+    render_packets(player, window.fake, monkeypatch)
+    player.backend.mpv_path = window.backend.mpv_path
+    player.enable_rca_warmup(delay_ms=10 ** 6)
+    yield player
+    player.close()
+
+
+@pytest.mark.parametrize('first', ['local', 'browser'])
+def test_either_player_finishes_the_record_the_other_window_is_waiting_for(window, browser, monkeypatch, first):
+    primary, waiting = (window, browser) if first == 'local' else (browser, window)
+    original = gpu_prepare.plan
+    monkeypatch.setattr(gpu_prepare, 'plan', lambda ctx: original(ctx)[:2])
+    monkeypatch.setattr(prepare_screen, 'CALIBRATIONS', ())
+    primary.enable_preparation()
+    renderer_known(primary)
+    waiting.enable_preparation()
+    renderer_known(waiting)
+    assert waiting.preparation is None and not waiting.video_covered
+    settle()
+    for lane in list(primary.preparation.running):
+        lane.finish()
+    settle()
+    if primary.preparation.running:
+        next(iter(primary.preparation.running)).finish()
+        settle()
+    assert primary.preparation.state == 'done' and len(Record(primary.rca_warmup.cache).done) == 2
+    waiting._prepare_decide()
+    assert waiting.preparation is None and not waiting._prepare_timer.isActive()
+
+
+@pytest.mark.parametrize('new_driver', [False, True])
+def test_browser_resumes_a_killed_writer_for_the_same_signature(browser, monkeypatch, new_driver):
+    import subprocess
+    import sys
+    browser.gpu_context = 'd3d11'
+    current, why = browser._prepare_fingerprint()
+    assert current and not why
+    old = dict(current, driver='an earlier driver') if new_driver else current
+    original = gpu_prepare.plan
+    monkeypatch.setattr(gpu_prepare, 'plan', lambda ctx: original(ctx)[:2])
+    jobs = gpu_prepare.named(gpu_prepare.plan(browser._prepare_context(current)), browser.rca_warmup.name)
+    key, unfinished = (item.key for item in jobs)
+    failure = 'sharpen:example.glsl:sdr'
+    # Abrupt process exit, after its first checkpoint and before recording the second item or unlocking.
+    code = """import json, os, sys
+from luxacris.gpu_prepare import Lock, Record
+folder, signature, key, failure = sys.argv[1:]
+lock = Lock(folder)
+assert lock.acquire()
+record = Record(folder)
+record.start(json.loads(signature))
+record.item(key, failure, 'shader')
+os._exit(17)
+"""
+    result = subprocess.run([sys.executable, '-c', code, str(browser.rca_warmup.cache), json.dumps(old), key,
+                             failure], timeout=15, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    assert result.returncode == 17
+    browser.loaded = True
+    browser.enable_preparation()
+    browser._prepare_decide()
+    assert browser._prepared_failed == ({} if new_driver else {failure: 'shader'})
+    assert browser.preparation is None
+    browser.request_pause()
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    assert browser._prepare_timer.isActive()
+    browser._prepare_decide()
+    assert not browser.video_covered and browser.preparation.calibrations == []
+    assert [item.key for item in browser.preparation.items] == ([key, unfinished] if new_driver else [unfinished])
+    assert browser._prepare_record.data['fingerprint'] == current
+
+
+def test_browser_withdraws_preparation_on_play_and_only_resumes_on_a_viewer_pause(browser):
+    browser.loaded = True
+    browser.enable_preparation()
+    renderer_known(browser)
+    assert browser.preparation is None
+    pause = {'event': 'property-change', 'name': 'pause', 'data': True}
+    browser.set_playback_pause(True, for_switch=True)
+    browser.browser_refresh.held = True
+    browser._event(pause)
+    assert not browser._prepare_timer.isActive()
+    browser.browser_refresh.held = False
+    browser.request_pause()
+    browser._event(pause)
+    assert browser._prepare_timer.isActive()
+    browser._prepare_decide()
+    settle()
+    prep = browser.preparation
+    lane, job = next(iter(prep.running.items()))
+    browser.unpause()
+    assert browser.preparation is None and not prep.running and lane.retired
+    other = gpu_prepare.Lock(browser.rca_warmup.cache)
+    assert other.acquire()
+    other.release()
+    browser._event(dict(pause, data=False))
+    settle()
+    assert not prep.running
+    browser.request_pause()
+    browser._event(pause)
+    settle()
+    if browser.preparation is None:
+        browser._prepare_decide()
+        settle()
+    second = browser.preparation
+    assert list(second.running.values()) == [job]
+    browser.park()
+    assert browser.preparation is None and not second.running
+    browser._event(pause)
+    settle()
+    assert browser.preparation is None and not second.running and not browser._prepare_timer.isActive()
+
+
+def test_browser_retries_the_matrix_check_interrupted_by_playback(browser, checking):
+    from luxacris import matrix_check
+    browser.loaded = True
+    browser.set_load_pause(True)
+    browser.enable_preparation()
+    renderer_known(browser, 'winvk')
+    first = browser._matrix_runner
+    assert first.started and browser.preparation is None
+    browser.unpause()
+    assert first.cancelled
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': False})
+    first.finish(matrix_check.Verdict(matrix_check.UNKNOWN, matrix_check.CANCELLED))
+    assert browser._matrix_runner is None and browser.preparation is None
+    browser.request_pause()
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    browser._prepare_decide()
+    assert len(FakeRunner.made) == 2 and browser._matrix_runner.started
+    browser._matrix_runner.finish(matrix_check.Verdict(matrix_check.OK, '', CHECKED))
+    assert browser.preparation.state == 'background' and browser._matrix_store().row(checking.gpu)['state'] == 'ok'
+
+
+def test_an_unwritable_record_lock_still_allows_the_exclusive_gpu_owner_to_prepare(browser, tmp_path):
+    folder = browser.rca_warmup.cache
+    browser.gpu_context = 'd3d11'
+    current, _ = browser._prepare_fingerprint()
+    record = Record(folder)
+    record.start(current)
+    record.item('bad', 'sharpen:example.glsl:sdr', 'shader')
+    (folder / gpu_prepare.Lock.NAME).mkdir()     # readable record, unwritable lock file
+    notes = []
+    browser.backend.note = notes.append
+    browser.enable_preparation()
+    renderer_known(browser)
+    settle()
+    assert browser.preparation is not None and browser._playback.rendering is not None
+    assert browser._prepared_failed == record.failed and notes[-1].endswith('items in the background')
+
+
+def test_browser_yields_a_plan_named_while_the_first_video_opens(browser, monkeypatch):
+    from luxacris.app import PlayerWindow
+    queued = []
+    monkeypatch.setattr(PlayerWindow, 'SHADER_WORKER', True)
+    monkeypatch.setattr(browser, '_shader_worker', lambda: types.SimpleNamespace(submit=queued.append))
+    browser.enable_preparation()
+    renderer_known(browser)
+    assert len(queued) == 1
+    browser.loading = True
+    queued.pop()()
+    assert browser.preparation is None and not browser._prepare_timer.isActive()
+    other = gpu_prepare.Lock(browser.rca_warmup.cache)
+    assert other.acquire()
+    other.release()
+
+
+def test_missing_record_keeps_a_known_failure_only_for_the_current_gpu(browser, monkeypatch):
+    from luxacris import quality_tiers
+    browser.gpu_context = 'd3d11'
+    current, _ = browser._prepare_fingerprint()
+    record = Record(browser.rca_warmup.cache)
+    record.start(current)
+    record.item('bad', 'sharpen:example.glsl:sdr', 'shader')
+    browser.loaded = True
+    browser.enable_preparation()
+    browser._prepare_decide()
+    assert browser._prepared_failed == record.failed
+    record.path.unlink()       # a later read gives no verdict
+    browser._prepare_decide()
+    assert browser._prepared_failed == record.failed
+    monkeypatch.setattr(quality_tiers, 'rendering_adapter', lambda *_: (*ADAPTER[:3], 'new driver'))
+    browser._prepare_decide()
+    assert browser._prepared_failed == {}
+
+
+@pytest.mark.parametrize('watching_local', [True, False])
+@pytest.mark.parametrize('paused_peer', [False, True])
+def test_video_in_either_player_excludes_the_other_players_work(window, browser, checking, tmp_path,
+                                                                 watching_local, paused_peer):
+    from test_local_player import load
+    watching, waiting = (window, browser) if watching_local else (browser, window)
+    if watching_local:
+        clip = tmp_path / 'video.mkv'
+        clip.touch()
+        load(watching, watching.fake, clip)
+    else:
+        watching.url.setText('https://www.youtube.com/watch?v=abcdefghijk')
+        watching.open_source()
+        watching._event({'event': 'file-loaded'})
+    watching._event({"event": "playback-restart"})
+    assert watching.loaded and not watching.paused
+    if paused_peer:
+        waiting.loaded = True
+        waiting.set_load_pause(True)
+    waiting.enable_preparation()
+    renderer_known(waiting, 'winvk')
+    settle()
+    assert waiting.preparation is None and not FakeRunner.made
+    if waiting is window and paused_peer:
+        assert not waiting._can_prepare_here()
+        watching.request_pause()
+        watching._event({'event': 'property-change', 'name': 'pause', 'data': True})
+        waiting._prepare_decide()
+        assert not FakeRunner.made
+        return
+    watching.request_pause()
+    watching._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    waiting._prepare_decide()
+    runner, = FakeRunner.made
+    assert runner.started
+    watching.unpause()
+    assert runner.cancelled and waiting._matrix_runner is None
+    from luxacris import matrix_check
+    runner.finish(matrix_check.Verdict(matrix_check.DIFFERS, 'interrupted', {}, 'restore'))
+    assert waiting._matrix_store().row(checking.gpu) is None
+    watching._event({'event': 'property-change', 'name': 'pause', 'data': False})
+    watching.request_pause()
+    watching._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    waiting._prepare_decide()
+    assert len(FakeRunner.made) == 2 and waiting._matrix_runner.started
+
+
+@pytest.mark.parametrize('finished', [False, True])
+def test_browser_checkpoints_leave_the_first_local_calibration_owed(window, browser, monkeypatch, finished):
+    original = gpu_prepare.plan
+    monkeypatch.setattr(gpu_prepare, 'plan', lambda ctx: original(ctx)[:1])
+    browser.enable_preparation()
+    renderer_known(browser)
+    settle()
+    window.enable_preparation()
+    renderer_known(window)
+    assert window.preparation is None
+    lane, job = next(iter(browser.preparation.running.items()))
+    if finished:
+        lane.finish()
+        settle()
+    browser.close()
+    record = Record(window.rca_warmup.cache)
+    assert record.done == ({job.key} if finished else set()) and not record.data.get('state')
+    renderer_known(window)
+    assert window.video_covered
+    if finished:
+        assert window.preparation.items == [] and window.calibrating()
+        assert window.preparation.calibrating == prepare_screen.CALIBRATIONS[0]
+    else:
+        assert window.preparation.calibrations == list(prepare_screen.CALIBRATIONS)
+
+
+@pytest.mark.parametrize('disposition', [gpu_prepare.DONE, gpu_prepare.BACKGROUND])
+@pytest.mark.parametrize('cache_change', ['full', 'render count'])
+def test_local_screen_stays_settled_when_fit_replaces_a_reading(window, monkeypatch, disposition, cache_change):
+    from luxacris import quality_tiers
+    window.gpu_context = 'd3d11'
+    fingerprint, _ = window._prepare_fingerprint()
+    record = Record(window.rca_warmup.cache)
+    record.start(fingerprint)
+    record.finish(disposition)
+    cache = quality_tiers.cache()
+    cache.put('film', quality_tiers.Costs(4.0, renders=2.0))
+    if cache_change == 'full':
+        monkeypatch.setattr(quality_tiers, 'MAX_ENTRIES', 1)
+        time.sleep(.002)
+        cache.put('another film', quality_tiers.Costs(5.0))
+        assert cache.get('film') is None
+    else:
+        cache.put('film', quality_tiers.Costs(7.0, renders=1.0))
+    monkeypatch.setattr(gpu_prepare, 'plan', lambda ctx: [])
+    window.enable_preparation()
+    renderer_known(window)
+    assert not window.video_covered and not window.calibrating() and window.preparation is None
+    assert Record(window.rca_warmup.cache).data['state'] == disposition
+    if cache_change == 'render count':
+        assert cache.get('film').frame == 7.0
+
+
+@pytest.mark.parametrize('action', ['keyboard', 'return', 'load'])
+def test_browser_stops_the_worker_before_sending_play_or_returning(browser, monkeypatch, action):
+    browser.loaded = True
+    browser.set_load_pause(True)
+    browser.enable_preparation()
+    renderer_known(browser)
+    settle()
+    lane = next(iter(browser.preparation.running))
+    observed = []
+    def sent(*args):
+        if args[:2] == ('cycle', 'pause') or args[0] == 'loadfile':
+            observed.append(lane.retired)
+    monkeypatch.setattr(browser.backend, 'command', sent)
+    if action == 'keyboard':
+        browser.toggle_pause()
+    elif action == 'load':
+        browser.url.setText('https://www.youtube.com/watch?v=abcdefghijk')
+        browser.open_source()
+    else:
+        browser.park()
+        observed.append(lane.retired)
+    assert observed == [True] and browser.preparation is None
+    assert gpu_prepare.Playback(browser.rca_warmup.cache).idle() == (action == 'return')
+
+
+@pytest.mark.parametrize('state', ['opener', 'bridge', 'restart', 'ended', 'unrequested pause'])
+def test_a_busy_player_never_dispatches_a_preparation(browser, monkeypatch, state):
+    browser.enable_preparation()
+    if state == 'opener':
+        monkeypatch.setattr(browser._opener, 'pending', ('video', None, None, 'video', None))
+    elif state == 'bridge':
+        browser.browser_bridge = types.SimpleNamespace(pending_open={'position': 0})
+    elif state == 'restart':
+        browser.restart_pending = True
+    else:
+        browser.loaded = True
+        browser.set_load_pause(state == 'ended')
+        if state == 'ended':
+            browser._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+        browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    renderer_known(browser)
+    assert not browser.preparation_may_run() and browser.preparation is None
+    if state == 'bridge':
+        del browser.browser_bridge
+
+
+def test_a_lock_wait_does_not_spend_the_next_renderer_deadline(window):
+    other = gpu_prepare.Lock(window.rca_warmup.cache)
+    assert other.acquire()
+    window.enable_preparation()
+    renderer_known(window)
+    assert window._prepare_waiting_peer
+    window._prepare_since -= window.PREPARE_WAIT_S + 1
+    window._renderer_awaited = True
+    window._prepare_decide()
+    assert window._prepare_timer.isActive() and window._prepare_waiting_peer
+    other.release()
+    window._prepare_decide()
+    assert window._prepare_timer.isActive() and not window._prepare_waiting_peer
+    window._renderer_awaited = False
+    window._prepare_decide()
+    assert window.video_covered
+
+
+def test_waiting_for_a_warmup_owner_reports_one_wait(window, monkeypatch):
+    peer = gpu_prepare.Playback(window.rca_warmup.cache)
+    assert peer.start_renderer()
+    notes = []
+    monkeypatch.setattr(window.backend, 'note', notes.append)
+    try:
+        window.enable_preparation()
+        renderer_known(window)
+        window._prepare_decide()
+        assert sum('waiting for another player window' in line for line in notes) == 1
+    finally:
+        peer.end()
+    window._prepare_decide()
+    assert window.video_covered
+
+
+def test_a_failed_plan_changes_no_local_screen_disposition(window, monkeypatch):
+    def failed(context):
+        raise ValueError('cannot name the picture options')
+    monkeypatch.setattr(gpu_prepare, 'plan', failed)
+    window.enable_preparation()
+    renderer_known(window)
+    assert not window.video_covered and window.preparation is None
+    assert not Record(window.rca_warmup.cache).data.get('state')
+    other = gpu_prepare.Lock(window.rca_warmup.cache)
+    assert other.acquire()
+    other.release()
+
+
+def test_closing_the_browser_with_live_workers_releases_both_locks(browser):
+    browser.enable_preparation()
+    renderer_known(browser)
+    settle()
+    record = gpu_prepare.Lock(browser.rca_warmup.cache)
+    activity = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert not record.acquire() and not activity.start_renderer()
+    browser.close()
+    assert record.acquire() and activity.start_renderer()
+    record.release()
+    activity.end()
+
+
+def test_two_watching_windows_hold_playback_until_the_last_one_pauses(tmp_path):
+    a, b, owner = (gpu_prepare.Playback(tmp_path) for _ in range(3))
+    assert a.announce() and b.announce()
+    a.paused()
+    assert not owner.start_renderer()
+    b.paused()
+    assert owner.start_renderer()
+    owner.end()
+
+
+def test_the_local_screen_still_works_with_a_read_only_checkpoint_lock(window):
+    import stat
+    lock = window.rca_warmup.cache / gpu_prepare.Lock.NAME
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.touch()
+    lock.chmod(stat.S_IREAD)
+    try:
+        window.enable_preparation()
+        renderer_known(window)
+        assert window.video_covered and window.preparation.calibrations == list(prepare_screen.CALIBRATIONS)
+        assert window._playback.rendering is not None
+    finally:
+        lock.chmod(stat.S_IWRITE | stat.S_IREAD)
+
+
+def test_peer_intent_stops_a_live_worker_before_either_lock_is_released(browser, monkeypatch):
+    browser.enable_preparation()
+    renderer_known(browser)
+    settle()
+    warm = browser.rca_warmup
+    lock = gpu_prepare.Lock(warm.cache)
+    observed = []
+
+    class Child(QObject):
+        released = Signal()
+    child = Child()
+    child.process = types.SimpleNamespace(kill=lambda: observed.append(
+        (lock.acquire(), browser._playback.rendering is not None)))
+    assert browser._admit_warmup(child)
+    warm.retiring[child] = (None, None)
+    peer = gpu_prepare.Playback(warm.cache)
+    assert peer.announce()
+    try:
+        browser._work_watch.timeout.emit()
+        assert observed == [(False, True)] and browser.preparation is None
+        assert not lock.acquire() and peer.renderer_busy()
+        warm.retiring.pop(child)
+        child.released.emit()
+        assert not peer.renderer_busy() and lock.acquire()
+    finally:
+        warm.retiring.pop(child, None)
+        peer.paused()
+        lock.release()
+
+
+def test_a_calibration_interrupted_by_the_other_player_is_still_owed(window, browser, monkeypatch):
+    monkeypatch.setattr(gpu_prepare, 'plan', lambda ctx: [])
+    window.enable_preparation()
+    renderer_known(window)
+    assert window.calibrating() and window.video_covered
+    browser.loaded = True
+    browser.set_load_pause(True)
+    browser.unpause()
+    assert not window.calibrating() and not window.video_covered
+    record = Record(window.rca_warmup.cache)
+    assert not record.data.get('state') and not record.data.get('calibrations')
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': False})
+    browser.request_pause()
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    window._prepare_decide()
+    assert window.calibrating() and window.preparation.calibrating == prepare_screen.CALIBRATIONS[0]
+
+
+def test_a_resume_waits_for_an_independent_gpu_owner_without_holding_qt(browser, window):
+    from PySide6.QtCore import QTimer
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert peer.start_renderer()
+    browser.loaded = True
+    browser.set_load_pause(True)
+    try:
+        browser.unpause()
+        assert ('set_property', 'pause', False) not in window.fake.calls
+        browser._playback.deadline = float('inf')    # this test covers acknowledgement before expiry
+        awake = []
+        QTimer.singleShot(0, lambda: awake.append(True))
+        settle()
+        assert awake and browser._playback.wait.isActive()
+    finally:
+        peer.end()
+    browser._playback.grant()
+    assert window.fake.calls.count(('set_property', 'pause', False)) == 1
+
+
+def test_playback_drains_workers_already_retiring_from_the_local_screen(window, browser):
+    window.enable_preparation()
+    renderer_known(window)
+    settle()
+    preparation = window.preparation
+    assert len(preparation.lanes) > 1
+    lanes = list(preparation.lanes)
+    window.skip_preparation()
+    assert any(lane.retired for lane in lanes)
+    browser.loaded = True
+    browser.set_load_pause(True)
+    browser.unpause()
+    assert all(lane.retired for lane in lanes)
+
+
+def test_idle_shader_warmups_obey_playback_and_keep_the_selected_job(window, browser, monkeypatch):
+    warm = browser.rca_warmup
+    job = item('test').job
+    warm.queue = [job]
+    browser.loaded = True
+    browser.set_load_pause(True)
+    window.loaded = True
+    window.unpause()
+    assert not warm.admit()
+    window.request_pause()
+    window._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    worker = FakeLane()
+    assert warm.admit(worker)
+    warm.queue = []
+    warm.current = job
+    warm.urgent['restore'] = job
+    window.unpause()
+    assert warm.current is None and warm.queue == [job] and warm.urgent == {'restore': job}
+    assert not warm.admit()
+    # This window now needs the option for its own playing video.
+    browser.unpause()
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': False})
+    assert warm.admit()
+
+
+def test_a_busy_gpu_keeps_a_queued_warmup_from_launching(tmp_path, monkeypatch):
+    warm = shader_warmup.RcaWarmup(cache=tmp_path)
+    job = item('test').job
+    warm.queue = [job]
+    warm.admit = lambda: False
+    checked = []
+    monkeypatch.setattr(warm, '_unknown', lambda candidate: checked.append(candidate) or False)
+    monkeypatch.setattr(warm, 'ready', lambda candidate: True)
+    warm._next()
+    assert checked == [] and warm.queue == [job] and warm.playback_retry.isActive()
+    warm.admit = lambda: True
+    warm.playback_retry.timeout.emit()
+    assert checked == [job] and warm.queue == []
+    warm.stop()
+
+
+def test_a_paused_open_cannot_warm_as_a_playing_video_before_its_pause_event(browser):
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert peer.announce()
+    try:
+        browser.loaded = True
+        browser.set_load_pause(True)
+        browser.paused = False          # file-loaded came before mpv's pause notification
+        browser._update_awake()
+        assert not browser.rca_warmup.admit()
+    finally:
+        peer.paused()
+
+
+@pytest.mark.parametrize('source', ['bridge', 'file'])
+def test_an_open_waiting_for_its_renderer_or_file_header_stops_a_peer(window, browser, monkeypatch, source):
+    window.enable_preparation()
+    renderer_known(window)
+    settle()
+    lane = next(iter(window.preparation.running))
+    if source == 'bridge':
+        from luxacris.browser_bridge import BrowserBridge
+        browser.restart_pending = True
+        bridge = browser.browser_bridge = BrowserBridge(browser, name=f'luxacris-open-{id(browser)}')
+        bridge.handle({'action': 'open', 'url': 'https://youtu.be/abcdefghijk', 'mode': 'attached'})
+        assert bridge.pending_open
+    else:
+        def pending(name, work, deliver, **kwargs):
+            browser._opener.pending = (name, deliver, None, kwargs['path'], kwargs['failed'])
+        monkeypatch.setattr(browser._opener, 'start', pending)
+        browser.url.setText('clip.mkv')
+        browser.open_source()
+        assert browser._opener.pending and browser._opener.opening() is None
+    assert lane.retired and window.preparation is None
+    assert not gpu_prepare.Playback(browser.rca_warmup.cache).start_renderer()
+
+
+def test_calibration_stop_waits_for_its_own_idle_notification(browser, monkeypatch):
+    from PySide6.QtNetwork import QLocalSocket
+    backend = browser.backend
+    observer = len(backend.observed) + 1
+    monkeypatch.setattr(backend.socket, 'state', lambda: QLocalSocket.LocalSocketState.ConnectedState)
+    received = []
+    backend.when_idle(lambda: received.append('idle'))
+    for identity, idle in ((observer, False), (observer + 1, True), (observer, True)):
+        assert received == []
+        backend.lines.append(json.dumps({'event': 'property-change', 'id': identity,
+                                         'name': 'idle-active', 'data': idle}).encode())
+        backend._dispatch()
+    assert received == ['idle']
+
+
+def test_closing_a_local_file_keeps_its_announcement_until_mpv_is_idle(window, browser, monkeypatch):
+    window.loaded = True
+    window.unpause()
+    idle = []
+    monkeypatch.setattr(window.backend, 'when_idle', idle.append)
+    window.close_file()
+    browser.enable_preparation()
+    renderer_known(browser)
+    assert len(idle) == 1 and browser.preparation is None
+    idle.pop()()
+    browser._prepare_decide()
+    assert browser.preparation is not None
+
+
+def test_a_paused_seek_waits_for_the_peer_and_releases_after_its_frame(window, browser):
+    browser.loaded = True
+    browser.set_load_pause(True)
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert peer.start_renderer()
+    try:
+        browser.seek_to(12.0)
+        assert browser._playback.wait.isActive()
+        assert not any(c[0] == 'seek' for c in window.fake.calls)
+    finally:
+        peer.end()
+    browser._playback.grant()
+    assert any(c[0] == 'seek' for c in window.fake.calls) and not peer.start_renderer()
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    assert not peer.start_renderer()
+    browser._event({'event': 'playback-restart'})
+    assert peer.start_renderer()
+    peer.end()
+
+
+def test_an_explicit_pause_during_a_display_hold_needs_no_second_mpv_event(browser):
+    browser.loaded = True
+    browser.unpause()
+    browser.set_playback_pause(True, for_switch=True)
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    assert browser._playback.playing is not None
+    browser.request_pause()
+    assert browser._playback.playing is None
+
+
+@pytest.mark.parametrize('action', ['play', 'open'])
+def test_a_stalled_renderer_in_another_process_releases_playback_at_the_limit(window, browser, monkeypatch, action):
+    import subprocess
+    import sys
+    session = browser._playback
+    code = ("from luxacris.gpu_prepare import Playback; import sys; "
+            "peer=Playback(sys.argv[1]); assert peer.start_renderer(); print('held', flush=True); input()")
+    with subprocess.Popen([sys.executable, '-u', '-c', code, str(session.folder)],
+                          creationflags=subprocess.CREATE_NO_WINDOW, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True) as peer:
+        try:
+            assert peer.stdout.readline().strip() == 'held'
+            notes = []
+            monkeypatch.setattr(browser.backend, 'note', notes.append)
+            cmd = ('loadfile', 'film') if action == 'open' else ('set_property', 'pause', False)
+            from test_prepare_mpv import wait
+            started = time.monotonic()
+            browser.backend.command(*cmd)
+            assert session.wait.isActive() and cmd not in window.fake.calls
+            assert wait(qapp(), lambda: cmd in window.fake.calls, 5)
+            assert time.monotonic() - started >= session.RENDERER_STOP_MS / 1000
+            assert window.fake.calls.count(cmd) == 1 and not session.wait.isActive()
+            assert notes == ['Player: GPU preparation did not stop in time. Playback is starting.']
+        finally:
+            peer.communicate('exit\n', timeout=10)
+
+
+def test_a_completed_ordinary_warmup_releases_its_reservation(window, browser):
+    worker = FakeLane()
+    assert window._admit_warmup(worker)
+    assert not browser._playback.start_renderer()
+    worker.released.emit()
+    assert browser._playback.start_renderer()
+    browser._playback.end()
+
+
+def test_a_first_local_launch_with_a_file_records_background_before_it_closes(window, browser):
+    window.loaded = True
+    window.local_path = 'film.mkv'
+    window.unpause()
+    window.enable_preparation(screen=False)
+    renderer_known(window)
+    assert window.preparation is None
+    cache = window.rca_warmup.cache
+    assert Record(cache).data['state'] == gpu_prepare.BACKGROUND
+    window.close()
+    # The next home launch reads this exact disposition in _prepare_start.
+    from luxacris.local_app import LocalPlayerWindow
+    home = LocalPlayerWindow(settings=window.settings, library=window.library)
+    try:
+        home.backend.mpv_path = window.backend.mpv_path
+        home.enable_rca_warmup(delay_ms=10 ** 6)
+        home.enable_preparation()
+        renderer_known(home)
+        assert not home.video_covered and not home.calibrating()
+    finally:
+        home.close()
+
+
+def test_a_close_then_open_during_a_handoff_still_waits_for_the_renderer(browser, window, monkeypatch):
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert peer.start_renderer()
+    idle = []
+    monkeypatch.setattr(browser.backend, 'when_idle', idle.append)
+    try:
+        browser.backend.command('loadfile', 'first')
+        browser.backend.set('volume', 47)
+        browser.backend.command('stop')
+        browser.backend.command('loadfile', 'second')
+        idle.pop()()
+        assert not any(command[0] == 'loadfile' for command in window.fake.calls)
+    finally:
+        peer.end()
+    browser._playback.grant()
+    assert [cmd for cmd in window.fake.calls if cmd[0] == 'loadfile'] == [('loadfile', 'second')]
+    assert ('set_property', 'volume', 47) in window.fake.calls
+
+
+def test_a_paused_native_release_leaves_no_playback_announcement(window, browser):
+    from luxacris.browser_bridge import BrowserBridge
+    bridge = browser.browser_bridge = BrowserBridge(browser, name=f'luxacris-release-{id(browser)}')
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/abcdefghijk', 'paused': True, 'mode': 'attached'})
+    browser._event({'event': 'file-loaded'})
+    browser._event({'event': 'playback-restart'})
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    reply = bridge.handle({'action': 'release', 'video': 'abcdefghijk'})
+    assert reply['paused'] and browser._parked and window._playback.start_renderer()
+    window._playback.end()
+
+
+def test_selecting_a_playlist_entry_waits_for_the_peer_renderer(window, browser):
+    peer = browser._playback
+    assert peer.start_renderer()
+    try:
+        window.backend.command('playlist-play-index', 2)
+        assert ('playlist-play-index', 2) not in window.fake.calls
+    finally:
+        peer.end()
+    window._playback.grant()
+    assert ('playlist-play-index', 2) in window.fake.calls
+
+
+def test_a_new_work_owner_yields_the_reservation_to_announced_playback(tmp_path):
+    owner, viewer = gpu_prepare.Playback(tmp_path), gpu_prepare.Playback(tmp_path)
+    assert viewer.announce()
+    assert not owner.start_renderer() and owner.rendering is None and not viewer.renderer_busy()
+    viewer.paused()
+
+
+def test_calibration_stores_its_measurement_at_the_current_render_count(window, monkeypatch):
+    from luxacris import quality_tiers
+    window.calibrate(prepare_screen.CALIBRATIONS[0], lambda ok: None)
+    window._event({'event': 'file-loaded'})
+    window._tier_key = 'film'
+    monkeypatch.setattr(window, '_tier_renders', lambda: 2.5)
+    monkeypatch.setattr(window, '_tier_up_open', lambda: False)
+    monkeypatch.setattr(window, '_tier_tracked', lambda: True)
+    quality_tiers.cache().put('film', quality_tiers.Costs(8.0, renders=1.0))
+    window._tier_store(quality_tiers.Costs(4.0, renders=2.5))
+    window._calibration_poll()
+    assert quality_tiers.cache().get('film', renders=2.5).frame == 4.0 and not window.calibrating()
+
+
+@pytest.mark.parametrize('which', ['intent', 'render'])
+def test_an_unopenable_activity_file_never_holds_a_video(browser, window, which):
+    session = browser._playback
+    path = getattr(session, which)
+    path.mkdir(parents=True)  # opening a directory as the lock file fails
+    browser.backend.command('loadfile', 'film')
+    assert ('loadfile', 'film') in window.fake.calls and not session.wait.isActive()
+
+
+def test_the_planners_record_lock_does_not_hold_play(browser, window):
+    lock = gpu_prepare.Lock(browser.rca_warmup.cache)
+    assert lock.acquire()
+    try:
+        browser.loaded = True
+        browser.unpause()
+        assert ('set_property', 'pause', False) in window.fake.calls
+    finally:
+        lock.release()
+
+
+@pytest.mark.parametrize('second', ['seek', 'frame-step'])
+def test_two_paused_frame_requests_each_own_their_completion(browser, window, second):
+    browser.loaded = True
+    browser.set_load_pause(True)
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    first = browser.backend.command('seek', 1)
+    cmd = ('frame-step',) if second == 'frame-step' else ('seek', 2)
+    last = browser.backend.command(*cmd)
+    assert cmd not in window.fake.calls
+    browser._event({'event': 'playback-restart'})
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert cmd in window.fake.calls and not peer.start_renderer()
+    browser._event({'request_id': first, 'error': 'invalid parameter'})
+    assert not peer.start_renderer()
+    browser._event({'request_id': last, 'error': 'invalid parameter'})
+    assert peer.start_renderer()
+    peer.end()
+
+
+def test_replacing_a_load_waits_for_the_new_files_frame(browser):
+    browser.set_load_pause(True)
+    browser.backend.command('loadfile', 'old')
+    browser._event({'event': 'file-loaded'})
+    browser.backend.command('loadfile', 'new')
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    browser._event({'event': 'playback-restart'})
+    assert browser._playback.playing is not None
+    browser._event({'event': 'file-loaded'})
+    browser._event({'event': 'playback-restart'})
+    assert browser._playback.playing is None
+
+
+@pytest.mark.parametrize('state', ['playing', 'waiting', 'display hold'])
+def test_a_moving_release_ends_native_intent_and_park_starts_no_gpu_jobs(window, browser, state):
+    from luxacris.browser_bridge import BrowserBridge
+    bridge = browser.browser_bridge = BrowserBridge(browser, name=f'luxacris-park-{id(browser)}')
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/abcdefghijk', 'paused': True, 'mode': 'attached'})
+    browser._event({'event': 'file-loaded'})
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    browser._event({'event': 'playback-restart'})
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    if state == 'waiting':
+        assert peer.start_renderer()
+    try:
+        bridge.handle({'action': 'pause', 'value': False, 'video': 'abcdefghijk'})
+        if state == 'display hold':
+            browser._event({'event': 'property-change', 'name': 'pause', 'data': False})
+            browser.set_playback_pause(True, for_switch=True)
+            browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+        if state == 'waiting':
+            assert browser._playback.wait.isActive() and not browser._admit_warmup()
+        assert browser._playback.playing is not None
+        reply = bridge.handle({'action': 'release', 'video': 'abcdefghijk'})
+        assert not reply['paused'] and browser._parked and peer.idle()
+        assert not browser._playback.wait.isActive() and not browser._admit_warmup()
+        browser.enable_preparation()
+        renderer_known(browser)
+        assert browser.preparation is None and browser._matrix_runner is None
+    finally:
+        peer.end()
+
+
+def test_a_preparation_building_its_first_clip_cannot_delay_play(window, browser, monkeypatch):
+    monkeypatch.setattr(FakeLane, 'request', lambda lane, prewarm: lane.requests.append(prewarm))
+    window.enable_preparation()
+    renderer_known(window)
+    assert window.preparation.running and not browser._playback.renderer_busy()
+    browser.loaded = True
+    browser.unpause()
+    assert ('set_property', 'pause', False) in window.fake.calls and not browser._playback.wait.isActive()
+
+
+def test_a_waiting_video_cannot_launch_its_selected_warmup(browser):
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert peer.start_renderer()
+    try:
+        browser.loaded = True
+        browser.paused = False
+        browser.unpause()
+        assert browser._warm_for_video() and browser._playback.wait.isActive()
+        assert not browser._admit_warmup()
+    finally:
+        peer.end()
+
+
+def test_a_second_pause_waits_for_a_post_resume_observation(browser):
+    browser.loaded = True
+    browser.set_load_pause(True)
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    browser.unpause()
+    browser.request_pause()
+    assert browser._playback.playing is not None
+    browser._event({'event': 'property-change', 'name': 'pause', 'data': True})
+    assert browser._playback.playing is None
+
+
+def test_an_error_end_keeps_intent_until_mpv_confirms_idle(browser, monkeypatch):
+    browser.loaded = True
+    browser.unpause()
+    idle = []
+    monkeypatch.setattr(browser.backend, 'when_idle', idle.append)
+    browser._event({'event': 'end-file', 'reason': 'error'})
+    assert browser._playback.playing is not None and idle
+    idle[0]()
+    assert browser._playback.playing is None
+
+
+@pytest.mark.parametrize('restart', [False, True])
+def test_renderer_exit_finishes_its_idle_callbacks_and_native_announcement(browser, monkeypatch, restart):
+    from PySide6.QtCore import QProcess
+    browser.loaded = True
+    browser.unpause()
+    backend = browser.backend
+    callbacks = []
+    backend.idle_callbacks.append(lambda: callbacks.append(True))
+    backend.closing = True
+    backend._restarting = restart
+    backend._restart_start = ('next',)
+    monkeypatch.setattr(backend, '_start_new', lambda: None)
+    backend._finished(0, QProcess.ExitStatus.NormalExit)
+    assert callbacks == [True] and not backend.idle_callbacks
+    assert browser._playback.playing is None
+
+
+def test_interrupt_kills_a_compiler_that_was_already_retiring(window):
+    window.enable_preparation()
+    renderer_known(window)
+    settle()
+    prep = window.preparation
+    window.skip_preparation()
+    lane = next(iter(prep.retiring))
+    killed = []
+    class Child(QObject):
+        released = Signal()
+    child = Child()
+    child.process = types.SimpleNamespace(kill=lambda: killed.append(child))
+    assert window._admit_warmup(child)
+    lane.retiring[child] = (None, None)
+    try:
+        window._interrupt_preparation()
+        assert killed == [child] and child in window._draining
+        assert window._playback.renderer_busy()
+    finally:
+        lane.retiring.clear()
+        child.released.emit()
+    assert not window._playback.renderer_busy()
+
+
+def test_closing_the_owner_keeps_its_child_registered_until_exit(window, browser):
+    from luxacris.backend import MpvBackend
+    assert window._begin_gpu_work()
+    child = MpvBackend(window)
+    window._watch_children([child])
+    try:
+        assert not window.close()
+        assert browser._playback.renderer_busy()
+    finally:
+        child.released.emit()
+        settle()
+    assert not browser._playback.renderer_busy()
+
+
+def test_naming_a_warmup_does_not_hold_play_and_launch_rechecks_intent(browser, monkeypatch):
+    warm = browser.rca_warmup
+    peer = gpu_prepare.Playback(warm.cache)
+    assert warm.admit() and not peer.renderer_busy()
+    peer.announce()
+    job = item('test').job
+    warm.current = job
+    warm.urgent['restore'] = job
+    monkeypatch.setattr(shader_warmup, 'base', lambda cls: pytest.fail('started a renderer during playback'))
+    try:
+        warm._launch()
+        assert warm.current is None and warm.queue == [job] and warm.urgent == {'restore': job}
+    finally:
+        peer.paused()

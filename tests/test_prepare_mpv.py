@@ -24,6 +24,35 @@ def wait(app, condition, seconds):
     return condition()
 
 
+@pytest.mark.serial
+def test_the_first_file_launch_settles_the_next_home_screen(tmp_path, monkeypatch):
+    from luxacris import backend
+    app = styled_app()
+    monkeypatch.setenv('LUXACRIS_GPU_API', 'd3d11')
+    monkeypatch.setenv('LUXACRIS_GPU_FIT_CACHE', str(tmp_path / 'fit.json'))
+    cache = tmp_path / 'gpu'
+    monkeypatch.setattr(backend, 'GPU_SHADER_CACHE', cache)
+    plan = gpu_prepare.plan
+    monkeypatch.setattr(gpu_prepare, 'plan', lambda ctx: plan(ctx)[:1])
+    first = launch(app, tmp_path, screen=False)
+    try:
+        first.mute.setChecked(True)
+        first.open_paths([str(prepare_screen.CALIBRATIONS[0].path)])
+        assert wait(app, lambda: first.loaded and first.position > 0.1, 25), first.notes
+        assert first.render_api() == 'd3d11' and not first.video_covered
+        assert gpu_prepare.Record(cache).data.get('state') == gpu_prepare.BACKGROUND
+    finally:
+        first.close()
+        app.processEvents()
+    home = launch(app, tmp_path)
+    try:
+        assert wait(app, lambda: home.preparation is not None, 25), home.notes
+        assert not home.video_covered and not home.preparation.calibrations and not home.calibrating()
+    finally:
+        home.close()
+        app.processEvents()
+
+
 def one_per_group(api):
     """A short plan: the first item of each group (Double only on Vulkan, where it compiles in
     seconds), all on screen."""

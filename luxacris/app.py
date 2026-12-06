@@ -134,6 +134,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     # routine tests run it inline (tests/conftest.py).
     OPEN_WORKER = True
     shader_written = Signal(object, object, str)     # generator key, path or None, error
+    _prepare_planned = Signal(object, str, object)
     matrix_cores_known = Signal()                     # the Vulkan device probe has answered
     LOG_NAME = "youtube"          # the persistent player log: %LOCALAPPDATA%\LuxAcris\Logs\youtube.log
     # Decimals the speed box keeps: the YouTube player's presets need two; the local player's
@@ -186,6 +187,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self._init_room()                   # Room's state (player_shaders)
         self._init_rca()                    # Restore's state (player_shaders)
         self._init_prepare()                # the preparation's and the warm-ups' state (player_prepare)
+        self._prepare_planned.connect(self._prepare_start)
         self._init_doubler()                # Double's state (player_shaders)
         self._init_fit()                    # Fit to this GPU's state (player_fit)
         self._init_cost()                   # the cost reading's state (player_fit)
@@ -692,6 +694,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         goes. The player holds it (win_window.keep_awake on the GUI thread), not mpv
         (--stop-screensaver=no), so one owner decides and tests can check it."""
         awake = bool(self.loaded and not self.paused and not getattr(self, "_closing", False))
+        if hasattr(self, "_playback"):
+            self._playback_state_changed()
         if awake != getattr(self, "_awake", False):
             self._awake = awake
             win_window.keep_awake(awake)
@@ -814,7 +818,16 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
                           f"{default} runs")
         return default
 
+    def _gpu_context_changed(self, context):
+        if context:
+            self._renderer_awaited = False      # this mpv's own word (the preparation waits for it: _prepare_fingerprint)
+        super()._gpu_context_changed(context)
+        if self.prepare_overlay is not None and self._screen_skipped and self._prepare_timer is not None:
+            self._prepare_decide()
+
     def _ready(self):
+        # A restarted mpv has connected and not yet named its renderer: the one known is the old mpv's
+        self._renderer_awaited = bool(self.restart_pending)
         self.restart_pending = False
         # Queries a previous mpv never answered (it died): query() callbacks get their failure reply
         # (None), and the player's own queries are asked of the new one afresh.
@@ -894,6 +907,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             self.browser_refresh.window_state(self.isFullScreen() and self.isVisible(), self.isMinimized())
 
     def _event(self, message):
+        if self._playback is not None:
+            self._playback.observe(message)
         super()._event(message)
         if self.browser_preview is not None and message.get('name') in ('storyboard', 'duration'):
             self.browser_preview.refresh()
@@ -920,6 +935,10 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     def park(self):
         super().park()
         self.browser_preview.cancel_pending()
+        if self._playback is not None:
+            self._playback.closed()
+            self._stop_warmups()
+            self._interrupt_preparation()
         self.browser_refresh.file_closed()
 
     def request_pause(self):
@@ -936,7 +955,25 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             self.browser_refresh.before_unpause()
         if self._pause_request is not None:
             self._pause_request = not self.paused
+        if self.loaded:
+            self._prepare_pause = not self.paused
+            if self.paused and self._playback is not None:
+                self._playback.observed_pause = None
+                self._playback.ask('playing')
         super().toggle_pause()
+
+    def set_playback_pause(self, paused, *, for_switch=False):
+        if not for_switch:
+            self._prepare_pause = paused
+            if self._playback is not None and paused:
+                self._playback.viewer_pause()
+        if not paused and self.loaded and not self.calibrating():
+            self._playback_state_changed(starting=True)
+        super().set_playback_pause(paused, for_switch=for_switch)
+
+    def set_load_pause(self, paused):
+        self._prepare_pause = paused
+        super().set_load_pause(paused)
 
     def calibrating(self):
         return False
@@ -1077,10 +1114,21 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         user32.SetWindowPos(int(self.winId()), None, self.VANISH_AT, self.VANISH_AT, 0, 0, 0x0001 | 0x0004 | 0x0010)
 
     def closeEvent(self, event):
+        if self._playback is not None:
+            self._closing = True
+            if self.preparation is not None:
+                self._watch_children(self.preparation.interrupt())
+            self._stop_warmups()
+            if any(isinstance(child, MpvBackend) for child in self._draining):
+                self._close_after_workers = True
+                event.ignore()
+                return
         try:
             if self.youtube_resume:
                 self.youtube_resume.stop()
             self._closing = True
+            if self._prepare_timer is not None:
+                self._prepare_timer.stop()
             self._close_browser_refresh()
             self._opener.cancel()             # a file still being looked at does not open
             self._update_awake()              # the display may sleep again
@@ -1118,30 +1166,35 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             for name, value in (("height", self.quality_preference), ("speed", self.speed.value()),
                                 ("volume", self.volume.value())):
                 self.settings.setValue(name, value)
-            if self._matrix_runner is not None:
-                self._matrix_runner.cancel()     # the check's mpv ends with the player
-            if self.preparation is not None:
-                self.preparation.stop()
-            if self.rca_warmup is not None:
-                self.rca_warmup.stop()
         finally:
-            # Whatever a step above raised: the page hears "closed" from here on, not "busy" (after the
-            # settings are written: a player the switch starts now reads them), mpv quits, the sign-in
-            # files go, the bridge closes.
-            self.settings.sync()
-            if hasattr(self, "browser_bridge"):
-                try:
-                    self.browser_bridge.closing()
-                except RuntimeError:        # its sockets already gone: close() below still stops it
-                    pass
-            self.backend.close()
-            # After mpv: a yt-dlp run that ends while closing rewrites its cookie file.
-            for path in [self.signin_file, *self.signin_leftovers]:
-                signin.remove(path)
-            self.signin_file, self.signin_leftovers = None, []
-            if hasattr(self, "browser_bridge"):
-                self.browser_bridge.close()
-            self.log_window.close()
+            try:
+                if self._matrix_runner is not None:
+                    self._matrix_runner.cancel()
+                if self.preparation is not None:
+                    self.preparation.stop()
+                if self.rca_warmup is not None:
+                    self.rca_warmup.stop()
+            finally:
+                # Whatever a step above raised: the page hears "closed" from here on, not "busy" (after the
+                # settings are written: a player the switch starts now reads them), mpv quits, the sign-in
+                # files go, the bridge closes.
+                self.settings.sync()
+                if hasattr(self, "browser_bridge"):
+                    try:
+                        self.browser_bridge.closing()
+                    except RuntimeError:        # its sockets already gone: close() below still stops it
+                        pass
+                self.backend.close()
+                self._release_preparation()
+                if self._playback is not None:
+                    self._playback.closed()
+                # After mpv: a yt-dlp run that ends while closing rewrites its cookie file.
+                for path in [self.signin_file, *self.signin_leftovers]:
+                    signin.remove(path)
+                self.signin_file, self.signin_leftovers = None, []
+                if hasattr(self, "browser_bridge"):
+                    self.browser_bridge.close()
+                self.log_window.close()
         event.accept()
 
         # A browser handoff can leave the main window hidden. Closing an already
@@ -1195,6 +1248,7 @@ def main():
     from .browser_bridge import BRIDGE_HELD_BY, BrowserBridge
     window.browser_bridge = BrowserBridge(window)
     window.enable_rca_warmup()
+    window.enable_preparation()
     if not window.browser_bridge.listening:
         # An existing instance owns the browser connection (manual extra windows are allowed,
         # but the extension always controls that first instance), or another program holds
