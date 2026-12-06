@@ -2021,6 +2021,10 @@ def test_check_installer_keeps_every_player_it_starts_on_its_own_markers_and_log
                    'TMP': str(tmp_path / 'temp'), 'LOCALAPPDATA': 'theirs',
                    'LUXACRIS_TEST_SETTINGS_DIR': str(tmp_path / 'settings')}
     assert (tmp_path / 'temp').is_dir()
+    settings = Path(env['LUXACRIS_TEST_SETTINGS_DIR'])
+    (settings / 'Picture.ini').write_text('[General]\nimported=true\n', encoding='utf-8')
+    again = check_installer.qa_environment(tmp_path)
+    assert list(Path(again['LUXACRIS_TEST_SETTINGS_DIR']).iterdir()) == []
     source = (ROOT / 'scripts/check_installer.py').read_text(encoding='utf-8')
     main = source[source.index('def main():'):]
     assert main.index('os.environ.update(qa_environment(QA))') < main.index("install('install.log')")

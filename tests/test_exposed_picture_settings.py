@@ -144,7 +144,7 @@ def test_settings_persist(tmp_path, youtube):
     youtube.set_picture({'chroma': 'bilinear', 'deinterlace': 'Off', 'rescale': False})
     youtube.close()
     settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
-    assert json.loads(settings.value('rescalePolicy'))['chroma'] == 'bilinear'
+    assert settings.value('pipeline/chroma') == 'bilinear'
     # saved by its key (config.STORED_CHOICES), never its label
     assert settings.value('deinterlace') == 'no' and settings.value('rescale', None, bool) is False
 

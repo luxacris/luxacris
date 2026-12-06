@@ -478,7 +478,11 @@ def qa_environment(qa, environ=None):
     temp = qa / 'temp'
     temp.mkdir(parents=True, exist_ok=True)
     settings = qa / 'settings'
-    settings.mkdir(exist_ok=True)
+    if settings.exists():
+        if settings.resolve() != qa.resolve() / 'settings':
+            raise ValueError(f'The private settings folder is redirected: {settings}')
+        shutil.rmtree(settings)
+    settings.mkdir()
     return {**(os.environ if environ is None else environ),
             'LUXACRIS_TEST_SETTINGS_DIR': str(settings),
             'LUXACRIS_DISPLAY_MARKER': str(qa / 'display-restore.json'),

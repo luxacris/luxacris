@@ -1983,7 +1983,7 @@ def test_clear_history_is_offered_for_files_that_are_gone(tmp_path, monkeypatch,
 
 def test_a_custom_speed_sits_between_steps_and_a_named_deband_strength_applies_its_values(tmp_path, monkeypatch):
     from luxacris.app import DEBAND_STRENGTHS
-    window, fake = make_window(tmp_path, monkeypatch, {'strength': '50', 'grain': '20', 'deband_strength': 'Mild'})
+    window, fake = make_window(tmp_path, monkeypatch, {'fine/mild/strength': '50', 'fine/mild/grain': '20', 'deband_strength': 'Mild'})
     try:
         assert (window.strength.value(), window.grain.value()) == (50, 20)
         window.set_picture({'debandStrength': 'Strong'})

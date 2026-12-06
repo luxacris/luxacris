@@ -501,11 +501,13 @@ def test_a_new_wording_of_a_menu_label_keeps_the_saved_choice(tmp_path, monkeypa
     finally:
         window.close()
     settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
-    assert settings.value('restorer') == 'compressed' and settings.value('dither') == 'static'
+    assert not settings.contains('restorer') and not settings.contains('dither')
     defaults = json.loads(settings.value('presets/defaults'))['values']['post']
     assert defaults['restorer'] == 'compressed' and defaults['dither'] == 'static'
     monkeypatch.delitem(config.RESTORERS, 'Restore · compressed video')
     monkeypatch.setitem(config.RESTORERS, 'Restore · for compressed video', 'compressed')
+    from luxacris.browser_protocol import PICTURE
+    monkeypatch.setitem(PICTURE, 'restorer', tuple(config.RESTORERS))     # the newer build's available labels
     again = youtube(tmp_path, monkeypatch)
     try:
         assert again.restorer.currentText() == 'Restore · for compressed video'
@@ -617,15 +619,14 @@ def test_a_change_with_nothing_playing_is_the_presets_change_until_saved_or_drop
         window.set_picture({'motion': 'Smooth'})
         presets.command({'op': 'choose', 'id': ps.DEFAULTS})
         assert window.sharpen.isChecked() and window.motion.currentText() != 'Smooth'
-        assert presets.changes[new] == {'post': {'motion': 'Smooth'}}
+        assert presets.changed(new) == {'post': {'motion': 'Smooth'}}
         presets.command({'op': 'choose', 'id': new})
         assert window.motion.currentText() == 'Smooth' and presets.changed() == {'post': {'motion': 'Smooth'}}
     finally:
         window.close()
     settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
-    # the chosen preset's choices, with its change, are the saved choices; an older build reads them
-    assert settings.value('presets/chosen') == new and settings.value('motion') == 'smooth'     # its stored key
-    assert settings.value('sharpen') in (False, 'false')
+    assert settings.value('presets/chosen') == new and settings.value(f'working/{new}/motion') == 'smooth'
+    assert not settings.contains(f'working/{new}/sharpen')
     again = youtube(tmp_path, monkeypatch)
     try:
         assert again.presets.effect == new and again.presets.changed() == {'post': {'motion': 'Smooth'}}
@@ -1084,5 +1085,5 @@ def test_the_defaults_preset_holds_motions_auto(tmp_path, monkeypatch, media, sh
     finally:
         window.close()
     settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
-    assert settings.value('motion') == 'auto'
+    assert not settings.contains('motion')
     assert json.loads(settings.value('presets/defaults'))['values']['post']['motion'] == 'auto'

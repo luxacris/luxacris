@@ -116,9 +116,13 @@ class DisplayIntegration:
         self.leaving_source = None  # its decoded frames' kind (source) when the next file was opened (room_reported)
         self._changing = False
 
-    def restore(self, settings):
-        self.setup = load_display({key: settings.value(f"display/{key}")
+    @staticmethod
+    def read_setup(settings):
+        return load_display({key: settings.value(f"display/{key}")
                                    for key in dump_display(DisplaySetup())})
+
+    def restore(self, settings):
+        self.setup = self.read_setup(settings)
 
     @staticmethod
     def saved_fields(setup):

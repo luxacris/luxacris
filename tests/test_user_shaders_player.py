@@ -817,9 +817,17 @@ def test_nothing_is_checked_before_mpv_says_its_renderer(tmp_path, monkeypatch):
 
 def test_a_gpu_reset_during_a_check_asks_again_later_and_twice_is_off(window, monkeypatch):
     from PySide6.QtCore import QTimer
-    later = []
-    monkeypatch.setattr(QTimer, 'singleShot', staticmethod(lambda ms, *rest: later.append((ms, rest[-1]))))
     model = window.your_shaders
+    later = []
+    schedule = QTimer.singleShot
+
+    def capture(ms, *args):
+        if args[0] is model:
+            later.append((ms, args[-1]))
+        else:
+            schedule(ms, *args)
+
+    monkeypatch.setattr(QTimer, 'singleShot', staticmethod(capture))
     model.add([FIXTURES / 'tint.glsl'])
     key = model.entries[0].key
     model.checker.reset.emit(key, 'vulkan')

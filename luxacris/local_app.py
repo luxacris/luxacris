@@ -20,7 +20,7 @@ from PySide6.QtCore import QEvent, QLocale, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLineEdit, QStackedWidget
 
-from . import app_ids
+from . import app_ids, config, rescale_pipeline
 from . import (display_probe, local_addresses, local_audio_extras, local_disc, local_film, local_hdr, local_keys,
                local_library, local_previews, local_queue, local_refresh, local_release, local_shell, local_speed,
                local_view, local_volume, local_ytdlp, win_window)
@@ -1889,6 +1889,12 @@ class LocalPlayerWindow(PlayerWindow):
         return refresh is not None and any(refresh.auto_answer(clip.fps, self.speed.value()).level == "even"
                                            for clip in prepare_screen.CALIBRATIONS)
 
+    def pipeline_to_edit(self):
+        film = local_film.feature_of(self)
+        if film is not None and film.defaults is not None:
+            return self.rescale_policy
+        return super().pipeline_to_edit()
+
     def picture_edited(self, post=(), pipeline=(), fine=()):
         film = local_film.feature_of(self)
         if film is None or film.defaults is None:
@@ -1899,7 +1905,8 @@ class LocalPlayerWindow(PlayerWindow):
         a change then is the video's own), else the choices in effect."""
         film = local_film.feature_of(self)
         if film is not None and film.defaults is not None:
-            return {"post": dict(film.defaults["post"]), "pipeline": dict(film.defaults["pipeline"])}
+            return {"post": dict(film.defaults["post"]),
+                    "pipeline": config.rescale_data(rescale_pipeline.from_controls(self.rescale_policy, film.defaults["pipeline"])[0])}
         return super().preset_working()
 
     def apply_preset(self, values):
@@ -1907,6 +1914,12 @@ class LocalPlayerWindow(PlayerWindow):
         film = local_film.feature_of(self)
         if film is None or not film.rebase(values):
             super().apply_preset(values)
+
+    def start_file_picture(self):
+        # A local source already read its preset before its per-file options were applied.
+        film = local_film.feature_of(self)
+        if film is None or not film.opened:
+            super().start_file_picture()
 
     def shared_display_keys(self, changes):
         """During a file, source choices belong to its library entry."""

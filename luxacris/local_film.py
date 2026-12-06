@@ -40,12 +40,12 @@ FILM_DISPLAY = ('input_range', 'tone_curve', 'tone_peak_detect', 'tone_contrast'
                 'sdr_peak', 'sdr_wide', 'dolby_vision', 'enhancement_layer')
 # What the page, the log and a problem call each (the rows' titles): the Post-processing
 # choices as the presets name them, then the rest.
-NAMES = {**POST_NAMES, 'pipeline': 'Rescale pipeline', 'input_range': 'Input range', 'tone_curve': 'Tone curve',
+NAMES = {**POST_NAMES, 'strength': 'Debanding threshold', 'grain': 'Debanding grain', 'pipeline': 'Rescale pipeline', 'input_range': 'Input range', 'tone_curve': 'Tone curve',
          'tone_peak_detect': 'Tone curve · dynamic peak detection', 'tone_contrast': 'Tone curve · contrast recovery',
          'sdr_mode': 'SDR video', 'sdr_white': 'SDR video · white level', 'sdr_peak': 'SDR video · expansion peak',
          'sdr_wide': 'SDR video · wider colours', 'dolby_vision': 'Dolby Vision metadata',
          'enhancement_layer': 'Dolby Vision · enhancement layer'}
-PIPELINE_PARTS = PIPELINE_NAMES
+PIPELINE_PARTS = {**rescale_pipeline.CHANGE_NAMES, **PIPELINE_NAMES}
 PAGES = {'film': "This video's choices", 'film_hdr': "This video's choices"}
 ROW = "This video's choices"
 ONLY = ' · this video only'
@@ -55,9 +55,10 @@ EXTRAS_KEY = 'picture'
 
 
 def snapshot(window):
-    """Every remembered choice in effect: {'post': …, 'pipeline': rescale_data, 'hdr': …}."""
+    """The post, pipeline, fine and HDR fields currently in effect."""
     setup = window.display.setup
-    return {'post': picture_values(window), 'pipeline': config.rescale_data(window.rescale_policy),
+    return {'post': picture_values(window), 'pipeline': rescale_pipeline.controls(window.rescale_policy),
+            'fine': {'strength': window.strength.value(), 'grain': window.grain.value()},
             'hdr': {field: getattr(setup, field) for field in FILM_DISPLAY}}
 
 
@@ -88,6 +89,11 @@ HDR_LABELS = {'tone_curve': TONE_CURVES, 'input_range': RANGES, 'sdr_mode': SDR_
 def _label(part, key, value):
     """A stored choice as its row names it: 'Chroma', 'Double Movie', 'Spline', 'Limited (16–235)', '203 nits'
     (never the stored value: 'chroma', 'double-movie', 'spline')."""
+    if part == 'pipeline' and key == 'double_from' and value is not None:
+        return rescale_pipeline.gate_text(None if value == 'off' else float(value))
+    if part == 'pipeline' and key in ('shrink', 'enlarge'):
+        labels = rescale_pipeline.SHRINK if key == 'shrink' else rescale_pipeline.ENLARGE
+        return rescale_pipeline.short(labels.get(value, str(value)))
     if part == 'pipeline' and key == 'chroma' and isinstance(value, str):
         return rescale_pipeline.short(config.CHROMA_SCALERS.get(value, value))
     if part == 'pipeline' and key == 'double' and isinstance(value, str):
@@ -134,22 +140,27 @@ def read_own(stored, defaults):
             choices.setdefault('hdr', {}).update(validate_display({key: value}))
         except ValueError:
             problems.append(f'{NAMES[key]}: {_raw(value)} is no longer offered')
-    pipeline = stored.get('pipeline') if isinstance(stored.get('pipeline'), dict) else {}
-    if pipeline:
-        data = {**defaults['pipeline'], **pipeline}
-        try:
-            policy, said = config.read_rescale_policy(data)
-        except Exception:       # noqa: BLE001 (stored data, any shape)
-            problems.append(f'{NAMES["pipeline"]}: the saved pipeline could not be read')
-        else:
-            problems.extend(f'{NAMES["pipeline"]}: {text}' for text in said)
-            read = config.rescale_data(policy)
-            # the stored keys read as stored (one equal to the default is kept: it was set), and
-            # any other the reading changed away from the default
-            kept = {key: read[key] for key in pipeline if key in read
-                    and (read[key] == pipeline[key] or read[key] != defaults['pipeline'].get(key))}
-            if kept:
-                choices['pipeline'] = kept
+    pipeline = stored.get('pipeline')
+    if isinstance(pipeline, dict) and pipeline:
+        edits = {k: pipeline[k] for k in rescale_pipeline.Fields._fields if k in pipeline}
+        if 'bands' in pipeline:
+            legacy, notes = config.read_rescale_policy({'bands': pipeline['bands']})
+            problems.extend(f'{NAMES["pipeline"]}: {text}' for text in notes)
+            bands = rescale_pipeline.controls(legacy)
+            for key in ('double_from', 'shrink', 'enlarge'):
+                edits.setdefault(key, bands[key])
+        base, _ = rescale_pipeline.from_controls(config.RescalePolicy(), defaults['pipeline'])
+        policy, said = rescale_pipeline.from_controls(base, edits)
+        problems.extend(f'{NAMES["pipeline"]}: {text}' for text in said)
+        read = rescale_pipeline.controls(policy)
+        kept = {k: read[k] for k in edits if read[k] == edits[k] or read[k] != defaults['pipeline'].get(k)}
+        if kept:
+            choices['pipeline'] = kept
+    fine = stored.get('fine')
+    if isinstance(fine, dict):
+        for key, limit in (('strength', 128), ('grain', 32)):
+            if type(fine.get(key)) is int and 0 <= fine[key] <= limit:
+                choices.setdefault('fine', {})[key] = fine[key]
     return choices, problems
 
 
@@ -178,12 +189,27 @@ class FilmChoicesFeature(Feature):
         if self.defaults is None:
             return {}
         now = snapshot(self.window)
-        own = difference(now, self.defaults)
+        own = self.difference(now, self.defaults)
         for part, keys in self.explicit.items():
             for key in keys:
                 if key in now.get(part, {}):
                     own.setdefault(part, {})[key] = now[part][key]
+        if own.get('fine'):
+            own.setdefault('post', {})['debandStrength'] = now['post']['debandStrength']
         return own
+
+    def difference(self, now, base):
+        level = now['post']['debandStrength']
+        if level != base['post']['debandStrength']:
+            base = {**base, 'fine': dict(zip(('strength', 'grain'), self.window.deband_fine(level)))}
+        return difference(now, base)
+
+    def target(self, own):
+        result = {part: {**values, **own.get(part, {})} for part, values in self.defaults.items()}
+        level = result['post']['debandStrength']
+        if level != self.defaults['post']['debandStrength']:
+            result['fine'] = {**dict(zip(('strength', 'grain'), self.window.deband_fine(level))), **own.get('fine', {})}
+        return result
 
     # ------------------------------------------------------------ changes during a video
     def watch(self):
@@ -200,7 +226,9 @@ class FilmChoicesFeature(Feature):
         if self.defaults is None or self.applying or self.seen is None:
             return
         now = snapshot(self.window)
-        changed = difference(now, self.seen)
+        changed = self.difference(now, self.seen)
+        if now['post']['debandStrength'] != self.seen['post']['debandStrength']:
+            self.explicit.pop('fine', None)
         self.seen = now
         if not changed:
             return
@@ -223,13 +251,14 @@ class FilmChoicesFeature(Feature):
         opened = window.local_path or getattr(window, 'stream_url', '')
         if not opened or opened == self.opened:
             return {}           # a reload of the same video keeps what is in effect
-        if self.defaults is None:
-            self.defaults = snapshot(window)
+        self.defaults = None       # the previous file’s overrides have already been recorded
+        window.presets.file_changed()
+        self.defaults = snapshot(window)
         self.opened = opened
         extras = (entry.extras if entry is not None else None) or {}
         stored = extras.get(EXTRAS_KEY) if window.local_path else None    # streams are not remembered
         choices, self.problems = read_own(stored, self.defaults)
-        target = {part: {**self.defaults[part], **choices.get(part, {})} for part in self.defaults}
+        target = self.target(choices)
         self.explicit = {part: set(values) for part, values in choices.items()}
         self.told = False
         self._apply(target)
@@ -276,12 +305,13 @@ class FilmChoicesFeature(Feature):
         self.applying = True
         try:
             if pipeline:
-                policy, _ = config.read_rescale_policy(target['pipeline'])
+                policy, _ = rescale_pipeline.from_controls(window.rescale_policy, target['pipeline'])
                 window._set_rescale_policy(policy, apply=False)
             if post:
                 window.set_picture(post, end_compare=False, save=False)
             elif pipeline:
                 window.apply_picture()
+            window.apply_fine(target['fine']['strength'], target['fine']['grain'])
             hdr = {key: value for key, value in target['hdr'].items() if now['hdr'].get(key) != value}
             if hdr:
                 window.set_display_setup(osd=False, **hdr)
@@ -300,10 +330,12 @@ class FilmChoicesFeature(Feature):
         values = presets.save_file_choices(own)
         if values is None:
             return
-        self.defaults = {**snapshot(self.window), **values}
+        self.defaults = snapshot(self.window)
+        self.defaults['post'] = values['post']
+        self.defaults['fine'] = dict(zip(('strength', 'grain'), self.window.deband_fine(values['post']['debandStrength'])))
+        self.defaults['pipeline'] = rescale_pipeline.controls(config.read_rescale_policy(values['pipeline'])[0])
         self.restored, self.problems, self.explicit = {}, [], {}
         self._apply(self.defaults)
-        self.window.save_display(own.get('hdr', {}))
         self.window.show_text(f'These picture choices are now the preset {presets.name()}')
 
     def back_to_defaults(self):
@@ -322,8 +354,9 @@ class FilmChoicesFeature(Feature):
         self._check(notify=False)
         own = self.own()
         self.defaults = {**self.defaults, 'post': {**self.defaults['post'], **(values.get('post') or {})},
-                         'pipeline': dict(values.get('pipeline') or self.defaults['pipeline'])}
-        self._apply({part: {**self.defaults[part], **own.get(part, {})} for part in self.defaults})
+                         'pipeline': rescale_pipeline.controls(config.read_rescale_policy(values['pipeline'])[0]),
+                         'fine': dict(zip(('strength', 'grain'), self.window.deband_fine(values['post']['debandStrength'])))}
+        self._apply(self.target(own))
         return True
 
     # ------------------------------------------------------------ settings
@@ -332,7 +365,7 @@ class FilmChoicesFeature(Feature):
         """'Debanding: Off (default On); Tone curve: Spline (default Auto)': each choice by its row's label."""
         own = self.own() if own is None else own
         parts = []
-        for part in ('post', 'pipeline', 'hdr'):
+        for part in ('post', 'pipeline', 'fine', 'hdr'):
             for key, value in own.get(part, {}).items():
                 base = (self.defaults or {}).get(part, {}).get(key)
                 default = f' (default {_label(part, key, base)})' if defaults and self.defaults else ''
@@ -347,7 +380,7 @@ class FilmChoicesFeature(Feature):
         """The row's value: the names of what differs ('Debanding, Tone curve')."""
         own = self.own()
         names = [NAMES['pipeline'] if part == 'pipeline' else NAMES[key].split(' · ')[0]
-                 for part in ('post', 'pipeline', 'hdr') for key in own.get(part, {})]
+                 for part in ('post', 'pipeline', 'fine', 'hdr') for key in own.get(part, {})]
         names = list(dict.fromkeys(names))
         if not names:
             return 'Not used' if self.problems else ''

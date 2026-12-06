@@ -14,7 +14,8 @@ import math
 from typing import NamedTuple
 
 from .config import (CHROMA_PLUGIN, CHROMA_CSCALE, CHROMA_SCALERS, DOUBLER, DOUBLER_MAX, DOUBLER_STREAM, DOUBLERS, RESCALE_GATE_RANGE,
-                     RESCALE_GATE_STEP, SCALERS, RescalePolicy, rescale_bands, said_value, snap_gate)
+                     RESCALE_GATE_STEP, SCALERS, RescalePolicy, read_rescale_policy, rescale_bands, rescale_data,
+                     said_value, snap_gate)
 from .picture_status import Reason
 
 __all__ = ['CHAIN_NAMES', 'KEYS', 'PICTURE_KEYS', 'current_band', 'DOUBLE_NAMES', 'ENLARGE', 'Fields', 'GATE_PRESETS', 'Option', 'Segment', 'SHRINK',
@@ -89,6 +90,31 @@ def fields(policy):
     return Fields(policy.double_above, 'downscale' if 'downscale' in bands[0].chain else 'plain',
                   'upscale' if len(bands) < 2 or 'upscale' in bands[1].chain else 'plain',
                   policy.chroma, policy.double)
+
+
+def controls(policy):
+    """The five independent editor choices, suitable for settings and a video's library entry."""
+    values = fields(policy)._asdict()
+    if values['double_from'] == math.inf:
+        values['double_from'] = 'off'
+    return values
+
+
+def from_controls(base, edits):
+    """Build bands at the reader. Keep unavailable choices visible through the usual policy diagnostics."""
+    values = {**controls(base), **edits}
+    gate = values['double_from']
+    data = rescale_data(base)
+    problems = []
+    try:
+        gate = math.inf if gate == 'off' else _gate(float(gate))
+        shape = fields(base)._replace(double_from=gate, shrink=values['shrink'], enlarge=values['enlarge'])
+        data['bands'] = rescale_data(_policy(shape))['bands']
+    except (TypeError, ValueError) as error:
+        problems.append(f'bands: {error}')
+    data.update(chroma=values['chroma'], double=values['double'])
+    policy, other = read_rescale_policy(data)
+    return policy, problems + other
 
 
 def _gate(value):

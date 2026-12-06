@@ -21,7 +21,7 @@ from luxacris import (component_updates, local_release, mpv_updates, preset_play
                       user_shader_player)
 from luxacris.backend import MpvBackend
 from luxacris.player_log import scrub
-from test_local_player import make_window, no_display_probe  # noqa: F401
+from test_local_player import make_window, media, no_display_probe  # noqa: F401
 
 OPEN_KEY = settings_check.open_key       # the real one, read before conftest stands in for it
 # A store file that cannot be written: no Windows answer (the product's stores are registry keys: below).
@@ -579,62 +579,6 @@ def test_a_new_window_reads_an_open_players_edits_before_save_to_preset(windows)
     assert (again.display_setup().peak, again.display_setup().room) == (600, 'dim')
 
 
-def test_overlapping_edits_in_two_processes_keep_both_rescale_fields(windows, tmp_path, monkeypatch):
-    import subprocess
-    from PySide6.QtCore import QLockFile
-    local = windows(True)
-    # Pause the child after reading the record. The parent edits a different field while that read is outstanding.
-    child = """
-import sys
-from pathlib import Path
-from PySide6.QtWidgets import QApplication
-from luxacris.app import PlayerWindow
-from luxacris.backend import MpvBackend
-app = QApplication([])
-MpvBackend.start = lambda *a, **k: None
-window = PlayerWindow()
-read = window.presets._record
-def pause(key):
-    record = read(key)
-    if key == 'rescalePolicy':
-        Path(sys.argv[1]).touch()
-        input()
-    return record
-window.presets._record = pause
-window.set_picture({'rescaleDoubleFrom': 3.0})
-window.close()
-"""
-    reading = tmp_path / 'reading'
-    env = {**os.environ, 'QT_QPA_PLATFORM': 'offscreen', 'LUXACRIS_TEST_SETTINGS_DIR': str(tmp_path),
-           'LOCALAPPDATA': str(tmp_path), 'LUXACRIS_LOG_DIR': str(tmp_path / 'logs'),
-           'LUXACRIS_GPU_FIT_CACHE': str(tmp_path / 'gpu-fit.json')}
-    with subprocess.Popen([sys.executable, '-c', child, str(reading)], env=env, stdin=subprocess.PIPE,
-                          creationflags=subprocess.CREATE_NO_WINDOW) as proc:
-        def finish_read():
-            if not proc.stdin.closed:
-                proc.stdin.write(b'go\n')
-                proc.stdin.close()
-
-        lock = QLockFile.lock
-        def enter(store_lock):
-            if store_lock.tryLock(0):
-                return True
-            finish_read()
-            return lock(store_lock)
-
-        try:
-            wait('child reading Rescale', lambda: reading.exists() or proc.poll() is not None, seconds=25)
-            assert reading.exists()
-            monkeypatch.setattr(QLockFile, 'lock', enter)
-            local.set_picture({'chroma': 'bilinear'})
-        finally:
-            finish_read()
-            assert proc.wait(timeout=25) == 0
-    local.settings.sync()
-    record = json.loads(local.settings.value('rescalePolicy'))
-    assert record['chroma'] == 'bilinear' and record['bands'][1]['upto'] == 3.0
-
-
 def test_each_edit_belongs_to_the_preset_in_effect_in_its_window(windows):
     from luxacris.presets import DEFAULTS
     local, youtube = windows(True), windows()
@@ -666,7 +610,7 @@ def test_a_named_deband_strength_replaces_the_fine_pair_in_both_players(windows)
     for window in (local, windows()):
         assert (window.strength.value(), window.grain.value()) == (32, 4)
     youtube.strength.setValue(71)
-    assert local.settings.value('strength', 0, int) == 71
+    assert local.settings.value('fine/balanced/strength', 0, int) == 71
     local.set_picture({'debandStrength': 'Balanced'})
     assert windows().strength.value() == 32
 
@@ -707,12 +651,15 @@ def test_close_flushes_both_stores_without_writing_a_picture_choice(windows, mon
 def test_the_two_window_stores_route_each_kind_of_choice(windows):
     local, youtube = windows(True).settings, windows().settings
     picture_keys = set("""deinterlace denoise denoiser denoiseTemporal artifacts restorer deband debander
-        deband_strength strength grain rescale rescalePolicy motion motionMode motionRate sharpen sharpener
-        dither gpuFit view/auto_crop presets/defaults presets/chosen presets/changes""".split())
+        deband_strength rescale rescalePolicy motion motionMode motionRate sharpen sharpener
+        dither gpuFit view/auto_crop presets/defaults presets/chosen""".split())
     picture_keys.update('display/' + k for k in """mode tone_mapper peak input_range output_range dolby_vision
         enhancement_layer tone_curve tone_peak_detect tone_contrast scene_ahead dv_offsets dv_trims dv_levels
         sdr_mode sdr_white sdr_peak sdr_wide sub_white icc_mode icc_file room""".split())
     assert picture_keys == local.picture_keys
+    picture_keys.update("pipeline/" + k for k in ("double_from", "shrink", "enlarge", "chroma", "double"))
+    picture_keys.update("fine/balanced/" + k for k in ("strength", "grain"))
+    picture_keys.update("working/p1/" + k for k in tuple(picture_keys) if not k.startswith(("display/", "presets/")))
     for key in picture_keys:
         local.setValue(key, 'saved picture')
         assert youtube.value(key) == 'saved picture' and not local.private.contains(key), key
@@ -748,9 +695,138 @@ def test_the_first_copy_merges_rescale_and_preset_working_fields(tmp_path, monke
         store.sync()
     for scope in (app_ids.BROWSER_SCOPE, app_ids.LOCAL_SCOPE):
         settings = settings_check.PlayerSettings(scope, lambda _: None)
-        assert json.loads(settings.value('rescalePolicy')) == {'chroma': 'bilinear', 'bands': bands}
-        assert json.loads(settings.value('presets/changes')) == {
-            'p1': {'post': {'sharpen': True, 'deband': False, 'denoise': True}, 'pipeline': {'bands': bands}},
-            'p2': first['presets/changes']['p2'], 'p3': second['presets/changes']['p3']}
+        assert settings.value('pipeline/chroma') == 'bilinear' and settings.value('pipeline/double_from', 0, float) == 3
+        assert settings.value('working/p1/sharpen', False, bool) and not settings.value('working/p1/deband', True, bool)
+        assert settings.value('working/p1/denoise', False, bool) and settings.value('working/p1/pipeline/double_from', 0, float) == 3
+        assert settings.value('working/p2/pipeline/chroma') == 'bilinear' and settings.value('working/p3/denoise', False, bool)
     for store, values in ((local, first), (youtube, second)):
         assert {k: json.loads(store.value(k)) for k in store.allKeys()} == values
+
+
+@pytest.mark.parametrize('same', [False, True])
+def test_upgrading_keeps_the_working_picture_under_each_original_preset(tmp_path, windows, same):
+    from luxacris import app_ids, config, presets as ps
+    before = config.rescale_data(config.rescale_policy({'bands': config.rescale_bands(2.0)}))
+    a = ps.Preset('a', 'Films', {'post': {'sharpen': True}, 'pipeline': before})
+    b = ps.Preset('b', 'Streams', {'post': {'sharpen': True}, 'pipeline': before})
+    shared = settings_check.open_store(app_ids.PRESETS_SCOPE)
+    shared.setValue('library', ps.dump_library(ps.Library(presets=(a, b))))
+    shared.sync()
+    local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    browser = settings_check.open_store(app_ids.BROWSER_SCOPE)
+    for store, pid, gate, shrink in ((local, 'a', 2.0, False), (browser, 'a' if same else 'b', 3.0, True)):
+        store.setValue('presets/chosen', pid)
+        store.setValue('sharpen', True)
+        store.setValue('rescalePolicy', json.dumps({'bands': config.rescale_data(config.rescale_policy(
+            {'bands': config.rescale_bands(gate, shrink)}))['bands']}))
+    local.setValue('denoise', False)
+    local.setValue('presets/changes', json.dumps({'b': {'post': {'sharpener': 'high'}}}))
+    browser.setValue('denoise', True)
+    browser.setValue('sharpen', False)
+    browser.setValue('deband_strength', 'strong')
+    browser.setValue('strength', 67)
+    local.setValue('grain', 11)
+    browser.setValue('sharpener', 'low')
+    browser.setValue('deband', False)
+    original = [{k: s.value(k) for k in s.allKeys()} for s in (local, browser)]
+    local.sync()
+    browser.sync()
+    window = windows()
+    assert window.presets.chosen == 'a' and not window.denoise.isChecked()
+    assert window.rescale_policy.double_above == (3.0 if same else 2.0)
+    assert window.rescale_policy.bands[0].chain == ()
+    assert window.deband.isChecked() != same
+    assert window.sharpen.isChecked()
+    assert window.deband_fine('Balanced')[1] == 11
+    if same:
+        assert window.deband_fine('Strong')[0] == 67
+    assert not window.settings.contains('working/a/sharpen')     # the definition supplies it
+    window.presets.command({'op': 'choose', 'id': 'b'})
+    assert window.sharpener.currentText() == 'High'
+    assert window.denoise.isChecked() != same
+    if not same:
+        assert not window.sharpen.isChecked() and window.deband_fine('Strong')[0] == 67
+    assert window.rescale_policy.double_above == (2.0 if same else 3.0)
+    assert [{k: s.value(k) for k in s.allKeys()} for s in (local, browser)] == original
+
+
+def test_a_new_source_reads_changes_to_the_same_or_a_different_preset(windows, monkeypatch, media):
+    from luxacris import local_film
+    from test_local_player import Fake, load
+    youtube, local = windows(), windows(True)
+    youtube.source = 'https://youtu.be/aqz-KE-bpKQ'
+    local.set_picture({'deband': False})
+    local.set_display_setup(peak=600)
+    local.presets.command({'op': 'save'})
+    youtube._event({'event': 'start-file'})
+    assert not youtube.deband.isChecked() and youtube.display_setup().peak == 600
+    youtube.presets.command({'op': 'new'})
+    youtube.set_picture({'sharpener': 'High'})
+    fake = Fake()
+    monkeypatch.setattr(local.backend, 'command', fake.command)
+    monkeypatch.setattr(MpvBackend, 'connected', property(lambda _: True))
+    local._ready()
+    one = media[1]['Ep 1.mkv']
+    youtube.set_picture({'rescaleDoubleFrom': 3.0})
+    youtube.set_display_setup(tone_curve='spline')
+    local.library.record(one, 0.0, 1000.0, extras={'picture': {'pipeline': {'shrink': 'plain'}}})
+    load(local, fake, one)
+    assert local.rescale_policy.double_above == 3.0 and local.rescale_policy.bands[0].chain == ()
+    assert local.display_setup().tone_curve == 'spline'
+    assert 'hdr' not in local_film.feature_of(local).own()
+    assert local.presets.effect == youtube.presets.chosen and local.sharpener.currentText() == 'High'
+    local.set_picture({'denoise': True})
+    youtube.set_picture({'deband': True})
+    load(local, fake, media[1]['Ep 2.mkv'])
+    assert local.deband.isChecked() and not local.denoise.isChecked()
+    load(local, fake, media[1]['Ep 1.mkv'])
+    assert local.denoise.isChecked() and local.deband.isChecked()
+
+
+def test_back_to_preset_reads_defaults_saved_in_the_other_window(windows):
+    local, youtube = windows(True), windows()
+    youtube.set_picture({'deband': False})
+    youtube.presets.command({'op': 'save'})
+    local.presets.command({'op': 'back'})
+    assert not local.deband.isChecked()
+    assert not windows().presets.changed()
+
+
+def test_each_rescale_control_keeps_the_edits_of_the_other_window(windows, monkeypatch):
+    from luxacris import rescale_pipeline
+    first = windows(True)
+    first.set_picture({'rescaleDoubleFrom': 2.0})
+    other = windows()
+    first.set_picture({'rescaleShrink': 'plain'})
+    with pytest.raises(ValueError):
+        other.change_rescale('double_from', 1.6)    # another window already chose Mitchell
+    written = []
+    for method in ('setValue', 'remove'):
+        write = getattr(other.settings, method)
+        def record(key, *args, write=write):
+            written.append(key)
+            return write(key, *args)
+        monkeypatch.setattr(other.settings, method, record)
+    other.set_picture({'rescaleDoubleFrom': 3.0})
+    assert written == ['pipeline/double_from']
+    assert rescale_pipeline.fields(windows().rescale_policy)[:3] == (3.0, 'plain', 'upscale')
+    other.set_picture({'rescaleDoubleFrom': None, 'rescaleEnlarge': 'plain'})
+    first.set_picture({'rescaleShrink': 'downscale'})
+    assert rescale_pipeline.fields(windows().rescale_policy)[:3] == (float('inf'), 'downscale', 'plain')
+
+
+def test_fine_controls_belong_to_their_strength_and_preset(windows):
+    from luxacris.presets import DEFAULTS
+    youtube, local = windows(), windows(True)
+    local.set_picture({'debandStrength': 'Strong'})
+    local.strength.setValue(67)
+    youtube.strength.setValue(70)       # still on Balanced in the same preset
+    assert windows().strength.value() == 67
+    local.presets.command({'op': 'new'})
+    assert windows().strength.value() == 67
+    local.set_picture({'debandStrength': 'Balanced'})
+    local.grain.setValue(12)
+    youtube.grain.setValue(11)
+    assert windows().grain.value() == 12
+    local.presets.command({'op': 'choose', 'id': DEFAULTS})
+    assert local.deband_fine('Balanced') == (70, 11)

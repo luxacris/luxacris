@@ -406,7 +406,8 @@ def test_opening_and_closing_preserves_every_saved_rescale_field(tmp_path, monke
     window = _window(tmp_path, monkeypatch, 'full')
     try:
         window.set_picture({'chroma': 'bilinear'})
-        assert json.loads(window.settings.value('rescalePolicy')) == {**full, 'chroma': 'bilinear'}
+        assert window.settings.value('rescalePolicy') == raw
+        assert window.settings.value('pipeline/chroma') == 'bilinear'
     finally:
         window.close()
     assert rescale_overrides(rescale_policy({'bands': rescale_bands(math.inf)})) == {

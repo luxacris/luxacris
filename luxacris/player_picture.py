@@ -8,10 +8,10 @@ import os
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFileDialog, QInputDialog
 
-from . import matrix_cores, preset_player, rescale_pipeline, shader_warmup, shader_write
+from . import matrix_cores, preset_player, rescale_pipeline, settings_check, shader_warmup, shader_write
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DENOISERS, DEINTERLACERS, DOUBLER_MAX,
                      GPU_FIT, MOTION_CHOICES, MOTION_LEVELS, PLAIN_SCALER, RESCALE_SCALER, RESTORERS, SCALERS,
-                     SHARPENERS, picture_properties, read_rescale_policy, rescale_policy, said_value, shown_choice,
+                     SHARPENERS, picture_properties, read_rescale_policy, rescale_policy, said_value, stored_choice,
                      with_chroma, with_debander, with_denoiser, with_doubler, with_downscaler, with_motion,
                      with_restorer, with_upscaler, with_sharpener)
 from .player_ui import PICTURE_TIPS
@@ -48,9 +48,8 @@ class PictureMixin:
     def deband_fine(self, level):
         """Use the stored fine pair only for the strength it belongs to."""
         _, threshold, _, grain = DEBAND_STRENGTHS.get(level, DEBAND_STRENGTHS["Balanced"])
-        if level == shown_choice("debandStrength", self.settings.value("deband_strength", "balanced")):
-            return self.settings.value("strength", threshold, int), self.settings.value("grain", grain, int)
-        return threshold, grain
+        prefix = settings_check.working_key(self.presets.effect, "fine/" + stored_choice("debandStrength", level))
+        return self.settings.value(prefix + "/strength", threshold, int), self.settings.value(prefix + "/grain", grain, int)
 
     def _strength_changed(self, *_, named=False):
         """A video's strength can temporarily put another pair of values in effect."""
@@ -59,37 +58,47 @@ class PictureMixin:
             _, threshold, _, grain = DEBAND_STRENGTHS[level]
         else:
             threshold, grain = self.deband_fine(level)
+        self.apply_fine(threshold, grain)
+
+    def apply_fine(self, threshold, grain):
+        if (self.strength.value(), self.grain.value()) == (threshold, grain):
+            return
         for widget, value in ((self.strength, threshold), (self.grain, grain)):
             widget.blockSignals(True)
             widget.setValue(value)
             widget.blockSignals(False)
         self.apply_picture()
 
-    def _saved_rescale_policy(self):
-        """Rescale's policy from settings ("rescalePolicy", the data the Rescale pipeline editor
-        writes: config.rescale_overrides); none saved is the defaults. Saved data holds only what
-        differs from the defaults. A field that cannot run (a hand-edited file, an
-        editor of a later build) is said, and its default runs; the other fields are kept
-        (config.read_rescale_policy)."""
-        saved = self.settings.value("rescalePolicy", "")
-        if not saved:
-            return rescale_policy()
-        try:
-            data = json.loads(saved)
-            if not isinstance(data, dict):      # null included: saved data is never "no data"
-                raise ValueError("not a set of fields")
-        except (TypeError, ValueError):
-            self._player_note("Rescale settings could not be used, the defaults run: the saved pipeline "
-                              "could not be read")
-            return rescale_policy()
-        try:    # each field is checked on its own; this guard keeps any other shape from stopping the window
-            policy, problems = read_rescale_policy(data)
-        except Exception:       # noqa: BLE001 (settings data, any shape)
-            self._player_note("Rescale settings could not be used, the defaults run: the saved pipeline "
-                              "could not be read")
-            return rescale_policy()
-        for problem in problems:
-            self._rescale_problem(problem)
+    def _saved_rescale_policy(self, pid=None, base=None, *, report=True):
+        """Read the independent editor fields over the preset's pipeline."""
+        from .presets import DEFAULTS
+        pid = DEFAULTS if pid is None else pid
+        policy = rescale_policy() if base is None else base
+        edits = {k: self.settings.value(path) for k in rescale_pipeline.Fields._fields
+                 if self.settings.contains(path := settings_check.working_key(pid, 'pipeline/' + k))}
+        if report:
+            self.rescale_notes.clear()
+        saved = self.settings.value(settings_check.working_key(pid, 'rescalePolicy'), '')
+        if saved:
+            try:
+                data = json.loads(saved)
+                if not isinstance(data, dict):
+                    raise ValueError
+                for key in edits.keys() & {'chroma', 'double'}:
+                    data.pop(key, None)
+                policy, problems = read_rescale_policy(data)
+                if report:
+                    for problem in problems:
+                        self._rescale_problem(problem)
+            except (TypeError, ValueError):
+                if report:
+                    self._player_note("Rescale settings could not be used, the defaults run: the saved pipeline "
+                                      "could not be read")
+        if edits:
+            policy, problems = rescale_pipeline.from_controls(policy, edits)
+            if report:
+                for problem in problems:
+                    self._rescale_problem(problem)
         return policy
 
     def _player_note(self, text):
@@ -104,12 +113,17 @@ class PictureMixin:
             self.rescale_notes.append(problem[0].upper() + problem[1:])
 
     # ---------------------------------------------------------------- the Rescale pipeline editor (design 11.18)
-    def change_rescale(self, key, value=None, apply=True):
+    def pipeline_to_edit(self):
+        self.presets.sync()
+        base, _ = self.presets.runnable(self.presets.effect)
+        return self._saved_rescale_policy(self.presets.effect, read_rescale_policy(base['pipeline'])[0], report=False)
+
+    def change_rescale(self, key, value=None, apply=True, *, policy=None):
         """One change from the Rescale pipeline editor (rescale_pipeline.change: 'double_from',
         'shrink', 'enlarge', 'chroma', 'double', 'reset'), applied live. A change that cannot run is
         refused with its reason (ValueError), and nothing else is changed in its place."""
         try:
-            policy = rescale_pipeline.change(self.rescale_policy, key, value)
+            policy = rescale_pipeline.change(self.pipeline_to_edit() if policy is None else policy, key, value)
         except ValueError as error:
             self._player_note(f"Rescale pipeline: {rescale_pipeline.CHANGE_NAMES.get(key, key)} "
                               f"{said_value(value)} not applied: {error}")
@@ -128,8 +142,7 @@ class PictureMixin:
             if policy == self.rescale_policy:
                 self.apply_picture()
         self._set_rescale_policy(policy, apply)
-        fields = (('chroma', 'double', 'bands') if key == 'reset' else
-                  (key,) if key in ('chroma', 'double') else ('bands',))
+        fields = rescale_pipeline.Fields._fields if key == 'reset' else (key,)
         if apply:
             self.picture_edited(pipeline=fields)
         if said:
@@ -303,7 +316,8 @@ class PictureMixin:
                     self.gpu_fit.setCurrentText(value)
                 elif key in rescale_pipeline.PICTURE_KEYS and (key != "chroma" or value in CHROMA_SCALERS):
                     try:
-                        pipeline.update(self.change_rescale(rescale_pipeline.PICTURE_KEYS[key], value, apply=False))
+                        base = self.rescale_policy if pipeline or not save else None
+                        pipeline.update(self.change_rescale(rescale_pipeline.PICTURE_KEYS[key], value, apply=False, policy=base))
                     except ValueError:
                         pass        # said in the Playback log; nothing else is changed in its place
                 elif key == "deinterlace":
@@ -335,6 +349,7 @@ class PictureMixin:
                 self.apply_picture()
         if post:
             self.set_picture(post, end_compare=False, save=False)
+        self._strength_changed()
 
     def preset_dialog(self, name):
         """The presets page's Rename… and Import presets from a file… (desktop menus only; the file is the

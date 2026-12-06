@@ -224,6 +224,9 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         if self.youtube_resume is not None:
             from .window_previews import StoryboardPreview
             self.browser_preview = StoryboardPreview(self)
+        self.presets.shipped = preset_player.window_values(self)
+        # The widget shows an effective Motion level. Its shipped choice can be Auto.
+        self.presets.shipped['post']['motion'] = config.DEFAULT_MOTION
         self._restore()
         self.presets.connect_edits()
         geometry = self.settings.value("windowGeometry")
@@ -762,7 +765,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.restorer.setCurrentText(self._saved_choice("restorer", "restorer", RESTORERS, DEFAULT_RESTORER))
         self.debander.setCurrentText(self._saved_choice("debander", "debander", DEBANDERS, DEFAULT_DEBANDER))
         self.rescale.setChecked(self.settings.value("rescale", True, bool))
-        self.rescale_policy = self._saved_rescale_policy()
+        if not self.settings.contains(preset_player.DEFAULTS_KEY):
+            self.rescale_policy = self._saved_rescale_policy()
         self.deinterlace.setCurrentText(self._saved_choice("deinterlace", "deinterlace", DEINTERLACERS,
                                                            DEFAULT_DEINTERLACER))
         self.denoise.setChecked(self.settings.value("denoise", False, bool))
@@ -771,16 +775,19 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.sharpen.setChecked(self.settings.value("sharpen", self.sharpen.isChecked(), bool))
         self.sharpener.setCurrentText(self._saved_choice("sharpener", "sharpener", SHARPENERS, DEFAULT_SHARPENER))
         self.set_motion_choice(self._saved_choice("motion", "motion", MOTION_CHOICES, config.DEFAULT_MOTION))
-        if self.motion.currentText() not in MOTION_MODES:
-            # Off: the mode kept for the switch. Nothing runs from it until the switch is turned on, so a saved
-            # value this build does not offer (none is ever written) gives the default without a note.
-            kept = shown_choice("motion", self.settings.value(MOTION_MODE_SETTING))
-            self.motion_mode = kept if kept in MOTION_MODES else DEFAULT_MOTION_MODE
+        self.restore_motion_mode()
         self.dither.setCurrentText(self._saved_choice("dither", "dither", DITHERS, DEFAULT_DITHER))
         self.gpu_fit.setCurrentText(self._saved_choice("gpuFit", "gpuFit", GPU_FIT, DEFAULT_GPU_FIT))
         self.display.restore(self.settings)
         self.your_shaders.restore()
         self.presets.restore()      # after the saved choices: the first start makes them the Defaults preset
+
+    def restore_motion_mode(self):
+        if self.motion.currentText() not in MOTION_MODES:
+            # Off: the mode kept for the switch. Nothing runs from it until the switch is turned on, so a saved
+            # value this build does not offer (none is ever written) gives the default without a note.
+            kept = shown_choice("motion", self.settings.value(MOTION_MODE_SETTING))
+            self.motion_mode = kept if kept in MOTION_MODES else DEFAULT_MOTION_MODE
 
     def _keep_motion_mode(self, name):
         """A Motion mode put in effect, from any menu, a preset or a video's own choices, is the one the

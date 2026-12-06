@@ -2943,7 +2943,7 @@ def test_a_new_output_finds_double_movies_programs_where_it_waits_in_double_maxs
 @needs_max
 def test_double_max_steps_to_double_movie_and_says_so(player):
     from luxacris import config
-    player._set_rescale_policy(config.rescale_policy({'double': config.DOUBLER_MAX}), apply=False)
+    player.set_picture({'rescaleDouble': config.DOUBLER_MAX})
     play(player)
     player.gpu_context = 'winvk'                        # Double Max runs only on Vulkan matrix cores
     player.apply_picture()
@@ -2984,7 +2984,7 @@ def test_a_cache_entry_from_before_double_movies_step_still_takes_it(player):
     """An entry written before Costs had `movie` (0: nothing to save) is estimated as a reading is:
     a Double Max chain stored at 24 fps and played at 60 fps 2.25x takes Double Movie, not Upscale."""
     from luxacris import config
-    player._set_rescale_policy(config.rescale_policy({'double': config.DOUBLER_MAX}), apply=False)
+    player.set_picture({'rescaleDouble': config.DOUBLER_MAX})
     play(player, fps=24.0)
     player.gpu_context = 'winvk'
     player.apply_picture()
@@ -3572,7 +3572,7 @@ def test_estimates_are_never_cached_and_an_old_entrys_are_made_again(player, mon
     decided = []
     decide = qt.decide
     monkeypatch.setattr(qt, 'decide', lambda cost, *a, **k: decided.append(cost) or decide(cost, *a, **k))
-    player._set_rescale_policy(config.rescale_policy({'double': config.DOUBLER_STREAM}), apply=False)
+    player.set_picture({'rescaleDouble': config.DOUBLER_STREAM})
     play(player)
     assert player.doubler_model == 'streamed', player.doubler_off
     key = player._tier_key

@@ -141,7 +141,7 @@ def test_a_videos_own_text_choice_is_kept_by_its_key(tmp_path, monkeypatch, medi
 
 def test_a_files_deband_strength_leaves_the_shared_fine_adjustment_intact(tmp_path, monkeypatch, media):
     _, files = media
-    window, fake, _ = film_window(tmp_path, monkeypatch, settings={'strength': 50, 'grain': 11})
+    window, fake, _ = film_window(tmp_path, monkeypatch, settings={'fine/balanced/strength': 50, 'fine/balanced/grain': 11})
     try:
         load(window, fake, files['Ep 1.mkv'])
         window.set_picture({'debandStrength': 'Strong'})
@@ -151,7 +151,7 @@ def test_a_files_deband_strength_leaves_the_shared_fine_adjustment_intact(tmp_pa
         window.set_picture({'debandStrength': 'Mild'})
     finally:
         window.close()
-    assert window.settings.value('grain', 0, int) == 11 and window.settings.value('strength', 0, int) == 50
+    assert window.deband_fine('Balanced') == (50, 11)
 
 
 def test_save_to_preset_and_the_settings_at_close(tmp_path, monkeypatch, media):
@@ -202,24 +202,64 @@ def test_saving_a_files_choices_keeps_the_other_windows_working_edits(tmp_path, 
         assert window.sharpener.currentText() == 'High' and window.rescale_policy.chroma == 'bilinear'
         assert youtube.settings.value('display/peak', 0, int) == 600
         assert youtube.settings.value('display/tone_curve') == 'spline'
-        assert not youtube.settings.value('deband', True, bool)
+        youtube.presets.file_changed()
+        assert not youtube.deband.isChecked()
     finally:
         youtube.close()
         window.close()
 
 
-def test_a_file_keeps_its_choices_if_the_preset_write_cannot_start(tmp_path, monkeypatch, media):
-    from PySide6.QtCore import QLockFile
+def test_only_the_files_rescale_control_is_promoted(tmp_path, monkeypatch, media):
+    from luxacris import rescale_pipeline
+    from luxacris.app import PlayerWindow
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    youtube = PlayerWindow(settings=QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat))
+    try:
+        window.set_picture({'rescaleDoubleFrom': 2.0})
+        load(window, fake, media[1]['Ep 1.mkv'])
+        window.set_picture({'rescaleShrink': 'plain'})
+        assert film.own()['pipeline'] == {'shrink': 'plain'}
+        youtube.set_picture({'rescaleDoubleFrom': 3.0})
+        film.save_to_preset()
+        youtube.presets.file_changed()
+        assert rescale_pipeline.fields(youtube.rescale_policy)[:3] == (3.0, 'plain', 'upscale')
+        assert film.own() == {}
+    finally:
+        window.close()
+        youtube.close()
+
+
+def test_reselecting_a_strength_only_changes_that_files_fine_pair(tmp_path, monkeypatch, media):
     window, fake, film = film_window(tmp_path, monkeypatch)
     try:
-        load(window, fake, media[1]['Ep 1.mkv'])
-        window.set_picture({'deband': False})
-        monkeypatch.setattr(QLockFile, 'lock', lambda _: False)
-        film.save_to_preset()
-        assert 'not being saved' in window.settings_unsaved
-        assert film.own() == {'post': {'deband': False}}
-        assert window.presets.defaults.values['post']['deband'] is True
+        window.strength.setValue(70)
+        window.grain.setValue(11)
+        one, two = media[1]['Ep 1.mkv'], media[1]['Ep 2.mkv']
+        load(window, fake, one)
+        window.set_picture({'debandStrength': 'Balanced'})
+        assert film.entry_state()['picture']['fine'] == {'strength': 32, 'grain': 4}
+        load(window, fake, two)
+        assert (window.strength.value(), window.grain.value()) == (70, 11)
+        load(window, fake, one)
+        assert (window.strength.value(), window.grain.value()) == (32, 4)
     finally:
+        window.close()
+
+
+def test_a_file_keeps_its_choices_if_the_preset_write_fails(tmp_path, monkeypatch, media):
+    from test_settings_check import read_only, wait
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    store = window.settings.picture
+    try:
+        load(window, fake, media[1]['Ep 1.mkv'])
+        window.set_display_setup(tone_curve='spline')
+        store.sync()
+        read_only(store.fileName())
+        film.save_to_preset()
+        assert film.entry_state()['picture']['hdr']['tone_curve'] == 'spline'
+        wait('settings warning', lambda: window.settings_unsaved)
+    finally:
+        read_only(store.fileName(), False)
         window.close()
 
 
@@ -233,8 +273,9 @@ def test_a_remembered_choice_this_build_no_longer_offers_is_said(tmp_path, monke
         window.library.record(one, 0.0, 1000.0, extras={'picture': {
             'post': {'debander': 'Deband · old', 'denoise': True, 'bogus': 1},
             'hdr': {'tone_curve': 'nope', 'sdr_mode': 'brighter', 'mode': 'hdr10'},
-            'pipeline': {'chroma': 'lanczos-sharp'}}})
+            'pipeline': {'bands': 'removed steps', 'chroma': 'lanczos-sharp'}}})
         load(window, fake, one)
+        assert any(p.startswith('Rescale pipeline: bands:') for p in film.problems)
         assert window.denoise.isChecked() and window.display.setup.sdr_mode == 'brighter'
         assert window.debander.currentText() == 'Auto' and window.display.setup.tone_curve == 'auto'
         assert window.display.setup.mode == 'auto'                   # the output's own setting is never per video
@@ -383,6 +424,9 @@ def test_a_videos_choices_are_named_by_their_labels(tmp_path, monkeypatch, media
                          'Input range: Limited (16–235) (default Auto)', 'Tone curve: BT.2390 (default Auto)',
                          'SDR video: Expand to HDR (default As SDR)',
                          'SDR video · white level: 250 nits (default 203 nits)'], parts
+        assert film.describe({'pipeline': {'double_from': 'off', 'shrink': 'plain', 'enlarge': 'plain'},
+                              'fine': {'strength': 70, 'grain': 11}}, defaults=False) == (
+            'Double from: Off; Below 1×: Mitchell; From 1×: Lanczos; Debanding threshold: 70; Debanding grain: 11')
         assert film.describe({'pipeline': {'chroma': 'chroma'}}, defaults=False) == \
             'Rescale pipeline · chroma upscaler: Chroma'
     finally:

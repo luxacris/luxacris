@@ -476,8 +476,7 @@ dropped to that list) and keeps a user's own file (the check puts one in `_inter
 uninstall: the check removes its own files, waits up to 120 s for every process running from the QA folder's
 `TEMP` (Inno's copy of the uninstaller, which removes the rest after the uninstaller has returned, or a Setup
 that a timed-out install left), and the install folder must then be gone: the report names what is left in
-it, what still runs, and any step that failed. Whatever failed before, it still restores the settings and the
-update cache and writes its report. Its first install goes into a
+it, what still runs, and any step that failed. It restores the update cache and writes its report even if an earlier step failed. Its first install goes into a
 folder Setup creates (Inno removes the install folder at the uninstall only then): an empty one is removed
 first, and one holding what an earlier check left stops it, named, to uninstall or remove first. It starts `LuxAcris.exe --self-check` from another
 folder to prove the local launcher reaches the core's local player. Add

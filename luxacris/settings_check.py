@@ -62,6 +62,86 @@ def open_store(scope, *, player=None, sibling=None, file=None):
 POST_SETTING_NAMES = {'debandStrength': 'deband_strength'}
 
 
+def working_key(pid, key):
+    """Defaults keeps its scalar names. Other presets own exactly the same fields under their ID."""
+    from .presets import DEFAULTS
+    from urllib.parse import quote
+    return key if pid == DEFAULTS else f'working/{quote(pid, safe="")}/{key}'
+
+
+_IN_PRESET = object()  # a saved local field equal to its definition still wins a collision
+
+
+def legacy_fields(old, library, defaults):
+    """Project this store's selected and inactive working fields onto their original preset owners."""
+    from . import config, presets, rescale_pipeline
+    chosen = str(old.value('presets/chosen', presets.DEFAULTS) or presets.DEFAULTS)
+    result = {}
+    definitions = {p.id: presets.over(defaults, p.values) for p in library.presets}
+    definitions[presets.DEFAULTS] = defaults
+
+    def post(pid, key, value):
+        name = working_key(pid, POST_SETTING_NAMES.get(key, key))
+        base = definitions.get(pid, {}).get('post', {})
+        if key in base:
+            if isinstance(base[key], bool):
+                value = str(value).lower() in ('true', '1')
+            else:
+                value = config.stored_choice(key, value)
+        result[name] = _IN_PRESET if value == base.get(key) and key in base else value
+
+    def pipeline(pid, data, selected):
+        base_data = definitions.get(pid, {}).get('pipeline', {})
+        before = rescale_pipeline.controls(config.read_rescale_policy(base_data)[0])
+        policy, problems = config.read_rescale_policy(data)
+        after = rescale_pipeline.controls(policy)
+        for key in ('chroma', 'double'):
+            if key in data:
+                after[key] = data[key]
+        for key, value in after.items():
+            present = key in data or (key in ('double_from', 'shrink', 'enlarge') and 'bands' in data)
+            if value != before[key] and (selected or present):
+                result[working_key(pid, 'pipeline/' + key)] = value
+            elif key in data:
+                result[working_key(pid, 'pipeline/' + key)] = _IN_PRESET
+        if 'bands' in data and any(p.startswith('bands:') for p in problems):
+            result[working_key(pid, 'rescalePolicy')] = json.dumps({'bands': data['bands']})
+
+    try:
+        changes = json.loads(old.value('presets/changes', '') or '{}')
+    except (ValueError, TypeError):
+        changes = {}
+    for pid, edits in changes.items() if isinstance(changes, dict) else ():
+        if not isinstance(edits, dict):
+            continue
+        if isinstance(edits.get('post'), dict):
+            for key, value in edits['post'].items():
+                if key in presets.POST_KEYS:
+                    post(pid, key, value)
+        if isinstance(edits.get('pipeline'), dict):
+            pipeline(pid, edits['pipeline'], False)
+
+    for key in presets.POST_KEYS:
+        name = POST_SETTING_NAMES.get(key, key)
+        if old.contains(name):
+            post(chosen, key, old.value(name))
+    baseline = definitions.get(chosen, {}).get('post', {}).get('debandStrength', 'balanced')
+    level = config.stored_choice('debandStrength', old.value('deband_strength', baseline))
+    for key in ('strength', 'grain'):
+        if old.contains(key):
+            result[working_key(chosen, f'fine/{level}/{key}')] = old.value(key)
+    raw = old.value('rescalePolicy', '')
+    try:
+        data = json.loads(raw or '{}')
+        if not isinstance(data, dict):
+            raise ValueError
+        if raw or old.contains('presets/chosen') or old.contains('presets/defaults'):
+            pipeline(chosen, data, True)
+    except (TypeError, ValueError):
+        result[working_key(chosen, 'rescalePolicy')] = raw
+    return result
+
+
 class PlayerSettings:
     """The settings a window uses, with picture choices shared across the two window scopes."""
 
@@ -73,8 +153,8 @@ class PlayerSettings:
         self.picture_keys = {
             *(POST_SETTING_NAMES.get(k, k) for k in presets.POST_KEYS),
             *('display/' + k for k in dump_display(DisplaySetup())),
-            'strength', 'grain', 'rescalePolicy', MOTION_MODE_SETTING, MOTION_RATE_SETTING, 'view/auto_crop',
-            'presets/defaults', 'presets/chosen', 'presets/changes',
+            MOTION_MODE_SETTING, MOTION_RATE_SETTING, 'view/auto_crop', 'presets/defaults', 'presets/chosen',
+            'rescalePolicy',  # read-only input for a pipeline this build cannot decode
         }
         self.private = store if store is not None else open_store(scope)
         watch(self.private)
@@ -85,21 +165,25 @@ class PlayerSettings:
         watch(self.picture)
         if not self.picture.contains('imported'):
             # Read the local choices first. A failed read can be retried before a lower-priority value takes its place.
-            records = {}
+            from . import preset_player, quality_tiers
+            shared = open_store(app_ids.PRESETS_SCOPE, player=self.private, sibling=preset_player.SHARED_INI,
+                                file=preset_player.SHARED_FILE)
+            library, _ = presets.read_library(shared.value('library', ''), quality_tiers.LADDER, quality_tiers.ON_AS_SHIPPED)
+            post = {POST_SETTING_NAMES.get(k, k) for k in presets.POST_KEYS}
+            claimed = set()
+            defaults = None
             for old_scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE):
                 old = self.private if scope == old_scope else open_store(old_scope)
-                values = {key: old.value(key) for key in self.picture_keys.intersection(old.allKeys())}
-                if old.status() != QSettings.Status.NoError:
+                if defaults is None:
+                    defaults = presets.read_defaults(old.value('presets/defaults', ''))
+                values = {k: old.value(k) for k in (self.picture_keys - post - {'rescalePolicy'}).intersection(old.allKeys())}
+                values.update(legacy_fields(old, library, defaults.values if defaults else {}))
+                if old.status() != QSettings.Status.NoError or shared.status() != QSettings.Status.NoError:
                     return
                 for key, value in values.items():
-                    if self.picture.contains(key):
-                        continue
-                    if key in ('rescalePolicy', 'presets/changes'):
-                        records[key] = merge_record(records[key], value) if key in records else value
-                    else:
+                    if key not in claimed and value is not _IN_PRESET and not self.picture.contains(key):
                         self.picture.setValue(key, value)
-            for key, value in records.items():
-                self.picture.setValue(key, value)
+                    claimed.add(key)
             if self.picture.status() == QSettings.Status.NoError:
                 self.picture.setValue('imported', True)
             self.picture.sync()
@@ -109,14 +193,14 @@ class PlayerSettings:
         return getattr(self.private, name)
 
     def _store(self, key):
-        return self.picture if key in self.picture_keys else self.private
+        return self.picture if key in self.picture_keys or key.startswith(('working/', 'pipeline/', 'fine/')) else self.private
 
     def value(self, key, *args, **kwargs):
         return self._store(key).value(key, *args, **kwargs)
 
     def allKeys(self):
-        return sorted((set(self.private.allKeys()) - self.picture_keys)
-                      | self.picture_keys.intersection(self.picture.allKeys()))
+        return sorted({k for store in {self.private, self.picture} for k in store.allKeys()
+                       if self._store(k) is store})
 
     def contains(self, key):
         return self._store(key).contains(key)
@@ -130,20 +214,6 @@ class PlayerSettings:
     def sync(self):
         for store in {self.private, self.picture}:
             store.sync()
-
-
-def merge_record(preferred, other):
-    """Combine legacy records without replacing any field the preferred player saved."""
-    def merge(first, second):
-        if not isinstance(first, dict) or not isinstance(second, dict):
-            return first
-        return {**second, **{k: merge(v, second.get(k)) for k, v in first.items()}}
-
-    try:
-        first, second = json.loads(preferred), json.loads(other)
-    except (TypeError, ValueError):
-        return preferred
-    return json.dumps(merge(first, second)) if isinstance(first, dict) and isinstance(second, dict) else preferred
 
 
 # Registry hives as Qt names a store's key in its file name ('\HKEY_CURRENT_USER\Software\LuxAcris\LocalPlayer'),

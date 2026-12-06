@@ -306,8 +306,8 @@ def test_a_change_applies_live_and_only_the_overrides_are_saved(tmp_path, monkey
         assert 'Rescale pipeline: Double from 1.6 not applied: ' in window.backend.last_log
     finally:
         window.close()
-    saved = json.loads(window.settings.value('rescalePolicy'))
-    assert saved == {'bands': [{'below': 1.0, 'chain': []}, {'upto': None, 'chain': []}]}
+    assert [window.settings.value('pipeline/' + key) for key in ('shrink', 'enlarge', 'double_from')] == [
+        'plain', 'plain', 'off']
     again = _window(tmp_path, monkeypatch)
     try:
         assert again.rescale_policy == before
@@ -320,7 +320,7 @@ def test_a_change_applies_live_and_only_the_overrides_are_saved(tmp_path, monkey
         assert again.rescale_policy == DEFAULT
     finally:
         again.close()
-    assert not again.settings.contains('rescalePolicy')
+    assert not any(key.startswith('pipeline/') for key in again.settings.allKeys())
 
 
 def test_the_threshold_is_part_of_doubles_shader(tmp_path, monkeypatch):

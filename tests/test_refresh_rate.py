@@ -3087,7 +3087,7 @@ def test_turning_motion_off_is_kept_as_the_page_says(tmp_path, monkeypatch, medi
         assert not window.motion_auto and window._motion_level() == 'off'
     finally:
         window.close()
-    assert window.settings.value('motion') == 'off'
+    assert window.presets.saved_working(window.presets.effect)['post']['motion'] == 'Off'
 
 
 def test_where_remove_judder_cannot_run_the_auto_row_says_why(tmp_path, monkeypatch, media, shipped_display_defaults):
@@ -3143,7 +3143,7 @@ def test_auto_is_a_motion_choice_the_viewer_picks_to_go_back_to_it(tmp_path, mon
         assert window.motion_auto and window._motion_level() == 'even'
     finally:
         window.close()
-    assert window.settings.value('motion') == 'auto'
+    assert window.presets.saved_working(window.presets.effect)['post']['motion'] == 'Auto'
 
 
 def test_a_mode_picked_while_auto_gives_it_is_the_one_the_switch_keeps(tmp_path, monkeypatch, media,

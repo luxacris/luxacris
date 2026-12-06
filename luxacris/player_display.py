@@ -215,7 +215,7 @@ class DisplayMixin:
     def shared_display_keys(self, changes):
         return changes
 
-    def set_display_setup(self, osd=True, **changes):
+    def set_display_setup(self, osd=True, save=True, **changes):
         """A display setting changed (either player's gear menu, the browser's in-page
         menu): saved, sent to mpv live, and said on the OSD (``osd``)."""
         if "sync" in changes:
@@ -230,7 +230,8 @@ class DisplayMixin:
         new = replace(self.display.setup, **changes)
         old = self.display.setup
         self.display.setup = new
-        self.save_display(self.shared_display_keys(changes))
+        if save:
+            self.save_display(self.shared_display_keys(changes))
         if new == old:
             return
         self._room_leaves()                 # before the output's signal or range changes under it
