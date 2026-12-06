@@ -550,16 +550,16 @@ fn y0(p: vec2i) -> f32 { let q = clamp(p, vec2i(0), vec2i(${w}, ${h}) - 1); retu
       {binding: 0, resource: {buffer: from[0]}}, {binding: 1, resource: {buffer: output}}]}));
     pass.dispatchWorkgroups(Math.ceil(w / 4), Math.ceil(h / 4));
   }};
-  const k = @SCALE@, ow = k * w, oh = k * h;
   const info = {width: w, height: h, bits: 8, colour: LuxAcrisLogic.colours({matrix: 'bt709', fullRange: false}, 8)};
-  const draw = async stages => {
-    const chain = LuxAcrisChain.create(device, info, stages, 'rgba32float');
+  const scaler = async name => ({name, stage: await (name === 'upscale' ? LuxAcrisUpscale : LuxAcrisDownscale).create(device)});
+  const draw = async (stages, [ow, oh], view) => {
+    const chain = LuxAcrisChain.create(device, info, await Promise.all(stages), 'rgba32float');
     const target = device.createTexture({size: [ow, oh], format: 'rgba32float',
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
     const read = device.createBuffer({size: ow * oh * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
     device.pushErrorScope('validation');
     const e = device.createCommandEncoder();
-    chain.encode(e, device.importExternalTexture({source: v}), 'external', target.createView(), {});
+    chain.encode(e, device.importExternalTexture({source: v}), 'external', target.createView(), view);
     e.copyTextureToBuffer({texture: target}, {buffer: read, bytesPerRow: ow * 16}, [ow, oh]);
     device.queue.submit([e.finish()]);
     const failed = await device.popErrorScope();
@@ -570,28 +570,57 @@ fn y0(p: vec2i) -> f32 { let q = clamp(p, vec2i(0), vec2i(${w}, ${h}) - 1); retu
     chain.destroy();
     return out;
   };
-  const plain = await draw([]), processed = await draw([{name: 'same', stage: k === 2 ? doubled : same}]);
-  let largest = 0, apart = 0, sum = 0, spread = 0;
-  for (let i = 0; i < plain.length; i++) {
-    if (i % 4 === 3) continue;
-    const d = Math.abs(processed[i] - plain[i]);
-    largest = Math.max(largest, d);
-    apart += d > 0.5 / 255;
-    sum += plain[i];
+  const one = {name: 'same', stage: same}, two = {name: 'same', stage: doubled};
+  // A scaler that hands on the picture it is given, at that picture's size: what a scaler reads.
+  const handed = {name: 'scaler', stage: {resizes: true, encode: (pass, picture) => picture, destroy() {}}};
+  const at = f => [Math.round(f * w), Math.round(f * h)];
+  // [the stages, the stages it is compared with, the size shown, the view]: at the picture's size, doubled,
+  // shown larger and smaller (cropped) by the browser's own sampling, the picture a scaler is handed (with no
+  // stage, with one, doubled), and through Rescale's scalers.
+  const cases = {
+    'its size': [[one], [], at(1), {}],
+    'doubled': [[two], [], at(2), {}],
+    'shown larger': [[one], [], at(1.5), {}],
+    'shown smaller, cropped': [[one], [], [512, 270], {rect: {x: 0.1, y: 0, width: 0.8, height: 1}}],
+    'handed to a scaler': [[handed], [], at(1), {size: at(1)}],
+    'handed to a scaler after a stage': [[one, handed], [], at(1), {size: at(1)}],
+    'handed to a scaler, doubled': [[two, handed], [], at(2), {size: at(2)}],
+    'upscaled': [[one, scaler('upscale')], [scaler('upscale')], at(1.5), {size: at(1.5)}],
+    'downscaled': [[one, scaler('downscale')], [scaler('downscale')], at(0.75), {size: at(0.75)}],
+    'doubled, then downscaled': [[one, two, scaler('downscale')], [two, scaler('downscale')], at(1.5), {size: at(1.5)}],
+  };
+  const out = {};
+  let sum = 0, spread = 0, count = 0;
+  for (const [name, [stages, compared, shown, view]] of Object.entries(cases)) {
+    const plain = await draw(compared, shown, view), processed = await draw(stages, shown, view);
+    let largest = 0, apart = 0;
+    for (let i = 0; i < plain.length; i++) {
+      if (i % 4 === 3) continue;
+      const d = Math.abs(processed[i] - plain[i]);
+      largest = Math.max(largest, d);
+      apart += d > 0.5 / 255;
+    }
+    out[name] = {largest, apart};
+    if (name === 'its size') {
+      for (let i = 0; i < plain.length; i += 4) {
+        sum += plain[i] + plain[i + 1] + plain[i + 2];
+        spread += Math.abs(plain[i] - plain[i + 2]);
+        count++;
+      }
+    }
   }
-  const mean = sum / (plain.length * 3 / 4);
-  for (let i = 0; i < plain.length; i += 4) spread += Math.abs(plain[i] - plain[i + 2]);
-  return {largest, apart, mean, colour: spread / (plain.length / 4), size: [w, h], shown: [ow, oh]};
+  return {cases: out, mean: sum / count / 3, colour: spread / count, size: [w, h]};
 })()"""
 
 
-@pytest.mark.parametrize('scale', [1, 2])
 @pytest.mark.parametrize('codec', ['h264', 'vp9'])
-def test_a_stage_that_changes_nothing_leaves_the_picture_as_shown(browser, clips, codec, scale):
-    """A plane stage that leaves its planes as they are gives the picture the video shows without one, at its size
-    and, after a doubling stage whose luma is the picture's own enlarged, at twice its size: on a colourful clip in
-    H.264 (the browser hands the page its picture converted) and in VP9 (its decoded planes, where the hardware
-    decodes it), equal within the processed picture's half-float storage on every pixel."""
+def test_a_stage_that_changes_nothing_leaves_the_picture_as_shown(browser, clips, codec):
+    """A plane stage that leaves its planes as they are gives the picture the video shows without one: at its size;
+    after a doubling stage whose luma is the picture's own enlarged, at twice its size; shown larger, and smaller and
+    cropped, by the browser's sampling; as the picture a scaler is handed, with no stage, with one, and doubled; and
+    enlarged by Upscale or reduced by Downscale, also after the doubling, against the same scaler without the stage.
+    On a colourful clip in H.264 (the browser hands the page its picture converted) and in VP9 (its decoded planes,
+    where the hardware decodes it), equal within the processed picture's half-float storage on every pixel."""
     folder = clips[0]
     source = folder / 'colour.y4m'
     if not source.exists():
@@ -607,10 +636,12 @@ def test_a_stage_that_changes_nothing_leaves_the_picture_as_shown(browser, clips
                         str(folder / name)], check=True, stdin=subprocess.DEVNULL, capture_output=True,
                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=300)
     with open_page(browser, {'on': False}, src=f'/media/{name}') as page:
-        r = page.evaluate(SAME_PICTURE.replace('@SCALE@', str(scale)), timeout=120)
-    assert r['size'] == [W, H] and r['shown'] == [scale * W, scale * H], r
-    assert 0.2 < r['mean'] < 0.8 and r['colour'] > 0.05, r
-    assert r['largest'] <= 2 ** -11 and r['apart'] == 0, r
+        page.evaluate("Promise.all(['upscale', 'downscale'].map(s => loadFile(LuxAcrisSites.STAGE_FILES[s])))")
+        r = page.evaluate(SAME_PICTURE, timeout=180)
+    assert r['size'] == [W, H] and 0.2 < r['mean'] < 0.8 and r['colour'] > 0.05, r
+    assert len(r['cases']) == 10
+    for case, found in r['cases'].items():
+        assert found['largest'] <= 2 ** -11 and found['apart'] == 0, (case, found)
 
 
 def test_sharpen_runs_on_this_gpu_on_the_picture_as_shown(browser):
