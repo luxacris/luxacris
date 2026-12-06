@@ -4,6 +4,7 @@
 volume, mute, Compare, chapters, frame steps, pause and seeking."""
 from PySide6.QtCore import Qt, QTimer
 
+from . import subtitle_size
 from .player_ui import KEY_TABLE, YOUTUBE_ACTIONS, osd_literal, precise_clock
 from .local_features import key_id
 
@@ -44,6 +45,8 @@ class ControlsMixin:
                 'next_subtitles': self.cycle_subtitles,
                 'subtitles_earlier': lambda: self.nudge_subtitle_delay(-0.1),
                 'subtitles_later': lambda: self.nudge_subtitle_delay(0.1),
+                **{f'subtitles_{step}': lambda step=step: self.set_subtitle_style(
+                    **subtitle_size.steps(self.subtitle_style)[step]) for step in subtitle_size.STEPS},
                 'compare': self.toggle_compare, 'fullscreen': self.toggle_fullscreen,
                 'theater': self.toggle_theater, 'info': self.toggle_info, 'on_top': self.toggle_on_top}[action]
 

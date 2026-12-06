@@ -847,8 +847,10 @@ the video's subtitle languages under **Subtitles/CC**, and its audio tracks unde
 
 - **C** turns subtitles on and off (back on with the last track); **S** steps
   through the tracks, Off included. **Subtitles** also has a second
-  subtitle track (Shift+S), size and position (**Subtitles ▸ Size and position ▸ In black
-  bars** moves them into the black bars), delay (Z / X) and **Subtitles ▸ Subtitle mode** (Auto,
+  subtitle track (Shift+S), size and position (= or + / -, Shift+Up / Shift+Down; plain text
+  subtitles sit at the bottom of the window, in its black bars where it has them, and **Subtitles ▸
+  Size and position ▸ In black bars** puts styled subtitles there too and moves image subtitles down),
+  delay (Z / X) and **Subtitles ▸ Subtitle mode** (Auto,
   Always, Forced only, Off). **Subtitles ▸ Load subtitles…** or a subtitle file dropped on the
   window adds one.
 - **Subtitles ▸ Text style** sets the colour (white, yellow, light grey), the edge
@@ -943,7 +945,12 @@ The player sends no channel name or video artwork.
   player, **Audio** says so and names the track that plays. A video with one track shows that track; a live
   video's sound comes with its picture, and **Track** shows what plays.
 - **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
-  Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Subtitle delay** (Z / X)
+  Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Size and position** makes
+  the captions larger or smaller (= or + / -) and higher or lower (Shift+Up / Shift+Down),
+  as in Lux Acris; YouTube's captions sit at the bottom of the window, in its black bars
+  where it has them, and **In black bars** puts a loaded ASS file there too. The size
+  and position stay for every video and the next time the player starts; they are this
+  player's own, apart from Lux Acris's. **Subtitle delay** (Z / X)
   moves the captions in 100 ms or 1 s steps, as in Lux Acris: a positive delay shows
   them later. It lasts until the player closes.
 - **Playback info** (I, the ⓘ button left of the captions button, or right-click)
@@ -1032,8 +1039,9 @@ unchanged.
 YouTube interface or account language, without duplicates; a language the
 video has no subtitles in is left out, and a video with none says, once it
 has loaded, "No subtitles for this video". **More languages** has the rest. Below
-them, **Subtitle delay** opens the player's own page (the same steps as in the
-window). C turns subtitles on or off, closing this menu; it opens this menu only when there is nothing to
+them, **Size and position** and **Subtitle delay** open the player's own pages (the
+same rows as in the window). YouTube's own caption options size YouTube's captions,
+which are hidden while the switch is on: the desktop player keeps its own size. C turns subtitles on or off, closing this menu; it opens this menu only when there is nothing to
 turn on.
 
 ### Switching
@@ -1362,6 +1370,8 @@ messages on the picture. These keys cannot be changed here.
 | C | Subtitles on / off |
 | S | Next subtitle track |
 | Z / X | Subtitle delay −100 ms / +100 ms |
+| = (or +) / - | Subtitles larger / smaller |
+| Shift+Up / Shift+Down | Subtitles higher / lower |
 | **Picture** | |
 | B | Compare with the original |
 | **Window** | |
@@ -1377,8 +1387,8 @@ messages on the picture. These keys cannot be changed here.
 
 The browser player's keys above, except Always on top, which is the window's own, and where
 YouTube's own keys stay in charge.
-PgUp / PgDown, the frame steps (, and .), Home, M, A, S, Z, X and B show the same
-messages on the picture as in the player's window. The other keys show their
+PgUp / PgDown, the frame steps (, and .), Home, M, A, S, Z, X, B, = (or +), - and
+Shift+Up / Shift+Down show the same messages on the picture as in the player's window. The other keys show their
 change in the controls under the video, without a message on the picture:
 
 | Key | Action |
@@ -1398,6 +1408,8 @@ change in the controls under the video, without a message on the picture:
 | C | Subtitles on / off (opens the Subtitles/CC menu when there is nothing to turn on) |
 | S | Next subtitle track |
 | Z / X | Subtitle delay −100 ms / +100 ms |
+| = (or +) / - | Subtitles larger / smaller |
+| Shift+Up / Shift+Down | Subtitles higher / lower |
 | B | Compare with the original |
 | I | Playback info |
 | F, Esc | Full screen, leave full screen (YouTube's own full screen while the video sits in the page) |

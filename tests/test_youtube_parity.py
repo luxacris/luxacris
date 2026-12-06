@@ -14,7 +14,7 @@ import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
-from luxacris import preset_menu
+from luxacris import preset_menu, subtitle_size
 from step_sliders import slider_names
 from luxacris.browser_protocol import validate, validate_picture
 from luxacris.display_menu import DISPLAY_PAGES
@@ -236,7 +236,7 @@ def test_the_browser_status_carries_no_page_and_keeps_every_old_field(tmp_path, 
         # Each row as its page says it (its title and value): the main page and Subtitles show it before it opens.
         pages = menu_pages(window)
         assert state['menuRows'] == {page: {'title': pages[page]['title'], 'value': pages[page]['value']}
-                                     for page in ('audio', 'display', 'sub_delay')}
+                                     for page in ('audio', 'display', 'sub_style', 'sub_delay')}
         assert state['menuRows']['display']['value'] == window.display_status()[0]
         # A page that grows (a later row) does not reach the status: only its revision moves.
         real = browser_bridge.menu_pages
@@ -270,7 +270,8 @@ def test_every_page_of_the_in_page_menu_comes_alone(tmp_path, monkeypatch):
     window = make_youtube(tmp_path, monkeypatch)
     try:
         pages = menu_pages(window)
-        assert set(MENU_PAGES) == set(pages) == {*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_delay', *DISPLAY_PAGES,
+        assert set(MENU_PAGES) == set(pages) == {*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_style', 'sub_delay',
+                                                 *DISPLAY_PAGES,
                                                  *preset_menu.PAGES, 'audio', 'audio_track'}
         for page in MENU_PAGES:
             model = menu_page(window, page)
@@ -401,6 +402,129 @@ def test_the_browser_sets_the_subtitle_delay(tmp_path, monkeypatch):
         assert window.subtitle_delay() == 0.2 and state['subtitleDelay'] == 0.2
         assert state['menu']['sub_delay']['value'] == '+200 ms'
         assert state['menu']['sub_delay']['parent'] == 'subtitles'
+    finally:
+        if bridge is not None:
+            bridge.close()
+        window.close()
+
+
+# ---------------------------------------------------------------- size and position
+def test_both_gear_menus_have_size_and_position_from_one_definition(window, monkeypatch):
+    """Subtitles ▸ Size and position (subtitle_size.rows) in both players: its row on the Subtitles page, its
+    page's note and rows; a pick stays on the page, is said, sent to mpv at once and kept in the player's settings."""
+    shown, sent = [], []
+    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append((text, ms)))
+    monkeypatch.setattr(type(window.backend), 'connected', property(lambda self: True))
+    monkeypatch.setattr(window.backend, 'set', lambda key, value: sent.append((key, value)))
+    menu = window.settings_menu
+    menu.open_page('subtitles')
+    row = rows_by_title(menu)['Size and position']
+    assert row.accessibleName() == 'Size and position 100 %'
+    row.click()
+    assert menu.page == 'sub_style'
+    titles, texts = rendered(menu)
+    assert (titles, texts) == expected(subtitle_size.rows(window.subtitle_style))
+    assert titles == ['Larger', 'Smaller', 'Higher', 'Lower', 'In black bars'] and texts == [subtitle_size.NOTE]
+    for title in ('Larger', 'Larger', 'Smaller', 'Higher', 'In black bars'):
+        rows_by_title(menu)[title].click()
+    assert window.subtitle_style == (1.1, 98, True) and menu.page == 'sub_style'
+    assert menu.focusWidget().property('title') == 'In black bars'
+    assert shown == [('Subtitle size 110 %', 1500), ('Subtitle size 120 %', 1500), ('Subtitle size 110 %', 1500),
+                     ('Subtitle position 98 %', 1500), ('Subtitles in black bars', 2000)]
+    assert ('sub-scale', 1.1) in sent and ('sub-pos', 98) in sent and ('sub-ass-force-margins', True) in sent
+    assert subtitle_size.restored(window.settings) == (1.1, 98, True)
+    assert rendered(menu)[0][-1] == 'Reset'
+    rows_by_title(menu)['Reset'].click()
+    assert window.subtitle_style == (1.0, 100, True) and shown[-1] == ('Subtitle position 100 % (default)', 1500)
+    assert 'Reset' not in rendered(menu)[0]
+    menu.open_page('subtitles')
+    assert rows_by_title(menu)['Size and position'].accessibleName() == 'Size and position 100 % · in bars'
+    menu.open_page('sub_style')
+    rows_by_title(menu)['In black bars'].click()
+    assert not window.subtitle_style.in_bars and shown[-1] == ('Subtitles in the picture', 2000)
+    menu.hide()
+
+
+def test_size_and_position_keys_in_both_players_and_an_open_page_follows(window, monkeypatch):
+    """= (or +) / - and Shift+Up / Shift+Down, as the local player has them; the open page shows each step."""
+    shown = []
+    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
+    if hasattr(window, 'home_visible'):     # the Local Player's player keys act once a file is open
+        monkeypatch.setattr(window, 'home_visible', lambda: False)
+    menu = window.settings_menu
+    menu.open_page('sub_style')
+    K, none, shift = Qt.Key, Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier
+    for key, modifiers in ((K.Key_Equal, none), (K.Key_Plus, shift), (K.Key_Minus, none), (K.Key_Up, shift),
+                           (K.Key_Down, shift), (K.Key_Down, shift)):
+        window.key_action(key, modifiers)()
+    assert window.subtitle_style == (1.1, 102, False)
+    assert shown == ['Subtitle size 110 %', 'Subtitle size 120 %', 'Subtitle size 110 %', 'Subtitle position 98 %',
+                     'Subtitle position 100 % (default)', 'Subtitle position 102 %']
+    QApplication.processEvents()        # the page is drawn again after the key (refresh_picture)
+    assert {(t, v) for t, v, _, _ in rendered_rows(menu)} >= {('Larger', '110 %'), ('Higher', '102 %')}
+    menu.open_page('subtitles')         # and so is the Subtitles page, whose row says the size
+    window.key_action(K.Key_Equal, none)()
+    QApplication.processEvents()
+    assert rows_by_title(menu)['Size and position'].accessibleName() == 'Size and position 120 %'
+    menu.hide()
+
+
+def test_the_youtube_window_keeps_its_size_and_position_and_sends_it_to_a_new_mpv(tmp_path, monkeypatch):
+    """Kept in the YouTube player's own settings for all its videos, as the local player keeps its own; a new
+    mpv gets the size, the position and In black bars."""
+    from luxacris.backend import MpvBackend
+    kept = QSettings(str(tmp_path / 'kept.ini'), QSettings.Format.IniFormat)
+    subtitle_size.save(kept, subtitle_size.Style(1.3, 96, True))
+    kept.sync()
+    window = make_youtube(tmp_path, monkeypatch, name='kept')
+    sent = []
+    try:
+        assert window.subtitle_style == (1.3, 96, True)
+        monkeypatch.setattr(MpvBackend, 'connected', property(lambda self: True))
+        monkeypatch.setattr(window.backend, 'set', lambda key, value: sent.append((key, value)))
+        window.place_subtitles(fresh=True)
+        assert dict(sent) == {'sub-scale': 1.3, 'sub-pos': 96, 'sub-margin-y': 34, 'sub-ass-force-margins': True}
+    finally:
+        window.close()
+
+
+def test_the_browser_sets_the_subtitle_size_and_position(tmp_path, monkeypatch):
+    """The in-page menu's page and its changes ('subtitleStyle': the size, the position, In black bars, each
+    checked) reach the YouTube window; the reply carries the Subtitles page's row and the page."""
+    from luxacris.browser_bridge import BrowserBridge
+    video = 'aqz-KE-bpKQ'
+    for value in ({'scale': 1.5}, {'position': 98}, {'in_bars': True}, {'scale': 1.0, 'position': 100}):
+        assert validate({'action': 'subtitleStyle', 'video': video, 'value': value})['value'] == value
+    for bad in ({}, {'scale': 2.5}, {'scale': 0.4}, {'scale': True}, {'scale': '1.1'}, {'position': 98.5},
+                {'position': 130}, {'position': 48}, {'in_bars': 1}, {'size': 1.1}, 'larger', None, [1.1],
+                ['in_bars']):
+        with pytest.raises(ValueError):
+            validate({'action': 'subtitleStyle', 'video': video, 'value': bad})
+    window = make_youtube(tmp_path, monkeypatch)
+    shown, bridge = [], None
+    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
+    try:
+        bridge = BrowserBridge(window, name=f'luxacris-parity-style-{os.getpid()}-{id(window)}')
+        window.source = f'https://www.youtube.com/watch?v={video}'
+        window.loaded = True
+        page = bridge.handle({'action': 'page', 'video': video, 'value': 'sub_style', 'page': 'sub_style'})
+        assert page['pages']['sub_style']['rows'] == menu_page(window, 'sub_style')['rows']
+        assert page['menuRows']['sub_style'] == {'title': 'Size and position', 'value': '100 %'}
+        larger = next(r for r in page['pages']['sub_style']['rows'] if r.get('title') == 'Larger')
+        state = bridge.handle({'action': 'subtitleStyle', 'video': video, 'value': larger['change'],
+                               'page': 'sub_style'})
+        assert window.subtitle_style == (1.1, 100, False) and shown == ['Subtitle size 110 %']
+        assert state['menuRows']['sub_style']['value'] == '110 %'
+        assert state['pages']['sub_style'] == {**menu_page(window, 'sub_style'),
+                                               'revision': state['pageRevisions']['sub_style']}
+        bridge.handle({'action': 'subtitleStyle', 'video': video, 'value': {'in_bars': True}, 'page': 'sub_style'})
+        assert window.subtitle_style.in_bars and subtitle_size.restored(window.settings).in_bars
+        # At the bounds a row sets the bound again: every change the page offers is one the player takes.
+        for edge in ((0.5, 50, False), (2.0, 120, True)):
+            window.set_subtitle_style(osd=False, **subtitle_size.Style(*edge)._asdict())
+            for row in menu_page(window, 'sub_style')['rows']:
+                if 'change' in row:
+                    validate({'action': 'subtitleStyle', 'video': video, 'value': row['change']})
     finally:
         if bridge is not None:
             bridge.close()

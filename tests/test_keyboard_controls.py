@@ -103,6 +103,8 @@ def test_settings_menu_keys_navigate_instead_of_seeking(tmp_path, monkeypatch):
         # it instead of getting stuck on a row that cannot take focus.
         assert any(not b.isEnabled() for b in menu.body.findChildren(QPushButton))
         key(Qt.Key.Key_Down)
+        assert focused() == 'Size and position 100 %'
+        key(Qt.Key.Key_Down)
         assert focused() == 'Subtitle delay 0 ms'
         key(Qt.Key.Key_Down)
         assert focused() == 'Load subtitles…'

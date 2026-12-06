@@ -74,7 +74,7 @@ is not offered for this video here: English (US) original plays.` (a described t
 ### Subtitles (`subtitles`)
 - Track → `sub_track`: Off, then every subtitle track, the shown one checked. The row shows the track, or Off. A pick returns to Subtitles.
 - Second subtitles → `sub_second`.
-- Size and position → `sub_style` (titled Size and position): Larger, Smaller, Higher, Lower, In black bars.
+- Size and position → `sub_style` (titled Size and position): Larger, Smaller, Higher, Lower, In black bars, and Reset while the size or the position is not the default; a muted note says plain text subtitles sit at the bottom of the window, in its black bars where it has them, and In black bars puts styled subtitles there too and moves image subtitles down by a tenth of the picture. The row reads `100 %`, `110 % · in bars`.
 - Text style → `sub_text` (`format-color-text`; design 11.29): Colour (White, Yellow, Light grey), Edge (Outline, Outline and shadow, Box), Outline (Thin, Normal, Thick), the switch Apply to styled subtitles (ASS) (off: styled subtitles keep their own look; a muted note says signs and karaoke may look wrong when it is on), and Reset while the style is not the default. Text subtitles only; image subtitles keep theirs. The row reads `White · outline`, `Yellow · box · thick outline`, `… · styled too`.
 - Subtitle delay → `sub_delay`: −1 s, −100 ms, +100 ms, +1 s, Reset.
 - Subtitle mode → `sub_mode`: Auto, Always, Forced only, Off.
@@ -82,9 +82,12 @@ is not offered for this video here: English (US) original plays.` (a described t
 - Load subtitles…
 
 The YouTube player's Subtitles/CC page has the video's tracks (`No subtitles for this video`, a line
-that cannot be picked, when a loaded video has none), More languages, Subtitle delay and
-Load subtitles… (the window only). The Subtitle delay page has one definition,
-`player_ui.subtitle_delay_rows`: both players' menus render it and the browser's in-page menu receives it.
+that cannot be picked, when a loaded video has none), More languages, Size and position, Subtitle delay and
+Load subtitles… (the window only). The Size and position page has one definition, `subtitle_size.rows`, and so
+has the Subtitle delay page, `player_ui.subtitle_delay_rows`: both players' menus render them and the browser's
+in-page menu receives them. Each player keeps its own size and position (its settings' `subtitles/scale`,
+`subtitles/position`, `subtitles/position_bars`), for every video; the YouTube player's keys = (or +) / - and
+Shift+Up / Shift+Down are the Local Player's, also in the page while the switch is on.
 
 ### Playlist (`queue`)
 Open folder plays the most recently played half-watched video, unless another was finished after it; then the first unwatched video after the most recently finished one. The playlist follows the folder structure. The top page lists the videos of the opened folder, then one row per subfolder. A subfolder row (folder icon) shows `Playing · 2/8` when it holds the playing file, otherwise `8 videos`, and opens that folder's own page (`queue:<relative path>`), which lists its videos and subfolders. A folder that holds only one subfolder is merged with it (`Show\Season 1`). The page opens scrolled to the playing item, or to the subfolder that holds it.

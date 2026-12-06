@@ -1015,8 +1015,8 @@ class LocalPlayerWindow(PlayerWindow):
         return self.stack.currentWidget()
 
     def place_subtitles(self, fresh=False):
-        """The view feature owns the subtitle size and position (local_view): it sends the
-        console's lift with them."""
+        """The view feature sends the size and position (subtitle_style) with its text style and the
+        second subtitles' size, and the console's lift with them (local_view)."""
         from .local_view import ViewFeature
         view = next((f for f in getattr(self, 'features', ()) if isinstance(f, ViewFeature)), None)
         if view is None:

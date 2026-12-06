@@ -271,7 +271,7 @@ function currentHost() {
     if(!model) return reply;
     if(msg.type==='page' && !model[msg.value]) return {ok:false,error:'Unsupported menu page.'};
     answer.menuRows={};
-    for(const id of ['audio','display','sub_delay']) if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
+    for(const id of ['audio','display','sub_style','sub_delay']) if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
     answer.pageRevisions=Object.fromEntries(Object.entries(model).map(([id,entry])=>[id,revision(JSON.stringify(entry))]));
     if(typeof msg.page==='string' && model[msg.page] && msg.pageRevision!==answer.pageRevisions[msg.page])
       answer.pages={[msg.page]:{...model[msg.page],revision:answer.pageRevisions[msg.page]}};
@@ -4313,7 +4313,8 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
     'Ctrl+ArrowLeft':'back_60','Ctrl+ArrowRight':'forward_60',Home:'start_over',PageUp:'previous_chapter',
     PageDown:'next_chapter',',':'previous_frame','.':'next_frame',ArrowUp:'volume_up',ArrowDown:'volume_down',
     m:'mute',a:'next_audio',c:'captions',s:'next_subtitles',z:'subtitles_earlier',x:'subtitles_later',b:'compare',
-    f:'fullscreen',t:'theater',i:'info'};
+    f:'fullscreen',t:'theater',i:'info','=':'subtitles_larger','+':'subtitles_larger','-':'subtitles_smaller',
+    'Shift+ArrowUp':'subtitles_higher','Shift+ArrowDown':'subtitles_lower'};
   for(let n=0;n<10;n++) keys[n]='seek_percent';
   const p=page();await settle();
   const now=Date.now();p.w.Date.now=()=>now;
@@ -4328,6 +4329,12 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
     for(const [k,action] of [['PageDown','next_chapter'],['PageUp','previous_chapter'],[',','previous_frame'],['.','next_frame'],
         ['a','next_audio'],['s','next_subtitles'],['z','subtitles_earlier'],['x','subtitles_later'],['b','compare']]) {
       assert.equal(key(k).defaultPrevented,true,k);await settle();
+      assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
+    }
+    // Size and position: YouTube's own caption-size keys (+ / -) size the player's subtitles while it plays.
+    for(const [k,options,action] of [['=',{},'subtitles_larger'],['+',{shiftKey:true},'subtitles_larger'],
+        ['-',{},'subtitles_smaller'],['ArrowUp',{shiftKey:true},'subtitles_higher'],['ArrowDown',{shiftKey:true},'subtitles_lower']]) {
+      assert.equal(key(k,options).defaultPrevented,true,k);await settle();
       assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
     }
     assert.equal(key('m').defaultPrevented,false);await settle();
@@ -4445,6 +4452,49 @@ test('Subtitle delay: a host without the page shows no row, and the extension fo
   p.dom.window.close();
 });
 
+test('Size and position: the Subtitles/CC row opens the player page, a pick sends its change and stays, a switch too',async()=>{
+  const p=modelPage();
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
+    subtitleDelay:0,menu:MODEL});
+  await settle();p.el('connect').click();await settle();
+  const d=p.w.document,entry=MODEL.sub_style;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
+  const names=[...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent);
+  assert.deepEqual(names.slice(-2),['Size and position','Subtitle delay'],'as the player\'s Subtitles page');
+  const opener=rowNamed(d,'Size and position');
+  assert.equal(opener.querySelector('.luxacris-value').textContent,entry.value);
+  assert.match(opener.querySelector('.luxacris-icon img').src,/icons\/format-size\.png$/);
+  opener.click();await settle();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Size and position');
+  assert.deepEqual(shown(d),entry.rows.map(modelRow));
+  for(const row of entry.rows.filter(r=>r.glyph))
+    assert.match(rowNamed(d,row.title).querySelector('.luxacris-icon img').src,new RegExp(`icons/${row.glyph}\\.png$`),row.title);
+  // The host's reply: the page and the Subtitles page's row as they are after the change.
+  const after={...entry,value:'110 % · in bars'};
+  p.setHook(msg=>msg.type==='subtitleStyle' ? {ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},
+    menu:{...MODEL,sub_style:after}} : null);
+  rowNamed(d,'Larger').click();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='subtitleStyle').value)),
+    entry.rows.find(r=>r.title==='Larger').change);
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Size and position','a pick stays on the page');
+  rowNamed(d,'In black bars').querySelector('button').click();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='subtitleStyle').value)),{in_bars:true});
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Size and position');
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  assert.equal(rowNamed(d,'Size and position').querySelector('.luxacris-value').textContent,'110 % · in bars',
+    'its row as the last reply says');
+  p.dom.window.close();
+  // A host without the page (an older player): no row, Subtitle delay still there.
+  const {sub_style:_style,...older}=MODEL;
+  const o=modelPage(older);await settle();o.el('connect').click();await settle();
+  o.w.document.querySelector('.ytp-settings-button').click();o.w.document.querySelector('[data-setting="subtitle"]').click();
+  assert.equal(rowNamed(o.w.document,'Size and position'),null);
+  assert.ok(rowNamed(o.w.document,'Subtitle delay'));
+  o.dom.window.close();
+  await forwardsToHost('subtitleStyle',{scale:1.1});
+});
+
 // The worker passes an owner tab's action on to the native host with its video and value.
 async function forwardsToHost(type,value) {
   const b=background();await b.send({type:'connect',url:URL_A});
@@ -4541,7 +4591,7 @@ test('a key reply brings the rows a key changes: Subtitle delay on Subtitles/CC'
   const p=modelPage();
   const status={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
     compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
-    subtitleDelay:0.2,keys:{x:'subtitles_later'},menu:MODEL};
+    subtitleDelay:0.2,keys:{x:'subtitles_later','=':'subtitles_larger'},menu:MODEL};
   p.setResponse(status);
   await settle();p.el('connect').click();await settle();
   const d=p.w.document;
@@ -4557,6 +4607,13 @@ test('a key reply brings the rows a key changes: Subtitle delay on Subtitles/CC'
     // The key's reply says the page changed too: the copy held is not drawn.
     rowNamed(d,'Subtitle delay').click();
     assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Subtitle delay','…']);
+    // Size and position's row on Subtitles/CC follows a key the same way.
+    d.querySelector('.luxacris-menu .luxacris-row').click();
+    const larger={...later,sub_style:{...MODEL.sub_style,value:'110 %'}};
+    p.setHook(msg=>msg.type==='key' ? {...status,subtitleDelay:0.3,menu:larger} : null);
+    pressOn(p)('=');await settle();
+    assert.equal(p.calls.findLast(m=>m.type==='key').value,'subtitles_larger');
+    assert.equal(rowNamed(d,'Size and position').querySelector('.luxacris-value').textContent,'110 %');
   } finally {p.dom.window.close();}
 });
 

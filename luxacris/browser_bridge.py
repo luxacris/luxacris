@@ -803,6 +803,8 @@ class BrowserBridge(QObject):
                 self.window.volume.setValue(round(message["value"]))
             elif action == "subtitleDelay":
                 self.window.set_subtitle_delay(message["value"])
+            elif action == "subtitleStyle":
+                self.window.set_subtitle_style(**message["value"])
             elif action == "info":
                 self.window.set_info(message["value"])
             elif action == "mute":

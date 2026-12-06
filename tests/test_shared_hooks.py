@@ -76,7 +76,8 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
                     key, modifiers = parse(text)
                     bound[(key, modifiers)] = action
                     assert callable(window.key_action(key, M(modifiers))), text
-        assert len(bound) == 36 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
+        assert len(bound) == 41 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
+        assert bound[parse('Shift+Up')] == 'subtitles_higher'
         for text in ('F11', 'Esc', 'Ctrl+O', 'Ctrl+L', 'N', 'Shift+N', 'Shift+P', 'Ctrl+W', 'Ctrl+=', 'Ctrl+-'):
             key, modifiers = parse(text)
             assert window.key_action(key, M(modifiers)) is None, text
@@ -198,7 +199,8 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
             ('Subtitles/CC', 'closed-caption-outline', 'subtitles'), ('Playback speed', 'play-speed', 'speed'),
             ('Quality', 'tune', 'quality'), ('Video', 'video-outline', 'video'), ('HDR output', 'hdr', 'display'), ('Post-processing', 'auto-fix', 'post')]
         assert SettingsMenu.PARENTS == {**PARENT_PAGES, **DISPLAY_PARENTS, **preset_menu.PARENTS}
-        assert set(SettingsMenu.TITLES) == {'subtitles', 'subtitle_more', 'sub_delay', 'speed', 'quality', 'post',
+        assert set(SettingsMenu.TITLES) == {'subtitles', 'subtitle_more', 'sub_style', 'sub_delay', 'speed',
+                                            'quality', 'post',
                                             'denoise', 'deband', 'artifacts', 'levels', 'motion', 'sharpen',
                                             'dither', 'deinterlace', 'gpufit', 'shaders', *DISPLAY_PAGES,
                                             *PIPELINE_PAGES,     # the browser's; the gear menus open its window
@@ -210,7 +212,7 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
         assert names[0] == 'Playback speed' and 'Normal' in names
         menu.options('subtitles')
         names = [b.accessibleName() for b in menu.body.findChildren(QPushButton)]
-        assert names[-2:] == ['Subtitle delay 0 ms', 'Load subtitles…']
+        assert names[-3:] == ['Size and position 100 %', 'Subtitle delay 0 ms', 'Load subtitles…']
         menu.hide()
 
         context = QMenu(window)
@@ -704,16 +706,20 @@ def test_a_reopen_of_the_playing_video_says_why(tmp_path, monkeypatch):
 
 def test_one_key_table_for_both_players():
     """player_ui.KEY_TABLE owns every action's label, group and default keys:
-    the Local Player's actions are its rows, and the YouTube window's are a subset of them."""
-    from luxacris import local_keys
+    the Local Player's actions are its rows (Size and position's bound by its view feature, which owns those
+    keys there), and the YouTube window's are a subset of them."""
+    from luxacris import local_keys, subtitle_size
+    from luxacris.local_view import ViewFeature
     from luxacris.player_ui import KEY_TABLE, YOUTUBE_ACTIONS
 
     class Window:
         def __getattr__(self, name):
             return lambda *a, **k: None
     actions = local_keys.window_actions(Window())
-    assert [a.id for a in actions] == list(KEY_TABLE)
-    assert all((a.label, a.group, tuple(a.keys)) == KEY_TABLE[a.id] for a in actions)
+    view = [a for a in ViewFeature.actions(Window()) if a.id in KEY_TABLE]
+    assert [a.id for a in view] == [f'subtitles_{step}' for step in subtitle_size.STEPS]
+    assert [a.id for a in actions] == [key for key in KEY_TABLE if key not in {a.id for a in view}]
+    assert all((a.label, a.group, tuple(a.keys)) == KEY_TABLE[a.id] for a in actions + view)
     assert set(YOUTUBE_ACTIONS) <= set(KEY_TABLE)
 
 

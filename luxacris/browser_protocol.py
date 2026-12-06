@@ -134,7 +134,8 @@ def validate(message):
         return opened
     if action not in ("pause", "seek", "speed", "picture", "preview", "quality", "signin", "subtitle", "audio", "volume",
                       "mute", "compare",
-                      "fullscreen", "release", "mode", "overlay", "subtitleDelay", "info", "display", "key", "preset",
+                      "fullscreen", "release", "mode", "overlay", "subtitleDelay", "subtitleStyle", "info", "display",
+                      "key", "preset",
                       "page", "followNote", "transport"):
         raise ValueError("Unsupported browser action.")
     video = message.get("video", "")
@@ -189,6 +190,8 @@ def validate(message):
             raise ValueError("Unsupported quality.")
     elif action == "audio":
         value = audio_track(value)
+    elif action == "subtitleStyle":
+        value = subtitle_style(value)
     elif action == "subtitle":
         if value != "no":
             value = number(value, 1, 10000)
@@ -211,6 +214,27 @@ def audio_track(value, blank=True):
     if not isinstance(value, str) or not (KEY.fullmatch(value) or blank and value == ""):
         raise ValueError("Expected an audio track.")
     return value
+
+
+def subtitle_style(change):
+    """A change of Subtitles ▸ Size and position (subtitle_size.rows' `change`): the size, the position and In black
+    bars, each of its type and within the page's bounds."""
+    from .view_math import POSITION_MAX, POSITION_MIN, SCALE_MAX, SCALE_MIN
+    if not isinstance(change, dict) or not change or set(change) - {"scale", "position", "in_bars"}:
+        raise ValueError("Expected a subtitle size or position.")
+    valid = {}
+    if "scale" in change:
+        valid["scale"] = number(change["scale"], SCALE_MIN, SCALE_MAX)
+    if "position" in change:
+        position = number(change["position"], POSITION_MIN, POSITION_MAX)
+        if not position.is_integer():
+            raise ValueError("Expected a whole subtitle position.")
+        valid["position"] = int(position)
+    if "in_bars" in change:
+        if not isinstance(change["in_bars"], bool):
+            raise ValueError("Expected true or false.")
+        valid["in_bars"] = change["in_bars"]
+    return valid
 
 
 def shown_page(page):
@@ -353,7 +377,8 @@ DISPLAY = {"sync": bool, "hdr_switch": bool, "mode": tuple(key for key in OUTPUT
 # OSD text). The page runs the others itself (play/pause, seeks, captions, info, full screen) or
 # leaves them to YouTube (volume, theater).
 PAGE_KEY_ACTIONS = ("start_over", "previous_chapter", "next_chapter", "previous_frame", "next_frame", "mute",
-                    "next_audio", "next_subtitles", "subtitles_earlier", "subtitles_later", "compare")
+                    "next_audio", "next_subtitles", "subtitles_earlier", "subtitles_later", "subtitles_larger",
+                    "subtitles_smaller", "subtitles_higher", "subtitles_lower", "compare")
 
 
 def validate_display(changes):
