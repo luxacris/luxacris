@@ -417,6 +417,94 @@ def test_restore_on_the_planes_of_its_golden_input(browser, clips, name, bits):
     assert again == detail
 
 
+DENOISE_PLANES = """(async () => {
+  const {device} = await LuxAcrisChain.open();
+  const w = 640, h = 360, cw = 320, ch = 180;
+  const noisy = new Uint8Array(await (await fetch('/media/denoise-noisy.raw')).arrayBuffer());
+  const clean = new Uint8Array(await (await fetch('/media/denoise-clean.raw')).arrayBuffer());
+  const y = Float32Array.from(noisy.subarray(0, w * h)), c = Float32Array.from(noisy.subarray(w * h));
+  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+  const sets = [0, 1].map(n => [y, c].map((a, k) => {
+    const b = device.createBuffer({size: a.byteLength, usage, label: `p${n}${k}`});
+    if (n === 0) device.queue.writeBuffer(b, 0, a);
+    return b;
+  }));
+  const planes = [{index: 0, width: w, height: h, components: 1}, {index: 1, width: cw, height: ch, components: 2}];
+  const error = (v, k) => {
+    let s = 0;
+    for (let i = 0; i < v.length; i++) s += (v[i] - clean[k + i]) ** 2;
+    return Math.sqrt(s / v.length);
+  };
+  const out = {noise: error(y, 0), chromaNoise: error(c, w * h)};
+  for (const level of ['medium', 'strong', 'medium']) {
+    device.pushErrorScope('validation');
+    const stage = await LuxAcrisDenoise.create(device, planes, level, 8);
+    const e = device.createCommandEncoder();
+    const pass = e.beginComputePass();
+    stage.encode(pass, sets[0], sets[1]);
+    pass.end();
+    const reads = [y, c].map(a => device.createBuffer({size: a.byteLength,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST}));
+    reads.forEach((r, k) => e.copyBufferToBuffer(sets[1][k], 0, r, 0, r.size));
+    device.queue.submit([e.finish()]);
+    const failed = await device.popErrorScope();
+    if (failed) throw new Error(failed.message);
+    const got = [];
+    for (const r of reads) { await r.mapAsync(GPUMapMode.READ); got.push(new Float32Array(r.getMappedRange()).slice()); r.unmap(); }
+    let sum = 0;
+    got.forEach((a, k) => { for (let i = 0; i < a.length; i++) sum += a[i] * (i % (89 + 8 * k)); });
+    const result = {error: error(got[0], 0), chroma: error(got[1], w * h), sum,
+      finite: got.every(a => a.every(Number.isFinite))};
+    stage.destroy();
+    out[level] = out[level] ? [out[level], result] : result;
+  }
+  return out;
+})()"""
+
+
+def _denoise_planes(folder):
+    """A noisy 8-bit 4:2:0 frame (a ramp with steps, camera-like noise of 4 codes on luma and 2 on chroma) and the
+    same frame clean, as the raw planes DENOISE_PLANES reads."""
+    import random
+    rng = random.Random(1)
+    clean = [[min(235, 40 + (150 * x) // W + (24 if (x // 80) % 2 else 0) + (40 * y) // H) for x in range(W)]
+             for y in range(H)]
+    noisy = [[max(0, min(255, round(v + rng.gauss(0, 4)))) for v in row] for row in clean]
+    chroma = [128 + (20 * x) // (W // 2) for _ in range(2) for _ in range(H // 2) for x in range(W // 2)]
+    grainy = [max(0, min(255, round(v + rng.gauss(0, 2)))) for v in chroma]
+    (folder / 'denoise-noisy.raw').write_bytes(bytes(v for row in noisy for v in row) + bytes(grainy))
+    (folder / 'denoise-clean.raw').write_bytes(bytes(v for row in clean for v in row) + bytes(chroma))
+
+
+def test_denoise_on_noisy_planes_runs_both_levels_on_this_gpu(browser, clips):
+    """Both levels compile and run on the real GPU through the device the chain opens (Denoise needs more
+    workgroup memory than WebGPU's default), lower the luma error against the clean picture (measured: 4.0
+    codes of noise to 1.2 keeping grain, 0.4 removing it) and on chroma, the level that removes grain the more
+    on luma, and give the same output for the same input. How close it is to the player's own output is checked
+    outside this repository (docs/dev/browser-processing.md, Limits)."""
+    _denoise_planes(clips[0])
+    with open_page(browser, {'on': False}) as page:
+        page.evaluate("loadFile(LuxAcrisSites.STAGE_FILES.denoise)")
+        r = page.evaluate(DENOISE_PLANES, timeout=120)
+    (medium, again), strong = r['medium'], r['strong']
+    assert 3.5 < r['noise'] < 4.5, r
+    for level in (medium, strong):
+        assert level['finite']
+        assert level['error'] < r['noise'] / 2 and level['chroma'] < r['chromaNoise'], r
+    assert strong['error'] < medium['error'], r
+    assert again == medium
+
+
+def test_denoise_runs_first_on_the_video_on_this_gpu(browser):
+    """Denoise is timed alone, then with Restore after it, and both run on the video, in the players' order."""
+    with open_page(browser, {'on': True, 'restore': 'detail', 'denoise': 'strong'}) as page:
+        r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 10)
+        assert r['video']['running'] == ['denoise', 'restore']
+        assert r['video']['stages'] == {'denoise': 'On', 'restore': 'On'}
+        keys = page.evaluate('Object.keys(store.gates)')
+        assert sorted(k.split('|')[-1] for k in keys) == ['denoise:strong', 'denoise:strong+restore:detail'], keys
+
+
 def test_sharpen_runs_on_this_gpu_on_the_picture_as_shown(browser):
     """Sharpen, after Deband and the levels, runs on the real GPU on the picture as shown, timed by
     the gate first at the screen's size; alone, it shows the video's own picture sharpened: no

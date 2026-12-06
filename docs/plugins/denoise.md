@@ -101,7 +101,8 @@ off, for that file; a failure naming a `luxacris denoise` pass is Denoise's (`pl
 **Settings and browser.** `denoise` (bool), `denoiser` (the level's label; an unknown saved level loads
 as `Denoise · keeps grain`) and `denoiseTemporal` (bool). Each level with Temporal off or on is its own
 shader file (`config.denoise_mode`). The browser's menu shows the same row and page
-(`player_ui.picture_rows`).
+(`player_ui.picture_rows`). On other sites the extension runs both levels in the page, without Temporal
+(the page has only the frame being shown), off until chosen: [browser processing](../dev/browser-processing.md).
 
 ## Measured results
 
@@ -364,5 +365,6 @@ results) come from a separate measurement.
 | `tests/test_config.py`, `tests/test_picture_status.py`, `tests/test_shared_hooks.py` | pipeline order, menu values and pages | routine |
 | `tests/test_denoise_warmup.py` | the background preparation; its last test on real Direct3D 11: the picture never stops while Denoise compiles | routine; last test `LUXACRIS_INTEGRATION=1` |
 | `tests/test_golden_frames.py` (`denoise`, `denoise-strong`, `denoise-medium-temporal`, `denoise-strong-temporal`, `denoise-after`, `denoise-strong-after`, `chain-odd`) | Denoise's pixels against reference frames, Vulkan and Direct3D 11 ([dev/testing.md](../dev/testing.md#golden-frames)) | `LUXACRIS_INTEGRATION=1` |
+| `tests/test_browser_shaders.py`, `tests/test_browser_processing_gpu.py` | the page's Denoise on other sites: its script pinned with the player's passes, both levels on the real GPU | routine; the second `LUXACRIS_INTEGRATION=1` |
 | `tests/test_dv_enhancement_layer_mpv.py` | real mpv, Dolby Vision profile 7 samples: MEL runs the planes' form, FEL composed the form after the layer | `LUXACRIS_INTEGRATION=1` |
 | `tests/test_denoise_player.py` | real mpv: Denoise runs first, all its passes run, Temporal paused (redraws identical; off and on again, the same picture; after playing and after a step forward not a fresh start's, after a seek and a step back a fresh start's), Compare, failure, padded planes, with Upscale and Double; a GPU decoder's p010 and p012 against software decoding at the same frame (both renderers, three settings) | `LUXACRIS_INTEGRATION=1` |

@@ -12,6 +12,8 @@ import re
 import struct
 import tokenize
 
+import pytest
+
 from luxacris import browser_shaders, plugin_shaders, web_glsl
 from luxacris.shader_write import SPDX_TAG
 
@@ -31,7 +33,7 @@ def test_each_plugin_is_found_through_the_registry():
 
 
 def test_the_gpl_only_browser_stages_carry_their_licence_and_no_other_comment():
-    for stage in ('deband', 'upscale', 'downscale'):
+    for stage in ('denoise', 'deband', 'upscale', 'downscale'):
         text = browser_shaders.path(stage).read_text(encoding='utf-8')
         lines = text.splitlines()
         assert lines[0] == GPL
@@ -99,11 +101,37 @@ def test_restore_is_apache_and_imports_no_gpl_code():
     assert _imports('web_glsl') <= {'re'}
 
 
-def test_the_deband_module_imports_nothing_but_json():
-    tree = ast.parse((ROOT / 'luxacris' / 'web_deband.py').read_text(encoding='utf-8'))
-    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-    imported |= {n.module or '.' for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert imported <= {'json'}
+@pytest.mark.parametrize('module', ['web_deband', 'web_denoise'])
+def test_the_closed_plane_stage_modules_import_nothing_but_json(module):
+    assert _imports(module) <= {'json'}
+
+
+def test_denoise_pins_the_page_and_player_shader_texts():
+    """A change to the player's Denoise passes or to the page's script fails this test until the two are compared
+    again on the same frames (docs/dev/browser-processing.md, Limits): both levels at 8 bits and 640x360, and at
+    10 bits and 3840x2160, where the player's text takes other values for the size."""
+    gen = plugin_shaders.module('denoise')
+    page = browser_shaders.script('denoise')
+    found = []
+    for w, h, bits in ((640, 360, 8), (3840, 2160, 10)):
+        for strength in ('medium', 'strong'):
+            player = gen.generate(w, h, bits, (2, 2), strength)
+            found.append(hashlib.sha256((player[player.index('//!'):] + page).encode()).hexdigest()[:16])
+    assert found == ['1e407c8c3249c23f', 'f0b3f5e2583fc636', 'df1ede19d4f102c9', '20b7f4c7bc535e0a'], \
+        'Compare Denoise with the player again'
+
+
+def test_the_page_offers_the_players_noise_reduction_levels():
+    """The popup's Noise reduction row offers the players' two levels with their labels (config.DENOISERS), each a
+    pass of the page's script on both planes; Temporal is not offered (the page has only the frame shown)."""
+    from luxacris import config
+    logic = (ROOT / 'edge-extension' / 'processing' / 'logic.js').read_text(encoding='utf-8')
+    levels = ', '.join(f"{strength}: '{label}'" for label, strength in config.DENOISERS.items())
+    assert f"denoise: {{off: 'Off', {levels}}}," in logic
+    script = browser_shaders.path('denoise').read_text(encoding='utf-8')
+    for plane in ('Y', 'C'):
+        found = re.search(plane + r': \[`[^`]*`, `[^`]*`, `[^`]*`, \{(\w+): `[^`]*`, (\w+): `[^`]*`\}\]', script)
+        assert list(found.groups()) == list(config.DENOISERS.values()), plane
 
 
 def _presets(plugin):
@@ -469,13 +497,25 @@ _GENERATOR_WORDS = set('''
     name names out preset preset_params presets range replace resolve script shader sizes str sub
     wgsl
 '''.split())
+# Denoise's own: WGSL atomics and casts, JavaScript, its interface (the reason a picture below 16x16 is off, the
+# levels), and the Python builtins and the player generator's attribute its generator uses.
+_DENOISE_SCRIPT_WORDS = _SCRIPT_WORDS | set('''
+    atomic atomicAdd atomicLoad atomicStore bitcast bool round Error assign flatMap null replace throw while
+    LuxAcrisDenoise available gpu video reason unsupported too small medium strong
+'''.split())
+_DENOISE_GENERATOR_WORDS = _GENERATOR_WORDS | set('''
+    ValueError bool code_scale dict enumerate get hex isinstance items list max sum zip
+'''.split())
 
 
-def test_deband_names_are_neutral_tokens():
-    text = browser_shaders.path('deband').read_text(encoding='utf-8')
+@pytest.mark.parametrize('stage, script_words, generator_words, documented', [
+    ('deband', _SCRIPT_WORDS, _GENERATOR_WORDS, {'<module>', 'presets', 'script'}),
+    ('denoise', _DENOISE_SCRIPT_WORDS, _DENOISE_GENERATOR_WORDS, {'<module>', 'script'})])
+def test_closed_stage_names_are_neutral_tokens(stage, script_words, generator_words, documented):
+    text = browser_shaders.path(stage).read_text(encoding='utf-8')
     names = set(re.findall(r'\b[A-Za-z_][A-Za-z0-9_]*\b', text))
-    assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in _SCRIPT_WORDS) == []
-    source = (ROOT / 'luxacris' / 'web_deband.py').read_text(encoding='utf-8')
+    assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in script_words) == []
+    source = (ROOT / 'luxacris' / f'web_{stage}.py').read_text(encoding='utf-8')
     tree = ast.parse(source)
     names = set()
     for node in ast.walk(tree):
@@ -489,13 +529,13 @@ def test_deband_names_are_neutral_tokens():
             names.add(node.attr)
         elif isinstance(node, ast.keyword) and node.arg:
             names.add(node.arg)
-    assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in _GENERATOR_WORDS) == []
-    # The generator's comments are its licence and lint markers; only the module and its two entry
-    # points carry a docstring.
+    assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in generator_words) == []
+    # The generator's comments are its licence and lint markers; only the module and its entry points
+    # carry a docstring.
     comments = [t.string for t in tokenize.generate_tokens(io.StringIO(source).readline)
                 if t.type == tokenize.COMMENT]
     assert comments[:2] == ['# ' + GPL[3:], '# Copyright 2026 The Lux Acris authors']
     assert set(comments[2:]) <= {'# noqa: E731'}
-    documented = {getattr(n, 'name', '<module>') for n in ast.walk(tree)
-                  if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(n)}
-    assert documented == {'<module>', 'presets', 'script'}
+    found = {getattr(n, 'name', '<module>') for n in ast.walk(tree)
+             if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(n)}
+    assert found == documented

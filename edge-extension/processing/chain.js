@@ -164,9 +164,10 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
     if (!adapter) return {error: 'no-webgpu'};
     const features = ['timestamp-query', 'shader-f16'].filter(f => adapter.features.has(f));
     let device;
-    // Double's feature maps need large storage buffers: ask for what the adapter allows.
+    // Double's feature maps need large storage buffers, and Denoise more workgroup memory than the
+    // default: ask for what the adapter allows.
     const requiredLimits = {};
-    for (const name of ['maxStorageBufferBindingSize', 'maxBufferSize'])
+    for (const name of ['maxStorageBufferBindingSize', 'maxBufferSize', 'maxComputeWorkgroupStorageSize'])
       if (adapter.limits?.[name]) requiredLimits[name] = adapter.limits[name];
     try { device = await adapter.requestDevice({requiredFeatures: features, requiredLimits}); }
     catch { return {error: 'no-webgpu'}; }

@@ -124,7 +124,7 @@ MAP = {
     'luxacris/hook_gate.py': ('test_denoise_player.py', 'test_doubler_padded.py', 'test_rca_mma.py', 'test_rca_player.py',
                            'test_shader_warmup.py') + _PACK,
     'luxacris/denoise.py': ('test_denoise_player.py', 'test_denoise_warmup.py', 'test_golden_frames.py',
-                         'test_shader_warmup.py') + _PACK,
+                         'test_shader_warmup.py') + _PACK + _BROWSER,
     'luxacris/picture_status.py': ('test_doubler_player.py', 'test_menu_values_mpv.py', 'test_overlay_audit_mpv.py',
                                 'test_picture_status_mpv.py', 'test_upscale.py', 'test_youtube_parity.py'),
     'luxacris/local_*.py': (LOCAL,),

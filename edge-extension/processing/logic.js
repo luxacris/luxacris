@@ -5,9 +5,10 @@
 globalThis.LuxAcrisLogic = (() => {
   // The plugin stages: the plane stages in the player's order (config.PIPELINE), then the output
   // stages (OUTPUT), which work on the picture as shown, after the picture's levels.
-  const STAGES = ['restore', 'deband', 'double', 'sharpen'];
+  const STAGES = ['denoise', 'restore', 'deband', 'double', 'sharpen'];
   const OUTPUT = ['sharpen'];
   const CHOICES = {
+    denoise: {off: 'Off', medium: 'Denoise · keeps grain', strong: 'Denoise · removes grain'},
     deband: {off: 'Off', compressed: 'Deband · compressed video', quality: 'Deband · detail-preserving'},
     restore: {off: 'Off', compressed: 'Restore · compressed video', detail: 'Restore · detail-preserving'},
     double: {on: 'On', off: 'Off'},
@@ -23,7 +24,7 @@ globalThis.LuxAcrisLogic = (() => {
   for (const [stage, [, label]] of Object.entries(STREAM_AUTO))
     CHOICES[stage] = {auto: label, ...CHOICES[stage]};
   // Missing fields in a saved site keep their original meaning, including every stage off.
-  const DEFAULTS = {on: false, deband: 'off', restore: 'off', double: 'off', sharpen: 'off',
+  const DEFAULTS = {on: false, denoise: 'off', deband: 'off', restore: 'off', double: 'off', sharpen: 'off',
     brightness: 0, contrast: 100, saturation: 100, expand: false};
   const LIMITS = {brightness: [-20, 20], contrast: [50, 150], saturation: [0, 200]};
   const OFF = {
@@ -37,6 +38,7 @@ globalThis.LuxAcrisLogic = (() => {
     'video-fullscreen': 'Off · the site shows the video alone in full screen',
     anamorphic: "Off · this video's pixels are not square",
     'too-large': 'Off · above 1080p in the browser',
+    'too-small': 'Off · picture too small',
     'not-translated': 'Off · not available in the browser in this version',
     'double-too-large': 'Off · this video is too large for Double on this GPU',
     'same-size': 'On · Not needed (1:1)',

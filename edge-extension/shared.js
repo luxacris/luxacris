@@ -38,6 +38,7 @@ globalThis.LuxAcrisPackages = {
       "processing/content.js"
     ],
     "stages": {
+      "denoise": "processing/denoise.js",
       "deband": "processing/deband.js",
       "restore": "processing/restore.js",
       "double": "processing/double.js",

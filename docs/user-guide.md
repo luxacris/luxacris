@@ -1122,12 +1122,16 @@ itself. Open the extension's popup on a page with a video and turn on
 **Picture processing**. The browser asks once for access to that site; the
 switch stays on for the site until you turn it off or remove the access.
 On a newly enabled site, **Artifact removal**, **Debanding** and **Sharpening**
-start on **Auto**, and **Rescale** starts on **On**. The rows show **Auto · Restore detail**,
+start on **Auto**, **Rescale** starts on **On** and **Noise reduction** starts off, as in the
+players. The rows show **Auto · Restore detail**,
 **Auto · Deband compressed** and **Auto · Medium**. Sites already on keep all
 their choices, including stages left off.
 
 You can change each setting for the site.
 
+- **Noise reduction**: Denoise, with the players' two levels, **Denoise · keeps grain** and
+  **Denoise · removes grain**. Temporal does not run on other sites: it reads the next frame,
+  and the page has only the frame on screen. Choose it in the desktop player or for YouTube.
 - **Artifact removal**: Restore, for videos up to 1080p.
 - **Debanding**: Deband, the same as in the desktop player.
 - **Rescale** uses Upscale when the picture grows and Downscale when it shrinks. Above 1.6× on both axes,
