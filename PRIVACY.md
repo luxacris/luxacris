@@ -183,12 +183,22 @@ settings, history, logs and screenshots; delete the folders and the registry key
 registry key `HKCU\Software\Mozilla\NativeMessagingHosts\com.luxacris.player`. Its value points to the
 host manifest in the installation folder.
 
-**Shown by Windows.** While the local player has a video open, Windows' media controls show its title
-(a file's name, or a web video's title) in the volume and media flyout and **on the lock screen**, so
-someone at the locked PC can see what plays. The local player's taskbar jump list, **Continue
-watching**, lists the videos you watched last, as its home page does; Windows keeps the list in its
-own files for the taskbar. Neither has a switch: removing a video from **Continue watching** removes
-it from the jump list too.
+**Shown by Windows.** The media flyout and lock screen show the local player's file name
+or web video title. The YouTube player shows the video title, or **Video** until it has a
+title. For a video from a private window it sends **Private video**. For a local file opened
+in that window it shows the file name. The YouTube player sends no channel name or video
+artwork. While the tab holds the controls, the browser shows its own name and can supply its
+own private browsing label or image. The browser also shares the playback position and
+duration, including in a private window, as it does for YouTube's own player. YouTube supplies
+its own information while its player has control, including during a browser ad.
+
+Other programs on the PC can read the current media session. Windows documents how to clear
+the displayed metadata and gives no guarantee about how long Windows or another program keeps
+a copy. The media controls have no switch.
+
+The local player's taskbar jump list, **Continue watching**, lists the videos you watched last,
+as its home page does. Windows keeps the list in its own files for the taskbar. The list has
+no switch. Removing a video from **Continue watching** removes it from the jump list too.
 
 yt-dlp and Deno keep caches of their own (yt-dlp's by default under `%USERPROFILE%\.cache\yt-dlp`).
 

@@ -11,7 +11,7 @@ from PySide6.QtCore import QEventLoop, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
-from . import local_pipes, preset_menu
+from . import local_pipes, local_shell, preset_menu
 from .player_ui import YOUTUBE_ACTIONS, key_bindings, menu_pages, menu_rows
 
 # New capabilities are additive keys (an extension tests for them), never a new number: an
@@ -64,6 +64,28 @@ class BrowserWatch:
         self.kernel, self.process, self.event = kernel, process, event
         self.lock, self.open = threading.Lock(), True
 
+    @staticmethod
+    def start(pid, exited):
+        import ctypes as C
+        import threading
+        k = C.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = k.CreateEventW.restype = C.c_void_p
+        k.OpenProcess.argtypes = [C.c_ulong, C.c_int, C.c_ulong]
+        k.CreateEventW.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_void_p]
+        k.WaitForMultipleObjects.argtypes = [C.c_ulong, C.c_void_p, C.c_int, C.c_ulong]
+        k.SetEvent.argtypes = k.CloseHandle.argtypes = [C.c_void_p]
+        process = k.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not process:
+            return
+        watch = BrowserWatch(k, process, k.CreateEventW(None, True, False, None))
+
+        def wait():
+            # (QWinEventNotifier's binding rejects HANDLE values.)
+            if watch.wait():
+                exited(pid)  # queued to the GUI thread
+        threading.Thread(target=wait, name="luxacris-browser-watch", daemon=True).start()
+        return watch
+
     def wait(self):
         """Wait for the process or the cancel; True when the process exited."""
         import ctypes as C
@@ -86,17 +108,27 @@ class BrowserWatch:
 
 class BrowserBridge(QObject):
     browser_gone = Signal(int)
+    host_gone = Signal(int)
 
     def __init__(self, window, name=SERVER_NAME):
         super().__init__(window)
         self.window = window
         self.browser_pid = self._browser_cancel = None
         self.browser_gone.connect(self.browser_exited)
+        self.host_pid = self.host_watch = None
+        self.host_hold = False
+        self.host_gone.connect(self.host_exited)
         self.server = QLocalServer(self)
         self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         self.server.newConnection.connect(self._accept)
         self.clients = {}
         self.play_id = self.page_video = self.watcher = self.last_end = None
+        self.transport = None
+        self.transport_state = None
+        self.track_buttons = None  # a connected tab owns the controls until it hands them over
+        self.media_filter = None
+        self.media_presses = {}
+        self.media_failed = False
         self._closing = False                # closing() runs: a request read meanwhile hears CLOSED from it
         self.reservation = None
         self.refusal = self._listen(name)    # why this player does not serve the browser ('' when it does)
@@ -156,6 +188,13 @@ class BrowserBridge(QObject):
             self.buffering, self.seeking = False, None
         elif name == "playback-restart" and self.seeking:
             self.seeking = (*self.seeking[:2], True)
+        if name == 'property-change' and event.get('name') == 'pause' and event.get('data') is False:
+            self.host_hold = False
+        if name == 'start-file':
+            self._drop_transport()
+        if name in ('start-file', 'file-loaded', 'end-file') or (
+                name == 'property-change' and event.get('name') in ('force-media-title', 'metadata/by-key/title', 'pause', 'eof-reached')):
+            self._sync_transport()
         if event.get("event") == "file-loaded":
             self.opening = None
         if event.get("event") == "end-file" and event.get("reason") == "error":
@@ -180,6 +219,87 @@ class BrowserBridge(QObject):
             if self.watcher and (self.last_end or self.window.display.at_end):
                 self._send_end()
 
+    def _media_title(self):
+        return self.window.journal.text(self.window.source_title(), 'Private video')
+
+    def _owns_transport(self):
+        w = self.window
+        return (w.loaded and not w.loading and not w._parked and not w._closing and not self._closing
+                and not w.backend.failed and not self.pending_open
+                and (not self.play_id or self.page_video != self._source_video() or self.track_buttons is not None))
+
+    def _drop_transport(self):
+        if self.transport is not None:
+            self.transport.buttonPressed.disconnect(self._media_button)
+            self.transport.close()
+            self.transport = self.transport_state = None
+            self.media_presses.clear()
+
+    def _media_paused(self):
+        return self.host_hold or self.window.viewer_paused or self.window.display.at_end
+
+    def _sync_transport(self):
+        if not self._owns_transport():
+            self._drop_transport()
+            self.media_failed = False
+            return
+        if not local_shell.media_controls_enabled() or self.media_failed:
+            return
+        w = self.window
+        title = self._media_title()
+        buttons = (self.track_buttons or ()) if self.watcher and self.page_video == self._source_video() else ()
+        status = 'paused' if self._media_paused() else 'playing'
+        state = (title, status, 'previous' in buttons, 'next' in buttons)
+        if state == self.transport_state:
+            return
+        try:
+            if self.transport is None:
+                self.transport = local_shell.open_media_controls(int(w.winId()))
+                if self.transport is None:
+                    self.media_failed = True
+                    return
+                self.transport.buttonPressed.connect(self._media_button)
+            self.transport.set_title(title)
+            self.transport.set_buttons(*state[2:])
+            self.transport.set_status(status)
+            if self.transport_state is None:
+                self.transport.set_enabled(True)
+                if self.media_filter is None:
+                    from PySide6.QtWidgets import QApplication
+                    self.media_filter = local_shell.MediaKeyFilter(self)
+                    QApplication.instance().installEventFilter(self.media_filter)
+            self.transport_state = state
+        except OSError as exc:
+            self._drop_transport()
+            local_shell.log.warning('media controls: %s', exc)
+
+    def qt_media_key(self, kind, event):
+        from PySide6.QtWidgets import QApplication
+        w = self.window
+        if not self.transport or QApplication.activeWindow() not in (w, w.controls, w.settings_menu):
+            return False
+        button = next((name for name, value in local_shell.BUTTON_KEYS.items() if value == event.key()), None)
+        self._media_button(button or ('play' if self._media_paused() else 'pause'), 'qt')
+        return True
+
+    def _media_button(self, button, source='smtc'):
+        key = local_shell.BUTTON_KEYS.get(button)
+        if not self.transport or not self._owns_transport() or key is None:
+            return
+        if local_shell.duplicate_media_key(self.media_presses, local_shell.KEY_KINDS[key], source):
+            return
+        if button == 'play':
+            self._play()
+        elif button == 'pause':
+            self.window.request_pause()
+        elif self.watcher and self.page_video == self._source_video() and button in (self.track_buttons or ()):
+            self._notify_page({'track': button})
+
+    def _play(self):
+        if self.window.page_end() == 'finished':
+            self.window.backend.command("seek", 0, "absolute+exact")
+        self.window.unpause()
+
     def _seek_target(self):
         if self.seeking:
             target, since, restarted = self.seeking
@@ -199,7 +319,10 @@ class BrowserBridge(QObject):
         if end == self.last_end:
             return
         self.last_end = end
-        event = {'playId': self.play_id, 'video': self.page_video, 'end': end, 'endNote': END_NOTES.get(end, ''), 'position': self.window.position}
+        self._notify_page({'end': end, 'endNote': END_NOTES.get(end, ''), 'position': self.window.position})
+
+    def _notify_page(self, payload):
+        event = {'playId': self.play_id, 'video': self.page_video, **payload}
         self.watcher.write((json.dumps(event) + "\n").encode())
         self.watcher.flush()
 
@@ -207,10 +330,16 @@ class BrowserBridge(QObject):
         if self.watcher:
             client, self.watcher = self.watcher, None
             client.disconnectFromServer()
-        self.play_id = self.page_video = self.last_end = None
+        if self.host_watch:
+            self.host_watch.cancel()
+        self.host_pid = self.host_watch = None
+        self.host_hold = False
+        self.play_id = self.page_video = self.last_end = self.track_buttons = None
 
     def _error(self, message):
         self.last_error = message[-1000:]
+        if self.window.backend.failed:
+            self._drop_transport()
         if message:
             from .player_log import scrub
             journal = self.window.journal
@@ -242,6 +371,11 @@ class BrowserBridge(QObject):
         self.clients.pop(client, None)
         if self.watcher is client:
             self.watcher = None
+            # This socket carries notifications. The tab sends media commands on the
+            # request channel and still owns its published session until it yields it.
+            if self.track_buttons is not None:
+                self.track_buttons = []
+            self._sync_transport()
         client.deleteLater()
 
     def _read(self, client):
@@ -264,9 +398,18 @@ class BrowserBridge(QObject):
                     raise ValueError('This playback is no longer connected.')
                 if self.watcher and self.watcher is not client:
                     self.watcher.disconnectFromServer()
+                pid = incoming.get('hostPid')
+                if pid and pid != self.host_pid and os.name == 'nt' and local_shell.media_controls_enabled():
+                    watch = BrowserWatch.start(pid, self.host_gone.emit)
+                    if watch:
+                        if self.host_watch:
+                            self.host_watch.cancel()
+                        self.host_pid, self.host_watch = pid, watch
+                self._continue_host_playback()
                 self.watcher, self.last_end = client, None
                 self.clients.pop(client)
                 self._send_end()
+                self._sync_transport()
                 return
             response = self._handle(incoming)
         except (ValueError, TypeError, KeyError, OSError) as exc:
@@ -304,6 +447,8 @@ class BrowserBridge(QObject):
         w = self.window
         state = {"ok": True, "protocol": PROTOCOL, "video": self._source_video(), "loaded": w.loaded, "loading": w.loading or bool(self.pending_open),
                 "position": w.position, "duration": w.duration, "paused": w.viewer_paused,
+                "mediaControls": local_shell.media_controls_enabled(), "mediaTitle": self._media_title(),
+                "mediaButtons": self.track_buttons, "mediaWatching": self.watcher is not None,
                 "speed": w.speed.value(), "error": self.last_error or self.overlay.error,
                 "mode": self.overlay.mode, "overlayVisible": self.overlay.visible,
                 "picture": w.picture_state(), "pictureSummary": w.picture_summary(),
@@ -467,6 +612,8 @@ class BrowserBridge(QObject):
                 raise ValueError(self.last_error or "The video renderer is not running. Restart the desktop player.")
             self.window.cancel_switch_hold()     # a new load owns its own pause
             self._end_watch()
+            self._drop_transport()
+            self.window.source_titles.clear()
             self.play_id, self.page_video = uuid.uuid4().hex, message['video']
             self.window.account_language = message['language']
             if message['mode'] == 'attached':
@@ -517,6 +664,7 @@ class BrowserBridge(QObject):
             self.opening = None
             self.window.youtube_resume.stop()
             self.window.park()
+            self._drop_transport()
             self.overlay.detach(False)
             self.window.settings_menu.hide()
             self.window.controls.hide()
@@ -529,6 +677,13 @@ class BrowserBridge(QObject):
                 self.window.backend.set("pause", True)
             # Return the original pause state, before silencing native playback.
             return state
+        elif action == 'transport':
+            if message['playId'] != self.play_id or message['video'] != self.page_video:
+                raise ValueError('This playback is no longer connected.')
+            self._continue_host_playback()
+            self.track_buttons = message['value']
+            self._sync_transport()
+            return {'ok': True}
         elif action == 'followNote':
             if message['video'] != self.page_video or self.page_video != self._source_video():
                 raise ValueError('This playback is no longer connected.')
@@ -565,9 +720,7 @@ class BrowserBridge(QObject):
                 if message["value"]:
                     self.window.request_pause()
                 else:
-                    if self.window.page_end() == 'finished':
-                        self.window.backend.command("seek", 0, "absolute+exact")
-                    self.window.unpause()
+                    self._play()
             elif action == "seek":
                 self.window.seek_to(message["value"])
                 self.seeking = (message["value"], time.monotonic(), False)
@@ -634,26 +787,29 @@ class BrowserBridge(QObject):
         """Wait (without polling) for the owning browser process to exit."""
         if not pid or pid == self.browser_pid or os.name != "nt":
             return
-        import ctypes as C
-        import threading
-        k = C.WinDLL("kernel32", use_last_error=True)
-        k.OpenProcess.restype = k.CreateEventW.restype = C.c_void_p
-        k.OpenProcess.argtypes = [C.c_ulong, C.c_int, C.c_ulong]
-        k.CreateEventW.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_void_p]
-        k.WaitForMultipleObjects.argtypes = [C.c_ulong, C.c_void_p, C.c_int, C.c_ulong]
-        k.SetEvent.argtypes = k.CloseHandle.argtypes = [C.c_void_p]
-        process = k.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
-        if not process:
-            return
-        self._unwatch_browser()
-        watch = BrowserWatch(k, process, k.CreateEventW(None, True, False, None))
-        self.browser_pid, self._browser_cancel = pid, watch
+        watch = BrowserWatch.start(pid, self.browser_gone.emit)
+        if watch:
+            self._unwatch_browser()
+            self.browser_pid, self._browser_cancel = pid, watch
 
-        def wait():
-            # (QWinEventNotifier's binding rejects HANDLE values.)
-            if watch.wait():
-                self.browser_gone.emit(pid)  # queued to the GUI thread
-        threading.Thread(target=wait, name="luxacris-browser-watch", daemon=True).start()
+    def host_exited(self, pid):
+        if pid != self.host_pid:
+            return
+        self.host_pid = self.host_watch = None
+        w = self.window
+        if self.play_id and self.track_buttons is None and self.page_video == self._source_video() and not w.viewer_paused:
+            # The tab may be returning to YouTube after its extension disappeared.
+            # Keep the viewer's play intent for a replacement host or the surviving window.
+            self.host_hold = True
+            w.set_playback_pause(True, for_switch=True)
+        self.track_buttons = []
+        self._sync_transport()
+
+    def _continue_host_playback(self):
+        if self.host_hold:
+            self.host_hold = False
+            if not self.window.viewer_paused and not self.window.display.at_end:
+                self.window.unpause()
 
     def _unwatch_browser(self):
         if self._browser_cancel:
@@ -664,11 +820,16 @@ class BrowserBridge(QObject):
         if pid != self.browser_pid:
             return  # a browser replaced by a later handoff
         self._unwatch_browser()
+        if self.overlay.mode == 'detached' and self.window.isVisible():
+            self._continue_host_playback()
+        self._end_watch()
         self._journal(f"browser exited (pid {pid})")
         # Attached or released playback has nothing left to show without its
         # browser; a visible separate window keeps playing until the user closes it.
         if self.overlay.mode == "attached" or not self.window.isVisible():
             self.window.close()
+        else:
+            self._sync_transport()
 
     def closing(self):
         """The player closes (its window's closeEvent, once the settings are written, before mpv's
@@ -682,6 +843,7 @@ class BrowserBridge(QObject):
         pipe writes in the event loop, which stops here). Once that time is up, the pages that
         connected meanwhile are answered without a wait, and close() cuts any later one."""
         self._closing = True
+        self._drop_transport()
         reply = (json.dumps(CLOSED) + "\n").encode()
         deadline = time.monotonic() + CLOSED_READ_MS / 1000
         last = False
@@ -705,6 +867,12 @@ class BrowserBridge(QObject):
         self.close()
 
     def close(self):
+        self._closing = True
+        self._drop_transport()
+        if self.media_filter is not None:
+            from PySide6.QtWidgets import QApplication
+            QApplication.instance().removeEventFilter(self.media_filter)
+            self.media_filter = None
         self._end_watch()
         self._unwatch_browser()
         self.overlay.close()
@@ -744,7 +912,7 @@ def request(message, name=SERVER_NAME, timeout=2000):
 
 def watch_playback(play_id, receive, name=SERVER_NAME):
     """The host's reader for one open. Replacing or releasing it closes this socket."""
-    socket = _send_request({'action': 'watch', 'playId': play_id}, name, 2000)
+    socket = _send_request({'action': 'watch', 'playId': play_id, 'hostPid': os.getpid()}, name, 2000)
     # Qt's event loop leaves the native host's request thread free to read its next command.
     wake = QEventLoop()
     socket.readyRead.connect(wake.quit)

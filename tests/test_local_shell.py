@@ -360,6 +360,16 @@ def test_mpv_never_registers_its_own_media_session(tmp_path, monkeypatch):
         window.close()
 
 
+def test_checked_settings_disable_the_local_media_session(tmp_path, monkeypatch, media, smtc):
+    monkeypatch.setenv('LUXACRIS_TEST_SETTINGS_DIR', str(tmp_path))
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        load(window, fake, media[1]['Ep 1.mkv'])
+        assert not smtc
+    finally:
+        window.close()
+
+
 def test_media_session_follows_the_open_file(tmp_path, monkeypatch, media, smtc):
     folder, files = media
     window, fake = make_window(tmp_path, monkeypatch)

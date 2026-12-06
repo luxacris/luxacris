@@ -194,6 +194,19 @@ function trustedTab(sender) {
   } catch { return false; }
 }
 
+// Firefox reports audibility for the tab. Only the document can match it to its player.
+function tabAudibleFor(tab,video) {
+  return !!tab.audible && !!video && LuxAcris.videoId(tab.url)===video;
+}
+function mediaView(reply,tab) {
+  if(reply.mediaControls) {
+    reply.tabMedia=!tab.mutedInfo?.muted;
+    if(LuxAcris.browser==='firefox')
+      reply.audible=tabAudibleFor(tab,reply.video);
+  }
+  return reply;
+}
+
 function closeNative() {
   if(pending.size) return;
   const connection=port;port=null;
@@ -202,6 +215,7 @@ function closeNative() {
 
 async function handle(message, sender) {
   if (!trustedTab(sender)) return {ok: false, error: "Only a YouTube tab can control the desktop player."};
+  if(message.type==='audibility') return {audible:tabAudibleFor(sender.tab,message.video)};
   const tabId = sender.tab.id;
   const stored = await chrome.storage.session.get(['ownerTab','ownerVideo','preferredMode','playId']);
   const {ownerTab = null,ownerVideo = null} = stored;
@@ -238,9 +252,21 @@ async function handle(message, sender) {
         chrome.tabs.sendMessage(ownerTab, {type: "released"}).catch(() => {});
       }
     }
-    return response.ok ? signinView(response,wanted,sender.tab) : response;
+    return response.ok ? signinView(mediaView(response,sender.tab),wanted,sender.tab) : response;
   }
   if (ownerTab !== tabId) return {ok: false, released: true, error: "Another tab is playing in the desktop player. Turn on the switch to play this video there."};
+  if(message.type==='transport') {
+    const here=LuxAcris.videoId(pageUrl(sender));
+    if(message.playId!==stored.playId || message.video!==ownerVideo ||
+       (message.value!==null && here!==ownerVideo && (here || message.value.length))) return {ok:false};
+    return native({action:'transport',playId:stored.playId,video:ownerVideo,value:message.value});
+  }
+  if(message.type==='mediaPause' || message.type==='mediaSeek') {
+    const here=LuxAcris.videoId(pageUrl(sender));
+    if(message.playId!==stored.playId || message.video!==ownerVideo || (here && here!==ownerVideo))
+      return {ok:false};
+    return native({action:message.type==='mediaPause' ? 'pause' : 'seek',video:ownerVideo,value:message.value,...revisions(message)});
+  }
   if(message.type==='followNote') {
     if(message.playId!==stored.playId || message.video!==ownerVideo) return {ok:false};
     return native({action:'followNote',video:ownerVideo,value:message.value});
@@ -271,7 +297,7 @@ async function handle(message, sender) {
       await native({action:'release',video:state.video});
     if (!state.ok || state.error) {await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);closeNative();return state;}
     const key=signInKey(sender.tab);
-    return signinView(state,key && !!(await chrome.storage.local.get(key))[key],sender.tab);
+    return signinView(mediaView(state,sender.tab),key && !!(await chrome.storage.local.get(key))[key],sender.tab);
   }
   if (message.type === "signin") {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
@@ -305,17 +331,30 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   chain.then(reply);
   return true;
 });
-chrome.tabs.onRemoved.addListener(tabId => {
+function tabLeft(tabId) {
   chain = chain.then(async () => {
-    const {ownerTab,ownerVideo} = await chrome.storage.session.get(['ownerTab','ownerVideo']);
-    if (ownerTab === tabId) {
-      const state=await native({action:'status'});
-      if(state.ok && state.mode==='attached' && state.video===ownerVideo)
-        await native({action:'release',video:ownerVideo});
-      await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);
-      closeNative();
+    const {ownerTab,ownerVideo,playId}=await chrome.storage.session.get(['ownerTab','ownerVideo','playId']);
+    if(ownerTab!==tabId) return;
+    const state=await native({action:'status'});
+    if(state.ok && state.video===ownerVideo) {
+      if(state.mode==='attached') await native({action:'release',video:ownerVideo});
+      else if(state.mediaControls && playId)
+        await native({action:'transport',video:ownerVideo,playId,value:[]});
     }
-  }).catch(() => {});
+    await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);
+    closeNative();
+  }).catch(()=>{});
+}
+chrome.tabs.onRemoved.addListener(tabLeft);
+chrome.tabs.onUpdated?.addListener((tabId,change,tab)=>{
+  // Outside the allowed hosts the browser may omit the new URL entirely.
+  if(change.url || change.status==='loading') {
+    if(!trustedTab({tab,frameId:0})) {tabLeft(tabId);return;}
+  }
+  if(change.audible && LuxAcris.browser==='firefox' && trustedTab({tab,frameId:0})) {
+    const video=LuxAcris.videoId(tab.url);
+    if(video) chrome.tabs.sendMessage(tabId,{type:'audible',video},{frameId:0}).catch(()=>{});
+  }
 });
 
 // The extension installed or updated: a cookies permission no sign-in uses is given back (a build that

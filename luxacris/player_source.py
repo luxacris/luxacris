@@ -5,6 +5,7 @@ path, the sign-in and the quality list."""
 import logging
 import os
 import re
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import threading
 import time
@@ -131,10 +132,27 @@ class YoutubeResume:
 class SourceMixin:
     """Opening a source. A part of PlayerWindow (app.py)."""
 
+    def source_title(self):
+        title = self.source_titles.get('force-media-title') or self.source_titles.get('metadata/by-key/title')
+        if not self.source or self.youtube_source():
+            return title or 'Video'
+        if self.source.startswith(('https://', 'http://')):
+            from .local_media import stream_name
+            return stream_name(self.source, title)
+        return Path(self.source).stem
+
+    def youtube_source(self):
+        from .browser_protocol import youtube_id
+        try:
+            return youtube_id(self.source, direct=True)
+        except ValueError:
+            return None
+
     def _init_playback(self):
         """What plays, on a new window (PlayerWindow.__init__): nothing yet. open_source() sets them for a
         source, mpv's events as it plays."""
         self.source = ""
+        self.source_titles = {}
         self.position = 0.0
         self.duration = 0.0
         self.paused = False            # observed renderer state, including the TV's temporary pause
@@ -260,6 +278,7 @@ class SourceMixin:
             self.last_sid = None
             self.set_qualities(None)
         self.restore_subtitle = resume and self.subtitle_preference is not None
+        self.source_titles.clear()
         self.source = source
         self.position = position
         self.set_load_pause(paused)

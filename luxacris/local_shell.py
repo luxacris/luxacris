@@ -49,6 +49,29 @@ BUTTON_KEYS = {'play': K.Key_MediaPlay, 'pause': K.Key_MediaPause, 'next': K.Key
                'previous': K.Key_MediaPrevious}
 
 
+def duplicate_media_key(pressed, kind, source):
+    """The other delivery of the same physical press, through Qt and SMTC."""
+    now = clock()
+    last = pressed.get(kind)
+    if last is not None and last[0] != source and now - last[1] < MEDIA_KEY_SECONDS:
+        pressed.pop(kind)
+        return True
+    pressed[kind] = (source, now)
+    return False
+
+
+def media_controls_enabled():
+    return SMTC_ENABLED and os.name == 'nt' and 'LUXACRIS_TEST_SETTINGS_DIR' not in os.environ
+
+
+def open_media_controls(hwnd):
+    try:
+        return media_controls(hwnd)
+    except (OSError, ValueError) as exc:
+        log.warning('Windows media controls unavailable: %s', exc)
+        return None
+
+
 def media_controls(hwnd):
     """The window's win_smtc.MediaControls (tests replace this factory)."""
     from .win_smtc import MediaControls
@@ -154,12 +177,10 @@ class ShellFeature(Feature):
         """The session for the viewer's open video, created on its first load."""
         if not self.window.opened:
             return None
-        if self.controls is None and SMTC_ENABLED and not self.smtc_failed and os.name == 'nt':
-            try:
-                self.controls = media_controls(int(self.window.winId()))
-            except (OSError, ValueError) as exc:
+        if self.controls is None and media_controls_enabled() and not self.smtc_failed:
+            self.controls = open_media_controls(int(self.window.winId()))
+            if self.controls is None:
                 self.smtc_failed = True
-                log.warning('Windows media controls unavailable: %s', exc)
                 return None
             self.controls.buttonPressed.connect(self.button)
             if self.key_filter is None:
@@ -265,13 +286,7 @@ class ShellFeature(Feature):
     def _duplicate(self, kind, source):
         """Record a ``kind`` press from ``source``; True when the other source had
         it within MEDIA_KEY_SECONDS (the same physical key, seen twice)."""
-        now = clock()
-        last = self.pressed.get(kind)
-        if last is not None and last[0] != source and now - last[1] < MEDIA_KEY_SECONDS:
-            self.pressed.pop(kind)
-            return True
-        self.pressed[kind] = (source, now)
-        return False
+        return duplicate_media_key(self.pressed, kind, source)
 
     # -- jump list
     def schedule_jumplist(self):

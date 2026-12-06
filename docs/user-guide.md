@@ -877,6 +877,20 @@ the video's subtitle languages under **Subtitles/CC**, and plays the stream's au
 
 ## The browser player window
 
+Use the keyboard's media keys, the Windows media flyout or the lock screen to play
+or pause the video, including when its picture is in the page. Next and Previous
+use the connected YouTube page's controls. During a browser ad, YouTube handles
+the keys. A tab that handles Play and Pause keeps doing so on YouTube Home. If
+you close the tab and keep the player window, the window handles Play and Pause.
+When the tab handles the controls, its timeline and seek buttons move desktop
+playback, and Stop pauses it. If a freshly reloaded tab cannot start its media
+controls, the switch stays on and the player window handles the keys. If YouTube
+already played with sound in that document, a blocked start returns playback to YouTube.
+
+The media controls show the video title, or **Video** until a title is available.
+For a private window's video the player sends only **Private video** as its title.
+The player sends no channel name or video artwork.
+
 - **Opening.** Paste a video URL (Ctrl+L), open a local file (Ctrl+O), or drop
   either on the window.
 - **Quality** is the source stream's resolution, not the output size: the
@@ -1266,6 +1280,8 @@ messages on the picture. These keys cannot be changed here.
 |---|---|
 | **Playback** | |
 | Space, K | Play / pause |
+| Media keys | Play, pause, play/pause (fixed) |
+| Previous track key / Next track key | Use Previous or Next when available on the connected YouTube page |
 | Left / Right | Back / forward 5 s |
 | J / L | Back / forward 10 s |
 | Ctrl+Left / Ctrl+Right | Back / forward 1 min |

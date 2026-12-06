@@ -112,7 +112,7 @@ function background(options={}) {
   const cookieQueries=[];
   // The optional cookies permission, given unless a test takes it back.
   const apis=new Set(['cookies', ...(options.firefox ? ['websiteContent','authenticationInfo'] : [])]), removed=[];
-  let onRemoved=null,onInstalled=null;
+  let onRemoved=null,onInstalled=null,tabRemoved,tabUpdated;
   const chrome = {
     permissions:{contains:async q=>[...(q.permissions||[]), ...(q.data_collection||[])].every(p=>apis.has(p)),
       remove:async q=>{const parts=[...q.permissions,...(q.data_collection||[])];removed.push(...parts);parts.forEach(p=>apis.delete(p));return true;},
@@ -129,7 +129,7 @@ function background(options={}) {
         cookieQueries.push(query);
         return jar.filter(c=>c.storeId===query.storeId && hostPermitted(c.domain.replace(/^\./,'')));
       }},
-    tabs:{get:async()=>({active:tabActive,windowId:1,url:URL_A}),sendMessage:async(id,msg)=>released.push([id,msg]),onRemoved:{addListener(){}}},
+    tabs:{get:async()=>({active:tabActive,windowId:1,url:URL_A}),sendMessage:async(id,msg)=>released.push([id,msg]),onRemoved:{addListener(fn){tabRemoved=fn;}},onUpdated:{addListener(fn){tabUpdated=fn;}}},
     windows:{get:async()=>({focused,state:'normal'})},
     runtime:{...(options.firefox?{getURL:path=>'moz-extension://uuid/'+path}:{}),
       onMessage:{addListener(fn){listener=fn}},onInstalled:{addListener(fn){onInstalled=fn;}},connectNative(){return {
@@ -140,7 +140,7 @@ function background(options={}) {
   };
   const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto')});
   runBackground(context, options.firefox);
-  return {storage,local,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
+  return {storage,local,tabRemoved,tabUpdated,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
     push:msg=>nativeListener(msg),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response={protocol:7,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
     send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve))};
 }
@@ -271,7 +271,7 @@ function page(url=URL_A, options={}) {
   const calls=[];
   const slider=w.document.createElement('div');slider.className='ytp-volume-panel';
   slider.setAttribute('aria-valuenow','100');w.document.querySelector('#movie_player').append(slider);
-  let tick,playing=true,sendHook=null,sessionActive=false,listener;
+  let tick,playing=true,sendHook=null,sessionActive=false;const listeners=[];
   w.performance.getEntriesByType=kind=>kind==='navigation' ? [{type:options.navigation || 'navigate'}] : [];
   const video=w.document.querySelector('video');
   Object.defineProperty(video,'paused',{get:()=>!playing});
@@ -286,10 +286,10 @@ function page(url=URL_A, options={}) {
     picture:{artifacts:false}};
   w.setInterval=fn=>{tick=fn;return 1;};
   w.clearInterval=()=>{};
-  w.chrome={runtime:{getURL:path=>(options.firefox?'moz-extension':'chrome-extension')+'://test/'+path,sendMessage:async msg=>{
+  w.chrome={runtime:{id:'test',getURL:path=>(options.firefox?'moz-extension':'chrome-extension')+'://test/'+path,sendMessage:async msg=>{
     calls.push(msg);
     return host(await (sendHook ? sendHook(msg) : msg.type==='session'?{ok:true,active:sessionActive}:{...response}),msg);
-  },onMessage:{addListener(fn){listener=fn;}}}};
+  },onMessage:{addListener(fn){listeners.push(fn);}}}};
   w.eval(read('shared.js'));
   // jsdom's events are never isTrusted: here the user's are those a test does not mark as the
   // page's own (`fromPage`), as a real browser tells them apart.
@@ -315,7 +315,7 @@ function page(url=URL_A, options={}) {
     fromPage:event=>{pageEvents.add(event);return event;},
     el:id=>w.document.querySelector(({connect:'.luxacris-toggle',back:'.luxacris-toggle',note:'.luxacris-note'})[id]),
     setResponse:r=>response=r,setHook:fn=>sendHook=fn,setSessionActive:v=>sessionActive=v,
-    deliver:msg=>listener(msg)};
+    deliver:msg=>listeners.forEach(listener=>listener(msg))};
 }
 
 test('handoff only pauses the browser (never mutes it), follows SPA navigation, and restores browser position',async()=>{
@@ -6979,4 +6979,399 @@ test('Rescale with no Double threshold offers the source scaler', async () => {
     await flush();
     assert.equal(p.report().video.stages.double, 'On · Upscale');
   } finally { p.dom.window.close(); }
+});
+
+test('a media track button uses the current YouTube control in either location and yields to a browser ad',async t=>{
+  for(const mode of ['attached','detached']) await t.test(mode,async t=>{
+    const p=await endSession(t,mode);
+    const buttons={}, clicked=[];
+    for(const track of ['previous','next']) {
+      const button=buttons[track]=p.w.document.createElement('a');
+      button.className=track==='previous'?'ytp-prev-button':'ytp-next-button';
+      button.getClientRects=()=>button.hidden?[]:[{}];
+      button.onclick=()=>clicked.push(track);p.player.append(button);
+    }
+    await p.poll({mediaControls:true});
+    const requests=()=>p.calls.filter(m=>m.type==='transport');
+    const event=track=>({type:'playback',playId:p.host.playId,video:p.host.video,track});
+    assert.deepEqual(Array.from(requests().at(-1).value),['previous','next']);
+    p.deliver(event('previous'));p.deliver(event('next'));
+    buttons.next.setAttribute('aria-disabled','true');p.deliver(event('next'));
+    buttons.previous.hidden=true;p.deliver(event('previous'));
+    await p.tick();
+    assert.deepEqual(Array.from(requests().at(-1).value),[]);
+    buttons.next.removeAttribute('aria-disabled');
+    buttons.next.style.visibility='hidden';
+    await p.tick();assert.deepEqual(Array.from(requests().at(-1).value),[]);
+    buttons.next.style.visibility='';
+    buttons.next.hidden=true;
+    buttons.next.setAttribute('href',new URL(URL_B).pathname+new URL(URL_B).search);
+    await p.tick();
+    assert.deepEqual(Array.from(requests().at(-1).value),['next']);
+    p.deliver(event('next'));
+    p.deliver({...event('next'),playId:'b'.repeat(32)});
+    await p.poll({ended:true});
+    p.player.classList.add('ad-showing');await settle();
+    assert.equal(requests().at(-1).value,null);
+    p.deliver(event('next'));
+    assert.deepEqual(clicked,['previous','next','next']);
+  });
+});
+
+test('media ownership follows the connected visit and survives closing a detached tab',async()=>{
+  for(const firefox of [false,true]) {
+    const b=background({firefox}), video='aqz-KE-bpKQ', playId='a'.repeat(32);
+    b.setResponse({ok:true,mediaControls:true,video,playId,mode:'detached'});
+    if(firefox) {
+      const reading={type:'audibility',video};
+      assert.equal((await b.send(reading,1,URL_A,0,{url:URL_A,audible:true})).audible,true);
+      assert.equal((await b.send(reading,1,URL_B,0,{url:URL_B,audible:true})).audible,false);
+      assert.equal(b.messages.length,0);
+    }
+    const opened=await b.send({type:'connect',url:URL_A},1,URL_A,0,{incognito:true,mutedInfo:{muted:true}});
+    assert.equal('privateMedia' in opened,false);
+    assert.equal(opened.tabMedia,false);
+    const tab={url:URL_A,mutedInfo:{muted:false}};
+    assert.equal((await b.send({type:'status'},1,URL_A,0,tab)).tabMedia,true);
+    b.tabUpdated(1,{audible:true},{...tab,id:1});
+    if(firefox) {
+      assert.deepEqual(JSON.parse(JSON.stringify(b.released)),[[1,{type:'audible',video}]]);
+      const status=async(url,audible)=>(await b.send({type:'status'},1,url,0,{url,audible})).audible;
+      assert.equal(await status(URL_A,true),true);
+      assert.equal(await status(URL_B,true),false);
+      assert.equal(await status(URL_A,false),false);
+    }
+    const claim={type:'transport',value:['next'],video,playId};
+    for(const [msg,id] of [[{...claim,playId:'b'.repeat(32)},1],[claim,2]])
+      assert.equal((await b.send(msg,id)).ok,false);
+    assert.equal(b.messages.some(m=>m.action==='transport'),false);
+    assert.equal((await b.send(claim,1,URL_B)).ok,false);
+    assert.equal((await b.send(claim,1,'https://www.youtube.com/')).ok,false);
+    await b.send(claim);
+    assert.deepEqual(Array.from(b.messages.at(-1).value),['next']);
+    b.tabRemoved(1);
+    await b.send({type:'session'});
+    assert.deepEqual(Array.from(b.messages.at(-1).value),[]);
+    assert.equal(b.storage.ownerTab,undefined);
+    b.setResponse({ok:true,mediaControls:true,video,playId,mode:'attached'});
+    await b.send({type:'connect',url:URL_A},1,URL_A,0,{incognito:false});
+    b.tabUpdated(1,{status:'loading'},{id:1});
+    await b.send({type:'session'});
+    assert.equal(b.messages.at(-1).action,'release');
+  }
+});
+
+test('the tab forwards media actions and restores the latest site settings on handback',async t=>{
+  for(const handback of ['release','pagehide','ad','successor','unload','unload preview','window']) await t.test(handback,async t=>{
+    const privateMedia=handback==='pagehide';
+    const actions=new Map(), sitePlay=()=>{}, newPause=()=>{}, siteNext=()=>{},clicked=[];
+    let rep,revoked=false,checkConnection;
+    let userState='none',metadata={title:'Site title',artist:'Channel',artwork:[{src:'cover'}]},main;
+    const originalMetadata=metadata;
+    let position;const seeks=['seekto','seekbackward','seekforward'];const siteSeek=()=>{};
+    const nativeSession={
+      setActionHandler(action,handler){
+        if(action==='unsupported') throw TypeError('unsupported action');
+        actions.set(action,handler);
+      },
+      setPositionState(value){position=value;},
+      get playbackState(){return userState;},set playbackState(value){userState=value;},
+      get metadata(){return metadata;},set metadata(value){metadata=value;}
+    };
+    const p=page(URL_A,{before(w){
+      w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>{revoked=true;};
+      w.Audio=class {
+        constructor(){rep=this;this.paused=true;}
+        async play(){this.paused=false;}
+        pause(){this.paused=true;}
+        remove(){}removeAttribute(){}
+        load(){this.pause();}
+      };
+      main=Object.create(nativeSession);
+      Object.defineProperty(w.navigator,'mediaSession',{value:main,configurable:true});
+      w.MediaMetadata=class {constructor(values){Object.assign(this,values);}};
+      const interval=w.setInterval;
+      w.setInterval=(callback,delay)=>{if(delay===1000) {checkConnection=callback;return 2;}return interval(callback,delay);};
+      w.eval(read('media-session.js'));
+      for(const name of seeks) main.setActionHandler(name,siteSeek);
+      main.setPositionState({duration:600,position:30});main.playbackState='playing';
+      main.setActionHandler('play',sitePlay);
+      main.setActionHandler('nexttrack',siteNext);
+      Object.defineProperty(w.navigator,'mediaSession',{value:Object.create(nativeSession)});
+    }});
+    t.after(()=>p.w.close());await settle();
+    Object.defineProperty(p.video,'played',{value:{length:1}});
+    const button=p.w.document.createElement('button');button.className='ytp-next-button';
+    button.getClientRects=()=>[{}];button.onclick=()=>clicked.push('next');
+    p.w.document.querySelector('#movie_player').append(button);
+    const host={ok:true,mediaControls:true,tabMedia:true,position:42,duration:privateMedia?0:200,speed:1.5,mediaTitle:privateMedia?'Private video':'Public title',loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:false};
+    p.setHook(msg=>({...host}));p.el('connect').click();await settle();
+    assert.equal(userState,'playing');
+    assert.equal(p.calls.filter(m=>m.type==='transport').at(-1).value,null);
+    assert.equal(rep.paused,false);
+    assert.deepEqual({...metadata},{title:host.mediaTitle});
+    if(privateMedia) {
+      assert.equal(main.metadata,originalMetadata);
+      main.metadata.title='Changed site title';
+      assert.equal(metadata.title,'Private video');
+    }
+    assert.deepEqual({...position},{duration:privateMedia?Infinity:200,position:42,playbackRate:1.5});
+    for(const name of [...seeks,'stop']) {
+      const owned=actions.get(name);
+      assert.equal(typeof owned,'function');assert.notEqual(owned,siteSeek);
+      main.setActionHandler(name,siteSeek);assert.equal(actions.get(name),owned);
+    }
+    const before=p.calls.length;
+    host.position+=10;await p.tick();await settle();
+    assert.equal(position.position,host.position);
+    assert.ok(!p.calls.slice(before).some(m=>m.type==='seek'));
+    assert.throws(()=>main.setActionHandler('unsupported',siteSeek),/unsupported action/);
+    main.setPositionState({duration:800,position:80});assert.equal(position.duration,privateMedia?Infinity:200);
+    const latest={title:'Next title',artist:'Next channel',artwork:[{src:'next cover'}]};
+    main.metadata=latest;
+    assert.equal(metadata.title,host.mediaTitle);
+    if(privateMedia) main.playbackState='paused';
+    main.setActionHandler('pause',newPause);
+    assert.equal(userState,'playing');
+    actions.get('pause')();await settle();assert.equal(userState,'paused');assert.equal(rep.paused,true);
+    actions.get('play')();await settle();
+    assert.equal(rep.paused,false);
+    assert.deepEqual(p.calls.filter(m=>m.type==='mediaPause').map(m=>[m.playId,m.video,m.value]),
+      [[host.playId,host.video,true],[host.playId,host.video,false]]);
+    actions.get('nexttrack')();
+    button.disabled=true;actions.get('nexttrack')();
+    assert.deepEqual(clicked,['next']);
+    await p.tick();assert.equal(actions.get('nexttrack'),null);
+    if(handback==='window') {
+      host.tabMedia=false;
+      p.w.Date.now=()=>Date.now()+2000;
+      await p.tick();await settle();
+      assert.equal(metadata,null);assert.equal(position,undefined);assert.equal(userState,'none');
+      assert.deepEqual(Array.from(p.calls.filter(m=>m.type==='transport').at(-1).value),[]);
+      assert.notEqual(actions.get('play'),sitePlay);
+      const n=p.calls.length;actions.get('play')();actions.get('seekto')({seekTime:73});
+      assert.ok(!p.calls.slice(n).some(m=>['pause','mediaPause','seek','mediaSeek'].includes(m.type)));
+      p.el('back').click();await settle();
+      assert.equal(actions.get('play'),sitePlay);assert.equal(metadata,latest);
+      return;
+    }
+    if(handback.startsWith('unload')) {
+      checkConnection();assert.equal(metadata.title,host.mediaTitle);
+      const lastPosition=position.position;
+      await p.video.play();
+      const preview=handback==='unload preview';
+      if(preview) Object.defineProperty(p.video,'currentSrc',{value:'blob:preview'});
+      p.video.currentTime=7;
+      delete p.w.chrome.runtime.id;
+      checkConnection();
+      assert.equal(actions.get('play'),sitePlay);assert.equal(actions.get('pause'),newPause);
+      assert.equal(metadata,latest);assert.equal(p.video.currentTime,preview?7:lastPosition);
+      assert.equal(p.video.paused,!preview);
+      return;
+    }
+    if(handback==='pagehide') {
+      p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide'));
+      assert.deepEqual(Array.from(p.calls.filter(m=>m.type==='transport').at(-1).value),[]);
+    }
+    else if(handback==='release') p.el('back').click();
+    else {
+      p.deliver({type:'playback',playId:host.playId,video:host.video,end:'finished',position:host.duration});
+      if(handback==='ad') p.w.document.querySelector('#movie_player').classList.add('ad-showing');
+      else p.w.history.pushState({},'',URL_B);
+      await p.tick();
+    }
+    await settle();
+    assert.equal(actions.get('play'),sitePlay);assert.equal(actions.get('pause'),newPause);
+    assert.equal(actions.get('nexttrack'),siteNext);
+    assert.equal(metadata,latest);assert.equal(userState,privateMedia?'paused':'playing');
+    assert.deepEqual({...position},{duration:800,position:80});
+    for(const name of seeks) assert.equal(actions.get(name),siteSeek);
+    assert.ok(revoked);assert.ok(rep.paused);
+  });
+});
+test('a refused silent start uses the window unless the document has played YouTube with sound',async t=>{
+  for(const mode of ['muted tab','fresh','played']) await t.test(mode,async t=>{
+    const tabMedia=mode!=='muted tab';
+    let attempts=0;
+    const p=page(URL_A,{before(w){
+      Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
+      w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>{};
+      w.Audio=class {async play(){attempts++;throw Error('blocked');}remove(){}removeAttribute(){}load(){}};
+    }});
+    t.after(()=>p.w.close());await settle();
+    if(mode==='played') p.video.dispatchEvent(new p.w.Event('playing'));
+    p.video.pause();
+    const host={ok:true,mediaControls:true,tabMedia,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:true};
+    p.setHook(()=>({...host}));p.el('connect').click();await settle();
+    assert.equal(attempts,Number(tabMedia));
+    if(mode!=='played') assert.deepEqual(Array.from(p.calls.filter(m=>m.type==='transport').at(-1).value),[]);
+    else assert.ok(!p.calls.some(m=>m.type==='transport' && Array.isArray(m.value)));
+    assert.equal(p.calls.some(m=>m.type==='disconnect'),mode==='played');
+    await p.tick();await settle();
+    assert.equal(attempts,Number(tabMedia));
+  });
+});
+
+test('the connected tab follows from a video through YouTube Home to the next selection',async t=>{
+  for(const mode of ['attached','detached']) await t.test(mode,async t=>{
+    const b=background(),first='aqz-KE-bpKQ',second='Ab3_dE5-gH7';
+    const host={ok:true,loaded:true,video:first,playId:'a'.repeat(32),mode,mediaControls:true,position:30,duration:100,speed:1,paused:true};
+    b.setResponse(host);
+    let now=10000;const handlers=new Map();
+    const p=page(URL_A,{before:w=>{
+      w.Date.now=()=>now;
+      Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(name,handler){handlers.set(name,handler);}}});
+      w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>{};
+      w.Audio=class {async play(){this.paused=false;}pause(){this.paused=true;}remove(){}removeAttribute(){}load(){}};
+    }});
+    t.after(()=>p.w.close());
+    p.setHook(msg=>b.send(msg,1,p.w.location.href,0,{url:p.w.location.href}));
+    async function navigate(url) {
+      p.w.history.pushState({},'',url);b.tabUpdated(1,{url},{id:1,url});
+      now+=1200;await p.tick();await settle();await settle();
+    }
+    await settle();p.el('connect').click();await settle();await settle();
+    assert.equal(b.storage.ownerTab,1);
+    // Home is still the same document. Its controller still holds the old video.
+    assert.equal(b.messages.filter(m=>m.action==='transport').at(-1).value,null);
+    const original=p.w.document.getElementById('luxacris-media-audio');
+    const beforeNavigation=p.calls.length;
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    handlers.get('pause')();await settle();
+    assert.ok(p.calls.slice(beforeNavigation).some(m=>m.type==='mediaPause'));
+    assert.equal(p.w.document.getElementById('luxacris-media-audio'),original);
+    await navigate('https://www.youtube.com/');
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();
+    assert.equal(b.storage.ownerTab,1);assert.equal(b.messages.some(m=>m.action==='release'),false);
+    assert.equal(b.messages.filter(m=>m.action==='transport').at(-1).value,null);
+    await p.video.play();await p.tick();assert.ok(p.video.paused);
+    Object.defineProperty(p.video,'currentSrc',{value:'blob:home-preview'});
+    await p.video.play();await p.tick();assert.equal(p.video.paused,false);
+    const media={type:'mediaPause',playId:host.playId,video:first,value:false};
+    for(const bad of [{...media,playId:'wrong'},{...media,video:second}])
+      assert.equal((await b.send(bad,1,p.w.location.href)).ok,false);
+    assert.equal((await b.send(media,1,URL_B)).ok,false);
+    const before=b.messages.length;
+    handlers.get('play')();await settle();await settle();
+    handlers.get('pause')();await settle();await settle();
+    assert.deepEqual(b.messages.slice(before).filter(m=>m.action==='pause').map(m=>[m.video,m.value]),
+      [[first,false],[first,true]]);
+    const heldTime=p.video.currentTime;
+    handlers.get('seekto')({seekTime:41});await settle();
+    handlers.get('seekforward')({seekOffset:7});await settle();
+    handlers.get('seekbackward')({});await settle();
+    handlers.get('seekforward')({seekOffset:200});await settle();
+    handlers.get('seekbackward')({seekOffset:200});await settle();
+    assert.deepEqual(b.messages.slice(before).filter(m=>m.action==='seek').map(m=>[m.video,m.value]),
+      [[first,41],[first,48],[first,43],[first,100],[first,0]]);
+    const beforeStop=b.messages.length;
+    handlers.get('stop')();await settle();
+    assert.deepEqual(b.messages.slice(beforeStop).filter(m=>m.action==='pause').at(-1).value,true);
+    assert.equal(p.video.currentTime,heldTime);
+    b.setResponse({...host,video:second,playId:'b'.repeat(32)});
+    await navigate(URL_B);
+    assert.deepEqual(b.messages.filter(m=>m.action==='open').map(m=>m.url),[URL_A,URL_B]);
+    assert.equal(b.storage.ownerVideo,second);
+  });
+});
+
+
+test('a refused Audio.play() on resume releases the desktop before restoring the site session',async t=>{
+  let audio, revoked=0;
+  const p=page(URL_A,{before(w){
+    Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
+    w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>revoked++;
+    w.Audio=class {
+      constructor(){audio=this;this.paused=true;this.started=false;}
+      async play(){if(this.started) throw Error('blocked');this.started=true;this.paused=false;}
+      pause(){this.paused=true;}remove(){}removeAttribute(){}load(){this.paused=true;}
+    };
+  }});
+  t.after(()=>p.w.close());await settle();
+  const host={ok:true,mediaControls:true,tabMedia:true,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:true};
+  p.setHook(msg=>{
+    if(msg.type==='pause') host.paused=msg.value;
+    return {...host};
+  });
+  p.video.dispatchEvent(new p.w.Event('playing'));
+  p.el('connect').click();await settle();
+  assert.ok(audio.started && audio.paused);
+  assert.equal(p.calls.filter(m=>m.type==='transport').at(-1).value,null);
+  p.w.document.querySelector('.ytp-play-button').click();await settle();
+  assert.equal(host.paused,false);
+  assert.ok(!p.calls.some(m=>m.type==='transport' && Array.isArray(m.value)));
+  assert.equal(revoked,1);assert.ok(p.calls.some(m=>m.type==='disconnect'));
+});
+
+test('the page controls playback while the native notification socket reconnects',async t=>{
+  let now=10000, created=0;
+  const p=page(URL_A,{before(w){
+    w.Date.now=()=>now;
+    Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
+    w.URL.createObjectURL=()=> 'blob:local';w.URL.revokeObjectURL=()=>{};
+    w.Audio=class {constructor(){created++;}async play(){this.paused=false;}pause(){}remove(){}removeAttribute(){}load(){}};
+  }});
+  t.after(()=>p.w.close());await settle();
+  const host={ok:true,mediaControls:true,tabMedia:true,mediaWatching:false,mediaButtons:[],loaded:true,
+    video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:false};
+  p.setHook(m=>{if(m.type==='transport') host.mediaButtons=m.value;return {...host};});
+  const poll=async()=>{now+=1500;await p.tick();await settle();};
+  p.el('connect').click();await settle();
+  assert.equal(created,1);assert.equal(host.mediaButtons,null);
+  host.mediaWatching=true;await poll();assert.equal(created,1);assert.equal(host.mediaButtons,null);
+  // A new native watcher may already be connected when the next status reaches the page.
+  host.mediaButtons=[];await poll();assert.equal(host.mediaButtons,null);
+  assert.equal(created,1);
+});
+
+test('a pending silent start publishes neither a browser claim nor a window claim',async t=>{
+  let start,sets=0;
+  const p=page(URL_A,{before(w){
+    w.URL.createObjectURL=()=> 'blob:silent';w.URL.revokeObjectURL=()=>{};
+    Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){sets++;}}});
+    w.Audio=class {play(){return new Promise(resolve=>{start=resolve;});}pause(){}remove(){}removeAttribute(){}load(){}};
+  }});
+  t.after(()=>p.w.close());await settle();
+  p.setHook(()=>({ok:true,tabMedia:true,mediaControls:true,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32)}));
+  p.el('connect').click();await settle();
+  assert.ok(start);assert.equal(sets,0);assert.ok(!p.calls.some(m=>m.type==='transport'));
+  start();await settle();
+  assert.ok(sets>0);assert.equal(p.calls.find(m=>m.type==='transport').value,null);
+});
+
+test('Firefox matches a sound report to this document and media before handing off',async t=>{
+  for(const evidence of ['reply','event','early','after pause','already audible','muted element','other video','changed source','pagehide']) await t.test(evidence,async t=>{
+    const p=page(URL_A,{firefox:true,before(w){
+      Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
+      w.URL.createObjectURL=()=> 'blob:silent';w.URL.revokeObjectURL=()=>{};
+      w.Audio=class {async play(){this.paused=false;}pause(){}remove(){}removeAttribute(){}load(){}};
+    }});
+    const video='aqz-KE-bpKQ';
+    if(evidence==='early') p.deliver({type:'audible',video});
+    if(evidence==='already audible') {
+      p.setHook(m=>m.type==='audibility' ? {audible:true} : {ok:true,active:false});
+      p.video.dispatchEvent(new p.w.Event('playing'));
+    }
+    t.after(()=>p.w.close());await settle();
+    Object.defineProperty(p.video,'played',{value:{length:1}});
+    if(evidence==='muted element') p.video.muted=true;
+    if(evidence==='after pause') {
+      p.video.dispatchEvent(new p.w.Event('playing'));p.video.pause();
+    }
+    if(!['changed source','already audible','early'].includes(evidence))
+      p.deliver({type:'audible',video:evidence==='other video' || evidence==='reply' ? 'Ab3_dE5-gH7' : video});
+    if(evidence==='pagehide') {
+      p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide'));
+      p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await settle();
+    }
+    p.setHook(msg=>{
+      if(msg.type==='connect' && evidence==='changed source')
+        Object.defineProperty(p.video,'currentSrc',{value:'blob:another'});
+      return {ok:true,tabMedia:false,audible:['reply','changed source'].includes(evidence),mediaControls:true,
+        loaded:true,video,playId:'a'.repeat(32)};
+    });
+    p.el('connect').click();await settle();
+    const claim=p.calls.filter(m=>m.type==='transport').at(-1);
+    assert.equal(claim.value===null,['event','reply','early','after pause','already audible'].includes(evidence));
+  });
 });
