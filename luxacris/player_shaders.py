@@ -1300,8 +1300,10 @@ class ShadersMixin:
         while the picture is hidden)."""
         self.rca_warmup = shader_warmup.RcaWarmup(self.video, arguments=self.warmup_job_arguments,
                                                   executor=self._shader_worker() if self.SHADER_WORKER else None)
-        from . import backend, gpu_prepare
-        self._playback = gpu_prepare.Playback(backend.GPU_SHADER_CACHE)
+        from . import backend, player_prepare
+        self._playback = player_prepare.PlaybackSession(self, backend.GPU_SHADER_CACHE)
+        self.backend.session = self._playback
+        self.backend.stopped.connect(self._playback.closed)
         self.rca_warmup.admit = self._admit_warmup
         self.rca_warmup.target = shader_warmup.target(self.target_params, self.render_api())
         self.rca_warmup.white = self.display.plugin_white()

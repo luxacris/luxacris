@@ -817,10 +817,14 @@ class RcaWarmup(QObject):
         if self.current is not None or self.retiring:
             queue = ([self.current] if self.current is not None else []) + self.queue
             urgent = self.urgent.copy()
-            stop_all([self])
+            self.withdraw()
             self.queue, self.urgent = queue, urgent
         if self.queue:
             self.playback_retry.start(250)
+        children = list(self.retiring)
+        for backend in children:
+            backend.process.kill()
+        return children
 
     def retire(self):
         """withdraw(), then delete this warm-up once its mpv has quit and its clip writer has ended,

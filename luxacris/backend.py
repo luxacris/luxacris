@@ -150,6 +150,8 @@ class MpvBackend(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.session = None
+        self.idle_callbacks = []
         self.process = QProcess(self)
         self.socket = QLocalSocket(self)
         self.retry = QTimer(self)
@@ -426,40 +428,26 @@ class MpvBackend(QObject):
     def command(self, *args):
         return self._send(args)
 
-    def stop_calibration(self):
-        """Stop the screen's clip and confirm the renderer is idle before another player can play."""
-        self.command('stop')
+    def when_idle(self, callback):
+        """Notify after mpv acknowledges the stop, including when it was already idle."""
         if self.socket.state() != QLocalSocket.LocalSocketState.ConnectedState:
+            callback()
             return
-        observer = len(self.observed) + 1
-        idle = False
+        self.idle_callbacks.append(callback)
+        if len(self.idle_callbacks) == 1:
+            self.command('observe_property', len(self.observed) + 1, 'idle-active')
 
-        def observed(message):
-            nonlocal idle
-            if message.get('event') == 'property-change' and message.get('id') == observer:
-                idle = message.get('name') == 'idle-active' and message.get('data') is True
-
-        self.event.connect(observed)
-        try:
-            self.command('observe_property', observer, 'idle-active')
-            self.socket.flush()
-            while self.connected and not idle:
-                if self.lines:
-                    self._dispatch()
-                elif self.socket.bytesAvailable():
-                    self._read()
-                elif not self.socket.waitForReadyRead(-1):
-                    break
-        finally:
-            self.event.disconnect(observed)
-            self.command('unobserve_property', observer)
+    def _idle_confirmed(self):
+        callbacks, self.idle_callbacks = self.idle_callbacks, []
+        for callback in callbacks:
+            callback()
 
     def command_async(self, *args):
         """command() that mpv runs without blocking its core (screenshot-to-file,
         slow commands); the reply carries the request id when it has finished."""
         return self._send(args, {"async": True})
 
-    def _send(self, args, extra=None):
+    def _send(self, args, extra=None, *, during_load=False):
         if not self.connected:
             return None
         if args[0] == "request_log_messages":
@@ -480,7 +468,11 @@ class MpvBackend(QObject):
             self.load_request, self.load_entry = request, None
             self.expanded = set()
         payload = json.dumps({"command": args, "request_id": request, **(extra or {})}) + "\n"
-        self._write_command(request, args[0], payload.encode("utf-8"))
+        packet = payload.encode("utf-8")
+        if self.session is None or during_load:
+            self._write_command(request, args[0], packet)
+        else:
+            self.session.packet(request, args, lambda: self._write_command(request, args[0], packet))
         return request
 
     def _write_command(self, request, command, packet):
@@ -494,7 +486,7 @@ class MpvBackend(QObject):
                 self.load_request = None
             self.after_idle.append((request, command, packet))
         elif command == "loadfile" and self.last_load_private and not private:
-            self.command("stop")
+            self._send(("stop",), during_load=True)
             self.command("observe_property", len(self.observed), "idle-active")
             self.after_idle = [(request, command, packet)]
         else:
@@ -546,6 +538,12 @@ class MpvBackend(QObject):
             except ValueError:
                 continue
             if not isinstance(message, dict):
+                continue
+            if (message.get("event") == "property-change"
+                    and message.get("id") == len(self.observed) + 1 and message.get("name") == "idle-active"):
+                if self.idle_callbacks and message.get("data") is True:
+                    self.command("unobserve_property", len(self.observed) + 1)
+                    self._idle_confirmed()
                 continue
             if (self.after_idle is not None and message.get("event") == "property-change"
                     and message.get("name") == "idle-active" and message.get("data") is True):
@@ -776,6 +774,7 @@ class MpvBackend(QObject):
         self.retry.stop()
         self.socket.abort()
         self.pending.clear()
+        self._idle_confirmed()
         self.stopped.emit()
         if not self.closing:
             if self.was_ready and not self._framed:

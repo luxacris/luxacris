@@ -905,6 +905,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             self.browser_refresh.window_state(self.isFullScreen() and self.isVisible(), self.isMinimized())
 
     def _event(self, message):
+        if self._playback is not None:
+            self._playback.observe(message)
         super()._event(message)
         if self.browser_preview is not None and message.get('name') in ('storyboard', 'duration'):
             self.browser_preview.refresh()
@@ -931,7 +933,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     def park(self):
         super().park()
         self.browser_preview.cancel_pending()
-        self._playback_state_changed()
+        if self._playback is not None and self._playback.working is not None:
+            self._interrupt_preparation()
         self.browser_refresh.file_closed()
 
     def request_pause(self):
@@ -957,6 +960,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     def set_playback_pause(self, paused, *, for_switch=False):
         if not for_switch:
             self._prepare_pause = paused
+            if self._playback is not None and paused:
+                self._playback.viewer_pause()
         if not paused and self.loaded and not self.calibrating():
             self._playback_state_changed(starting=True)
         super().set_playback_pause(paused, for_switch=for_switch)
@@ -1168,7 +1173,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
                 self.backend.close()
                 self._release_preparation()
                 if self._playback is not None:
-                    self._playback.paused()
+                    self._playback.closed()
                 # After mpv: a yt-dlp run that ends while closing rewrites its cookie file.
                 for path in [self.signin_file, *self.signin_leftovers]:
                     signin.remove(path)

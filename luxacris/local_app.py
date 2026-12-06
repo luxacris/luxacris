@@ -934,10 +934,7 @@ class LocalPlayerWindow(PlayerWindow):
         if self.info_visible:
             self.toggle_info()
         if self.backend.connected and (self.local_path or self.loaded or self.loading):
-            if self._calibration_ending:
-                self.backend.stop_calibration()
-            else:
-                self.backend.command("stop")
+            self.backend.command("stop")
         self.local_path = self.stream_url = ''
         self.source = ''
         self.loaded = self.loading = False
@@ -2345,6 +2342,7 @@ class LocalPlayerWindow(PlayerWindow):
         if self.rca_warmup is None or self.prepare_overlay is not None:
             return
         self._prepare_screen = bool(screen)
+        self._screen_skipped = False
         self.warm_host = prepare_screen.WarmHost(self.stack)
         self.prepare_overlay = prepare_screen.PrepareOverlay(self.stack)
         self.prepare_overlay.skipRequested.connect(self.skip_preparation)
@@ -2383,6 +2381,8 @@ class LocalPlayerWindow(PlayerWindow):
         elif self.preparation is None and self.prepare_overlay is not None:
             # Not decided yet (the renderer is still starting, or the plan is being named): decided
             # then, in the background
+            if self.video_covered:
+                self._screen_skipped = True
             self._prepare_screen = False
             self._hide_overlay()
 
@@ -2393,6 +2393,10 @@ class LocalPlayerWindow(PlayerWindow):
         self._playback_state_changed(starting=True)
 
     # ------------------------------------------------------------ Fit to this GPU's calibration
+    def _can_prepare_here(self):
+        return self.calibrating() or not (self.local_path or self.stream_url or self.loading or self.loaded
+                                          or self.initial_source or self._opener.pending is not None)
+
     def can_calibrate(self):
         missing = [c.path.name for c in prepare_screen.CALIBRATIONS if not c.path.is_file()]
         if missing:
@@ -2500,10 +2504,6 @@ class LocalPlayerWindow(PlayerWindow):
         self._calibration_timer.stop()
         self._calibration_count()      # the last stretch too (the screen's 45 s limit, a video opened)
         calibration, done, _ = self._calibration
-        if ok and self._prepare_record is not None and self.calibration_measured():
-            self._prepare_record.data.setdefault("calibrations", {})[calibration.path.name] = (
-                self._tier_key, self._tier_renders())
-            self._prepare_record.save()
         # what became of the clip's readings, most first (closing the file forgets them; a new mpv during the clip
         # starts them again with its file, so they are the readings since then)
         readings = sorted(getattr(self, "_tier_outcomes", {}).items(), key=lambda item: -item[1])
@@ -2521,7 +2521,11 @@ class LocalPlayerWindow(PlayerWindow):
                           if readings else "no readings"))
         self.backend.note(f"Player: Fit to this GPU · {calibration.step}: "
                           f"{'measured' if ok else 'nothing measured'} ({said})")
-        done(ok)
+        self._draining.add(calibration)
+        def idle():
+            self._drain_finished(calibration)
+            done(ok)
+        self.backend.when_idle(idle)
 
     # ------------------------------------------------------------ mpv events
     def _ready(self):

@@ -611,6 +611,8 @@ class BrowserBridge(QObject):
                     raise ValueError(self.window.stopped_message())
                 raise ValueError(self.last_error or "The video renderer is not running. Restart the desktop player.")
             self.window.cancel_switch_hold()     # a new load owns its own pause
+            if self.window._playback is not None:
+                self.window._playback.page_playing = False
             self._end_watch()
             self._drop_transport()
             self.window.source_titles.clear()
@@ -661,6 +663,9 @@ class BrowserBridge(QObject):
             state = self.state()
             self._end_watch()
             self.window.journal.event(f"browser release at {state['position']:.1f} s")
+            session = self.window._playback
+            if session is not None:
+                session.page_playing = not state["paused"] and not self.window.display.at_end
             self.pending_open = None
             self.opening = None
             self.window.youtube_resume.stop()

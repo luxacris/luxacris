@@ -530,8 +530,8 @@ class Runner(QObject):
         except RuntimeError:
             pass                        # the player is gone
 
-    def cancel(self):
-        """Stop the check and wait for its mpv to exit before returning the GPU to playback."""
+    def cancel(self, wait=True):
+        """Stop the check. During a handoff its finished signal acknowledges exit."""
         self._cancel.set()
-        if self.thread is not None:
+        if wait and self.thread is not None:
             self.thread.join()          # the GPU cannot be handed to playback until the measurement mpv exits

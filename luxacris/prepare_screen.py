@@ -255,21 +255,6 @@ class Preparation(QObject):
                 self._all_done()
         self.changed.emit()
 
-    def resume(self):
-        """The player may run the background lane again (back on the home page)."""
-        if self.state == 'background' and not self.running:
-            QTimer.singleShot(0, self._dispatch)
-
-    def pause(self):
-        """A video opens: the background lane's running job is put back (its mpv quits at once) and
-        waits until the player may run it again (resume)."""
-        if self.state != 'background':
-            return
-        for lane, item in list(self.running.items()):
-            del self.running[lane]
-            self.pending.insert(0, item)
-            lane.withdraw()
-
     def _lane_done(self, lane, job, ok, why):
         item = self.running.get(lane)
         if item is None or item.job != job:
@@ -371,7 +356,7 @@ class Preparation(QObject):
         self.later = []
         self.state = 'background'
         if self.record is not None:
-            disposition = state if self.local and (not quiet or not self.record.data.get('state')) else None
+            disposition = state if self.local and not quiet else None
             self.record.finish(disposition, objects=gpu_prepare.cache_objects(self.player.rca_warmup.cache),
                                seconds=time.monotonic() - (self.started_at or time.monotonic()))
         if not quiet:
@@ -391,6 +376,20 @@ class Preparation(QObject):
         if self.record is not None:
             self.record.finish(None, objects=gpu_prepare.cache_objects(self.player.rca_warmup.cache))
         self.finished.emit()
+
+    def interrupt(self):
+        """End discardable work. Each helper reports its actual exit to the playback session."""
+        self._timer.stop()
+        if self.state != 'done':
+            self.state = 'stopped'
+        self.running.clear()
+        self._drop_lanes(0)
+        children = []
+        for lane in self.retiring:
+            for backend in lane.retiring:
+                backend.process.kill()
+                children.append(backend)
+        return children
 
     def stop(self):
         """The player closes: no warm-up mpv outlives it (what is left goes on at the next launch).

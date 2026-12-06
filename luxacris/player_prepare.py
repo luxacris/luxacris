@@ -22,6 +22,155 @@ from .player_passes import STAGE_KINDS
 log = logging.getLogger(__name__)
 
 
+class PlaybackSession(gpu_prepare.Playback):
+    """The viewer's render commands and the renderer acknowledgements that retire them."""
+
+    # On a cold Direct3D handoff the last preparation child took up to 358.5 ms to exit.
+    HANDOFF_MS = 359
+
+    def __init__(self, player, cache):
+        super().__init__(cache)
+        self.player = player
+        self.phase = "idle"
+        self.admitted = False
+        self.observed_pause = None
+        self.page_playing = False
+        self.commands = []
+        self.wait = QTimer(player)
+        self.wait.setInterval(10)
+        self.wait.timeout.connect(self.grant)
+        self.since = None
+        self.render_request = None
+        self.sent = False
+
+    def ask(self, phase):
+        self.phase = phase
+        if self.admitted or self.wait.isActive():
+            return
+        self.since = time.monotonic()
+        self.wait.start()
+        self.grant()
+
+    def grant(self):
+        if self.playing is None:
+            self.announce()
+        owner = self.player._gpu_owners.get(self.folder)
+        if self.playing is not None and owner is not None:
+            owner._interrupt_preparation()
+        if self.playing is None or not self.workers_stopped():
+            if self.since is not None and (time.monotonic() - self.since) * 1000 < self.HANDOFF_MS:
+                return
+            if self.playing is None or not self.workers_stopped(renderers_only=True):
+                if self.since is not None:
+                    self.player.backend.note("Player: waiting for the GPU preparation renderer to stop")
+                self.since = None
+                return
+            self.player.backend.note("Player: GPU preparation did not respond; no preparation renderer is active")
+        self.admitted = True
+        self.wait.stop()
+        commands, self.commands = self.commands, []
+        for request, args, send, _ in commands:
+            self._send(request, args, send)
+
+    def packet(self, request, args, send):
+        from .backend import SEEKS
+        name = args[0]
+        if self.player.calibrating():
+            send()
+            return
+        if name == 'stop' or name == 'quit':
+            self.cancel_commands(keep_settings=name == 'stop')
+            self.phase = "stopping"
+            send()
+            if name == 'stop':
+                self.player.backend.when_idle(self.stopped)
+            return
+        opening = name in ('loadfile', 'playlist-play-index')
+        rendering = (opening or name in SEEKS or
+                     args[:2] == ('set_property', 'pause') and not args[2] or
+                     args[:2] == ('cycle', 'pause') and not self.player._prepare_pause)
+        if rendering:
+            phase = 'playing'
+            if opening:
+                phase = 'opening'
+            elif name in SEEKS:
+                phase = 'seeking'
+            self.render_request = request
+            self.sent = False
+            self.ask(phase)
+        if self.wait.isActive():
+            self.commands.append((request, args, send, rendering))
+        else:
+            self._send(request, args, send)
+
+    def _send(self, request, args, send):
+        if args[:2] == ('set_property', 'pause') and not args[2]:
+            self.observed_pause = None
+        send()
+        if request == self.render_request:
+            self.sent = True
+
+    def cancel_commands(self, *, keep_settings=False):
+        self.admitted = False
+        self.wait.stop()
+        backend = self.player.backend
+        for request, _, send, rendering in self.commands:
+            if keep_settings and not rendering:
+                send()
+                continue
+            backend.pending.pop(request, None)
+            backend.private_requests.discard(request)
+            self.player._requests.pop(request, None)
+        self.commands.clear()
+        self.render_request = None
+        self.sent = False
+
+    def stopped(self):
+        if self.phase == "stopping":
+            self.rest()
+
+    def rest(self):
+        self.admitted = False
+        self.phase = "idle"
+        self.render_request = None
+        self.sent = False
+        if self.playing is not None:
+            self.player._stop_warmups()
+        if not self.page_playing and not self.player._draining:
+            self.paused()
+        self.player._playback_state_changed()
+
+    def observe(self, event):
+        if self.player.calibrating():
+            return
+        kind = event.get('event')
+        if kind == 'property-change' and event.get('name') == 'pause':
+            self.observed_pause = event.get('data')
+            self.viewer_pause()
+        elif kind == 'playback-restart' and self.phase in ('opening', 'seeking') and self.sent:
+            self.phase = 'playing'
+            self.viewer_pause()
+        elif kind == 'end-file' and self.phase == 'playing' and event.get('reason') in ('eof', 'error'):
+            self.phase = 'stopping'
+            self.player.backend.when_idle(self.stopped)
+        elif self.render_request is not None and event.get('request_id') == self.render_request:
+            if event.get('error', 'success') != 'success':
+                self.phase = 'stopping'
+                self.player.backend.when_idle(self.stopped)
+
+    def viewer_pause(self):
+        if self.phase == 'playing' and self.sent and self.observed_pause is True and (
+                self.player._prepare_pause or self.player._parked):
+            self.rest()
+
+    def closed(self):
+        self.cancel_commands()
+        self.phase = 'idle'
+        if self.player._closing or not self.page_playing:
+            self.page_playing = False
+            self.paused()
+
+
 class PrepareMixin:
     """The HDR output warmed ahead and the preparation for this GPU. A part of PlayerWindow (app.py)."""
 
@@ -39,6 +188,8 @@ class PrepareMixin:
         self.prepare_overlay = self.warm_host = self._prepare_record = self._prepare_lock = self._prepare_timer = None
         self._prepare_screen = self._prepare_waiting_idle = False
         self._playback = self._work_watch = None
+        self._draining = set()
+        self._release_pending = False
         self._prepare_waiting_peer = self._prepare_pause = False
         self._failed_fingerprint = None
         self._prepared_failed = {}  # gpu_prepare.signature -> step: what did not compile in the preparation
@@ -182,7 +333,7 @@ class PrepareMixin:
 
     def _watch_preparation(self):
         self._prepare_lock = self._prepare_lock or gpu_prepare.Lock(self.rca_warmup.cache)
-        self._playback = self._playback or gpu_prepare.Playback(self.rca_warmup.cache)
+        self._playback = self.backend.session = self._playback or PlaybackSession(self, self.rca_warmup.cache)
         self._playback_state_changed()
         if (self._prepare_screen and self.preparation_may_run() and self._prepare_lock.acquire()
                 and not gpu_prepare.Record(self.rca_warmup.cache).data):
@@ -266,6 +417,8 @@ class PrepareMixin:
     def _prepare_decide(self):
         """Once the renderer is known: what did not compile at an earlier preparation stays off, then the
         matrix cores are checked where that is due (_matrix_check_begin), then the plan (_prepare_plan)."""
+        if self._prepare_waiting_peer and (not self._playback.idle() or not self._playback.workers_stopped()):
+            return
         busy = not self._can_prepare_here()
         peer = not busy and (not self._prepare_lock.acquire() or not self._begin_gpu_work())
         if peer:
@@ -331,12 +484,19 @@ class PrepareMixin:
         store = self._recall_matrix(device)
         if not store.due(device) or not self.preparation_may_run():
             return False
-        self.rca_warmup.yield_to_playback()    # a timed comparison needs the GPU to itself
+        self._stop_warmups()
+        if self._draining:
+            self._prepare_timer.start(250)
+            return True
+        if not self._playback.start_renderer():
+            self._wait_for_peer()
+            return True
         self._matrix_checking = device, store.build     # the build the check begins with: its verdict's
         self._matrix_runner = matrix_check.Runner(self, getattr(self.backend, "mpv_path", None), device=device)
         self._matrix_runner.finished.connect(self._matrix_check_done)
-        if (self._prepare_screen and not self.video_covered
-                and self._prepare_record.reason(fingerprint, gpu_prepare.cache_objects(self.rca_warmup.cache))):
+        if (self._prepare_screen and not self.video_covered and
+                (gpu_prepare.changed(self._prepare_record.data.get('fingerprint'), fingerprint)
+                 or self._prepare_record.data.get('state') not in (gpu_prepare.DONE, gpu_prepare.BACKGROUND))):
             self._show_overlay()        # the screen this preparation shows (a new GPU or driver): now, not after the check
         if self.video_covered:
             self.prepare_overlay.step.setText("Checking this GPU's matrix cores…")
@@ -371,11 +531,15 @@ class PrepareMixin:
         """The check's verdict: kept for this GPU and driver (matrix_check.Store), followed from now on
         (matrix_cores.decide) and said in the Playback log; then the plan, for the variants that will run and
         the renderer as it is now (_prepare_decide)."""
-        if self._matrix_runner is None or self.sender() is not self._matrix_runner:
+        if self._matrix_runner is None:
             return
         checking, self._matrix_checking = self._matrix_checking, False      # once a session
         self._matrix_runner = None
-        if self._closing or not checking:
+        if not checking:
+            self._matrix_checking = None
+            self._drain_finished('matrix')
+            return
+        if self._closing:
             return
         device, build = checking
         if verdict.cancelled:
@@ -407,6 +571,9 @@ class PrepareMixin:
         reason = record.reason(fingerprint, gpu_prepare.cache_objects(folder))
         if reason:
             record.start(fingerprint, fresh=reason == "cache")
+        if self.prepare_overlay is not None and self._screen_skipped:
+            record.finish(gpu_prepare.BACKGROUND)
+            self._screen_skipped = False
         context = self._prepare_context(fingerprint)
         warmup = self.rca_warmup
 
@@ -443,14 +610,18 @@ class PrepareMixin:
             self.rca_warmup.named(item.job[0], item.name)
         items = [item for item in items if item.key not in record.done]
         local = self.prepare_overlay is not None
-        calibrations = self._calibrations_owed(record, reason) if self._prepare_screen else ()
-        screen = self._prepare_screen and not self.loaded and bool(reason and items or calibrations)
+        screen = self._prepare_screen and not self.loaded and record.data.get("state") not in (
+            gpu_prepare.DONE, gpu_prepare.BACKGROUND)
+        calibrations = prepare_screen.CALIBRATIONS if screen else ()
         if not items and not calibrations:
             self._hide_overlay()
             if reason:
-                record.finish(gpu_prepare.DONE if local and self._prepare_screen else None,
+                record.finish(gpu_prepare.DONE if screen else None,
                               objects=gpu_prepare.cache_objects(self.rca_warmup.cache))
             self._release_preparation()
+            return
+        if not self._playback.start_renderer():
+            self._wait_for_peer()
             return
         api = fingerprint["api"]
         self.preparation = prepare_screen.Preparation(
@@ -469,21 +640,6 @@ class PrepareMixin:
         else:
             self._hide_overlay()
         self.preparation.start(screen=screen)
-
-    def _calibrations_owed(self, record, reason):
-        if record.data.get('state') == gpu_prepare.BACKGROUND and not reason:
-            return ()                    # the viewer continued in the background
-        receipts = record.data.get('calibrations')
-        missing = []
-        for clip in prepare_screen.CALIBRATIONS:
-            saved = receipts.get(clip.path.name) if isinstance(receipts, dict) else None
-            if (isinstance(saved, (list, tuple)) and len(saved) == 2 and isinstance(saved[0], str)
-                    and isinstance(saved[1], (int, float))):
-                if quality_tiers.cache().get(saved[0], renders=saved[1]) is None:
-                    missing.append(clip)
-            elif reason or saved is not None:
-                missing.append(clip)
-        return missing
 
     @property
     def video_covered(self):
@@ -506,19 +662,17 @@ class PrepareMixin:
 
     def _preparation_finished(self):
         self.backend.note("Player: preparing for this GPU: everything is prepared")
-        self.preparation.stop()     # includes children retired by the last completed jobs
+        self._watch_children(self.preparation.interrupt())
         self._release_preparation()
 
     def _can_prepare_here(self):
-        if self.calibrating():
-            return True             # the local screen's own clip
         if (self._parked or self.initial_source or self.loading
                 or self._opener.pending is not None
                 or getattr(getattr(self, 'browser_bridge', None), 'pending_open', None)):
             return False
         if self.loaded:
             return self.paused and self._prepare_pause and self.viewer_paused and not self.display.at_end
-        return not (getattr(self, 'local_path', '') or getattr(self, 'stream_url', ''))
+        return True
 
     def preparation_may_run(self):
         return not self.restart_pending and self._can_prepare_here() and (self._playback is None or self._playback.idle())
@@ -528,15 +682,16 @@ class PrepareMixin:
                 and not self._prepare_pause and (self.loaded and not self.paused or self.loading))
 
     def _admit_warmup(self):
-        if self._closing or self._matrix_runner is not None:
+        if self._closing or self._matrix_runner is not None or self._draining:
             return False
         if self._warm_for_video():
-            return self._playback.playing is not None or bool(self._playback.error)
-        return self._can_prepare_here() and not self.restart_pending and self._begin_gpu_work()
+            return self._playback.playing is not None and not self._playback.wait.isActive()
+        return (self._can_prepare_here() and not self.restart_pending
+                and self._begin_gpu_work() and self._playback.start_renderer())
 
     def _begin_gpu_work(self):
         activity = self._playback
-        if not activity.begin():
+        if self._draining or not activity.begin():
             return False
         self._gpu_owners[activity.folder] = self
         if self._work_watch is None:
@@ -551,12 +706,37 @@ class PrepareMixin:
         elif self._prepare_record is None and self.rca_warmup.current is None and not self.rca_warmup.retiring:
             self._release_preparation()
 
+    def _watch_children(self, children):
+        for backend in children:
+            if backend not in self._draining:
+                self._draining.add(backend)
+                backend.released.connect(lambda b=backend: self._drain_finished(b))
+
+    def _stop_warmups(self):
+        self._watch_children(self.rca_warmup.yield_to_playback())
+
+    def _drain_finished(self, child):
+        self._draining.discard(child)
+        if self._draining:
+            return
+        if self._release_pending:
+            self._release_preparation()
+        session = self._playback
+        if session is not None and session.phase == 'idle' and not session.page_playing:
+            session.paused()
+        if session is not None and session.wait.isActive():
+            session.grant()
+
     def _release_preparation(self):
+        if self._playback is not None and self._playback.working is not None and not self._closing:
+            self._stop_warmups()
+            if self._draining:
+                self._release_pending = True
+                return
+        self._release_pending = False
         if self._work_watch is not None:
             self._work_watch.stop()
         if self._playback is not None and self._playback.working is not None:
-            if not self._closing:
-                self.rca_warmup.yield_to_playback()
             self._gpu_owners.pop(self._playback.folder, None)
             self._playback.end()
         self._prepare_record = None
@@ -570,7 +750,7 @@ class PrepareMixin:
             self._prepare_timer.stop()
             self.backend.note(f"Player: cannot coordinate GPU preparation: {self._playback.error}")
             return
-        if not self._prepare_waiting_peer:
+        if not self._prepare_waiting_peer and self._playback.idle():
             self.backend.note("Player: preparing for this GPU: waiting for another player window")
         self._prepare_waiting_peer = True
         self._prepare_timer.start(250)
@@ -583,35 +763,32 @@ class PrepareMixin:
     def _playback_state_changed(self, *, starting=False):
         if self._closing or self._playback is None:
             return
-        if starting or not self._can_prepare_here():
-            if self._playback.announce():
-                owner = self._gpu_owners.get(self._playback.folder)
-                if owner is not None:
-                    owner._interrupt_preparation()
-                self._playback.wait_for_workers()
-            if not self._warm_for_video():
-                self.rca_warmup.yield_to_playback()
-        else:
-            if self._playback.playing is not None:
-                self.rca_warmup.yield_to_playback()
-            self._playback.paused()
-            if self._prepare_waiting_idle and self._prepare_timer is not None:
-                self._prepare_waiting_idle = False
-                self._prepare_since = time.monotonic()
-                self._prepare_timer.start(250)
+        session = self._playback
+        if starting or self.initial_source or self._opener.pending is not None or self.loading:
+            if not self.calibrating() and session.phase == 'idle':
+                session.ask('opening')
+        elif session.phase == 'opening' and session.render_request is None and not self.loaded:
+            session.cancel_commands()
+            session.rest()
+        if self._prepare_waiting_idle and self._prepare_timer is not None and self._can_prepare_here():
+            self._prepare_waiting_idle = False
+            self._prepare_since = time.monotonic()
+            self._prepare_timer.start(0)
 
     def _interrupt_preparation(self):
         self._prepare_record = None
-        if self._matrix_runner is not None:
-            runner, self._matrix_runner = self._matrix_runner, None
+        if self._release_pending:
+            return
+        if self._matrix_runner is not None and self._matrix_checking:
             self._matrix_checking = None
-            runner.finished.disconnect(self._matrix_check_done)
-            runner.cancel()
+            self._draining.add('matrix')
+            self._matrix_runner.cancel(wait=False)
         if self.preparation is not None and self.preparation.state != 'done':
             prep, self.preparation = self.preparation, None
-            prep.stop()
+            self._watch_children(prep.interrupt())
             if self.calibrating():
                 self.end_calibration(False)
+            # Retired lanes own their widgets until mpv exits.
             prep.deleteLater()
         self._hide_overlay()
         if self._prepare_timer is None:       # only the launch warm-up was enabled

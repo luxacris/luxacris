@@ -1792,7 +1792,7 @@ class Cache:
         entry = self.load().get(chain) or {}
         return _plays(entry.get('over')) >= CONFIRM_PLAYS and entry.get('fit_play') is None
 
-    def put(self, chain, cost, what='', steps=None, over=None, play=None, fps=None):
+    def put(self, chain, cost, what='', steps=None, over=None, play=None, fps=None, initial=False):
         """Record a chain's measured costs and write the file (best effort: a disk that cannot be
         written only means measuring again next time). The file is read again first, so what
         another player wrote meanwhile is kept (the newer entry of a chain wins; of two as new, the file's). `steps`: the
@@ -1823,6 +1823,8 @@ class Cache:
         prev = entries.get(chain)
         if chain in disk and (prev is None or _age_key(disk[chain]) >= _age_key(prev)):
             prev = disk[chain]
+        if initial and prev is not None:
+            return True             # a calibration supplies only a missing reading
         entry = {**cost._asdict(), 'what': what, 'measured': time.strftime('%Y-%m-%d %H:%M:%S'),
                  'epoch': stamp}
         if fps is not None:

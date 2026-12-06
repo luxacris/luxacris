@@ -124,7 +124,7 @@ class Record:
         if changed(self.data.get('fingerprint'), current):
             self.data = {}
         elif fresh:
-            self.data = {'failed': self.failed, 'calibrations': self.data.get('calibrations', {})}
+            self.data = {key: self.data[key] for key in ('state', 'failed') if key in self.data}
         self.data.update({'version': VERSION, 'fingerprint': current})
         self.data.setdefault('items', [])
         self.data.setdefault('failed', {})
@@ -529,13 +529,14 @@ def _lease(path, *, shared=False, wait=False):
 
 class Playback:
     """A viewer announces playback before waiting for a GPU worker to finish. New work yields to
-    the announcement. The two empty files carry no source, window identifier or playback history."""
+    the announcement. The empty files carry no source, window identifier or playback history."""
 
     def __init__(self, folder):
         self.folder = Path(folder)
         self.intent = self.folder / 'luxacris-playing.lock'
         self.work = self.folder / 'luxacris-preparing.lock'
-        self.playing = self.working = None
+        self.render = self.folder / 'luxacris-preparation-renderer.lock'
+        self.playing = self.working = self.rendering = None
         self.error = ''
 
     def _open(self, path, **mode):
@@ -547,14 +548,16 @@ class Playback:
 
     def announce(self):
         if self.playing is None:
-            self.playing = self._open(self.intent, shared=True, wait=True)
+            self.playing = self._open(self.intent, shared=True)
             return self.playing is not None
         return False
 
-    def wait_for_workers(self):
-        granted = self._open(self.work, shared=True, wait=True)
-        if granted is not None:
-            granted.close()
+    def workers_stopped(self, *, renderers_only=False):
+        granted = self._open(self.render if renderers_only else self.work, shared=True)
+        if granted is None:
+            return False
+        granted.close()
+        return True
 
     def idle(self):
         probe = self._open(self.intent)
@@ -572,7 +575,17 @@ class Playback:
         self.end()
         return False
 
+    def start_renderer(self):
+        if self.working is None:
+            return False
+        if self.rendering is None:
+            self.rendering = self._open(self.render)
+        return self.rendering is not None and self.idle()
+
     def end(self):
+        if self.rendering is not None:
+            self.rendering.close()
+            self.rendering = None
         if self.working is not None:
             self.working.close()
             self.working = None

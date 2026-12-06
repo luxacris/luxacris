@@ -124,8 +124,9 @@ the player cannot tell it from a damaged one.
   1:02:03 · Home: start over"). Its audio and subtitle choices come back too.
 - When the player is already running, opening more files hands them to that
   window.
-- **Preparing for this GPU** appears when the local player first opens on its home page.
-  It reuses options already compiled by the YouTube player and takes any outstanding Fit readings.
+- **Preparing for this GPU** appears on the local home page until you finish it or choose **Continue in the background** for this GPU, driver and mpv build.
+  If you close the player during preparation, it picks up where it left off the next time you open it on the home page.
+  It reuses options already compiled by the YouTube player.
   A new graphics card, graphics driver, mpv build or Direct3D 11 compiler
   can bring the screen back. The player compiles its picture options for this graphics card and measures what they cost (Fit to this GPU),
   with a progress bar, the current step and the time left. On the PC it was
@@ -543,7 +544,7 @@ file…** reads presets exported from the Fit to this GPU planning page. Both pl
 ### Preparing a step for this GPU
 
 The YouTube player uses the picture options either player has already prepared for this GPU.
-It prepares the rest when both players are idle or you have paused their videos.
+The YouTube player can prepare while idle or while you have paused its video. The local player prepares on its home page.
 Starting or resuming a video in either player stops this work. Fit to this GPU uses a saved
 reading for the same picture settings and size, or takes its first reading as the video plays.
 
