@@ -392,26 +392,27 @@ def ytdl_raw_options(cookies=None, started=None, copy=None) -> str:
     return f"{options},cookies=%{len(path.encode('utf-8'))}%{path}"
 
 
-def format_selector(quality=0, limits=None) -> str:
+def format_selector(quality=0, limits=None, audio="bestaudio") -> str:
     """yt-dlp format for a Quality choice: 0 (Auto, the best stream, Premium
     included), a picture height label such as 1080, or PREMIUM. `limits` maps a
     label to the tallest coded height the source uses for it (a vertical
-    1080p video is 1920 high)."""
+    1080p video is 1920 high). `audio`: the audio's part (the YouTube player's
+    track: youtube_audio.selector)."""
     if quality == PREMIUM:
-        return "bestvideo[format_note*=Premium]+bestaudio/bestvideo+bestaudio/best"
+        return f"bestvideo[format_note*=Premium]+{audio}/bestvideo+{audio}/best"
     if isinstance(quality, bool) or not isinstance(quality, int) or quality < 0:
         raise ValueError("Resolution must be a nonnegative height")
     if not quality:
-        return "bestvideo+bestaudio/best"
+        return f"bestvideo+{audio}/best"
     limit = (limits or {}).get(quality, quality)
     # A plain height is the standard stream, never Premium's.
     video = f"[height<=?{limit}][format_note!*=?Premium]"
-    selector = f"bestvideo{video}+bestaudio/best[height<=?{limit}]"
+    selector = f"bestvideo{video}+{audio}/best[height<=?{limit}]"
     if limit == quality:
         # No source list yet (a saved preference on a fresh open): a vertical
         # video's label is its width, so try that first. Formats without a
         # width fail this filter, leaving landscape video to the height rule.
-        selector = f"bestvideo[width<={quality}][height>{quality}][format_note!*=?Premium]+bestaudio/" + selector
+        selector = f"bestvideo[width<={quality}][height>{quality}][format_note!*=?Premium]+{audio}/" + selector
     return selector
 
 

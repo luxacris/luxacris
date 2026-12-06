@@ -58,6 +58,19 @@ A status line first: `Now: ` and the audio path in effect, live (the former Audi
 
 The Audio output page (`output`) is retired: its rows moved here unchanged, in the same order.
 
+The YouTube player's Audio page (the first row of its main page) has two rows, with one definition,
+`youtube_audio.rows`: its gear menu renders it and the browser's in-page menu receives it (a pick through the
+`audio` action). A status line first: `Now: ` and what plays, as the I overlay's Audio line (`German · Opus 2.0 ·
+48 kHz`), or `No audio track`. Then Track → `audio_track`: the video's audio tracks as YouTube names them
+(`English (US) original`, `German`, `English descriptive`), sorted by name, each with its
+codec, channels and bitrate (`Opus 2.0 · 128 kb/s`), the playing one checked; the row shows the playing track, or
+None. A pick, and A, switch mpv's audio track in the playing file with no reload (each file starts on the track its
+format choice asks for), and a pick returns to Audio. A video with one unnamed track lists it by its codec and channels
+(`AAC 5.1`, the bitrate as its value); one with none of YouTube's tracks (a live video, its sound with the picture)
+lists the stream playing alone; with no sound, `No audio tracks` (disabled). An info note follows the Track row when
+the track asked for the video (the page's, at a handoff) is not offered: `The track the page played is not
+offered here: English (US) original plays.`
+
 ### Subtitles (`subtitles`)
 - Track → `sub_track`: Off, then every subtitle track, the shown one checked. The row shows the track, or Off. A pick returns to Subtitles.
 - Second subtitles → `sub_second`.

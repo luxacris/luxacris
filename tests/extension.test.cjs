@@ -257,7 +257,7 @@ function currentHost() {
     if(!model) return reply;
     if(msg.type==='page' && !model[msg.value]) return {ok:false,error:'Unsupported menu page.'};
     answer.menuRows={};
-    for(const id of ['display','sub_delay']) if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
+    for(const id of ['audio','display','sub_delay']) if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
     answer.pageRevisions=Object.fromEntries(Object.entries(model).map(([id,entry])=>[id,revision(JSON.stringify(entry))]));
     if(typeof msg.page==='string' && model[msg.page] && msg.pageRevision!==answer.pageRevisions[msg.page])
       answer.pages={[msg.page]:{...model[msg.page],revision:answer.pageRevisions[msg.page]}};
@@ -889,6 +889,167 @@ test('the worker passes the page sound to the host only when sent, within 0-100'
   assert.equal(open.volume,100);assert.equal('muted' in open,false);
   await b.send({type:'connect',url:URL_A,position:0,speed:1,volume:'loud'});
   assert.equal('volume' in b.messages.filter(m=>m.action==='open').at(-1),false);
+});
+
+test('the worker passes the page\'s audio track to the host only when sent',async()=>{
+  const b=background();
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
+  await b.send({type:'connect',url:URL_A,position:0,speed:1,audio:'de'});
+  assert.equal(b.messages.filter(m=>m.action==='open').at(-1).audio,'de');
+  await b.send({type:'connect',url:URL_A,position:0,speed:1});
+  assert.equal('audio' in b.messages.filter(m=>m.action==='open').at(-1),false);
+});
+
+// page-audio.js in YouTube's world: YouTube's player as its API gives a track (the id on the track, or on an
+// object the track holds), read for a handoff and set at a return.
+// YouTube's player as page-audio.js reads it: a track's stream id holds its tags (base64 key-value pairs:
+// acont, lang), the object it holds YouTube's id of the track ('de.3') and name; on the real page as seen
+// signed out. Another track loads the media again, as YouTube's does, at the player's own time: a new source
+// at once, ready when load() ends it, or (`reload` 'later') all of it at load().
+const streamTags=(acont,lang)=>{
+  const pair=(k,v)=>[0x0a,k.length+v.length+4,0x0a,k.length,...Buffer.from(k),0x12,v.length,...Buffer.from(v)];
+  return Buffer.from([...pair('acont',acont),...pair('lang',lang)]).toString('base64url');
+};
+const ytTrack=(id,name,acont='dubbed')=>({id:`251;${streamTags(acont,id.split('.')[0])}`,Vb:{name,id,isDefault:false}});
+function youtubePlayer(w,tracks,url=w.location.href,reload='at once') {
+  const player=w.document.getElementById('movie_player'),video=w.document.querySelector('video');
+  Object.assign(player,{tracks,current:tracks[0],set:[],url,time:30});
+  player.getVideoUrl=()=>player.url;
+  player.getAudioTrack=()=>player.current;
+  player.getAvailableAudioTracks=()=>player.tracks;
+  const media=(src,ready)=>{
+    Object.defineProperty(video,'currentSrc',{value:src,configurable:true});
+    Object.defineProperty(video,'readyState',{value:ready,configurable:true});
+  };
+  media('blob:media-0',1);
+  const loaded=()=>media(`blob:media-${player.set.length}`,1);
+  player.setAudioTrack=track=>{player.set.push(track);player.current=track;if(reload==='at once') media(`blob:media-${player.set.length}`,0);};
+  player.load=()=>{loaded();video.currentTime=player.time;};
+  return player;
+}
+const asked=(p,event='luxacris-audio-read',detail)=>{
+  let got;const take=e=>{got=JSON.parse(e.detail);};
+  p.w.document.addEventListener('luxacris-audio',take);
+  p.w.document.dispatchEvent(detail===undefined ? new p.w.Event(event) : new p.w.CustomEvent(event,{detail}));
+  p.w.document.removeEventListener('luxacris-audio',take);return got;
+};
+
+test('page-audio names the track YouTube plays as the desktop player does and sets the one asked',async t=>{
+  const tracks={held:[ytTrack('en-US.4','English (US) original','original'),ytTrack('de.3','German'),
+    ytTrack('en.5','English (US) descriptive','descriptive')],own:[{id:'en-US.4',name:'English'},{id:'de.3',name:'German'},
+    {id:'en.5',name:'English descriptive'}]};
+  for(const shape of ['held','own']) await t.test(shape,async()=>{
+    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    t.after(()=>p.w.close());await settle();
+    const player=youtubePlayer(p.w,tracks[shape]);
+    assert.deepEqual(asked(p),{url:URL_A,key:'en-US',name:tracks[shape][0].Vb?.name || 'English'});
+    assert.deepEqual(asked(p,'luxacris-audio-set','de'),{url:URL_A,key:'de',name:'German'},'set, it answers what plays');
+    assert.deepEqual(player.set,[tracks[shape][1]]);
+    // The descriptive track by its stream's tag (the id names the language only); the name is the page's language's.
+    const desc=shape==='held' ? 'en-desc' : 'en';
+    assert.equal(asked(p,'luxacris-audio-set',desc).key,desc);
+    assert.equal(player.current,tracks[shape][2]);
+    for(const value of ['fr','',7]) asked(p,'luxacris-audio-set',value);     // one the page lacks, none
+    assert.equal(player.set.length,2);
+    for(const id of ['unknown','x.1','251;abc'])
+      assert.deepEqual((player.current={id},asked(p)),{url:URL_A,key:'',name:''},`${id} names no track`);
+    delete player.getAudioTrack;
+    assert.equal(asked(p),null,'a player without the API');
+  });
+});
+
+test('a handoff carries the last track the page\'s own video played: during an ad too, and in a follow once its player has it',async t=>{
+  await t.test('manual, then during an ad',async()=>{
+    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    t.after(()=>p.w.close());await settle();
+    const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')]);
+    p.el('connect').click();await settle();
+    assert.equal(p.calls.find(m=>m.type==='connect').audio,'de');
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:75,duration:100,speed:1,paused:true,audio:'de'});
+    await p.tick();await settle();
+    p.el('back').click();await settle();await p.tick();
+    player.current=player.tracks[1];await p.tick();       // French on the page, then an ad: its track is the ad's
+    player.classList.add('ad-showing');player.current={id:'und.0'};
+    p.el('connect').click();await settle();
+    assert.equal(p.calls.filter(m=>m.type==='connect')[1].audio,'fr');
+  });
+  await t.test('an ad before anything of the video played',async()=>{
+    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    t.after(()=>p.w.close());await settle();
+    const player=youtubePlayer(p.w,[ytTrack('de.3','German')]);
+    player.classList.add('ad-showing');
+    p.el('connect').click();await settle();
+    assert.equal('audio' in p.calls.find(m=>m.type==='connect'),false);
+  });
+  for(const loaded of [false,true]) await t.test(loaded ? 'a follow its player has' : 'a follow its player has not loaded',async()=>{
+    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    t.after(()=>p.w.close());await settle();
+    const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')]);
+    p.el('connect').click();await settle();
+    p.w.history.pushState({},'',URL_B);
+    player.current=player.tracks[1];
+    if(loaded) player.url=URL_B;           // else it still has the video before: its track is that one's
+    p.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7',position:0,duration:100,speed:1,paused:false});
+    await p.tick();await settle();
+    const opens=p.calls.filter(m=>m.type==='connect');
+    assert.equal(opens.length,2);
+    assert.equal(opens[1].audio,loaded ? 'fr' : undefined);
+  });
+});
+
+test('a return sets the page\'s track first and its time, speed and pause once the page plays that track again',async t=>{
+  await t.test('the track the page plays',async()=>{
+    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    t.after(()=>p.w.close());await settle();
+    const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')]);
+    p.el('connect').click();await settle();
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:75,duration:100,speed:1,paused:true,audio:'de'});
+    await p.tick();await settle();
+    p.el('back').click();await settle();
+    assert.deepEqual([player.set,p.video.currentTime],[[],75],'nothing to set: the time at once');
+  });
+  for(const paused of [false,true]) for(const reload of ['at once','later'])
+  await t.test(`${paused ? 'paused' : 'playing'}, the media loaded again ${reload}`,async()=>{
+    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    t.after(()=>p.w.close());await settle();
+    const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')],URL_A,reload);
+    p.el('connect').click();await settle();
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:75,duration:100,speed:2,paused,audio:'fr'});
+    await p.tick();await settle();
+    p.el('back').click();await settle();
+    assert.deepEqual(player.set,[player.tracks[1]]);
+    assert.notEqual(p.video.currentTime,75,'the time waits for the media YouTube loads with the track');
+    assert.match(p.el('note').textContent,/Restoring browser playback/);
+    await p.tick();
+    assert.notEqual(p.video.currentTime,75);
+    player.load();await p.tick();await settle();
+    assert.deepEqual([p.video.currentTime,p.video.playbackRate,p.playing()],[75,2,!paused]);
+    assert.equal(p.el('note').textContent,`Browser playback restored where the desktop player was${paused ? ', paused' : ''}.`);
+  });
+});
+
+test('a return the page\'s player does not take the track of goes on at the time and says what the page plays',async t=>{
+  const cases={'not on the page':'es','taken, never loaded again':'fr','taken, then back to German':'fr'};
+  for(const [kind,audio] of Object.entries(cases)) await t.test(kind,async()=>{
+    let now=10000;
+    const p=page(URL_A,{before:w=>{w.Date.now=()=>now;w.eval(read('page-audio.js'));}});
+    t.after(()=>p.w.close());await settle();
+    const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')]);
+    if(kind!=='not on the page') player.setAudioTrack=track=>{player.current=track;};
+    p.el('connect').click();await settle();
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:75,duration:100,speed:1,paused:true,audio});
+    await p.tick();await settle();
+    p.el('back').click();await settle();
+    if(kind!=='not on the page') {
+      await p.tick();
+      assert.notEqual(p.video.currentTime,75);
+      if(kind==='taken, then back to German') player.current=player.tracks[0];
+      now+=10000;await p.tick();await settle();
+    }
+    assert.equal(p.video.currentTime,75);
+    assert.equal(p.el('note').textContent,'Browser playback restored where the desktop player was, paused.'+
+      (kind==='taken, never loaded again' ? '' : ' The page plays German, not the track you heard.'));
+  });
 });
 
 test('failed connection restores browser audio and exposes a retry',async()=>{
@@ -3154,6 +3315,7 @@ test('every Post-processing page renders exactly the rows the player sends',asyn
   for(const [id,entry] of Object.entries(MODEL)) {
     if(entry.parent==='subtitles') continue;     // Subtitle delay: its own test below
     if(entry.action==='display') continue;       // HDR output: from the main page, below
+    if(entry.action==='audio') continue;         // Audio: from the main page, below
     if(id!=='post') {
       // Reached the way a user reaches it: from Post-processing, the row or chevron of each page on
       // the way (the Rescale pipeline's pages are one more step down).
@@ -3693,7 +3855,8 @@ test('every HDR output page renders exactly the rows the player sends',async()=>
   const d=p.w.document;
   d.querySelector('.ytp-settings-button').click();
   const main=[...d.querySelectorAll('.luxacris-menu [data-setting]')].map(e=>e.dataset.setting);
-  assert.deepEqual(main,['subtitle','speed','quality','display','post','mode'],'HDR output sits before Post-processing');
+  assert.deepEqual(main,['audio','subtitle','speed','quality','display','post','mode'],
+    'Audio first, as on the player\'s main page; HDR output before Post-processing');
   const hdr=d.querySelector('[data-setting="display"]');
   assert.equal(hdr.querySelector('.luxacris-name').textContent,'HDR output');
   assert.equal(hdr.querySelector('.luxacris-value').textContent,MODEL.display.value);
@@ -3735,6 +3898,44 @@ test('every HDR output page renders exactly the rows the player sends',async()=>
     d.querySelector('.ytp-settings-button').click();     // close; reach() opens it again
   }
   p.dom.window.close();
+});
+
+// Audio (youtube_audio): the player's Audio and Track pages, reached from the main page's first row.
+test('the Audio pages render the rows the player sends, and a track pick sends the audio action and returns to Audio',async()=>{
+  const tracks=[{kind:'choice',title:'English (US) original',value:'AAC 2.0 · 129 kb/s',checked:true,change:'en-US',
+    next:'audio',enabled:true},{kind:'choice',title:'German',value:'AAC 2.0 · 129 kb/s',change:'de',next:'audio',enabled:true}];
+  const audio={...MODEL.audio,value:'English (US) original',rows:[{kind:'status',text:'Now: English (US) original · Opus 2.0 · 48 kHz'},
+    {...MODEL.audio.rows[1],value:'English (US) original'}]};
+  const p=modelPage({...MODEL,audio,audio_track:{...MODEL.audio_track,rows:tracks}});await settle();
+  p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();
+  const row=d.querySelector('.luxacris-menu [data-setting]');
+  assert.equal(row.dataset.setting,'audio','the first row');
+  assert.deepEqual([row.querySelector('.luxacris-name').textContent,row.querySelector('.luxacris-value').textContent],
+    ['Audio','English (US) original']);
+  assert.match(row.querySelector('.luxacris-icon img').src,/icons\/music-note-outline\.png$/);
+  row.click();await settle();
+  assert.deepEqual(shown(d),audio.rows.map(modelRow));
+  assert.match(rowNamed(d,'Track').querySelector('.luxacris-icon img').src,/icons\/music-note-outline\.png$/);
+  rowNamed(d,'Track').click();await settle();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Track');
+  assert.deepEqual(shown(d),tracks.map(modelRow));
+  assert.deepEqual(tracks.map(r=>rowNamed(d,r.title).getAttribute('aria-checked')),['true','false']);
+  rowNamed(d,'German').click();await settle();await settle();
+  const pick=p.calls.findLast(m=>m.type==='audio');
+  assert.equal(pick.value,'de');
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Audio','a pick returns to Audio');
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  assert.ok(d.querySelector('[data-setting="audio"]'),'Back: the main page');
+  p.dom.window.close();
+  // A host without the Audio pages (an older player): no Audio row.
+  const {audio:_audio,audio_track:_track,...older}=MODEL;
+  const o=modelPage(older);await settle();o.el('connect').click();await settle();
+  o.w.document.querySelector('.ytp-settings-button').click();
+  assert.equal(o.w.document.querySelector('[data-setting="audio"]'),null);
+  assert.equal(o.w.document.querySelector('.luxacris-menu [data-setting]').dataset.setting,'subtitle');
+  o.dom.window.close();
 });
 
 test('a settings slider released during navigation cannot change the previous video',async t=>{
@@ -3818,8 +4019,8 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
   const keys={k:'pause',' ':'pause',ArrowLeft:'back_5',ArrowRight:'forward_5',j:'back_10',l:'forward_10',
     'Ctrl+ArrowLeft':'back_60','Ctrl+ArrowRight':'forward_60',Home:'start_over',PageUp:'previous_chapter',
     PageDown:'next_chapter',',':'previous_frame','.':'next_frame',ArrowUp:'volume_up',ArrowDown:'volume_down',
-    m:'mute',c:'captions',s:'next_subtitles',z:'subtitles_earlier',x:'subtitles_later',b:'compare',f:'fullscreen',
-    t:'theater',i:'info'};
+    m:'mute',a:'next_audio',c:'captions',s:'next_subtitles',z:'subtitles_earlier',x:'subtitles_later',b:'compare',
+    f:'fullscreen',t:'theater',i:'info'};
   for(let n=0;n<10;n++) keys[n]='seek_percent';
   const p=page();await settle();
   const now=Date.now();p.w.Date.now=()=>now;
@@ -3832,7 +4033,7 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
     assert.equal(key('ArrowLeft',{ctrlKey:true}).defaultPrevented,true);await settle();
     assert.equal(p.calls.findLast(m=>m.type==='seek').value,40,'Ctrl+Left: back 1 min');
     for(const [k,action] of [['PageDown','next_chapter'],['PageUp','previous_chapter'],[',','previous_frame'],['.','next_frame'],
-        ['s','next_subtitles'],['z','subtitles_earlier'],['x','subtitles_later'],['b','compare']]) {
+        ['a','next_audio'],['s','next_subtitles'],['z','subtitles_earlier'],['x','subtitles_later'],['b','compare']]) {
       assert.equal(key(k).defaultPrevented,true,k);await settle();
       assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
     }

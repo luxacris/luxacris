@@ -58,7 +58,7 @@
         "https://www.youtube.com/*",
         "https://m.youtube.com/*"
       ],
-      "js": ["media-session.js"],
+      "js": ["media-session.js", "page-audio.js"],
       "world": "MAIN",
       "run_at": "document_start"
     }
@@ -83,6 +83,7 @@
         "icons/import.png",
         "icons/information-outline.png",
         "icons/movie-open-outline.png",
+        "icons/music-note-outline.png",
         "icons/palette.png",
         "icons/pause.png",
         "icons/play-speed.png",

@@ -20,6 +20,7 @@ from . import icons
 from . import display_menu
 from . import preset_menu
 from . import rescale_pipeline
+from . import youtube_audio
 from .config import DEBAND_STRENGTHS, DENOISERS, DITHERS, GPU_FIT, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES, SHARPENERS
 from .picture_status import switch_value
 from .step_slider import StepSlider
@@ -924,7 +925,7 @@ PARENT_PAGES = {'subtitle_more': 'subtitles', 'sub_delay': 'subtitles', 'denoise
                 'artifacts': 'post',
                 'motion': 'post', 'sharpen': 'post', 'dither': 'post', 'deinterlace': 'post',
                 'gpufit': 'post', 'shaders': 'post',
-                **rescale_pipeline.PAGE_PARENTS}
+                **rescale_pipeline.PAGE_PARENTS, **youtube_audio.PARENTS}
 PAGE_TITLES = {'subtitles': 'Subtitles/CC', 'subtitle_more': 'More languages', 'sub_delay': 'Subtitle delay',
                'speed': 'Playback speed',
                'quality': 'Quality', 'post': 'Post-processing', 'deband': 'Debanding',
@@ -932,7 +933,7 @@ PAGE_TITLES = {'subtitles': 'Subtitles/CC', 'subtitle_more': 'More languages', '
                'sharpen': 'Sharpening',
                'dither': 'Dithering', 'deinterlace': 'Deinterlacing', 'gpufit': 'Fit to this GPU',
                'shaders': 'Your shaders',
-               **rescale_pipeline.PAGE_TITLES}
+               **rescale_pipeline.PAGE_TITLES, **youtube_audio.TITLES}
 DEBANDER_NAMES = {'Auto': 'Auto', 'Deband · compressed video': 'Deband · compressed',
                   'Deband · detail-preserving': 'Deband · detail', 'mpv built-in': 'mpv built-in'}
 RESTORER_NAMES = {'Auto': 'Auto', 'Restore · compressed video': 'Restore · compressed',
@@ -1036,8 +1037,8 @@ KEY_TABLE = {
 # next); Ctrl+O / Ctrl+L open a file / a URL there, and F11 and Esc stay its QShortcuts.
 YOUTUBE_ACTIONS = ('pause', 'back_5', 'forward_5', 'back_10', 'forward_10', 'back_60', 'forward_60', 'start_over',
                    'previous_chapter', 'next_chapter', 'previous_frame', 'next_frame', 'seek_percent', 'volume_up',
-                   'volume_down', 'mute', 'captions', 'next_subtitles', 'subtitles_earlier', 'subtitles_later',
-                   'compare', 'fullscreen', 'theater', 'info')
+                   'volume_down', 'mute', 'next_audio', 'captions', 'next_subtitles', 'subtitles_earlier',
+                   'subtitles_later', 'compare', 'fullscreen', 'theater', 'info')
 
 
 def osd_literal(text):
@@ -1320,17 +1321,18 @@ def picture_page(p, page, state):
 
 
 # The pages the browser's in-page menu gets from the player, each when it shows it (menu_page): the
-# Post-processing pages, Subtitle delay, the HDR output pages and the presets pages.
-MENU_PAGES = (*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_delay', *DISPLAY_PAGES, *preset_menu.PAGES)
+# Post-processing pages, Subtitle delay, the HDR output pages, the presets pages and the Audio pages.
+MENU_PAGES = (*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_delay', *DISPLAY_PAGES, *preset_menu.PAGES, *youtube_audio.PAGES)
 
 
 def menu_page(p, page, state=None):
     """Page `page` of MENU_PAGES as the browser's in-page menu renders it: picture_page (`state`:
     p.picture_state(), given where several pages are made), Subtitle delay, whose 'value' is its
-    row on the Subtitles page, an HDR output page (display_menu.display_page) or a presets page
-    (preset_menu.page_model). A page id is the gear menu's; 'subtitles' is the extension's own
-    Subtitles/CC page. A row's fields that hold nothing (an empty tip or value, no page, not
-    checked, not staying) are left out: the extension reads a missing one as that."""
+    row on the Subtitles page, an HDR output page (display_menu.display_page), a presets page
+    (preset_menu.page_model) or an Audio page (youtube_audio.page). A page id is the gear menu's;
+    'subtitles' is the extension's own Subtitles/CC page. A row's fields that hold nothing (an empty
+    tip or value, no page, not checked, not staying) are left out: the extension reads a missing one
+    as that."""
     if page in preset_menu.PAGES:
         model = preset_menu.page_model(p.presets, page)
     elif page == 'sub_delay':
@@ -1338,6 +1340,8 @@ def menu_page(p, page, state=None):
                  'rows': subtitle_delay_rows(p)}
     elif page in DISPLAY_PAGES:
         model = display_menu.display_page(p, page)
+    elif page in youtube_audio.PAGES:
+        model = youtube_audio.page(p, page)
     else:
         model = picture_page(p, page, p.picture_state() if state is None else state)
         if page == 'motion' and p.browser_refresh is not None and p._match_feature() is None:
@@ -1356,11 +1360,11 @@ def menu_pages(p, pages=MENU_PAGES):
 
 def menu_rows(p):
     """The rows that open a page of MENU_PAGES from the in-page menu's own pages, which the status
-    carries (key 'menuRows'): HDR output on the main page and Subtitle delay on the Subtitles page,
-    {page: {title, value}}."""
-    title, value, _glyph, page = display_menu.main_row(p)
-    return {page: {'title': title, 'value': value},
-            'sub_delay': {'title': PAGE_TITLES['sub_delay'], 'value': delay_text(p.subtitle_delay())}}
+    carries (key 'menuRows'): Audio and HDR output on the main page and Subtitle delay on the Subtitles
+    page, {page: {title, value}}."""
+    rows = {page: {'title': title, 'value': value}
+            for title, value, _glyph, page in (youtube_audio.main_row(p), display_menu.main_row(p))}
+    return {**rows, 'sub_delay': {'title': PAGE_TITLES['sub_delay'], 'value': delay_text(p.subtitle_delay())}}
 
 
 EMPTY_FIELDS = {'tip': '', 'value': '', 'page': None, 'checked': False, 'stay': False}
@@ -1795,7 +1799,8 @@ class SettingsMenu(QWidget):
         p = self.player
         quality = p.quality.currentData()
         playing = p.playing_height()
-        return [('Subtitles/CC', p.subtitles.currentText(), 'closed-caption-outline', 'subtitles'),
+        return [youtube_audio.main_row(p),
+                ('Subtitles/CC', p.subtitles.currentText(), 'closed-caption-outline', 'subtitles'),
                 ('Playback speed', 'Normal' if p.speed.value() == 1 else f'{p.speed.value():g}×', 'play-speed', 'speed'),
                 ('Quality', p.quality.currentText() if quality else f'Auto · {playing}p' if playing else 'Auto', 'tune', 'quality'),
                 ('Video', p.browser_refresh.menu_value(), 'video-outline', 'video'),
@@ -1901,9 +1906,31 @@ class SettingsMenu(QWidget):
             self.fill_presets(page)
         elif page in DISPLAY_PAGES:
             self.fill_display(page)
+        elif page in youtube_audio.PAGES:
+            self.fill_youtube_audio(page)
         if page == 'subtitles':
             self.row('Load subtitles…', glyph='folder-open-outline', callback=lambda: (self.hide(), p.open_subtitle()),
                      opens='dialog')
+
+    def fill_youtube_audio(self, page):
+        """An Audio page from its one definition (youtube_audio.rows), as the browser's in-page menu renders
+        it. A track's pick returns to Audio, on its Track row."""
+        p = self.player
+        for item in youtube_audio.rows(p, page):
+            kind = item['kind']
+            if kind == 'status':
+                self.status_note = self.note(item['text'])
+            elif kind == 'note':
+                self.note(item['text'], item['tone'])
+            elif kind == 'link':
+                self.row(item['title'], item['value'], item['glyph'],
+                         lambda _=False, to=item['page']: self.options(to), arrow=True)
+            else:
+                change = item['change']
+                pick = (lambda _=False, key=change: (p.select_audio_track(key), self.options('audio', 'Track'))
+                        if change is not None else None)
+                self.row(item['title'], item['value'], checked=item['checked'],
+                         callback=pick).setEnabled(item['enabled'])
 
     def fill_picture(self, page):
         """A Post-processing page from its one definition (picture_rows)."""
@@ -2081,6 +2108,8 @@ class SettingsMenu(QWidget):
                 return refresh.status_line(), refresh.sync_value(), refresh.policy, refresh.every_frame, refresh.hold
         if page == 'main' and not hasattr(self, 'live_values'):
             return tuple(value for _, value, _, _ in self.main_rows())
+        if page in youtube_audio.PAGES and not hasattr(self, 'live_values'):    # the local player's are its own
+            return repr(youtube_audio.rows(self.player, page))
         if page in DISPLAY_PAGES:
             return repr(display_rows(self.player, page))
         if page == 'sub_delay':

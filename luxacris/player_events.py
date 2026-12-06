@@ -373,6 +373,7 @@ class EventsMixin:
                         self.set_storyboard(data.get('storyboard'))
                         self.chapters = data.get('chapters', [])
                         self.set_qualities(*data.get('qualities') or (None,))
+                        self.set_audio_tracks(data.get('audio') or [])
                         # The selected format's video bitrate, for both Auto choices. It
                         # arrives with this video's id: mpv keeps the last yt-dlp
                         # result while a local file plays.

@@ -208,7 +208,9 @@ size, format and options.
   Its controls act only on the user's own events (`LuxAcris.trusted` in `shared.js`:
   `event.isTrusted`), never on a click or key a page script makes; the icons they show are
   the manifest's only web-accessible resources, under a per-session address (`use_dynamic_url`).
-  Browser-only settings (autoplay, ambient mode, audio tracks) are not mapped to mpv.
+  Browser-only settings (autoplay, ambient mode) are not mapped to mpv. The audio track YouTube's player
+  plays goes with a handoff of the page's own video and is set back at a return (`edge-extension/page-audio.js`,
+  in YouTube's world; `luxacris/youtube_audio.py`).
 
 **Install and diagnostics**
 - `component_updates.py`: the yt-dlp the player downloads when the user asks, and its updates (the player ships none; `ytdlp.py` finds the copy that runs).

@@ -1655,5 +1655,39 @@
     "tip": "Each scene's black level, the mastering display's gamut and the title's light levels (levels 1, 9 and 6)."
    }
   ]
+ },
+ "audio": {
+  "title": "Audio",
+  "parent": "main",
+  "action": "audio",
+  "rows": [
+   {
+    "kind": "status",
+    "text": "Now: No audio track"
+   },
+   {
+    "kind": "link",
+    "title": "Track",
+    "value": "None",
+    "page": "audio_track",
+    "glyph": "music-note-outline"
+   }
+  ],
+  "value": "None",
+  "glyph": "music-note-outline"
+ },
+ "audio_track": {
+  "title": "Track",
+  "parent": "audio",
+  "action": "audio",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "No audio tracks",
+    "change": null,
+    "next": "audio",
+    "enabled": false
+   }
+  ]
  }
 }

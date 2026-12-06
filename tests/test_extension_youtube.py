@@ -12,6 +12,7 @@ import pytest
 from browser_extension import browser_build, browser_name, browser_root, extension, host_registration
 import headless_browser as hb
 import hidden_desktop
+import youtube_audio_handoff
 import youtube_handoff
 from luxacris import ytdlp
 from luxacris.settings_check import ini_store
@@ -66,10 +67,14 @@ def player_copy(dest, browser, bundle):
     return manifest
 
 
-@pytest.mark.skipif(os.environ.get('LUXACRIS_ONLINE') != '1', reason='YouTube access needs LUXACRIS_ONLINE=1')
-@pytest.mark.skipif(os.environ.get('LUXACRIS_HIDDEN_DESKTOP_TESTS') != '1',
-                    reason='player playback needs LUXACRIS_HIDDEN_DESKTOP_TESTS=1')
-def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, extension, browser_build):
+ONLINE = [pytest.mark.skipif(os.environ.get('LUXACRIS_ONLINE') != '1', reason='YouTube access needs LUXACRIS_ONLINE=1'),
+          pytest.mark.skipif(os.environ.get('LUXACRIS_HIDDEN_DESKTOP_TESTS') != '1',
+                             reason='player playback needs LUXACRIS_HIDDEN_DESKTOP_TESTS=1')]
+
+
+@pytest.mark.parametrize('child', [pytest.param(youtube_handoff, id='handoff', marks=ONLINE),
+                                   pytest.param(youtube_audio_handoff, id='audio track', marks=ONLINE)])
+def test_youtube_hands_playback_to_player_and_back(child, browser_name, browser_root, extension, browser_build):
     extractor = ytdlp.resolve('auto', downloaded=False)
     if not extractor.path:
         pytest.skip(f'YouTube playback needs yt-dlp: {extractor.reason}')
@@ -95,8 +100,8 @@ def test_youtube_hands_playback_to_player_and_back(browser_name, browser_root, e
     manifest = player_copy(root / 'app', browser_name, bundle)
     register_copy(root, browser_name, extension, manifest)
     code, output = hidden_desktop.run(
-        [sys.executable, youtube_handoff.__file__, browser_name, str(extension), str(root)],
-        env=env, cwd=hb.ROOT, timeout=220)
+        [sys.executable, child.__file__, browser_name, str(extension), str(root)],
+        env=env, cwd=hb.ROOT, timeout=400)
     if code == 77:
         pytest.skip(output.strip())
     assert code == 0, output

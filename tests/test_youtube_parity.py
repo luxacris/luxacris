@@ -227,7 +227,7 @@ def test_the_browser_status_carries_no_page_and_keeps_every_old_field(tmp_path, 
         # Each row as its page says it (its title and value): the main page and Subtitles show it before it opens.
         pages = menu_pages(window)
         assert state['menuRows'] == {page: {'title': pages[page]['title'], 'value': pages[page]['value']}
-                                     for page in ('display', 'sub_delay')}
+                                     for page in ('audio', 'display', 'sub_delay')}
         assert state['menuRows']['display']['value'] == window.display_status()[0]
         # A page that grows (a later row) does not reach the status: only its revision moves.
         real = browser_bridge.menu_pages
@@ -262,7 +262,7 @@ def test_every_page_of_the_in_page_menu_comes_alone(tmp_path, monkeypatch):
     try:
         pages = menu_pages(window)
         assert set(MENU_PAGES) == set(pages) == {*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_delay', *DISPLAY_PAGES,
-                                                 *preset_menu.PAGES}
+                                                 *preset_menu.PAGES, 'audio', 'audio_track'}
         for page in MENU_PAGES:
             model = menu_page(window, page)
             assert validate_page(page) == page and model['title'] and isinstance(model['rows'], list), page

@@ -11,7 +11,7 @@ from PySide6.QtCore import QEventLoop, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
-from . import local_pipes, local_shell, preset_menu
+from . import local_pipes, local_shell, preset_menu, youtube_audio
 from .player_ui import YOUTUBE_ACTIONS, key_bindings, menu_pages, menu_rows
 
 # New capabilities are additive keys (an extension tests for them), never a new number: an
@@ -461,6 +461,9 @@ class BrowserBridge(QObject):
                 "videoHeight": w.playing_height(), "signedIn": w.signin_file is not None,
                 "signinError": self.signin_error,
                 "subtitle": w.subtitles.currentData(),
+                # The audio track playing (youtube_audio.KEY, '' for a video's one unnamed track): the page's
+                # player takes it back when the video returns there.
+                "audio": track["key"] if (track := youtube_audio.playing(w)) else None,
                 "volume": w.volume.value(), "muted": w.mute.isChecked(),
                 "ready": w.backend.connected,
                 # The last automatic mpv restart (a display-driver reset or an mpv crash): the page
@@ -473,8 +476,9 @@ class BrowserBridge(QObject):
         if self.opening and state["loading"]:
             # mpv emits old/empty time-pos values while replacing a stream.
             # A return during extraction must use the requested new timeline.
+            # Nor is the outgoing file's track this video's: none is heard yet.
             state.update(video=self.opening["video"], position=self.opening["position"],
-                         duration=0, speed=self.opening["speed"])
+                         duration=0, speed=self.opening["speed"], audio=None)
         if self.overlay.recovery_paused is not None:
             state['paused'] = self.overlay.recovery_paused
         state["buffering"] = self.buffering and not state["loading"]
@@ -756,6 +760,9 @@ class BrowserBridge(QObject):
                 if index < 0:
                     raise ValueError("That setting is no longer available.")
                 combo.setCurrentIndex(index)
+            elif action == "audio":
+                if not self.window.select_audio_track(message["value"]):
+                    raise ValueError("That setting is no longer available.")
             elif action == "volume":
                 self.window.volume.setValue(round(message["value"]))
             elif action == "subtitleDelay":
@@ -782,7 +789,8 @@ class BrowserBridge(QObject):
         w = self.window
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
-        w.open_source(start_position=message["position"], start_paused=message["paused"], viewing=message["viewing"])
+        w.open_source(start_position=message["position"], start_paused=message["paused"], viewing=message["viewing"],
+                      audio=message.get("audio"))
 
     def watch_browser(self, pid):
         """Wait (without polling) for the owning browser process to exit."""

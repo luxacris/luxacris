@@ -76,8 +76,8 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
                     key, modifiers = parse(text)
                     bound[(key, modifiers)] = action
                     assert callable(window.key_action(key, M(modifiers))), text
-        assert len(bound) == 34
-        for text in ('F11', 'Esc', 'Ctrl+O', 'Ctrl+L', 'A', 'N', 'Shift+N', 'Shift+P', 'Ctrl+W', 'Ctrl+=', 'Ctrl+-'):
+        assert len(bound) == 35 and bound[parse('A')] == 'next_audio'
+        for text in ('F11', 'Esc', 'Ctrl+O', 'Ctrl+L', 'N', 'Shift+N', 'Shift+P', 'Ctrl+W', 'Ctrl+=', 'Ctrl+-'):
             key, modifiers = parse(text)
             assert window.key_action(key, M(modifiers)) is None, text
         for modifier in (M.ShiftModifier, M.AltModifier):
@@ -86,7 +86,7 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
         # Keypad arrows (NumLock off) are the arrows, as in the Local Player.
         assert window.key_action(K.Key_Left, M.KeypadModifier) is not None
         assert window.key_text('compare') == 'B' and window.key_text('fullscreen') == 'F'
-        assert window.key_text('next_audio') == '' and window.key_text('open_file') == ''
+        assert window.key_text('next_audio') == 'A' and window.key_text('open_file') == ''
         assert window.key_action(K.Key_Space, none).__func__ is PlayerWindow.toggle_pause
         assert window.key_action(K.Key_K, none).__func__ is PlayerWindow.toggle_pause
         assert window.key_action(K.Key_F, none).__func__ is PlayerWindow.toggle_fullscreen
@@ -158,8 +158,8 @@ def test_load_options_and_track_label(tmp_path, monkeypatch):
     window, _ = make_window(tmp_path, monkeypatch)
     try:
         options = window.load_options(12.5, True)
-        assert set(options) == {"ytdl-format", "ytdl-raw-options", "start", "pause"}
-        assert options["start"] == "12.5" and options["pause"] == "yes"
+        assert set(options) == {"ytdl-format", "ytdl-raw-options", "aid", "start", "pause"}
+        assert options["start"] == "12.5" and options["pause"] == "yes" and options["aid"] == "auto"
         assert window.load_options(0, False)["pause"] == "no"
         assert window.track_label({'id': 3, 'lang': 'en', 'title': 'SDH'}) == 'en · SDH'
         assert window.track_label({'id': 4}) == 'Subtitle 4'
@@ -194,6 +194,7 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
         menu = window.settings_menu
         rows = menu.main_rows()
         assert [(name, glyph, page) for name, _, glyph, page in rows] == [
+            ('Audio', 'music-note-outline', 'audio'),
             ('Subtitles/CC', 'closed-caption-outline', 'subtitles'), ('Playback speed', 'play-speed', 'speed'),
             ('Quality', 'tune', 'quality'), ('Video', 'video-outline', 'video'), ('HDR output', 'hdr', 'display'), ('Post-processing', 'auto-fix', 'post')]
         assert SettingsMenu.PARENTS == {**PARENT_PAGES, **DISPLAY_PARENTS, **preset_menu.PARENTS}
@@ -201,7 +202,8 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
                                             'denoise', 'deband', 'artifacts', 'motion', 'sharpen',
                                             'dither', 'deinterlace', 'gpufit', 'shaders', *DISPLAY_PAGES,
                                             *PIPELINE_PAGES,     # the browser's; the gear menus open its window
-                                            *preset_menu.PAGES}  # the presets
+                                            *preset_menu.PAGES,  # the presets
+                                            'audio', 'audio_track'}
         menu.open_page('speed')
         assert menu.isVisible() and menu.page == 'speed'
         names = [b.accessibleName() for b in menu.body.findChildren(QPushButton)]

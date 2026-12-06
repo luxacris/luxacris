@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""Subtitles and the track list: captions on and off, the subtitle delay, subtitles clear of the
-console, ASS headers, subtitle files."""
+"""Subtitles, the YouTube player's audio tracks and the track list: captions on and off, the subtitle delay,
+subtitles clear of the console, ASS headers, subtitle files."""
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFileDialog
 
+from . import youtube_audio
 from .player_ui import delay_text, osd_literal
 from .view_math import lifted_subtitles, subtitle_kind
 
@@ -26,6 +27,11 @@ class SubtitlesMixin:
         self.external_subtitles = []
         self.restore_subtitle = False
         self.last_sid = None          # C turns subtitles back on with this track
+        # The YouTube player's audio tracks of the video (youtube_audio.tracks; None until yt-dlp's answer is
+        # read), and the one asked for it (a KEY: the page's at the hand-off, a pick; None: YouTube's default),
+        # which a reload of the video asks yt-dlp for (load_options).
+        self.audio_tracks = None
+        self.audio_language = None
 
     def subtitle_name(self, track_id):
         """A subtitle track as the gear menu names it (subtitles.subtitle_menu: 'English',
@@ -36,6 +42,41 @@ class SubtitlesMixin:
             return name
         index = self.subtitles.findData(track_id)
         return self.subtitles.itemText(index) if index >= 0 else f"Subtitle {track_id}"
+
+    def set_audio_tracks(self, tracks):
+        """The video's audio tracks, read from yt-dlp's answer: an open Audio page shows them (a new track list
+        re-renders it through display_changed)."""
+        self.audio_tracks = tracks
+        menu = getattr(self, "settings_menu", None)
+        if menu is not None:
+            menu.refresh_picture()      # an open Audio or Track page
+
+    def select_audio_track(self, key):
+        """The Track page's pick and A: the audio track `key` of the video plays from here on. mpv switches to
+        the track of its best format, with no reload (the picture, the time and the quality go on), the track
+        list is read again for the menus, and a reload of the video asks yt-dlp for it. False where the video
+        has no such track, or mpv lists none of its formats."""
+        track = next((t for t in self.audio_tracks or () if t["key"] == key), None)
+        aid = youtube_audio.mpv_id(track, self.media_tracks) if track is not None else None
+        if aid is None:
+            return False
+        self.audio_language = key or None
+        self.backend.set("aid", aid)
+        self._drops_restart()       # another audio track: mpv resyncs it without a seek
+        self.backend.command("get_property", "track-list")
+        self.show_text("Audio: " + osd_literal(youtube_audio.name(track)))
+        return True
+
+    def cycle_audio_tracks(self):
+        """A: the next audio track of the video; with none to pick, what plays."""
+        tracks = self.audio_tracks or []
+        if not tracks:
+            current = youtube_audio.value(self)
+            self.show_text(youtube_audio.NO_TRACKS if current == "None" else "Audio: " + osd_literal(current))
+            return
+        now = youtube_audio.playing(self)
+        index = tracks.index(now) if now in tracks else -1
+        self.select_audio_track(tracks[(index + 1) % len(tracks)]["key"])
 
     def _show_subtitle(self):
         track = self.subtitles.currentData()

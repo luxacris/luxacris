@@ -533,6 +533,51 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   function say(ending,text,action='') {
     if(noteOwner===ending) ui.render([ending.reason || text,action].filter(Boolean).join(' '));
   }
+  // The audio track YouTube's player plays, {video, key, name}, null where it cannot be read: page-audio.js answers
+  // at once, in YouTube's world, also after setting the track `key` asked for.
+  function pageAudio(key) {
+    let reading=null;
+    const take=event=>{
+      try {
+        const got=JSON.parse(event.detail);
+        reading=got && {video:LuxAcris.videoId(String(got.url)),key:String(got.key || ''),name:String(got.name || '')};
+      } catch {}
+    };
+    document.addEventListener('luxacris-audio',take);
+    document.dispatchEvent(key===undefined ? new Event('luxacris-audio-read') : new CustomEvent('luxacris-audio-set',{detail:key}));
+    document.removeEventListener('luxacris-audio',take);
+    return reading;
+  }
+  // The track of the video of the page: the last one its player was seen playing, never one of an ad. A handoff
+  // of that video carries it, during an ad and in a follow too.
+  let pageTrack=null;
+  function seeTrack() {
+    const reading=otherTimeline() ? null : pageAudio();
+    if(reading?.video) pageTrack=reading;
+  }
+  // The return's track, before its time: YouTube's player loads its media again for another track, which drops a
+  // time set before it. Asked once the page's video is ready; the return then waits until the page's player plays
+  // that track on media it has loaded again. True once the time can go on; where YouTube's player has no such track,
+  // or has not taken it within the return's limit, ending.track.note is what the page plays.
+  function returnTrack(ending,video,late) {
+    if(!ending.audio || ending.track?.done) return true;
+    if(!ending.track) {
+      const before=pageAudio(),src=video.currentSrc;
+      if(!before || before.key===ending.audio) {ending.track={done:true};return true;}
+      const after=pageAudio(ending.audio);
+      if(after?.key!==ending.audio) {ending.track={done:true,note:after};return true;}
+      ending.track={video,src};
+      return false;
+    }
+    const now=pageAudio();
+    if(now?.key===ending.audio && (video!==ending.track.video || video.currentSrc!==ending.track.src)) {
+      ending.track={done:true};
+      return true;
+    }
+    if(!late) return false;
+    ending.track={done:true,note:now?.key===ending.audio ? null : now};
+    return true;
+  }
   function restorePlayback() {
     watchStall();
     if (!pendingReturn) return;
@@ -552,6 +597,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       if(late) reloadAt(pendingReturn);
       return;
     }
+    if(!returnTrack(pendingReturn,video,late)) return;
     try {video.currentTime=pendingReturn.position || 0;video.playbackRate=pendingReturn.speed || 1;} catch {return;}
     if(!pendingReturn.paused) watching={video,playback:pendingReturn,since:Date.now()};
     finishRestore(video,' where the desktop player was');
@@ -560,10 +606,13 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   // as the desktop player was, or playing once the page's video plays, or paused there where the browser
   // refuses the play.
   function finishRestore(video,where) {
-    const ending=pendingReturn,done=`Browser playback restored${where}`;
+    const ending=pendingReturn,done=`Browser playback restored${where}`,kept=ending.track?.note;
+    // Where YouTube's player did not take the track played: what the page plays.
+    const track=kept ? `The page plays ${kept.name || 'another track'}, not the track you heard.` : '';
     pendingReturn=null;
-    if(ending.paused) {video.pause();say(ending,`${done}, paused.`);return;}
-    video.play().then(()=>say(ending,`${done}.`),()=>say(ending,`${done}.`,'Press play in the page to go on.'));
+    if(ending.paused) {video.pause();say(ending,`${done}, paused.`,track);return;}
+    video.play().then(()=>say(ending,`${done}.`,track),
+      ()=>say(ending,`${done}.`,[track,'Press play in the page to go on.'].filter(Boolean).join(' ')));
   }
   // After the restore: in error, or still at the restored time STALL_LIMIT later while not paused,
   // the page reloads at that time. A pause, a second of play, a seek either way or the switch ends
@@ -628,12 +677,15 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const volume=ui.sliderVolume();
     const sound = manual && browserVideo
       ? {...(volume===null ? {} : {volume}), muted: !!browserVideo.muted} : typeof adMute==='boolean' ? {muted:adMute} : {};
+    seeTrack();
+    const audio = pageTrack?.video===videoId ? pageTrack.key : '';
     hold();
     render("Connecting to the desktop player…");
     const language=document.documentElement.lang || navigator.language || 'en';
     const sent=Date.now();
     const pageStart=!!(ended || waited || watched || visit.picked || visit.arrival);
-    const response = await send({type: "connect", url: location.href, position, speed, paused, language, pageStart, ...predecessor, ...sound});
+    const response = await send({type: "connect", url: location.href, position, speed, paused, language, pageStart, ...predecessor,
+      ...sound, ...(audio ? {audio} : {})});
     if(response) response.receivedAt=(sent+Date.now())/2;
     if(operation!==revision || suspended) return;
     busy = false;
@@ -860,6 +912,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   });
   async function tick() {
     if(suspended) return;
+    seeTrack();
     restorePlayback();
     mount();
     hold();
