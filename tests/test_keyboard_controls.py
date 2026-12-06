@@ -92,6 +92,8 @@ def test_settings_menu_keys_navigate_instead_of_seeking(tmp_path, monkeypatch):
     try:
         menu.toggle()
         app.processEvents()
+        assert focused().startswith('Audio')
+        key(Qt.Key.Key_Down)
         assert focused().startswith('Subtitles/CC')
         key(Qt.Key.Key_Right)  # enters the submenu instead of seeking +5 s
         assert menu.page == 'subtitles' and focused() == 'Subtitles/CC'
@@ -106,6 +108,8 @@ def test_settings_menu_keys_navigate_instead_of_seeking(tmp_path, monkeypatch):
         assert focused() == 'Load subtitles…'
         key(Qt.Key.Key_Left)  # back, not seek -5 s
         assert menu.page == 'main' and menu.isVisible()
+        key(Qt.Key.Key_Down)
+        assert focused().startswith('Subtitles/CC')
         key(Qt.Key.Key_Down)
         assert focused().startswith('Playback speed')
         key(Qt.Key.Key_Return)  # QPushButton ignores Enter outside dialogs

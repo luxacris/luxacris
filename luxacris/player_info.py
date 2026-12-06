@@ -7,7 +7,7 @@ import time
 
 from PySide6.QtCore import QTimer
 
-from . import gpu_api, picture_status, player_log, quality_tiers, win_window
+from . import gpu_api, picture_status, player_log, quality_tiers, win_window, youtube_audio
 from .pixel_formats import EL_AFTER, EL_FEL_D3D11_REASON, layer_reason
 from . import design_tokens as T
 from .player_ui import ON_STYLE, PICTURE_TIPS, osd_literal
@@ -347,12 +347,15 @@ class InfoMixin:
         return refresh.rate_now() if refresh is not None else None
 
     def audio_line(self):
-        """'English · Opus 2.0 · 48 kHz' of the playing audio stream ('none' without one)."""
+        """'English · Opus 2.0 · 48 kHz' of the playing audio stream ('none' without one), named as the Track
+        row names a YouTube video's track ('German · Opus 2.0 · 48 kHz')."""
         track = next((t for t in self.media_tracks if t.get("type") == "audio" and t.get("selected")), None)
         if track is None:
             return "none"
         code = str(track.get("lang") or "")
-        name = language_name(code) if code and language(code) not in NO_LANGUAGE else ""
+        youtube = youtube_audio.playing(self)
+        name = (youtube["name"] if youtube else
+                language_name(code) if code and language(code) not in NO_LANGUAGE else "")
         rate = track.get("demux-samplerate")
         khz = f"{rate / 1000:g} kHz" if isinstance(rate, int) and rate > 0 else ""
         stream = " ".join(p for p in (codec_label(track), channel_label(track)) if p)

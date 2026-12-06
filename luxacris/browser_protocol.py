@@ -88,6 +88,9 @@ def validate(message):
                   "video": video, "position": number(message.get("position", 0), 0, 604800),
                   "speed": number(message.get("speed", 1), 0.25, 4), "paused": paused, "language": language,
                   "cookies": signin.validate(message.get("cookies"))}
+        # The audio track the page's player played (youtube_audio.KEY), at a handoff of the page's own video.
+        if "audio" in message:
+            opened["audio"] = audio_track(message["audio"], blank=False)
         history = message.get('history', 'off')
         if history not in ('off', 'auto', 'page'):
             raise ValueError('Unsupported viewing history choice.')
@@ -114,7 +117,8 @@ def validate(message):
                 raise ValueError("Expected a browser process id.")
             opened["browser"] = browser
         return opened
-    if action not in ("pause", "seek", "speed", "picture", "quality", "signin", "subtitle", "volume", "mute", "compare",
+    if action not in ("pause", "seek", "speed", "picture", "quality", "signin", "subtitle", "audio", "volume", "mute",
+                      "compare",
                       "fullscreen", "release", "mode", "overlay", "subtitleDelay", "info", "display", "key", "preset",
                       "page", "followNote", "transport"):
         raise ValueError("Unsupported browser action.")
@@ -163,6 +167,8 @@ def validate(message):
         if value != PREMIUM and (isinstance(value, bool) or not isinstance(value, int)
                                  or not (value == 0 or 100 <= value <= 4320)):
             raise ValueError("Unsupported quality.")
+    elif action == "audio":
+        value = audio_track(value)
     elif action == "subtitle":
         if value != "no":
             value = number(value, 1, 10000)
@@ -177,6 +183,14 @@ def validate(message):
 
 
 PRESET_ID = re.compile(r"defaults|p[1-9][0-9]{0,3}")
+
+
+def audio_track(value, blank=True):
+    """A YouTube audio track's key (youtube_audio.KEY); `blank`: '' too, a video's one unnamed track."""
+    from .youtube_audio import KEY
+    if not isinstance(value, str) or not (KEY.fullmatch(value) or blank and value == ""):
+        raise ValueError("Expected an audio track.")
+    return value
 
 
 def shown_page(page):
@@ -315,7 +329,7 @@ DISPLAY = {"sync": bool, "mode": tuple(key for key in OUTPUT_MODES if key != "do
 # OSD text). The page runs the others itself (play/pause, seeks, captions, info, full screen) or
 # leaves them to YouTube (volume, theater).
 PAGE_KEY_ACTIONS = ("start_over", "previous_chapter", "next_chapter", "previous_frame", "next_frame", "mute",
-                    "next_subtitles", "subtitles_earlier", "subtitles_later", "compare")
+                    "next_audio", "next_subtitles", "subtitles_earlier", "subtitles_later", "compare")
 
 
 def validate_display(changes):

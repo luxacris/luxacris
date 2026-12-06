@@ -256,7 +256,7 @@ In the Local Player:
    (**Playback location → In the page**). Choose **Detached window** for a TV
    or a second monitor.
 3. YouTube's own controls and keys now drive the desktop player. Its gear menu holds
-   Subtitles/CC, Playback speed, Quality, HDR output, Post-processing and
+   Audio, Subtitles/CC, Playback speed, Quality, HDR output, Post-processing and
    Playback location. Likes, comments and recommendations stay on the page, and other
    videos you open in that tab follow.
 4. Turn the switch off to return to the browser at the same position.
@@ -435,7 +435,7 @@ Left and Right on the slider change the speed, Page Up and Page Down by five
 steps, Home and End to the slowest and the fastest. Escape while typing in the
 box puts the speed back; a second Escape closes the menu.
 
-The YouTube player's own window has Subtitles/CC, Playback speed, Quality (the stream's
+The YouTube player's own window has Audio, Subtitles/CC, Playback speed, Quality (the stream's
 resolution), Video, HDR output and Post-processing in its gear menu. In the page, open
 Post-processing ▸ Motion for the refresh-rate controls. Playback location lets you move the
 picture into the detached window. Hover over the seek bar there to see the time. If that moment is in a chapter,
@@ -824,7 +824,8 @@ in a narrow window:
 ## Subtitles and audio
 
 The parts below are the Local Player's **Subtitles** and **Audio** menus. The browser player offers
-the video's subtitle languages under **Subtitles/CC**, and plays the stream's audio.
+the video's subtitle languages under **Subtitles/CC**, and its audio tracks under **Audio** (see
+[The browser player window](#the-browser-player-window)).
 
 ### Subtitles
 
@@ -907,6 +908,20 @@ The player sends no channel name or video artwork.
   [Use my browser sign-in](#use-my-browser-sign-in)). A choice reloads
   the stream at the same time, keeping pause and speed, and is remembered as a
   ceiling for later videos. Local files keep their own resolution.
+- **Audio** first says what plays now (**Now:** the track, codec, channels and rate),
+  then **Track** lists the video's audio tracks as YouTube names them (a language,
+  *original* for the original sound, *descriptive* for a described one), each with its
+  codec, channels and bitrate, the one playing checked. Choosing one, or pressing **A**,
+  switches the sound once the player has fetched the new track: the picture, the time
+  and the quality go on. A video you open in the player starts on the track YouTube
+  marks as its default; a video moved from the page starts on the track the page's
+  player was playing (during an ad too), and moving it back sets the page to the track
+  you were hearing before the page goes on from the player's time. If the page's
+  player does not take that track, the message under the video says which track the
+  page plays, where the extension can read the page's player. When the track asked
+  for a video (the page's, or one you picked, at a reload) is not offered to the
+  player, **Audio** says so and names the track that plays. A video with one track shows that track; a live
+  video's sound comes with its picture, and **Track** shows what plays.
 - **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
   Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Subtitle delay** (Z / X)
   moves the captions in 100 ms or 1 s steps, as in Lux Acris: a positive delay shows
@@ -914,7 +929,7 @@ The player sends no channel name or video artwork.
 - **Playback info** (I, the ⓘ button left of the captions button, or right-click)
   shows the overlay described in [The I overlay](#the-i-overlay-what-is-playing-and-how):
   the video's title, then Input (YouTube for a stream), Processing, Output,
-  Renderer and Audio (the stream's language, codec, channels and rate). There is
+  Renderer and Audio (the track, codec, channels and rate). There is
   no display line under Output: this window does not control the display.
 - **Advanced…** (right-click, or the last row of the gear menu's main page) holds only what
   the gear menu does not: the threshold and grain of mpv's built-in deband (its
@@ -969,7 +984,7 @@ YouTube's video stays paused while the desktop player plays. When a recording
 finishes, the page plays its last moment silently and out of view. YouTube sees
 the video end and decides what follows. Your YouTube volume and mute stay as you set them.
 YouTube's play/pause, seek bar, mute, volume and keys drive
-the player, and its gear menu holds Subtitles/CC, Playback speed,
+the player, and its gear menu holds Audio, Subtitles/CC, Playback speed,
 Quality, HDR output, Post-processing and Playback location. Once the desktop
 player opens the video, the play button, a click on the picture with the menu
 closed, Space or K can play or pause it before the time appears. With the gear
@@ -986,7 +1001,7 @@ Playback info over the picture, underlined while it shows. Timestamp links in th
 player and keep the pause state and speed. Full screen (its button,
 double-click or F) is YouTube's own while the video sits in the page, and the
 player's own when detached; YouTube's theater control still changes the page
-layout. Post-processing has the same rows, values and tooltips as the
+layout. Audio and Post-processing have the same rows, values and tooltips as the
 player's own gear menu, the Preset pages included (Rename… and Import presets from a file… only in the player). Compare, or turning effects off, does not reproduce YouTube's own
 renderer pixel for pixel. With the switch off, YouTube's own settings menu is
 unchanged.
@@ -1309,6 +1324,7 @@ messages on the picture. These keys cannot be changed here.
 | **Audio** | |
 | Up / Down | Volume up / down |
 | M | Mute |
+| A | Next audio track |
 | **Subtitles** | |
 | C | Subtitles on / off |
 | S | Next subtitle track |
@@ -1326,7 +1342,7 @@ messages on the picture. These keys cannot be changed here.
 ### In the browser, with the Lux Acris switch on
 
 The browser player's keys above, except where YouTube's own keys stay in charge.
-PgUp / PgDown, the frame steps (, and .), Home, M, S, Z, X and B show the same
+PgUp / PgDown, the frame steps (, and .), Home, M, A, S, Z, X and B show the same
 messages on the picture as in the player's window. The other keys show their
 change in the controls under the video, without a message on the picture:
 
@@ -1343,6 +1359,7 @@ change in the controls under the video, without a message on the picture:
 | < / > | Slower / faster |
 | Up / Down | Volume (YouTube's own keys; the desktop player follows the YouTube volume) |
 | M | Mute |
+| A | Next audio track |
 | C | Subtitles on / off (opens the Subtitles/CC menu when there is nothing to turn on) |
 | S | Next subtitle track |
 | Z / X | Subtitle delay −100 ms / +100 ms |

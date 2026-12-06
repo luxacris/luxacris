@@ -58,6 +58,45 @@ def test_quality_labels_vertical_and_letterboxed_video_like_youtube():
         format_selector(-1)
 
 
+def listing(name):
+    """A real listing of tests/data/youtube_audio, each format with an address (the fixture keeps none)."""
+    import json
+    info = json.loads((Path(__file__).parent / "data" / "youtube_audio" / name).read_text(encoding="utf-8"))
+    return {"id": "test", "title": "test", "extractor": "test",
+            "formats": [{**f, "url": f"https://example.com/{f['format_id']}"} for f in info["formats"]]}
+
+
+def test_yt_dlp_plays_the_audio_track_asked_then_youtubes_default_then_the_original():
+    """The YouTube player's audio part (youtube_audio.selector) in each Quality's choice, as yt-dlp reads it, on
+    a real listing of 24 languages (English the original and YouTube's default)."""
+    from luxacris.youtube_audio import selector
+    info = listing("several_tracks.json")
+    for quality in (0, 1080, PREMIUM):
+        assert pick(format_selector(quality, audio=selector("de")), info).endswith("+251-2")      # German
+        assert pick(format_selector(quality, audio=selector("pt-BR")), info).endswith("+251-23")  # not offered
+        assert pick(format_selector(quality, audio=selector()), info).endswith("+251-23")
+    # Where YouTube plays a dub by default (yt-dlp's language preference 5), that dub before the original.
+    dubbed = {**info, "formats": [{**f, "language_preference": 5} if f.get("language") == "de" else f
+                                  for f in info["formats"]]}
+    assert pick(format_selector(720, audio=selector()), dubbed).endswith("+251-2")
+    assert pick(format_selector(720, audio=selector("fr")), dubbed).endswith("+251-4")
+    # The local player's addresses keep yt-dlp's best audio.
+    assert pick(format_selector(720), dubbed).endswith("+251-23")
+    # Premium asked where the video has none; a vertical video's own rule (no source list yet).
+    standard = {**info, "formats": [f for f in info["formats"] if "Premium" not in (f.get("format_note") or "")]}
+    assert pick(format_selector(PREMIUM, audio=selector("de")), standard).endswith("+251-2")
+    vertical = youtube_formats(("1", 1080, 1920, "1080p"))
+    vertical["formats"][0].update(language="en", language_preference=10)     # the original, yt-dlp's best
+    vertical["formats"].append({"format_id": "de", "url": "https://example.com/de", "vcodec": "none", "acodec": "opus",
+                                "ext": "webm", "language": "de"})
+    assert pick(format_selector(1080, audio=selector("de")), vertical) == "1+de"
+    # A descriptive track is a track of its own: asked, it plays; the original otherwise.
+    described = listing("descriptive_track.json")
+    assert pick(format_selector(0, audio=selector("en-desc")), described).endswith("+251-0")
+    assert pick(format_selector(0, audio=selector("en")), described).endswith("+251-1")
+    assert pick(format_selector(0, audio=selector()), described).endswith("+251-1")
+
+
 def test_a_saved_height_picks_vertical_video_by_width_before_the_source_list_arrives():
     # A fresh open has no quality limits yet; 1080 means the 1080-wide stream of a Short.
     vertical = youtube_formats(("1", 1080, 1920, "1080p"), ("2", 720, 1280, "720p"), ("3", 480, 854, "480p"))

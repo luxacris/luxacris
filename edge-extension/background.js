@@ -245,7 +245,8 @@ async function handle(message, sender) {
       history:sender.tab.incognito===false ? (message.pageStart ? 'page' : 'auto') : 'off',
       // No page of the player's menu shown yet: the player gives this extension its pages one at a time.
       page:null,
-      ...(message.follow ? {follow:message.follow} : {}), ...sound},wanted);
+      // The audio track the page's player played, with the page's own video.
+      ...(message.follow ? {follow:message.follow} : {}), ...(message.audio ? {audio:message.audio} : {}), ...sound},wanted);
     if (response.ok) {
       await chrome.storage.session.set({ownerTab: tabId,ownerVideo:video,playId:response.playId || null});
       if (ownerTab !== null && ownerTab !== tabId) {

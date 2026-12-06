@@ -594,6 +594,7 @@ class MpvBackend(QObject):
                 from .chapters import chapters
                 from .config import qualities
                 from .rca.auto import declared_video_bitrate
+                from . import youtube_audio
                 try:
                     result = message.get('data') or {}
                     info = json.loads(result.get('stdout', '{}'))
@@ -608,7 +609,8 @@ class MpvBackend(QObject):
                     try:
                         source_language = original_audio_language(info)
                         preview.update(storyboard=storyboard(info), chapters=chapters(info),
-                                       qualities=qualities(info), bitrate=declared_video_bitrate(info))
+                                       qualities=qualities(info), bitrate=declared_video_bitrate(info),
+                                       audio=youtube_audio.tracks(info))
                     except (ValueError, TypeError, AttributeError):
                         pass
                 if self.first_track_request is not None and request >= self.first_track_request:

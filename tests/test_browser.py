@@ -189,7 +189,7 @@ def test_signin_reply_and_status_follow_the_cookie_file(bridge, monkeypatch, tmp
         assert reply["ok"] and not reply["error"] and reply["signedIn"] is expected
         assert bridge.handle({"action": "status"})["signedIn"] is expected
         assert bool(list(tmp_path.glob(f"{signin.PREFIX}*"))) is expected
-    assert reloads == [{"start_position": 0, "start_paused": False, "viewing": (None, 0)},
+    assert reloads == [{"start_position": 0, "start_paused": False, "viewing": (None, 0), "audio": None},
                        {"resume": True, "status": "Reloading with your sign-in…"},
                        {"resume": True, "status": "Reloading without your sign-in…"}]
     assert bridge.window.signin_file is None
@@ -366,6 +366,63 @@ def test_open_carries_the_pages_volume_and_mute_only_when_sent():
                 {'muted': 1}, {'muted': 'yes'}, {'muted': None}):
         with pytest.raises(ValueError):
             validate({**base, **bad})
+
+
+def test_open_carries_the_pages_audio_track_only_when_sent():
+    base = {'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7'}
+    assert 'audio' not in validate(base)
+    assert validate({**base, 'audio': 'en-US'})['audio'] == 'en-US'
+    for bad in ('', 'de]', 'German', None, 7):
+        with pytest.raises(ValueError):
+            validate({**base, 'audio': bad})
+
+
+@pytest.mark.parametrize('player', ['running', 'starting', 'restarting'])
+def test_a_handoff_opens_on_the_pages_audio_track(bridge, monkeypatch, player):
+    w = bridge.window
+    opened = []
+    monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: player != 'starting'))
+    w.restart_pending = player == 'restarting'      # the open waits for the new mpv
+    monkeypatch.setattr(w, 'open_source', lambda **kw: opened.append(kw['audio']))
+    open_ = {'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'mode': 'detached'}
+    for message in ({**open_, 'audio': 'de'}, open_):     # the page's own video, then one that follows
+        bridge.handle(message)
+        if player != 'running':
+            w.backend.ready.emit()  # the open that waited for mpv
+    assert opened == ['de', None]
+
+
+def test_the_page_picks_an_audio_track_and_takes_the_one_playing_back(bridge, monkeypatch):
+    from test_youtube_audio import ENGLISH, GERMAN, SEVERAL, mpv_tracks
+    from luxacris import youtube_audio
+    w = bridge.window
+    sent = []
+    monkeypatch.setattr(w.backend, 'set', lambda name, value: sent.append((name, value)))
+    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args))
+    w.loaded, w.loading = True, False
+    w.media_tracks = mpv_tracks(SEVERAL, ENGLISH)
+    w.set_audio_tracks(youtube_audio.tracks(SEVERAL))
+    assert bridge.state()['audio'] == 'en-US'
+    control = {'action': 'audio', 'video': 'aqz-KE-bpKQ'}
+    bridge.handle({**control, 'value': 'de'})
+    german = next(t['id'] for t in w.media_tracks if t.get('title') == GERMAN)
+    assert sent == [('aid', german), ('get_property', 'track-list')]
+    w.media_tracks = mpv_tracks(SEVERAL, GERMAN)
+    assert bridge.state()['audio'] == 'de'
+    with pytest.raises(ValueError, match='no longer available'):
+        bridge.handle({**control, 'value': 'xx'})
+    for bad in ('de]', None, 3):
+        with pytest.raises(ValueError):
+            validate({**control, 'value': bad})
+    assert validate({**control, 'value': ''})['value'] == ''      # a video's one unnamed track
+    w.audio_language = 'pt-BR'          # asked by the page, not offered: what plays is reported
+    assert bridge.state()['audio'] == 'de'
+    # Another video opening: none of its track is heard yet, the outgoing file's is not its own.
+    bridge.opening, bridge.pending_open = {'video': 'Ab3_dE5-gH7', 'position': 0, 'speed': 1}, {'video': 'Ab3_dE5-gH7'}
+    assert (bridge.state()['video'], bridge.state()['audio']) == ('Ab3_dE5-gH7', None)
+    bridge.opening = bridge.pending_open = None
+    w.media_tracks = []
+    assert bridge.state()['audio'] is None
 
 
 @pytest.mark.parametrize('connected', [True, False], ids=['running', 'starting'])
@@ -672,7 +729,8 @@ def test_only_an_explicit_open_restores_a_minimized_window(bridge, monkeypatch, 
     bridge.play_id, bridge.page_video = 'a' * 32, 'aqz-KE-bpKQ'
     source = {'follow': bridge.play_id} if follow else {}
     bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'mode': 'detached', **source})
-    assert shown == ([] if follow else ['showNormal']) + [('open', {'start_position': 0, 'start_paused': False, 'viewing': (None, 0)})]
+    assert shown == ([] if follow else ['showNormal']) + [('open', {'start_position': 0, 'start_paused': False,
+                                                                    'viewing': (None, 0), 'audio': None})]
 
 
 def test_page_clock_holds_a_seek_target_and_stops_while_buffering(bridge, monkeypatch):

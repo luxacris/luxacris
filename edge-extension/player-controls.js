@@ -208,7 +208,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   // Original YouTube attributes, restored as soon as the player no longer owns a control.
   const originals=new WeakMap();
   const glyphs = {post:'auto-fix',speed:'play-speed',quality:'tune',subtitle:'closed-caption-outline',
-    delay:'timer-outline',display:'hdr'};
+    delay:'timer-outline',display:'hdr',audio:'music-note-outline'};
   function asset(name, className='') {
     const img=document.createElement('img');img.src=chrome.runtime.getURL(`icons/${name}.png`);
     img.alt='';img.className=className;return img;
@@ -217,7 +217,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   const qualityState=state=>JSON.stringify([state?.qualities,state?.signedIn,state?.signinIssue,
     getState().error,getState().signinPending]);
   const labels = {chapters:'Chapters',post:'Post-processing',speed:'Playback speed',quality:'Quality',subtitle:'Subtitles/CC',
-    subtitleMore:'More languages',mode:'Playback location',display:'HDR output'};
+    subtitleMore:'More languages',mode:'Playback location',display:'HDR output',audio:'Audio'};
   const parents = {subtitleMore:'subtitle'};
   function row(name, value, callback, key, selected=false, arrow=false) {
     const button = document.createElement('button');
@@ -322,7 +322,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       return tracks.find(t=>t.id===state.subtitle)?.name || 'Off';
     }
     if (key === 'post') return state?.compare ? 'Original · comparison' : state?.pictureSummary || '';
-    if (key === 'display') return menuRow('display')?.value || '';
+    if (key === 'display' || key === 'audio') return menuRow(key)?.value || '';
     return '';
   }
   // The player's pages as its own gear menu has them (player_ui.menu_page): the same rows, order, values,
@@ -509,8 +509,9 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     if(phase==='switching') {
       menu.appendChild(pageNote(switchingNote));
     } else if (page === 'main') {
-      // HDR output: hosts that send its pages (display_menu); older ones have none.
-      for (const key of ['subtitle','speed','quality',...(menuRow('display') ? ['display'] : []),'post','mode']) {
+      // Audio and HDR output: hosts that send their pages (youtube_audio, display_menu); older ones have none.
+      for (const key of [...(menuRow('audio') ? ['audio'] : []),'subtitle','speed','quality',
+        ...(menuRow('display') ? ['display'] : []),'post','mode']) {
         const setting=row(labels[key],value(key),()=>show(key),key,false,true);
         setting.dataset.setting=key;menu.appendChild(setting);
       }
@@ -851,7 +852,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   for(let n=0;n<10;n++) pageKeys[n]='seek_percent';
   // What the host runs with the window's own callback and OSD text (browser_protocol.PAGE_KEY_ACTIONS).
   const forwardedKeys=['start_over','previous_chapter','next_chapter','previous_frame','next_frame','mute',
-    'next_subtitles','subtitles_earlier','subtitles_later','compare'];
+    'next_audio','next_subtitles','subtitles_earlier','subtitles_later','compare'];
   // The table's name of a key: modifiers first; Shift only before a letter or a named key
   // (a shifted character such as < is its own key).
   function keyCombo(key, event) {

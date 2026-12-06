@@ -221,11 +221,13 @@ class SourceMixin:
         return media_source(text)
 
     def open_source(self, checked=False, *, resume=False, start_position=0, start_paused=False, status=None,
-                    prepared=None, viewing=None):
+                    prepared=None, viewing=None, audio=None):
         """Open the source box's text; `resume` reopens the playing file where it is, `status` says why
         (the status line; by default "Opening video…", or "Reopening the video…" with `resume`).
         A local file is looked at off the GUI thread first (`_open_local`); `prepared` is what that
-        found: (the source, its header read or None), the wait for the header already spent."""
+        found: (the source, its header read or None), the wait for the header already spent. `audio`: the
+        YouTube audio track asked for a new video (youtube_audio.KEY; None: YouTube's default); a reopen
+        keeps the one asked for the video."""
         if prepared is None and not resume:
             self._opener.cancel()       # a newer open: one still being looked at is dropped
             if self._open_local(start_position, start_paused, status):
@@ -278,6 +280,7 @@ class SourceMixin:
             self.chapters = []
             self.last_sid = None
             self.set_qualities(None)
+            self.audio_tracks, self.audio_language = None, audio
         self.restore_subtitle = resume and self.subtitle_preference is not None
         self.source_titles.clear()
         self.source = source
@@ -410,15 +413,18 @@ class SourceMixin:
             self._video_format_changed()    # the enhancement layer its RPU names (Chroma, Denoise)
 
     def load_options(self, position, paused):
-        """Per-file loadfile options."""
+        """Per-file loadfile options. The file's audio track is the format choice's (audio_language): mpv takes
+        the track the format choice marks default (aid auto), never the number a pick in another file left."""
         from .ytdlp import deno, resolve
+        from .youtube_audio import selector
         self._send_ytdlp_path()
         # the Deno found as this video opens (a failure's "play the video again": MpvBackend.failure_message)
         self.backend.opened_deno = deno().path
-        return {"ytdl-format": format_selector(self.quality_preference, self.quality_limits),
+        return {"ytdl-format": format_selector(self.quality_preference, self.quality_limits,
+                                               selector(self.audio_language)),
                 "ytdl-raw-options": ytdl_raw_options(self.signin_file, getattr(self.backend, "deno_path", None),
                                                      resolve("auto")),
-                "start": str(position), "pause": "yes" if paused else "no"}
+                "aid": "auto", "start": str(position), "pause": "yes" if paused else "no"}
 
     def _send_ytdlp_path(self):
         """Automatic's yt-dlp for the next video, when it changed since mpv started: a copy Browser

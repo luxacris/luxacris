@@ -7,11 +7,13 @@ It appends ARGS (what mpv's hook passed) to RECORD as one JSON line and answers 
 error; one ending in ``list=pl`` gets a playlist of two entries (localhost and 127.0.0.1, on its
 port), one ending in ``list=pf`` a playlist whose first entry is a private video; one ending in
 ``v=live`` a live video (``is_live``) of two HLS formats, as a site's live video is answered: CLIP
-(320×180, chosen) and a taller one whose address is not served (``gone.m3u8`` beside it); any other
-address gets the JSON of one video whose stream is CLIP. It never reaches the
-network and reads nothing but its arguments.
+(320×180, chosen) and a taller one whose address is not served (``gone.m3u8`` beside it); one ending in
+``v=dubbed`` and five more characters a video of two audio tracks (dubbed_video); any other address gets the
+JSON of one video
+whose stream is CLIP. It never reaches the network and reads nothing but its arguments.
 """
 import json
+import re
 import sys
 from urllib.parse import urlsplit
 
@@ -55,10 +57,34 @@ def main():
         print(json.dumps({'_type': 'playlist', 'id': 'pl', 'title': 'Stub playlist', 'extractor': 'generic',
                           'extractor_key': 'Generic', 'webpage_url': url, 'entries': entries}))
         return 0
+    if re.search(r'v=dubbed[\w-]{5}$', url):
+        print(json.dumps(dubbed_video(url, clip, args)))
+        return 0
     print(json.dumps({'id': 'stub', 'title': 'Stub clip', 'extractor': 'generic', 'extractor_key': 'Generic',
                       'webpage_url': url, 'url': clip, 'ext': 'mp4', 'protocol': 'http',
                       'duration': 6, 'vcodec': 'h264', 'acodec': 'none'}))
     return 0
+
+
+def dubbed_video(url, clip, args):
+    """yt-dlp's answer for a video with two audio tracks, as it lists YouTube's: the picture alone (CLIP), and
+    each track's sound alone, named by its language (en.m4a beside CLIP: English, the original and YouTube's
+    default; de.m4a: a German dub); the formats asked for (requested_formats) as yt-dlp picks them for the
+    YouTube player's ytdl-format: the track it names (bestaudio[language=…]), else the original."""
+    base = clip.rsplit('/', 1)[0]
+    video = {'format_id': '134', 'format': '134 - 320x180 (180p)', 'url': clip, 'protocol': 'http', 'ext': 'mp4',
+             'vcodec': 'avc1.64000d', 'acodec': 'none', 'width': 320, 'height': 180, 'fps': 24}
+    audio = [{'format_id': f'140-{n}', 'format': f'140-{n} - audio only ({note})', 'format_note': note,
+              'url': f'{base}/{code}.m4a', 'protocol': 'http', 'ext': 'm4a', 'vcodec': 'none', 'acodec': 'mp4a.40.2',
+              'asr': 48000, 'audio_channels': 2, 'abr': 128, 'language': code, 'language_preference': preference}
+             for n, (code, note, preference) in enumerate((('de', 'German, medium', -1),
+                                                           ('en', 'English original (default), medium', 10)))]
+    asked = args[args.index('--format') + 1] if '--format' in args else ''
+    wanted = re.search(r'bestaudio\[language=([\w-]+)\]', asked)
+    chosen = next((a for a in audio if wanted and a['language'] == wanted[1]), audio[-1])
+    return {'id': url.rsplit('v=', 1)[1], 'title': 'Stub dub', 'extractor': 'youtube', 'extractor_key': 'Youtube',
+            'webpage_url': url, 'duration': 6, 'formats': [video, *audio], 'requested_formats': [video, chosen],
+            'format_id': f"134+{chosen['format_id']}"}
 
 
 if __name__ == '__main__':
