@@ -1131,11 +1131,11 @@ You can change each setting for the site.
 
 - **Noise reduction**: Denoise, with the players' two levels, **Denoise · keeps grain** and
   **Denoise · removes grain**. How much colour noise it takes out depends on how the browser
-  hands the video to the page: as decoded, it takes out as much as the players; with the colour
-  already smoothed by the browser, much less. Neither the video's format nor whether the graphics
-  card decodes it decides this alone. In tests with Chrome and Edge on one PC, H.264 video always came with its
-  colour smoothed, and VP9 and AV1 video came as decoded when the graphics card decoded it and
-  smoothed when the browser decoded it itself. The site's player may name the format in its
+  hands the video to the page. In tests with Chrome and Edge on one PC, H.264 video always came
+  with its colour already smoothed by the browser, and Denoise took out much less colour noise
+  than the players. VP9 and AV1 video came as decoded when the graphics card decoded it, and on
+  the VP9 test videos Denoise took out as much as the players; when the browser decoded VP9 or
+  AV1 itself, its colour came smoothed too. The site's player may name the format in its
   statistics (H.264 as avc1, VP9 as vp09, AV1 as av01), and the browser's page `chrome://gpu`
   (`edge://gpu` in Edge) lists under Video Acceleration Information the formats the graphics card
   decodes. Temporal does not run on other sites: it reads the next frame, and the page has only

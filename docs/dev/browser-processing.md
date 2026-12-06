@@ -213,13 +213,15 @@ With a plane stage chosen:
    2^(bits − 8) for deeper video), with the matrix and range the frame reports
    (`logic.colours`).
 2. **Plane stages**, in the player's order (`config.PIPELINE`): Denoise, Restore, Deband, Double.
-3. **Pack**: the planes' change (final minus unpacked, chroma upsampled bilinearly) is added
-   back to the browser's own RGB picture, sampled as the picture is shown without a plane stage,
-   so a stage that changes nothing leaves the picture as the browser shows it, its chroma
-   upsampling and conversion included. After Double that picture is sampled at twice its size
-   (bilinear) and the doubled luma replaces its luma.
-4. **Rescale** enlarges or shrinks the packed picture, or the decoded frame when no plane stage ran,
-   to the size of the whole fitted video in device pixels. Cropping to the visible part follows scaling.
+3. **Pack**: the planes' change in RGB (final minus unpacked, chroma upsampled bilinearly) at each
+   pixel of the chain's picture; after Double the change of the doubled luma against the same
+   enlargement of the unpacked luma, on a grid of twice the size. The browser's own picture has one
+   reading for every step: the frame sampled bilinearly where it is shown, its chroma upsampling and
+   conversion the browser's. Present adds the change to it there, so a stage that changes nothing
+   leaves the picture as the browser shows it at any size and crop.
+4. **Rescale** enlarges or shrinks, to the size of the whole fitted video in device pixels, a picture
+   the chain makes first: the browser's picture at each pixel of the chain's grid, read as above, plus
+   the change. Cropping to the visible part follows scaling.
 5. **Present**: the visible crop uses whole texels when the scaler raster matches the fitted device grid. Other frames use bilinear sampling. This pass
    applies the levels (brightness, contrast, saturation, range expansion) in Y′CbCr.
 6. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
@@ -442,20 +444,24 @@ again from scratch after a change of playback rate.
   offscreen OpenGL context, the same planes; six frames, 640×360 to 1920×1080, 8- and 10-bit, both
   presets): max 0.024 8-bit codes on luma and 0.018 on chroma, PSNR 108.9 dB or more; against the
   planes mpv stores (16-bit float) max 0.12, mean 0.013–0.024.
-- Denoise in the browser against the player's Denoise on the same planes, each given the samples the player's
-  planes hold (six 1920×1080 and 1440×1080 frames of film grain and low-light digital video, 8-bit, two of them
-  also at 10 bits; both levels; RX 9070 XT, Chrome, 2026-12-06): the page's luma equals the player's, both as
-  stored, on 92.8-99.97 % of the compared pixels at 8 bits and on 99.72-100 % at 10 bits; the rest are one stored
-  step apart, rarely two, under each frame's measured floor. The colour planes likewise under an even luma
-  (99.6 % equal on two frames). Wherever the player's change is larger than that floor, the page makes the same
-  change, within it. No video element reached the 10-bit path in these browsers. On decoded video the page's planes come
-  from the browser, in one of two ways. VP9 and AV1 that the graphics card decodes reach the page as decoded
-  (within 0.0002 codes RMS of the file's planes; Chrome and Edge alike): there the page's change differs from
-  the player's by 0.011-0.034 codes mean on luma and 0.011-0.020 on the colour of colour frames. H.264, and VP9 or AV1 the browser
-  decodes itself, reach it converted to RGB (luma 0.19-0.33 codes RMS from the file's, colour 0.26-0.56 on colour
-  frames): there, with the level that removes grain, the luma change differs from the player's by 0.10-0.14 codes
-  mean, and the colour change on colour noise is smaller than the player's (0.03-0.14 against 0.10-0.25 codes).
-  On both, a plane stage that changes nothing leaves the picture as it is shown, within one half-float step.
+- Denoise in the browser against the player's Denoise on the same planes, the page given the samples the player's
+  planes hold and the player's output planes read back as the player holds them (six 1920×1080 and 1440×1080
+  frames of film grain and low-light digital video, 8-bit, two of them also at 10 bits; both levels; RX 9070 XT,
+  Chrome, 2026-12-06): the page's output equals the player's, both as stored, on 98.5-100 % of the luma samples and
+  99.3-100 % of the colour samples, at 8 and 10 bits; the rest are one stored step apart, rarely two, at most
+  0.0005 codes on average. Each side gave the same output twice. Wherever the player changes a plane, the page
+  makes the same change, but for a handful of colour samples on one frame. No video element reached the 10-bit
+  path in these browsers. On decoded video the page's planes come from the browser, in one of two ways. VP9 and
+  AV1 that the graphics card decodes reach the page as decoded (within 0.0002 codes RMS of the file's planes;
+  Chrome and Edge alike): there, on VP9 files whose colour is marked centre-sited, the page's change differs from
+  the player's by 0.007-0.032 codes mean on luma and 0.009-0.018 on the colour of colour frames (AV1 was not
+  compared with the player). H.264, and VP9 or AV1 the browser decodes itself, reach it converted to RGB (luma
+  0.19-0.33 codes RMS from the file's, colour 0.26-0.56 on colour frames): there, with the level that removes grain,
+  the luma change differs from the player's by 0.10-0.14 codes mean, and the colour change on colour noise is
+  smaller than the player's (0.03-0.14 against 0.10-0.25 codes). On both, at the picture's size, enlarged or
+  reduced by the browser or by Rescale, and after Double, a plane stage that changes nothing leaves the picture as
+  it is shown: unchanged where the browser's sampling shows it, within one half-float step where Rescale reads
+  it.
   Cost, either level: 0.64 ms at 1280×720, 1.3 ms at 1920×1080, 4.9 ms at 3840×2160
   (the chain without stages 0.013-0.094 ms; three gate timings each, the same card and day).
 - Deband in the browser matches the player's Deband on 10-bit planes at 640×360 and 1920×1080
