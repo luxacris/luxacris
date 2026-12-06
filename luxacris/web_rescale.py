@@ -116,24 +116,17 @@ globalThis.LuxAcris@NAME@ = (() => {
       const t = new Float32Array(@V@);
       const data = device.createBuffer({size:t.byteLength, usage:GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
       device.queue.writeBuffer(data,0,t);
-      const pipes = {};
-      for (const kind of ['external','texture']) {
-        const ext = kind === 'external';
-        const layout = device.createBindGroupLayout({entries:[
-          {binding:0, visibility:GPUShaderStage.COMPUTE, ...(ext ? {externalTexture:{}} : {texture:{}})},
-          {binding:1, visibility:GPUShaderStage.COMPUTE, storageTexture:{access:'write-only',format:'rgba16float'}},
-          {binding:2, visibility:GPUShaderStage.COMPUTE, buffer:{type:'read-only-storage'}},
-          {binding:3, visibility:GPUShaderStage.COMPUTE, texture:{}},
-          {binding:4, visibility:GPUShaderStage.COMPUTE, buffer:{type:'uniform'}}
-        ]});
-        const pl = device.createPipelineLayout({bindGroupLayouts:[layout]});
-        pipes[kind] = [true,false].map(first => device.createComputePipelineAsync({layout:pl, compute:{
-          module:device.createShaderModule({code:code.replaceAll('@FIRST@',String(first))
-            .replace('@SOURCE@', ext ? 'texture_external' : 'texture_2d<f32>')
-            .replace('@LOAD@', ext ? 'textureLoad(a0,q)' : 'textureLoad(a0,q,0)')}),
-          entryPoint:'main'}}));
-      }
-      shared = {data, ready:Promise.all([...pipes.external,...pipes.texture])};
+      const layout = device.createBindGroupLayout({entries:[
+        {binding:0, visibility:GPUShaderStage.COMPUTE, texture:{}},
+        {binding:1, visibility:GPUShaderStage.COMPUTE, storageTexture:{access:'write-only',format:'rgba16float'}},
+        {binding:2, visibility:GPUShaderStage.COMPUTE, buffer:{type:'read-only-storage'}},
+        {binding:3, visibility:GPUShaderStage.COMPUTE, texture:{}},
+        {binding:4, visibility:GPUShaderStage.COMPUTE, buffer:{type:'uniform'}}
+      ]});
+      const pl = device.createPipelineLayout({bindGroupLayouts:[layout]});
+      shared = {data, ready:Promise.all([true,false].map(first => device.createComputePipelineAsync({layout:pl,
+        compute:{module:device.createShaderModule({code:code.replaceAll('@FIRST@',String(first))
+          .replace('@SOURCE@','texture_2d<f32>').replace('@LOAD@','textureLoad(a0,q,0)')}), entryPoint:'main'}})))};
       compiled.set(device,shared);
     }
     const pipes = await shared.ready;
@@ -143,7 +136,7 @@ globalThis.LuxAcris@NAME@ = (() => {
     const spare = make(1,1);
     const spareView = spare.createView();
     let key = '', textures = [], views = [];
-    function encode(pass,src,kind,w,h,x,y) {
+    function encode(pass,src,w,h,x,y) {
       const next = [w,h,x,y].join(',');
       if (key !== next) {
         textures.forEach(t => t.destroy());
@@ -153,7 +146,7 @@ globalThis.LuxAcris@NAME@ = (() => {
         key = next;
       }
       for (let i=0; i<2; i++) {
-        const pipe = pipes[(kind === 'external' ? 0 : 2)+i];
+        const pipe = pipes[i];
         const resources = [src,views[i],{buffer:shared.data},i ? views[0] : spareView,{buffer:u}];
         pass.setPipeline(pipe);
         pass.setBindGroup(0,device.createBindGroup({layout:pipe.getBindGroupLayout(0),

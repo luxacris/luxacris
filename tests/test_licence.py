@@ -61,6 +61,7 @@ APACHE_PATHS = ('luxacris/__init__.py', 'luxacris/rca/', 'luxacris/doubler/', 't
 # headers it holds parts of (RESHADE_API).
 GPL_ONLY_PATHS = ('luxacris/pmp_deband/', 'luxacris/downscale.py', 'luxacris/motion.py', 'luxacris/upscale.py',
                 'luxacris/denoise.py', 'luxacris/chroma.py', 'luxacris/web_deband.py', 'luxacris/game_deband.py',
+                'luxacris/web_denoise.py', 'edge-extension/processing/denoise.js',
                 'luxacris/web_rescale.py', 'edge-extension/processing/upscale.js', 'edge-extension/processing/downscale.js',
                 'edge-extension/processing/deband.js', 'games/reshade/addon.cs', 'games/reshade/entry.il',
                 'scripts/build_reshade_addon.py', 'scripts/reshade_harness/', 'games/reshade/INSTALL.txt',
@@ -590,7 +591,8 @@ def test_the_extension_s_readme_and_notice_name_each_file_not_under_the_gpl_or_l
     others = {rel: expr for rel, expr in extension_files().items()
               if expr != GPL and rel.startswith('processing/')}
     assert set(others) == {'processing/restore.js', 'processing/double.js', 'processing/sharpen.js',
-                           'processing/deband.js', 'processing/upscale.js', 'processing/downscale.js'}
+                           'processing/deband.js', 'processing/upscale.js', 'processing/downscale.js',
+                           'processing/denoise.js'}
     for rel, expr in others.items():
         assert rel in readme, rel
         assert f'extension/LICENSES/{expr}.txt' in readme, expr

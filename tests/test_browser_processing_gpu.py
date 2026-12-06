@@ -417,6 +417,233 @@ def test_restore_on_the_planes_of_its_golden_input(browser, clips, name, bits):
     assert again == detail
 
 
+DENOISE_PLANES = """(async () => {
+  const {device} = await LuxAcrisChain.open();
+  const w = 640, h = 360, cw = 320, ch = 180;
+  const noisy = new Uint8Array(await (await fetch('/media/denoise-noisy.raw')).arrayBuffer());
+  const clean = new Uint8Array(await (await fetch('/media/denoise-clean.raw')).arrayBuffer());
+  const y = Float32Array.from(noisy.subarray(0, w * h)), c = Float32Array.from(noisy.subarray(w * h));
+  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+  const sets = [0, 1].map(n => [y, c].map((a, k) => {
+    const b = device.createBuffer({size: a.byteLength, usage, label: `p${n}${k}`});
+    if (n === 0) device.queue.writeBuffer(b, 0, a);
+    return b;
+  }));
+  const planes = [{index: 0, width: w, height: h, components: 1}, {index: 1, width: cw, height: ch, components: 2}];
+  const error = (v, k) => {
+    let s = 0;
+    for (let i = 0; i < v.length; i++) s += (v[i] - clean[k + i]) ** 2;
+    return Math.sqrt(s / v.length);
+  };
+  const out = {noise: error(y, 0), chromaNoise: error(c, w * h)};
+  for (const level of ['medium', 'strong', 'medium']) {
+    device.pushErrorScope('validation');
+    const stage = await LuxAcrisDenoise.create(device, planes, level, 8);
+    const e = device.createCommandEncoder();
+    const pass = e.beginComputePass();
+    stage.encode(pass, sets[0], sets[1]);
+    pass.end();
+    const reads = [y, c].map(a => device.createBuffer({size: a.byteLength,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST}));
+    reads.forEach((r, k) => e.copyBufferToBuffer(sets[1][k], 0, r, 0, r.size));
+    device.queue.submit([e.finish()]);
+    const failed = await device.popErrorScope();
+    if (failed) throw new Error(failed.message);
+    const got = [];
+    for (const r of reads) { await r.mapAsync(GPUMapMode.READ); got.push(new Float32Array(r.getMappedRange()).slice()); r.unmap(); }
+    let sum = 0;
+    got.forEach((a, k) => { for (let i = 0; i < a.length; i++) sum += a[i] * (i % (89 + 8 * k)); });
+    const result = {error: error(got[0], 0), chroma: error(got[1], w * h), sum,
+      finite: got.every(a => a.every(Number.isFinite))};
+    stage.destroy();
+    out[level] = out[level] ? [out[level], result] : result;
+  }
+  return out;
+})()"""
+
+
+def _denoise_planes(folder):
+    """A noisy 8-bit 4:2:0 frame (a ramp with steps, camera-like noise of 4 codes on luma and 2 on chroma) and the
+    same frame clean, as the raw planes DENOISE_PLANES reads."""
+    import random
+    rng = random.Random(1)
+    clean = [[min(235, 40 + (150 * x) // W + (24 if (x // 80) % 2 else 0) + (40 * y) // H) for x in range(W)]
+             for y in range(H)]
+    noisy = [[max(0, min(255, round(v + rng.gauss(0, 4)))) for v in row] for row in clean]
+    chroma = [128 + (20 * x) // (W // 2) for _ in range(2) for _ in range(H // 2) for x in range(W // 2)]
+    grainy = [max(0, min(255, round(v + rng.gauss(0, 2)))) for v in chroma]
+    (folder / 'denoise-noisy.raw').write_bytes(bytes(v for row in noisy for v in row) + bytes(grainy))
+    (folder / 'denoise-clean.raw').write_bytes(bytes(v for row in clean for v in row) + bytes(chroma))
+
+
+def test_denoise_on_noisy_planes_runs_both_levels_on_this_gpu(browser, clips):
+    """Both levels compile and run on the real GPU through the device the chain opens (Denoise needs more
+    workgroup memory than WebGPU's default), lower the luma error against the clean picture (measured: 4.0
+    codes of noise to 1.2 keeping grain, 0.6 removing it) and on chroma, the level that removes grain the more
+    on luma, and give the same output for the same input. How close it is to the player's own output is checked
+    outside this repository (docs/dev/browser-processing.md, Limits)."""
+    _denoise_planes(clips[0])
+    with open_page(browser, {'on': False}) as page:
+        page.evaluate("loadFile(LuxAcrisSites.STAGE_FILES.denoise)")
+        r = page.evaluate(DENOISE_PLANES, timeout=120)
+    (medium, again), strong = r['medium'], r['strong']
+    assert 3.5 < r['noise'] < 4.5, r
+    for level in (medium, strong):
+        assert level['finite']
+        assert level['error'] < r['noise'] / 2 and level['chroma'] < r['chromaNoise'], r
+    assert strong['error'] < medium['error'], r
+    assert again == medium
+
+
+def test_denoise_runs_first_on_the_video_on_this_gpu(browser):
+    """Denoise is timed alone, then with Restore after it, and both run on the video, in the players' order."""
+    with open_page(browser, {'on': True, 'restore': 'detail', 'denoise': 'strong'}) as page:
+        r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 10)
+        assert r['video']['running'] == ['denoise', 'restore']
+        assert r['video']['stages'] == {'denoise': 'On', 'restore': 'On'}
+        keys = page.evaluate('Object.keys(store.gates)')
+        assert sorted(k.split('|')[-1] for k in keys) == ['denoise:strong', 'denoise:strong+restore:detail'], keys
+
+
+SAME_PICTURE = """(async () => {
+  const {device} = await LuxAcrisChain.open();
+  const v = document.getElementById('v');
+  await until(() => v.readyState >= 2 && v.currentTime > 0.2);
+  v.pause();
+  await new Promise(r => setTimeout(r, 300));
+  const w = v.videoWidth, h = v.videoHeight;
+  const copy = device.createComputePipeline({layout: 'auto', compute: {entryPoint: 'main', module: device.createShaderModule({
+    code: `@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read_write> b: array<f32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < arrayLength(&b)) { b[id.x] = a[id.x]; }
+}`})}});
+  // A plane stage that changes nothing: it copies its planes. Doubled: a luma twice the size that is the
+  // picture's own luma enlarged as the chain enlarges it to find the doubled luma's change (none).
+  const same = {encode(pass, from, to) {
+    pass.setPipeline(copy);
+    for (const k of [0, 1]) {
+      pass.setBindGroup(0, device.createBindGroup({layout: copy.getBindGroupLayout(0), entries: [
+        {binding: 0, resource: {buffer: from[k]}}, {binding: 1, resource: {buffer: to[k]}}]}));
+      pass.dispatchWorkgroups(Math.ceil(to[k].size / 4 / 64));
+    }
+  }};
+  const enlarge = device.createComputePipeline({layout: 'auto', compute: {entryPoint: 'main', module: device.createShaderModule({
+    code: `@group(0) @binding(0) var<storage, read> y: array<f32>;
+@group(0) @binding(1) var<storage, read_write> o: array<f32>;
+fn y0(p: vec2i) -> f32 { let q = clamp(p, vec2i(0), vec2i(${w}, ${h}) - 1); return y[q.y * ${w} + q.x]; }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2i(id.xy);
+  if (any(p >= vec2i(${2 * w}, ${2 * h}))) { return; }
+  let u = (vec2f(p) + 0.5) * 0.5 - 0.5;
+  let f = floor(u);
+  let t = u - f;
+  let q = vec2i(f);
+  let e = vec2i(1, 0);
+  let s = vec2i(0, 1);
+  o[p.y * ${2 * w} + p.x] = mix(mix(y0(q), y0(q + e), t.x), mix(y0(q + s), y0(q + e + s), t.x), t.y);
+}`})}});
+  const output = device.createBuffer({size: 16 * w * h, usage: GPUBufferUsage.STORAGE});
+  const doubled = {doubles: true, output, encode(pass, from) {
+    pass.setPipeline(enlarge);
+    pass.setBindGroup(0, device.createBindGroup({layout: enlarge.getBindGroupLayout(0), entries: [
+      {binding: 0, resource: {buffer: from[0]}}, {binding: 1, resource: {buffer: output}}]}));
+    pass.dispatchWorkgroups(Math.ceil(w / 4), Math.ceil(h / 4));
+  }};
+  const info = {width: w, height: h, bits: 8, colour: LuxAcrisLogic.colours({matrix: 'bt709', fullRange: false}, 8)};
+  const scaler = async name => ({name, stage: await (name === 'upscale' ? LuxAcrisUpscale : LuxAcrisDownscale).create(device)});
+  const draw = async (stages, [ow, oh], view) => {
+    const chain = LuxAcrisChain.create(device, info, await Promise.all(stages), 'rgba32float');
+    const target = device.createTexture({size: [ow, oh], format: 'rgba32float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
+    const read = device.createBuffer({size: ow * oh * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+    device.pushErrorScope('validation');
+    const e = device.createCommandEncoder();
+    chain.encode(e, device.importExternalTexture({source: v}), 'external', target.createView(), view);
+    e.copyTextureToBuffer({texture: target}, {buffer: read, bytesPerRow: ow * 16}, [ow, oh]);
+    device.queue.submit([e.finish()]);
+    const failed = await device.popErrorScope();
+    if (failed) throw new Error(failed.message);
+    await read.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(read.getMappedRange()).slice();
+    read.unmap();
+    chain.destroy();
+    return out;
+  };
+  const one = {name: 'same', stage: same}, two = {name: 'same', stage: doubled};
+  // A scaler that hands on the picture it is given, at that picture's size: what a scaler reads.
+  const handed = {name: 'scaler', stage: {resizes: true, encode: (pass, picture) => picture, destroy() {}}};
+  const at = f => [Math.round(f * w), Math.round(f * h)];
+  // [the stages, the stages it is compared with, the size shown, the view]: at the picture's size, doubled,
+  // shown larger and smaller (cropped) by the browser's own sampling, the picture a scaler is handed (with no
+  // stage, with one, doubled), and through Rescale's scalers.
+  const cases = {
+    'its size': [[one], [], at(1), {}],
+    'doubled': [[two], [], at(2), {}],
+    'shown larger': [[one], [], at(1.5), {}],
+    'shown smaller, cropped': [[one], [], [512, 270], {rect: {x: 0.1, y: 0, width: 0.8, height: 1}}],
+    'handed to a scaler': [[handed], [], at(1), {size: at(1)}],
+    'handed to a scaler after a stage': [[one, handed], [], at(1), {size: at(1)}],
+    'handed to a scaler, doubled': [[two, handed], [], at(2), {size: at(2)}],
+    'upscaled': [[one, scaler('upscale')], [scaler('upscale')], at(1.5), {size: at(1.5)}],
+    'downscaled': [[one, scaler('downscale')], [scaler('downscale')], at(0.75), {size: at(0.75)}],
+    'doubled, then downscaled': [[one, two, scaler('downscale')], [two, scaler('downscale')], at(1.5), {size: at(1.5)}],
+  };
+  const out = {};
+  let sum = 0, spread = 0, count = 0;
+  for (const [name, [stages, compared, shown, view]] of Object.entries(cases)) {
+    const plain = await draw(compared, shown, view), processed = await draw(stages, shown, view);
+    let largest = 0, apart = 0;
+    for (let i = 0; i < plain.length; i++) {
+      if (i % 4 === 3) continue;
+      const d = Math.abs(processed[i] - plain[i]);
+      largest = Math.max(largest, d);
+      apart += d > 0.5 / 255;
+    }
+    out[name] = {largest, apart};
+    if (name === 'its size') {
+      for (let i = 0; i < plain.length; i += 4) {
+        sum += plain[i] + plain[i + 1] + plain[i + 2];
+        spread += Math.abs(plain[i] - plain[i + 2]);
+        count++;
+      }
+    }
+  }
+  return {cases: out, mean: sum / count / 3, colour: spread / count, size: [w, h]};
+})()"""
+
+
+@pytest.mark.parametrize('codec', ['h264', 'vp9'])
+def test_a_stage_that_changes_nothing_leaves_the_picture_as_shown(browser, clips, codec):
+    """A plane stage that leaves its planes as they are gives the picture the video shows without one: at its size;
+    after a doubling stage whose luma is the picture's own enlarged, at twice its size; shown larger, and smaller and
+    cropped, by the browser's sampling; as the picture a scaler is handed, with no stage, with one, and doubled; and
+    enlarged by Upscale or reduced by Downscale, also after the doubling, against the same scaler without the stage.
+    On a colourful clip in H.264 (the browser hands the page its picture converted) and in VP9 (its decoded planes,
+    where the hardware decodes it), equal within the processed picture's half-float storage on every pixel."""
+    folder = clips[0]
+    source = folder / 'colour.y4m'
+    if not source.exists():
+        luma = [[16 + round(c * 219 / 255) for c in row] for row in gf.scene(W, H, 255)]
+        gf.write_frames(source, [(luma, *gf.colour_planes(W, H, 8))] * 30)
+    name = f'colour-{codec}' + ('.mp4' if codec == 'h264' else '.webm')
+    if codec == 'h264':
+        hb.encode(source, folder / name, '-crf', '12', '-preset', 'veryfast', '-r', '30')
+    else:
+        subprocess.run([hb.ffmpeg(), '-hide_banner', '-loglevel', 'error', '-y', '-i', str(source), '-c:v',
+                        'libvpx-vp9', '-crf', '12', '-b:v', '0', '-pix_fmt', 'yuv420p', '-color_range', 'tv',
+                        '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-r', '30',
+                        str(folder / name)], check=True, stdin=subprocess.DEVNULL, capture_output=True,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=300)
+    with open_page(browser, {'on': False}, src=f'/media/{name}') as page:
+        page.evaluate("Promise.all(['upscale', 'downscale'].map(s => loadFile(LuxAcrisSites.STAGE_FILES[s])))")
+        r = page.evaluate(SAME_PICTURE, timeout=180)
+    assert r['size'] == [W, H] and 0.2 < r['mean'] < 0.8 and r['colour'] > 0.05, r
+    assert len(r['cases']) == 10
+    for case, found in r['cases'].items():
+        assert found['largest'] <= 2 ** -11 and found['apart'] == 0, (case, found)
+
+
 def test_sharpen_runs_on_this_gpu_on_the_picture_as_shown(browser):
     """Sharpen, after Deband and the levels, runs on the real GPU on the picture as shown, timed by
     the gate first at the screen's size; alone, it shows the video's own picture sharpened: no

@@ -4208,6 +4208,70 @@ test('Sharpen is chosen per site, off in older sites with no choice, and runs la
   assert.deepEqual([...page.LuxAcrisSharpen.strengths], ['low', 'medium', 'high']);
 });
 
+test('Denoise is chosen per site, off unless chosen, first of the plane stages, with the levels its script runs', () => {
+  const L = processingLogic();
+  const o = 'https://video.example';
+  assert.equal(L.DEFAULTS.denoise, 'off');
+  assert.equal(L.settings({[o]: {on: true}}, o).denoise, 'off');
+  assert.equal(L.settings({[o]: {on: true, denoise: 'medium-temporal'}}, o).denoise, 'off');
+  assert.equal(L.settings({[o]: {on: true, denoise: 'strong'}}, o).denoise, 'strong');
+  assert.deepEqual([...L.wanted({...L.DEFAULTS, deband: 'quality', restore: 'detail', denoise: 'medium'})],
+    ['denoise', 'restore', 'deband']);
+  assert.deepEqual({...L.CHOICES.denoise}, {off: 'Off', medium: 'Denoise · keeps grain', strong: 'Denoise · removes grain'});
+  const page = vm.createContext({});
+  vm.runInContext(read('processing/denoise.js'), page);
+  assert.deepEqual([...page.LuxAcrisDenoise.presets], ['medium', 'strong']);
+  assert.equal(page.LuxAcrisDenoise.available(null, {width: 16, height: 16}), null);
+  assert.equal(page.LuxAcrisDenoise.available(null, {width: 15, height: 360}), 'too-small');
+  assert.equal(page.LuxAcrisDenoise.available(null, {width: 640, height: 15}), 'too-small');
+  assert.equal(L.verdictText({state: 'off', reason: 'too-small'}), 'Off · picture too small');
+});
+
+test('Denoise runs each plane on the grid and scales the player uses for its size and bit depth', async () => {
+  const page = vm.createContext({GPUShaderStage: {COMPUTE: 4}, GPUBufferUsage: {STORAGE: 128, UNIFORM: 64, COPY_DST: 8}});
+  vm.runInContext(read('processing/denoise.js'), page);
+  let log = [];
+  const destroyed = [];
+  const device = {
+    createBindGroupLayout: d => d, createPipelineLayout: d => d, createShaderModule: d => d,
+    createComputePipelineAsync: async d => ({code: d.compute.module.code}),
+    createBuffer: d => ({...d, destroy() { destroyed.push(d.size); }}),
+    createBindGroup: d => d,
+    queue: {writeBuffer: (b, o, data) => log.push(['uniform', [...new Int32Array(data, 0, 3)],
+      [...new Float32Array(data, 12, 4)]])},
+  };
+  const planes = (w, h) => [{index: 0, width: w, height: h, components: 1},
+    {index: 1, width: Math.ceil(w / 2), height: Math.ceil(h / 2), components: 2}];
+  async function run(w, h, preset, bits) {
+    log = [];
+    const stage = await page.LuxAcrisDenoise.create(device, planes(w, h), preset, bits);
+    let pipe = null;
+    stage.encode({setBindGroup() {}, setPipeline: p => { pipe = p; },
+      dispatchWorkgroups: (...a) => log.push(['dispatch', a, /const T = (\d+);/.exec(pipe.code)?.[1] ?? '', pipe.code.includes('W5')])},
+    [{label: 'y0'}, {label: 'c0'}], [{label: 'y1'}, {label: 'c1'}]);
+    stage.destroy();
+    return log;
+  }
+  // The grids and values the player's generator gives these planes (luxacris/denoise.py, generate: its luma and
+  // chroma passes at this size and depth): 2560x1440 at 10 bits, and 641x361 at 8 bits, which no grid divides.
+  assert.deepEqual(await run(2560, 1440, 'strong', 10), [
+    ['uniform', [2560, 1440, 16], [1024, Math.fround(1.00520833), 255.75, 4]],
+    ['uniform', [1280, 720, 8], [1024, Math.fround(1.00520833), 255.75, 4]],
+    ['dispatch', [1, 1], '', false], ['dispatch', [160, 90], '', false], ['dispatch', [160, 90], '', false],
+    ['dispatch', [80, 45], '32', true],
+    ['dispatch', [1, 1], '', false], ['dispatch', [160, 90], '', false], ['dispatch', [160, 90], '', false],
+    ['dispatch', [80, 45], '16', true]]);
+  assert.equal(destroyed.length, 8);
+  assert.deepEqual(await run(641, 361, 'medium', 8), [
+    ['uniform', [641, 361, 8], [4096, Math.fround(1.08333333), 255, 1]],
+    ['uniform', [321, 181, 8], [4096, Math.fround(1.08333333), 255, 1]],
+    ['dispatch', [1, 1], '', false], ['dispatch', [80, 45], '', false], ['dispatch', [80, 45], '', false],
+    ['dispatch', [21, 12], '32', false],
+    ['dispatch', [1, 1], '', false], ['dispatch', [40, 22], '', false], ['dispatch', [40, 22], '', false],
+    ['dispatch', [21, 12], '16', false]]);
+  await assert.rejects(page.LuxAcrisDenoise.create(device, planes(640, 360), 'medium-temporal', 8), {reason: 'unsupported'});
+});
+
 test('processing follows object-fit and object-position, letterboxing included', () => {
   const L = processingLogic();
   const box = {x: 10, y: 20, width: 640, height: 480};
@@ -4331,7 +4395,7 @@ test('stored gate timings: failures and too-slow timings are timed again after a
 // `runtime`: an extension runtime (the content script then loads stage scripts through it).
 function processingPage({origin = 'https://video.example', site = {on: true, deband: 'quality'}, gpu = true, frameError = null, transfer = 'bt709',
   space = null,
-  mediaKeys = null, cost = {deband: 3, levels: 0.5, restore: 6, double: 9, sharpen: 2}, square = true, gates = {},
+  mediaKeys = null, cost = {deband: 3, levels: 0.5, restore: 6, double: 9, sharpen: 2, denoise: 4}, square = true, gates = {},
   size = [1920, 1080], rect = [640, 360], double = false, oom = [], slowTime = 0, slowCreate = 0, runtime = null,
   stages = ['deband', 'restore'], canvasFormats = null, screen = null, textureMost = 8192, slowAbove = null} = {}) {
   const dom = new JSDOM('<html><body><div id="box" style="position:relative"><video></video></div></body></html>',
@@ -4437,6 +4501,10 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
     return {encode() {}, destroy() {}};
   };
   if (stages.includes('deband')) w.LuxAcrisDeband = {create: make};
+  if (stages.includes('denoise')) {
+    w.eval(read('processing/denoise.js'));
+    w.LuxAcrisDenoise.create = make;
+  }
   if (stages.includes('restore')) w.LuxAcrisRestore = {create: make, available: () => null};
   if (stages.includes('upscale')) w.LuxAcrisUpscale = {create: make};
   if (stages.includes('downscale')) w.LuxAcrisDownscale = {create: make, minimum: 0.1429};
@@ -4834,6 +4902,63 @@ test('the browser Restore runs up to 1080p, and a failed translation keeps it of
     assert.equal(r.video.stages.restore, 'Off · not available in the browser in this version');
     assert.equal(r.video.stages.deband, 'On');
     assert.deepEqual([...r.video.running], ['deband']);
+  } finally { p.dom.window.close(); }
+});
+
+test('Denoise is timed and runs first of the plane stages, and says why it is off below 16x16', async () => {
+  let p = processingPage({site: {on: true, restore: 'detail', denoise: 'strong'}, stages: ['denoise', 'restore']});
+  try {
+    await flush();
+    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['denoise', 'denoise+restore']);
+    assert.ok(Object.keys(p.local.gates).some(k => k.endsWith('|1920x1080|denoise:strong+restore:detail')));
+    const r = p.report();
+    assert.equal(r.video.stages.denoise, 'On');
+    assert.deepEqual([...r.video.running], ['denoise', 'restore']);
+  } finally { p.dom.window.close(); }
+  p = processingPage({site: {on: true, restore: 'detail', denoise: 'strong'}, stages: ['denoise', 'restore'], size: [8, 360]});
+  try {
+    await flush();
+    const r = p.report();
+    assert.equal(r.video.stages.denoise, 'Off · picture too small');
+    assert.deepEqual([...r.video.running], ['restore']);
+  } finally { p.dom.window.close(); }
+});
+
+test('a stage the GPU cannot make is off with the GPU\'s reason, and kept as the GPU\'s failure', async () => {
+  const p = processingPage({site: {on: true, restore: 'detail', denoise: 'strong'}, stages: ['denoise', 'restore']});
+  // As the browser rejects a pipeline it cannot make (more workgroup memory than the device allows): a
+  // GPUPipelineError, a DOMException with a reason of its own.
+  p.w.LuxAcrisDenoise.create = async () => {
+    throw Object.assign(new p.w.DOMException('The total use of workgroup storage is larger than the maximum allowed.',
+      'GPUPipelineError'), {reason: 'validation'});
+  };
+  try {
+    await flush();
+    const r = p.report();
+    assert.equal(r.video.stages.denoise, 'Off · the GPU could not run it');
+    assert.deepEqual([...r.video.running], ['restore']);
+    const stored = Object.entries(p.local.gates).filter(([k]) => k.endsWith('|denoise:strong')).map(([, e]) => e.fail);
+    assert.deepEqual(stored, ['gpu-error']);
+  } finally { p.dom.window.close(); }
+});
+
+test('Denoise gets the planes of an odd picture, and is made again for a new size on the same video', async () => {
+  const p = processingPage({site: {on: true, denoise: 'medium'}, stages: ['denoise'], size: [641, 361]});
+  const made = [];
+  p.w.LuxAcrisDenoise.create = async (device, planes) => {
+    made.push(planes.map(q => `${q.width}x${q.height}`).join(' '));
+    return {encode() {}, destroy() {}};
+  };
+  try {
+    await flush();
+    for (let i = 0; i < 3; i++) await p.frame(i / 25);
+    p.setSize([1280, 720]);
+    await p.frame(3 / 25);
+    await flush();
+    assert.deepEqual(made.filter((m, i) => made.indexOf(m) === i), ['641x361 321x181', '1280x720 640x360']);
+    assert.ok(Object.keys(p.local.gates).some(k => k.endsWith('|1280x720|denoise:medium')));
+    assert.deepEqual([...p.report().video.running], ['denoise']);
+    assert.equal(p.report().video.width, 1280);
   } finally { p.dom.window.close(); }
 });
 
@@ -6080,6 +6205,12 @@ test('the popup asks for the site permission in the click, then starts processin
     assert.deepEqual([...p.$('sharpen').options].map(o => [o.value, o.textContent]),
       [['auto', 'Auto · Medium'], ['off', 'Off'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]);
     assert.equal(p.$('sharpen').labels[0].textContent, 'Sharpening');
+    assert.equal(p.$('denoise').labels[0].textContent, 'Noise reduction');
+    // The rows in the players' order: Noise reduction first.
+    assert.deepEqual([...p.dom.window.document.querySelectorAll('.stage select')].map(s => s.id),
+      ['denoise', 'restore', 'deband', 'double', 'sharpen']);
+    assert.deepEqual([...p.$('denoise').options].map(o => [o.value, o.textContent]),
+      [['off', 'Off'], ['medium', 'Denoise · keeps grain'], ['strong', 'Denoise · removes grain']]);
     const before = p.log.length;
     p.$('power').click();
     assert.equal(p.log[before]?.[0], 'request', 'requested inside the gesture');

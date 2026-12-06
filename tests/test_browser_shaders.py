@@ -12,6 +12,8 @@ import re
 import struct
 import tokenize
 
+import pytest
+
 from luxacris import browser_shaders, plugin_shaders, web_glsl
 from luxacris.shader_write import SPDX_TAG
 
@@ -31,7 +33,7 @@ def test_each_plugin_is_found_through_the_registry():
 
 
 def test_the_gpl_only_browser_stages_carry_their_licence_and_no_other_comment():
-    for stage in ('deband', 'upscale', 'downscale'):
+    for stage in ('denoise', 'deband', 'upscale', 'downscale'):
         text = browser_shaders.path(stage).read_text(encoding='utf-8')
         lines = text.splitlines()
         assert lines[0] == GPL
@@ -99,11 +101,149 @@ def test_restore_is_apache_and_imports_no_gpl_code():
     assert _imports('web_glsl') <= {'re'}
 
 
-def test_the_deband_module_imports_nothing_but_json():
-    tree = ast.parse((ROOT / 'luxacris' / 'web_deband.py').read_text(encoding='utf-8'))
-    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-    imported |= {n.module or '.' for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert imported <= {'json'}
+@pytest.mark.parametrize('module', ['web_deband', 'web_denoise'])
+def test_the_closed_plane_stage_modules_import_nothing_but_json(module):
+    assert _imports(module) <= {'json'}
+
+
+def test_denoise_pins_the_page_and_player_shader_texts():
+    """A change to the player's Denoise passes or to the page's script fails this test until the two are compared
+    again on the same frames (docs/dev/browser-processing.md, Limits): both levels at 8 bits and 640x360, at an odd
+    size, and at 10 bits and 3840x2160, where the player's text takes other values for the size."""
+    gen = plugin_shaders.module('denoise')
+    page = browser_shaders.script('denoise')
+    found = []
+    for w, h, bits in ((640, 360, 8), (641, 361, 8), (3840, 2160, 10)):
+        for strength in ('medium', 'strong'):
+            player = gen.generate(w, h, bits, (2, 2), strength)
+            found.append(hashlib.sha256((player[player.index('//!'):] + page).encode()).hexdigest()[:16])
+    assert found == ['41470e7355687825', 'cd5fbe1022eaa2bf', 'eefb02847d017646', 'e4a2c8573179364c',
+                     'bfd82ba11c8e7dcd', 'a15b361998a21647'], \
+        'Compare Denoise with the player again'
+
+
+def _player_passes(gen, level, bits=8, size=(640, 360)):
+    """{(plane, pass): text} of the player's passes for a picture of `size`."""
+    text = gen.generate(*size, bits, (2, 2), level)
+    return {tuple(re.search(r'//!DESC luxacris denoise (\w) (\d+)', p).groups()): p
+            for p in re.split(r'(?=//!HOOK )', text)[1:]}
+
+
+def _page_passes(script):
+    """{(plane, pass, level or None): text} of the page's modules."""
+    out = {}
+    for plane in ('Y', 'C'):
+        found = re.search(plane + r': \[`([^`]*)`, `([^`]*)`, `([^`]*)`, \{medium: `([^`]*)`, strong: `([^`]*)`\}\]',
+                          script).groups()
+        out.update({(plane, '1', None): found[0], (plane, '2', None): found[1], (plane, '3', None): found[2],
+                    (plane, '4', 'medium'): found[3], (plane, '4', 'strong'): found[4]})
+    return out
+
+
+# A float literal with the sign or the operator that adds or takes it away just before it.
+_FLOAT = re.compile(r'(?:([-+]) ?)?(?<![\w.])(\d+\.\d*(?:e[+-]?\d+)?|\d+e[+-]?\d+)(?![\w.])')
+
+
+def _ternary(text):
+    """WGSL's select(f, t, c) written as GLSL writes the choice, (c ? t : f), so that the values read in one order."""
+    out, i = [], 0
+    while (j := text.find('select(', i)) >= 0:
+        depth, args, start, k = 0, [], j + 7, j + 7
+        while len(args) < 3:
+            ch = text[k]
+            if ch == ',' and not depth or ch == ')' and not depth:
+                args.append(text[start:k])
+                start = k + 1
+            else:
+                depth += (ch == '(') - (ch == ')')
+            k += 1
+        f, t, c = (_ternary(a.strip()) for a in args)
+        out.append(f'{text[i:j]}({c} ? {t} : {f})')
+        i = k
+    return ''.join(out) + text[i:]
+
+
+def _values(text, given=None):
+    """The signed float literals of shader text in the order they appear, with `given` {name: value} written in for
+    the names first; its //! and #define lines, its writes of the hook's own output and the functions it defines but
+    never calls left out."""
+    for name, value in (given or {}).items():
+        text = re.sub(r'\b' + re.escape(name) + r'\b', repr(value), text)
+    text = _ternary(text)
+    for name in [n for n in set(re.findall(r'^\w+ (\w+)\(', text, re.M)) - {'hook'} if text.count(n + '(') == 1]:
+        text = re.sub(r'^\w+ ' + name + r'\([^\n]*\}$|^\w+ ' + name + r'\(.*?^\}$', '', text, count=1, flags=re.M | re.S)
+    lines = [line for line in text.splitlines() if not line.startswith(('//!', '#define')) and 'out_image' not in line]
+    return [float(sign + m) for line in lines for sign, m in _FLOAT.findall(line)]
+
+
+def _g2(text):
+    """The value g2 holds, as two integers, in the player's form or the page's."""
+    player = re.search(r'bool g2\(uint k\) \{ return k < 32u \? (.*) : (.*); \}', text)
+    if player:
+        return [sum(1 << int(n) for n in re.findall(r'1u << (\d+)', h)) for h in player.groups()]
+    return [int(h, 16) for h in re.search(r'fn g2\(k: u32\) -> bool \{\s*if \(k < 32u\) \{ return \(\((0x[0-9a-f]+)u >> k\)'
+                                          r'.*?return \(\((0x[0-9a-f]+)u >>', text, re.S).groups()]
+
+
+def test_each_plane_and_level_of_the_page_carries_the_players_values():
+    """What the pin holds whole, held part by part, so that a change compared and pinned again cannot leave one
+    plane, level or depth behind: for each plane, level and depth, each pass of the page carries the values of the
+    player's corresponding pass, signed and in the same order, the page's per-picture values written in as the page
+    gives them at that depth and size; and the page's passes follow the player's part by part."""
+    gen = plugin_shaders.module('denoise')
+    script = browser_shaders.script('denoise')
+    page = _page_passes(script)
+    shared = re.search(r'const D = `([^`]*)`', script).group(1)
+    scale, term = (json.loads(t) for t in re.search(r'const K = (\{[^}]*\}), L = (\{[^}]*\});', script).groups())
+    f1 = float(re.search(r'F1 = ([\d.]+)', script).group(1))
+    for bits in (8, 10, 12):
+        for size in ((640, 360), (641, 361)):              # small enough for the page's f to be F1
+            for level in ('medium', 'strong'):
+                player = _player_passes(gen, level, bits, size)
+                for (plane, n), theirs in player.items():
+                    ours = page[plane, n, level if n == '4' else None].replace('@BD@', shared)
+                    given = {'u.f': f1, 'u.l': term[str(bits)]}
+                    assert _values(theirs) == _values(ours, given), (bits, size, level, plane, n)
+                    assert float(re.search(r'#define S8 (\S+)', theirs).group(1)) == scale[str(bits)]
+                assert _g2(player['Y', '2']) == _g2(page['Y', '2', None]) and _g2(player['C', '2']) == _g2(page['C', '2', None])
+    num = r'(-?\d[\d.e+-]*)'
+    for level in ('medium', 'strong'):
+        player = _player_passes(gen, level)
+        for plane in ('Y', 'C'):
+            ours, theirs = page[plane, '4', level], player[plane, '4']
+            assert re.findall(r'\(u9 \+ ' + num + r' \* \(v - u9\)\) / u\.k', ours) == \
+                re.findall(r'\(u9 \+ ' + num + r' \* \(v - u9\)\) / S8', theirs), (plane, level)
+            assert re.findall(r'0\.0\)\), ' + num + r'\), 0\.0, i % 64u == 0u\)', ours) == \
+                re.findall(r'0\.0\)\), ' + num + r'\)\);', theirs), (plane, level)
+            assert 'w0[i] * w0[i] - u.l, 0.0)' in ours and 'l1(p, 0, f9(0, k, lp));' in ours, (plane, level)
+            assert re.search(r'let q = abs\(q0\);\s*return max\(min\(q, 2 \* \(u\.z - 1\) - q\), vec2i\(0\)\);', ours)
+            assert re.search(r'q = abs\(q\);\s*return max\(min\(q, 2 \* \(Z0 - 1\) - q\), ivec2\(0\)\);', theirs)
+            for n in ('2', '3'):
+                assert re.findall(r'\|\| \(m > ' + num + ' && m < ' + num + r'\)', page[plane, n, None]) == \
+                    re.findall(r'\|\| \(m > ' + num + ' && m < ' + num + r'\)', player[plane, n])[:1], (plane, n)
+            assert re.findall(r'let y7 = ' + num + r' \* f32\(n7\)', page[plane, '3', None]) == \
+                re.findall(r'float y7 = ' + num + r' \* float\(n7\)', player[plane, '3']), plane
+    stores = re.findall(r'#define F16\(v\) uintBitsToFloat\(\(floatBitsToUint\(v\) \+ (\w+)\) & (\w+)\)',
+                        gen.generate(640, 360, 8, (2, 2), 'medium'))
+    assert set(stores) == set(re.findall(r'bitcast<f32>\(\(bitcast<u32>\(v\) \+ (\w+)\) & (\w+)\) \* u\.k \* u\.m',
+                                          script)) and len(set(stores)) == 1
+    depths = json.loads(re.search(r'const K = \{[^}]*\}, L = (\{[^}]*\});', script).group(1))
+    for bits in (8, 10, 12):
+        term = re.search(r'w0\[i\] \* w0\[i\] - ' + num + r', 0\.0\)', _player_passes(gen, 'medium', bits)['Y', '4'])
+        assert depths[str(bits)] == float(term.group(1)), bits
+
+
+def test_the_page_offers_the_players_noise_reduction_levels():
+    """The popup's Noise reduction row offers the players' two levels with their labels (config.DENOISERS), each a
+    pass of the page's script on both planes; Temporal is not offered (the page has only the frame shown)."""
+    from luxacris import config
+    logic = (ROOT / 'edge-extension' / 'processing' / 'logic.js').read_text(encoding='utf-8')
+    levels = ', '.join(f"{strength}: '{label}'" for label, strength in config.DENOISERS.items())
+    assert f"denoise: {{off: 'Off', {levels}}}," in logic
+    script = browser_shaders.path('denoise').read_text(encoding='utf-8')
+    for plane in ('Y', 'C'):
+        found = re.search(plane + r': \[`[^`]*`, `[^`]*`, `[^`]*`, \{(\w+): `[^`]*`, (\w+): `[^`]*`\}\]', script)
+        assert list(found.groups()) == list(config.DENOISERS.values()), plane
 
 
 def _presets(plugin):
@@ -469,13 +609,25 @@ _GENERATOR_WORDS = set('''
     name names out preset preset_params presets range replace resolve script shader sizes str sub
     wgsl
 '''.split())
+# Denoise's own words besides the short tokens: WGSL, JavaScript and Python names, its interface (its reason and
+# levels) and the player generator's names its generator reads.
+_DENOISE_SCRIPT_WORDS = _SCRIPT_WORDS | set('''
+    atomic atomicAdd atomicLoad atomicStore bitcast bool round Error assign flatMap null replace throw while
+    LuxAcrisDenoise available gpu video reason unsupported too small medium strong
+'''.split())
+_DENOISE_GENERATOR_WORDS = _GENERATOR_WORDS | set('''
+    ValueError bool code_scale dict enumerate get hex isinstance items list max next sum supported video_format zip
+'''.split())
 
 
-def test_deband_names_are_neutral_tokens():
-    text = browser_shaders.path('deband').read_text(encoding='utf-8')
+@pytest.mark.parametrize('stage, script_words, generator_words, documented', [
+    ('deband', _SCRIPT_WORDS, _GENERATOR_WORDS, {'<module>', 'presets', 'script'}),
+    ('denoise', _DENOISE_SCRIPT_WORDS, _DENOISE_GENERATOR_WORDS, {'<module>', 'script'})])
+def test_closed_stage_names_are_neutral_tokens(stage, script_words, generator_words, documented):
+    text = browser_shaders.path(stage).read_text(encoding='utf-8')
     names = set(re.findall(r'\b[A-Za-z_][A-Za-z0-9_]*\b', text))
-    assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in _SCRIPT_WORDS) == []
-    source = (ROOT / 'luxacris' / 'web_deband.py').read_text(encoding='utf-8')
+    assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in script_words) == []
+    source = (ROOT / 'luxacris' / f'web_{stage}.py').read_text(encoding='utf-8')
     tree = ast.parse(source)
     names = set()
     for node in ast.walk(tree):
@@ -489,13 +641,13 @@ def test_deband_names_are_neutral_tokens():
             names.add(node.attr)
         elif isinstance(node, ast.keyword) and node.arg:
             names.add(node.arg)
-    assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in _GENERATOR_WORDS) == []
-    # The generator's comments are its licence and lint markers; only the module and its two entry
-    # points carry a docstring.
+    assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in generator_words) == []
+    # The generator's comments are its licence and lint markers; only the module and its entry points
+    # carry a docstring.
     comments = [t.string for t in tokenize.generate_tokens(io.StringIO(source).readline)
                 if t.type == tokenize.COMMENT]
     assert comments[:2] == ['# ' + GPL[3:], '# Copyright 2026 The Lux Acris authors']
     assert set(comments[2:]) <= {'# noqa: E731'}
-    documented = {getattr(n, 'name', '<module>') for n in ast.walk(tree)
-                  if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(n)}
-    assert documented == {'<module>', 'presets', 'script'}
+    found = {getattr(n, 'name', '<module>') for n in ast.walk(tree)
+             if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(n)}
+    assert found == documented

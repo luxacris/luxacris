@@ -1122,12 +1122,24 @@ itself. Open the extension's popup on a page with a video and turn on
 **Picture processing**. The browser asks once for access to that site; the
 switch stays on for the site until you turn it off or remove the access.
 On a newly enabled site, **Artifact removal**, **Debanding** and **Sharpening**
-start on **Auto**, and **Rescale** starts on **On**. The rows show **Auto · Restore detail**,
+start on **Auto**, **Rescale** starts on **On** and **Noise reduction** starts off, as in the
+players. The rows show **Auto · Restore detail**,
 **Auto · Deband compressed** and **Auto · Medium**. Sites already on keep all
 their choices, including stages left off.
 
 You can change each setting for the site.
 
+- **Noise reduction**: Denoise, with the players' two levels, **Denoise · keeps grain** and
+  **Denoise · removes grain**. How much colour noise it takes out depends on how the browser
+  hands the video to the page. In tests with Chrome and Edge on one PC, H.264 video always came
+  with its colour already smoothed by the browser, and Denoise took out much less colour noise
+  than the players. VP9 and AV1 video came as decoded when the graphics card decoded it, and on
+  the VP9 test videos Denoise took out as much as the players; when the browser decoded VP9 or
+  AV1 itself, its colour came smoothed too. The site's player may name the format in its
+  statistics (H.264 as avc1, VP9 as vp09, AV1 as av01), and the browser's page `chrome://gpu`
+  (`edge://gpu` in Edge) lists under Video Acceleration Information the formats the graphics card
+  decodes. Temporal does not run on other sites: it reads the next frame, and the page has only
+  the frame on screen. Choose it in the desktop player or for YouTube.
 - **Artifact removal**: Restore, for videos up to 1080p.
 - **Debanding**: Deband, the same as in the desktop player.
 - **Rescale** uses Upscale when the picture grows and Downscale when it shrinks. Above 1.6× on both axes,

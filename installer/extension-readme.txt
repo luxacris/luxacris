@@ -28,12 +28,15 @@ Licences: the extension's scripts and its page say theirs in their first
 lines, and the extension folder holds the texts (its LICENSES folder and
 NOTICE). Most files are under the GNU GPL version 3 or later
 (extension/LICENSES/GPL-3.0-or-later.txt), manifest.json among them;
-processing/deband.js, processing/upscale.js and processing/downscale.js under version 3 only
+processing/denoise.js, processing/deband.js, processing/upscale.js and
+processing/downscale.js under version 3 only
 (extension/LICENSES/GPL-3.0-only.txt); processing/restore.js,
 processing/double.js and processing/sharpen.js under the Apache License,
 Version 2.0 (extension/LICENSES/Apache-2.0.txt, extension/NOTICE).
-processing/deband.js is generated; its source is luxacris/web_deband.py
-with the player's Deband generator (luxacris/pmp_deband/) in the Lux Acris
+processing/deband.js and processing/denoise.js are generated; their sources
+are luxacris/web_deband.py with the player's Deband generator
+(luxacris/pmp_deband/) and luxacris/web_denoise.py with the player's Denoise
+generator (luxacris/denoise.py), in the Lux Acris
 source code: LuxAcris-Source-$version.zip in the same release, at
 https://github.com/luxacris/luxacris/releases/tag/v$version. The icons are Material
 Design Icons (extension/icons/LICENSE.txt), and the app icons are the

@@ -65,6 +65,7 @@
   }
 
   function stageFactory(name) {
+    if (name === 'denoise') return globalThis.LuxAcrisDenoise;
     if (name === 'deband') return globalThis.LuxAcrisDeband;
     if (name === 'restore') return globalThis.LuxAcrisRestore;
     if (name === 'double') return globalThis.LuxAcrisDouble;

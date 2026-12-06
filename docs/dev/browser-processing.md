@@ -96,8 +96,9 @@ a message from the extension itself and a frame whose site is on and granted. A 
 could not be loaded; reload the page to try again".
 
 Whenever a site is turned on, `LuxAcrisSites.enable` checks its saved switch. If the site was off,
-it starts with Restore, Deband and Sharpen on Auto, and Rescale on. A site already on keeps its
-settings. A record containing only `{on: true}` keeps all stages off. Turning the site off forgets it.
+it starts with Restore, Deband and Sharpen on Auto, and Rescale on; Noise reduction starts off, as in the
+players. A site already on keeps its settings. A record containing only `{on: true}` keeps all stages off.
+Turning the site off forgets it.
 
 The popup shows the stored mode. The page cannot read the codec or bitrate, so Restore uses the
 typical stream preset (`rca.auto.TYPICAL_STREAM_PRESET`). Deband treats the video as a stream with
@@ -110,6 +111,7 @@ Settings per site (`processing/logic.js` `settings`, clamped there):
 
 | Row | Choices |
 |---|---|
+| Noise reduction | Off, `Denoise · keeps grain`, `Denoise · removes grain` (the players' levels, `config.DENOISERS`) |
 | Artifact removal | `Auto · Restore detail`, Off, `Restore · compressed video`, `Restore · detail-preserving` |
 | Debanding | `Auto · Deband compressed`, Off, `Deband · compressed video`, `Deband · detail-preserving` |
 | Rescale | On, Off |
@@ -210,13 +212,16 @@ With a plane stage chosen:
    size and Cb/Cr at half size (a 2×2 mean), in code units (8-bit limited range codes, scaled by
    2^(bits − 8) for deeper video), with the matrix and range the frame reports
    (`logic.colours`).
-2. **Plane stages**, in the player's order (`config.PIPELINE`): Restore, Deband, Double.
-3. **Pack**: the planes' change (final minus unpacked, chroma upsampled bilinearly) is added
-   back to the browser's own RGB picture, so the browser's chroma upsampling and conversion
-   stay as they were where nothing changed. After Double the picture is first enlarged 2×
-   (bilinear) and the doubled luma replaces that enlargement's luma.
-4. **Rescale** enlarges or shrinks the packed picture, or the decoded frame when no plane stage ran,
-   to the size of the whole fitted video in device pixels. Cropping to the visible part follows scaling.
+2. **Plane stages**, in the player's order (`config.PIPELINE`): Denoise, Restore, Deband, Double.
+3. **Pack**: the planes' change in RGB (final minus unpacked, chroma upsampled bilinearly) at each
+   pixel of the chain's picture; after Double the change of the doubled luma against the same
+   enlargement of the unpacked luma, on a grid of twice the size. The browser's own picture has one
+   reading for every step: the frame sampled bilinearly where it is shown, its chroma upsampling and
+   conversion the browser's. Present adds the change to it there, so a stage that changes nothing
+   leaves the picture as the browser shows it at any size and crop.
+4. **Rescale** enlarges or shrinks, to the size of the whole fitted video in device pixels, a picture
+   the chain makes first: the browser's picture at each pixel of the chain's grid, read as above, plus
+   the change. Cropping to the visible part follows scaling.
 5. **Present**: the visible crop uses whole texels when the scaler raster matches the fitted device grid. Other frames use bilinear sampling. This pass
    applies the levels (brightness, contrast, saturation, range expansion) in Y′CbCr.
 6. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
@@ -236,6 +241,7 @@ Each plugin's browser script is generated from the player's own generator, found
 
 | Script | Generator | Licence | What runs |
 |---|---|---|---|
+| `processing/denoise.js` | `luxacris/web_denoise.py` | GPL-3.0-only | Denoise, both levels without Temporal, 8/10/12-bit; from 16×16 (else Off · picture too small) |
 | `processing/deband.js` | `luxacris/web_deband.py` | GPL-3.0-only | Deband, both presets, 8/10/12-bit |
 | `processing/restore.js` | `luxacris/web_restore.py` | Apache-2.0 | Restore, plain path, luma and chroma, translated pass by pass from the player's GLSL; up to 1920×1088 (else Off · above 1080p in the browser) |
 | `processing/double.js` | `luxacris/web_double.py` | Apache-2.0 | Double, the clean model's plain path, translated pass by pass from the player's GLSL |
@@ -301,10 +307,18 @@ size. A failure there says "review the browser glue": the prelude and `GLUE` in
 `python -m luxacris.browser_shaders` rewrites them (`--check` reports stale ones);
 `tests/test_browser_shaders.py` fails when a checked-in script differs from its generator or
 its header is not its licence, so a change to the player's Restore or Double GLSL, weights or
-strengths fails it until the scripts are generated again. The Deband script carries no comments beyond its header, and its
-names, in the script and in its generator, are short neutral tokens: the test fails on any
+strengths fails it until the scripts are generated again. The Deband and Denoise scripts carry no comments beyond their
+headers, and their names, in the scripts and in their generators, are short neutral tokens: the test fails on any
 other name not on its list of WebGPU, JavaScript and Python words. Matrix
 cores are not available to WebGPU, so Restore and Double run their plain paths.
+
+**Denoise** runs both levels as the player's passes do, without Temporal, at the source size, on the planes the
+page unpacks. Temporal does not run in the page: it reads the next frame, and the page has only the frame being
+presented (the user guide says so). The constants and the levels come from the player's generator; a change to
+the player's passes or to the page's script fails `tests/test_browser_shaders.py` (its pin of both texts) until
+the two are compared again on the same frames (Limits). Denoise needs more workgroup memory than WebGPU's
+default, so the device also asks for the adapter's `maxComputeWorkgroupStorageSize`; on an adapter with less,
+Denoise is Off · the GPU could not run it.
 
 With **Rescale** on, the popup names the chain running on the video. Upscale enlarges through
 1.6× inclusive. Above that on both axes, Double runs first where its timing fits. Downscale
@@ -333,7 +347,8 @@ the transform reason. A collapsed box reports “Off · the picture has no visib
 
 Before a stage runs, the content script times the chain on a synthetic frame at the video's
 size (`LuxAcrisChain.time`: 4 warm-up frames, then the median of 24, by timestamp queries
-when the device has them, else submit-to-done wall time). The gate times each stage with the earlier stages that fit. Rescale times the complete
+when the device has them, else submit-to-done wall time). The gate times each stage with the earlier stages that fit,
+in chain order: Denoise, first, is timed alone and kept first, as Fit to this GPU keeps it in the players. Rescale times the complete
 Double chain before trying Upscale from the source. The key records the adapter, browser version,
 source dimensions, stages and presets. Double, Sharpen and either scaler include the visible
 target dimensions. Scalers also include the whole fitted dimensions. Chains containing Downscale
@@ -363,7 +378,8 @@ again from scratch after a change of playback rate.
 - `node --test tests/extension.test.cjs`: the decisions (settings, fit, colours, the gate),
   the content script over fake WebGPU (each guard case, the gate and its re-timing, error
   scopes and GPU errors, one build at a time, Double's enlargement rule, the measured sizes of Sharpen and Rescale, the controls, subtitles, transform and
-  picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off), the real chain over a fake
+  picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off;
+  Denoise's settings, its order and its grid and scales per size and bit depth), the real chain over a fake
   WebGPU device that records its passes (an output stage's pictures, the copy to the canvas, where
   the timestamps go, the size the gate draws at), the registration, on-demand stage scripts, the
   service worker and the popup.
@@ -374,7 +390,8 @@ again from scratch after a change of playback rate.
   code scale, workgroup shape or grid, or a missing guide hook each fails. Sharpen's script is the
   pass the player writes for an SDR output, translated, one per strength; a change to its pass,
   parameters or thresholds makes it stale; glue or directives it was not written for keep it off
-  with the reason.
+  with the reason. Denoise's names are neutral, its levels are the players', and its script is pinned with the
+  player's passes.
 - `tests/test_web_glsl.py` (routine): each construct of the translation, and a refusal for the
   others, for unknown and reserved names and for a shadowed table of literals.
 - `tests/test_no_silent_fallbacks.py` (routine): a Restore or Sharpen pass that cannot be translated
@@ -385,9 +402,11 @@ again from scratch after a change of playback rate.
   letterbox kept, the focused document's B key and its Original or Processed message, Double with Deband on an enlarged video (and off at its own size), Sharpen after
   Deband and the levels (timed with a visible target) and alone (the plain picture within a few
   codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
-  the CPU (`_sharpen_model`), and the guard cases (Clear Key media keys, a second origin without
+  the CPU (`_sharpen_model`), Denoise's two levels on noisy planes (through the device the chain opens) and first
+  on a video before Restore, a plane stage that changes nothing leaving the picture as shown on an H.264 and a VP9
+  clip, and the guard cases (Clear Key media keys, a second origin without
   CORS, a PQ-tagged clip, no WebGPU). `scripts/test_impact.py` routes changes to the extension's
-  processing, its generators and the player's Restore, Double and Sharpen to it.
+  processing, its generators and the player's Restore, Double, Sharpen and Denoise to it.
 - `tests/test_firefox_extension.py` (hidden desktop): a windowed Firefox with a throw-away profile on a
   hidden Win32 desktop (headless Firefox has no GPU process, so no WebGPU); on the same test page an
   SDR, a PQ and an HLG clip each stay off with the colours reason, with no canvas shown and
@@ -425,6 +444,26 @@ again from scratch after a change of playback rate.
   offscreen OpenGL context, the same planes; six frames, 640×360 to 1920×1080, 8- and 10-bit, both
   presets): max 0.024 8-bit codes on luma and 0.018 on chroma, PSNR 108.9 dB or more; against the
   planes mpv stores (16-bit float) max 0.12, mean 0.013–0.024.
+- Denoise in the browser against the player's Denoise on the same planes, the page given the samples the player's
+  planes hold and the player's output planes read back as the player holds them (six 1920×1080 and 1440×1080
+  frames of film grain and low-light digital video, 8-bit, two of them also at 10 bits; both levels; RX 9070 XT,
+  Chrome, 2026-12-06): the page's output equals the player's, both as stored, on 98.5-100 % of the luma samples and
+  99.3-100 % of the colour samples, at 8 and 10 bits; the rest are one stored step apart, rarely two, at most
+  0.0005 codes on average. Each side gave the same output twice. Wherever the player changes a plane, the page
+  makes the same change, but for a handful of colour samples on one frame. No video element reached the 10-bit
+  path in these browsers. On decoded video the page's planes come from the browser, in one of two ways. VP9 and
+  AV1 that the graphics card decodes reach the page as decoded (within 0.0002 codes RMS of the file's planes;
+  Chrome and Edge alike): there, on VP9 files whose colour is marked centre-sited, the page's change differs from
+  the player's by 0.007-0.032 codes mean on luma and 0.009-0.018 on the colour of colour frames (AV1 was not
+  compared with the player). H.264, and VP9 or AV1 the browser decodes itself, reach it converted to RGB (luma
+  0.19-0.33 codes RMS from the file's, colour 0.26-0.56 on colour frames): there, with the level that removes grain,
+  the luma change differs from the player's by 0.10-0.14 codes mean, and the colour change on colour noise is
+  smaller than the player's (0.03-0.14 against 0.10-0.25 codes). On both, at the picture's size, enlarged or
+  reduced by the browser or by Rescale, and after Double, a plane stage that changes nothing leaves the picture as
+  it is shown: unchanged where the browser's sampling shows it, within one half-float step where Rescale reads
+  it.
+  Cost, either level: 0.64 ms at 1280×720, 1.3 ms at 1920×1080, 4.9 ms at 3840×2160
+  (the chain without stages 0.013-0.094 ms; three gate timings each, the same card and day).
 - Deband in the browser matches the player's Deband on 10-bit planes at 640×360 and 1920×1080
   (coded and clean bands, and a scene of ramps and rings): mean ≤ 0.024, p99 ≤ 0.062, max ≤ 0.069
   8-bit codes, which is the player's 16-bit float output plane.
