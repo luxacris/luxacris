@@ -543,7 +543,7 @@ file…** reads presets exported from the Fit to this GPU planning page. Both pl
 ### Preparing a step for this GPU
 
 The YouTube player reuses picture options either player has prepared for this GPU. It prepares missing options while idle or when you pause its video. The local player prepares on its home page.
-When you open, play or seek a video, a running preparation renderer gets up to 359 ms to stop. If it takes longer, playback starts and the Playback log says “GPU preparation did not stop in time. Playback is starting.”
+When you open, play or seek a video, playback waits briefly for GPU preparation to stop. If preparation is still running, playback starts anyway and the Playback log tells you why.
 When you return a video to YouTube, the hidden player stops preparing. The local player treats the page's video like video in any other program.
 Fit to this GPU uses a saved reading for the same picture settings and size, or takes its first reading as the video plays.
 

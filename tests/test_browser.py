@@ -1537,6 +1537,7 @@ def test_browser_window_publishes_only_the_current_videos_title(bridge, windows_
     w.paused = True
     bridge._event({'event': 'property-change', 'name': 'pause', 'data': True})
     bridge.handle({'action': 'release', 'video': bridge._source_video()})
+    assert session.calls[-1] == ('close',)
     bridge._event({'event': 'property-change', 'name': 'pause', 'data': True})
     first = 'Private video' if private else 'Video'
     title = 'Private video' if private else 'A title about https://'
