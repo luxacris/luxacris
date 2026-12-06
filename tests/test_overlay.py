@@ -316,6 +316,8 @@ def test_always_on_top_is_the_windows_own_never_the_pages(player, keep_window_ca
     assert entered == [('topmost', hwnd, False)]
     QApplication.sendEvent(player, QEvent(QEvent.Type.WindowStateChange))
     assert calls.named('topmost')[-1] == ('topmost', hwnd, False)
+    player.set_on_top(True)          # chosen again while in the page: kept, and the surface stays among the others
+    assert player.on_top and calls.named('topmost')[-1] == ('topmost', hwnd, False)
     overlay.detach(False)
     assert calls.named('topmost')[-1] == ('topmost', hwnd, True)
 

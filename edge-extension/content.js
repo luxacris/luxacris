@@ -294,15 +294,15 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     });
   }
   const ui=LuxAcrisControls({getState:pageView,connect,disconnect,control,notify:render,showLog});
-  // Who wrote the note last: a return writes its later lines (say) only while the note is still its own; any
-  // other message, the page navigating or leaving ends that.
-  let noteOwner=null;
-  // A reply in which the desktop player says why it could not go on with the video (its status's error), from a
-  // player that shows its Playback log on request (`log`): the note keeps it as an error (an older one's: plain).
-  const playerFailed=reply=>!!reply?.ok && reply.log===true;
-  // `failed`: the message is why the desktop player could not go on with the video (ui.render).
-  function render(message,owner=null,failed=false) {
-    if(message!==undefined) noteOwner=owner;
+  // The note's owner: who wrote it last (a return writes its later lines, say, only while the note is still its
+  // own: any other note, its Close, the page navigating or leaving ends that), and whether it is the desktop
+  // player's own report that it cannot play the video (`failed`, a reply's `cannotPlay`): an error, kept until it is
+  // closed, another note takes its place or YouTube opens another video. A reply to a request asked in an earlier
+  // visit (`asked`) has no note to write.
+  let noteOwner=null, noteFailed=false;
+  function render(message,owner=null,failed=false,asked=currentVisit()) {
+    if(asked!==currentVisit()) message=undefined;
+    if(message!==undefined) {noteOwner=owner;noteFailed=!!message && failed;}
     ui.render(message,failed);
     syncTransport();
   }
@@ -338,8 +338,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   }
   // Show log on the note's error: the desktop player's Playback log; where it cannot, the note says why.
   async function showLog() {
-    const reply=await send({type:'log'});
-    if(!reply?.ok) render(reply?.error || 'Player disconnected.');
+    const asked=currentVisit(), reply=await send({type:'log'});
+    if(!reply?.ok) render(reply?.error || 'Player disconnected.',null,false,asked);
   }
   async function send(message) {
     try { return await chrome.runtime.sendMessage(message); }
@@ -498,8 +498,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   // A session's end: the page's videos go on as they were, and the one the desktop player played returns at
   // its time (restorePlayback, while it waits for the video). The return owns the note (say); with nothing to
   // return, the note says why the session ended, or that the switch is off. `failed`: the reason is the desktop
-  // player's own, that it could not go on with the video; the note keeps it as an error, with Show log.
-  function release(resume = false, playback = null, reason = '', failed = false) {
+  // player's own report that it cannot play the video; `asked`: the visit the reply was asked in (render).
+  function release(resume = false, playback = null, reason = '', failed = false, asked = currentVisit()) {
     const siteOwnsEnd=pageEnd && (pageEnd.phase==='delivered' || nextPage() || siteAd());
     const returningHere=playbackVisit===currentVisit() && playback?.video===LuxAcris.videoId(location.href);
     if(siteOwnsEnd && !resume) {
@@ -536,12 +536,12 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
           say(ending,'','Press play in the page to return to your saved position.'));
       }
       restorePlayback();
-    } else if(resume === true || reason) render(reason || 'Disconnected from the desktop player.',null,failed);
+    } else if(resume === true || reason) render(reason || 'Disconnected from the desktop player.',null,failed,asked);
   }
   // A return's line while it owns the note: why its session ended, else how the return goes; then what the
   // viewer is to do, if anything.
   function say(ending,text,action='') {
-    if(noteOwner===ending) ui.render([ending.reason || text,action].filter(Boolean).join(' '),ending.failed);
+    if(noteOwner===ending) render([ending.reason || text,action].filter(Boolean).join(' '),ending,ending.failed);
   }
   // The audio track YouTube's player plays, {video, key, name}, null where it cannot be read: page-audio.js answers
   // at once, in YouTube's world, also after setting the track `key` asked for.
@@ -717,12 +717,12 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       active = false;
       release("previous");
       state={video:videoId,error:response?.error || "Connection failed."};
-      render(state.error);
+      render(state.error,null,response?.cannotPlay===true,visit);
     }
   }
   async function poll() {
     if (!active || busy) return;
-    const operation=revision, controls=controlRevision;
+    const operation=revision, controls=controlRevision, asked=currentVisit();
     busy = true;
     // Metadata is re-sent only when its revision changes; otherwise the
     // reply omits it and the cached copy is kept.
@@ -740,7 +740,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       ++revision;
       ui.close();
       release(!response?.released,response?.ok && response.video===state?.video ? response : state,
-        response?.error || "Player disconnected.",playerFailed(response));
+        response?.error || "Player disconnected.",response?.cannotPlay===true,asked);
       return;
     }
     state = response;
@@ -896,8 +896,10 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   document.addEventListener("playing", hold, true);
   document.addEventListener('timeupdate',event=>{if(nextPage()) followPage(event);},true);
   for(const name of ['ended','pause','loadedmetadata','volumechange','error']) document.addEventListener(name,hold,true);
-  // Another video: the note was about the last one.
-  document.addEventListener("yt-navigate-start", () => { navigating = true;parkTail();render('');syncOverlay(true); });
+  // Another video: the error the note keeps was about the last one; any other note keeps its time.
+  document.addEventListener("yt-navigate-start", () => {
+    navigating = true;parkTail();noteOwner=null;render(noteFailed ? '' : undefined);syncOverlay(true);
+  });
   document.addEventListener("yt-navigate-finish", () => { navigating = false;render();if(active) tick(); });
   document.addEventListener('visibilitychange',event=>{if(pageEnd) followPage(event);});
   chrome.runtime.onMessage.addListener(message => {
@@ -982,7 +984,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
         lastNotice = current.notice?.id;
         confirmLoad(current);syncPageEnd();
         render();
-      } else { active = false; release(); render(current?.error,null,playerFailed(current)); }
+      } else { active = false; release(); render(current?.error,null,current?.cannotPlay===true,visit); }
     } else render();
   }
   restoreSession();

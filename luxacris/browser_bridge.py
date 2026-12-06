@@ -417,6 +417,8 @@ class BrowserBridge(QObject):
             # OSError: Windows refused an overlay style/placement change. Always
             # answer, or the host waits for its timeout with no explanation.
             response = {"ok": False, "error": str(exc)}
+            if isinstance(exc, CannotPlay):
+                response["cannotPlay"] = True
             if incoming and incoming['action'] == 'open':
                 detail = "browser request failed: " + str(exc)
         except Exception as exc:  # a fault in the player: answered, and the traceback journalled
@@ -446,20 +448,21 @@ class BrowserBridge(QObject):
     def _playback_state(self):
         """Current playback and settings, including the requested timeline while a video opens."""
         w = self.window
+        error = self.last_error or self.overlay.error
         state = {"ok": True, "protocol": PROTOCOL, "video": self._source_video(), "loaded": w.loaded, "loading": w.loading or bool(self.pending_open),
                 "position": w.position, "duration": w.duration, "paused": w.viewer_paused,
                 "mediaControls": local_shell.media_controls_enabled(), "mediaTitle": self._media_title(),
                 "mediaButtons": self.track_buttons, "mediaWatching": self.watcher is not None,
-                "speed": w.speed.value(), "error": self.last_error or self.overlay.error,
+                "speed": w.speed.value(), "error": error,
                 "mode": self.overlay.mode, "overlayVisible": self.overlay.visible,
                 "picture": w.picture_state(), "pictureSummary": w.picture_summary(),
                 "subtitleDelay": w.subtitle_delay(),
                 # The I overlay (Playback info) on the player's picture; the extension shows
                 # its button only for a host that sends this.
                 "info": w.info_visible,
-                # The 'log' action shows the Playback log: the page's error note offers Show log only for a
-                # host that sends this.
-                "log": True,
+                # The error is the player's own report that it cannot play the video (CannotPlay): the page keeps
+                # it as an error, with Show log, only for a host that says so. Additive, as above.
+                "cannotPlay": bool(error),
                 "compare": w.compare.isChecked(), "fullscreen": w.isFullScreen(),
                 "quality": w.quality.currentData(), "qualities": w.quality_choices(),
                 "videoHeight": w.playing_height(), "signedIn": w.signin_file is not None,
@@ -616,8 +619,8 @@ class BrowserBridge(QObject):
             if self.window.backend.failed and not self.window.revive():
                 # No ready() will follow; a pending open would load forever.
                 if self.window.stopped_after_loss:
-                    raise ValueError(self.window.stopped_message())
-                raise ValueError(self.last_error or "The video renderer is not running. Restart the desktop player.")
+                    raise CannotPlay(self.window.stopped_message())
+                raise CannotPlay(self.last_error or "The video renderer is not running. Restart the desktop player.")
             self.window.cancel_switch_hold()     # a new load owns its own pause
             self._end_watch()
             self._drop_transport()
@@ -903,6 +906,12 @@ class BrowserBridge(QObject):
         if self.reservation is not None:
             self.reservation.close()
             self.reservation = None
+
+
+class CannotPlay(ValueError):
+    """The player's own report that it cannot play the video: an open its renderer cannot take (stopped or not
+    running) is refused with it, as a playback's error ends one (the status's 'error'); either reply says so with
+    'cannotPlay', and the page keeps it as an error, with Show log."""
 
 
 class NoResponse(ConnectionError):

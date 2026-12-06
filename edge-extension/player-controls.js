@@ -196,7 +196,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     return button;
   }
   const noteActions=[noteAction('Show log','Open the Playback log',()=>showLog()),
-    noteAction('Close','Close this message',()=>{note.hidden=true;})];
+    noteAction('Close','Close this message',()=>notify(''))];       // through the note's owner (content.js)
   // YouTube continues updating its own timeline while its media is held.
   // Separate nodes avoid a polling/MutationObserver write race and make returning
   // to the browser simply reveal YouTube's current, unmodified timeline.

@@ -1065,20 +1065,27 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
 
     def set_on_top(self, on):
         """Always on top (Shift+T, the right-click menus), remembered for the next start."""
-        on = bool(on)
-        if not win_window.set_topmost(int(self.winId()), on) and on:
+        was, self.on_top = self.on_top, bool(on)
+        if not self._apply_on_top() and self.on_top:
+            self.on_top = was
             self.show_text("Always on top is not available: Windows refused it", 3000)
             return
-        self.on_top = on
-        self.settings.setValue("window/on_top", on)
-        self.show_text("Always on top" if on else "Always on top: off", 1500)
+        self.settings.setValue("window/on_top", self.on_top)
+        self.show_text("Always on top" if self.on_top else "Always on top: off", 1500)
 
     def _keep_on_top(self):
-        """While Always on top is on: above the other windows as the player's own window, among them while its
-        picture is in the browser's page (attached), which keeps the browser's place among them."""
+        """Always on top again where something may have moved the window (the start, a window state change, the
+        picture going between the browser's page and this window); nothing to keep while it is off."""
         if self.on_top:
-            overlay = getattr(self, 'attached_overlay', None)
-            win_window.set_topmost(int(self.winId()), overlay is None or overlay.mode != 'attached')
+            self._apply_on_top()
+
+    def _apply_on_top(self):
+        """The one writer of the window's place above the others: there while Always on top is on and the picture
+        is in this window, among them otherwise (attached, the page keeps the browser's place). False when Windows
+        refused it."""
+        overlay = getattr(self, 'attached_overlay', None)
+        return win_window.set_topmost(int(self.winId()),
+                                      self.on_top and (overlay is None or overlay.mode != 'attached'))
 
     def show_log(self):
         """The Playback log (right-click, the error banner's Show log, the Advanced window, Show log on the

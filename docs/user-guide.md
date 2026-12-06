@@ -902,8 +902,8 @@ The player sends no channel name or video artwork.
   either on the window.
 - **Always on top** (Shift+T, or right-click) keeps this window above other windows, as in
   Lux Acris, and is remembered for this window apart from the local player's. While the video
-  plays in the page it keeps the browser's place among the windows instead, and the window is on
-  top again when the video comes back to it.
+  plays in the page it keeps the browser's place among the windows instead; back in this window,
+  Always on top is as you set it.
 - **Quality** is the source stream's resolution, not the output size: the
   scaler always fills the window. Only the resolutions the video offers are
   listed, named as YouTube names them (a vertical 1080p video is 1080p). Auto
@@ -1049,11 +1049,12 @@ live stream goes on where the page held it. A
 handoff that fails restores the browser's
 previous play state and shows the error. Switching back while the
 player is still opening the video cancels that load.
-When the desktop player cannot go on with the video (YouTube does not give it the video, or its
-renderer stopped), YouTube's player takes it back as above, and the message over the picture says
-why after **Error:**, with **Show log**, which opens the player's Playback log, and **Close**. It
-stays until you close it, turn the switch on again or YouTube opens another video; the page's other
-messages go after 5 seconds.
+When the desktop player cannot play the video (YouTube does not give it the video, or its
+renderer stopped or is not running), the video stays with YouTube's player or goes back to it as
+above, and the message over the picture says why after **Error:**, with **Show log**, which opens
+the player's Playback log, and **Close**. It stays until you close it, turn the switch on again or
+YouTube opens another video; the page's other messages go after 5 seconds, also when YouTube opens
+another video.
 
 ### If the display driver resets
 

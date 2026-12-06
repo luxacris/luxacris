@@ -58,6 +58,9 @@ def test_always_on_top_for_real(tmp_path, monkeypatch):
         overlay.attach()
         pump(200)
         assert not topmost(window), "the page's surface is never above the other windows"
+        window.set_on_top(True)                 # chosen again while in the page
+        pump(100)
+        assert not topmost(window)
         QApplication.sendEvent(window, QEvent(QEvent.Type.WindowStateChange))
         assert not topmost(window)
         overlay.detach()
