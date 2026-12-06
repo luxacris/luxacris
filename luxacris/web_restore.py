@@ -132,20 +132,19 @@ globalThis.LuxAcrisRestore = (() => {
     compiled.set(device, p);
     return p;
   }
-  // The bytes of each of the two feature maps for planes of `size` ({Y: [w, h], C: [w, h]}): the
-  // larger net's cells times its channels, in 16-bit floats.
-  function featureBytes(size) {
-    return Math.max(...Object.entries(NETS).map(([plane, [r, c]]) =>
-      Math.ceil(size[plane][0] / r) * Math.ceil(size[plane][1] / r) * c * 2));
+  // The bytes of each of Restore's two feature maps on these planes.
+  function featureBytes(planes) {
+    return Math.max(...planes.map(p => {
+      const [r, c] = NETS[p.components === 1 ? 'Y' : 'C'];
+      return Math.ceil(p.width / r) * Math.ceil(p.height / r) * c * 2;
+    }));
   }
-  // Why Restore cannot run for this video here, or null. Each feature map is bound whole, so it must
-  // fit one storage buffer binding of the device (WebGPU's minimum, 128 MiB, when none is given);
-  // the frame time and the GPU's memory are the gate's.
+  // Why Restore cannot run on this video here, or null: its feature maps must fit the device's storage
+  // buffer binding (WebGPU's smallest when no device is given); frame time and memory are the gate's.
   function available(gpu, video) {
     if (UNTRANSLATED) return 'not-translated';
-    const w = video.width, h = video.height;
     const limit = gpu?.device?.limits?.maxStorageBufferBindingSize ?? 134217728;
-    return featureBytes({Y: [w, h], C: [Math.ceil(w / 2), Math.ceil(h / 2)]}) > limit ? 'too-large' : null;
+    return featureBytes(video.planes) > limit ? 'too-large' : null;
   }
   async function create(device, planes, preset, bits) {
     if (!Object.hasOwn(PRESETS, preset)) throw Object.assign(new Error('unsupported'), {reason: 'unsupported'});
@@ -154,7 +153,7 @@ globalThis.LuxAcrisRestore = (() => {
     const luma = planes.find(p => p.components === 1), chroma = planes.find(p => p.components === 2);
     const size = {Y: [luma.width, luma.height], C: [chroma.width, chroma.height]};
     const storage = GPUBufferUsage.STORAGE;
-    const features = featureBytes(size);
+    const features = featureBytes(planes);
     const fa = device.createBuffer({size: features, usage: storage});
     const fb = device.createBuffer({size: features, usage: storage});
     const ub = new ArrayBuffer(32), ui = new Int32Array(ub), uf = new Float32Array(ub);

@@ -21,7 +21,7 @@
   async function load() {
     try {
       const got = await storage()?.get(['sites', 'gates']);
-      settings = L.videoSettings(got?.sites, origin);
+      settings = L.settings(got?.sites, origin);
       gates = got?.gates && typeof got.gates === 'object' ? got.gates : {};
     } catch { settings = {...L.DEFAULTS}; }
   }
@@ -118,6 +118,7 @@
       if (reason) return reason;
     }
     if (!video.square) return 'anamorphic';
+    if (L.preset(settings, name, video.width, video.height) === null) return 'auto-source';
     const factory = stageFactory(name);
     if (!factory) return 'not-loaded';
     return factory.available?.(gpu, video) || null;
@@ -125,9 +126,6 @@
   // The plane stages of `list` for this video, made on the device; throws a failure ({reason,
   // stage}) when one cannot be made (the ones already made are destroyed).
   async function makeStages(list, video) {
-    const w = video.width, h = video.height;
-    const planes = [{index: 0, width: w, height: h, components: 1},
-      {index: 1, width: Math.ceil(w / 2), height: Math.ceil(h / 2), components: 2}];
     const out = [];
     let name = null;
     try {
@@ -135,7 +133,8 @@
         if (name === 'levels') continue;
         const why = unavailable(name, video, out.some(s => s.name === 'double'));
         if (why) throw Object.assign(new Error(why), {reason: why});
-        out.push({name, stage: await stageFactory(name).create(gpu.device, planes, settings[name], video.bits, gpu)});
+        const preset = L.preset(settings, name, video.width, video.height);
+        out.push({name, stage: await stageFactory(name).create(gpu.device, video.planes, preset, video.bits, gpu)});
       }
     } catch (error) {
       out.forEach(s => s.stage.destroy?.());
@@ -152,8 +151,8 @@
       catch (error) { stages.forEach(s => s.stage.destroy?.()); throw error; }
     });
   }
-  function label(list) {
-    return list.map(s => s === 'levels' || scales(s) ? s : s + ':' + settings[s]);
+  function label(list, info) {
+    return list.map(s => s === 'levels' || scales(s) ? s : s + ':' + L.preset(settings, s, info.width, info.height));
   }
 
   // The visible target, followed by the whole picture when a scaler draws it.
@@ -167,7 +166,7 @@
     return scaler ? [...visible, ...full] : visible;
   }
   function timingKey(list, info, size) {
-    const base = L.gateKey(gpu.info, browser, info.width, info.height, label(list));
+    const base = L.gateKey(gpu.info, browser, info.width, info.height, label(list, info));
     return size.length ? base + '@' + size.join('x') : base;
   }
   function reading(list, info, ms) {
@@ -305,7 +304,7 @@
       const bits = L.bits(format);
       const geometry = this.geometry(getComputedStyle(v));
       this.info = {width: rect.width, height: rect.height, bits, colour: L.colours(space, bits), square,
-        shown: geometry?.fullSize, visible: geometry?.size};
+        planes: Chain.stagePlanes(rect.width, rect.height), shown: geometry?.fullSize, visible: geometry?.size};
       this.reason = null;
       return this.request();
     }
@@ -365,7 +364,7 @@
       }
       if (version !== this.version || info !== this.info) return;
       const decision = L.gate(wanted, timing, this.interval(), choices);
-      const key = `${label(decision.running).join('+')}@${info.width}x${info.height}:${info.bits}:` +
+      const key = `${label(decision.running, info).join('+')}@${info.width}x${info.height}:${info.bits}:` +
         JSON.stringify(info.colour);
       if (key !== this.chainKey || !this.chain) {
         let chain = null;
@@ -642,7 +641,7 @@
       gates = changes.gates.newValue && typeof changes.gates.newValue === 'object' ? changes.gates.newValue : {};
     if (changes.sites) {
       const before = JSON.stringify(settings);
-      settings = L.videoSettings(changes.sites.newValue, origin);
+      settings = L.settings(changes.sites.newValue, origin);
       if (JSON.stringify(settings) !== before) {
         if (!settings.on) { compare = false; session?.stop(); session = null; return report(); }
         if (session) session.start(); else refresh();

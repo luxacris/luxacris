@@ -270,6 +270,17 @@ def test_page_auto_presets_and_labels_match_the_players_stream_choices():
     table = json.loads(re.search(r'const STREAM_AUTO = (\{.*?\});', logic, re.S).group(1))
     restore = auto.TYPICAL_STREAM_PRESET
     assert table['restore'] == [restore, picture_status.restore_auto_value(restore)]
+    # Restore's Auto by size: the players' answer for the usual web stream of each size is the page's preset
+    # for every stream the page's frame holds and off for every larger one, and the frame is the largest
+    # usual stream the players restore.
+    frames = json.loads(re.search(r'const AUTO_FRAME = (\{.*?\});', logic, re.S).group(1))
+    assert set(frames) == {'restore'}
+    bound = tuple(frames['restore'])
+    answers = [(frame, auto.choose(codec, rate, *frame, fps).preset) for frame, codec, rate, fps in auto.USUAL_STREAMS]
+    held = [frame[0] <= bound[0] and frame[1] <= bound[1] for frame, _ in answers]
+    assert [preset for (_, preset), inside in zip(answers, held)] == [restore if inside else None for inside in held]
+    assert bound == max((frame for frame, preset in answers if preset), key=lambda f: f[0] * f[1])
+    assert not all(held)
     for width, height in ((1920, 1080), (2560, 1440)):
         fmt = pmp_deband.VideoFormat(width=width, height=height, bits=8)
         deband = pmp_deband.choose(fmt, pmp_deband.Source(streamed=True, fps=30)).preset

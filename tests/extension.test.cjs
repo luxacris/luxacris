@@ -4380,16 +4380,21 @@ test('processing settings are validated per site and stages come in chain order'
   assert.equal(L.CHOICES.deband.quality, 'Deband · detail-preserving');
 });
 
-test('video settings resolve each Auto and preserve manual and Off choices', () => {
+test('a stage runs at the site\'s choice, or at Auto\'s answer for the video\'s size', () => {
   const L = processingLogic(), site = 'https://video.example';
-  for (const [saved, expected] of [
-    [['auto', 'auto', 'auto'], ['detail', 'compressed', 'medium']],
-    [['compressed', 'quality', 'high'], ['compressed', 'quality', 'high']],
-    [['off', 'off', 'off'], ['off', 'off', 'off']],
-  ]) {
+  const at = (saved, w, h) => {
     const [restore, deband, sharpen] = saved;
-    const s = L.videoSettings({[site]: {on: true, restore, deband, sharpen}}, site);
-    assert.deepEqual([s.restore, s.deband, s.sharpen], expected);
+    const s = L.settings({[site]: {on: true, restore, deband, sharpen}}, site);
+    return ['restore', 'deband', 'sharpen'].map(stage => L.preset(s, stage, w, h));
+  };
+  // Restore's Auto up to a 1080p frame, either way round; off beyond it on either side.
+  for (const [w, h] of [[640, 360], [1920, 1080], [1080, 1920]])
+    assert.deepEqual(at(['auto', 'auto', 'auto'], w, h), ['detail', 'compressed', 'medium'], `${w}x${h}`);
+  for (const [w, h] of [[1921, 1080], [1920, 1081], [1081, 1920], [2560, 1440], [3840, 2160]])
+    assert.deepEqual(at(['auto', 'auto', 'auto'], w, h), [null, 'compressed', 'medium'], `${w}x${h}`);
+  for (const [w, h] of [[1920, 1080], [3840, 2160]]) {
+    assert.deepEqual(at(['compressed', 'quality', 'high'], w, h), ['compressed', 'quality', 'high']);
+    assert.deepEqual(at(['off', 'off', 'off'], w, h), ['off', 'off', 'off']);
   }
 });
 
@@ -4600,7 +4605,8 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   space = null,
   mediaKeys = null, cost = {deband: 3, levels: 0.5, restore: 6, double: 9, sharpen: 2, denoise: 4}, square = true, gates = {},
   size = [1920, 1080], rect = [640, 360], double = false, oom = [], slowTime = 0, slowCreate = 0, runtime = null,
-  stages = ['deband', 'restore'], canvasFormats = null, screen = null, textureMost = 8192, slowAbove = null} = {}) {
+  stages = ['deband', 'restore'], canvasFormats = null, screen = null, textureMost = 8192, slowAbove = null,
+  bindingMost = undefined} = {}) {
   const dom = new JSDOM('<html><body><div id="box" style="position:relative"><video></video></div></body></html>',
     {url: `${origin}/watch`, runScripts: 'outside-only'});
   const w = dom.window, video = w.document.querySelector('video');
@@ -4666,11 +4672,12 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
     pushErrorScope: filter => scopes.push({filter, error: null}),
     popErrorScope: async () => scopes.pop().error,
     addEventListener: (type, fn) => { if (type === 'uncapturederror') uncaptured.push(fn); },
-    limits: {maxTextureDimension2D: textureMost}};
+    limits: {maxTextureDimension2D: textureMost, maxStorageBufferBindingSize: bindingMost}};
   w.eval(read('processing/chain.js'));
   const real = w.LuxAcrisChain;
   w.LuxAcrisChain = {
     guarded: real.guarded,
+    stagePlanes: real.stagePlanes,
     open: async () => gpu ? {device, features: [], info: {vendor: 'test', architecture: 'fake'}} : {error: 'no-webgpu'},
     create: (dev, info, stages, format) => {
       const names = stages.map(s => s.name);
@@ -4708,7 +4715,10 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
     w.eval(read('processing/denoise.js'));
     w.LuxAcrisDenoise.create = make;
   }
-  if (stages.includes('restore')) w.LuxAcrisRestore = {create: make, available: () => null};
+  if (stages.includes('restore')) {
+    w.eval(read('processing/restore.js'));
+    w.LuxAcrisRestore.create = make;
+  }
   if (stages.includes('upscale')) w.LuxAcrisUpscale = {create: make};
   if (stages.includes('downscale')) w.LuxAcrisDownscale = {create: make, minimum: 0.1429};
   if (stages.includes('sharpen')) w.LuxAcrisSharpen = {create: async () => ({shown: true, encode() {}, destroy() {}}),
@@ -5082,32 +5092,48 @@ test('Restore refuses an unknown preset before it prepares any GPU work', async 
     await assert.rejects(R.create({}, [], preset, 8), {reason: 'unsupported'});
 });
 
-test('the browser Restore runs at every size whose feature maps fit the device, and a failed translation keeps it off with its reason', async () => {
+// The planes the chain unpacks a w x h picture into (processing/chain.js), as the page gives them to a stage.
+function chainPlanes(w, h) {
+  const context = vm.createContext({});
+  vm.runInContext(read('processing/chain.js'), context);
+  return context.LuxAcrisChain.stagePlanes(w, h);
+}
+const GPU_GLOBALS = {GPUShaderStage: {COMPUTE: 4}, GPUBufferUsage: {STORAGE: 128, UNIFORM: 64, COPY_DST: 8}};
+
+test('the browser Restore is off for its size only beyond what the device holds, and a failed translation keeps it off with its reason', async () => {
   const R = restoreScript();
-  // WebGPU's smallest storage binding (128 MiB, the limit when no device is given) holds 1440p and 4K either way round.
+  // WebGPU's smallest limits (no device given) hold 1440p and 4K either way round.
   for (const [width, height] of [[1920, 1080], [2560, 1440], [3840, 2160], [2160, 3840]])
-    assert.equal(R.available(null, {width, height}), null, `${width}x${height}`);
-  assert.equal(R.available(null, {width: 7680, height: 4320}), 'too-large');
-  // The check weighs the feature maps create() makes: a device whose binding limit is their size runs
+    assert.equal(R.available(null, {planes: chainPlanes(width, height)}), null, `${width}x${height}`);
+  assert.equal(R.available(null, {planes: chainPlanes(7680, 4320)}), 'too-large');
+  // The check weighs what create() makes on the same planes: a device whose limit is exactly that runs
   // Restore, one byte less keeps it off. Odd sides, whose half planes round up.
   const made = [];
   const device = {createBindGroupLayout: d => d, createPipelineLayout: d => d, createShaderModule: d => d,
     createComputePipelineAsync: async d => d, createBuffer: d => { made.push(d); return {...d, destroy() {}}; },
     queue: {writeBuffer() {}}};
-  const w = 5793, h = 3259;
-  const sized = restoreScript(undefined, {GPUShaderStage: {COMPUTE: 4}, GPUBufferUsage: {STORAGE: 128, UNIFORM: 64, COPY_DST: 8}});
-  (await sized.create(device, [{index: 0, width: w, height: h, components: 1},
-    {index: 1, width: Math.ceil(w / 2), height: Math.ceil(h / 2), components: 2}], 'detail', 8)).destroy();
+  const w = 5793, h = 3259, planes = chainPlanes(w, h);
+  (await restoreScript(undefined, GPU_GLOBALS).create(device, planes, 'detail', 8)).destroy();
   const maps = made.filter(b => b.usage === 128).map(b => b.size);
   // Each map holds the larger net's cells times its channels in 16-bit floats (the nets as generated).
   const nets = JSON.parse(/const NETS = (\{.*?\}),/.exec(read('processing/restore.js'))[1]);
-  const side = {Y: [w, h], C: [Math.ceil(w / 2), Math.ceil(h / 2)]};
-  const bytes = Math.max(...Object.entries(nets).map(([plane, [r, c]]) =>
-    Math.ceil(side[plane][0] / r) * Math.ceil(side[plane][1] / r) * c * 2));
+  const bytesOf = n => Math.max(...planes.map(p => {
+    const [r, c] = n[p.components === 1 ? 'Y' : 'C'];
+    return Math.ceil(p.width / r) * Math.ceil(p.height / r) * c * 2;
+  }));
+  const bytes = bytesOf(nets);
   assert.deepEqual(maps, [bytes, bytes]);
+  // Each plane is weighed by its own net: a chroma net wider than the luma one sizes the maps.
+  const wide = read('processing/restore.js').replace('"C": [2, 16]', '"C": [2, 128]');
+  assert.notEqual(wide, read('processing/restore.js'));
+  made.length = 0;
+  (await restoreScript(wide, GPU_GLOBALS).create(device, planes, 'detail', 8)).destroy();
+  const wideBytes = bytesOf({...nets, C: [2, 128]});
+  assert.ok(wideBytes > bytes);
+  assert.deepEqual(made.filter(b => b.usage === 128).map(b => b.size), [wideBytes, wideBytes]);
   const gpu = limit => ({device: {limits: {maxStorageBufferBindingSize: limit}}});
-  assert.equal(R.available(gpu(maps[0]), {width: w, height: h}), null);
-  assert.equal(R.available(gpu(maps[0] - 1), {width: w, height: h}), 'too-large');
+  assert.equal(R.available(gpu(maps[0]), {planes}), null);
+  assert.equal(R.available(gpu(maps[0] - 1), {planes}), 'too-large');
   assert.equal(processingLogic().verdictText({state: 'off', reason: 'too-large'}),
     'Off · this video is too large for Restore on this GPU');
   assert.deepEqual([...R.presets], ['detail', 'compressed']);
@@ -5115,7 +5141,7 @@ test('the browser Restore runs at every size whose feature maps fit the device, 
   assert.match(text, /UNTRANSLATED = null;/);
   const off = restoreScript(text.replace(/const PASSES = \[.*?\];\n/s, 'const PASSES = [];\n')
     .replace('UNTRANSLATED = null;', 'UNTRANSLATED = "Restore Y L1: a call to foo()";'));
-  assert.equal(off.available(null, {width: 640, height: 360}), 'not-translated');
+  assert.equal(off.available(null, {planes: chainPlanes(640, 360)}), 'not-translated');
   const L = processingLogic();
   assert.equal(L.verdictText({state: 'off', reason: 'not-translated'}),
     'Off · not available in the browser in this version');
@@ -5129,6 +5155,58 @@ test('the browser Restore runs at every size whose feature maps fit the device, 
     assert.equal(r.video.stages.deband, 'On');
     assert.deepEqual([...r.video.running], ['deband']);
   } finally { p.dom.window.close(); }
+});
+
+test('Restore binds each plane in its place and runs each pass over its own plane at the video\'s size', async () => {
+  const log = [];
+  let n = 0, pipe = null;
+  const device = {createBindGroupLayout: d => d, createPipelineLayout: d => d, createShaderModule: d => d,
+    createComputePipelineAsync: async d => ({name: d.compute.module.label}),
+    createBuffer: d => ({...d, label: `b${n++}`, destroy() {}}), createBindGroup: d => d,
+    queue: {writeBuffer: (b, o, data) => log.push(['uniform', [...new Int32Array(data, 0, 4)], [...new Float32Array(data, 16, 2)]])}};
+  // A 4K picture with odd sides, at 10 bits, compressed: its planes 3841x2161 and 1921x1081.
+  const stage = await restoreScript(undefined, GPU_GLOBALS).create(device, chainPlanes(3841, 2161), 'compressed', 10);
+  stage.encode({setBindGroup: (i, g) => log.push(['bind', Array.from(g.entries, e => e.resource.buffer.label)]),
+    setPipeline: p => { pipe = p; }, dispatchWorkgroups: (...a) => log.push([pipe.name, a])},
+  [{label: 'y0'}, {label: 'c0'}], [{label: 'y1'}, {label: 'c1'}]);
+  stage.destroy();
+  // The uniform buffer (made third, after the two feature maps), the maps, then each plane's input and output.
+  const passes = JSON.parse(/const PASSES = (\[.*?\]);\r?\n/s.exec(read('processing/restore.js'))[1]);
+  assert.ok(passes.some(([, plane]) => plane === 'C'));
+  assert.deepEqual(log, [['uniform', [3841, 2161, 1921, 1081], [4, 3]], ['bind', ['b2', 'b0', 'b1', 'y0', 'c0', 'y1', 'c1']],
+    ...passes.map(([name, plane]) => [name, plane === 'Y' ? [241, 136] : [121, 68]])]);
+});
+
+test('Restore on Auto runs as the players answer the usual web stream of the video\'s size, and by hand at any size', async () => {
+  const auto = 'Auto · off · web video of this size is usually a high quality source';
+  for (const [size, restore, state] of [[[1920, 1080], 'auto', 'On'], [[1080, 1920], 'auto', 'On'],
+    [[2560, 1440], 'auto', auto], [[3840, 2160], 'auto', auto], [[3840, 2160], 'detail', 'On']]) {
+    const p = processingPage({site: {on: true, restore, deband: 'quality'}, size});
+    const presets = [];
+    p.w.LuxAcrisRestore.create = async (device, planes, preset) => { presets.push(preset); return {encode() {}, destroy() {}}; };
+    try {
+      await flush();
+      const r = p.report();
+      assert.equal(r.video.stages.restore, state, `${size} ${restore}`);
+      const runs = state === 'On';
+      assert.deepEqual([...new Set(presets)], runs ? ['detail'] : []);
+      assert.deepEqual([...r.video.running], runs ? ['restore', 'deband'] : ['deband']);
+      // Left off by Auto, Restore is never timed; where it runs, it is timed at the preset it draws with.
+      assert.equal(p.counts.timed.some(n => n.includes('restore')), runs);
+      assert.equal(Object.keys(p.local.gates).some(k => k.endsWith(`|${size.join('x')}|restore:detail+deband:quality`)), runs);
+    } finally { p.dom.window.close(); }
+  }
+});
+
+test('Restore\'s size reason reaches the row, read against the device the page opened', async () => {
+  // A device whose limit lies between WebGPU's smallest and what an 8K picture needs: 6K runs, 8K does not.
+  for (const [size, state] of [[[6144, 3456], 'On'], [[7680, 4320], 'Off · this video is too large for Restore on this GPU']]) {
+    const p = processingPage({site: {on: true, restore: 'detail'}, stages: ['restore'], size, bindingMost: 200e6});
+    try {
+      await flush();
+      assert.equal(p.report().video.stages.restore, state, String(size));
+    } finally { p.dom.window.close(); }
+  }
 });
 
 test('Denoise is timed and runs first of the plane stages, and says why it is off below 16x16', async () => {
@@ -5906,7 +5984,7 @@ test('turning a site on keeps enabled records and starts fresh after turning it 
     const c = processingWorker({sites: {[site]: saved}, allSites: true});
     await c.send(on, {});
     assert.deepEqual(c.local.sites[site], saved);
-    assert.deepEqual([...L.wanted(L.videoSettings(c.local.sites, site))], saved.brightness ? ['deband', 'levels'] : []);
+    assert.deepEqual([...L.wanted(L.settings(c.local.sites, site))], saved.brightness ? ['deband', 'levels'] : []);
     await c.send({type: 'processing-off', site}, {});
     assert.equal(c.local.sites[site], undefined);
     await c.send(on, {});

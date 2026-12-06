@@ -100,12 +100,17 @@ it starts with Restore, Deband and Sharpen on Auto, and Rescale on; Noise reduct
 players. A site already on keeps its settings. A record containing only `{on: true}` keeps all stages off.
 Turning the site off forgets it.
 
-The popup shows the stored mode. The page cannot read the codec or bitrate, so Restore uses the
-typical stream preset (`rca.auto.TYPICAL_STREAM_PRESET`). Deband treats the video as a stream with
-unknown bitrate, and Sharpen uses its SDR stream choice. In `processing/logic.js`, `videoSettings`
-resolves Auto before the page builds or times a chain. Auto and its matching manual choice share the
-GPU timing. The routine test in `tests/test_browser_shaders.py` compares the `STREAM_AUTO` presets
-and labels with those rules and the players' own row formatters, including Deband at 1080p and 1440p.
+The popup shows the stored mode. The page cannot read the codec or bitrate, so it answers each video
+as the players answer the usual stream of its size. Restore uses the typical stream preset
+(`rca.auto.TYPICAL_STREAM_PRESET`) on a video a 1920×1080 frame holds (long side, short side) and is
+off on a larger one, "Auto · off · web video of this size is usually a high quality source": the
+players' Auto leaves the usual 1440p and 2160p web streams (`rca.auto.USUAL_STREAMS`) alone. Deband
+treats the video as a stream with unknown bitrate, and Sharpen uses its SDR stream choice. In
+`processing/logic.js`, `preset` gives the preset a stage runs at on a video of a given size (the site's
+choice, or Auto's answer by `AUTO_FRAME`) when the page builds or times a chain. Auto and its matching
+manual choice share the GPU timing. The routine test in `tests/test_browser_shaders.py` compares the
+`STREAM_AUTO` presets and labels with those rules and the players' own row formatters, including
+Deband at 1080p and 1440p, and `AUTO_FRAME` with the players' answers to `USUAL_STREAMS`.
 
 Settings per site (`processing/logic.js` `settings`, clamped there):
 
@@ -265,7 +270,7 @@ Each plugin's browser script is generated from the player's own generator, found
 |---|---|---|---|
 | `processing/denoise.js` | `luxacris/web_denoise.py` | GPL-3.0-only | Denoise, both levels without Temporal, 8/10/12-bit; from 16×16 (else Off · picture too small) |
 | `processing/deband.js` | `luxacris/web_deband.py` | GPL-3.0-only | Deband, both presets, 8/10/12-bit |
-| `processing/restore.js` | `luxacris/web_restore.py` | Apache-2.0 | Restore, plain path, luma and chroma, translated pass by pass from the player's GLSL; at any size whose two feature maps each fit one storage buffer binding of the device (else Off · this video is too large for Restore on this GPU) |
+| `processing/restore.js` | `luxacris/web_restore.py` | Apache-2.0 | Restore, plain path, luma and chroma, translated pass by pass from the player's GLSL; its own size limit: its feature maps must fit one storage buffer binding of the device (else Off · this video is too large for Restore on this GPU) |
 | `processing/double.js` | `luxacris/web_double.py` | Apache-2.0 | Double, the clean model's plain path, translated pass by pass from the player's GLSL |
 | `processing/upscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Upscale for enlargement |
 | `processing/downscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Downscale for reduction |
@@ -402,7 +407,8 @@ again from scratch after a change of playback rate.
   scopes and GPU errors, one build at a time, Double's enlargement rule, the measured sizes of Sharpen and Rescale, the controls, subtitles, transform and
   picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off;
   Denoise's settings, its order and its grid and scales per size and bit depth; Restore's size check against the
-  feature maps it makes), the real chain over a fake
+  feature maps it makes and the device's limit, its bindings and passes per plane, and Auto by the video's
+  size), the real chain over a fake
   WebGPU device that records its passes (an output stage's pictures, the copy to the canvas, where
   the timestamps go, the size the gate draws at), the registration, on-demand stage scripts, the
   service worker and the popup.
@@ -425,7 +431,8 @@ again from scratch after a change of playback rate.
   letterbox kept, the focused document's B key and its Original or Processed message, Double with Deband on an enlarged video (and off at its own size), Sharpen after
   Deband and the levels (timed with a visible target) and alone (the plain picture within a few
   codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
-  the CPU (`_sharpen_model`), Restore on a 3840×2160 video, Denoise's two levels on noisy planes (through the device the chain opens) and first
+  the CPU (`_sharpen_model`), Restore on 3840×2160 planes tiled from its golden input and on a
+  3840×2160 video, Denoise's two levels on noisy planes (through the device the chain opens) and first
   on a video before Restore, a plane stage that changes nothing leaving the picture as shown on an H.264 and a VP9
   clip, the levels on the page and the players' shader in our mpv against their
   definition and each other on the same frame, on an SDR output and a PQ one, and the guard cases (Clear Key media keys, a second origin without
@@ -460,9 +467,12 @@ again from scratch after a change of playback rate.
   0.014 and 0.063 ms, with Sharpen 0.13 and 0.24 ms; median of five gate timings, 2026-11-07).
 - Restore above 1080p, on the same GPU in Chrome and Edge 158 (either strength, three timings of the gate's
   bench each, 2026-12-06): the chain costs 0.92–0.96 ms at 1920×1080, 1.61–1.65 ms at 2560×1440 and
-  3.71–3.80 ms at 3840×2160 (without stages 0.026–0.048, 0.045 and 0.098 ms). Its two feature maps take
-  66.4 MB each at 3840×2160. The adapter's storage binding limit, which the device asks for, is 2 GiB in
-  both browsers; WebGPU's smallest, 128 MiB, holds a map up to ⌈w/2⌉ × ⌈h/2⌉ = 2048² cells (5K at 16:9).
+  3.71–3.80 ms at 3840×2160 (without stages 0.026–0.048, 0.0447–0.0451 and 0.0979–0.0994 ms). Its two
+  feature maps take 66.4 MB each at 3840×2160. The adapter's storage binding limit, which the device asks
+  for, is 2 GiB in both browsers; WebGPU's smallest, 128 MiB, holds a map up to ⌈w/2⌉ × ⌈h/2⌉ = 2048² cells
+  (5K at 16:9). Every stage's chain is also held to the device's largest texture side, 8192 pixels (WebGPU's
+  default, which the page does not raise): a wider or taller picture is refused by the GPU (Off · the GPU
+  could not run it).
 - Sharpen has no HDR amount on the page. HDR video stays off.
 - Sharpen's pass in the browser against the player's pass computed on the CPU (rings, a checker and
   fine noise, 203×117, each strength): max 0.00049, mean 0.00008, under one fp16 step at 1.0; a

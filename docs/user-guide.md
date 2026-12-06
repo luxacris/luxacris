@@ -1156,8 +1156,9 @@ You can change each setting for the site.
   (`edge://gpu` in Edge) lists under Video Acceleration Information the formats the graphics card
   decodes. Temporal does not run on other sites: it reads the next frame, and the page has only
   the frame on screen. Choose it in the desktop player or for YouTube.
-- **Artifact removal**: Restore, on 1440p and 4K video too. Where a video is too large for the graphics
-  card, the row says so.
+- **Artifact removal**: Restore. On **Auto** it runs on video up to 1080p and leaves larger video
+  alone, as the players leave usual 1440p and 4K web video, a high quality source. Chosen by hand,
+  it runs on 1440p and 4K video too, where the graphics card keeps up.
 - **Debanding**: Deband, the same as in the desktop player.
 - **Rescale** uses Upscale when the picture grows and Downscale when it shrinks. Above 1.6× on both axes,
   Double runs first when its complete chain fits this GPU. The row shows the chain, such as **On · Double → Downscale**,

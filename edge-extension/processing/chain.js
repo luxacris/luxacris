@@ -290,7 +290,7 @@ ${change ? '@group(0) @binding(3) var dv: texture_2d<f32>;\n' : ''}@fragment fn 
     const shown = post.length ? programs(device, SHOWN) : null;
     stages = stages.filter(s => !s.stage.resizes && !s.stage.shown);
     const {width: w, height: h} = video;
-    const cw = Math.ceil(w / 2), ch = Math.ceil(h / 2);
+    const [, {width: cw, height: ch}] = stagePlanes(w, h);
     const doubling = stages.findIndex(s => s.stage.doubles);
     if (doubling >= 0 && doubling !== stages.length - 1) throw new Error('Double must be the last plane stage');
     const scale = doubling >= 0 ? 2 : 1, ow = w * scale, oh = h * scale;
@@ -459,6 +459,13 @@ ${change ? '@group(0) @binding(3) var dv: texture_2d<f32>;\n' : ''}@fragment fn 
     return texture;
   }
 
+  // The planes the chain unpacks a picture into, which its plane stages work on: Y at the picture's size
+  // and Cb/Cr at half its size, rounded up; `index`: the plane's place in a stage's inputs and outputs.
+  function stagePlanes(width, height) {
+    return [{index: 0, width, height, components: 1},
+      {index: 1, width: Math.ceil(width / 2), height: Math.ceil(height / 2), components: 2}];
+  }
+
   /* GPU time per frame (ms) of `chain` on the synthetic frame, drawn into an off-screen target
      of the canvas format: the median of `runs` frames after `warm` untimed ones. Timestamp
      queries when the device has them, else the wall time of each frame's submission until the
@@ -515,5 +522,5 @@ ${change ? '@group(0) @binding(3) var dv: texture_2d<f32>;\n' : ''}@fragment fn 
     return valid.length ? valid[Math.floor(valid.length / 2)] : null;
   }
 
-  return {open, create, time, programs, guarded};
+  return {open, create, time, programs, guarded, stagePlanes};
 })();

@@ -42,6 +42,11 @@ OFF_FROM = 0.10         # remuxes 0.5-0.8, 4K YouTube 0.13-0.15, 1080p YouTube a
 COMPRESSED_BELOW = 0.020
 # Also the page's choice when the codec and bitrate cannot be read. The players wait for their reading.
 TYPICAL_STREAM_PRESET = 'detail'
+# The usual web stream of each size, on which the tiers are anchored (YouTube's: frame, codec, bitrate, frame
+# rate). A page, which cannot read the codec or the bitrate, answers a video as choose() answers the usual
+# stream of its size (edge-extension/processing/logic.js, AUTO_FRAME).
+USUAL_STREAMS = (((640, 360), 'h264', 0.5e6, 30), ((1280, 720), 'vp9', 1.2e6, 30), ((1920, 1080), 'vp9', 2.5e6, 30),
+                 ((2560, 1440), 'vp9', 9e6, 60), ((3840, 2160), 'vp9', 16e6, 60))
 # H.264-equivalent quality below which the compressed preset restores more than the
 # detail one (minimum regret); where not measured, COMPRESSED_BELOW alone decides.
 CROSSING = {'sdr': {'h264': 0.0247, 'hevc': 0.0109, 'vp9': 0.0234, 'av1': 0.0066, 'mpeg2video': 0.0308,

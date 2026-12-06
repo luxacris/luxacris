@@ -23,6 +23,9 @@ globalThis.LuxAcrisLogic = (() => {
   };
   for (const [stage, [, label]] of Object.entries(STREAM_AUTO))
     CHOICES[stage] = {auto: label, ...CHOICES[stage]};
+  // Auto runs these stages on a video this frame (long side, short side) holds and leaves a larger one off,
+  // as the players answer the usual web stream of each size (test_browser_shaders checks it).
+  const AUTO_FRAME = {"restore": [1920, 1080]};
   // Missing fields in a saved site keep their original meaning, including every stage off.
   const DEFAULTS = {on: false, denoise: 'off', deband: 'off', restore: 'off', double: 'off', sharpen: 'off',
     brightness: 0, contrast: 100, saturation: 100, expand: false};
@@ -38,6 +41,7 @@ globalThis.LuxAcrisLogic = (() => {
     'video-fullscreen': 'Off · the site shows the video alone in full screen',
     anamorphic: "Off · this video's pixels are not square",
     'too-large': 'Off · this video is too large for Restore on this GPU',
+    'auto-source': 'Auto · off · web video of this size is usually a high quality source',
     'too-small': 'Off · picture too small',
     'not-translated': 'Off · not available in the browser in this version',
     'double-too-large': 'Off · this video is too large for Double on this GPU',
@@ -69,10 +73,13 @@ globalThis.LuxAcrisLogic = (() => {
     out.expand = own.expand === true;
     return out;
   }
-  function videoSettings(sites, origin) {
-    const s = settings(sites, origin);
-    for (const [stage, [preset]] of Object.entries(STREAM_AUTO)) if (s[stage] === 'auto') s[stage] = preset;
-    return s;
+  // The preset a stage runs at on a video of this size: the site's choice, or Auto's answer; null where
+  // Auto leaves the stage off for this video.
+  function preset(s, stage, width, height) {
+    if (s[stage] !== 'auto') return s[stage];
+    const frame = AUTO_FRAME[stage];
+    if (frame && (Math.max(width, height) > frame[0] || Math.min(width, height) > frame[1])) return null;
+    return STREAM_AUTO[stage][0];
   }
   function levelsChosen(s) {
     return s.brightness !== 0 || s.contrast !== 100 || s.saturation !== 100 || s.expand;
@@ -288,7 +295,7 @@ globalThis.LuxAcrisLogic = (() => {
       .map(v => String(v ?? '')).join('|');
   }
 
-  return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, DEFAULTS, LIMITS, OFF, settings, videoSettings, levelsChosen, wanted,
+  return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, DEFAULTS, LIMITS, OFF, settings, preset, levelsChosen, wanted,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
     transformReason, slowText, verdictText, gateKey};
 })();
