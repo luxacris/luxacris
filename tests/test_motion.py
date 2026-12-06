@@ -437,7 +437,7 @@ def test_motion_s_switch_saves_its_mode_and_reads_older_settings(tmp_path, monke
 def test_pictures_per_second_is_a_saved_cap_each_video_resolves(tmp_path, monkeypatch):
     from luxacris.app import PlayerWindow
     from luxacris.browser_protocol import validate_picture
-    from luxacris.player_ui import MOTION_RATE_TIP, PAGE_TITLES, PARENT_PAGES, picture_menu, picture_rows
+    from luxacris.player_ui import MENU_PAGES, MOTION_RATE_TIP, PAGE_TITLES, PARENT_PAGES, picture_rows
     window, props, settings = youtube_player(tmp_path, monkeypatch)
     try:
         playing(window)
@@ -449,7 +449,7 @@ def test_pictures_per_second_is_a_saved_cap_each_video_resolves(tmp_path, monkey
             'kind': 'slider', 'title': 'Pictures per second', 'value': '120 fps · 5×', 'tip': MOTION_RATE_TIP}
         assert page[index + 1] == {'kind': 'section', 'text': window.motion_menu()['rateLine']}
         assert 'motion_rate' not in PAGE_TITLES and 'motion_rate' not in PARENT_PAGES
-        assert 'motion_rate' not in picture_menu(window)
+        assert 'motion_rate' not in MENU_PAGES
         assert [(r['label'], r['title'], r['checked'], r['change']) for r in slider['steps']] == [
             ('40', '40 fps · 1.7×', False, {'motionRate': 40.0}), ('60', '60 fps · 2.5×', False, {'motionRate': 60.0}),
             ('120', '120 fps · 5×', True, {'motionRate': 120.0})]

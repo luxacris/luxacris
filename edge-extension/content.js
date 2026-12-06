@@ -201,9 +201,10 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
       for(const key of META) if(!(key in response) && key in state) response[key]=state[key];
     return response;
   }
-  // An older host's menu pages and keys come only when they changed (menuRevision) and fit; otherwise the
-  // page keeps the ones it has, with the revision they came with. This host sends its keys with each reply.
-  const MENU=['menu','keys','menuRevision'];
+  // The menu pages and keys of an older host, and this host's rows and keys, come only when they fit (an
+  // older host's: when they changed, menuRevision); otherwise the page keeps the ones it has. Not the
+  // pages' revisions: without them no page held here counts as the player's.
+  const MENU=['menu','keys','menuRevision','menuRows'];
   function withMenu(response) {
     if(response?.ok && state && !('menu' in response) && !('keys' in response))
       for(const key of MENU) if(key in state) response[key]=state[key];
@@ -589,6 +590,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     if(type==='signin' && signinRequest===operation) signinRequest=null;
     if(operation!==revision || video!==LuxAcris.videoId(location.href) || suspended) return;
     ui.received(response);
+    // Every reply says which page each of the player's is now: a copy held here counts by it (or by none).
+    if(response?.ok) state.pageRevisions=response.pageRevisions;
     confirmLoad(response);
     if(type==='signin') {
       if(typeof response?.signedIn==='boolean') state.signedIn=response.signedIn;
@@ -740,7 +743,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
       suppress = true;
       hold();
       const sent=Date.now();
-      const current = await send({type: "status"});
+      const known=Number.isInteger(state?.metaRevision) ? state.metaRevision : undefined;
+      const current = withMenu(withMeta(await send({type: "status", ...revisionsHeld()}), known));
       if(operation!==revision || suspended) return;
       if (current?.ok && !current.error) {
         state = current;

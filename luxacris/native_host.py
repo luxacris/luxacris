@@ -200,7 +200,9 @@ def dispatch(raw, browser="chromium"):
             if delivered:
                 # The new player received the open but answered slowly. Resending
                 # would restart extraction; confirm it took effect instead.
-                state = request({"action": "status"}, timeout=200)
+                # in the open's form: one that names the page its menu shows gets that form's reply
+                state = request({"action": "status", **({"page": message["page"]} if "page" in message else {})},
+                                timeout=200)
                 if state.get("video") == message["video"]:
                     return state
             return request(message, timeout=200)

@@ -6,20 +6,19 @@ import os
 import random
 import time
 import uuid
-from zlib import crc32
 
 from PySide6.QtCore import QEventLoop, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
-from . import local_pipes
-from .player_ui import YOUTUBE_ACTIONS, key_bindings, menu_page, menu_pages, menu_rows
+from . import local_pipes, preset_menu
+from .player_ui import YOUTUBE_ACTIONS, key_bindings, menu_pages, menu_rows
 
 # New capabilities are additive keys (an extension tests for them), never a new number: an
 # extension refuses a host whose protocol differs (background.js), so a bump would lock out every
 # installed extension. So are the request's: a request that names the page its menu shows ('page')
-# gets that page and the rows that lead to the pages; one that names none (an older extension's)
-# gets every page but the presets' in 'menu' (state).
+# gets that page, every page's revision and the rows that lead to the pages; one that names none
+# (an older extension's) gets every page but the presets' in 'menu' (state).
 PROTOCOL = 7
 
 END_NOTES = {
@@ -115,6 +114,12 @@ class BrowserBridge(QObject):
         # their own revision, so a status that has not changed them leaves them out.
         self.menu_revision = random.randrange(1, 2 ** 30)
         self._menu = None
+        # The revisions of the in-page menu's pages (status key 'pageRevisions', a sent page's
+        # 'revision'): one counter, started at random as meta_revision, advanced for a page whose
+        # model differs from the one built before. A revision never names two models in this
+        # process, and a copy from another process has another number.
+        self.page_revision = random.randrange(1, 2 ** 30)
+        self._built = {}        # page -> (its model as JSON, its revision)
         from .attached_overlay import AttachedOverlay
         self.overlay = AttachedOverlay(window)
         window.attached_overlay = self.overlay
@@ -342,11 +347,12 @@ class BrowserBridge(QObject):
 
     def state(self, known_revision=None, known_menu=None, page=None, page_revision=None, older=False):
         """Full player status, omitting the metadata the caller already holds (known_revision), with
-        the in-page menu's part: page `page` (player_ui.menu_page) in 'pages' with its 'revision',
-        unless the caller holds that one (page_revision); the rows that lead to the player's pages
-        ('menuRows') and the player's keys. For an older extension (`older`: its requests name no
-        page) every page but the presets' in 'menu' with the keys instead, unless it holds them
-        (known_menu), and `page` only where it asked for a presets page."""
+        the in-page menu's part: every page's revision ('pageRevisions', so the extension draws a
+        copy it holds only while it is the player's), page `page` (player_ui.menu_page) in 'pages'
+        with its 'revision' unless the caller holds that one (page_revision), the rows that lead to
+        the player's pages ('menuRows') and the player's keys. For an older extension (`older`: its
+        requests name no page) every page but the presets' in 'menu' with the keys instead, unless
+        it holds them (known_menu), and `page` only where it asked for a presets page."""
         w = self.window
         state = self._playback_state()
         state.update(storyboard=None, chapters=[], subtitleMenu={**w.subtitle_menu(), "more": []})
@@ -362,17 +368,16 @@ class BrowserBridge(QObject):
         # The player's keys (player_ui.KEY_TABLE as the window binds them: the in-page keyboard
         # reads them, the 'key' action runs those the page forwards).
         keys = key_bindings(YOUTUBE_ACTIONS, w.SHORTCUT_KEYS)
-        last = []       # after the metadata, in this order, each whole or not at all
-        if page is not None:
-            model = menu_page(w, page)
-            # A digest of the page as sent: the same page has the same revision in every reply.
-            revision = crc32(json.dumps(model, allow_nan=False).encode()) & 0x7FFFFFFF
-            if revision != page_revision:
-                last.append({"pages": {page: {**model, "revision": revision}}})
-        if older:
-            last.append(self._older_menu(state, keys, known_menu))
-        else:
-            state.update(menuRows=menu_rows(w), keys=keys)
+        if page in preset_menu.PAGES:
+            w.presets.sync()        # the other player's edits, before a presets page shows (as the gear menu)
+        models = menu_pages(w)
+        revisions = self._page_revisions(models)
+        sent = ({"pages": {page: {**models[page], "revision": revisions[page]}}}
+                if page is not None and revisions[page] != page_revision else {})
+        # After the metadata, in this order, each whole or not at all: this extension's rows, keys and
+        # revisions, then the page; an older extension's page, then its menu.
+        last = ([sent, self._older_menu(state, models, keys, known_menu)] if older else
+                [{"menuRows": menu_rows(w), "keys": keys, "pageRevisions": revisions}, sent])
         held_meta = known_revision == self.meta_revision
         if held_meta:
             for key in self.HEAVY:
@@ -399,9 +404,9 @@ class BrowserBridge(QObject):
                     state["storyboard"] = w.storyboard
                     remaining -= size
             fit(w.chapters, state["chapters"])
-        # The page (and an older extension's menu) last: the metadata goes out once per change and
-        # keeps its room. Left out, it comes with a later reply, which no longer carries the
-        # metadata the extension holds, while the extension still holds the older revision.
+        # The menu last: the metadata goes out once per change and keeps its room. Left out, it
+        # comes with a later reply, which no longer carries the metadata the extension holds; this
+        # extension meanwhile keeps its rows and keys and counts no page it holds as current.
         for extra in last:
             size = len(json.dumps(extra, allow_nan=False).encode()) + 32
             if size <= remaining:
@@ -409,10 +414,21 @@ class BrowserBridge(QObject):
                 remaining -= size
         return state
 
-    def _older_menu(self, state, keys, known_menu):
-        """An older extension's menu: every page but the presets' (player_ui.menu_pages) and the
-        keys, under their own revision; {} (and that revision in `state`) while it holds them."""
-        menu = {"menu": menu_pages(self.window), "keys": keys}
+    def _page_revisions(self, models):
+        """Each page's revision: the counter's value when its model last differed from the one built
+        before."""
+        for page, model in models.items():
+            text = json.dumps(model, allow_nan=False)
+            if self._built.get(page, (None,))[0] != text:
+                self.page_revision = (self.page_revision + 1) % 2 ** 31
+                self._built[page] = (text, self.page_revision)
+        return {page: self._built[page][1] for page in models}
+
+    def _older_menu(self, state, models, keys, known_menu):
+        """An older extension's menu: every page but the presets' and the keys, under their own
+        revision; {} (and that revision in `state`) while it holds them."""
+        menu = {"menu": {page: model for page, model in models.items() if page not in preset_menu.PAGES},
+                "keys": keys}
         text = json.dumps(menu, allow_nan=False)
         if text != self._menu:
             self._menu = text

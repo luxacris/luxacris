@@ -1319,12 +1319,6 @@ def picture_page(p, page, state):
     return {'title': PAGE_TITLES[page], 'parent': PARENT_PAGES.get(page, 'main'), 'rows': picture_rows(p, page, state)}
 
 
-def picture_menu(p):
-    """Every Post-processing page (picture_page)."""
-    state = p.picture_state()
-    return {page: picture_page(p, page, state) for page in (*PICTURE_PAGES, *PIPELINE_PAGES)}
-
-
 # The pages the browser's in-page menu gets from the player, each when it shows it (menu_page): the
 # Post-processing pages, Subtitle delay, the HDR output pages and the presets pages.
 MENU_PAGES = (*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_delay', *DISPLAY_PAGES, *preset_menu.PAGES)
@@ -1334,12 +1328,10 @@ def menu_page(p, page, state=None):
     """Page `page` of MENU_PAGES as the browser's in-page menu renders it: picture_page (`state`:
     p.picture_state(), given where several pages are made), Subtitle delay, whose 'value' is its
     row on the Subtitles page, an HDR output page (display_menu.display_page) or a presets page
-    (preset_menu.page_model, after the other player's edits, as the gear menu shows it). A page id
-    is the gear menu's; 'subtitles' is the extension's own Subtitles/CC page. A row's fields that
-    hold nothing (an empty tip or value, no page, not checked, not staying) are left out: the
-    extension reads a missing one as that."""
+    (preset_menu.page_model). A page id is the gear menu's; 'subtitles' is the extension's own
+    Subtitles/CC page. A row's fields that hold nothing (an empty tip or value, no page, not
+    checked, not staying) are left out: the extension reads a missing one as that."""
     if page in preset_menu.PAGES:
-        p.presets.sync()
         model = preset_menu.page_model(p.presets, page)
     elif page == 'sub_delay':
         model = {'title': PAGE_TITLES[page], 'parent': 'subtitles', 'value': delay_text(p.subtitle_delay()),
@@ -1356,11 +1348,10 @@ def menu_page(p, page, state=None):
     return compact_page(model)
 
 
-def menu_pages(p):
-    """Every page of MENU_PAGES but the presets' (menu_page): what an older extension's status
-    carries (key 'menu', browser_bridge.state)."""
+def menu_pages(p, pages=MENU_PAGES):
+    """Pages of the in-page menu (menu_page), made with one picture state."""
     state = p.picture_state()
-    return {page: menu_page(p, page, state) for page in MENU_PAGES if page not in preset_menu.PAGES}
+    return {page: menu_page(p, page, state) for page in pages}
 
 
 def menu_rows(p):

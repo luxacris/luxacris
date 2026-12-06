@@ -241,24 +241,26 @@ test('return to browser pauses native playback and clears ownership',async()=>{
 });
 
 // This host gives the player's pages one at a time: a test's reply that carries the whole model ('menu', as an
-// older host's status) is answered as this host answers, from that model: the rows that lead to the pages
-// (menuRows) and the page the request names, while the tab holds another revision of it. The model stays the
-// host's until a reply carries another. page()'s options.older: an older host, which sends 'menu' itself.
+// older host's status), or pages ('pages'), is answered as this host answers, from the pages it has: every
+// page's revision, the rows that lead to the pages (menuRows) and the page the request names, while the tab
+// holds another revision of it; a page it does not have is refused when asked for. The pages stay the host's
+// until a reply carries others. page()'s options.older: an older host, which sends 'menu' itself.
 function currentHost() {
   let model=null;
   const revisions=new Map();
   const revision=text=>{if(!revisions.has(text)) revisions.set(text,revisions.size+1);return revisions.get(text);};
   return (reply,msg)=>{
     if(!reply || typeof reply!=='object' || !reply.ok || ['session','preference'].includes(msg.type)) return reply;
-    if(reply.menu) model=reply.menu;
+    const {menu,menuRevision:_revision,pages:given,...answer}=reply;
+    if(menu) model={...menu};
+    if(given) model={...model,...given};
     if(!model) return reply;
-    const {menu:_menu,menuRevision:_revision,...answer}=reply;
+    if(msg.type==='page' && !model[msg.value]) return {ok:false,error:'Unsupported menu page.'};
     answer.menuRows={};
     for(const id of ['display','sub_delay']) if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
-    if(typeof msg.page==='string' && model[msg.page]) {
-      const sent={...model[msg.page],revision:revision(JSON.stringify(model[msg.page]))};
-      if(msg.pageRevision!==sent.revision) answer.pages={...reply.pages,[msg.page]:sent};
-    }
+    answer.pageRevisions=Object.fromEntries(Object.entries(model).map(([id,entry])=>[id,revision(JSON.stringify(entry))]));
+    if(typeof msg.page==='string' && model[msg.page] && msg.pageRevision!==answer.pageRevisions[msg.page])
+      answer.pages={[msg.page]:{...model[msg.page],revision:answer.pageRevisions[msg.page]}};
     return answer;
   };
 }
@@ -1912,6 +1914,8 @@ test('back-forward cache restoration resumes session polling and follows navigat
   p.setSessionActive(true);
   p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await settle();
   assert.equal(p.el('connect').getAttribute('aria-checked'),'true');
+  // Its first status names what the tab holds (no page shown): the player answers in this extension's form.
+  assert.equal(p.calls.findLast(m=>m.type==='status').page,null);
   assert.equal(p.video.muted,false);
   await p.tick();assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
   p.w.history.pushState({},'',URL_B);await p.tick();
@@ -3222,13 +3226,15 @@ test('a presets page is fetched when it shows and its commands bring the next pa
   p.dom.window.close();
 });
 
-// The player's pages come one at a time (player_ui.menu_page): asked for when one opens, shown at once from the
-// copy held, and kept current while it shows by every request, which names the page and the revision held.
-test('a player page comes when it opens, shows at once from the copy held, and follows the player while it shows',async()=>{
+// The player's pages come one at a time (player_ui.menu_page): asked for when one opens, drawn from the copy
+// held only while every reply says it is the player's, and kept current while it shows by every request,
+// which names the page and the revision held.
+test('a player page comes when it opens, is drawn from the copy held only while it is current, and follows the player',async()=>{
   const p=modelPage();await settle();p.el('connect').click();await settle();
   let now=Date.now();p.w.Date.now=()=>now;
   const d=p.w.document;
   const names=()=>[...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent);
+  const asks=()=>p.calls.filter(m=>m.type==='page').length;
   d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();
   assert.deepEqual(names(),['Post-processing','…'],'not held yet: a placeholder until the reply');
   const asked=p.calls.findLast(m=>m.type==='page');
@@ -3238,33 +3244,115 @@ test('a player page comes when it opens, shows at once from the copy held, and f
   d.querySelector('.ytp-settings-button').click();
   now+=2000;await p.tick();await settle();
   assert.equal(p.calls.findLast(m=>m.type==='status').page,null,'a closed menu names no page');
-  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="speed"]').click();
-  now+=2000;await p.tick();await settle();
-  assert.equal(p.calls.findLast(m=>m.type==='status').page,null,'nor does a page of its own');
-  d.querySelector('.luxacris-menu .luxacris-row').click();d.querySelector('[data-setting="post"]').click();
-  assert.deepEqual(shown(d),MODEL.post.rows.map(modelRow),'held: shown at once');
-  const again=p.calls.findLast(m=>m.type==='page');
-  assert.ok(Number.isInteger(again.pageRevision),'asked for with the revision held');
-  await settle();
-  // A change made elsewhere (in the window, by a key, by Auto): the next status names the page and brings it.
+  // Nothing changed: drawn at once, nothing asked for.
+  let before=asks();
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();
+  assert.deepEqual(shown(d),MODEL.post.rows.map(modelRow),'held and current: shown at once');
+  assert.equal(asks(),before);
+  d.querySelector('.ytp-settings-button').click();
+  // Changed while closed (in the window, by a key, by Auto, another video): the status says so, and the copy
+  // held is not drawn: '…' until the player's page comes.
   const later={...MODEL,post:{...MODEL.post,rows:MODEL.post.rows.map(r=>r.title==='Motion' ? {...r,value:'set in the window'} : r)}};
   p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:43,duration:100,paused:false,speed:1,
     compare:false,picture:{},pictureSummary:'x',menu:later});
-  const focused=rowNamed(d,'Rescale').querySelector('.luxacris-toggle-row');focused.focus();
-  const asks=p.calls.filter(m=>m.type==='page').length;
   now+=2000;await p.tick();await settle();
-  const status=p.calls.findLast(m=>m.type==='status');
-  assert.deepEqual([status.page,status.pageRevision],['post',again.pageRevision]);
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();
+  assert.deepEqual(names(),['Post-processing','…'],'the copy held is old: not drawn');
+  const again=p.calls.findLast(m=>m.type==='page');
+  assert.ok(Number.isInteger(again.pageRevision),'asked for with the revision held');
+  await settle();
   assert.equal(rowNamed(d,'Motion').querySelector('.luxacris-value').textContent,'set in the window');
+  // While it shows, the status names it and brings a change made elsewhere.
+  const still={...later,post:{...later.post,rows:later.post.rows.map(r=>r.title==='Motion' ? {...r,value:'set by Auto'} : r)}};
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:44,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'y',menu:still});
+  const focused=rowNamed(d,'Rescale').querySelector('.luxacris-toggle-row');focused.focus();
+  before=asks();
+  now+=2000;await p.tick();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='status').page,'post');
+  assert.equal(rowNamed(d,'Motion').querySelector('.luxacris-value').textContent,'set by Auto');
   assert.equal(d.activeElement.querySelector('.luxacris-name').textContent,'Rescale','focus kept');
-  assert.equal(p.calls.filter(m=>m.type==='page').length,asks,'drawn again from the reply: nothing asked for');
+  assert.equal(asks(),before,'drawn again from the reply: nothing asked for');
   // A change from a page names the page shown after it (Sharpening's choices return to Post-processing).
   rowNamed(d,'Sharpening').querySelector('.luxacris-more').click();await settle();
-  const before=p.calls.filter(m=>m.type==='page').length;
+  before=asks();
   rowNamed(d,'High').click();await settle();await settle();
   assert.equal(p.calls.findLast(m=>m.type==='picture').page,'post');
-  assert.equal(p.calls.filter(m=>m.type==='page').length,before,'the change\'s reply brought it: nothing asked for');
+  assert.equal(asks(),before,'the change\'s reply brought it: nothing asked for');
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Post-processing');
+  p.dom.window.close();
+});
+
+test('a page held for one video is not drawn for the next, nor made current by a reply that comes late for the first',async()=>{
+  const status=(video,on)=>({ok:true,loaded:true,loading:false,video,position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',keys:{x:'subtitles_later'},
+    menu:{...MODEL,post:{...MODEL.post,rows:MODEL.post.rows.map(r=>r.title==='Sharpening' ?
+      {...r,checked:on,value:on ? 'On' : 'Off',change:{sharpen:!on}} : r)}}});
+  const p=page();p.setResponse(status('aqz-KE-bpKQ',true));await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  const sharpening=()=>rowNamed(d,'Sharpening')?.querySelector('.luxacris-toggle-row').getAttribute('aria-checked');
+  await openPost(d);
+  assert.equal(sharpening(),'true');
+  d.querySelector('.ytp-settings-button').click();
+  // A key whose reply comes after the playback moved to the next video.
+  let late;
+  p.setHook(msg=>msg.type==='key' ? new Promise(resolve=>late=resolve) : status('Ab3_dE5-gH7',false));
+  pressOn(p)('x');await settle();
+  p.w.history.pushState({},'',URL_B);await p.tick();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='connect').url,URL_B);
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();
+  assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Post-processing','…'],
+    'the copy held is the first video\'s: not drawn');
+  await settle();
+  assert.equal(sharpening(),'false');
+  d.querySelector('.ytp-settings-button').click();
+  late(status('aqz-KE-bpKQ',true));await settle();
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="post"]').click();
+  assert.equal(sharpening(),'false','the late reply makes nothing of the first video current');
+  rowNamed(d,'Sharpening').querySelector('.luxacris-toggle-row').click();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{sharpen:true});
+  p.dom.window.close();
+});
+
+test('an open presets page follows a change of a row\'s target alone, and the row then sends the new one',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const d=p.w.document;
+  const presets=id=>({title:'Preset',parent:'post',action:'preset',
+    rows:[{kind:'choice',title:'Cinema',change:{op:'choose',id},next:'presets'}]});
+  const base={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},menu:{...MODEL}};
+  p.setResponse({...base,pages:{presets:presets('p1')}});
+  await openPost(d);rowNamed(d,'Preset').click();await settle();
+  // In the player Cinema is now another preset of the same name: the status brings the page.
+  p.setResponse({...base,pages:{presets:presets('p2')}});
+  now+=2000;await p.tick();await settle();
+  rowNamed(d,'Cinema').click();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='preset').value)),
+    {change:{op:'choose',id:'p2'},page:'presets'});
+  p.dom.window.close();
+});
+
+test('a page opened before its copy comes takes its heading and Back from the row that opened it',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  await openDisplay(d);
+  let release;p.setHook(msg=>msg.type==='page' ? new Promise(resolve=>release=resolve) : null);
+  rowNamed(d,'Tone curve').click();
+  assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Tone curve','…']);
+  d.querySelector('.luxacris-menu .luxacris-row').click();      // Back, before the reply
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'HDR output');
+  release({ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},menu:{...MODEL}});await settle();
+  // A switch row's chevron the same: Motion, from Post-processing.
+  p.setHook(null);
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  d.querySelector('[data-setting="post"]').click();await settle();
+  p.setHook(msg=>msg.type==='page' ? new Promise(resolve=>release=resolve) : null);
+  rowNamed(d,'Motion').querySelector('.luxacris-more').click();
+  assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Motion','…']);
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Post-processing');
+  release({ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},menu:{...MODEL}});await settle();
   p.dom.window.close();
 });
 
@@ -3294,8 +3382,8 @@ test('an older host: its status shows the pages, only its presets pages are aske
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Preset');
   rowNamed(d,'Step-down ladder').click();await settle();
   assert.equal(p.calls.findLast(m=>m.type==='page').value,'fit_ladder','the ladder pages too');
-  d.querySelector('.luxacris-menu .luxacris-row').click();      // Back: the ladder is not held here
-  d.querySelector('[data-setting="post"]').click();rowNamed(d,'Preset').click();await settle();
+  d.querySelector('.luxacris-menu .luxacris-row').click();await settle();     // Back: the page the row was on
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Preset');
   rowNamed(d,'Defaults').click();await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='preset').value)),
     {change:{op:'choose',id:'defaults'},page:null},'shown after it: Post-processing, which an older host gives in its status');
@@ -3400,7 +3488,7 @@ test('rows from the player send their own change, and the reply re-renders the p
   rowNamed(d,'Error diffusion').click();await settle();await settle();
   assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{dither:'Error diffusion'});
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Dithering');
-  d.querySelector('.luxacris-menu .luxacris-row').click();
+  d.querySelector('.luxacris-menu .luxacris-row').click();await settle();     // the host's page changed back meanwhile
   rowNamed(d,'Sharpening').querySelector('.luxacris-more').click();await settle();
   rowNamed(d,'High').click();await settle();await settle();
   assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{sharpen:true,sharpener:'High'});
@@ -3964,12 +4052,43 @@ test('a key reply brings the rows a key changes: Subtitle delay on Subtitles/CC'
   await settle();p.el('connect').click();await settle();
   const d=p.w.document;
   d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
-  p.setHook(msg=>msg.type==='key' ? {...status,subtitleDelay:0.3,menu:{...MODEL,sub_delay:{...MODEL.sub_delay,value:'+300 ms'}}} : null);
+  rowNamed(d,'Subtitle delay').click();await settle();       // the page, held from here on
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  const later={...MODEL,sub_delay:{...MODEL.sub_delay,value:'+300 ms',rows:[{kind:'section',text:'Now +300 ms'}]}};
+  p.setHook(msg=>msg.type==='key' ? {...status,subtitleDelay:0.3,menu:later} : null);
   try {
     pressOn(p)('x');await settle();
     assert.equal(p.calls.findLast(m=>m.type==='key').value,'subtitles_later');
     assert.equal(rowNamed(d,'Subtitle delay').querySelector('.luxacris-value').textContent,'+300 ms');
+    // The key's reply says the page changed too: the copy held is not drawn.
+    rowNamed(d,'Subtitle delay').click();
+    assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Subtitle delay','…']);
   } finally {p.dom.window.close();}
+});
+
+test('a status that leaves the menu\'s part out (for room) keeps the rows and keys, and counts no copy held as current',async()=>{
+  const p=page(URL_A,{older:true});      // replies as written here
+  const base={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{}};
+  const part={menuRows:{display:{title:'HDR output',value:'HDR10 · 1000 nits'},sub_delay:{title:'Subtitle delay',value:'0 ms'}},
+    keys:{x:'subtitles_later'},pageRevisions:{post:1}};
+  let full=true;
+  p.setHook(msg=>!full ? {...base} : {...base,...part,...(msg.page==='post' && msg.pageRevision!==1 ? {pages:{post:{...MODEL.post,revision:1}}} : {})});
+  await settle();p.el('connect').click();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const d=p.w.document;
+  await openPost(d);
+  assert.deepEqual(shown(d),MODEL.post.rows.map(modelRow));
+  d.querySelector('.ytp-settings-button').click();
+  full=false;now+=2000;await p.tick();await settle();
+  d.querySelector('.ytp-settings-button').click();
+  assert.equal(d.querySelector('[data-setting="display"] .luxacris-value').textContent,'HDR10 · 1000 nits');
+  d.querySelector('[data-setting="post"]').click();
+  assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Post-processing','…']);
+  d.querySelector('.ytp-settings-button').click();
+  pressOn(p)('x');await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='key')?.value,'subtitles_later','the keys kept');
+  p.dom.window.close();
 });
 
 test('an open reply in the older form (a player that starts slowly answers with its own status) gives way to the next status',async()=>{
@@ -3980,7 +4099,7 @@ test('an open reply in the older form (a player that starts slowly answers with 
   const rows={display:{title:MODEL.display.title,value:MODEL.display.value},sub_delay:{title:MODEL.sub_delay.title,value:MODEL.sub_delay.value}};
   const later={...MODEL.post,rows:MODEL.post.rows.map(r=>r.title==='Motion' ? {...r,value:'set in the window'} : r),revision:2};
   p.setHook(msg=>msg.type==='connect' ? {...base,menu:{...MODEL},keys:{},menuRevision:5} :
-    {...base,menuRows:rows,keys:{},...(msg.page==='post' && msg.pageRevision!==2 ? {pages:{post:later}} : {})});
+    {...base,menuRows:rows,keys:{},pageRevisions:{post:2},...(msg.page==='post' && msg.pageRevision!==2 ? {pages:{post:later}} : {})});
   await settle();p.el('connect').click();await settle();
   let now=Date.now();p.w.Date.now=()=>now;
   const d=p.w.document;
