@@ -695,6 +695,40 @@ def test_scaled_padding_keeps_the_canvas_inside_the_picture(browser, sizing):
                              "return [r.x,r.y,r.width,r.height]})()") == [20,20,*size]
 
 
+def test_equal_area_video_boxes_give_the_canvas_to_the_first_in_document_order(browser):
+    with open_page(browser, {'on': False}) as page:
+        page.evaluate("""(async () => {
+            const second = v.cloneNode();
+            second.removeAttribute('id');
+            second.style.cssText = 'width:720px;height:320px';
+            v.after(second);
+            await second.play();
+            setSite({on:true, brightness:10});
+        })()""")
+        wait(page, lambda r: r['video'] and r['video']['frames'])
+        assert page.evaluate("document.querySelector('canvas.luxacris-processing').previousElementSibling === v")
+
+
+def test_paused_sticky_video_keeps_its_canvas_aligned_on_repeated_scrolls(browser):
+    with open_page(browser, {'on': True, 'brightness': 10}) as page:
+        wait(page, lambda r: r['video'] and r['video']['frames'])
+        page.evaluate("""v.pause();
+            box.style.cssText = 'position:relative;margin-top:100px;width:640px;height:calc(100vh + 640px)';
+            v.style.cssText = 'position:sticky;top:20px;height:360px';
+            window.canvas = v.nextElementSibling;""")
+        page.wait("canvas.getBoundingClientRect().top === 100")
+        positions = page.evaluate("""(async () => {
+            const positions = [];
+            for (const y of [320, 0, 320, 0]) {
+                scrollTo(0, y);
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                positions.push([v.getBoundingClientRect().top, canvas.getBoundingClientRect().top]);
+            }
+            return positions;
+        })()""")
+        assert positions == [[20, 20], [100, 100], [20, 20], [100, 100]]
+
+
 def test_fixed_player_and_canvas_escape_the_article_clip(browser):
     with open_page(browser, {'on': True, 'brightness': 15}) as page:
         wait(page, lambda r: r['video'] and r['video']['frames'])

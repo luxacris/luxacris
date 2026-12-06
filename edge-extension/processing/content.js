@@ -591,7 +591,7 @@
     }
   }
 
-  // The page's main video: the largest one on screen.
+  // The largest eligible video element by box area, including elements outside the viewport.
   function mainVideo() {
     let best = null, area = 0;
     for (const v of document.querySelectorAll('video')) {
