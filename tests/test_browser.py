@@ -679,27 +679,72 @@ def test_page_clock_holds_a_seek_target_and_stops_while_buffering(bridge, monkey
     assert bridge.state()['buffering'] is False
 
 
-def test_menu_and_keys_go_out_once_per_change(bridge):
-    """The menu pages and keys (about 25 KB) have their own revision: a status or a control
-    reply leaves them out while the extension holds the current ones."""
+def test_the_page_named_goes_out_once_per_change(bridge):
+    """A request names the page its menu shows and gets it while it holds another revision of it
+    (a digest of the page as sent), and only that page; a change the page shows, made from the
+    page, the window, a key or the player itself, gives it a new revision in the next reply that
+    names it."""
+    from luxacris.player_ui import menu_page
     w = bridge.window
     w.loaded = True
-    first = bridge.state()
-    assert first['menu']['display']['rows'] and first['keys']['PageDown'] == 'next_chapter'
+    video = 'aqz-KE-bpKQ'
+    first = bridge.handle({'action': 'status', 'page': 'sharpen'})
+    sent = first['pages']['sharpen']
+    revision = sent.pop('revision')
+    assert list(first['pages']) == ['sharpen'] and sent == json.loads(json.dumps(menu_page(w, 'sharpen')))
+    meta = {'metaRevision': first['metaRevision']}
+    held = bridge.handle({'action': 'status', 'page': 'sharpen', 'pageRevision': revision, **meta})
+    assert 'pages' not in held and held['keys'] and held['menuRows']
+    # Another page held at that revision is not this one: it comes.
+    assert 'motion' in bridge.handle({'action': 'status', 'page': 'motion', 'pageRevision': revision, **meta})['pages']
+    # A change from the page: its reply carries the page shown after it.
+    reply = bridge.handle({'action': 'picture', 'video': video, 'value': {'sharpen': not w.sharpen.isChecked()},
+                           'page': 'sharpen', 'pageRevision': revision, **meta})
+    changed = reply['pages']['sharpen']['revision']
+    assert changed != revision and 'chapters' not in reply, 'a control reply leaves out the metadata held'
+    # A change in the window: the next status brings the page.
+    w.sharpener.setCurrentText('High' if w.sharpener.currentText() != 'High' else 'Low')
+    status = bridge.handle({'action': 'status', 'page': 'sharpen', 'pageRevision': changed, **meta})
+    assert status['pages']['sharpen']['revision'] != changed
+    assert status['pages']['sharpen']['rows'] == json.loads(json.dumps(menu_page(w, 'sharpen')))['rows']
+    # A key: Subtitle delay's page and its row on the Subtitles page both say the new delay.
+    page = bridge.handle({'action': 'page', 'video': video, 'value': 'sub_delay', 'page': 'sub_delay', **meta})
+    keyed = bridge.handle({'action': 'key', 'video': video, 'value': 'subtitles_later', 'page': 'sub_delay',
+                           'pageRevision': page['pages']['sub_delay']['revision'], **meta})
+    assert keyed['pages']['sub_delay']['value'] == keyed['menuRows']['sub_delay']['value'] == '+100 ms'
+    # Every page's revision is one a request carries back, and the same page keeps it.
+    from luxacris.player_ui import MENU_PAGES
+    for page in MENU_PAGES:
+        sent = bridge.handle({'action': 'status', 'page': page, **meta})['pages'][page]
+        assert 'pages' not in bridge.handle({'action': 'status', 'page': page, 'pageRevision': sent['revision'], **meta})
+
+
+def test_an_older_extension_gets_every_page_but_the_presets_once_per_change(bridge):
+    """A request that names no page (an older extension's): every page but the presets' and the keys
+    (about 25 KB), under their own revision: a status or a control reply leaves them out while the
+    extension holds the current ones."""
+    from luxacris.player_ui import menu_pages
+    w = bridge.window
+    w.loaded = True
+    first = bridge.handle({'action': 'status'})
+    assert first['menu'] == json.loads(json.dumps(menu_pages(w))) and first['keys']['PageDown'] == 'next_chapter'
+    assert 'menuRows' not in first and 'pages' not in first
     revision = first['menuRevision']
-    held = bridge.state(first['metaRevision'], revision)
+    held = bridge.handle({'action': 'status', 'metaRevision': first['metaRevision'], 'menuRevision': revision})
     assert 'menu' not in held and 'keys' not in held and held['menuRevision'] == revision
     assert 'chapters' not in held and 'storyboard' not in held
     assert len(json.dumps(held).encode()) * 4 < len(json.dumps(first).encode())
-    # Nothing changed: the same revision. A setting the menu shows: a new one, in the reply.
-    assert bridge.state(first['metaRevision'], revision)['menuRevision'] == revision
+    # A setting the menu shows: a new revision, in the reply.
     reply = bridge.handle({'action': 'picture', 'video': 'aqz-KE-bpKQ', 'value': {'sharpen': not w.sharpen.isChecked()},
                            'metaRevision': first['metaRevision'], 'menuRevision': revision})
     assert reply['menuRevision'] != revision and reply['menu'] and reply['keys']
     assert 'chapters' not in reply, 'a control reply leaves out the metadata the extension holds'
-    assert 'menu' not in bridge.state(first['metaRevision'], reply['menuRevision'])
-    # An extension that sends no revision (older ones) gets the menu every time.
-    assert 'menu' in bridge.state(first['metaRevision'])
+    held = bridge.handle({'action': 'status', 'metaRevision': first['metaRevision'], 'menuRevision': reply['menuRevision']})
+    assert 'menu' not in held
+    # An extension that sends no revision gets the menu every time; a presets page only on request.
+    assert 'menu' in bridge.handle({'action': 'status', 'metaRevision': first['metaRevision']})
+    asked = bridge.handle({'action': 'page', 'video': 'aqz-KE-bpKQ', 'value': 'presets'})
+    assert asked['pages']['presets']['title'] == 'Preset' and 'presets' not in asked['menu']
 
 
 def test_the_revisions_a_request_may_carry():
@@ -707,55 +752,84 @@ def test_the_revisions_a_request_may_carry():
         'action': 'status', 'metaRevision': 3, 'menuRevision': 9}
     assert validate({'action': 'key', 'video': 'aqz-KE-bpKQ', 'value': 'next_frame', 'menuRevision': 0}) == {
         'action': 'key', 'video': 'aqz-KE-bpKQ', 'value': 'next_frame', 'menuRevision': 0}
+    assert validate({'action': 'status', 'page': 'motion', 'pageRevision': 5}) == {
+        'action': 'status', 'page': 'motion', 'pageRevision': 5}
+    assert validate({'action': 'status', 'page': None}) == {'action': 'status', 'page': None}
+    assert validate({'action': 'page', 'video': 'aqz-KE-bpKQ', 'value': 'display', 'page': 'display'}) == {
+        'action': 'page', 'video': 'aqz-KE-bpKQ', 'value': 'display', 'page': 'display'}
+    opened = {'action': 'open', 'url': 'https://youtu.be/aqz-KE-bpKQ'}
+    assert validate({**opened, 'page': None})['page'] is None and 'page' not in validate(opened)
     for bad in (True, -1, 2 ** 31, 1.5, '3'):
         with pytest.raises(ValueError):
             validate({'action': 'status', 'menuRevision': bad})
         with pytest.raises(ValueError):
+            validate({'action': 'status', 'page': 'motion', 'pageRevision': bad})
+        with pytest.raises(ValueError):
             validate({'action': 'mute', 'video': 'aqz-KE-bpKQ', 'value': True, 'metaRevision': bad})
+    for bad in ('subtitles', 'nope', '', 5, ['post'], {'page': 'post'}):
+        with pytest.raises(ValueError, match='Unsupported menu page'):
+            validate({'action': 'status', 'page': bad})
+        with pytest.raises(ValueError, match='Unsupported menu page'):
+            validate({**opened, 'page': bad})
 
 
-def test_metadata_keeps_its_room_and_the_menu_follows(bridge):
-    """200 caption languages, a 24 KB storyboard and 60 chapters all go out whole in the first
-    reply; the menu and keys come whole, in it or in the next status (which leaves out the
-    metadata now held)."""
+@pytest.mark.parametrize('whole', [True, False])
+def test_metadata_keeps_its_room_and_the_page_follows(bridge, whole):
+    """200 caption languages, a storyboard and 60 chapters all go out whole in the first reply;
+    the page the menu shows comes whole after them: in that reply where it fits (`whole`: the
+    storyboard leaves room for two such pages), else (room for half of one) in the next status,
+    which leaves out the metadata now held. An older extension's menu the same, in the first
+    reply or the next."""
+    from luxacris.player_ui import menu_page, menu_pages
     w = bridge.window
     w.loaded = True
     w._tracks([{'type': 'sub', 'id': i, 'lang': f'l{i}', 'title': f'Language {i} (auto-translated from English)'}
                for i in range(1, 201)])
-    w.storyboard = {'sheets': ['https://i.ytimg.com/sb/' + 'a' * 24000]}
     w.chapters = [{'start': 60 * i, 'end': 60 * i + 60, 'title': f'Chapter {i}: a title of usual length'}
                   for i in range(60)]
-    first = bridge.state()
+    w.storyboard = {'sheets': ['https://i.ytimg.com/sb/']}
+    room = MAX_MESSAGE - 512 - len(json.dumps(bridge.handle({'action': 'status', 'page': None})).encode())
+    page = len(json.dumps(menu_page(w, 'post')).encode())
+    w.storyboard = {'sheets': ['https://i.ytimg.com/sb/' + 'a' * (room - (2 * page if whole else page // 2))]}
+    first = bridge.handle({'action': 'status', 'page': 'post'})
     assert len(json.dumps(first, allow_nan=False).encode()) < MAX_MESSAGE - 256
     assert first['storyboard'] is w.storyboard and first['chapters'] == w.chapters
     assert len(first['subtitleMenu']['more']) + len(first['subtitleMenu']['primary']) >= 200
     assert 'subtitles' not in first           # the list of extensions before subtitleMenu is gone
-    later = first if 'menu' in first else bridge.state(first['metaRevision'], first.get('menuRevision'))
-    from luxacris.player_ui import menu_pages
-    assert later['menu'] == menu_pages(w)     # whole pages
-    assert later['keys'] and isinstance(later['menuRevision'], int)
+    assert ('pages' in first) is whole
+    later = bridge.handle({'action': 'status', 'page': 'post', 'metaRevision': first['metaRevision']})
+    sent = (first if whole else later)['pages']['post']
+    assert {k: v for k, v in sent.items() if k != 'revision'} == json.loads(json.dumps(menu_page(w, 'post')))
+    first = bridge.handle({'action': 'status'})
+    later = first if 'menu' in first else bridge.handle({'action': 'status', 'metaRevision': first['metaRevision']})
+    assert later['menu'] == json.loads(json.dumps(menu_pages(w))) and isinstance(later['menuRevision'], int)
     assert len(json.dumps(later, allow_nan=False).encode()) < MAX_MESSAGE - 256
 
 
-def test_a_reply_fits_even_when_the_extension_holds_the_metadata(bridge, monkeypatch):
-    """The menu goes out whole or not at all within the 64 KiB reply, on every path; a presets
-    page that cannot fit is an error, never a reply the host refuses."""
-    from luxacris import browser_bridge, preset_menu
+def test_a_reply_fits_whatever_the_page_or_the_menu(bridge, monkeypatch):
+    """A page, or an older extension's menu, goes out whole or not at all within the 64 KiB reply, on
+    every path, the metadata held or not: never a reply the host refuses. An older extension's
+    presets page goes before its menu."""
+    from luxacris import browser_bridge
     w = bridge.window
     w.loaded = True
-    first = bridge.state()
-    big = {'display': {'rows': [{'title': 'Row ' + 'x' * 200} for _ in range(400)]}}   # about 85 KB
-    monkeypatch.setattr(browser_bridge, 'menu_pages', lambda window: big)
-    held = bridge.state(first['metaRevision'], None)
-    assert len(json.dumps(held, allow_nan=False).encode()) < MAX_MESSAGE - 256
-    assert 'menu' not in held and 'menuRevision' not in held
-    monkeypatch.setattr(browser_bridge, 'menu_pages', lambda window: {'small': {'rows': []}})
-    monkeypatch.setattr(preset_menu, 'page_model', lambda presets, page: {'rows': ['y' * 70000]})
-    with pytest.raises(ValueError, match='too large'):
-        bridge.handle({'action': 'page', 'video': 'aqz-KE-bpKQ', 'value': 'presets'})
-    monkeypatch.setattr(preset_menu, 'page_model', lambda presets, page: {'rows': ['y' * 50000]})
-    reply = bridge.handle({'action': 'page', 'video': 'aqz-KE-bpKQ', 'value': 'presets'})
-    assert len(json.dumps(reply).encode()) < MAX_MESSAGE - 32 and reply['pages']['presets']
+    video = 'aqz-KE-bpKQ'
+    meta = bridge.state()['metaRevision']
+    big = {'title': 'Big', 'parent': 'post', 'rows': [{'kind': 'note', 'text': 'Row ' + 'x' * 200}] * 400}  # 85 KB
+    monkeypatch.setattr(browser_bridge, 'menu_page', lambda window, page: big)
+    monkeypatch.setattr(browser_bridge, 'menu_pages', lambda window: {'display': big})
+    for message in ({'action': 'status', 'page': 'post'}, {'action': 'page', 'video': video, 'value': 'post', 'page': 'post'},
+                    {'action': 'status'}, {'action': 'page', 'video': video, 'value': 'presets'},
+                    {'action': 'preset', 'video': video, 'value': {'change': {'op': 'save'}, 'page': 'presets'}}):
+        for held in ({}, {'metaRevision': meta}):
+            reply = bridge.handle({**message, **held})
+            assert reply['ok'] and len(json.dumps(reply, allow_nan=False).encode()) < MAX_MESSAGE - 256, message
+            assert not {'menu', 'pages'} & set(reply), message
+    # 40 KB of menu and a 30 KB presets page: only one fits, the page.
+    monkeypatch.setattr(browser_bridge, 'menu_page', lambda window, page: {**big, 'rows': big['rows'][:140]})
+    monkeypatch.setattr(browser_bridge, 'menu_pages', lambda window: {'display': {**big, 'rows': big['rows'][:190]}})
+    reply = bridge.handle({'action': 'page', 'video': video, 'value': 'presets', 'metaRevision': meta})
+    assert 'presets' in reply['pages'] and 'menu' not in reply and 'menuRevision' not in reply
 
 
 class FakeClient:

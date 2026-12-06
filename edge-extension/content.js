@@ -201,17 +201,18 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
       for(const key of META) if(!(key in response) && key in state) response[key]=state[key];
     return response;
   }
-  // The menu pages and keys come only when they changed (menuRevision) and fit; otherwise the
-  // page keeps the ones it has, with the revision they came with.
+  // An older host's menu pages and keys come only when they changed (menuRevision) and fit; otherwise the
+  // page keeps the ones it has, with the revision they came with. This host sends its keys with each reply.
   const MENU=['menu','keys','menuRevision'];
   function withMenu(response) {
-    if(response?.ok && state && !('menu' in response))
+    if(response?.ok && state && !('menu' in response) && !('keys' in response))
       for(const key of MENU) if(key in state) response[key]=state[key];
     return response;
   }
-  // What the page already holds, sent with each request so the reply leaves it out.
-  function revisionsHeld() {
-    const revisions={};
+  // What the page already holds, sent with each request so the reply leaves it out, and the player's page
+  // its menu shows (or shows after the request: `shows`), which the reply brings where it changed.
+  function revisionsHeld(shows) {
+    const revisions=ui.shown(shows);
     if(Number.isInteger(state?.metaRevision)) revisions.metaRevision=state.metaRevision;
     if(Number.isInteger(state?.menuRevision) && 'menu' in state) revisions.menuRevision=state.menuRevision;
     return revisions;
@@ -531,6 +532,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
       return;
     }
     state = response;
+    ui.received(response);
     confirmLoad(response);
     // The player restarted its renderer (a display-driver reset or an mpv crash): say so once.
     const notice = state.notice && state.notice.id !== lastNotice ? state.notice.text : undefined;
@@ -550,7 +552,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
       settingsShown = state.settingsWarning;
     render([notice, settings].filter(Boolean).join(' ') || undefined);
   }
-  async function control(type, value) {
+  async function control(type, value, shows) {
     const video=LuxAcris.videoId(location.href);
     const view=pageView();
     if(type==='mute' && view.siteAd) {pageEnd.adMute=value;return;}
@@ -583,9 +585,10 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     if(type==='picture') state.compare=false;
     render();
     // The reply leaves out the metadata and menu the page holds: a held key's repeats stay light.
-    const response = await send({type, video, value, ...revisionsHeld()});
+    const response = await send({type, video, value, ...revisionsHeld(shows)});
     if(type==='signin' && signinRequest===operation) signinRequest=null;
     if(operation!==revision || video!==LuxAcris.videoId(location.href) || suspended) return;
+    ui.received(response);
     confirmLoad(response);
     if(type==='signin') {
       if(typeof response?.signedIn==='boolean') state.signedIn=response.signedIn;
@@ -598,7 +601,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime) {
     } else if(!optimistic) {
       // What a key or an HDR output change can have changed (not the position: the reply was read
       // before a seek's frame); the next status brings the rest.
-      for(const key of ['muted','compare','subtitle','subtitleDelay','info','picture','pictureSummary'])
+      for(const key of ['muted','compare','subtitle','subtitleDelay','info','picture','pictureSummary','menuRows'])
         if(key in response) state[key]=response[key];
       if('menu' in response) for(const key of MENU) state[key]=response[key];
       render();

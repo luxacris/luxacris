@@ -169,12 +169,14 @@ function native(message) {
   });
 }
 
-// The revisions of the metadata and menu the page holds (only whole numbers pass): the host
-// leaves those fields out of its reply.
+// The revisions of the metadata, menu and page the page holds (only whole numbers pass): the host
+// leaves those fields out of its reply. And the player's page its menu shows (null for none), which the
+// reply brings where the revision held is not the player's.
 function revisions(message) {
   const held={};
-  for(const key of ['metaRevision','menuRevision'])
+  for(const key of ['metaRevision','menuRevision','pageRevision'])
     if(Number.isInteger(message[key]) && message[key]>=0 && message[key]<2**31) held[key]=message[key];
+  if(message.page===null || typeof message.page==='string') held.page=message.page;
   return held;
 }
 // The address of the page that sent a message. A content script's sender.url stays at the address
@@ -217,7 +219,7 @@ async function handle(message, sender) {
     if (!video || video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
     if ('fromVideo' in message && (ownerTab!==tabId || ownerVideo!==message.fromVideo || message.follow!==stored.playId))
       return {ok:false,released:true,error:'Playback moved to another tab.'};
-    const running=await native({action:'status'});
+    const running=await native({action:'status',page:null});
     if(running.ok && running.protocol!==7)
       return {ok:false,error:LuxAcris.browser === 'chromium' ? 'Restart the desktop player to finish this update, then enable the switch again.'
         : 'This Firefox add-on and player use different connection versions. Open Browser setup to find the matching add-on.'};
@@ -227,6 +229,8 @@ async function handle(message, sender) {
       ...(typeof message.muted === "boolean" ? {muted: message.muted} : {})};
     const response = await requestSignin(sender.tab,{action: "open", watchPlay:true, url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',
       history:sender.tab.incognito===false ? (message.pageStart ? 'page' : 'auto') : 'off',
+      // No page of the player's menu shown yet: the player gives this extension its pages one at a time.
+      page:null,
       ...(message.follow ? {follow:message.follow} : {}), ...sound},wanted);
     if (response.ok) {
       await chrome.storage.session.set({ownerTab: tabId,ownerVideo:video,playId:response.playId || null});

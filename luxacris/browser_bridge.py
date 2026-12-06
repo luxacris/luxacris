@@ -6,17 +6,20 @@ import os
 import random
 import time
 import uuid
+from zlib import crc32
 
 from PySide6.QtCore import QEventLoop, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
-from . import local_pipes, preset_menu
-from .player_ui import YOUTUBE_ACTIONS, key_bindings, menu_pages
+from . import local_pipes
+from .player_ui import YOUTUBE_ACTIONS, key_bindings, menu_page, menu_pages, menu_rows
 
 # New capabilities are additive keys (an extension tests for them), never a new number: an
 # extension refuses a host whose protocol differs (background.js), so a bump would lock out every
-# installed extension. The status also carries 'menu' (the Post-processing pages).
+# installed extension. So are the request's: a request that names the page its menu shows ('page')
+# gets that page and the rows that lead to the pages; one that names none (an older extension's)
+# gets every page but the presets' in 'menu' (state).
 PROTOCOL = 7
 
 END_NOTES = {
@@ -108,8 +111,8 @@ class BrowserBridge(QObject):
         # extension still holds for the previous process's metadata.
         self.meta_revision = random.randrange(1, 2 ** 30)
         self._meta = None
-        # The same for the menu pages and keys (status keys 'menu' and 'keys'): their own
-        # revision, so a status that has not changed them leaves them out.
+        # The same for an older extension's menu pages and keys (status keys 'menu' and 'keys'):
+        # their own revision, so a status that has not changed them leaves them out.
         self.menu_revision = random.randrange(1, 2 ** 30)
         self._menu = None
         from .attached_overlay import AttachedOverlay
@@ -285,8 +288,6 @@ class BrowserBridge(QObject):
 
     HEAVY = ("storyboard", "chapters", "subtitleMenu")
 
-    MENU = ("menu", "keys")
-
     def _source_video(self):
         try:
             return youtube_id(self.window.source)
@@ -339,8 +340,13 @@ class BrowserBridge(QObject):
             state.update(position=target, end='', endNote='')
         return state
 
-    def state(self, known_revision=None, known_menu=None):
-        """Full player status, omitting metadata and menu pages the caller already holds."""
+    def state(self, known_revision=None, known_menu=None, page=None, page_revision=None, older=False):
+        """Full player status, omitting the metadata the caller already holds (known_revision), with
+        the in-page menu's part: page `page` (player_ui.menu_page) in 'pages' with its 'revision',
+        unless the caller holds that one (page_revision); the rows that lead to the player's pages
+        ('menuRows') and the player's keys. For an older extension (`older`: its requests name no
+        page) every page but the presets' in 'menu' with the keys instead, unless it holds them
+        (known_menu), and `page` only where it asked for a presets page."""
         w = self.window
         state = self._playback_state()
         state.update(storyboard=None, chapters=[], subtitleMenu={**w.subtitle_menu(), "more": []})
@@ -353,26 +359,24 @@ class BrowserBridge(QObject):
             self._meta = signature
             self.meta_revision = (self.meta_revision + 1) % 2 ** 31
         state["metaRevision"] = self.meta_revision
-        # The Post-processing, Subtitle delay and HDR output pages as the gear menus render
-        # them (player_ui.menu_pages; an older extension ignores them and builds its own), and
-        # the player's keys (player_ui.KEY_TABLE as the window binds them: the in-page keyboard
+        # The player's keys (player_ui.KEY_TABLE as the window binds them: the in-page keyboard
         # reads them, the 'key' action runs those the page forwards).
-        menu = {"menu": menu_pages(w), "keys": key_bindings(YOUTUBE_ACTIONS, w.SHORTCUT_KEYS)}
-        menu_text = json.dumps(menu, allow_nan=False)
-        if menu_text != self._menu:
-            self._menu = menu_text
-            self.menu_revision = (self.menu_revision + 1) % 2 ** 31
-        held_menu = known_menu == self.menu_revision
-        if held_menu:
-            state["menuRevision"] = self.menu_revision
-        if known_revision == self.meta_revision:
+        keys = key_bindings(YOUTUBE_ACTIONS, w.SHORTCUT_KEYS)
+        last = []       # after the metadata, in this order, each whole or not at all
+        if page is not None:
+            model = menu_page(w, page)
+            # A digest of the page as sent: the same page has the same revision in every reply.
+            revision = crc32(json.dumps(model, allow_nan=False).encode()) & 0x7FFFFFFF
+            if revision != page_revision:
+                last.append({"pages": {page: {**model, "revision": revision}}})
+        if older:
+            last.append(self._older_menu(state, keys, known_menu))
+        else:
+            state.update(menuRows=menu_rows(w), keys=keys)
+        held_meta = known_revision == self.meta_revision
+        if held_meta:
             for key in self.HEAVY:
                 del state[key]
-            # Whole or not at all, within the 64 KiB reply (left out, it comes with a later status).
-            if not held_menu and (len(json.dumps(state, allow_nan=False).encode()) + len(menu_text.encode()) + 32
-                                  <= MAX_MESSAGE - 512):
-                state.update(menu, menuRevision=self.menu_revision)
-            return state
         # Everything shares the 64 KiB response; an oversized reply makes the
         # host fail the request and the extension abandon playback. Add the
         # optional lists in priority order, each only as far as it fits.
@@ -387,19 +391,36 @@ class BrowserBridge(QObject):
                 target.append(item)
                 remaining -= size
 
-        fit(w.subtitle_menu()["more"], state["subtitleMenu"]["more"])
-        if w.storyboard:
-            size = len(json.dumps(w.storyboard).encode())
+        if not held_meta:
+            fit(w.subtitle_menu()["more"], state["subtitleMenu"]["more"])
+            if w.storyboard:
+                size = len(json.dumps(w.storyboard).encode())
+                if size <= remaining:
+                    state["storyboard"] = w.storyboard
+                    remaining -= size
+            fit(w.chapters, state["chapters"])
+        # The page (and an older extension's menu) last: the metadata goes out once per change and
+        # keeps its room. Left out, it comes with a later reply, which no longer carries the
+        # metadata the extension holds, while the extension still holds the older revision.
+        for extra in last:
+            size = len(json.dumps(extra, allow_nan=False).encode()) + 32
             if size <= remaining:
-                state["storyboard"] = w.storyboard
+                state.update(extra)
                 remaining -= size
-        fit(w.chapters, state["chapters"])
-        # The menu and keys last, whole or not at all: the metadata goes out once per change and
-        # keeps the room it had before the menu grew. Left out (with its menuRevision), the menu
-        # comes with the next status, which no longer carries the metadata the extension holds.
-        if not held_menu and len(menu_text.encode()) + 32 <= remaining:
-            state.update(menu, menuRevision=self.menu_revision)
         return state
+
+    def _older_menu(self, state, keys, known_menu):
+        """An older extension's menu: every page but the presets' (player_ui.menu_pages) and the
+        keys, under their own revision; {} (and that revision in `state`) while it holds them."""
+        menu = {"menu": menu_pages(self.window), "keys": keys}
+        text = json.dumps(menu, allow_nan=False)
+        if text != self._menu:
+            self._menu = text
+            self.menu_revision = (self.menu_revision + 1) % 2 ** 31
+        if known_menu == self.menu_revision:
+            state["menuRevision"] = self.menu_revision
+            return {}
+        return {**menu, "menuRevision": self.menu_revision}
 
     def overlay_state(self):
         """Compact reply for the ~5 Hz geometry heartbeat; the page ignores it
@@ -415,7 +436,11 @@ class BrowserBridge(QObject):
 
     def _handle(self, message):
         action = message["action"]
-        page = None
+        # The player's page the extension's menu shows, or shows after this request (the reply
+        # carries it). An older extension names none: it asks for a presets page by the 'page'
+        # action or a 'preset' command's, and gets the other pages in 'menu'.
+        older = "page" not in message
+        page = message.get("page")
         if action == "open":
             if 'follow' in message and (message['follow'] != self.play_id or self.page_video != self._source_video()):
                 raise ValueError('This playback is no longer connected.')
@@ -545,9 +570,9 @@ class BrowserBridge(QObject):
             elif action == "display":
                 self.window.set_display_setup(**message["value"])
             elif action == "preset":
-                # a presets page's command; the reply carries the page shown after it (fetched, not in 'menu')
                 self.window.presets.command(message["value"]["change"])
-                page = message["value"]["page"]
+                if older:
+                    page = message["value"]["page"]
             elif action == "page":
                 page = message["value"]
             elif action == "key":
@@ -570,22 +595,8 @@ class BrowserBridge(QObject):
             elif action == "mute":
                 self.window.mute.setChecked(message["value"])
                 self.window.backend.set("mute", message["value"])
-        reply = self.state(message.get("metaRevision"), message.get("menuRevision"))
-        if page is not None:
-            # the presets pages are fetched when shown (preset_menu): they stay out of the status's menu
-            self.window.presets.sync()
-            reply["pages"] = {page: preset_menu.page_model(self.window.presets, page)}
-            if not self.fits(reply) and "menu" in reply:
-                for key in (*self.MENU, "menuRevision"):    # the menu comes with a later status
-                    reply.pop(key, None)
-            if not self.fits(reply):
-                raise ValueError("This presets page is too large to show here.")
-        return reply
-
-    @staticmethod
-    def fits(reply):
-        """True when `reply` fits the 64 KiB a reply may take (with room for the host's request id)."""
-        return len(json.dumps(reply, allow_nan=False).encode()) + 64 <= MAX_MESSAGE
+        return self.state(message.get("metaRevision"), message.get("menuRevision"), page,
+                          message.get("pageRevision"), older)
 
     def _sound(self, message):
         """The page's volume and mute, when the handoff carries them. An mpv still starting gets

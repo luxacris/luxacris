@@ -500,11 +500,12 @@ def display_rows(p, page):
     return rows
 
 
-def display_menu(p):
-    """Every HDR output page for the browser's in-page menu: {page: {title, parent, action, rows}};
-    'action' is the browser action a row's `change` is sent with. The HDR output page also
-    carries its main-page row ('value', 'glyph')."""
-    pages = {page: {'title': DISPLAY_TITLES[page], 'parent': DISPLAY_PARENTS.get(page, 'main'), 'action': 'display',
-                    'rows': display_rows(p, page)} for page in DISPLAY_PAGES}
-    pages['display'].update(value=p.display_status()[0], glyph=MAIN_GLYPH)
-    return pages
+def display_page(p, page):
+    """HDR output page `page` for the browser's in-page menu: {title, parent, action, rows}; 'action'
+    is the browser action a row's `change` is sent with. The HDR output page also carries its
+    main-page row ('value', 'glyph')."""
+    model = {'title': DISPLAY_TITLES[page], 'parent': DISPLAY_PARENTS.get(page, 'main'), 'action': 'display',
+             'rows': display_rows(p, page)}
+    if page == 'display':
+        model.update(value=p.display_status()[0], glyph=MAIN_GLYPH)
+    return model

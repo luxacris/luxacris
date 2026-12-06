@@ -938,7 +938,7 @@ DEBANDER_NAMES = {'Auto': 'Auto', 'Deband · compressed video': 'Deband · compr
 RESTORER_NAMES = {'Auto': 'Auto', 'Restore · compressed video': 'Restore · compressed',
                   'Restore · detail-preserving': 'Restore · detail'}
 # The Post-processing pages (design 10 R5): picture_rows() is their one definition. Both Qt gear
-# menus render it, and the browser's in-page menu receives it (the status key 'menu', browser_bridge).
+# menus render it, and the browser's in-page menu receives it (menu_page, browser_bridge).
 # refresh_picture() re-renders an open one when its rows changed (resizes, Auto picks arriving).
 # Rescale is one switch: its choices (the bands, the chain per band, chroma, the Double
 # model) are the Rescale pipeline editor's, behind the switch's chevron (design 11.18). The desktop
@@ -1313,34 +1313,63 @@ def picture_rows(p, page, state=None):
     return rows
 
 
+def picture_page(p, page, state):
+    """Post-processing page `page` for the browser's in-page menu: {title, parent, rows}, the title
+    of its back row, the page Back returns to ('main' for Post-processing) and picture_rows."""
+    return {'title': PAGE_TITLES[page], 'parent': PARENT_PAGES.get(page, 'main'), 'rows': picture_rows(p, page, state)}
+
+
 def picture_menu(p):
-    """Every Post-processing page for the browser's in-page menu: {page: {title, parent, rows}},
-    the title of its back row, the page Back returns to ('main' for Post-processing) and
-    picture_rows."""
+    """Every Post-processing page (picture_page)."""
     state = p.picture_state()
-    return {page: {'title': PAGE_TITLES[page], 'parent': PARENT_PAGES.get(page, 'main'),
-                   'rows': picture_rows(p, page, state)} for page in (*PICTURE_PAGES, *PIPELINE_PAGES)}
+    return {page: picture_page(p, page, state) for page in (*PICTURE_PAGES, *PIPELINE_PAGES)}
+
+
+# The pages the browser's in-page menu gets from the player, each when it shows it (menu_page): the
+# Post-processing pages, Subtitle delay, the HDR output pages and the presets pages.
+MENU_PAGES = (*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_delay', *DISPLAY_PAGES, *preset_menu.PAGES)
+
+
+def menu_page(p, page, state=None):
+    """Page `page` of MENU_PAGES as the browser's in-page menu renders it: picture_page (`state`:
+    p.picture_state(), given where several pages are made), Subtitle delay, whose 'value' is its
+    row on the Subtitles page, an HDR output page (display_menu.display_page) or a presets page
+    (preset_menu.page_model, after the other player's edits, as the gear menu shows it). A page id
+    is the gear menu's; 'subtitles' is the extension's own Subtitles/CC page. A row's fields that
+    hold nothing (an empty tip or value, no page, not checked, not staying) are left out: the
+    extension reads a missing one as that."""
+    if page in preset_menu.PAGES:
+        p.presets.sync()
+        model = preset_menu.page_model(p.presets, page)
+    elif page == 'sub_delay':
+        model = {'title': PAGE_TITLES[page], 'parent': 'subtitles', 'value': delay_text(p.subtitle_delay()),
+                 'rows': subtitle_delay_rows(p)}
+    elif page in DISPLAY_PAGES:
+        model = display_menu.display_page(p, page)
+    else:
+        model = picture_page(p, page, p.picture_state() if state is None else state)
+        if page == 'motion' and p.browser_refresh is not None and p._match_feature() is None:
+            from .local_refresh import MATCH_TITLE, PAGE_RATE
+            model['rows'] += [{'kind': 'section', 'text': 'Refresh rate'},
+                              {'kind': 'toggle', 'title': MATCH_TITLE, **PAGE_RATE.row()},
+                              p.browser_refresh.sync_row()]
+    return compact_page(model)
 
 
 def menu_pages(p):
-    """The pages the browser's in-page menu renders from the player (status key 'menu'):
-    picture_menu, Subtitle delay, whose 'value' is its row on the Subtitles page, and the HDR
-    output pages (display_menu), whose first page carries its main-page row. A page id is the
-    gear menu's; 'subtitles' is the extension's own Subtitles/CC page. A row's fields that hold
-    nothing (an empty tip or value, no page, not checked, not staying) are left out: the
-    extension reads a missing one as that (the presets' row fits the size budget).
-    The presets pages are not here: the extension fetches one when it shows it (preset_menu)."""
-    pages = {**picture_menu(p),
-             'sub_delay': {'title': PAGE_TITLES['sub_delay'], 'parent': 'subtitles',
-                           'value': delay_text(p.subtitle_delay()), 'rows': subtitle_delay_rows(p)},
-             **display_menu.display_menu(p)}
-    if p.browser_refresh is not None and p._match_feature() is None:
-        from .local_refresh import MATCH_TITLE, PAGE_RATE
-        rows = pages['motion']['rows']
-        rows.append({'kind': 'section', 'text': 'Refresh rate'})
-        rows.append({'kind': 'toggle', 'title': MATCH_TITLE, **PAGE_RATE.row()})
-        rows.append(p.browser_refresh.sync_row())
-    return {page: compact_page(model) for page, model in pages.items()}
+    """Every page of MENU_PAGES but the presets' (menu_page): what an older extension's status
+    carries (key 'menu', browser_bridge.state)."""
+    state = p.picture_state()
+    return {page: menu_page(p, page, state) for page in MENU_PAGES if page not in preset_menu.PAGES}
+
+
+def menu_rows(p):
+    """The rows that open a page of MENU_PAGES from the in-page menu's own pages, which the status
+    carries (key 'menuRows'): HDR output on the main page and Subtitle delay on the Subtitles page,
+    {page: {title, value}}."""
+    title, value, _glyph, page = display_menu.main_row(p)
+    return {page: {'title': title, 'value': value},
+            'sub_delay': {'title': PAGE_TITLES['sub_delay'], 'value': delay_text(p.subtitle_delay())}}
 
 
 EMPTY_FIELDS = {'tip': '', 'value': '', 'page': None, 'checked': False, 'stay': False}
@@ -1351,7 +1380,7 @@ def _empty(key, value):
 
 
 def compact_page(model):
-    """A menu page with its rows' empty fields left out (menu_pages)."""
+    """A menu page with its rows' empty fields left out (menu_page)."""
     rows = [{k: v for k, v in row.items() if not _empty(k, v)} for row in model.get('rows', ())]
     return {**model, 'rows': rows}
 
