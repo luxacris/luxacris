@@ -348,7 +348,7 @@ class AttachedOverlay(QObject):
         held = p.browser_refresh.held
         p.cancel_switch_hold()
         self.mode = 'attached'
-        p.refresh_location_changed()
+        p.location_changed()
         p.exit_fullscreen()
         if p.isMaximized() or p.isMinimized():
             p.showNormal()
@@ -373,7 +373,7 @@ class AttachedOverlay(QObject):
         except Exception:
             self.mode = 'detached'
             self._restore_window()      # enter left the window hidden: the detached window comes back whole
-            p.refresh_location_changed()
+            p.location_changed()
             raise
         finally:
             if held:       # the same renderer carries the viewer's playback into its new location
@@ -405,7 +405,7 @@ class AttachedOverlay(QObject):
         self.error = ''
         self.recovery_paused = None
         self._restore_window()
-        p.refresh_location_changed()
+        p.location_changed()
         if show:
             p.show()
 

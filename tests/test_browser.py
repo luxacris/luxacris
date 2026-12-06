@@ -729,6 +729,19 @@ def test_a_starting_players_confirmation_asks_in_the_opens_form(monkeypatch):
     assert reply['video'] == 'aqz-KE-bpKQ' and sent[-1] == {'action': 'status', 'page': None}
 
 
+def test_show_log_from_the_page_opens_the_playback_log_whatever_plays(bridge):
+    """The page's error note's Show log: the player's Playback log, shown and in front (come_forward, which the
+    conftest stubs), named by no video: the playback it was about has ended. Nothing else the request carries
+    is read."""
+    assert validate({'action': 'log', 'video': 'aqz-KE-bpKQ', 'value': 'x'}) == {'action': 'log'}
+    assert bridge.state()['log'] is True        # the page offers Show log only for a host that says so
+    log = bridge.window.log_window
+    bridge.window.source = ''
+    assert not log.isVisible()
+    assert bridge.handle({'action': 'log'}) == {'ok': True}
+    assert log.isVisible()
+
+
 def test_detached_window_says_why_youtube_is_waiting_only_for_its_video(bridge, monkeypatch):
     bridge.page_video = 'aqz-KE-bpKQ'
     seen = []

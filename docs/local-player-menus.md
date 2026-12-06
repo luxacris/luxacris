@@ -209,6 +209,8 @@ Desktop only: Import presets from a file… (a file exported from [dev/fit-to-gp
 - User guide (F1)
 - About…
 
+**The YouTube player's own window** (on the video): Open URL… (Ctrl+L), Open file… (Ctrl+O), Settings, Always on top (Shift+T; checked while on; remembered for that window), Playback info (I), Advanced…, Playback log, Browser setup…, User guide, About…. Its picture in the page takes no clicks: the right-click there is YouTube's, and Always on top is the window's only (its key is not among the page's).
+
 **User guide** opens a window with this guide's pages (`docs/user-guide.md`, its pages and images,
 the plugin pages, PRIVACY, README and COMPATIBILITY: `build_installer.GUIDE_FILES`, shipped beside the
 core; a run from source reads `docs/`). Its links to those pages open there, web links in the browser;
@@ -234,7 +236,7 @@ With nothing open the window shows the home page: the brand, the buttons **Open 
 - The wheel over the picture and the volume slider changes the volume (5 % a notch, as Up / Down); a horizontal wheel or tilt seeks 10 s; over the seek bar the wheel seeks 10 s, up forward. Both players (design 11.26).
 - A click on the picture: play / pause. Double-click: full screen. Right-click: the menu above.
 
-**The error banner** (above the home page or the video, when a file cannot be opened or played): Show log (the Playback log), Remove (only when the file is in Continue watching, the viewing history or the playlist: it takes it out of them) and Close. **The Playback log** window: Open log folder, Save…, Copy (Copy and Save leave out web addresses and the user folder). Details: design 11.25.
+**The error banner** (above the home page or the video, when a file cannot be opened or played): Show log (the Playback log), Remove (only when the file is in Continue watching, the viewing history or the playlist: it takes it out of them) and Close. On YouTube's page the note over the picture does its part when the desktop player cannot go on with the video: `Error: ` and why, Show log (the player's Playback log) and Close, until it is closed, another note takes its place or YouTube opens another video (other notes go after 5 s). **The Playback log** window: Open log folder, Save…, Copy (Copy and Save leave out web addresses and the user folder). Details: design 11.25.
 
 ## Control bar
 The console along the bottom of the video ([design-code 9](brand/design-code.md#9-player-layout)), two rows:

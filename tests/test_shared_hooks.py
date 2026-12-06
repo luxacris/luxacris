@@ -76,7 +76,7 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
                     key, modifiers = parse(text)
                     bound[(key, modifiers)] = action
                     assert callable(window.key_action(key, M(modifiers))), text
-        assert len(bound) == 35 and bound[parse('A')] == 'next_audio'
+        assert len(bound) == 36 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
         for text in ('F11', 'Esc', 'Ctrl+O', 'Ctrl+L', 'N', 'Shift+N', 'Shift+P', 'Ctrl+W', 'Ctrl+=', 'Ctrl+-'):
             key, modifiers = parse(text)
             assert window.key_action(key, M(modifiers)) is None, text
@@ -216,7 +216,8 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
         context = QMenu(window)
         window.context_actions(context)
         assert [a.text() for a in context.actions()] == [
-            'Open URL…\tCtrl+L', 'Open file…\tCtrl+O', '', 'Settings', 'Playback info\tI', 'Advanced…',
+            'Open URL…\tCtrl+L', 'Open file…\tCtrl+O', '', 'Settings', 'Always on top\tShift+T', 'Playback info\tI',
+            'Advanced…',
             'Playback log', 'Browser setup…', '', 'User guide', 'About…']
         context.deleteLater()
     finally:
@@ -439,6 +440,48 @@ def test_every_mpv_skips_its_own_media_session(monkeypatch):
         assert '--media-controls=no' in started[0]
 
 # ---------------------------------------------------------------- the standalone's keys and OSD texts
+def test_the_youtube_window_has_always_on_top_of_its_own(tmp_path, monkeypatch, keep_window_calls_contained):
+    """Shift+T and the right-click menu's Always on top, as in the Local Player: the window above the others
+    (win_window, the conftest's recorder), ticked in the menu after Settings, remembered in this window's own
+    store for its next start; Windows' refusal is said and leaves it off."""
+    calls = keep_window_calls_contained
+    window, _ = make_window(tmp_path, monkeypatch)
+    shown = []
+    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
+    menu = QMenu()
+    try:
+        hwnd = int(window.winId())
+        assert not window.on_top and calls.named('topmost') == []
+        assert press(window, Qt.Key.Key_T, Qt.KeyboardModifier.ShiftModifier) is True
+        assert window.on_top and calls.named('topmost') == [('topmost', hwnd, True)] and shown == ['Always on top']
+        assert window.settings.value('window/on_top', False, bool) is True
+        window.context_actions(menu)        # its place in the menu: test_settings_menu_rows_pages_and_context_menu
+        entry = next(a for a in menu.actions() if a.text().startswith('Always on top'))
+        assert entry.text() == 'Always on top\tShift+T' and entry.isCheckable() and entry.isChecked()
+        entry.trigger()
+        assert not window.on_top and calls.named('topmost')[-1] == ('topmost', hwnd, False)
+        assert shown[-1] == 'Always on top: off' and window.settings.value('window/on_top', True, bool) is False
+        with monkeypatch.context() as refusing:
+            refusing.setattr(calls, 'set_topmost', lambda hwnd, on: False)       # Windows refuses
+            window.set_on_top(True)
+        assert not window.on_top and shown[-1] == 'Always on top is not available: Windows refused it'
+        assert window.settings.value('window/on_top', True, bool) is False
+    finally:
+        menu.deleteLater()
+        window.close()
+    calls.calls.clear()
+    again = tmp_path / 'again'
+    again.mkdir()
+    seed = QSettings(str(again / 'hooks.ini'), QSettings.Format.IniFormat)
+    seed.setValue('window/on_top', True)
+    seed.sync()
+    window, _ = make_window(again, monkeypatch)
+    try:
+        assert window.on_top and calls.named('topmost') == [('topmost', int(window.winId()), True)]
+    finally:
+        window.close()
+
+
 def test_the_youtube_window_has_the_standalone_keys_and_osd_texts(tmp_path, monkeypatch):
     """Every action the YouTube window has runs on the Local Player's default key and says on the
     OSD what the Local Player says (local_app: Start, Volume N %, Mute / Sound on, Original /

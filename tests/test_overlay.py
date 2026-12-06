@@ -6,7 +6,7 @@ import re
 import types
 
 import pytest
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 from luxacris import attached_overlay
@@ -297,6 +297,40 @@ def test_a_failed_attach_leaves_the_detached_window_whole(player):
         overlay.attach()
     assert overlay.mode == 'detached' and not player.isVisible() and player.minimumSize() == original
     assert not player.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
+
+def test_always_on_top_is_the_windows_own_never_the_pages(player, keep_window_calls_contained):
+    """Always on top keeps the player above the others in its own window only: attached, its surface takes the
+    browser's place among the windows (a topmost one would cover every window), so it is off before the page's
+    styles are taken, and stays off through a window state change; back in its own window it is on again, also
+    after an attach Windows refused. With Always on top off, the page and back leave it alone."""
+    calls = keep_window_calls_contained
+    surface = Surface()
+    overlay = AttachedOverlay(player, surface)
+    player.attached_overlay = overlay
+    hwnd = int(player.winId())
+    player.set_on_top(True)
+    entered = []
+    surface.enter = lambda h: entered.append(calls.named('topmost')[-1]) or (1, 2)
+    overlay.attach()
+    assert entered == [('topmost', hwnd, False)]
+    QApplication.sendEvent(player, QEvent(QEvent.Type.WindowStateChange))
+    assert calls.named('topmost')[-1] == ('topmost', hwnd, False)
+    overlay.detach(False)
+    assert calls.named('topmost')[-1] == ('topmost', hwnd, True)
+
+    def refuse(h):
+        raise OSError('SetLayeredWindowAttributes failed')
+    surface.enter = refuse
+    with pytest.raises(OSError):
+        overlay.attach()
+    assert overlay.mode == 'detached' and calls.named('topmost')[-1] == ('topmost', hwnd, True)
+    player.set_on_top(False)
+    calls.calls.clear()
+    surface.enter = lambda h: (1, 2)
+    overlay.attach()
+    overlay.detach(False)
+    assert calls.named('topmost') == []
 
 
 def test_tracking_timer_and_banner_only_while_attached(player):

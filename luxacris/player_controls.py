@@ -45,7 +45,7 @@ class ControlsMixin:
                 'subtitles_earlier': lambda: self.nudge_subtitle_delay(-0.1),
                 'subtitles_later': lambda: self.nudge_subtitle_delay(0.1),
                 'compare': self.toggle_compare, 'fullscreen': self.toggle_fullscreen,
-                'theater': self.toggle_theater, 'info': self.toggle_info}[action]
+                'theater': self.toggle_theater, 'info': self.toggle_info, 'on_top': self.toggle_on_top}[action]
 
     def key_action(self, key, modifiers):
         """The callable a player key runs, or None to let Qt handle the key."""
@@ -57,6 +57,12 @@ class ControlsMixin:
         if action not in YOUTUBE_ACTIONS:
             return ""
         return next((k for k in KEY_TABLE[action][2] if k not in self.SHORTCUT_KEYS), "")
+
+    def key_hint(self, text, action):
+        """A menu entry's text with the key in effect after a tab (the Local Player's hint_menu names only
+        its top-level entries)."""
+        key = self.key_text(action)
+        return f"{text}\t{key}" if key else text
 
     # ------------------------------------------------------------ what the keys do (the Local Player's OSD texts)
     def start_over(self):

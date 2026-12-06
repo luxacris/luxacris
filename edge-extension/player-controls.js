@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 The Lux Acris authors
 /* YouTube's controls stay in place; the player owns its displayed playback timeline. */
-globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control, notify}) {
+globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control, notify, showLog}) {
   const style = document.createElement('style');
   style.textContent = `
     .luxacris-toggle.ytp-button{width:88px!important;display:inline-flex!important;
@@ -137,6 +137,16 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     .luxacris-note{position:absolute;top:16px;left:16px;right:16px;pointer-events:none;width:fit-content;
       max-width:calc(100% - 32px);padding:10px 14px;background:#181818ed;border-radius:4px;
       color:white;font:13px Arial;z-index:2147482999}
+    /* The note's error form: the error's icon and word, the text, then its actions (the player's error banner). */
+    .luxacris-note[data-kind=error]{display:flex;align-items:flex-start;gap:8px;padding:6px 6px 6px 12px;
+      pointer-events:auto}
+    .luxacris-note-mark{flex:none;width:18px;height:18px;margin-top:4px;background:#ff5f9e;
+      -webkit-mask:var(--luxacris-glyph) center/contain no-repeat;mask:var(--luxacris-glyph) center/contain no-repeat}
+    .luxacris-note-text{flex:1;min-width:0;padding:4px 4px 4px 0;line-height:18px;user-select:text}
+    .luxacris-note-action{flex:none;border:0;border-radius:4px;background:transparent;color:white;
+      font:600 13px Arial;padding:4px 10px;line-height:18px;cursor:pointer}
+    .luxacris-note-action:hover{background:#ffffff1f}
+    .luxacris-note-action:focus-visible{outline:2px solid white;outline-offset:-2px}
   `;
   document.documentElement.appendChild(style);
   // Every control here answers the user only (LuxAcris.trusted): a click or key a page script makes
@@ -173,6 +183,20 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   note.className = 'luxacris-note';
   note.hidden = true;
   note.setAttribute('role', 'status');
+  // The note's error form (render's `failed`), as the player's error banner: the error's icon and word, the
+  // reason, then Show log (the player's Playback log) and Close.
+  const noteMark=document.createElement('span');noteMark.className='luxacris-note-mark';
+  noteMark.setAttribute('aria-hidden','true');
+  noteMark.style.setProperty('--luxacris-glyph',`url("${chrome.runtime.getURL('icons/alert-octagon.png')}")`);
+  const noteText=document.createElement('span');noteText.className='luxacris-note-text';
+  function noteAction(text,tip,act) {
+    const button=document.createElement('button');button.type='button';button.className='luxacris-note-action';
+    button.textContent=text;button.title=tip;
+    button.onclick=event=>{event.stopPropagation();if(trusted(event)) act();};
+    return button;
+  }
+  const noteActions=[noteAction('Show log','Open the Playback log',()=>showLog()),
+    noteAction('Close','Close this message',()=>{note.hidden=true;})];
   // YouTube continues updating its own timeline while its media is held.
   // Separate nodes avoid a polling/MutationObserver write race and make returning
   // to the browser simply reveal YouTube's current, unmodified timeline.
@@ -1033,7 +1057,9 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       if(value===null) element.removeAttribute(name);else element.setAttribute(name,value);
     originals.delete(element);
   }
-  function render(message) {
+  // `message`: the note's new text ('' hides it; undefined keeps it), gone after 5 s. One `failed` (a playback
+  // the desktop player could not go on with) is an error and stays until it is closed or another takes its place.
+  function render(message, failed=false) {
     mount();
     syncInfo();
     const {active,switching,phase,state}=getState();
@@ -1081,8 +1107,14 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     if(fullscreen && (!loaded() || getState().mode==='attached')) restore(fullscreen);
     if(cc && !loaded()) restore(cc);
     if(message!==undefined) {
-      clearTimeout(noteTimer);note.textContent=message;note.hidden=!message;
-      if(message) noteTimer=setTimeout(()=>note.hidden=true,5000);
+      clearTimeout(noteTimer);note.hidden=!message;
+      if(message && failed) {
+        noteText.textContent=`Error: ${message}`;note.dataset.kind='error';
+        note.replaceChildren(noteMark,noteText,...noteActions);
+      } else {
+        note.textContent=message;delete note.dataset.kind;
+        if(message) noteTimer=setTimeout(()=>note.hidden=true,5000);
+      }
     }
     timeline.setAttribute('aria-disabled',String(!canSeek()));
     timeline.title=canSeek() ? '' : loaded() ? 'The video duration is unknown.' : 'Waiting for the desktop player’s timeline.';

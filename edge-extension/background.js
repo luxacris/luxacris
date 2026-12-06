@@ -255,6 +255,13 @@ async function handle(message, sender) {
     }
     return response.ok ? signinView(mediaView(response,sender.tab),wanted,sender.tab) : response;
   }
+  // Show log on the page's error note: the player's Playback log. The playback it was about has ended, so no tab
+  // need own one; a connection made for it alone closes again.
+  if (message.type === 'log') {
+    const reply=await native({action:'log'});
+    if(ownerTab===null) closeNative();
+    return reply;
+  }
   if (ownerTab !== tabId) return {ok: false, released: true, error: "Another tab is playing in the desktop player. Turn on the switch to play this video there."};
   if(message.type==='transport') {
     const here=LuxAcris.videoId(pageUrl(sender));

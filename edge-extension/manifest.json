@@ -67,6 +67,7 @@
   "web_accessible_resources": [
     {
       "resources": [
+        "icons/alert-octagon.png",
         "icons/alert.png",
         "icons/auto-fix.png",
         "icons/brightness-5.png",

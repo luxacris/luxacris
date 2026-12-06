@@ -167,6 +167,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.youtube_resume = YoutubeResume(self) if self.SETTINGS_SCOPE == app_ids.BROWSER_SCOPE else None
         self.initial_source = source
         self._closing = False
+        self.on_top = False                 # Always on top (window/on_top in this window's store): _restore
         # Your shaders (design 11.32): the user's own mpv shaders, their placements, checks and states
         self.your_shaders = user_shader_player.YourShaders(self)
         # Presets (design 11.20): the presets, selection rules and step-down ladder
@@ -799,6 +800,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.display.restore(self.settings)
         self.your_shaders.restore()
         self.presets.restore()      # after the saved choices: the first start makes them the Defaults preset
+        self.on_top = self.settings.value("window/on_top", False, bool)
+        self._keep_on_top()
 
     def restore_motion_mode(self):
         if self.motion.currentText() not in MOTION_MODES:
@@ -909,7 +912,10 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             return None
         return self._refresh_feature()
 
-    def refresh_location_changed(self):
+    def location_changed(self):
+        """The picture moved between this window and the browser's page (AttachedOverlay): what only the own
+        window does follows, Always on top and the display's refresh rate."""
+        self._keep_on_top()
         refresh = self.browser_refresh
         if refresh.closed:
             return
@@ -1034,6 +1040,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     def changeEvent(self, event):
         super().changeEvent(event)
         if event.type() == QEvent.Type.WindowStateChange:
+            self._keep_on_top()         # Qt's state changes may undo it
             self._refresh_window_state()
             if not self.isMinimized():
                 self._tier_rendering_again()
@@ -1046,8 +1053,36 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         super().hideEvent(event)
         self._refresh_window_state()
 
+    def add_on_top(self, menu):
+        """Always on top in a right-click menu, ticked while on."""
+        entry = menu.addAction(self.key_hint("Always on top", "on_top"), self.toggle_on_top)
+        entry.setCheckable(True)
+        entry.setChecked(self.on_top)
+        return entry
+
+    def toggle_on_top(self):
+        self.set_on_top(not self.on_top)
+
+    def set_on_top(self, on):
+        """Always on top (Shift+T, the right-click menus), remembered for the next start."""
+        on = bool(on)
+        if not win_window.set_topmost(int(self.winId()), on) and on:
+            self.show_text("Always on top is not available: Windows refused it", 3000)
+            return
+        self.on_top = on
+        self.settings.setValue("window/on_top", on)
+        self.show_text("Always on top" if on else "Always on top: off", 1500)
+
+    def _keep_on_top(self):
+        """While Always on top is on: above the other windows as the player's own window, among them while its
+        picture is in the browser's page (attached), which keeps the browser's place among them."""
+        if self.on_top:
+            overlay = getattr(self, 'attached_overlay', None)
+            win_window.set_topmost(int(self.winId()), overlay is None or overlay.mode != 'attached')
+
     def show_log(self):
-        """The Playback log (right-click, the error banner's Show log, the Advanced window)."""
+        """The Playback log (right-click, the error banner's Show log, the Advanced window, Show log on the
+        browser page's note)."""
         self.log_window.present()
 
     def show_source(self):

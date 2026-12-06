@@ -1042,7 +1042,10 @@ KEY_TABLE = {
 YOUTUBE_ACTIONS = ('pause', 'back_5', 'forward_5', 'back_10', 'forward_10', 'back_60', 'forward_60', 'start_over',
                    'previous_chapter', 'next_chapter', 'previous_frame', 'next_frame', 'seek_percent', 'volume_up',
                    'volume_down', 'mute', 'next_audio', 'captions', 'next_subtitles', 'subtitles_earlier',
-                   'subtitles_later', 'compare', 'fullscreen', 'theater', 'info')
+                   'subtitles_later', 'compare', 'fullscreen', 'theater', 'info', 'on_top')
+# ... and the page's (the status 'keys'): all but Always on top, which is the window's own. In the page the
+# picture keeps the browser's place among the windows (attached_overlay).
+PAGE_ACTIONS = tuple(action for action in YOUTUBE_ACTIONS if action != 'on_top')
 
 
 def osd_literal(text):
@@ -2901,6 +2904,7 @@ def default_context_actions(p, menu):
     menu.addAction('Open file…\tCtrl+O', p.open_file)
     menu.addSeparator()
     menu.addAction('Settings', p.settings_menu.toggle)
+    p.add_on_top(menu)
     info = menu.addAction('Playback info\tI', p.toggle_info)
     info.setCheckable(True)
     info.setChecked(p.info_visible)
