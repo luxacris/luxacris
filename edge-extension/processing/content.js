@@ -585,8 +585,9 @@
       }
       const status = reason ? L.OFF[reason] : this.ready && !this.chain && !this.building ? Object.values(stages)[0] : null;
       const ms = this.interval();
-      return {width: this.info?.width ?? this.video.videoWidth, height: this.info?.height ?? this.video.videoHeight,
-        fps: ms ? Math.round(10000 / ms) / 10 : null, status: status || null, stages,
+      const width = this.info?.width ?? this.video.videoWidth, height = this.info?.height ?? this.video.videoHeight;
+      return {width, height, fps: ms ? Math.round(10000 / ms) / 10 : null, status: status || null, stages,
+        auto: L.autoPicks(width, height),
         compare, canCompare: this.canCompare, running: this.showing ? this.running : [], frames: this.drawn || 0};
     }
   }
@@ -640,13 +641,18 @@
     if (changes.gates)
       gates = changes.gates.newValue && typeof changes.gates.newValue === 'object' ? changes.gates.newValue : {};
     if (changes.sites) {
-      const before = JSON.stringify(settings);
+      const before = settings;
       settings = L.settings(changes.sites.newValue, origin);
-      if (JSON.stringify(settings) !== before) {
+      // Processing starts again only when what the playing video runs changes: another stored choice that runs
+      // the same (Auto and its pick) keeps the picture.
+      const info = session?.info;
+      const runs = s => JSON.stringify(info ? L.resolved(s, info.width, info.height) : s);
+      if (runs(settings) !== runs(before)) {
         if (!settings.on) { compare = false; session?.stop(); session = null; return report(); }
         if (session) session.start(); else refresh();
         return;
       }
+      report();
     }
     if (changes.gates && !Object.keys(gates).length) session?.start();
   });

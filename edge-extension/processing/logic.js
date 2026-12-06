@@ -23,9 +23,11 @@ globalThis.LuxAcrisLogic = (() => {
   };
   for (const [stage, [, label]] of Object.entries(STREAM_AUTO))
     CHOICES[stage] = {auto: label, ...CHOICES[stage]};
-  // Auto runs these stages on a video this frame (long side, short side) holds and leaves a larger one off,
-  // as the players answer the usual web stream of each size (test_browser_shaders checks it).
-  const AUTO_FRAME = {"restore": [1920, 1080]};
+  // The page cannot read a video's bitrate: it takes the video for the usual web stream of the largest usual
+  // size whose frame (long side, short side) it holds, and answers as the players answer that stream. Auto
+  // leaves these stages off on a video that holds this frame, the smallest usual stream the players leave off
+  // (test_browser_shaders checks it), and runs them on a smaller one.
+  const AUTO_OFF = {"restore": [2560, 1440]};
   // Missing fields in a saved site keep their original meaning, including every stage off.
   const DEFAULTS = {on: false, denoise: 'off', deband: 'off', restore: 'off', double: 'off', sharpen: 'off',
     brightness: 0, contrast: 100, saturation: 100, expand: false};
@@ -77,9 +79,21 @@ globalThis.LuxAcrisLogic = (() => {
   // Auto leaves the stage off for this video.
   function preset(s, stage, width, height) {
     if (s[stage] !== 'auto') return s[stage];
-    const frame = AUTO_FRAME[stage];
-    if (frame && (Math.max(width, height) > frame[0] || Math.min(width, height) > frame[1])) return null;
+    const frame = AUTO_OFF[stage];
+    if (frame && Math.max(width, height) >= frame[0] && Math.min(width, height) >= frame[1]) return null;
     return STREAM_AUTO[stage][0];
+  }
+  // What a video of this size runs with these settings: each stage at its preset.
+  function resolved(s, width, height) {
+    return {...s, ...Object.fromEntries(STAGES.map(stage => [stage, preset(s, stage, width, height)]))};
+  }
+  // Auto's pick for each stage that has an Auto, on a video of this size (null: off).
+  function autoPicks(width, height) {
+    return Object.fromEntries(Object.keys(STREAM_AUTO).map(stage => [stage, preset({[stage]: 'auto'}, stage, width, height)]));
+  }
+  // The Auto choice's label for Auto's pick, in the players' words; the fixed label with no pick (no video).
+  function autoLabel(stage, pick) {
+    return pick === null ? 'Auto · off' : CHOICES[stage].auto;
   }
   function levelsChosen(s) {
     return s.brightness !== 0 || s.contrast !== 100 || s.saturation !== 100 || s.expand;
@@ -295,7 +309,8 @@ globalThis.LuxAcrisLogic = (() => {
       .map(v => String(v ?? '')).join('|');
   }
 
-  return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, DEFAULTS, LIMITS, OFF, settings, preset, levelsChosen, wanted,
+  return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, DEFAULTS, LIMITS, OFF, settings, preset, resolved, autoPicks, autoLabel,
+    levelsChosen, wanted,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
     transformReason, slowText, verdictText, gateKey};
 })();

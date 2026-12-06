@@ -4387,10 +4387,12 @@ test('a stage runs at the site\'s choice, or at Auto\'s answer for the video\'s 
     const s = L.settings({[site]: {on: true, restore, deband, sharpen}}, site);
     return ['restore', 'deband', 'sharpen'].map(stage => L.preset(s, stage, w, h));
   };
-  // Restore's Auto up to a 1080p frame, either way round; off beyond it on either side.
-  for (const [w, h] of [[640, 360], [1920, 1080], [1080, 1920]])
+  // Restore's Auto runs on a video that does not hold a 2560x1440 frame (long side, short side): sizes between
+  // the usual ones count as the usual stream below them. It is off on one that holds it, either way round.
+  for (const [w, h] of [[640, 360], [1920, 1080], [1080, 1920], [1920, 1088], [1920, 1200], [2048, 858],
+    [1998, 1080], [2048, 1080], [2048, 1152], [2560, 1080], [3840, 1080], [2559, 1440], [2560, 1439], [1439, 2560]])
     assert.deepEqual(at(['auto', 'auto', 'auto'], w, h), ['detail', 'compressed', 'medium'], `${w}x${h}`);
-  for (const [w, h] of [[1921, 1080], [1920, 1081], [1081, 1920], [2560, 1440], [3840, 2160]])
+  for (const [w, h] of [[2560, 1440], [1440, 2560], [3440, 1440], [3840, 1600], [3840, 2160]])
     assert.deepEqual(at(['auto', 'auto', 'auto'], w, h), [null, 'compressed', 'medium'], `${w}x${h}`);
   for (const [w, h] of [[1920, 1080], [3840, 2160]]) {
     assert.deepEqual(at(['compressed', 'quality', 'high'], w, h), ['compressed', 'quality', 'high']);
@@ -5177,10 +5179,11 @@ test('Restore binds each plane in its place and runs each pass over its own plan
     ...passes.map(([name, plane]) => [name, plane === 'Y' ? [241, 136] : [121, 68]])]);
 });
 
-test('Restore on Auto runs as the players answer the usual web stream of the video\'s size, and by hand at any size', async () => {
+test('Restore on Auto runs as the players answer the usual web stream of the video\'s size; Detail by hand runs at 4K', async () => {
   const auto = 'Auto · off · web video of this size is usually a high quality source';
   for (const [size, restore, state] of [[[1920, 1080], 'auto', 'On'], [[1080, 1920], 'auto', 'On'],
-    [[2560, 1440], 'auto', auto], [[3840, 2160], 'auto', auto], [[3840, 2160], 'detail', 'On']]) {
+    [[2560, 1080], 'auto', 'On'], [[2560, 1440], 'auto', auto], [[3840, 2160], 'auto', auto],
+    [[3840, 2160], 'detail', 'On']]) {
     const p = processingPage({site: {on: true, restore, deband: 'quality'}, size});
     const presets = [];
     p.w.LuxAcrisRestore.create = async (device, planes, preset) => { presets.push(preset); return {encode() {}, destroy() {}}; };
@@ -5196,6 +5199,75 @@ test('Restore on Auto runs as the players answer the usual web stream of the vid
       assert.equal(Object.keys(p.local.gates).some(k => k.endsWith(`|${size.join('x')}|restore:detail+deband:quality`)), runs);
     } finally { p.dom.window.close(); }
   }
+});
+
+test('the Auto choice in the popup says what Auto picks for the video shown', async () => {
+  for (const [size, label] of [[[1920, 1080], 'Auto · Restore detail'], [[3840, 2160], 'Auto · off'], [null, 'Auto · Restore detail']]) {
+    const live = processingPage({site: {on: true, restore: 'auto', deband: 'quality'}, size: size || [1920, 1080]});
+    const site = live.origin;
+    try {
+      await flush();
+      const doc = tabDocument('video', site);
+      if (size) doc.LuxAcrisProcessing = live.w.LuxAcrisProcessing;
+      const p = processingPopup({tabUrl: site, sites: {[site]: {on: true, restore: 'auto', deband: 'quality'}},
+        granted: [site + '/*'], frames: [doc]});
+      try {
+        await flush();
+        const option = [...p.$('restore').options].find(o => o.value === 'auto');
+        assert.equal(option.textContent, label, String(size));
+        assert.equal(p.$('restore').value, 'auto');
+        assert.equal([...p.$('deband').options].find(o => o.value === 'auto').textContent, 'Auto · Deband compressed');
+      } finally { p.dom.window.close(); }
+    } finally { live.dom.window.close(); }
+  }
+});
+
+test('a choice that runs the same on the playing video keeps its picture; one that changes it builds again', async () => {
+  // At 1080p Auto runs Restore detail: Auto and Detail are the same chain. Compressed is another.
+  for (const [from, to, again] of [['auto', 'detail', false], ['detail', 'auto', false], ['detail', 'compressed', true]]) {
+    const p = processingPage({site: {on: true, restore: from}, stages: ['restore']});
+    try {
+      await flush();
+      await p.frame(0);
+      const canvas = p.canvas(), hidden = [];
+      assert.equal(canvas.style.visibility, 'visible');
+      const watch = new p.w.MutationObserver(records => hidden.push(...records.map(r => r.oldValue)
+        .filter(old => /visibility: hidden/.test(old || ''))));
+      watch.observe(canvas, {attributes: true, attributeFilter: ['style'], attributeOldValue: true});
+      const made = p.counts.created.length;
+      await p.change({on: true, restore: to});
+      await p.frame(1 / 30);
+      await flush();
+      watch.disconnect();
+      assert.equal(hidden.length > 0, again, `${from} to ${to}`);
+      assert.equal(p.counts.created.length > made, again, `${from} to ${to}`);
+      assert.equal(p.canvas().style.visibility, 'visible');
+      assert.deepEqual([...p.report().video.running], ['restore']);
+    } finally { p.dom.window.close(); }
+  }
+  // At 4K, where Auto leaves Restore off, Detail changes what runs.
+  const p = processingPage({site: {on: true, restore: 'auto'}, stages: ['restore'], size: [3840, 2160]});
+  try {
+    await flush();
+    assert.deepEqual([...p.report().video.running], []);
+    await p.change({on: true, restore: 'detail'});
+    assert.deepEqual([...p.report().video.running], ['restore']);
+  } finally { p.dom.window.close(); }
+});
+
+test('Restore on Auto starts when a 4K rendition gives way to 1080p, with no chain running before', async () => {
+  const p = processingPage({site: {on: true, restore: 'auto'}, stages: ['restore'], size: [3840, 2160]});
+  try {
+    await flush();
+    assert.equal(p.report().video.stages.restore, 'Auto · off · web video of this size is usually a high quality source');
+    assert.deepEqual([...p.report().video.running], []);
+    p.setSize([1920, 1080]);
+    await p.frame(0);
+    await flush();
+    await p.frame(1 / 30);
+    assert.equal(p.report().video.stages.restore, 'On');
+    assert.deepEqual([...p.report().video.running], ['restore']);
+  } finally { p.dom.window.close(); }
 });
 
 test('Restore\'s size reason reaches the row, read against the device the page opened', async () => {

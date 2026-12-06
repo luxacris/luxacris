@@ -9,8 +9,9 @@ built-in deband run earlier: libplacebo applies it to the decoded planes
 (`config.with_restorer`).
 On the player's own mpv build it runs before the film grain a stream asks for (AV1, H.274), so the grain stays whole: the player writes the file with its plane hooks moved to `LUMA_PREGRAIN` and `CHROMA_PREGRAIN` (`shader_forms.before_grain_file`; [design 11.12](../local-player-design.md#1112-pipeline-order-measured)). Where Double Stream restores the luma
 itself, it does so at `LUMA`, after the grain.
-On other sites the browser extension runs the plain path in the page (on Auto up to 1080p, chosen by
-hand at any size the browser's GPU holds and keeps up with): the
+On other sites the browser extension runs the plain path in the page (on Auto below 2560×1440, as the
+players answer the usual web stream of the video's size, which the page assumes; chosen by hand at any
+size the browser's GPU holds and keeps up with): the
 player's own passes translated to WGSL, so a change to them is a change in the browser too; the
 glue around them (plane loads and stores, sizes, strength, the chroma guide) is the browser's own,
 and a change to the player's glue fails a routine test until it is reviewed

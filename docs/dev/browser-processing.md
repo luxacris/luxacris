@@ -100,17 +100,23 @@ it starts with Restore, Deband and Sharpen on Auto, and Rescale on; Noise reduct
 players. A site already on keeps its settings. A record containing only `{on: true}` keeps all stages off.
 Turning the site off forgets it.
 
-The popup shows the stored mode. The page cannot read the codec or bitrate, so it answers each video
-as the players answer the usual stream of its size. Restore uses the typical stream preset
-(`rca.auto.TYPICAL_STREAM_PRESET`) on a video a 1920×1080 frame holds (long side, short side) and is
-off on a larger one, "Auto · off · web video of this size is usually a high quality source": the
-players' Auto leaves the usual 1440p and 2160p web streams (`rca.auto.USUAL_STREAMS`) alone. Deband
-treats the video as a stream with unknown bitrate, and Sharpen uses its SDR stream choice. In
-`processing/logic.js`, `preset` gives the preset a stage runs at on a video of a given size (the site's
-choice, or Auto's answer by `AUTO_FRAME`) when the page builds or times a chain. Auto and its matching
-manual choice share the GPU timing. The routine test in `tests/test_browser_shaders.py` compares the
-`STREAM_AUTO` presets and labels with those rules and the players' own row formatters, including
-Deband at 1080p and 1440p, and `AUTO_FRAME` with the players' answers to `USUAL_STREAMS`.
+The popup shows the stored mode. The page cannot read the codec or bitrate, so for Restore it assumes
+a video is the usual web stream of the largest usual size whose frame (long side, short side) it holds
+(`rca.auto.USUAL_STREAMS`, the streams the players' tiers are anchored on), and answers as the players'
+`rca.auto.choose` answers that stream. That is an assumption about the video's rate, not a reading:
+Restore uses the typical stream preset (`rca.auto.TYPICAL_STREAM_PRESET`) unless the video holds a
+2560×1440 frame (1440p, 4K), where it is off, "Auto · off · web video of this size is usually a high
+quality source"; sizes between the usual ones (2560×1080, 1920×1200) count as the usual stream below
+them. Deband treats the video as a stream with unknown bitrate, and Sharpen uses its SDR stream
+choice. In `processing/logic.js`, `preset` gives the preset a stage runs at on a video of a given size
+(the site's choice, or Auto's answer by `AUTO_OFF`) when the page builds or times a chain. The page's
+report gives Auto's pick for the playing video (`auto`), and the popup's Auto choice reads it in the
+players' words ("Auto · off" where Auto leaves the stage off), the fixed label while no video is
+reported. A change of the stored choice starts processing again only when what the playing video runs
+changes: Auto and its matching manual choice share the GPU timing and the chain. The routine test in
+`tests/test_browser_shaders.py` compares the `STREAM_AUTO` presets and labels with those rules and
+the players' own row formatters, including Deband at 1080p and 1440p, and `AUTO_OFF` with the smallest
+usual stream the players leave off.
 
 Settings per site (`processing/logic.js` `settings`, clamped there):
 
@@ -407,8 +413,8 @@ again from scratch after a change of playback rate.
   scopes and GPU errors, one build at a time, Double's enlargement rule, the measured sizes of Sharpen and Rescale, the controls, subtitles, transform and
   picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off;
   Denoise's settings, its order and its grid and scales per size and bit depth; Restore's size check against the
-  feature maps it makes and the device's limit, its bindings and passes per plane, and Auto by the video's
-  size), the real chain over a fake
+  feature maps it makes and the device's limit, its bindings and passes per plane, Auto by the video's size
+  and the Auto choice's label in the popup, a change between choices that run the same), the real chain over a fake
   WebGPU device that records its passes (an output stage's pictures, the copy to the canvas, where
   the timestamps go, the size the gate draws at), the registration, on-demand stage scripts, the
   service worker and the popup.
