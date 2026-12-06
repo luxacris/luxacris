@@ -354,9 +354,10 @@ def test_a_pending_browser_open_dismisses_the_previous_preview(player, server, m
     assert not popup.isVisible() and not popup.sheets and player.storyboard is None
 
 
-def test_previews_use_the_environment_proxy_and_its_bypass_list(player, server, monkeypatch):
+@pytest.mark.parametrize('variable', ['http_proxy', 'https_proxy'])
+def test_previews_use_the_environment_proxy_and_its_bypass_list(player, server, monkeypatch, variable):
     requests, _, port = server
-    monkeypatch.setenv('https_proxy', f'http://127.0.0.1:{port}')
+    monkeypatch.setenv(variable, f'http://127.0.0.1:{port}')
     metadata(player, '/a', '/b')
     popup = hover(player, 4)
     settled(popup)
@@ -398,3 +399,85 @@ def test_reentering_the_bar_retries_an_interrupted_sheet(player, server):
     hover(player, 4)
     settled(popup)
     assert popup.pixmap and [path for path, _ in requests] == ['/slow', '/slow']
+
+
+def test_an_https_proxy_is_never_contacted_over_plain_http(player, server, monkeypatch):
+    requests, _, port = server
+    monkeypatch.setenv('https_proxy', f'https://127.0.0.1:{port}')
+    metadata(player, '/a')
+    popup = hover(player, 4)
+    settled(popup)
+    assert popup.isVisible() and popup.pixmap is None and popup.network is None and not requests
+    monkeypatch.setenv('https_proxy', f'http://127.0.0.1:{port}')
+    player.seek.hoverLeft.emit()
+    settled(hover(player, 4))
+    assert popup.pixmap and [path for path, _ in requests] == ['http://preview.invalid/a']
+
+
+def test_a_storyboard_that_comes_back_is_asked_for_under_a_still_pointer(player, server):
+    requests, _, _ = server
+    metadata(player, '/a')
+    popup = hover(player, 4)
+    settled(popup)
+    metadata(player)
+    assert popup.pixmap is None and not popup.sheets
+    metadata(player, '/a')
+    settled(popup)
+    assert popup.pixmap and [path for path, _ in requests] == ['/a', '/a']
+
+
+def test_returning_from_beyond_the_last_sheet_retries_a_failed_tile(player, server):
+    requests, _, _ = server
+    metadata(player, '/flaky')
+    popup = hover(player, 4)
+    settled(popup)
+    assert popup.pixmap is None
+    hover(player, 12)
+    assert popup.pixmap is None and popup.stamp.text() == '0:12'
+    hover(player, 4)
+    settled(popup)
+    assert popup.pixmap and [path for path, _ in requests] == ['/flaky', '/flaky']
+
+
+def test_a_loaded_video_without_duration_has_no_hover_picture(player, server):
+    requests, _, _ = server
+    metadata(player, '/a')
+    player.duration = 0
+    player.seek.hoverMoved.emit(.25, player.seek.mapToGlobal(QPoint()))
+    popup = player.browser_preview
+    settled(popup)
+    assert not popup.isVisible() and popup.pixmap is None and not requests
+    player.duration = 16
+    settled(hover(player, 4))
+    assert popup.pixmap and [path for path, _ in requests] == ['/a']
+
+
+def test_return_to_a_private_page_cancels_queued_transfers_and_keeps_received_sheets(player, server, monkeypatch):
+    requests, release, _ = server
+    bridge = player.browser_bridge = BrowserBridge(player, name='luxacris-test-' + str(id(player)))
+    monkeypatch.setattr(type(player.backend), 'connected', property(lambda _: True))
+    bridge.handle({'action': 'open', 'history': 'off', 'url': 'https://youtu.be/' + VIDEO})
+    player.loaded, player.loading, player.duration = True, False, 64
+    player.controls.timer.stop()
+    player.controls.setGeometry(player.controls.bar_rect())
+    player.controls.show()
+    player.seek.setEnabled(True)
+    assert player.youtube_resume.video is None
+    metadata(player, '/a', '/flaky', *(f'/slow?sheet={i}' for i in range(6)))
+    popup = hover(player, 4)
+    settled(popup)
+    obtained = popup.sheets[HOST + '/a']
+    settled(hover(player, 12))  # the first request for this sheet fails
+    for i in range(6):
+        hover(player, 20 + i * 8)
+    assert wait_for(lambda: len(requests) == 8, 3000)  # one success, one failure, six connections held
+    hover(player, 12)  # the new request for an earlier sheet is queued last
+    pending = [entry for entry in popup.sheets.values() if isinstance(entry, QNetworkReply)]
+    assert len(pending) == 7
+    before = [path for path, _ in requests]
+    bridge.handle({'action': 'release', 'video': VIDEO})
+    assert player._parked and not popup.isVisible()
+    assert all(reply.error() == QNetworkReply.NetworkError.OperationCanceledError for reply in pending)
+    release.set()
+    settled(popup)
+    assert [path for path, _ in requests] == before and popup.sheets[HOST + '/a'] == obtained

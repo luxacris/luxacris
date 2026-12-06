@@ -691,6 +691,8 @@ def environment_proxies(host=None):
     and redirect. A client choosing the route itself supplies the destination host."""
     from urllib.request import getproxies_environment, proxy_bypass_environment
     proxies = getproxies_environment()
+    if 'http' in proxies:
+        proxies.setdefault('https', proxies['http'])
     return {} if host and proxy_bypass_environment(host, proxies) else proxies
 
 
@@ -699,9 +701,9 @@ def fetch(url, headers=(), limit=LIMIT, timeout=TIMEOUT, cut=False, origin=None)
     ``cut`` its first ``limit`` bytes are kept: a WebVTT segment's head). ``headers`` go only to
     ``origin``'s site (host and port, or its https on 443 for port 80: ``same_site``; default:
     ``url``'s own), never to another host or port the address or a redirect names. ``timeout`` is the whole request's,
-    each host name's lookup included (_Deadline.lookup). No proxy but the environment's
-    (``http_proxy`` / ``https_proxy``, as mpv's FFmpeg reads ``http_proxy``), never the Windows
-    system proxy, which mpv does not use. Raises ManifestError with a short reason."""
+    each host name's lookup included (_Deadline.lookup). Only environment proxies are used.
+    HTTPS uses ``https_proxy`` when set and otherwise uses ``http_proxy``. Hosts in ``no_proxy`` go direct.
+    Raises ManifestError with a short reason."""
     import http.client
     import urllib.request       # binds urllib here: the first statement, before any use of urllib.parse
     if urllib.parse.urlsplit(url).scheme not in ('http', 'https'):

@@ -39,6 +39,13 @@ class StoryboardPreview(PreviewPopup):
         self.hide()
         self.set_pixmap(None)
 
+    def cancel_pending(self):
+        self.leave()
+        # Withdraw queued requests before aborting transfers that could free a connection.
+        for reply in reversed(self.findChildren(QNetworkReply)):
+            if reply.isRunning():
+                reply.abort()
+
     def keep_sheets(self, board):
         urls = set(board['sheets']) if board else set()
         for url in self.sheets.keys() - urls:
@@ -100,7 +107,7 @@ class StoryboardPreview(PreviewPopup):
         return QPixmap.fromImage(image.copy(rect)) if image.rect().contains(rect) else None
 
     def _request(self, url):
-        address = QUrl(url)  # storyboard() accepted the sheet before the video acquired it
+        address = QUrl(url)  # storyboard() validates each sheet URL when reading the video metadata
         proxy = _proxy(address)
         if proxy is None:
             return None

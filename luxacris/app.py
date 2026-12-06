@@ -911,6 +911,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
 
     def park(self):
         super().park()
+        self.browser_preview.cancel_pending()
         self.browser_refresh.file_closed()
 
     def request_pause(self):
