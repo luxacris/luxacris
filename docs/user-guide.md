@@ -882,7 +882,10 @@ or pause the video, including when its picture is in the page. Next and Previous
 use the connected YouTube page's controls. During a browser ad, YouTube handles
 the keys. A tab that handles Play and Pause keeps doing so on YouTube Home. If
 you close the tab and keep the player window, the window handles Play and Pause.
-If the browser blocks playback for its media controls, the video returns to YouTube.
+When the tab handles the controls, its timeline and seek buttons move desktop
+playback, and Stop pauses it. If a freshly reloaded tab cannot start its media
+controls, the switch stays on and the player window handles the keys. If YouTube
+already played with sound in that document, a blocked start returns playback to YouTube.
 
 The media controls show the video title, or **Video** until a title is available.
 For a private window's video the player sends only **Private video** as its title.

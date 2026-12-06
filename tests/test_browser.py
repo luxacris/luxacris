@@ -1805,6 +1805,41 @@ def test_disappearing_native_host_pauses_borrowed_playback_and_a_new_watch_conti
     assert not writes
 
 
+@pytest.mark.parametrize('resume', ['window play', 'toggle key', 'browser exits', 'already paused'])
+def test_window_media_controls_after_the_publishing_host_exits(bridge, windows_sessions, monkeypatch, resume):
+    w = bridge.window
+    w.loaded, w.loading, w.paused = True, False, resume == 'already paused'
+    bridge.page_video = bridge._source_video()
+    bridge.play_id, bridge.host_pid, bridge.browser_pid = 'a' * 32, 21, 25
+    bridge.overlay.mode = 'detached'
+    monkeypatch.setattr(w, 'isVisible', lambda: True)
+    writes = []
+    monkeypatch.setattr(w.backend, 'set', lambda name, value: writes.append((name, value)))
+    bridge.host_exited(21)
+    session, = windows_sessions
+    assert ('set_status', 'paused') in session.calls and ('set_buttons', False, False) in session.calls
+    if resume == 'already paused':
+        assert not writes
+        return
+    assert writes == [('pause', True)]
+    w.paused = True
+    if resume == 'browser exits':
+        bridge.browser_exited(25)
+    elif resume == 'toggle key':
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtWidgets import QApplication
+        monkeypatch.setattr(QApplication, 'activeWindow', staticmethod(lambda: w))
+        event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_MediaTogglePlayPause, Qt.KeyboardModifier.NoModifier)
+        assert bridge.media_filter.eventFilter(w, event)
+    else:
+        session.buttonPressed.emit('play')
+    assert writes[-1] == ('pause', False)
+    w.paused = False
+    bridge._event({'event': 'property-change', 'name': 'pause', 'data': False})
+    assert windows_sessions == [session] and ('set_status', 'playing') in session.calls
+
+
 def test_native_track_buttons_expire_with_their_notification_socket(bridge, windows_sessions):
     w = bridge.window
     w.loaded, w.loading = True, False

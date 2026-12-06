@@ -261,11 +261,11 @@ async function handle(message, sender) {
        (message.value!==null && here!==ownerVideo && (here || message.value.length))) return {ok:false};
     return native({action:'transport',playId:stored.playId,video:ownerVideo,value:message.value});
   }
-  if(message.type==='mediaPause') {
+  if(message.type==='mediaPause' || message.type==='mediaSeek') {
     const here=LuxAcris.videoId(pageUrl(sender));
     if(message.playId!==stored.playId || message.video!==ownerVideo || (here && here!==ownerVideo))
       return {ok:false};
-    return native({action:'pause',video:ownerVideo,value:message.value,...revisions(message)});
+    return native({action:message.type==='mediaPause' ? 'pause' : 'seek',video:ownerVideo,value:message.value,...revisions(message)});
   }
   if(message.type==='followNote') {
     if(message.playId!==stored.playId || message.video!==ownerVideo) return {ok:false};

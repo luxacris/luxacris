@@ -9,15 +9,15 @@
   const prototype=Object.getPrototypeOf(session);
   const state=Object.getOwnPropertyDescriptor(prototype,'playbackState');
   const media=Object.getOwnPropertyDescriptor(prototype,'metadata');
-  // Clearing a seek handler restores the browser's default seek on the held element.
-  // The desktop session offers no seek or stop. Consume those actions while it owns playback.
-  const ignored=['seekto','seekbackward','seekforward','stop'];
+  // The isolated script routes these actions to desktop playback. While the window owns
+  // the session, park them all to suppress browser defaults on YouTube's held element.
+  const transport=['play','pause','seekto','seekbackward','seekforward','stop'];
   const ignore=()=>{};
   const site=new Map();
   let desktop=null, siteState, siteMetadata, sitePosition;
   session.setActionHandler=function(action,handler) {
     if(!desktop) register(action,handler);
-    else if(action!=='play' && action!=='pause' && !ignored.includes(action) && !desktop.tracks.some(track=>action===track+'track'))
+    else if(!transport.includes(action) && !desktop.tracks.some(track=>action===track+'track'))
       register(action,null);  // preserve the browser's unsupported-action exception
     site.set(action,handler);
   };
@@ -61,14 +61,13 @@
         siteState=session.playbackState;
         siteMetadata=session.metadata;
         for(const action of site.keys()) register(action,null);
-        for(const action of ignored) register(action,ignore);
       } else {
         for(const track of desktop.tracks) if(!next.tracks.includes(track)) register(track+'track',null);
       }
       if(next.window) {
         // The native window has the controls. Keep the held page out of playback
         // even if the browser reactivates its controller before the next status.
-        register('play',ignore);register('pause',ignore);
+        for(const action of transport) register(action,ignore);
         media.set.call(session,null);
         state.set.call(session,'none');
         position();
@@ -79,7 +78,7 @@
         position({duration,playbackRate:next.speed,position:Math.min(duration,Math.max(0,next.position))});
       }
     } else if(desktop) {
-      for(const action of ['play','pause',...ignored,...desktop.tracks.map(track=>track+'track')]) register(action,null);
+      for(const action of [...transport,...desktop.tracks.map(track=>track+'track')]) register(action,null);
       for(const [action,handler] of site) register(action,handler);
       media.set.call(session,siteMetadata);
       state.set.call(session,siteState);

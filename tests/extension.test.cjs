@@ -7062,7 +7062,7 @@ test('media ownership follows the connected visit and survives closing a detache
 });
 
 test('the tab forwards media actions and restores the latest site settings on handback',async t=>{
-  for(const handback of ['release','pagehide','ad','successor','unload','window']) await t.test(handback,async t=>{
+  for(const handback of ['release','pagehide','ad','successor','unload','unload preview','window']) await t.test(handback,async t=>{
     const privateMedia=handback==='pagehide';
     const actions=new Map(), sitePlay=()=>{}, newPause=()=>{}, siteNext=()=>{},clicked=[];
     let rep,revoked=false,checkConnection;
@@ -7119,7 +7119,7 @@ test('the tab forwards media actions and restores the latest site settings on ha
     for(const name of [...seeks,'stop']) {
       const owned=actions.get(name);
       assert.equal(typeof owned,'function');assert.notEqual(owned,siteSeek);
-      owned({seekTime:73});main.setActionHandler(name,siteSeek);assert.equal(actions.get(name),owned);
+      main.setActionHandler(name,siteSeek);assert.equal(actions.get(name),owned);
     }
     const before=p.calls.length;
     host.position+=10;await p.tick();await settle();
@@ -7150,18 +7150,23 @@ test('the tab forwards media actions and restores the latest site settings on ha
       assert.deepEqual(Array.from(p.calls.filter(m=>m.type==='transport').at(-1).value),[]);
       assert.notEqual(actions.get('play'),sitePlay);
       const n=p.calls.length;actions.get('play')();actions.get('seekto')({seekTime:73});
-      assert.ok(!p.calls.slice(n).some(m=>['pause','mediaPause','seek'].includes(m.type)));
+      assert.ok(!p.calls.slice(n).some(m=>['pause','mediaPause','seek','mediaSeek'].includes(m.type)));
       p.el('back').click();await settle();
       assert.equal(actions.get('play'),sitePlay);assert.equal(metadata,latest);
       return;
     }
-    if(handback==='unload') {
+    if(handback.startsWith('unload')) {
       checkConnection();assert.equal(metadata.title,host.mediaTitle);
       const lastPosition=position.position;
+      await p.video.play();
+      const preview=handback==='unload preview';
+      if(preview) Object.defineProperty(p.video,'currentSrc',{value:'blob:preview'});
+      p.video.currentTime=7;
       delete p.w.chrome.runtime.id;
       checkConnection();
       assert.equal(actions.get('play'),sitePlay);assert.equal(actions.get('pause'),newPause);
-      assert.equal(metadata,latest);assert.equal(p.video.currentTime,lastPosition);
+      assert.equal(metadata,latest);assert.equal(p.video.currentTime,preview?7:lastPosition);
+      assert.equal(p.video.paused,!preview);
       return;
     }
     if(handback==='pagehide') {
@@ -7184,8 +7189,9 @@ test('the tab forwards media actions and restores the latest site settings on ha
     assert.ok(revoked);assert.ok(rep.paused);
   });
 });
-test('a muted Chromium tab uses the window and a refused Audio.play() returns playback to YouTube',async t=>{
-  for(const tabMedia of [false,true]) await t.test(tabMedia?'blocked playback':'ineligible tab',async t=>{
+test('a refused silent start uses the window unless the document has played YouTube with sound',async t=>{
+  for(const mode of ['muted tab','fresh','played']) await t.test(mode,async t=>{
+    const tabMedia=mode!=='muted tab';
     let attempts=0;
     const p=page(URL_A,{before(w){
       Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
@@ -7193,20 +7199,23 @@ test('a muted Chromium tab uses the window and a refused Audio.play() returns pl
       w.Audio=class {async play(){attempts++;throw Error('blocked');}remove(){}removeAttribute(){}load(){}};
     }});
     t.after(()=>p.w.close());await settle();
-    Object.defineProperty(p.video,'played',{value:{length:1}});
+    if(mode==='played') p.video.dispatchEvent(new p.w.Event('playing'));
+    p.video.pause();
     const host={ok:true,mediaControls:true,tabMedia,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),paused:true};
     p.setHook(()=>({...host}));p.el('connect').click();await settle();
     assert.equal(attempts,Number(tabMedia));
-    if(!tabMedia) assert.deepEqual(Array.from(p.calls.filter(m=>m.type==='transport').at(-1).value),[]);
+    if(mode!=='played') assert.deepEqual(Array.from(p.calls.filter(m=>m.type==='transport').at(-1).value),[]);
     else assert.ok(!p.calls.some(m=>m.type==='transport' && Array.isArray(m.value)));
-    assert.equal(p.calls.some(m=>m.type==='disconnect'),tabMedia);
+    assert.equal(p.calls.some(m=>m.type==='disconnect'),mode==='played');
+    await p.tick();await settle();
+    assert.equal(attempts,Number(tabMedia));
   });
 });
 
 test('the connected tab follows from a video through YouTube Home to the next selection',async t=>{
   for(const mode of ['attached','detached']) await t.test(mode,async t=>{
     const b=background(),first='aqz-KE-bpKQ',second='Ab3_dE5-gH7';
-    const host={ok:true,loaded:true,video:first,playId:'a'.repeat(32),mode,mediaControls:true};
+    const host={ok:true,loaded:true,video:first,playId:'a'.repeat(32),mode,mediaControls:true,position:30,duration:100,speed:1,paused:true};
     b.setResponse(host);
     let now=10000;const handlers=new Map();
     const p=page(URL_A,{before:w=>{
@@ -7225,7 +7234,14 @@ test('the connected tab follows from a video through YouTube Home to the next se
     assert.equal(b.storage.ownerTab,1);
     // Home is still the same document. Its controller still holds the old video.
     assert.equal(b.messages.filter(m=>m.action==='transport').at(-1).value,null);
+    const original=p.w.document.getElementById('luxacris-media-audio');
+    const beforeNavigation=p.calls.length;
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    handlers.get('pause')();await settle();
+    assert.ok(p.calls.slice(beforeNavigation).some(m=>m.type==='mediaPause'));
+    assert.equal(p.w.document.getElementById('luxacris-media-audio'),original);
     await navigate('https://www.youtube.com/');
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();
     assert.equal(b.storage.ownerTab,1);assert.equal(b.messages.some(m=>m.action==='release'),false);
     assert.equal(b.messages.filter(m=>m.action==='transport').at(-1).value,null);
     await p.video.play();await p.tick();assert.ok(p.video.paused);
@@ -7237,7 +7253,21 @@ test('the connected tab follows from a video through YouTube Home to the next se
     assert.equal((await b.send(media,1,URL_B)).ok,false);
     const before=b.messages.length;
     handlers.get('play')();await settle();await settle();
-    assert.ok(b.messages.slice(before).some(m=>m.action==='pause' && m.video===first && m.value===false));
+    handlers.get('pause')();await settle();await settle();
+    assert.deepEqual(b.messages.slice(before).filter(m=>m.action==='pause').map(m=>[m.video,m.value]),
+      [[first,false],[first,true]]);
+    const heldTime=p.video.currentTime;
+    handlers.get('seekto')({seekTime:41});await settle();
+    handlers.get('seekforward')({seekOffset:7});await settle();
+    handlers.get('seekbackward')({});await settle();
+    handlers.get('seekforward')({seekOffset:200});await settle();
+    handlers.get('seekbackward')({seekOffset:200});await settle();
+    assert.deepEqual(b.messages.slice(before).filter(m=>m.action==='seek').map(m=>[m.video,m.value]),
+      [[first,41],[first,48],[first,43],[first,100],[first,0]]);
+    const beforeStop=b.messages.length;
+    handlers.get('stop')();await settle();
+    assert.deepEqual(b.messages.slice(beforeStop).filter(m=>m.action==='pause').at(-1).value,true);
+    assert.equal(p.video.currentTime,heldTime);
     b.setResponse({...host,video:second,playId:'b'.repeat(32)});
     await navigate(URL_B);
     assert.deepEqual(b.messages.filter(m=>m.action==='open').map(m=>m.url),[URL_A,URL_B]);
@@ -7263,6 +7293,7 @@ test('a refused Audio.play() on resume releases the desktop before restoring the
     if(msg.type==='pause') host.paused=msg.value;
     return {...host};
   });
+  p.video.dispatchEvent(new p.w.Event('playing'));
   p.el('connect').click();await settle();
   assert.ok(audio.started && audio.paused);
   assert.equal(p.calls.filter(m=>m.type==='transport').at(-1).value,null);
@@ -7309,7 +7340,7 @@ test('a pending silent start publishes neither a browser claim nor a window clai
 });
 
 test('Firefox matches a sound report to this document and media before handing off',async t=>{
-  for(const evidence of ['reply','event','early','after pause','already audible','other video','changed source','pagehide']) await t.test(evidence,async t=>{
+  for(const evidence of ['reply','event','early','after pause','already audible','muted element','other video','changed source','pagehide']) await t.test(evidence,async t=>{
     const p=page(URL_A,{firefox:true,before(w){
       Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(){}}});
       w.URL.createObjectURL=()=> 'blob:silent';w.URL.revokeObjectURL=()=>{};
@@ -7323,6 +7354,7 @@ test('Firefox matches a sound report to this document and media before handing o
     }
     t.after(()=>p.w.close());await settle();
     Object.defineProperty(p.video,'played',{value:{length:1}});
+    if(evidence==='muted element') p.video.muted=true;
     if(evidence==='after pause') {
       p.video.dispatchEvent(new p.w.Event('playing'));p.video.pause();
     }

@@ -188,6 +188,8 @@ class BrowserBridge(QObject):
             self.buffering, self.seeking = False, None
         elif name == "playback-restart" and self.seeking:
             self.seeking = (*self.seeking[:2], True)
+        if name == 'property-change' and event.get('name') == 'pause' and event.get('data') is False:
+            self.host_hold = False
         if name == 'start-file':
             self._drop_transport()
         if name in ('start-file', 'file-loaded', 'end-file') or (
@@ -233,6 +235,9 @@ class BrowserBridge(QObject):
             self.transport = self.transport_state = None
             self.media_presses.clear()
 
+    def _media_paused(self):
+        return self.host_hold or self.window.viewer_paused or self.window.display.at_end
+
     def _sync_transport(self):
         if not self._owns_transport():
             self._drop_transport()
@@ -243,7 +248,7 @@ class BrowserBridge(QObject):
         w = self.window
         title = self._media_title()
         buttons = (self.track_buttons or ()) if self.watcher and self.page_video == self._source_video() else ()
-        status = 'paused' if w.viewer_paused or w.display.at_end else 'playing'
+        status = 'paused' if self._media_paused() else 'playing'
         state = (title, status, 'previous' in buttons, 'next' in buttons)
         if state == self.transport_state:
             return
@@ -274,7 +279,7 @@ class BrowserBridge(QObject):
         if not self.transport or QApplication.activeWindow() not in (w, w.controls, w.settings_menu):
             return False
         button = next((name for name, value in local_shell.BUTTON_KEYS.items() if value == event.key()), None)
-        self._media_button(button or ('play' if w.viewer_paused or w.display.at_end else 'pause'), 'qt')
+        self._media_button(button or ('play' if self._media_paused() else 'pause'), 'qt')
         return True
 
     def _media_button(self, button, source='smtc'):
@@ -797,6 +802,8 @@ class BrowserBridge(QObject):
             # Keep the viewer's play intent for a replacement host or the surviving window.
             self.host_hold = True
             w.set_playback_pause(True, for_switch=True)
+        self.track_buttons = []
+        self._sync_transport()
 
     def _continue_host_playback(self):
         if self.host_hold:
