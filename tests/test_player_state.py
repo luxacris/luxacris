@@ -401,7 +401,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
         '_picture_signature': None, '_sigmoid_inputs': (PLAIN_SCALER, PLAIN_SCALER, (), False),
         '_picture_batch': False, '_chain_kinds': {}, 'active_shaders': set(),
         '_sent_deinterlace': None, '_drag': None, 'output_built': None, 'levels_status': '',
-        'levels_failed': False,
+        'levels_failed': False, 'levels_shader': None,
         '_shader_opts': {}, '_shader_opts_sent': None}
     from luxacris.player_subtitles import SubtitlesMixin
     subs = stored(SubtitlesMixin._init_subtitles)

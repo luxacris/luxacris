@@ -48,6 +48,7 @@ class PictureMixin:
         self.output_built = None         # (stage_trc, output_trc) the chain was last made for (_output_follows)
         self.levels_status = ""          # why Brightness, Contrast and Saturation do not run ('' where they do)
         self.levels_failed = False       # their shader failed on this GPU (for this file)
+        self.levels_shader = None        # their shader in mpv's chain (apply_picture), None where none runs
         # glsl-shader-opts, one property for every shader's options: each owner's (Motion's, the levels'), and the
         # whole last sent (_send_shader_opts; None: a new mpv has none of ours)
         self._shader_opts = {}
@@ -505,6 +506,7 @@ class PictureMixin:
         sharpen, self.sharpen_strength, self.sharpen_status = self._sharpen_setting(bypass)
         props = with_sharpener(props, sharpen)
         levels_shader, self.levels_status = self._levels_setting(bypass)
+        self.levels_shader = levels_shader
         props = with_levels(props, levels_shader)
         self._denoise_wait = False
         denoise = None if bypass else self._denoise_shader()
@@ -642,12 +644,8 @@ class PictureMixin:
     def _show_drag(self, drag):
         before = self._drag[1] if self._drag else None
         self._drag = drag
-        if before == (drag[1] if drag else None):
-            return
-        if (self._levels_setting(self.compare.isChecked())[0] is None) == ("levels" in self.active_shaders):
-            self.apply_picture()        # their shader comes or goes
-        else:
-            self._send_levels_opts()
+        if before != (drag[1] if drag else None):
+            self._levels_follow()
 
     def _send_shader_opts(self, owner, opts):
         """glsl-shader-opts holds every shader's options: `owner`'s ('motion', 'levels') are kept with the

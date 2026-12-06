@@ -1166,7 +1166,7 @@ You can change each setting for the site.
 - **Brightness**, **Contrast**, **Saturation** and **Expand limited range**. The first three are the
   desktop players' (Post-processing ▸ Brightness and colour): the same value gives the same picture as the
   players show on an SDR or an HDR display, except that the browser cuts off colours below black and above
-  white before the extension sees them.
+  white before the extension sees them. Where the players send the display HLG, their three are off and say so.
 
 To see what the processing changes, turn on **Compare original**. You see the
 page's own video. Turn Compare off to bring back the processed picture, even

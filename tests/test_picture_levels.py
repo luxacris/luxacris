@@ -105,9 +105,10 @@ def test_the_colour_transforms_are_libplacebos():
     for source, target in (('bt.709', 'bt.2020'), ('dci-p3', 'bt.709'), ('bt.601-625', 'display-p3')):
         assert levels._apply_matrix(levels.transform(source, target), (1.0, 1.0, 1.0)) == pytest.approx((1, 1, 1))
     assert levels.transform('bt.709', 'bt.709') == levels.transform('bt.709', None) == levels.IDENTITY
-    assert levels.working('sdr', SD) == ('bt.601-525', levels.MATRICES['bt.601'], None)
-    assert levels.working('sdr', {**SDR, 'colormatrix': 'rgb'}) == ('bt.709', levels.BT709, None)
-    assert levels.working('hdr', HDR) == ('bt.2020', levels.BT2020, 203.0)
+    assert levels.working('sdr', 'bt.601-525', 'bt.601') == ('bt.601-525', levels.MATRICES['bt.601'], None)
+    assert levels.working('sdr', 'bt.709', 'rgb') == ('bt.709', levels.BT709, None)
+    assert levels.working('sdr', 'bt.709', None) == ('bt.709', None, None)          # the matrix not known yet
+    assert levels.working('hdr', None, None) == ('bt.2020', levels.BT2020, 203.0)
 
 
 def test_the_shader_is_the_reference():
@@ -116,7 +117,25 @@ def test_the_shader_is_the_reference():
         assert text.startswith(levels.LICENCE) and '@' not in text
         assert text.count(f'//!HOOK CONVERTED\n//!BIND HOOKED\n//!DESC luxacris levels ({form})\n') == 1
         for name, default in (('brightness', '0.0'), ('contrast', '1.0'), ('saturation', '1.0'), ('kr', '0.2126'),
-                              ('kb', '0.0722'), ('in00', '1.0'), ('in01', '0.0'), ('out22', '1.0')):
+                              ('kb', '0.0722')):
+            assert f'//!PARAM levels_{name}\n//!TYPE DYNAMIC float\n{default}\n' in text
+        formula = ('float kr = levels_kr, kb = levels_kb, kg = 1.0 - kr - kb;',
+                   'float y = kr * v.r + kg * v.g + kb * v.b;',
+                   'float cb = (v.b - y) / (2.0 * (1.0 - kb)) * levels_saturation;',
+                   'float cr = (v.r - y) / (2.0 * (1.0 - kr)) * levels_saturation;',
+                   'y = (y - 0.5) * levels_contrast + 0.5 + levels_brightness;',
+                   'v.r = y + 2.0 * (1.0 - kr) * cr;', 'v.b = y + 2.0 * (1.0 - kb) * cb;',
+                   'v.g = (y - kr * v.r - kb * v.b) / kg;', 'v = max(v, 0.0);')
+        at = [text.index('    ' + line + '\n') for line in formula]
+        assert at == sorted(at), form
+        assert text.rstrip().endswith('return c;\n}') and 'c.a' not in text
+    # the output's own signal (an SDR output in SDR video's own colours): the definition on it, as it is
+    direct = levels.generate('direct')
+    assert direct.index('    vec3 v = c.rgb;\n') < direct.index('    float kr') < direct.index('    c.rgb = v;\n')
+    assert 'levels_in00' not in direct and 'GAMMA' not in direct and 'levels_white' not in direct
+    for form in ('sdr', 'pq'):
+        text = levels.generate(form)
+        for name, default in (('in00', '1.0'), ('in01', '0.0'), ('out22', '1.0')):
             assert f'//!PARAM levels_{name}\n//!TYPE DYNAMIC float\n{default}\n' in text
         lines = ('light = vec3(dot(vec3(levels_in00, levels_in01, levels_in02), light),',
                  'vec3 v = levels_power(light, 1.0 / GAMMA);',
@@ -131,7 +150,6 @@ def test_the_shader_is_the_reference():
         at = [text.index('    ' + line + '\n') for line in lines]
         assert at == sorted(at), form
         assert 'const float GAMMA = 2.4;' in text
-        assert text.rstrip().endswith('return c;\n}') and 'c.a' not in text
     sdr, pq = levels.generate('sdr'), levels.generate('pq')
     assert '    vec3 light = levels_power(c.rgb, GAMMA);\n' in sdr and 'levels_white' not in sdr
     assert '    c.rgb = levels_power(light, 1.0 / GAMMA);\n' in sdr
@@ -142,14 +160,17 @@ def test_the_shader_is_the_reference():
     assert f'M1 = {levels.M1!r}, M2 = {levels.M2!r}, C1 = {levels.C1!r}, C2 = {levels.C2!r}, C3 = {levels.C3!r};' in pq
     with pytest.raises(ValueError):
         levels.generate('hlg')
-    assert levels.form('sdr') == 'sdr' and levels.form('pq') == 'pq'
+    assert levels.form('sdr') == 'direct' and levels.form('sdr', TO_709) == 'sdr' and levels.form('pq') == 'pq'
     assert levels.form('hlg') is levels.form('linear') is levels.form(None) is None
-    sent = levels.shader_opts(5, 110, 80, levels.MATRICES['bt.601'])
-    assert {k: sent[k] for k in ('levels_brightness', 'levels_contrast', 'levels_saturation', 'levels_kr',
-                                 'levels_kb', 'levels_in00', 'levels_in01', 'levels_out11')} == {
+    assert levels.shader_opts(5, 110, 80, levels.MATRICES['bt.601']) == {
         'levels_brightness': '0.05', 'levels_contrast': '1.1', 'levels_saturation': '0.8', 'levels_kr': '0.299',
-        'levels_kb': '0.114', 'levels_in00': '1.0', 'levels_in01': '0.0', 'levels_out11': '1.0'}
+        'levels_kb': '0.114'}
+    sent = levels.shader_opts(5, 110, 80, levels.MATRICES['bt.601'], levels.IDENTITY)
+    assert (sent['levels_in00'], sent['levels_in01'], sent['levels_out11']) == ('1.0', '0.0', '1.0')
     assert 'levels_white' not in sent and len(sent) == 5 + 18
+    # the transforming form at the identity is the direct one
+    for rgb in ((0.2, 0.5, 0.7), (0.9, 0.05, 0.4), (-0.02, 0.3, 1.0)):
+        assert levels.apply(rgb, 8, 120, 140, form='sdr') == pytest.approx(levels.apply(rgb, 8, 120, 140), abs=1e-12)
     sent = levels.shader_opts(0, 100, 100, levels.BT2020, TO_709, 250)
     assert sent['levels_white'] == '250.0' and float(sent['levels_in01']) == pytest.approx(TO_709[0][1])
     assert float(sent['levels_out01']) == pytest.approx(levels.transform('bt.709', 'bt.2020')[0][1])
@@ -176,7 +197,7 @@ def test_the_shader_runs_away_from_no_change_and_compare_takes_it_away(youtube):
     assert shaders(youtube) == [] and opts(youtube) == {}
     youtube.set_picture({'brightness': 10, 'saturation': 60})
     (path,) = shaders(youtube)
-    assert path.endswith('.glsl') and '/levels-sdr-' in path.replace('\\', '/')
+    assert path.endswith('.glsl') and '/levels-direct-' in path.replace('\\', '/')
     assert opts(youtube) == levels.shader_opts(10, 100, 60)
     youtube.compare.click()
     assert shaders(youtube) == [] and opts(youtube) == {}
@@ -195,7 +216,73 @@ def test_they_wait_for_the_videos_colours_and_its_output(youtube):
     assert youtube.output_trc() is None and shaders(youtube) == [] and opts(youtube) == {}
     assert player_ui.picture_rows(youtube, 'levels')[1]['value'] == '120 %'     # no reason for a moment's wait
     change(youtube, 'video-target-params', SDR_OUT)
-    assert '/levels-sdr-' in shaders(youtube)[0].replace('\\', '/') and opts(youtube)['levels_contrast'] == '1.2'
+    assert '/levels-direct-' in shaders(youtube)[0].replace('\\', '/') and opts(youtube)['levels_contrast'] == '1.2'
+
+
+def opening(window, header):
+    """A file opened (open_source): its header read (media_colour.Colour, None: a stream), then its start-file."""
+    window.loading = True
+    window.display.expect(header)
+    window._event({'event': 'start-file'})
+
+
+def sdr_display(window):
+    from luxacris.display_probe import DisplayInfo
+    window.display.info = DisplayInfo(name='TV', hdr_enabled=False, hdr_supported=True)     # Auto, Windows HDR off
+
+
+def test_this_files_header_and_the_plan_decide_from_its_first_frame(youtube):
+    """An SDR output the plan names and an SDR BT.709 header: the levels run from start-file, in the direct form
+    with the header's weights; the decoded frames correct them where they differ."""
+    from luxacris.media_colour import Colour
+    sdr_display(youtube)
+    youtube.set_picture({'brightness': 15})
+    opening(youtube, Colour('h264', 1, 1, 'bitstream', matrix=1))
+    assert youtube.video_params is None and '/levels-direct-' in shaders(youtube)[0].replace('\\', '/')
+    assert opts(youtube) == levels.shader_opts(15, 100, 100)
+    opening(youtube, Colour('h264', 6, 6, 'bitstream', matrix=6))       # SD: BT.601's weights
+    assert opts(youtube)['levels_kr'] == '0.299'
+    opening(youtube, Colour('h264', 1, None, 'bitstream', matrix=1))    # no primaries named: mpv's are the output's
+    assert '/levels-direct-' in shaders(youtube)[0].replace('\\', '/')
+    youtube.loading = False                                            # closed: its header is no video's
+    youtube.apply_picture()
+    assert shaders(youtube) == []
+    opening(youtube, Colour('h264', 1, 1, 'bitstream'))                 # no matrix named: its frames will
+    assert shaders(youtube) == []
+    youtube.loaded = True
+    change(youtube, 'video-params', SDR)
+    assert opts(youtube) == levels.shader_opts(15, 100, 100)
+
+
+def test_a_stream_whose_header_says_nothing_waits_for_its_frames_never_the_last_videos(youtube):
+    from luxacris.media_colour import Colour
+    sdr_display(youtube)
+    youtube.set_picture({'saturation': 60})
+    playing(youtube, SD)
+    assert opts(youtube)['levels_kr'] == '0.299'
+    opening(youtube, None)                                               # a stream: no header
+    assert shaders(youtube) == [] and opts(youtube) == {}
+    change(youtube, 'video-params', SDR)
+    assert opts(youtube) == levels.shader_opts(100 - 100, 100, 60)
+    opening(youtube, Colour('hevc', 16, 9, 'bitstream', matrix=9))       # an HDR10 header: BT.2020's, from start
+    assert opts(youtube)['levels_kr'] == repr(levels.BT2020[0]) and '/levels-sdr-' in shaders(youtube)[0].replace(
+        '\\', '/')
+
+
+def test_the_video_decoded_in_other_colours_than_its_header_takes_its_own(youtube):
+    """The frames' colours replace the header's without a new picture where the form holds, and with one where the
+    form changes (wide primaries on an SDR output need the transform)."""
+    from luxacris.media_colour import Colour
+    sdr_display(youtube)
+    youtube.set_picture({'contrast': 130})
+    opening(youtube, Colour('h264', 1, 1, 'bitstream', matrix=1))
+    youtube.loaded = True
+    change(youtube, 'video-params', SDR)
+    change(youtube, 'video-params', {**SDR, 'colormatrix': 'bt.601'})    # the frames name another matrix
+    assert opts(youtube)['levels_kr'] == '0.299'
+    change(youtube, 'video-params', {**SDR, 'primaries': 'bt.2020', 'colormatrix': 'bt.2020-ncl'})
+    assert '/levels-sdr-' in shaders(youtube)[0].replace('\\', '/')
+    assert float(opts(youtube)['levels_in01']) == pytest.approx(levels.transform('bt.709', 'bt.2020')[0][1])
 
 
 def test_the_output_the_plan_names_comes_before_mpvs_report(youtube, monkeypatch):
@@ -218,10 +305,43 @@ def test_a_change_of_output_mid_video_takes_the_plans_form_at_once(youtube, monk
     monkeypatch.setattr(type(youtube.backend), 'connected', property(lambda _: True))
     youtube.set_picture({'contrast': 120})
     playing(youtube)
-    assert '/levels-sdr-' in shaders(youtube)[0].replace('\\', '/')
+    assert '/levels-direct-' in shaders(youtube)[0].replace('\\', '/')
     youtube.set_display_setup(mode='hdr10')                           # mpv's report is still the SDR output's
     assert '/levels-pq-' in shaders(youtube)[0].replace('\\', '/')
     assert opts(youtube)['levels_in00'] == repr(TO_709[0][0])
+
+
+def test_a_report_that_contradicts_the_plan_does_not_replace_it(youtube, monkeypatch):
+    """HDR10 sends a PQ target: mpv's reports of another transfer at its start describe no renderer that plan made;
+    one of PQ gives the output's primaries."""
+    monkeypatch.setattr(type(youtube.backend), 'connected', property(lambda _: True))
+    youtube.set_display_setup(mode='hdr10')
+    youtube.set_picture({'brightness': 10})
+    playing(youtube, output={'gamma': 'gamma2.2', 'primaries': 'bt.709'})
+    assert youtube.display.output_signal() == ('pq', 'bt.2020') and '/levels-pq-' in shaders(youtube)[0].replace(
+        '\\', '/')
+    change(youtube, 'video-target-params', {**PQ_OUT, 'primaries': 'display-p3'})
+    assert youtube.display.output_signal() == ('pq', 'display-p3')
+    assert float(opts(youtube)['levels_in01']) == pytest.approx(levels.transform('display-p3', 'bt.709')[0][1])
+
+
+def test_mpvs_last_report_holds_only_for_the_same_display_and_source(youtube):
+    """Auto on an HDR display: mpv chooses. Its last report is not another display's, and where the display maps
+    the video (the hint follows the source) not another transfer's."""
+    from luxacris.display_probe import DisplayInfo
+    youtube.display.info = DisplayInfo(name='TV', hdr_enabled=True, hdr_supported=True)
+    youtube.set_picture({'brightness': 5})
+    playing(youtube, output=PQ_OUT)
+    youtube._event({'event': 'start-file'})
+    assert youtube.display.output_signal() == ('pq', 'bt.2020')
+    youtube.display.info = DisplayInfo(name='Monitor', hdr_enabled=True, hdr_supported=True)
+    assert youtube.display.output_signal() is None
+    youtube.display.info = DisplayInfo(name='TV', hdr_enabled=True, hdr_supported=True)
+    youtube.display.sent = {**youtube.display.sent, 'target-colorspace-hint-mode': 'source'}
+    playing(youtube, HDR, PQ_OUT)
+    youtube._event({'event': 'start-file'})
+    playing(youtube, SDR, output=None)                                   # an SDR video: mpv's output may be SDR
+    assert youtube.display.output_signal() is None
 
 
 def test_a_closing_window_sets_no_picture_for_a_new_output(youtube, monkeypatch):
@@ -241,7 +361,8 @@ def test_an_sdr_output_the_plan_names_is_in_the_videos_primaries(youtube):
     youtube.set_picture({'saturation': 50})
     playing(youtube, SD, output=None)
     assert youtube.display.output_signal() == ('sdr', 'bt.601-525')
-    assert opts(youtube)['levels_kr'] == '0.299' and opts(youtube)['levels_in01'] == '0.0'
+    assert opts(youtube)['levels_kr'] == '0.299' and 'levels_in01' not in opts(youtube)
+    assert '/levels-direct-' in shaders(youtube)[0].replace('\\', '/')
     playing(youtube, {**SDR, 'primaries': 'bt.2020', 'colormatrix': 'bt.2020-ncl'}, output=None)   # a wide one
     assert youtube.display.output_signal() == ('sdr', 'bt.709')
     assert float(opts(youtube)['levels_in01']) == pytest.approx(levels.transform('bt.709', 'bt.2020')[0][1])
@@ -322,7 +443,7 @@ def test_the_levels_come_before_sharpen_on_the_picture_as_shown(youtube, monkeyp
 def test_a_shader_that_did_not_compile_here_is_off_and_says_so(youtube, tmp_path):
     """The preparation for this GPU found it does not compile: it stays off with the reason, nothing in its place."""
     from luxacris import gpu_prepare, shader_warmup
-    name = levels.shader_file('sdr', tmp_path).name
+    name = levels.shader_file('direct', tmp_path).name
     youtube._prepared_failed = {gpu_prepare.signature('levels', None, {}, name): shader_warmup.SHADER}
     playing(youtube)
     youtube.set_picture({'brightness': 5})

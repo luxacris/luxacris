@@ -25,7 +25,7 @@ from .display_output import (ASS_COLOUR_COMPAT, ASS_COLOUR_SPACE, OUTPUT_MODES, 
                              dump_display, filter_commands, icc_plan, input_summary, load_display, output_summary,
                              mpv_curve, room_plan, same_path, sdr_plan, sdr_status, video_filter, hdr_output)
 from .local_media import codec_label
-from .media_colour import HDR_TRANSFERS, RPU_CODECS
+from .media_colour import HDR_TRANSFERS, MPV_MATRICES, MPV_PRIMARIES, RPU_CODECS, Colour
 from .local_tone import AUTO_CURVE, contrast_label, curve_in_use
 from .picture_status import INDENT
 
@@ -420,21 +420,49 @@ class DisplayIntegration:
     def output_signal(self):
         """The output's signal, which the stages that work on the picture as shown are made for (the levels, Sharpen's
         form): (transfer, primaries), transfer 'sdr', 'pq', 'hlg' or 'linear' and the primaries mpv's name (None
-        where not known), or None while the transfer is not known. mpv's report for this video first (target, read
-        again at each file), while what its choice follows is the same (_signal_key); before it, the output the
-        plan names: the HDR formats' PQ BT.2020 target, or an SDR output (the SDR format, or Auto while Windows HDR
-        is off) in the video's own primaries, BT.709 for a wide-gamut video, as libplacebo takes them where mpv is
-        given none; where mpv chooses (Auto on an HDR display, or a display not known yet), its last report for the
-        same choice; else None: the first video after the choice changed, until mpv reports its output."""
+        where not known), or None while the transfer is not known. The output the plan names first (_planned_signal);
+        mpv's report for this video gives its primaries where it describes the renderer that plan made (the same
+        transfer), and does not replace the plan where it does not (mpv's start, an output switch in progress). Where
+        mpv chooses (Auto on an HDR display, or a display not known yet): its report for this video, else its last
+        report for the same choice (_signal_key), else None: the first video after the choice changed, until mpv
+        reports its output."""
         same = self.signal_report is not None and self.signal_report[1] == self._signal_key()
-        if same and isinstance(self.target, dict) and self.target.get("gamma"):
-            return _signal(self.target)
+        reported = (_signal(self.target) if same and isinstance(self.target, dict) and self.target.get("gamma")
+                    else None)
+        planned = self._planned_signal()
+        if planned is None:
+            return reported or (_signal(self.signal_report[0]) if same else None)
+        return reported if reported is not None and reported[0] == planned[0] and reported[1] else planned
+
+    def _planned_signal(self):
+        """(transfer, primaries) of the output the plan sent to mpv names, None where mpv chooses: the HDR formats'
+        PQ target (`target-trc` pq), or an SDR output (the SDR format, or Auto while Windows HDR is off) in the video's
+        own primaries (video_colours; None while not known), BT.709 for a wide-gamut video, as libplacebo takes
+        them where mpv is given none."""
         if self.sent.get("target-trc") == "pq":
             return "pq", self.sent.get("target-prim") or "bt.2020"
         if hdr_output(self.setup, self.info) is False:
-            primaries = self._decoded().get("primaries")
+            colours = self.video_colours()
+            primaries = colours[1] if colours else None
             return "sdr", (primaries if primaries in NARROW_PRIMARIES else "bt.709") if primaries else None
-        return _signal(self.signal_report[0]) if same else None
+        return None
+
+    def video_colours(self):
+        """The open video's colours, which the stages that work in them take (the levels): (kind, primaries, colour
+        matrix), the last two by mpv's names, None where not known; or None while its kind is not known. Its decoded
+        frames' (source, video-params); before them this file's own header's (expected: its kind, and the primaries
+        and matrix it names), from start-file on; never another video's: a stream or a disc whose header says
+        nothing has none until its first frame is decoded."""
+        kind = self.source()
+        if kind is not None:
+            params = self._decoded()
+            return kind, params.get("primaries"), params.get("colormatrix")
+        window = self.window
+        kind = self.predicted() if getattr(window, "loaded", False) or getattr(window, "loading", False) else None
+        if kind is None:
+            return None
+        header = self.expected or Colour('')        # a Dolby Vision track's profile alone: HDR, nothing named
+        return kind, MPV_PRIMARIES.get(header.primaries), MPV_MATRICES.get(header.matrix)
 
     def renewal_due(self):
         """The probe's HDR state is not the one mpv's output was made for (follow_swapchain would renew)."""

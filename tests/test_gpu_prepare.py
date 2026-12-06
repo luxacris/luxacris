@@ -400,6 +400,11 @@ def test_an_hdr_desktop_prepares_both_forms_of_hdr10s_output_pass():
         assert not any(item.key.endswith('-above-peak') for item in sdr)
         hdr = {item.key: item for item in plan(context._replace(hdr_display=True))}
         assert len(hdr) == len(sdr) + 3 + sum(1 for item in sdr if item.group in ('sharpen', 'levels', 'motion'))
+        # the levels: SDR video on an SDR output directly, the rest in the form that transforms
+        assert sorted(item.key for item in sdr if item.group == 'levels') == [
+            'levels-direct-sdr8', 'levels-sdr-hdr10', 'levels-sdr-hlg']
+        assert {key for key in hdr if key.startswith('levels-pq-')} == {'levels-pq-sdr8', 'levels-pq-hdr10',
+                                                                       'levels-pq-hlg'}
         # the later stages' PQ output too
         for size in ('1080p', '4K', '4K-window'):
             grey, above = hdr[f'picture-hdr10-{size}'], hdr[f'picture-hdr10-{size}-above-peak']

@@ -645,19 +645,43 @@ class ShadersMixin:
         return shader, strength, (f"{strength.capitalize()}{amount} · {auto}{reason + ' · ' if reason else ''}"
                                   f"{signal} output")
 
+    def _levels_plan(self):
+        """The levels' render for the picture mpv renders now, from the pair that decides it: the output's signal
+        (DisplayIntegration.output_signal: the plan's, mpv's report where the plan names none) and the video's own
+        colours (video_colours: this file's header, then its decoded frames): (form, weights, into, white) of
+        luxacris.levels; (None, why) on an output they have no form for; (None, '') while either is not known (a
+        stream whose header says nothing, Auto on an HDR display before mpv reports): the picture is then the video
+        as mpv shows it, nothing assumed."""
+        signal, colours = self.display.output_signal(), self.display.video_colours()
+        if signal is not None and levels.form(signal[0]) is None:
+            return None, LEVELS_OFF[signal[0]]
+        if signal is None or colours is None:
+            return None, ""
+        primaries, weights, white = levels.working(*colours)
+        if signal[1] is None and colours[0] == "sdr":
+            into = levels.IDENTITY       # an SDR output in SDR video's own primaries, whichever mpv takes them to be
+        elif signal[1] is None or primaries is None:
+            return None, ""
+        else:
+            into = levels.transform(signal[1], primaries)
+        if weights is None:
+            return None, ""             # the matrix this file's header does not name: its frames will
+        form = levels.form(signal[0], into)
+        if form == "pq" and white is None:
+            sent = self.display.sent.get("hdr-reference-white")
+            white = float(sent) if isinstance(sent, (int, float)) and not isinstance(sent, bool) else levels.WHITE
+        return form, weights, into, white
+
     def _levels_setting(self, bypass=False):
         """(shader path or None, why Brightness, Contrast and Saturation do not run) for the levels in effect
-        (luxacris.levels): no shader at no change and in Compare; none either until the output's signal
-        (output_trc) and the video's own colours (its decoded frames) are known: meanwhile the picture is the
-        video as mpv shows it, nothing assumed; off where they cannot run, saying why, and nothing in their place."""
+        (luxacris.levels): no shader at no change and in Compare; the form their render needs (_levels_plan), none
+        while it is not known; off where they cannot run, saying why, and nothing in their place."""
         if bypass or not self.levels_changed():
             return None, ""
-        trc = self.output_trc()
-        form = levels.form(trc)
-        if trc is not None and form is None:
-            return None, LEVELS_OFF[trc]
-        if form is None or self.display.source() is None:
-            return None, ""
+        plan = self._levels_plan()
+        form = plan[0]
+        if form is None:
+            return None, plan[1]
         if self.levels_failed:
             return None, "failed on this GPU"
         try:
@@ -667,22 +691,27 @@ class ShadersMixin:
             return None, "its shader could not be written"
 
     def _send_levels_opts(self):
-        """The levels' values while their shader runs (luxacris.levels.shader_opts), in the video's own colours
-        (levels.working, from its decoded frames): the transform from the output's primaries
-        (DisplayIntegration.output_signal) into the working ones, their luma weights and, on a PQ output, the white
-        the light is relative to: SDR video's as mpv shows it (hdr-reference-white), HDR video's 203 nits. None of
-        them while the output's signal or the video is not known: the shader's own values change nothing."""
-        signal = self.display.output_signal() if "levels" in self.active_shaders else None
-        form, kind = levels.form(signal[0]) if signal else None, self.display.source()
-        if form is None or kind is None:
+        """The levels' values while their shader runs (luxacris.levels.shader_opts), for their render
+        (_levels_plan): the luma weights of the working colours and, for the forms that transform, the transform from
+        the output's primaries into them and, on a PQ output, the white the light is relative to (SDR video's as mpv
+        shows it, hdr-reference-white; HDR video's 203 nits). None while it is not known: the shader's own values
+        change nothing."""
+        plan = self._levels_plan() if "levels" in self.active_shaders else (None, "")
+        if plan[0] is None:
             return self._send_shader_opts("levels", {})
-        primaries, weights, white = levels.working(kind, self.video_params or {})
-        if form == "pq" and white is None:
-            sent = self.display.sent.get("hdr-reference-white")
-            white = float(sent) if isinstance(sent, (int, float)) and not isinstance(sent, bool) else levels.WHITE
+        form, weights, into, white = plan
         self._send_shader_opts("levels", levels.shader_opts(
-            **self.level_values(), weights=weights, into=levels.transform(signal[1], primaries),
+            **self.level_values(), weights=weights, into=None if form == "direct" else into,
             white=white if form == "pq" else None))
+
+    def _levels_follow(self):
+        """What the levels' render follows may have changed (a drag's step, this file's frames decoded, the output's
+        primaries): the picture is made again where their shader comes, goes or takes another form, else their
+        options follow."""
+        if self._levels_setting(self.compare.isChecked())[0] != self.levels_shader:
+            self.apply_picture()
+        else:
+            self._send_levels_opts()
 
     def _sharpen_file(self, strength, hdr, stage):
         trc = self.stage_trc()

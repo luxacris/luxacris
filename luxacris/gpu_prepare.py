@@ -407,9 +407,11 @@ def plan(context):
                         f'-{kind}', f'Sharpen · {KIND_NAMES[kind]}',
                         sw.PluginClass('sharpen', (strength, trc, hdr, stage), bits=BITS[kind]), kind, 'sharpen',
                         screen)
-            # Brightness, Contrast and Saturation (luxacris.levels): off by default, in the background
-            add(f'levels-{trc}-{kind}', f'Brightness and colour · {KIND_NAMES[kind]}',
-                sw.PluginClass('levels', (trc,), bits=BITS[kind]), kind, 'levels', False)
+            # Brightness, Contrast and Saturation (luxacris.levels): off by default, in the background; SDR video on
+            # an SDR output in its own colours (the direct form), else the form that transforms
+            form = 'direct' if trc == 'sdr' and GAMMA[kind] == 'bt.1886' else trc
+            add(f'levels-{form}-{kind}', f'Brightness and colour · {KIND_NAMES[kind]}',
+                sw.PluginClass('levels', (form,), bits=BITS[kind]), kind, 'levels', False)
             add(f'motion-{pw}x{ph}-{trc}-{kind}', f'Motion · {KIND_NAMES[kind]}',
                 sw.PluginClass('motion', (pw, ph, trc), 1920, 1080, BITS[kind], (width, height)),
                 kind, 'motion', context.motion and kind in SCREEN_KINDS)

@@ -239,8 +239,8 @@ def dovi(profile=8, level=6, rpu=True, el=False, bl=True, compatibility=1):
                                      {'long_term': True},
                                      {'sub_layers': 1, 'scaling': True, 'inter': True, 'pcm': True, 'long_term': True}])
 def test_hevc_sps_colour(options):
-    assert mc.hevc_sps_colour(hevc_sps((9, 16), **options)) == (9, 16)
-    assert mc.hevc_sps_colour(hevc_sps((1, 1), **options)) == (1, 1)
+    assert mc.hevc_sps_colour(hevc_sps((9, 16), **options)) == (9, 16, 9)
+    assert mc.hevc_sps_colour(hevc_sps((1, 1), **options)) == (1, 1, 9)
     assert mc.hevc_sps_colour(hevc_sps(None, **options)) is None
     assert mc.hevc_sps_colour(hevc_sps((9, 16), has_vui=False, **options)) is None
 
@@ -248,18 +248,18 @@ def test_hevc_sps_colour(options):
 def test_emulation_prevention_is_removed():
     nal = hevc_sps((9, 18))
     assert b'\x00\x00\x03' in nal          # the SPS has runs of zero bytes (the 43 reserved bits)
-    assert mc.hevc_sps_colour(nal) == (9, 18)
+    assert mc.hevc_sps_colour(nal) == (9, 18, 9)
 
 
 @pytest.mark.parametrize('options', [{}, {'profile': 66}, {'scaling': True}, {'poc': 1}, {'poc': 2}])
 def test_avc_sps_colour(options):
-    assert mc.avc_sps_colour(avc_sps((9, 18), **options)) == (9, 18)
+    assert mc.avc_sps_colour(avc_sps((9, 18), **options)) == (9, 18, 9)
     assert mc.avc_sps_colour(avc_sps(None, **options)) is None
 
 
 @pytest.mark.parametrize('options', [{}, {'reduced': True}, {'profile': 2}, {'profile': 1}])
 def test_av1_sequence_colour(options):
-    assert mc.av1_sequence_colour(av1_sequence((9, 16), **options)) == (9, 16)
+    assert mc.av1_sequence_colour(av1_sequence((9, 16), **options)) == (9, 16, 9)
     assert mc.av1_sequence_colour(av1_sequence(None, **options)) is None
 
 
@@ -278,6 +278,15 @@ def test_kinds():
     assert Colour('hevc').kind == 'sdr'                     # read, unspecified: mpv guesses BT.1886
     assert Colour('hevc', known=False).kind is None          # nothing could be read
     assert Colour('mpeg2video', known=False).kind == 'sdr'
+
+
+def test_the_matrix_comes_with_the_description_mpv_follows():
+    """MatrixCoefficients of the description whose transfer counts (the bitstream's, else the container's): 0 is
+    RGB there, 2 unspecified (mpv then guesses by the size)."""
+    assert mc._colour('hevc', True, (1, 1, 1), (9, 16, 9), None).matrix == 1
+    assert mc._colour('hevc', True, (1, 2, 1), (9, 16, 9), None).matrix == 9
+    assert mc._colour('hevc', True, (1, 1, 0), None, None).matrix == 0
+    assert mc._colour('hevc', True, (1, 1, 2), None, None).matrix is None
 
 
 # ---------------------------------------------------------------- Matroska
@@ -328,24 +337,24 @@ def write(tmp_path, name, data):
 
 def test_matroska_bitstream_colour_wins_then_the_container(tmp_path):
     pq = write(tmp_path, 'pq.mkv', mkv([('V_MPEGH/ISO/HEVC', hvcc(hevc_sps((9, 16))), 1, 1, None, None)]))
-    assert mc.probe(pq) == Colour('hevc', 16, 9, 'bitstream')
+    assert mc.probe(pq) == Colour('hevc', 16, 9, 'bitstream', matrix=9)
     # The VUI says SDR, the Colour element PQ: mpv follows the VUI (measured).
     conflict = write(tmp_path, 'c.mkv', mkv([('V_MPEGH/ISO/HEVC', hvcc(hevc_sps((1, 1))), 1, 1, None, (9, 16))]))
     assert mc.probe(conflict).kind == 'sdr'
     # No colour in the VUI: the Colour element counts (measured).
     container = write(tmp_path, 'k.mkv', mkv([('V_MPEGH/ISO/HEVC', hvcc(hevc_sps(None)), 1, 1, None, (9, 18))]))
-    assert mc.probe(container) == Colour('hevc', 18, 9, 'container')
+    assert mc.probe(container) == Colour('hevc', 18, 9, 'container', matrix=9)
     nothing = write(tmp_path, 'n.mkv', mkv([('V_MPEGH/ISO/HEVC', hvcc(hevc_sps(None)), 1, 1, None, None)]))
     assert mc.probe(nothing) == Colour('hevc', None, None, '') and mc.probe(nothing).kind == 'sdr'
 
 
 def test_matroska_codecs_tracks_and_dolby_vision(tmp_path):
     avc = write(tmp_path, 'a.mkv', mkv([('V_MPEG4/ISO/AVC', avcc(avc_sps((9, 18))), 1, 1, None, None)]))
-    assert mc.probe(avc) == Colour('h264', 18, 9, 'bitstream')
+    assert mc.probe(avc) == Colour('h264', 18, 9, 'bitstream', matrix=9)
     av1 = write(tmp_path, 'b.mkv', mkv([('V_AV1', av1c(av1_sequence((9, 16))), 1, 1, None, None)]))
-    assert mc.probe(av1) == Colour('av1', 16, 9, 'bitstream')
+    assert mc.probe(av1) == Colour('av1', 16, 9, 'bitstream', matrix=9)
     vp9 = write(tmp_path, 'v.webm', mkv([('V_VP9', b'', 1, 1, None, (9, 16))]))
-    assert mc.probe(vp9) == Colour('vp9', 16, 9, 'container')
+    assert mc.probe(vp9) == Colour('vp9', 16, 9, 'container', matrix=9)
     assert mc.probe(write(tmp_path, 'v2.webm', mkv([('V_VP9', b'', 1, 1, None, None)]))).kind == 'sdr'
     # The default video track is the one mpv selects; an audio track first changes nothing.
     two = write(tmp_path, 't.mkv', mkv([('A_AAC', b'', 2, 1, None, None),
@@ -397,14 +406,14 @@ def mp4(entry, config, extra=(), moov_last=False, handler=b'vide', frame=None, w
 
 def test_mp4_sample_entries(tmp_path):
     hevc = write(tmp_path, 'h.mp4', mp4(b'hvc1', [box(b'hvcC', hvcc(hevc_sps((9, 16))))]))
-    assert mc.probe(hevc) == Colour('hevc', 16, 9, 'bitstream')
+    assert mc.probe(hevc) == Colour('hevc', 16, 9, 'bitstream', matrix=9)
     # mpv does not use an MP4 colr box (measured): an HEVC stream without VUI colour is SDR.
     colr = box(b'colr', b'nclx' + struct.pack('>HHHB', 9, 16, 9, 0))
     untagged = write(tmp_path, 'u.mp4', mp4(b'hvc1', [box(b'hvcC', hvcc(hevc_sps(None)))], [colr], moov_last=True))
     assert mc.probe(untagged).kind == 'sdr'
     vpcc = box(b'vpcC', b'\x01\x00\x00\x00' + bytes([2, 31, 0xa0, 9, 18, 9, 0, 0]))   # version 1
     vp9 = write(tmp_path, 'v.mp4', mp4(b'vp09', [vpcc]))
-    assert mc.probe(vp9) == Colour('vp9', 18, 9, 'container')
+    assert mc.probe(vp9) == Colour('vp9', 18, 9, 'container', matrix=9)
     dv = write(tmp_path, 'd.mp4', mp4(b'dvh1', [box(b'hvcC', hvcc(hevc_sps((9, 16)))),
                                                  box(b'dvvC', dovi(8, 6, compatibility=4))]))
     assert mc.probe(dv).dolby_vision.compatibility == 4 and mc.probe(dv).codec == 'hevc'
@@ -453,7 +462,7 @@ def transport(stream_type, units, descriptor=b'', step=188, others=()):
 def test_transport_streams(tmp_path):
     aud = bytes([35 << 1, 1, 0x50])
     hevc = write(tmp_path, 'h.ts', transport(0x24, [aud, bytes([32 << 1, 1, 0x0c]), hevc_sps((9, 16))]))
-    assert mc.probe(hevc) == Colour('hevc', 16, 9, 'bitstream')
+    assert mc.probe(hevc) == Colour('hevc', 16, 9, 'bitstream', matrix=9)
     record = bytes([0xb0, 5]) + dovi(8, 6, compatibility=2)[:5]
     m2ts = write(tmp_path, 'h.m2ts', transport(0x24, [hevc_sps((1, 1))], record, step=192))
     found = mc.probe(m2ts)
@@ -515,7 +524,7 @@ def test_hostile_and_odd_files_are_unreadable_not_errors(tmp_path, monkeypatch):
     # A parameter set over MAX_NAL is not parsed.
     sps = hevc_sps((9, 16))
     huge = sps + bytes([0xaa]) * mc.MAX_NAL
-    assert mc.hevc_sps_colour(sps) == (9, 16)
+    assert mc.hevc_sps_colour(sps) == (9, 16, 9)
     with pytest.raises(ValueError):
         mc.hevc_sps_colour(huge)
     # Any exception at all.

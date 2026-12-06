@@ -186,7 +186,7 @@ class EventsMixin:
                 return
             self.deband.setToolTip(self.deband_status)
             self.artifacts.setToolTip(self.artifact_status)
-        self._send_levels_opts()            # the levels work in the video's own colours
+        self._levels_follow()               # the levels work in the video's own colours, now decoded
         self._update_stats()
 
     def _forget_video(self):

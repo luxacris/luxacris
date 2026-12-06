@@ -672,7 +672,7 @@ def page_shot(browser, site):
         return pixels(QImage.fromData(page.screenshot({'x': 0, 'y': 0, 'width': W, 'height': H})))
 
 
-def mpv_shot(clip, folder, name, output, levels_opts=None, form='sdr'):
+def mpv_shot(clip, folder, name, output, levels_opts=None, form='direct'):
     """The QImage of our mpv's picture of `clip`'s frame at 0.5 s for an `output` (its options), the players' levels
     shader in its `form` with `levels_opts` (None: none)."""
     from PySide6.QtGui import QImage

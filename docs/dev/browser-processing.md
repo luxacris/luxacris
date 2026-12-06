@@ -241,9 +241,11 @@ With a plane stage chosen:
    the two differed there by up to 40 codes (Contrast 60 %). HDR video: on a PQ output within 1.3 10-bit PQ codes
    of the definition (Direct3D 11: 2.3), tone-mapped to an SDR output within 1 code in 16-bit shots (Direct3D 11:
    3); an 8-bit shot rounds the frame first, which near black is several codes. Its cost, from mpv's own pass
-   timings while playing: 0.07-0.09 ms at 1080p and 0.27-0.31 ms at 2160p; where no other pass already makes
-   libplacebo draw the picture into an intermediate first (Sharpen does), the frame takes 0.12-0.21 ms and
-   0.41-0.54 ms more.
+   timings while playing: on an SDR output in SDR video's own colours, where it applies directly to the signal,
+   0.035-0.040 ms at 1080p and 0.12 ms at 2160p (the transforming form gives that picture within a quarter of a
+   code at about twice the cost); with the transform 0.075-0.087 ms and 0.28-0.33 ms. Where no other pass already
+   makes libplacebo draw the picture into an intermediate first (Sharpen does), the frame's passes take 0.10-0.15 ms
+   and 0.34-0.39 ms in all with the direct form.
 6. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
    levels and the scaling, at the canvas's size in device pixels. The present pass then draws into
    a 16-bit float picture of that size instead of the canvas, Sharpen reads it and writes a second

@@ -21,10 +21,11 @@ players change the picture as the page does.
 
 The players run it as one shader at libplacebo's CONVERTED stage (`generate`): after the scalers and the tone
 mapping, before Sharpen, as the page runs it after Rescale, before Sharpen. There the picture is in the output's
-colours: the shader decodes the output's transfer (FORMS: an SDR output's gamma 2.4, PQ) to light relative to the
-SDR white, takes it into the working primaries, codes it with gamma 2.4, applies the definition, and goes back.
-Its values, weights and transforms are options of the shader (glsl-shader-opts, `shader_opts`), so a change
-compiles nothing. HLG and linear outputs get none (`form`).
+colours (FORMS, `form`): on an SDR output in the video's own colours, the commonest case, that signal is the working
+one and the definition applies to it as it is ('direct'); elsewhere the shader decodes the output's transfer (an SDR
+output's gamma 2.4, PQ) to light relative to the SDR white, takes it into the working primaries, codes it with
+gamma 2.4, applies the definition, and goes back ('sdr', 'pq'). Its values, weights and transforms are options of
+the shader (glsl-shader-opts, `shader_opts`), so a change compiles nothing. HLG and linear outputs get none.
 """
 import hashlib
 from pathlib import Path
@@ -33,7 +34,7 @@ from .room import C1, C2, C3, M1, M2, nits_to_pq, pq_to_nits
 from .shader_write import COPYRIGHT, GPL, licence_line, write_once
 
 LICENCE = f'{licence_line(GPL)}\n// {COPYRIGHT}\n'
-FORMS = ('sdr', 'pq')
+FORMS = ('direct', 'sdr', 'pq')
 GAMMA = 2.4                     # the working signal's coding of the light relative to the SDR white (BT.1886's)
 WHITE = 203.0                   # nits: HDR video's SDR white (BT.2408's reference), and where mpv names none
 # Luma weights (kr, kb) by mpv's colour matrix name: SDR video's own, as the page reads the frame's (MATRICES in
@@ -93,19 +94,10 @@ _WHITE = '''//!PARAM levels_white
 _BODY = '''//!HOOK CONVERTED
 //!BIND HOOKED
 //!DESC luxacris levels (@FORM@)
-const float GAMMA = @GAMMA@;
 @CONSTANTS@
-vec3 levels_power(vec3 x, float e) {
-    return sign(x) * pow(abs(x), vec3(e));
-}
-
 vec4 hook() {
     vec4 c = HOOKED_texOff(0);
-@IN@    light = vec3(dot(vec3(levels_in00, levels_in01, levels_in02), light),
-                 dot(vec3(levels_in10, levels_in11, levels_in12), light),
-                 dot(vec3(levels_in20, levels_in21, levels_in22), light));
-    vec3 v = levels_power(light, 1.0 / GAMMA);
-    float kr = levels_kr, kb = levels_kb, kg = 1.0 - kr - kb;
+@IN@    float kr = levels_kr, kb = levels_kb, kg = 1.0 - kr - kb;
     float y = kr * v.r + kg * v.g + kb * v.b;
     float cb = (v.b - y) / (2.0 * (1.0 - kb)) * levels_saturation;
     float cr = (v.r - y) / (2.0 * (1.0 - kr)) * levels_saturation;
@@ -114,43 +106,66 @@ vec4 hook() {
     v.b = y + 2.0 * (1.0 - kb) * cb;
     v.g = (y - kr * v.r - kb * v.b) / kg;
     v = max(v, 0.0);
-    light = pow(v, vec3(GAMMA));
-    light = vec3(dot(vec3(levels_out00, levels_out01, levels_out02), light),
-                 dot(vec3(levels_out10, levels_out11, levels_out12), light),
-                 dot(vec3(levels_out20, levels_out21, levels_out22), light));
 @OUT@    return c;
 }
 '''
-# An SDR output: its signal is the light relative to its white coded with gamma 2.4 (BT.1886 on SDR video's own
-# primaries); signs kept, so what lies below black on the way in passes through the definition.
-_SDR_IN = '    vec3 light = levels_power(c.rgb, GAMMA);\n'
-_SDR_OUT = '    c.rgb = levels_power(light, 1.0 / GAMMA);\n'
+# The output's own signal is the working one (an SDR output in the video's own colours)
+_DIRECT_IN = '    vec3 v = c.rgb;\n'
+_DIRECT_OUT = '    c.rgb = v;\n'
+# Light relative to the SDR white into the working primaries, coded with gamma 2.4; signs kept, so what lies below
+# black on the way in passes through the definition; and back
+_LIGHT = '''const float GAMMA = @GAMMA@;
+vec3 levels_power(vec3 x, float e) {
+    return sign(x) * pow(abs(x), vec3(e));
+}
+
+'''
+_INTO = '''    light = vec3(dot(vec3(levels_in00, levels_in01, levels_in02), light),
+                 dot(vec3(levels_in10, levels_in11, levels_in12), light),
+                 dot(vec3(levels_in20, levels_in21, levels_in22), light));
+    vec3 v = levels_power(light, 1.0 / GAMMA);
+'''
+_BACK = '''    light = pow(v, vec3(GAMMA));
+    light = vec3(dot(vec3(levels_out00, levels_out01, levels_out02), light),
+                 dot(vec3(levels_out10, levels_out11, levels_out12), light),
+                 dot(vec3(levels_out20, levels_out21, levels_out22), light));
+'''
+# An SDR output in other colours: its signal is the light relative to its white coded with gamma 2.4 (BT.1886)
+_SDR_IN = '    vec3 light = levels_power(c.rgb, GAMMA);\n' + _INTO
+_SDR_OUT = _BACK + '    c.rgb = levels_power(light, 1.0 / GAMMA);\n'
 _PQ_CONSTANTS = '''const float M1 = @M1@, M2 = @M2@, C1 = @C1@, C2 = @C2@, C3 = @C3@;
 '''
 _PQ_IN = '''    vec3 p = pow(clamp(c.rgb, 0.0, 1.0), vec3(1.0 / M2));
     vec3 light = 10000.0 / levels_white * pow(max(p - C1, 0.0) / (C2 - C3 * p), vec3(1.0 / M1));
-'''
-_PQ_OUT = '''    vec3 m = pow(max(light, 0.0) * levels_white / 10000.0, vec3(M1));
+''' + _INTO
+_PQ_OUT = _BACK + '''    vec3 m = pow(max(light, 0.0) * levels_white / 10000.0, vec3(M1));
     c.rgb = pow((C1 + C2 * m) / (1.0 + C3 * m), vec3(M2));
 '''
+# form: (constants, in, out, parameters)
+_FORMS = {'direct': ('', _DIRECT_IN, _DIRECT_OUT, ''), 'sdr': (_LIGHT, _SDR_IN, _SDR_OUT, '@MATRIX@'),
+          'pq': (_LIGHT + _PQ_CONSTANTS, _PQ_IN, _PQ_OUT, '@MATRIX@@WHITE@')}
 
 
-def form(trc):
-    """The shader's form for an output transfer ('sdr', 'pq', 'hlg', 'linear'; DisplayIntegration.output_signal),
-    None where the levels do not run."""
-    return trc if trc in FORMS else None
+def form(trc, into=IDENTITY):
+    """The shader's form for an output transfer ('sdr', 'pq', 'hlg', 'linear'; DisplayIntegration.output_signal) and
+    the transform from the output's primaries into the working ones (`into`): 'direct' on an SDR output in the
+    video's own colours (the identity), 'sdr' or 'pq' where the output's signal is not the working one; None where
+    the levels do not run."""
+    if trc == 'sdr' and into == IDENTITY:
+        return 'direct'
+    return trc if trc in ('sdr', 'pq') else None
 
 
 def generate(form):
-    """The shader for an output of `form` (FORMS)."""
+    """The shader of `form` (FORMS)."""
     if form not in FORMS:
         raise ValueError(f'the levels have no shader for a {form!r} output')
-    pq = form == 'pq'
-    body = (_BODY.replace('@FORM@', form).replace('@CONSTANTS@', _PQ_CONSTANTS if pq else '')
-            .replace('@IN@', _PQ_IN if pq else _SDR_IN).replace('@OUT@', _PQ_OUT if pq else _SDR_OUT))
+    constants, into, back, params = _FORMS[form]
+    body = (_BODY.replace('@FORM@', form).replace('@CONSTANTS@', constants).replace('@IN@', into)
+            .replace('@OUT@', back))
     for key, value in (('@M1@', M1), ('@M2@', M2), ('@C1@', C1), ('@C2@', C2), ('@C3@', C3), ('@GAMMA@', GAMMA)):
         body = body.replace(key, repr(value))
-    return LICENCE + _PARAMS + _MATRIX + (_WHITE if pq else '') + body
+    return LICENCE + _PARAMS + params.replace('@MATRIX@', _MATRIX).replace('@WHITE@', _WHITE) + body
 
 
 def shader_file(form, directory):
@@ -207,23 +222,24 @@ def transform(source, target):
     return _product(_inverse(_to_xyz(target)), m)
 
 
-def working(kind, video):
-    """(primaries, luma weights, white or None) the definition works in for a video of `kind` ('sdr', 'hdr') whose
-    mpv video-params are `video`: SDR video's own primaries and colour matrix, its white the SDR white mpv shows it
-    at (None: the player's, hdr-reference-white); HDR video BT.2020 relative to 203 nits."""
+def working(kind, primaries, matrix):
+    """(primaries, luma weights or None, white or None) the definition works in for a video of `kind` ('sdr', 'hdr')
+    with mpv's `primaries` and colour `matrix` names: SDR video's own primaries and matrix (BT.709's weights for a
+    matrix MATRICES lacks; None while the matrix is not known), its white the SDR white mpv shows it at (None: the
+    player's, hdr-reference-white); HDR video BT.2020 relative to 203 nits."""
     if kind == 'hdr':
         return HDR_PRIMARIES, BT2020, WHITE
-    return video.get('primaries'), MATRICES.get(video.get('colormatrix'), BT709), None
+    return primaries, MATRICES.get(matrix, BT709) if matrix else None, None
 
 
-def shader_opts(brightness, contrast, saturation, weights=BT709, into=IDENTITY, white=None):
-    """glsl-shader-opts for the menus' values (-20..20, 50..150, 0..200), the luma weights (kr, kb), the matrix
-    taking the output's linear light into the working primaries (`into`, rows; its inverse goes back) and, on a
-    PQ output, the SDR white in nits."""
+def shader_opts(brightness, contrast, saturation, weights=BT709, into=None, white=None):
+    """glsl-shader-opts for the menus' values (-20..20, 50..150, 0..200), the luma weights (kr, kb), for the forms
+    that transform the matrix taking the output's linear light into the working primaries (`into`, rows; its inverse
+    goes back) and, on a PQ output, the SDR white in nits."""
     opts = {'levels_brightness': repr(brightness / 100), 'levels_contrast': repr(contrast / 100),
             'levels_saturation': repr(saturation / 100), 'levels_kr': repr(float(weights[0])),
             'levels_kb': repr(float(weights[1]))}
-    for name, matrix in (('in', into), ('out', _inverse(into))):
+    for name, matrix in (('in', into), ('out', _inverse(into))) if into is not None else ():
         for row in range(3):
             for column in range(3):
                 opts[f'levels_{name}{row}{column}'] = repr(float(matrix[row][column]))
@@ -236,16 +252,17 @@ def _power(x, e):
     return abs(x) ** e * (1 if x >= 0 else -1)
 
 
-def apply(rgb, brightness, contrast, saturation, weights=BT709, form='sdr', white=WHITE, into=IDENTITY):
+def apply(rgb, brightness, contrast, saturation, weights=BT709, form='direct', white=WHITE, into=IDENTITY):
     """One pixel (three values in the output's colours: an SDR output's signal, PQ codes on a PQ one) as the shader
-    leaves it, for the menus' values: the reference of `generate`."""
+    of `form` leaves it, for the menus' values: the reference of `generate`."""
     kr, kb = weights
     kg = 1.0 - kr - kb
-    if form == 'pq':
-        light = [pq_to_nits(min(max(x, 0.0), 1.0)) / white for x in rgb]
+    if form == 'direct':
+        v = list(rgb)
     else:
-        light = [_power(x, GAMMA) for x in rgb]
-    v = [_power(x, 1 / GAMMA) for x in _apply_matrix(into, light)]
+        light = ([pq_to_nits(min(max(x, 0.0), 1.0)) / white for x in rgb] if form == 'pq'
+                 else [_power(x, GAMMA) for x in rgb])
+        v = [_power(x, 1 / GAMMA) for x in _apply_matrix(into, light)]
     y = kr * v[0] + kg * v[1] + kb * v[2]
     cb = (v[2] - y) / (2 * (1 - kb)) * saturation / 100
     cr = (v[0] - y) / (2 * (1 - kr)) * saturation / 100
@@ -253,6 +270,8 @@ def apply(rgb, brightness, contrast, saturation, weights=BT709, form='sdr', whit
     r = y + 2 * (1 - kr) * cr
     b = y + 2 * (1 - kb) * cb
     g = (y - kr * r - kb * b) / kg
+    if form == 'direct':
+        return tuple(max(x, 0.0) for x in (r, g, b))
     light = _apply_matrix(_inverse(into), [max(x, 0.0) ** GAMMA for x in (r, g, b)])
     if form == 'pq':
         return tuple(nits_to_pq(white * max(x, 0.0)) for x in light)

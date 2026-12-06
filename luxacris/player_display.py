@@ -117,7 +117,7 @@ class DisplayMixin:
                 (self.sharpen.isChecked() or self.levels_changed()) and not self.compare.isChecked())):
             self.apply_picture()
             return True
-        self._send_levels_opts()
+        self._levels_follow()
         return False
 
     def _display_target(self, target, replay=False):
