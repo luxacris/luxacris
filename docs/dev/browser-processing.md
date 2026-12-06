@@ -441,10 +441,13 @@ again from scratch after a change of playback rate.
   presets): max 0.024 8-bit codes on luma and 0.018 on chroma, PSNR 108.9 dB or more; against the
   planes mpv stores (16-bit float) max 0.12, mean 0.013–0.024.
 - Denoise in the browser against the player's Denoise on the same planes (six 1920×1080 and 1440×1080 frames of
-  film grain and low-light digital video, 8-bit, two of them also as 10-bit codes; both levels; RX 9070 XT,
-  Chrome, 2026-12-06): at 8 bits the mean change agrees within 0.0012 8-bit codes (removes grain
-  0.476-1.126) and the difference is 0.004-0.010 codes mean, within each frame's measured floor
-  (0.018-0.039); at 10 bits it is 0.009-0.021, up to 0.005 above it. On decoded video the page's planes come
+  film grain and low-light digital video, 8-bit, two of them also at 10 bits; both levels; RX 9070 XT, Chrome,
+  2026-12-06): at 8 bits the page's luma equals the player's, both as stored, on 92.9-99.97 % of the compared
+  pixels and the rest are one stored step apart, rarely two, under each frame's measured floor; the colour
+  planes likewise under an even luma (99.6 % equal on two frames). Removing grain is told apart from a page that
+  does nothing on every frame, keeping grain on the three where it changes more than the comparison resolves.
+  At 10 bits removing grain is one or two stored steps apart on 8.5-14.8 % of the pixels, beyond the floor; no
+  video element reached that path in these browsers. On decoded video the page's planes come
   from the browser's picture: there its luma differed from the decoded luma by 0.19-0.33 codes RMS and its
   colour is the browser's upsampled chroma, so with the level that removes grain the luma change differs
   from the player's by 0.10-0.14 codes mean, and the colour change on colour noise is smaller than the
