@@ -134,8 +134,9 @@ def rows(p, page):
                 'glyph': GLYPH}]
         asked = p.audio_language
         if asked and p.audio_tracks is not None and not any(t['key'] == asked for t in p.audio_tracks):
+            named = language_name(asked) + (' descriptive' if asked.endswith('-desc') else '')
             out.append({'kind': 'note', 'tone': 'info',
-                        'text': f'The track the page played is not offered here: {value(p)} plays.'})
+                        'text': f'{named} is not offered for this video here: {value(p)} plays.'})
         return out
     now = playing(p)
     if p.audio_tracks:

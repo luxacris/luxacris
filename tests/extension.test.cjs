@@ -1029,25 +1029,27 @@ test('a return sets the page\'s track first and its time, speed and pause once t
 });
 
 test('a return the page\'s player does not take the track of goes on at the time and says what the page plays',async t=>{
-  const cases={'not on the page':'es','taken, never loaded again':'fr','taken, then back to German':'fr'};
-  for(const [kind,audio] of Object.entries(cases)) await t.test(kind,async()=>{
+  const cases=[['not on the page','es',true],['not on the page, playing','es',false],
+    ['taken, never loaded again','fr',true],['taken, then back to German','fr',true]];
+  for(const [kind,audio,paused] of cases) await t.test(kind,async()=>{
     let now=10000;
     const p=page(URL_A,{before:w=>{w.Date.now=()=>now;w.eval(read('page-audio.js'));}});
     t.after(()=>p.w.close());await settle();
     const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')]);
-    if(kind!=='not on the page') player.setAudioTrack=track=>{player.current=track;};
+    const taken=kind.startsWith('taken');
+    if(taken) player.setAudioTrack=track=>{player.current=track;};
     p.el('connect').click();await settle();
-    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:75,duration:100,speed:1,paused:true,audio});
+    p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:75,duration:100,speed:1,paused,audio});
     await p.tick();await settle();
     p.el('back').click();await settle();
-    if(kind!=='not on the page') {
+    if(taken) {
       await p.tick();
       assert.notEqual(p.video.currentTime,75);
       if(kind==='taken, then back to German') player.current=player.tracks[0];
       now+=10000;await p.tick();await settle();
     }
-    assert.equal(p.video.currentTime,75);
-    assert.equal(p.el('note').textContent,'Browser playback restored where the desktop player was, paused.'+
+    assert.deepEqual([p.video.currentTime,p.playing()],[75,!paused]);
+    assert.equal(p.el('note').textContent,`Browser playback restored where the desktop player was${paused ? ', paused' : ''}.`+
       (kind==='taken, never loaded again' ? '' : ' The page plays German, not the track you heard.'));
   });
 });

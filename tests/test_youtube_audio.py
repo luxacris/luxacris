@@ -222,10 +222,13 @@ def test_the_audio_page_says_what_plays_and_when_the_track_asked_for_is_not_offe
     playing(w)
     status, track = youtube_audio.rows(w, 'audio')
     assert status['text'] == 'Now: English (US) original · Opus · 48 kHz' and track['value'] == 'English (US) original'
-    w.audio_language = 'pt-BR'      # the page's, which yt-dlp does not list here
+    w.audio_language = 'pt-BR'      # asked (the page's, or a pick before a reload), which yt-dlp does not list
     assert youtube_audio.rows(w, 'audio')[2:] == [
         {'kind': 'note', 'tone': 'info',
-         'text': 'The track the page played is not offered here: English (US) original plays.'}]
+         'text': 'Portuguese is not offered for this video here: English (US) original plays.'}]
+    w.audio_language = 'en-desc'
+    assert youtube_audio.rows(w, 'audio')[2]['text'] == ('English descriptive is not offered for this video here: '
+                                                          'English (US) original plays.')
     w.audio_tracks = None           # yt-dlp's answer not read yet
     assert len(youtube_audio.rows(w, 'audio')) == 2
     w.set_audio_tracks(youtube_audio.tracks(SEVERAL))

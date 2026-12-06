@@ -918,8 +918,9 @@ The player sends no channel name or video artwork.
   player was playing (during an ad too), and moving it back sets the page to the track
   you were hearing before the page goes on from the player's time. If the page's
   player does not take that track, the message under the video says which track the
-  page plays. When the page's track is not offered to the player, **Audio** says so
-  and names the track that plays. A video with one track shows that track; a live
+  page plays, where the extension can read the page's player. When the track asked
+  for a video (the page's, or one you picked, at a reload) is not offered to the
+  player, **Audio** says so and names the track that plays. A video with one track shows that track; a live
   video's sound comes with its picture, and **Track** shows what plays.
 - **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
   Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Subtitle delay** (Z / X)

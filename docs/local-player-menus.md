@@ -68,8 +68,8 @@ None. A pick, and A, switch mpv's audio track in the playing file with no reload
 format choice asks for), and a pick returns to Audio. A video with one unnamed track lists it by its codec and channels
 (`AAC 5.1`, the bitrate as its value); one with none of YouTube's tracks (a live video, its sound with the picture)
 lists the stream playing alone; with no sound, `No audio tracks` (disabled). An info note follows the Track row when
-the track asked for the video (the page's, at a handoff) is not offered: `The track the page played is not
-offered here: English (US) original plays.`
+the track asked for the video (the page's at a handoff, or one picked, at a reload) is not offered: `Portuguese
+is not offered for this video here: English (US) original plays.` (a described track: `English descriptive`).
 
 ### Subtitles (`subtitles`)
 - Track → `sub_track`: Off, then every subtitle track, the shown one checked. The row shows the track, or Off. A pick returns to Subtitles.

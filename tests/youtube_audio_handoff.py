@@ -27,7 +27,8 @@ CHOOSE = """(test => {const p = document.getElementById('movie_player');
 
 
 def opened(page, video):
-    """The watch page of `video`, its consent declined, muted and playing past 20 s; False where YouTube refuses."""
+    """The watch page of `video`, its consent declined, muted and its own content playing past 20 s (an ad YouTube
+    starts it with played out first); False where YouTube refuses."""
     nav = page.call('Page.navigate', url=f'https://www.youtube.com/watch?v={video}&hl=en&t=20', timeout=60)
     if 'errorText' in nav:
         return f'YouTube watch page unavailable: {nav["errorText"]}'
@@ -36,7 +37,10 @@ def opened(page, video):
     if ready is not True:
         return f'YouTube declined signed-out playback: {ready}'
     page.evaluate("(() => {const p = document.querySelector('#movie_player'); p.mute(); p.setVolume(0); p.playVideo()})()")
-    page.wait(f"!!{VIDEO} && {VIDEO}.muted && !{VIDEO}.paused && {VIDEO}.currentTime >= 20", 60)
+    # The video's own content: no ad on the player, and the element's length the video's.
+    page.wait(f"!!{VIDEO} && {VIDEO}.muted && !{VIDEO}.paused && {VIDEO}.currentTime >= 20"
+              " && !document.querySelector('#movie_player.ad-showing, #movie_player.ad-interrupting')"
+              f" && Math.abs({VIDEO}.duration - window.ytInitialPlayerResponse?.videoDetails?.lengthSeconds) < 2", 150)
     return None
 
 
