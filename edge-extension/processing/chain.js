@@ -25,6 +25,11 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
     texture: {decl: 'var ext: texture_2d<f32>;', load: 'textureLoad(ext, q, 0)',
       sample: 'textureSampleLevel(ext, smp, uv, 0.0)'},
   };
+  // The browser's picture at pixel p of a grid of size n over the frame, sampled as the plain picture is
+  // presented (s.sample): the picture the stages' change is added to, so that a stage that changes
+  // nothing leaves the picture as it is shown without one.
+  const BASE = s => `@group(0) @binding(7) var smp: sampler;
+fn base(p: vec2i, n: vec2f) -> vec3f { let uv = (vec2f(p) + 0.5) / n; return ${s.sample}.rgb; }`;
   const UNPACK = s => `${COLOUR}
 @group(0) @binding(0) ${s.decl}
 @group(0) @binding(1) var<uniform> c: Colour;
@@ -58,7 +63,7 @@ fn rgb(p: vec2i) -> vec3f { let q = clamp(p, vec2i(0), c.size.xy - 1); return ${
 @group(0) @binding(4) var<storage, read> Y1: array<f32>;
 @group(0) @binding(5) var<storage, read> C1: array<f32>;
 @group(0) @binding(6) var out: texture_storage_2d<rgba16float, write>;
-fn rgb(p: vec2i) -> vec3f { let q = clamp(p, vec2i(0), c.size.xy - 1); return ${s.load}.rgb; }
+${BASE(s)}
 fn dc(q0: vec2i) -> vec2f {
   let q = clamp(q0, vec2i(0), c.size.zw - 1);
   let i = q.y * c.size.z + q.x;
@@ -78,9 +83,9 @@ fn dc(q0: vec2i) -> vec2f {
   let dr = dy + 2.0 * (1.0 - c.k.x) * d.y;
   let db = dy + 2.0 * (1.0 - c.k.z) * d.x;
   let dg = (dy - c.k.x * dr - c.k.z * db) / c.k.y;
-  textureStore(out, p, vec4f(rgb(p) + vec3f(dr, dg, db), 1.0));
+  textureStore(out, p, vec4f(base(p, vec2f(c.size.xy)) + vec3f(dr, dg, db), 1.0));
 }`;
-  // Pack after Double: the browser's picture enlarged 2x (bilinear), plus the change of the luma
+  // Pack after Double: the browser's picture shown at twice its size, plus the change of the luma
   // (the doubled plane against the same bilinear enlargement of the source luma) and of the chroma.
   const PACK2 = s => `${COLOUR}
 @group(0) @binding(0) ${s.decl}
@@ -90,7 +95,7 @@ fn dc(q0: vec2i) -> vec2f {
 @group(0) @binding(4) var<storage, read> Y2: array<f32>;
 @group(0) @binding(5) var<storage, read> C1: array<f32>;
 @group(0) @binding(6) var out: texture_storage_2d<rgba16float, write>;
-fn rgb(p: vec2i) -> vec3f { let q = clamp(p, vec2i(0), c.size.xy - 1); return ${s.load}.rgb; }
+${BASE(s)}
 fn y0(p: vec2i) -> f32 { let q = clamp(p, vec2i(0), c.size.xy - 1); return Y0[q.y * c.size.x + q.x]; }
 fn dc(q0: vec2i) -> vec2f {
   let q = clamp(q0, vec2i(0), c.size.zw - 1);
@@ -107,7 +112,6 @@ fn dc(q0: vec2i) -> vec2f {
   let q = vec2i(f);
   let e = vec2i(1, 0);
   let s = vec2i(0, 1);
-  let base = mix(mix(rgb(q), rgb(q + e), t.x), mix(rgb(q + s), rgb(q + e + s), t.x), t.y);
   let yb = mix(mix(y0(q), y0(q + e), t.x), mix(y0(q + s), y0(q + e + s), t.x), t.y);
   let dy = (Y2[p.y * 2 * c.size.x + p.x] - yb) / c.codes.y;
   let uc = (vec2f(p) + 0.5) * 0.25 - 0.5;
@@ -118,7 +122,7 @@ fn dc(q0: vec2i) -> vec2f {
   let dr = dy + 2.0 * (1.0 - c.k.x) * d.y;
   let db = dy + 2.0 * (1.0 - c.k.z) * d.x;
   let dg = (dy - c.k.x * dr - c.k.z * db) / c.k.y;
-  textureStore(out, p, vec4f(base + vec3f(dr, dg, db), 1.0));
+  textureStore(out, p, vec4f(base(p, 2.0 * vec2f(c.size.xy)) + vec3f(dr, dg, db), 1.0));
 }`;
   // Present: rect = (u0, v0, du, dv) of the picture shown; k = the luma weights; lv = (brightness,
   // contrast, saturation, expand limited range).
@@ -221,9 +225,9 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
         const s = SOURCES[kind];
         c[`unpack-${kind}`] = compute(UNPACK(s), 'unpack', [SRC[kind], storage('uniform'), storage('storage'), storage('storage')]);
         for (const [name, code] of [['pack', PACK], ['pack2', PACK2]])
-          c[`${name}-${kind}`] = compute(code(s), 'pack', [SRC[kind], storage('uniform'), storage('read-only-storage'),
+          c[`${name}-${kind}`] = compute(code(s), 'pack', [SRC_FILTERED[kind], storage('uniform'),
             storage('read-only-storage'), storage('read-only-storage'), storage('read-only-storage'),
-            {storageTexture: {access: 'write-only', format: 'rgba16float'}}]);
+            storage('read-only-storage'), {storageTexture: {access: 'write-only', format: 'rgba16float'}}, {sampler: {}}]);
       }
       computeCache.set(device, c);
     }
@@ -352,7 +356,7 @@ struct Present { rect: vec4f, k: vec4f, lv: vec4f }
           {binding: 0, resource: source}, {binding: 1, resource: {buffer: colour}},
           {binding: 2, resource: {buffer: planes[0][0]}}, {binding: 3, resource: {buffer: planes[0][1]}},
           {binding: 4, resource: {buffer: luma}}, {binding: 5, resource: {buffer: planes[from][1]}},
-          {binding: 6, resource: resultView}]}));
+          {binding: 6, resource: resultView}, {binding: 7, resource: prog.sampler}]}));
         pass.dispatchWorkgroups(Math.ceil(ow / 8), Math.ceil(oh / 8));
         pass.end();
         presentSource = resultView;

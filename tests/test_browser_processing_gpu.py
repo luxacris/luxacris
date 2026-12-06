@@ -505,6 +505,114 @@ def test_denoise_runs_first_on_the_video_on_this_gpu(browser):
         assert sorted(k.split('|')[-1] for k in keys) == ['denoise:strong', 'denoise:strong+restore:detail'], keys
 
 
+SAME_PICTURE = """(async () => {
+  const {device} = await LuxAcrisChain.open();
+  const v = document.getElementById('v');
+  await until(() => v.readyState >= 2 && v.currentTime > 0.2);
+  v.pause();
+  await new Promise(r => setTimeout(r, 300));
+  const w = v.videoWidth, h = v.videoHeight;
+  const copy = device.createComputePipeline({layout: 'auto', compute: {entryPoint: 'main', module: device.createShaderModule({
+    code: `@group(0) @binding(0) var<storage, read> a: array<f32>;
+@group(0) @binding(1) var<storage, read_write> b: array<f32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < arrayLength(&b)) { b[id.x] = a[id.x]; }
+}`})}});
+  // A plane stage that changes nothing: it copies its planes. Doubled: a luma twice the size that is the
+  // picture's own luma enlarged as the chain enlarges it to find the doubled luma's change (none).
+  const same = {encode(pass, from, to) {
+    pass.setPipeline(copy);
+    for (const k of [0, 1]) {
+      pass.setBindGroup(0, device.createBindGroup({layout: copy.getBindGroupLayout(0), entries: [
+        {binding: 0, resource: {buffer: from[k]}}, {binding: 1, resource: {buffer: to[k]}}]}));
+      pass.dispatchWorkgroups(Math.ceil(to[k].size / 4 / 64));
+    }
+  }};
+  const enlarge = device.createComputePipeline({layout: 'auto', compute: {entryPoint: 'main', module: device.createShaderModule({
+    code: `@group(0) @binding(0) var<storage, read> y: array<f32>;
+@group(0) @binding(1) var<storage, read_write> o: array<f32>;
+fn y0(p: vec2i) -> f32 { let q = clamp(p, vec2i(0), vec2i(${w}, ${h}) - 1); return y[q.y * ${w} + q.x]; }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let p = vec2i(id.xy);
+  if (any(p >= vec2i(${2 * w}, ${2 * h}))) { return; }
+  let u = (vec2f(p) + 0.5) * 0.5 - 0.5;
+  let f = floor(u);
+  let t = u - f;
+  let q = vec2i(f);
+  let e = vec2i(1, 0);
+  let s = vec2i(0, 1);
+  o[p.y * ${2 * w} + p.x] = mix(mix(y0(q), y0(q + e), t.x), mix(y0(q + s), y0(q + e + s), t.x), t.y);
+}`})}});
+  const output = device.createBuffer({size: 16 * w * h, usage: GPUBufferUsage.STORAGE});
+  const doubled = {doubles: true, output, encode(pass, from) {
+    pass.setPipeline(enlarge);
+    pass.setBindGroup(0, device.createBindGroup({layout: enlarge.getBindGroupLayout(0), entries: [
+      {binding: 0, resource: {buffer: from[0]}}, {binding: 1, resource: {buffer: output}}]}));
+    pass.dispatchWorkgroups(Math.ceil(w / 4), Math.ceil(h / 4));
+  }};
+  const k = @SCALE@, ow = k * w, oh = k * h;
+  const info = {width: w, height: h, bits: 8, colour: LuxAcrisLogic.colours({matrix: 'bt709', fullRange: false}, 8)};
+  const draw = async stages => {
+    const chain = LuxAcrisChain.create(device, info, stages, 'rgba32float');
+    const target = device.createTexture({size: [ow, oh], format: 'rgba32float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
+    const read = device.createBuffer({size: ow * oh * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+    device.pushErrorScope('validation');
+    const e = device.createCommandEncoder();
+    chain.encode(e, device.importExternalTexture({source: v}), 'external', target.createView(), {});
+    e.copyTextureToBuffer({texture: target}, {buffer: read, bytesPerRow: ow * 16}, [ow, oh]);
+    device.queue.submit([e.finish()]);
+    const failed = await device.popErrorScope();
+    if (failed) throw new Error(failed.message);
+    await read.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(read.getMappedRange()).slice();
+    read.unmap();
+    chain.destroy();
+    return out;
+  };
+  const plain = await draw([]), processed = await draw([{name: 'same', stage: k === 2 ? doubled : same}]);
+  let largest = 0, apart = 0, sum = 0, spread = 0;
+  for (let i = 0; i < plain.length; i++) {
+    if (i % 4 === 3) continue;
+    const d = Math.abs(processed[i] - plain[i]);
+    largest = Math.max(largest, d);
+    apart += d > 0.5 / 255;
+    sum += plain[i];
+  }
+  const mean = sum / (plain.length * 3 / 4);
+  for (let i = 0; i < plain.length; i += 4) spread += Math.abs(plain[i] - plain[i + 2]);
+  return {largest, apart, mean, colour: spread / (plain.length / 4), size: [w, h], shown: [ow, oh]};
+})()"""
+
+
+@pytest.mark.parametrize('scale', [1, 2])
+@pytest.mark.parametrize('codec', ['h264', 'vp9'])
+def test_a_stage_that_changes_nothing_leaves_the_picture_as_shown(browser, clips, codec, scale):
+    """A plane stage that leaves its planes as they are gives the picture the video shows without one, at its size
+    and, after a doubling stage whose luma is the picture's own enlarged, at twice its size: on a colourful clip in
+    H.264 (the browser hands the page its picture converted) and in VP9 (its decoded planes, where the hardware
+    decodes it), equal within the processed picture's half-float storage on every pixel."""
+    folder = clips[0]
+    source = folder / 'colour.y4m'
+    if not source.exists():
+        luma = [[16 + round(c * 219 / 255) for c in row] for row in gf.scene(W, H, 255)]
+        gf.write_frames(source, [(luma, *gf.colour_planes(W, H, 8))] * 30)
+    name = f'colour-{codec}' + ('.mp4' if codec == 'h264' else '.webm')
+    if codec == 'h264':
+        hb.encode(source, folder / name, '-crf', '12', '-preset', 'veryfast', '-r', '30')
+    else:
+        subprocess.run([hb.ffmpeg(), '-hide_banner', '-loglevel', 'error', '-y', '-i', str(source), '-c:v',
+                        'libvpx-vp9', '-crf', '12', '-b:v', '0', '-pix_fmt', 'yuv420p', '-color_range', 'tv',
+                        '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-r', '30',
+                        str(folder / name)], check=True, stdin=subprocess.DEVNULL, capture_output=True,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), timeout=300)
+    with open_page(browser, {'on': False}, src=f'/media/{name}') as page:
+        r = page.evaluate(SAME_PICTURE.replace('@SCALE@', str(scale)), timeout=120)
+    assert r['size'] == [W, H] and r['shown'] == [scale * W, scale * H], r
+    assert 0.2 < r['mean'] < 0.8 and r['colour'] > 0.05, r
+    assert r['largest'] <= 2 ** -11 and r['apart'] == 0, r
+
+
 def test_sharpen_runs_on_this_gpu_on_the_picture_as_shown(browser):
     """Sharpen, after Deband and the levels, runs on the real GPU on the picture as shown, timed by
     the gate first at the screen's size; alone, it shows the video's own picture sharpened: no
