@@ -140,16 +140,44 @@ def _page_passes(script):
     return out
 
 
-_FLOAT = re.compile(r'(?<![\w.])(\d+\.\d*(?:e[+-]?\d+)?|\d+e[+-]?\d+)(?![\w.])')
+# A float literal with the sign or the operator that adds or takes it away just before it.
+_FLOAT = re.compile(r'(?:([-+]) ?)?(?<![\w.])(\d+\.\d*(?:e[+-]?\d+)?|\d+e[+-]?\d+)(?![\w.])')
 
 
-def _floats(text):
-    """The values of the float literals in shader text, its //! lines left out."""
-    return {float(m) for line in text.splitlines() if not line.startswith('//!') for m in _FLOAT.findall(line)}
+def _ternary(text):
+    """WGSL's select(f, t, c) written as GLSL writes the choice, (c ? t : f), so that the values read in one order."""
+    out, i = [], 0
+    while (j := text.find('select(', i)) >= 0:
+        depth, args, start, k = 0, [], j + 7, j + 7
+        while len(args) < 3:
+            ch = text[k]
+            if ch == ',' and not depth or ch == ')' and not depth:
+                args.append(text[start:k])
+                start = k + 1
+            else:
+                depth += (ch == '(') - (ch == ')')
+            k += 1
+        f, t, c = (_ternary(a.strip()) for a in args)
+        out.append(f'{text[i:j]}({c} ? {t} : {f})')
+        i = k
+    return ''.join(out) + text[i:]
 
 
-def _mask(text):
-    """The 64 bits g2 tests, as two 32-bit halves: the player's (1u << n) terms, or the page's numbers."""
+def _values(text, given=None):
+    """The signed float literals of shader text in the order they appear, with `given` {name: value} written in for
+    the names first; its //! and #define lines, its writes of the hook's own output and the functions it defines but
+    never calls left out."""
+    for name, value in (given or {}).items():
+        text = re.sub(r'\b' + re.escape(name) + r'\b', repr(value), text)
+    text = _ternary(text)
+    for name in [n for n in set(re.findall(r'^\w+ (\w+)\(', text, re.M)) - {'hook'} if text.count(n + '(') == 1]:
+        text = re.sub(r'^\w+ ' + name + r'\([^\n]*\}$|^\w+ ' + name + r'\(.*?^\}$', '', text, count=1, flags=re.M | re.S)
+    lines = [line for line in text.splitlines() if not line.startswith(('//!', '#define')) and 'out_image' not in line]
+    return [float(sign + m) for line in lines for sign, m in _FLOAT.findall(line)]
+
+
+def _g2(text):
+    """The value g2 holds, as two integers, in the player's form or the page's."""
     player = re.search(r'bool g2\(uint k\) \{ return k < 32u \? (.*) : (.*); \}', text)
     if player:
         return [sum(1 << int(n) for n in re.findall(r'1u << (\d+)', h)) for h in player.groups()]
@@ -159,24 +187,25 @@ def _mask(text):
 
 def test_each_plane_and_level_of_the_page_carries_the_players_values():
     """What the pin holds whole, held part by part, so that a change compared and pinned again cannot leave one
-    plane, level or depth behind: for each plane, level and depth, every value of the player's passes is the page's
-    (its passes, the block they share, its depth tables), the page has no value of its own, and the page's passes
-    follow the player's part by part."""
+    plane, level or depth behind: for each plane, level and depth, each pass of the page carries the values of the
+    player's corresponding pass, signed and in the same order, the page's per-picture values written in as the page
+    gives them at that depth and size; and the page's passes follow the player's part by part."""
     gen = plugin_shaders.module('denoise')
     script = browser_shaders.script('denoise')
     page = _page_passes(script)
     shared = re.search(r'const D = `([^`]*)`', script).group(1)
     scale, term = (json.loads(t) for t in re.search(r'const K = (\{[^}]*\}), L = (\{[^}]*\});', script).groups())
+    f1 = float(re.search(r'F1 = ([\d.]+)', script).group(1))
     for bits in (8, 10, 12):
-        for size in ((640, 360), (641, 361)):
+        for size in ((640, 360), (641, 361)):              # small enough for the page's f to be F1
             for level in ('medium', 'strong'):
                 player = _player_passes(gen, level, bits, size)
-                for plane in ('Y', 'C'):
-                    theirs = ''.join(t for (p, _), t in player.items() if p == plane)
-                    ours = ''.join(page[plane, n, None] for n in '123') + page[plane, '4', level] + shared
-                    want = _floats(ours) | {scale[str(bits)], term[str(bits)]}
-                    assert _floats(theirs) == want, (bits, size, level, plane, sorted(_floats(theirs) ^ want))
-                    assert _mask(player[plane, '2']) == _mask(page[plane, '2', None]), (plane, level)
+                for (plane, n), theirs in player.items():
+                    ours = page[plane, n, level if n == '4' else None].replace('@BD@', shared)
+                    given = {'u.f': f1, 'u.l': term[str(bits)]}
+                    assert _values(theirs) == _values(ours, given), (bits, size, level, plane, n)
+                    assert float(re.search(r'#define S8 (\S+)', theirs).group(1)) == scale[str(bits)]
+                assert _g2(player['Y', '2']) == _g2(page['Y', '2', None]) and _g2(player['C', '2']) == _g2(page['C', '2', None])
     num = r'(-?\d[\d.e+-]*)'
     for level in ('medium', 'strong'):
         player = _player_passes(gen, level)
