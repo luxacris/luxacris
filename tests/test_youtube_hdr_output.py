@@ -78,8 +78,8 @@ def test_both_gear_menus_render_every_hdr_output_page_from_one_definition(window
 
 
 def test_a_youtube_menu_choice_is_applied_saved_and_restored(tmp_path, monkeypatch):
-    """A pick on the YouTube window's page is sent to mpv live and kept in the YouTube player's
-    own settings (QSettings display/*, its own file): each player keeps its own HDR output."""
+    """A pick on the YouTube window's page is sent to mpv live and restored from the saved HDR
+    choices when the window opens again."""
     window = make_youtube(tmp_path, monkeypatch)
     sent = {}
     monkeypatch.setattr(window.backend, 'set', lambda key, value: sent.__setitem__(key, value))

@@ -64,7 +64,8 @@ def test_updates_default_on_and_respect_explicit_opt_out(monkeypatch):
         # what the settings check reads after the write (luxacris.settings_check): saved
         def isWritable(self): return True
         def status(self): return saved
-    monkeypatch.setattr(QtCore, 'QSettings', Settings)
+    from luxacris import settings_check
+    monkeypatch.setattr(settings_check, 'open_store', lambda scope: Settings(*scope))
     assert updates.enabled() is True
     updates.set_enabled(False)
     assert updates.enabled() is False

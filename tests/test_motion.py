@@ -1136,7 +1136,7 @@ def test_browser_auto_follows_the_video_on_the_renderers_display(tmp_path, monke
         assert not window.motion_running and "display is not faster than the video's 72 fps (24 fps at 3×)" in window.motion_default_line()
     finally:
         window.close()
-    assert settings.value('motion') == 'auto'
+    assert not settings.contains('motion')       # this unedited Auto still follows each video
 
 
 def test_a_browser_motion_choice_replaces_auto_until_auto_is_picked_again(tmp_path, monkeypatch, shipped_display_defaults):

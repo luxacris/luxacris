@@ -8,7 +8,8 @@ in-page menu shows the YouTube player's.
 - **A preset** is a named set of picture choices (the Post-processing choices, ``POST_KEYS``, and the
   Rescale pipeline, ``config.rescale_data``) with a lock per stage (``STAGES``): Fit to this GPU never
   steps a locked stage down while the preset is in effect.
-- **Defaults** is each player's own preset (made from the player's saved choices at its first start); the others, the selection rules and the step-down ladder are shared by both desktop players
+- **Defaults** is made from the saved picture choices at first start. Both players share it, the other
+  presets, the selection rules and the step-down ladder
   (``Library``), merged on save so two open players never undo each other's edits (``merge``).
 - **Selection rules** choose the preset of a video from its source and output (``choose``): the first
   rule that is on and whose conditions all hold, else the preset chosen in the menu.
@@ -308,7 +309,7 @@ def default_ladder(order, shipped):
 def with_new_steps(stored, order):
     """A stored or imported step order with the steps it lacks put in at their shipped place (`order`): each right
     after the nearest step before it in `order` that is there, or first. A stored ladder holds every step the
-    players had when it was written (Presets.save writes it at every close), and the planning page exports its
+    players had when it was written, and the planning page exports its
     whole ladder, so a step one lacks is newer than it, and no user can have moved it. Steps not in `order` are
     dropped."""
     seq = list(dict.fromkeys(s for s in stored if s in order))

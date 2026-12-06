@@ -50,7 +50,7 @@ def test_choices_changed_during_a_video_are_its_own(tmp_path, monkeypatch, media
         window.set_display_setup(tone_curve='spline')
         assert film.own() == {'post': {'deband': False}, 'hdr': {'tone_curve': 'spline'}}
         # The settings keep the defaults while the video's own choices are in effect.
-        assert window.settings.value('display/tone_curve') == 'auto'
+        assert not window.settings.contains('display/tone_curve')
         menu = window.settings_menu
         menu.open_block('post')
         assert names(menu)[1] == "This video's choices Debanding, Tone curve"
@@ -88,7 +88,7 @@ def test_choices_changed_during_a_video_are_its_own(tmp_path, monkeypatch, media
     finally:
         window.close()
     settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
-    assert settings.value('deband') in (True, 'true') and settings.value('dither') == 'ed'     # its stored key
+    assert not settings.contains('deband') and settings.value('dither') == 'ed'     # its stored key
 
 
 def test_motion_page_names_the_way_back_to_a_greyed_preset_mode(tmp_path, monkeypatch, media):
@@ -139,6 +139,21 @@ def test_a_videos_own_text_choice_is_kept_by_its_key(tmp_path, monkeypatch, medi
         window.close()
 
 
+def test_a_files_deband_strength_leaves_the_shared_fine_adjustment_intact(tmp_path, monkeypatch, media):
+    _, files = media
+    window, fake, _ = film_window(tmp_path, monkeypatch, settings={'fine/balanced/strength': 50, 'fine/balanced/grain': 11})
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        window.set_picture({'debandStrength': 'Strong'})
+        assert (window.strength.value(), window.grain.value()) == (48, 6)
+        load(window, fake, files['Ep 2.mkv'])
+        assert (window.strength.value(), window.grain.value()) == (50, 11)
+        window.set_picture({'debandStrength': 'Mild'})
+    finally:
+        window.close()
+    assert window.deband_fine('Balanced') == (50, 11)
+
+
 def test_save_to_preset_and_the_settings_at_close(tmp_path, monkeypatch, media):
     folder, files = media
     window, fake, film = film_window(tmp_path, monkeypatch)
@@ -148,11 +163,10 @@ def test_save_to_preset_and_the_settings_at_close(tmp_path, monkeypatch, media):
         window.set_display_setup(input_range='full')
     finally:
         window.close()       # with the video open: the settings keep the defaults
-    settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
-    assert settings.value('deband') in (True, 'true') and settings.value('denoise') in (False, 'false')
-    assert settings.value('display/input_range') == 'auto'
     window, fake, film = film_window(tmp_path, monkeypatch)
     try:
+        assert window.deband.isChecked() and not window.denoise.isChecked()
+        assert window.display.setup.input_range == 'auto'
         load(window, fake, files['Ep 1.mkv'])
         assert not window.deband.isChecked() and window.denoise.isChecked()
         assert window.display.setup.input_range == 'full'
@@ -172,6 +186,125 @@ def test_save_to_preset_and_the_settings_at_close(tmp_path, monkeypatch, media):
         window.close()
 
 
+def test_saving_a_files_choices_keeps_the_other_windows_working_edits(tmp_path, monkeypatch, media):
+    from luxacris.app import PlayerWindow
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    youtube = PlayerWindow(settings=QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat))
+    try:
+        load(window, fake, media[1]['Ep 1.mkv'])
+        window.set_picture({'deband': False})
+        window.set_display_setup(tone_curve='spline')
+        youtube.set_picture({'sharpen': True, 'sharpener': 'High', 'chroma': 'bilinear'})
+        youtube.set_display_setup(peak=600)
+        assert not youtube.settings.contains('deband') and not youtube.settings.contains('display/tone_curve')
+        film.save_to_preset()
+        assert film.own() == {} and window.presets.changed() == {}
+        assert window.sharpener.currentText() == 'High' and window.rescale_policy.chroma == 'bilinear'
+        assert youtube.settings.value('display/peak', 0, int) == 600
+        assert youtube.settings.value('display/tone_curve') == 'spline'
+        youtube.presets.file_changed()
+        assert not youtube.deband.isChecked()
+    finally:
+        youtube.close()
+        window.close()
+
+
+def test_saving_a_files_shrink_keeps_a_threshold_changed_in_the_other_window(tmp_path, monkeypatch, media):
+    from luxacris import config, rescale_pipeline
+    from luxacris.app import PlayerWindow
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    youtube = PlayerWindow(settings=QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat))
+    try:
+        window.set_picture({'rescaleDoubleFrom': 2.0})
+        load(window, fake, media[1]['Ep 1.mkv'])
+        window.set_picture({'rescaleShrink': 'plain'})
+        assert film.own()['pipeline'] == {'bands': config.rescale_data(window.rescale_policy)['bands']}
+        youtube.set_picture({'rescaleDoubleFrom': 3.0})
+        film.save_to_preset()
+        youtube.presets.file_changed()
+        assert rescale_pipeline.fields(youtube.rescale_policy)[:3] == (3.0, 'plain', 'upscale')
+        assert film.own() == {}
+    finally:
+        window.close()
+        youtube.close()
+
+
+
+def test_promoting_a_files_bands_keeps_its_enlarge_and_independent_chroma(tmp_path, monkeypatch, media):
+    from luxacris import rescale_pipeline
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    try:
+        window.set_picture({'rescaleDoubleFrom': None})
+        load(window, fake, media[1]['Ep 1.mkv'])
+        window.set_picture({'rescaleEnlarge': 'plain', 'chroma': 'bilinear'})
+        film.save_to_preset()
+        load(window, fake, media[1]['Ep 2.mkv'])
+        fields = rescale_pipeline.fields(window.rescale_policy)
+        assert (fields.enlarge, fields.chroma) == ('plain', 'bilinear')
+    finally:
+        window.close()
+
+
+def test_file_keeps_its_band_table_through_preset_changes_and_library_writes(tmp_path, monkeypatch, media):
+    from luxacris import config
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    one, two = (media[1][name] for name in ('Ep 1.mkv', 'Ep 2.mkv'))
+    try:
+        window.presets.command({'op': 'new'})
+        named = window.presets.effect                       # 1.6× with Downscale
+        window.presets.command({'op': 'choose', 'id': 'defaults'})
+        window.set_picture({'rescaleDoubleFrom': 2.0})
+        load(window, fake, one)
+        window.set_picture({'rescaleShrink': 'plain'})
+        saved = {'bands': config.rescale_data(config.RescalePolicy(config.rescale_bands(2.0, False)))['bands']}
+        assert film.entry_state()['picture']['pipeline'] == saved
+        window.presets.command({'op': 'choose', 'id': named})   # while the file plays
+        assert film.entry_state()['picture']['pipeline'] == saved
+        load(window, fake, two)
+        assert window.rescale_policy.double_above == 1.6
+        assert window.library.entry(one).extras['picture']['pipeline'] == saved
+        load(window, fake, one)
+        assert window.rescale_policy.double_above == 2.0 and window.rescale_policy.bands[0].chain == ()
+        load(window, fake, two)
+        assert window.library.entry(one).extras['picture']['pipeline'] == saved
+    finally:
+        window.close()
+
+
+def test_reselecting_a_strength_only_changes_that_files_fine_pair(tmp_path, monkeypatch, media):
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    try:
+        window.strength.setValue(70)
+        window.grain.setValue(11)
+        one, two = media[1]['Ep 1.mkv'], media[1]['Ep 2.mkv']
+        load(window, fake, one)
+        window.set_picture({'debandStrength': 'Balanced'})
+        assert film.entry_state()['picture']['fine'] == {'strength': 32, 'grain': 4}
+        load(window, fake, two)
+        assert (window.strength.value(), window.grain.value()) == (70, 11)
+        load(window, fake, one)
+        assert (window.strength.value(), window.grain.value()) == (32, 4)
+    finally:
+        window.close()
+
+
+def test_a_file_keeps_its_choices_if_the_preset_write_fails(tmp_path, monkeypatch, media):
+    from test_settings_check import read_only, wait
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    store = window.settings.picture
+    try:
+        load(window, fake, media[1]['Ep 1.mkv'])
+        window.set_display_setup(tone_curve='spline')
+        store.sync()
+        read_only(store.fileName())
+        film.save_to_preset()
+        assert film.entry_state()['picture']['hdr']['tone_curve'] == 'spline'
+        wait('settings warning', lambda: window.settings_unsaved)
+    finally:
+        read_only(store.fileName(), False)
+        window.close()
+
+
 def test_a_remembered_choice_this_build_no_longer_offers_is_said(tmp_path, monkeypatch, media):
     folder, files = media
     window, fake, film = film_window(tmp_path, monkeypatch)
@@ -182,8 +315,9 @@ def test_a_remembered_choice_this_build_no_longer_offers_is_said(tmp_path, monke
         window.library.record(one, 0.0, 1000.0, extras={'picture': {
             'post': {'debander': 'Deband · old', 'denoise': True, 'bogus': 1},
             'hdr': {'tone_curve': 'nope', 'sdr_mode': 'brighter', 'mode': 'hdr10'},
-            'pipeline': {'chroma': 'lanczos-sharp'}}})
+            'pipeline': {'bands': 'removed steps', 'chroma': 'lanczos-sharp'}}})
         load(window, fake, one)
+        assert any(p.startswith('Rescale pipeline: bands:') for p in film.problems)
         assert window.denoise.isChecked() and window.display.setup.sdr_mode == 'brighter'
         assert window.debander.currentText() == 'Auto' and window.display.setup.tone_curve == 'auto'
         assert window.display.setup.mode == 'auto'                   # the output's own setting is never per video
@@ -242,10 +376,10 @@ def test_the_bundled_mpv_gets_each_videos_own_choice(tmp_path):
         player.wait(lambda: player.query('tone-mapping') == 'auto')
     finally:
         player.close()
-    assert player.settings.value('display/tone_curve') == 'auto'
     player = Player(app, tmp_path, library=player.library)
     window = player.window
     try:
+        assert window.display.setup.tone_curve == 'auto'
         window.open_path(one)
         player.loaded(one)
         player.wait(lambda: player.query('tone-mapping') == 'spline')
@@ -332,6 +466,8 @@ def test_a_videos_choices_are_named_by_their_labels(tmp_path, monkeypatch, media
                          'Input range: Limited (16–235) (default Auto)', 'Tone curve: BT.2390 (default Auto)',
                          'SDR video: Expand to HDR (default As SDR)',
                          'SDR video · white level: 250 nits (default 203 nits)'], parts
+        assert film.describe({'fine': {'strength': 70, 'grain': 11}}, defaults=False) == (
+            'Debanding threshold: 70; Debanding grain: 11')
         assert film.describe({'pipeline': {'chroma': 'chroma'}}, defaults=False) == \
             'Rescale pipeline · chroma upscaler: Chroma'
     finally:

@@ -2018,8 +2018,13 @@ def test_check_installer_keeps_every_player_it_starts_on_its_own_markers_and_log
                    'LUXACRIS_HDR_MARKER': str(tmp_path / 'hdr-restore.json'), 'LUXACRIS_LOG_DIR': str(tmp_path / 'logs'),
                    'LUXACRIS_OVERLAY_LOG': str(tmp_path / 'logs' / 'overlay.log'),
                    'LUXACRIS_GPU_FIT_CACHE': str(tmp_path / 'gpu-fit.json'), 'TEMP': str(tmp_path / 'temp'),
-                   'TMP': str(tmp_path / 'temp'), 'LOCALAPPDATA': 'theirs'}
+                   'TMP': str(tmp_path / 'temp'), 'LOCALAPPDATA': 'theirs',
+                   'LUXACRIS_TEST_SETTINGS_DIR': str(tmp_path / 'settings')}
     assert (tmp_path / 'temp').is_dir()
+    settings = Path(env['LUXACRIS_TEST_SETTINGS_DIR'])
+    (settings / 'Picture.ini').write_text('[General]\nimported=true\n', encoding='utf-8')
+    again = check_installer.qa_environment(tmp_path)
+    assert list(Path(again['LUXACRIS_TEST_SETTINGS_DIR']).iterdir()) == []
     source = (ROOT / 'scripts/check_installer.py').read_text(encoding='utf-8')
     main = source[source.index('def main():'):]
     assert main.index('os.environ.update(qa_environment(QA))') < main.index("install('install.log')")
@@ -2027,6 +2032,37 @@ def test_check_installer_keeps_every_player_it_starts_on_its_own_markers_and_log
 
 
 # --- check_installer's upgrade and uninstall steps, with fakes: nothing is installed ---
+
+def test_installed_player_probe_uses_its_own_stores_even_on_first_launch(tmp_path):
+    from luxacris import app_ids, settings_check
+    account = tmp_path / 'account'
+    account.mkdir()
+    for scope in (app_ids.BROWSER_SCOPE, app_ids.LOCAL_SCOPE):
+        store = settings_check.ini_store(account / (scope[1] + '.ini'))
+        store.setValue('motion', 'smooth')
+        store.sync()
+    original = {p.name: p.read_bytes() for p in account.iterdir()}
+    env = installer_check().qa_environment(tmp_path / 'qa')
+    # Stand in for the account even if the child accidentally requests native settings.
+    child = """
+import sys
+from pathlib import Path
+from luxacris import app_ids, settings_check as sc
+account, expected = map(Path, sys.argv[1:])
+sc.QtCore.QSettings = lambda org, scope: sc.ini_store(account / (scope + '.ini'))
+window = sc.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
+assert not window.contains('motion') and window.picture.contains('imported')
+for scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE, app_ids.PICTURE_SCOPE,
+              app_ids.PRESETS_SCOPE, app_ids.YOUR_SHADERS_SCOPE, app_ids.MAINTENANCE_SCOPE):
+    store = sc.open_store(scope)
+    store.setValue('probe', True)
+    store.sync()
+    assert Path(store.fileName()).parent == expected
+"""
+    subprocess.run([sys.executable, '-c', child, str(account), str(tmp_path / 'qa/settings')],
+                   env=env, check=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+    assert {p.name: p.read_bytes() for p in account.iterdir()} == original
+
 
 def test_check_installer_reads_the_manifest_names_the_installer_uses():
     check_installer = installer_check()
@@ -2177,7 +2213,7 @@ def test_check_installer_ends_with_the_uninstall_then_every_restore_and_the_repo
     main = source[source.index('def main():'):]
     end = main[main.rindex('    finally:'):]
     assert 'finish(report, lambda report: uninstall_qa(TARGET, QA / ' in end
-    assert "[('settings', restore_settings), ('updates', restore_updates)]" in end
+    assert "[('updates', restore_updates)]" in end
     assert "(QA / 'installer-report.json').write_text" in end
     # The developer's update cache, left over from a stopped check or after this one, is put back file by file.
     start = main[:main.index('    def install(')]

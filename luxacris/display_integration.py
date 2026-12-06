@@ -4,8 +4,7 @@
 
 ``DisplayIntegration`` belongs to ``app.PlayerWindow``, so Lux Acris and Lux Acris for the browser
 have the same output modes, tone mapping, SDR-video choices, status and I overlay sections
-(docs/local-player-design.md 11.13). Each player keeps its own settings (QSettings ``display/*`` of its
-scope). The window supplies two small hooks: ``input_container()`` (the Input line's source)
+(docs/local-player-design.md 11.13). Both read the shared HDR output choices. The window supplies two small hooks: ``input_container()`` (the Input line's source)
 and ``refresh_rate_now()`` (a matched refresh rate, the Local Player's).
 """
 from contextlib import contextmanager
@@ -117,14 +116,17 @@ class DisplayIntegration:
         self.leaving_source = None  # its decoded frames' kind (source) when the next file was opened (room_reported)
         self._changing = False
 
-    def restore(self, settings):
-        self.setup = load_display({key: settings.value(f"display/{key}")
+    @staticmethod
+    def read_setup(settings):
+        return load_display({key: settings.value(f"display/{key}")
                                    for key in dump_display(DisplaySetup())})
 
-    def save(self, settings, setup=None):
-        """QSettings display/*: ``setup``, else the one in effect."""
-        for key, value in dump_display(self.setup if setup is None else setup).items():
-            settings.setValue(f"display/{key}", value)
+    def restore(self, settings):
+        self.setup = self.read_setup(settings)
+
+    @staticmethod
+    def saved_fields(setup):
+        return {f"display/{key}": value for key, value in dump_display(setup).items()}
 
     def probe(self):
         """Re-read the monitor under the video (never raises; None when unknown)."""

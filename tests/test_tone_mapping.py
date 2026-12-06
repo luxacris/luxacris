@@ -169,8 +169,7 @@ def test_tone_changes_apply_live_without_rca(tmp_path, monkeypatch, media):
         # Changed during a video, they are that video's (local_film, design 11.29): the settings
         # keep the defaults until Use for every video.
         values = window.settings
-        assert (values.value('display/tone_curve'), values.value('display/tone_peak_detect'),
-                values.value('display/tone_contrast')) == ('auto', 'true', '0')
+        assert not any(values.contains('display/' + key) for key in ('tone_curve', 'tone_peak_detect', 'tone_contrast'))
         from luxacris import local_film
         local_film.feature_of(window).save_to_preset()
         assert (values.value('display/tone_curve'), values.value('display/tone_peak_detect'),

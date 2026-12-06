@@ -184,7 +184,6 @@ def test_the_placeholder_host_or_a_missing_key_keeps_the_check_off_and_says_why(
 
 
 def test_the_setting_is_on_by_default_and_its_own(monkeypatch):
-    from PySide6 import QtCore
     asked = []
 
     class Settings:
@@ -194,7 +193,8 @@ def test_the_setting_is_on_by_default_and_its_own(monkeypatch):
         def value(self, key, default, type):
             asked.append(key)
             return default
-    monkeypatch.setattr(QtCore, 'QSettings', Settings)
+    from luxacris import settings_check
+    monkeypatch.setattr(settings_check, 'open_store', lambda scope: Settings(*scope))
     assert m.enabled() is True
     assert asked == [('LuxAcris', 'Maintenance'), 'updateMpv']      # not yt-dlp's updateExtractor
 

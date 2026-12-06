@@ -17,6 +17,7 @@ ORGANIZATION = 'LuxAcris'
 
 # QSettings scopes, HKCU\Software\LuxAcris\<name>.
 BROWSER_SCOPE = (ORGANIZATION, 'BrowserPlayer')     # the browser player
+PICTURE_SCOPE = (ORGANIZATION, 'Picture')           # picture choices for both players
 LOCAL_SCOPE = (ORGANIZATION, 'LocalPlayer')         # the local-files player
 MAINTENANCE_SCOPE = (ORGANIZATION, 'Maintenance')   # the yt-dlp and mpv update switches
 PRESETS_SCOPE = (ORGANIZATION, 'Presets')           # the presets both desktop players share

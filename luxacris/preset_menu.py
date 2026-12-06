@@ -147,7 +147,7 @@ def rows(presets, page, desktop=True):
             if preset.id == effect:
                 value = ' · '.join((['by rule'] if presets.rule is not None else [])
                                    + (['changed'] if changed else []))
-            elif presets.changes.get(preset.id):
+            elif presets.changed(preset.id):
                 value = 'changed'
             out.append(_choice(preset.name, {'op': 'choose', 'id': preset.id}, preset.id == effect, value, 'presets'))
         if changed:

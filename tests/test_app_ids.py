@@ -183,9 +183,9 @@ def test_each_launcher_is_started_by_its_own_name(tmp_path, monkeypatch):
 def test_the_settings_scopes_are_under_one_root():
     from luxacris import app, local_app, preset_player, user_shaders
     scopes = {app.PlayerWindow.SETTINGS_SCOPE, local_app.LocalPlayerWindow.SETTINGS_SCOPE, preset_player.SHARED_SCOPE,
-              user_shaders.SHARED_SCOPE, app_ids.MAINTENANCE_SCOPE}
+              user_shaders.SHARED_SCOPE, app_ids.MAINTENANCE_SCOPE, app_ids.PICTURE_SCOPE}
     assert scopes == {('LuxAcris', 'BrowserPlayer'), ('LuxAcris', 'LocalPlayer'), ('LuxAcris', 'Presets'),
-                      ('LuxAcris', 'YourShaders'), ('LuxAcris', 'Maintenance')}
+                      ('LuxAcris', 'YourShaders'), ('LuxAcris', 'Maintenance'), ('LuxAcris', 'Picture')}
     owners = {path.relative_to(ROOT / 'luxacris').as_posix() for path in (ROOT / 'luxacris').rglob('*.py')
               if re.search(r'\bQSettings\(', path.read_text(encoding='utf-8'))}
     assert owners == {'settings_check.py'}

@@ -326,10 +326,6 @@ class LocalPlayerWindow(PlayerWindow):
     # ------------------------------------------------------------ settings
     def _restore(self):
         super()._restore()
-        # mpv's deband threshold and grain follow the strength preset only (11.1): set from it
-        # at the start, so no saved pair stays in effect unseen under a preset the menu shows as
-        # checked.
-        self._strength_changed()
         values = self.settings
         self.audio = load_setup({key: values.value(f"audio/{key}") for key in SETUP_KEYS})
         try:
@@ -1893,6 +1889,17 @@ class LocalPlayerWindow(PlayerWindow):
         return refresh is not None and any(refresh.auto_answer(clip.fps, self.speed.value()).level == "even"
                                            for clip in prepare_screen.CALIBRATIONS)
 
+    def pipeline_to_edit(self):
+        film = local_film.feature_of(self)
+        if film is not None and film.defaults is not None:
+            return self.rescale_policy
+        return super().pipeline_to_edit()
+
+    def picture_edited(self, post=(), pipeline=(), fine=()):
+        film = local_film.feature_of(self)
+        if film is None or film.defaults is None:
+            super().picture_edited(post, pipeline, fine)
+
     def preset_working(self):
         """The preset in effect's working state: while a video plays, what it started from (local_film's defaults:
         a change then is the video's own), else the choices in effect."""
@@ -1907,11 +1914,16 @@ class LocalPlayerWindow(PlayerWindow):
         if film is None or not film.rebase(values):
             super().apply_preset(values)
 
-    def display_setup_to_save(self):
-        """The defaults' source fields while a video's own choices are in effect (local_film)."""
+    def start_file_picture(self):
+        # A local source already read its preset before its per-file options were applied.
         film = local_film.feature_of(self)
-        setup = super().display_setup_to_save()
-        return film.setup_to_save(setup) if film is not None else setup
+        if film is None or not film.opened:
+            super().start_file_picture()
+
+    def shared_display_keys(self, changes):
+        """During a file, source choices belong to its library entry."""
+        film = local_film.feature_of(self)
+        return changes.keys() - film.defaults['hdr'].keys() if film is not None and film.defaults is not None else changes
 
     def set_display_setup(self, **changes):
         film = local_film.feature_of(self)
@@ -3128,9 +3140,6 @@ class LocalPlayerWindow(PlayerWindow):
         finally:
             try:
                 super().closeEvent(event)
-                film = local_film.feature_of(self)
-                if first and film is not None:
-                    film.save_defaults()        # over what the base wrote: a video's own choices stay its own
             finally:
                 if first and self._prepare_lock is not None:
                     self._prepare_lock.release()        # after the preparation stopped (the base's closeEvent)

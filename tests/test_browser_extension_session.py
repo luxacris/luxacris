@@ -114,7 +114,7 @@ def test_private_stores_share_the_startup_folder_and_keep_distinct_values(tmp_pa
     # A regression cannot open the viewer's native settings during the check.
     monkeypatch.setattr(QtCore, 'QSettings', lambda *args: pytest.fail(f'native settings: {args}'))
     stores = [(app_ids.BROWSER_SCOPE, None), (app_ids.LOCAL_SCOPE, None), (app_ids.MAINTENANCE_SCOPE, None),
-              (app_ids.PRESETS_SCOPE, preset_player.SHARED_INI), (app_ids.YOUR_SHADERS_SCOPE, user_shader_player.SHARED_INI)]
+              (app_ids.PICTURE_SCOPE, None), (app_ids.PRESETS_SCOPE, preset_player.SHARED_INI), (app_ids.YOUR_SHADERS_SCOPE, user_shader_player.SHARED_INI)]
     for scope, sibling in stores:
         store = owner(scope, sibling=sibling)
         assert Path(store.fileName()) == folder / (sibling or (scope[1] + '.ini'))
@@ -131,7 +131,7 @@ def test_normal_stores_use_the_existing_native_scopes(monkeypatch):
     monkeypatch.delenv('LUXACRIS_TEST_SETTINGS_DIR', raising=False)
     owner = runpy.run_path(settings_check.__file__)['open_store']
     monkeypatch.setattr(QtCore, 'QSettings', lambda *args: args)
-    for scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE, app_ids.PRESETS_SCOPE,
+    for scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE, app_ids.PICTURE_SCOPE, app_ids.PRESETS_SCOPE,
                   app_ids.YOUR_SHADERS_SCOPE, app_ids.MAINTENANCE_SCOPE):
         assert owner(scope) == scope
 
@@ -206,6 +206,12 @@ def test_hidden_player_receives_only_its_session_settings(tmp_path, monkeypatch,
         player = folder / 'BrowserPlayer.ini'
         assert player.read_text().splitlines() == [
             '[General]', 'volume=0', '', '[display]', 'refresh_match=off', 'hdr_switch=off']
+        from luxacris import app_ids, settings_check
+        monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', folder)
+        routed = settings_check.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
+        assert routed.value('volume', 100, int) == 0
+        assert routed.value('display/refresh_match') == routed.value('display/hdr_switch') == 'off'
+        assert routed.picture.allKeys() == ['imported']
         assert (folder / 'Maintenance.ini').read_text().splitlines() == [
             '[General]', 'updateMpv=false', 'updateExtractor=false', 'checkReleases=false']
         if player_writes:

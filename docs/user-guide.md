@@ -445,6 +445,15 @@ its title appears too. When YouTube has a thumbnail for that moment, it appears 
 
 ![The Post-processing page](user-guide/post-processing.png)
 
+When you change an HDR or Post-processing choice, the other player uses it the next time it opens a video.
+Each player still chooses what Auto runs for the video and display.
+A choice marked “this video only” stays with that file unless you save it to a preset.
+The first time you open either player after updating from 1.0.1, it brings the two players’ picture choices together.
+Each preset keeps the changes you made while using it.
+If the two players had different presets selected, the local player's preset stays selected. You can choose the other preset to use its changes.
+A choice you changed in just one player carries over. If you changed the same choice in both players, the local player's choice stays. For this copy, Double from, Below 1× and From 1× count as one Rescale choice.
+If you go back to 1.0.1, each player uses its original settings, and each file keeps its own Rescale choices. Updating again keeps your shared choices.
+
 The Post-processing rows are listed in the order the steps run. A switch turns
 a step on or off; the arrow (or Right) opens its choices. Turned off, a step
 keeps its choice: Noise reduction, Artifact removal, Debanding, Motion and
@@ -529,8 +538,7 @@ Deband: on as shipped, taken after every other step (in the default order).
 A step taken says so on its row ("too slow on this GPU"). Where Noise reduction is why another stage
 was given up, or why frames drop, its row says so ("costs Double on this GPU"), and a note says once how
 much of each frame Denoise takes. **Import presets from a
-file…** reads presets exported from the Fit to this GPU planning page. Presets, rules and the
-ladder are shared by both players; each player keeps its own Defaults.
+file…** reads presets exported from the Fit to this GPU planning page. Both players share your chosen preset, Defaults, selection rules and step-down ladder.
 
 ### Preparing a step for this GPU
 
@@ -555,7 +563,7 @@ recovery, peak brightness, SDR video ([below](#sdr-video-on-an-hdr-display)) and
 input/output range (the Local Player has them in its Video menu: **Video ▸ Input range** and
 **Video ▸ Output range**). Both
 players have the same page, and on YouTube the gear menu over the video has it
-too. Each player keeps its own HDR settings. When Windows HDR is turned on or off while
+too. When Windows HDR is turned on or off while
 the player runs (by [the switch below](#windows-hdr-for-hdr-video), in Settings or with Win+Alt+B), the picture follows within a
 few seconds, without a restart: it goes black and the sound pauses for a moment while the output
 is set up again. At the end of a video this waits until you seek back or the next video starts.

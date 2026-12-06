@@ -2,7 +2,7 @@
 # Copyright 2026 The Lux Acris authors
 """Where both players open their settings and how they report a failed write.
 
-Normal starts use the existing native scopes. A checked player opens all five stores in the existing,
+Normal starts use the existing native scopes. A checked player opens its stores in the existing,
 writable folder named by LUXACRIS_TEST_SETTINGS_DIR, read once at start.
 
 Qt's settings store drops a write it cannot make without a word: no exception, `QSettings.status()` reads
@@ -15,6 +15,7 @@ says what is not kept, once a session for the player's settings and once for the
 (PlayerWindow.settings_not_saved). Qt keeps a store's first error: one refused stays refused for the session.
 """
 from functools import partial
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -55,6 +56,171 @@ def open_store(scope, *, player=None, sibling=None, file=None):
     if file is not None:
         return ini_store(file)
     return QtCore.QSettings(*scope)
+
+
+# Keys that describe the picture. The other display keys control Windows and the playback clock.
+POST_SETTING_NAMES = {'debandStrength': 'deband_strength'}
+
+
+def working_key(pid, key):
+    """Defaults keeps its scalar names. Other presets own exactly the same fields under their ID."""
+    from .presets import DEFAULTS
+    from urllib.parse import quote
+    return key if pid == DEFAULTS else f'working/{quote(pid, safe="")}/{key}'
+
+
+_IN_PRESET = object()  # a saved local field equal to its definition still wins a collision
+
+
+def legacy_fields(old, library, defaults, omitted):
+    """Project this store's selected and inactive working fields onto their original preset owners."""
+    from . import config, presets, rescale_pipeline
+    chosen = str(old.value('presets/chosen', presets.DEFAULTS) or presets.DEFAULTS)
+    result = {}
+    definitions = {p.id: presets.over(defaults, p.values) for p in library.presets}
+    definitions[presets.DEFAULTS] = defaults
+
+    def post(pid, key, value):
+        name = working_key(pid, POST_SETTING_NAMES.get(key, key))
+        base = definitions.get(pid, {}).get('post', {})
+        if key in base:
+            if isinstance(base[key], bool):
+                value = str(value).lower() in ('true', '1')
+            else:
+                value = config.stored_choice(key, value)
+        result[name] = _IN_PRESET if value == base.get(key) and key in base else value
+
+    def pipeline(pid, data, selected):
+        base_data = definitions.get(pid, {}).get('pipeline', {})
+        before = rescale_pipeline.controls(config.read_rescale_policy(base_data)[0])
+        policy, problems = config.read_rescale_policy(data)
+        after = rescale_pipeline.controls(policy)
+        for key in ('chroma', 'double'):
+            if key in data:
+                after[key] = data[key]
+        for key, value in after.items():
+            band = key in ('double_from', 'shrink', 'enlarge')
+            present = ('bands' if band else key) in data
+            path = working_key(pid, 'pipeline/' + key)
+            if present:
+                result[path] = value if value != before[key] else _IN_PRESET
+            elif selected and value != before[key]:
+                # An omitted selected field ran the shipped choice. Use it only if neither store wrote the field.
+                omitted.setdefault(path, value)
+        if 'bands' in data and any(p.startswith('bands:') for p in problems):
+            result[working_key(pid, 'rescalePolicy')] = json.dumps({'bands': data['bands']})
+
+    try:
+        changes = json.loads(old.value('presets/changes', '') or '{}')
+    except (ValueError, TypeError):
+        changes = {}
+    for pid, edits in changes.items() if isinstance(changes, dict) else ():
+        if not isinstance(edits, dict):
+            continue
+        if isinstance(edits.get('post'), dict):
+            for key, value in edits['post'].items():
+                if key in presets.POST_KEYS:
+                    post(pid, key, value)
+        if isinstance(edits.get('pipeline'), dict):
+            pipeline(pid, edits['pipeline'], False)
+
+    for key in presets.POST_KEYS:
+        name = POST_SETTING_NAMES.get(key, key)
+        if old.contains(name):
+            post(chosen, key, old.value(name))
+    baseline = definitions.get(chosen, {}).get('post', {}).get('debandStrength', 'balanced')
+    level = config.stored_choice('debandStrength', old.value('deband_strength', baseline))
+    for key in ('strength', 'grain'):
+        if old.contains(key):
+            result[working_key(chosen, f'fine/{level}/{key}')] = old.value(key)
+    raw = old.value('rescalePolicy', '')
+    try:
+        data = json.loads(raw or '{}')
+        if not isinstance(data, dict):
+            raise ValueError
+        if raw or old.contains('presets/chosen') or old.contains('presets/defaults'):
+            pipeline(chosen, data, True)
+    except (TypeError, ValueError):
+        result[working_key(chosen, 'rescalePolicy')] = raw
+    return result
+
+
+class PlayerSettings:
+    """The settings a window uses, with picture choices shared across the two window scopes."""
+
+    def __init__(self, scope, watch, store=None):
+        from . import app_ids, presets
+        from .config import MOTION_MODE_SETTING, MOTION_RATE_SETTING
+        from .display_output import DisplaySetup, dump_display
+
+        self.picture_keys = {
+            *(POST_SETTING_NAMES.get(k, k) for k in presets.POST_KEYS),
+            *('display/' + k for k in dump_display(DisplaySetup())),
+            MOTION_MODE_SETTING, MOTION_RATE_SETTING, 'view/auto_crop', 'presets/defaults', 'presets/chosen',
+            'rescalePolicy',  # read-only input for a pipeline this build cannot decode
+        }
+        self.private = store if store is not None else open_store(scope)
+        watch(self.private)
+        if store is not None:
+            self.picture = store
+            return
+        self.picture = open_store(app_ids.PICTURE_SCOPE)
+        watch(self.picture)
+        if not self.picture.contains('imported'):
+            # Read the local choices first. A failed read can be retried before a lower-priority value takes its place.
+            from . import preset_player, quality_tiers
+            shared = open_store(app_ids.PRESETS_SCOPE, player=self.private, sibling=preset_player.SHARED_INI,
+                                file=preset_player.SHARED_FILE)
+            library, _ = presets.read_library(shared.value('library', ''), quality_tiers.LADDER, quality_tiers.ON_AS_SHIPPED)
+            post = {POST_SETTING_NAMES.get(k, k) for k in presets.POST_KEYS}
+            claimed = set()
+            omitted = {}
+            defaults = None
+            for old_scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE):
+                old = self.private if scope == old_scope else open_store(old_scope)
+                if defaults is None:
+                    defaults = presets.read_defaults(old.value('presets/defaults', ''))
+                values = {k: old.value(k) for k in (self.picture_keys - post - {'rescalePolicy'}).intersection(old.allKeys())}
+                values.update(legacy_fields(old, library, defaults.values if defaults else {}, omitted))
+                if old.status() != QSettings.Status.NoError or shared.status() != QSettings.Status.NoError:
+                    return
+                for key, value in values.items():
+                    if key not in claimed and value is not _IN_PRESET and not self.picture.contains(key):
+                        self.picture.setValue(key, value)
+                    claimed.add(key)
+            for key, value in omitted.items():
+                if key not in claimed and not self.picture.contains(key):
+                    self.picture.setValue(key, value)
+            if self.picture.status() == QSettings.Status.NoError:
+                self.picture.setValue('imported', True)
+            self.picture.sync()
+
+    def __getattr__(self, name):
+        # The window's own file name, format and shortcut key group belong to its private store.
+        return getattr(self.private, name)
+
+    def _store(self, key):
+        return self.picture if key in self.picture_keys or key.startswith(('working/', 'pipeline/', 'fine/')) else self.private
+
+    def value(self, key, *args, **kwargs):
+        return self._store(key).value(key, *args, **kwargs)
+
+    def allKeys(self):
+        return sorted({k for store in {self.private, self.picture} for k in store.allKeys()
+                       if self._store(k) is store})
+
+    def contains(self, key):
+        return self._store(key).contains(key)
+
+    def setValue(self, key, value):
+        self._store(key).setValue(key, value)
+
+    def remove(self, key):
+        self._store(key).remove(key)
+
+    def sync(self):
+        for store in {self.private, self.picture}:
+            store.sync()
 
 
 # Registry hives as Qt names a store's key in its file name ('\HKEY_CURRENT_USER\Software\LuxAcris\LocalPlayer'),
@@ -163,8 +329,12 @@ class SettingsCheck(QObject):
 
     def check(self, settings, what=SETTINGS):
         """A store that cannot be written is logged once, and said once a session for its kind."""
+        if refused(settings):
+            self.write_failed(settings, what)
+
+    def write_failed(self, settings, what=SETTINGS):
         name = where(settings)
-        if name in self._refused or not refused(settings):
+        if name in self._refused:
             return
         self._refused.add(name)
         answer = open_error(settings)
@@ -175,5 +345,5 @@ class SettingsCheck(QObject):
             self._show(notice(answer, what))
 
 
-__all__ = ['NOTICES', 'PRESETS', 'SETTINGS', 'SHADERS', 'SWITCHES', 'SettingsCheck', 'ini_store', 'log_line', 'notice',
+__all__ = ['NOTICES', 'PRESETS', 'SETTINGS', 'SHADERS', 'SWITCHES', 'PlayerSettings', 'SettingsCheck', 'ini_store', 'log_line', 'notice',
            'open_error', 'open_key', 'open_store', 'refused', 'registry_key', 'where', 'wrote']

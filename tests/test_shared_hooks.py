@@ -592,7 +592,7 @@ def test_a_sign_in_file_written_back_after_sign_in_is_off_is_removed_again(tmp_p
 
 
 def test_a_failing_step_of_closing_still_quits_mpv_and_removes_the_sign_in_file(tmp_path, monkeypatch):
-    """A step of the teardown that raises (here the presets' save) does not skip mpv's quit, the
+    """A step of the teardown that raises (here saving the window's playback settings) does not skip mpv's quit, the
     removal of the sign-in file or the bridge's close."""
     from PySide6.QtGui import QCloseEvent
     window, calls = make_window(tmp_path, monkeypatch)
@@ -601,12 +601,12 @@ def test_a_failing_step_of_closing_still_quits_mpv_and_removes_the_sign_in_file(
     window.signin_file = cookie
     closed = []
 
-    def broken():
-        raise RuntimeError('the presets could not be saved')
+    def broken(key, value):
+        raise RuntimeError('the playback settings could not be saved')
     try:
         with monkeypatch.context() as patch:
             patch.setattr(window.backend, 'close', lambda *a, **k: closed.append('mpv'))
-            patch.setattr(window.presets, 'save', broken)
+            patch.setattr(window.settings, 'setValue', broken)
             with pytest.raises(RuntimeError, match='could not be saved'):
                 window.closeEvent(QCloseEvent())
             assert closed == ['mpv'] and not cookie.exists() and window.signin_file is None

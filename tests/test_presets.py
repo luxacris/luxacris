@@ -501,11 +501,13 @@ def test_a_new_wording_of_a_menu_label_keeps_the_saved_choice(tmp_path, monkeypa
     finally:
         window.close()
     settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
-    assert settings.value('restorer') == 'compressed' and settings.value('dither') == 'static'
+    assert not settings.contains('restorer') and not settings.contains('dither')
     defaults = json.loads(settings.value('presets/defaults'))['values']['post']
     assert defaults['restorer'] == 'compressed' and defaults['dither'] == 'static'
     monkeypatch.delitem(config.RESTORERS, 'Restore · compressed video')
     monkeypatch.setitem(config.RESTORERS, 'Restore · for compressed video', 'compressed')
+    from luxacris.browser_protocol import PICTURE
+    monkeypatch.setitem(PICTURE, 'restorer', tuple(config.RESTORERS))     # the newer build's available labels
     again = youtube(tmp_path, monkeypatch)
     try:
         assert again.restorer.currentText() == 'Restore · for compressed video'
@@ -568,6 +570,11 @@ def test_with_native_settings_the_presets_are_shared_through_their_own_file(tmp_
     from PySide6.QtCore import QSettings
     from luxacris import preset_player
 
+    # Exercise native routing even when the suite runs with a private settings directory.
+    # Both shared destinations are explicit files supplied by conftest.
+    from luxacris import settings_check
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', None)
+
     class Native(QSettings):
         def format(self):
             return QSettings.Format.NativeFormat
@@ -612,15 +619,14 @@ def test_a_change_with_nothing_playing_is_the_presets_change_until_saved_or_drop
         window.set_picture({'motion': 'Smooth'})
         presets.command({'op': 'choose', 'id': ps.DEFAULTS})
         assert window.sharpen.isChecked() and window.motion.currentText() != 'Smooth'
-        assert presets.changes[new] == {'post': {'motion': 'Smooth'}}
+        assert presets.changed(new) == {'post': {'motion': 'Smooth'}}
         presets.command({'op': 'choose', 'id': new})
         assert window.motion.currentText() == 'Smooth' and presets.changed() == {'post': {'motion': 'Smooth'}}
     finally:
         window.close()
     settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
-    # the chosen preset's choices, with its change, are the saved choices; an older build reads them
-    assert settings.value('presets/chosen') == new and settings.value('motion') == 'smooth'     # its stored key
-    assert settings.value('sharpen') in (False, 'false')
+    assert settings.value('presets/chosen') == new and settings.value(f'working/{new}/motion') == 'smooth'
+    assert not settings.contains(f'working/{new}/sharpen')
     again = youtube(tmp_path, monkeypatch)
     try:
         assert again.presets.effect == new and again.presets.changed() == {'post': {'motion': 'Smooth'}}
@@ -652,6 +658,41 @@ def test_two_open_players_never_undo_each_others_preset_edits(tmp_path, monkeypa
     finally:
         one.close()
         two.close()
+
+
+
+@pytest.mark.parametrize('already_selected', [False, True])
+def test_consecutive_videos_keep_the_rules_preset_without_switching_twice(tmp_path, monkeypatch, already_selected):
+    window = youtube(tmp_path, monkeypatch)
+    try:
+        window.set_picture({'sharpen': False})
+        model = window.presets
+        model.command({'op': 'new'})
+        named = model.effect
+        if not already_selected:
+            model.command({'op': 'choose', 'id': ps.DEFAULTS})
+        model.command({'op': 'rule', 'condition': 'sd', 'preset': named})
+        toggles, notes, messages = [], [], []
+        window.sharpen.toggled.connect(toggles.append)
+        monkeypatch.setattr(window, '_player_note', notes.append)
+        monkeypatch.setattr(window, 'show_text', lambda text, *_: messages.append(text))
+        for index in range(2):
+            window.source = f'https://www.youtube.com/watch?v=fixture000{index}'
+            window._event({'event': 'start-file'})
+            window.video_params = {'w': 720, 'h': 576, 'pixelformat': 'yuv420p', 'gamma': 'bt.1886'}
+            window.scale_state = Scaling((720, 576), (1920, 1080))
+            model.video_known()
+            switch = index == 0 and not already_selected
+            assert toggles == ([False] if switch else [])
+            assert [n for n in notes if n.startswith('Presets:')] == (
+                [f'Presets: {model.name()} (rule: Source 576p or less)'] if switch else [])
+            assert [m for m in messages if m.startswith('Preset:')] == ([f'Preset: {model.name()}'] if switch else [])
+            assert model.effect == named and 'by rule' in model.row_value()
+            toggles.clear()
+            notes.clear()
+            messages.clear()
+    finally:
+        window.close()
 
 
 def test_a_rule_chooses_the_videos_preset_and_its_own_choices_stay_on_top(tmp_path, monkeypatch, media):
@@ -1079,5 +1120,5 @@ def test_the_defaults_preset_holds_motions_auto(tmp_path, monkeypatch, media, sh
     finally:
         window.close()
     settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
-    assert settings.value('motion') == 'auto'
+    assert not settings.contains('motion')
     assert json.loads(settings.value('presets/defaults'))['values']['post']['motion'] == 'auto'

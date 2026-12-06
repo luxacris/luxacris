@@ -312,10 +312,8 @@ def test_saved_rescale_data_loads_and_older_keys_are_not_read(tmp_path, monkeypa
             assert window.pipeline_state()['notes'] == ([said[0].upper() + said[1:]] if name == 'unknown-chroma' else []), name
         finally:
             window.close()
-        # saved: only what differs from the defaults
-        assert json.loads(window.settings.value('rescalePolicy', '{}')) == rescale_overrides(policy), name
-        assert window.settings.contains('rescalePolicy') == (policy != rescale_policy()), name
-        assert window.settings.value('rescale', None, bool) is on, name
+        assert window.settings.value('rescalePolicy') == saved.get('rescalePolicy'), name
+        assert window.settings.value('rescale', True, bool) is on, name
     # a chroma chosen is saved and kept
     window = _window(tmp_path, monkeypatch, 'upscale')
     try:
@@ -394,31 +392,24 @@ def test_an_old_chroma_key_read_as_a_list_is_not_used(tmp_path, monkeypatch):
         window.close()
 
 
-def test_the_saved_policy_holds_only_what_differs_from_the_defaults(tmp_path, monkeypatch):
-    """A later build's defaults reach every field the user left alone: closing saves nothing for the
-    defaults (and drops data saved in full), only the overridden fields otherwise. A full table equal to
-    the defaults reads as the defaults, but for its chroma: Spline36 written there is a saved chroma and
-    is kept."""
+def test_opening_and_closing_preserves_every_saved_rescale_field(tmp_path, monkeypatch):
     import json
-    old_full = {**rescale_data(rescale_policy()), 'chroma': 'spline36', 'double': DOUBLER}
-    window = _window(tmp_path, monkeypatch, 'full', rescalePolicy=json.dumps(old_full))
+    full = {**rescale_data(rescale_policy()), 'chroma': 'spline36', 'future': {'level': 5}}
+    raw = json.dumps(full)
+    window = _window(tmp_path, monkeypatch, 'full', rescalePolicy=raw)
     try:
         assert window.rescale_policy == rescale_policy({'chroma': 'spline36'})
+        assert window.settings.value('rescalePolicy') == raw
     finally:
         window.close()
-    assert json.loads(window.settings.value('rescalePolicy')) == {'chroma': 'spline36'}
-    window = _window(tmp_path, monkeypatch, 'full', rescalePolicy=json.dumps({**old_full, 'chroma': 'chroma'}))
-    try:
-        assert window.rescale_policy == rescale_policy()
-    finally:
-        window.close()
-    assert not window.settings.contains('rescalePolicy')
+    assert window.settings.value('rescalePolicy') == raw
     window = _window(tmp_path, monkeypatch, 'full')
     try:
         window.set_picture({'chroma': 'bilinear'})
+        assert window.settings.value('rescalePolicy') == raw
+        assert window.settings.value('pipeline/chroma') == 'bilinear'
     finally:
         window.close()
-    assert json.loads(window.settings.value('rescalePolicy')) == {'chroma': 'bilinear'}
     assert rescale_overrides(rescale_policy({'bands': rescale_bands(math.inf)})) == {
         'bands': [{'below': 1.0, 'chain': ['downscale']}, {'upto': None, 'chain': ['upscale']}]}
 

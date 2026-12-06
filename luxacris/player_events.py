@@ -210,6 +210,9 @@ class EventsMixin:
         self._passes_first = True
         self._forget_target()
 
+    def start_file_picture(self):
+        self.presets.file_changed()
+
     def _event(self, message):
         if self.youtube_resume and self.youtube_resume.pending_seek is not None:
             self.youtube_resume.seek_event(message)
@@ -273,7 +276,7 @@ class EventsMixin:
                 self._player_note("Deinterlacing Auto: this file's picture was found progressive earlier in this "
                                   "session: not deinterlaced")
             self.your_shaders.file_changed()
-            self.presets.file_changed()     # the selection rules choose again once this video is known
+            self.start_file_picture()
             self.apply_picture()
         elif event == "file-loaded":
             self.loaded = True
