@@ -561,6 +561,12 @@ def test_the_latest_picture_edit_is_visible_before_and_after_either_close_order(
     check(windows())
 
 
+def test_a_level_set_in_one_player_is_the_others_too(windows):
+    windows(True).set_picture({'brightness': -5, 'saturation': 120})
+    youtube = windows()
+    assert (youtube.brightness.value(), youtube.contrast.value(), youtube.saturation.value()) == (-5, 100, 120)
+
+
 def test_a_new_window_reads_an_open_players_edits_before_save_to_preset(windows):
     youtube = windows()
     enabled = not youtube.sharpen.isChecked()
@@ -651,7 +657,7 @@ def test_close_flushes_both_stores_without_writing_a_picture_choice(windows, mon
 def test_the_two_window_stores_route_each_kind_of_choice(windows):
     local, youtube = windows(True).settings, windows().settings
     picture_keys = set("""deinterlace denoise denoiser denoiseTemporal artifacts restorer deband debander
-        deband_strength rescale rescalePolicy motion motionMode motionRate sharpen sharpener
+        deband_strength brightness contrast saturation rescale rescalePolicy motion motionMode motionRate sharpen sharpener
         dither gpuFit view/auto_crop presets/defaults presets/chosen""".split())
     picture_keys.update('display/' + k for k in """mode tone_mapper peak input_range output_range dolby_vision
         enhancement_layer tone_curve tone_peak_detect tone_contrast scene_ahead dv_offsets dv_trims dv_levels

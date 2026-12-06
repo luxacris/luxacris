@@ -469,6 +469,10 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
                                  "ready. Later videos start with it at once.")
         self.restorer.currentTextChanged.connect(self.apply_picture)
         self._field(controls, "Artifact removal method", self.restorer)
+        # Brightness, Contrast and Saturation (config.LEVELS; luxacris.levels)
+        self.brightness = self._level_box(controls, "brightness", "Brightness")
+        self.contrast = self._level_box(controls, "contrast", "Contrast")
+        self.saturation = self._level_box(controls, "saturation", "Saturation")
         # Rescale: one switch for Double, Upscale and Downscale, by the policy
         # in rescale_policy (config.RescalePolicy: the bands, the chroma upscaler and the Double
         # model), which the Rescale pipeline editor changes (rescale_pipeline, change_rescale).
@@ -563,6 +567,16 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         layout.addWidget(caption)
         layout.addWidget(widget)
         return caption
+
+    def _level_box(self, layout, key, title):
+        """A level's model (config.LEVELS): its whole numbers, at no change first."""
+        low, high, _step, neutral = config.LEVELS[key]
+        box = QSpinBox()
+        box.setRange(low, high)
+        box.setValue(neutral)
+        box.valueChanged.connect(self.apply_picture)
+        self._field(layout, title, box)
+        return box
 
     def _shortcuts(self):
         for key, callback in (("F11", self.toggle_fullscreen),
@@ -839,7 +853,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.status.setText("Ready · paste a link or drop a video file")
         self.backend.set("speed", self.speed.value())
         self.backend.set("volume", self.volume.value())
-        self._sent_video_sync = self._motion_opts_sent = None    # a new mpv: nothing of ours is set yet
+        self._sent_video_sync = self._shader_opts_sent = None    # a new mpv: nothing of ours is set yet
         self._new_mpv_dither()              # nor checked (player_shaders)
         if self.info_visible:
             self._info_backdrop(True)       # the overlay's backdrop is mpv's: a new mpv has none

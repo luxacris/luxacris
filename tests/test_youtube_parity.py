@@ -14,6 +14,7 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from luxacris import preset_menu
+from step_sliders import slider_names
 from luxacris.browser_protocol import validate, validate_picture
 from luxacris.display_menu import DISPLAY_PAGES
 from luxacris.player_ui import (MENU_PAGES, PICTURE_PAGES, PIPELINE_PAGES, SUBTITLE_DELAY_NOTE, ElideLabel, MenuRow,
@@ -84,7 +85,12 @@ def expected(rows):
 
 def expected_rows(rows):
     return [(row['title'], row['value'] or '', row.get('tip', ''), bool(row.get('checked')))
-            for row in rows if row['kind'] != 'section']
+            for row in rows if row['kind'] not in ('section', 'slider')]
+
+
+def expected_sliders(rows):
+    """The model's step sliders as 'title value' (step_sliders.slider_names)."""
+    return [f"{row['title']} {row['value']}".strip() for row in rows if row['kind'] == 'slider']
 
 
 @pytest.mark.parametrize('debander', ['Auto', 'mpv built-in'])
@@ -98,6 +104,7 @@ def test_the_qt_gear_menus_render_every_row_of_the_model(window, debander):
         model = picture_rows(window, page)
         want = expected_rows(model)
         assert rendered_rows(menu) == want, page
+        assert slider_names(menu) == expected_sliders(model), page
         assert rendered(menu)[1] == expected(model)[1], page
     assert ('Compare original', window.key_text('compare'), menu_tip('Compare original'), True) in \
         expected_rows(picture_rows(window, 'post'))
@@ -168,7 +175,8 @@ def test_both_players_have_the_same_post_processing_rows(tmp_path, monkeypatch):
         for page in PICTURE_PAGES:
             assert expected(picture_rows(youtube, page))[0] == expected(picture_rows(local, page))[0], page
         post = expected(picture_rows(youtube, 'post'))[0]
-        assert post == ['Preset', 'Deinterlacing', 'Noise reduction', 'Artifact removal', 'Debanding', 'Rescale', 'Motion',
+        assert post == ['Preset', 'Deinterlacing', 'Noise reduction', 'Artifact removal', 'Debanding', 'Rescale',
+                        'Brightness and colour', 'Motion',
                         'Sharpening', 'Dithering', 'Fit to this GPU', 'Your shaders',
                         'Compare original']
     finally:

@@ -10,10 +10,10 @@ from PySide6.QtWidgets import QFileDialog, QInputDialog
 
 from . import matrix_cores, preset_player, rescale_pipeline, settings_check, shader_warmup, shader_write
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DENOISERS, DEINTERLACERS, DOUBLER_MAX,
-                     GPU_FIT, MOTION_CHOICES, MOTION_LEVELS, PLAIN_SCALER, RESCALE_SCALER, RESTORERS, SCALERS,
+                     GPU_FIT, LEVELS, MOTION_CHOICES, MOTION_LEVELS, PLAIN_SCALER, RESCALE_SCALER, RESTORERS, SCALERS,
                      SHARPENERS, picture_properties, read_rescale_policy, rescale_policy, said_value, stored_choice,
-                     with_chroma, with_debander, with_denoiser, with_doubler, with_downscaler, with_motion,
-                     with_restorer, with_upscaler, with_sharpener)
+                     with_chroma, with_debander, with_denoiser, with_doubler, with_downscaler, with_levels,
+                     with_motion, with_restorer, with_upscaler, with_sharpener)
 from .player_ui import PICTURE_TIPS
 from .player_motion import reads_output_ahead
 from .player_passes import STAGE_KINDS
@@ -44,6 +44,15 @@ class PictureMixin:
         self._chain_kinds = {}           # each of our applied files (normcase) -> its kind
         self.active_shaders = set()      # our shaders in mpv's glsl-shaders (STAGE_KINDS values)
         self._sent_deinterlace = None    # the deinterlace value mpv has (set only on a change)
+        self._drag = None                # the level drag the picture shows: (owner, step, ended) (preview_picture)
+        self.output_built = None         # (stage_trc, output_trc) the chain was last made for (_output_follows)
+        self.levels_status = ""          # why Brightness, Contrast and Saturation do not run ('' where they do)
+        self.levels_failed = False       # their shader failed on this GPU (for this file)
+        self.levels_shader = None        # their shader in mpv's chain (apply_picture), None where none runs
+        # glsl-shader-opts, one property for every shader's options: each owner's (Motion's, the levels'), and the
+        # whole last sent (_send_shader_opts; None: a new mpv has none of ours)
+        self._shader_opts = {}
+        self._shader_opts_sent = None
 
     def deband_fine(self, level):
         """Use the stored fine pair only for the strength it belongs to."""
@@ -231,6 +240,8 @@ class PictureMixin:
                 "motionAuto": self.motion_auto, "motionOn": self.motion_switch_on(),
                 "motionStatus": self.motion_status, "motionMenu": self.motion_menu(),
                 "dither": self.dither.currentText(), "ditherStatus": self.dither_status,
+                # Brightness, Contrast and Saturation, and why they do not apply to this video ('' where they do)
+                **{key: getattr(self, key).value() for key in LEVELS}, "levelsOff": self.levels_status,
                 # Fit to this GPU (design 11.20): the choice, and what it did for this video.
                 "gpuFit": self.gpu_fit.currentText(), "gpuFits": list(GPU_FIT), "gpuFitStatus": self.gpu_fit_line(),
                 "compare": self.compare.isChecked(),
@@ -284,6 +295,8 @@ class PictureMixin:
         Compare, so the result is visible (``end_compare``; not when the Local Player puts a
         video's own choices in place, local_film)."""
         pipeline = set()
+        if changes.keys() & LEVELS.keys():
+            self._drag = None               # a pick ends the drag: only a pick saves
         self._picture_batch = True
         try:
             if end_compare:
@@ -322,6 +335,8 @@ class PictureMixin:
                         pass        # said in the Playback log; nothing else is changed in its place
                 elif key == "deinterlace":
                     self.deinterlace.setCurrentText(value)
+                elif key in LEVELS:
+                    getattr(self, key).setValue(value)
         finally:
             self._picture_batch = False
         if save:
@@ -418,6 +433,7 @@ class PictureMixin:
     def apply_picture(self, *_):
         if self._picture_batch:
             return
+        self.output_built = (self.stage_trc(), self.output_trc())    # the output's signal the chain is made for
         bypass = self.compare.isChecked()
         if bypass and self._tier_compare_mode is None:
             self._tier_compare_mode = self.gpu_fit_auto()
@@ -489,6 +505,9 @@ class PictureMixin:
         self.sharpen_restored = (restore is not None, bool(self._tier_wants.get("restore")))
         sharpen, self.sharpen_strength, self.sharpen_status = self._sharpen_setting(bypass)
         props = with_sharpener(props, sharpen)
+        levels_shader, self.levels_status = self._levels_setting(bypass)
+        self.levels_shader = levels_shader
+        props = with_levels(props, levels_shader)
         self._denoise_wait = False
         denoise = None if bypass else self._denoise_shader()
         props = with_denoiser(props, denoise)
@@ -541,6 +560,7 @@ class PictureMixin:
         self._tier_applied = None if bypass else (chain, props)
         self._chain_known(chain)
         self._track_cost(chain.paths_of("double"))
+        self._send_levels_opts()        # before the shader list, so the levels' first frame has them
         for key, value in props.items():
             self.backend.set(key, value)
         self._send_film()       # film in 3:2 pulldown: its filter with deinterlace=no, or out of mpv's chain
@@ -558,7 +578,8 @@ class PictureMixin:
         if self.loaded:
             self.status.setText("Showing the original · B shows the processed picture" if bypass
                                 else self._picture_status_text())
-        for widget in (self.denoise, self.deband, self.artifacts, self.rescale, self.sharpen):
+        for widget in (self.denoise, self.deband, self.artifacts, self.rescale, self.sharpen, self.brightness,
+                       self.contrast, self.saturation):
             widget.setEnabled(not bypass)
         self.denoiser.setEnabled(not bypass and self.denoise.isChecked())
         self.denoise_temporal.setEnabled(not bypass)
@@ -584,6 +605,56 @@ class PictureMixin:
         # Compare (B) also turns the SDR-video choices off (As SDR), so the original is the original.
         if self.display.source_kind is not None:
             self.display.source_changed()
+
+    def level_values(self):
+        """Brightness, Contrast and Saturation in effect: the chosen ones, a dragged slider's step over them."""
+        step = self._drag[1] if self._drag else {}
+        return {key: step.get(key, getattr(self, key).value()) for key in LEVELS}
+
+    def levels_changed(self):
+        """Whether a level in effect is away from no change (only then their shader runs)."""
+        return any(value != LEVELS[key][3] for key, value in self.level_values().items())
+
+    def preview_picture(self, changes, owner, ended=None):
+        """A level slider's step while its handle is dragged: the picture shows it at once, nothing is saved. Each
+        drag has one owner (`owner`: a menu's slider; the bridge, for the in-page menu's) and ends without saving:
+        by its owner ({}, end_drag: its handle let go without a pick, Escape and any close of its menu, its source
+        gone) or by the player (a new file: _player_ends_drag, which calls `ended`, so a menu's slider lets go of
+        its handle and its release picks nothing). Only a pick saves (set_picture, which ends it too)."""
+        step = {key: value for key, value in changes.items() if key in LEVELS}
+        if not step:
+            self.end_drag(owner)
+            return
+        if self._drag is not None and self._drag[0] is not owner:
+            self._player_ends_drag()            # another owner's drag ends
+        self._show_drag((owner, step, ended))
+
+    def end_drag(self, owner):
+        """`owner`'s drag ends without saving: the picture shows the levels chosen again."""
+        if self._drag is not None and self._drag[0] is owner:
+            self._show_drag(None)
+
+    def _player_ends_drag(self):
+        """The player ends the drag shown without saving, and tells its owner: a new file, or none (_forget_video),
+        or another owner's drag. What follows makes the picture again (start-file, the other drag's step)."""
+        drag, self._drag = self._drag, None
+        if drag is not None and drag[2] is not None:
+            drag[2]()
+
+    def _show_drag(self, drag):
+        before = self._drag[1] if self._drag else None
+        self._drag = drag
+        if before != (drag[1] if drag else None):
+            self._levels_follow()
+
+    def _send_shader_opts(self, owner, opts):
+        """glsl-shader-opts holds every shader's options: `owner`'s ('motion', 'levels') are kept with the
+        others', and all of them are sent when they changed."""
+        self._shader_opts[owner] = opts
+        merged = {key: value for part in self._shader_opts.values() for key, value in part.items()}
+        if merged != self._shader_opts_sent and (merged or self._shader_opts_sent):
+            self._shader_opts_sent = merged
+            self.backend.set("glsl-shader-opts", merged)
 
     def preparing(self):
         """The plugins that wait while their GPU programs are compiled in the background (one

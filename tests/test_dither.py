@@ -433,7 +433,7 @@ def test_auto_at_10_bits_runs_the_error_diffusion_on_every_output_transfer(playe
                                   ("hlg", "bt.2020", "hlg")):
         player._event({"event": "property-change", "name": "video-target-params",
                        "data": {"gamma": gamma, "primaries": primaries, "colorlevels": "full"}})
-        assert player.sharpen_trc == trc
+        assert player.stage_trc() == trc
         assert player.dither_status == "Error diffusion · 10-bit output · 23.976 fps video", gamma
         assert player.props["glsl-shaders"][-1].split("\\")[-1].startswith("dither-ed-10bit") and stages_on(player.props)
 

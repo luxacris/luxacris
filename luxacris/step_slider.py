@@ -198,6 +198,8 @@ class StepScale(QWidget):
         order = [0, len(steps) - 1] + list(range(1, len(steps) - 1)) if len(steps) > 1 else list(range(len(steps)))
         for index in order:
             label = steps[index]['label']
+            if not label:
+                continue            # a step without a label takes no place (the levels label a few of theirs)
             width = metrics.horizontalAdvance(label)
             x = round(inset + index / last * travel - width / 2)
             x = min(max(0, x), self.width() - width)     # the end labels stay inside
@@ -208,9 +210,11 @@ class StepScale(QWidget):
 
 class StepSlider(QWidget):
     """The inline control: title and value, then the slider and its labels. ``picked`` carries the
-    step picked (its dict). With fewer than two steps there is no slider: the title and value alone.
-    ``glyph``: a QIcon for the rows' glyph column (None: the column stays empty)."""
+    step picked (its dict); ``previewed`` the step under the handle while it is dragged, None once it is back on
+    the step in effect or let go without a pick. With fewer than two steps there is no slider: the title and
+    value alone. ``glyph``: a QIcon for the rows' glyph column (None: the column stays empty)."""
     picked = Signal(dict)
+    previewed = Signal(object)
 
     def __init__(self, title, value, steps, k=1.0, tip='', parent=None, glyph=None, repick=False):
         super().__init__(parent)
@@ -251,9 +255,28 @@ class StepSlider(QWidget):
     def preview(self, index):
         """While the handle is dragged: the value of the step under it."""
         self.shown.setText(self.steps[index]['title'])
+        self.previewed.emit(self.steps[index])
 
     def restore(self):
         self.shown.setText(self.value)
+        self.previewed.emit(None)
+
+    def end_drag(self):
+        """The handle's drag ends without a pick (the player ended it: a new file): the step in effect shows again
+        and the release picks nothing. Whether a drag was held."""
+        track = self.track
+        if track is None or not track.isSliderDown():
+            return False
+        track.setSliderDown(False)
+        track.show_index(track.chosen)
+        self.shown.setText(self.value)
+        return True
+
+    def cancel(self):
+        """Its menu ends the drag (it closed, or drew its page again: Escape on a page goes back): as end_drag, and
+        a step shown on the picture goes."""
+        if self.end_drag():
+            self.previewed.emit(None)
 
     def pick_title(self, title):
         """Pick the step titled ``title`` as the slider would (the control channel); False where no step that

@@ -62,18 +62,11 @@ class DisplayMixin:
 
     def _follow_target(self, before, params, replay):
         self._display_target(params, replay)
-        trc = sharpener.transfer(params)
         motion_changes = self._motion_target_matters(before, params) and not self.compare.isChecked()
         if sharpener.limited_output(before) != sharpener.limited_output(params) and self.sharpen.isChecked() \
                 and not self.compare.isChecked():
-            self.sharpen_trc = trc
             self.apply_picture()        # Sharpen's stage follows the output's range (_sharpen_stage)
-        elif trc != self.sharpen_trc:
-            # The sharpener's units follow the output signal (SDR / PQ / HLG), and Motion's.
-            self.sharpen_trc = trc
-            if (self.sharpen.isChecked() and not self.compare.isChecked()) or motion_changes:
-                self.apply_picture()
-        elif motion_changes:
+        elif not self._output_follows(motion_changes) and motion_changes:
             self.apply_picture()        # the frames faster than the refreshes follow the output's colours
         self._room_follows()            # Room is made for the output's signal and its peak
         if self.rca_warmup is None:
@@ -98,6 +91,34 @@ class DisplayMixin:
             job = self._doubler_wanted_job()
             if job and self.rca_warmup.ready(job):
                 self.apply_picture()
+
+    def output_trc(self):
+        """The output's transfer the stages on the picture as shown are made for, from its one owner
+        (DisplayIntegration.output_signal): 'sdr', 'pq', 'hlg', 'linear', or None while it is not known."""
+        signal = self.display.output_signal()
+        return signal[0] if signal else None
+
+    def stage_trc(self):
+        """The output's signal as Sharpen's and Motion's units take it (sharpen.transfer's values): None for a
+        linear-light output. While it is not known their units stay SDR's: a frame's units on another output change
+        the amount of sharpening, not the picture's light, so they do not wait as the levels do."""
+        trc = self.output_trc()
+        return None if trc == "linear" else trc or "sdr"
+
+    def _output_follows(self, also=False):
+        """The output's signal may have changed (mpv's report, the plan sent to mpv): the stages made for it follow
+        (Sharpen's units, Motion's, the levels' form), the picture made again where one of them runs, or `also`; the
+        levels' options follow its primaries. As Room's (_room_follows): a closing window sets no picture, and while
+        the next file is being opened the outgoing video keeps its own (start-file makes the next one's). Whether the
+        picture was made again."""
+        if self._closing or self.display.leaving():
+            return False
+        if (self.stage_trc(), self.output_trc()) != self.output_built and (also or (
+                (self.sharpen.isChecked() or self.levels_changed()) and not self.compare.isChecked())):
+            self.apply_picture()
+            return True
+        self._levels_follow()
+        return False
 
     def _display_target(self, target, replay=False):
         """video-target-params (observed; mpv reports it per rendered frame) is also the
@@ -250,6 +271,7 @@ class DisplayMixin:
             self.rca_job_changing(target=False)
         with self.display.collect_fit_changes():
             self.display.apply(rca=False, settle=True)
+            self._output_follows()              # the output the plan names
             self._room_follows()                # Room's choice, or the peak its shader is made for
             self._room_target_read()            # the Dolby Vision setting may have turned the frames HDR
             if {"scene_ahead", "tone_peak_detect"} & set(changes):
@@ -297,6 +319,7 @@ class DisplayMixin:
             self.rca_job_changing()
             with self.display.collect_fit_changes():
                 self.display.apply(probe=True, rca=False)
+                self._output_follows()      # another monitor's output
                 self._room_follows()        # another monitor's peak
                 self.display_changed()
 

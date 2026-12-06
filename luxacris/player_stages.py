@@ -96,7 +96,7 @@ class StagesMixin:
                 "sharpen": picture_status.sharpening(self.sharpen.isChecked() and not bypass, video,
                                                      self.sharpen_strength, self._sharpen_reason(),
                                                      SHARPENERS[self.sharpener.currentText()] == "auto",
-                                                     self.sharpen_trc, self.sharpen_hdr)}
+                                                     self.stage_trc(), self.sharpen_hdr)}
 
     def _upscale_state(self):
         """picture_status.enlarger's `upscale`: '' while Upscale's shader is loaded, why it is not
@@ -154,7 +154,7 @@ class StagesMixin:
         deband = "mpv deband" if self.deband_active == "builtin" else "Deband"
         return [name for name, on in (("Deinterlace", deinterlace), ("Denoise", "denoise" in self.active_shaders),
                                       ("Restore", "rca" in self.active_shaders), (deband, self.deband_active is not None),
-                                      (rescale, scales),
+                                      (rescale, scales), ("Brightness and colour", "levels" in self.active_shaders),
                                       ("Motion", self.motion_running),
                                       ("Sharpen", stages["sharpen"].active)) if on]
 

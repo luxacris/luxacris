@@ -285,7 +285,7 @@ def test_autos_source_follows_the_size_double_and_restore(player, monkeypatch):
 def test_hdr_output_gets_pq_thresholds_and_linear_output_is_off(player):
     player.set_picture({'sharpener': 'Medium'})
     player._event({'event': 'property-change', 'name': 'video-target-params', 'data': {'gamma': 'pq'}})
-    assert player.sharpen_trc == 'pq' and 'sharpen-medium-pq-' in sharpeners(player)[0]
+    assert player.stage_trc() == 'pq' and 'sharpen-medium-pq-' in sharpeners(player)[0]
     assert player.sharpen_status.endswith('PQ output')
     player._event({'event': 'property-change', 'name': 'video-target-params', 'data': {'gamma': 'linear'}})
     assert sharpeners(player) == [] and player.sharpen_status == 'Sharpening off · linear-light output'

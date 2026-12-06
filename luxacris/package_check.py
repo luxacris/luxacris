@@ -20,7 +20,7 @@ from .config import ROOT, executable
 # Auto dithering may add its shader (8-bit output), and effects() drops it.
 CHAIN_PREFIXES = {'denoise': 'denoise-', 'rca': 'rca-', 'pmp': 'pmp-', 'chroma': 'chroma-',
                   'double': 'double-', 'upscale': 'upscale-', 'downscale': 'downscale-',
-                  'motion': 'motion-', 'sharpen': 'sharpen-', 'room': 'room-'}
+                  'motion': 'motion-', 'levels': 'levels-', 'sharpen': 'sharpen-', 'room': 'room-'}
 # Run by the check's choices (Downscale by default, Sharpen Medium), unless the player says why not.
 REQUIRED = ('downscale', 'sharpen')
 

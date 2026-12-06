@@ -332,7 +332,8 @@ The desktop players' own layout. Both players share it (`player_ui.Controls` and
 blocks) is a sheet docked flush to the picture's right edge. It is square, `SURFACE_RAISED`, with a 1 px `SEPARATOR` on its inner edge. It reaches from the
 status band down to the console's top edge (on the local player's home page, to the bottom of the
 page); a page longer than that scrolls inside it, and the sheet widens by the scroll bar so its
-rows keep their width. While rows lie below the sheet's edge, the last 32 px of the scrolling rows
+rows keep their width. Its rows are 48 px tall (`player_ui.ROW`); Post-processing's are 44 px (`POST_ROW`), so
+that page fits a 1536×864 window. While rows lie below the sheet's edge, the last 32 px of the scrolling rows
 fade into `SURFACE_RAISED` above a 16 px `chevron-down` in `TEXT_SECONDARY` (`player_ui.FoldCue`, both
 desktop players' sheets); at the end of the page it is gone. A row reached with the arrows or Tab is
 scrolled clear of it. Rows pinned under the scrolling rows (Compare original on Post-processing)

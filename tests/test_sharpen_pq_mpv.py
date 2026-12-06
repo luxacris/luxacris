@@ -79,7 +79,7 @@ def test_the_player_chooses_the_hdr_amount_for_a_pq_file_on_an_hdr10_output(hdr_
 
         def hdr_amount():
             shaders = sharpen_shaders(player)
-            return (window.sharpen_trc == 'pq' and window.sharpen_hdr and len(shaders) == 1
+            return (window.stage_trc() == 'pq' and window.sharpen_hdr and len(shaders) == 1
                     and '-medium-pq-hdr-' in shaders[0])
         player.wait(hdr_amount, 30)
         assert (player.query('video-target-params') or {}).get('gamma') == 'pq'
@@ -91,7 +91,7 @@ def test_the_player_chooses_the_hdr_amount_for_a_pq_file_on_an_hdr10_output(hdr_
 
         # The output switched to SDR mid-play: today's SDR shader, and nothing says HDR amount.
         window.set_display_setup(mode='sdr', tone_mapper='player')
-        player.wait(lambda: window.sharpen_trc == 'sdr' and any('-medium-sdr-' in s for s in sharpen_shaders(player)), 30)
+        player.wait(lambda: window.stage_trc() == 'sdr' and any('-medium-sdr-' in s for s in sharpen_shaders(player)), 30)
         assert not window.sharpen_hdr and len(sharpen_shaders(player)) == 1, sharpen_shaders(player)
         assert picture_status.SHARPEN_HDR not in window.sharpen_status, window.sharpen_status
         assert picture_status.SHARPEN_HDR not in window.picture_stages()['sharpen'].value

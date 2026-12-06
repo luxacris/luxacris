@@ -303,10 +303,17 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
         if(!delaysInFlight) live.subtitleDelay=response.subtitleDelay;
       }
       if(menu.hidden || revision!==menuRevision) return;
-      show(next);
-      if(name) [...menu.querySelectorAll('button')].find(b=>b.querySelector('.luxacris-name')?.textContent===name)?.focus({preventScroll:true});
-      if(slider) [...menu.querySelectorAll('[data-row]')].find(row=>row.dataset.row===slider)?.querySelector('.luxacris-step-range')?.focus({preventScroll:true});
+      reshow(next,name,slider);
     };
+  }
+  // Show `target`: the page that was open keeps its scroll, and the row (by name) or slider that had the focus
+  // gets it again, whatever brought the change (its own action, or a status that changed what it says).
+  function reshow(target,name,slider) {
+    const scroll=target===page ? menu.scrollTop : null;
+    show(target);
+    if(scroll!==null) menu.scrollTop=scroll;
+    if(name) [...menu.querySelectorAll('button')].find(b=>b.querySelector('.luxacris-name')?.textContent===name)?.focus({preventScroll:true});
+    if(slider) [...menu.querySelectorAll('[data-row]')].find(row=>row.dataset.row===slider)?.querySelector('.luxacris-step-range')?.focus({preventScroll:true});
   }
   function qualityName(state, v) {
     return state?.qualities?.find(q=>q.value===v)?.label || (v==='premium' ? 'Premium' : v ? `${v}p` : 'Auto');
@@ -379,6 +386,42 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     if(glyph && icon) icon.replaceChildren(asset(glyph));
     return element;
   }
+  // A step slider's drag, one at a time: its owner, tied to the menu it started in and, through it, the video it
+  // previews (another video redraws the menu: its phase changes; content.js sends a request only for the page's own
+  // video). A live row (Brightness, Contrast, Saturation) shows each step on the picture while the handle moves
+  // ('preview', nothing saved): one step at a time goes to the player, the newest waiting in place of an older one.
+  // The drag ends without saving (end) where the handle is let go without a pick, at Escape and every close or
+  // redraw of the menu and when the pointer or the window is lost: a waiting step gives way to the end. Only a
+  // trusted pick saves (picked: a waiting step is dropped, the pick's request follows). The page going ends it in
+  // the background script (dragLeft).
+  let drag=null;
+  function startDrag(live) {
+    drag?.end();
+    let sent='{}', waiting=null, busy=false, over=false;
+    const send=()=>{
+      if(busy || waiting===null) return;
+      const value=waiting;waiting=null;busy=true;sent=JSON.stringify(value);
+      Promise.resolve(control('preview',value)).finally(()=>{busy=false;send();});
+    };
+    const own={
+      open:()=>!over,
+      step(change) {
+        if(!own.open()) {own.end();return;}
+        const text=JSON.stringify(change);
+        if(live && text!==(waiting===null ? sent : JSON.stringify(waiting))) {waiting=change;send();}
+      },
+      end() {
+        if(over) return;
+        over=true;if(drag===own) drag=null;
+        waiting=live && sent!=='{}' ? {} : null;
+        send();
+      },
+      picked() {over=true;waiting=null;if(drag===own) drag=null;},
+    };
+    drag=own;
+    return own;
+  }
+  window.addEventListener('blur',()=>drag?.end());
   // A short list of steps as one slider: the step under the handle shows while it moves; letting go (or a key)
   // picks it. A greyed step is skipped: the keys step over it, the handle goes to the nearest one that can be picked.
   function stepSlider(item,type,id) {
@@ -403,28 +446,47 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       range.setAttribute('aria-valuetext',index>=0 ? steps[index].title : item.value || '');
     };
     showAt(chosen);
-    const pick=(index,event)=>{
+    let mine=null;      // the drag of this slider's last press (startDrag), until its release's change event
+    // `gesture`: the drag the pick ends (a release's); a key's pick has none.
+    const pick=(index,event,gesture)=>{
       // The step in effect sends nothing, unless the row says repick (White level and Expansion peak: picked
       // again, it also picks the SDR mode that uses it).
-      if(index==null || (index===chosen && !item.repick) || !trusted(event)) {showAt(chosen);return;}
+      if(index==null || (index===chosen && !item.repick) || !trusted(event)) {gesture?.end();showAt(chosen);return;}
+      gesture?.picked();
       // Until the reply the open page is not drawn again: a status from before the pick would show the old step.
       showAt(index);range.dataset.held='';
       Promise.resolve(apply(type,steps[index].change,id)()).finally(()=>{delete range.dataset.held;});
     };
-    range.oninput=()=>{const index=nearest(Number(range.value));if(index!=null) showAt(index);};
+    range.oninput=event=>{
+      const index=nearest(Number(range.value));
+      if(index==null || !trusted(event) || (mine && !mine.open())) return;
+      showAt(index);
+      mine?.step(index===chosen ? {} : steps[index].change);
+    };
     // While the thumb is held the open page is not drawn again (that would drop the drag).
     range.onpointerdown=event=>{
-      if(event.button!==undefined && event.button!==0) return;      // only the main button moves or picks
+      if((event.button!==undefined && event.button!==0) || !trusted(event)) return;   // the main button moves or picks
       range.dataset.held='';
+      mine=startDrag(!!item.live);
       const up=event=>{
         delete range.dataset.held;window.removeEventListener('pointerup',up,true);window.removeEventListener('pointercancel',up,true);
+        if(!mine) return;                               // picked: its change event came first
+        if(!mine.open()) {showAt(chosen);return;}       // ended meanwhile: its change event, if one comes, picks nothing
         // Released on the step in effect: no change event comes; a row that repicks sends it all the same.
-        if(item.repick && event.type==='pointerup' && nearest(Number(range.value))===chosen) {pick(chosen,event);return;}
+        if(item.repick && event.type==='pointerup' && nearest(Number(range.value))===chosen) {
+          const gesture=mine;mine=null;pick(chosen,event,gesture);return;
+        }
+        if(event.type==='pointercancel' || nearest(Number(range.value))===chosen) {mine.end();showAt(chosen);}
         setTimeout(()=>render(),0);     // after the release's own change event: what changed meanwhile shows
       };
       window.addEventListener('pointerup',up,true);window.addEventListener('pointercancel',up,true);
     };
-    range.onchange=event=>{event.stopPropagation();pick(nearest(Number(range.value)),event);};
+    range.onchange=event=>{
+      event.stopPropagation();
+      const gesture=mine;mine=null;
+      if(gesture && !gesture.open()) {showAt(chosen);return;}     // a drag that ended without a pick picks nothing
+      pick(nearest(Number(range.value)),event,gesture);
+    };
     range.onkeydown=event=>{
       if(item.repick && (event.key==='Enter' || event.key===' ')) {
         event.preventDefault();event.stopPropagation();pick(chosen,event);return;      // the step in effect, again
@@ -497,6 +559,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     }
   }
   function show(next='main') {
+    drag?.end();
     ++menuRevision;
     wakeControls();
     page = next;
@@ -603,7 +666,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     (focus || menu.querySelector('button'))?.focus({preventScroll:true});
     menu.scrollTop=focus ? Math.max(0,focus.offsetTop-(menu.clientHeight-focus.offsetHeight)/2) : 0;
   }
-  function close() {++menuRevision;menu.hidden = true;chapterButton.setAttribute('aria-expanded','false');player?.classList.remove('luxacris-menu-open');wakeControls();}
+  function close() {drag?.end();++menuRevision;menu.hidden = true;chapterButton.setAttribute('aria-expanded','false');player?.classList.remove('luxacris-menu-open');wakeControls();}
   function positionMenu() {
     if(!player || !timeline.isConnected) return;
     const bottom=Math.max(64,player.getBoundingClientRect().bottom-timeline.getBoundingClientRect().top+12);
@@ -1009,11 +1072,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       const active=menu.contains(document.activeElement) ? document.activeElement : null;
       const focused=active?.querySelector('.luxacris-name')?.textContent;
       const slider=active?.matches('.luxacris-step-range') ? active.closest('[data-row]')?.dataset.row : null;
-      const scroll=menu.scrollTop;
-      show(page);
-      menu.scrollTop=scroll;
-      if(focused) [...menu.querySelectorAll('button')].find(b=>b.querySelector('.luxacris-name')?.textContent===focused)?.focus({preventScroll:true});
-      if(slider) [...menu.querySelectorAll('[data-row]')].find(row=>row.dataset.row===slider)?.querySelector('.luxacris-step-range')?.focus({preventScroll:true});
+      reshow(page,focused,slider);
     }
     for(const setting of menu.querySelectorAll('[data-setting]'))
       setting.querySelector('.luxacris-value').textContent=value(setting.dataset.setting);

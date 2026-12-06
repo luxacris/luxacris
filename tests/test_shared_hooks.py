@@ -199,7 +199,7 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
             ('Quality', 'tune', 'quality'), ('Video', 'video-outline', 'video'), ('HDR output', 'hdr', 'display'), ('Post-processing', 'auto-fix', 'post')]
         assert SettingsMenu.PARENTS == {**PARENT_PAGES, **DISPLAY_PARENTS, **preset_menu.PARENTS}
         assert set(SettingsMenu.TITLES) == {'subtitles', 'subtitle_more', 'sub_delay', 'speed', 'quality', 'post',
-                                            'denoise', 'deband', 'artifacts', 'motion', 'sharpen',
+                                            'denoise', 'deband', 'artifacts', 'levels', 'motion', 'sharpen',
                                             'dither', 'deinterlace', 'gpufit', 'shaders', *DISPLAY_PAGES,
                                             *PIPELINE_PAGES,     # the browser's; the gear menus open its window
                                             *preset_menu.PAGES,  # the presets
@@ -394,8 +394,8 @@ def test_settings_rows_elide_and_keep_their_height(tmp_path, monkeypatch):
         assert button.accessibleName() == f'{long_title} Short'
         # Toggle rows reserve the switch and keep the menu's own background.
         toggle = next(b for b in menu.body.findChildren(QPushButton) if b.accessibleName().startswith('Artifact'))
-        assert toggle.parentWidget().height() == 48 and 'transparent' in toggle.parentWidget().styleSheet()
-        assert {b.height() for b in menu.body.findChildren(QPushButton) if b.accessibleName()} == {48}
+        assert toggle.parentWidget().height() == 44 and 'transparent' in toggle.parentWidget().styleSheet()
+        assert {b.height() for b in menu.body.findChildren(QPushButton) if b.accessibleName()} == {44}
         # The sheet spans its docked place, whatever the page; a page shorter than it
         # (wrapped section lines included) never scrolls.
         menu.open_page('deband')

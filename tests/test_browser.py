@@ -114,6 +114,47 @@ def bridge(tmp_path, monkeypatch):
     app.processEvents()
 
 
+def test_a_level_and_its_drag_reach_the_player_from_the_page(bridge):
+    """The in-page menu's pick saves a level; a step while its slider is dragged only shows on the picture."""
+    w = bridge.window
+    w.loaded = True
+    reply = bridge.handle({'action': 'preview', 'video': 'aqz-KE-bpKQ', 'value': {'contrast': 135}})
+    assert reply['ok'] and w.level_values()['contrast'] == 135 and w.contrast.value() == 100
+    reply = bridge.handle({'action': 'picture', 'video': 'aqz-KE-bpKQ', 'value': {'contrast': 135}})
+    assert reply['ok'] and w.contrast.value() == 135 and w.presets.changed() == {'post': {'contrast': 135}}
+
+
+@pytest.mark.parametrize('end', ['the page ends it', 'the host exits', 'the browser exits', 'a new file',
+                                 'a Qt slider drags', 'a pick'])
+def test_the_pages_drag_ends_without_saving_however_its_source_goes(bridge, end):
+    """The bridge owns the in-page menu's drag on the player: it ends with no level saved when the page ends it
+    (its handle let go, Escape, the menu closed, the tab left: background.js dragLeft), when the browser's
+    connection goes, at a new file and under another drag; only a pick saves."""
+    w = bridge.window
+    w.loaded = True
+    bridge.host_pid, bridge.browser_pid = 21, 25
+    assert bridge.handle({'action': 'preview', 'video': 'aqz-KE-bpKQ', 'value': {'saturation': 40}})['ok']
+    assert w.level_values()['saturation'] == 40
+    if end == 'the page ends it':
+        bridge.handle({'action': 'preview', 'video': 'aqz-KE-bpKQ', 'value': {}})
+    elif end == 'the host exits':
+        bridge.host_exited(21)
+    elif end == 'the browser exits':
+        bridge.browser_exited(25)
+    elif end == 'a new file':
+        w._event({'event': 'start-file'})
+    elif end == 'a Qt slider drags':
+        w.preview_picture({'brightness': 5}, object())
+        assert w.level_values()['brightness'] == 5
+        w.preview_picture({}, bridge)                   # the page's late end: not that drag's
+        assert w.level_values()['brightness'] == 5
+    else:
+        bridge.handle({'action': 'picture', 'video': 'aqz-KE-bpKQ', 'value': {'saturation': 40}})
+        assert w.saturation.value() == 40 and w.level_values()['saturation'] == 40
+        return
+    assert w.level_values()['saturation'] == 100 and w.saturation.value() == 100 and w.presets.changed() == {}
+
+
 def test_no_subtitles_is_said_only_of_a_loaded_video(bridge):
     """The window's Subtitles/CC page (the gear menu) says "No subtitles for this video" once a video
     without subtitles has loaded and its tracks are read, as a line that cannot be picked; while a

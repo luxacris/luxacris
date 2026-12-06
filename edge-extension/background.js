@@ -311,11 +311,14 @@ async function handle(message, sender) {
     if(message.value!==true) await releaseCookies();
     return signinView(response,message.value===true);
   }
-  if (["pause", "seek", "speed", "picture", "quality", "subtitle", "volume", "mute", "compare", "fullscreen", "mode",
+  if (["pause", "seek", "speed", "picture", "preview", "quality", "subtitle", "volume", "mute", "compare", "fullscreen", "mode",
        "subtitleDelay", "info", "display", "key", "preset", "page"].includes(message.type)) {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
     const response=await native({action: message.type, video: message.video, value: message.value, ...revisions(message)});
     if(response.ok && message.type==='mode') await chrome.storage.session.set({preferredMode:message.value});
+    // A level drag shows a step on the player until its end or a pick (dragLeft)
+    if(message.type==='preview' || message.type==='picture')
+      dragTab=message.type==='preview' && Object.keys(message.value || {}).length ? tabId : null;
     return response;
   }
   return {ok: false, error: "Unknown extension request."};
@@ -332,7 +335,19 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   chain.then(reply);
   return true;
 });
+// The tab whose page's level drag shows a step on the player (the in-page menu, player-controls.js): when its
+// page goes (the tab closed, another address or document in it) the drag ends there, which the page cannot do.
+let dragTab=null;
+function dragLeft(tabId) {
+  if(dragTab!==tabId) return;
+  dragTab=null;
+  chain = chain.then(async () => {
+    const {ownerTab,ownerVideo}=await chrome.storage.session.get(['ownerTab','ownerVideo']);
+    if(ownerTab===tabId && ownerVideo) await native({action:'preview',video:ownerVideo,value:{}});
+  }).catch(()=>{});
+}
 function tabLeft(tabId) {
+  dragLeft(tabId);
   chain = chain.then(async () => {
     const {ownerTab,ownerVideo,playId}=await chrome.storage.session.get(['ownerTab','ownerVideo','playId']);
     if(ownerTab!==tabId) return;
@@ -351,6 +366,7 @@ chrome.tabs.onUpdated?.addListener((tabId,change,tab)=>{
   // Outside the allowed hosts the browser may omit the new URL entirely.
   if(change.url || change.status==='loading') {
     if(!trustedTab({tab,frameId:0})) {tabLeft(tabId);return;}
+    dragLeft(tabId);
   }
   if(change.audible && LuxAcris.browser==='firefox' && trustedTab({tab,frameId:0})) {
     const video=LuxAcris.videoId(tab.url);

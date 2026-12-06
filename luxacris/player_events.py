@@ -186,6 +186,7 @@ class EventsMixin:
                 return
             self.deband.setToolTip(self.deband_status)
             self.artifacts.setToolTip(self.artifact_status)
+        self._levels_follow()               # the levels work in the video's own colours, now decoded
         self._update_stats()
 
     def _forget_video(self):
@@ -203,6 +204,7 @@ class EventsMixin:
         self._forget_video_failures()
         self._forget_video_hooks()
         self._forget_video_motion()
+        self._player_ends_drag()        # a drag shows its step on this file only
         self._forget_video_info()
         self._tier_reset()
         self.scale_state = None     # the next video's size is not known yet
@@ -417,6 +419,7 @@ class EventsMixin:
             elif prop in SDR_PROPERTIES or prop in ICC_PROPERTIES or prop in OVERLAY_PROPERTIES:
                 if self.display.readback.get(prop) != data:
                     self.display.readback[prop] = data
+                    self._send_levels_opts()        # on a PQ output the levels follow the SDR white
                     self.display_changed()
             elif prop == "osd-dimensions":
                 self.osd_dimensions = data

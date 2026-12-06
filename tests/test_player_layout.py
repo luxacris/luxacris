@@ -576,7 +576,8 @@ def test_a_title_or_value_on_two_lines_is_split_evenly():
 def test_compare_follows_the_last_row_on_a_page_that_fits(kind, tmp_path, monkeypatch):
     """In a window (scale 1) where the Post-processing page fits, Compare original comes right after
     the last row, not at the sheet's bottom edge. (The YouTube player's Advanced… row is on its main page,
-    so the page with the Preset row fits 1536×864.)"""
+    so the page with the Preset row fits 1536×864, Brightness and colour's row too: its rows are 44 px; every
+    other page's are 48.)"""
     from luxacris.player_ui import MenuRow
     window = make_window(kind, tmp_path, monkeypatch)
     try:
@@ -590,6 +591,11 @@ def test_compare_follows_the_last_row_on_a_page_that_fits(kind, tmp_path, monkey
         compare, above = rows[-1], rows[-2]
         assert compare.property('title') == 'Compare original'
         assert rect(compare).top() - rect(above).bottom() <= menu.px(48), (rect(above), rect(compare))
+        assert {row.height() for row in rows} == {menu.px(44)}
+        for page in ('main', 'levels', 'deband'):
+            menu.main() if page == 'main' else menu.options(page)
+            qapp().processEvents()
+            assert {row.height() for row in menu.page_widgets(MenuRow) if row.property('title')} == {menu.px(48)}, page
         menu.hide()
     finally:
         window.close()

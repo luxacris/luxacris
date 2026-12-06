@@ -223,7 +223,29 @@ With a plane stage chosen:
    the chain makes first: the browser's picture at each pixel of the chain's grid, read as above, plus
    the change. Cropping to the visible part follows scaling.
 5. **Present**: the visible crop uses whole texels when the scaler raster matches the fitted device grid. Other frames use bilinear sampling. This pass
-   applies the levels (brightness, contrast, saturation, range expansion) in Y′CbCr.
+   applies the levels (brightness, contrast, saturation, range expansion) in Y′CbCr. Brightness, Contrast and
+   Saturation are the players' too ([local-player-menus.md](../local-player-menus.md), Post-processing, Brightness
+   and colour; `luxacris.levels`): Y′ = (Y′ − ½) × contrast + ½ + brightness, Cb and Cr times saturation. The
+   players run them as one shader on the picture as shown (after scaling and tone mapping, before Sharpen), HDR
+   video included, in the video's own colours on every output: SDR video in its own primaries and colour matrix,
+   relative to the SDR white; HDR video in BT.2020, relative to 203 nits. Measured 2026-12-06 on the RX 9070 XT
+   (Chrome; the players' shader in our mpv on Vulkan and Direct3D 11; every shot taken twice, repeats differ by 0),
+   on the same frame at 1:1, a later run can fall a little outside. Where the frame's colours lie inside the RGB
+   range, the page and the players on an SDR output give the same picture within 2 codes of 255 (1 at most
+   settings; their unchanged frames differ by 1), each within the rounding of its frame of the definition (the
+   players 2); on a PQ output the players' picture, taken back to BT.709 relative to the SDR white (203 nits), is
+   within 1.5 codes of their SDR output's (Direct3D 11: 2.2, its unchanged frames 1.5 apart) and 2.1 of the page's;
+   saturated colours below 8 codes, where gamma 2.4 is steep, differ up to 5 (Direct3D 11: 8, as much as its
+   unchanged frames there). The browser hands the page its colours already cut off at 0 and 1, while the players
+   keep what lies below black, above white or beyond the most saturated: on a test pattern of saturated colours
+   the two differed there by up to 40 codes (Contrast 60 %). HDR video: on a PQ output within 1.3 10-bit PQ codes
+   of the definition (Direct3D 11: 2.3), tone-mapped to an SDR output within 1 code in 16-bit shots (Direct3D 11:
+   3); an 8-bit shot rounds the frame first, which near black is several codes. Its cost, from mpv's own pass
+   timings while playing: on an SDR output in SDR video's own colours, where it applies directly to the signal,
+   0.035-0.040 ms at 1080p and 0.12 ms at 2160p (the transforming form gives that picture within a quarter of a
+   code at about twice the cost); with the transform 0.075-0.087 ms and 0.28-0.33 ms. Where no other pass already
+   makes libplacebo draw the picture into an intermediate first (Sharpen does), the frame's passes take 0.10-0.15 ms
+   and 0.34-0.39 ms in all with the direct form.
 6. **Output stages** (Sharpen), where the player's run, at OUTPUT: on the picture as shown, after the
    levels and the scaling, at the canvas's size in device pixels. The present pass then draws into
    a 16-bit float picture of that size instead of the canvas, Sharpen reads it and writes a second
@@ -404,7 +426,8 @@ again from scratch after a change of playback rate.
   codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
   the CPU (`_sharpen_model`), Denoise's two levels on noisy planes (through the device the chain opens) and first
   on a video before Restore, a plane stage that changes nothing leaving the picture as shown on an H.264 and a VP9
-  clip, and the guard cases (Clear Key media keys, a second origin without
+  clip, the levels on the page and the players' shader in our mpv against their
+  definition and each other on the same frame, on an SDR output and a PQ one, and the guard cases (Clear Key media keys, a second origin without
   CORS, a PQ-tagged clip, no WebGPU). `scripts/test_impact.py` routes changes to the extension's
   processing, its generators and the player's Restore, Double, Sharpen and Denoise to it.
 - `tests/test_firefox_extension.py` (hidden desktop): a windowed Firefox with a throw-away profile on a

@@ -51,7 +51,12 @@ MAX_TRACKS = 1 << 20        # a Matroska Tracks element larger than this is not 
 MAX_NAL = 64 << 10          # a parameter set larger than this is not parsed
 MAX_ELEMENTS = 4096         # EBML elements in one master element
 HDR_TRANSFERS = {16: 'pq', 18: 'hlg'}         # ITU-T H.273 TransferCharacteristics
+# H.273 ColourPrimaries and MatrixCoefficients by mpv's names for them (video/csputils.c)
+MPV_PRIMARIES = {1: 'bt.709', 4: 'bt.470m', 5: 'bt.601-625', 6: 'bt.601-525', 7: 'bt.601-525', 9: 'bt.2020',
+                 11: 'dci-p3', 12: 'display-p3', 22: 'ebu3213'}
+MPV_MATRICES = {0: 'rgb', 1: 'bt.709', 5: 'bt.601', 6: 'bt.601', 9: 'bt.2020-ncl', 10: 'bt.2020-cl'}
 UNSPECIFIED = {0, 2, 3}                       # reserved / unspecified
+MATRIX_UNSPECIFIED = {2, 3}                   # MatrixCoefficients' (0 is RGB there)
 # Codecs that cannot carry HDR in practice: their kind is SDR without a colour description.
 SDR_CODECS = {'mpeg1video', 'mpeg2video', 'vc1', 'wmv3', 'mpeg4', 'h263', 'mjpeg', 'theora', 'vp8', 'msmpeg4v3'}
 # Codecs whose Dolby Vision RPU FFmpeg's decoder maps (hevc: RPU NAL units; av1: ITU-T T.35 metadata).
@@ -96,6 +101,7 @@ class Colour:
     source: str = ''                   # 'bitstream', 'container' or '' (unspecified: mpv guesses SDR)
     dolby_vision: DolbyVision | None = None
     known: bool = True                 # the codec's colour description was read (else only the container's)
+    matrix: int | None = None          # H.273 MatrixCoefficients of the same description (None: unspecified)
 
     @property
     def kind(self):
@@ -208,7 +214,7 @@ def rbsp(nal):
 
 
 def _vui_colour(r):
-    """(primaries, transfer) from the VUI's start (HEVC and H.264 share it), None when absent."""
+    """(primaries, transfer, matrix) from the VUI's start (HEVC and H.264 share it), None when absent."""
     if r.u(1):                     # aspect_ratio_info_present_flag
         if r.u(8) == 255:
             r.skip(32)
@@ -219,14 +225,13 @@ def _vui_colour(r):
     r.skip(4)                      # video_format, video_full_range_flag
     if not r.u(1):                 # colour_description_present_flag
         return None
-    primaries, transfer = r.u(8), r.u(8)
-    return primaries, transfer
+    return r.u(8), r.u(8), r.u(8)
 
 
 # -------------------------------------------------------------------------------- HEVC / H.264
 
 def hevc_sps_colour(nal):
-    """(primaries, transfer) of an HEVC SPS NAL unit (with its 2-byte header), or None."""
+    """(primaries, transfer, matrix) of an HEVC SPS NAL unit (with its 2-byte header), or None."""
     r = Bits(rbsp(nal[2:]))
     r.skip(4)
     max_sub_layers = r.u(3)
@@ -305,7 +310,7 @@ HIGH_PROFILES = {100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135}
 
 
 def avc_sps_colour(nal):
-    """(primaries, transfer) of an H.264 SPS NAL unit (with its 1-byte header), or None."""
+    """(primaries, transfer, matrix) of an H.264 SPS NAL unit (with its 1-byte header), or None."""
     r = Bits(rbsp(nal[1:]))
     profile = r.u(8)
     r.skip(16)
@@ -420,7 +425,7 @@ def _leb128(data, pos):
 
 
 def av1_sequence_colour(header):
-    """(primaries, transfer) of an AV1 sequence header OBU payload, None when not described."""
+    """(primaries, transfer, matrix) of an AV1 sequence header OBU payload, None when not described."""
     if len(header) > MAX_NAL:
         raise ValueError('sequence header too large')
     r = Bits(header)
@@ -471,7 +476,7 @@ def av1_sequence_colour(header):
         r.skip(1)                  # mono_chrome
     if not r.u(1):                 # color_description_present_flag
         return None
-    return r.u(8), r.u(8)
+    return r.u(8), r.u(8), r.u(8)
 
 
 def _av1_obus(data):
@@ -511,7 +516,8 @@ def _colour(codec, read, bitstream, container, dolby_vision):
     for source, colour in (('bitstream', bitstream), ('container', container)):
         if colour is not None and colour[1] not in UNSPECIFIED:
             primaries = colour[0] if colour[0] not in UNSPECIFIED else None
-            return Colour(codec, colour[1], primaries, source, dolby_vision, True)
+            matrix = colour[2] if colour[2] not in MATRIX_UNSPECIFIED else None
+            return Colour(codec, colour[1], primaries, source, dolby_vision, True, matrix)
     return Colour(codec, None, None, '', dolby_vision, bool(read))
 
 
@@ -527,7 +533,7 @@ TRACK_ENTRY, TRACK_TYPE, FLAG_DEFAULT, FLAG_ENABLED, CODEC_ID, CODEC_PRIVATE, VI
 TRACK_NUMBER, SIMPLE_BLOCK, BLOCK_GROUP, BLOCK = 0xD7, 0xA3, 0xA0, 0xA1
 RPU_NAL = 62                     # HEVC nal_unit_type of a Dolby Vision RPU (UNSPEC62)
 AUD_NAL = 35                     # HEVC access unit delimiter
-COLOUR, COLOUR_TRANSFER, COLOUR_PRIMARIES = 0x55B0, 0x55BA, 0x55BB
+COLOUR, COLOUR_TRANSFER, COLOUR_PRIMARIES, COLOUR_MATRIX = 0x55B0, 0x55BA, 0x55BB, 0x55B1
 ADDITION_MAPPING, ADDITION_TYPE, ADDITION_DATA = 0x41E4, 0x41E7, 0x41ED
 DOVI_TYPES = {b'dvcC', b'dvvC', b'dvwC'}
 
@@ -803,7 +809,8 @@ def _mkv_tracks(data):
                 if video_eid == COLOUR:
                     colour = dict(_ebml(video))
                     if COLOUR_TRANSFER in colour:
-                        container = (_uint(colour.get(COLOUR_PRIMARIES, b'\x02')), _uint(colour[COLOUR_TRANSFER]))
+                        container = (_uint(colour.get(COLOUR_PRIMARIES, b'\x02')), _uint(colour[COLOUR_TRANSFER]),
+                                     _uint(colour.get(COLOUR_MATRIX, b'\x02')))
     dolby_vision = None
     for eid, payload in fields:
         if eid == ADDITION_MAPPING:
@@ -815,7 +822,7 @@ def _mkv_tracks(data):
 
 
 def _codec_config(codec, private):
-    """(read, (primaries, transfer) or None) from a codec configuration record. VP9 has no
+    """(read, (primaries, transfer, matrix) or None) from a codec configuration record. VP9 has no
     colour description of its own (the container's is the only one): read by definition."""
     if codec == 'vp9':
         return True, None
@@ -913,7 +920,7 @@ def _mp4_sample_entry(f, stsd, stbl=None):
     container = None
     if codec == 'vp9' and len(configs.get(b'vpcC', b'')) >= 12 and configs[b'vpcC'][0] == 1:
         vpcc = configs[b'vpcC']
-        container = (vpcc[7], vpcc[8])        # FullBox header, profile, level, depth/chroma/range, then these
+        container = (vpcc[7], vpcc[8], vpcc[9])     # FullBox header, profile, level, depth/chroma/range, then these
     private = configs.get({'hevc': b'hvcC', 'h264': b'avcC', 'av1': b'av1C'}.get(codec, b''), b'')
     read, bitstream = _codec_config(codec, private)
     if dolby_vision is not None and codec == 'hevc' and len(private) > 21 and stbl is not None:

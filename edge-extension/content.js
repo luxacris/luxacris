@@ -778,7 +778,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const operation=revision, change=++controlRevision;
     // An HDR output change and a forwarded key ('display', 'key') have no optimistic view: the
     // reply says what they did.
-    const optimistic=!['display','key','preset','page','signin'].includes(type);
+    const optimistic=!['display','key','preset','page','signin','preview'].includes(type);
     const property=({pause:'paused',seek:'position',mute:'muted'})[type] || type;
     const previous=state[property];
     // The clock continues from where it shows now (LuxAcris.livePosition), not from the last status.

@@ -452,6 +452,28 @@ def test_a_remembered_value_this_build_cannot_read_is_named_as_stored(tmp_path, 
         window.close()
 
 
+def test_a_level_changed_during_a_video_is_its_own(tmp_path, monkeypatch, media):
+    folder, files = media
+    one, two = files['Ep 1.mkv'], files['Ep 2.mkv']
+    window, fake, film = film_window(tmp_path, monkeypatch)
+    try:
+        load(window, fake, one)
+        window.set_picture({'brightness': 5, 'contrast': 125, 'saturation': 65})
+        assert film.own() == {'post': {'brightness': 5, 'contrast': 125, 'saturation': 65}}
+        assert film.describe(film.own()) == ('Brightness: +5 (default 0); Contrast: 125 % (default 100 %); '
+                                             'Saturation: 65 % (default 100 %)')
+        load(window, fake, two)
+        assert (window.brightness.value(), window.contrast.value(), window.saturation.value()) == (0, 100, 100)
+        load(window, fake, one)
+        assert (window.brightness.value(), window.contrast.value(), window.saturation.value()) == (5, 125, 65)
+        # an output the levels have no form for: the video's choices say why, as the rows do
+        window._event({'event': 'property-change', 'name': 'video-target-params',
+                       'data': {'gamma': 'hlg', 'primaries': 'bt.2020'}})
+        assert film.describe(film.own()).startswith('Brightness: +5 · not on an HLG output (default 0); ')
+    finally:
+        window.close()
+
+
 def test_a_videos_choices_are_named_by_their_labels(tmp_path, monkeypatch, media):
     """The page, the OSD and the Playback log name a choice as its row does, never by its stored value."""
     folder, files = media

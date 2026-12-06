@@ -327,6 +327,18 @@ def denoise_mode(label, temporal=False):
 RESTORERS = {"Auto": "auto", "Restore · compressed video": "compressed",
              "Restore · detail-preserving": "detail"}
 DEFAULT_RESTORER = "Auto"
+# Brightness, Contrast and Saturation (luxacris.levels, their definition and shader): set_picture key ->
+# (lowest, highest, the sliders' step, neutral); whole numbers, as this extension's menu on other sites has them.
+LEVELS = {"brightness": (-20, 20, 1, 0), "contrast": (50, 150, 5, 100), "saturation": (0, 200, 5, 100)}
+
+
+def level_text(key, value):
+    """A level as its row says it: Brightness '0', '+5', '−5'; Contrast and Saturation '100 %'."""
+    if key == "brightness":
+        return f"{value:+d}".replace("-", "\u2212") if value else "0"
+    return f"{value} %"
+
+
 # The text choices as they are saved (QSettings, the presets' data), by set_picture key: each label
 # by its key (the right-hand side of its table), so a label's wording can change without resetting
 # a saved choice. Everything else (switches, numbers) is saved as it is.
@@ -625,6 +637,8 @@ def _executable(name: str) -> str | None:
 #   downscale  Downscale: the picture to the output size wherever it is made smaller
 #   custom_scaled  Your shaders placed After scaling (POSTKERNEL, SCALED): the picture at the
 #              output size
+#   levels     Brightness, Contrast and Saturation (luxacris.levels), CONVERTED: the displayed picture, before
+#              Motion (OUTPUT) and Sharpen
 #   motion     Motion: the displayed picture at the output size, before Dither (and before Sharpen at OUTPUT)
 #   sharpen    Sharpen, OUTPUT: the displayed signal after every scaler (measured:
 #              fewer halos, less shimmer and noise gain than before scaling); at CONVERTED,
@@ -635,7 +649,7 @@ def _executable(name: str) -> str | None:
 #   room       Room (luxacris.room), OUTPUT: the finished picture for the room it is watched in, before Dither
 #   dither     Dither (error diffusion), OUTPUT, always last
 PIPELINE = ("denoise", "restore", "deband", "custom", "chroma", "double", "custom_double", "upscale", "downscale",
-            "custom_scaled", "motion", "sharpen", "custom_output", "room", "dither")
+            "custom_scaled", "levels", "motion", "sharpen", "custom_output", "room", "dither")
 
 
 class ShaderChain(list):
@@ -774,6 +788,14 @@ def with_denoiser(props: dict, shader) -> dict:
     if not shader:
         return props
     return with_stage(props, "denoise", shader)
+
+
+def with_levels(props: dict, shader) -> dict:
+    """Add Brightness, Contrast and Saturation (luxacris.levels) at the "levels" place of PIPELINE: on the
+    displayed picture (CONVERTED), before Sharpen. None adds nothing."""
+    if not shader:
+        return props
+    return with_stage(props, "levels", shader)
 
 
 def with_sharpener(props: dict, shader) -> dict:

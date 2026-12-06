@@ -1263,7 +1263,8 @@ def test_the_display_returns_when_motion_is_off_whatever_the_reason(tmp_path, mo
             monkeypatch.setattr(motion, 'shader_file', refuse)
             window._shader_files.clear()
         else:
-            window.sharpen_trc = None                 # a linear-light output
+            window.display.target_seen({'gamma': 'linear'})
+            window.display.target = window.display.signal_report[0]  # a linear-light output
         window.apply_picture()
         assert not window.motion_running and window.motion_status.startswith('Off · ')
         assert tv.calls[-1] == ('restore', r'\\.\DISPLAY1') and refresh.switched is None
@@ -3099,7 +3100,8 @@ def test_where_remove_judder_cannot_run_the_auto_row_says_why(tmp_path, monkeypa
         auto_playing(window, fake, files['Ep 1.mkv'], 23.976)
         motion_running_at(window, 60.0)
         assert motion_row(window) == ('Auto · Remove judder', True) and window.motion_running
-        window.sharpen_trc = None                 # a linear-light output
+        window.display.target_seen({'gamma': 'linear'})
+        window.display.target = window.display.signal_report[0]  # a linear-light output
         window.apply_picture()
         value, checked = motion_row(window)
         assert not window.motion_running and window.motion_auto and window._motion_level() == 'even'
@@ -3220,7 +3222,8 @@ def test_the_motion_page_says_what_runs_and_autos_answer_beside_it(tmp_path, mon
             window.speed.setValue(1.25)
             QTest.qWait(1)
         else:
-            window.sharpen_trc = None
+            window.display.target_seen({'gamma': 'linear'})
+            window.display.target = window.display.signal_report[0]
             window.apply_picture()
         assert not window.motion_running and window.motion_auto and refresh.default.level == 'even'
         lines = motion_lines(window)
