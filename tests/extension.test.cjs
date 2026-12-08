@@ -229,17 +229,18 @@ test('playback changes and following opens belong to the tab and open that reque
   assert.equal(b.messages.at(-1).follow,c);
 });
 
-test('the page says whether YouTube plays a video next, for the playback it owns',async()=>{
+test('the page\'s statuses say what YouTube does next, for the playback the tab owns',async()=>{
   const b=background(),a='a'.repeat(32),video='aqz-KE-bpKQ';
   b.setResponse({ok:true,loaded:true,video,playId:a});await b.send({type:'connect',url:URL_A});
   assert.equal(b.messages.at(-1).upNext,true,'its open says that the page tells it');
-  await b.send({type:'upNext',value:true,video,playId:a});
-  const {action,value}=b.messages.at(-1);
-  assert.deepEqual([action,b.messages.at(-1).video,value],['upNext',video,true]);
-  const sent=b.messages.length;
-  for(const message of [{value:false,video,playId:'c'.repeat(32)},{value:'yes',video,playId:a},{value:false,video:'Ab3_dE5-gH7',playId:a}])
-    assert.equal((await b.send({type:'upNext',...message})).ok,false);
-  assert.equal(b.messages.length,sent);
+  for(const value of [null,true,false]) {
+    await b.send({type:'status',upNext:value});
+    assert.deepEqual({...b.messages.at(-1).upNext},{playId:a,value});
+  }
+  for(const message of [{upNext:'yes'},{}]) {
+    await b.send({type:'status',...message});
+    assert.equal('upNext' in b.messages.at(-1),false);
+  }
 });
 
 test('return to browser pauses native playback and clears ownership',async()=>{
@@ -654,20 +655,37 @@ test('the page waits for a loaded matching video with its own end',async t=>{
   assert.equal(p.video.currentTime,p.plays[0][0]);
 });
 
-test('the page tells the player whether YouTube plays a video after the one it finished',async t=>{
-  const ended=p=>{p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));};
+test('each status tells the player what YouTube does after the video the player finished, once YouTube settled it',async t=>{
+  // YouTube's own orders (its page, signed out): Autoplay's countdown comes with its end screen; a playlist shows its
+  // end screen alone and moves to its next video some 15 ms later (here a status lands between); with nothing next the
+  // end screen stays. A status meanwhile says null (not known yet).
+  const classes=(...names)=>p=>p.player.classList.add(...names);
+  const navigate=url=>p=>{p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));p.w.history.pushState({},'',url);
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));};
+  const prompt=p=>{const dialog=p.w.document.createElement('div');dialog.setAttribute('aria-modal','true');
+    dialog.getClientRects=()=>[{}];p.player.append(dialog);};
+  const wait=()=>{};
   for(const [name,steps,told] of [
-    ['its countdown',[p=>p.player.classList.add('ended-mode','countdown-running')],[true]],
-    ['its countdown cancelled',[p=>p.player.classList.add('ended-mode','countdown-running'),
-      p=>p.player.classList.remove('countdown-running')],[true,false]],
-    ['nothing next',[ended],[false]],
+    ['Autoplay\'s countdown',[classes('ended-mode','countdown-running')],[true]],
+    ['a playlist\'s next video',[classes('ended-mode'),navigate(URL_B+'&list=PL1&index=2')],[null,true]],
+    ['nothing next, said with each status',[classes('ended-mode'),wait,wait],[null,false,false]],
+    ['the countdown cancelled',[classes('ended-mode','countdown-running'),p=>p.player.classList.remove('countdown-running'),
+      wait],[true,null,false]],
+    ['YouTube\'s home page during the countdown',[classes('ended-mode','countdown-running'),
+      navigate('https://www.youtube.com/')],[true,false]],
+    ['a prompt waiting for the viewer',[prompt],[false]],
+    ['YouTube\'s end held back (its tab out of view)',[p=>{p.video.pause();p.video.dispatchEvent(new p.w.Event('pause'));}],
+      [false]],
+    ['YouTube\'s error',[p=>{const error=p.w.document.createElement('div');error.className='ytp-error-content-wrap';
+      error.getClientRects=()=>[{}];p.player.append(error);}],[false]],
+    ['an ad replacing the countdown, then the countdown again',[classes('ended-mode','countdown-running'),
+      p=>{p.player.classList.remove('countdown-running');p.player.classList.add('ad-showing');},wait,
+      p=>{p.player.classList.remove('ad-showing');p.player.classList.add('countdown-running');}],[true,null,null,true]],
   ]) await t.test(name,async t=>{
     const p=await endSession(t);
     await p.poll({ended:true});
-    assert.deepEqual(p.calls.filter(m=>m.type==='upNext'),[],'YouTube decides only after the end');
     for(const step of steps) {step(p);await p.poll({});}
-    assert.deepEqual(p.calls.filter(m=>m.type==='upNext').map(m=>[m.value,m.video,m.playId]),
-      told.map(value=>[value,p.host.video,p.host.playId]));
+    assert.deepEqual(p.calls.filter(m=>m.type==='status' && 'upNext' in m).map(m=>m.upNext),told);
   });
 });
 

@@ -65,7 +65,17 @@ def validate(message):
         raise ValueError("Expected a message object.")
     action = message.get("action")
     if action == "status":
-        return {"action": action, **revisions(message)}
+        held = {"action": action, **revisions(message)}
+        # What YouTube does after the video the player finished, as the page sees it (BrowserBridge.youtube_follows):
+        # for one playback, true (a video next), false (nothing) or null (not known yet).
+        if 'upNext' in message:
+            said = message['upNext']
+            if (not isinstance(said, dict) or not isinstance(said.get('playId'), str)
+                    or not re.fullmatch(r'[0-9a-f]{32}', said['playId'])
+                    or not (said.get('value') is None or type(said.get('value')) is bool)):
+                raise ValueError('Expected what YouTube plays next.')
+            held['upNext'] = {'playId': said['playId'], 'value': said['value']}
+        return held
     if action == "log":
         return {"action": action}      # the page's Show log: the Playback log, whatever plays now
     if action in ('watch', 'transport') or action == 'open' and 'follow' in message:
@@ -102,7 +112,7 @@ def validate(message):
         # neither: the player keeps its own.
         if 'follow' in message:
             opened['follow'] = token
-        # A page that says whether YouTube plays a video after the one the player finished (the action upNext).
+        # A page that says, with its statuses, whether YouTube plays a video after the one the player finished.
         if message.get('upNext') is True:
             opened['upNext'] = True
         # The page this extension's menu shows (none yet): it takes the player's pages one at a time (revisions).
@@ -125,7 +135,7 @@ def validate(message):
     if action not in ("pause", "seek", "speed", "picture", "preview", "quality", "signin", "subtitle", "audio", "volume",
                       "mute", "compare",
                       "fullscreen", "release", "mode", "overlay", "subtitleDelay", "info", "display", "key", "preset",
-                      "page", "followNote", "upNext", "transport"):
+                      "page", "followNote", "transport"):
         raise ValueError("Unsupported browser action.")
     video = message.get("video", "")
     if not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
@@ -141,10 +151,6 @@ def validate(message):
     if action == 'followNote':
         if value not in ('ad', 'unavailable', 'blocked', 'prompt'):
             raise ValueError('Unknown playback message.')
-        return {'action': action, 'video': video, 'value': value}
-    if action == 'upNext':      # whether YouTube plays a video after the finished one (BrowserBridge.youtube_follows)
-        if not isinstance(value, bool):
-            raise ValueError('Expected true or false.')
         return {'action': action, 'video': video, 'value': value}
     if action == 'overlay':
         value = validate_frame(value)

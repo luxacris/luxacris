@@ -339,9 +339,8 @@ class DisplayMixin:
         """The display's state on a new window (PlayerWindow.__init__): the output target (target_params),
         DisplayIntegration (both players' output modes, tone mapping and SDR video choices, the HDR output's
         status and the I overlay's Input, tone, gamut and Output lines), and the WM_DISPLAYCHANGE filter with
-        its settle timer, and the Warning about Windows HDR kept for the own window (PlayerWindow.warn)."""
+        its settle timer."""
         self.target_params = None   # mpv's video-target-params: the output target
-        self._warning = None        # (text, seen) until the YouTube window shows it outside the page
         self.display = DisplayIntegration(self)
         self._display_timer = QTimer(self)
         self._display_timer.setSingleShot(True)

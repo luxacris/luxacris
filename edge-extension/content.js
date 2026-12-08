@@ -410,22 +410,25 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(state?.mode==='detached' && state.playId)
       send({type:'followNote',value:reason,video:state.video,playId:state.playId});
   }
-  // The end the desktop player reached: YouTube sees its end (followEnd), then the player hears what follows (tellNext).
-  function followPage(event) {followEnd(event);tellNext();}
-  // Whether YouTube plays a video after the one the desktop player finished, told to the player once YouTube shows it
-  // (the player's Up next, which keeps Windows HDR on for that video): its countdown runs, or it moved to its next
-  // video; it stops once it shows its end without a countdown (Autoplay off, the countdown cancelled) or waits for the
-  // viewer.
-  function tellNext() {
+  // What YouTube does after the video the desktop player finished, sent with each status while the page plays that end
+  // (the player's Up next, which keeps Windows HDR on for the video YouTube plays next): true once YouTube committed to
+  // another video (its countdown runs, or it moved to another video's page, which the page hands over); false once it
+  // settled on nothing (a page waiting for the viewer, a move to a page with no video, its end screen with no countdown
+  // still there at the next status: a playlist moves on a moment after showing it); null until then (an ad). No status
+  // goes while YouTube moves (tick).
+  function nextHeld() {
     const end=pageEnd;
-    if(!end || !active || switching || !state?.playId) return;
-    const next=nextPage() || !!document.querySelector('#movie_player.countdown-running') ? true
-      : end.phase==='delivered' || ['blocked','prompt','unavailable'].includes(noteOwner) ? false : null;
-    if(next===null || next===end.told) return;
-    end.told=next;
-    send({type:'upNext',value:next,video:state.video,playId:state.playId});
+    if(!end || !state?.playId) return {};
+    const seen=otherTimeline() ? null
+      : pageWaits() || ['blocked','unavailable'].includes(noteOwner) ? false
+      : nextPage() ? !!LuxAcris.videoId(location.href)
+      : document.querySelector('#movie_player.countdown-running') ? true
+      : end.phase==='delivered' || document.querySelector('#movie_player.ended-mode') ? 'end' : null;
+    const settled=end.seen==='end';
+    end.seen=seen;
+    return {upNext: seen==='end' ? (settled ? false : null) : seen};
   }
-  function followEnd(event) {
+  function followPage(event) {
     const end=pageEnd;
     if(!end || !active || switching) return;
     const video=videos()[0], tail=end.tail;
@@ -743,7 +746,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     // reply omits it and the cached copy is kept.
     const known=Number.isInteger(state?.metaRevision) ? state.metaRevision : undefined;
     const sent=Date.now();
-    const response = withMenu(withMeta(await send({type: "status", ...revisionsHeld()}), known));
+    const response = withMenu(withMeta(await send({type: "status", ...revisionsHeld(), ...nextHeld()}), known));
     // The player read its position about halfway through the round trip.
     if(response) response.receivedAt=(sent+Date.now())/2;
     if(operation!==revision || suspended) return;

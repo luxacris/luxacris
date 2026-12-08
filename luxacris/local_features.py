@@ -326,6 +326,9 @@ class Feature:
     def screen_changed(self):
         """The window moved to another monitor, or the page's surface was first placed over the page."""
 
+    def window_shown(self):
+        """The window shows where the viewer sees its messages (PlayerWindow.can_warn)."""
+
     def display_noticed(self):
         """Windows reported a display change (each WM_DISPLAYCHANGE, PlayerWindow.display_message), before the
         change settles (display_settled)."""

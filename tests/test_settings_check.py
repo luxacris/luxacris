@@ -385,6 +385,9 @@ def test_a_shared_key_that_joined_later_is_taken_once_with_the_saved_choice(tmp_
     local = settings_check.open_store(app_ids.LOCAL_SCOPE)
     local.setValue(local_hdr.SETTING, 'off')
     local.sync()
+    browser = settings_check.open_store(app_ids.BROWSER_SCOPE)      # a probe's seed: the local player's comes first
+    browser.setValue(local_hdr.SETTING, 'on')
+    browser.sync()
     if made:
         shared = settings_check.open_store(app_ids.PICTURE_SCOPE)
         shared.setValue('imported', True)

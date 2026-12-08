@@ -245,7 +245,7 @@ async function handle(message, sender) {
       history:sender.tab.incognito===false ? (message.pageStart ? 'page' : 'auto') : 'off',
       // No page of the player's menu shown yet: the player gives this extension its pages one at a time.
       page:null,
-      // The page says whether YouTube plays a video after the one the player finished (upNext).
+      // The page says, with its statuses, whether YouTube plays a video after the one the player finished (upNext).
       upNext:true,
       // The audio track the page's player played, with the page's own video.
       ...(message.follow ? {follow:message.follow} : {}), ...(message.audio ? {audio:message.audio} : {}), ...sound},wanted);
@@ -281,10 +281,6 @@ async function handle(message, sender) {
     if(message.playId!==stored.playId || message.video!==ownerVideo) return {ok:false};
     return native({action:'followNote',video:ownerVideo,value:message.value});
   }
-  if(message.type==='upNext') {
-    if(message.playId!==stored.playId || message.video!==ownerVideo || typeof message.value!=='boolean') return {ok:false};
-    return native({action:'upNext',video:ownerVideo,value:message.value});
-  }
   if(message.type==='overlay') {
     let value={visible:false};
     try {
@@ -305,7 +301,10 @@ async function handle(message, sender) {
     return state;
   }
   if (message.type === "status") {
-    const request={action: "status", ...(stored.playId ? {watchPlay:stored.playId} : {}), ...revisions(message)};
+    const request={action: "status", ...(stored.playId ? {watchPlay:stored.playId} : {}), ...revisions(message),
+      // What YouTube does after the finished video, as the page sees it, for the playback this tab owns.
+      ...(stored.playId && (message.upNext===null || typeof message.upNext==='boolean')
+        ? {upNext:{playId:stored.playId,value:message.upNext}} : {})};
     const state = await native(request);
     if(state.ok && state.error && state.video===(ownerVideo || LuxAcris.videoId(pageUrl(sender))))
       await native({action:'release',video:state.video});

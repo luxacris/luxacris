@@ -1027,21 +1027,16 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         overlay = getattr(self, 'attached_overlay', None)
         return overlay is None or overlay.mode != 'attached' or overlay.placed
 
-    def warn(self, text, seen):
-        """A Warning the viewer must see though nothing plays (local_hdr: Windows HDR may have been left on): on the
-        message banner, which the viewer sees in the player's own window; seen() once it shows there, at once or
-        when the window next shows outside the page. Until then nothing counts as said (local_hdr keeps its markers
-        for the next start)."""
-        self._warning = (text, seen)
-        self._show_warning()
-
-    def _show_warning(self):
+    def can_warn(self):
+        """Whether the viewer sees the window's messages now: its own window shown, not the page's surface (whose
+        banners are hidden: the page's note speaks there)."""
         overlay = getattr(self, 'attached_overlay', None)
-        if self._warning is None or not self.isVisible() or overlay is not None and overlay.mode == 'attached':
-            return
-        (text, seen), self._warning = self._warning, None
+        return self.isVisible() and (overlay is None or overlay.mode != 'attached')
+
+    def warn(self, text):
+        """A Warning the viewer must see though nothing plays (local_hdr: Windows HDR may have been left on), where
+        can_warn says the viewer sees it: the message banner."""
         self.message_banner.show_message(text, 'warning')
-        seen()
 
     def apply_picture(self, *args):
         result = super().apply_picture(*args)
@@ -1083,7 +1078,9 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         super().showEvent(event)
         self._refresh_window_state()
         self._tier_rendering_again()
-        self._show_warning()                # a Warning kept for the own window (warn)
+        if self.can_warn():
+            for feature in self.features:
+                feature.window_shown()
         handle = self.windowHandle()
         if handle is not None and not getattr(self, "_screen_hooked", False):
             self._screen_hooked = True

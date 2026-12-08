@@ -124,8 +124,8 @@ class BrowserBridge(QObject):
         self.server.newConnection.connect(self._accept)
         self.clients = {}
         self.play_id = self.page_video = self.watcher = self.last_end = None
-        # Whether YouTube plays a video after the finished one, as the page said (None: not yet), and whether this
-        # playback's page says it (its open's upNext): youtube_follows
+        # Whether YouTube plays a video after the finished one, as the page's statuses say (None: not known yet), and
+        # whether this playback's page says it (its open's upNext): youtube_follows
         self.up_next = None
         self.tells_next = False
         self.transport = None
@@ -714,13 +714,11 @@ class BrowserBridge(QObject):
             self.track_buttons = message['value']
             self._sync_transport()
             return {'ok': True}
-        elif action == 'upNext':
-            if message['video'] != self.page_video or self.page_video != self._source_video():
-                raise ValueError('This playback is no longer connected.')
-            if message['value'] != self.up_next:
-                self.up_next = message['value']
+        elif action == 'status':
+            said = message.get('upNext')
+            if said is not None and said['playId'] == self.play_id and said['value'] != self.up_next:
+                self.up_next = said['value']
                 self.window.up_next_changed()
-            return {'ok': True}
         elif action == 'followNote':
             if message['video'] != self.page_video or self.page_video != self._source_video():
                 raise ValueError('This playback is no longer connected.')

@@ -225,6 +225,7 @@ class LocalPlayerWindow(PlayerWindow):
         self._announce_chapter = False
         self._local_closed = False
         self.up_next_target = None
+        self.up_next_finding = None     # the file whose next one the open worker is finding (up_next_active)
         self.up_next_left = 0
         self.up_next_timer = QTimer(self)
         self.up_next_timer.timeout.connect(self._up_next_tick)
@@ -986,11 +987,12 @@ class LocalPlayerWindow(PlayerWindow):
                 self.home.message.hide()     # show_text('') clears a message, here as on the OSD
         super().show_text(text, ms)
 
-    def warn(self, text, seen):
-        """A Warning the viewer must see (PlayerWindow.warn): on the home page or the video (show_text), which
-        are always on screen, so it counts as seen at once."""
+    def can_warn(self):
+        """The home page or the video says a message (show_text) from the window's start on."""
+        return True
+
+    def warn(self, text):
         QTimer.singleShot(0, self, lambda: self.show_text(text, 8000))
-        seen()
 
     def log_heading(self, source):
         if self.local_path:
@@ -1955,15 +1957,24 @@ class LocalPlayerWindow(PlayerWindow):
 
     # ------------------------------------------------------------ up next
     def _start_up_next(self):
-        if self.up_next_target or not self.autoplay_next or local_queue.scanning(self):
-            return
+        if self.up_next_target or not self.autoplay_next or local_queue.scanning(self) or self.open_on_its_way():
+            return                  # (an open on its way goes on: Up next gives way to it, _up_next_found)
         if not self.local_path and not self.stream_url:
             return
         if self.local_path:         # the queue, folder, then the next season: found off the GUI thread
             path = self.local_path
-            self._find_neighbors(lambda found: self._up_next_found(path, found.get(1)))
+            self.up_next_finding = path
+            self._find_neighbors(lambda found: self._up_next_answered(path, found.get(1)))
             return
         self._up_next_found(None, self._neighbor(1))     # a page's playlist
+
+    def _up_next_answered(self, path, target):
+        """The open worker's answer for `path` (its next file, or None): Up next starts, and the features read what
+        plays next again (up_next_changed: the Windows HDR switch kept it while it was being found)."""
+        if self.up_next_finding == path:
+            self.up_next_finding = None
+        self._up_next_found(path, target)
+        self.up_next_changed()
 
     def _up_next_found(self, path, target):
         if path is not None and (self.local_path != path or self.up_next_target or not self.autoplay_next):
@@ -1993,7 +2004,8 @@ class LocalPlayerWindow(PlayerWindow):
         self.up_next_left -= 1
 
     def up_next_active(self):
-        return self.up_next_target is not None
+        """Up next counts down, or the next file is still being found for it."""
+        return self.up_next_target is not None or self.up_next_finding is not None
 
     def undo_offered(self):
         """Undo remove has something to put back: the Playlist page offers its last Remove, or the
@@ -2026,6 +2038,7 @@ class LocalPlayerWindow(PlayerWindow):
         # A check of the output left due at the end (a seek back cancels Up next after end_reached ran)
         # runs once nothing waits there any more.
         self.display.resume_check()
+        self.up_next_changed()          # nothing plays next: the Windows HDR switch reads the end again
         if not quiet:
             self.show_text("Autoplay cancelled")
         return True

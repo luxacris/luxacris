@@ -264,6 +264,28 @@ def test_the_end_with_up_next_keeps_it_and_seeking_back_turns_it_on_again(tmp_pa
         window.close()
 
 
+@pytest.mark.parametrize('path, next_found', [('Ep 1.mkv', True), ('Ep 10.mkv', False)],
+                         ids=['a next file', 'the last file'])
+def test_up_next_found_on_the_open_worker_keeps_windows_hdr(tmp_path, monkeypatch, media, hdr, path, next_found):
+    """As the player runs, Up next's file is found off the GUI thread (OPEN_WORKER): at the end it counts as next while
+    it is found; found, HDR stays for its countdown and a cancelled countdown turns HDR off; none found, HDR goes off."""
+    from luxacris.app import PlayerWindow
+    folder, files = media
+    window, fake, feature = playing(tmp_path, monkeypatch, files, path=path)
+    try:
+        monkeypatch.setattr(PlayerWindow, 'OPEN_WORKER', True)
+        change(window, 'eof-reached', True)
+        assert window.up_next_finding is not None and on_off(hdr) == [True]
+        assert wait_for(lambda: window.up_next_finding is None)
+        assert (window.up_next_target is not None) is next_found
+        assert on_off(hdr) == ([True] if next_found else [True, False])
+        if next_found:
+            window._cancel_up_next()
+            assert on_off(hdr) == [True, False]
+    finally:
+        window.close()
+
+
 def test_a_video_that_opens_keeps_windows_hdr_until_its_own_frames_decide(tmp_path, monkeypatch, media, hdr):
     """While the next file opens (the playlist's, Up next's) nothing changes, though its start forgets the output
     target mpv reported: its own frames decide; and a file opened after HDR went off never switches on the picture of
@@ -1593,17 +1615,19 @@ def test_the_youtube_player_turns_windows_hdr_on_in_its_window_and_in_the_page(y
     assert not window.settings.contains(local_hdr.SETTING)
 
 
-@pytest.mark.parametrize('page, next_video, calls', [
-    ('follows', HDR, [True]), ('follows', SDR, [True, False]), ('stops', None, None), ('cancelled', None, None),
-    ('gone', None, None), ('browser', None, None), ('older page', None, None)],
+@pytest.mark.parametrize('page, said, next_video, calls', [
+    ('follows', [None, True], HDR, [True]), ('follows', [None, True], SDR, [True, False]),
+    ('stops', [None, False], None, None), ('cancelled', [True, False], None, None), ('gone', [None], None, None),
+    ('browser', [None], None, None), ('older page', [], None, None)],
     ids=['an HDR video next', 'an SDR video next', 'YouTube stops', 'its countdown cancelled', 'the page gone',
          'the browser closed', 'a page that does not say'])
-def test_the_video_youtube_plays_next_keeps_windows_hdr_for_its_own_frames(youtube_hdr, hdr, page, next_video, calls):
-    """The YouTube player's Up next is the video YouTube plays next, as the page says once YouTube shows it (its
-    countdown, its playlist's next video): from the end until then HDR stays, and the next video's own frames
-    decide, never the finished one's. With nothing next (the page says YouTube stops, its countdown cancelled, the
-    page's connection or the browser gone, a page that does not say it) the end turns it off; seeking back turns it
-    on again, and the next end waits for the page again."""
+def test_the_video_youtube_plays_next_keeps_windows_hdr_for_its_own_frames(youtube_hdr, hdr, page, said, next_video,
+                                                                          calls):
+    """The YouTube player's Up next is the video YouTube plays next, as the page's statuses say once YouTube settled it
+    (its countdown, its move to the next video): from the end until then (not known yet) HDR stays, and the next
+    video's own frames decide, never the finished one's. With nothing next (YouTube stops, its countdown cancelled,
+    the page's connection or the browser gone, a page that does not say it) the end turns it off; an answer about
+    another playback changes nothing; seeking back turns it on again, and the next end waits for the page again."""
     from test_browser import FakeClient
     window, fake, play = youtube_hdr
     bridge = window.browser_bridge
@@ -1624,19 +1648,19 @@ def test_the_video_youtube_plays_next_keeps_windows_hdr_for_its_own_frames(youtu
     window.page_stream, window.duration, window.position = 'recorded', 60.0, 60.0
     mpv('eof-reached', True)
     assert on_off(hdr) == ([True, False] if page == 'older page' else [True])    # until the page says
-    if page in ('follows', 'cancelled'):
-        bridge.handle(dict(VIDEO, action='upNext', value=True))
-        assert on_off(hdr) == [True]
+    bridge.handle({'action': 'status', 'upNext': {'playId': 'f' * 32, 'value': False}})     # another playback's
+    assert on_off(hdr) == ([True, False] if page == 'older page' else [True])
+    for value in said:                                      # the page's statuses
+        bridge.handle({'action': 'status', 'upNext': {'playId': opened['playId'], 'value': value}})
     if page == 'follows':
+        assert on_off(hdr) == [True]
         bridge.handle({'action': 'open', 'url': NEXT, 'mode': 'detached', 'history': 'off', 'upNext': True,
                        'follow': opened['playId']})
         assert on_off(hdr) == [True]                        # the next video opens: nothing changes meanwhile
         load(next_video)
         assert on_off(hdr) == calls
         return
-    if page in ('stops', 'cancelled'):
-        bridge.handle(dict(VIDEO, action='upNext', value=False))
-    elif page == 'gone':
+    if page == 'gone':
         bridge._remove(watcher)
     elif page == 'browser':
         bridge.browser_pid = 4242
@@ -1677,13 +1701,14 @@ def test_in_the_page_the_display_is_the_one_the_surface_is_placed_on(youtube_hdr
 
 
 @pytest.mark.parametrize('leave', ['sdr_next', 'failed', 'renderer', 'page', 'setting_off', 'output_sdr',
-                                   'other_monitor', 'close', 'quit'])
+                                   'output_sdr_silent', 'output_sdr_opening', 'other_monitor', 'close', 'quit'])
 def test_youtube_hdr_off_for_sdr_next_failure_return_to_page_switch_off_sdr_output_other_display_close_quit(
         youtube_hdr, hdr, leave):
     """The local player's rules in the YouTube player: an SDR video next; a video that failed; a renderer that could not
     start again; the video given back to the page's own player (the paused video the hidden window keeps turns
-    nothing on again); the switch turned off in the page's menu; SDR output; another display; the window's close; the
-    app's quit."""
+    nothing on again); the switch turned off in the page's menu; SDR output, chosen in the page, taken without a
+    message (the other player's choice at the next video) or chosen while the next video opens; another display; the
+    window's close; the app's quit."""
     window, fake, play = youtube_hdr
     feature, bridge = local_hdr.feature_of(window), window.browser_bridge
     play()
@@ -1708,6 +1733,13 @@ def test_youtube_hdr_off_for_sdr_next_failure_return_to_page_switch_off_sdr_outp
         assert window.settings.value(local_hdr.SETTING) == 'off'
     elif leave == 'output_sdr':
         bridge.handle(dict(VIDEO, action='display', value={'mode': 'sdr'}))
+    elif leave == 'output_sdr_silent':
+        window.set_display_setup(osd=False, save=False, mode='sdr')
+    elif leave == 'output_sdr_opening':
+        window.url.setText(NEXT)
+        window.open_source()
+        assert window.loading and on_off(hdr) == [True]
+        window.set_display_setup(mode='sdr')
     elif leave == 'other_monitor':
         hdr.device = r'\\.\DISPLAY2'
         window._screen_changed()
@@ -1827,11 +1859,9 @@ def left_on_before_a_restart(monkeypatch):
     return fake
 
 
-@pytest.mark.parametrize('newer', [False, True], ids=['its marker', 'a newer marker there since'])
-def test_hdr_left_on_before_a_restart_is_said_in_the_youtube_players_own_window(tmp_path, monkeypatch, newer):
+def test_hdr_left_on_before_a_restart_is_said_in_the_youtube_players_own_window(tmp_path, monkeypatch):
     """The YouTube player, started by the browser, switches nothing for such a marker; it says so on its message banner
-    once its window shows outside the page (in the page nothing is said there), and only then drops the marker (not
-    a running player's newer one written there since)."""
+    once its window shows outside the page (in the page nothing is said there), and only then drops the marker."""
     from luxacris.browser_bridge import BrowserBridge
     from test_overlay import Surface
     fake = left_on_before_a_restart(monkeypatch)
@@ -1843,15 +1873,36 @@ def test_hdr_left_on_before_a_restart_is_said_in_the_youtube_players_own_window(
         assert fake.calls == [] and mark().exists() and banner.isHidden()
         bridge.overlay.attach()                                 # shown in the page
         assert banner.isHidden() and mark().exists()
-        if newer:
-            write_marker(mark(), DEVICE, None, pid=os.getpid() + 1, started=1, extra=session())
         bridge.overlay.detach()                                 # its own window
-        assert not banner.isHidden() and local_hdr.LEFT_ON in banner.label.text()
-        assert (read_marker(mark())['pid'] == os.getpid() + 1) if newer else not mark().exists()
+        assert not banner.isHidden() and local_hdr.LEFT_ON in banner.label.text() and not mark().exists()
         assert 'Player: Windows HDR markers from an earlier Windows start or sign-in dropped' in window.backend.last_log
     finally:
         bridge.close()
         window.close()
+
+
+def test_hdr_left_on_is_said_once_by_whichever_players_window_the_viewer_sees_first(tmp_path, monkeypatch, media):
+    """The marker is the one notice for both players: the YouTube player shown in the page says nothing; the local
+    player's start says it and drops the marker; the YouTube player's own window shown later says nothing again."""
+    from luxacris.browser_bridge import BrowserBridge
+    from test_overlay import Surface
+    fake = left_on_before_a_restart(monkeypatch)
+    youtube = make_youtube(tmp_path, monkeypatch, 'youtube')
+    bridge = BrowserBridge(youtube, name=f'luxacris-hdr-once-{os.getpid()}-{id(youtube)}')
+    bridge.overlay.surface = Surface()
+    try:
+        bridge.overlay.attach()
+        local, _ = make_window(tmp_path, monkeypatch)
+        try:
+            QTest.qWait(20)
+            assert local.home.message_text() == local_hdr.LEFT_ON and not mark().exists()
+        finally:
+            local.close()
+        bridge.overlay.detach()
+        assert youtube.message_banner.isHidden() and fake.calls == []
+    finally:
+        bridge.close()
+        youtube.close()
 
 
 def test_hdr_left_on_the_youtube_player_did_not_show_is_said_by_the_local_players_start(tmp_path, monkeypatch, media):
