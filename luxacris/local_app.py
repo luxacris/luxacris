@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLineEdit
 from . import app_ids
 from . import (display_probe, local_addresses, local_audio_extras, local_disc, local_film, local_hdr, local_keys,
                local_library, local_previews, local_queue, local_refresh, local_release, local_shell, local_speed,
-               local_view, local_volume, local_ytdlp, win_window)
+               local_view, local_volume, local_ytdlp)
 from . import about
 from . import gpu_prepare, media_colour, prepare_screen, quality_tiers, shader_warmup
 from . import app_identity, player_log, release_check, shader_names
@@ -163,7 +163,6 @@ class LocalPlayerWindow(PlayerWindow):
         self.stream_title = ''   # mpv's media-title of the stream (yt-dlp's title for a page)
         self.file_format = ''
         self.last_folder = ''
-        self.on_top = False      # Always on top (window/on_top), remembered
         self.audio = load_setup({})
         self.audio_delays = {}
         # The output path the delay is kept for (local_audio.OUTPUT_PATHS): the
@@ -337,9 +336,6 @@ class LocalPlayerWindow(PlayerWindow):
         self.subtitle_mode = mode if mode in SUBTITLE_MODES else "auto"
         self.autoplay_next = values.value("library/autoplay", True, bool)
         self.last_folder = str(values.value("library/folder", "") or "")
-        self.on_top = values.value("window/on_top", False, bool)
-        if self.on_top:
-            win_window.set_topmost(int(self.winId()), True)
         for feature in self.features:
             feature.restore(values)
 
@@ -1923,8 +1919,6 @@ class LocalPlayerWindow(PlayerWindow):
         super().changeEvent(event)     # the HDR re-probe on activation
         if event.type() == QEvent.Type.WindowStateChange:
             fullscreen, minimized = self.isFullScreen(), self.isMinimized()
-            if self.on_top:
-                win_window.set_topmost(int(self.winId()), True)   # Qt's state changes may reset it
             for feature in self.features:
                 feature.window_state(fullscreen, minimized)
 
@@ -2138,23 +2132,11 @@ class LocalPlayerWindow(PlayerWindow):
     def show_about(self):
         about.show_about(self, "Lux Acris")
 
-    def key_hint(self, text, action):
-        """A submenu entry's text with the key in effect after a tab (hint_menu names only the
-        top-level entries)."""
-        key = self.key_text(action)
-        return f"{text}\t{key}" if key else text
-
     def hint_blocks(self, sub):
         """The Settings submenu's blocks name their keys (Ctrl+1 … Ctrl+6)."""
         for entry, (page, name, _) in zip(sub.actions(), self.settings_menu.blocks()):
             entry.setText(self.key_hint(name, f"menu_{page}"))
         return sub
-
-    def add_on_top(self, menu):
-        entry = menu.addAction(self.key_hint("Always on top", "on_top"), self.toggle_on_top)
-        entry.setCheckable(True)
-        entry.setChecked(self.on_top)
-        return entry
 
     # ------------------------------------------------------------ keys and the window
     def change_speed(self, step):
@@ -2174,19 +2156,6 @@ class LocalPlayerWindow(PlayerWindow):
             menu.hide()
         else:
             menu.open_block(page)
-
-    def toggle_on_top(self):
-        self.set_on_top(not self.on_top)
-
-    def set_on_top(self, on):
-        """Always on top (Shift+T, the right-click menus), remembered for the next start."""
-        on = bool(on)
-        if not win_window.set_topmost(int(self.winId()), on) and on:
-            self.show_text("Always on top is not available: Windows refused it", 3000)
-            return
-        self.on_top = on
-        self.settings.setValue("window/on_top", on)
-        self.show_text("Always on top" if on else "Always on top: off", 1500)
 
     # Window size presets: of the video's own size (one video pixel per screen pixel), or as large
     # as the screen allows; never full screen, never larger than the screen's work area.

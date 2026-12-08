@@ -66,6 +66,8 @@ def validate(message):
     action = message.get("action")
     if action == "status":
         return {"action": action, **revisions(message)}
+    if action == "log":
+        return {"action": action}      # the page's Show log: the Playback log, whatever plays now
     if action in ('watch', 'transport') or action == 'open' and 'follow' in message:
         token = message.get('follow' if action == 'open' else 'playId')
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):

@@ -12,7 +12,8 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
 from . import local_pipes, local_shell, preset_menu, youtube_audio
-from .player_ui import YOUTUBE_ACTIONS, key_bindings, menu_pages, menu_rows
+from .local_instance import allow_foreground
+from .player_ui import PAGE_ACTIONS, key_bindings, menu_pages, menu_rows
 
 # New capabilities are additive keys (an extension tests for them), never a new number: an
 # extension refuses a host whose protocol differs (background.js), so a bump would lock out every
@@ -416,6 +417,8 @@ class BrowserBridge(QObject):
             # OSError: Windows refused an overlay style/placement change. Always
             # answer, or the host waits for its timeout with no explanation.
             response = {"ok": False, "error": str(exc)}
+            if isinstance(exc, CannotPlay):
+                response["cannotPlay"] = True
             if incoming and incoming['action'] == 'open':
                 detail = "browser request failed: " + str(exc)
         except Exception as exc:  # a fault in the player: answered, and the traceback journalled
@@ -445,17 +448,21 @@ class BrowserBridge(QObject):
     def _playback_state(self):
         """Current playback and settings, including the requested timeline while a video opens."""
         w = self.window
+        error = self.last_error or self.overlay.error
         state = {"ok": True, "protocol": PROTOCOL, "video": self._source_video(), "loaded": w.loaded, "loading": w.loading or bool(self.pending_open),
                 "position": w.position, "duration": w.duration, "paused": w.viewer_paused,
                 "mediaControls": local_shell.media_controls_enabled(), "mediaTitle": self._media_title(),
                 "mediaButtons": self.track_buttons, "mediaWatching": self.watcher is not None,
-                "speed": w.speed.value(), "error": self.last_error or self.overlay.error,
+                "speed": w.speed.value(), "error": error,
                 "mode": self.overlay.mode, "overlayVisible": self.overlay.visible,
                 "picture": w.picture_state(), "pictureSummary": w.picture_summary(),
                 "subtitleDelay": w.subtitle_delay(),
                 # The I overlay (Playback info) on the player's picture; the extension shows
                 # its button only for a host that sends this.
                 "info": w.info_visible,
+                # The error is the player's own report that it cannot play the video (CannotPlay): the page keeps
+                # it as an error, with Show log, only for a host that says so. Additive, as above.
+                "cannotPlay": bool(error),
                 "compare": w.compare.isChecked(), "fullscreen": w.isFullScreen(),
                 "quality": w.quality.currentData(), "qualities": w.quality_choices(),
                 "videoHeight": w.playing_height(), "signedIn": w.signin_file is not None,
@@ -514,9 +521,9 @@ class BrowserBridge(QObject):
             self._meta = signature
             self.meta_revision = (self.meta_revision + 1) % 2 ** 31
         state["metaRevision"] = self.meta_revision
-        # The player's keys (player_ui.KEY_TABLE as the window binds them: the in-page keyboard
-        # reads them, the 'key' action runs those the page forwards).
-        keys = key_bindings(YOUTUBE_ACTIONS, w.SHORTCUT_KEYS)
+        # The player's keys (player_ui.KEY_TABLE as the window binds them, but its own Always on top: the
+        # in-page keyboard reads them, the 'key' action runs those the page forwards).
+        keys = key_bindings(PAGE_ACTIONS, w.SHORTCUT_KEYS)
         if page in preset_menu.PAGES:
             w.presets.sync()        # the other player's edits, before a presets page shows (as the gear menu)
         models = menu_pages(w)
@@ -612,8 +619,8 @@ class BrowserBridge(QObject):
             if self.window.backend.failed and not self.window.revive():
                 # No ready() will follow; a pending open would load forever.
                 if self.window.stopped_after_loss:
-                    raise ValueError(self.window.stopped_message())
-                raise ValueError(self.last_error or "The video renderer is not running. Restart the desktop player.")
+                    raise CannotPlay(self.window.stopped_message())
+                raise CannotPlay(self.last_error or "The video renderer is not running. Restart the desktop player.")
             self.window.cancel_switch_hold()     # a new load owns its own pause
             self._end_watch()
             self._drop_transport()
@@ -694,6 +701,10 @@ class BrowserBridge(QObject):
                 raise ValueError('This playback is no longer connected.')
             if self.overlay.mode == 'detached':
                 self.window.show_text(FOLLOW_NOTES[message['value']], 5000)
+            return {'ok': True}
+        elif action == 'log':
+            # Show log on the page's error note: the playback it was about has ended.
+            self.window.show_log()
             return {'ok': True}
         elif action in ('overlay', 'mode'):
             if message['video'] != self.overlay_state()['video']:
@@ -897,6 +908,12 @@ class BrowserBridge(QObject):
             self.reservation = None
 
 
+class CannotPlay(ValueError):
+    """The player's own report that it cannot play the video: an open its renderer cannot take (stopped or not
+    running) is refused with it, as a playback's error ends one (the status's 'error'); either reply says so with
+    'cannotPlay', and the page keeps it as an error, with Show log."""
+
+
 class NoResponse(ConnectionError):
     """The player accepted the request but did not answer in time. It may still
     act on it, so the caller must neither resend it blindly nor start another player."""
@@ -952,6 +969,10 @@ def _send_request(message, name, timeout):
     if not socket.waitForConnected(timeout):
         raise ConnectionError("The desktop player is not running.")
     local_pipes.check_server(socket)
+    if message.get('action') == 'log':
+        # The Playback log comes to the front: Windows lets the player do that only when this host, started
+        # by the browser the viewer clicked in, hands its right on.
+        allow_foreground(local_pipes.server_pid(socket))
     reply_timeout = max(timeout, 2000)
     socket.write((json.dumps(message, allow_nan=False) + "\n").encode())
     socket.waitForBytesWritten(reply_timeout)

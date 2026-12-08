@@ -240,7 +240,7 @@ def youtube_player(tmp_path, monkeypatch):
     props = {}
     monkeypatch.setattr(window.backend, 'set', lambda key, value: props.__setitem__(key, value))
     monkeypatch.setattr(window.backend, 'command', lambda *args: None)
-    window.refresh_location_changed()    # tell the window the page now owns playback
+    window.location_changed()    # tell the window the page now owns playback
     return window, props, settings
 
 

@@ -1811,13 +1811,16 @@ test('why a session ended stays the note through the return, with the press a re
   const playing={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:1};
   const error='yt-dlp is not installed, so this video cannot play here.';
   const refused='This browser video is no longer playing in the desktop player.';
-  for(const [reason,end] of [
-    [error,p=>{p.setResponse({...playing,loaded:false,error});return p.tick();}],
-    ['The desktop player is closed.',p=>{p.setResponse({ok:false,error:'The desktop player is closed.'});return p.tick();}],
-    ['Extension reloaded. Refresh this YouTube tab.',p=>{p.setHook(()=>{throw new Error('Extension context invalidated.');});return p.tick();}],
-    [refused,p=>{p.setHook(msg=>msg.type==='disconnect' ? {ok:false,error:refused} : {...playing});p.el('back').click();}]])
+  // The player's own report that it could not go on is an error (its word, Show log, Close); the others are plain.
+  for(const [reason,end,failed] of [
+    [error,p=>{p.setResponse({...playing,loaded:false,error,cannotPlay:true});return p.tick();},true],
+    ['The desktop player is closed.',p=>{p.setResponse({ok:false,error:'The desktop player is closed.'});return p.tick();},false],
+    ['Extension reloaded. Refresh this YouTube tab.',p=>{p.setHook(()=>{throw new Error('Extension context invalidated.');});return p.tick();},false],
+    [refused,p=>{p.setHook(msg=>msg.type==='disconnect' ? {ok:false,error:refused} : {...playing});p.el('back').click();},false]])
     for(const wait of [false,true]) for(const blocked of [false,true]) {
       const name=`${reason}, wait ${wait}, play refused ${blocked}`;
+      const said=()=>p.el('note').querySelector('.luxacris-note-text')?.textContent ?? p.el('note').textContent;
+      const word=failed ? 'Error: ' : '';
       const p=page();await settle();
       p.setResponse(playing);p.el('connect').click();await settle();
       const play=p.video.play;let settlePlay=null;
@@ -1825,13 +1828,179 @@ test('why a session ended stays the note through the return, with the press a re
         settlePlay=blocked ? ()=>{p.video.pause();reject(new Error('refused'));} : resolve;});};
       if(wait) Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
       await end(p);await settle();
-      assert.equal(p.el('note').textContent,reason,name);
+      assert.equal(said(),word+reason,name);
+      assert.equal(p.el('note').querySelectorAll('.luxacris-note-action').length,failed ? 2 : 0,name);
       if(wait) {Object.defineProperty(p.video,'readyState',{value:1,configurable:true});await p.tick();await settle();}
       settlePlay();await settle();
-      assert.equal(p.el('note').textContent,blocked ? `${reason} Press play in the page to go on.` : reason,name);
+      assert.equal(said(),blocked ? `${word}${reason} Press play in the page to go on.` : word+reason,name);
+      assert.equal(p.el('note').dataset.kind,failed ? 'error' : undefined,name);
       assert.equal(p.video.currentTime,73,name);assert.equal(p.playing(),!blocked,name);
       p.dom.window.close();
     }
+});
+
+// The page's note with a timer that runs when a test says 5 s went by (one cleared before then never runs).
+function pageWithNoteTimer(t) {
+  const p=page();t.after(()=>p.w.close());
+  const later=new Map(),timeout=p.w.setTimeout.bind(p.w),clear=p.w.clearTimeout.bind(p.w);
+  let last=1e6;
+  p.w.setTimeout=(fn,ms)=>ms===5000 ? (later.set(++last,fn),last) : timeout(fn,ms);
+  p.w.clearTimeout=id=>later.has(id) ? later.delete(id) : clear(id);
+  const note=()=>p.el('note');      // mounted once the page has settled
+  const fiveSeconds=()=>{const due=[...later.values()];later.clear();due.forEach(fn=>fn());};
+  return {...p,note,fiveSeconds,
+    said:()=>note().querySelector('.luxacris-note-text')?.textContent ?? note().textContent,
+    actions:()=>[...note().querySelectorAll('.luxacris-note-action')]};
+}
+const PLAYING={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:1};
+// The player's own report that it cannot play the video, as its status says it.
+const FAILING=reason=>({...PLAYING,error:reason,cannotPlay:true});
+
+test('why the desktop player could not go on with the video stays the note, an error with Show log and Close',async t=>{
+  const p=pageWithNoteTimer(t);await settle();
+  const reason='This video is unavailable.';
+  p.setResponse(PLAYING);p.el('connect').click();await settle();
+  assert.equal(p.said(),'Connected to the desktop player.');
+  p.fiveSeconds();assert.equal(p.note().hidden,true,'a plain note goes after 5 s');
+  p.setResponse(FAILING(reason));await p.tick();await settle();
+  assert.equal(p.el('connect').getAttribute('aria-checked'),'false');
+  assert.equal(p.note().hidden,false);assert.equal(p.note().dataset.kind,'error');
+  assert.notEqual(p.w.getComputedStyle(p.note()).display,'none','the error form is drawn');
+  assert.equal(p.said(),`Error: ${reason}`,'the return keeps the reason');
+  assert.match(p.note().querySelector('.luxacris-note-mark').style.getPropertyValue('--luxacris-glyph'),/icons\/alert-octagon\.png/);
+  const [log,close]=p.actions();
+  assert.deepEqual([log.textContent,log.title,close.textContent,close.title],
+    ['Show log','Open the Playback log','Close','Close this message']);
+  p.fiveSeconds();await settle();
+  assert.equal(p.note().hidden,false,'an error stays past 5 s');assert.equal(p.said(),`Error: ${reason}`);
+  // Show log asks the player for its Playback log, naming nothing of the video; a page script's click does nothing.
+  p.setHook(msg=>msg.type==='log' ? {ok:true} : {...PLAYING});
+  const start=p.calls.length;
+  log.dispatchEvent(p.fromPage(new p.w.MouseEvent('click',{bubbles:true})));await settle();
+  assert.deepEqual(p.calls.slice(start),[]);
+  log.click();await settle();
+  assert.deepEqual(p.calls.slice(start).map(m=>JSON.stringify(m)),['{"type":"log"}']);
+  assert.equal(p.note().hidden,false);assert.equal(p.said(),`Error: ${reason}`);
+  // A player that cannot show it says why, in the note's place.
+  const closed='The desktop player is closed. Turn on the switch to start it again.';
+  p.setHook(msg=>msg.type==='log' ? {ok:false,error:closed} : {...PLAYING});
+  log.click();await settle();
+  assert.equal(p.said(),closed);assert.equal(p.note().dataset.kind,undefined);assert.deepEqual(p.actions(),[]);
+});
+
+test('the error is said so away from the video\'s page and on a page back from the browser\'s cache',async t=>{
+  const reason='The video renderer stopped.';
+  await t.test('on YouTube\'s home page',async t=>{
+    const p=pageWithNoteTimer(t);await settle();
+    p.setResponse(PLAYING);p.el('connect').click();await settle();
+    p.w.history.pushState({},'','https://www.youtube.com/');
+    p.setResponse(FAILING(reason));await p.tick();await settle();
+    assert.equal(p.said(),`Error: ${reason}`);assert.equal(p.actions().length,2);
+  });
+  await t.test('back from the cache',async t=>{
+    const p=pageWithNoteTimer(t);await settle();
+    p.setResponse(PLAYING);p.el('connect').click();await settle();
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide',{persisted:true}));
+    p.setSessionActive(true);p.setResponse(FAILING(reason));
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await settle();
+    assert.equal(p.said(),`Error: ${reason}`);assert.equal(p.actions().length,2);
+  });
+});
+
+test('an older player, which does not say it cannot play the video, has its error said as a plain note',async t=>{
+  const p=pageWithNoteTimer(t);await settle();
+  p.setResponse(PLAYING);p.el('connect').click();await settle();
+  p.setResponse({...PLAYING,error:'This video is unavailable.'});await p.tick();await settle();
+  assert.equal(p.said(),'This video is unavailable.');assert.deepEqual(p.actions(),[]);
+  p.fiveSeconds();assert.equal(p.note().hidden,true);
+});
+
+test('the error stays closed while the page still takes the video back, and a reply asked for the last video writes no note',async t=>{
+  const reason='This video is unavailable.';
+  await t.test('closed during the return',async t=>{
+    const p=pageWithNoteTimer(t);await settle();
+    p.setResponse(PLAYING);p.el('connect').click();await settle();
+    Object.defineProperty(p.video,'readyState',{value:0,configurable:true});
+    p.setResponse(FAILING(reason));await p.tick();await settle();
+    assert.equal(p.said(),`Error: ${reason}`);
+    p.actions()[1].click();await settle();
+    Object.defineProperty(p.video,'readyState',{value:1,configurable:true});
+    await p.tick();await settle();
+    assert.equal(p.video.currentTime,73,'the return goes on');assert.equal(p.note().hidden,true);
+  });
+  await t.test('a status asked for the last video',async t=>{
+    const p=pageWithNoteTimer(t);await settle();
+    p.setResponse(PLAYING);p.el('connect').click();await settle();p.fiveSeconds();
+    let answer;p.setHook(msg=>msg.type==='status' ? new Promise(resolve=>answer=resolve) : {...PLAYING});
+    const polled=p.tick();await settle();
+    assert.equal(typeof answer,'function');
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    p.w.history.pushState({},'',URL_B);
+    answer(FAILING(reason));await polled;await settle();
+    assert.equal(p.note().hidden,true);
+  });
+  await t.test('Show log asked for the last video',async t=>{
+    const p=pageWithNoteTimer(t);await settle();
+    p.setResponse(PLAYING);p.el('connect').click();await settle();
+    p.setResponse(FAILING(reason));await p.tick();await settle();
+    let answer;p.setHook(msg=>msg.type==='log' ? new Promise(resolve=>answer=resolve) : {...PLAYING});
+    p.actions()[0].click();await settle();
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    p.w.history.pushState({},'',URL_B);
+    assert.equal(p.note().hidden,true);
+    answer({ok:false,error:'The desktop player is closed.'});await settle();
+    assert.equal(p.note().hidden,true);
+  });
+});
+
+test('an open the player refuses because it cannot play the video is said as an error, with Show log',async t=>{
+  const stopped='The video renderer is stopped: mpv stopped again soon after a restart. It starts again for a video played in 2 min.';
+  // Another refusal (no cannotPlay) stays a plain note.
+  for(const [cannotPlay,word,actions] of [[true,'Error: ',2],[false,'',0]]) {
+    const p=pageWithNoteTimer(t);await settle();
+    p.setHook(msg=>msg.type==='connect' ? {ok:false,error:stopped,...(cannotPlay ? {cannotPlay} : {})} : {ok:true});
+    p.el('connect').click();await settle();
+    assert.equal(p.said(),word+stopped);assert.equal(p.actions().length,actions);
+    p.fiveSeconds();assert.equal(p.note().hidden,!cannotPlay);
+  }
+});
+
+test('a note other than the error keeps its time when YouTube opens another video',async t=>{
+  const p=pageWithNoteTimer(t);await settle();
+  const warning='Your settings are not being saved: Windows could not save them (Access is denied). Changes you make are not kept.';
+  p.setResponse(PLAYING);p.el('connect').click();await settle();p.fiveSeconds();
+  p.setResponse({...PLAYING,settingsWarning:warning});await p.tick();await settle();
+  assert.equal(p.said(),warning);
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  assert.equal(p.note().hidden,false);assert.equal(p.said(),warning);
+  p.fiveSeconds();assert.equal(p.note().hidden,true);
+});
+
+test("the error note goes when it is closed, when another message takes its place and when YouTube opens another video",async t=>{
+  const reason='The video renderer stopped.';
+  const failed=async p=>{
+    p.setResponse(PLAYING);p.el('connect').click();await settle();
+    p.setResponse(FAILING(reason));await p.tick();await settle();
+    assert.equal(p.said(),`Error: ${reason}`);assert.equal(p.note().hidden,false);
+  };
+  await t.test('closed',async t=>{
+    const p=pageWithNoteTimer(t);await settle();await failed(p);
+    const start=p.calls.length;
+    p.actions()[1].click();await settle();
+    assert.equal(p.note().hidden,true);assert.deepEqual(p.calls.slice(start),[]);
+  });
+  await t.test('the switch on again',async t=>{
+    const p=pageWithNoteTimer(t);await settle();await failed(p);
+    let answer;p.setHook(msg=>msg.type==='connect' ? new Promise(resolve=>answer=resolve) : {...PLAYING});
+    p.el('connect').click();await settle();
+    assert.equal(p.said(),'Connecting to the desktop player…');assert.deepEqual(p.actions(),[]);
+    answer({...PLAYING});await settle();
+  });
+  await t.test('another video',async t=>{
+    const p=pageWithNoteTimer(t);await settle();await failed(p);
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    assert.equal(p.note().hidden,true);
+  });
 });
 
 test("a switch-on sends the return's time while it waits for the video, the page's own once it is applied",async()=>{
@@ -2150,6 +2319,23 @@ test('failed native status clears stale session ownership',async()=>{
   b.setResponse({ok:false,error:'player closed'});
   await b.send({type:'status'});
   assert.equal((await b.send({type:'session'})).active,false);
+});
+
+test('Show log reaches the player with no tab owning a session; a connection made for it alone closes again',async()=>{
+  const b=background();
+  b.setResponse({ok:true});
+  assert.equal((await b.send({type:'log'})).ok,true);
+  assert.deepEqual(Object.keys(b.messages.at(-1)).filter(k=>k!=='requestId'),['action']);
+  assert.equal(b.messages.at(-1).action,'log');assert.equal(b.disconnects(),1);
+  // A Show log the player cannot answer closes its connection too.
+  const closed=background();closed.setResponse({ok:false,error:'The desktop player is closed.'});
+  assert.equal((await closed.send({type:'log'})).ok,false);assert.equal(closed.disconnects(),1);
+  // While another tab's video plays in the player, its connection stays.
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:42,speed:1.5});
+  await b.send({type:'connect',url:URL_A},2);
+  b.setResponse({ok:true});
+  assert.equal((await b.send({type:'log'},1)).ok,true);
+  assert.equal(b.messages.at(-1).action,'log');assert.equal(b.disconnects(),1);
 });
 
 test('a reported native playback error silences native audio before browser recovery',async()=>{

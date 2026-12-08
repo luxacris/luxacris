@@ -729,6 +729,45 @@ def test_a_starting_players_confirmation_asks_in_the_opens_form(monkeypatch):
     assert reply['video'] == 'aqz-KE-bpKQ' and sent[-1] == {'action': 'status', 'page': None}
 
 
+def test_show_log_from_the_page_opens_the_playback_log_whatever_plays(bridge, monkeypatch):
+    """The page's error note's Show log: the player's Playback log, shown and asked to come to the front
+    (come_forward, recorded here, never real), named by no video: the playback it was about has ended. Nothing
+    else the request carries is read."""
+    assert validate({'action': 'log', 'video': 'aqz-KE-bpKQ', 'value': 'x'}) == {'action': 'log'}
+    log = bridge.window.log_window
+    forward = []
+    monkeypatch.setattr(type(log), 'come_forward', lambda self: forward.append(self))
+    bridge.window.source = ''
+    assert not log.isVisible()
+    assert bridge.handle({'action': 'log'}) == {'ok': True}
+    assert log.isVisible() and forward == [log]
+
+
+def test_the_players_report_that_it_cannot_play_is_said_alike_by_its_status_and_a_refused_open(bridge, monkeypatch):
+    """The page keeps the player's own report that it cannot play the video as an error, with Show log, on the reply
+    that brings it (cannotPlay): the status with a playback's error, and an open refused while the renderer is not
+    running or is stopped after a second loss (CannotPlay). Another refusal is no such report."""
+    w = bridge.window
+    assert bridge.state()['cannotPlay'] is False
+    w.backend.failed = True
+    bridge._error('The video renderer stopped.')
+    assert bridge.state()['cannotPlay'] is True and bridge.state()['error'] == 'The video renderer stopped.'
+
+    def ask(message):
+        client = FakeClient((json.dumps(message) + '\n').encode())
+        bridge.clients[client] = bytearray()
+        bridge._read(client)
+        return json.loads(client.written)
+    opening = {'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7'}
+    assert ask(opening) == {'ok': False, 'error': 'The video renderer stopped.', 'cannotPlay': True}
+    monkeypatch.setattr(w, 'stopped_after_loss', True)
+    monkeypatch.setattr(w, 'revive', lambda: False)                 # too soon after the last restart
+    monkeypatch.setattr(w, 'stopped_message', lambda: 'The video renderer is stopped: again soon after a restart.')
+    assert ask(opening) == {'ok': False, 'error': 'The video renderer is stopped: again soon after a restart.',
+                            'cannotPlay': True}
+    assert ask({**opening, 'follow': 'a' * 32}) == {'ok': False, 'error': 'This playback is no longer connected.'}
+
+
 def test_detached_window_says_why_youtube_is_waiting_only_for_its_video(bridge, monkeypatch):
     bridge.page_video = 'aqz-KE-bpKQ'
     seen = []
