@@ -321,6 +321,9 @@ class AttachedOverlay(QObject):
         self.frame = None
         self.error = ''
         self.visible = False
+        # Placed over the page since the attach or the last new source: until then the window sits where the
+        # detached one was, maybe on another display (PlayerWindow.picture_placed)
+        self.placed = False
         self.last_seen = 0
         self.missing_since = None
         self.recovery_paused = None
@@ -384,6 +387,7 @@ class AttachedOverlay(QObject):
 
     def reset(self):
         self.frame = None
+        self.placed = False
         self.last_seen = self.clock()
         self.error = ''
         self.recovery_paused = None
@@ -528,6 +532,9 @@ class AttachedOverlay(QObject):
                     again()
             self.visible = True
             self.trace(f'shown {geometry} clip={clip} holes={holes}', moving=moving)
+            if not self.placed:
+                self.placed = True
+                self.player._screen_changed()   # the picture is on this display now (local_hdr's switch reads it)
         except OSError as exc:
             self.fail(str(exc), log_reason=self.player.journal.text(str(exc), "Could not place the video window."))
 

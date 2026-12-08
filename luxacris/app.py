@@ -1010,6 +1010,39 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         """What plays: the video's address or file (`source`); '' for none."""
         return self.source
 
+    def up_next_active(self):
+        """Something plays after this video: the video YouTube plays next, as the page says
+        (BrowserBridge.youtube_follows). The local window's is its own Up next."""
+        bridge = getattr(self, 'browser_bridge', None)
+        return bridge is not None and bridge.youtube_follows()
+
+    def up_next_changed(self):
+        """The page said whether YouTube plays a video next, or stopped watching (BrowserBridge): the features follow."""
+        for feature in self.features:
+            feature.up_next_changed()
+
+    def picture_placed(self):
+        """Whether the window shows the picture where it is: the own window, or the surface over the page once placed
+        there (AttachedOverlay.placed). Until then it sits where the detached window was, maybe on another display."""
+        overlay = getattr(self, 'attached_overlay', None)
+        return overlay is None or overlay.mode != 'attached' or overlay.placed
+
+    def warn(self, text, seen):
+        """A Warning the viewer must see though nothing plays (local_hdr: Windows HDR may have been left on): on the
+        message banner, which the viewer sees in the player's own window; seen() once it shows there, at once or
+        when the window next shows outside the page. Until then nothing counts as said (local_hdr keeps its markers
+        for the next start)."""
+        self._warning = (text, seen)
+        self._show_warning()
+
+    def _show_warning(self):
+        overlay = getattr(self, 'attached_overlay', None)
+        if self._warning is None or not self.isVisible() or overlay is not None and overlay.mode == 'attached':
+            return
+        (text, seen), self._warning = self._warning, None
+        self.message_banner.show_message(text, 'warning')
+        seen()
+
     def apply_picture(self, *args):
         result = super().apply_picture(*args)
         refresh = self._match_feature()
@@ -1050,6 +1083,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         super().showEvent(event)
         self._refresh_window_state()
         self._tier_rendering_again()
+        self._show_warning()                # a Warning kept for the own window (warn)
         handle = self.windowHandle()
         if handle is not None and not getattr(self, "_screen_hooked", False):
             self._screen_hooked = True

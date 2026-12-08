@@ -282,20 +282,18 @@ class DisplayMixin:
                 self.display.ahead_watch.start()    # how Measure scenes ahead stands now
             if {"enhancement_layer", "dolby_vision"} & set(changes) and self.video_params:
                 self._video_format_changed()    # Chroma and Denoise follow the enhancement layer
-        if "mode" in changes:
-            self.display_changed()              # local_hdr: SDR output needs no Windows HDR
         mode = OUTPUT_MODES.get(new.mode, "")
-        if not osd:
-            return
-        if "mode" in changes and self.loaded:
+        if osd and "mode" in changes and self.loaded:
             self.show_text(f"HDR output: {mode}")
-        elif self.loaded and {"tone_curve", "tone_peak_detect", "tone_contrast"} & set(changes):
+        elif osd and self.loaded and {"tone_curve", "tone_peak_detect", "tone_contrast"} & set(changes):
             unused = "" if curve_in_use(new, self.display.info) is not False else " · not used: the display tone-maps"
             self.show_text(f"Tone curve: {tone_summary(new)}{unused}")
-        if self.loaded and {"sdr_mode", "sdr_white", "sdr_peak", "sdr_wide"} & set(changes):
+        if osd and self.loaded and {"sdr_mode", "sdr_white", "sdr_peak", "sdr_wide"} & set(changes):
             self.show_text("SDR video: " + local_sdr.change_text(self.display.sdr_plan(), new))
-        if self.loaded and "room" in changes:
+        if osd and self.loaded and "room" in changes:
             self.show_text("Room: " + self.display.room_value())
+        if "mode" in changes:
+            self.display_changed()              # local_hdr after the change's own message: SDR output needs no HDR
 
     def display_changed(self):
         """Refresh every place that shows the display/output state (an open gear-menu page;
@@ -341,8 +339,9 @@ class DisplayMixin:
         """The display's state on a new window (PlayerWindow.__init__): the output target (target_params),
         DisplayIntegration (both players' output modes, tone mapping and SDR video choices, the HDR output's
         status and the I overlay's Input, tone, gamut and Output lines), and the WM_DISPLAYCHANGE filter with
-        its settle timer."""
+        its settle timer, and the Warning about Windows HDR kept for the own window (PlayerWindow.warn)."""
         self.target_params = None   # mpv's video-target-params: the output target
+        self._warning = None        # (text, seen) until the YouTube window shows it outside the page
         self.display = DisplayIntegration(self)
         self._display_timer = QTimer(self)
         self._display_timer.setSingleShot(True)

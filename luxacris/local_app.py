@@ -986,6 +986,12 @@ class LocalPlayerWindow(PlayerWindow):
                 self.home.message.hide()     # show_text('') clears a message, here as on the OSD
         super().show_text(text, ms)
 
+    def warn(self, text, seen):
+        """A Warning the viewer must see (PlayerWindow.warn): on the home page or the video (show_text), which
+        are always on screen, so it counts as seen at once."""
+        QTimer.singleShot(0, self, lambda: self.show_text(text, 8000))
+        seen()
+
     def log_heading(self, source):
         if self.local_path:
             return media_name(self.local_path)

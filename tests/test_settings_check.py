@@ -356,7 +356,8 @@ def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypa
     scopes = {scope[1]: scope for scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE)}
     settings = settings_check.PlayerSettings(scopes.pop(first), lambda _: None)
     imported = {'deband': False, 'motion': 'auto', 'motionRate': 60, 'display/peak': '600'}
-    assert {k: settings.picture.value(k) for k in settings.picture.allKeys()} == {**imported, 'imported': True}
+    assert {k: settings.picture.value(k) for k in settings.picture.allKeys()} == {
+        **imported, 'imported': True, 'joined/display/hdr_switch': True}
     assert settings.value('deband', True, bool) is False
     assert settings.value('motionRate', 0, int) == 60
     assert settings.value('denoise', False, bool) is False and not settings.contains('denoise')
@@ -372,6 +373,30 @@ def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypa
     assert other.value('motionRate', 0, int) == 0 and not other.contains('motionRate')
     assert 'motionRate' not in other.allKeys() and 'display/peak' in other.allKeys()
     assert browser.value('motionRate') == 60
+
+
+@pytest.mark.parametrize('made', [False, True], ids=['shared store made now', 'shared store made before'])
+def test_a_shared_key_that_joined_later_is_taken_once_with_the_saved_choice(tmp_path, monkeypatch, made):
+    """Turn on Windows HDR for HDR video joined the shared choices after the shared store's first import: the local
+    player's saved Off is taken into it once, whether that store is made now or was made before it joined; once
+    taken, a value the shared store holds is kept and the player's own store is not read for it again."""
+    from luxacris import app_ids, local_hdr
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    local.setValue(local_hdr.SETTING, 'off')
+    local.sync()
+    if made:
+        shared = settings_check.open_store(app_ids.PICTURE_SCOPE)
+        shared.setValue('imported', True)
+        shared.sync()
+    youtube = settings_check.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
+    assert youtube.value(local_hdr.SETTING) == 'off'
+    youtube.setValue(local_hdr.SETTING, 'on')
+    youtube.sync()
+    assert settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None).value(local_hdr.SETTING) == 'on'
+    youtube.remove(local_hdr.SETTING)
+    youtube.sync()
+    assert not settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None).contains(local_hdr.SETTING)
 
 
 @pytest.mark.parametrize('finished', [False, True])

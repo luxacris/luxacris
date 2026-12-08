@@ -245,6 +245,8 @@ async function handle(message, sender) {
       history:sender.tab.incognito===false ? (message.pageStart ? 'page' : 'auto') : 'off',
       // No page of the player's menu shown yet: the player gives this extension its pages one at a time.
       page:null,
+      // The page says whether YouTube plays a video after the one the player finished (upNext).
+      upNext:true,
       // The audio track the page's player played, with the page's own video.
       ...(message.follow ? {follow:message.follow} : {}), ...(message.audio ? {audio:message.audio} : {}), ...sound},wanted);
     if (response.ok) {
@@ -278,6 +280,10 @@ async function handle(message, sender) {
   if(message.type==='followNote') {
     if(message.playId!==stored.playId || message.video!==ownerVideo) return {ok:false};
     return native({action:'followNote',video:ownerVideo,value:message.value});
+  }
+  if(message.type==='upNext') {
+    if(message.playId!==stored.playId || message.video!==ownerVideo || typeof message.value!=='boolean') return {ok:false};
+    return native({action:'upNext',video:ownerVideo,value:message.value});
   }
   if(message.type==='overlay') {
     let value={visible:false};

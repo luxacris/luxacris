@@ -2871,6 +2871,7 @@ def test_readings_while_the_attached_overlay_is_hidden_do_not_count(player, monk
     overlay = ao.AttachedOverlay.__new__(ao.AttachedOverlay)
     overlay.player, overlay.visible, overlay.surface, overlay.hwnd = player, False, Surface(), 1
     overlay.mode, overlay.error, overlay.frame, overlay.refreshing = 'attached', '', {'visible': True}, False
+    overlay.placed = True                               # placed over the page before it was hidden
     overlay.last_seen, overlay.clock, overlay.missing_since = 0, lambda: 0, None
     overlay.trace = lambda state, moving=False: None
     monkeypatch.setattr(ao, 'layout', lambda frame, viewport: ((0, 0, 100, 100), (0, 0, 100, 100), ()))

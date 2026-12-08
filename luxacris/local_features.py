@@ -315,12 +315,16 @@ class Feature:
     def picture_rate_changed(self):
         """The video's picture rate changed or settled (PlayerWindow.picture_rate)."""
 
+    def up_next_changed(self):
+        """What plays after the video changed (PlayerWindow.up_next_changed): the page said whether YouTube plays a
+        video next (PlayerWindow.up_next_active)."""
+
     # -- window and lifetime
     def window_state(self, fullscreen, minimized):
         """The window state changed (full screen, minimized)."""
 
     def screen_changed(self):
-        """The window moved to another monitor."""
+        """The window moved to another monitor, or the page's surface was first placed over the page."""
 
     def display_noticed(self):
         """Windows reported a display change (each WM_DISPLAYCHANGE, PlayerWindow.display_message), before the

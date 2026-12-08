@@ -410,7 +410,22 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(state?.mode==='detached' && state.playId)
       send({type:'followNote',value:reason,video:state.video,playId:state.playId});
   }
-  function followPage(event) {
+  // The end the desktop player reached: YouTube sees its end (followEnd), then the player hears what follows (tellNext).
+  function followPage(event) {followEnd(event);tellNext();}
+  // Whether YouTube plays a video after the one the desktop player finished, told to the player once YouTube shows it
+  // (the player's Up next, which keeps Windows HDR on for that video): its countdown runs, or it moved to its next
+  // video; it stops once it shows its end without a countdown (Autoplay off, the countdown cancelled) or waits for the
+  // viewer.
+  function tellNext() {
+    const end=pageEnd;
+    if(!end || !active || switching || !state?.playId) return;
+    const next=nextPage() || !!document.querySelector('#movie_player.countdown-running') ? true
+      : end.phase==='delivered' || ['blocked','prompt','unavailable'].includes(noteOwner) ? false : null;
+    if(next===null || next===end.told) return;
+    end.told=next;
+    send({type:'upNext',value:next,video:state.video,playId:state.playId});
+  }
+  function followEnd(event) {
     const end=pageEnd;
     if(!end || !active || switching) return;
     const video=videos()[0], tail=end.tail;

@@ -676,11 +676,14 @@ switch; the picture follows once they have. Nothing turns HDR on again while or 
 player closes. When it cannot act, the row says why (for example "This display has no
 HDR mode").
 
-The YouTube player turns HDR on in its own window and while the video plays in the page. Windows HDR
-applies to the whole display: while it is on, the browser around the video and other apps look as Windows
-shows SDR apps in HDR (Settings ▸ Display ▸ HDR ▸ SDR content brightness). HDR goes off at the end of each
-video. If YouTube plays another HDR video next, HDR turns on again, so the TV may show a black screen twice.
-HDR also goes off when the video returns to YouTube's own player.
+The YouTube player turns HDR on in its own window and while the video plays in the page, on the display
+showing the page. Windows HDR applies to the whole display: while it is on, the browser around the video and
+other apps look as Windows shows SDR apps in HDR (Settings ▸ Display ▸ HDR ▸ SDR content brightness). When
+YouTube plays another video next (its countdown, or a playlist's next video), HDR stays on until that video
+starts, and an SDR video turns it off. With nothing next, or when you cancel YouTube's countdown, HDR goes
+off at the end. It also goes off when the video returns to YouTube's own player. The YouTube player says
+that HDR may have been left on in its own window; while it plays only in the page, the local player says it
+when it next starts.
 
 ### SDR video on an HDR display
 

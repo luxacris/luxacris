@@ -229,6 +229,19 @@ test('playback changes and following opens belong to the tab and open that reque
   assert.equal(b.messages.at(-1).follow,c);
 });
 
+test('the page says whether YouTube plays a video next, for the playback it owns',async()=>{
+  const b=background(),a='a'.repeat(32),video='aqz-KE-bpKQ';
+  b.setResponse({ok:true,loaded:true,video,playId:a});await b.send({type:'connect',url:URL_A});
+  assert.equal(b.messages.at(-1).upNext,true,'its open says that the page tells it');
+  await b.send({type:'upNext',value:true,video,playId:a});
+  const {action,value}=b.messages.at(-1);
+  assert.deepEqual([action,b.messages.at(-1).video,value],['upNext',video,true]);
+  const sent=b.messages.length;
+  for(const message of [{value:false,video,playId:'c'.repeat(32)},{value:'yes',video,playId:a},{value:false,video:'Ab3_dE5-gH7',playId:a}])
+    assert.equal((await b.send({type:'upNext',...message})).ok,false);
+  assert.equal(b.messages.length,sent);
+});
+
 test('return to browser pauses native playback and clears ownership',async()=>{
   const b=background();
   await b.send({type:'connect',url:URL_A});
@@ -639,6 +652,23 @@ test('the page waits for a loaded matching video with its own end',async t=>{
   p.player.classList.add('ad-interrupting');await p.tick();
   assert.equal(p.playing(),true);assert.equal(p.video.muted,false);
   assert.equal(p.video.currentTime,p.plays[0][0]);
+});
+
+test('the page tells the player whether YouTube plays a video after the one it finished',async t=>{
+  const ended=p=>{p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));};
+  for(const [name,steps,told] of [
+    ['its countdown',[p=>p.player.classList.add('ended-mode','countdown-running')],[true]],
+    ['its countdown cancelled',[p=>p.player.classList.add('ended-mode','countdown-running'),
+      p=>p.player.classList.remove('countdown-running')],[true,false]],
+    ['nothing next',[ended],[false]],
+  ]) await t.test(name,async t=>{
+    const p=await endSession(t);
+    await p.poll({ended:true});
+    assert.deepEqual(p.calls.filter(m=>m.type==='upNext'),[],'YouTube decides only after the end');
+    for(const step of steps) {step(p);await p.poll({});}
+    assert.deepEqual(p.calls.filter(m=>m.type==='upNext').map(m=>[m.value,m.video,m.playId]),
+      told.map(value=>[value,p.host.video,p.host.playId]));
+  });
 });
 
 test('replay withdraws the page countdown and lets the same video finish again',async t=>{
