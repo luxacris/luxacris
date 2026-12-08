@@ -269,8 +269,10 @@ class Feature:
         """Add rows to the Audio page (after the tracks and Night mode) with
         menu.row(); local_volume's Maximum volume and ReplayGain."""
 
-    def display_rows(self, menu):
-        """Add rows to the end of the HDR output page; local_hdr's Windows HDR switch."""
+    def display_rows(self):
+        """Rows for the end of the HDR output page, as display_menu's row dicts (both players' gear menus and the
+        browser's in-page menu render them); local_hdr's Windows HDR switch."""
+        return []
 
     def fill(self, menu, page):
         """Fill ``page`` of the LocalSettingsMenu ``menu`` (below its back row)
@@ -330,7 +332,7 @@ class Feature:
 
     def hdr_switched(self, device, on):
         """The player turned Windows HDR on or off (`on`) on `device` and Windows took it (local_hdr, through
-        LocalPlayerWindow.hdr_switched): a temporary display mode there may be back at the desktop's."""
+        PlayerWindow.hdr_switched): a temporary display mode there may be back at the desktop's."""
 
     def before_unpause(self):
         """Called before any unpause (Space/K, play button, click, media keys).

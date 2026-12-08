@@ -2113,7 +2113,8 @@ class SettingsMenu(QWidget):
                                   lambda _=False, to=item['page']: self.options(to), arrow=True)
             elif kind == 'toggle':
                 button = self.toggle_row(title, item['value'], item['checked'],
-                                         run(item['change'], item['next'], title))
+                                         run(item['change'], item['next'], title), glyph=item.get('glyph'))
+                button.setEnabled(item.get('enabled', True))
             else:
                 change = item['change']
                 button = self.row(title, item['value'], item['glyph'], checked=item['checked'],

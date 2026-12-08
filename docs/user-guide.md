@@ -662,10 +662,11 @@ display without changing the speed.
 
 ### Windows HDR for HDR video
 
-In the Local Player, **HDR ▸ Turn on Windows HDR for
-HDR video** (on by default) turns Windows HDR on when an HDR video starts on a
+**HDR ▸ Turn on Windows HDR for HDR video** (**HDR output ▸ Turn on Windows HDR for HDR video** in the
+YouTube player and its menu in the page; on by default) turns Windows HDR on when an HDR video starts on a
 display where it is off, and off again when the video ends, an SDR video
-follows, or you close the file or the player. If the player closes unexpectedly,
+follows, or you close the file or the player. Both players share this setting: a change in one applies in
+the other from its next video. If the player closes unexpectedly,
 HDR goes off once it has exited (the installed player) or at its next start. If Windows
 restarted in between, the player leaves HDR as it is and says it may have been left on
 (Settings ▸ Display ▸ Use HDR turns it off). Windows HDR you turned on yourself is
@@ -674,6 +675,12 @@ that video. Many TVs show a black screen for a moment while they
 switch; the picture follows once they have. Nothing turns HDR on again while or after the
 player closes. When it cannot act, the row says why (for example "This display has no
 HDR mode").
+
+The YouTube player turns HDR on in its own window and while the video plays in the page. Windows HDR
+applies to the whole display: while it is on, the browser around the video and other apps look as Windows
+shows SDR apps in HDR (Settings ▸ Display ▸ HDR ▸ SDR content brightness). HDR goes off at the end of each
+video. If YouTube plays another HDR video next, HDR turns on again, so the TV may show a black screen twice.
+HDR also goes off when the video returns to YouTube's own player.
 
 ### SDR video on an HDR display
 

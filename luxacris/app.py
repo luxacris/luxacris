@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, Q
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QSplitter, QPlainTextEdit, QVBoxLayout, QWidget)
 
-from . import app_ids, config, local_refresh
+from . import app_ids, config, local_hdr, local_refresh
 from .playback_log import PlaybackLog
 from . import (matrix_check, matrix_cores, picture_status, player_log, preset_player,
                quality_tiers, settings_check, shader_names, signin, user_shader_player)
@@ -549,17 +549,21 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             widget.setToolTip(tip if runs else MPV_DEBAND_OFF)
 
     def _build_extra(self, controls):
-        """The YouTube window's refresh controls. The local window builds its feature list here."""
+        """The YouTube window's features: the refresh controls and the Windows HDR switch (local_hdr). The local
+        window builds its feature list here."""
         self.browser_refresh = local_refresh.BrowserRefreshRate(self)
-        self.features = (self.browser_refresh,)
-        self.browser_refresh.restore(self.settings)
-        QApplication.instance().aboutToQuit.connect(self._close_browser_refresh)
+        self.features = (self.browser_refresh, local_hdr.HdrSwitchFeature(self))
+        for feature in self.features:
+            feature.restore(self.settings)
+        QApplication.instance().aboutToQuit.connect(self._close_browser_features)
 
-    def _close_browser_refresh(self):
+    def _close_browser_features(self):
+        """Feature.close() of the YouTube window's features, once: from closeEvent or aboutToQuit."""
         refresh = self.browser_refresh
         if refresh is not None and not refresh.closed:
-            QApplication.instance().aboutToQuit.disconnect(self._close_browser_refresh)
-            refresh.close()
+            QApplication.instance().aboutToQuit.disconnect(self._close_browser_features)
+            for feature in self.features:
+                feature.close()
 
 
     @staticmethod
@@ -932,21 +936,23 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         super()._event(message)
         if self.browser_preview is not None and message.get('name') in ('storyboard', 'duration'):
             self.browser_preview.refresh()
-        if self.browser_refresh is not None:
+        if self.browser_refresh is not None:       # the YouTube window's features (the local window hands out its own)
             event = message.get('event')
-            if event == 'file-loaded':
-                self.browser_refresh.file_loaded()
-            elif event == 'property-change':
-                self.browser_refresh.property(message.get('name'), message.get('data'))
-            elif event == 'end-file' and message.get('reason') == 'error':
-                self.browser_refresh.file_closed()
-            else:
-                self.browser_refresh.event(message)
+            for feature in self.features:
+                if event == 'file-loaded':
+                    feature.file_loaded()
+                elif event == 'property-change':
+                    feature.property(message.get('name'), message.get('data'))
+                elif event == 'end-file' and message.get('reason') == 'error':
+                    feature.file_closed()
+                else:
+                    feature.event(message)
 
     def _restart_failed(self, message):
         super()._restart_failed(message)
-        if self.browser_refresh and self.backend.failed:
-            self.browser_refresh.file_closed()
+        if self.browser_refresh is not None and self.backend.failed:
+            for feature in self.features:
+                feature.file_closed()
 
     def picture_rate_changed(self):
         self.browser_refresh.picture_rate_changed()
@@ -959,7 +965,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             self._playback.closed()
             self._stop_warmups()
             self._interrupt_preparation()
-        self.browser_refresh.file_closed()
+        for feature in self.features:      # the page plays the video again: no display switch is kept for it
+            feature.file_closed()
 
     def request_pause(self):
         self.browser_refresh.before_pause()
@@ -998,6 +1005,11 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     def calibrating(self):
         return False
 
+    @property
+    def opened(self):
+        """What plays: the video's address or file (`source`); '' for none."""
+        return self.source
+
     def apply_picture(self, *args):
         result = super().apply_picture(*args)
         refresh = self._match_feature()
@@ -1015,6 +1027,12 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         super()._screen_changed(_screen)
         for feature in self.features:
             feature.screen_changed()
+
+    def hdr_switched(self, device, on):
+        """Windows took the player's request to turn HDR on or off on `device` (local_hdr): a refresh rate switched
+        there may have gone back to the desktop's with it (local_refresh reads the mode again)."""
+        for feature in self.features:
+            feature.hdr_switched(device, on)
 
     def display_message(self):
         super().display_message()
@@ -1185,7 +1203,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             self._closing = True
             if self._prepare_timer is not None:
                 self._prepare_timer.stop()
-            self._close_browser_refresh()
+            self._close_browser_features()
             self._opener.cancel()             # a file still being looked at does not open
             self._update_awake()              # the display may sleep again
             self._restart_timer.stop()

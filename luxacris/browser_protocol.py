@@ -326,9 +326,9 @@ def validate_picture(changes):
 
 
 # The display settings the browser's in-page menu may change (display_menu rows' `change`):
-# The Sync switch and DisplaySetup fields with their allowed values. A tuple lists the values; a range is (low, high)
-# whole nits, with None also allowed where the field has an Auto.
-DISPLAY = {"sync": bool, "mode": tuple(key for key in OUTPUT_MODES if key != "dolby-vision"),   # no app can output Dolby Vision
+# The Sync switch, Turn on Windows HDR for HDR video (local_hdr) and DisplaySetup fields with their allowed values.
+# A tuple lists the values; a range is (low, high) whole nits, with None also allowed where the field has an Auto.
+DISPLAY = {"sync": bool, "hdr_switch": bool, "mode": tuple(key for key in OUTPUT_MODES if key != "dolby-vision"),   # no app can output Dolby Vision
            "tone_mapper": tuple(TONE_MAPPERS), "input_range": tuple(RANGES), "output_range": tuple(RANGES),
            "tone_curve": tuple(TONE_CURVES), "tone_contrast": tuple(CONTRAST_RECOVERY),
            "sdr_mode": tuple(SDR_MODES), "room": tuple(ROOMS),

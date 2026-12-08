@@ -66,9 +66,9 @@ def test_both_gear_menus_render_every_hdr_output_page_from_one_definition(window
     local = hasattr(menu, 'blocks')
     for page in DISPLAY_PAGES:
         menu.options(page)
-        # The Local Player's HDR page ends in its own Windows HDR switch (local_hdr, design 11.26).
-        extra = [(local_hdr.TITLE, '', False, True)] if local and page == 'display' else []
-        assert qt_rows(menu) == model_rows(display_rows(window, page)) + extra, page
+        assert qt_rows(menu) == model_rows(display_rows(window, page)), page
+        if page == 'display':       # both players' HDR page ends in the Windows HDR switch (local_hdr, design 11.26)
+            assert qt_rows(menu)[-1] == (local_hdr.TITLE, '', False, True)
         # and its sliders: title, value and steps as the model gives them
         assert [(s.title, s.value, s.steps) for s in sliders(menu)] == [
             (r['title'], r['value'], r['steps']) for r in display_rows(window, page) if r['kind'] == 'slider'], page
@@ -168,13 +168,14 @@ def test_the_display_action_accepts_only_allowlisted_settings():
           'dolby_vision': False, 'enhancement_layer': False, 'tone_curve': 'st2094-40', 'tone_peak_detect': False,
           'tone_contrast': 0.3, 'sdr_mode': 'expand', 'sdr_white': 300, 'sdr_peak': None, 'sdr_wide': True,
           'scene_ahead': True, 'dv_offsets': True, 'dv_trims': False, 'dv_levels': True, 'room': 'bright'}
-    assert set(ok) == set(DISPLAY) - {'sync'} <= set(DisplaySetup.__dataclass_fields__)
+    assert set(ok) == set(DISPLAY) - {'sync', 'hdr_switch'} <= set(DisplaySetup.__dataclass_fields__)
     assert validate_display({'sync': False}) == {'sync': False}
+    assert validate_display({'hdr_switch': True}) == {'hdr_switch': True}
     assert validate({'action': 'display', 'video': VIDEO, 'value': ok})['value'] == ok
     assert validate_display({'peak': None}) == {'peak': None}
     assert validate_display({'peak': 1000.0}) == {'peak': 1000} and validate_display({'tone_contrast': 0}) == {
         'tone_contrast': 0.0}
-    for bad in ({}, [], {'sync': 1}, {'mode': 'dolby-vision'}, {'mode': 'hdr'}, {'peak': 5}, {'peak': 20000}, {'peak': 999.5},
+    for bad in ({}, [], {'sync': 1}, {'hdr_switch': 'on'}, {'mode': 'dolby-vision'}, {'mode': 'hdr'}, {'peak': 5}, {'peak': 20000}, {'peak': 999.5},
                 {'peak': True}, {'sdr_white': 2000}, {'sdr_white': None}, {'tone_contrast': 0.4}, {'sdr_wide': 1},
                 {'tone_curve': 'reinhard'}, {'icc-profile': 'x'}, {'mode': True}):
         with pytest.raises(ValueError):

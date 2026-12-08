@@ -10,7 +10,7 @@ from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QTimer
 
 from . import shader_warmup
 from . import sharpen as sharpener
-from . import display_mode, local_sdr
+from . import display_mode, local_hdr, local_sdr
 from .display_integration import DisplayIntegration
 from .display_output import OUTPUT_MODES, output_modes
 from .local_tone import curve_in_use, tone_summary
@@ -243,6 +243,10 @@ class DisplayMixin:
             self._refresh_feature().set_sync("display-resample" if changes.pop("sync") else "audio")
             if not changes:
                 return
+        if "hdr_switch" in changes:         # Turn on Windows HDR for HDR video (local_hdr), both players' row
+            local_hdr.feature_of(self).set_enabled(changes.pop("hdr_switch"))
+            if not changes:
+                return
         if "peak" in changes:
             peak = changes["peak"]
             peak = int(peak) if isinstance(peak, (int, float)) and not isinstance(peak, bool) else 0
@@ -278,6 +282,8 @@ class DisplayMixin:
                 self.display.ahead_watch.start()    # how Measure scenes ahead stands now
             if {"enhancement_layer", "dolby_vision"} & set(changes) and self.video_params:
                 self._video_format_changed()    # Chroma and Denoise follow the enhancement layer
+        if "mode" in changes:
+            self.display_changed()              # local_hdr: SDR output needs no Windows HDR
         mode = OUTPUT_MODES.get(new.mode, "")
         if not osd:
             return
@@ -293,10 +299,13 @@ class DisplayMixin:
 
     def display_changed(self):
         """Refresh every place that shows the display/output state (an open gear-menu page;
-        the browser's in-page menu reads it with its next status)."""
+        the browser's in-page menu reads it with its next status), and tell the window's features
+        (local_hdr: the output format, or Windows HDR read again)."""
         menu = getattr(self, "settings_menu", None)
         if menu is not None:
             menu.refresh_status()
+        for feature in getattr(self, "features", ()):     # also called while the window is built
+            feature.display_changed()
 
     def _screen_changed(self, _screen=None):
         """Moved to another monitor (the window, or the browser it sits over): its HDR state,

@@ -152,10 +152,11 @@ class PlayerSettings:
         from . import app_ids, presets
         from .config import MOTION_MODE_SETTING, MOTION_RATE_SETTING
         from .display_output import DisplaySetup, dump_display
+        from .local_hdr import SETTING as HDR_SWITCH
 
         self.picture_keys = {
             *(POST_SETTING_NAMES.get(k, k) for k in presets.POST_KEYS),
-            *('display/' + k for k in dump_display(DisplaySetup())),
+            *('display/' + k for k in dump_display(DisplaySetup())), HDR_SWITCH,
             MOTION_MODE_SETTING, MOTION_RATE_SETTING, 'view/auto_crop', 'presets/defaults', 'presets/chosen',
             'rescalePolicy',  # read-only input for a pipeline this build cannot decode
         }

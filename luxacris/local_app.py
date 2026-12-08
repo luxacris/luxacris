@@ -1845,17 +1845,6 @@ class LocalPlayerWindow(PlayerWindow):
             STREAM_FORMATS.get(self.file_format, "Stream") + (" · live" if local_addresses.is_live(self) else "")
             if self.stream_url else "")
 
-    def hdr_switched(self, device, on):
-        """Windows took the player's request to turn HDR on or off on `device` (local_hdr): a refresh rate switched
-        there may have gone back to the desktop's with it (local_refresh reads the mode again)."""
-        for feature in self.features:
-            feature.hdr_switched(device, on)
-
-    def display_changed(self):
-        super().display_changed()
-        for feature in getattr(self, "features", ()):     # also called while the window is built
-            feature.display_changed()
-
     def picture_rate_changed(self):
         for feature in getattr(self, "features", ()):
             feature.picture_rate_changed()
@@ -1911,9 +1900,6 @@ class LocalPlayerWindow(PlayerWindow):
         if film is not None:
             film.watch()               # before the change's own message: a video's first change is said (local_film)
         super().set_display_setup(**changes)
-        if "mode" in changes:          # local_hdr: SDR output needs no Windows HDR
-            for feature in self.features:
-                feature.display_changed()
 
     def changeEvent(self, event):
         super().changeEvent(event)     # the HDR re-probe on activation

@@ -2,19 +2,24 @@
 # Copyright 2026 The Lux Acris authors
 """Windows HDR turned on for HDR video.
 
-On by default (`display/hdr_switch`; DEFAULT where nothing is saved, a saved off stays
-off), a row on the HDR output page. When an HDR video plays and Windows HDR is off on
-the window's display, and Windows says the display has an HDR mode, the player turns it
-on (display_hdr.HdrApi); never for the preparation's calibration clips, which are not
-the viewer's video (LocalPlayerWindow.calibrating). It turns it off again when:
+A feature of both players' windows: the Local Player's and the YouTube player's, in its own window and
+shown in the page (PlayerWindow._build_extra). On by default (`display/hdr_switch`, one choice for both
+players: settings_check.PlayerSettings, read again at each video; DEFAULT where nothing is saved, a saved
+off stays off), a row on the HDR output page (display_rows, rendered by both gear menus and the browser's
+in-page menu; its change goes through set_display_setup). When an HDR video plays and Windows HDR is off
+on the window's display, and Windows says the display has an HDR mode, the player turns it on
+(display_hdr.HdrApi); never for the preparation's calibration clips, which are not the viewer's video
+(LocalPlayerWindow.calibrating), nor for the paused video the YouTube player keeps once the page plays
+it again (PlayerWindow.park). It turns it off again when:
 
 - an SDR video loads, or the output format is set to SDR;
-- the video reaches its end and nothing plays next (Up next keeps it on);
-- the file is closed, the window moves to another display, the setting is
-  turned off, the window closes or the app quits (Feature.close), and atexit;
+- the video reaches its end and nothing plays next (Up next keeps it on; what YouTube plays next comes
+  after the end);
+- the file is closed or given back to the page's own player, the window moves to another display, the
+  setting is turned off (in either player), the window closes or the app quits (Feature.close), and atexit;
 - the player crashed or was killed: the display's marker (marker_for, written
-  before the switch) lets the C# launcher turn it off once the core has
-  exited, and the next start restores a marker left by a player that no
+  before the switch) lets the C# launcher (either player's) turn it off once the core has
+  exited, and the next start of either player restores a marker left by a player that no
   longer runs, but only one written since Windows last started: a marker from
   before a restart (a power loss, a run from source that crashed) is dropped
   with a message, since HDR may have been turned on by hand since.
@@ -22,11 +27,11 @@ the viewer's video (LocalPlayerWindow.calibrating). It turns it off again when:
 It never turns HDR off that it did not turn on: Windows HDR that was already on
 stays on; once the switch is confirmed (HDR read back on), HDR found off again
 means the user turned it off in Windows: the player lets go (no switch back on
-for that file) and drops its marker. One window at a time per display: a
-marker of another running player blocks a switch there. When the setting
+for that file) and drops its marker. One window at a time per display, whichever
+player it is: a marker of another running player blocks a switch there. When the setting
 cannot act the row says why (off means off); every switch, restore, refusal
 and reason is a `Player: Windows HDR …` line in the Playback log. Each On or
-Off request Windows took is told to the window (LocalPlayerWindow.hdr_switched):
+Off request Windows took is told to the window (PlayerWindow.hdr_switched):
 turning HDR on can put a refresh rate the player switched back to the desktop's
 (seen on a TV), so local_refresh reads the display's mode again.
 
@@ -44,7 +49,7 @@ import re
 from PySide6.QtCore import QTimer
 
 from . import display_hdr
-from .picture_status import Reason
+from .picture_status import Reason, switch_value
 from .display_mode import clear_marker, owner_running, read_marker, write_marker
 from .local_features import LOCAL_DATA, Feature
 
@@ -66,6 +71,8 @@ OFF_WINDOWS = Reason('The player turns Windows HDR on and off only on Windows.',
 LEFT_ON = ('Windows HDR may have been left on by the player before Windows restarted or you signed out · '
            'Settings > Display > Use HDR turns it off')
 TAKEN_OVER = 'turned off in Windows: not turned on again for this video'
+NOTE = ('When an HDR video plays and Windows HDR is off on this display, it is turned on, and off again when the '
+        'video ends or you close it. Many TVs show a black screen for a moment while they switch.')
 
 _ACTIVE = {}                # id(feature) -> feature holding a switch (for atexit)
 _EXIT_HOOKED = False
@@ -77,6 +84,17 @@ class Switch:
     marker: Path
     device: str
     confirmed: bool = False  # HDR read back on after the switch
+
+
+def saved(settings):
+    """The setting in `settings`: True for on; DEFAULT where nothing or neither word is saved."""
+    value = settings.value(SETTING, DEFAULT)
+    return (value if value in ('on', 'off') else DEFAULT) == 'on'
+
+
+def feature_of(window):
+    """The window's switch (both players' windows have one)."""
+    return next(feature for feature in window.features if isinstance(feature, HdrSwitchFeature))
 
 
 def marker_for(device):
@@ -204,8 +222,7 @@ class HdrSwitchFeature(Feature):
 
     # -- settings
     def restore(self, settings):
-        saved = settings.value(SETTING, DEFAULT)
-        self.enabled = (saved if saved in ('on', 'off') else DEFAULT) == 'on'
+        self.enabled = saved(settings)
         # A player that crashed (or was killed) while it held HDR on left its marker.
         if SYSTEM is None or not markers():
             return
@@ -218,8 +235,12 @@ class HdrSwitchFeature(Feature):
             QTimer.singleShot(0, self.window, lambda: self.window.show_text(LEFT_ON, 8000))
 
     def set_enabled(self, on):
-        self.enabled = bool(on)
         self.settings.setValue(SETTING, 'on' if on else 'off')
+        self._take(on)
+
+    def _take(self, on):
+        """The setting is `on` now: switch for the video, or turn off what the player turned on."""
+        self.enabled = bool(on)
         if self.enabled:
             self.evaluate()
         else:
@@ -232,7 +253,7 @@ class HdrSwitchFeature(Feature):
         self.ended = False
         if self.taken_over != self._opened():
             self.taken_over = None
-        self.evaluate()
+        self._take(saved(self.settings))      # one choice for both players: the other's change from its next video
 
     def property(self, name, data):
         if name == 'video-params':
@@ -303,7 +324,7 @@ class HdrSwitchFeature(Feature):
     def wanted(self):
         """(True / False / None for not known yet, why not)."""
         window = self.window
-        if not self.enabled or not window.loaded or self.ended or window.calibrating():
+        if not self.enabled or not window.loaded or window._parked or self.ended or window.calibrating():
             return False, ''
         display = window.display
         if display.setup.mode == 'sdr':
@@ -399,8 +420,7 @@ class HdrSwitchFeature(Feature):
 
     def _opened(self):
         """The file or stream that plays (the window's ``opened``), None for none."""
-        window = self.window
-        return getattr(window, 'local_path', None) or getattr(window, 'stream_url', None) or None
+        return self.window.opened or None
 
     def restore_hdr(self, quiet=False, follow=True, reason=''):
         """Windows HDR off again (if the player turned it on). True when it did."""
@@ -462,14 +482,11 @@ class HdrSwitchFeature(Feature):
     def live_value(self):
         return (self.enabled, self.switched is not None, self.why)
 
-    def display_rows(self, menu):
-        menu.section('Windows HDR')
-        menu.toggle_row(TITLE, self.row_value(), self.enabled,
-                        menu._stay('display', lambda: self.set_enabled(not self.enabled), TITLE),
-                        glyph='monitor-shimmer', reason=OFF_WINDOWS if SYSTEM is None else None)
-        menu.note('When an HDR video plays and Windows HDR is off on this display, it is turned on, and off '
-                  'again when the video ends or you close it. Many TVs show a black screen for a moment '
-                  'while they switch.', 'muted')
+    def display_rows(self):
+        switch = {'kind': 'toggle', 'title': TITLE, 'value': switch_value(self.enabled, self.row_value()),
+                  'checked': self.enabled, 'change': {'hdr_switch': not self.enabled}, 'next': 'display', 'tip': '',
+                  'glyph': 'monitor-shimmer', **(OFF_WINDOWS.row() if SYSTEM is None else {})}
+        return [{'kind': 'section', 'text': 'Windows HDR'}, switch, {'kind': 'note', 'text': NOTE, 'tone': 'muted'}]
 
     def _refresh_menu(self):
         menu = getattr(self.window, 'settings_menu', None)
