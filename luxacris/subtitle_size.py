@@ -4,10 +4,10 @@
 
 Each desktop player keeps its own size, position and In black bars in its own settings (SETTINGS), for all its
 videos: the window's subtitle_style (player_subtitles), which the local player's view feature reads and sends with
-its text style (local_view). Here are the page's rows, the row's value, the steps and their bounds, the OSD texts,
-and how a player reads and keeps them.
-A row's ``change`` is what a pick sets ({'scale': 1.1}, {'position': 98}, {'in_bars': True}; Reset both size
-and position), the values a player gives ``styled``."""
+its text style (local_view). Here are the page's rows, the row's value, the changes and their bounds, the OSD
+texts, and how a player reads and keeps them. A key or a row names its change (CHANGES); the window applies it to
+the style it holds (change), so quick picks add up wherever they come from. The YouTube player also takes the
+caption size the viewer chose on YouTube (YOUTUBE_SIZES)."""
 from typing import NamedTuple
 
 from .view_math import POSITION_MAX, POSITION_MIN, POSITION_STEP, SCALE_MAX, SCALE_MIN, SCALE_STEP, clamp
@@ -19,7 +19,14 @@ SETTINGS = {'scale': 'subtitles/scale', 'position': 'subtitles/position', 'in_ba
 NOTE = ("For text and image (PGS) subtitles. Plain text subtitles (SRT, WebVTT, YouTube's captions) sit at the "
         'bottom of the window, in its black bars where it has them. In black bars puts styled subtitles (ASS) '
         'there too and moves image subtitles down by a tenth of the picture.')
-STEPS = ('larger', 'smaller', 'higher', 'lower')    # the keys' and the rows' steps (steps)
+STEPS = ('larger', 'smaller', 'higher', 'lower')    # the keys' changes; a key's action is 'subtitles_<step>'
+CHANGES = (*STEPS, 'in_bars', 'reset')               # the rows' (change): the steps, the switch, Reset
+# YouTube's caption Font size, by the step its player keeps for it (getSubtitlesUserSettings' fontSizeIncrement),
+# as the player's scale: read off YouTube's own caption options on the real page, signed out
+# (tests/youtube_caption_handoff.py). Past the player's largest (SCALE_MAX) it takes that.
+YOUTUBE_SIZES = {-2: 0.5, -1: 0.75, 0: 1.0, 1: 1.5, 2: 2.0, 3: 3.0, 4: 4.0}
+YOUTUBE_DEFAULT = 0         # YouTube's 100 %
+YOUTUBE_KEY = 'subtitles/youtube_size'      # the step the YouTube player took last (take_youtube_size)
 OSD_MS = 1500       # the size's and the position's message; In black bars' shows as long as any other
 
 
@@ -54,6 +61,20 @@ def restored(settings):
                  bars is True or str(bars).lower() in ('true', '1', 'yes'))
 
 
+def youtube_taken(settings):
+    """The YouTube step taken last (YOUTUBE_KEY): YouTube's default where none is kept or it cannot be read."""
+    try:
+        step = int(settings.value(YOUTUBE_KEY, YOUTUBE_DEFAULT))
+    except (TypeError, ValueError):
+        return YOUTUBE_DEFAULT
+    return step if step in YOUTUBE_SIZES else YOUTUBE_DEFAULT
+
+
+def youtube_scale(step):
+    """The player's scale for YouTube's step (YOUTUBE_SIZES), within the player's bounds."""
+    return _scale(YOUTUBE_SIZES[step])
+
+
 def save(settings, style):
     """Keep `style` in `settings`, as restored() reads it."""
     for key, value in style._asdict().items():
@@ -61,7 +82,7 @@ def save(settings, style):
 
 
 def styled(style, scale=None, position=None, in_bars=None):
-    """`style` with the given values (within the bounds: steps(), Reset's and the browser's check give them so), and
+    """`style` with the given values (within the bounds: change() and youtube_scale() give them so), and
     the OSD's message for the change with its time in ms (None: the player's usual): the switch's where it changed,
     else the position's, else the size's."""
     new = Style(style.scale if scale is None else scale, style.position if position is None else position,
@@ -73,13 +94,15 @@ def styled(style, scale=None, position=None, in_bars=None):
     return new, f'Subtitle size {round(new.scale * 100)} %', OSD_MS
 
 
-def steps(style):
-    """The keys' and the rows' changes: {step of STEPS: change}, each within the bounds (a step past one sets it
-    again, as the browser's in-page menu sends it); a key's action is 'subtitles_<step>'."""
+def change(style, name):
+    """What the change `name` (CHANGES) sets from `style`, the values styled() takes: a step within the bounds
+    (one past a bound sets the bound again), the switch turned, Reset's size and position."""
     return {'larger': {'scale': _scale(style.scale + SCALE_STEP)},
             'smaller': {'scale': _scale(style.scale - SCALE_STEP)},
             'higher': {'position': _position(style.position - POSITION_STEP)},
-            'lower': {'position': _position(style.position + POSITION_STEP)}}
+            'lower': {'position': _position(style.position + POSITION_STEP)},
+            'in_bars': {'in_bars': not style.in_bars},
+            'reset': {'scale': DEFAULT.scale, 'position': DEFAULT.position}}[name]
 
 
 def value(style):
@@ -90,20 +113,18 @@ def value(style):
 def rows(style):
     """The page below its back row, as data: the note, then Larger and Smaller (the size their value), Higher and
     Lower (the position), the switch In black bars, and Reset while the size or the position is not the default.
-    Every row has its glyph; a pick stays on the page ('stay')."""
-    step = steps(style)
-
-    def choice(title, glyph, change, shown=''):
-        return {'kind': 'choice', 'title': title, 'value': shown, 'glyph': glyph, 'change': change, 'stay': True}
+    Every row has its glyph and names its change (CHANGES); a pick stays on the page ('stay')."""
+    def choice(title, glyph, name, shown=''):
+        return {'kind': 'choice', 'title': title, 'value': shown, 'glyph': glyph, 'change': name, 'stay': True}
     out = [{'kind': 'note', 'text': NOTE},
-           choice('Larger', 'format-font-size-increase', step['larger'], f'{round(style.scale * 100)} %'),
-           choice('Smaller', 'format-font-size-decrease', step['smaller']),
-           choice('Higher', 'arrow-up', step['higher'], f'{style.position} %'),
-           choice('Lower', 'arrow-down', step['lower']),
+           choice('Larger', 'format-font-size-increase', 'larger', f'{round(style.scale * 100)} %'),
+           choice('Smaller', 'format-font-size-decrease', 'smaller'),
+           choice('Higher', 'arrow-up', 'higher', f'{style.position} %'),
+           choice('Lower', 'arrow-down', 'lower'),
            {'kind': 'toggle', 'title': 'In black bars', 'value': '', 'checked': style.in_bars,
-            'glyph': 'arrow-collapse-down', 'change': {'in_bars': not style.in_bars}}]
+            'glyph': 'arrow-collapse-down', 'change': 'in_bars'}]
     if (style.scale, style.position) != (DEFAULT.scale, DEFAULT.position):
-        out.append(choice('Reset', 'refresh', {'scale': DEFAULT.scale, 'position': DEFAULT.position}))
+        out.append(choice('Reset', 'refresh', 'reset'))
     return out
 
 

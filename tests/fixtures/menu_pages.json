@@ -1874,18 +1874,14 @@
     "title": "Larger",
     "value": "100 %",
     "glyph": "format-font-size-increase",
-    "change": {
-     "scale": 1.1
-    },
+    "change": "larger",
     "stay": true
    },
    {
     "kind": "choice",
     "title": "Smaller",
     "glyph": "format-font-size-decrease",
-    "change": {
-     "scale": 0.9
-    },
+    "change": "smaller",
     "stay": true
    },
    {
@@ -1893,27 +1889,21 @@
     "title": "Higher",
     "value": "100 %",
     "glyph": "arrow-up",
-    "change": {
-     "position": 98
-    },
+    "change": "higher",
     "stay": true
    },
    {
     "kind": "choice",
     "title": "Lower",
     "glyph": "arrow-down",
-    "change": {
-     "position": 102
-    },
+    "change": "lower",
     "stay": true
    },
    {
     "kind": "toggle",
     "title": "In black bars",
     "glyph": "arrow-collapse-down",
-    "change": {
-     "in_bars": true
-    }
+    "change": "in_bars"
    }
   ]
  },

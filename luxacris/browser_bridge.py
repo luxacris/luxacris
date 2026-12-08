@@ -804,7 +804,7 @@ class BrowserBridge(QObject):
             elif action == "subtitleDelay":
                 self.window.set_subtitle_delay(message["value"])
             elif action == "subtitleStyle":
-                self.window.set_subtitle_style(**message["value"])
+                self.window.change_subtitle_style(message["value"])
             elif action == "info":
                 self.window.set_info(message["value"])
             elif action == "mute":
@@ -827,6 +827,7 @@ class BrowserBridge(QObject):
         w = self.window
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
+        w.take_youtube_size(message.get("captionSize"))
         w.open_source(start_position=message["position"], start_paused=message["paused"], viewing=message["viewing"],
                       audio=message.get("audio"))
 

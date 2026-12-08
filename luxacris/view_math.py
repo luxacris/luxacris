@@ -21,7 +21,10 @@ CROP_RATIOS = {'crop-2.39': 2.39, 'crop-1.85': 1.85}
 ASPECTS = {'no': 'Auto', '4:3': '4:3', '16:9': '16:9', '1.85:1': '1.85:1', '2.39:1': '2.39:1'}
 ZOOM_STEP, ZOOM_MIN, ZOOM_MAX = 0.1, -1.0, 1.0   # video-zoom is log2: 0.1 ≈ 7 %
 SCALE_STEP, SCALE_MIN, SCALE_MAX = 0.1, 0.5, 2.0
-POSITION_STEP, POSITION_MIN, POSITION_MAX = 2, 50, 120
+# The viewer's subtitle position (mpv's sub-pos) runs up to 100, the subtitles' own place: libass cuts text and
+# styled subtitles placed lower at the window's or the picture's edge, and the console's lift counts from 100
+# (lifted_subtitles, measured: tests/test_subtitles_console_mpv.py). Only In black bars moves them lower.
+POSITION_STEP, POSITION_MIN, POSITION_MAX = 2, 50, 100
 # Image subtitles move into the black bars by this much sub-pos (10 % of the
 # picture height); text subtitles get there through margins instead.
 BARS_OFFSET = 10
@@ -155,7 +158,7 @@ def subtitle_kind(track):
 
 
 def lifted_subtitles(position, in_bars, kind, lift, height, top=0.0, bottom=0.0):
-    """mpv's sub-pos and sub-margin-y for the main subtitles: the viewer's position, moved up
+    """mpv's sub-pos and sub-margin-y for the main subtitles: the viewer's position (at most POSITION_MAX), moved up
     clear of ``lift`` px of chrome along the bottom of a window ``height`` px tall whose
     picture leaves ``top`` and ``bottom`` px of black bars (osd-dimensions' margins), all in
     the same pixels. Measured on the bundled mpv (local-player-design 11.19):
@@ -166,8 +169,8 @@ def lifted_subtitles(position, in_bars, kind, lift, height, top=0.0, bottom=0.0)
     - image subtitles move by sub-pos % of the picture's height, In black bars puts them
       BARS_OFFSET % lower, but mpv keeps a bitmap inside the picture: one can reach the
       picture's bottom edge, never the bar below it. Chrome within that bar changes nothing;
-      chrome over the picture raises them by its part over the picture, from 100 (an offset
-      or a position past 100 would only push them against the edge, into the chrome).
+      chrome over the picture raises them by its part over the picture, from 100 (the offset
+      would only push them against the edge, into the chrome).
     Nothing moves while the chrome is hidden (lift 0)."""
     base = subtitle_position(position, in_bars, kind == 'image')
     margin = SUB_MARGIN_Y

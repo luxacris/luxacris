@@ -1333,8 +1333,7 @@ class ViewFeature(Feature):
                        lambda: self.cycle_secondary()),
                 # Size and position's keys, in the table both players bind (player_ui.KEY_TABLE)
                 *(Action(f'subtitles_{step}', *KEY_TABLE[f'subtitles_{step}'],
-                         lambda step=step: self.window.set_subtitle_style(
-                             **subtitle_size.steps(self.window.subtitle_style)[step]))
+                         lambda step=step: self.window.change_subtitle_style(step))
                   for step in subtitle_size.STEPS)]
 
     def main_rows(self):

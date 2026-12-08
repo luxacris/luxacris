@@ -26,6 +26,9 @@ class SubtitlesMixin:
         # Subtitles ▸ Size and position (a subtitle_size.Style), kept in the player's settings for all its videos
         # (read in _restore); the local player's view feature sends it with its text style (place_subtitles).
         self.subtitle_style = subtitle_size.DEFAULT
+        # The caption size the YouTube player took from YouTube's page last (its step, subtitle_size.YOUTUBE_SIZES;
+        # YouTube's default until one is taken), kept with the size (read in _restore, take_youtube_size).
+        self.youtube_size = subtitle_size.YOUTUBE_DEFAULT
         self.subtitle_preference = None
         self.external_subtitles = []
         self.restore_subtitle = False
@@ -152,6 +155,22 @@ class SubtitlesMixin:
         menu = getattr(self, "settings_menu", None)
         if menu is not None:
             menu.refresh_picture()
+
+    def change_subtitle_style(self, name):
+        """A key's or a row's change of Size and position by its name (subtitle_size.CHANGES), from the size and
+        position held here: quick picks add up."""
+        self.set_subtitle_style(**subtitle_size.change(self.subtitle_style, name))
+
+    def take_youtube_size(self, step):
+        """The caption size the viewer chose on YouTube, read by the page at a handoff (its player's step,
+        subtitle_size.YOUTUBE_SIZES; None: no reading, nothing changes). A step other than the one taken last becomes
+        the size, within the player's range, so the latest choice, on YouTube or here, wins; the same step leaves a
+        size chosen here since."""
+        if step is None or step == self.youtube_size:
+            return
+        self.youtube_size = step
+        self.settings.setValue(subtitle_size.YOUTUBE_KEY, step)
+        self.set_subtitle_style(osd=False, scale=subtitle_size.youtube_scale(step))
 
     def subtitle_placement(self, position, in_bars):
         """sub-pos and sub-margin-y: the viewer's position (and In black bars), lifted clear of

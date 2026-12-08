@@ -847,7 +847,8 @@ the video's subtitle languages under **Subtitles/CC**, and its audio tracks unde
 
 - **C** turns subtitles on and off (back on with the last track); **S** steps
   through the tracks, Off included. **Subtitles** also has a second
-  subtitle track (Shift+S), size and position (= or + / -, Shift+Up / Shift+Down; plain text
+  subtitle track (Shift+S), size and position (= or + / -, Shift+Up / Shift+Down, down to their
+  default place and no lower; plain text
   subtitles sit at the bottom of the window, in its black bars where it has them, and **Subtitles ▸
   Size and position ▸ In black bars** puts styled subtitles there too and moves image subtitles down),
   delay (Z / X) and **Subtitles ▸ Subtitle mode** (Auto,
@@ -947,10 +948,14 @@ The player sends no channel name or video artwork.
 - **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
   Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Size and position** makes
   the captions larger or smaller (= or + / -) and higher or lower (Shift+Up / Shift+Down),
-  as in Lux Acris; YouTube's captions sit at the bottom of the window, in its black bars
-  where it has them, and **In black bars** puts a loaded ASS file there too. The size
-  and position stay for every video and the next time the player starts; they are this
-  player's own, apart from Lux Acris's. **Subtitle delay** (Z / X)
+  as in Lux Acris, down to their default place and no lower; YouTube's captions sit at the
+  bottom of the window, in its black bars where it has them, and **In black bars** puts a
+  loaded ASS file there too. The size and position stay for every video and the next time
+  the player starts; they are this player's own, apart from Lux Acris's. A video moved from
+  YouTube brings the caption size you chose there (YouTube's caption options, Font size):
+  the player takes it when it differs from the one it took last, so a size you choose here
+  stays until you choose another on YouTube. YouTube's 300 % and 400 % give the player's
+  largest, 200 %. **Subtitle delay** (Z / X)
   moves the captions in 100 ms or 1 s steps, as in Lux Acris: a positive delay shows
   them later. It lasts until the player closes.
 - **Playback info** (I, the ⓘ button left of the captions button, or right-click)
@@ -1040,8 +1045,9 @@ YouTube interface or account language, without duplicates; a language the
 video has no subtitles in is left out, and a video with none says, once it
 has loaded, "No subtitles for this video". **More languages** has the rest. Below
 them, **Size and position** and **Subtitle delay** open the player's own pages (the
-same rows as in the window). YouTube's own caption options size YouTube's captions,
-which are hidden while the switch is on: the desktop player keeps its own size. C turns subtitles on or off, closing this menu; it opens this menu only when there is nothing to
+same rows as in the window). The caption size you chose in YouTube's own caption options
+comes with the video when you turn the switch on; YouTube's other caption options, such as
+colour and font, stay YouTube's. C turns subtitles on or off, closing this menu; it opens this menu only when there is nothing to
 turn on.
 
 ### Switching

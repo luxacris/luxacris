@@ -13,6 +13,7 @@ from browser_extension import browser_build, browser_name, browser_root, extensi
 import headless_browser as hb
 import hidden_desktop
 import youtube_audio_handoff
+import youtube_caption_handoff
 import youtube_handoff
 from luxacris import ytdlp
 from luxacris.settings_check import ini_store
@@ -73,7 +74,8 @@ ONLINE = [pytest.mark.skipif(os.environ.get('LUXACRIS_ONLINE') != '1', reason='Y
 
 
 @pytest.mark.parametrize('child', [pytest.param(youtube_handoff, id='handoff', marks=ONLINE),
-                                   pytest.param(youtube_audio_handoff, id='audio track', marks=ONLINE)])
+                                   pytest.param(youtube_audio_handoff, id='audio track', marks=ONLINE),
+                                   pytest.param(youtube_caption_handoff, id='caption size', marks=ONLINE)])
 def test_youtube_hands_playback_to_player_and_back(child, browser_name, browser_root, extension, browser_build):
     extractor = ytdlp.resolve('auto', downloaded=False)
     if not extractor.path:

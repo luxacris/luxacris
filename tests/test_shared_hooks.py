@@ -706,7 +706,7 @@ def test_a_reopen_of_the_playing_video_says_why(tmp_path, monkeypatch):
 
 def test_one_key_table_for_both_players():
     """player_ui.KEY_TABLE owns every action's label, group and default keys:
-    the Local Player's actions are its rows (Size and position's bound by its view feature, which owns those
+    the local player's actions are its rows (Size and position's bound by its view feature, which owns those
     keys there), and the YouTube window's are a subset of them."""
     from luxacris import local_keys, subtitle_size
     from luxacris.local_view import ViewFeature

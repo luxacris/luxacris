@@ -5,7 +5,7 @@ import math
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from . import local_pipes, signin
+from . import local_pipes, signin, subtitle_size
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DEINTERLACERS, DENOISERS, DITHERS,
                      DOUBLER_STREAM, DOUBLERS, GPU_FIT, LEVELS, MOTION_CHOICES, PREMIUM, RESCALE_GATE_RANGE, RESTORERS,
                      ROOT, SHARPENERS)
@@ -103,6 +103,10 @@ def validate(message):
         # The audio track the page's player played (youtube_audio.KEY), at a handoff of the page's own video.
         if "audio" in message:
             opened["audio"] = audio_track(message["audio"], blank=False)
+        # The caption size the viewer chose on YouTube (its player's step), at a handoff of the page's own video: one
+        # the player does not know counts as no reading (subtitle_size.YOUTUBE_SIZES).
+        if type(message.get("captionSize")) is int and message["captionSize"] in subtitle_size.YOUTUBE_SIZES:
+            opened["captionSize"] = message["captionSize"]
         history = message.get('history', 'off')
         if history not in ('off', 'auto', 'page'):
             raise ValueError('Unsupported viewing history choice.')
@@ -191,7 +195,8 @@ def validate(message):
     elif action == "audio":
         value = audio_track(value)
     elif action == "subtitleStyle":
-        value = subtitle_style(value)
+        if value not in subtitle_size.CHANGES:
+            raise ValueError("Unsupported subtitle size or position.")
     elif action == "subtitle":
         if value != "no":
             value = number(value, 1, 10000)
@@ -214,27 +219,6 @@ def audio_track(value, blank=True):
     if not isinstance(value, str) or not (KEY.fullmatch(value) or blank and value == ""):
         raise ValueError("Expected an audio track.")
     return value
-
-
-def subtitle_style(change):
-    """A change of Subtitles ▸ Size and position (subtitle_size.rows' `change`): the size, the position and In black
-    bars, each of its type and within the page's bounds."""
-    from .view_math import POSITION_MAX, POSITION_MIN, SCALE_MAX, SCALE_MIN
-    if not isinstance(change, dict) or not change or set(change) - {"scale", "position", "in_bars"}:
-        raise ValueError("Expected a subtitle size or position.")
-    valid = {}
-    if "scale" in change:
-        valid["scale"] = number(change["scale"], SCALE_MIN, SCALE_MAX)
-    if "position" in change:
-        position = number(change["position"], POSITION_MIN, POSITION_MAX)
-        if not position.is_integer():
-            raise ValueError("Expected a whole subtitle position.")
-        valid["position"] = int(position)
-    if "in_bars" in change:
-        if not isinstance(change["in_bars"], bool):
-            raise ValueError("Expected true or false.")
-        valid["in_bars"] = change["in_bars"]
-    return valid
 
 
 def shown_page(page):

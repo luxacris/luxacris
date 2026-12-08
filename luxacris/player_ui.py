@@ -1780,7 +1780,7 @@ class SettingsMenu(QWidget):
             if item['kind'] == 'note':
                 self.note(item['text'])
                 continue
-            pick = self._stay(page, lambda change=item['change']: p.set_subtitle_style(**change), item['title'])
+            pick = self._stay(page, lambda name=item['change']: p.change_subtitle_style(name), item['title'])
             if item['kind'] == 'toggle':
                 self.toggle_row(item['title'], item['value'], item['checked'], pick, glyph=item['glyph'])
             else:

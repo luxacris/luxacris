@@ -2133,9 +2133,9 @@ def test_settings_restore_and_bad_values(tmp_path, monkeypatch):
         'subtitles/scale': 'huge', 'subtitles/position': 400, 'subtitles/position_bars': 'true',
         'screenshot/format': 'bmp', 'screenshot/hdr': 'png'})
     try:
-        assert window.subtitle_style == (1.0, 120, True)
+        assert window.subtitle_style == (1.0, 100, True)       # 400: Lower's lowest, the subtitles' own place
         assert (view.shot_format, view.shot_hdr) == ('jpg', 'png')
-        assert view.arguments() == ['--sub-pos=120', '--sub-ass-force-margins=yes']
+        assert view.arguments() == ['--sub-ass-force-margins=yes']
     finally:
         window.close()
 

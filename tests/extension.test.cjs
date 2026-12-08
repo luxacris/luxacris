@@ -1004,6 +1004,17 @@ test('the worker passes the page\'s audio track to the host only when sent',asyn
   assert.equal('audio' in b.messages.filter(m=>m.action==='open').at(-1),false);
 });
 
+test('the worker passes the caption size chosen on YouTube to the host only when sent as a step',async()=>{
+  const b=background();
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
+  await b.send({type:'connect',url:URL_A,position:0,speed:1,captionSize:-1});
+  assert.equal(b.messages.filter(m=>m.action==='open').at(-1).captionSize,-1);
+  for(const none of [undefined,'2',1.5,null]) {
+    await b.send({type:'connect',url:URL_A,position:0,speed:1,captionSize:none});
+    assert.equal('captionSize' in b.messages.filter(m=>m.action==='open').at(-1),false,String(none));
+  }
+});
+
 // page-audio.js in YouTube's world: YouTube's player as its API gives a track (the id on the track, or on an
 // object the track holds), read for a handoff and set at a return.
 // YouTube's player as page-audio.js reads it: a track's stream id holds its tags (base64 key-value pairs:
@@ -1046,8 +1057,9 @@ test('page-audio names the track YouTube plays as the desktop player does and se
     const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
     t.after(()=>p.w.close());await settle();
     const player=youtubePlayer(p.w,tracks[shape]);
-    assert.deepEqual(asked(p),{url:URL_A,key:'en-US',name:tracks[shape][0].Vb?.name || 'English'});
-    assert.deepEqual(asked(p,'luxacris-audio-set','de'),{url:URL_A,key:'de',name:'German'},'set, it answers what plays');
+    assert.deepEqual(asked(p),{url:URL_A,key:'en-US',name:tracks[shape][0].Vb?.name || 'English',captionSize:null});
+    assert.deepEqual(asked(p,'luxacris-audio-set','de'),{url:URL_A,key:'de',name:'German',captionSize:null},
+      'set, it answers what plays');
     assert.deepEqual(player.set,[tracks[shape][1]]);
     // The descriptive track by its stream's tag (the id names the language only); the name is the page's language's.
     const desc=shape==='held' ? 'en-desc' : 'en';
@@ -1056,10 +1068,40 @@ test('page-audio names the track YouTube plays as the desktop player does and se
     for(const value of ['fr','',7]) asked(p,'luxacris-audio-set',value);     // one the page lacks, none
     assert.equal(player.set.length,2);
     for(const id of ['unknown','x.1','251;abc'])
-      assert.deepEqual((player.current={id},asked(p)),{url:URL_A,key:'',name:''},`${id} names no track`);
+      assert.deepEqual((player.current={id},asked(p)),{url:URL_A,key:'',name:'',captionSize:null},`${id} names no track`);
     delete player.getAudioTrack;
     assert.equal(asked(p),null,'a player without the API');
   });
+});
+
+test('page-audio reads the caption size the viewer chose on YouTube: its player\'s step, else none',async()=>{
+  const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+  try {
+    await settle();
+    const player=youtubePlayer(p.w,[ytTrack('de.3','German')]);
+    player.getSubtitlesUserSettings=()=>({fontSizeIncrement:1,color:'#fff'});
+    assert.deepEqual(asked(p),{url:URL_A,key:'de',name:'German',captionSize:1});
+    for(const [settings,what] of [[()=>({fontSizeIncrement:'2'}),'not a whole step'],[()=>({}),'none'],
+        [()=>{throw new Error('changed');},'a failing reading']]) {
+      player.getSubtitlesUserSettings=settings;
+      assert.deepEqual(asked(p),{url:URL_A,key:'de',name:'German',captionSize:null},what);
+    }
+  } finally {p.w.close();}
+});
+
+test('a handoff sends the caption size the page\'s player was seen with, and none where it was not read',async()=>{
+  for(const step of [2,undefined]) {
+    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    try {
+      await settle();
+      const player=youtubePlayer(p.w,[ytTrack('de.3','German')]);
+      if(step!==undefined) player.getSubtitlesUserSettings=()=>({fontSizeIncrement:step});
+      p.el('connect').click();await settle();
+      const connect=p.calls.find(m=>m.type==='connect');
+      assert.equal(connect.captionSize,step);
+      assert.equal('captionSize' in connect,step!==undefined);
+    } finally {p.w.close();}
+  }
 });
 
 test('a handoff carries the last track the page\'s own video played: during an ad too, and in a follow once its player has it',async t=>{
@@ -4475,11 +4517,10 @@ test('Size and position: the Subtitles/CC row opens the player page, a pick send
   p.setHook(msg=>msg.type==='subtitleStyle' ? {ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},
     menu:{...MODEL,sub_style:after}} : null);
   rowNamed(d,'Larger').click();await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='subtitleStyle').value)),
-    entry.rows.find(r=>r.title==='Larger').change);
+  assert.equal(p.calls.findLast(m=>m.type==='subtitleStyle').value,'larger','a row sends its change by its name');
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Size and position','a pick stays on the page');
   rowNamed(d,'In black bars').querySelector('button').click();await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.findLast(m=>m.type==='subtitleStyle').value)),{in_bars:true});
+  assert.equal(p.calls.findLast(m=>m.type==='subtitleStyle').value,'in_bars');
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Size and position');
   d.querySelector('.luxacris-menu .luxacris-row').click();
   assert.equal(rowNamed(d,'Size and position').querySelector('.luxacris-value').textContent,'110 % · in bars',
@@ -4492,7 +4533,28 @@ test('Size and position: the Subtitles/CC row opens the player page, a pick send
   assert.equal(rowNamed(o.w.document,'Size and position'),null);
   assert.ok(rowNamed(o.w.document,'Subtitle delay'));
   o.dom.window.close();
-  await forwardsToHost('subtitleStyle',{scale:1.1});
+  await forwardsToHost('subtitleStyle','larger');
+});
+
+test('Size and position: quick picks before the player answers each send their step, so they add up',async()=>{
+  const p=modelPage();
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
+    subtitleDelay:0,menu:MODEL});
+  await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
+  rowNamed(d,'Size and position').click();await settle();
+  const replies=[];       // the player's replies held back until both picks are sent
+  p.setHook(msg=>msg.type==='subtitleStyle' ? new Promise(resolve=>replies.push(()=>resolve({ok:true,loaded:true,
+    video:'aqz-KE-bpKQ',compare:false,picture:{},menu:MODEL}))) : null);
+  try {
+    rowNamed(d,'Larger').click();rowNamed(d,'Larger').click();
+    rowNamed(d,'Lower').click();rowNamed(d,'Lower').click();
+    await settle();
+    assert.deepEqual(p.calls.filter(m=>m.type==='subtitleStyle').map(m=>m.value),['larger','larger','lower','lower']);
+    replies.forEach(resolve=>resolve());await settle();
+  } finally {p.dom.window.close();}
 });
 
 // The worker passes an owner tab's action on to the native host with its video and value.

@@ -302,17 +302,18 @@ def test_the_youtube_player_lifts_its_captions_too(tmp_path, clips):
 
 def test_the_youtube_player_puts_its_captions_in_the_black_bars(tmp_path, clips):
     """Size and position's In black bars in the YouTube window, as in the local player: on a 2.39:1 picture in a
-    1280x720 window (bars of 92 px), captions as YouTube's come (WebVTT, plain text: mpv places them from the
+    1280x720 window (bars of 92 px), captions as YouTube's reach mpv (SubRip, plain text: mpv places them from the
     window's bottom) sit below the picture with it off and on; a styled file (ASS) in the picture with it off and
-    below it with it on. The console never covers them (check())."""
-    vtt = tmp_path / 'captions.en.vtt'
-    vtt.write_text('WEBVTT\n\n00:00:00.000 --> 00:01:00.000\nHHHHHHHH\n', encoding='utf-8')
+    below it with it on. The console never covers them (check()). Lower as far as it goes (ten presses) keeps two
+    lines of SubRip and a styled file in the bars clear of the console and inside the window."""
+    srt = tmp_path / 'captions.en.srt'
+    srt.write_text('1\n00:00:00,000 --> 00:01:00,000\nHHHHHHHH\n', encoding='utf-8')
     ass = tmp_path / 'one-line.en.ass'
     ass.write_text(ASS.replace('HHHHHHHH\\NHHHHHHHH', 'HHHHHHHH'), encoding='utf-8')
     player = YoutubeWindow(tmp_path, clips['scope'])
     window, boxes = player.window, {}
     try:
-        for path, codec in ((vtt, 'webvtt'), (ass, 'ass')):
+        for path, codec in ((srt, 'subrip'), (ass, 'ass')):
             player.subtitles(path, codec)
             for bars in (False, True):
                 window.set_subtitle_style(osd=False, in_bars=bars)
@@ -324,8 +325,19 @@ def test_the_youtube_player_puts_its_captions_in_the_black_bars(tmp_path, clips)
         print({name: box[1::2] for name, box in boxes.items()}, 'picture bottom', picture_bottom)
         assert boxes['youtube-scope-ass'][3] <= picture_bottom
         assert boxes['youtube-scope-ass-in-bars'][1] >= picture_bottom
-        assert boxes['youtube-scope-webvtt'][1] >= picture_bottom
-        assert boxes['youtube-scope-webvtt-in-bars'][1] >= picture_bottom
+        assert boxes['youtube-scope-subrip'][1] >= picture_bottom
+        assert boxes['youtube-scope-subrip-in-bars'][1] >= picture_bottom
+        for path, codec, bars in ((clips['text'], 'subrip', False), (clips['ass'], 'ass', True)):
+            player.subtitles(path, codec)
+            window.set_subtitle_style(osd=False, in_bars=bars)
+            for _ in range(10):
+                window.change_subtitle_style('lower')
+            assert window.subtitle_style.position == 100
+            fit(player.app, window, 1280, 720)
+            name = f'youtube-lowest-{codec}' + ('-in-bars' if bars else '')
+            check(player.app, window, name)
+            box = stable_box(player.app, window)
+            assert box[3] < window.video.height() - 2, (name, box)      # inside the window, not cut at its edge
         assert not player.errors, player.errors
     finally:
         player.close()

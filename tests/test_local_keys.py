@@ -14,7 +14,6 @@ from luxacris.local_features import key_id
 from luxacris.local_keys import Keymap, ShortcutsDialog, key_text, parse, parse_list, window_actions
 from luxacris.local_queue import QueueFeature
 from luxacris.local_view import ViewFeature
-from luxacris.view_math import POSITION_STEP, SCALE_STEP
 from test_local_player import load, make_window, media, no_display_probe, qapp  # noqa: F401
 
 K, M = Qt.Key, Qt.KeyboardModifier
@@ -23,7 +22,7 @@ WINDOW_METHODS = ('toggle_pause', '_set_pause', 'play_neighbor', 'seek_relative'
                   'toggle_fullscreen', 'toggle_theater', 'step_chapter', 'frame_step', 'start_over', 'cycle_audio',
                   'cycle_subtitles', 'toggle_captions', 'nudge_subtitle_delay', 'toggle_compare', 'toggle_info',
                   'seek_percent', 'close_file', 'nudge_audio_delay', 'play_up_next', 'open_file', 'show_source',
-                  'open_url', 'set_subtitle_style')
+                  'open_url', 'change_subtitle_style')
 FEATURE_METHODS = {ViewFeature: ('screenshot', 'ab_loop', 'cycle_secondary', 'cycle_mode'),
                    DiscsFeature: ('next_edition',), QueueFeature: ('add_dialog',)}
 
@@ -49,16 +48,14 @@ def old_key_action(w, view, disc, queue, key, modifiers, home):
                 (K.Key_L, CTRL): w.open_url}.get((key, modifiers))
     if shortcut is not None:
         return shortcut
-    # Size and position is the window's since both players have it (PlayerWindow.set_subtitle_style).
-    style = view.style
-    bigger = lambda: w.set_subtitle_style(scale=round(style.scale + SCALE_STEP, 2))
-    smaller = lambda: w.set_subtitle_style(scale=round(style.scale - SCALE_STEP, 2))
+    # Size and position is the window's since both players have it (PlayerWindow.change_subtitle_style).
+    bigger, smaller = (lambda: w.change_subtitle_style('larger')), (lambda: w.change_subtitle_style('smaller'))
     features = {(K.Key_S, CTRL): lambda: view.screenshot(True), (K.Key_S, CTRL | SHIFT): lambda: view.screenshot(False),
                 (K.Key_L, SHIFT): view.ab_loop, (K.Key_S, SHIFT): view.cycle_secondary,
                 (K.Key_Minus, M.NoModifier): smaller, (K.Key_Equal, M.NoModifier): bigger,
                 (K.Key_Plus, M.NoModifier): bigger, (K.Key_Plus, SHIFT): bigger,
-                (K.Key_Up, SHIFT): lambda: w.set_subtitle_style(position=style.position - POSITION_STEP),
-                (K.Key_Down, SHIFT): lambda: w.set_subtitle_style(position=style.position + POSITION_STEP),
+                (K.Key_Up, SHIFT): lambda: w.change_subtitle_style('higher'),
+                (K.Key_Down, SHIFT): lambda: w.change_subtitle_style('lower'),
                 (K.Key_W, M.NoModifier): view.cycle_mode,
                 (K.Key_E, M.NoModifier): disc.next_edition, (K.Key_O, CTRL | SHIFT): queue.add_dialog}
     action = features.get((key, modifiers))
@@ -237,7 +234,7 @@ def test_defaults_reproduce_the_old_key_table(tmp_path, monkeypatch):
     view = feature(window, ViewFeature)
     reference = []
     stand_in = lambda name, **kw: Rec(reference, name, **kw)
-    old = dict(view=stand_in('ViewFeature', style=window.subtitle_style),
+    old = dict(view=stand_in('ViewFeature'),
                disc=stand_in('DiscsFeature'), queue=stand_in('QueueFeature'))
     mods = (M.NoModifier, SHIFT, CTRL, ALT, CTRL | SHIFT, CTRL | ALT, PAD, CTRL | PAD, SHIFT | PAD, CTRL | SHIFT | PAD)
     checked = 0
