@@ -869,6 +869,11 @@ def test_lifted_subtitles_clear_the_console_for_every_kind():
     assert lifted_subtitles(100, False, 'image', 88, 720)['sub-pos'] == 100 - 13
     assert lifted_subtitles(120, False, 'image', 88, 720)['sub-pos'] == 100 - 13
     assert lifted_subtitles(5, False, 'image', 88, 720)['sub-pos'] == 0
+    # Text and styled subtitles kept at 120 are placed as at 100, the console shown or not.
+    for kind, bars, lift in (('text', False, 0), ('text', False, 88), ('ass', False, 88), ('ass', True, 88),
+                             ('ass', True, 0)):
+        assert lifted_subtitles(120, bars, kind, lift, 720, 92, 92) == lifted_subtitles(100, bars, kind, lift, 720, 92, 92)
+    assert lifted_subtitles(120, False, 'image', 0, 720)['sub-pos'] == 120
 
 
 @pytest.mark.parametrize('kind', ['youtube', 'local'])

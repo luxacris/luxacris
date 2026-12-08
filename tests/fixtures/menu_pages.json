@@ -1867,7 +1867,7 @@
   "rows": [
    {
     "kind": "note",
-    "text": "For text and image (PGS) subtitles. Plain text subtitles (SRT, WebVTT, YouTube's captions) sit at the bottom of the window, in its black bars where it has them. In black bars puts styled subtitles (ASS) there too and moves image subtitles down by a tenth of the picture."
+    "text": "For text and image (PGS) subtitles. Plain text subtitles (SRT, WebVTT, YouTube's captions) sit at the bottom of the window, in its black bars where it has them. In black bars puts styled subtitles (ASS) there too and moves image subtitles down by a tenth of the picture. Lower takes text and styled subtitles down to their own place (100 %); past it only image subtitles go on, down to the picture's edge."
    },
    {
     "kind": "choice",

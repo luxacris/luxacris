@@ -412,7 +412,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert started(SubtitlesMixin._init_subtitles) == {
         'console_lift': 0, '_subtitles_sent': {}, 'subtitle_preference': None, 'external_subtitles': [],
         'restore_subtitle': False, 'last_sid': None, 'audio_tracks': None, 'audio_language': None,
-        'subtitle_style': subtitle_size.DEFAULT, 'youtube_size': 0}
+        'subtitle_style': subtitle_size.DEFAULT, 'youtube_chosen': 0}
     from PySide6.QtCore import QLocale
     from luxacris.player_source import Opener, SourceMixin
     source = stored(SourceMixin._init_source)

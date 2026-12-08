@@ -18,15 +18,15 @@ SETTINGS = {'scale': 'subtitles/scale', 'position': 'subtitles/position', 'in_ba
 # its bars; In black bars (sub-ass-force-margins) moves styled subtitles there, and image subtitles by sub-pos.
 NOTE = ("For text and image (PGS) subtitles. Plain text subtitles (SRT, WebVTT, YouTube's captions) sit at the "
         'bottom of the window, in its black bars where it has them. In black bars puts styled subtitles (ASS) '
-        'there too and moves image subtitles down by a tenth of the picture.')
+        'there too and moves image subtitles down by a tenth of the picture. Lower takes text and styled subtitles '
+        "down to their own place (100 %); past it only image subtitles go on, down to the picture's edge.")
 STEPS = ('larger', 'smaller', 'higher', 'lower')    # the keys' changes; a key's action is 'subtitles_<step>'
 CHANGES = (*STEPS, 'in_bars', 'reset')               # the rows' (change): the steps, the switch, Reset
 # YouTube's caption Font size, by the step its player keeps for it (getSubtitlesUserSettings' fontSizeIncrement),
 # as the player's scale: read off YouTube's own caption options on the real page, signed out
 # (tests/youtube_caption_handoff.py). Past the player's largest (SCALE_MAX) it takes that.
 YOUTUBE_SIZES = {-2: 0.5, -1: 0.75, 0: 1.0, 1: 1.5, 2: 2.0, 3: 3.0, 4: 4.0}
-YOUTUBE_DEFAULT = 0         # YouTube's 100 %
-YOUTUBE_KEY = 'subtitles/youtube_size'      # the step the YouTube player took last (take_youtube_size)
+YOUTUBE_KEY = 'subtitles/youtube_chosen'    # when the YouTube choice the player took last was made (take_youtube_size)
 OSD_MS = 1500       # the size's and the position's message; In black bars' shows as long as any other
 
 
@@ -62,12 +62,12 @@ def restored(settings):
 
 
 def youtube_taken(settings):
-    """The YouTube step taken last (YOUTUBE_KEY): YouTube's default where none is kept or it cannot be read."""
+    """When the YouTube choice taken last was made (YOUTUBE_KEY, ms since 1970 as the browser counts them); 0, before
+    any choice, where none was taken or it cannot be read."""
     try:
-        step = int(settings.value(YOUTUBE_KEY, YOUTUBE_DEFAULT))
+        return int(settings.value(YOUTUBE_KEY, 0))
     except (TypeError, ValueError):
-        return YOUTUBE_DEFAULT
-    return step if step in YOUTUBE_SIZES else YOUTUBE_DEFAULT
+        return 0
 
 
 def youtube_scale(step):

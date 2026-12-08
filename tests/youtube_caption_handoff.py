@@ -2,10 +2,13 @@
 # Copyright 2026 The Lux Acris authors
 """Child of test_extension_youtube, on the test's hidden desktop: the caption size chosen on YouTube at a handoff.
 
-A public video with captions, signed out, muted, a throw-away profile. Each Font size YouTube's own caption options
-offer (Settings, Subtitles/CC, Options, Font size) is picked there, and the step YouTube's player then keeps (what
-the extension reads at a handoff) must be the one subtitle_size.YOUTUBE_SIZES gives that size. Then the switch at
-150 % opens the player's subtitles at 150 %, and back on YouTube, at 300 % at the player's largest, 200 %."""
+A public video with captions, signed out, muted, a throw-away profile. YouTube keeps no caption choice on a fresh
+page, and a handoff from it leaves the player's own size (130 %, set in the player). Each Font size YouTube's own
+caption options offer (Settings, Subtitles/CC, Options, Font size) is picked there: YouTube then keeps the choice,
+with its step (which must be the one subtitle_size.YOUTUBE_SIZES gives that size) and the time it was made. 150 %
+chosen opens the player at 150 %; the page loaded again keeps that choice as it was; 140 % set in the player stays
+at the next handoff; 150 % chosen again on YouTube renews the choice's time and is taken; 300 % gives the player's
+largest, 200 %; another video's page keeps the choice as it was."""
 import json
 from pathlib import Path
 import sys
@@ -21,7 +24,8 @@ from youtube_handoff import CHECKED, TOGGLE, switch_ready
 
 VIDEO = 'aqz-KE-bpKQ'
 NOTE = "document.querySelector('.luxacris-note')?.textContent || ''"
-STEP = "document.getElementById('movie_player').getSubtitlesUserSettings().fontSizeIncrement"
+OTHER = '0e3GPea1Tyg'
+KEPT = "localStorage.getItem('yt-player-caption-display-settings')"
 # YouTube's settings menu opened on Font size, its items as [label, checked]; or why it could not be reached.
 # `pick`: the label to click there, after which the menu closes.
 FONT_SIZES = """(async pick => {
@@ -64,12 +68,29 @@ def font_sizes(page, pick=''):
     return sizes
 
 
+def kept(page):
+    """YouTube's stored caption choice: (its step, when it was made), or None where it keeps none."""
+    raw = page.evaluate(KEPT)
+    if raw is None:
+        return None
+    entry = json.loads(raw)
+    return json.loads(entry['data']).get('fontSizeIncrement'), entry['creation']
+
+
 def handed_off(page, status):
     assert switch_ready(page) is True
     page.click(TOGGLE)
     page.wait("document.querySelector('.luxacris-toggle')?.getAttribute('aria-busy') === 'false'", 60)
     assert page.evaluate(CHECKED) == 'true', page.evaluate(NOTE)
     return until(status, lambda s: s.get('loaded') and not s.get('loading'), 120)
+
+
+def returned(page):
+    """Switched back: the page plays again (the return may load its player anew)."""
+    assert switch_ready(page) is True
+    page.click(TOGGLE)
+    page.wait(f'{CHECKED} === "false"', 30)
+    page.wait(f'!!{VIDEO_ELEMENT} && !{VIDEO_ELEMENT}.paused && {VIDEO_ELEMENT}.readyState >= 2', 90)
 
 
 def run(name, extension, scratch):
@@ -93,32 +114,67 @@ def run(name, extension, scratch):
             assert state.get('ok'), state
             return state['menuRows']['sub_style']['value']
 
+        def sized(value):
+            assert until(size, lambda now: now == value, 20) == value
+
+        def step(name):
+            reply = worker.evaluate(f'native({{action:"subtitleStyle", video:"{VIDEO}", value:"{name}"}})', timeout=20)
+            assert reply.get('ok'), reply
+
         with browser.page('about:blank') as page:
             unavailable = opened(page, VIDEO)
             if unavailable:
                 return unavailable
+            assert kept(page) is None, kept(page)               # a fresh page: YouTube keeps no caption choice
+            handed_off(page, status)
+            sized('100 %')
+            for _ in range(3):
+                step('larger')
+            sized('130 %')
+            returned(page)
+            handed_off(page, status)                            # no choice on YouTube: the player's own size stays
+            sized('130 %')
+            returned(page)
             offered = [label for label, _ in font_sizes(page)]
             read = {}
             for label in offered:
                 font_sizes(page, label)
-                read[label] = page.evaluate(STEP)
+                read[label] = kept(page)[0]
             print('YouTube Font size -> step:', read, flush=True)
             want = {f'{round(scale * 100)}%': step for step, scale in subtitle_size.YOUTUBE_SIZES.items()}
             assert read == want, (read, want)
             font_sizes(page, '150%')
-            state = handed_off(page, status)
-            assert until(lambda: size(), lambda value: value == '150 %', 20) == '150 %'
-            # Playing on in the player before the switch goes back, as a viewer's handoff does.
-            until(status, lambda s: not s.get('paused') and s['position'] >= state['position'] + 4, 30)
-            assert switch_ready(page) is True
-            page.click(TOGGLE)
-            page.wait(f'{CHECKED} === "false"', 30)
-            # The page plays again (the return may load its player anew)
-            page.wait(f'!!{VIDEO_ELEMENT} && !{VIDEO_ELEMENT}.paused && {VIDEO_ELEMENT}.readyState >= 2', 90)
-            font_sizes(page, '300%')
+            first = kept(page)
+            unavailable = opened(page, VIDEO)                   # the page loaded again
+            if unavailable:
+                return unavailable
+            assert kept(page) == first, (kept(page), first)
             handed_off(page, status)
-            assert until(lambda: size(), lambda value: value == '200 %', 20) == '200 %'
-            print('handoffs: YouTube 150% -> player 150 %, YouTube 300% -> player 200 %', flush=True)
+            sized('150 %')
+            step('smaller')
+            sized('140 %')
+            returned(page)
+            handed_off(page, status)                            # the same choice on YouTube: the player's 140 % stays
+            sized('140 %')
+            returned(page)
+            font_sizes(page, '150%')                            # 150 % chosen again: its time renewed, taken
+            again = kept(page)
+            assert again[0] == first[0] and again[1] > first[1], (first, again)
+            handed_off(page, status)
+            sized('150 %')
+            returned(page)
+            font_sizes(page, '300%')
+            third = kept(page)
+            handed_off(page, status)
+            sized('200 %')
+            returned(page)
+            # Another video's page: what YouTube keeps there, once its player is on the page (no playback needed).
+            nav = page.call('Page.navigate', url=f'https://www.youtube.com/watch?v={OTHER}&hl=en', timeout=60)
+            if 'errorText' in nav:
+                return f'YouTube watch page unavailable: {nav["errorText"]}'
+            page.wait('document.readyState === "complete" && !!document.getElementById("movie_player")', 45)
+            assert kept(page) == third, (kept(page), third)
+            print('choices kept:', first, again, third, flush=True)
     return None
 
 

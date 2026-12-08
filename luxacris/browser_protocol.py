@@ -103,10 +103,11 @@ def validate(message):
         # The audio track the page's player played (youtube_audio.KEY), at a handoff of the page's own video.
         if "audio" in message:
             opened["audio"] = audio_track(message["audio"], blank=False)
-        # The caption size the viewer chose on YouTube (its player's step), at a handoff of the page's own video: one
-        # the player does not know counts as no reading (subtitle_size.YOUTUBE_SIZES).
-        if type(message.get("captionSize")) is int and message["captionSize"] in subtitle_size.YOUTUBE_SIZES:
-            opened["captionSize"] = message["captionSize"]
+        # The caption size the viewer chose in YouTube's caption options: its step and when it was chosen (ms), both
+        # or neither; a step the player does not know counts as no reading (subtitle_size.YOUTUBE_SIZES).
+        step, chosen = message.get("captionSize"), message.get("captionChosen")
+        if type(step) is int and step in subtitle_size.YOUTUBE_SIZES and type(chosen) is int and chosen > 0:
+            opened["captionSize"], opened["captionChosen"] = step, chosen
         history = message.get('history', 'off')
         if history not in ('off', 'auto', 'page'):
             raise ValueError('Unsupported viewing history choice.')

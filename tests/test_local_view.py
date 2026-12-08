@@ -72,6 +72,11 @@ def test_subtitle_placement_and_second_subtitle_choices():
     assert view_math.subtitle_position(100, True, True) == 110     # image: sub-pos moves the bitmap
     assert view_math.subtitle_position(100, True, False) == 100    # text: margins, never cut off
     assert view_math.subtitle_position(146, True, True) == 150
+    # The viewer's position as kept, resolved per kind: image subtitles take it to 120 (mpv keeps a bitmap inside the
+    # picture), text and styled ones no lower than their own place, 100.
+    assert [view_math.subtitle_position(p, False, True) for p in (98, 104, 120)] == [98, 104, 120]
+    assert [view_math.subtitle_position(p, bars, False) for p in (98, 104, 120) for bars in (False, True)] == \
+        [98, 98, 100, 100, 100, 100]
     tracks = [{'type': 'sub', 'id': 1, 'codec': 'hdmv_pgs_subtitle'}, {'type': 'sub', 'id': 2, 'codec': 'subrip'},
               {'type': 'audio', 'id': 1}, {'type': 'sub', 'id': 3, 'codec': 'ass'}]
     assert view_math.secondary_choices(tracks) == [2, 3, 1]
@@ -2133,9 +2138,9 @@ def test_settings_restore_and_bad_values(tmp_path, monkeypatch):
         'subtitles/scale': 'huge', 'subtitles/position': 400, 'subtitles/position_bars': 'true',
         'screenshot/format': 'bmp', 'screenshot/hdr': 'png'})
     try:
-        assert window.subtitle_style == (1.0, 100, True)       # 400: Lower's lowest, the subtitles' own place
+        assert window.subtitle_style == (1.0, 120, True)
         assert (view.shot_format, view.shot_hdr) == ('jpg', 'png')
-        assert view.arguments() == ['--sub-ass-force-margins=yes']
+        assert view.arguments() == ['--sub-pos=120', '--sub-ass-force-margins=yes']
     finally:
         window.close()
 

@@ -214,6 +214,20 @@ def test_the_local_player_lifts_every_kind_of_subtitle_clear_of_the_console(app,
                     fit(app, window, 1280, 720)
                     name = f'local-{shape}-{kind}' + ('-in-bars' if bars else '')
                     results[name] = check(app, window, name)
+        # Lower as far as it goes (ten presses, 120): image subtitles move down inside the picture, to its edge, and
+        # the console still never covers them (2.39:1 at 1280x720: the picture ends at 628, the console starts at 632).
+        open_with(player, clips['scope'], clips['image'], CODECS['image'])
+        window.set_subtitle_style(osd=False, in_bars=False, position=100)
+        fit(app, window, 1280, 720)
+        at_default = stable_box(app, window)
+        for _ in range(10):
+            window.change_subtitle_style('lower')
+        assert window.subtitle_style.position == 120
+        check(app, window, 'local-scope-image-lowest')
+        lowest = stable_box(app, window, at_default)
+        print('image subtitle at 100', at_default, 'at 120', lowest)
+        assert lowest[3] > at_default[3] and lowest[3] <= (720 + 1280 * 268 / 640) / 2 + 1, (at_default, lowest)
+        window.set_subtitle_style(osd=False, position=100)
         # Black bars thinner than the console (a 16:9 picture in a 1280x800 window, 40 px bars):
         # In black bars moves a bitmap down to the picture's edge, under the console's top.
         open_with(player, clips['flat'], clips['image'], CODECS['image'])
@@ -304,8 +318,9 @@ def test_the_youtube_player_puts_its_captions_in_the_black_bars(tmp_path, clips)
     """Size and position's In black bars in the YouTube window, as in the local player: on a 2.39:1 picture in a
     1280x720 window (bars of 92 px), captions as YouTube's reach mpv (SubRip, plain text: mpv places them from the
     window's bottom) sit below the picture with it off and on; a styled file (ASS) in the picture with it off and
-    below it with it on. The console never covers them (check()). Lower as far as it goes (ten presses) keeps two
-    lines of SubRip and a styled file in the bars clear of the console and inside the window."""
+    below it with it on. The console never covers them (check()). Lower as far as it goes (ten presses, 120) keeps
+    the two lines of SubRip and the styled file in the bars tested here where they are at 100, clear of the console
+    and inside the window."""
     srt = tmp_path / 'captions.en.srt'
     srt.write_text('1\n00:00:00,000 --> 00:01:00,000\nHHHHHHHH\n', encoding='utf-8')
     ass = tmp_path / 'one-line.en.ass'
@@ -332,7 +347,7 @@ def test_the_youtube_player_puts_its_captions_in_the_black_bars(tmp_path, clips)
             window.set_subtitle_style(osd=False, in_bars=bars)
             for _ in range(10):
                 window.change_subtitle_style('lower')
-            assert window.subtitle_style.position == 100
+            assert window.subtitle_style.position == 120
             fit(player.app, window, 1280, 720)
             name = f'youtube-lowest-{codec}' + ('-in-bars' if bars else '')
             check(player.app, window, name)

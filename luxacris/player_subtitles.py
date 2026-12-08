@@ -26,9 +26,9 @@ class SubtitlesMixin:
         # Subtitles ▸ Size and position (a subtitle_size.Style), kept in the player's settings for all its videos
         # (read in _restore); the local player's view feature sends it with its text style (place_subtitles).
         self.subtitle_style = subtitle_size.DEFAULT
-        # The caption size the YouTube player took from YouTube's page last (its step, subtitle_size.YOUTUBE_SIZES;
-        # YouTube's default until one is taken), kept with the size (read in _restore, take_youtube_size).
-        self.youtube_size = subtitle_size.YOUTUBE_DEFAULT
+        # When the caption size choice the YouTube player took from YouTube's page last was made (0: none taken yet),
+        # kept with the size (read in _restore, take_youtube_size).
+        self.youtube_chosen = 0
         self.subtitle_preference = None
         self.external_subtitles = []
         self.restore_subtitle = False
@@ -161,15 +161,15 @@ class SubtitlesMixin:
         position held here: quick picks add up."""
         self.set_subtitle_style(**subtitle_size.change(self.subtitle_style, name))
 
-    def take_youtube_size(self, step):
-        """The caption size the viewer chose on YouTube, read by the page at a handoff (its player's step,
-        subtitle_size.YOUTUBE_SIZES; None: no reading, nothing changes). A step other than the one taken last becomes
-        the size, within the player's range, so the latest choice, on YouTube or here, wins; the same step leaves a
-        size chosen here since."""
-        if step is None or step == self.youtube_size:
+    def take_youtube_size(self, step, chosen):
+        """The caption size the viewer chose in YouTube's caption options, as YouTube keeps that choice, read by the
+        page at a handoff: its step (subtitle_size.YOUTUBE_SIZES) and when it was made, both or neither (None: no
+        choice read, nothing changes). A choice made after the one taken last becomes the size, within the player's
+        range; any other leaves the size, chosen here or taken before."""
+        if step is None or chosen <= self.youtube_chosen:
             return
-        self.youtube_size = step
-        self.settings.setValue(subtitle_size.YOUTUBE_KEY, step)
+        self.youtube_chosen = chosen
+        self.settings.setValue(subtitle_size.YOUTUBE_KEY, chosen)
         self.set_subtitle_style(osd=False, scale=subtitle_size.youtube_scale(step))
 
     def subtitle_placement(self, position, in_bars):

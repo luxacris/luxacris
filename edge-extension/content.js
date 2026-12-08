@@ -579,22 +579,33 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   function say(ending,text,action='') {
     if(noteOwner===ending) render([ending.reason || text,action].filter(Boolean).join(' '),ending,ending.failed);
   }
-  // The audio track YouTube's player plays and the caption size chosen there, {video, key, name, captionSize}
-  // (captionSize: its player's step, null where it cannot be read), null where nothing can be read: page-audio.js
-  // answers at once, in YouTube's world, also after setting the track `key` asked for.
+  // The audio track YouTube's player plays, {video, key, name}, null where it cannot be read: page-audio.js answers
+  // at once, in YouTube's world, also after setting the track `key` asked for.
   function pageAudio(key) {
     let reading=null;
     const take=event=>{
       try {
         const got=JSON.parse(event.detail);
-        reading=got && {video:LuxAcris.videoId(String(got.url)),key:String(got.key || ''),name:String(got.name || ''),
-          captionSize:Number.isInteger(got.captionSize) ? got.captionSize : null};
+        reading=got && {video:LuxAcris.videoId(String(got.url)),key:String(got.key || ''),name:String(got.name || '')};
       } catch {}
     };
     document.addEventListener('luxacris-audio',take);
     document.dispatchEvent(key===undefined ? new Event('luxacris-audio-read') : new CustomEvent('luxacris-audio-set',{detail:key}));
     document.removeEventListener('luxacris-audio',take);
     return reading;
+  }
+  // The caption size the viewer chose in YouTube's caption options, as YouTube keeps that choice once it is made
+  // (its stored entry: the choice's step, when it was made, until when it holds), {step, chosen}; null where YouTube
+  // keeps none, an expired one, or it cannot be read. Read at each handoff: the player takes a choice newer than
+  // the one it took last.
+  function captionChoice() {
+    try {
+      const kept=JSON.parse(localStorage.getItem('yt-player-caption-display-settings'));
+      const step=JSON.parse(kept.data).fontSizeIncrement;
+      if(Number.isInteger(step) && Number.isInteger(kept.creation) && !(kept.expiration<=Date.now()))
+        return {step,chosen:kept.creation};
+    } catch {}
+    return null;
   }
   // The track of the video of the page: the last one its player was seen playing, never one of an ad. A handoff
   // of that video carries it, during an ad and in a follow too.
@@ -727,15 +738,14 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       ? {...(volume===null ? {} : {volume}), muted: !!browserVideo.muted} : typeof adMute==='boolean' ? {muted:adMute} : {};
     seeTrack();
     const audio = pageTrack?.video===videoId ? pageTrack.key : '';
-    // The caption size the viewer chose on YouTube, as that reading saw it: the player takes it (none: its own).
-    const captionSize = pageTrack?.video===videoId ? pageTrack.captionSize : null;
+    const caption = captionChoice();
     hold();
     render("Connecting to the desktop player…");
     const language=document.documentElement.lang || navigator.language || 'en';
     const sent=Date.now();
     const pageStart=!!(ended || waited || watched || visit.picked || visit.arrival);
     const response = await send({type: "connect", url: location.href, position, speed, paused, language, pageStart, ...predecessor,
-      ...sound, ...(audio ? {audio} : {}), ...(Number.isInteger(captionSize) ? {captionSize} : {})});
+      ...sound, ...(audio ? {audio} : {}), ...(caption ? {captionSize:caption.step, captionChosen:caption.chosen} : {})});
     if(response) response.receivedAt=(sent+Date.now())/2;
     if(operation!==revision || suspended) return;
     busy = false;

@@ -247,9 +247,11 @@ async function handle(message, sender) {
       page:null,
       // The page says, with its statuses, whether YouTube plays a video after the one the player finished (upNext).
       upNext:true,
-      // The audio track the page's player played, with the page's own video, and the caption size chosen there.
+      // The audio track the page's player played, with the page's own video, and the caption size chosen on YouTube
+      // with when it was chosen.
       ...(message.follow ? {follow:message.follow} : {}), ...(message.audio ? {audio:message.audio} : {}),
-      ...(Number.isInteger(message.captionSize) ? {captionSize:message.captionSize} : {}), ...sound},wanted);
+      ...(Number.isInteger(message.captionSize) && Number.isInteger(message.captionChosen)
+        ? {captionSize:message.captionSize,captionChosen:message.captionChosen} : {}), ...sound},wanted);
     if (response.ok) {
       await chrome.storage.session.set({ownerTab: tabId,ownerVideo:video,playId:response.playId || null});
       if (ownerTab !== null && ownerTab !== tabId) {
