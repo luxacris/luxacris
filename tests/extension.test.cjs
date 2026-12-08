@@ -4113,6 +4113,7 @@ test('the Audio pages render the rows the player sends, and a track pick sends t
   rowNamed(d,'German').click();await settle();await settle();
   const pick=p.calls.findLast(m=>m.type==='audio');
   assert.equal(pick.value,'de');
+  await forwardsToHost(pick.type,pick.value);     // and the worker takes it to the player
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Audio','a pick returns to Audio');
   d.querySelector('.luxacris-menu .luxacris-row').click();
   assert.ok(d.querySelector('[data-setting="audio"]'),'Back: the main page');

@@ -318,7 +318,7 @@ async function handle(message, sender) {
     if(message.value!==true) await releaseCookies();
     return signinView(response,message.value===true);
   }
-  if (["pause", "seek", "speed", "picture", "preview", "quality", "subtitle", "volume", "mute", "compare", "fullscreen", "mode",
+  if (["pause", "seek", "speed", "picture", "preview", "quality", "subtitle", "audio", "volume", "mute", "compare", "fullscreen", "mode",
        "subtitleDelay", "info", "display", "key", "preset", "page"].includes(message.type)) {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
     const response=await native({action: message.type, video: message.video, value: message.value, ...revisions(message)});

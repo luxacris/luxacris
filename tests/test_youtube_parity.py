@@ -7,6 +7,7 @@ another does not fails here or in tests/extension.test.cjs (which renders
 tests/fixtures/menu_pages.json)."""
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -282,6 +283,23 @@ def test_every_page_of_the_in_page_menu_comes_alone(tmp_path, monkeypatch):
         assert [shown_page(page) for page in ('subtitles', 'chapters', ['post'])] == [None] * 3   # named: nothing
     finally:
         window.close()
+
+
+def test_every_action_of_the_in_page_menu_goes_to_the_player(tmp_path, monkeypatch):
+    """The in-page menu sends a row's change with its page's action ('picture' where the page names none:
+    player-controls.js renderModel) or the row's own: the extension's worker forwards each to the player
+    (background.js, its list of the page's requests it passes on as they are)."""
+    background = (Path(__file__).resolve().parents[1] / 'edge-extension' / 'background.js').read_text(encoding='utf-8')
+    listed = re.search(r'\[((?:\s*"\w+",?)+)\s*\]\.includes\(message\.type\)', background).group(1)
+    window = make_youtube(tmp_path, monkeypatch)
+    try:
+        actions = {action for model in menu_pages(window).values()
+                   for action in (model.get('action', 'picture'), *(row['action'] for row in model['rows']
+                                                                    if 'action' in row))}
+    finally:
+        window.close()
+    assert {'picture', 'display', 'preset', 'audio'} <= actions
+    assert actions <= set(re.findall(r'"(\w+)"', listed))
 
 
 def fixture_menu(tmp_path, monkeypatch):
