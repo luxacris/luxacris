@@ -570,6 +570,14 @@ test('the following video gets the mute setting the viewer chose during its ad',
   assert.deepEqual([open.url,open.muted],[URL_B,true]);
 });
 
+test('an automatic follow carries the caption size YouTube keeps then, as a handoff does',async t=>{
+  const p=await followToAnAd(t);
+  p.w.localStorage.setItem('yt-player-caption-display-settings',captionKept({fontSizeIncrement:2},1796766500000));
+  adEndsAndContentStarts(p);await settle();
+  const open=p.calls.filter(m=>m.type==='connect').at(-1);
+  assert.deepEqual([open.url,open.captionSize,open.captionWritten],[URL_B,2,1796766500000]);
+});
+
 test('the site mute at the end screen survives Replay and switching off',async t=>{
   for(const action of ['replay','disconnect']) await t.test(action,async t=>{
     const p=await endSession(t);
@@ -1004,17 +1012,17 @@ test('the worker passes the page\'s audio track to the host only when sent',asyn
   assert.equal('audio' in b.messages.filter(m=>m.action==='open').at(-1),false);
 });
 
-test('the worker passes the caption size chosen on YouTube and when to the host only as a pair of whole numbers',async()=>{
+test('the worker passes the caption size chosen on YouTube and when YouTube saved it to the host only as a pair of whole numbers',async()=>{
   const b=background();
   b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
   const opened=()=>b.messages.filter(m=>m.action==='open').at(-1);
   for(const step of [-1,0]) {
-    await b.send({type:'connect',url:URL_A,position:0,speed:1,captionSize:step,captionChosen:1796766373974});
-    assert.deepEqual([opened().captionSize,opened().captionChosen],[step,1796766373974]);
+    await b.send({type:'connect',url:URL_A,position:0,speed:1,captionSize:step,captionWritten:1796766373974});
+    assert.deepEqual([opened().captionSize,opened().captionWritten],[step,1796766373974]);
   }
-  for(const [step,chosen] of [[undefined,5],['2',5],[1.5,5],[null,5],[1,undefined],[1,'5'],[1,1.5]]) {
-    await b.send({type:'connect',url:URL_A,position:0,speed:1,captionSize:step,captionChosen:chosen});
-    assert.equal('captionSize' in opened() || 'captionChosen' in opened(),false,`${step} ${chosen}`);
+  for(const [step,written] of [[undefined,5],['2',5],[1.5,5],[null,5],[1,undefined],[1,'5'],[1,1.5]]) {
+    await b.send({type:'connect',url:URL_A,position:0,speed:1,captionSize:step,captionWritten:written});
+    assert.equal('captionSize' in opened() || 'captionWritten' in opened(),false,`${step} ${written}`);
   }
 });
 
@@ -1080,7 +1088,7 @@ test('page-audio names the track YouTube plays as the desktop player does and se
 // and Edge): the choice's fields as JSON text in 'data', when it was made and until when it holds, in ms.
 const captionKept=(data,creation=1796766373974,expiration=Date.now()+86400000)=>
   JSON.stringify({data:JSON.stringify(data),expiration,creation});
-test('a handoff sends the caption size the viewer chose in YouTube\'s caption options and when, read anew each time',async()=>{
+test('a handoff sends the caption size chosen in YouTube\'s caption options and when YouTube saved them, read anew each time',async()=>{
   const p=page(URL_A);
   const store=p.w.localStorage,KEY='yt-player-caption-display-settings';
   const connects=()=>p.calls.filter(m=>m.type==='connect');
@@ -1097,8 +1105,9 @@ test('a handoff sends the caption size the viewer chose in YouTube\'s caption op
       if(kept===null) store.removeItem(KEY);else store.setItem(KEY,kept);
       p.el('connect').click();await settle();
       const connect=connects().at(-1);
-      assert.deepEqual(sent===null ? ['captionSize' in connect,'captionChosen' in connect] : [connect.captionSize,connect.captionChosen],
-        sent===null ? [false,false] : sent,what);
+      // Only the pair goes with a handoff, nothing else of YouTube's caption options.
+      assert.deepEqual(Object.keys(connect).filter(key=>/caption/i.test(key)),sent===null ? [] : ['captionSize','captionWritten'],what);
+      if(sent!==null) assert.deepEqual([connect.captionSize,connect.captionWritten],sent,what);
       p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:42,duration:100,speed:1,paused:true});
       await p.tick();await settle();
       p.el('back').click();await settle();await p.tick();

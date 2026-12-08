@@ -594,16 +594,16 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     document.removeEventListener('luxacris-audio',take);
     return reading;
   }
-  // The caption size the viewer chose in YouTube's caption options, as YouTube keeps that choice once it is made
-  // (its stored entry: the choice's step, when it was made, until when it holds), {step, chosen}; null where YouTube
-  // keeps none, an expired one, or it cannot be read. Read at each handoff: the player takes a choice newer than
-  // the one it took last.
+  // The caption size chosen in YouTube's caption options, as YouTube keeps those options once one is chosen (its
+  // stored entry: the options chosen, when it last saved them, until when they hold), {step, written}; null where
+  // YouTube keeps no size, an expired entry, or it cannot be read. Read at each handoff: the player orders it
+  // against its own size (PlayerWindow.take_youtube_size).
   function captionChoice() {
     try {
       const kept=JSON.parse(localStorage.getItem('yt-player-caption-display-settings'));
       const step=JSON.parse(kept.data).fontSizeIncrement;
       if(Number.isInteger(step) && Number.isInteger(kept.creation) && !(kept.expiration<=Date.now()))
-        return {step,chosen:kept.creation};
+        return {step,written:kept.creation};
     } catch {}
     return null;
   }
@@ -745,7 +745,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const sent=Date.now();
     const pageStart=!!(ended || waited || watched || visit.picked || visit.arrival);
     const response = await send({type: "connect", url: location.href, position, speed, paused, language, pageStart, ...predecessor,
-      ...sound, ...(audio ? {audio} : {}), ...(caption ? {captionSize:caption.step, captionChosen:caption.chosen} : {})});
+      ...sound, ...(audio ? {audio} : {}), ...(caption ? {captionSize:caption.step, captionWritten:caption.written} : {})});
     if(response) response.receivedAt=(sent+Date.now())/2;
     if(operation!==revision || suspended) return;
     busy = false;

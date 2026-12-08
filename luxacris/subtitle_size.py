@@ -26,7 +26,10 @@ CHANGES = (*STEPS, 'in_bars', 'reset')               # the rows' (change): the s
 # as the player's scale: read off YouTube's own caption options on the real page, signed out
 # (tests/youtube_caption_handoff.py). Past the player's largest (SCALE_MAX) it takes that.
 YOUTUBE_SIZES = {-2: 0.5, -1: 0.75, 0: 1.0, 1: 1.5, 2: 2.0, 3: 3.0, 4: 4.0}
-YOUTUBE_KEY = 'subtitles/youtube_chosen'    # when the YouTube choice the player took last was made (take_youtube_size)
+# What the YouTube player orders a YouTube size by (take_youtube_size): when its own size was last chosen (in the
+# player, or taken from YouTube: when YouTube saved it), in ms since 1970 as the browser counts them, and the YouTube
+# step it took last.
+CHOSEN_KEY, YOUTUBE_KEY = 'subtitles/size_chosen', 'subtitles/youtube_size'
 OSD_MS = 1500       # the size's and the position's message; In black bars' shows as long as any other
 
 
@@ -61,13 +64,16 @@ def restored(settings):
                  bars is True or str(bars).lower() in ('true', '1', 'yes'))
 
 
-def youtube_taken(settings):
-    """When the YouTube choice taken last was made (YOUTUBE_KEY, ms since 1970 as the browser counts them); 0, before
-    any choice, where none was taken or it cannot be read."""
-    try:
-        return int(settings.value(YOUTUBE_KEY, 0))
-    except (TypeError, ValueError):
-        return 0
+def size_order(settings):
+    """(when the size was last chosen, the YouTube step taken last), as kept in `settings` (CHOSEN_KEY,
+    YOUTUBE_KEY): 0, before any choice, and None where none is kept or it cannot be read."""
+    def whole(key):
+        try:
+            return int(settings.value(key))
+        except (TypeError, ValueError):
+            return None
+    step = whole(YOUTUBE_KEY)
+    return whole(CHOSEN_KEY) or 0, step if step in YOUTUBE_SIZES else None
 
 
 def youtube_scale(step):
@@ -81,26 +87,36 @@ def save(settings, style):
         settings.setValue(SETTINGS[key], value)
 
 
-def styled(style, scale=None, position=None, in_bars=None):
+def shown(style, lowest):
+    """The position the playing subtitles show at: the kept one, no lower than their kind's lowest
+    (view_math.lowest_position)."""
+    return min(style.position, lowest)
+
+
+def styled(style, lowest, scale=None, position=None, in_bars=None):
     """`style` with the given values (within the bounds: change() and youtube_scale() give them so), and
     the OSD's message for the change with its time in ms (None: the player's usual): the switch's where it changed,
-    else the position's, else the size's."""
+    else the position's (where the playing subtitles show, `lowest` their kind's lowest), else the size's."""
     new = Style(style.scale if scale is None else scale, style.position if position is None else position,
                 style.in_bars if in_bars is None else in_bars)
     if in_bars is not None:
         return new, 'Subtitles in black bars' if new.in_bars else 'Subtitles in the picture', None
     if position is not None:
-        return new, f'Subtitle position {new.position} %' + (' (default)' if new.position == 100 else ''), OSD_MS
+        at = shown(new, lowest)
+        return new, f'Subtitle position {at} %' + (' (default)' if at == 100 else ''), OSD_MS
     return new, f'Subtitle size {round(new.scale * 100)} %', OSD_MS
 
 
-def change(style, name):
+def change(style, name, lowest):
     """What the change `name` (CHANGES) sets from `style`, the values styled() takes: a step within the bounds
-    (one past a bound sets the bound again), the switch turned, Reset's size and position."""
+    (one past a bound sets the bound again), the switch turned, Reset's size and position. Higher and Lower step
+    from where the playing subtitles show (`lowest`: their kind's lowest, view_math.lowest_position), so each step
+    moves them; Lower there keeps the position kept (a lower one an image track shows)."""
+    at = shown(style, lowest)
     return {'larger': {'scale': _scale(style.scale + SCALE_STEP)},
             'smaller': {'scale': _scale(style.scale - SCALE_STEP)},
-            'higher': {'position': _position(style.position - POSITION_STEP)},
-            'lower': {'position': _position(style.position + POSITION_STEP)},
+            'higher': {'position': _position(at - POSITION_STEP)},
+            'lower': {'position': min(at + POSITION_STEP, lowest) if at < lowest else style.position},
             'in_bars': {'in_bars': not style.in_bars},
             'reset': {'scale': DEFAULT.scale, 'position': DEFAULT.position}}[name]
 
@@ -110,16 +126,17 @@ def value(style):
     return f'{round(style.scale * 100)} %' + (' · in bars' if style.in_bars else '')
 
 
-def rows(style):
+def rows(style, lowest):
     """The page below its back row, as data: the note, then Larger and Smaller (the size their value), Higher and
-    Lower (the position), the switch In black bars, and Reset while the size or the position is not the default.
-    Every row has its glyph and names its change (CHANGES); a pick stays on the page ('stay')."""
+    Lower (where the playing subtitles show, `lowest` their kind's lowest), the switch In black bars, and Reset while
+    the size or the position is not the default. Every row has its glyph and names its change (CHANGES); a pick stays
+    on the page ('stay')."""
     def choice(title, glyph, name, shown=''):
         return {'kind': 'choice', 'title': title, 'value': shown, 'glyph': glyph, 'change': name, 'stay': True}
     out = [{'kind': 'note', 'text': NOTE},
            choice('Larger', 'format-font-size-increase', 'larger', f'{round(style.scale * 100)} %'),
            choice('Smaller', 'format-font-size-decrease', 'smaller'),
-           choice('Higher', 'arrow-up', 'higher', f'{style.position} %'),
+           choice('Higher', 'arrow-up', 'higher', f'{shown(style, lowest)} %'),
            choice('Lower', 'arrow-down', 'lower'),
            {'kind': 'toggle', 'title': 'In black bars', 'value': '', 'checked': style.in_bars,
             'glyph': 'arrow-collapse-down', 'change': 'in_bars'}]
@@ -128,8 +145,8 @@ def rows(style):
     return out
 
 
-def page(style):
+def page(style, lowest):
     """The page for the browser's in-page menu: {title, parent, action, value, glyph, rows}; 'action' is the
     browser action a row's change goes with, 'value' and 'glyph' its row on the Subtitles page."""
     return {'title': TITLE, 'parent': PARENT, 'action': 'subtitleStyle', 'value': value(style), 'glyph': GLYPH,
-            'rows': rows(style)}
+            'rows': rows(style, lowest)}

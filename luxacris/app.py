@@ -803,7 +803,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.gpu_fit.setCurrentText(self._saved_choice("gpuFit", "gpuFit", GPU_FIT, DEFAULT_GPU_FIT))
         self.display.restore(self.settings)
         self.subtitle_style = subtitle_size.restored(self.settings)
-        self.youtube_chosen = subtitle_size.youtube_taken(self.settings)
+        self.size_chosen, self.youtube_step = subtitle_size.size_order(self.settings)
         self.your_shaders.restore()
         self.presets.restore()      # after the saved choices: the first start makes them the Defaults preset
         self.on_top = self.settings.value("window/on_top", False, bool)

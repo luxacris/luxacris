@@ -71,7 +71,7 @@ def test_subtitle_placement_and_second_subtitle_choices():
     assert not view_math.is_image_subtitle(None)
     assert view_math.subtitle_position(100, True, True) == 110     # image: sub-pos moves the bitmap
     assert view_math.subtitle_position(100, True, False) == 100    # text: margins, never cut off
-    assert view_math.subtitle_position(146, True, True) == 150
+    assert view_math.subtitle_position(120, True, True) == 130
     # The viewer's position as kept, resolved per kind: image subtitles take it to 120 (mpv keeps a bitmap inside the
     # picture), text and styled ones no lower than their own place, 100.
     assert [view_math.subtitle_position(p, False, True) for p in (98, 104, 120)] == [98, 104, 120]

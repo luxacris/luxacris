@@ -136,14 +136,17 @@ def is_image_subtitle(track):
     return bool(track) and str(track.get('codec') or '').lower() in IMAGE_SUBTITLES
 
 
+def lowest_position(image):
+    """The lowest position subtitles of a kind show at, and Lower reaches while they play: image subtitles the
+    whole range (mpv keeps a bitmap inside the picture), text and styled ones their own place (TEXT_LOWEST)."""
+    return POSITION_MAX if image else TEXT_LOWEST
+
+
 def subtitle_position(position, in_bars, image):
-    """Effective sub-pos: the viewer's position, plus BARS_OFFSET for an image
-    subtitle when "In black bars" is on (mpv shifts bitmaps by sub-pos); text
-    and styled subtitles no lower than TEXT_LOWEST (libass cuts them off below
-    it, so In black bars uses margins for them instead)."""
-    if not image:
-        return clamp(min(position, TEXT_LOWEST), 0, 150)
-    return clamp(position + (BARS_OFFSET if in_bars else 0), 0, 150)
+    """Effective sub-pos: the viewer's position, no lower than the kind's lowest (lowest_position), plus
+    BARS_OFFSET for an image subtitle when "In black bars" is on (mpv shifts bitmaps by sub-pos; libass cuts text
+    and styled subtitles off below their place, so In black bars uses margins for them instead)."""
+    return clamp(min(position, lowest_position(image)) + (BARS_OFFSET if in_bars and image else 0), 0, 150)
 
 
 SUB_MARGIN_Y = 34     # mpv's default sub-margin-y: scaled px of a 720 px tall window

@@ -318,9 +318,9 @@ def test_the_youtube_player_puts_its_captions_in_the_black_bars(tmp_path, clips)
     """Size and position's In black bars in the YouTube window, as in the local player: on a 2.39:1 picture in a
     1280x720 window (bars of 92 px), captions as YouTube's reach mpv (SubRip, plain text: mpv places them from the
     window's bottom) sit below the picture with it off and on; a styled file (ASS) in the picture with it off and
-    below it with it on. The console never covers them (check()). Lower as far as it goes (ten presses, 120) keeps
-    the two lines of SubRip and the styled file in the bars tested here where they are at 100, clear of the console
-    and inside the window."""
+    below it with it on. The console never covers them (check()). Lower stops these at 100; a position kept lower
+    (120, as an image track leaves it) keeps the two lines of SubRip and the styled file in the bars tested here where
+    they are at 100, clear of the console and inside the window."""
     srt = tmp_path / 'captions.en.srt'
     srt.write_text('1\n00:00:00,000 --> 00:01:00,000\nHHHHHHHH\n', encoding='utf-8')
     ass = tmp_path / 'one-line.en.ass'
@@ -344,10 +344,11 @@ def test_the_youtube_player_puts_its_captions_in_the_black_bars(tmp_path, clips)
         assert boxes['youtube-scope-subrip-in-bars'][1] >= picture_bottom
         for path, codec, bars in ((clips['text'], 'subrip', False), (clips['ass'], 'ass', True)):
             player.subtitles(path, codec)
-            window.set_subtitle_style(osd=False, in_bars=bars)
+            window.set_subtitle_style(osd=False, in_bars=bars, position=100)
             for _ in range(10):
                 window.change_subtitle_style('lower')
-            assert window.subtitle_style.position == 120
+            assert window.subtitle_style.position == 100
+            window.set_subtitle_style(osd=False, position=120)
             fit(player.app, window, 1280, 720)
             name = f'youtube-lowest-{codec}' + ('-in-bars' if bars else '')
             check(player.app, window, name)

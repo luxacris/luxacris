@@ -1398,7 +1398,7 @@ def menu_page(p, page, state=None):
         model = {'title': PAGE_TITLES[page], 'parent': 'subtitles', 'value': delay_text(p.subtitle_delay()),
                  'rows': subtitle_delay_rows(p)}
     elif page == subtitle_size.PAGE:
-        model = subtitle_size.page(p.subtitle_style)
+        model = subtitle_size.page(p.subtitle_style, p.lowest_position())
     elif page in DISPLAY_PAGES:
         model = display_menu.display_page(p, page)
     elif page in youtube_audio.PAGES:
@@ -1776,7 +1776,7 @@ class SettingsMenu(QWidget):
         """Size and position (both players) from its one definition (subtitle_size.rows). A pick stays on the
         page."""
         p = self.player
-        for item in subtitle_size.rows(p.subtitle_style):
+        for item in subtitle_size.rows(p.subtitle_style, p.lowest_position()):
             if item['kind'] == 'note':
                 self.note(item['text'])
                 continue
@@ -2214,7 +2214,7 @@ class SettingsMenu(QWidget):
         if page == 'sub_delay':
             return repr(subtitle_delay_rows(self.player))
         if page == subtitle_size.PAGE:
-            return self.player.subtitle_style
+            return self.player.subtitle_style, self.player.lowest_position()
         if page == 'subtitles':
             return delay_text(self.player.subtitle_delay()), self.player.subtitle_style
         if preset_menu.is_page(page):

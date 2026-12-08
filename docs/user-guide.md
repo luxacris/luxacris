@@ -952,12 +952,15 @@ The player sends no channel name or video artwork.
   captions sit at the bottom of the window, in its black bars where it has them, and **In
   black bars** puts a loaded ASS file there too. The size and position stay for every video
   and the next time the player starts; they are this player's own, apart from Lux Acris's.
-  When you turn the switch on, the player takes the caption size you chose in YouTube's
-  caption options (Font size) if you chose it after the one the player took before: a size
-  you set here stays until you choose a size on YouTube again, the same one too. Where
-  YouTube keeps no such choice of yours (another browser, a private window, after clearing
-  the site's data), the player keeps its own size. YouTube's 300 % and 400 % give the
-  player's largest, 200 %. **Subtitle delay** (Z / X)
+  When you turn the switch on, the player takes the caption size set in YouTube's caption
+  options (Font size) where you changed those options after you last set the size here,
+  unless it is the size the player last took from YouTube: changing only the colour there
+  does not bring that size back over yours. A size chosen on YouTube before you set yours
+  here, in this browser or another, keeps yours. Choosing the same size again on YouTube,
+  or YouTube's Reset, keeps yours too: set the size here instead. Where YouTube keeps no
+  size of yours (another browser, a private window, after clearing the site's data), the
+  player keeps its own size. YouTube's 300 % and 400 % give the player's largest, 200 %.
+  **Subtitle delay** (Z / X)
   moves the captions in 100 ms or 1 s steps, as in Lux Acris: a positive delay shows
   them later. It lasts until the player closes.
 - **Playback info** (I, the ⓘ button left of the captions button, or right-click)
@@ -1047,9 +1050,10 @@ YouTube interface or account language, without duplicates; a language the
 video has no subtitles in is left out, and a video with none says, once it
 has loaded, "No subtitles for this video". **More languages** has the rest. Below
 them, **Size and position** and **Subtitle delay** open the player's own pages (the
-same rows as in the window). When you turn the switch on, the player takes a caption size
-you chose in YouTube's own caption options after the one it took before; YouTube's other
-caption options, such as colour and font, stay YouTube's. C turns subtitles on or off, closing this menu; it opens this menu only when there is nothing to
+same rows as in the window). When you turn the switch on, the player takes the caption size
+set in YouTube's own caption options as [the player's window](#the-browser-player-window)
+says under Subtitles/CC; YouTube's other caption options, such as colour and font, stay
+YouTube's. C turns subtitles on or off, closing this menu; it opens this menu only when there is nothing to
 turn on.
 
 ### Switching

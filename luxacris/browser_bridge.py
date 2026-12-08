@@ -669,7 +669,7 @@ class BrowserBridge(QObject):
             self._sound(message)
             # The caption size chosen on YouTube, taken now: a change in the player while a restart queues the open
             # comes after it, and the new mpv is sent the size as it is then (place_subtitles).
-            self.window.take_youtube_size(message.get("captionSize"), message.get("captionChosen"))
+            self.window.take_youtube_size(message.get("captionSize"), message.get("captionWritten"))
             # During a renderer restart the old mpv may still be connected, but it is about to be
             # replaced: the open waits for the new one's ready(), like a first start.
             if not self.window.backend.connected or self.window.restart_pending:
