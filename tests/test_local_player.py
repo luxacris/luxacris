@@ -412,6 +412,34 @@ def test_bitstream_status_disables_volume(tmp_path, monkeypatch, media):
         window.close()
 
 
+def test_up_next_follows_a_choice_through_files_found_off_the_gui_thread(tmp_path, monkeypatch, media):
+    """A countdown to the next file follows a change of Repeat or Shuffle; the next file is found as Next finds it, off
+    the GUI thread (the folder and the next season are looked at: a share asleep would hold the window)."""
+    import threading
+    from luxacris import local_queue
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(window.up_next_timer, 'start', lambda interval: None)
+        load(window, fake, files['Ep 1.mkv'])
+        window._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+        assert window.up_next_active() and Path(window.up_next_target).name == 'Ep 2.mkv'
+        window.OPEN_WORKER = True       # (the routine tests' finder runs inline: conftest)
+        on_gui = []
+        find = local_queue.Route.find
+        monkeypatch.setattr(local_queue.Route, 'find', lambda route, step: on_gui.append(
+            threading.current_thread() is threading.main_thread()) or find(route, step))
+        window.set_repeat('all')
+        for _ in range(500):
+            if window._neighbor_waiting is None and on_gui:
+                break
+            QTest.qWait(10)
+        assert on_gui and not any(on_gui)
+        assert window.up_next_active() and Path(window.up_next_target).name == 'Ep 2.mkv'
+    finally:
+        window.close()
+
+
 def test_the_end_of_a_file_is_recorded(tmp_path, monkeypatch, media):
     """A file played to its end has its place saved there, as a pause saves it (the next open finds it played);
     with Play the next file automatically off, nothing else saves it then."""

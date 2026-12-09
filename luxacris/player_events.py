@@ -370,9 +370,8 @@ class EventsMixin:
                         self.page_stream = 'live' if data.get('live') else 'recorded' if data.get('recorded') else ''
                         resume = self.youtube_resume
                         if resume and resume.video and self.loaded:
-                            if data.get('video') != resume.video:
-                                resume.stop()       # an entry of its playlist: no position kept for it
-                            elif self.page_stream == 'recorded':
+                            # the video opened (each time its entry of the playlist plays, the others none)
+                            if data.get('video') == resume.video and self.page_stream == 'recorded':
                                 resume.timer.start()
                             else:
                                 resume.timer.stop()
@@ -601,7 +600,8 @@ class EventsMixin:
         self.restart_pending = True
         self._restart_generation = self.backend.generation
         resume = bool(self.source) and (self.loaded or self.loading) and not self._parked
-        self._resume = {"source": self.source, "position": self.position, "paused": self.viewer_paused} if resume else None
+        self._resume = ({"source": self.reopened_source(), "position": self.position, "paused": self.viewer_paused}
+                        if resume else None)
         self.cancel_switch_hold()
         serial = (self.renderer_notice[0] + 1) if self.renderer_notice else 1
         self._notice_base = f"{what} at {time.strftime('%H:%M')}. The player restarted its video renderer."

@@ -70,10 +70,13 @@ class YoutubeResume:
         return max(position, kept), (video, kept if kept > position else 0)
 
     def file_loaded(self):
+        """The open's first file loaded: where it resumed is said, if it is the video resumed (a playlist's address
+        may start another)."""
         if self.resumed:
             from .config import clock_text
             key = self.window.key_text('start_over')
-            self.window.show_text(f'Resumed at {clock_text(self.resumed)}' + (f' · {key}: start over' if key else ''))
+            if self.window.youtube_source() == self.video:
+                self.window.show_text(f'Resumed at {clock_text(self.resumed)}' + (f' · {key}: start over' if key else ''))
             self.resumed = 0
 
     def seek_sent(self, request, command):
@@ -124,8 +127,8 @@ class YoutubeResume:
 
     def hold(self):
         """Another file of the playlist mpv expanded the address into starts: what the video opened played is saved,
-        and nothing more is until yt-dlp names the file's video (its storyboard: the same video goes on, another
-        ends this one, EventsMixin)."""
+        and nothing more is until yt-dlp names the file's video as the one opened (its storyboard, EventsMixin):
+        the video keeps its identity while the playlist plays."""
         self.save()
         self.timer.stop()
         self.pending_seek = None
@@ -149,6 +152,31 @@ class SourceMixin:
             from .local_media import stream_name
             return stream_name(self.source, title)
         return Path(self.source).stem
+
+    def playlist_video(self, source, video=None):
+        """A YouTube address that names a video of its playlist (watch?v=…&list=…, youtu.be/…?list=…; YouTube plays
+        the video, then the playlist on from it): (the address mpv opens, watch?v=…&list=… with the address's other
+        parameters, whose v= its ytdl hook starts the listed playlist at; that video's ID), else None. ``video``: the playlist's video to start at instead
+        (the one playing when it is opened again), also for a playlist's own address. (The local player opens an
+        address as it is: its own options decide a playlist, local_ytdlp.)"""
+        from .browser_protocol import youtube_address, youtube_id
+        parts = urlsplit(source)
+        playlist = parse_qs(parts.query).get('list')
+        if not playlist or not youtube_address(parts):
+            return None
+        if video is None:
+            try:
+                video = youtube_id(source, direct=True)
+            except ValueError:
+                return None             # the playlist's own address: from its first video
+        rest = '&'.join(part for part in parts.query.split('&') if not part.startswith('v='))
+        return f'https://www.youtube.com/watch?v={video}&{rest}', video
+
+    def reopened_source(self):
+        """What opening the video that plays again opens (a renderer restart): the source, or a YouTube playlist's
+        address from the video of it that plays, which starts again at its own time (playlist_video)."""
+        named = self.playlist_video(self.source, self.youtube_source())
+        return named[0] if named else self.source
 
     def youtube_source(self):
         """The YouTube video's id of what plays (playing_source), or None."""
@@ -362,7 +390,8 @@ class SourceMixin:
                              {'entry': entry, 'start': position, 'format': options.get('ytdl-format')})
             page.play_again(entry, self.status.text())
         else:
-            self.backend.command("loadfile", source, "replace", -1, options)
+            named = self.playlist_video(source)
+            self.backend.command("loadfile", named[0] if named else source, "replace", -1, options)
         self.display.expect(colour)
         self.display.apply()
         if probe is not None and colour is None:
@@ -484,20 +513,17 @@ class SourceMixin:
     def load_options(self, position, paused):
         """Per-file loadfile options. The file's audio track is the format choice's (audio_language): mpv takes
         the track the format choice marks default (aid auto), never the number a pick in another file left."""
-        from .browser_protocol import youtube_address
         from .youtube_audio import selector
         raw = self._ytdl_ready()
-        parts = urlsplit(self.source)
-        query = parse_qs(parts.query)
-        if youtube_address(parts) and 'list' in query:
-            # A YouTube address the viewer gave that names a video of a playlist (watch?v=…&list=…): the video, then
-            # the playlist on from it, as YouTube plays it (yt-dlp lists it, mpv's hook starts at the video). A
-            # hand-over names the video alone.
+        named = self.playlist_video(self.source)
+        if named is not None:
+            # A YouTube address the viewer gave that names a video of a playlist: the video, then the playlist on from
+            # it, as YouTube plays it (yt-dlp lists it, mpv's hook starts at the video). A hand-over names the video
+            # alone. The open's start (the address's t=, the video's YouTube position, where a reopen was) is the
+            # video's: mpv opens it as an entry, which loadfile's options never reach (mpv_scripts/ytdlp_addresses.lua
+            # starts it there, once).
             raw += ',yes-playlist='
-            if 'v' in query:
-                # The address's start (its t=, or the video's YouTube position) is the video's: mpv opens it as an
-                # entry, which loadfile's options never reach (mpv_scripts/ytdlp_addresses.lua starts it there, once)
-                self.backend.set('user-data/luxacris/ytdlp-resume', {'video': query['v'][0], 'start': position})
+            self.backend.set('user-data/luxacris/ytdlp-resume', {'video': named[1], 'start': position})
         # a video opened here plays once: Repeat is its page playlist's (the entries, NextMixin.set_repeat)
         return {"ytdl-format": format_selector(self.quality_preference, self.quality_limits,
                                                selector(self.audio_language)),

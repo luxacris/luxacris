@@ -797,6 +797,10 @@ class LocalPlayerWindow(PlayerWindow):
             return super()._neighbor(step)
         return local_queue.target(self, step) if self.local_path else None
 
+    def playlist_video(self, source, video=None):
+        """An address opens as it is here: Video ▸ Addresses' options decide whether yt-dlp lists its playlist."""
+        return None
+
     def _find_next(self, then):
         if self.local_path:         # the queue, the folder, the next season: found off the GUI thread
             self._find_neighbors(lambda found: then(found.get(1)))

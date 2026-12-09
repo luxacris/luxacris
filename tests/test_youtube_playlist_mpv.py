@@ -184,7 +184,9 @@ def test_a_video_of_a_youtube_playlist_plays_on_through_it_on_the_keys(window, m
     """YouTube's address of a video in a playlist plays the video, then the playlist on from it: yt-dlp lists it
     (--yes-playlist; its entries are asked without), and mpv's hook starts at the video. Shift+P and Shift+N, the bar's
     buttons and the media keys (Windows' media controls a stand-in here) go through the playlist; a page's playlist
-    opened next starts at its first video. The address's time (t=) is the video's: its entry starts there."""
+    opened next starts at its first video. YouTube's share link of the video in its playlist (youtu.be/…?list=…)
+    plays the same; its time (t=) is the video's: its entry starts there. The video keeps its YouTube position each
+    time its entry plays, and a renderer restart opens the playlist again at the video that played, at its time."""
     from PySide6.QtCore import Qt
     from luxacris import local_shell
     from luxacris.browser_bridge import BrowserBridge
@@ -204,25 +206,37 @@ def test_a_video_of_a_youtube_playlist_plays_on_through_it_on_the_keys(window, m
 
     # (A space in the address: mpv quotes the argument for the stand-in, which runs through cmd.exe, where a bare &
     # would end the command; yt-dlp itself is no batch file.)
-    address = 'https://www.youtube.com/watch?v=e2&pp=a b&t=3&list=pl'
-    w.url.setText(address)
+    w.url.setText('https://youtu.be/ytEntryTwo2?pp=a b&t=3&list=yt')
     w.open_source()
     wait_until(app, lambda: playing(w, 'Entry 2') and w.position > 0, 60)
     assert 2.5 <= w.position < 6        # from the address's time, not the entry's start
     listing, *entries = asked(record)
-    assert '--yes-playlist' in listing and listing[-1] == address
+    assert '--yes-playlist' in listing and listing[-1] == 'https://www.youtube.com/watch?v=ytEntryTwo2&pp=a b&t=3&list=yt'
+    resume = w.youtube_resume
+    wait_until(app, lambda: resume.timer.isActive(), 20)     # its YouTube position, kept
     assert entries and not [args for args in entries if '--yes-playlist' in args]
     assert page.playlist_label() == '2/2' and [e.title for e in page.page_entries()] == ['Entry 1', 'Entry 2']
     press('Shift+P')
-    wait_until(app, lambda: playing(w, 'Entry 1'), 60)
+    wait_until(app, lambda: playing(w, 'Entry 1') and w.youtube_source() == 'ytEntryOne1', 60)
+    app.processEvents()
+    assert not resume.timer.isActive() and resume.video == 'ytEntryTwo2'
     assert w.next_button.isVisibleTo(w.controls) and w.next_button.toolTip() == 'Next: Entry 2 (Shift+N)'
     w.next_button.click()                       # the bar's Next
     wait_until(app, lambda: playing(w, 'Entry 2'), 60)
+    wait_until(app, lambda: resume.timer.isActive(), 20)     # the video opened, again: kept again
     wait_until(app, lambda: made and ('set_buttons', True, False) in made[-1].calls, 10)
     made[-1].buttonPressed.emit('previous')     # the media key, or the flyout's Previous
     wait_until(app, lambda: playing(w, 'Entry 1'), 60)
     press('Shift+N')
     wait_until(app, lambda: playing(w, 'Entry 2'), 60)
+    press('Shift+P')
+    wait_until(app, lambda: playing(w, 'Entry 1'), 60)
+    w.backend.command('seek', 4.0, 'absolute')
+    wait_until(app, lambda: w.position >= 4.0, 10)
+    w._restart_mpv(w.DRIVER_RESET, 'a test of the restart')
+    wait_until(app, lambda: not w.restart_pending and playing(w, 'Entry 1') and w.position > 0, 90)
+    assert 3.5 <= w.position < 8        # the video that played, at its time
+    assert asked(record)[-2][-1] == 'https://www.youtube.com/watch?v=ytEntryOne1&pp=a b&t=3&list=yt'
     w.url.setText(f'http://127.0.0.1:{served.rsplit(":", 1)[1]}/watch?list=pl')
     w.open_source()
     wait_until(app, lambda: w.loaded and not w.loading and page.playlist_label(), 60)
@@ -243,10 +257,11 @@ def test_the_tab_has_no_say_over_a_playlist_the_viewer_opens(window, monkeypatch
     play = bridge.handle({'action': 'open', 'url': f'https://youtu.be/{video}', 'history': 'auto'})['playId']
     wait_until(app, lambda: w.loaded and not w.loading, 60)
     tab = bridge.watcher = FakeClient(b'')
-    w.url.setText(f'https://www.youtube.com/watch?v={video}&pp=a b&list=pl')       # (pp: as above)
+    w.url.setText(f'https://www.youtube.com/watch?v={video}&pp=a b&list=yt')       # (pp: as above)
     w.open_source()
     wait_until(app, lambda: playing(w, 'Entry 1'), 60)
     told = tab.written
+    assert not bridge.handle({'action': 'status', 'watchPlay': play})['ok']        # the tab's session ends
     for command in ({'action': 'release', 'video': video}, {'action': 'pause', 'video': video, 'value': True},
                     {'action': 'transport', 'video': video, 'playId': play, 'value': ['next']}):
         with pytest.raises(ValueError):

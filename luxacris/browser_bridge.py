@@ -50,6 +50,10 @@ REFUSED = ("Another program holds the desktop player's connection, so nothing wa
            "Restart the PC if this stays.")
 # The reply once the player is closed (the host's, with nothing listening) or closing (closing()).
 CLOSED = {"ok": False, "error": "The desktop player is closed. Turn on the switch to start it again."}
+# The reply to a page whose hand-over the window's own open ended: its session ends (LuxAcris.sessionEnds) and its
+# video stays as it is in the page (released: nothing of the window's playback is its to take back).
+OPENED_HERE = {"ok": False, "released": True,
+               "error": "Another video was opened in the desktop player. Turn on the switch to play this one there."}
 # How long closing() waits, for all the pages it answers together, for each to read the answer and hang up
 # (at once when it does; each answer is also given up to 200 ms to leave): a page still writing its request when
 # its connection closes can lose the answer, and says the player did not respond.
@@ -125,6 +129,7 @@ class BrowserBridge(QObject):
         self.server.newConnection.connect(self._accept)
         self.clients = {}
         self.play_id = self.page_video = self.watcher = self.last_end = None
+        self.ended_play = None          # the hand-over the window's own open ended last (window_opens)
         # Whether YouTube plays a video after the finished one, as the page's statuses say (None: not known yet), and
         # whether this playback's page says it (its open's upNext): youtube_follows
         self.up_next = None
@@ -328,6 +333,7 @@ class BrowserBridge(QObject):
         viewer turns it off or the player closes (PRIVACY.md)."""
         if self.window.journal.private_video:      # (the hand-over's protection, before the open chooses its own)
             self.signin_error = self.window.set_signin(None)
+        self.ended_play = self.play_id or self.ended_play
         self.opening = self.pending_open = None
         self._end_watch()
 
@@ -760,6 +766,8 @@ class BrowserBridge(QObject):
             self._sync_transport()
             return {'ok': True}
         elif action == 'status':
+            if message.get('watchPlay') is not None and message['watchPlay'] == self.ended_play:
+                return dict(OPENED_HERE)    # its page's session ends with it
             said = message.get('upNext')
             if said is not None and said['playId'] == self.play_id and said['value'] != self.up_next:
                 self.up_next = said['value']
