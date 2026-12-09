@@ -269,8 +269,10 @@ class Feature:
         """Add rows to the Audio page (after the tracks and Night mode) with
         menu.row(); local_volume's Maximum volume and ReplayGain."""
 
-    def display_rows(self, menu):
-        """Add rows to the end of the HDR output page; local_hdr's Windows HDR switch."""
+    def display_rows(self):
+        """Rows for the end of the HDR output page, as display_menu's row dicts (both players' gear menus and the
+        browser's in-page menu render them); local_hdr's Windows HDR switch."""
+        return []
 
     def fill(self, menu, page):
         """Fill ``page`` of the LocalSettingsMenu ``menu`` (below its back row)
@@ -313,12 +315,20 @@ class Feature:
     def picture_rate_changed(self):
         """The video's picture rate changed or settled (PlayerWindow.picture_rate)."""
 
+    def up_next_changed(self):
+        """What plays after the video changed (PlayerWindow.up_next_changed, read by PlayerWindow.plays_next): Up next
+        found or not, its countdown cancelled, the page's answer whether YouTube plays a video next."""
+
     # -- window and lifetime
     def window_state(self, fullscreen, minimized):
         """The window state changed (full screen, minimized)."""
 
     def screen_changed(self):
-        """The window moved to another monitor."""
+        """The window moved to another monitor, or the page's surface was first placed over the page."""
+
+    def window_shown(self):
+        """The window shows (its start included): where PlayerWindow.can_warn says the viewer sees its messages, a
+        feature may say one there."""
 
     def display_noticed(self):
         """Windows reported a display change (each WM_DISPLAYCHANGE, PlayerWindow.display_message), before the
@@ -330,7 +340,7 @@ class Feature:
 
     def hdr_switched(self, device, on):
         """The player turned Windows HDR on or off (`on`) on `device` and Windows took it (local_hdr, through
-        LocalPlayerWindow.hdr_switched): a temporary display mode there may be back at the desktop's."""
+        PlayerWindow.hdr_switched): a temporary display mode there may be back at the desktop's."""
 
     def before_unpause(self):
         """Called before any unpause (Space/K, play button, click, media keys).

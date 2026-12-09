@@ -1497,9 +1497,6 @@ class LocalSettingsMenu(SettingsMenu):
             self.fill_icc(page)
         else:
             super().fill(page)     # also the HDR output pages (display_menu)
-            if page == 'display':
-                for feature in self.features:     # local_hdr: Windows HDR for HDR video
-                    feature.display_rows(self)
 
     def _back_to(self, page, focus, callback):
         """A track pick: ``callback``, then back to its block's ``page`` on the ``focus`` row."""

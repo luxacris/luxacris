@@ -229,6 +229,20 @@ test('playback changes and following opens belong to the tab and open that reque
   assert.equal(b.messages.at(-1).follow,c);
 });
 
+test('the page\'s statuses say what YouTube does next, for the playback the tab owns',async()=>{
+  const b=background(),a='a'.repeat(32),video='aqz-KE-bpKQ';
+  b.setResponse({ok:true,loaded:true,video,playId:a});await b.send({type:'connect',url:URL_A});
+  assert.equal(b.messages.at(-1).upNext,true,'its open says that the page tells it');
+  for(const value of [null,true,false]) {
+    await b.send({type:'status',upNext:value});
+    assert.deepEqual({...b.messages.at(-1).upNext},{playId:a,value});
+  }
+  for(const message of [{upNext:'yes'},{}]) {
+    await b.send({type:'status',...message});
+    assert.equal('upNext' in b.messages.at(-1),false);
+  }
+});
+
 test('return to browser pauses native playback and clears ownership',async()=>{
   const b=background();
   await b.send({type:'connect',url:URL_A});
@@ -375,7 +389,11 @@ test('desktop EOF lets the page finish once in silence and follows the address Y
     const dialog=p.w.document.createElement('dialog');dialog.open=true;dialog.getClientRects=()=>[{}];p.player.append(dialog);
     p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
     p.w.history.pushState({},'',URL_B+'&list=PL1&index=3');
-    Object.assign(p.host,{video:'Ab3_dE5-gH7',ended:false,position:0,paused:false});
+    p.setHook(m=>{      // the player plays the next video once the page's follow reaches it
+      if(m.type==='connect')
+        Object.assign(p.host,{video:'Ab3_dE5-gH7',ended:false,end:'',position:0,paused:false,playId:'b'.repeat(32)});
+      return {...p.host};
+    });
     p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();
     assert.equal(p.calls.filter(m=>m.type==='connect').length,1);
     dialog.remove();p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));
@@ -641,6 +659,91 @@ test('the page waits for a loaded matching video with its own end',async t=>{
   assert.equal(p.video.currentTime,p.plays[0][0]);
 });
 
+test('each status tells the player what YouTube does after the video the player finished, once YouTube settled it',async t=>{
+  // YouTube's own orders (its page, signed out): Autoplay's countdown comes with its end screen; a playlist shows its
+  // end screen alone and moves to its next video some 15 ms later (here a status lands between); with nothing next the
+  // end screen stays. A status meanwhile says null (not known yet); a stop stays the end's answer until YouTube commits
+  // to another video. Each step is read from the last status after it (a commit or a stop also goes at once).
+  const classes=(...names)=>p=>p.player.classList.add(...names);
+  const navigate=url=>p=>{p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));p.w.history.pushState({},'',url);
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));};
+  const prompt=p=>{const dialog=p.w.document.createElement('div');dialog.setAttribute('aria-modal','true');
+    dialog.getClientRects=()=>[{}];p.player.append(dialog);};
+  const wait=()=>{};
+  for(const [name,steps,told] of [
+    ['Autoplay\'s countdown',[classes('ended-mode','countdown-running')],[true]],
+    ['a playlist\'s next video',[classes('ended-mode'),navigate(URL_B+'&list=PL1&index=2')],[null,true]],
+    ['nothing next, said with each status',[classes('ended-mode'),wait,wait],[null,false,false]],
+    ['the countdown cancelled',[classes('ended-mode','countdown-running'),p=>p.player.classList.remove('countdown-running'),
+      wait],[true,false,false]],
+    ['YouTube\'s home page during the countdown',[classes('ended-mode','countdown-running'),
+      navigate('https://www.youtube.com/')],[true,false]],
+    ['a prompt waiting for the viewer',[prompt],[false]],
+    ['YouTube\'s end held back (its tab out of view)',[p=>{p.video.pause();p.video.dispatchEvent(new p.w.Event('pause'));}],
+      [false]],
+    ['YouTube\'s error',[p=>{const error=p.w.document.createElement('div');error.className='ytp-error-content-wrap';
+      error.getClientRects=()=>[{}];p.player.append(error);}],[false]],
+    ['an ad replacing the countdown, then the countdown again',[classes('ended-mode','countdown-running'),
+      p=>{p.player.classList.remove('countdown-running');p.player.classList.add('ad-showing');},wait,
+      p=>{p.player.classList.remove('ad-showing');p.player.classList.add('countdown-running');}],[true,null,null,true]],
+    ['its end screen, an ad, its end screen again',[classes('ended-mode'),classes('ad-showing'),
+      p=>p.player.classList.remove('ad-showing'),wait],[null,null,null,false]],
+    ['a prompt, then dismissed with nothing next',[classes('ended-mode'),prompt,
+      p=>p.player.querySelector('[aria-modal]').remove(),wait],[null,false,false,false]],
+    ['an ad after the stop',[classes('ended-mode'),wait,classes('ad-showing')],[null,false,false]],
+    ['the countdown after the stop',[classes('ended-mode'),wait,classes('countdown-running')],[null,false,true]],
+  ]) await t.test(name,async t=>{
+    const p=await endSession(t);
+    await p.poll({ended:true});
+    const said=[];
+    for(const step of steps) {
+      step(p);await p.poll({});
+      said.push(p.calls.filter(m=>m.type==='status' && 'upNext' in m).at(-1).upNext);
+    }
+    assert.deepEqual(said,told);
+  });
+});
+
+test('a commit or a stop at the end goes to the player at once, not with the next timed status',async t=>{
+  const statuses=p=>p.calls.filter(m=>m.type==='status' && 'upNext' in m).map(m=>m.upNext);
+  const navigate=(p,url)=>{p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    p.w.history.pushState({},'',url);p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));};
+  await t.test('the countdown, then cancelled',async t=>{
+    const p=await endSession(t);
+    await p.poll({ended:true});
+    p.player.classList.add('ended-mode','countdown-running');await settle();
+    assert.deepEqual(statuses(p),[true]);
+    p.player.classList.remove('countdown-running');await settle();
+    assert.deepEqual(statuses(p),[true,false]);
+  });
+  await t.test('a bare end screen waits for a second look, a prompt does not',async t=>{
+    const p=await endSession(t);
+    await p.poll({ended:true});
+    p.player.classList.add('ended-mode');await settle();
+    assert.deepEqual(statuses(p),[]);
+    await p.poll({});
+    p.player.append(p.w.document.createElement('div'));await settle();     // the page changes before the next status
+    assert.deepEqual(statuses(p),[null]);
+    const dialog=p.w.document.createElement('div');dialog.setAttribute('aria-modal','true');
+    dialog.getClientRects=()=>[{}];p.player.append(dialog);p.video.dispatchEvent(new p.w.Event('pause'));await settle();
+    assert.deepEqual(statuses(p),[null,false]);
+  });
+  await t.test('YouTube\'s home page during the countdown',async t=>{
+    const p=await endSession(t);
+    await p.poll({ended:true});
+    p.player.classList.add('ended-mode','countdown-running');await settle();
+    navigate(p,'https://www.youtube.com/');await settle();
+    assert.deepEqual(statuses(p),[true,false]);
+  });
+  await t.test('another video after the stop',async t=>{
+    const p=await endSession(t);
+    await p.poll({ended:true});
+    p.player.classList.add('ended-mode');await p.poll({});await p.poll({});
+    navigate(p,URL_B+'&list=PL1&index=3');await settle();
+    assert.deepEqual(statuses(p),[null,false,true]);
+  });
+});
+
 test('replay withdraws the page countdown and lets the same video finish again',async t=>{
   const p=await endSession(t);
   const frames=()=>p.calls.filter(m=>m.type==='overlay');
@@ -663,7 +766,8 @@ test('replay withdraws the page countdown and lets the same video finish again',
   assert.equal(p.playing(),false);
   await p.poll({ended:false,paused:false,position:3});
   assert.equal(cancelled,0);
-  p.player.classList.remove('ended-mode');await p.poll({ended:true,paused:true});
+  // YouTube took its end screen and countdown down when the video played again.
+  p.player.classList.remove('ended-mode','countdown-running');await p.poll({ended:true,paused:true});
   assert.equal(p.plays.length,3);assert.equal(frames().at(-1).value.visible,true);
 });
 

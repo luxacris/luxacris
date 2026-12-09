@@ -2083,6 +2083,24 @@
     "value": "Metadata",
     "glyph": "movie-open-outline",
     "page": "dolby_vision"
+   },
+   {
+    "kind": "section",
+    "text": "Windows HDR"
+   },
+   {
+    "kind": "toggle",
+    "title": "Turn on Windows HDR for HDR video",
+    "change": {
+     "hdr_switch": true
+    },
+    "next": "display",
+    "glyph": "monitor-shimmer"
+   },
+   {
+    "kind": "note",
+    "text": "When an HDR video plays and Windows HDR is off on this display, it is turned on, and off again when the video ends or you close it. Many TVs show a black screen for a moment while they switch.",
+    "tone": "muted"
    }
   ],
   "value": "Auto",

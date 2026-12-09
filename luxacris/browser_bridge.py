@@ -124,6 +124,10 @@ class BrowserBridge(QObject):
         self.server.newConnection.connect(self._accept)
         self.clients = {}
         self.play_id = self.page_video = self.watcher = self.last_end = None
+        # Whether YouTube plays a video after the finished one, as the page's statuses say (None: not known yet), and
+        # whether this playback's page says it (its open's upNext): youtube_follows
+        self.up_next = None
+        self.tells_next = False
         self.transport = None
         self.transport_state = None
         self.track_buttons = None  # a connected tab owns the controls until it hands them over
@@ -320,6 +324,8 @@ class BrowserBridge(QObject):
         if end == self.last_end:
             return
         self.last_end = end
+        if end != 'finished':
+            self.up_next = None     # left the end: the page answers again at the next one
         self._notify_page({'end': end, 'endNote': END_NOTES.get(end, ''), 'position': self.window.position})
 
     def _notify_page(self, payload):
@@ -335,7 +341,16 @@ class BrowserBridge(QObject):
             self.host_watch.cancel()
         self.host_pid = self.host_watch = None
         self.host_hold = False
-        self.play_id = self.page_video = self.last_end = self.track_buttons = None
+        self.play_id = self.page_video = self.last_end = self.track_buttons = self.up_next = None
+
+    def youtube_follows(self):
+        """Whether YouTube plays a video after the one that ended (PlayerWindow.plays_next): only for a page
+        that says it (tells_next) and watches this video at its finished end, from that end until the page says
+        YouTube stops (YouTube decides only after the end it is told of: its countdown, its next video); and
+        while the page's next video opens (opening), until its own frames decide."""
+        return self.opening is not None or (
+            self.tells_next and self.watcher is not None and self.page_video == self._source_video()
+            and self.window.page_end() == 'finished' and self.up_next is not False)
 
     def _error(self, message):
         self.last_error = message[-1000:]
@@ -372,6 +387,7 @@ class BrowserBridge(QObject):
         self.clients.pop(client, None)
         if self.watcher is client:
             self.watcher = None
+            self.window.up_next_changed()       # no page to say what YouTube plays next
             # This socket carries notifications. The tab sends media commands on the
             # request channel and still owns its published session until it yields it.
             if self.track_buttons is not None:
@@ -626,6 +642,9 @@ class BrowserBridge(QObject):
             self._drop_transport()
             self.window.source_titles.clear()
             self.play_id, self.page_video = uuid.uuid4().hex, message['video']
+            self.tells_next = message.get('upNext', False)
+            # From here the page's video opens (the window may show, or its surface attach, before it loads)
+            self.opening = message
             self.window.account_language = message['language']
             if message['mode'] == 'attached':
                 self.overlay.attach()
@@ -646,7 +665,6 @@ class BrowserBridge(QObject):
             message["position"], message["viewing"] = self.window.youtube_resume.choose(
                 message["url"], message["position"], message["history"])
             self.window.url.setText(message["url"])
-            self.opening = message
             self.window.forget_resume()
             self._sound(message)
             # During a renderer restart the old mpv may still be connected, but it is about to be
@@ -696,6 +714,11 @@ class BrowserBridge(QObject):
             self.track_buttons = message['value']
             self._sync_transport()
             return {'ok': True}
+        elif action == 'status':
+            said = message.get('upNext')
+            if said is not None and said['playId'] == self.play_id and said['value'] != self.up_next:
+                self.up_next = said['value']
+                self.window.up_next_changed()
         elif action == 'followNote':
             if message['video'] != self.page_video or self.page_video != self._source_video():
                 raise ValueError('This playback is no longer connected.')
@@ -847,6 +870,7 @@ class BrowserBridge(QObject):
         if self.overlay.mode == 'detached' and self.window.isVisible():
             self._continue_host_playback()
         self._end_watch()
+        self.window.up_next_changed()           # no page to say what YouTube plays next
         self._journal(f"browser exited (pid {pid})")
         # Attached or released playback has nothing left to show without its
         # browser; a visible separate window keeps playing until the user closes it.

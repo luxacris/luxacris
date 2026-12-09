@@ -410,7 +410,43 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(state?.mode==='detached' && state.playId)
       send({type:'followNote',value:reason,video:state.video,playId:state.playId});
   }
+  // What the page sees YouTube do after the video the desktop player finished: true once it committed to another video
+  // (its countdown runs, or it moved to another video's page, which the page hands over), false once it settled on
+  // nothing (a page waiting for the viewer, a move to a page with no video), 'end' for its end screen with no countdown,
+  // null for nothing yet (an ad).
+  function endSeen() {
+    return otherTimeline() ? null
+      : pageWaits() || ['blocked','unavailable'].includes(noteOwner) ? false
+      : nextPage() ? !!LuxAcris.videoId(location.href)
+      : document.querySelector('#movie_player.countdown-running') ? true
+      : pageEnd.phase==='delivered' || document.querySelector('#movie_player.ended-mode') ? 'end' : null;
+  }
+  // The end's answer to what the page sees (endSeen): its end screen with no countdown is a stop once the countdown it
+  // showed went (the viewer cancelled it: at its end YouTube moves to the next video first), else once still there at
+  // a second look (`settled`: the status before saw it too; a playlist moves on a moment after showing it).
+  function endAnswer(end,seen,settled) {
+    return seen!=='end' ? seen : end.said===true || settled ? false : null;
+  }
+  // The end's answer, sent with each status while the page plays that end (the player's Up next, which keeps Windows HDR
+  // on for the video YouTube plays next): a stop stays the end's answer until YouTube commits to another video; null
+  // until YouTube decides. No status goes while YouTube moves (tick).
+  function nextHeld() {
+    const end=pageEnd;
+    if(!end || !state?.playId) return {};
+    const seen=endSeen(), now=endAnswer(end,seen,end.seen==='end');
+    end.seen=seen;
+    if(now!==null) end.said=now;
+    end.sent=now===null && end.said===false ? false : now;
+    return {upNext:end.sent};
+  }
+  // The end the desktop player reached: YouTube sees its end (followEnd); a commit or a stop goes to the player at once
+  // (a status), not with the next timed one: a page out of view runs its timers about once a minute after a while.
   function followPage(event) {
+    followEnd(event);
+    const end=pageEnd, now=end && endAnswer(end,endSeen(),false);
+    if(end && active && !busy && !navigating && state?.playId && (now===true || now===false) && now!==end.sent) poll();
+  }
+  function followEnd(event) {
     const end=pageEnd;
     if(!end || !active || switching) return;
     const video=videos()[0], tail=end.tail;
@@ -728,7 +764,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     // reply omits it and the cached copy is kept.
     const known=Number.isInteger(state?.metaRevision) ? state.metaRevision : undefined;
     const sent=Date.now();
-    const response = withMenu(withMeta(await send({type: "status", ...revisionsHeld()}), known));
+    const response = withMenu(withMeta(await send({type: "status", ...revisionsHeld(), ...nextHeld()}), known));
     // The player read its position about halfway through the round trip.
     if(response) response.receivedAt=(sent+Date.now())/2;
     if(operation!==revision || suspended) return;

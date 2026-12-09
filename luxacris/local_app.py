@@ -455,7 +455,7 @@ class LocalPlayerWindow(PlayerWindow):
         if streams is not None:
             streams.cancel_read()
         self._neighbor_waiting = None
-        self._cancel_up_next(quiet=True)
+        self._withdraw_up_next()
         self._entry_asked = None
 
     def open_page_entry(self, entry):
@@ -482,13 +482,15 @@ class LocalPlayerWindow(PlayerWindow):
     def _fail(self, record, reason=None):
         """The open ``record`` failed by its own failure, with the player's text for it (by default the error the
         window shows); one that has an outcome keeps it. A video that failed while an open was on its way ends
-        when that open fails too, unless a load went since (_video_failed)."""
+        when that open fails too, unless a load went since (_video_failed). What plays next was that open: the
+        features read it again (up_next_changed)."""
         if record is not None and not record.outcome:
             record.outcome = 'failed'
             record.reason = reason if reason is not None else (
                 self.error_banner.message() if not self.error_banner.isHidden() else '')
         if self._failed_load == self._open_count:
             self._end_video()
+        self.up_next_changed()          # no file comes of it: the features read what plays next again
 
     def _video_failed(self):
         """The video in the window cannot play (mpv's error, an address with nothing to play; the window said why).
@@ -651,7 +653,7 @@ class LocalPlayerWindow(PlayerWindow):
             if request.subtitles:
                 self._pending_subtitles = list(request.subtitles)
             return
-        self._cancel_up_next(quiet=True)
+        self._withdraw_up_next()
         entry = found.entry
         if queue is not None:
             queue.history_known(path, entry is not None)
@@ -814,7 +816,7 @@ class LocalPlayerWindow(PlayerWindow):
             if target is None:
                 self.show_text("No next video" if step > 0 else "No previous video")
                 return
-            self._cancel_up_next(quiet=True)
+            self._withdraw_up_next()
             self._open_target(target)
             return
         if not self.local_path:
@@ -826,7 +828,7 @@ class LocalPlayerWindow(PlayerWindow):
                 self.show_text("No next file" if step > 0 else "No previous file")
                 return
             self.open_path(target)
-        self._cancel_up_next(quiet=True)    # its video would open over the one asked, while that is found
+        self._withdraw_up_next()    # its video would open over the one asked, while that is found
         self._find_neighbors(go)
 
     def _find_neighbors(self, then=None, carried=()):
@@ -887,6 +889,8 @@ class LocalPlayerWindow(PlayerWindow):
             if thens and local_queue.route(self) != route:
                 self._find_neighbors(carried=thens)         # one opened the next file: the rest go on from it
                 return
+        if waiting[2]:
+            self.up_next_changed()      # the request open_on_its_way counted is answered: what plays next changed
 
     def _update_neighbor_buttons(self):
         if self.local_path:
@@ -985,6 +989,13 @@ class LocalPlayerWindow(PlayerWindow):
             if not text:
                 self.home.message.hide()     # show_text('') clears a message, here as on the OSD
         super().show_text(text, ms)
+
+    def can_warn(self):
+        """The home page or the video says a message (show_text) from the window's start on."""
+        return True
+
+    def warn(self, text):
+        QTimer.singleShot(0, self, lambda: self.show_text(text, 8000))
 
     def log_heading(self, source):
         if self.local_path:
@@ -1845,17 +1856,6 @@ class LocalPlayerWindow(PlayerWindow):
             STREAM_FORMATS.get(self.file_format, "Stream") + (" · live" if local_addresses.is_live(self) else "")
             if self.stream_url else "")
 
-    def hdr_switched(self, device, on):
-        """Windows took the player's request to turn HDR on or off on `device` (local_hdr): a refresh rate switched
-        there may have gone back to the desktop's with it (local_refresh reads the mode again)."""
-        for feature in self.features:
-            feature.hdr_switched(device, on)
-
-    def display_changed(self):
-        super().display_changed()
-        for feature in getattr(self, "features", ()):     # also called while the window is built
-            feature.display_changed()
-
     def picture_rate_changed(self):
         for feature in getattr(self, "features", ()):
             feature.picture_rate_changed()
@@ -1911,9 +1911,6 @@ class LocalPlayerWindow(PlayerWindow):
         if film is not None:
             film.watch()               # before the change's own message: a video's first change is said (local_film)
         super().set_display_setup(**changes)
-        if "mode" in changes:          # local_hdr: SDR output needs no Windows HDR
-            for feature in self.features:
-                feature.display_changed()
 
     def changeEvent(self, event):
         super().changeEvent(event)     # the HDR re-probe on activation
@@ -1974,8 +1971,9 @@ class LocalPlayerWindow(PlayerWindow):
         self._up_next_found(None, self._neighbor(1))     # a page's playlist
 
     def _up_next_found(self, path, target):
-        if path is not None and (self.local_path != path or self.up_next_target or not self.autoplay_next):
-            return                  # another file, or a countdown already, while it was found
+        if path is not None and (self.local_path != path or self.up_next_target or not self.autoplay_next
+                                 or not self.display.at_end):
+            return                  # another file, a countdown already, or the video playing again, while it was found
         if target is None or self.open_on_its_way():
             return                  # (an open asked meanwhile, on its way: it goes on)
         self._record_soon()
@@ -2003,6 +2001,14 @@ class LocalPlayerWindow(PlayerWindow):
     def up_next_active(self):
         return self.up_next_target is not None
 
+    def plays_next(self):
+        """Something plays after this video (PlayerWindow.plays_next): Up next counts down, or an open is on its way
+        (open_on_its_way: the finder's waiting request, Up next's included, or the file Up next opens, being looked
+        at). Each owner tells the features when it ends without a file (up_next_changed: the finder's answer, a failed
+        open, a cancelled countdown); an open or a Next takes the countdown's place before it goes (_withdraw_up_next),
+        and Up next's answer counts only while the video is still at its end."""
+        return self.up_next_target is not None or self.open_on_its_way()
+
     def undo_offered(self):
         """Undo remove has something to put back: the Playlist page offers its last Remove, or the
         home page's notice shows."""
@@ -2025,7 +2031,9 @@ class LocalPlayerWindow(PlayerWindow):
             self.up_next_left = 0
             self._up_next_tick()
 
-    def _cancel_up_next(self, quiet=False):
+    def _withdraw_up_next(self):
+        """Up next's countdown goes, if it runs (True then), for what takes its place and says what plays next: an
+        open asked or found, a Next being found, the close."""
         if self.up_next_target is None:
             return False
         self.up_next_target = None
@@ -2034,6 +2042,14 @@ class LocalPlayerWindow(PlayerWindow):
         # A check of the output left due at the end (a seek back cancels Up next after end_reached ran)
         # runs once nothing waits there any more.
         self.display.resume_check()
+        return True
+
+    def _cancel_up_next(self, quiet=False):
+        """Up next ends with nothing in its place (Cancel, Escape, Up next turned off, a seek back): the features
+        read what plays next again (up_next_changed)."""
+        if not self._withdraw_up_next():
+            return False
+        self.up_next_changed()
         if not quiet:
             self.show_text("Autoplay cancelled")
         return True
@@ -2817,7 +2833,7 @@ class LocalPlayerWindow(PlayerWindow):
                 self._local_closed = True
                 self._opener.cancel()       # an open still being looked at is dropped
                 self._neighbor_waiting = None   # and a Next still being found
-                self._cancel_up_next(quiet=True)
+                self._withdraw_up_next()
                 # Before the features close: the jump list commits what was just watched.
                 self._record_current()
             self._close_features()

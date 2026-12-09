@@ -50,7 +50,7 @@ How each was measured, wins and losses included: [docs/plugins/](docs/plugins/RE
 - **HDR.** In the desktop players (your own files, and YouTube played in the desktop player), HDR10, HLG
   and Dolby Vision video play in HDR on an HDR display, tone-mapped by the player or by the display, and
   tone-mapped to SDR on an SDR one; on other sites the extension leaves HDR video unprocessed and says so.
-  In the local player, **Turn on Windows HDR for HDR video** (on by default) turns Windows HDR on when an
+  In both desktop players, **Turn on Windows HDR for HDR video** (on by default) turns Windows HDR on when an
   HDR video starts, on a display with HDR (Windows 11 24H2 or later), and off again when it ends; HDR you turned on yourself stays on, and when the switch
   cannot act it says why.
 - **SDR video in HDR.** With Windows HDR on, SDR video is shown as SDR, at the brightness Windows uses

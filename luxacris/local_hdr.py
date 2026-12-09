@@ -2,31 +2,45 @@
 # Copyright 2026 The Lux Acris authors
 """Windows HDR turned on for HDR video.
 
-On by default (`display/hdr_switch`; DEFAULT where nothing is saved, a saved off stays
-off), a row on the HDR output page. When an HDR video plays and Windows HDR is off on
-the window's display, and Windows says the display has an HDR mode, the player turns it
-on (display_hdr.HdrApi); never for the preparation's calibration clips, which are not
-the viewer's video (LocalPlayerWindow.calibrating). It turns it off again when:
+A feature of both players' windows: the Local Player's and the YouTube player's, in its own window and
+shown in the page (PlayerWindow._build_extra). On by default (`display/hdr_switch`, one choice for both
+players: settings_check.PlayerSettings, read again at each video; DEFAULT where nothing is saved, a saved
+off stays off), a row on the HDR output page (display_rows, rendered by both gear menus and the browser's
+in-page menu; its change goes through set_display_setup). When an HDR video plays and Windows HDR is off
+on the window's display, and Windows says the display has an HDR mode, the player turns it on
+(display_hdr.HdrApi); never for the preparation's calibration clips, which are not the viewer's video
+(LocalPlayerWindow.calibrating), nor for the paused video the YouTube player keeps once the page plays
+it again (PlayerWindow.park). The decision is the open video's own (its frames, or its header's
+prediction), never the video's before it: while a video opens nothing changes but the output format
+set to SDR. Shown in the page, the
+display is the one the page's surface is placed on (PlayerWindow.picture_placed): nothing is turned on
+before its first placement. It turns it off again when:
 
 - an SDR video loads, or the output format is set to SDR;
-- the video reaches its end and nothing plays next (Up next keeps it on);
-- the file is closed, the window moves to another display, the setting is
-  turned off, the window closes or the app quits (Feature.close), and atexit;
+- the video reaches its end and nothing plays next (PlayerWindow.plays_next: the local player's Up
+  next, its countdown or an open on its way, the file it finds or opens included; or the video YouTube
+  plays next, as the page says: from the end until it says, it counts as next; nothing next, its
+  countdown cancelled, a page with no video or waiting for the viewer, is the end). An end only carries
+  a held switch forward: it never turns one on; once let go, the next video's own picture, or a seek
+  back into this one, decides;
+- the file is closed or given back to the page's own player, the window moves to another display, the
+  setting is turned off (in either player), the window closes or the app quits (Feature.close), and atexit;
 - the player crashed or was killed: the display's marker (marker_for, written
-  before the switch) lets the C# launcher turn it off once the core has
-  exited, and the next start restores a marker left by a player that no
+  before the switch) lets the C# launcher (either player's) turn it off once the core has
+  exited, and the next start of either player restores a marker left by a player that no
   longer runs, but only one written since Windows last started: a marker from
-  before a restart (a power loss, a run from source that crashed) is dropped
-  with a message, since HDR may have been turned on by hand since.
+  before a restart (a power loss, a run from source that crashed) switches nothing, since HDR may
+  have been turned on by hand since (left_on): the first window of either player that shows where
+  the viewer sees its messages says so and drops it (window_shown, PlayerWindow.can_warn).
 
 It never turns HDR off that it did not turn on: Windows HDR that was already on
 stays on; once the switch is confirmed (HDR read back on), HDR found off again
 means the user turned it off in Windows: the player lets go (no switch back on
-for that file) and drops its marker. One window at a time per display: a
-marker of another running player blocks a switch there. When the setting
+for that file) and drops its marker. One window at a time per display, whichever
+player it is: a marker of another running player blocks a switch there. When the setting
 cannot act the row says why (off means off); every switch, restore, refusal
 and reason is a `Player: Windows HDR …` line in the Playback log. Each On or
-Off request Windows took is told to the window (LocalPlayerWindow.hdr_switched):
+Off request Windows took is told to the window (PlayerWindow.hdr_switched):
 turning HDR on can put a refresh rate the player switched back to the desktop's
 (seen on a TV), so local_refresh reads the display's mode again.
 
@@ -44,7 +58,7 @@ import re
 from PySide6.QtCore import QTimer
 
 from . import display_hdr
-from .picture_status import Reason
+from .picture_status import Reason, switch_value
 from .display_mode import clear_marker, owner_running, read_marker, write_marker
 from .local_features import LOCAL_DATA, Feature
 
@@ -66,6 +80,8 @@ OFF_WINDOWS = Reason('The player turns Windows HDR on and off only on Windows.',
 LEFT_ON = ('Windows HDR may have been left on by the player before Windows restarted or you signed out · '
            'Settings > Display > Use HDR turns it off')
 TAKEN_OVER = 'turned off in Windows: not turned on again for this video'
+NOTE = ('When an HDR video plays and Windows HDR is off on this display, it is turned on, and off again when the '
+        'video ends or you close it. Many TVs show a black screen for a moment while they switch.')
 
 _ACTIVE = {}                # id(feature) -> feature holding a switch (for atexit)
 _EXIT_HOOKED = False
@@ -77,6 +93,17 @@ class Switch:
     marker: Path
     device: str
     confirmed: bool = False  # HDR read back on after the switch
+
+
+def saved(settings):
+    """The setting in `settings`: True for on; DEFAULT where nothing or neither word is saved."""
+    value = settings.value(SETTING, DEFAULT)
+    return (value if value in ('on', 'off') else DEFAULT) == 'on'
+
+
+def feature_of(window):
+    """The window's switch (both players' windows have one)."""
+    return next(feature for feature in window.features if isinstance(feature, HdrSwitchFeature))
 
 
 def marker_for(device):
@@ -145,28 +172,34 @@ def _drop_marker(path):
 
 
 def restore_stale(api):
-    """At start: undo what a player that no longer runs left on. Returns (restored
-    devices, devices left alone because their marker is older than this boot)."""
-    restored, left = [], []
+    """At start: undo what a player that no longer runs left on. Returns the restored devices;
+    a marker older than this boot switches nothing (left_on)."""
+    restored = []
     for path in markers():
         marker = read_marker(path)
         if marker is None:
             clear_marker(path)                  # unreadable: nothing to restore from
             continue
-        if owner_running(marker):
-            continue                            # its player still runs: its own to undo
+        if owner_running(marker) or not this_boot(marker):
+            continue                            # its player still runs (its own to undo), or left_on's
         device = marker['device']
-        if not this_boot(marker):
-            clear_marker(path)
-            log.warning('a Windows HDR marker for %s is from an earlier Windows start or sign-in: dropped, '
-                        'nothing switched', device)
-            left.append(device)
-            continue
         if _guarded('restoring Windows HDR', api.restore, device, default=False):
             clear_marker(path)
             log.warning('turned off Windows HDR on %s, left on by an earlier session', device)
             restored.append(device)
-    return restored, left
+    return restored
+
+
+def left_on():
+    """{device: marker path} of markers from an earlier Windows start or sign-in whose player no longer runs:
+    Windows HDR may have been left on there. One notice for both players: the first window the viewer
+    sees says it and drops them (HdrSwitchFeature.window_shown)."""
+    left = {}
+    for path in markers():
+        marker = read_marker(path)
+        if marker is not None and not owner_running(marker) and not this_boot(marker):
+            left[marker['device']] = path
+    return left
 
 
 def restore_all():
@@ -194,7 +227,6 @@ class HdrSwitchFeature(Feature):
         self.enabled = False
         self.switched = None        # Switch while the player holds Windows HDR on
         self.pending = []           # switches whose restore failed: tried again at close and exit
-        self.ended = False          # at the end of the video with nothing next
         self.refused = set()        # devices where Windows refused the switch (this session)
         self.taken_over = None      # the file whose HDR the user turned off in Windows
         self.why = ''               # why nothing is switched now (the row's value)
@@ -202,24 +234,45 @@ class HdrSwitchFeature(Feature):
         self.closed = False         # Feature.close ran: nothing turns HDR on any more
         self._follow = 0            # the follow-up re-probes in force (a newer switch ends older ones)
 
+    @property
+    def ended(self):
+        """At the end of the video with nothing playing next: what plays next (PlayerWindow.plays_next: the local
+        player's Up next or an open on its way, the video YouTube plays next) keeps HDR for that video's own frames."""
+        window = self.window
+        return window.display.at_end and window.loaded and not window.plays_next()
+
     # -- settings
     def restore(self, settings):
-        saved = settings.value(SETTING, DEFAULT)
-        self.enabled = (saved if saved in ('on', 'off') else DEFAULT) == 'on'
+        self.enabled = saved(settings)
         # A player that crashed (or was killed) while it held HDR on left its marker.
         if SYSTEM is None or not markers():
             return
-        restored, left = restore_stale(SYSTEM)
-        for device in restored:
+        for device in restore_stale(SYSTEM):
             self._note(f'turned off on {device}: an earlier session had left it on')
+        left = left_on()
         if left:
-            self._note(f'markers from an earlier Windows start or sign-in dropped ({", ".join(left)}): '
-                       'nothing switched')
-            QTimer.singleShot(0, self.window, lambda: self.window.show_text(LEFT_ON, 8000))
+            self._note(f'markers from an earlier Windows start or sign-in ({", ".join(left)}): nothing switched')
+            self.window_shown()
+
+    def window_shown(self):
+        """The window shows where the viewer sees its messages (PlayerWindow.can_warn): Windows HDR left on before
+        a restart is said there and its markers go, so the other player's window does not say it again."""
+        if SYSTEM is None or not self.window.can_warn():
+            return
+        left = left_on()
+        if left:
+            self.window.warn(LEFT_ON)
+            for path in left.values():
+                clear_marker(path)
+            self._note(f'markers from an earlier Windows start or sign-in dropped ({", ".join(left)})')
 
     def set_enabled(self, on):
-        self.enabled = bool(on)
         self.settings.setValue(SETTING, 'on' if on else 'off')
+        self._take(on)
+
+    def _take(self, on):
+        """The setting is `on` now: switch for the video, or turn off what the player turned on."""
+        self.enabled = bool(on)
         if self.enabled:
             self.evaluate()
         else:
@@ -229,27 +282,26 @@ class HdrSwitchFeature(Feature):
 
     # -- hooks
     def file_loaded(self):
-        self.ended = False
         if self.taken_over != self._opened():
             self.taken_over = None
-        self.evaluate()
+        self._take(saved(self.settings))      # one choice for both players: the other's change from its next video
 
     def property(self, name, data):
         if name == 'video-params':
             self.evaluate()
         elif name == 'eof-reached':
-            # After the window's own handling: Up next is set when something plays next.
-            ended = bool(data) and self.window.loaded and getattr(self.window, 'up_next_target', None) is None
-            if ended != self.ended:
-                self.ended = ended
-                self.evaluate()
+            self.evaluate()             # mpv at the end or back from it (DisplayIntegration.at_end, read by ended)
+
+    def up_next_changed(self):
+        self.evaluate()
 
     def file_closed(self):
-        self.ended = False
         self.taken_over = None
         self.restore_hdr(quiet=True, reason='the file was closed')
 
     def screen_changed(self):
+        if not self.window.picture_placed():
+            return                  # the page's surface is not placed yet: its first placement says where it is
         if self.switched is not None and self._device() != self.switched.device:
             self.restore_hdr(quiet=True, reason='the window moved to another display')
         self.evaluate()
@@ -303,14 +355,19 @@ class HdrSwitchFeature(Feature):
     def wanted(self):
         """(True / False / None for not known yet, why not)."""
         window = self.window
-        if not self.enabled or not window.loaded or self.ended or window.calibrating():
+        if (not self.enabled or window._parked or window.calibrating() or not (window.loaded or window.loading)
+                or self.ended):
             return False, ''
         display = window.display
         if display.setup.mode == 'sdr':
             return False, 'output format is SDR'
-        kind = display.kind()
-        if kind is None:
+        if window.loading or display.at_end:
+            # A video opens: its own frames decide. At an end with something next nothing changes: a held switch is
+            # carried to it, none is made; once let go, the next video's own picture, or a seek back, decides.
             return None, ''
+        kind = display.source() or display.predicted()      # this video's, never the one before (kind's last_kind)
+        if kind is None or kind == 'hdr' and not window.picture_placed():
+            return None, ''         # not known yet: the video's kind, or the display the page's surface shows it on
         return (True, '') if kind == 'hdr' else (False, 'waits for an HDR video')
 
     def closing(self):
@@ -399,8 +456,7 @@ class HdrSwitchFeature(Feature):
 
     def _opened(self):
         """The file or stream that plays (the window's ``opened``), None for none."""
-        window = self.window
-        return getattr(window, 'local_path', None) or getattr(window, 'stream_url', None) or None
+        return self.window.opened or None
 
     def restore_hdr(self, quiet=False, follow=True, reason=''):
         """Windows HDR off again (if the player turned it on). True when it did."""
@@ -462,14 +518,11 @@ class HdrSwitchFeature(Feature):
     def live_value(self):
         return (self.enabled, self.switched is not None, self.why)
 
-    def display_rows(self, menu):
-        menu.section('Windows HDR')
-        menu.toggle_row(TITLE, self.row_value(), self.enabled,
-                        menu._stay('display', lambda: self.set_enabled(not self.enabled), TITLE),
-                        glyph='monitor-shimmer', reason=OFF_WINDOWS if SYSTEM is None else None)
-        menu.note('When an HDR video plays and Windows HDR is off on this display, it is turned on, and off '
-                  'again when the video ends or you close it. Many TVs show a black screen for a moment '
-                  'while they switch.', 'muted')
+    def display_rows(self):
+        switch = {'kind': 'toggle', 'title': TITLE, 'value': switch_value(self.enabled, self.row_value()),
+                  'checked': self.enabled, 'change': {'hdr_switch': not self.enabled}, 'next': 'display', 'tip': '',
+                  'glyph': 'monitor-shimmer', **(OFF_WINDOWS.row() if SYSTEM is None else {})}
+        return [{'kind': 'section', 'text': 'Windows HDR'}, switch, {'kind': 'note', 'text': NOTE, 'tone': 'muted'}]
 
     def _refresh_menu(self):
         menu = getattr(self.window, 'settings_menu', None)

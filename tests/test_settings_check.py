@@ -356,7 +356,8 @@ def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypa
     scopes = {scope[1]: scope for scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE)}
     settings = settings_check.PlayerSettings(scopes.pop(first), lambda _: None)
     imported = {'deband': False, 'motion': 'auto', 'motionRate': 60, 'display/peak': '600'}
-    assert {k: settings.picture.value(k) for k in settings.picture.allKeys()} == {**imported, 'imported': True}
+    assert {k: settings.picture.value(k) for k in settings.picture.allKeys()} == {
+        **imported, 'imported': True, 'joined/display/hdr_switch': True}
     assert settings.value('deband', True, bool) is False
     assert settings.value('motionRate', 0, int) == 60
     assert settings.value('denoise', False, bool) is False and not settings.contains('denoise')
@@ -372,6 +373,33 @@ def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypa
     assert other.value('motionRate', 0, int) == 0 and not other.contains('motionRate')
     assert 'motionRate' not in other.allKeys() and 'display/peak' in other.allKeys()
     assert browser.value('motionRate') == 60
+
+
+@pytest.mark.parametrize('made', [False, True], ids=['shared store made now', 'shared store made before'])
+def test_a_shared_key_that_joined_later_is_taken_once_with_the_saved_choice(tmp_path, monkeypatch, made):
+    """Turn on Windows HDR for HDR video joined the shared choices after the shared store's first import: the local
+    player's saved Off is taken into it once, whether that store is made now or was made before it joined; once
+    taken, a value the shared store holds is kept and the player's own store is not read for it again."""
+    from luxacris import app_ids, local_hdr
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    local.setValue(local_hdr.SETTING, 'off')
+    local.sync()
+    browser = settings_check.open_store(app_ids.BROWSER_SCOPE)      # a probe's seed: the local player's comes first
+    browser.setValue(local_hdr.SETTING, 'on')
+    browser.sync()
+    if made:
+        shared = settings_check.open_store(app_ids.PICTURE_SCOPE)
+        shared.setValue('imported', True)
+        shared.sync()
+    youtube = settings_check.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
+    assert youtube.value(local_hdr.SETTING) == 'off'
+    youtube.setValue(local_hdr.SETTING, 'on')
+    youtube.sync()
+    assert settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None).value(local_hdr.SETTING) == 'on'
+    youtube.remove(local_hdr.SETTING)
+    youtube.sync()
+    assert not settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None).contains(local_hdr.SETTING)
 
 
 @pytest.mark.parametrize('finished', [False, True])
@@ -661,7 +689,7 @@ def test_the_two_window_stores_route_each_kind_of_choice(windows):
         dither gpuFit view/auto_crop presets/defaults presets/chosen""".split())
     picture_keys.update('display/' + k for k in """mode tone_mapper peak input_range output_range dolby_vision
         enhancement_layer tone_curve tone_peak_detect tone_contrast scene_ahead dv_offsets dv_trims dv_levels
-        sdr_mode sdr_white sdr_peak sdr_wide sub_white icc_mode icc_file room""".split())
+        sdr_mode sdr_white sdr_peak sdr_wide sub_white icc_mode icc_file room hdr_switch""".split())
     assert picture_keys == local.picture_keys
     picture_keys.update("pipeline/" + k for k in ("double_from", "shrink", "enlarge", "chroma", "double"))
     picture_keys.update("fine/balanced/" + k for k in ("strength", "grain"))
@@ -671,7 +699,7 @@ def test_the_two_window_stores_route_each_kind_of_choice(windows):
         assert youtube.value(key) == 'saved picture' and not local.private.contains(key), key
     private_keys = """windowGeometry window/on_top height speed volume userShaderTrial keys/play previews/mode
         home/tour_done display/refresh_match display/refresh_every_frame display/refresh_hold display/refresh_sync
-        display/hdr_switch audio/device audio/passthrough audio/channels audio/exclusive audio/encode_ac3
+        audio/device audio/passthrough audio/channels audio/exclusive audio/encode_ac3
         audio/delays audio/output_path audio/silence audio/wait_open audio/release_paused audio/night
         audio/volume_max audio/replaygain languages/audio languages/subtitles subtitles/mode subtitles/scale
         subtitles/position subtitles/position_bars subtitles/text_colour subtitles/text_edge subtitles/text_outline

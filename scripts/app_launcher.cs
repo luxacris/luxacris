@@ -246,7 +246,7 @@ internal static class AppLauncher {
     [DllImport("user32.dll", EntryPoint = "DisplayConfigSetDeviceInfo")]
     private static extern int SetDeviceState(ref SetState request);
 
-    // The Windows HDR switch (luxacris/local_hdr.py) writes one marker per display
+    // The Windows HDR switch (luxacris/local_hdr.py, both players) writes one marker per display
     // (hdr-restore-DISPLAY1.json beside hdr-restore.json) before it turns Windows
     // HDR on for an HDR video. It only ever turns HDR on, so a dead core's marker
     // from this boot means: turn it off again on that display (SET_HDR_STATE on
@@ -721,9 +721,7 @@ internal static class AppLauncher {
                 var output = child.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
                 child.WaitForExit();
                 RestoreDisplayMode(core);
-#if LOCAL_PLAYER
                 RestoreHdr(core);
-#endif
                 string detail = errors.GetAwaiter().GetResult();
                 output.GetAwaiter().GetResult();
                 if (child.ExitCode != 0) {

@@ -8,7 +8,8 @@ gear menus render them (``player_ui.SettingsMenu.fill_display``) and the browser
 them in the status key ``menu`` (``display_menu``). The values say what is in effect now
 (design 10 R1/R2): what Auto resolved to, or why a setting does nothing ("Not used · …").
 ``p`` is a ``PlayerWindow``: its ``display`` (DisplayIntegration), ``display_setup()``,
-``display_info()``, ``display_status()`` and ``display_modes()``.
+``display_info()``, ``display_status()`` and ``display_modes()``; the HDR output page ends in the
+rows of its ``features`` (``Feature.display_rows``: the Windows HDR switch, local_hdr).
 
 Each row is a dict with 'kind':
 - 'status': the page's live status line (text);
@@ -16,7 +17,8 @@ Each row is a dict with 'kind':
 - 'section': a heading (text);
 - 'link': opens `page` (title, value, glyph, tip);
 - 'choice': a radio row (title, value, checked, change, next, glyph, enabled, tip);
-- 'toggle': a switch (title, value, checked, change, next, tip);
+- 'toggle': a switch (title, value, checked, change, next, tip; a window's own switch also glyph, and enabled
+  False where it cannot act);
 - 'slider': a short list of steps as one inline slider (title, value, glyph, tip, steps: lowest first, each
   label, title, checked, enabled, tip, change; repick: the step in effect is sent too; a pick stays on the
   page: step_slider).
@@ -90,9 +92,10 @@ ROOM_TIP = ('HDR video is made for a dark room. For a brighter room its dark and
 ROOM_TIPS = {'dark': 'The room HDR video is made for: the picture as it is',
              'dim': 'A lit room in the evening', 'bright': 'A room by day'}
 MAIN_GLYPH = 'hdr'
-# Glyphs of the rows (MDI names): the browser ships them as icons/<name>.png.
+# Glyphs of the rows (MDI names): the browser ships them as icons/<name>.png. 'monitor-shimmer' is the Windows HDR
+# switch's (local_hdr).
 GLYPHS = ('hdr', 'tune-variant', 'chart-bell-curve-cumulative', 'brightness-6', 'television', 'import', 'export',
-          'movie-open-outline', 'contrast-circle', 'palette', 'brightness-5', 'brightness-7')
+          'movie-open-outline', 'contrast-circle', 'palette', 'brightness-5', 'brightness-7', 'monitor-shimmer')
 
 
 def ranges_parent(p):
@@ -384,6 +387,8 @@ def display_rows(p, page):
             link('Input range', input_range_value(p), 'import', 'input_range')
             link('Output range', output_range_value(p), 'export', 'output_range')
         link('Dolby Vision', dolby_vision_value(p), 'movie-open-outline', 'dolby_vision')
+        for feature in getattr(p, 'features', ()):     # the window's own rows last: Windows HDR (local_hdr)
+            rows += feature.display_rows()
     elif page == 'display_mode':
         status()
         for key, name, enabled, why in p.display_modes():

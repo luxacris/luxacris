@@ -211,7 +211,8 @@ def test_hidden_player_receives_only_its_session_settings(tmp_path, monkeypatch,
         routed = settings_check.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
         assert routed.value('volume', 100, int) == 0
         assert routed.value('display/refresh_match') == routed.value('display/hdr_switch') == 'off'
-        assert routed.picture.allKeys() == ['imported']
+        # The seeded switch is a choice of both players: the first start takes it into the shared store.
+        assert routed.picture.allKeys() == ['display/hdr_switch', 'imported', 'joined/display/hdr_switch']
         assert (folder / 'Maintenance.ini').read_text().splitlines() == [
             '[General]', 'updateMpv=false', 'updateExtractor=false', 'checkReleases=false']
         if player_writes:

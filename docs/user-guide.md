@@ -662,10 +662,12 @@ display without changing the speed.
 
 ### Windows HDR for HDR video
 
-In the Local Player, **HDR ▸ Turn on Windows HDR for
-HDR video** (on by default) turns Windows HDR on when an HDR video starts on a
-display where it is off, and off again when the video ends, an SDR video
-follows, or you close the file or the player. If the player closes unexpectedly,
+**HDR ▸ Turn on Windows HDR for HDR video** (**HDR output ▸ Turn on Windows HDR for HDR video** in the
+YouTube player and its menu in the page; on by default) turns Windows HDR on when an HDR video starts on a
+display where it is off, and off again when an SDR video follows, when the video ends with nothing playing
+next, or when you close the file or the player. A video that plays next (Up next, or the video YouTube plays
+next) keeps it on until that video's own picture decides. Both players share this setting: a change in one
+applies in the other from its next video. If the player closes unexpectedly,
 HDR goes off once it has exited (the installed player) or at its next start. If Windows
 restarted in between, the player leaves HDR as it is and says it may have been left on
 (Settings ▸ Display ▸ Use HDR turns it off). Windows HDR you turned on yourself is
@@ -674,6 +676,19 @@ that video. Many TVs show a black screen for a moment while they
 switch; the picture follows once they have. Nothing turns HDR on again while or after the
 player closes. When it cannot act, the row says why (for example "This display has no
 HDR mode").
+
+The YouTube player turns HDR on in its own window and while the video plays in the page, on the display
+showing the page. Windows HDR applies to the whole display: while it is on, the browser around the video and
+other apps look as Windows shows SDR apps in HDR (Settings ▸ Display ▸ HDR ▸ SDR content brightness). When
+YouTube plays another video next (its countdown, or a playlist's next video, an ad first too), HDR stays on
+until that video starts, and an SDR video turns it off. HDR goes off once YouTube shows that nothing follows:
+the countdown cancelled, a YouTube page with no video, or YouTube waiting for you in the browser, as soon as
+YouTube shows it; its end screen with no countdown once the page has seen it twice (a playlist shows it a moment
+before its next video): a second or two after it appears, or up to two minutes while the YouTube tab has been out
+of view for some minutes (the browser then lets the page look about once a minute). Once off at the end, HDR
+stays off until the next video's own picture, or a seek back into the video, turns it on again. It also goes off
+when the video returns to YouTube's own player. The YouTube player says that HDR may have been left on in its
+own window; while it plays only in the page, the local player says it when it next starts.
 
 ### SDR video on an HDR display
 

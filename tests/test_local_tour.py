@@ -1879,6 +1879,7 @@ def test_an_open_asked_ends_up_nexts_countdown(tmp_path, monkeypatch, media, how
     try:
         window.set_autoplay(True)
         load(window, fake, files['Ep 1.mkv'])
+        window.display.end_reached(True)            # Ep 1 at its end: Up next counts down
         window._start_up_next()
         assert window.up_next_active() and window.up_next_target == files['Ep 2.mkv']
         if how == 'several at once':

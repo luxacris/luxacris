@@ -152,10 +152,11 @@ class PlayerSettings:
         from . import app_ids, presets
         from .config import MOTION_MODE_SETTING, MOTION_RATE_SETTING
         from .display_output import DisplaySetup, dump_display
+        from .local_hdr import SETTING as HDR_SWITCH
 
         self.picture_keys = {
             *(POST_SETTING_NAMES.get(k, k) for k in presets.POST_KEYS),
-            *('display/' + k for k in dump_display(DisplaySetup())),
+            *('display/' + k for k in dump_display(DisplaySetup())), HDR_SWITCH,
             MOTION_MODE_SETTING, MOTION_RATE_SETTING, 'view/auto_crop', 'presets/defaults', 'presets/chosen',
             'rescalePolicy',  # read-only input for a pipeline this build cannot decode
         }
@@ -194,6 +195,26 @@ class PlayerSettings:
             if self.picture.status() == QSettings.Status.NoError:
                 self.picture.setValue('imported', True)
             self.picture.sync()
+        # Shared keys that joined the set after a store's first import, which took the keys of its time: a key added
+        # to picture_keys later is listed here too.
+        for key in (HDR_SWITCH,):
+            self._join(scope, key)
+
+    def _join(self, scope, key):
+        """A shared key that joined after the shared store's first import, taken once on its own (joined/<key>) as
+        that import takes a key: the local player's saved value first, a value the shared store holds kept."""
+        from . import app_ids
+        record = 'joined/' + key
+        if self.picture.contains(record):
+            return
+        for old_scope in (app_ids.LOCAL_SCOPE, app_ids.BROWSER_SCOPE):
+            old = self.private if scope == old_scope else open_store(old_scope)
+            if old.status() != QSettings.Status.NoError:
+                return              # read again at the next start, before a lower-priority value takes its place
+            if old.contains(key) and not self.picture.contains(key):
+                self.picture.setValue(key, old.value(key))
+        self.picture.setValue(record, True)
+        self.picture.sync()
 
     def __getattr__(self, name):
         # The window's own file name, format and shortcut key group belong to its private store.

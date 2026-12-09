@@ -65,7 +65,17 @@ def validate(message):
         raise ValueError("Expected a message object.")
     action = message.get("action")
     if action == "status":
-        return {"action": action, **revisions(message)}
+        held = {"action": action, **revisions(message)}
+        # What YouTube does after the video the player finished, as the page sees it (BrowserBridge.youtube_follows):
+        # for one playback, true (a video next), false (nothing) or null (not known yet).
+        if 'upNext' in message:
+            said = message['upNext']
+            if (not isinstance(said, dict) or not isinstance(said.get('playId'), str)
+                    or not re.fullmatch(r'[0-9a-f]{32}', said['playId'])
+                    or not (said.get('value') is None or type(said.get('value')) is bool)):
+                raise ValueError('Expected what YouTube plays next.')
+            held['upNext'] = {'playId': said['playId'], 'value': said['value']}
+        return held
     if action == "log":
         return {"action": action}      # the page's Show log: the Playback log, whatever plays now
     if action in ('watch', 'transport') or action == 'open' and 'follow' in message:
@@ -102,6 +112,9 @@ def validate(message):
         # neither: the player keeps its own.
         if 'follow' in message:
             opened['follow'] = token
+        # A page that says, with its statuses, whether YouTube plays a video after the one the player finished.
+        if message.get('upNext') is True:
+            opened['upNext'] = True
         # The page this extension's menu shows (none yet): it takes the player's pages one at a time (revisions).
         if 'page' in message:
             opened['page'] = shown_page(message['page'])
@@ -326,9 +339,9 @@ def validate_picture(changes):
 
 
 # The display settings the browser's in-page menu may change (display_menu rows' `change`):
-# The Sync switch and DisplaySetup fields with their allowed values. A tuple lists the values; a range is (low, high)
-# whole nits, with None also allowed where the field has an Auto.
-DISPLAY = {"sync": bool, "mode": tuple(key for key in OUTPUT_MODES if key != "dolby-vision"),   # no app can output Dolby Vision
+# The Sync switch, Turn on Windows HDR for HDR video (local_hdr) and DisplaySetup fields with their allowed values.
+# A tuple lists the values; a range is (low, high) whole nits, with None also allowed where the field has an Auto.
+DISPLAY = {"sync": bool, "hdr_switch": bool, "mode": tuple(key for key in OUTPUT_MODES if key != "dolby-vision"),   # no app can output Dolby Vision
            "tone_mapper": tuple(TONE_MAPPERS), "input_range": tuple(RANGES), "output_range": tuple(RANGES),
            "tone_curve": tuple(TONE_CURVES), "tone_contrast": tuple(CONTRAST_RECOVERY),
            "sdr_mode": tuple(SDR_MODES), "room": tuple(ROOMS),
