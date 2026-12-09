@@ -223,10 +223,15 @@ async function handle(message, sender) {
   if (!trustedTab(sender)) return {ok: false, error: "Only a YouTube tab can control the desktop player."};
   if(message.type==='audibility') return {audible:tabAudibleFor(sender.tab,message.video)};
   const tabId = sender.tab.id;
-  const stored = await chrome.storage.session.get(['ownerTab','ownerVideo','preferredMode','playId']);
+  const stored = await chrome.storage.session.get(['ownerTab','ownerVideo','preferredMode','playId','inPageOff']);
   const {ownerTab = null,ownerVideo = null} = stored;
   const preferredMode = stored.preferredMode || 'attached';
-  if (message.type === "session") return {ok: true, active: ownerTab === tabId, mode:preferredMode};
+  // Why In the page cannot run in this browser, as the last switch-on found (connect); null where it can.
+  const inPageOff = stored.inPageOff || null;
+  if (message.type === "session")
+    return {ok: true, active: ownerTab === tabId, mode: inPageOff ? 'detached' : preferredMode, inPageOff};
+  if(['preference','mode'].includes(message.type) && message.value==='attached' && inPageOff)
+    return {ok:false,error:inPageOff.tip};
   if(message.type==='preference' && ['attached','detached'].includes(message.value)) {
     await chrome.storage.session.set({preferredMode:message.value});
     return {ok:true};
@@ -240,6 +245,9 @@ async function handle(message, sender) {
     if(running.ok && running.protocol!==7)
       return {ok:false,error:LuxAcris.browser === 'chromium' ? 'Restart the desktop player to finish this update, then enable the switch again.'
         : 'This Firefox add-on and player use different connection versions. Open Browser setup to find the matching add-on.'};
+    // In the page where the player follows this browser's window and the page gives its place; else the Detached
+    // window at once, saying why (shared.js, inPageOff).
+    const off=LuxAcris.inPageOff(running,message.placeHidden===true);
     const wanted=await signInOn(sender.tab);
     // Only the sound settings carried by this handoff.
     const sound = {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
@@ -255,7 +263,7 @@ async function handle(message, sender) {
       ? {size:caption.size} : caption.size==='reset' ? {size:'reset',written:caption.written} : null;
     const last=(await captions.get(readKey))[readKey];
     const changed=read && (read.size!==last?.size || read.written!==last?.written);
-    let response = await requestSignin(sender.tab,{action: "open", watchPlay:true, url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',
+    let response = await requestSignin(sender.tab,{action: "open", watchPlay:true, url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:off ? 'detached' : preferredMode,language:message.language || 'en',
       history:sender.tab.incognito===false ? (message.pageStart ? 'page' : 'auto') : 'off',
       // No page of the player's menu shown yet: the player gives this extension its pages one at a time.
       page:null,
@@ -271,13 +279,14 @@ async function handle(message, sender) {
       if(state.ok && !state.error && state.video===video && state.playId) response=state;
     }
     if (response.ok) {
+      await (off ? chrome.storage.session.set({inPageOff:off}) : chrome.storage.session.remove('inPageOff'));
       await (read ? captions.set({[readKey]:read}) : captions.remove(readKey));
       await chrome.storage.session.set({ownerTab: tabId,ownerVideo:video,playId:response.playId || null});
       if (ownerTab !== null && ownerTab !== tabId) {
         chrome.tabs.sendMessage(ownerTab, {type: "released"}).catch(() => {});
       }
     }
-    return response.ok ? signinView(mediaView(response,sender.tab),wanted,sender.tab) : response;
+    return response.ok ? {...await signinView(mediaView(response,sender.tab),wanted,sender.tab),inPageOff:off} : response;
   }
   // Show log on the page's error note: the player's Playback log. The playback it was about has ended, so no tab
   // need own one; a connection made for it alone closes again.
@@ -308,7 +317,10 @@ async function handle(message, sender) {
     try {
       const tab=await chrome.tabs.get(tabId);
       const window=await chrome.windows.get(tab.windowId);
-      if(tab.active && window.state!=='minimized' && LuxAcris.videoId(tab.url)===ownerVideo) {
+      // Firefox draws its own address bar's suggestions inside its window, over the page: the picture hides while
+      // the page has lost the focus within the focused window.
+      const covered=LuxAcris.browser==='firefox' && window.focused && message.pageFocus===false;
+      if(tab.active && window.state!=='minimized' && LuxAcris.videoId(tab.url)===ownerVideo && !covered) {
         if(!windowTokens.has(tab.windowId)) windowTokens.set(tab.windowId,crypto.randomUUID());
         // These fields come from the extension, never from the page.
         value={...message.value,windowToken:windowTokens.get(tab.windowId),focused:!!window.focused};

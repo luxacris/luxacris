@@ -41,10 +41,13 @@ MOVES = {
     ('scripts/build_release.py', 'clear_folder'): 'an earlier release folder set aside',
     ('scripts/check_installer.py', 'drop_backup'): 'a restored update-cache backup set aside before its deletion',
     ('scripts/check_installer.py', 'main'): 'an update-cache backup, copied beside it, renamed when whole',
+    ('scripts/firefox_copy.py', 'own'): 'a copied Firefox folder renamed into place when whole; an older copy set '
+                                        'aside before its deletion',
     ('installer/mpv-patches/collect-sources.py', 'fetch'): "a download streamed to .part (run by MSYS2's "
                                                            'Python, outside the package)',
 }
-MOVES_IN = {('scripts/build_native_host.py', 'put_in_place'): 2}      # moves in a function, where not one
+MOVES_IN = {('scripts/build_native_host.py', 'put_in_place'): 2,      # moves in a function, where not one
+            ('scripts/firefox_copy.py', 'own'): 2}
 
 
 # The module functions that move a file or make a temporary one, by module.

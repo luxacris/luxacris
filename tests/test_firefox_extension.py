@@ -262,6 +262,25 @@ def test_the_host_passes_in_the_page_on_from_firefox_as_from_edge_and_chrome(mon
     assert native_host.BROWSER_EXES['firefox'] == ('firefox.exe',)
 
 
+def test_the_host_says_in_its_status_whether_the_player_follows_this_browser_s_window(monkeypatch):
+    """The status the host relays, or answers itself where no player runs, says whether In the page can run in this
+    browser: where the browser that started the host is one whose window the player follows (Edge, Chrome, Firefox),
+    not a fork's. Other replies say nothing of it."""
+    from luxacris import browser_bridge
+    found = {'firefox': 4321, 'chromium': None}
+    monkeypatch.setattr(native_host, 'browser_process', lambda kind='chromium': found[kind])
+    for player in ({'ok': True, 'protocol': 7}, None):
+        def request(message, **_):
+            if player is None:
+                raise ConnectionError('no player')
+            return dict(player)
+        monkeypatch.setattr(browser_bridge, 'request', request)
+        assert native_host.dispatch({'action': 'status'}, 'firefox')['inPage'] is True
+        assert native_host.dispatch({'action': 'status'}, 'chromium')['inPage'] is False
+        assert 'inPage' not in native_host.dispatch({'action': 'mode', 'video': 'aqz-KE-bpKQ', 'value': 'detached'},
+                                                    'firefox')
+
+
 def test_the_firefox_registration_allows_the_add_on_by_its_id():
     plans = {}
     for browser in ('edge', 'firefox'):
@@ -394,7 +413,7 @@ def test_firefox_installs_the_extension_and_its_pages_run(tmp_path, form):
         package, _ = bfe.submission(repo, 'HEAD', version, tmp_path / 'submission')
         version = json.loads((folder / 'manifest.json').read_bytes())['version']
         with pytest.raises(ValueError, match='production signature'):
-            build_release.verify_firefox_signature(package, version)
+            build_release.verify_firefox_signature(package, version, hb.own_firefox())
     with hb.Firefox(extension_id=ADDON, system=True) as firefox:
         data = {'type': 'path', 'path': str(folder)} if form == 'folder' else \
             {'type': 'archivePath', 'path': str(package)}
@@ -466,22 +485,23 @@ NATIVE = '''new Promise(resolve => {
 
 @pytest.mark.integration
 @pytest.mark.skipif(not FIREFOX or os.name != 'nt', reason='Firefox on Windows')
-def test_firefox_reaches_the_native_host_through_its_registration(tmp_path, registered):
+@pytest.mark.parametrize('program, in_page', [('firefox.exe', True), ('librewolf.exe', False)])
+def test_firefox_reaches_the_native_host_through_its_registration(tmp_path, registered, program, in_page):
     """Firefox finds the host by the Mozilla registry key, starts the launcher with the add-on's ID, and the host
-    answers; In the page goes on to the player (closed here)."""
+    answers its status: In the page can run where the browser is Firefox itself, not a fork (its stand-in: the tests'
+    Firefox under another program name). Only a status goes, which changes nothing in a player that may run."""
+    own = hb.own_firefox()
+    stand_in = own.with_name(program)
+    if not stand_in.exists():
+        os.link(own, stand_in)
     folder, _ = bfe.build(tmp_path / 'firefox-extension')
-    messages = [{'action': 'status', 'requestId': 1},
-                {'action': 'mode', 'video': 'aqz-KE-bpKQ', 'value': 'attached', 'requestId': 2}]
-    with hb.Firefox(extension_id=ADDON, system=True) as firefox:
+    with hb.Firefox(extension_id=ADDON, system=True, program=stand_in) as firefox:
         firefox.install(folder)
         with firefox.extension_page('popup.html') as popup:
-            answers = popup.evaluate(NATIVE.replace('@NAME@', registered).replace('@COUNT@', '2')
-                                     .replace('@MESSAGES@', json.dumps(messages)), 60)
+            answers = popup.evaluate(NATIVE.replace('@NAME@', registered).replace('@COUNT@', '1')
+                                     .replace('@MESSAGES@', json.dumps([{'action': 'status', 'requestId': 1}])), 60)
     assert isinstance(answers, list), answers
-    status, mode = answers
-    assert status['requestId'] == 1 and isinstance(status['ok'], bool)
-    from luxacris.browser_bridge import CLOSED
-    assert mode == {**CLOSED, 'requestId': 2}
+    assert answers[0]['requestId'] == 1 and answers[0]['inPage'] is in_page, answers
 
 
 @pytest.mark.integration
@@ -592,9 +612,9 @@ def firefox_window(title):
 
 
 def page_box(hwnd):
-    """Where the page's player box (#f0f) is on the screen, (left, top, width, height): read from Firefox's own
-    picture of its client area (PrintWindow; never the screen), along the row and the column through the first
-    such pixel of a coarse search."""
+    """Where the page's player box (#f0f) is on the screen, (left, top, width, height), or None where Firefox has not
+    drawn it: read from Firefox's own picture of its client area (PrintWindow; never the screen), along the row and
+    the column through the first such pixel of a coarse search."""
     import ctypes
     from ctypes import wintypes
     user32, gdi32 = ctypes.WinDLL('user32'), ctypes.WinDLL('gdi32')
@@ -636,7 +656,10 @@ def page_box(hwnd):
     def box(x, y):
         b, g, r = data[(y * w + x) * 4:(y * w + x) * 4 + 3]
         return r > 200 and g < 60 and b > 200
-    x, y = next((x, y) for y in range(0, h, 8) for x in range(0, w, 8) if box(x, y))
+    hit = next(((x, y) for y in range(0, h, 8) for x in range(0, w, 8) if box(x, y)), None)
+    if hit is None:
+        return None             # not drawn yet (a tab just shown)
+    x, y = hit
     left, right, top, bottom = x, x, y, y
     while left > 0 and box(left - 1, y):
         left -= 1
@@ -655,9 +678,11 @@ def page_box(hwnd):
 def test_in_the_page_sits_on_a_firefox_page_and_follows_it(tmp_path):
     """In the page in a windowed Firefox: the frame the page gives (overlay.js) places a real player's window over
     the page's player box, as Firefox's own picture shows the box (PrintWindow); the picture follows Firefox's window
-    when it moves (the page says nothing then), the page when it scrolls and zooms, and the box's full screen and back;
-    a tab put behind another hides it, and it comes back with the tab. The foreground window is given: a hidden
-    desktop has none (GetForegroundWindow is NULL there), so binding the window by focus is not tried here."""
+    while it is dragged (the page says nothing then), also past a report read before a move (the page reads its place
+    again), hides while the window is resized until the page reports its new place, follows the page when it scrolls
+    and zooms, and the box's full screen and back; a tab put behind another hides it, and it comes back with the tab.
+    The foreground window is given: a hidden desktop has none (GetForegroundWindow is NULL there), so binding the
+    window by focus is not tried here."""
     import ctypes
     from ctypes import wintypes
     from PySide6.QtCore import QSettings
@@ -687,30 +712,74 @@ def test_in_the_page_sits_on_a_firefox_page_and_follows_it(tmp_path):
             surface.u.GetWindowRect(overlay.hwnd, ctypes.byref(r))
             return r.left, r.top, r.right - r.left, r.bottom - r.top
 
-        def frame(wait=''):
-            if wait:
-                page.wait(wait, 10)
-            value = page.evaluate('LuxAcrisOverlay().frame(true)')
+        def hand(value):
             overlay.update(validate({'action': 'overlay', 'video': 'aqz-KE-bpKQ', 'value': value})['value'])
             for _ in range(5):
                 app.processEvents()
-            return value
+
+        def frame(wait=''):
+            """The page's report handed to the player, and read again while the player does not take it, as the page
+            does on its reply (readAgain)."""
+            if wait:
+                page.wait(wait, 10)
+            for _ in range(5):
+                value = page.evaluate('LuxAcrisOverlay().frame(true)')
+                hand(value)
+                if not overlay.read_again:
+                    return value
+            raise AssertionError('the player took none of the reports')
+
+        def window_rect():
+            r = wintypes.RECT()
+            surface.u.GetWindowRect(hwnd, ctypes.byref(r))
+            return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+        def seen():
+            """The picture's window as far as Firefox's client area shows it (its region stops at the page's edge)."""
+            r, origin = wintypes.RECT(), wintypes.POINT()
+            surface.u.GetClientRect(hwnd, ctypes.byref(r))
+            surface.u.ClientToScreen(hwnd, ctypes.byref(origin))
+            x, y, w, h = shown()
+            left, top = max(x, origin.x), max(y, origin.y)
+            return left, top, min(x + w, origin.x + r.right) - left, min(y + h, origin.y + r.bottom) - top
 
         def over_the_box():
-            box = page_box(hwnd)
-            assert overlay.visible and all(abs(a - b) <= 1 for a, b in zip(shown(), box)), (shown(), box)
-            return box
+            # Firefox shows a scroll or a zoom a frame or two after the page has it: its picture is read until it does
+            deadline = time.monotonic() + 1.5
+            while True:
+                box = page_box(hwnd)
+                if overlay.visible and box and all(abs(a - b) <= 1 for a, b in zip(seen(), box)):
+                    return box
+                assert time.monotonic() < deadline, (overlay.traced, seen(), box)
+                app.processEvents()
+                time.sleep(0.05)
         try:
             wait_until(app, lambda: player.loaded)
             overlay.attach()
             value = frame()
             assert set(value['screen']) == {'x', 'y'}
             box = over_the_box()
-            # Firefox's window moves: the page says nothing, Windows does
-            r = wintypes.RECT()
-            surface.u.GetWindowRect(hwnd, ctypes.byref(r))
-            surface.u.SetWindowPos(hwnd, None, r.left + 40, r.top + 30, 0, 0, 0x15)   # no size, z-order, activation
-            wait_until(app, lambda: shown()[:2] == (box[0] + 40, box[1] + 30), 5)
+            # Firefox's window dragged: the page says nothing, Windows does
+            left, top, width, height = window_rect()
+            for step in range(1, 4):
+                surface.u.SetWindowPos(hwnd, None, left + 40 * step, top + 30 * step, 0, 0, 0x15)  # no size, z-order
+                wait_until(app, lambda: shown()[:2] == (box[0] + 40 * step, box[1] + 30 * step), 5)
+            box = over_the_box()
+            # a report read before a move and handed after it is not taken: the picture stays with the window
+            early = page.evaluate('LuxAcrisOverlay().frame(true)')
+            left, top, width, height = window_rect()
+            surface.u.SetWindowPos(hwnd, None, left - 60, top - 45, 0, 0, 0x15)
+            hand(early)
+            assert overlay.read_again
+            wait_until(app, lambda: shown()[:2] == (box[0] - 60, box[1] - 45), 5)
+            over_the_box()
+            frame()
+            over_the_box()
+            # resized: hidden until the page reports its place at the new size
+            inner = page.evaluate('innerWidth')
+            surface.u.SetWindowPos(hwnd, None, 0, 0, width - 300, height - 200, 0x16)   # no move, z-order, activation
+            wait_until(app, lambda: not overlay.visible, 5)
+            frame(f'innerWidth !== {inner}')
             over_the_box()
             page.evaluate('scrollBy(0, 50)')
             frame('scrollY === 50')
@@ -743,18 +812,51 @@ def test_in_the_page_sits_on_a_firefox_page_and_follows_it(tmp_path):
             page.close()
 
 
+@pytest.mark.integration
+@pytest.mark.skipif(not ON_HIDDEN_DESKTOP,
+                    reason='Runs only on the hidden desktop (test_firefox_in_page_on_hidden_desktop)')
+@pytest.mark.parametrize('protection', [False, True])
+def test_a_firefox_page_says_whether_firefox_hides_its_place(tmp_path, protection):
+    """Firefox's fingerprinting protection (resistFingerprinting) hides a page's place on the screen: the page reads
+    0, 0 and the window's outer size as its own. The page says so windowed, and keeps saying so in full screen
+    (YouTube's or the browser's), where a page reads the same without the protection; there a page first read in full
+    screen cannot tell. Without the protection the page gives its place."""
+    (tmp_path / 'page.html').write_text(IN_PAGE, encoding='utf-8')
+    prefs = {'security.sandbox.gpu.level': 0, 'layout.css.devPixelsPerPx': '-1.0',
+             'privacy.resistFingerprinting': protection}
+    with hb.Server({'/': tmp_path, '/ext/': SOURCE}) as site, \
+            hb.Firefox(prefs=prefs, headless=False, system=True) as firefox:
+        with firefox.page(site.url('/page.html'), ready='typeof LuxAcrisOverlay === "function"') as page:
+            page.evaluate('window.tracker = LuxAcrisOverlay(); true')       # made windowed, as the content script is
+            assert page.evaluate('tracker.hidesPlace()') is protection
+            firefox.call('script.evaluate', target={'context': page.context}, awaitPromise=True, userActivation=True,
+                         expression='document.getElementById("movie_player").requestFullscreen()')
+            page.wait('!!document.fullscreenElement && matchMedia("(display-mode: fullscreen)").matches', 10)
+            assert page.evaluate('[tracker.hidesPlace(), LuxAcrisOverlay().hidesPlace()]') == [protection, False]
+            page.evaluate('document.exitFullscreen()')
+            page.wait('!document.fullscreenElement && !matchMedia("(display-mode: fullscreen)").matches', 10)
+            window = firefox.call('browsingContext.getTree', **{'moz:scope': 'chrome'})['contexts'][0]['context']
+            firefox.call('script.evaluate', target={'context': window}, awaitPromise=False,
+                         expression='window.fullScreen = true; true')
+            page.wait('matchMedia("(display-mode: fullscreen)").matches', 10)
+            assert page.evaluate('tracker.hidesPlace()') is protection
+
+
 @pytest.mark.skipif(not HIDDEN_DESKTOP or os.name != 'nt', reason='Opt-in: LUXACRIS_HIDDEN_DESKTOP_TESTS=1 (Windows)')
 @pytest.mark.skipif(not FIREFOX, reason='Firefox is not installed')
 def test_firefox_in_page_on_hidden_desktop():
-    """Runs test_in_the_page_sits_on_a_firefox_page_and_follows_it with a windowed Firefox and a real player on a
-    separate, never-shown desktop: the user's foreground never changes."""
+    """Runs test_in_the_page_sits_on_a_firefox_page_and_follows_it and test_a_firefox_page_says_whether_firefox_hides_
+    its_place with a windowed Firefox (the tests' own) and a real player on a separate, never-shown desktop: the
+    user's foreground never changes."""
     sys.path.insert(0, str(Path(__file__).parent))
     from hidden_desktop import run
     env = dict(os.environ, LUXACRIS_ON_HIDDEN_DESKTOP='1', LUXACRIS_FOREGROUND_TESTS='1', LUXACRIS_INTEGRATION='1',
                PYTHONIOENCODING='utf-8')
+    here = Path(__file__).resolve()
     status, output = run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-rs',
-                          f'{Path(__file__).resolve()}::test_in_the_page_sits_on_a_firefox_page_and_follows_it'],
-                         env=env, cwd=ROOT, timeout=300)
+                          f'{here}::test_in_the_page_sits_on_a_firefox_page_and_follows_it',
+                          f'{here}::test_a_firefox_page_says_whether_firefox_hides_its_place'],
+                         env=env, cwd=ROOT, timeout=400)
     assert status == 0, output[-6000:]
     assert ' passed' in output and 'skipped' not in output, output[-3000:]
 

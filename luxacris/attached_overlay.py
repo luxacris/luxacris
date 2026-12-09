@@ -4,8 +4,9 @@
 
 Only our own HWND is modified. In Edge and Chrome the tab's visible renderer HWND supplies the
 physical viewport origin (including vertical tabs, zoom, DPI and browser chrome). Firefox draws
-every tab in its one window, so there the page supplies it (its own place on the screen), checked
-against that window. An ambiguous/missing viewport is a reason to hide, never to guess coordinates.
+every tab in its one window, so there the page supplies it (its own place on the screen), kept
+relative to that window and checked against it. An ambiguous/missing viewport is a reason to hide,
+never to guess coordinates.
 """
 import ctypes as C
 from ctypes import wintypes as W
@@ -32,11 +33,10 @@ def trace_path():
 # frame), its place is logged once a second at most.
 SHOWN_EVERY_S = 1.0
 
-# The browsers whose window the picture follows, by the class of their top-level window: the programs that own such
-# a window, and what the page is told when the picture could not be placed over it (AttachedOverlay.track).
-CHROMIUM = (('msedge.exe', 'chrome.exe'), 'Could not align video with this browser viewport.')
-FIREFOX = (('firefox.exe',), 'Firefox did not say where this page is on the screen (its fingerprinting protection '
-                            'hides it).')
+# The browsers whose window the picture follows: the class of their top-level window, and the programs that own such
+# a window. The native host tells the page where the browser that started it is none of these (native_host.dispatch).
+CHROMIUM = ('msedge.exe', 'chrome.exe')
+FIREFOX = ('firefox.exe',)
 BROWSERS = {'Chrome_WidgetWin_1': CHROMIUM, 'MozillaWindowClass': FIREFOX}
 
 
@@ -56,18 +56,25 @@ def layout(frame, viewport):
     return (x+left, y+top, w, h), clip, holes
 
 
-def page_place(frame, client, full):
+def page_place(frame):
     """Firefox: the page's viewport in physical pixels (left, top, width, height), from its own place on the screen
-    (frame['screen'], CSS pixels, snapped as layout snaps) and its size; None where that place does not fit its
-    window: inside the client area `client` (left, top, width, height; its far edges allow the page's whole-pixel
-    size, as the renderer's match does), and below the toolbars unless the window fills its monitor (`full`). A
-    Firefox that hides the place (resistFingerprinting) reports (0, 0): never inside a window below its top edge."""
+    (frame['screen'], CSS pixels) and its size, snapped as layout snaps."""
     scale = frame['dpr']
     px = lambda value: math.floor(value * scale + .5)
-    left, top = px(frame['screen']['x']), px(frame['screen']['y'])
-    width, height = px(frame['width']), px(frame['height'])
+    return px(frame['screen']['x']), px(frame['screen']['y']), px(frame['width']), px(frame['height'])
+
+
+def page_fit(view, client, full):
+    """Firefox: the page's viewport `view` where it fits its window's client area `client` as it is now (both left,
+    top, width, height), stopped at the area's far edges; else None. A page lies inside the area (its far edges allow
+    the page's whole-pixel size, as the renderer's match does), below the toolbars; at the area's top edge only in
+    full screen: the window fills its monitor (`full`) and the page spans its width or its height (YouTube's full
+    screen; the browser's, with a sidebar or the find bar)."""
+    left, top, width, height = view
     x, y, w, h = client
-    if left < x or top < y or (top == y and not full) or left+width > x+w+4 or top+height > y+h+4:
+    if left < x or top < y or left+width > x+w+4 or top+height > y+h+4:
+        return None
+    if top == y and not (full and (abs(width-w) <= 4 or abs(height-h) <= 4)):
         return None
     return left, top, min(width, x+w-left), min(height, y+h-top)
 
@@ -80,10 +87,12 @@ class WindowsSurface:
         self.placements = {}
         self.regions = {}
         self.browsers = {}
-        # Firefox: the window and the page's place and size last read (page_viewport), and that place relative to
-        # the window's client area then.
-        self.page = None
+        # Firefox (page_viewport): the page's last report and the window's client area when it came, the page's place
+        # relative to the window (with the window and the client area's size it was taken at), and a report not
+        # taken because the window had moved or changed size (the page reads its place again: AttachedOverlay.read_again).
+        self.page_report = self.page_window = None
         self.page_offset = None
+        self.stale = None
         self.binding = None
         self.binding_token = None
         self.changed = None
@@ -215,10 +224,10 @@ class WindowsSurface:
             if len(self.browsers) > 64:
                 self.browsers.clear()
             self.browsers[hwnd, pid.value] = self.program(pid.value)
-        if self.browsers[hwnd, pid.value] not in browser[0] or not title_matches:
+        if self.browsers[hwnd, pid.value] not in browser or not title_matches:
             return None
         if browser is FIREFOX:
-            return hwnd, self.page_viewport(hwnd, frame)
+            return self.page_viewport(hwnd, frame)
         candidates = []
         @self.callback
         def visit(child, _):
@@ -233,31 +242,41 @@ class WindowsSurface:
         return candidates[0] if len(candidates) == 1 else (hwnd, None)
 
     def page_viewport(self, hwnd, frame):
-        """Firefox: the page's viewport (page_place), read when the page reports a new place or size and kept
-        relative to the window. A drag moves the window without an event in the page, whose next report may be a
-        second away; Windows reports the move at once (watch), and the picture follows the window as it does
-        Chromium's renderer."""
-        r, origin = W.RECT(), W.POINT()
-        if 'screen' not in frame or not self.u.GetClientRect(hwnd, C.byref(r)) or \
-                not self.u.ClientToScreen(hwnd, C.byref(origin)):
-            return None
-        page = hwnd, frame['screen']['x'], frame['screen']['y'], frame['dpr'], frame['width'], frame['height']
-        if self.page != page:
-            monitor = self.monitor_info(); monitor.cbSize = C.sizeof(monitor)
-            m = monitor.rcMonitor
-            full = (self.u.GetMonitorInfoW(self.u.MonitorFromWindow(hwnd, 2), C.byref(monitor))  # NEAREST
-                    and self.window_rect(hwnd) == (m.left, m.top, m.right, m.bottom))
-            place = page_place(frame, (origin.x, origin.y, r.right, r.bottom), full)
-            self.page = page
-            self.page_offset = place and (place[0]-origin.x, place[1]-origin.y, place[2], place[3])
-        if not self.page_offset:
-            return None
-        x, y, width, height = self.page_offset
-        return origin.x+x, origin.y+y, width, height
+        """Firefox, as browser_viewport: (hwnd, the page's viewport) where its place fits the window now,
+        (hwnd, None) where it does not (or the page gives none), None while no place has been taken for the window as
+        it is (a passing state, as a moment without focus).
 
-    def unaligned(self, hwnd):
-        """What the page is told when the picture could not be placed over this browser window (BROWSERS)."""
-        return BROWSERS.get(self.text(hwnd, 'GetClassNameW'), CHROMIUM)[1]
+        A report's place on the screen (page_place) is taken only where the window's client area has not moved or
+        changed size since the report before it: a report read before a move and handled after it would put the
+        picture where the window was, one read before a resize the old size. One not taken is `stale`, and the page
+        reads its place again (its next report comes then). The place is kept relative to the window, which a drag
+        moves without an event in the page (Windows reports the move at once: watch), until the client area's size
+        changes; it is checked against the window at each refresh."""
+        r, origin = W.RECT(), W.POINT()
+        if not self.u.GetClientRect(hwnd, C.byref(r)) or not self.u.ClientToScreen(hwnd, C.byref(origin)):
+            return None
+        if 'screen' not in frame:
+            return hwnd, None
+        client = origin.x, origin.y, r.right, r.bottom
+        if frame is not self.page_report:
+            still = self.page_window == (hwnd, client)
+            self.page_report, self.page_window = frame, (hwnd, client)
+            self.stale = None if still else frame
+            if still:
+                left, top, width, height = page_place(frame)
+                self.page_offset = hwnd, client[2:], left-client[0], top-client[1], width, height
+        if not self.page_offset or self.page_offset[:2] != (hwnd, client[2:]):
+            return None
+        _, _, x, y, width, height = self.page_offset
+        return hwnd, page_fit((client[0]+x, client[1]+y, width, height), client, self.fills_monitor(hwnd))
+
+    def fills_monitor(self, hwnd):
+        """Whether the window covers its monitor exactly (full screen; a maximized window reaches past it)."""
+        monitor = self.monitor_info(); monitor.cbSize = C.sizeof(monitor)
+        if not self.u.GetMonitorInfoW(self.u.MonitorFromWindow(hwnd, 2), C.byref(monitor)):  # MONITOR_DEFAULTTONEAREST
+            return False
+        m = monitor.rcMonitor
+        return self.window_rect(hwnd) == (m.left, m.top, m.right, m.bottom)
 
     def program(self, process_id):
         """The file name of a process's program, in lower case ('' where it cannot be read)."""
@@ -574,7 +593,7 @@ class AttachedOverlay(QObject):
             if self.missing_since is None:
                 self.missing_since = now
             elif now-self.missing_since > 3:
-                self.fail(self.surface.unaligned(browser_hwnd))
+                self.fail('Could not align video with this browser viewport.')
             return
         self.missing_since = None
         if not self.player.loaded:
@@ -604,6 +623,11 @@ class AttachedOverlay(QObject):
                 self.player._screen_changed()   # the picture is on this display now (local_hdr's switch reads it)
         except OSError as exc:
             self.fail(str(exc), log_reason=self.player.journal.text(str(exc), "Could not place the video window."))
+
+    @property
+    def read_again(self):
+        """Whether the page should read its place again: Firefox's last report was not taken (WindowsSurface.stale)."""
+        return self.frame is not None and self.surface is not None and self.surface.stale is self.frame
 
     def close(self):
         self.timer.stop()

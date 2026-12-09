@@ -58,5 +58,15 @@ globalThis.LuxAcrisOverlay = function () {
       // gives its viewport's place on the screen (CSS pixels). Chromium has no such property.
       ...(typeof mozInnerScreenX==='number' ? {screen:{x:mozInnerScreenX,y:mozInnerScreenY}} : {})};
   }
-  return {frame};
+  // Firefox's fingerprinting protection hides the page's place on the screen: the page reads 0, 0, and the window's
+  // outer size as its own, which no window with a frame and toolbars has. In full screen (YouTube's, or the
+  // browser's) a page reads the same without it, so there the last reading made outside full screen holds.
+  let placeHidden=false;
+  function hidesPlace() {
+    if(typeof mozInnerScreenX==='number' && !matchMedia('(display-mode: fullscreen)').matches)
+      placeHidden=mozInnerScreenX===0 && mozInnerScreenY===0 && outerWidth===innerWidth && outerHeight===innerHeight;
+    return placeHidden;
+  }
+  hidesPlace();
+  return {frame,hidesPlace};
 };

@@ -195,7 +195,8 @@ size, format and options.
   `scripts/build_firefox_extension.py` into `build/firefox-extension` and its `.xpi`
   (`install-browser.ps1 -Browser firefox`). The launcher passes on the add-on ID Firefox starts it
   with, and `native_host.caller` tells Firefox from Chromium by it (the browser process the player
-  watches). Firefox runs
+  watches; the host's status says whether the player follows that browser's window, `inPage`, which the
+  extension reads with what the page says to decide In the page: `shared.js` `inPageOff`). Firefox runs
   its host in a job object it ends with the connection, so `start_player` starts the player out of it
   (`CREATE_BREAKAWAY_FROM_JOB`); where the job may not be left, the player starts inside it and the host
   says so on stderr (Firefox's Browser Console).

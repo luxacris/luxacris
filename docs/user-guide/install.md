@@ -40,7 +40,8 @@ set up the connection and add the extension later.
 
 Open `about:addons`, choose **Extensions**, then open the gear menu and choose **Install Add-on From
 File…**. Select the XPI and confirm. Refresh YouTube and turn on the switch next to the gear. Videos
-play in the page, as in Edge and Chrome. In-page picture processing is off in Firefox.
+play in the page, as in Edge and Chrome, with the differences
+[COMPATIBILITY.md](../../COMPATIBILITY.md#firefox-on-windows) lists. In-page picture processing is off in Firefox.
 
 ### Edge and Chrome
 

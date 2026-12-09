@@ -82,7 +82,8 @@ LAYERS = {
     'installer': {'installer/', 'scripts/app_icon.py', 'scripts/archive_runtime.py', 'scripts/bootstrap.py',
                   'scripts/build_firefox_extension.py', 'scripts/build_installer.py', 'scripts/build_native_host.py',
                   'scripts/build_release.py', 'scripts/build_shader_pack.py', 'scripts/check_installer.py',
-                  'scripts/exe_resources.py', 'scripts/extension_licences.py', 'scripts/extension_package.py', 'scripts/frozen_entry.py',
+                  'scripts/exe_resources.py', 'scripts/extension_licences.py', 'scripts/extension_package.py',
+                  'scripts/firefox_copy.py', 'scripts/frozen_entry.py',
                   'scripts/microsoft_runtime_terms.py', 'scripts/mpv_update.py', 'scripts/qt_third_party.py',
                   'scripts/register_browser.py', 'scripts/run_from_source.py'},
 }

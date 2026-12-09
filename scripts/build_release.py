@@ -62,6 +62,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'scripts'))
 import build_installer as bi  # noqa: E402
 import build_firefox_extension as firefox  # noqa: E402
+import firefox_copy  # noqa: E402
 import extension_licences  # noqa: E402
 import build_shader_pack as bsp  # noqa: E402
 import bootstrap  # noqa: E402
@@ -438,8 +439,9 @@ def notes_text(version, body, files, signed, draft=False, undated=False, firefox
     return '\n'.join(lines) + '\n'
 
 
-def verify_firefox_signature(path, version):
-    """Ask desktop Firefox to verify the XPI against its production signing roots without installing it."""
+def verify_firefox_signature(path, version, program=None):
+    """Ask desktop Firefox (`program`, the Firefox to start: by default a copy of the installed one that cannot update
+    itself, firefox_copy) to verify the XPI against its production signing roots without installing it."""
     expression = f'''(async () => {{
           const {{AddonManager}} = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
           const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
@@ -449,21 +451,23 @@ def verify_firefox_signature(path, version):
             && install.addon.version === {json.dumps(version)}
             && install.addon.signedState === AddonManager.SIGNEDSTATE_SIGNED;
         }})()'''
-    result = asyncio.run(firefox_signature_result(expression))
+    result = asyncio.run(firefox_signature_result(expression, program))
     if result.get('type') == 'exception':
         raise RuntimeError(f"Firefox signature check failed: {result['exceptionDetails']['text']}")
     if result.get('result', {}).get('value') is not True:
         raise ValueError(f'Firefox could not verify the production signature, ID and version of {path.name}')
 
 
-async def firefox_signature_result(expression):
+async def firefox_signature_result(expression, program=None):
     """Run the signature query in a fresh headless Firefox profile through its loopback WebDriver endpoint."""
     from websockets.asyncio.client import connect
     installed = [Path(os.environ[key]) / 'Mozilla Firefox/firefox.exe'
                  for key in ('ProgramFiles', 'ProgramFiles(x86)') if key in os.environ]
-    exe = shutil.which('firefox') or next((p for p in installed if p.is_file()), None)
+    # never the installed Firefox itself: it would apply an update it has staged and start again on the desktop
+    exe = program or firefox_copy.own(ROOT, next((p for p in installed if p.is_file()), None))
     if not exe:
-        raise FileNotFoundError('Desktop Firefox is needed to verify the signed XPI; add firefox.exe to PATH.')
+        raise FileNotFoundError('Desktop Firefox is needed to verify the signed XPI: install it (the check starts a '
+                                'copy of it that cannot update itself, made in .tools/firefox).')
     with tempfile.TemporaryDirectory(prefix='firefox-signature-') as profile:
         prefs = {'xpinstall.signatures.required': True, 'xpinstall.signatures.dev-root': False,
                  'browser.aboutwelcome.enabled': False, 'browser.shell.checkDefaultBrowser': False,

@@ -15,7 +15,7 @@ host registration, live YouTube handoff, a picture setting change and keyboard p
 | Chrome / Windows x64 | Live handoff and controls verified | Same MV3 extension and stable ID; separate Chrome registry key. Launched the player, changed a picture setting, paused via keyboard and switched back. See ad return note below. |
 | Safari / macOS | Not supported | Needs a Safari app extension, native handler and a macOS player port |
 | Edge or Chrome / macOS | Not supported | Extension code is reusable, but Windows installer/launcher and native rendering must be ported |
-| Firefox 140+ / Windows x64 | Live handoff and controls verified in a detached window; In the page verified on a test page | Windows Setup offers the Firefox connection. The release notes name the compatible signed add-on when available. Firefox 159 passed the visible browser checks below. Firefox 161.0.1 loaded the folder and XPI in a temporary profile, and placed In the page over a test page's player on a hidden desktop. In-page picture processing stays off. See [Firefox on Windows](#firefox-on-windows). |
+| Firefox 140+ / Windows x64 | Live handoff and controls verified in a detached window; In the page verified on a test page | Windows Setup offers the Firefox connection. The release notes name the compatible signed add-on when available. Firefox 159 passed the visible browser checks below. Firefox 162.0 loaded the folder and XPI in a temporary profile, and placed In the page over a test page's player on a hidden desktop. In-page picture processing stays off. See [Firefox on Windows](#firefox-on-windows). |
 | Mobile browsers | Not supported | This project starts a desktop Python/mpv process |
 
 On YouTube the browser only sends control messages; mpv in the native app performs
@@ -72,37 +72,50 @@ A permanent installation needs a package signed by Mozilla.
 Differences from Edge and Chrome:
 
 - **In the page takes the page's place from the page.** Firefox draws all its tabs in one window,
-  so the page itself says where it is on the screen; Edge and Chrome give each page a window of its
-  own. With Firefox's fingerprinting protection on (`privacy.resistFingerprinting`) the page cannot
-  say it: the picture stays hidden, and after 3 seconds playback returns to YouTube with that reason.
-  Choose **Detached window** there.
-- **Firefox's full-screen notice sits under the picture.** Firefox draws its notice that a page is
-  in full screen inside its own window, so in YouTube's full screen the picture covers it for the
-  few seconds it shows; Esc leaves full screen as usual. Firefox's menus open in windows of their
-  own above its window, so they stay above the picture.
+  so the page itself says where it is on the screen, and the picture keeps to Firefox's window as it
+  moves; Edge and Chrome give each page a window of its own. While the window is resized the picture
+  hides until the page reports its new place. With Firefox's fingerprinting protection on
+  (`privacy.resistFingerprinting`) the page cannot say where it is: the switch plays the video in a
+  **Detached window** at once and the page says why, and the gear and the popup show In the page
+  greyed with the reason.
+- **Firefox draws some of its own interface inside its window, over the page.** The picture hides
+  while the address bar has the focus, so its suggestions show. The link address Firefox shows at the
+  bottom while a link is pointed at, and its notice that a page is in full screen (for its first few
+  seconds; Esc leaves full screen as usual), sit under the picture where it covers them. Firefox's
+  menus open in windows of their own above its window, which the picture stays below.
+- **Firefox's forks** (LibreWolf, Waterfox, Floorp, Zen and others): the player follows the window of
+  Firefox itself only. Where the add-on runs in a fork, videos play in a **Detached window** and the
+  page says why; so do Chromium's forks (Brave, Vivaldi and others) with the extension.
+- **A desktop player from before In the page came to Firefox**: the add-on does not ask In the page
+  of it; videos play in a **Detached window** and the page says to update the player.
 - **Picture processing on other sites stays off.** Firefox does not report the colours of a
   video's frames: for SDR, HDR (PQ, HLG) and BT.2020 clips alike, its `VideoFrame.colorSpace`
   is empty. An HDR video could not be told from SDR, so the popup's switch is disabled and
   says why. Firefox 159 also cannot show a 16-bit canvas; the extension would fall back to the
   browser's 8-bit format ([docs/dev/browser-processing.md](docs/dev/browser-processing.md)).
 
-What was verified in Firefox 161.0.1 (2026-12-09, automated, a throw-away profile on a hidden desktop,
-at one display scaling):
+What was verified in Firefox 162.0 (2026-12-09, automated, the tests' own copy of Firefox in a
+throw-away profile on a hidden desktop, at one display scaling):
 
 - the popup offered In the page as the default, and Detached window;
 - a real player's picture sat over a test page's player, as Firefox's own picture of the page showed
-  it, and followed the window as it moved, the page as it scrolled and zoomed (150 %), the player's
-  full screen and back, and hid while another tab was in front;
+  it: it followed the window dragged in steps (the page saying nothing), kept to the window past a
+  report the page read before a move (the page read its place again), hid while the window was
+  resized until the page reported its new place, and followed the page as it scrolled and zoomed
+  (150 %), the player's full screen and back; it hid while another tab was in front;
+- with Firefox's fingerprinting protection on, a page said it could not give its place, windowed,
+  in the player's full screen and in Firefox's own full screen (F11); without it, a page gave it;
+- a fork's stand-in (the tests' Firefox under another program name) reached the native host, which
+  said In the page cannot run there; Firefox itself was told it can;
 - the reason a native connection closed came on the port;
 - the app menu and the page's context menu opened in windows owned by Firefox's window, and the
-  full-screen notice was drawn inside it;
-- with Firefox's fingerprinting protection on (`privacy.resistFingerprinting`, in a headless Firefox)
-  a page read its place on the screen as 0, 0; with the lighter `privacy.fingerprintingProtection`
-  on, and with Firefox set to always use private browsing, it read its real place.
+  full-screen notice was drawn inside it; with the address bar focused, the page reported that it
+  had lost the focus.
 
 Not verified there: YouTube itself In the page in Firefox (the picture's binding to the window that has
-the focus cannot run on a hidden desktop, which has none), a visible Firefox, other display scaling, a
-second monitor, and the menus over the picture (read from their windows only).
+the focus cannot run on a hidden desktop, which has none), a real fork, a visible Firefox, other display
+scaling, a second monitor, a drag by the mouse (Windows' own move loop), and the menus seen over the
+picture (read from their windows only).
 
 What was verified in Firefox 159.0.1 (2026-11-05, automated, in a throw-away profile), before In the page
 came to Firefox:

@@ -165,7 +165,9 @@ def test_a_closing_player_answers_closed_and_stops_listening(bridge_window, monk
     assert not isinstance(refused.value, browser_bridge.NoResponse)
     monkeypatch.setattr(browser_bridge, 'request', lambda message, name=name, timeout=2000:
                         request(message, name, timeout))
-    assert native_host.dispatch({'action': 'status'}) == browser_bridge.CLOSED
+    monkeypatch.setattr(native_host, 'browser_process', lambda kind='chromium': None)
+    # with what the host says itself: whether the player follows the window of the browser that started it
+    assert native_host.dispatch({'action': 'status'}) == {**browser_bridge.CLOSED, 'inPage': False}
 
 
 class Pending:
@@ -364,7 +366,7 @@ def test_an_open_the_closing_player_took_starts_the_player_again(monkeypatch):
     assert native_host.dispatch(dict(OPEN)) == {'ok': True, 'video': 'aqz-KE-bpKQ'}
     assert started == [['player']] and sent == ['open', 'open']
     answers[:] = [dict(browser_bridge.CLOSED)]
-    assert native_host.dispatch({'action': 'status'}) == browser_bridge.CLOSED
+    assert native_host.dispatch({'action': 'status'}) == {**browser_bridge.CLOSED, 'inPage': False}
     assert started == [['player']]
 
 

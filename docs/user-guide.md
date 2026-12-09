@@ -1011,14 +1011,18 @@ puts the video over the page's player. It follows scrolling, resizing, browser
 zoom and YouTube's full screen, and other windows cover it as they would cover
 the browser. The whole picture fits above a dark strip that holds YouTube's
 controls, so neither the picture nor captions are cropped. In full screen the
-strip hides after 2.5 seconds without input. The video hides while another app,
-tab, the address bar or a browser menu has the focus; Firefox's menus open above
-the video. If the page's player
-cannot be found reliably, or contact with the tab is lost, playback returns to
-YouTube. In Firefox the page itself says where it is on the screen; with
-Firefox's fingerprinting protection on (`privacy.resistFingerprinting`) it
-cannot, so playback returns to YouTube with that reason: choose **Detached
-window** there. **Detached window** shows the normal browser player window
+strip hides after 2.5 seconds without input. The video hides while its tab is in
+the background or the browser window is minimized, and in Firefox while the address
+bar has the focus (Firefox draws its suggestions over the page); the browser's menus
+open above it. If the page's player cannot be found reliably, or contact with the
+tab is lost, playback returns to YouTube. Where In the page cannot run, the switch
+plays the video in a **Detached window** at once and the page says why: in a browser
+whose window the player does not follow (it follows Edge, Chrome and Firefox), in
+Firefox with a desktop player from before In the page came to Firefox (update the
+player), and in Firefox with its fingerprinting protection on
+(`privacy.resistFingerprinting`), which hides where the page is on the screen. The
+gear and the extension's popup then show In the page greyed with the reason.
+**Detached window** shows the normal browser player window
 without reloading the stream or changing its position, speed, processing or
 pause state; choose **In the page** again to reattach. The choice lasts for the
 browser session, and the extension's popup sets the default.
@@ -1181,8 +1185,8 @@ playback YouTube's own video stays paused. At the end the page plays its last
 moment, so YouTube can record the video as watched. The
 extension adds no reactions or comments, imports no browser cookies except
 with the sign-in above, and does not promise access to age-restricted or
-private videos. The installer offers a Firefox connection on Windows, and In the page works there as in
-Edge and Chrome. For the signed add-on and its availability, see [Install](user-guide/install.md#firefox)
+private videos. The installer offers a Firefox connection on Windows, and In the page works there too, with the
+differences COMPATIBILITY.md lists. For the signed add-on and its availability, see [Install](user-guide/install.md#firefox)
 ([COMPATIBILITY.md](../COMPATIBILITY.md#firefox-on-windows)).
 
 ## Picture processing on other sites

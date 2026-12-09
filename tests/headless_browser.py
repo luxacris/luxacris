@@ -20,11 +20,18 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+try:
+    import firefox_copy
+finally:
+    del sys.path[0]
 
 ROOT = Path(__file__).resolve().parents[1]
 BROWSERS = {
@@ -45,11 +52,18 @@ CPU_FLAGS = ('--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader')
 
 
 def executable(name):
-    """The browser's executable, or None when it is not installed."""
+    """The browser's executable, or None when it is not installed. Firefox's is the installed one: a test starts
+    own_firefox()."""
     for path in BROWSERS.get(name, [name]):
         if Path(path).is_file():
             return path
     return None
+
+
+def own_firefox():
+    """The tests' Firefox: a copy of the installed one that cannot update itself (scripts/firefox_copy.py). None
+    where Firefox is not installed."""
+    return firefox_copy.own(ROOT, executable('firefox'))
 
 
 class _Handler(http.server.SimpleHTTPRequestHandler):
@@ -434,8 +448,8 @@ class Firefox:
     BiDi may not navigate a tab to an extension page; `extension_page(path)` opens one from the browser's own
     window script, which needs `system=True` (MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: the session may run script there)."""
 
-    def __init__(self, prefs=None, extension_id=None, system=False, headless=True):
-        self.path = executable('firefox')
+    def __init__(self, prefs=None, extension_id=None, system=False, headless=True, program=None):
+        self.path = program or own_firefox()
         if not self.path:
             raise FileNotFoundError('firefox is not installed')
         if not headless:

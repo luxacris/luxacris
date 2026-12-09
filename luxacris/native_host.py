@@ -164,11 +164,22 @@ def start_player(command, browser="chromium"):
 
 
 def dispatch(raw, browser="chromium"):
-    from .browser_bridge import CLOSED, REFUSED, NoResponse, request
-    from .local_pipes import PipeRefused
     message = validate(raw)
     if message['action'] == 'watch':
         raise ValueError('Unsupported browser action.')
+    answer = relay(message, browser)
+    if message['action'] == 'status':
+        # What the player can do in this browser: lay its picture in the page where the browser that started this host
+        # is one whose window it follows (attached_overlay.BROWSERS); the extension plays in a detached window where
+        # not, saying why (shared.js, inPageOff).
+        answer = {**answer, 'inPage': browser_process(browser) is not None}
+    return answer
+
+
+def relay(message, browser):
+    """A checked request to the player, which an open starts where none runs."""
+    from .browser_bridge import CLOSED, REFUSED, NoResponse, request
+    from .local_pipes import PipeRefused
     if message["action"] == "open":
         pid = browser_process(browser)
         if pid:

@@ -294,6 +294,28 @@ def test_a_release_without_the_installer(repo):
     assert 'PyInstaller bootloader' in rows[names['offer_source']] and 'mpv' not in rows[names['offer_source']]
 
 
+def test_the_signature_check_starts_a_copy_of_firefox_that_cannot_update_never_the_installed_one(tmp_path, monkeypatch):
+    """The signature check starts the copy firefox_copy makes of the installed Firefox, never the installed one nor
+    one on PATH (it would apply an update Firefox has staged and start again on the desktop); with no Firefox
+    installed it starts nothing and says why."""
+    import asyncio
+    started, asked, copy = [], [], [tmp_path / 'firefox.exe']
+    monkeypatch.setattr(br.shutil, 'which', lambda name: str(tmp_path / 'path' / 'firefox.exe'))
+    monkeypatch.setattr(br.firefox_copy, 'own', lambda root, installed: asked.append(root) or copy[0])
+
+    async def start(program, *args, **kwargs):
+        started.append(program)
+        raise RuntimeError('started')
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', start)
+    with pytest.raises(RuntimeError, match='started'):
+        asyncio.run(br.firefox_signature_result('true'))
+    assert started == [copy[0]] and asked == [br.ROOT]
+    copy[0] = None
+    with pytest.raises(FileNotFoundError, match='install it'):
+        asyncio.run(br.firefox_signature_result('true'))
+    assert started == [tmp_path / 'firefox.exe']
+
+
 def test_release_carries_the_returned_xpi_and_its_update_manifest(repo, tmp_path, monkeypatch):
     names = br.asset_names(VERSION)
     supplied = repo / 'dist/firefox-signed' / names['firefox']

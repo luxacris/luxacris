@@ -743,7 +743,8 @@ class BrowserBridge(QObject):
                 raise ValueError('This browser video is no longer playing in the desktop player.')
             if action == 'overlay':
                 self.overlay.update(message['value'])
-                return self.overlay_state()
+                # Firefox: a report the player did not take (the window moved meanwhile): the page reads it again
+                return {**self.overlay_state(), 'readAgain': self.overlay.read_again}
             elif message['value'] == 'attached':
                 self.overlay.attach()
             else:

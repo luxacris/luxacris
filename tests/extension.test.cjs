@@ -107,7 +107,8 @@ function background(options={}) {
   let jar = [];
   const released = [];
   let listener, nativeListener, disconnectListener, silent=false;
-  let response = {ok:true,protocol:7,loaded:true,video:'aqz-KE-bpKQ',position:42,speed:1.5};
+  // A current host's reply: its status says In the page can run in this browser (inPage).
+  let response = {ok:true,protocol:7,inPage:true,loaded:true,video:'aqz-KE-bpKQ',position:42,speed:1.5};
   let focused=true,tabActive=true,disconnects=0;
   const cookieQueries=[];
   // The optional cookies permission, given unless a test takes it back.
@@ -141,7 +142,7 @@ function background(options={}) {
   const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto')});
   runBackground(context, options.firefox);
   return {storage,local,tabRemoved,tabUpdated,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
-    push:msg=>nativeListener(msg),runtime:chrome.runtime,silence:()=>silent=true,closePort:p=>disconnectListener(p),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response=typeof r==='function' ? msg=>({protocol:7,...r(msg)}) : {protocol:7,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
+    push:msg=>nativeListener(msg),runtime:chrome.runtime,silence:()=>silent=true,closePort:p=>disconnectListener(p),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response=typeof r==='function' ? msg=>({protocol:7,inPage:true,...r(msg)}) : {protocol:7,inPage:true,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
     send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve))};
 }
 
@@ -3010,9 +3011,56 @@ test('Firefox\'s overlay frame says where the page is on the screen, Chromium\'s
     assert.equal(tracker.frame(true).visible,true);
     assert.equal('screen' in tracker.frame(true),false);
     // Firefox's window.mozInnerScreenX/Y: the viewport's top left on the screen, in CSS pixels
+    p.w.matchMedia=()=>({matches:false});
     p.w.mozInnerScreenX=8;p.w.mozInnerScreenY=86.4;
     assert.deepEqual({...tracker.frame(true).screen},{x:8,y:86.4});
     assert.equal('screen' in tracker.frame(false),false);
+  } finally {p.dom.window.close();}
+});
+
+test('the worker hands Firefox\'s place on the screen to the player as the page gave it',async()=>{
+  const frame={visible:true,title:'Video - YouTube',dpr:2.5,width:1280,height:649,rect:{x:0,y:56,width:1280,height:720},
+    holes:[],screen:{x:8,y:86.4}};
+  for(const firefox of [true,false]) {
+    const b=background({firefox});
+    await b.send({type:'connect',url:URL_A});
+    await b.send({type:'overlay',value:frame,pageFocus:true});
+    const sent=b.messages.at(-1);
+    assert.equal(sent.action,'overlay');
+    assert.deepEqual({...sent.value,screen:{...sent.value.screen}},{...frame,windowToken:sent.value.windowToken,focused:true});
+  }
+});
+
+test('Firefox hides the picture while the page has lost the focus within its focused window (the address bar)',async()=>{
+  const frame={visible:true,title:'Video - YouTube',dpr:1,width:800,height:600,rect:{x:0,y:0,width:640,height:360},holes:[]};
+  for(const [firefox,windowFocus,pageFocus,shown] of [[true,true,false,false],[true,true,true,true],
+    [true,false,false,true],[false,true,false,true],[true,true,undefined,true]]) {
+    const b=background({firefox});
+    await b.send({type:'connect',url:URL_A});
+    b.setFocus(windowFocus);
+    await b.send({type:'overlay',value:frame,pageFocus});
+    assert.equal(b.messages.at(-1).value.visible,shown,JSON.stringify([firefox,windowFocus,pageFocus]));
+  }
+});
+
+test('the page reads its place again where the player did not take it, and sends its own focus',async()=>{
+  const p=page(URL_A,{firefox:true});await settle();
+  try {
+    Object.defineProperty(p.w.document,'visibilityState',{value:'visible',configurable:true});
+    Object.defineProperty(p.w.document,'hasFocus',{value:()=>false,configurable:true});
+    p.w.matchMedia=()=>({matches:false});
+    p.w.mozInnerScreenX=8;p.w.mozInnerScreenY=86;
+    p.w.document.querySelector('#movie_player').getBoundingClientRect=()=>({left:0,top:56,right:640,bottom:416,width:640,height:360});
+    let again=1;
+    p.setHook(msg=>msg.type==='overlay' ? {ok:true,readAgain:again-- > 0}
+      : msg.type==='session' ? {ok:true,active:false} : {ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',
+        position:42,duration:100,paused:false,speed:1.5,mode:'attached'});
+    p.el('connect').click();await settle();
+    await new Promise(r=>setTimeout(r,100));await settle();
+    const frames=p.calls.filter(m=>m.type==='overlay');
+    assert.equal(frames.length,2,'the first place not taken is read again, once');
+    assert.deepEqual(frames.map(m=>m.pageFocus),[false,false]);
+    assert.deepEqual({...frames[1].value.screen},{x:8,y:86});
   } finally {p.dom.window.close();}
 });
 
@@ -6439,8 +6487,8 @@ test('the gate times a chain at the size asked for, the picture drawn at it', as
 // `allSites`: the user gave the extension access to every site in the browser (getAll then lists
 // https://*/* instead of each site). `frames`: the tab's documents (tabDocument), the page first.
 function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.example/watch', incognito = false, allow = true,
-  allSites = false, apis = [], frames = []} = {}) {
-  const local = {sites}, session = {};
+  allSites = false, apis = [], frames = [], session = {}} = {}) {
+  const local = {sites};
   const log = [];
   // What the scripts listen to: storage's changes, access given and taken back, messages to the worker.
   const on = {changed: [], added: [], removed: [], message: []};
@@ -7267,6 +7315,53 @@ test('pages reach only the icons the in-page controls show, at a per-session add
   assert.ok(manifest.description.length<=132,'the stores\' limit');
 });
 
+// Where In the page cannot run (shared.js, inPageOff): the switch plays the video in a detached window at once and the
+// worker says why, keeps the reason for the session and refuses In the page with it.
+const IN_PAGE_OFF_CASES = {
+  browser: [{firefox: false}, {inPage: false}, false, 'Not in this browser'],
+  firefox: [{firefox: true}, {inPage: false}, false, 'Not in this browser'],
+  player: [{firefox: true}, {inPage: undefined}, false, 'Update the player'],
+  hidden: [{firefox: true}, {}, true, 'Hidden by Firefox'],
+};
+for (const [name, [options, host, placeHidden, value]] of Object.entries(IN_PAGE_OFF_CASES))
+  test(`where In the page cannot run (${name}), the switch plays in a detached window at once and says why`, async () => {
+    const b = background(options);
+    b.setResponse({ok: true, loaded: true, video: 'aqz-KE-bpKQ', ...host});
+    const reply = await b.send({type: 'connect', url: URL_A, position: 3, speed: 1, paused: false, placeHidden});
+    assert.equal(reply.ok, true);
+    assert.equal(b.messages.find(m => m.action === 'open').mode, 'detached');
+    assert.equal(reply.inPageOff.value, value);
+    assert.match(reply.inPageOff.tip, /videos play in a detached window\.$/);
+    assert.deepEqual({...b.storage.inPageOff}, {...reply.inPageOff});
+    assert.deepEqual({...await b.send({type: 'session'})}, {ok: true, active: true, mode: 'detached', inPageOff: reply.inPageOff});
+    const before = b.messages.length;
+    for (const type of ['mode', 'preference'])
+      assert.deepEqual({...await b.send({type, video: 'aqz-KE-bpKQ', value: 'attached'})}, {ok: false, error: reply.inPageOff.tip});
+    assert.equal(b.messages.length, before, 'the player is not asked');
+    assert.equal(b.storage.preferredMode, undefined, "the viewer's default stays");
+    // Once it can run (a current host, the page's place given), the next switch-on plays in the page again.
+    b.setResponse({ok: true, loaded: true, video: 'aqz-KE-bpKQ'});
+    const again = await b.send({type: 'connect', url: URL_A, position: 3, speed: 1, paused: false});
+    assert.equal(again.inPageOff, null);
+    assert.equal(b.messages.filter(m => m.action === 'open').at(-1).mode, 'attached');
+    assert.equal(b.storage.inPageOff, undefined);
+  });
+
+test('Chromium asks In the page of a host from before (it plays there) and pays no mind to a page place', async () => {
+  const b = background();
+  b.setResponse({ok: true, loaded: true, video: 'aqz-KE-bpKQ', inPage: undefined});
+  const reply = await b.send({type: 'connect', url: URL_A, placeHidden: true});
+  assert.equal(reply.inPageOff, null);
+  assert.equal(b.messages.find(m => m.action === 'open').mode, 'attached');
+});
+
+test('a switch-on that fails keeps no reason for In the page', async () => {
+  const b = background({firefox: true});
+  b.setResponse({ok: false, error: 'No such native application com.luxacris.player', inPage: undefined});
+  assert.equal((await b.send({type: 'connect', url: URL_A})).ok, false);
+  assert.equal(b.storage.inPageOff, undefined);
+});
+
 // Firefox (scripts/build_firefox_extension.py builds its package from these files): the background scripts run
 // without importScripts, In the page is the default as in Edge and Chrome, a stage goes into the frame that asked.
 test('Firefox: the background scripts run without importScripts, and In the page is the default', async () => {
@@ -7311,6 +7406,20 @@ test('Firefox refuses a picture stage without injecting a script', async () => {
   assert.equal(c.log.some(entry => entry[0] === 'execute'), false);
 });
 
+test('the popup shows what plays: the stored default, or Detached window with the reason In the page cannot run', async () => {
+  const off = {value: 'Update the player', tip: 'In the page in Firefox needs a newer desktop player: update it. Until then, videos play in a detached window.'};
+  for (const [session, value, disabled, shown] of [[{preferredMode: 'detached'}, 'detached', false, null],
+    [{preferredMode: 'attached', inPageOff: off}, 'detached', true, off.tip], [{inPageOff: off}, 'detached', true, off.tip]]) {
+    const p = processingPopup({firefox: true, session});
+    try {
+      await flush();
+      assert.equal(p.$('location').value, value);
+      assert.equal(p.$('location').querySelector('option[value="attached"]').disabled, disabled);
+      assert.equal(p.$('location-off').hidden ? null : p.$('location-off').textContent, shown);
+    } finally { p.dom.window.close(); }
+  }
+});
+
 test('Firefox: the popup offers In the page as the default, and Picture processing off with its reason', async () => {
   const p = processingPopup({firefox: true});
   try {
@@ -7335,6 +7444,50 @@ test('Firefox: the popup offers In the page as the default, and Picture processi
     assert.equal(q.$('power').disabled, false);
     assert.equal(q.$('location').value, 'attached');
   } finally { q.dom.window.close(); }
+});
+
+test('Firefox: a page whose place Firefox hides says so with its switch-on, also in full screen', async () => {
+  // a window whose page starts at the screen's corner (no toolbars left) still has its frame: an outer size its own
+  for (const [hidden, before] of [[true, w => {w.mozInnerScreenX = 0; w.mozInnerScreenY = 0; w.outerWidth = w.innerWidth;
+    w.outerHeight = w.innerHeight;}], [false, w => {w.mozInnerScreenX = 8; w.mozInnerScreenY = 86;}],
+    [false, w => {w.mozInnerScreenX = 0; w.mozInnerScreenY = 0; w.outerWidth = w.innerWidth + 13;
+      w.outerHeight = w.innerHeight + 13;}]]) {
+    let full = false;
+    const p = page(URL_A, {firefox: true, before: w => {w.matchMedia = () => ({matches: full}); before(w);}});
+    await settle();
+    try {
+      // in full screen a page reads 0, 0 and its outer size as its own with the protection or without: the reading
+      // made before holds
+      full = true;
+      p.w.mozInnerScreenX = 0; p.w.mozInnerScreenY = 0; p.w.outerWidth = p.w.innerWidth; p.w.outerHeight = p.w.innerHeight;
+      p.el('connect').click(); await settle();
+      assert.equal(p.calls.find(m => m.type === 'connect').placeHidden, hidden);
+    } finally { p.dom.window.close(); }
+  }
+  const tracker = (() => { const p = page(); const t = p.w.LuxAcrisOverlay(); p.dom.window.close(); return t; })();
+  assert.equal(tracker.hidesPlace(), false, 'Chromium: no such place to hide');
+});
+
+test('where In the page cannot run, the page says why and the gear greys it with the reason', async () => {
+  const p = page(URL_A, {firefox: true});await settle();
+  try {
+    const off = {value: 'Hidden by Firefox', tip: "Firefox's fingerprinting protection hides where the page is on the screen, so videos play in a detached window."};
+    p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,
+      speed:1.5,mode:'detached',inPageOff:off});
+    p.el('connect').click();await settle();
+    assert.equal(p.w.document.querySelector('.luxacris-note').textContent.includes(off.tip), true);
+    p.w.document.querySelector('.ytp-settings-button').click();
+    const rows = () => [...p.w.document.querySelectorAll('.luxacris-menu button')];
+    rows().find(b => b.textContent.includes('Playback location')).click();
+    const inPage = rows().find(b => b.textContent.includes('In the page'));
+    const detached = rows().find(b => b.textContent.includes('Detached window'));
+    assert.deepEqual([inPage.disabled, detached.disabled], [true, false]);
+    // greyed, saying why on its own row: in short beside it, whole as its tip
+    assert.equal(inPage.querySelector('.luxacris-value').textContent, off.value);
+    assert.equal(inPage.title, off.tip);
+    assert.equal(detached.getAttribute('aria-checked'), 'true');
+    assert.equal(p.w.getComputedStyle(inPage.querySelector('.luxacris-value')).whiteSpace, 'normal');
+  } finally { p.dom.window.close(); }
 });
 
 test('Firefox: the in-page Playback location offers In the page and Detached window', async () => {
