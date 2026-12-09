@@ -106,7 +106,7 @@ function background(options={}) {
   const messages = [];
   let jar = [];
   const released = [];
-  let listener, nativeListener;
+  let listener, nativeListener, disconnectListener, silent=false;
   let response = {ok:true,protocol:7,loaded:true,video:'aqz-KE-bpKQ',position:42,speed:1.5};
   let focused=true,tabActive=true,disconnects=0;
   const cookieQueries=[];
@@ -133,15 +133,15 @@ function background(options={}) {
     windows:{get:async()=>({focused,state:'normal'})},
     runtime:{...(options.firefox?{getURL:path=>'moz-extension://uuid/'+path}:{}),
       onMessage:{addListener(fn){listener=fn}},onInstalled:{addListener(fn){onInstalled=fn;}},connectNative(){return {
-      onMessage:{addListener(fn){nativeListener=fn}},onDisconnect:{addListener(){}},
+      onMessage:{addListener(fn){nativeListener=fn}},onDisconnect:{addListener(fn){disconnectListener=fn}},
       disconnect(){disconnects++;},
-      postMessage(msg){messages.push(msg);queueMicrotask(()=>nativeListener({...(typeof response==='function' ? response(msg) : response),requestId:msg.requestId}))}
+      postMessage(msg){messages.push(msg);if(!silent) queueMicrotask(()=>nativeListener({...(typeof response==='function' ? response(msg) : response),requestId:msg.requestId}))}
     }}}
   };
   const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto')});
   runBackground(context, options.firefox);
   return {storage,local,tabRemoved,tabUpdated,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
-    push:msg=>nativeListener(msg),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response=typeof r==='function' ? msg=>({protocol:7,...r(msg)}) : {protocol:7,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
+    push:msg=>nativeListener(msg),runtime:chrome.runtime,silence:()=>silent=true,closePort:p=>disconnectListener(p),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response=typeof r==='function' ? msg=>({protocol:7,...r(msg)}) : {protocol:7,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
     send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve))};
 }
 
@@ -2999,6 +2999,37 @@ test('overlay geometry clips player UI, survives focus loss, and hides a backgro
   Object.defineProperty(p.w.document,'visibilityState',{value:'hidden'});
   assert.equal(tracker.frame(true).visible,false);
   p.dom.window.close();
+});
+
+test('Firefox\'s overlay frame says where the page is on the screen, Chromium\'s nothing of it',async()=>{
+  const p=page();await settle();
+  try {
+    Object.defineProperty(p.w.document,'visibilityState',{value:'visible',configurable:true});
+    p.w.document.querySelector('#movie_player').getBoundingClientRect=()=>({left:10,top:20,right:810,bottom:470,width:800,height:450});
+    const tracker=p.w.LuxAcrisOverlay();
+    assert.equal(tracker.frame(true).visible,true);
+    assert.equal('screen' in tracker.frame(true),false);
+    // Firefox's window.mozInnerScreenX/Y: the viewport's top left on the screen, in CSS pixels
+    p.w.mozInnerScreenX=8;p.w.mozInnerScreenY=86.4;
+    assert.deepEqual({...tracker.frame(true).screen},{x:8,y:86.4});
+    assert.equal('screen' in tracker.frame(false),false);
+  } finally {p.dom.window.close();}
+});
+
+test('a closed connection says why: Firefox\'s reason comes on the port, Chromium\'s in runtime.lastError',async()=>{
+  const hint=' If it keeps happening, run the Lux Acris installer again and choose this browser\'s connection'+
+    ' (or, from a source checkout, run install-browser.ps1).';
+  for(const [firefox,port,lastError,said] of [
+    [true,{error:{message:'No such native application com.luxacris.player'}},undefined,'No such native application com.luxacris.player'],
+    [false,{error:null},{message:'Specified native messaging host not found.'},'Specified native messaging host not found.'],
+    [true,{error:null},undefined,'Native player connection closed.']]) {
+    const b=background({firefox});b.silence();
+    const reply=b.send({type:'log'});
+    for(let i=0;i<10;i++) await settle();
+    assert.equal(b.messages.at(-1).action,'log');
+    b.runtime.lastError=lastError;b.closePort(port);delete b.runtime.lastError;
+    assert.deepEqual({...await reply},{ok:false,error:said+hint});
+  }
 });
 
 test('transparent popup ancestors cannot cut a full-screen hole in native playback',async()=>{
@@ -7236,28 +7267,20 @@ test('pages reach only the icons the in-page controls show, at a per-session add
   assert.ok(manifest.description.length<=132,'the stores\' limit');
 });
 
-// Firefox (scripts/build_firefox_extension.py builds its package from these files): In the page stays off and
-// says why, the background scripts run without importScripts, a stage goes into the frame that asked.
-const IN_PAGE_OFF='In the page needs Edge or Chrome. In Firefox, videos play in a detached window.';
-
-test('Firefox: the background scripts run without importScripts, and In the page stays off', async () => {
-  const b = background({firefox: true});
-  assert.equal((await b.send({type:'session'})).mode, 'detached');
-  assert.deepEqual({...await b.send({type:'preference',value:'attached'})}, {ok:false,error:IN_PAGE_OFF});
-  assert.equal(b.storage.preferredMode, undefined);
-  assert.equal((await b.send({type:'preference',value:'detached'})).ok, true);
-  b.storage.preferredMode = 'attached';       // a value from before cannot bring it back
-  assert.equal((await b.send({type:'session'})).mode, 'detached');
-  assert.equal((await b.send({type:'connect',url:URL_A,position:3,speed:1,paused:false})).ok, true);
-  assert.equal(b.messages.find(m=>m.action==='open').mode, 'detached');
-  const before = b.messages.length;
-  assert.deepEqual({...await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'attached'})}, {ok:false,error:IN_PAGE_OFF});
-  assert.equal(b.messages.length, before, 'the player is not asked');
-  assert.equal((await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'detached'})).ok, true);
-  // Chrome and Edge: unchanged.
-  const c = background();
-  assert.equal((await c.send({type:'session'})).mode, 'attached');
-  assert.equal((await c.send({type:'preference',value:'attached'})).ok, true);
+// Firefox (scripts/build_firefox_extension.py builds its package from these files): the background scripts run
+// without importScripts, In the page is the default as in Edge and Chrome, a stage goes into the frame that asked.
+test('Firefox: the background scripts run without importScripts, and In the page is the default', async () => {
+  for (const firefox of [true, false]) {
+    const b = background({firefox});
+    assert.equal((await b.send({type:'session'})).mode, 'attached');
+    assert.equal((await b.send({type:'connect',url:URL_A,position:3,speed:1,paused:false})).ok, true);
+    assert.equal(b.messages.find(m=>m.action==='open').mode, 'attached');
+    assert.equal((await b.send({type:'preference',value:'detached'})).ok, true);
+    assert.equal((await b.send({type:'session'})).mode, 'detached');
+    assert.equal((await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'attached'})).ok, true);
+    assert.deepEqual(b.messages.filter(m=>m.action==='mode').map(m=>m.value), ['attached']);
+    assert.equal(b.storage.preferredMode, 'attached');
+  }
 });
 
 test('Firefox: the sign-in names the first party where first-party isolation asks for it', async () => {
@@ -7268,12 +7291,17 @@ test('Firefox: the sign-in names the first party where first-party isolation ask
   assert.equal(reply.ok, true, JSON.stringify(reply));
   assert.equal(b.cookieQueries.at(-1).firstPartyDomain, 'youtube.com');
   assert.equal(b.messages.find(m=>m.action==='signin').value[0].name, 'SAPISID');
-  // Chrome never names one (its cookies API has no such field).
+  // Chrome never names one (its cookies API has no such field), also where its cookies cannot be read.
   const c = background();
   c.setJar([{name:'SAPISID',value:'s',domain:'.youtube.com',path:'/',secure:true,session:true,storeId:'1'}]);
   await c.send({type:'connect',url:URL_A});
   assert.equal((await c.send({type:'signin',video:'aqz-KE-bpKQ',value:true})).ok, true);
   assert.equal(c.cookieQueries.at(-1).firstPartyDomain, undefined);
+  const d = background({firstParty: true});
+  d.setJar([{name:'SAPISID',value:'s',domain:'.youtube.com',path:'/',secure:true,session:true,storeId:'1'}]);
+  await d.send({type:'connect',url:URL_A});
+  assert.equal((await d.send({type:'signin',video:'aqz-KE-bpKQ',value:true})).ok, false);
+  assert.deepEqual(d.cookieQueries, []);
 });
 
 test('Firefox refuses a picture stage without injecting a script', async () => {
@@ -7283,16 +7311,14 @@ test('Firefox refuses a picture stage without injecting a script', async () => {
   assert.equal(c.log.some(entry => entry[0] === 'execute'), false);
 });
 
-test('Firefox: the popup shows In the page off with its reason, and Detached window chosen', async () => {
+test('Firefox: the popup offers In the page as the default, and Picture processing off with its reason', async () => {
   const p = processingPopup({firefox: true});
   try {
     await flush();
     const choice = p.$('location');
-    assert.equal(choice.value, 'detached');
-    assert.equal(choice.querySelector('option[value="attached"]').disabled, true);
-    assert.equal(p.$('location-off').hidden, false);
-    assert.equal(p.$('location-off').textContent, IN_PAGE_OFF);
-    assert.equal(p.$('location-help').hidden, true);
+    assert.equal(choice.value, 'attached');
+    assert.equal(choice.querySelector('option[value="attached"]').disabled, false);
+    assert.equal(choice.querySelector('option[value="detached"]').disabled, false);
     // Picture processing is off with its reason, and its switch asks for no site.
     assert.equal(p.$('site').hidden, false);
     assert.equal(p.$('power').disabled, true);
@@ -7307,35 +7333,27 @@ test('Firefox: the popup shows In the page off with its reason, and Detached win
   try {
     await flush();
     assert.equal(q.$('power').disabled, false);
-    assert.equal(q.$('location').querySelector('option[value="attached"]').disabled, false);
-    assert.equal(q.$('location-off').hidden, true);
-    assert.equal(q.$('location-help').hidden, false);
+    assert.equal(q.$('location').value, 'attached');
   } finally { q.dom.window.close(); }
 });
 
-test('Firefox: the in-page Playback location shows In the page off, saying why', async () => {
+test('Firefox: the in-page Playback location offers In the page and Detached window', async () => {
   const p = page(URL_A, {firefox: true});await settle();
   try {
-    p.el('connect').click();await settle();
+    p.el('connect').click();await settle();     // the player's reply names no location: the page's default shows
     assert.equal(p.calls.find(m => m.type === 'connect').type, 'connect');
     p.w.document.querySelector('.ytp-settings-button').click();
     const rows = () => [...p.w.document.querySelectorAll('.luxacris-menu button')];
     const location = rows().find(b => b.textContent.includes('Playback location'));
-    assert.match(location.textContent, /Detached window/);
+    assert.match(location.textContent, /In the page/);
     location.click();
     const inPage = rows().find(b => b.textContent.includes('In the page'));
-    assert.equal(inPage.disabled, true);
-    // greyed, saying why on its own row: in short beside it, whole as its tip; no note of its own repeats it
-    assert.equal(inPage.querySelector('.luxacris-value').textContent, 'Needs Edge or Chrome');
-    assert.equal(inPage.title, IN_PAGE_OFF);
     const detached = rows().find(b => b.textContent.includes('Detached window'));
-    assert.equal(detached.disabled, false);
-    assert.doesNotMatch(p.w.document.querySelector('.luxacris-menu').textContent, /Note:/);
-    // a greyed row's value wraps, so no reason is cut; the others keep one line
-    assert.equal(p.w.getComputedStyle(inPage.querySelector('.luxacris-value')).whiteSpace, 'normal');
-    assert.equal(p.w.getComputedStyle(detached.querySelector('.luxacris-value')).whiteSpace, 'nowrap');
-    inPage.click();await settle();
-    assert.equal(p.calls.filter(m => ['mode', 'preference'].includes(m.type)).length, 0);
+    assert.deepEqual([inPage.disabled, detached.disabled], [false, false]);
+    assert.deepEqual([inPage.getAttribute('aria-checked'), detached.getAttribute('aria-checked')], ['true', 'false']);
+    assert.equal(inPage.querySelector('.luxacris-value').textContent, '');
+    detached.click();await settle();
+    assert.deepEqual(p.calls.filter(m => ['mode', 'preference'].includes(m.type)).map(m => m.value), ['detached']);
   } finally { p.dom.window.close(); }
 });
 

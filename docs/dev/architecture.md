@@ -176,7 +176,9 @@ size, format and options.
   the local player's control channel, which answers only a client of this user in this session at medium
   integrity or above (`client_problem`; [control.md](control.md)).
 - `native_host.py`.
-- `attached_overlay.py`: video aligned with a Chromium tab.
+- `attached_overlay.py`: video aligned with a browser tab: in Edge and Chrome with the tab's renderer window,
+  in Firefox, which draws all its tabs in one window, with the place on the screen the page gives
+  (`overlay.js`, `mozInnerScreenX/Y`), checked against that window and kept relative to it.
 - `signin.py`: the opt-in YouTube sign-in.
 - `storyboards.py`, `chapters.py`, `subtitles.py`.
 - The extension itself is in `edge-extension/`; its picture processing on other sites is in
@@ -192,8 +194,8 @@ size, format and options.
   name (`scripts/extension_licences.py`), built by
   `scripts/build_firefox_extension.py` into `build/firefox-extension` and its `.xpi`
   (`install-browser.ps1 -Browser firefox`). The launcher passes on the add-on ID Firefox starts it
-  with, and `native_host.caller` tells Firefox from Chromium by it: `dispatch` refuses In the page
-  (`IN_PAGE_OFF`) for Firefox, because `attached_overlay.py` follows Chromium windows only. Firefox runs
+  with, and `native_host.caller` tells Firefox from Chromium by it (the browser process the player
+  watches). Firefox runs
   its host in a job object it ends with the connection, so `start_player` starts the player out of it
   (`CREATE_BREAKAWAY_FROM_JOB`); where the job may not be left, the player starts inside it and the host
   says so on stderr (Firefox's Browser Console).

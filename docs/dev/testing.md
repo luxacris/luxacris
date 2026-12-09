@@ -799,9 +799,9 @@ the visible permission prompt, signed-in playback, picture placement and sound.
 7. Choose Detached window, then close the native window. Browser playback
    recovers; turning the switch on launches a fresh player.
 
-In Firefox (the temporary add-on, COMPATIBILITY.md "Firefox on Windows") the video plays only
-in a detached window: run steps 1, 3, 5 and 7, step 2 with the video following in the detached
-window, and step 4's detached part; check that the popup's In the page is disabled with its reason. `tests/test_firefox_extension.py` covers the rest without a visible
-browser. Its integration tests install the folder and the `.xpi` in headless Firefox, then reach
-the native host through a temporary current-user registration that the test removes again. Its
-hidden-desktop test keeps processing off.
+In Firefox (the temporary add-on, COMPATIBILITY.md "Firefox on Windows") run the same steps.
+`tests/test_firefox_extension.py` covers part of them without a visible browser. Its integration
+tests install the folder and the `.xpi` in headless Firefox, then reach the native host through a
+temporary current-user registration that the test removes again. Its hidden-desktop tests keep
+processing off and place a real player's picture over a test page's player in a windowed Firefox,
+checked against Firefox's own picture of the page.

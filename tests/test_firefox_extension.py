@@ -39,11 +39,6 @@ FIREFOX = hb.executable('firefox')
 COLOURS_UNKNOWN = 'Off · the browser does not say whether this video is HDR'
 
 
-def shared_text(name):
-    """A text constant of edge-extension/shared.js (IN_PAGE_OFF, PROCESSING_OFF)."""
-    return re.search(rf"^\s*{name}: '([^']*)',", (SOURCE / 'shared.js').read_text(encoding='utf-8'), re.M).group(1)
-
-
 # -- the package -------------------------------------------------------------------------------------------------
 
 def test_the_firefox_manifest_differs_only_where_firefox_needs_it():
@@ -251,20 +246,19 @@ def test_the_native_host_knows_who_started_it():
         assert native_host.caller(argv) is None, argv
 
 
-def test_firefox_never_gets_in_the_page(monkeypatch):
+def test_the_host_passes_in_the_page_on_from_firefox_as_from_edge_and_chrome(monkeypatch):
+    """In the page plays in Firefox as in Edge and Chrome: an attached open and a change to In the page reach the
+    player from either browser."""
     from luxacris import browser_bridge
     sent = []
     monkeypatch.setattr(browser_bridge, 'request', lambda message, **_: sent.append(message) or {'ok': True})
     monkeypatch.setattr(native_host, 'browser_process', lambda kind='chromium': None)
-    assert native_host.IN_PAGE_OFF == shared_text('IN_PAGE_OFF')
     url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
-    for message in ({'action': 'open', 'url': url, 'mode': 'attached'},
-                    {'action': 'mode', 'video': 'aqz-KE-bpKQ', 'value': 'attached'}):
-        assert native_host.dispatch(message, 'firefox') == {'ok': False, 'error': native_host.IN_PAGE_OFF}
-    assert sent == []
-    assert native_host.dispatch({'action': 'mode', 'video': 'aqz-KE-bpKQ', 'value': 'detached'}, 'firefox')['ok']
-    assert native_host.dispatch({'action': 'mode', 'video': 'aqz-KE-bpKQ', 'value': 'attached'}, 'chromium')['ok']
-    assert [m['value'] for m in sent] == ['detached', 'attached']
+    for browser in ('firefox', 'chromium'):
+        for message in ({'action': 'open', 'url': url, 'mode': 'attached'},
+                        {'action': 'mode', 'video': 'aqz-KE-bpKQ', 'value': 'attached'}):
+            assert native_host.dispatch(message, browser) == {'ok': True}
+    assert [m.get('mode', m.get('value')) for m in sent] == ['attached'] * 4
     assert native_host.BROWSER_EXES['firefox'] == ('firefox.exe',)
 
 
@@ -381,9 +375,8 @@ def test_the_player_a_firefox_host_starts_outlives_firefox_s_job(browser, limits
 def popup_state(popup):
     return popup.evaluate('''({
       location: document.querySelector('#location').value,
-      attachedOff: document.querySelector('#location option[value="attached"]').disabled,
-      locationOff: document.querySelector('#location-off').hidden ? null : document.querySelector('#location-off').textContent,
-      inPage: LuxAcris.inPage, processing: LuxAcris.processing,
+      off: [...document.querySelectorAll('#location option')].filter(o => o.disabled).map(o => o.value),
+      processing: LuxAcris.processing,
       manifest: chrome.runtime.getManifest(),
     })''')
 
@@ -393,8 +386,7 @@ def popup_state(popup):
 @pytest.mark.parametrize('form', ['folder', 'package', 'submission'])
 def test_firefox_installs_the_extension_and_its_pages_run(tmp_path, form):
     """The folder (a temporary add-on, as a developer loads it) and the unsigned package install; the popup
-    shows In the page off with its reason, the background scripts answer, and Firefox reports no error of
-    ours."""
+    offers In the page as the default, the background scripts answer, and Firefox reports no error of ours."""
     folder, package = bfe.build(tmp_path / 'firefox-extension')
     if form == 'submission':
         from scripts import build_release
@@ -409,9 +401,8 @@ def test_firefox_installs_the_extension_and_its_pages_run(tmp_path, form):
         assert firefox.call('webExtension.install', extensionData=data)['extension'] == ADDON
         with firefox.extension_page('popup.html') as popup:
             state = popup_state(popup)
-            assert state['location'] == 'detached' and state['attachedOff'] is True
-            assert state['locationOff'] == shared_text('IN_PAGE_OFF')
-            assert state['inPage'] is False and state['processing'] is False
+            assert state['location'] == 'attached' and state['off'] == []
+            assert state['processing'] is False
             assert state['manifest']['description'] == bfe.FIREFOX_DESCRIPTION
             assert state['manifest']['browser_specific_settings']['gecko']['id'] == ADDON
             # A refused request: capture the popup's actual API argument without showing a prompt or reading cookies.
@@ -477,7 +468,7 @@ NATIVE = '''new Promise(resolve => {
 @pytest.mark.skipif(not FIREFOX or os.name != 'nt', reason='Firefox on Windows')
 def test_firefox_reaches_the_native_host_through_its_registration(tmp_path, registered):
     """Firefox finds the host by the Mozilla registry key, starts the launcher with the add-on's ID, and the host
-    answers; it refuses In the page for Firefox before it reaches the player."""
+    answers; In the page goes on to the player (closed here)."""
     folder, _ = bfe.build(tmp_path / 'firefox-extension')
     messages = [{'action': 'status', 'requestId': 1},
                 {'action': 'mode', 'video': 'aqz-KE-bpKQ', 'value': 'attached', 'requestId': 2}]
@@ -489,7 +480,26 @@ def test_firefox_reaches_the_native_host_through_its_registration(tmp_path, regi
     assert isinstance(answers, list), answers
     status, mode = answers
     assert status['requestId'] == 1 and isinstance(status['ok'], bool)
-    assert mode == {'ok': False, 'error': shared_text('IN_PAGE_OFF'), 'requestId': 2}
+    from luxacris.browser_bridge import CLOSED
+    assert mode == {**CLOSED, 'requestId': 2}
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not FIREFOX, reason='Firefox is not installed')
+def test_firefox_gives_the_reason_a_connection_closed_on_its_port(tmp_path):
+    """Firefox gives the reason a native connection closed on the port (port.error), not in runtime.lastError,
+    which the extension reads in Edge and Chrome (background.js)."""
+    folder, _ = bfe.build(tmp_path / 'firefox-extension')
+    with hb.Firefox(extension_id=ADDON, system=True) as firefox:
+        firefox.install(folder)
+        with firefox.extension_page('popup.html') as popup:
+            closed = popup.evaluate('''new Promise(resolve => {
+              const port = chrome.runtime.connectNative('com.luxacris.test_missing_@ID@');
+              port.onDisconnect.addListener(p => resolve({error: p.error ? p.error.message : null,
+                                                          lastError: chrome.runtime.lastError ? chrome.runtime.lastError.message : null}));
+            })'''.replace('@ID@', uuid.uuid4().hex), 60)
+    assert closed['lastError'] is None
+    assert isinstance(closed['error'], str) and closed['error'], closed
 
 
 # -- picture processing in a Firefox with WebGPU, on a hidden desktop ---------------------------------------------
@@ -547,6 +557,203 @@ def test_firefox_processing_on_hidden_desktop():
     env = dict(os.environ, LUXACRIS_ON_HIDDEN_DESKTOP='1', LUXACRIS_INTEGRATION='1', PYTHONIOENCODING='utf-8')
     status, output = run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-rs',
                           f'{Path(__file__).resolve()}::test_processing_stays_off_in_firefox_with_its_reason'],
+                         env=env, cwd=ROOT, timeout=300)
+    assert status == 0, output[-6000:]
+    assert ' passed' in output and 'skipped' not in output, output[-3000:]
+
+
+# -- In the page in a Firefox window, on a hidden desktop -----------------------------------------------------------
+
+IN_PAGE = """<!doctype html><title>In the page check</title><body style="margin:0;height:3000px;background:#000">
+<div id="movie_player" style="position:absolute;left:100px;top:80px;width:640px;height:360px;background:#f0f"></div>
+<script src="/ext/overlay.js"></script>"""
+
+
+def firefox_window(title):
+    """The one visible top-level Firefox window whose title starts with `title` (Firefox adds its own name)."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL('user32')
+    user32.GetClassNameW.argtypes = user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        kind, text = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(512)
+        user32.GetClassNameW(hwnd, kind, 256)
+        user32.GetWindowTextW(hwnd, text, 512)
+        if kind.value == 'MozillaWindowClass' and text.value.startswith(title) and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return True
+    user32.EnumWindows(visit, 0)
+    assert len(found) == 1, found
+    return found[0]
+
+
+def page_box(hwnd):
+    """Where the page's player box (#f0f) is on the screen, (left, top, width, height): read from Firefox's own
+    picture of its client area (PrintWindow; never the screen), along the row and the column through the first
+    such pixel of a coarse search."""
+    import ctypes
+    from ctypes import wintypes
+    user32, gdi32 = ctypes.WinDLL('user32'), ctypes.WinDLL('gdi32')
+    handle = wintypes.HANDLE
+    user32.GetDC.restype = handle
+    user32.GetDC.argtypes = [wintypes.HWND]
+    user32.ReleaseDC.argtypes = [wintypes.HWND, handle]
+    user32.PrintWindow.argtypes = [wintypes.HWND, handle, wintypes.UINT]
+    user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    gdi32.CreateCompatibleDC.restype = handle
+    gdi32.CreateCompatibleDC.argtypes = [handle]
+    gdi32.CreateDIBSection.restype = handle
+    gdi32.CreateDIBSection.argtypes = [handle, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p),
+                                       handle, wintypes.DWORD]
+    gdi32.SelectObject.restype = handle
+    gdi32.SelectObject.argtypes = [handle, handle]
+    gdi32.DeleteObject.argtypes = [handle]
+    gdi32.DeleteDC.argtypes = [handle]
+    rect, origin = wintypes.RECT(), wintypes.POINT()
+    user32.GetClientRect(hwnd, ctypes.byref(rect))
+    user32.ClientToScreen(hwnd, ctypes.byref(origin))
+    w, h = rect.right, rect.bottom
+    header = (ctypes.c_uint32 * 10)(40, w, (-h) & 0xFFFFFFFF, 1 | 32 << 16, 0, 0, 0, 0, 0, 0)  # BITMAPINFOHEADER
+    hdc = user32.GetDC(hwnd)
+    memory = gdi32.CreateCompatibleDC(hdc)
+    bits = ctypes.c_void_p()
+    dib = gdi32.CreateDIBSection(memory, header, 0, ctypes.byref(bits), None, 0)
+    old = gdi32.SelectObject(memory, dib)
+    try:
+        assert user32.PrintWindow(hwnd, memory, 3)    # PW_CLIENTONLY | PW_RENDERFULLCONTENT
+        data = ctypes.string_at(bits.value, w * h * 4)
+    finally:
+        gdi32.SelectObject(memory, old)
+        gdi32.DeleteObject(dib)
+        gdi32.DeleteDC(memory)
+        user32.ReleaseDC(hwnd, hdc)
+
+    def box(x, y):
+        b, g, r = data[(y * w + x) * 4:(y * w + x) * 4 + 3]
+        return r > 200 and g < 60 and b > 200
+    x, y = next((x, y) for y in range(0, h, 8) for x in range(0, w, 8) if box(x, y))
+    left, right, top, bottom = x, x, y, y
+    while left > 0 and box(left - 1, y):
+        left -= 1
+    while right < w - 1 and box(right + 1, y):
+        right += 1
+    while top > 0 and box(x, top - 1):
+        top -= 1
+    while bottom < h - 1 and box(x, bottom + 1):
+        bottom += 1
+    return origin.x + left, origin.y + top, right - left + 1, bottom - top + 1
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not ON_HIDDEN_DESKTOP,
+                    reason='Runs only on the hidden desktop (test_firefox_in_page_on_hidden_desktop)')
+def test_in_the_page_sits_on_a_firefox_page_and_follows_it(tmp_path):
+    """In the page in a windowed Firefox: the frame the page gives (overlay.js) places a real player's window over
+    the page's player box, as Firefox's own picture shows the box (PrintWindow); the picture follows Firefox's window
+    when it moves (the page says nothing then), the page when it scrolls and zooms, and the box's full screen and back;
+    a tab put behind another hides it, and it comes back with the tab. The foreground window is given: a hidden
+    desktop has none (GetForegroundWindow is NULL there), so binding the window by focus is not tried here."""
+    import ctypes
+    from ctypes import wintypes
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    from luxacris.app import PlayerWindow
+    from luxacris.attached_overlay import AttachedOverlay, WindowsSurface
+    from luxacris.browser_protocol import validate
+    from test_player import make_clip, wait_until
+    app = QApplication.instance() or QApplication([])
+    (tmp_path / 'page.html').write_text(IN_PAGE, encoding='utf-8')
+    clip = tmp_path / 'clip.y4m'
+    make_clip(clip)
+    prefs = {'security.sandbox.gpu.level': 0, 'layout.css.devPixelsPerPx': '-1.0'}   # the display's own scale
+    with hb.Server({'/': tmp_path, '/ext/': SOURCE}) as site, \
+            hb.Firefox(prefs=prefs, headless=False, system=True) as firefox:
+        page = firefox.page(site.url('/page.html'), ready='typeof LuxAcrisOverlay === "function"')
+        hwnd = firefox_window('In the page check')
+        player = PlayerWindow(str(clip), QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat))
+        surface = WindowsSurface()
+        surface.u.GetForegroundWindow = lambda: hwnd
+        overlay = AttachedOverlay(player, surface)
+        player.attached_overlay = overlay
+        player.show()
+
+        def shown():
+            r = wintypes.RECT()
+            surface.u.GetWindowRect(overlay.hwnd, ctypes.byref(r))
+            return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+        def frame(wait=''):
+            if wait:
+                page.wait(wait, 10)
+            value = page.evaluate('LuxAcrisOverlay().frame(true)')
+            overlay.update(validate({'action': 'overlay', 'video': 'aqz-KE-bpKQ', 'value': value})['value'])
+            for _ in range(5):
+                app.processEvents()
+            return value
+
+        def over_the_box():
+            box = page_box(hwnd)
+            assert overlay.visible and all(abs(a - b) <= 1 for a, b in zip(shown(), box)), (shown(), box)
+            return box
+        try:
+            wait_until(app, lambda: player.loaded)
+            overlay.attach()
+            value = frame()
+            assert set(value['screen']) == {'x', 'y'}
+            box = over_the_box()
+            # Firefox's window moves: the page says nothing, Windows does
+            r = wintypes.RECT()
+            surface.u.GetWindowRect(hwnd, ctypes.byref(r))
+            surface.u.SetWindowPos(hwnd, None, r.left + 40, r.top + 30, 0, 0, 0x15)   # no size, z-order, activation
+            wait_until(app, lambda: shown()[:2] == (box[0] + 40, box[1] + 30), 5)
+            over_the_box()
+            page.evaluate('scrollBy(0, 50)')
+            frame('scrollY === 50')
+            over_the_box()
+            scale = page.evaluate('devicePixelRatio')
+            firefox.call('script.evaluate', target={'context': firefox.call(
+                'browsingContext.getTree', **{'moz:scope': 'chrome'})['contexts'][0]['context']}, awaitPromise=False,
+                expression='ZoomManager.setZoomForBrowser(gBrowser.selectedBrowser, 1.5); true')
+            frame(f'devicePixelRatio !== {scale}')
+            over_the_box()
+            firefox.call('script.evaluate', target={'context': page.context}, awaitPromise=True, userActivation=True,
+                         expression='document.getElementById("movie_player").requestFullscreen()')
+            frame('!!document.fullscreenElement && innerWidth === screen.width && innerHeight === screen.height')
+            client, origin = wintypes.RECT(), wintypes.POINT()
+            surface.u.GetClientRect(hwnd, ctypes.byref(client))
+            surface.u.ClientToScreen(hwnd, ctypes.byref(origin))
+            assert over_the_box() == (origin.x, origin.y, client.right, client.bottom)    # the whole screen
+            page.evaluate('document.exitFullscreen()')
+            frame('!document.fullscreenElement')
+            over_the_box()
+            other = firefox.page(site.url('/page.html?other'))
+            frame('document.visibilityState === "hidden"')
+            assert not overlay.visible
+            other.close()
+            frame('document.visibilityState === "visible"')
+            over_the_box()
+        finally:
+            overlay.close()
+            player.close()
+            page.close()
+
+
+@pytest.mark.skipif(not HIDDEN_DESKTOP or os.name != 'nt', reason='Opt-in: LUXACRIS_HIDDEN_DESKTOP_TESTS=1 (Windows)')
+@pytest.mark.skipif(not FIREFOX, reason='Firefox is not installed')
+def test_firefox_in_page_on_hidden_desktop():
+    """Runs test_in_the_page_sits_on_a_firefox_page_and_follows_it with a windowed Firefox and a real player on a
+    separate, never-shown desktop: the user's foreground never changes."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from hidden_desktop import run
+    env = dict(os.environ, LUXACRIS_ON_HIDDEN_DESKTOP='1', LUXACRIS_FOREGROUND_TESTS='1', LUXACRIS_INTEGRATION='1',
+               PYTHONIOENCODING='utf-8')
+    status, output = run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-rs',
+                          f'{Path(__file__).resolve()}::test_in_the_page_sits_on_a_firefox_page_and_follows_it'],
                          env=env, cwd=ROOT, timeout=300)
     assert status == 0, output[-6000:]
     assert ' passed' in output and 'skipped' not in output, output[-3000:]

@@ -611,14 +611,12 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       menu.appendChild(row(route ? route.title : labels[page],'',()=>show(route ? route.parent : parents[page] || 'main'),'back'));
       if(page==='mode') {
         for(const [mode,name] of [['attached','In the page'],['detached','Detached window']]) {
-          const off=mode==='attached' && !LuxAcris.inPage;      // Firefox: greyed, saying why (design 10 R6)
-          const option=row(name,off ? LuxAcris.IN_PAGE_NEEDS : '',async()=>{
+          const option=row(name,'',async()=>{
             const revision=menuRevision;
             await control('mode',mode);
             if(!menu.hidden && revision===menuRevision) show('main');
           },null,getState().mode===mode);
           option.setAttribute('role','menuitemradio');option.setAttribute('aria-checked',String(getState().mode===mode));
-          if(off) {option.disabled=true;option.title=LuxAcris.IN_PAGE_OFF;}
           menu.appendChild(option);
         }
       } else if (phase==='off') {

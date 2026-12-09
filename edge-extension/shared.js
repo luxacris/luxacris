@@ -6,12 +6,10 @@ globalThis.LuxAcrisPackages = {
   "browsers": {
     "chromium": {
       "processing": true,
-      "inPage": true,
       "privateSignIn": true
     },
     "firefox": {
       "processing": false,
-      "inPage": false,
       "privateSignIn": false,
       "signInData": [
         "authenticationInfo",
@@ -60,13 +58,6 @@ globalThis.LuxAcris = {
   privateSignInOff(tab) { return !this.capabilities.privateSignIn && tab?.incognito === true; },
   PRIVATE_SIGN_IN_OFF: 'Sign-in is off in private Firefox windows because the desktop player saves sign-in data to a temporary file.',
 
-  // In the page (the attached mode) lays the desktop player's picture over the page's video in the
-  // browser's own window, which the player finds in Edge and Chrome only (luxacris/attached_overlay.py).
-  // In Firefox (a moz-extension address) the video plays in a detached window, and In the page stays off
-  // with IN_PAGE_OFF; its greyed choice says IN_PAGE_NEEDS beside it (design 10 R6).
-  get inPage() { return this.capabilities.inPage; },
-  IN_PAGE_OFF: 'In the page needs Edge or Chrome. In Firefox, videos play in a detached window.',
-  IN_PAGE_NEEDS: 'Needs Edge or Chrome',
   // Picture processing (processing/) needs the browser to say what colours a video's frames have: Firefox says
   // nothing (no colour space at all), so an HDR video could not be told from SDR. In Firefox the popup shows the
   // processing off with PROCESSING_OFF and asks for no site; the content script turns off any video whose
@@ -92,9 +83,6 @@ globalThis.LuxAcris = {
       if (!['http:', 'https:'].includes(u.protocol)) return 'page';
       return /(^|\.)youtube\.com$|(^|\.)youtube-nocookie\.com$|^youtu\.be$/.test(u.hostname) ? 'youtube' : null;
     } catch { return 'page'; }
-  },
-  defaultMode() {
-    return this.inPage ? 'attached' : 'detached';
   },
   // Whether an event comes from the user (a click, a key) and not from a script of the page: the
   // injected controls live in YouTube's page, whose scripts could click them (turn the sign-in on,

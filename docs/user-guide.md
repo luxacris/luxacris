@@ -18,7 +18,7 @@ When something goes wrong: [Diagnostics and troubleshooting](user-guide/troubles
 - [Before you start](#before-you-start): [Web videos and yt-dlp](#web-videos-and-yt-dlp) · [Discs](#discs)
 - [Start playing](#start-playing): [The Local Player](#the-local-player) ·
   [Web addresses and streams](#web-addresses-and-streams) · [The browser player](#the-browser-player) ·
-  [From the browser (Edge or Chrome)](#from-the-browser-edge-or-chrome)
+  [From the browser (Edge, Chrome or Firefox)](#from-the-browser-edge-chrome-or-firefox)
 - [The main screen](#the-main-screen): [The right-click menu](#the-right-click-menu) ·
   [Screenshots](#screenshots) · [The window](#the-window) · [Save diagnostics](#save-diagnostics) ·
   [This guide and About](#this-guide-and-about) · [Messages and errors](#messages-and-errors) ·
@@ -55,7 +55,7 @@ When something goes wrong: [Diagnostics and troubleshooting](user-guide/troubles
 |---|---|
 | Play your own files, a folder or a disc | [The Local Player](#the-local-player), [Discs](#discs), [Playlists and folders](#playlists-and-folders) |
 | Play a web address, a stream or a site's page | [Web addresses and streams](#web-addresses-and-streams) |
-| Watch YouTube from the browser in the desktop player | [From the browser](#from-the-browser-edge-or-chrome), [Videos from the browser](#videos-from-the-browser) |
+| Watch YouTube from the browser in the desktop player | [From the browser](#from-the-browser-edge-chrome-or-firefox), [Videos from the browser](#videos-from-the-browser) |
 | Change what the picture processing does | [The Post-processing rows](#the-post-processing-rows) |
 | Keep picture settings for every video, or for one | [Presets](#presets), [Choices per video](#choices-per-video) |
 | Set up HDR on an HDR display or TV | [HDR and tone mapping](#hdr-and-tone-mapping), [SDR video on an HDR display](#sdr-video-on-an-hdr-display) |
@@ -248,7 +248,7 @@ In the Local Player:
 - In the window, Ctrl+L opens the URL box, Ctrl+O opens a local file, and you
   can drop either on the window.
 
-### From the browser (Edge or Chrome)
+### From the browser (Edge, Chrome or Firefox)
 
 1. Open a YouTube video and turn on the **Lux Acris** switch in YouTube's player
    controls.
@@ -1012,9 +1012,13 @@ zoom and YouTube's full screen, and other windows cover it as they would cover
 the browser. The whole picture fits above a dark strip that holds YouTube's
 controls, so neither the picture nor captions are cropped. In full screen the
 strip hides after 2.5 seconds without input. The video hides while another app,
-tab, the address bar or a browser menu has the focus. If the page's player
+tab, the address bar or a browser menu has the focus; Firefox's menus open above
+the video. If the page's player
 cannot be found reliably, or contact with the tab is lost, playback returns to
-YouTube. **Detached window** shows the normal browser player window
+YouTube. In Firefox the page itself says where it is on the screen; with
+Firefox's fingerprinting protection on (`privacy.resistFingerprinting`) it
+cannot, so playback returns to YouTube with that reason: choose **Detached
+window** there. **Detached window** shows the normal browser player window
 without reloading the stream or changing its position, speed, processing or
 pause state; choose **In the page** again to reattach. The choice lasts for the
 browser session, and the extension's popup sets the default.
@@ -1177,8 +1181,8 @@ playback YouTube's own video stays paused. At the end the page plays its last
 moment, so YouTube can record the video as watched. The
 extension adds no reactions or comments, imports no browser cookies except
 with the sign-in above, and does not promise access to age-restricted or
-private videos. The installer offers a Firefox connection on Windows. Firefox plays videos in a
-detached window. For the signed add-on and its availability, see [Install](user-guide/install.md#firefox)
+private videos. The installer offers a Firefox connection on Windows, and In the page works there as in
+Edge and Chrome. For the signed add-on and its availability, see [Install](user-guide/install.md#firefox)
 ([COMPATIBILITY.md](../COMPATIBILITY.md#firefox-on-windows)).
 
 ## Picture processing on other sites

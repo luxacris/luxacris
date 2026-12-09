@@ -66,9 +66,6 @@ def write_message(stream, message):
 
 # The browser executables a host started by each kind of browser looks for among its ancestors.
 BROWSER_EXES = {"chromium": ("msedge.exe", "chrome.exe"), "firefox": ("firefox.exe",)}
-# In the page lays the player's picture over a Chromium browser's page window (attached_overlay): the extension
-# keeps it off in Firefox and says so (edge-extension/shared.js); the host refuses it there too.
-IN_PAGE_OFF = "In the page needs Edge or Chrome. In Firefox, videos play in a detached window."
 
 
 def caller(argv):
@@ -172,9 +169,6 @@ def dispatch(raw, browser="chromium"):
     message = validate(raw)
     if message['action'] == 'watch':
         raise ValueError('Unsupported browser action.')
-    if browser == "firefox" and (message.get("mode") == "attached"
-                                 or message["action"] == "mode" and message.get("value") == "attached"):
-        return {"ok": False, "error": IN_PAGE_OFF}
     if message["action"] == "open":
         pid = browser_process(browser)
         if pid:

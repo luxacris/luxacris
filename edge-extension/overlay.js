@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 The Lux Acris authors
-/* Report CSS geometry only. The native app discovers and verifies its own HWNDs. */
+/* Report CSS geometry only (in Firefox also the viewport's place on the screen). The native app finds and checks
+   the browser's windows itself (luxacris/attached_overlay.py). */
 globalThis.LuxAcrisOverlay = function () {
   const rectangle = r => ({x:r.left,y:r.top,width:r.width,height:r.height});
   function visible(element) {
@@ -52,7 +53,10 @@ globalThis.LuxAcrisOverlay = function () {
     }
     if(videoRect.height<2) return {visible:false};
     return {visible:true,title:document.title.slice(0,512),dpr:devicePixelRatio,
-      width:innerWidth,height:innerHeight,rect:videoRect,holes};
+      width:innerWidth,height:innerHeight,rect:videoRect,holes,
+      // Firefox draws every tab in its one window, where the player finds no window of the page's own: the page
+      // gives its viewport's place on the screen (CSS pixels). Chromium has no such property.
+      ...(typeof mozInnerScreenX==='number' ? {screen:{x:mozInnerScreenX,y:mozInnerScreenY}} : {})};
   }
   return {frame};
 };

@@ -416,7 +416,13 @@ def validate_frame(frame):
     focused = frame.get('focused', True)
     if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9-]{1,80}', token) or not isinstance(focused, bool):
         raise ValueError('Expected a browser window identity and focus state.')
+    # Firefox's page gives its viewport's place on the screen, in CSS pixels (attached_overlay.page_place): up to the
+    # screen's extent in physical pixels at the smallest scale.
+    screen = frame.get('screen')
+    if screen is not None and not isinstance(screen, dict):
+        raise ValueError('Expected the page\'s place on the screen.')
     return {'visible': True, 'title': title, 'windowToken': token, 'focused': focused,
             'dpr': number(frame.get('dpr'), .25, 8),
             'width': number(frame.get('width'), 1, 32768), 'height': number(frame.get('height'), 1, 32768),
-            'rect': rect(frame.get('rect')), 'holes': [rect(hole) for hole in holes]}
+            'rect': rect(frame.get('rect')), 'holes': [rect(hole) for hole in holes],
+            **({'screen': {key: number(screen.get(key), -131072, 131072) for key in ('x', 'y')}} if screen is not None else {})}

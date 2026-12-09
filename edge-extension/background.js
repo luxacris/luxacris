@@ -35,7 +35,7 @@ async function youtubeCookies(tab) {
   try { found=await chrome.cookies.getAll(query); }
   catch(error) {
     // Firefox with first-party isolation on asks which first party: YouTube's own pages'.
-    if(LuxAcris.inPage) throw error;
+    if(LuxAcris.browser!=='firefox') throw error;
     found=await chrome.cookies.getAll({...query,firstPartyDomain:'youtube.com'});
   }
   const cookies=found
@@ -143,8 +143,9 @@ function native(message) {
             entry.resolve(response);
           }
         });
-        connection.onDisconnect.addListener(() => {
-          const detail = chrome.runtime.lastError?.message || "Native player connection closed.";
+        // Firefox gives the reason on the port itself, Chromium in runtime.lastError.
+        connection.onDisconnect.addListener(closed => {
+          const detail = closed?.error?.message || chrome.runtime.lastError?.message || "Native player connection closed.";
           if (port === connection) port = null;
           for (const [id,entry] of pending) {
             if(entry.connection!==connection) continue;
@@ -224,11 +225,8 @@ async function handle(message, sender) {
   const tabId = sender.tab.id;
   const stored = await chrome.storage.session.get(['ownerTab','ownerVideo','preferredMode','playId']);
   const {ownerTab = null,ownerVideo = null} = stored;
-  // In Firefox In the page stays off (LuxAcris.inPage): the video plays in a detached window.
-  const preferredMode = LuxAcris.inPage ? stored.preferredMode || 'attached' : 'detached';
+  const preferredMode = stored.preferredMode || 'attached';
   if (message.type === "session") return {ok: true, active: ownerTab === tabId, mode:preferredMode};
-  if(['preference','mode'].includes(message.type) && message.value==='attached' && !LuxAcris.inPage)
-    return {ok:false,error:LuxAcris.IN_PAGE_OFF};
   if(message.type==='preference' && ['attached','detached'].includes(message.value)) {
     await chrome.storage.session.set({preferredMode:message.value});
     return {ok:true};

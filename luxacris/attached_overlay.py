@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""Windows native video aligned with a Chromium tab; never reparents the browser.
+"""Windows native video aligned with a browser tab (Edge, Chrome, Firefox); never reparents the browser.
 
-Only our own HWND is modified. Chromium's visible renderer HWND supplies the
-physical viewport origin (including vertical tabs, zoom, DPI and browser chrome).
-An ambiguous/missing renderer is a reason to hide, never to guess coordinates.
+Only our own HWND is modified. In Edge and Chrome the tab's visible renderer HWND supplies the
+physical viewport origin (including vertical tabs, zoom, DPI and browser chrome). Firefox draws
+every tab in its one window, so there the page supplies it (its own place on the screen), checked
+against that window. An ambiguous/missing viewport is a reason to hide, never to guess coordinates.
 """
 import ctypes as C
 from ctypes import wintypes as W
@@ -31,6 +32,13 @@ def trace_path():
 # frame), its place is logged once a second at most.
 SHOWN_EVERY_S = 1.0
 
+# The browsers whose window the picture follows, by the class of their top-level window: the programs that own such
+# a window, and what the page is told when the picture could not be placed over it (AttachedOverlay.track).
+CHROMIUM = (('msedge.exe', 'chrome.exe'), 'Could not align video with this browser viewport.')
+FIREFOX = (('firefox.exe',), 'Firefox did not say where this page is on the screen (its fingerprinting protection '
+                            'hides it).')
+BROWSERS = {'Chrome_WidgetWin_1': CHROMIUM, 'MozillaWindowClass': FIREFOX}
+
 
 def layout(frame, viewport):
     """CSS -> physical screen rectangle and local visible region/cutouts."""
@@ -48,6 +56,22 @@ def layout(frame, viewport):
     return (x+left, y+top, w, h), clip, holes
 
 
+def page_place(frame, client, full):
+    """Firefox: the page's viewport in physical pixels (left, top, width, height), from its own place on the screen
+    (frame['screen'], CSS pixels, snapped as layout snaps) and its size; None where that place does not fit its
+    window: inside the client area `client` (left, top, width, height; its far edges allow the page's whole-pixel
+    size, as the renderer's match does), and below the toolbars unless the window fills its monitor (`full`). A
+    Firefox that hides the place (resistFingerprinting) reports (0, 0): never inside a window below its top edge."""
+    scale = frame['dpr']
+    px = lambda value: math.floor(value * scale + .5)
+    left, top = px(frame['screen']['x']), px(frame['screen']['y'])
+    width, height = px(frame['width']), px(frame['height'])
+    x, y, w, h = client
+    if left < x or top < y or (top == y and not full) or left+width > x+w+4 or top+height > y+h+4:
+        return None
+    return left, top, min(width, x+w-left), min(height, y+h-top)
+
+
 class WindowsSurface:
     def __init__(self):
         self.u = C.WinDLL('user32', use_last_error=True)
@@ -56,6 +80,10 @@ class WindowsSurface:
         self.placements = {}
         self.regions = {}
         self.browsers = {}
+        # Firefox: the window and the page's place and size last read (page_viewport), and that place relative to
+        # the window's client area then.
+        self.page = None
+        self.page_offset = None
         self.binding = None
         self.binding_token = None
         self.changed = None
@@ -67,6 +95,9 @@ class WindowsSurface:
             'GetForegroundWindow': (W.HWND, []),
             'GetWindow': (W.HWND, [W.HWND, W.UINT]),
             'GetWindowRect': (W.BOOL, [W.HWND, C.POINTER(W.RECT)]),
+            'GetClientRect': (W.BOOL, [W.HWND, C.POINTER(W.RECT)]),
+            'ClientToScreen': (W.BOOL, [W.HWND, C.POINTER(W.POINT)]),
+            'MonitorFromWindow': (W.HANDLE, [W.HWND, W.DWORD]),
             'GetClassNameW': (C.c_int, [W.HWND, W.LPWSTR, C.c_int]),
             'GetWindowTextW': (C.c_int, [W.HWND, W.LPWSTR, C.c_int]),
             'GetWindowThreadProcessId': (W.DWORD, [W.HWND, C.POINTER(W.DWORD)]),
@@ -99,6 +130,11 @@ class WindowsSurface:
         self.gui_info = GUIThreadInfo
         self.u.GetGUIThreadInfo.argtypes = [W.DWORD, C.POINTER(GUIThreadInfo)]
         self.u.GetGUIThreadInfo.restype = W.BOOL
+        class MonitorInfo(C.Structure):
+            _fields_ = [('cbSize', W.DWORD), ('rcMonitor', W.RECT), ('rcWork', W.RECT), ('dwFlags', W.DWORD)]
+        self.monitor_info = MonitorInfo
+        self.u.GetMonitorInfoW.argtypes = [W.HANDLE, C.POINTER(MonitorInfo)]
+        self.u.GetMonitorInfoW.restype = W.BOOL
 
     def text(self, hwnd, kind='GetWindowTextW'):
         value = C.create_unicode_buffer(1024)
@@ -163,7 +199,8 @@ class WindowsSurface:
     def browser_viewport(self, hwnd, frame):
         if not hwnd or self.u.IsIconic(hwnd) or not self.u.IsWindowVisible(hwnd):
             return None
-        if self.text(hwnd, 'GetClassNameW') != 'Chrome_WidgetWin_1':
+        browser = BROWSERS.get(self.text(hwnd, 'GetClassNameW'))
+        if browser is None:
             return None
         # The active tab (not window focus) is checked in the extension worker.
         title_matches = self.text(hwnd).startswith(frame['title'])
@@ -177,9 +214,11 @@ class WindowsSurface:
         if (hwnd, pid.value) not in self.browsers:
             if len(self.browsers) > 64:
                 self.browsers.clear()
-            self.browsers[hwnd, pid.value] = self.is_browser(pid.value)
-        if not self.browsers[hwnd, pid.value] or not title_matches:
+            self.browsers[hwnd, pid.value] = self.program(pid.value)
+        if self.browsers[hwnd, pid.value] not in browser[0] or not title_matches:
             return None
+        if browser is FIREFOX:
+            return hwnd, self.page_viewport(hwnd, frame)
         candidates = []
         @self.callback
         def visit(child, _):
@@ -193,15 +232,43 @@ class WindowsSurface:
         self.u.EnumChildWindows(hwnd, visit, 0)
         return candidates[0] if len(candidates) == 1 else (hwnd, None)
 
-    def is_browser(self, process_id):
+    def page_viewport(self, hwnd, frame):
+        """Firefox: the page's viewport (page_place), read when the page reports a new place or size and kept
+        relative to the window. A drag moves the window without an event in the page, whose next report may be a
+        second away; Windows reports the move at once (watch), and the picture follows the window as it does
+        Chromium's renderer."""
+        r, origin = W.RECT(), W.POINT()
+        if 'screen' not in frame or not self.u.GetClientRect(hwnd, C.byref(r)) or \
+                not self.u.ClientToScreen(hwnd, C.byref(origin)):
+            return None
+        page = hwnd, frame['screen']['x'], frame['screen']['y'], frame['dpr'], frame['width'], frame['height']
+        if self.page != page:
+            monitor = self.monitor_info(); monitor.cbSize = C.sizeof(monitor)
+            m = monitor.rcMonitor
+            full = (self.u.GetMonitorInfoW(self.u.MonitorFromWindow(hwnd, 2), C.byref(monitor))  # NEAREST
+                    and self.window_rect(hwnd) == (m.left, m.top, m.right, m.bottom))
+            place = page_place(frame, (origin.x, origin.y, r.right, r.bottom), full)
+            self.page = page
+            self.page_offset = place and (place[0]-origin.x, place[1]-origin.y, place[2], place[3])
+        if not self.page_offset:
+            return None
+        x, y, width, height = self.page_offset
+        return origin.x+x, origin.y+y, width, height
+
+    def unaligned(self, hwnd):
+        """What the page is told when the picture could not be placed over this browser window (BROWSERS)."""
+        return BROWSERS.get(self.text(hwnd, 'GetClassNameW'), CHROMIUM)[1]
+
+    def program(self, process_id):
+        """The file name of a process's program, in lower case ('' where it cannot be read)."""
         handle = self.k.OpenProcess(0x1000, False, process_id)
         if not handle:
-            return False
+            return ''
         try:
             path, size = C.create_unicode_buffer(32768), W.DWORD(32768)
             if not self.k.QueryFullProcessImageNameW(handle, 0, path, C.byref(size)):
-                return False
-            return os.path.basename(path.value).lower() in ('msedge.exe', 'chrome.exe')
+                return ''
+            return os.path.basename(path.value).lower()
         finally:
             self.k.CloseHandle(handle)
 
@@ -343,7 +410,7 @@ class AttachedOverlay(QObject):
         if self.mode == 'attached':
             return
         if not self.surface:
-            raise ValueError('Attached playback currently requires Windows and Edge or Chrome.')
+            raise ValueError('Attached playback currently requires Windows and Edge, Chrome or Firefox.')
         p = self.player
         self.saved_geometry = p.saveGeometry()
         self.saved_minimum = p.minimumSize()
@@ -507,7 +574,7 @@ class AttachedOverlay(QObject):
             if self.missing_since is None:
                 self.missing_since = now
             elif now-self.missing_since > 3:
-                self.fail('Could not align video with this browser viewport.')
+                self.fail(self.surface.unaligned(browser_hwnd))
             return
         self.missing_since = None
         if not self.player.loaded:

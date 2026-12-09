@@ -3,16 +3,7 @@
 // The popup: the default playback location of YouTube videos, and Picture processing on a site
 // of the current tab.
 const locationChoice=document.querySelector('#location');
-if(!LuxAcris.inPage) {
-  // Firefox: In the page stays off and says why; videos play in a detached window.
-  locationChoice.querySelector('option[value="attached"]').disabled=true;
-  locationChoice.value='detached';
-  const off=document.querySelector('#location-off');
-  off.textContent=LuxAcris.IN_PAGE_OFF;off.hidden=false;
-  document.querySelector('#location-help').hidden=true;
-} else {
-  chrome.storage.session.get('preferredMode').then(({preferredMode='attached'})=>locationChoice.value=preferredMode);
-}
+chrome.storage.session.get('preferredMode').then(({preferredMode='attached'})=>locationChoice.value=preferredMode);
 locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferredMode:locationChoice.value}));
 
 // The browser sign-in's permission: the cookies permission is optional, and only an extension page

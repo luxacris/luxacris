@@ -172,7 +172,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   try {pauseOnce=sessionStorage.getItem('luxacris-paused');sessionStorage.removeItem('luxacris-paused');} catch {}
   let revision=0, controlRevision=0, suspended=false, signinRequest=null;
   const lastEdit=new Map();   // the latest optimistic change to each setting, for a refused command
-  let preferredMode=LuxAcris.defaultMode(), overlayBusy=false, lastOverlay=0;
+  let preferredMode='attached', overlayBusy=false, lastOverlay=0;
   let overlayQueued=false, overlayForce=false, overlayScheduled=false, lastFrame='';
   const OVERLAY_HEARTBEAT=1000;
   const overlay=LuxAcrisOverlay();
