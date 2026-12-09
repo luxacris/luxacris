@@ -955,14 +955,14 @@ The player sends no channel name or video artwork.
   When you turn the switch on, the player takes the caption size you chose in YouTube's
   caption options (Font size) since it last opened a video from this browser profile, where
   YouTube saved that choice after you last set the size here; YouTube's Reset counts as
-  choosing 100 %, after 100 % too. A colour or another option changed there brings no size.
-  Choosing there again the size the player last read there, or Reset again, is not seen:
-  set the size here instead. The first time the player opens a video from a browser
-  profile, as after the extension is added again, it cannot tell a size from another
-  option there: YouTube's size comes with any change YouTube saved after you set the size
-  here. Where YouTube keeps no caption options of yours (a private window, after clearing
-  the site's data), the player keeps its own size. YouTube's 300 % and 400 % give the
-  player's largest, 200 %.
+  choosing 100 %, each time you press it. A colour or another option changed there brings
+  no size, except where the player has no size read there to compare: the first time,
+  after a video opened while YouTube kept no caption options of yours, or after the
+  extension is added again; YouTube's size then comes with any change YouTube saved after
+  you set the size here. Choosing there again the size the player last read there is not
+  seen: set the size here instead. Where YouTube keeps no caption options of yours (a
+  private window, after clearing the site's data), the player keeps its own size.
+  YouTube's 300 % and 400 % give the player's largest, 200 %.
   **Subtitle delay** (Z / X)
   moves the captions in 100 ms or 1 s steps, as in Lux Acris: a positive delay shows
   them later. It lasts until the player closes.

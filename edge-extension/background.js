@@ -54,11 +54,11 @@ async function youtubeCookies(tab) {
 const SIGNED_IN=['SAPISID','__Secure-1PAPISID','__Secure-3PAPISID'];
 // Incognito shares storage.local with normal windows; it keeps its own opt-in.
 const signInKey=tab=>LuxAcris.privateSignInOff(tab) ? null : tab?.incognito ? 'signInIncognito' : 'signIn';
-// Where the extension keeps what it last read of YouTube's caption size for a tab (a connect's caption): the
-// browser profile's own, apart for private windows (only while the browser runs) and each Firefox container, as
-// YouTube keeps its caption options apart there.
-const captionRead=tab=>[tab?.incognito ? chrome.storage.session : chrome.storage.local,
-  tab?.cookieStoreId ? 'captionRead:'+tab.cookieStoreId : 'captionRead'];
+// Where the extension keeps what it last read of YouTube's caption size for a page (a connect's caption): one for
+// each record YouTube keeps, by the page's site in the browser profile, apart for private windows (only while the
+// browser runs) and each Firefox container.
+const captionRead=(tab,site)=>[tab?.incognito ? chrome.storage.session : chrome.storage.local,
+  'captionRead:'+site+(tab?.cookieStoreId ? ':'+tab.cookieStoreId : '')];
 const SIGN_IN_KEYS=LuxAcris.capabilities.privateSignIn ? ['signIn','signInIncognito'] : ['signIn'];
 const COOKIES=LuxAcris.signInGrant;
 const NOT_ALLOWED="Allow the browser sign-in first, in this extension's menu (its button in the toolbar).";
@@ -247,12 +247,16 @@ async function handle(message, sender) {
     const sound = {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
       ...(typeof message.muted === "boolean" ? {muted: message.muted} : {})};
     // The caption size chosen on YouTube (its step, or YouTube's Reset: a reading of its own, sent as its 100 %),
-    // with when YouTube saved it: sent only where it changed since the extension last read it in this profile, a
-    // first reading too. It counts as read once the player has it: a handoff that fails sends it again.
-    const caption=message.caption, [captions,readKey]=captionRead(sender.tab);
-    const read=(Number.isInteger(caption?.size) || caption?.size==='reset') && Number.isInteger(caption.written) &&
-      caption.written>0 ? {size:caption.size,written:caption.written} : null;
-    const changed=read && read.size!==(await captions.get(readKey))[readKey]?.size;
+    // with when YouTube saved it: sent only where it differs from what the extension last read on this site in this
+    // profile, a first reading too. A size is kept alone (YouTube saves one time for all its caption options, so a
+    // time cannot tell the same size chosen again from another option changed), a Reset with its time (only Reset
+    // writes an empty record: a newer one is a new Reset). It counts as read once the player has it: a handoff that
+    // fails sends it again.
+    const caption=message.caption, [captions,readKey]=captionRead(sender.tab,new URL(pageUrl(sender)).hostname);
+    const read=!(Number.isInteger(caption?.written) && caption.written>0) ? null : Number.isInteger(caption.size)
+      ? {size:caption.size} : caption.size==='reset' ? {size:'reset',written:caption.written} : null;
+    const last=(await captions.get(readKey))[readKey];
+    const changed=read && (read.size!==last?.size || read.written!==last?.written);
     const response = await requestSignin(sender.tab,{action: "open", watchPlay:true, url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',
       history:sender.tab.incognito===false ? (message.pageStart ? 'page' : 'auto') : 'off',
       // No page of the player's menu shown yet: the player gives this extension its pages one at a time.
@@ -261,7 +265,7 @@ async function handle(message, sender) {
       upNext:true,
       // The audio track the page's player played, with the page's own video.
       ...(message.follow ? {follow:message.follow} : {}), ...(message.audio ? {audio:message.audio} : {}),
-      ...(changed ? {captionSize:read.size==='reset' ? 0 : read.size,captionWritten:read.written} : {}), ...sound},wanted);
+      ...(changed ? {captionSize:read.size==='reset' ? 0 : read.size,captionWritten:caption.written} : {}), ...sound},wanted);
     if (response.ok) {
       await (read ? captions.set({[readKey]:read}) : captions.remove(readKey));
       await chrome.storage.session.set({ownerTab: tabId,ownerVideo:video,playId:response.playId || null});

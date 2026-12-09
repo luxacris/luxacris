@@ -1012,47 +1012,62 @@ test('the worker passes the page\'s audio track to the host only when sent',asyn
   assert.equal('audio' in b.messages.filter(m=>m.action==='open').at(-1),false);
 });
 
-test('the worker sends the caption size chosen on YouTube only where it changed in that profile since it last read it there, once the player has it',async()=>{
+test('the worker sends the caption size chosen on YouTube only where it differs from what it last read on that site in that profile, once the player has it',async()=>{
   const b=background();
-  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
-  const T=1796766373974;
-  // A handoff with the page's caption reading (content.js captionChoice): what the host was sent of it, [step, when
-  // YouTube saved it], or null.
-  const hand=async(caption,tab={})=>{
-    await b.send({type:'connect',url:URL_A,position:0,speed:1,...(caption ? {caption} : {})},1,URL_A,0,tab);
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',playId:'play-1'});
+  const T=1796766373974, MOBILE='https://m.youtube.com/watch?v=aqz-KE-bpKQ';
+  // A handoff from `url` with the page's caption reading (content.js captionChoice): what the host was sent of it,
+  // [step, when YouTube saved it], or null.
+  const hand=async(caption,tab={},url=URL_A,more={})=>{
+    await b.send({type:'connect',url,position:0,speed:1,...more,...(caption ? {caption} : {})},1,url,0,tab);
     const open=b.messages.filter(m=>m.action==='open').at(-1);
     return 'captionSize' in open || 'captionWritten' in open ? [open.captionSize,open.captionWritten] : null;
   };
-  for(const [caption,sent,what] of [
-    [{size:1,written:T},[1,T],'a first reading'],
-    [{size:1,written:T+1},null,'the same size saved again: another option changed'],
-    [{size:0,written:T+2},[0,T+2],'100 % chosen'],
-    [{size:'reset',written:T+3},[0,T+3],"YouTube's Reset after 100 %, as its 100 %"],
-    [{size:'reset',written:T+4},null,'Reset again'],
-    [{size:0,written:T+5},[0,T+5],'100 % after Reset'],
-    [null,null,'no size kept on YouTube'],
-    [{size:0,written:T+6},[0,T+6],'then 100 %: a first reading again'],
-  ]) assert.deepEqual(await hand(caption),sent,what);
-  assert.deepEqual({...b.local.captionRead},{size:0,written:T+6});
+  // What the extension keeps of a site's last reading in a store.
+  const kept=(area=b.local,site='www.youtube.com')=>area['captionRead:'+site] && {...area['captionRead:'+site]};
+  for(const [caption,sent,keeps,what] of [
+    [{size:1,written:T},[1,T],{size:1},'a first reading'],
+    [{size:1,written:T+1},null,{size:1},'the same size saved again: another option changed'],
+    [{size:0,written:T+2},[0,T+2],{size:0},'100 % chosen'],
+    [{size:'reset',written:T+3},[0,T+3],{size:'reset',written:T+3},"YouTube's Reset after 100 %, as its 100 %"],
+    [{size:'reset',written:T+3},null,{size:'reset',written:T+3},'the same Reset handed off again'],
+    [{size:'reset',written:T+4},[0,T+4],{size:'reset',written:T+4},'Reset pressed again: a newer empty record'],
+    [{size:0,written:T+5},[0,T+5],{size:0},'100 % after Reset'],
+    [{size:-1,written:T+6},[-1,T+6],{size:-1},'75 %'],
+    [null,null,undefined,'no size kept on YouTube'],
+    [{size:-1,written:T+7},[-1,T+7],{size:-1},'then 75 %: a first reading again'],
+  ]) {
+    assert.deepEqual(await hand(caption),sent,what);
+    assert.deepEqual(kept(),keeps,what);
+  }
+  // Another video, opened in the page, reads the same record: nothing changed, nothing sent; an automatic follow
+  // sends a size changed since.
+  assert.deepEqual(await hand({size:-1,written:T+8},{},URL_B),null);
+  assert.deepEqual(await hand({size:2,written:T+9},{},URL_A,{fromVideo:'Ab3_dE5-gH7',follow:'play-1'}),[2,T+9]);
+  assert.equal(b.messages.filter(m=>m.action==='open').at(-1).follow,'play-1');
   // A handoff that fails leaves its reading unread: the next one sends it.
   b.setResponse({ok:false,error:'The desktop player is not running.'});
-  assert.deepEqual(await hand({size:2,written:T+7}),[2,T+7]);
-  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
-  assert.deepEqual(await hand({size:2,written:T+8}),[2,T+8]);
-  assert.deepEqual(await hand({size:2,written:T+9}),null);
-  // YouTube keeps its caption options apart in a private window and in each Firefox container: read apart there,
-  // a private window's only while the browser runs.
-  assert.deepEqual(await hand({size:2,written:T+10},{incognito:true}),[2,T+10]);
-  assert.deepEqual({...b.storage.captionRead},{size:2,written:T+10});
-  assert.deepEqual(await hand({size:2,written:T+11},{cookieStoreId:'firefox-container-1'}),[2,T+11]);
-  assert.deepEqual(await hand({size:2,written:T+12},{incognito:true}),null);
-  assert.deepEqual(await hand({size:2,written:T+13}),null);
-  assert.deepEqual({...b.local.captionRead},{size:2,written:T+13});
+  assert.deepEqual(await hand({size:1,written:T+10}),[1,T+10]);
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',playId:'play-1'});
+  assert.deepEqual(await hand({size:1,written:T+11}),[1,T+11]);
+  assert.deepEqual(await hand({size:1,written:T+12}),null);
+  // YouTube keeps a record for each of its sites, and apart in a private window and in each Firefox container: each
+  // read apart, a private window's only while the browser runs; one with none leaves the others' readings.
+  assert.deepEqual(await hand(null,{},MOBILE),null);
+  assert.deepEqual(await hand({size:1,written:T+13}),null);
+  assert.deepEqual(await hand({size:1,written:T+13},{},MOBILE),[1,T+13]);
+  assert.deepEqual(await hand({size:1,written:T+14},{incognito:true}),[1,T+14]);
+  assert.deepEqual(kept(b.storage),{size:1});
+  assert.deepEqual(await hand(null,{incognito:true}),null);
+  assert.deepEqual(await hand({size:1,written:T+15},{cookieStoreId:'firefox-container-1'}),[1,T+15]);
+  assert.deepEqual(await hand({size:1,written:T+16}),null);
+  assert.deepEqual([kept(),kept(b.local,'m.youtube.com'),kept(b.local,'www.youtube.com:firefox-container-1'),
+    kept(b.storage)],[{size:1},{size:1},{size:1},undefined]);
   // Only a step or Reset with a whole time after 1970: anything else is no reading.
   for(const caption of [{size:'2',written:T},{size:1.5,written:T},{size:null,written:T},{size:'Reset',written:T},
     {written:T},{size:1},{size:1,written:'5'},{size:1,written:1.5},{size:1,written:0},'reset',3])
     assert.deepEqual(await hand(caption),null,JSON.stringify(caption));
-  assert.equal('captionRead' in b.local,false);
+  assert.equal(kept(),undefined);
 });
 
 // page-audio.js in YouTube's world: YouTube's player as its API gives a track (the id on the track, or on an

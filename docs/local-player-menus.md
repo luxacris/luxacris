@@ -89,10 +89,11 @@ in-page menu receives them; each row names its change (`subtitle_size.CHANGES`),
 size and position it holds. Each player keeps its own size and position (its settings' `subtitles/scale`,
 `subtitles/position`, `subtitles/position_bars`), for every video; the YouTube player's keys = (or +) / - and
 Shift+Up / Shift+Down are the local player's, also in the page while the switch is on. A handoff brings the
-caption size set in YouTube's caption options where it changed in that browser profile since the extension last
-read it there, a first reading too (its step, `subtitle_size.YOUTUBE_SIZES`, or an empty record, which YouTube's
-Reset writes, a reading of its own sent as 100 %; the extension keeps its last reading per profile once the player
-has it, `background.js` `captionRead`), with when YouTube saved it: the YouTube player takes it where it was saved
+caption size set in YouTube's caption options where it differs from what the extension last read on that site in
+that browser profile, a first reading too (its step, `subtitle_size.YOUTUBE_SIZES`, or an empty record, which
+YouTube's Reset writes, a reading of its own sent as 100 %; the extension keeps its last reading per site and
+profile once the player has it, a step alone and a Reset with its time, so a newer Reset is new, `background.js`
+`captionRead`), with when YouTube saved it: the YouTube player takes it where it was saved
 after its own size was last set, else keeps its own size (`BrowserBridge.take_youtube_size`; `subtitles/size_chosen`
 in its settings only); a page where YouTube keeps no record, or one with other options and no size, changes
 nothing; 300 % and 400 % give 200 %.

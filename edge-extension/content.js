@@ -598,7 +598,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   // stored entry: the options chosen as JSON text, when it last saved them, until when they hold): {size, written},
   // the size its step or 'reset' (an empty object, which YouTube's Reset writes); null where YouTube keeps no size,
   // an expired entry, or it cannot be read. Read at each handoff: the worker sends it on where it changed since it
-  // last read it in this browser profile (background.js, captionRead).
+  // last read it on this site in this browser profile (background.js, captionRead).
   function captionChoice() {
     try {
       const kept=JSON.parse(localStorage.getItem('yt-player-caption-display-settings'));

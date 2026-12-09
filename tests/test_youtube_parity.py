@@ -621,6 +621,7 @@ def test_the_youtube_player_takes_the_caption_size_chosen_on_youtube(tmp_path, m
         assert handoff(bridge, 2, now - 30000) == 2.0               # 200 % chosen there since
         window.change_subtitle_style('smaller')                     # 190 % set here now
         assert handoff(bridge, 0, now - 20000) == 1.9               # chosen on YouTube before the size here
+        assert handoff(bridge, 0, now) == 1.9                       # ... or as it was set: not after it
         clock[0] = now + 10000
         window.change_subtitle_style('reset')                       # 100 % set here
         assert handoff(bridge, 1, now + 5000) == 1.0                # chosen on YouTube before that
@@ -629,7 +630,7 @@ def test_the_youtube_player_takes_the_caption_size_chosen_on_youtube(tmp_path, m
             assert handoff(bridge, step, written) == scale, step    # chosen there since
         assert window.shown == ['Subtitle position 94 %', 'Subtitle position 96 %', 'Subtitles in the picture',
                                 'Subtitles in black bars', 'Subtitle size 190 %', 'Subtitle position 100 % (default)']
-        assert len(window.opens) == 13                              # a take says nothing
+        assert len(window.opens) == 14                              # a take says nothing
         # A renderer restart holds the open: the size is taken as the request arrives, and a change here meanwhile
         # is what the new mpv gets when it is ready.
         bridge.handle({**OPENED, 'captionSize': 1, 'captionWritten': now + 30000})
@@ -637,16 +638,16 @@ def test_the_youtube_player_takes_the_caption_size_chosen_on_youtube(tmp_path, m
         clock[0] = now + 40000
         window.change_subtitle_style('smaller')
         bridge._ready()
-        assert window.subtitle_style.scale == 1.4 and len(window.opens) == 14
+        assert window.subtitle_style.scale == 1.4 and len(window.opens) == 15
         # mpv running: taken as well, and opened at once; a size set here while it plays counts as well.
         monkeypatch.setattr(MpvBackend, 'connected', property(lambda self: True))
         monkeypatch.setattr(window.backend, 'set', lambda key, value: None)
         bridge.handle({**OPENED, 'captionSize': 2, 'captionWritten': now + 50000})
-        assert window.subtitle_style.scale == 2.0 and not bridge.pending_open and len(window.opens) == 15
+        assert window.subtitle_style.scale == 2.0 and not bridge.pending_open and len(window.opens) == 16
         clock[0] = now + 70000
         window.change_subtitle_style('smaller')
         bridge.handle({**OPENED, 'captionSize': 0, 'captionWritten': now + 60000})
-        assert window.subtitle_style.scale == 1.9 and len(window.opens) == 16
+        assert window.subtitle_style.scale == 1.9 and len(window.opens) == 17
         again = QSettings(str(tmp_path / 'taken.ini'), QSettings.Format.IniFormat)
         assert subtitle_size.size_chosen(again) == now + 70000
     finally:

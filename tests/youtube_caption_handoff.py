@@ -8,9 +8,10 @@ Each Font size YouTube's own caption options offer (Settings, Subtitles/CC, Opti
 YouTube then keeps its step (which must be the one subtitle_size.YOUTUBE_SIZES gives that size) with when it last
 saved its caption options. 150 % chosen opens the player at 150 %; the page loaded again keeps the record as it was.
 140 % set in the player stays over a colour changed on YouTube since; 100 % chosen on YouTube after it is taken.
-110 % set in the player stays over the same 100 % chosen again on YouTube; YouTube's Reset then gives 100 %. 200 %
-chosen in profile A, then 120 % set in the player from profile B, which keeps no size: A's older 200 % leaves the
-120 %. 150 % chosen in B is taken; 160 % set in the player stays over a colour changed in A since. 300 % chosen in
+110 % set in the player stays over the same 100 % chosen again on YouTube; YouTube's Reset then gives 100 %, and
+pressed again after 110 % set in the player, 100 % again; the same Reset handed off once more leaves 110 % set
+since. 200 % chosen in profile A, then 120 % set in the player from profile B, which keeps no size: A's older 200 %
+leaves the 120 %. 150 % chosen in B is taken; 160 % set in the player stays over a colour changed in A since. 300 % chosen in
 A gives the player's largest, 200 %; another video's page keeps A's record as it was."""
 
 import json
@@ -182,9 +183,23 @@ def run(name, extension, scratch):
             a.sized('110 %')
             returned(page)
             option(page, 'Reset')                               # YouTube's Reset: an empty record, its 100 %
-            assert kept(page) == (None, kept(page)[1]), kept(page)
+            reset = kept(page)
+            assert reset == (None, reset[1]), reset
             handed_off(page, a.status)
             a.sized('100 %')
+            a.step('larger')
+            a.sized('110 %')
+            returned(page)
+            option(page, 'Reset')                               # pressed again: a newer empty record
+            again = kept(page)
+            assert again[0] is None and again[1] > reset[1], (reset, again)
+            handed_off(page, a.status)
+            a.sized('100 %')
+            a.step('larger')
+            a.sized('110 %')
+            returned(page)
+            handed_off(page, a.status)                          # the same Reset handed off once more
+            a.sized('110 %')
             returned(page)
             option(page, 'Font size', '200%')                   # profile A chooses 200 %, not handed off yet
             unavailable = opened(page_b, VIDEO)
@@ -192,8 +207,8 @@ def run(name, extension, scratch):
                 return unavailable
             assert kept(page_b) is None, kept(page_b)           # profile B keeps no caption options
             handed_off(page_b, b.status)
-            b.sized('100 %')
-            b.step('larger', 2)
+            b.sized('110 %')
+            b.step('larger')
             b.sized('120 %')
             returned(page_b)
             handed_off(page, a.status)                          # A's 200 % was chosen before the 120 % here

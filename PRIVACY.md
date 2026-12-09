@@ -109,9 +109,10 @@ your browser account, and removing the extension deletes it:
 
 - whether **Use my browser sign-in** is on (for ordinary windows and, in Edge and Chrome, for private windows), and,
   until the browser closes, the playback location and which tab plays in the player;
-- the caption size it last read from YouTube's caption options (a size, or YouTube's Reset) with the time YouTube
-  saved them, so that it sends the player a size only where you changed it on YouTube since: one for the browser
-  profile and, in Firefox, one for each container; a private window's only until the browser closes;
+- the caption size it last read from YouTube's caption options, or YouTube's Reset with the time YouTube saved it,
+  so that it sends the player a size only where you changed it on YouTube since: one for each of YouTube's sites
+  (www.youtube.com, m.youtube.com) in the browser profile and, in Firefox, in each container; a private window's
+  only until the browser closes;
 - while the browser asks for a site's access after you turned on **Picture processing**, that site and
   the tab: until the browser's yes, until the menu hears its no, or until you open the menu again,
   and never after the browser closes;
