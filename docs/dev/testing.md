@@ -715,7 +715,8 @@ from that build. Setting only one stops either check and names the missing varia
 unset for the checkout extension and player. Each command reports its inputs in a `Browser check inputs`
 line. A release result gives the zip name and the frozen player's source commit. Both checks use
 fresh, muted headless Chrome and Edge profiles. Each result names the browser (`-v`) or the reason
-it skipped (`-rs`). The foreground watcher should report zero changes.
+it skipped (`-rs`; `-rA`, in the online check's command, also prints what each of its follow cases saw). The
+foreground watcher should report zero changes.
 
 ```powershell
 $python = (Resolve-Path .venv\Scripts\python.exe).Path
@@ -727,7 +728,7 @@ $env:LUXACRIS_INTEGRATION = '1'
 # Signed-out YouTube playback on a hidden desktop
 $env:LUXACRIS_ONLINE = '1'
 $env:LUXACRIS_HIDDEN_DESKTOP_TESTS = '1'
-& $python scripts/fgwatch.py -- $python scripts/locked_run.py --class gate --limit 600 browser-player -- $python -m pytest -v -rs tests/test_extension_youtube.py
+& $python scripts/fgwatch.py -- $python scripts/locked_run.py --class gate --limit 14400 browser-player -- $python -m pytest -v -rA tests/test_extension_youtube.py
 ```
 
 The local checks read the installed version, measure Saturation on a synthetic video, check
@@ -741,7 +742,18 @@ yt-dlp and Deno caches, and temporary files belong to the run. Closing the check
 The next run cleans up interrupted sessions. The installed browser and player keep their own
 connection and settings throughout. The check opens the detached player at the muted page's playback position,
 seeks with a page shortcut, verifies that the page stays paused while the player advances, and
-switches back at the player's position. The checkout copy uses its virtual environment and mpv build.
+switches back at the player's position. Its `follow` cases (`autoplay`, `list` and `autoplay-off`, each In the
+page and in a detached window, each a result of its own) hand off a short public video and let the player reach the
+end: the video YouTube's Autoplay picks plays in the player after YouTube's countdown, once the ads YouTube plays
+first have played in the page; a two-video list's next entry plays in the player; with YouTube's Autoplay off,
+YouTube's end screen and the player stay at the end. Each case checks that order, that the page shows no line but
+the hand-off's and, once an ad showed, the ad's, and that nothing clicks YouTube's player. Signed out in a headless
+browser, YouTube's own player stopped a long video (2026-12-09) with its error ("Something went wrong") 38 to 48 s
+after it started and about 20 s after a seek, with or without the extension, so the first video is short and ends
+first; a case skips, saying so, where YouTube's player shows its error on that video before its end, or where
+YouTube's ads play for more than seven minutes. In the page the check sees the playback, not the picture over the
+page (a headless browser has no window). It cannot show a signed-in page or a viewer's own YouTube settings. Each
+child of the check holds its own time limit (`TIMEOUT`); the command's is their sum. The checkout copy uses its virtual environment and mpv build.
 The bundle copy uses its packaged native host, launcher, frozen core and mpv. The check compares the
 bundle's source commit and frozen-core fingerprint with the checkout before starting a bundle. Older cores cannot redirect settings.
 Run the online check with yt-dlp available to the checkout, and Deno where the video needs it.

@@ -12,6 +12,7 @@ from hidden_desktop import off_the_input_desktop
 VIDEO = 'aqz-KE-bpKQ'
 TOGGLE = '.luxacris-toggle'
 CHECKED = "document.querySelector('.luxacris-toggle')?.getAttribute('aria-checked')"
+TIMEOUT = 400    # the run's own limit (test_extension_youtube)
 REJECT = """(() => {
   const box = document.querySelector('ytd-consent-bump-v2-lightbox');
   if (!box && location.hostname !== 'consent.youtube.com') return false;

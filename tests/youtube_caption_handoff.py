@@ -29,6 +29,7 @@ from youtube_handoff import CHECKED, TOGGLE, switch_ready
 
 VIDEO = 'aqz-KE-bpKQ'
 OTHER = '0e3GPea1Tyg'
+TIMEOUT = 400    # the run's own limit (test_extension_youtube)
 NOTE = "document.querySelector('.luxacris-note')?.textContent || ''"
 KEPT = "localStorage.getItem('yt-player-caption-display-settings')"
 # YouTube's settings menu opened on Subtitles/CC, Options, then `option` (Font size, Font colour; Reset acts at

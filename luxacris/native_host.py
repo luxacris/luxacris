@@ -128,7 +128,10 @@ def browser_process(kind="chromium"):
     return None
 
 
-BUSY = {"ok": False, "error": "The desktop player is busy and did not respond. Try again in a moment."}
+# A player that took the request and did not answer in time: it is there (`busy`), so a status keeps the session
+# (shared.js, sessionEnds) and the page asks again.
+BUSY = {"ok": False, "busy": True,
+        "error": "The desktop player is busy and did not respond. Try again in a moment."}
 
 
 def player_command():

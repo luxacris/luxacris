@@ -73,6 +73,18 @@ globalThis.LuxAcris = {
   // frames carry no colour information at all ('colours-unknown', processing/logic.js) in any browser.
   get processing() { return this.capabilities.processing; },
   PROCESSING_OFF: 'Picture processing needs Edge or Chrome: Firefox does not say whether a video is HDR.',
+  // Whether a reply to a status ends the playback's session (the worker's ownership, the page's switch): an error
+  // the player gave, or no answer from it (closed, refused, the connection lost, the extension gone). A busy one, the
+  // player there and its answer late (the host's `busy`), keeps it: the next status asks again.
+  sessionEnds(reply) { return !reply?.busy && (!reply?.ok || !!reply.error); },
+  // The page's line where what YouTube does after a video's end does not follow at once, by the reason the YouTube
+  // player's window is told with it (content.js, followNote; the player's copy: browser_bridge.FOLLOW_NOTES).
+  FOLLOW_NOTES: {
+    ad: 'YouTube is playing an ad in the browser.',
+    unavailable: 'YouTube cannot play the video in the browser.',
+    blocked: 'Open the YouTube tab or turn off the switch to continue.',
+    prompt: 'YouTube is waiting for you in the browser.',
+  },
   // A site we never process: YouTube plays in the desktop player instead.
   excluded(url) {
     try {

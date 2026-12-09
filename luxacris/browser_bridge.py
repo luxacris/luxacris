@@ -27,9 +27,10 @@ END_NOTES = {
     'live': 'The live stream has stopped.',
     'unknown': 'The player could not confirm the end of this video.',
 }
+# The page's lines (edge-extension/shared.js, FOLLOW_NOTES), shown in the detached window too.
 FOLLOW_NOTES = {
     'ad': 'YouTube is playing an ad in the browser.',
-    'unavailable': 'The video is unavailable in the browser.',
+    'unavailable': 'YouTube cannot play the video in the browser.',
     'blocked': 'Open the YouTube tab or turn off the switch to continue.',
     'prompt': 'YouTube is waiting for you in the browser.',
 }

@@ -706,6 +706,20 @@ def test_follow_never_launches_another_player(monkeypatch, reply):
                                  'url': 'https://youtu.be/aqz-KE-bpKQ'}) == browser_bridge.CLOSED
 
 
+def test_a_player_that_answers_late_is_busy_not_closed(monkeypatch):
+    """A running player that took the request and did not answer in time: the host says busy, which keeps the
+    page's session (shared.js, sessionEnds), never closed, and starts no other player."""
+    from luxacris import browser_bridge, native_host
+
+    def request(_message):
+        raise browser_bridge.NoResponse('slow')
+
+    monkeypatch.setattr(browser_bridge, 'request', request)
+    monkeypatch.setattr(native_host, 'start_player', lambda *_: pytest.fail('A late answer launched a player'))
+    assert native_host.dispatch({'action': 'status'}) == {
+        'ok': False, 'busy': True, 'error': 'The desktop player is busy and did not respond. Try again in a moment.'}
+
+
 def test_a_starting_players_confirmation_asks_in_the_opens_form(monkeypatch):
     """While a player the host started answers the open slowly, the host confirms it with a status
     in the open's form: an open that names the page its menu shows gets this extension's reply."""
@@ -768,13 +782,26 @@ def test_the_players_report_that_it_cannot_play_is_said_alike_by_its_status_and_
     assert ask({**opening, 'follow': 'a' * 32}) == {'ok': False, 'error': 'This playback is no longer connected.'}
 
 
-def test_detached_window_says_why_youtube_is_waiting_only_for_its_video(bridge, monkeypatch):
+def test_the_detached_window_has_the_pages_lines_at_an_end():
+    """The page's lines where what YouTube does after a video's end does not follow at once (shared.js,
+    FOLLOW_NOTES) are the detached window's, word for word."""
+    import re
+    from luxacris import browser_bridge
+    shared = (Path(__file__).parents[1] / 'edge-extension' / 'shared.js').read_text(encoding='utf-8')
+    block = re.search(r'^  FOLLOW_NOTES: \{\n(.*?)^  \},', shared, re.M | re.S).group(1)
+    assert dict(re.findall(r"^    (\w+): '([^']*)',$", block, re.M)) == browser_bridge.FOLLOW_NOTES
+
+
+@pytest.mark.parametrize(('value', 'said'), [('ad', 'YouTube is playing an ad in the browser.'),
+                                             ('unavailable', 'YouTube cannot play the video in the browser.')])
+def test_detached_window_says_why_the_next_video_waits_or_does_not_follow_only_for_its_video(bridge, monkeypatch,
+                                                                                            value, said):
     bridge.page_video = 'aqz-KE-bpKQ'
     seen = []
     monkeypatch.setattr(bridge.window, 'show_text', lambda text, ms: seen.append(text))
-    request = {'action': 'followNote', 'video': bridge.page_video, 'value': 'ad'}
+    request = {'action': 'followNote', 'video': bridge.page_video, 'value': value}
     bridge.handle(request)
-    assert seen == ['YouTube is playing an ad in the browser.']
+    assert seen == [said]
     with pytest.raises(ValueError):
         bridge.handle({**request, 'video': 'Ab3_dE5-gH7'})
     with pytest.raises(ValueError):

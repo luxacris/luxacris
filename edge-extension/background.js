@@ -257,7 +257,7 @@ async function handle(message, sender) {
       ? {size:caption.size} : caption.size==='reset' ? {size:'reset',written:caption.written} : null;
     const last=(await captions.get(readKey))[readKey];
     const changed=read && (read.size!==last?.size || read.written!==last?.written);
-    const response = await requestSignin(sender.tab,{action: "open", watchPlay:true, url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',
+    let response = await requestSignin(sender.tab,{action: "open", watchPlay:true, url: message.url, position: message.position, speed: message.speed, paused: message.paused,mode:preferredMode,language:message.language || 'en',
       history:sender.tab.incognito===false ? (message.pageStart ? 'page' : 'auto') : 'off',
       // No page of the player's menu shown yet: the player gives this extension its pages one at a time.
       page:null,
@@ -266,6 +266,12 @@ async function handle(message, sender) {
       // The audio track the page's player played, with the page's own video.
       ...(message.follow ? {follow:message.follow} : {}), ...(message.audio ? {audio:message.audio} : {}),
       ...(changed ? {captionSize:read.size==='reset' ? 0 : read.size,captionWritten:caption.written} : {}), ...sound},wanted);
+    // An answer that came late (the player there: LuxAcris.sessionEnds) may hide an open the player took: its status
+    // says, as the open's reply would have (the video asked, with its playback's id).
+    if(!response.ok && !LuxAcris.sessionEnds(response)) {
+      const state=await native({action:'status',page:null});
+      if(state.ok && !state.error && state.video===video && state.playId) response=state;
+    }
     if (response.ok) {
       await (read ? captions.set({[readKey]:read}) : captions.remove(readKey));
       await chrome.storage.session.set({ownerTab: tabId,ownerVideo:video,playId:response.playId || null});
@@ -326,7 +332,10 @@ async function handle(message, sender) {
     const state = await native(request);
     if(state.ok && state.error && state.video===(ownerVideo || LuxAcris.videoId(pageUrl(sender))))
       await native({action:'release',video:state.video});
-    if (!state.ok || state.error) {await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);closeNative();return state;}
+    if (!state.ok || state.error) {
+      if(LuxAcris.sessionEnds(state)) {await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);closeNative();}
+      return state;
+    }
     const key=signInKey(sender.tab);
     return signinView(mediaView(state,sender.tab),key && !!(await chrome.storage.local.get(key))[key],sender.tab);
   }

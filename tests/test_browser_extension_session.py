@@ -222,8 +222,8 @@ def test_hidden_player_receives_only_its_session_settings(tmp_path, monkeypatch,
         return 0, ''
     monkeypatch.setattr(yt.hidden_desktop, 'run', launch)
     with nullcontext() if player_writes else pytest.raises(AssertionError, match='Player did not write BrowserPlayer.ini'):
-        yt.test_youtube_hands_playback_to_player_and_back(yt.youtube_handoff, 'chrome', tmp_path, tmp_path / 'extension',
-                                                          (None, bundle))
+        yt.test_youtube_plays_in_the_desktop_player(yt.youtube_handoff, (), 'chrome', tmp_path, tmp_path / 'extension',
+                                                    (None, bundle))
     assert copied == [(tmp_path / 'app', 'chrome', bundle)]
 
 
