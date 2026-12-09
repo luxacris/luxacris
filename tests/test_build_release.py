@@ -301,7 +301,7 @@ def test_the_signature_check_starts_a_copy_of_firefox_that_cannot_update_never_t
     import asyncio
     started, asked, copy = [], [], [tmp_path / 'firefox.exe']
     monkeypatch.setattr(br.shutil, 'which', lambda name: str(tmp_path / 'path' / 'firefox.exe'))
-    monkeypatch.setattr(br.firefox_copy, 'own', lambda root, installed: asked.append(root) or copy[0])
+    monkeypatch.setattr(br.firefox_copy, 'own', lambda root: asked.append(root) or copy[0])
 
     async def start(program, *args, **kwargs):
         started.append(program)

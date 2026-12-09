@@ -346,8 +346,14 @@ async function handle(message, sender) {
       if(LuxAcris.sessionEnds(state)) {await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);closeNative();}
       return state;
     }
+    // Why In the page cannot run, as the host says it now: a player updated meanwhile gives way; the page's own reason
+    // (Firefox hides its place) stays until a switch-on asks the page again.
+    const off=inPageOff?.value===LuxAcris.IN_PAGE_HIDDEN.value ? inPageOff : LuxAcris.inPageOff(state,false);
+    if(off?.value!==inPageOff?.value)
+      await (off ? chrome.storage.session.set({inPageOff:off}) : chrome.storage.session.remove('inPageOff'));
     const key=signInKey(sender.tab);
-    return signinView(mediaView(state,sender.tab),key && !!(await chrome.storage.local.get(key))[key],sender.tab);
+    return {...await signinView(mediaView(state,sender.tab),key && !!(await chrome.storage.local.get(key))[key],sender.tab),
+      inPageOff:off};
   }
   if (message.type === "signin") {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};

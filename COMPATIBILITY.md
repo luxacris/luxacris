@@ -77,12 +77,16 @@ Differences from Edge and Chrome:
   hides until the page reports its new place. With Firefox's fingerprinting protection on
   (`privacy.resistFingerprinting`) the page cannot say where it is: the switch plays the video in a
   **Detached window** at once and the page says why, and the gear and the popup show In the page
-  greyed with the reason.
+  greyed with the reason. A page first opened in Firefox's full screen cannot tell that the
+  protection is on; there the picture finds no place over the page, and after 3 seconds the video
+  moves to the detached window and the page says so.
 - **Firefox draws some of its own interface inside its window, over the page.** The picture hides
-  while the address bar has the focus, so its suggestions show. The link address Firefox shows at the
-  bottom while a link is pointed at, and its notice that a page is in full screen (for its first few
-  seconds; Esc leaves full screen as usual), sit under the picture where it covers them. Firefox's
-  menus open in windows of their own above its window, which the picture stays below.
+  while Firefox's own interface has the focus, such as the address bar (whose suggestions Firefox
+  draws over the page), the find bar or the sidebar; click the page to bring it back. The link
+  address Firefox shows at the bottom while a link is pointed at, and its notice that a page is in
+  full screen (for its first few seconds; Esc leaves full screen as usual), sit under the picture
+  where it covers them. Firefox's menus open in windows of their own above its window, which the
+  picture stays below.
 - **Firefox's forks** (LibreWolf, Waterfox, Floorp, Zen and others): the player follows the window of
   Firefox itself only. Where the add-on runs in a fork, videos play in a **Detached window** and the
   page says why; so do Chromium's forks (Brave, Vivaldi and others) with the extension.
@@ -99,12 +103,13 @@ throw-away profile on a hidden desktop, at one display scaling):
 
 - the popup offered In the page as the default, and Detached window;
 - a real player's picture sat over a test page's player, as Firefox's own picture of the page showed
-  it: it followed the window dragged in steps (the page saying nothing), kept to the window past a
-  report the page read before a move (the page read its place again), hid while the window was
+  it: it followed the window moved in steps by the test (the page saying nothing), kept to the window
+  past a report the page read before a move (the page read its place again), hid while the window was
   resized until the page reported its new place, and followed the page as it scrolled and zoomed
   (150 %), the player's full screen and back; it hid while another tab was in front;
-- with Firefox's fingerprinting protection on, a page said it could not give its place, windowed,
-  in the player's full screen and in Firefox's own full screen (F11); without it, a page gave it;
+- with Firefox's fingerprinting protection on, a page first read windowed said it could not give its
+  place, then also in the player's full screen and in Firefox's own full screen (F11); a page first
+  read in full screen could not tell; without the protection, a page gave its place;
 - a fork's stand-in (the tests' Firefox under another program name) reached the native host, which
   said In the page cannot run there; Firefox itself was told it can;
 - the reason a native connection closed came on the port;

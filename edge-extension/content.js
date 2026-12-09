@@ -159,7 +159,7 @@
 
 function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,mediaSound) {
   document.documentElement.dataset.luxacrisInstalled = 'true';
-  let active=false, busy=false, switching=false, lastVideo=null, playbackVisit=null, lastNotice, settingsShown, state=null, lastPoll=0;
+  let active=false, busy=false, switching=false, lastVideo=null, playbackVisit=null, lastNotice, lastUnplaced, settingsShown, state=null, lastPoll=0;
   let restored=false, suppress=false, navigating=false, lastSeen=LuxAcris.videoId(location.href);
   let pendingReturn=null;
   // The page's own player may not come back after a long hold: its video never loads, or it stalls
@@ -763,6 +763,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       state = response;
       if(response.audible) mediaSound.remember(response.video,sounding);
       lastNotice = response.notice?.id;   // a restart before this connection is old news
+      lastUnplaced = response.unplaced?.id;
       inPageOff = response.inPageOff || null;
       syncOverlay();
       if(inPageOff) render(inPageOff.tip);        // the video plays in a detached window: why
@@ -801,6 +802,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       return;
     }
     state = response;
+    inPageOff = response.inPageOff || null;
     ui.received(response);
     // A replacement native port has its own watcher. Reassert the page's claim if it expired.
     if('mediaButtons' in state && JSON.stringify([state.playId,state.mediaButtons])!==lastTransport) lastTransport='';
@@ -808,6 +810,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     // The player restarted its renderer (a display-driver reset or an mpv crash): say so once.
     const notice = state.notice && state.notice.id !== lastNotice ? state.notice.text : undefined;
     if (state.notice) lastNotice = state.notice.id;
+    // The picture found no place over the page and the video plays on in the player's own window: say why once.
+    const unplaced = state.unplaced && state.unplaced.id !== lastUnplaced ? state.unplaced.text : undefined;
+    if (state.unplaced) lastUnplaced = state.unplaced.id;
     if (!state.loading && state.video && state.video !== lastVideo) {
       active = false;
       release();
@@ -821,7 +826,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const settings = state.settingsWarning !== settingsShown ? state.settingsWarning : undefined;
     if (document.visibilityState !== 'hidden' && document.querySelector('#movie_player'))
       settingsShown = state.settingsWarning;
-    render([notice, settings].filter(Boolean).join(' ') || undefined);
+    render([notice, unplaced, settings].filter(Boolean).join(' ') || undefined);
   }
   async function control(type, value, shows) {
     const request=type, mediaKey=type==='mediaPause' || type==='mediaSeek';
@@ -939,7 +944,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   window.addEventListener('focus',async()=>{
     if(active || busy || suspended) return;
     const response=await send({type:'session'});
-    if(!active && response?.mode) {preferredMode=response.mode;inPageOff=response.inPageOff || null;render();}
+    if(!active && response?.mode && response.mode!==preferredMode) {preferredMode=response.mode;render();}
   });
   document.addEventListener("play",hold,true);
   document.addEventListener("seeked",hold,true);

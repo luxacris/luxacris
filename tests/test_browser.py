@@ -326,6 +326,15 @@ def test_deband_again_is_neither_listed_nor_taken(bridge):
             bridge.handle({'action': 'picture', 'video': 'aqz-KE-bpKQ', 'value': bad})
 
 
+def test_the_status_says_once_why_the_video_plays_in_the_own_window(bridge):
+    """Where the picture found no place over the page and plays on in the player's own window, the status carries
+    the reason with a count, which the page shows once."""
+    from luxacris import attached_overlay
+    assert bridge.state()['unplaced'] is None
+    bridge.overlay.unplaced = (3, attached_overlay.UNPLACED)
+    assert bridge.state()['unplaced'] == {'id': 3, 'text': attached_overlay.UNPLACED}
+
+
 def test_overlay_heartbeat_gets_a_compact_reply(bridge):
     reply = bridge.handle({'action': 'overlay', 'video': 'aqz-KE-bpKQ', 'value': {'visible': False}})
     assert reply['ok'] and reply['mode'] == 'detached' and reply['video'] == 'aqz-KE-bpKQ'

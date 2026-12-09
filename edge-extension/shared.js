@@ -69,12 +69,13 @@ globalThis.LuxAcris = {
   IN_PAGE_HIDDEN: {value: 'Hidden by Firefox', tip: "Firefox's fingerprinting protection (privacy.resistFingerprinting) " +
     'hides where the page is on the screen, so videos play in a detached window.'},
   // Why In the page cannot run, or null: from the native host's status (`inPage`, whether the player follows the window
-  // of the browser that started the host; a host from before says nothing, and Firefox's In the page needs a newer one)
-  // and from the page (Firefox hides its place: overlay.js, hidesPlace).
+  // of the browser that started the host; a host from before says nothing, and Firefox's In the page needs a newer one:
+  // only a reply the host gave says that, which carries the request's id, not a request it never answered) and from
+  // the page (Firefox hides its place: overlay.js, hidesPlace).
   inPageOff(status, placeHidden) {
     if (status?.inPage === false) return this.IN_PAGE_BROWSER;
     if (this.browser !== 'firefox') return null;
-    if (typeof status?.inPage !== 'boolean') return this.IN_PAGE_PLAYER;
+    if (status && 'requestId' in status && typeof status.inPage !== 'boolean') return this.IN_PAGE_PLAYER;
     return placeHidden ? this.IN_PAGE_HIDDEN : null;
   },
 

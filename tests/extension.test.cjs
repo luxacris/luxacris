@@ -142,7 +142,7 @@ function background(options={}) {
   const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto')});
   runBackground(context, options.firefox);
   return {storage,local,tabRemoved,tabUpdated,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
-    push:msg=>nativeListener(msg),runtime:chrome.runtime,silence:()=>silent=true,closePort:p=>disconnectListener(p),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response=typeof r==='function' ? msg=>({protocol:7,inPage:true,...r(msg)}) : {protocol:7,inPage:true,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
+    push:msg=>nativeListener(msg),runtime:chrome.runtime,silence:(s=true)=>silent=s,closePort:p=>disconnectListener(p),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response=typeof r==='function' ? msg=>({protocol:7,inPage:true,...r(msg)}) : {protocol:7,inPage:true,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
     send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve))};
 }
 
@@ -7347,6 +7347,49 @@ for (const [name, [options, host, placeHidden, value]] of Object.entries(IN_PAGE
     assert.equal(b.storage.inPageOff, undefined);
   });
 
+test('only a reply the host gave says the player is from before: a status that went unanswered says nothing', async () => {
+  const b = background({firefox: true});
+  b.silence();
+  const reply = b.send({type: 'connect', url: URL_A, position: 3, speed: 1, paused: false});
+  for (let i = 0; i < 10; i++) await settle();
+  assert.equal(b.messages.at(-1).action, 'status');
+  b.silence(false);
+  b.closePort({error: {message: 'No such native application com.luxacris.player'}});
+  const connected = await reply;
+  assert.equal(connected.ok, true);
+  assert.equal(connected.inPageOff, null);
+  assert.equal(b.messages.filter(m => m.action === 'open').at(-1).mode, 'attached');
+  assert.equal(b.storage.inPageOff, undefined);
+});
+
+test('a reason held for the session gives way to what the host says now, but not the page\'s own', async () => {
+  for (const [first, placeHidden, now, held] of [[{inPage: undefined}, false, {inPage: true}, null],
+    [{inPage: false}, false, {inPage: true}, null], [{}, true, {inPage: true}, 'Hidden by Firefox'],
+    [{inPage: undefined}, false, {inPage: undefined}, 'Update the player']]) {
+    const b = background({firefox: true});
+    b.setResponse({ok: true, loaded: true, video: 'aqz-KE-bpKQ', ...first});
+    assert.notEqual((await b.send({type: 'connect', url: URL_A, placeHidden})).inPageOff, null);
+    b.setResponse({ok: true, loaded: true, video: 'aqz-KE-bpKQ', ...now});
+    const status = await b.send({type: 'status'});
+    assert.equal(status.inPageOff?.value ?? null, held, JSON.stringify([first, placeHidden, now]));
+    assert.equal(b.storage.inPageOff?.value ?? null, held);
+    assert.equal((await b.send({type: 'session'})).mode, held ? 'detached' : 'attached');
+  }
+});
+
+test('where In the page cannot run, an open answered late is read from the next status, as any', async () => {
+  const b = background({firefox: true});
+  let opened = false;
+  b.setResponse(msg => msg.action === 'open' ? (opened = true, {ok: false, busy: true, error: 'busy', inPage: false})
+    : opened ? {ok: true, loaded: true, video: 'aqz-KE-bpKQ', playId: 'p'.repeat(32), inPage: false}
+    : {ok: true, loaded: false, inPage: false});
+  const reply = await b.send({type: 'connect', url: URL_A, position: 3, speed: 1, paused: false});
+  assert.equal(reply.ok, true);
+  assert.equal(reply.inPageOff.value, 'Not in this browser');
+  assert.equal(b.messages.find(m => m.action === 'open').mode, 'detached');
+  assert.equal(b.storage.ownerVideo, 'aqz-KE-bpKQ');
+});
+
 test('Chromium asks In the page of a host from before (it plays there) and pays no mind to a page place', async () => {
   const b = background();
   b.setResponse({ok: true, loaded: true, video: 'aqz-KE-bpKQ', inPage: undefined});
@@ -7466,6 +7509,47 @@ test('Firefox: a page whose place Firefox hides says so with its switch-on, also
   }
   const tracker = (() => { const p = page(); const t = p.w.LuxAcrisOverlay(); p.dom.window.close(); return t; })();
   assert.equal(tracker.hidesPlace(), false, 'Chromium: no such place to hide');
+});
+
+test('a page restored into a running session shows the reason the worker holds, in the gear', async () => {
+  const off = {value: 'Update the player', tip: 'In the page in Firefox needs a newer desktop player: update it. Until then, videos play in a detached window.'};
+  const p = page(URL_A, {firefox: true, before: w => {
+    const send = w.chrome.runtime.sendMessage;
+    w.chrome.runtime.sendMessage = async msg => msg.type === 'session'
+      ? {ok: true, active: true, mode: 'detached', inPageOff: off} : send(msg);
+  }});
+  try {
+    for (let i = 0; i < 10; i++) await settle();
+    p.w.document.querySelector('.ytp-settings-button').click();
+    const rows = () => [...p.w.document.querySelectorAll('.luxacris-menu button')];
+    rows().find(b => b.textContent.includes('Playback location')).click();
+    const inPage = rows().find(b => b.textContent.includes('In the page'));
+    assert.equal(inPage.disabled, true);
+    assert.equal(inPage.title, off.tip);
+  } finally { p.dom.window.close(); }
+});
+
+test('the page says once why the video plays on in the player\'s own window, and its status keeps the gear', async () => {
+  const p = page(URL_A, {firefox: true});await settle();
+  try {
+    const text = 'The video could not be placed over this page, so it plays in a detached window.';
+    p.el('connect').click();await settle();
+    p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,
+      speed:1.5,mode:'detached',unplaced:{id:1,text},inPageOff:{value:'Hidden by Firefox',tip:'hidden'}});
+    await p.tick();await settle();
+    assert.equal(p.el('note').textContent.includes(text), true);
+    const now = p.w.Date.now.bind(p.w.Date);
+    p.w.Date.now = () => now() + 5000;               // the next status, a second later
+    p.w.document.querySelector('.ytp-settings-button').click();
+    const rows = () => [...p.w.document.querySelectorAll('.luxacris-menu button')];
+    rows().find(b => b.textContent.includes('Playback location')).click();
+    assert.equal(rows().find(b => b.textContent.includes('In the page')).disabled, true);
+    p.w.document.querySelector('.ytp-settings-button').click();
+    p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:43,duration:100,paused:false,
+      speed:1.5,mode:'detached',unplaced:{id:1,text},inPageOff:null,notice:{id:9,text:'Restarted.'}});
+    await p.tick();await settle();
+    assert.equal(p.el('note').textContent.includes(text), false, 'once');
+  } finally { p.dom.window.close(); }
 });
 
 test('where In the page cannot run, the page says why and the gear greys it with the reason', async () => {

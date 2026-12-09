@@ -499,6 +499,10 @@ class BrowserBridge(QObject):
                 # shows a new id once. Additive; older extensions ignore it.
                 "notice": ({"id": w.renderer_notice[0], "text": w.renderer_notice[1]}
                            if w.renderer_notice else None),
+                # The picture found no place over the page and the video plays on in the player's own window
+                # (AttachedOverlay.unplace): the page shows a new id once, as the notice above.
+                "unplaced": ({"id": self.overlay.unplaced[0], "text": self.overlay.unplaced[1]}
+                             if self.overlay.unplaced else None),
                 # Settings that are not being saved: the window's Warning ('' while they are), which the
                 # page's note shows. Additive, as above: an older extension's page ignores it.
                 "settingsWarning": w.settings_unsaved}

@@ -35,7 +35,7 @@ SOURCE = ROOT / 'edge-extension'
 ADDON = app_ids.FIREFOX_ADDON_ID
 ORIGIN = 'chrome-extension://hngamgidfblpfhbdfbmfajahnjcmamhf/'
 HIDDEN_DESKTOP = os.environ.get('LUXACRIS_HIDDEN_DESKTOP_TESTS') == '1'
-FIREFOX = hb.executable('firefox')
+FIREFOX = hb.firefox_copy.installed()       # the tests' copy is made from it when a test starts a Firefox
 COLOURS_UNKNOWN = 'Off · the browser does not say whether this video is HDR'
 
 
@@ -267,18 +267,54 @@ def test_the_host_says_in_its_status_whether_the_player_follows_this_browser_s_w
     browser: where the browser that started the host is one whose window the player follows (Edge, Chrome, Firefox),
     not a fork's. Other replies say nothing of it."""
     from luxacris import browser_bridge
-    found = {'firefox': 4321, 'chromium': None}
-    monkeypatch.setattr(native_host, 'browser_process', lambda kind='chromium': found[kind])
+    sent = []
     for player in ({'ok': True, 'protocol': 7}, None):
         def request(message, **_):
+            sent.append(message)
             if player is None:
                 raise ConnectionError('no player')
             return dict(player)
         monkeypatch.setattr(browser_bridge, 'request', request)
-        assert native_host.dispatch({'action': 'status'}, 'firefox')['inPage'] is True
-        assert native_host.dispatch({'action': 'status'}, 'chromium')['inPage'] is False
+        assert native_host.dispatch({'action': 'status'}, 'firefox', 4321)['inPage'] is True
+        assert native_host.dispatch({'action': 'status'}, 'chromium', None)['inPage'] is False
         assert 'inPage' not in native_host.dispatch({'action': 'mode', 'video': 'aqz-KE-bpKQ', 'value': 'detached'},
-                                                    'firefox')
+                                                    'firefox', 4321)
+    # the browser process goes with an open, for the player to follow its exit
+    monkeypatch.setattr(native_host, 'start_player', lambda *_: pytest.fail('a player was started'))
+    sent.clear()
+    native_host.dispatch({'action': 'open', 'url': 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', 'follow': 'a' * 32},
+                         'firefox', 4321)
+    assert sent[0]['browser'] == 4321
+
+
+# The host, in a child, with the player answering everything and the browser process counted.
+ONCE = '''import sys
+sys.path.insert(0, sys.argv[1])
+from luxacris import browser_bridge, native_host
+calls = []
+native_host.browser_process = lambda kind='chromium': calls.append(kind) or 4321
+browser_bridge.request = lambda message, **_: {'ok': True}
+sys.argv = ['host', native_host.app_ids.FIREFOX_ADDON_ID]
+native_host.main()
+print(calls, file=sys.stderr)
+'''
+
+
+def test_the_host_finds_the_browser_that_started_it_once_for_all_its_requests():
+    """The browser that started the host does not change while it runs: the host looks for it once, not at every
+    status the page asks for each second."""
+    import struct
+    framed = b''.join(struct.pack('<I', len(body)) + body for body in
+                      (json.dumps({'action': 'status', 'requestId': n}).encode() for n in (1, 2, 3)))
+    done = subprocess.run([sys.executable, '-c', ONCE, str(ROOT)], input=framed, capture_output=True, timeout=60,
+                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    replies, out = [], done.stdout
+    while out:
+        size = struct.unpack('<I', out[:4])[0]
+        replies.append(json.loads(out[4:4 + size]))
+        out = out[4 + size:]
+    assert [(r['requestId'], r['inPage']) for r in replies] == [(1, True), (2, True), (3, True)], done.stderr
+    assert done.stderr.decode().strip().splitlines()[-1] == "['firefox']"
 
 
 def test_the_firefox_registration_allows_the_add_on_by_its_id():

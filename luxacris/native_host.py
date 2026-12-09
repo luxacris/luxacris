@@ -163,16 +163,20 @@ def start_player(command, browser="chromium"):
     return subprocess.Popen(command, creationflags=flags, **options)
 
 
-def dispatch(raw, browser="chromium"):
+def dispatch(raw, browser="chromium", owner=None):
+    """A request of the extension answered: `browser` the kind that started this host (caller), `owner` its process
+    (browser_process, worked out once for the host's life: main), None where it is no browser the host knows."""
     message = validate(raw)
     if message['action'] == 'watch':
         raise ValueError('Unsupported browser action.')
+    if message["action"] == "open" and owner:
+        message["browser"] = owner
     answer = relay(message, browser)
     if message['action'] == 'status':
         # What the player can do in this browser: lay its picture in the page where the browser that started this host
         # is one whose window it follows (attached_overlay.BROWSERS); the extension plays in a detached window where
         # not, saying why (shared.js, inPageOff).
-        answer = {**answer, 'inPage': browser_process(browser) is not None}
+        answer = {**answer, 'inPage': owner is not None}
     return answer
 
 
@@ -180,10 +184,6 @@ def relay(message, browser):
     """A checked request to the player, which an open starts where none runs."""
     from .browser_bridge import CLOSED, REFUSED, NoResponse, request
     from .local_pipes import PipeRefused
-    if message["action"] == "open":
-        pid = browser_process(browser)
-        if pid:
-            message["browser"] = pid
     try:
         answer = request(message)
     except PipeRefused:
@@ -229,6 +229,7 @@ def main():
     browser = caller(sys.argv)
     if browser is None:
         return 1
+    owner = browser_process(browser)      # the same for every request: the host's ancestors do not change
     if os.name == "nt":
         import msvcrt
         msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
@@ -264,7 +265,7 @@ def main():
         except (ValueError, UnicodeError):
             return 1
         try:
-            response = dispatch(raw, browser)
+            response = dispatch(raw, browser, owner)
         except (ValueError, TypeError, OSError) as exc:
             response = {"ok": False, "error": str(exc)}
         response["requestId"] = raw.get("requestId") if isinstance(raw, dict) else None

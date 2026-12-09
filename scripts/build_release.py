@@ -461,10 +461,8 @@ def verify_firefox_signature(path, version, program=None):
 async def firefox_signature_result(expression, program=None):
     """Run the signature query in a fresh headless Firefox profile through its loopback WebDriver endpoint."""
     from websockets.asyncio.client import connect
-    installed = [Path(os.environ[key]) / 'Mozilla Firefox/firefox.exe'
-                 for key in ('ProgramFiles', 'ProgramFiles(x86)') if key in os.environ]
     # never the installed Firefox itself: it would apply an update it has staged and start again on the desktop
-    exe = program or firefox_copy.own(ROOT, next((p for p in installed if p.is_file()), None))
+    exe = program or firefox_copy.own(ROOT)
     if not exe:
         raise FileNotFoundError('Desktop Firefox is needed to verify the signed XPI: install it (the check starts a '
                                 'copy of it that cannot update itself, made in .tools/firefox).')

@@ -33,6 +33,10 @@ def trace_path():
 # frame), its place is logged once a second at most.
 SHOWN_EVERY_S = 1.0
 
+# What the page is told where the picture found no place over it for 3 s and plays on in the player's own window
+# (AttachedOverlay.unplace).
+UNPLACED = 'The video could not be placed over this page, so it plays in a detached window.'
+
 # The browsers whose window the picture follows: the class of their top-level window, and the programs that own such
 # a window. The native host tells the page where the browser that started it is none of these (native_host.dispatch).
 CHROMIUM = ('msedge.exe', 'chrome.exe')
@@ -87,10 +91,13 @@ class WindowsSurface:
         self.placements = {}
         self.regions = {}
         self.browsers = {}
-        # Firefox (page_viewport): the page's last report and the window's client area when it came, the page's place
-        # relative to the window (with the window and the client area's size it was taken at), and a report not
-        # taken because the window had moved or changed size (the page reads its place again: AttachedOverlay.read_again).
+        # Firefox (page_viewport): the page's last report; the window's client area as last seen; the moves and size
+        # changes of the window seen (each of Windows' location events of the bound window, each change a refresh
+        # sees) and their count when the report before was handled; the page's place relative to the window (with
+        # the window and the client area's size it was taken at); and a report not taken because the window moved
+        # meanwhile (the page reads its place again: AttachedOverlay.read_again).
         self.page_report = self.page_window = None
+        self.page_moves = self.page_mark = 0
         self.page_offset = None
         self.stale = None
         self.binding = None
@@ -202,6 +209,8 @@ class WindowsSurface:
         # Menus report their own popup HWND; everything else must be the bound
         # top-level window itself (OBJID_WINDOW), not carets or child renderers.
         menu = 0x0004 <= event <= 0x0007
+        if event == 0x800B and self.binding and hwnd == self.binding[0] and object_id == 0:
+            self.page_moves += 1          # also a move undone before the next refresh sees the window
         if self.changed and self.binding and (menu or (hwnd == self.binding[0] and object_id == 0)):
             self.changed(event)
 
@@ -246,21 +255,25 @@ class WindowsSurface:
         (hwnd, None) where it does not (or the page gives none), None while no place has been taken for the window as
         it is (a passing state, as a moment without focus).
 
-        A report's place on the screen (page_place) is taken only where the window's client area has not moved or
-        changed size since the report before it: a report read before a move and handled after it would put the
-        picture where the window was, one read before a resize the old size. One not taken is `stale`, and the page
-        reads its place again (its next report comes then). The place is kept relative to the window, which a drag
-        moves without an event in the page (Windows reports the move at once: watch), until the client area's size
-        changes; it is checked against the window at each refresh."""
+        A report's place on the screen (page_place) is taken only where the window has not moved or changed size since
+        the report before it was handled: the page reads each report after the reply to the one before, so a report
+        read where the window was, before a move or a resize, also one undone since, is not taken. Every move is
+        counted: each of Windows' location events of the bound window (watch), and each change of the client area a
+        refresh sees. One not taken is `stale`, and the page reads its place again (its next report comes then). The
+        place is kept relative to the window, which a drag moves without an event in the page, until the client area's
+        size changes; it is checked against the window at each refresh."""
         r, origin = W.RECT(), W.POINT()
         if not self.u.GetClientRect(hwnd, C.byref(r)) or not self.u.ClientToScreen(hwnd, C.byref(origin)):
             return None
         if 'screen' not in frame:
             return hwnd, None
         client = origin.x, origin.y, r.right, r.bottom
+        if self.page_window != (hwnd, client):
+            self.page_window = hwnd, client
+            self.page_moves += 1
         if frame is not self.page_report:
-            still = self.page_window == (hwnd, client)
-            self.page_report, self.page_window = frame, (hwnd, client)
+            still = self.page_mark == self.page_moves
+            self.page_report, self.page_mark = frame, self.page_moves
             self.stale = None if still else frame
             if still:
                 left, top, width, height = page_place(frame)
@@ -414,6 +427,9 @@ class AttachedOverlay(QObject):
         self.missing_since = None
         self.recovery_paused = None
         self.refreshing = False
+        # The page's note where the picture found no place over it and plays on in the own window (unplace): its
+        # count and text, which the player's status carries (browser_bridge), each shown once.
+        self.unplaced = None
         self.traced = None
         self.traced_at = float('-inf')
         self.trace_pending = None
@@ -545,6 +561,14 @@ class AttachedOverlay(QObject):
             self.player.backend.set('pause', True)
             self.error = message + ' Browser playback will resume; you can also choose Detached window.'
 
+    def unplace(self):
+        """No place over the page for over 3 s (a browser window with no one renderer of the page's size, a Firefox
+        page whose place does not fit its window): the same playback goes on in the player's own window, as Detached
+        window would, and the page is told why (UNPLACED, once)."""
+        self.trace('hidden: no place over the page for over 3s; playing detached')
+        self.detach()
+        self.unplaced = ((self.unplaced[0] if self.unplaced else 0) + 1, UNPLACED)
+
     def window_changed(self, event):
         if self.mode != 'attached':
             return
@@ -593,7 +617,7 @@ class AttachedOverlay(QObject):
             if self.missing_since is None:
                 self.missing_since = now
             elif now-self.missing_since > 3:
-                self.fail('Could not align video with this browser viewport.')
+                self.unplace()
             return
         self.missing_since = None
         if not self.player.loaded:

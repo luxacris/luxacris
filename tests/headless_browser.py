@@ -39,8 +39,6 @@ BROWSERS = {
                r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe'],
     'edge': [r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
              r'C:\Program Files\Microsoft\Edge\Application\msedge.exe'],
-    'firefox': [r'C:\Program Files\Mozilla Firefox\firefox.exe',
-                r'C:\Program Files (x86)\Mozilla Firefox\firefox.exe'],
 }
 NO_WINDOW = 0x08000000
 START_SECONDS = 20   # for the browser to open DevTools (it writes DevToolsActivePort)
@@ -52,10 +50,12 @@ CPU_FLAGS = ('--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader')
 
 
 def executable(name):
-    """The browser's executable, or None when it is not installed. Firefox's is the installed one: a test starts
-    own_firefox()."""
+    """The browser's executable, or None when it is not installed. Firefox's is the tests' own copy (own_firefox),
+    never a Firefox program given by its path."""
+    if name == 'firefox':
+        return own_firefox()
     for path in BROWSERS.get(name, [name]):
-        if Path(path).is_file():
+        if Path(path).is_file() and Path(path).name.lower() != 'firefox.exe':
             return path
     return None
 
@@ -63,7 +63,7 @@ def executable(name):
 def own_firefox():
     """The tests' Firefox: a copy of the installed one that cannot update itself (scripts/firefox_copy.py). None
     where Firefox is not installed."""
-    return firefox_copy.own(ROOT, executable('firefox'))
+    return firefox_copy.own(ROOT)
 
 
 class _Handler(http.server.SimpleHTTPRequestHandler):
@@ -157,6 +157,8 @@ class Browser:
     """A headless browser process with its own profile; `evaluate` opens a page in a new tab."""
 
     def __init__(self, name='chrome', flags=GPU_FLAGS, extension=None, scratch=None):
+        if name == 'firefox':
+            raise ValueError('Browser drives Edge and Chrome; Firefox runs through Firefox, from the tests\' copy')
         self.path = executable(name)
         if not self.path:
             raise FileNotFoundError(f'{name} is not installed')

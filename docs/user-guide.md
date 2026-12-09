@@ -1012,15 +1012,18 @@ zoom and YouTube's full screen, and other windows cover it as they would cover
 the browser. The whole picture fits above a dark strip that holds YouTube's
 controls, so neither the picture nor captions are cropped. In full screen the
 strip hides after 2.5 seconds without input. The video hides while its tab is in
-the background or the browser window is minimized, and in Firefox while the address
-bar has the focus (Firefox draws its suggestions over the page); the browser's menus
-open above it. If the page's player cannot be found reliably, or contact with the
-tab is lost, playback returns to YouTube. Where In the page cannot run, the switch
-plays the video in a **Detached window** at once and the page says why: in a browser
-whose window the player does not follow (it follows Edge, Chrome and Firefox), in
-Firefox with a desktop player from before In the page came to Firefox (update the
-player), and in Firefox with its fingerprinting protection on
-(`privacy.resistFingerprinting`), which hides where the page is on the screen. The
+the background or the browser window is minimized, and in Firefox while its own
+interface has the focus, such as the address bar (Firefox draws its suggestions over
+the page), the find bar or the sidebar: click the page to bring it back. The
+browser's menus open above it. If the picture finds no place over the page's player
+for 3 seconds, the video moves to the **Detached window** and the page says so; if
+contact with the tab is lost, playback returns to YouTube. Where In the page cannot
+run, the switch plays the video in a **Detached window** at once and the page says
+why: in a browser whose window the player does not follow (it follows Edge, Chrome and
+Firefox), in Firefox with a desktop player from before In the page came to Firefox
+(update the player), and in Firefox with its fingerprinting protection on
+(`privacy.resistFingerprinting`), which hides where the page is on the screen (a page
+first opened in full screen cannot tell: there the video moves after 3 seconds). The
 gear and the extension's popup then show In the page greyed with the reason.
 **Detached window** shows the normal browser player window
 without reloading the stream or changing its position, speed, processing or

@@ -171,6 +171,38 @@ def test_a_firefox_page_s_place_is_taken_only_from_a_report_read_where_the_windo
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Win32 window placement')
+def test_a_report_read_while_the_window_was_elsewhere_and_handled_after_it_came_back_is_not_taken():
+    """The window moves and comes back to its place between two reports, the page reading its place while the window
+    was away: Windows' location events of the bound window say each move, so that report is not taken (the page reads
+    its place again), and the place taken before stays with the window."""
+    from luxacris.attached_overlay import WindowsSurface
+    app = QApplication.instance() or QApplication([])
+    surface = WindowsSurface()
+    window, hwnd, client = firefox_window(surface)
+    surface.changed = lambda event: None
+    try:
+        x, y, w, h = client()
+        first = report(x+30, y+180, w-30, h-204)
+        surface.page_viewport(hwnd, first)
+        assert surface.page_viewport(hwnd, dict(first)) == (hwnd, (x+30, y+180, w-30, h-204))
+        surface.binding = hwnd, os.getpid()
+        surface.watch(os.getpid())
+        surface.u.SetWindowPos(hwnd, None, -9000, -8500, 0, 0, 0x15)          # away
+        x2, y2, _, _ = client()
+        away = report(x2+30, y2+180, w-30, h-204)                            # read there
+        surface.u.SetWindowPos(hwnd, None, -10000, -9000, 0, 0, 0x15)         # back
+        for _ in range(20):
+            app.processEvents()
+        assert client()[:2] == (x, y)
+        assert surface.page_viewport(hwnd, away) == (hwnd, (x+30, y+180, w-30, h-204)) and surface.stale is away
+        again = report(x+30, y+180, w-30, h-204)
+        assert surface.page_viewport(hwnd, again) == (hwnd, (x+30, y+180, w-30, h-204)) and surface.stale is None
+    finally:
+        surface.watch(None)
+        window.close()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Win32 window placement')
 def test_a_firefox_page_s_place_goes_when_the_window_changes_size_and_counts_only_where_it_fits():
     """A place taken at one client size is not used at another (a smaller window keeps no old size, a restored window
     no full-screen place) until a report taken at the new size; a place taken that does not fit the window gives the
@@ -183,7 +215,10 @@ def test_a_firefox_page_s_place_goes_when_the_window_changes_size_and_counts_onl
         x, y, w, h = client()
         value = report(x+30, y+180, w-30, h-204)
         surface.page_viewport(hwnd, value)
-        assert surface.page_viewport(hwnd, dict(value)) == (hwnd, (x+30, y+180, w-30, h-204))
+        taken = dict(value)
+        assert surface.page_viewport(hwnd, taken) == (hwnd, (x+30, y+180, w-30, h-204))
+        surface.u.SetWindowPos(hwnd, None, 0, 0, 1600, 1000, 0x16)            # only shorter (the find bar, say)
+        assert surface.page_viewport(hwnd, taken) is None
         surface.u.SetWindowPos(hwnd, None, 0, 0, 1000, 700, 0x16)             # resized, not moved
         x, y, w, h = client()
         assert surface.page_viewport(hwnd, value) is None
@@ -565,15 +600,26 @@ def test_tracking_timer_and_banner_only_while_attached(player):
     assert not overlay.timer.isActive()
 
 
-def test_ambiguous_renderer_recovers_instead_of_guessing(player):
+def test_a_picture_with_no_place_over_the_page_plays_on_in_the_own_window_saying_why(player, monkeypatch):
+    """No place over the page for over 3 s (an ambiguous renderer, a Firefox place that does not fit its window): never
+    a guessed place, and the same playback goes on in the player's own window, as Detached window would; the page is
+    told why, once for each time."""
     clock = [0]; surface = Surface(); surface.found = (7, None)
     overlay = AttachedOverlay(player, surface, lambda: clock[0]); player.attached_overlay = overlay
-    overlay.attach(); player.loaded = True; player.paused = True
+    paused = []
+    monkeypatch.setattr(player.backend, 'set', lambda name, value: paused.append(value) if name == 'pause' else None)
+    overlay.attach(); player.loaded = True
     overlay.update(frame())
-    for i in range(1,5):
-        clock[0]=i; overlay.update(frame())
-    assert 'Could not align' in overlay.error
-    assert overlay.recovery_paused is True and not overlay.visible
+    for i in range(1, 4):
+        clock[0] = i; overlay.update(frame())
+        assert overlay.mode == 'attached' and not overlay.visible and not overlay.unplaced
+    clock[0] = 4; overlay.update(frame())
+    assert overlay.mode == 'detached' and not overlay.error and paused == []
+    assert overlay.unplaced == (1, attached_overlay.UNPLACED) and player.isVisible()
+    overlay.attach(); overlay.update(frame())
+    for i in range(5, 10):
+        clock[0] = i; overlay.update(frame())
+    assert overlay.mode == 'detached' and overlay.unplaced == (2, attached_overlay.UNPLACED)
 
 
 @pytest.mark.integration
