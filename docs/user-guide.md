@@ -682,10 +682,11 @@ showing the page. Windows HDR applies to the whole display: while it is on, the 
 other apps look as Windows shows SDR apps in HDR (Settings ▸ Display ▸ HDR ▸ SDR content brightness). When
 YouTube plays another video next (its countdown, or a playlist's next video, an ad first too), HDR stays on
 until that video starts, and an SDR video turns it off. HDR goes off once YouTube shows that nothing follows:
-the countdown cancelled, a YouTube page with no video, or YouTube waiting for you in the browser, as soon as
-YouTube shows it; its end screen with no countdown once the page has seen it twice (a playlist shows it a moment
-before its next video): a second or two after it appears, or up to two minutes while the YouTube tab has been out
-of view for some minutes (the browser then lets the page look about once a minute). Once off at the end, HDR
+the countdown cancelled, a YouTube page with no video, YouTube unable to play the video, or YouTube waiting for you
+in the browser, as soon as YouTube shows it; its end screen with no countdown once the page has seen it twice (a
+playlist shows it a moment before its next video): a second or two after it appears, or up to two minutes while
+the YouTube tab has been out of view for some minutes (the browser then lets the page look about once a minute).
+Once off at the end, HDR
 stays off until the next video's own picture, or a seek back into the video, turns it on again. It also goes off
 when the video returns to YouTube's own player. The YouTube player says that HDR may have been left on in its
 own window; while it plays only in the page, the local player says it when it next starts.
@@ -1125,7 +1126,7 @@ leaves it running on the page. A background tab can go straight to the next vide
 If YouTube plays an ad first, it plays in the browser at YouTube's volume.
 Use YouTube's mute button or press M in the tab to mute the video and any ads that follow.
 The desktop player takes the video when the ad finishes. In a detached
-window a message tells you when YouTube is playing an ad or waiting for you.
+window a message tells you when YouTube is playing an ad, is waiting for you or cannot play the video.
 If playback stops early, the player stays on that video.
 A video opened directly in the desktop player stops at its end.
 

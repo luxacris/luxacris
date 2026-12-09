@@ -925,7 +925,7 @@ test('a visible YouTube error replaces the waiting message without finishing the
   reject(Error('blocked'));await settle();
   const error=p.w.document.createElement('div');error.className='ytp-error-content-wrap';error.getClientRects=()=>[{}];
   p.player.append(error);await settle();
-  assert.match(p.el('note').textContent,/unavailable/);
+  assert.equal(p.el('note').textContent,'YouTube cannot play the video in the browser.');
   assert.equal(p.calls.filter(m=>m.type==='followNote').at(-1).value,'unavailable');
   assert.equal(p.video.muted,false);
 });
@@ -935,7 +935,7 @@ test('a page with no usable video waits for its own media and explains the stop'
     const p=await endSession(t);
     const field=kind==='error'?'error':'duration';
     Object.defineProperty(p.video,field,{configurable:true,value:kind==='error'?{code:4}:0});await p.poll({ended:true});
-    assert.deepEqual(p.plays,[]);assert.match(p.el('note').textContent,/unavailable/);
+    assert.deepEqual(p.plays,[]);assert.equal(p.el('note').textContent,'YouTube cannot play the video in the browser.');
     Object.defineProperty(p.video,field,{value:kind==='error'?null:100});
     p.video.dispatchEvent(new p.w.Event('loadedmetadata'));await settle();
     assert.equal(p.plays.length,1);assert.equal(p.el('note').textContent,'');

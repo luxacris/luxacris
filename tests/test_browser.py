@@ -768,13 +768,15 @@ def test_the_players_report_that_it_cannot_play_is_said_alike_by_its_status_and_
     assert ask({**opening, 'follow': 'a' * 32}) == {'ok': False, 'error': 'This playback is no longer connected.'}
 
 
-def test_detached_window_says_why_youtube_is_waiting_only_for_its_video(bridge, monkeypatch):
+@pytest.mark.parametrize(('value', 'said'), [('ad', 'YouTube is playing an ad in the browser.'),
+                                             ('unavailable', 'YouTube cannot play the video in the browser.')])
+def test_detached_window_says_why_youtube_is_waiting_only_for_its_video(bridge, monkeypatch, value, said):
     bridge.page_video = 'aqz-KE-bpKQ'
     seen = []
     monkeypatch.setattr(bridge.window, 'show_text', lambda text, ms: seen.append(text))
-    request = {'action': 'followNote', 'video': bridge.page_video, 'value': 'ad'}
+    request = {'action': 'followNote', 'video': bridge.page_video, 'value': value}
     bridge.handle(request)
-    assert seen == ['YouTube is playing an ad in the browser.']
+    assert seen == [said]
     with pytest.raises(ValueError):
         bridge.handle({**request, 'video': 'Ab3_dE5-gH7'})
     with pytest.raises(ValueError):

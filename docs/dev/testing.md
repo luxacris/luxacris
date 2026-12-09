@@ -727,7 +727,7 @@ $env:LUXACRIS_INTEGRATION = '1'
 # Signed-out YouTube playback on a hidden desktop
 $env:LUXACRIS_ONLINE = '1'
 $env:LUXACRIS_HIDDEN_DESKTOP_TESTS = '1'
-& $python scripts/fgwatch.py -- $python scripts/locked_run.py --class gate --limit 600 browser-player -- $python -m pytest -v -rs tests/test_extension_youtube.py
+& $python scripts/fgwatch.py -- $python scripts/locked_run.py --class gate --limit 5400 browser-player -- $python -m pytest -v -rs tests/test_extension_youtube.py
 ```
 
 The local checks read the installed version, measure Saturation on a synthetic video, check
@@ -741,7 +741,15 @@ yt-dlp and Deno caches, and temporary files belong to the run. Closing the check
 The next run cleans up interrupted sessions. The installed browser and player keep their own
 connection and settings throughout. The check opens the detached player at the muted page's playback position,
 seeks with a page shortcut, verifies that the page stays paused while the player advances, and
-switches back at the player's position. The checkout copy uses its virtual environment and mpv build.
+switches back at the player's position. Its `follow` case hands off a short public video three times and lets the
+player reach the end: the video YouTube's Autoplay picks plays in the player after YouTube's countdown (an ad YouTube
+plays first plays in the page), a two-video list's next entry plays in the player, and with YouTube's Autoplay off
+YouTube's end screen and the player stay at the end. Signed out in a headless browser, YouTube's own player stops a
+long video with its error ("Something went wrong") after half a minute to a minute of streaming, with or without
+the extension, so the first video is short and ends before that; where YouTube's player shows its error all the
+same, the case skips with YouTube's words, and where YouTube's ads in the page last more than seven minutes, it skips
+saying so. It cannot show a signed-in page or a viewer's own YouTube settings.
+`-rA` prints what each case saw. The checkout copy uses its virtual environment and mpv build.
 The bundle copy uses its packaged native host, launcher, frozen core and mpv. The check compares the
 bundle's source commit and frozen-core fingerprint with the checkout before starting a bundle. Older cores cannot redirect settings.
 Run the online check with yt-dlp available to the checkout, and Deno where the video needs it.

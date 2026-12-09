@@ -29,7 +29,7 @@ END_NOTES = {
 }
 FOLLOW_NOTES = {
     'ad': 'YouTube is playing an ad in the browser.',
-    'unavailable': 'The video is unavailable in the browser.',
+    'unavailable': 'YouTube cannot play the video in the browser.',
     'blocked': 'Open the YouTube tab or turn off the switch to continue.',
     'prompt': 'YouTube is waiting for you in the browser.',
 }

@@ -465,7 +465,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       if(navigating || end.phase==='replay') return;
       if(pageWaits()) {parkTail();followNote('prompt','YouTube is waiting for you in the browser.');return;}
       if(video?.error || pageError()) {
-        parkTail();followNote('unavailable','The video is unavailable in the browser.');return;
+        parkTail();followNote('unavailable','YouTube cannot play the video in the browser.');return;
       }
     }
     if(ad || nextPage()) {
@@ -489,7 +489,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
         event?.target===video && event?.type==='loadedmetadata')) end.phase='pending';
     if(end.phase!=='pending' || end.tail) return;
     if(!video || !Number.isFinite(video.duration) || video.duration<=0) {
-      followNote('unavailable','The video is unavailable in the browser.');return;
+      followNote('unavailable','YouTube cannot play the video in the browser.');return;
     }
     if(['ad','blocked','prompt','unavailable'].includes(noteOwner)) render('');
     // YouTube set the element to loop: the browser would repeat without an end screen.
