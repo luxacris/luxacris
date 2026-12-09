@@ -5,9 +5,9 @@ subtitles clear of the console, ASS headers, subtitle files."""
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFileDialog
 
-from . import youtube_audio
+from . import subtitle_size, youtube_audio
 from .player_ui import delay_text, osd_literal
-from .view_math import lifted_subtitles, subtitle_kind
+from .view_math import is_image_subtitle, lifted_subtitles, lowest_position, subtitle_kind
 
 # Subtitle codecs that are ASS as written, with a header of their own (read_subtitle_header): every other
 # track (plain text mpv converts, WebVTT, images) has none, and mpv answers "unavailable" for it
@@ -23,6 +23,9 @@ class SubtitlesMixin:
         # main subtitles rise clear of it (place_subtitles, local-player-design 11.19).
         self.console_lift = 0
         self._subtitles_sent = {}
+        # Subtitles ▸ Size and position (a subtitle_size.Style), kept in the player's settings for all its videos
+        # (read in _restore); the local player's view feature sends it with its text style (place_subtitles).
+        self.subtitle_style = subtitle_size.DEFAULT
         self.subtitle_preference = None
         self.external_subtitles = []
         self.restore_subtitle = False
@@ -137,7 +140,33 @@ class SubtitlesMixin:
         return (next((t for t in subs if t.get("id") == chosen), None)
                 or next((t for t in subs if t.get("selected") and t.get("main-selection", 0) == 0), None))
 
-    def subtitle_placement(self, position=100, in_bars=False):
+    def set_subtitle_style(self, osd=True, **change):
+        """Subtitles ▸ Size and position (subtitle_size.styled: scale, position, in_bars), both players, from the
+        keys, the gear menus and the page's menu: kept, placed at once and said; an open Subtitles or Size and
+        position page shows it."""
+        self.subtitle_style, text, ms = subtitle_size.styled(self.subtitle_style, self.lowest_position(), **change)
+        subtitle_size.save(self.settings, self.subtitle_style)
+        self.place_subtitles()
+        if osd:
+            self.show_text(text, *(() if ms is None else (ms,)))
+        menu = getattr(self, "settings_menu", None)
+        if menu is not None:
+            menu.refresh_picture()
+
+    def lowest_position(self):
+        """The lowest position the playing subtitles show at, by their kind (view_math.lowest_position)."""
+        return lowest_position(is_image_subtitle(self.subtitle_track()))
+
+    def change_subtitle_style(self, name):
+        """A key's or a row's change of Size and position by its name (subtitle_size.CHANGES), from the size and
+        position held here and where the playing subtitles show: quick picks add up. A change of the size says so
+        (subtitle_size_chosen: the YouTube player orders YouTube's caption size against it, BrowserBridge)."""
+        change = subtitle_size.change(self.subtitle_style, name, self.lowest_position())
+        self.set_subtitle_style(**change)
+        if 'scale' in change:
+            self.subtitle_size_chosen.emit()
+
+    def subtitle_placement(self, position, in_bars):
         """sub-pos and sub-margin-y: the viewer's position (and In black bars), lifted clear of
         the console while it shows (view_math.lifted_subtitles)."""
         dims = self.osd_dimensions or {}
@@ -180,12 +209,15 @@ class SubtitlesMixin:
         self.display.subtitle_header(header)
 
     def place_subtitles(self, fresh=False):
-        """Send what subtitle_placement() asks for (fresh: a new mpv has none of it)."""
+        """Send the size and what subtitle_placement() asks for, and In black bars (sub-ass-force-margins, styled
+        subtitles in the window), as the local player's view feature does (fresh: a new mpv has none of it)."""
         if fresh:
             self._subtitles_sent = {}
         if not self.backend.connected:
             return
-        for key, value in self.subtitle_placement().items():
+        scale, position, in_bars = self.subtitle_style
+        props = {"sub-scale": scale, **self.subtitle_placement(position, in_bars), "sub-ass-force-margins": in_bars}
+        for key, value in props.items():
             if self._subtitles_sent.get(key) != value:
                 self.backend.set(key, value)
                 self._subtitles_sent[key] = value

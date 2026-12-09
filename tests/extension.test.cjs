@@ -119,7 +119,7 @@ function background(options={}) {
       onAdded:{addListener(){}},onRemoved:{addListener(fn){onRemoved=fn;}}},
     storage:{session:{get:async()=>({...storage}),set:async obj=>Object.assign(storage,obj),remove:async keys=>{
       for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];
-    }},local:{get:async()=>({...local}),set:async obj=>Object.assign(local,obj)}},
+    }},local:{get:async()=>({...local}),set:async obj=>Object.assign(local,obj),remove:async key=>{delete local[key];}}},
     cookies:{getAllCookieStores:async()=>[{id:'0',tabIds:[2]},{id:'1',tabIds:[1]}],
       // Like Chrome: only cookies whose domain the manifest grants host permission for.
       getAll:async query=>{
@@ -271,7 +271,7 @@ function currentHost() {
     if(!model) return reply;
     if(msg.type==='page' && !model[msg.value]) return {ok:false,error:'Unsupported menu page.'};
     answer.menuRows={};
-    for(const id of ['audio','display','sub_delay']) if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
+    for(const id of ['audio','display','sub_style','sub_delay']) if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
     answer.pageRevisions=Object.fromEntries(Object.entries(model).map(([id,entry])=>[id,revision(JSON.stringify(entry))]));
     if(typeof msg.page==='string' && model[msg.page] && msg.pageRevision!==answer.pageRevisions[msg.page])
       answer.pages={[msg.page]:{...model[msg.page],revision:answer.pageRevisions[msg.page]}};
@@ -568,6 +568,14 @@ test('the following video gets the mute setting the viewer chose during its ad',
   adEndsAndContentStarts(p);await settle();
   const open=p.calls.filter(m=>m.type==='connect').at(-1);
   assert.deepEqual([open.url,open.muted],[URL_B,true]);
+});
+
+test('an automatic follow carries the caption size YouTube keeps then, as a handoff does',async t=>{
+  const p=await followToAnAd(t);
+  p.w.localStorage.setItem('yt-player-caption-display-settings',captionKept({fontSizeIncrement:2},1796766500000));
+  adEndsAndContentStarts(p);await settle();
+  const open=p.calls.filter(m=>m.type==='connect').at(-1);
+  assert.deepEqual([open.url,{...open.caption}],[URL_B,{size:2,written:1796766500000}]);
 });
 
 test('the site mute at the end screen survives Replay and switching off',async t=>{
@@ -1004,6 +1012,64 @@ test('the worker passes the page\'s audio track to the host only when sent',asyn
   assert.equal('audio' in b.messages.filter(m=>m.action==='open').at(-1),false);
 });
 
+test('the worker sends the caption size chosen on YouTube only where it differs from what it last read on that site in that profile, once the player has it',async()=>{
+  const b=background();
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',playId:'play-1'});
+  const T=1796766373974, MOBILE='https://m.youtube.com/watch?v=aqz-KE-bpKQ';
+  // A handoff from `url` with the page's caption reading (content.js captionChoice): what the host was sent of it,
+  // [step, when YouTube saved it], or null.
+  const hand=async(caption,tab={},url=URL_A,more={})=>{
+    await b.send({type:'connect',url,position:0,speed:1,...more,...(caption ? {caption} : {})},1,url,0,tab);
+    const open=b.messages.filter(m=>m.action==='open').at(-1);
+    return 'captionSize' in open || 'captionWritten' in open ? [open.captionSize,open.captionWritten] : null;
+  };
+  // What the extension keeps of a site's last reading in a store.
+  const kept=(area=b.local,site='www.youtube.com')=>area['captionRead:'+site] && {...area['captionRead:'+site]};
+  for(const [caption,sent,keeps,what] of [
+    [{size:1,written:T},[1,T],{size:1},'a first reading'],
+    [{size:1,written:T+1},null,{size:1},'the same size saved again: another option changed'],
+    [{size:0,written:T+2},[0,T+2],{size:0},'100 % chosen'],
+    [{size:'reset',written:T+3},[0,T+3],{size:'reset',written:T+3},"YouTube's Reset after 100 %, as its 100 %"],
+    [{size:'reset',written:T+3},null,{size:'reset',written:T+3},'the same Reset handed off again'],
+    [{size:'reset',written:T+4},[0,T+4],{size:'reset',written:T+4},'Reset pressed again: a newer empty record'],
+    [{size:0,written:T+5},[0,T+5],{size:0},'100 % after Reset'],
+    [{size:-1,written:T+6},[-1,T+6],{size:-1},'75 %'],
+    [null,null,undefined,'no size kept on YouTube'],
+    [{size:-1,written:T+7},[-1,T+7],{size:-1},'then 75 %: a first reading again'],
+  ]) {
+    assert.deepEqual(await hand(caption),sent,what);
+    assert.deepEqual(kept(),keeps,what);
+  }
+  // Another video, opened in the page, reads the same record: nothing changed, nothing sent; an automatic follow
+  // sends a size changed since.
+  assert.deepEqual(await hand({size:-1,written:T+8},{},URL_B),null);
+  assert.deepEqual(await hand({size:2,written:T+9},{},URL_A,{fromVideo:'Ab3_dE5-gH7',follow:'play-1'}),[2,T+9]);
+  assert.equal(b.messages.filter(m=>m.action==='open').at(-1).follow,'play-1');
+  // A handoff that fails leaves its reading unread: the next one sends it.
+  b.setResponse({ok:false,error:'The desktop player is not running.'});
+  assert.deepEqual(await hand({size:1,written:T+10}),[1,T+10]);
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',playId:'play-1'});
+  assert.deepEqual(await hand({size:1,written:T+11}),[1,T+11]);
+  assert.deepEqual(await hand({size:1,written:T+12}),null);
+  // YouTube keeps a record for each of its sites, and apart in a private window and in each Firefox container: each
+  // read apart, a private window's only while the browser runs; one with none leaves the others' readings.
+  assert.deepEqual(await hand(null,{},MOBILE),null);
+  assert.deepEqual(await hand({size:1,written:T+13}),null);
+  assert.deepEqual(await hand({size:1,written:T+13},{},MOBILE),[1,T+13]);
+  assert.deepEqual(await hand({size:1,written:T+14},{incognito:true}),[1,T+14]);
+  assert.deepEqual(kept(b.storage),{size:1});
+  assert.deepEqual(await hand(null,{incognito:true}),null);
+  assert.deepEqual(await hand({size:1,written:T+15},{cookieStoreId:'firefox-container-1'}),[1,T+15]);
+  assert.deepEqual(await hand({size:1,written:T+16}),null);
+  assert.deepEqual([kept(),kept(b.local,'m.youtube.com'),kept(b.local,'www.youtube.com:firefox-container-1'),
+    kept(b.storage)],[{size:1},{size:1},{size:1},undefined]);
+  // Only a step or Reset with a whole time after 1970: anything else is no reading.
+  for(const caption of [{size:'2',written:T},{size:1.5,written:T},{size:null,written:T},{size:'Reset',written:T},
+    {written:T},{size:1},{size:1,written:'5'},{size:1,written:1.5},{size:1,written:0},'reset',3])
+    assert.deepEqual(await hand(caption),null,JSON.stringify(caption));
+  assert.equal(kept(),undefined);
+});
+
 // page-audio.js in YouTube's world: YouTube's player as its API gives a track (the id on the track, or on an
 // object the track holds), read for a handoff and set at a return.
 // YouTube's player as page-audio.js reads it: a track's stream id holds its tags (base64 key-value pairs:
@@ -1060,6 +1126,43 @@ test('page-audio names the track YouTube plays as the desktop player does and se
     delete player.getAudioTrack;
     assert.equal(asked(p),null,'a player without the API');
   });
+});
+
+// YouTube's stored caption choice, as the real page keeps it once the viewer picks an option (signed out, Chrome
+// and Edge): the choice's fields as JSON text in 'data', when it was made and until when it holds, in ms.
+const captionKept=(data,creation=1796766373974,expiration=Date.now()+86400000)=>
+  JSON.stringify({data:JSON.stringify(data),expiration,creation});
+test('a handoff sends the caption size chosen in YouTube\'s caption options, or its Reset, and when YouTube saved them, read anew each time',async()=>{
+  const p=page(URL_A);
+  const store=p.w.localStorage,KEY='yt-player-caption-display-settings';
+  const connects=()=>p.calls.filter(m=>m.type==='connect');
+  try {
+    await settle();
+    const cases=[[null,null,'YouTube keeps no choice'],[captionKept({fontSizeIncrement:1}),[1,1796766373974],'a choice'],
+      [captionKept({fontSizeIncrement:0},1796766400000),[0,1796766400000],'100 % chosen'],
+      [captionKept({fontSizeIncrement:-1,color:'#ff0'},1796766410000),[-1,1796766410000],'75 % with a colour'],
+      [captionKept({},1796766420000),['reset',1796766420000],"YouTube's Reset: an empty record, a reading of its own"],
+      [captionKept({fontSizeIncrement:2},5,Date.now()-1000),null,'an expired choice'],
+      [captionKept({},5,Date.now()-1000),null,'an expired Reset'],
+      [captionKept({color:'#ff0'}),null,'another option chosen, not the size'],
+      [captionKept({backgroundOpacity:0}),null,'another option chosen at zero'],
+      [captionKept([]),null,'an empty list, no Reset'],
+      [captionKept({fontSizeIncrement:'2'}),null,'not a whole step'],
+      [JSON.stringify({data:JSON.stringify({fontSizeIncrement:1})}),null,'no time of the choice'],
+      [JSON.stringify({data:JSON.stringify({fontSizeIncrement:1}),creation:'1796766430000'}),null,'a time as text'],
+      ['{"data":',null,'a reading that fails']];
+    for(const [kept,sent,what] of cases) {
+      if(kept===null) store.removeItem(KEY);else store.setItem(KEY,kept);
+      p.el('connect').click();await settle();
+      const connect=connects().at(-1);
+      // Only the size and its time go with a handoff, nothing else of YouTube's caption options.
+      assert.deepEqual(connect.caption && {...connect.caption},sent ? {size:sent[0],written:sent[1]} : undefined,what);
+      p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:42,duration:100,speed:1,paused:true});
+      await p.tick();await settle();
+      p.el('back').click();await settle();await p.tick();
+    }
+    assert.equal(connects().length,cases.length);
+  } finally {p.w.close();}
 });
 
 test('a handoff carries the last track the page\'s own video played: during an ad too, and in a follow once its player has it',async t=>{
@@ -4313,7 +4416,8 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
     'Ctrl+ArrowLeft':'back_60','Ctrl+ArrowRight':'forward_60',Home:'start_over',PageUp:'previous_chapter',
     PageDown:'next_chapter',',':'previous_frame','.':'next_frame',ArrowUp:'volume_up',ArrowDown:'volume_down',
     m:'mute',a:'next_audio',c:'captions',s:'next_subtitles',z:'subtitles_earlier',x:'subtitles_later',b:'compare',
-    f:'fullscreen',t:'theater',i:'info'};
+    f:'fullscreen',t:'theater',i:'info','=':'subtitles_larger','+':'subtitles_larger','-':'subtitles_smaller',
+    'Shift+ArrowUp':'subtitles_higher','Shift+ArrowDown':'subtitles_lower'};
   for(let n=0;n<10;n++) keys[n]='seek_percent';
   const p=page();await settle();
   const now=Date.now();p.w.Date.now=()=>now;
@@ -4328,6 +4432,12 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
     for(const [k,action] of [['PageDown','next_chapter'],['PageUp','previous_chapter'],[',','previous_frame'],['.','next_frame'],
         ['a','next_audio'],['s','next_subtitles'],['z','subtitles_earlier'],['x','subtitles_later'],['b','compare']]) {
       assert.equal(key(k).defaultPrevented,true,k);await settle();
+      assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
+    }
+    // Size and position: YouTube's own caption-size keys (+ / -) size the player's subtitles while it plays.
+    for(const [k,options,action] of [['=',{},'subtitles_larger'],['+',{shiftKey:true},'subtitles_larger'],
+        ['-',{},'subtitles_smaller'],['ArrowUp',{shiftKey:true},'subtitles_higher'],['ArrowDown',{shiftKey:true},'subtitles_lower']]) {
+      assert.equal(key(k,options).defaultPrevented,true,k);await settle();
       assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
     }
     assert.equal(key('m').defaultPrevented,false);await settle();
@@ -4445,6 +4555,69 @@ test('Subtitle delay: a host without the page shows no row, and the extension fo
   p.dom.window.close();
 });
 
+test('Size and position: the Subtitles/CC row opens the player page, a pick sends its change and stays, a switch too',async()=>{
+  const p=modelPage();
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
+    subtitleDelay:0,menu:MODEL});
+  await settle();p.el('connect').click();await settle();
+  const d=p.w.document,entry=MODEL.sub_style;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
+  const names=[...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent);
+  assert.deepEqual(names.slice(-2),['Size and position','Subtitle delay'],'as the player\'s Subtitles page');
+  const opener=rowNamed(d,'Size and position');
+  assert.equal(opener.querySelector('.luxacris-value').textContent,entry.value);
+  assert.match(opener.querySelector('.luxacris-icon img').src,/icons\/format-size\.png$/);
+  opener.click();await settle();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Size and position');
+  assert.deepEqual(shown(d),entry.rows.map(modelRow));
+  for(const row of entry.rows.filter(r=>r.glyph))
+    assert.match(rowNamed(d,row.title).querySelector('.luxacris-icon img').src,new RegExp(`icons/${row.glyph}\\.png$`),row.title);
+  // The host's reply: the page and the Subtitles page's row as they are after the change.
+  const after={...entry,value:'110 % · in bars'};
+  p.setHook(msg=>msg.type==='subtitleStyle' ? {ok:true,loaded:true,video:'aqz-KE-bpKQ',compare:false,picture:{},
+    menu:{...MODEL,sub_style:after}} : null);
+  rowNamed(d,'Larger').click();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='subtitleStyle').value,'larger','a row sends its change by its name');
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Size and position','a pick stays on the page');
+  rowNamed(d,'In black bars').querySelector('button').click();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='subtitleStyle').value,'in_bars');
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Size and position');
+  d.querySelector('.luxacris-menu .luxacris-row').click();
+  assert.equal(rowNamed(d,'Size and position').querySelector('.luxacris-value').textContent,'110 % · in bars',
+    'its row as the last reply says');
+  p.dom.window.close();
+  // A host without the page (an older player): no row, Subtitle delay still there.
+  const {sub_style:_style,...older}=MODEL;
+  const o=modelPage(older);await settle();o.el('connect').click();await settle();
+  o.w.document.querySelector('.ytp-settings-button').click();o.w.document.querySelector('[data-setting="subtitle"]').click();
+  assert.equal(rowNamed(o.w.document,'Size and position'),null);
+  assert.ok(rowNamed(o.w.document,'Subtitle delay'));
+  o.dom.window.close();
+  await forwardsToHost('subtitleStyle','larger');
+});
+
+test('Size and position: quick picks before the player answers each send their step, so they add up',async()=>{
+  const p=modelPage();
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
+    subtitleDelay:0,menu:MODEL});
+  await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
+  rowNamed(d,'Size and position').click();await settle();
+  const replies=[];       // the player's replies held back until both picks are sent
+  p.setHook(msg=>msg.type==='subtitleStyle' ? new Promise(resolve=>replies.push(()=>resolve({ok:true,loaded:true,
+    video:'aqz-KE-bpKQ',compare:false,picture:{},menu:MODEL}))) : null);
+  try {
+    rowNamed(d,'Larger').click();rowNamed(d,'Larger').click();
+    rowNamed(d,'Lower').click();rowNamed(d,'Lower').click();
+    await settle();
+    assert.deepEqual(p.calls.filter(m=>m.type==='subtitleStyle').map(m=>m.value),['larger','larger','lower','lower']);
+    replies.forEach(resolve=>resolve());await settle();
+  } finally {p.dom.window.close();}
+});
+
 // The worker passes an owner tab's action on to the native host with its video and value.
 async function forwardsToHost(type,value) {
   const b=background();await b.send({type:'connect',url:URL_A});
@@ -4541,7 +4714,7 @@ test('a key reply brings the rows a key changes: Subtitle delay on Subtitles/CC'
   const p=modelPage();
   const status={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
     compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
-    subtitleDelay:0.2,keys:{x:'subtitles_later'},menu:MODEL};
+    subtitleDelay:0.2,keys:{x:'subtitles_later','=':'subtitles_larger'},menu:MODEL};
   p.setResponse(status);
   await settle();p.el('connect').click();await settle();
   const d=p.w.document;
@@ -4557,6 +4730,13 @@ test('a key reply brings the rows a key changes: Subtitle delay on Subtitles/CC'
     // The key's reply says the page changed too: the copy held is not drawn.
     rowNamed(d,'Subtitle delay').click();
     assert.deepEqual([...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent),['Subtitle delay','…']);
+    // Size and position's row on Subtitles/CC follows a key the same way.
+    d.querySelector('.luxacris-menu .luxacris-row').click();
+    const larger={...later,sub_style:{...MODEL.sub_style,value:'110 %'}};
+    p.setHook(msg=>msg.type==='key' ? {...status,subtitleDelay:0.3,menu:larger} : null);
+    pressOn(p)('=');await settle();
+    assert.equal(p.calls.findLast(m=>m.type==='key').value,'subtitles_larger');
+    assert.equal(rowNamed(d,'Size and position').querySelector('.luxacris-value').textContent,'110 %');
   } finally {p.dom.window.close();}
 });
 

@@ -46,15 +46,14 @@ from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QColorSpace, QDesktopServices, QImage, QImageWriter
 from PySide6.QtWidgets import QFileDialog
 
-from . import crop_check
+from . import crop_check, subtitle_size
 from . import design_tokens as T
 from .display_output import HDR_MODES
 from .local_disc import is_disc_url, playing_edition, variant_of
 from .local_features import Action, Feature
 from .local_media import stream_name
-from .player_ui import osd_literal
-from .view_math import (ASPECTS, MODES, POSITION_MAX, POSITION_MIN, POSITION_STEP, SCALE_MAX, SCALE_MIN,
-                        SCALE_STEP, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clamp, crop_for_mode, crop_ratio,
+from .player_ui import KEY_TABLE, osd_literal
+from .view_math import (ASPECTS, MODES, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clamp, crop_for_mode, crop_ratio,
                         display_aspect, is_hdr,
                         loop_range, next_choice, precise, PAIR_KINDS, screenshot_pair_paths, screenshot_path,
                         secondary_choices,
@@ -303,15 +302,15 @@ def stored_crop(crop, record, key, edition):
 
 
 class ViewFeature(Feature):
-    PAGES = {'view': 'Picture size', 'aspect': 'Aspect ratio', 'sub_style': 'Size and position',
-             'sub_text': 'Text style', 'sub_second': 'Second subtitles', 'screenshots': 'Screenshots'}
-    PARENTS = {'view': 'video', 'screenshots': 'video', 'aspect': 'view', 'sub_style': 'subtitles',
-               'sub_text': 'subtitles', 'sub_second': 'subtitles'}
+    PAGES = {'view': 'Picture size', 'aspect': 'Aspect ratio', 'sub_text': 'Text style',
+             'sub_second': 'Second subtitles', 'screenshots': 'Screenshots'}
+    PARENTS = {'view': 'video', 'screenshots': 'video', 'aspect': 'view', 'sub_text': 'subtitles',
+               'sub_second': 'subtitles'}
 
     def __init__(self, window):
         super().__init__(window)
-        # global (QSettings subtitles/scale, subtitles/position*, subtitles/text_*, screenshot/*)
-        self.scale, self.position, self.in_bars = 1.0, 100, False
+        # global (QSettings subtitles/text_*, screenshot/*); Size and position (subtitles/scale, subtitles/position*)
+        # is the window's subtitle_style (PlayerWindow.set_subtitle_style), sent here with the text style
         self.text_colour, self.text_edge, self.text_outline, self.text_ass = TEXT_DEFAULT
         self.shot_format, self.shot_hdr, self.shot_hdr_out, self.folder = 'jpg', 'sdr', 'png', ''
         # per file (extras.view, extras.secondary_sid); the A-B loop is session only
@@ -353,9 +352,6 @@ class ViewFeature(Feature):
 
     # ------------------------------------------------------------ settings
     def restore(self, settings):
-        self.scale = clamp(round(_number(settings.value('subtitles/scale'), 1.0), 2), SCALE_MIN, SCALE_MAX)
-        self.position = int(clamp(_number(settings.value('subtitles/position'), 100, int), POSITION_MIN, POSITION_MAX))
-        self.in_bars = _flag(settings.value('subtitles/position_bars', False))
         colour, edge = settings.value('subtitles/text_colour', 'white'), settings.value('subtitles/text_edge', 'outline')
         outline = settings.value('subtitles/text_outline', 'normal')
         self.text_colour = colour if colour in TEXT_COLOURS else 'white'
@@ -382,11 +378,12 @@ class ViewFeature(Feature):
             self.pair_wait.timer.stop()
             self.pair_wait = None
         args = []
-        if self.scale != 1.0:
-            args += [f'--sub-scale={self.scale:g}', f'--secondary-sub-scale={self.scale:g}']
-        if self.position != 100:
-            args.append(f'--sub-pos={self.position}')
-        if self.in_bars:
+        scale, position, in_bars = self.window.subtitle_style
+        if scale != 1.0:
+            args += [f'--sub-scale={scale:g}', f'--secondary-sub-scale={scale:g}']
+        if position != 100:
+            args.append(f'--sub-pos={position}')
+        if in_bars:
             args.append('--sub-ass-force-margins=yes')
         style = self.text_style()
         if style != TEXT_DEFAULT:
@@ -845,9 +842,9 @@ class ViewFeature(Feature):
         main subtitles rise clear of the console while it shows (PlayerWindow.subtitle_placement)."""
         if not self.backend.connected:
             return   # the start arguments carry them
-        props = {'sub-scale': self.scale, 'secondary-sub-scale': self.scale,
-                 **self.window.subtitle_placement(self.position, self.in_bars),
-                 'sub-ass-force-margins': self.in_bars}
+        scale, position, in_bars = self.window.subtitle_style
+        props = {'sub-scale': scale, 'secondary-sub-scale': scale, **self.window.subtitle_placement(position, in_bars),
+                 'sub-ass-force-margins': in_bars}
         # mpv's own style until one is chosen; once sent, always sent (a change back resets it).
         style = text_style_properties(*self.text_style())
         if self.text_style() != TEXT_DEFAULT or any(key in self.sent for key in style):
@@ -856,31 +853,6 @@ class ViewFeature(Feature):
             if self.sent.get(key) != value:
                 self.backend.set(key, value)
         self.sent = props
-
-    def _save_subtitles(self):
-        self.settings.setValue('subtitles/scale', self.scale)
-        self.settings.setValue('subtitles/position', self.position)
-        self.settings.setValue('subtitles/position_bars', self.in_bars)
-        self._apply_subtitles()
-
-    def set_scale(self, scale, osd=True):
-        self.scale = round(clamp(scale, SCALE_MIN, SCALE_MAX), 2)
-        self._save_subtitles()
-        if osd:
-            self.window.show_text(f'Subtitle size {round(self.scale * 100)} %', 1500)
-
-    def set_position(self, position, osd=True):
-        self.position = int(clamp(position, POSITION_MIN, POSITION_MAX))
-        self._save_subtitles()
-        if osd:
-            self.window.show_text(f'Subtitle position {self.position} %' + (' (default)' if self.position == 100 else ''),
-                                  1500)
-
-    def set_in_bars(self, on, osd=True):
-        self.in_bars = bool(on)
-        self._save_subtitles()
-        if osd:
-            self.window.show_text('Subtitles in black bars' if on else 'Subtitles in the picture')
 
     def set_text_style(self, colour=None, edge=None, outline=None, ass=None, osd=True):
         """Subtitles ▸ Text style: saved, sent live (text subtitles; ASS only when forced)."""
@@ -1359,15 +1331,10 @@ class ViewFeature(Feature):
                 Action('ab_loop', 'A-B loop', 'Playback', ('Shift+L',), lambda: self.ab_loop()),
                 Action('second_subtitles', 'Next second subtitles', 'Subtitles', ('Shift+S',),
                        lambda: self.cycle_secondary()),
-                # '+' also matches Shift++ (local_features.key_id).
-                Action('subtitles_larger', 'Subtitles larger', 'Subtitles', ('=', '+'),
-                       lambda: self.set_scale(self.scale + SCALE_STEP)),
-                Action('subtitles_smaller', 'Subtitles smaller', 'Subtitles', ('-',),
-                       lambda: self.set_scale(self.scale - SCALE_STEP)),
-                Action('subtitles_higher', 'Subtitles higher', 'Subtitles', ('Shift+Up',),
-                       lambda: self.set_position(self.position - POSITION_STEP)),
-                Action('subtitles_lower', 'Subtitles lower', 'Subtitles', ('Shift+Down',),
-                       lambda: self.set_position(self.position + POSITION_STEP))]
+                # Size and position's keys, in the table both players bind (player_ui.KEY_TABLE)
+                *(Action(f'subtitles_{step}', *KEY_TABLE[f'subtitles_{step}'],
+                         lambda step=step: self.window.change_subtitle_style(step))
+                  for step in subtitle_size.STEPS)]
 
     def main_rows(self):
         """Rows of the gear menu's Video page (design 11.1)."""
@@ -1397,8 +1364,7 @@ class ViewFeature(Feature):
             second = next((t for t in self.secondary_tracks() if t['id'] == self.secondary), None)
             menu.row('Second subtitles', menu.player.short_track_name(second) if second else 'Off',
                      'format-vertical-align-top', lambda: menu.options('sub_second'), arrow=True)
-        size = f'{round(self.scale * 100)} %' + (' · in bars' if self.in_bars else '')
-        menu.row('Size and position', size, 'format-size', lambda: menu.options('sub_style'), arrow=True)
+        menu.subtitle_size_row()
         menu.row('Text style', self.text_value(), 'format-color-text', lambda: menu.options('sub_text'), arrow=True)
 
     def fill(self, menu, page):
@@ -1431,22 +1397,6 @@ class ViewFeature(Feature):
             for aspect, name in ASPECTS.items():
                 menu.row(name, self.stream_aspect() if aspect == 'no' else '', checked=self.aspect == aspect,
                          callback=lambda _=False, a=aspect: (self.set_aspect(a), menu.options('view')))
-        elif page == 'sub_style':
-            menu.note('For text and image (PGS) subtitles. In black bars: text subtitles go below the picture '
-                      'when the window has bars; image subtitles move down by a tenth of the picture.')
-            menu.row('Larger', f'{round(self.scale * 100)} %', 'format-font-size-increase',
-                     stay(lambda: self.set_scale(self.scale + SCALE_STEP), 'Larger'))
-            menu.row('Smaller', glyph='format-font-size-decrease',
-                     callback=stay(lambda: self.set_scale(self.scale - SCALE_STEP), 'Smaller'))
-            menu.row('Higher', f'{self.position} %', 'arrow-up',
-                     stay(lambda: self.set_position(self.position - POSITION_STEP), 'Higher'))
-            menu.row('Lower', glyph='arrow-down',
-                     callback=stay(lambda: self.set_position(self.position + POSITION_STEP), 'Lower'))
-            menu.toggle_row('In black bars', '', self.in_bars, stay(lambda: self.set_in_bars(not self.in_bars), 'In black bars'),
-                            glyph='arrow-collapse-down')
-            if (self.scale, self.position) != (1.0, 100):
-                menu.row('Reset', glyph='refresh',
-                         callback=stay(lambda: (self.set_scale(1.0, False), self.set_position(100)), 'Reset'))
         elif page == 'sub_text':
             menu.note('For text subtitles (SRT, WebVTT and other plain text). Styled subtitles (ASS) keep their '
                       'own look unless Apply to styled subtitles (ASS) is on; image subtitles (PGS) are pictures and keep '

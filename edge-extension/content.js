@@ -594,6 +594,20 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     document.removeEventListener('luxacris-audio',take);
     return reading;
   }
+  // The caption size set in YouTube's caption options, as YouTube keeps those options once one is chosen (its
+  // stored entry: the options chosen as JSON text, when it last saved them, until when they hold): {size, written},
+  // the size its step or 'reset' (an empty object, which YouTube's Reset writes); null where YouTube keeps no size,
+  // an expired entry, or it cannot be read. Read at each handoff: the worker sends it on where it changed since it
+  // last read it on this site in this browser profile (background.js, captionRead).
+  function captionChoice() {
+    try {
+      const kept=JSON.parse(localStorage.getItem('yt-player-caption-display-settings'));
+      const size=kept.data==='{}' ? 'reset' : JSON.parse(kept.data).fontSizeIncrement;
+      if((size==='reset' || Number.isInteger(size)) && Number.isInteger(kept.creation) && !(kept.expiration<=Date.now()))
+        return {size,written:kept.creation};
+    } catch {}
+    return null;
+  }
   // The track of the video of the page: the last one its player was seen playing, never one of an ad. A handoff
   // of that video carries it, during an ad and in a follow too.
   let pageTrack=null;
@@ -725,13 +739,14 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       ? {...(volume===null ? {} : {volume}), muted: !!browserVideo.muted} : typeof adMute==='boolean' ? {muted:adMute} : {};
     seeTrack();
     const audio = pageTrack?.video===videoId ? pageTrack.key : '';
+    const caption = captionChoice();
     hold();
     render("Connecting to the desktop player…");
     const language=document.documentElement.lang || navigator.language || 'en';
     const sent=Date.now();
     const pageStart=!!(ended || waited || watched || visit.picked || visit.arrival);
     const response = await send({type: "connect", url: location.href, position, speed, paused, language, pageStart, ...predecessor,
-      ...sound, ...(audio ? {audio} : {})});
+      ...sound, ...(audio ? {audio} : {}), ...(caption ? {caption} : {})});
     if(response) response.receivedAt=(sent+Date.now())/2;
     if(operation!==revision || suspended) return;
     busy = false;

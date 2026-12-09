@@ -20,6 +20,7 @@ from . import icons
 from . import display_menu
 from . import preset_menu
 from . import rescale_pipeline
+from . import subtitle_size
 from . import youtube_audio
 from .config import (DEBAND_STRENGTHS, DENOISERS, DITHERS, GPU_FIT, LEVELS, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES,
                      SHARPENERS, level_text)
@@ -925,12 +926,14 @@ class FoldCue(QWidget):
         painter.end()
 
 
-PARENT_PAGES = {'subtitle_more': 'subtitles', 'sub_delay': 'subtitles', 'denoise': 'post', 'deband': 'post',
+PARENT_PAGES = {'subtitle_more': 'subtitles', 'sub_delay': 'subtitles', subtitle_size.PAGE: subtitle_size.PARENT,
+                'denoise': 'post', 'deband': 'post',
                 'artifacts': 'post', 'levels': 'post',
                 'motion': 'post', 'sharpen': 'post', 'dither': 'post', 'deinterlace': 'post',
                 'gpufit': 'post', 'shaders': 'post',
                 **rescale_pipeline.PAGE_PARENTS, **youtube_audio.PARENTS}
 PAGE_TITLES = {'subtitles': 'Subtitles/CC', 'subtitle_more': 'More languages', 'sub_delay': 'Subtitle delay',
+               subtitle_size.PAGE: subtitle_size.TITLE,
                'speed': 'Playback speed',
                'quality': 'Quality', 'post': 'Post-processing', 'deband': 'Debanding',
                'denoise': 'Noise reduction', 'artifacts': 'Artifact removal', 'motion': 'Motion',
@@ -1006,6 +1009,11 @@ KEY_TABLE = {
     'next_subtitles': ('Next subtitle track', 'Subtitles', ('S',)),
     'subtitles_earlier': ('Subtitle delay −100 ms', 'Subtitles', ('Z',)),
     'subtitles_later': ('Subtitle delay +100 ms', 'Subtitles', ('X',)),
+    # Subtitles ▸ Size and position (subtitle_size.steps); '+' also matches Shift++ (local_features.key_id).
+    'subtitles_larger': ('Subtitles larger', 'Subtitles', ('=', '+')),
+    'subtitles_smaller': ('Subtitles smaller', 'Subtitles', ('-',)),
+    'subtitles_higher': ('Subtitles higher', 'Subtitles', ('Shift+Up',)),
+    'subtitles_lower': ('Subtitles lower', 'Subtitles', ('Shift+Down',)),
     'compare': ('Compare with the original', 'Picture', ('B',)),
     'open_file': ('Open file…', 'Files', ('Ctrl+O',)),
     'open_folder': ('Open folder…', 'Files', ('Ctrl+F',)),   # VLC's; mpv has none
@@ -1042,7 +1050,8 @@ KEY_TABLE = {
 YOUTUBE_ACTIONS = ('pause', 'back_5', 'forward_5', 'back_10', 'forward_10', 'back_60', 'forward_60', 'start_over',
                    'previous_chapter', 'next_chapter', 'previous_frame', 'next_frame', 'seek_percent', 'volume_up',
                    'volume_down', 'mute', 'next_audio', 'captions', 'next_subtitles', 'subtitles_earlier',
-                   'subtitles_later', 'compare', 'fullscreen', 'theater', 'info', 'on_top')
+                   'subtitles_later', 'subtitles_larger', 'subtitles_smaller', 'subtitles_higher', 'subtitles_lower',
+                   'compare', 'fullscreen', 'theater', 'info', 'on_top')
 # ... and the page's (the status 'keys'): all but Always on top, which is the window's own. In the page the
 # picture keeps the browser's place among the windows (attached_overlay).
 PAGE_ACTIONS = tuple(action for action in YOUTUBE_ACTIONS if action != 'on_top')
@@ -1369,15 +1378,17 @@ def picture_page(p, page, state):
 
 
 # The pages the browser's in-page menu gets from the player, each when it shows it (menu_page): the
-# Post-processing pages, Subtitle delay, the HDR output pages, the presets pages and the Audio pages.
-MENU_PAGES = (*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_delay', *DISPLAY_PAGES, *preset_menu.PAGES, *youtube_audio.PAGES)
+# Post-processing pages, Size and position, Subtitle delay, the HDR output pages, the presets pages and the
+# Audio pages.
+MENU_PAGES = (*PICTURE_PAGES, *PIPELINE_PAGES, subtitle_size.PAGE, 'sub_delay', *DISPLAY_PAGES, *preset_menu.PAGES,
+              *youtube_audio.PAGES)
 
 
 def menu_page(p, page, state=None):
     """Page `page` of MENU_PAGES as the browser's in-page menu renders it: picture_page (`state`:
-    p.picture_state(), given where several pages are made), Subtitle delay, whose 'value' is its
-    row on the Subtitles page, an HDR output page (display_menu.display_page), a presets page
-    (preset_menu.page_model) or an Audio page (youtube_audio.page). A page id is the gear menu's;
+    p.picture_state(), given where several pages are made), Size and position (subtitle_size.page) and Subtitle
+    delay, whose 'value' is each one's row on the Subtitles page, an HDR output page (display_menu.display_page),
+    a presets page (preset_menu.page_model) or an Audio page (youtube_audio.page). A page id is the gear menu's;
     'subtitles' is the extension's own Subtitles/CC page. A row's fields that hold nothing (an empty
     tip or value, no page, not checked, not staying) are left out: the extension reads a missing one
     as that."""
@@ -1386,6 +1397,8 @@ def menu_page(p, page, state=None):
     elif page == 'sub_delay':
         model = {'title': PAGE_TITLES[page], 'parent': 'subtitles', 'value': delay_text(p.subtitle_delay()),
                  'rows': subtitle_delay_rows(p)}
+    elif page == subtitle_size.PAGE:
+        model = subtitle_size.page(p.subtitle_style, p.lowest_position())
     elif page in DISPLAY_PAGES:
         model = display_menu.display_page(p, page)
     elif page in youtube_audio.PAGES:
@@ -1408,11 +1421,12 @@ def menu_pages(p, pages=MENU_PAGES):
 
 def menu_rows(p):
     """The rows that open a page of MENU_PAGES from the in-page menu's own pages, which the status
-    carries (key 'menuRows'): Audio and HDR output on the main page and Subtitle delay on the Subtitles
-    page, {page: {title, value}}."""
+    carries (key 'menuRows'): Audio and HDR output on the main page, Size and position and Subtitle delay on
+    the Subtitles page, {page: {title, value}}."""
     rows = {page: {'title': title, 'value': value}
             for title, value, _glyph, page in (youtube_audio.main_row(p), display_menu.main_row(p))}
-    return {**rows, 'sub_delay': {'title': PAGE_TITLES['sub_delay'], 'value': delay_text(p.subtitle_delay())}}
+    return {**rows, subtitle_size.PAGE: {'title': subtitle_size.TITLE, 'value': subtitle_size.value(p.subtitle_style)},
+            'sub_delay': {'title': PAGE_TITLES['sub_delay'], 'value': delay_text(p.subtitle_delay())}}
 
 
 EMPTY_FIELDS = {'tip': '', 'value': '', 'page': None, 'checked': False, 'stay': False}
@@ -1752,6 +1766,26 @@ class SettingsMenu(QWidget):
             self.options(page, focus)
         return run
 
+    def subtitle_size_row(self):
+        """The Subtitles page's Size and position row (both players; = / -, Shift+Up / Shift+Down)."""
+        p = self.player
+        self.row(subtitle_size.TITLE, subtitle_size.value(p.subtitle_style), subtitle_size.GLYPH,
+                 lambda: self.options(subtitle_size.PAGE), arrow=True)
+
+    def fill_sub_style(self, page=subtitle_size.PAGE):
+        """Size and position (both players) from its one definition (subtitle_size.rows). A pick stays on the
+        page."""
+        p = self.player
+        for item in subtitle_size.rows(p.subtitle_style, p.lowest_position()):
+            if item['kind'] == 'note':
+                self.note(item['text'])
+                continue
+            pick = self._stay(page, lambda name=item['change']: p.change_subtitle_style(name), item['title'])
+            if item['kind'] == 'toggle':
+                self.toggle_row(item['title'], item['value'], item['checked'], pick, glyph=item['glyph'])
+            else:
+                self.row(item['title'], item['value'], item['glyph'], pick)
+
     def subtitle_delay_row(self):
         """The Subtitles page's Subtitle delay row (both players; Z / X)."""
         self.row('Subtitle delay', delay_text(self.player.subtitle_delay()), 'timer-outline',
@@ -1940,9 +1974,12 @@ class SettingsMenu(QWidget):
             if page == 'subtitles' and groups['more']:
                 self.row('More languages', str(len(groups['more'])), callback=lambda: self.options('subtitle_more'), arrow=True)
             if page == 'subtitles':
+                self.subtitle_size_row()
                 self.subtitle_delay_row()
         elif page == 'sub_delay':
             self.fill_sub_delay()
+        elif page == subtitle_size.PAGE:
+            self.fill_sub_style()
         elif page == 'video':
             for _, row in p.browser_refresh.main_rows():
                 self.main_row(*row)
@@ -2176,8 +2213,10 @@ class SettingsMenu(QWidget):
             return repr(display_rows(self.player, page))
         if page == 'sub_delay':
             return repr(subtitle_delay_rows(self.player))
+        if page == subtitle_size.PAGE:
+            return self.player.subtitle_style, self.player.lowest_position()
         if page == 'subtitles':
-            return delay_text(self.player.subtitle_delay())
+            return delay_text(self.player.subtitle_delay()), self.player.subtitle_style
         if preset_menu.is_page(page):
             return repr(preset_menu.rows(self.player.presets, page))
         if page not in PICTURE_PAGES:

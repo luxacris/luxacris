@@ -1858,6 +1858,55 @@
    }
   ]
  },
+ "sub_style": {
+  "title": "Size and position",
+  "parent": "subtitles",
+  "action": "subtitleStyle",
+  "value": "100 %",
+  "glyph": "format-size",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "For text and image (PGS) subtitles. Plain text subtitles (SRT, WebVTT, YouTube's captions) sit at the bottom of the window, in its black bars where it has them. In black bars puts styled subtitles (ASS) there too and moves image subtitles down by a tenth of the picture. Lower takes text and styled subtitles down to their own place (100 %); past it only image subtitles go on, down to the picture's edge."
+   },
+   {
+    "kind": "choice",
+    "title": "Larger",
+    "value": "100 %",
+    "glyph": "format-font-size-increase",
+    "change": "larger",
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Smaller",
+    "glyph": "format-font-size-decrease",
+    "change": "smaller",
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Higher",
+    "value": "100 %",
+    "glyph": "arrow-up",
+    "change": "higher",
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Lower",
+    "glyph": "arrow-down",
+    "change": "lower",
+    "stay": true
+   },
+   {
+    "kind": "toggle",
+    "title": "In black bars",
+    "glyph": "arrow-collapse-down",
+    "change": "in_bars"
+   }
+  ]
+ },
  "sub_delay": {
   "title": "Subtitle delay",
   "parent": "subtitles",

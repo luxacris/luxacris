@@ -203,21 +203,35 @@ def clips_flat(tmp_path):
 
 def test_the_local_player_lifts_every_kind_of_subtitle_clear_of_the_console(app, tmp_path, clips):  # noqa: F811
     player = ViewPlayer(app, tmp_path)
-    window, view = player.window, player.view
+    window = player.window
     results = {}
     try:
         for shape in ('flat', 'scope'):
             for kind in ('text', 'ass', 'image'):
                 for bars in ((False, True) if shape == 'scope' else (False,)):
                     open_with(player, clips[shape], clips[kind], CODECS[kind])
-                    view.set_in_bars(bars, osd=False)
+                    window.set_subtitle_style(osd=False, in_bars=bars)
                     fit(app, window, 1280, 720)
                     name = f'local-{shape}-{kind}' + ('-in-bars' if bars else '')
                     results[name] = check(app, window, name)
+        # Lower as far as it goes (ten presses, 120): image subtitles move down inside the picture, to its edge, and
+        # the console still never covers them (2.39:1 at 1280x720: the picture ends at 628, the console starts at 632).
+        open_with(player, clips['scope'], clips['image'], CODECS['image'])
+        window.set_subtitle_style(osd=False, in_bars=False, position=100)
+        fit(app, window, 1280, 720)
+        at_default = stable_box(app, window)
+        for _ in range(10):
+            window.change_subtitle_style('lower')
+        assert window.subtitle_style.position == 120
+        check(app, window, 'local-scope-image-lowest')
+        lowest = stable_box(app, window, at_default)
+        print('image subtitle at 100', at_default, 'at 120', lowest)
+        assert lowest[3] > at_default[3] and lowest[3] <= (720 + 1280 * 268 / 640) / 2 + 1, (at_default, lowest)
+        window.set_subtitle_style(osd=False, position=100)
         # Black bars thinner than the console (a 16:9 picture in a 1280x800 window, 40 px bars):
         # In black bars moves a bitmap down to the picture's edge, under the console's top.
         open_with(player, clips['flat'], clips['image'], CODECS['image'])
-        view.set_in_bars(True, osd=False)
+        window.set_subtitle_style(osd=False, in_bars=True)
         fit(app, window, 1280, 800)
         results['local-thin-bars-image-in-bars'] = check(app, window, 'local-thin-bars-image-in-bars')
         check_second_image(app, player, tmp_path)
@@ -225,7 +239,7 @@ def test_the_local_player_lifts_every_kind_of_subtitle_clear_of_the_console(app,
         # (ui_scale 1.2), and the subtitles rise above that taller console. The window's state
         # is stood in for: a real full screen would cover the user's screen (docs/dev/testing.md).
         open_with(player, clips['flat'], clips['image'], CODECS['image'])
-        view.set_in_bars(True, osd=False)
+        window.set_subtitle_style(osd=False, in_bars=True)
         fit(app, window, 1536, 864)
         window.isFullScreen = lambda: True
         try:
@@ -249,39 +263,97 @@ def test_the_local_player_lifts_every_kind_of_subtitle_clear_of_the_console(app,
         'local-fullscreen-text']), results
 
 
-def test_the_youtube_player_lifts_its_captions_too(tmp_path, clips):
-    app = styled_app()
-    settings = QSettings(str(tmp_path / 'youtube.ini'), QSettings.Format.IniFormat)
-    settings.setValue('rescale', False)
-    window = PlayerWindow(str(clips['flat']), settings=settings)
-    errors, responses = [], {}
-    window.backend.error.connect(errors.append)
-    window.backend.event.connect(lambda m: responses.update({m['request_id']: m}) if 'request_id' in m else None)
-    window.show()
+class YoutubeWindow:
+    """The YouTube player's window on a local clip, paused, without OSD messages."""
 
-    def wait(condition, timeout=20):
+    def __init__(self, tmp_path, movie):
+        self.app = styled_app()
+        settings = QSettings(str(tmp_path / 'youtube.ini'), QSettings.Format.IniFormat)
+        settings.setValue('rescale', False)
+        self.window = PlayerWindow(str(movie), settings=settings)
+        self.errors, self.responses = [], {}
+        self.window.backend.error.connect(self.errors.append)
+        self.window.backend.event.connect(
+            lambda m: self.responses.update({m['request_id']: m}) if 'request_id' in m else None)
+        self.window.show()
+        self.wait(lambda: self.window.loaded or self.errors)
+        self.window.backend.set('pause', True)
+        self.window.backend.set('osd-level', 0)
+
+    def wait(self, condition, timeout=20):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            app.processEvents()
+            self.app.processEvents()
             if condition():
                 return
             time.sleep(0.02)
-        raise AssertionError(errors or window.backend.last_log[-800:])
+        raise AssertionError(self.errors or self.window.backend.last_log[-800:])
 
-    def query(prop):
-        request = window.backend.command('get_property', prop)
-        wait(lambda: request in responses)
-        return responses[request].get('data')
+    def query(self, prop):
+        request = self.window.backend.command('get_property', prop)
+        self.wait(lambda: request in self.responses)
+        return self.responses[request].get('data')
 
+    def subtitles(self, path, codec):
+        self.window.backend.command('sub-add', str(path), 'select')
+        self.wait(lambda: self.query('current-tracks/sub/codec') == codec)
+
+    def close(self):
+        self.window.close()
+        self.app.processEvents()
+
+
+def test_the_youtube_player_lifts_its_captions_too(tmp_path, clips):
+    player = YoutubeWindow(tmp_path, clips['flat'])
     try:
-        wait(lambda: window.loaded or errors)
-        window.backend.set('pause', True)
-        window.backend.set('osd-level', 0)
-        window.backend.command('sub-add', str(clips['text']), 'select')
-        wait(lambda: query('current-tracks/sub/codec') == 'subrip')
-        fit(app, window, 1280, 720)
-        check(app, window, 'youtube-flat-text')
-        assert not errors, errors
+        player.subtitles(clips['text'], 'subrip')
+        fit(player.app, player.window, 1280, 720)
+        check(player.app, player.window, 'youtube-flat-text')
+        assert not player.errors, player.errors
     finally:
-        window.close()
-        app.processEvents()
+        player.close()
+
+
+def test_the_youtube_player_puts_its_captions_in_the_black_bars(tmp_path, clips):
+    """Size and position's In black bars in the YouTube window, as in the local player: on a 2.39:1 picture in a
+    1280x720 window (bars of 92 px), captions as YouTube's reach mpv (SubRip, plain text: mpv places them from the
+    window's bottom) sit below the picture with it off and on; a styled file (ASS) in the picture with it off and
+    below it with it on. The console never covers them (check()). Lower stops these at 100; a position kept lower
+    (120, as an image track leaves it) keeps the two lines of SubRip and the styled file in the bars tested here where
+    they are at 100, clear of the console and inside the window."""
+    srt = tmp_path / 'captions.en.srt'
+    srt.write_text('1\n00:00:00,000 --> 00:01:00,000\nHHHHHHHH\n', encoding='utf-8')
+    ass = tmp_path / 'one-line.en.ass'
+    ass.write_text(ASS.replace('HHHHHHHH\\NHHHHHHHH', 'HHHHHHHH'), encoding='utf-8')
+    player = YoutubeWindow(tmp_path, clips['scope'])
+    window, boxes = player.window, {}
+    try:
+        for path, codec in ((srt, 'subrip'), (ass, 'ass')):
+            player.subtitles(path, codec)
+            for bars in (False, True):
+                window.set_subtitle_style(osd=False, in_bars=bars)
+                fit(player.app, window, 1280, 720)
+                name = f'youtube-scope-{codec}' + ('-in-bars' if bars else '')
+                check(player.app, window, name)
+                boxes[name] = stable_box(player.app, window)
+        picture_bottom = (720 + 1280 * 268 / 640) / 2
+        print({name: box[1::2] for name, box in boxes.items()}, 'picture bottom', picture_bottom)
+        assert boxes['youtube-scope-ass'][3] <= picture_bottom
+        assert boxes['youtube-scope-ass-in-bars'][1] >= picture_bottom
+        assert boxes['youtube-scope-subrip'][1] >= picture_bottom
+        assert boxes['youtube-scope-subrip-in-bars'][1] >= picture_bottom
+        for path, codec, bars in ((clips['text'], 'subrip', False), (clips['ass'], 'ass', True)):
+            player.subtitles(path, codec)
+            window.set_subtitle_style(osd=False, in_bars=bars, position=100)
+            for _ in range(10):
+                window.change_subtitle_style('lower')
+            assert window.subtitle_style.position == 100
+            window.set_subtitle_style(osd=False, position=120)
+            fit(player.app, window, 1280, 720)
+            name = f'youtube-lowest-{codec}' + ('-in-bars' if bars else '')
+            check(player.app, window, name)
+            box = stable_box(player.app, window)
+            assert box[3] < window.video.height() - 2, (name, box)      # inside the window, not cut at its edge
+        assert not player.errors, player.errors
+    finally:
+        player.close()

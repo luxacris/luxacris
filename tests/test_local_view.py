@@ -71,7 +71,12 @@ def test_subtitle_placement_and_second_subtitle_choices():
     assert not view_math.is_image_subtitle(None)
     assert view_math.subtitle_position(100, True, True) == 110     # image: sub-pos moves the bitmap
     assert view_math.subtitle_position(100, True, False) == 100    # text: margins, never cut off
-    assert view_math.subtitle_position(146, True, True) == 150
+    assert view_math.subtitle_position(120, True, True) == 130
+    # The viewer's position as kept, resolved per kind: image subtitles take it to 120 (mpv keeps a bitmap inside the
+    # picture), text and styled ones no lower than their own place, 100.
+    assert [view_math.subtitle_position(p, False, True) for p in (98, 104, 120)] == [98, 104, 120]
+    assert [view_math.subtitle_position(p, bars, False) for p in (98, 104, 120) for bars in (False, True)] == \
+        [98, 98, 100, 100, 100, 100]
     tracks = [{'type': 'sub', 'id': 1, 'codec': 'hdmv_pgs_subtitle'}, {'type': 'sub', 'id': 2, 'codec': 'subrip'},
               {'type': 'audio', 'id': 1}, {'type': 'sub', 'id': 3, 'codec': 'ass'}]
     assert view_math.secondary_choices(tracks) == [2, 3, 1]
@@ -168,17 +173,17 @@ def test_subtitle_size_position_and_black_bars(tmp_path, monkeypatch, media):
         assert texts(fake)[-1] == 'Subtitle size 140 %' and window.settings.value('subtitles/scale') == 1.4
         for _ in range(10):
             press(window, K.Key_Plus)
-        assert view.scale == 2.0
+        assert window.subtitle_style.scale == 2.0
         press(window, K.Key_Minus)
-        assert view.scale == 1.9
+        assert window.subtitle_style.scale == 1.9
         press(window, K.Key_Up, M.ShiftModifier)
         assert ('sub-pos', 94) in fake.sets() and texts(fake)[-1] == 'Subtitle position 94 %'
         press(window, K.Key_Down, M.ShiftModifier)
         press(window, K.Key_Down, M.ShiftModifier)
         press(window, K.Key_Down, M.ShiftModifier)
-        assert view.position == 100 and texts(fake)[-1] == 'Subtitle position 100 % (default)'
+        assert window.subtitle_style.position == 100 and texts(fake)[-1] == 'Subtitle position 100 % (default)'
         fake.clear()
-        view.set_in_bars(True)
+        window.set_subtitle_style(in_bars=True)
         # PGS: mpv shifts the bitmap; text would be cut off above 100, so it gets margins instead.
         assert ('sub-pos', 110) in fake.sets() and ('sub-ass-force-margins', True) in fake.sets()
         fake.clear()
@@ -2031,13 +2036,13 @@ def test_picture_and_subtitle_pages(tmp_path, monkeypatch, media):
         assert view.aspect == '4:3' and menu.page == 'view'
         menu.options('sub_style')
         click('Larger 100 %')
-        assert view.scale == pytest.approx(1.1) and 'Larger 110 %' in names()
+        assert window.subtitle_style.scale == pytest.approx(1.1) and 'Larger 110 %' in names()
         click('Higher 100 %')
-        assert view.position == 98 and 'Reset' in names()
+        assert window.subtitle_style.position == 98 and 'Reset' in names()
         click('In black bars off')
-        assert view.in_bars and 'In black bars on' in names()
+        assert window.subtitle_style.in_bars and 'In black bars on' in names()
         click('Reset')
-        assert (view.scale, view.position) == (1.0, 100)
+        assert window.subtitle_style[:2] == (1.0, 100)
         assert menu.PARENTS['sub_style'] == menu.PARENTS['sub_second'] == 'subtitles'
         # Screenshots (before design 11.1 in Advanced): a page on the Video page.
         menu.open_page('video')
@@ -2133,7 +2138,7 @@ def test_settings_restore_and_bad_values(tmp_path, monkeypatch):
         'subtitles/scale': 'huge', 'subtitles/position': 400, 'subtitles/position_bars': 'true',
         'screenshot/format': 'bmp', 'screenshot/hdr': 'png'})
     try:
-        assert (view.scale, view.position, view.in_bars) == (1.0, 120, True)
+        assert window.subtitle_style == (1.0, 120, True)
         assert (view.shot_format, view.shot_hdr) == ('jpg', 'png')
         assert view.arguments() == ['--sub-pos=120', '--sub-ass-force-margins=yes']
     finally:

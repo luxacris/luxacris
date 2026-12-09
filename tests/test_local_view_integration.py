@@ -278,15 +278,16 @@ def test_subtitle_size_and_position_move_pgs(app, tmp_path):  # noqa: F811
         for _ in range(10):
             player.press(K.Key_Equal)
         x0, y0, x1, y1 = white_box(player.shot('subtitles', 'scale200.png'))
-        assert view.scale == 2.0 and (x1 - x0, y1 - y0) == pytest.approx((398, 78), abs=4)   # about its centre
+        assert window.subtitle_style.scale == 2.0
+        assert (x1 - x0, y1 - y0) == pytest.approx((398, 78), abs=4)   # about its centre
         assert ((x0 + x1) / 2, (y0 + y1) / 2) == pytest.approx((319, 299), abs=3)
-        view.set_scale(1.0)
+        window.set_subtitle_style(scale=1.0)
         for _ in range(10):
             player.press(K.Key_Up, M.ShiftModifier)
         assert player.query('sub-pos') == 80
         assert white_box(player.shot('subtitles', 'pos80.png'))[1] == pytest.approx(280 - 72, abs=2)  # 20 % of 360
-        view.set_position(100)
-        view.set_in_bars(True)
+        window.set_subtitle_style(position=100)
+        window.set_subtitle_style(in_bars=True)
         player.wait(lambda: player.query('sub-pos') == 110)          # image subtitle: moved down
         assert player.query('sub-ass-force-margins') is True
         assert white_box(player.shot('subtitles', 'bars.png'))[1] == pytest.approx(280 + 36, abs=2)

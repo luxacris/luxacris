@@ -232,7 +232,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   // Original YouTube attributes, restored as soon as the player no longer owns a control.
   const originals=new WeakMap();
   const glyphs = {post:'auto-fix',speed:'play-speed',quality:'tune',subtitle:'closed-caption-outline',
-    delay:'timer-outline',display:'hdr',audio:'music-note-outline'};
+    size:'format-size',delay:'timer-outline',display:'hdr',audio:'music-note-outline'};
   function asset(name, className='') {
     const img=document.createElement('img');img.src=chrome.runtime.getURL(`icons/${name}.png`);
     img.alt='';img.className=className;return img;
@@ -240,6 +240,9 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   let subtitleSignature='',chapterSignature='',menuChapterSignature='',qualitySignature='',pageSignature='';
   const qualityState=state=>JSON.stringify([state?.qualities,state?.signedIn,state?.signinIssue,
     getState().error,getState().signinPending]);
+  // The player's pages the Subtitles/CC page leads to, with their rows' glyphs, and what that page shows.
+  const subtitleRows=[['sub_style','size'],['sub_delay','delay']];
+  const subtitleState=state=>JSON.stringify([state?.subtitleMenu,...subtitleRows.map(([id])=>menuRow(id)?.value)]);
   const labels = {chapters:'Chapters',post:'Post-processing',speed:'Playback speed',quality:'Quality',subtitle:'Subtitles/CC',
     subtitleMore:'More languages',mode:'Playback location',display:'HDR output',audio:'Audio'};
   const parents = {subtitleMore:'subtitle'};
@@ -374,8 +377,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   // A page opened from a row: until the page is drawn, its heading and Back are that row's (at the click).
   const opened={};
   function open(id,title) {opened[id]={title,parent:page};show(id);}
-  // The row that opens a player's page from this menu's own pages (HDR output, Subtitle delay): the status's
-  // menuRows; an older host's page carries it.
+  // The row that opens a player's page from this menu's own pages (HDR output, Size and position, Subtitle delay):
+  // the status's menuRows; an older host's page carries it.
   const menuRow=id=>getState().state?.menuRows?.[id] || modelPage(id);
   // The page a request names: the one shown after it (`next`), else the one open, with the revision held of
   // it; null for none. A page that is this menu's own gets nothing from the player.
@@ -589,7 +592,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     page = next;
     menu.replaceChildren();
     const {phase,state,error} = getState();
-    subtitleSignature=JSON.stringify([state?.subtitleMenu,menuRow('sub_delay')?.value]);
+    subtitleSignature=subtitleState(state);
     qualitySignature=qualityState(state);
     menuChapterSignature=JSON.stringify(state?.chapters);
     menuPhase=phase;
@@ -663,10 +666,12 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
         }
         if(page==='subtitle' && state.subtitleMenu?.more?.length)
           menu.appendChild(row('More languages',String(state.subtitleMenu.more.length),()=>show('subtitleMore'),null,false,true));
-        const delay=page==='subtitle' ? menuRow('sub_delay') : null;
-        if(delay) {     // as the player's Subtitles page
-          const line=row(delay.title,delay.value,()=>open('sub_delay',delay.title),'delay',false,true);
-          line.dataset.row=delay.title;menu.appendChild(line);
+        // As the player's Subtitles page: Size and position, then Subtitle delay (where the host sends them).
+        for(const [id,glyph] of page==='subtitle' ? subtitleRows : []) {
+          const entry=menuRow(id);
+          if(!entry) continue;
+          const line=row(entry.title,entry.value,()=>open(id,entry.title),glyph,false,true);
+          line.dataset.row=entry.title;menu.appendChild(line);
         }
       }
       if(page==='quality' && state) {
@@ -939,7 +944,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   for(let n=0;n<10;n++) pageKeys[n]='seek_percent';
   // What the host runs with the window's own callback and OSD text (browser_protocol.PAGE_KEY_ACTIONS).
   const forwardedKeys=['start_over','previous_chapter','next_chapter','previous_frame','next_frame','mute',
-    'next_audio','next_subtitles','subtitles_earlier','subtitles_later','compare'];
+    'next_audio','next_subtitles','subtitles_earlier','subtitles_later','subtitles_larger','subtitles_smaller',
+    'subtitles_higher','subtitles_lower','compare'];
   // The table's name of a key: modifiers first; Shift only before a letter or a named key
   // (a shifted character such as < is its own key).
   function keyCombo(key, event) {
@@ -1090,7 +1096,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     toggle.setAttribute('aria-busy',String(switching));
     toggle.title = switching?'Switching playback…':active?'Playing in the desktop player · switch off to return to YouTube':'Play in the desktop player · GPU processing';
     if(!menu.hidden && ['subtitle','subtitleMore'].includes(page) && loaded() &&
-       subtitleSignature!==JSON.stringify([state?.subtitleMenu,menuRow('sub_delay')?.value])) show(page);
+       subtitleSignature!==subtitleState(state)) show(page);
     const qualityChanged=!menu.hidden && page==='quality' && qualitySignature!==qualityState(state);
     // What runs changed (an Auto pick, a resize, a fallback): re-render the open page, keeping focus.
     const model=!menu.hidden && loaded() ? modelPage(page) : null;

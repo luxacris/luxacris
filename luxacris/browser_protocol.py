@@ -5,7 +5,7 @@ import math
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from . import local_pipes, signin
+from . import local_pipes, signin, subtitle_size
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DEINTERLACERS, DENOISERS, DITHERS,
                      DOUBLER_STREAM, DOUBLERS, GPU_FIT, LEVELS, MOTION_CHOICES, PREMIUM, RESCALE_GATE_RANGE, RESTORERS,
                      ROOT, SHARPENERS)
@@ -103,6 +103,12 @@ def validate(message):
         # The audio track the page's player played (youtube_audio.KEY), at a handoff of the page's own video.
         if "audio" in message:
             opened["audio"] = audio_track(message["audio"], blank=False)
+        # The caption size chosen in YouTube's caption options, where it changed in the browser profile (YouTube's
+        # Reset as step 0): its step and when YouTube saved it (ms), both or neither; a step the player does not
+        # know counts as none (subtitle_size.YOUTUBE_SIZES).
+        step, written = message.get("captionSize"), message.get("captionWritten")
+        if type(step) is int and step in subtitle_size.YOUTUBE_SIZES and type(written) is int and written > 0:
+            opened["captionSize"], opened["captionWritten"] = step, written
         history = message.get('history', 'off')
         if history not in ('off', 'auto', 'page'):
             raise ValueError('Unsupported viewing history choice.')
@@ -134,7 +140,8 @@ def validate(message):
         return opened
     if action not in ("pause", "seek", "speed", "picture", "preview", "quality", "signin", "subtitle", "audio", "volume",
                       "mute", "compare",
-                      "fullscreen", "release", "mode", "overlay", "subtitleDelay", "info", "display", "key", "preset",
+                      "fullscreen", "release", "mode", "overlay", "subtitleDelay", "subtitleStyle", "info", "display",
+                      "key", "preset",
                       "page", "followNote", "transport"):
         raise ValueError("Unsupported browser action.")
     video = message.get("video", "")
@@ -189,6 +196,9 @@ def validate(message):
             raise ValueError("Unsupported quality.")
     elif action == "audio":
         value = audio_track(value)
+    elif action == "subtitleStyle":
+        if value not in subtitle_size.CHANGES:
+            raise ValueError("Unsupported subtitle size or position.")
     elif action == "subtitle":
         if value != "no":
             value = number(value, 1, 10000)
@@ -353,7 +363,8 @@ DISPLAY = {"sync": bool, "hdr_switch": bool, "mode": tuple(key for key in OUTPUT
 # OSD text). The page runs the others itself (play/pause, seeks, captions, info, full screen) or
 # leaves them to YouTube (volume, theater).
 PAGE_KEY_ACTIONS = ("start_over", "previous_chapter", "next_chapter", "previous_frame", "next_frame", "mute",
-                    "next_audio", "next_subtitles", "subtitles_earlier", "subtitles_later", "compare")
+                    "next_audio", "next_subtitles", "subtitles_earlier", "subtitles_later", "subtitles_larger",
+                    "subtitles_smaller", "subtitles_higher", "subtitles_lower", "compare")
 
 
 def validate_display(changes):

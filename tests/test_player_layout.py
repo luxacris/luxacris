@@ -814,7 +814,7 @@ def test_the_youtube_player_raises_its_captions_while_the_console_shows(tmp_path
         window.media_tracks = [{'type': 'sub', 'id': 1, 'selected': True, 'codec': 'subrip'}]
         window.osd_dimensions = {'w': 3200, 'h': 1800, 'mt': 0, 'mb': 0}
         window.place_subtitles(fresh=True)
-        assert dict(sent) == {'sub-pos': 100, 'sub-margin-y': 34}
+        assert dict(sent) == {'sub-scale': 1.0, 'sub-pos': 100, 'sub-margin-y': 34, 'sub-ass-force-margins': False}
         sent.clear()
         window.console_covers(Controls.HEIGHT)
         assert sent == [('sub-margin-y', 34 + Controls.HEIGHT)]
@@ -823,6 +823,28 @@ def test_the_youtube_player_raises_its_captions_while_the_console_shows(tmp_path
         assert sent == []
         window.console_covers(0)
         assert sent == [('sub-margin-y', 34)]
+    finally:
+        window.close()
+
+
+def test_the_youtube_player_lifts_styled_subtitles_in_the_black_bars_too(tmp_path, monkeypatch):
+    """In black bars in the YouTube window: a styled (ASS) file on a 2.39:1 picture at 1280x720 (bars of 92 px)
+    sits in the picture, where the console (88 px) stays within the bar, or in the window with the switch on,
+    where the console's height lifts it (the rule: test_lifted_subtitles_clear_the_console_for_every_kind)."""
+    window = make_window('youtube', tmp_path, monkeypatch)
+    sent = []
+    try:
+        monkeypatch.setattr(MpvBackend, 'connected', property(lambda self: True))
+        monkeypatch.setattr(window.backend, 'set', lambda key, value: sent.append((key, value)))
+        place(window, 1280, 720)
+        window.controls.hide()
+        window.media_tracks = [{'type': 'sub', 'id': 1, 'selected': True, 'codec': 'ass'}]
+        window.osd_dimensions = {'w': 1280, 'h': 720, 'mt': 92, 'mb': 92}
+        window.place_subtitles(fresh=True)
+        window.console_covers(Controls.HEIGHT)
+        assert dict(sent)['sub-pos'] == 100 and dict(sent)['sub-ass-force-margins'] is False
+        window.set_subtitle_style(osd=False, in_bars=True)
+        assert dict(sent)['sub-pos'] == 100 - 14 and dict(sent)['sub-ass-force-margins'] is True
     finally:
         window.close()
 
@@ -847,6 +869,11 @@ def test_lifted_subtitles_clear_the_console_for_every_kind():
     assert lifted_subtitles(100, False, 'image', 88, 720)['sub-pos'] == 100 - 13
     assert lifted_subtitles(120, False, 'image', 88, 720)['sub-pos'] == 100 - 13
     assert lifted_subtitles(5, False, 'image', 88, 720)['sub-pos'] == 0
+    # Text and styled subtitles kept at 120 are placed as at 100, the console shown or not.
+    for kind, bars, lift in (('text', False, 0), ('text', False, 88), ('ass', False, 88), ('ass', True, 88),
+                             ('ass', True, 0)):
+        assert lifted_subtitles(120, bars, kind, lift, 720, 92, 92) == lifted_subtitles(100, bars, kind, lift, 720, 92, 92)
+    assert lifted_subtitles(120, False, 'image', 0, 720)['sub-pos'] == 120
 
 
 @pytest.mark.parametrize('kind', ['youtube', 'local'])
