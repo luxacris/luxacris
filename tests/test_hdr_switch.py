@@ -268,20 +268,79 @@ def test_the_end_with_up_next_keeps_it_and_seeking_back_turns_it_on_again(tmp_pa
                          ids=['a next file', 'the last file'])
 def test_up_next_found_on_the_open_worker_keeps_windows_hdr(tmp_path, monkeypatch, media, hdr, path, next_found):
     """As the player runs, Up next's file is found off the GUI thread (OPEN_WORKER): at the end it counts as next while
-    it is found; found, HDR stays for its countdown and a cancelled countdown turns HDR off; none found, HDR goes off."""
+    the finder holds its request; found, HDR stays for its countdown and a cancelled countdown turns HDR off; none
+    found, HDR goes off."""
     from luxacris.app import PlayerWindow
     folder, files = media
     window, fake, feature = playing(tmp_path, monkeypatch, files, path=path)
     try:
         monkeypatch.setattr(PlayerWindow, 'OPEN_WORKER', True)
         change(window, 'eof-reached', True)
-        assert window.up_next_finding is not None and on_off(hdr) == [True]
-        assert wait_for(lambda: window.up_next_finding is None)
+        assert window.open_on_its_way() and window.plays_next() and on_off(hdr) == [True]
+        assert wait_for(lambda: not window.open_on_its_way())
         assert (window.up_next_target is not None) is next_found
         assert on_off(hdr) == ([True] if next_found else [True, False])
         if next_found:
             window._cancel_up_next()
-            assert on_off(hdr) == [True, False]
+            assert not window.plays_next() and on_off(hdr) == [True, False]
+    finally:
+        window.close()
+
+
+def finder_done():
+    """The open worker's Next and Previous searches have answered (a dropped answer included)."""
+    import threading
+    return wait_for(lambda: not any(t.name == 'luxacris-neighbors' for t in threading.enumerate())) and QTest.qWait(50) is None
+
+
+@pytest.mark.parametrize('leave, calls', [('close_file', [True, False, True, False]), ('open', [True, False])],
+                         ids=['closed', 'another file opened'])
+def test_up_next_being_found_ends_with_a_close_or_another_open(tmp_path, monkeypatch, media, hdr, leave, calls):
+    """The end of Ep 1 holds HDR while the open worker finds its next file; closing the video or opening another file
+    drops that request, and with it what plays next: Ep 10, an HDR video, then ends with Up next off, and Windows HDR
+    goes off."""
+    from luxacris.app import PlayerWindow
+    folder, files = media
+    window, fake, feature = playing(tmp_path, monkeypatch, files)
+    try:
+        with monkeypatch.context() as worker:
+            worker.setattr(PlayerWindow, 'OPEN_WORKER', True)
+            change(window, 'eof-reached', True)
+            assert window.plays_next() and on_off(hdr) == [True]
+            if leave == 'close_file':
+                window.close_file()
+                assert on_off(hdr) == [True, False]
+        load(window, fake, files['Ep 10.mkv'])
+        change(window, 'video-params', HDR)
+        assert finder_done() and window.up_next_target is None
+        window.set_autoplay(False)
+        change(window, 'eof-reached', True)
+        assert not window.plays_next() and on_off(hdr) == calls and feature.switched is None
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('worker', [False, True], ids=['opened at once', 'looked at on the open worker'])
+def test_the_file_up_next_opens_keeps_windows_hdr_until_its_own_frames_decide(tmp_path, monkeypatch, media, hdr, worker):
+    """Play now, as the countdown's end: the file Up next opens counts as next while it is looked at and while it
+    opens, a display change meanwhile included; its own frames decide."""
+    from luxacris.app import PlayerWindow
+    folder, files = media
+    window, fake, feature = playing(tmp_path, monkeypatch, files)
+    try:
+        change(window, 'eof-reached', True)                    # Ep 2 is up next
+        assert window.up_next_target is not None
+        monkeypatch.setattr(PlayerWindow, 'OPEN_WORKER', worker)
+        window.play_up_next()
+        assert window.up_next_target is None and (window.loading or window.plays_next())    # opens, or looked at
+        window.display_changed()
+        assert on_off(hdr) == [True]
+        assert wait_for(lambda: window.opening() is None)
+        window.display_changed()
+        load(window, fake, files['Ep 2.mkv'], open=False)
+        assert feature.switched is not None
+        change(window, 'video-params', SDR)
+        assert on_off(hdr) == [True, False]
     finally:
         window.close()
 
@@ -1617,17 +1676,20 @@ def test_the_youtube_player_turns_windows_hdr_on_in_its_window_and_in_the_page(y
 
 @pytest.mark.parametrize('page, said, next_video, calls', [
     ('follows', [None, True], HDR, [True]), ('follows', [None, True], SDR, [True, False]),
-    ('stops', [None, False], None, None), ('cancelled', [True, False], None, None), ('gone', [None], None, None),
+    ('stops', [None, False], None, None), ('stops', [None, False, None, False], None, None),
+    ('stops', [None, False, True], None, None), ('cancelled', [True, False], None, None), ('gone', [None], None, None),
     ('browser', [None], None, None), ('older page', [], None, None)],
-    ids=['an HDR video next', 'an SDR video next', 'YouTube stops', 'its countdown cancelled', 'the page gone',
-         'the browser closed', 'a page that does not say'])
+    ids=['an HDR video next', 'an SDR video next', 'YouTube stops', 'YouTube stops, then not known, then stops',
+         'YouTube stops, then commits', 'its countdown cancelled', 'the page gone', 'the browser closed',
+         'a page that does not say'])
 def test_the_video_youtube_plays_next_keeps_windows_hdr_for_its_own_frames(youtube_hdr, hdr, page, said, next_video,
                                                                           calls):
     """The YouTube player's Up next is the video YouTube plays next, as the page's statuses say once YouTube settled it
     (its countdown, its move to the next video): from the end until then (not known yet) HDR stays, and the next
     video's own frames decide, never the finished one's. With nothing next (YouTube stops, its countdown cancelled,
-    the page's connection or the browser gone, a page that does not say it) the end turns it off; an answer about
-    another playback changes nothing; seeking back turns it on again, and the next end waits for the page again."""
+    the page's connection or the browser gone, a page that does not say it) the end turns it off, and a later answer
+    never turns it on for the finished video; an answer about another playback changes nothing; seeking back turns it
+    on again, and the next end waits for the page again."""
     from test_browser import FakeClient
     window, fake, play = youtube_hdr
     bridge = window.browser_bridge
@@ -1846,6 +1908,20 @@ def test_the_youtube_players_start_turns_off_hdr_a_player_left_on(tmp_path, monk
     window = make_youtube(tmp_path, monkeypatch)
     try:
         assert hdr.calls == [('restore', r'\\.\DISPLAY3')] and not mark(r'\\.\DISPLAY3').exists()
+    finally:
+        window.close()
+
+
+def test_hdr_a_player_left_on_since_this_start_stays_to_undo_when_windows_refuses(tmp_path, monkeypatch, hdr):
+    """Undoing a dead player's switch from this Windows start fails: its marker stays for the next start to undo, and
+    no message says it was left on (that message is for switches from before a restart)."""
+    write_marker(mark(), DEVICE, None, pid=0x7FFFFFF0, started=1, extra=session())
+    monkeypatch.setattr(hdr, 'restore', lambda device: hdr.calls.append(('restore', device)) and False)
+    window, _ = make_window(tmp_path, monkeypatch)
+    try:
+        QTest.qWait(20)
+        assert hdr.calls == [('restore', DEVICE)] and mark().exists()
+        assert window.home.message_text() != local_hdr.LEFT_ON
     finally:
         window.close()
 

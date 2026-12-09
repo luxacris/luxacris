@@ -344,7 +344,7 @@ class BrowserBridge(QObject):
         self.play_id = self.page_video = self.last_end = self.track_buttons = self.up_next = None
 
     def youtube_follows(self):
-        """Whether YouTube plays a video after the one that ended (PlayerWindow.up_next_active): only for a page
+        """Whether YouTube plays a video after the one that ended (PlayerWindow.plays_next): only for a page
         that says it (tells_next) and watches this video at its finished end, from that end until the page says
         YouTube stops (YouTube decides only after the end it is told of: its countdown, its next video); and
         while the page's next video opens (opening), until its own frames decide."""

@@ -17,10 +17,12 @@ display is the one the page's surface is placed on (PlayerWindow.picture_placed)
 before its first placement. It turns it off again when:
 
 - an SDR video loads, or the output format is set to SDR;
-- the video reaches its end and nothing plays next (PlayerWindow.up_next_active: the local player's
-  Up next, found or still being found; or the video YouTube plays next, as the page's statuses say
-  once YouTube settled it, its countdown or its move to another video: from the end until then it counts
-  as next; nothing next, its countdown cancelled, a page with no video or waiting for the viewer, is the end);
+- the video reaches its end and nothing plays next (PlayerWindow.plays_next: the local player's Up
+  next, its countdown or an open on its way, the file it finds or opens included; or the video YouTube
+  plays next, as the page says: from the end until it says, it counts as next; nothing next, its
+  countdown cancelled, a page with no video or waiting for the viewer, is the end). An end only carries
+  a held switch forward: it never turns one on; once let go, the next video's own picture, or a seek
+  back into this one, decides;
 - the file is closed or given back to the page's own player, the window moves to another display, the
   setting is turned off (in either player), the window closes or the app quits (Feature.close), and atexit;
 - the player crashed or was killed: the display's marker (marker_for, written
@@ -234,10 +236,10 @@ class HdrSwitchFeature(Feature):
 
     @property
     def ended(self):
-        """At the end of the video with nothing playing next: the window's Up next (the local player's countdown,
-        the video YouTube plays next: PlayerWindow.up_next_active) keeps HDR for the next video's own frames."""
+        """At the end of the video with nothing playing next: what plays next (PlayerWindow.plays_next: the local
+        player's Up next or an open on its way, the video YouTube plays next) keeps HDR for that video's own frames."""
         window = self.window
-        return window.display.at_end and window.loaded and not window.up_next_active()
+        return window.display.at_end and window.loaded and not window.plays_next()
 
     # -- settings
     def restore(self, settings):
@@ -359,8 +361,10 @@ class HdrSwitchFeature(Feature):
         display = window.display
         if display.setup.mode == 'sdr':
             return False, 'output format is SDR'
-        if window.loading:
-            return None, ''         # a video opens: its own frames decide (Up next's switch is kept until then)
+        if window.loading or display.at_end:
+            # A video opens: its own frames decide. At an end with something next nothing changes: a held switch is
+            # carried to it, none is made; once let go, the next video's own picture, or a seek back, decides.
+            return None, ''
         kind = display.source() or display.predicted()      # this video's, never the one before (kind's last_kind)
         if kind is None or kind == 'hdr' and not window.picture_placed():
             return None, ''         # not known yet: the video's kind, or the display the page's surface shows it on

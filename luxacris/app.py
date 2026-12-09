@@ -1010,14 +1010,16 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         """What plays: the video's address or file (`source`); '' for none."""
         return self.source
 
-    def up_next_active(self):
-        """Something plays after this video: the video YouTube plays next, as the page says
-        (BrowserBridge.youtube_follows). The local window's is its own Up next."""
+    def plays_next(self):
+        """Something plays after this video (local_hdr's end keeps a held switch for it): the video YouTube plays next,
+        as the page says (BrowserBridge.youtube_follows). The local window's is its Up next or an open on its way."""
         bridge = getattr(self, 'browser_bridge', None)
         return bridge is not None and bridge.youtube_follows()
 
     def up_next_changed(self):
-        """The page said whether YouTube plays a video next, or stopped watching (BrowserBridge): the features follow."""
+        """What plays next changed (plays_next): the page said whether YouTube plays a video next or stopped watching
+        (BrowserBridge); in the local window, Up next's finder answered or its countdown was cancelled. The features
+        follow."""
         for feature in self.features:
             feature.up_next_changed()
 
@@ -1078,9 +1080,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         super().showEvent(event)
         self._refresh_window_state()
         self._tier_rendering_again()
-        if self.can_warn():
-            for feature in self.features:
-                feature.window_shown()
+        for feature in self.features:
+            feature.window_shown()          # (shown where the viewer sees it: Feature.window_shown asks can_warn)
         handle = self.windowHandle()
         if handle is not None and not getattr(self, "_screen_hooked", False):
             self._screen_hooked = True

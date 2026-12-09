@@ -225,7 +225,6 @@ class LocalPlayerWindow(PlayerWindow):
         self._announce_chapter = False
         self._local_closed = False
         self.up_next_target = None
-        self.up_next_finding = None     # the file whose next one the open worker is finding (up_next_active)
         self.up_next_left = 0
         self.up_next_timer = QTimer(self)
         self.up_next_timer.timeout.connect(self._up_next_tick)
@@ -1957,22 +1956,19 @@ class LocalPlayerWindow(PlayerWindow):
 
     # ------------------------------------------------------------ up next
     def _start_up_next(self):
-        if self.up_next_target or not self.autoplay_next or local_queue.scanning(self) or self.open_on_its_way():
-            return                  # (an open on its way goes on: Up next gives way to it, _up_next_found)
+        if self.up_next_target or not self.autoplay_next or local_queue.scanning(self):
+            return
         if not self.local_path and not self.stream_url:
             return
         if self.local_path:         # the queue, folder, then the next season: found off the GUI thread
             path = self.local_path
-            self.up_next_finding = path
             self._find_neighbors(lambda found: self._up_next_answered(path, found.get(1)))
             return
         self._up_next_found(None, self._neighbor(1))     # a page's playlist
 
     def _up_next_answered(self, path, target):
         """The open worker's answer for `path` (its next file, or None): Up next starts, and the features read what
-        plays next again (up_next_changed: the Windows HDR switch kept it while it was being found)."""
-        if self.up_next_finding == path:
-            self.up_next_finding = None
+        plays next again (up_next_changed: the Windows HDR switch kept it while the finder's request waited)."""
         self._up_next_found(path, target)
         self.up_next_changed()
 
@@ -2004,8 +2000,13 @@ class LocalPlayerWindow(PlayerWindow):
         self.up_next_left -= 1
 
     def up_next_active(self):
-        """Up next counts down, or the next file is still being found for it."""
-        return self.up_next_target is not None or self.up_next_finding is not None
+        return self.up_next_target is not None
+
+    def plays_next(self):
+        """Something plays after this video (PlayerWindow.plays_next): Up next counts down, or an open is on its way
+        (open_on_its_way: the finder's waiting request, Up next's included, or the file Up next opens, being looked
+        at). A request the finder drops, a close or another open ends it with its owner."""
+        return self.up_next_target is not None or self.open_on_its_way()
 
     def undo_offered(self):
         """Undo remove has something to put back: the Playlist page offers its last Remove, or the
