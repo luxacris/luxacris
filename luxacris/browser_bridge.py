@@ -145,8 +145,8 @@ class BrowserBridge(QObject):
         self.opening = None
         # What orders the caption size set in YouTube's caption options against the player's own (take_youtube_size),
         # kept in the player's settings: when its size was last set (ms; by the viewer here, or taken from YouTube:
-        # when YouTube saved it; 0 before any) and the step YouTube last showed at a handoff (None before any).
-        self.size_chosen, self.youtube_step = subtitle_size.size_order(window.settings)
+        # when YouTube saved it; 0 before any).
+        self.size_chosen = subtitle_size.size_chosen(window.settings)
         window.subtitle_size_chosen.connect(self._size_chosen_here)
         # Random start: a restarted player must not reuse a revision number an
         # extension still holds for the previous process's metadata.
@@ -832,16 +832,11 @@ class BrowserBridge(QObject):
             w.backend.set("mute", message["muted"])
 
     def take_youtube_size(self, step, written):
-        """The caption size set in YouTube's caption options, read by the page at a handoff: its step
-        (subtitle_size.YOUTUBE_SIZES) and when YouTube last saved its caption options, both or neither (None: none
-        read, nothing changes). A step other than the one YouTube showed at the handoff before, saved after the
-        player's size was last set, becomes its size, within its range; any other leaves it. The step is kept as
-        shown, taken or not: one seen before and refused as older is not new when another option renews the time."""
-        if step is None:
-            return
-        seen, self.youtube_step = self.youtube_step, step
-        self.window.settings.setValue(subtitle_size.YOUTUBE_KEY, step)
-        if step == seen or written <= self.size_chosen:
+        """The caption size set in YouTube's caption options, sent by the extension only where it changed in that
+        browser profile since the extension last read it there (YouTube's Reset as 100 %): its step
+        (subtitle_size.YOUTUBE_SIZES) and when YouTube saved it, both or neither (None: nothing changes). Saved after
+        the player's size was last set, it becomes the size, within its range; else the player's size stays."""
+        if step is None or written <= self.size_chosen:
             return
         self._size_chosen(written)
         self.window.set_subtitle_style(osd=False, scale=subtitle_size.youtube_scale(step))

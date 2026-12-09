@@ -103,8 +103,9 @@ def validate(message):
         # The audio track the page's player played (youtube_audio.KEY), at a handoff of the page's own video.
         if "audio" in message:
             opened["audio"] = audio_track(message["audio"], blank=False)
-        # The caption size chosen in YouTube's caption options: its step and when YouTube last saved them (ms), both
-        # or neither; a step the player does not know counts as no reading (subtitle_size.YOUTUBE_SIZES).
+        # The caption size chosen in YouTube's caption options, where it changed in the browser profile (YouTube's
+        # Reset as step 0): its step and when YouTube saved it (ms), both or neither; a step the player does not
+        # know counts as none (subtitle_size.YOUTUBE_SIZES).
         step, written = message.get("captionSize"), message.get("captionWritten")
         if type(step) is int and step in subtitle_size.YOUTUBE_SIZES and type(written) is int and written > 0:
             opened["captionSize"], opened["captionWritten"] = step, written

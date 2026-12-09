@@ -952,16 +952,17 @@ The player sends no channel name or video artwork.
   captions sit at the bottom of the window, in its black bars where it has them, and **In
   black bars** puts a loaded ASS file there too. The size and position stay for every video
   and the next time the player starts; they are this player's own, apart from Lux Acris's.
-  When you turn the switch on, the player takes the caption size set in YouTube's caption
-  options (Font size) where YouTube saved those options after you last set the size here,
-  unless it is the size the player last saw there, in this browser or another. YouTube
-  saves its caption options again when you change any of them, the colour too: a colour
-  changed after you set your size here brings YouTube's size only where the player has not
-  seen that size yet. Choosing on YouTube the size the player last saw there keeps yours:
-  set the size here instead. YouTube's Reset counts as choosing 100 %. Where YouTube keeps
-  no caption options of yours (another browser, a private window, after clearing the
-  site's data), the player keeps its own size. YouTube's 300 % and 400 % give the player's
-  largest, 200 %.
+  When you turn the switch on, the player takes the caption size you chose in YouTube's
+  caption options (Font size) since it last opened a video from this browser profile, where
+  YouTube saved that choice after you last set the size here; YouTube's Reset counts as
+  choosing 100 %, after 100 % too. A colour or another option changed there brings no size.
+  Choosing there again the size the player last read there, or Reset again, is not seen:
+  set the size here instead. The first time the player opens a video from a browser
+  profile, as after the extension is added again, it cannot tell a size from another
+  option there: YouTube's size comes with any change YouTube saved after you set the size
+  here. Where YouTube keeps no caption options of yours (a private window, after clearing
+  the site's data), the player keeps its own size. YouTube's 300 % and 400 % give the
+  player's largest, 200 %.
   **Subtitle delay** (Z / X)
   moves the captions in 100 ms or 1 s steps, as in Lux Acris: a positive delay shows
   them later. It lasts until the player closes.
