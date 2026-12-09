@@ -594,14 +594,16 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     document.removeEventListener('luxacris-audio',take);
     return reading;
   }
-  // The caption size chosen in YouTube's caption options, as YouTube keeps those options once one is chosen (its
+  // The caption size set in YouTube's caption options, as YouTube keeps those options once one is chosen (its
   // stored entry: the options chosen, when it last saved them, until when they hold), {step, written}; null where
-  // YouTube keeps no size, an expired entry, or it cannot be read. Read at each handoff: the player orders it
-  // against its own size (PlayerWindow.take_youtube_size).
+  // YouTube keeps no size, an expired entry, or it cannot be read. An empty entry, which YouTube's Reset writes, is
+  // its 100 % (step 0). Read at each handoff: the player orders it against its own size
+  // (BrowserBridge.take_youtube_size).
   function captionChoice() {
     try {
       const kept=JSON.parse(localStorage.getItem('yt-player-caption-display-settings'));
-      const step=JSON.parse(kept.data).fontSizeIncrement;
+      const options=JSON.parse(kept.data);
+      const step=Object.keys(options).length ? options.fontSizeIncrement : 0;
       if(Number.isInteger(step) && Number.isInteger(kept.creation) && !(kept.expiration<=Date.now()))
         return {step,written:kept.creation};
     } catch {}

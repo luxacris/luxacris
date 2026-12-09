@@ -1096,10 +1096,13 @@ test('a handoff sends the caption size chosen in YouTube\'s caption options and 
     await settle();
     const cases=[[null,null,'YouTube keeps no choice'],[captionKept({fontSizeIncrement:1}),[1,1796766373974],'a choice'],
       [captionKept({fontSizeIncrement:0},1796766400000),[0,1796766400000],'100 % chosen'],
+      [captionKept({fontSizeIncrement:-1,color:'#ff0'},1796766410000),[-1,1796766410000],'75 % with a colour'],
+      [captionKept({},1796766420000),[0,1796766420000],"YouTube's Reset: an empty record, its 100 %"],
       [captionKept({fontSizeIncrement:2},5,Date.now()-1000),null,'an expired choice'],
       [captionKept({color:'#ff0'}),null,'another option chosen, not the size'],
       [captionKept({fontSizeIncrement:'2'}),null,'not a whole step'],
       [JSON.stringify({data:JSON.stringify({fontSizeIncrement:1})}),null,'no time of the choice'],
+      [JSON.stringify({data:JSON.stringify({fontSizeIncrement:1}),creation:'1796766430000'}),null,'a time as text'],
       ['{"data":',null,'a reading that fails']];
     for(const [kept,sent,what] of cases) {
       if(kept===null) store.removeItem(KEY);else store.setItem(KEY,kept);

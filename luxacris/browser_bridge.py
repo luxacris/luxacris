@@ -11,7 +11,7 @@ from PySide6.QtCore import QEventLoop, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
-from . import local_pipes, local_shell, preset_menu, youtube_audio
+from . import local_pipes, local_shell, preset_menu, subtitle_size, youtube_audio
 from .local_instance import allow_foreground
 from .player_ui import PAGE_ACTIONS, key_bindings, menu_pages, menu_rows
 
@@ -143,6 +143,11 @@ class BrowserBridge(QObject):
         self.signin_error = None
         self.pending_open = None
         self.opening = None
+        # What orders the caption size set in YouTube's caption options against the player's own (take_youtube_size),
+        # kept in the player's settings: when its size was last set (ms; by the viewer here, or taken from YouTube:
+        # when YouTube saved it; 0 before any) and the step YouTube last showed at a handoff (None before any).
+        self.size_chosen, self.youtube_step = subtitle_size.size_order(window.settings)
+        window.subtitle_size_chosen.connect(self._size_chosen_here)
         # Random start: a restarted player must not reuse a revision number an
         # extension still holds for the previous process's metadata.
         self.meta_revision = random.randrange(1, 2 ** 30)
@@ -669,7 +674,7 @@ class BrowserBridge(QObject):
             self._sound(message)
             # The caption size chosen on YouTube, taken now: a change in the player while a restart queues the open
             # comes after it, and the new mpv is sent the size as it is then (place_subtitles).
-            self.window.take_youtube_size(message.get("captionSize"), message.get("captionWritten"))
+            self.take_youtube_size(message.get("captionSize"), message.get("captionWritten"))
             # During a renderer restart the old mpv may still be connected, but it is about to be
             # replaced: the open waits for the new one's ready(), like a first start.
             if not self.window.backend.connected or self.window.restart_pending:
@@ -825,6 +830,28 @@ class BrowserBridge(QObject):
         if "muted" in message:
             w.mute.setChecked(message["muted"])
             w.backend.set("mute", message["muted"])
+
+    def take_youtube_size(self, step, written):
+        """The caption size set in YouTube's caption options, read by the page at a handoff: its step
+        (subtitle_size.YOUTUBE_SIZES) and when YouTube last saved its caption options, both or neither (None: none
+        read, nothing changes). A step other than the one YouTube showed at the handoff before, saved after the
+        player's size was last set, becomes its size, within its range; any other leaves it. The step is kept as
+        shown, taken or not: one seen before and refused as older is not new when another option renews the time."""
+        if step is None:
+            return
+        seen, self.youtube_step = self.youtube_step, step
+        self.window.settings.setValue(subtitle_size.YOUTUBE_KEY, step)
+        if step == seen or written <= self.size_chosen:
+            return
+        self._size_chosen(written)
+        self.window.set_subtitle_style(osd=False, scale=subtitle_size.youtube_scale(step))
+
+    def _size_chosen_here(self):
+        self._size_chosen(int(time.time() * 1000))
+
+    def _size_chosen(self, when):
+        self.size_chosen = when
+        self.window.settings.setValue(subtitle_size.CHOSEN_KEY, when)
 
     def _open(self, message):
         w = self.window

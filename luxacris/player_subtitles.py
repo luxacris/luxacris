@@ -5,8 +5,6 @@ subtitles clear of the console, ASS headers, subtitle files."""
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFileDialog
 
-import time
-
 from . import subtitle_size, youtube_audio
 from .player_ui import delay_text, osd_literal
 from .view_math import is_image_subtitle, lifted_subtitles, lowest_position, subtitle_kind
@@ -28,10 +26,6 @@ class SubtitlesMixin:
         # Subtitles ▸ Size and position (a subtitle_size.Style), kept in the player's settings for all its videos
         # (read in _restore); the local player's view feature sends it with its text style (place_subtitles).
         self.subtitle_style = subtitle_size.DEFAULT
-        # Beside the size: when it was last chosen (ms; in the player, or a YouTube size taken: when YouTube saved
-        # it; 0 before any) and the YouTube step taken last (None before any), which order a YouTube size against
-        # the player's own (take_youtube_size); kept with the size (read in _restore).
-        self.size_chosen, self.youtube_step = 0, None
         self.subtitle_preference = None
         self.external_subtitles = []
         self.restore_subtitle = False
@@ -165,28 +159,12 @@ class SubtitlesMixin:
 
     def change_subtitle_style(self, name):
         """A key's or a row's change of Size and position by its name (subtitle_size.CHANGES), from the size and
-        position held here and where the playing subtitles show: quick picks add up. A new size is chosen now."""
+        position held here and where the playing subtitles show: quick picks add up. A change of the size says so
+        (subtitle_size_chosen: the YouTube player orders YouTube's caption size against it, BrowserBridge)."""
         change = subtitle_size.change(self.subtitle_style, name, self.lowest_position())
-        if 'scale' in change:
-            self._size_chosen(int(time.time() * 1000), self.youtube_step)
         self.set_subtitle_style(**change)
-
-    def take_youtube_size(self, step, written):
-        """The caption size chosen in YouTube's caption options, read by the page at a handoff: its step
-        (subtitle_size.YOUTUBE_SIZES) and when YouTube last saved its caption options, both or neither (None: none
-        read, nothing changes). A step other than the one taken last, saved after the size here was last chosen,
-        becomes the size, within the player's range; any other leaves it: another caption option changed (the same
-        step), a choice older than the size here, another browser's older one."""
-        if step is None or step == self.youtube_step or written <= self.size_chosen:
-            return
-        self._size_chosen(written, step)
-        self.set_subtitle_style(osd=False, scale=subtitle_size.youtube_scale(step))
-
-    def _size_chosen(self, when, step):
-        self.size_chosen, self.youtube_step = when, step
-        self.settings.setValue(subtitle_size.CHOSEN_KEY, when)
-        if step is not None:
-            self.settings.setValue(subtitle_size.YOUTUBE_KEY, step)
+        if 'scale' in change:
+            self.subtitle_size_chosen.emit()
 
     def subtitle_placement(self, position, in_bars):
         """sub-pos and sub-margin-y: the viewer's position (and In black bars), lifted clear of

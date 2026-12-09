@@ -90,9 +90,10 @@ size and position it holds. Each player keeps its own size and position (its set
 `subtitles/position`, `subtitles/position_bars`), for every video; the YouTube player's keys = (or +) / - and
 Shift+Up / Shift+Down are the local player's, also in the page while the switch is on. A handoff brings the
 caption size set in YouTube's caption options (its step, `subtitle_size.YOUTUBE_SIZES`, and when YouTube last saved
-those options): the YouTube player takes a step other than the one it took last, saved after its own size was last
-set (`subtitles/size_chosen`, `subtitles/youtube_size`), else keeps its own size; a page where YouTube keeps no size
-(its Reset's too) changes nothing; 300 % and 400 % give 200 %.
+those options; an empty record, which YouTube's Reset writes, is its 100 %): the YouTube player takes a step other
+than the one YouTube showed at the handoff before, saved after its own size was last set, else keeps its own size
+(`BrowserBridge.take_youtube_size`; `subtitles/size_chosen`, `subtitles/youtube_size` in its settings only); a page
+where YouTube keeps no record, or one with other options and no size, changes nothing; 300 % and 400 % give 200 %.
 
 ### Playlist (`queue`)
 Open folder plays the most recently played half-watched video, unless another was finished after it; then the first unwatched video after the most recently finished one. The playlist follows the folder structure. The top page lists the videos of the opened folder, then one row per subfolder. A subfolder row (folder icon) shows `Playing · 2/8` when it holds the playing file, otherwise `8 videos`, and opens that folder's own page (`queue:<relative path>`), which lists its videos and subfolders. A folder that holds only one subfolder is merged with it (`Show\Season 1`). The page opens scrolled to the playing item, or to the subfolder that holds it.

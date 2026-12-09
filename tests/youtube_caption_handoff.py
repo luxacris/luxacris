@@ -8,9 +8,11 @@ Each Font size YouTube's own caption options offer (Settings, Subtitles/CC, Opti
 YouTube then keeps its step (which must be the one subtitle_size.YOUTUBE_SIZES gives that size) with when it last
 saved its caption options. 150 % chosen opens the player at 150 %; the page loaded again keeps the record as it was.
 140 % set in the player stays over a colour changed on YouTube since; 100 % chosen on YouTube after it is taken.
-110 % set in the player stays over the same 100 % chosen again on YouTube, and over YouTube's Reset. 200 % chosen in
-profile A, then 120 % set in the player from profile B, which keeps no size: A's older 200 % leaves the 120 %; 300 %
-chosen in A after it gives the player's largest, 200 %; another video's page keeps A's record as it was."""
+110 % set in the player stays over the same 100 % chosen again on YouTube. 200 % chosen in profile A, then 120 % set
+in the player from profile B, which keeps no size: A's older 200 % leaves the 120 %, also once only A's colour has
+changed since. 200 % chosen in B, the size the player saw last, leaves it too; 110 % set in the player, then 150 %
+chosen in B is taken. 160 % set in the player, then YouTube's Reset in A gives 100 %, its size. 300 % chosen in A
+gives the player's largest, 200 %; another video's page keeps A's record as it was."""
 import json
 from pathlib import Path
 import sys
@@ -179,11 +181,6 @@ def run(name, extension, scratch):
             handed_off(page, a.status)
             a.sized('110 %')
             returned(page)
-            option(page, 'Reset')                               # YouTube's Reset keeps no size
-            assert kept(page) is None or kept(page)[0] is None, kept(page)
-            handed_off(page, a.status)
-            a.sized('110 %')
-            returned(page)
             option(page, 'Font size', '200%')                   # profile A chooses 200 %, not handed off yet
             unavailable = opened(page_b, VIDEO)
             if unavailable:
@@ -196,6 +193,27 @@ def run(name, extension, scratch):
             returned(page_b)
             handed_off(page, a.status)                          # A's 200 % was chosen before the 120 % here
             a.sized('120 %')
+            returned(page)
+            option(page, 'Font colour', 'White')                # only A's colour changed since: 200 % seen before
+            handed_off(page, a.status)
+            a.sized('120 %')
+            returned(page)
+            option(page_b, 'Font size', '200%')                 # B chooses the size the player saw last
+            handed_off(page_b, b.status)
+            b.sized('120 %')
+            b.step('smaller')
+            b.sized('110 %')
+            returned(page_b)
+            option(page_b, 'Font size', '150%')                 # then another size in B, after the player's
+            handed_off(page_b, b.status)
+            b.sized('150 %')
+            b.step('larger')
+            b.sized('160 %')
+            returned(page_b)
+            option(page, 'Reset')                               # YouTube's Reset: an empty record, its 100 %
+            assert kept(page) == (None, kept(page)[1]), kept(page)
+            handed_off(page, a.status)
+            a.sized('100 %')
             returned(page)
             option(page, 'Font size', '300%')
             third = kept(page)

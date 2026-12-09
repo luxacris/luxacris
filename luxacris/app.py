@@ -136,6 +136,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     shader_written = Signal(object, object, str)     # generator key, path or None, error
     _prepare_planned = Signal(object, str, object)
     matrix_cores_known = Signal()                     # the Vulkan device probe has answered
+    subtitle_size_chosen = Signal()                   # the viewer set the subtitles' size here (change_subtitle_style)
     LOG_NAME = "youtube"          # the persistent player log: %LOCALAPPDATA%\LuxAcris\Logs\youtube.log
     # Decimals the speed box keeps: the YouTube player's presets need two; the local player's
     # typed speeds keep three (local_speed.DECIMALS), so 1.35 or 1.125 reach mpv as typed.
@@ -803,7 +804,6 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.gpu_fit.setCurrentText(self._saved_choice("gpuFit", "gpuFit", GPU_FIT, DEFAULT_GPU_FIT))
         self.display.restore(self.settings)
         self.subtitle_style = subtitle_size.restored(self.settings)
-        self.size_chosen, self.youtube_step = subtitle_size.size_order(self.settings)
         self.your_shaders.restore()
         self.presets.restore()      # after the saved choices: the first start makes them the Defaults preset
         self.on_top = self.settings.value("window/on_top", False, bool)

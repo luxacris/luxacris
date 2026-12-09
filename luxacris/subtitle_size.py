@@ -26,9 +26,9 @@ CHANGES = (*STEPS, 'in_bars', 'reset')               # the rows' (change): the s
 # as the player's scale: read off YouTube's own caption options on the real page, signed out
 # (tests/youtube_caption_handoff.py). Past the player's largest (SCALE_MAX) it takes that.
 YOUTUBE_SIZES = {-2: 0.5, -1: 0.75, 0: 1.0, 1: 1.5, 2: 2.0, 3: 3.0, 4: 4.0}
-# What the YouTube player orders a YouTube size by (take_youtube_size): when its own size was last chosen (in the
-# player, or taken from YouTube: when YouTube saved it), in ms since 1970 as the browser counts them, and the YouTube
-# step it took last.
+# What the YouTube player orders a YouTube size by (BrowserBridge.take_youtube_size): when its own size was last
+# set (by the viewer, or taken from YouTube: when YouTube saved it), in ms since 1970 as the browser counts them,
+# and the step YouTube last showed at a handoff.
 CHOSEN_KEY, YOUTUBE_KEY = 'subtitles/size_chosen', 'subtitles/youtube_size'
 OSD_MS = 1500       # the size's and the position's message; In black bars' shows as long as any other
 
@@ -65,8 +65,8 @@ def restored(settings):
 
 
 def size_order(settings):
-    """(when the size was last chosen, the YouTube step taken last), as kept in `settings` (CHOSEN_KEY,
-    YOUTUBE_KEY): 0, before any choice, and None where none is kept or it cannot be read."""
+    """(when the size was last set, the step YouTube last showed), as kept in `settings` (CHOSEN_KEY,
+    YOUTUBE_KEY): 0, before any, and None where none is kept or it cannot be read."""
     def whole(key):
         try:
             return int(settings.value(key))

@@ -562,78 +562,129 @@ def test_the_browser_sets_the_subtitle_size_and_position(tmp_path, monkeypatch):
         window.close()
 
 
+def taken_window(tmp_path, monkeypatch, name='taken'):
+    """The YouTube window with its browser side (BrowserBridge), opens recorded, messages kept."""
+    from luxacris.browser_bridge import BrowserBridge
+    window = make_youtube(tmp_path, monkeypatch, name=name)
+    window.shown, window.opens = [], []
+    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: window.shown.append(text))
+    monkeypatch.setattr(window, 'open_source', lambda **kwargs: window.opens.append(kwargs))
+    bridge = BrowserBridge(window, name=f'luxacris-parity-{name}-{os.getpid()}-{id(window)}')
+    window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+    return window, bridge
+
+
+OPENED = {'action': 'open', 'url': 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', 'position': 0, 'speed': 1,
+          'paused': False, 'mode': 'detached', 'language': 'en'}
+
+
+def handoff(bridge, step=None, written=None):
+    """A handoff carrying YouTube's caption size (step, when YouTube saved its options), or none; the size after."""
+    bridge.handle({**OPENED, **({} if step is None else {'captionSize': step, 'captionWritten': written})})
+    assert bridge.pending_open                  # no mpv was started: the open waits for one
+    bridge._ready()
+    return bridge.window.subtitle_style.scale
+
+
 def test_the_youtube_player_takes_the_caption_size_chosen_on_youtube(tmp_path, monkeypatch):
-    """A handoff brings the caption size chosen in YouTube's caption options: its step and when YouTube last saved
-    those options. The player orders it against its own size: a step other than the one it took last, saved after
-    the player's size was last chosen (here, or taken from YouTube), becomes the size, within its range (300 % and
-    400 % its largest, 200 %), position and In black bars kept; another caption option changed (the same step), a
-    choice older than the size here (another browser's too), the same size chosen again after a change here, or
-    none (YouTube's Reset keeps none) leaves it. It is taken as the request arrives, with mpv running or not: a change
-    here while a renderer restart holds the open stays."""
+    """A handoff brings the caption size set in YouTube's caption options: its step and when YouTube last saved
+    those options. The YouTube player's browser side orders it against the player's own size: a step other than the
+    one YouTube showed at the handoff before (taken or not), saved after the player's size was last set (here, or
+    taken from YouTube), becomes the size, within its range (300 % and 400 % its largest, 200 %), position and In
+    black bars kept; any other leaves it. It is taken as the request arrives, with mpv running or not: a change here
+    while a renderer restart holds the open stays."""
     import time
     from luxacris.backend import MpvBackend
-    from luxacris.browser_bridge import BrowserBridge
-    video = 'aqz-KE-bpKQ'
-    opened = {'action': 'open', 'url': f'https://www.youtube.com/watch?v={video}', 'position': 0, 'speed': 1,
-              'paused': False, 'mode': 'detached', 'language': 'en'}
-    valid = validate({**opened, 'captionSize': 1, 'captionWritten': 1796766373974})
+    valid = validate({**OPENED, 'captionSize': 1, 'captionWritten': 1796766373974})
     assert (valid['captionSize'], valid['captionWritten']) == (1, 1796766373974)
     for step, written in ((5, 9), (-3, 9), (True, 9), (1.0, 9), ('1', 9), (None, 9), (1, None), (1, 0), (1, True),
                           (1, 9.0), (1, '9')):
-        valid = validate({**opened, 'captionSize': step, 'captionWritten': written})
+        valid = validate({**OPENED, 'captionSize': step, 'captionWritten': written})
         assert 'captionSize' not in valid and 'captionWritten' not in valid, (step, written)
-    window = make_youtube(tmp_path, monkeypatch, name='taken')
-    shown, opens, bridge = [], [], None
-    monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
-    monkeypatch.setattr(window, 'open_source', lambda **kwargs: opens.append(kwargs))
+    window, bridge = taken_window(tmp_path, monkeypatch)
     now = int(time.time() * 1000)
     try:
-        bridge = BrowserBridge(window, name=f'luxacris-parity-taken-{os.getpid()}-{id(window)}')
-        window.source = f'https://www.youtube.com/watch?v={video}'
-
-        def handoff(step=None, written=None):
-            bridge.handle({**opened, **({} if step is None else {'captionSize': step, 'captionWritten': written})})
-            assert bridge.pending_open                  # no mpv was started: the open waits for one
-            bridge._ready()
-            return window.subtitle_style.scale
         window.set_subtitle_style(osd=False, scale=1.3, position=96, in_bars=True)
-        assert handoff() == 1.3                                     # YouTube keeps no size (or its Reset was last)
-        assert handoff(1, now - 60000) == 1.5 and (window.size_chosen, window.youtube_step) == (now - 60000, 1)
+        assert handoff(bridge) == 1.3                               # YouTube keeps no caption options
+        assert handoff(bridge, 1, now - 60000) == 1.5 and (bridge.size_chosen, bridge.youtube_step) == (now - 60000, 1)
         assert window.subtitle_style[1:] == (96, True)              # its position and In black bars stay
-        window.change_subtitle_style('smaller')                     # 140 % chosen here now
-        assert handoff(1, now + 60000) == 1.4                       # the colour changed on YouTube since
-        assert handoff(2, now - 30000) == 1.4                       # chosen on YouTube before the size here
-        assert handoff(0, now + 61000) == 1.0                       # 100 % chosen on YouTube since
-        window.change_subtitle_style('larger')                      # 110 % chosen here
-        assert handoff(0, now + 62000) == 1.1                       # the same 100 % again: not told from a colour
+        for name in ('higher', 'lower', 'in_bars', 'in_bars'):      # a position is no size choice
+            window.change_subtitle_style(name)
+        assert handoff(bridge, 2, now - 30000) == 2.0               # 200 % saved on YouTube after the 150 % taken
+        window.change_subtitle_style('smaller')                     # 190 % set here now
+        assert handoff(bridge, 2, now + 60000) == 1.9               # the colour changed on YouTube since
+        assert handoff(bridge, 0, now - 20000) == 1.9               # chosen on YouTube before the size here
+        assert bridge.youtube_step == 0                             # ... and seen
+        assert handoff(bridge, 0, now + 61000) == 1.9               # then only its colour changed: seen before
+        assert handoff(bridge, 1, now + 62000) == 1.5               # 150 % chosen there since (another profile's)
+        window.change_subtitle_style('reset')                       # 100 % set here; YouTube's 150 % still seen
+        assert handoff(bridge, 1, now + 63000) == 1.0
         for written, (step, scale) in enumerate({-2: 0.5, -1: 0.75, 0: 1.0, 1: 1.5, 2: 2.0, 3: 2.0, 4: 2.0}.items(),
                                                 now + 70000):
-            assert handoff(step, written) == scale, step
-        assert shown == ['Subtitle size 140 %', 'Subtitle size 110 %'] and len(opens) == 13    # a take says nothing
+            assert handoff(bridge, step, written) == scale, step
+        assert window.shown == ['Subtitle position 94 %', 'Subtitle position 96 %', 'Subtitles in the picture',
+                                'Subtitles in black bars', 'Subtitle size 190 %', 'Subtitle position 100 % (default)']
+        assert len(window.opens) == 15                              # a take says nothing
         # A renderer restart holds the open: the size is taken as the request arrives, and a change here meanwhile
         # is what the new mpv gets when it is ready.
-        bridge.handle({**opened, 'captionSize': 1, 'captionWritten': now + 80000})
+        bridge.handle({**OPENED, 'captionSize': 1, 'captionWritten': now + 80000})
         assert window.subtitle_style.scale == 1.5 and bridge.pending_open
         window.change_subtitle_style('smaller')
         bridge._ready()
-        assert window.subtitle_style.scale == 1.4 and len(opens) == 14
+        assert window.subtitle_style.scale == 1.4 and len(window.opens) == 16
         # mpv running: taken as well, and opened at once.
         monkeypatch.setattr(MpvBackend, 'connected', property(lambda self: True))
         monkeypatch.setattr(window.backend, 'set', lambda key, value: None)
         later = int(time.time() * 1000) + 90000
-        bridge.handle({**opened, 'captionSize': 2, 'captionWritten': later})
-        assert window.subtitle_style.scale == 2.0 and not bridge.pending_open and len(opens) == 15
+        bridge.handle({**OPENED, 'captionSize': 2, 'captionWritten': later})
+        assert window.subtitle_style.scale == 2.0 and not bridge.pending_open and len(window.opens) == 17
         again = QSettings(str(tmp_path / 'taken.ini'), QSettings.Format.IniFormat)
         assert subtitle_size.size_order(again) == (later, 2)
     finally:
-        if bridge is not None:
-            bridge.close()
+        bridge.close()
         window.close()
-    window = make_youtube(tmp_path, monkeypatch, name='taken')      # the next start knows the order
+    window, bridge = taken_window(tmp_path, monkeypatch)            # the next start knows the order
     try:
-        assert (window.size_chosen, window.youtube_step) == (later, 2) and window.subtitle_style == (2.0, 96, True)
+        assert (bridge.size_chosen, bridge.youtube_step) == (later, 2) and window.subtitle_style == (2.0, 100, True)
+    finally:
+        bridge.close()
+        window.close()
+
+
+def test_a_size_set_in_the_player_keeps_its_time_across_a_restart(tmp_path, monkeypatch):
+    """The first size set in the YouTube player, before any handoff brought one: after a restart a YouTube size
+    saved before it leaves it, one saved after it is taken."""
+    import time
+    window, bridge = taken_window(tmp_path, monkeypatch, 'restart')
+    try:
+        window.change_subtitle_style('larger')
+        set_at = int(time.time() * 1000)
+    finally:
+        bridge.close()
+        window.close()
+    window, bridge = taken_window(tmp_path, monkeypatch, 'restart')
+    try:
+        assert handoff(bridge, 1, set_at - 60000) == 1.1
+        assert handoff(bridge, 2, set_at + 60000) == 2.0
+    finally:
+        bridge.close()
+        window.close()
+
+
+def test_the_local_player_keeps_no_youtube_order(tmp_path, monkeypatch):
+    """Only the YouTube player orders sizes against YouTube's: a size set in the local player writes its size and
+    position, no time."""
+    window = make_local(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: None)
+        window.change_subtitle_style('larger')
+        window.settings.sync()
+        keys = set(window.settings.allKeys())
     finally:
         window.close()
+    assert window.subtitle_style.scale == 1.1 and 'subtitles/scale' in keys
+    assert not {subtitle_size.CHOSEN_KEY, subtitle_size.YOUTUBE_KEY} & keys
+
 
 
 def test_size_and_position_read_back_from_the_file_as_kept(tmp_path):
@@ -663,9 +714,8 @@ def test_lower_and_higher_move_the_kind_of_subtitles_playing(window, monkeypatch
     track = {'type': 'sub', 'id': 1, 'codec': 'hdmv_pgs_subtitle'}
     monkeypatch.setattr(window, 'subtitle_track', lambda: track)
 
-    def rows():
-        return {r['title']: r.get('value') for r in subtitle_size.rows(window.subtitle_style, window.lowest_position())
-                if 'title' in r}
+    def rows():         # the page as the in-page menu gets it (both players' gear menus render the same rows)
+        return {r['title']: r.get('value') for r in menu_page(window, 'sub_style')['rows'] if 'title' in r}
     for _ in range(11):
         window.change_subtitle_style('lower')
     assert window.subtitle_style.position == 120 and shown[-2:] == ['Subtitle position 120 %'] * 2
