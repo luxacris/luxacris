@@ -71,7 +71,9 @@ Both sign-ins are off by default.
   page redirects to or embeds. The player keeps and logs none of them.
 - **The browser player: Quality ▸ Use my browser sign-in**, in the gear menu over a YouTube
   video. The extension reads that tab's youtube.com cookies and gives them to the player on your PC,
-  fresh with each video. They are kept in a file in your Windows temporary folder for yt-dlp.
+  fresh with each video. They are kept in a file in your Windows temporary folder for yt-dlp. An address
+  you open in the player's own window (and a playlist's videos opened there) runs without them: the player
+  stops using the file then and deletes it.
   When the player receives the request to turn sign-in off or closes, it stops using the file
   and tries to delete it. If yt-dlp still holds the file or writes it back, the player tries
   again when the video loads and at close. At its next start the player tries to remove files left by a crash.

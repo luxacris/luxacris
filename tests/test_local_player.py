@@ -412,6 +412,22 @@ def test_bitstream_status_disables_volume(tmp_path, monkeypatch, media):
         window.close()
 
 
+def test_the_end_of_a_file_is_recorded(tmp_path, monkeypatch, media):
+    """A file played to its end has its place saved there, as a pause saves it (the next open finds it played);
+    with Play the next file automatically off, nothing else saves it then."""
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        window.set_autoplay(False)
+        load(window, fake, files['Ep 1.mkv'])
+        saved = []
+        monkeypatch.setattr(window, '_record_soon', lambda: saved.append(window.local_path))
+        window._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+        assert saved == [str(files['Ep 1.mkv'])]
+    finally:
+        window.close()
+
+
 def test_the_up_next_card_plays_now_cancels_and_goes_with_the_file(tmp_path, monkeypatch, media):
     """Up next is a card on the picture: Play now and Cancel name their keys and do what N and Esc
     do; it sits at the picture's bottom left above the console's place, shows only with the

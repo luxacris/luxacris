@@ -1625,8 +1625,9 @@ class SettingsMenu(QWidget):
         self.player = player
         if player.browser_refresh is not None:
             # the YouTube window's own pages: Video, and Playlist while a page's playlist plays (fill_queue)
-            self.TITLES = {**self.TITLES, 'video': 'Video', 'queue': 'Playlist', **player.browser_refresh.PAGES}
-            self.PARENTS = {**self.PARENTS, **player.browser_refresh.PARENTS}
+            self.TITLES = {**self.TITLES, 'video': 'Video', 'queue': 'Playlist', 'repeat': 'Repeat',
+                           **player.browser_refresh.PAGES}
+            self.PARENTS = {**self.PARENTS, 'repeat': 'queue', **player.browser_refresh.PARENTS}
         # A click on the gear while the menu is open closes the popup; replaying
         # that press would reach the gear and open the menu again. This does not
         # cover the gear itself: it is in another window (Controls), and Qt
@@ -2153,17 +2154,29 @@ class SettingsMenu(QWidget):
             self.fill_youtube_audio(page)
         elif page == 'queue':
             self.fill_queue()
+        elif page == 'repeat':
+            p.fill_repeat(self)
         if page == 'subtitles':
             self.row('Load subtitles…', glyph='folder-open-outline', callback=lambda: (self.hide(), p.open_subtitle()),
                      opens='dialog')
 
     def fill_queue(self):
-        """The Playlist page: a page's playlist (page_playlist), in view at the entry playing."""
-        page = page_playlist_of(self.player)
+        """The Playlist page: a page's playlist (page_playlist) and the choices of what plays next (player_next),
+        in view at the entry playing, or at the row just changed."""
+        p = self.player
+        page = page_playlist_of(p)
         row = page.fill_playlist(self) if page is not None else None
+        p.fill_next_choices(self, lambda focus: self.options('queue', focus))
+        body = self.body
+        QTimer.singleShot(0, self, lambda: self._reveal_queue(body, row))
+
+    def _reveal_queue(self, body, playing):
+        if self.body is not body:
+            return      # drawn again or left meanwhile
+        focused = self.focusWidget()
+        row = focused if focused in self.focus_stops() and not focused.property('back') else playing
         if row is not None:
-            body = self.body
-            QTimer.singleShot(0, self, lambda: self.scroll.reveal(row) if self.body is body else None)
+            self.scroll.reveal(row)
 
     def fill_youtube_audio(self, page):
         """An Audio page from its one definition (youtube_audio.rows), as the browser's in-page menu renders

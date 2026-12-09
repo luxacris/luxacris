@@ -20,7 +20,7 @@ Opening a single file (not one in the playlist) makes the videos of its folder
 the playlist, in name order, with the file playing (``QueueFeature.file_opening``).
 The playlist can be saved and opened as ``.m3u8``
 (``read_playlist``, ``write_playlist``), its items removed and moved, and it
-plays in order or shuffled, once or repeated (``REPEATS``).
+plays in order or shuffled, once or repeated (the window's Shuffle and Repeat: player_next).
 
 Explorer starts one process per selected file; the first becomes the window
 and the others hand their file over (local_instance). Hand-offs arriving within
@@ -32,7 +32,6 @@ import json
 import logging
 import os
 from pathlib import Path
-import random
 import threading
 import time
 from urllib.parse import unquote, urlparse
@@ -42,6 +41,7 @@ from PySide6.QtWidgets import QFileDialog, QMenu
 
 from .config import clock_text
 from .local_features import Action, Feature
+from .player_next import REPEATS
 from .player_ui import osd_literal
 from .local_media import (SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, disc_path, is_video, list_folder,
                           media_name, natural_key, neighbor, season_neighbor, show_key)
@@ -63,8 +63,6 @@ PLAYLIST_EXTENSIONS = ('.m3u8', '.m3u')
 PLAYLIST_FILTER = 'Playlist (*.m3u8);;All files (*)'
 PLAYLIST_NAME = 'Playlist.m3u8'
 # Repeat (queue/repeat): what plays after the last item, or after each one.
-REPEATS = {'off': 'Off', 'one': 'This video', 'all': 'The whole playlist'}
-REPEAT_SHORT = {'off': 'Off', 'one': 'This video', 'all': 'Playlist'}
 clock = time.monotonic  # tests patch it
 
 
@@ -733,12 +731,8 @@ class QueueFeature(Feature):
         super().__init__(window)
         self.queue = PlayQueue()
         self.seasons = True
-        self.repeat = 'off'        # REPEATS (queue/repeat)
-        self.shuffle = False       # queue/shuffle: Next follows a shuffled order of the playlist
-        self.order = None          # that order (paths), for the playlist it was made for
-        self._order_for = None
-        self.shuffler = random.Random()   # tests seed it
-        self.shuffle_turns = 0     # set_shuffle calls: a page's playlist makes its shuffled order again
+        self.order = None          # with the window's Shuffle: the playlist's order (paths), for the playlist and
+        self._order_for = None     # the turn of Shuffle it was made for (play_order)
         self.batch = None
         self.last_opened = []
         self.last_known = False
@@ -764,24 +758,26 @@ class QueueFeature(Feature):
         start again under Repeat ▸ The whole playlist), then the folder and the next season. A
         shuffled playlist that has played through ends there: the folder's order would only repeat
         what it played. Made on the GUI thread (the shuffled order is made here); no disk."""
-        removed, wrap = self.removed, self.repeat == 'all'
+        removed, wrap = self.removed, self.window.repeat == 'all'
         if removed is not None and path and key(path) == removed[0] and self.queue.index(path) is None:
             # The file playing was taken out of the playlist: Next and Previous go on from its
             # place, never through the folder, which would bring back what was removed.
             sequence = list(self.play_order() or self.queue.items)
             sequence.insert(ghost_place(removed, sequence), str(path))
             return Route(str(path), tuple(sequence), wrap, ghost=True)
-        stop = self.shuffle and self.queue.index(path) is not None
+        stop = self.window.shuffle and self.queue.index(path) is not None
         return Route(str(path), tuple(self.play_order() or self.queue.items), wrap, stop=stop, seasons=self.seasons)
 
     def play_order(self):
-        """The shuffled play order (paths; the file playing first when it is in the playlist),
-        made again whenever the playlist changes; None in list order."""
-        if not self.shuffle or not len(self.queue):
+        """The shuffled play order (paths; the file playing first when it is in the playlist), made again
+        whenever the playlist changes or Shuffle is turned on again; None in list order."""
+        window = self.window
+        if not window.shuffle or not len(self.queue):
             return None
         items = tuple(self.queue.items)
-        if self._order_for != items:
-            if self.order is not None and self._order_for is not None:
+        made_for = (items, window.shuffle_turns)
+        if self._order_for != made_for:
+            if self.order is not None and self._order_for is not None and self._order_for[1] == made_for[1]:
                 # The playlist changed (a remove, a move, an add): the order played so far stays,
                 # new videos join it at random places after the file playing.
                 keys = {key(p) for p in items}
@@ -790,45 +786,31 @@ class QueueFeature(Feature):
                 current = key(self.window.local_path) if getattr(self.window, 'local_path', '') else None
                 start = next((i + 1 for i, p in enumerate(kept) if key(p) == current), 0)
                 for path in (p for p in items if key(p) not in known):
-                    kept.insert(self.shuffler.randint(start, len(kept)), path)
+                    kept.insert(window.shuffler.randint(start, len(kept)), path)
                 self.order = kept
             else:
                 current = key(self.window.local_path) if getattr(self.window, 'local_path', '') else None
                 rest = [p for p in items if key(p) != current]
-                self.shuffler.shuffle(rest)
+                window.shuffler.shuffle(rest)
                 self.order = [p for p in items if key(p) == current][:1] + rest
-            self._order_for = items
+            self._order_for = made_for
         return self.order
 
-    def set_repeat(self, mode):
-        if mode not in REPEATS:
-            return
-        self.repeat = mode
-        self.settings.setValue('queue/repeat', mode)
-        if getattr(self.window, 'loaded', False):
-            self.backend.set('loop-file', 'inf' if mode == 'one' else 'no')   # this file; the next get load_options
-        self._neighbors_changed()
-
-    def set_shuffle(self, enabled):
-        self.shuffle = bool(enabled)
-        self.settings.setValue('queue/shuffle', self.shuffle)
-        self.order = self._order_for = None     # a new order, from the file playing
-        self.shuffle_turns += 1
-        self._neighbors_changed()
-
     def cycle_repeat(self):
+        window = self.window
         modes = list(REPEATS)
-        self.set_repeat(modes[(modes.index(self.repeat) + 1) % len(modes)])
-        self.window.show_text(f'Repeat: {REPEATS[self.repeat]}')
+        window.set_repeat(modes[(modes.index(window.repeat) + 1) % len(modes)])
+        window.show_text(f'Repeat: {REPEATS[window.repeat]}')
 
     def toggle_shuffle(self):
-        self.set_shuffle(not self.shuffle)
-        self.window.show_text('Shuffle on' if self.shuffle else 'Shuffle off')
+        window = self.window
+        window.set_shuffle(not window.shuffle)
+        window.show_text('Shuffle on' if window.shuffle else 'Shuffle off')
 
     def _neighbors_changed(self):
         update = getattr(self.window, '_update_neighbor_buttons', None)
         if update is not None and (getattr(self.window, 'local_path', '') or getattr(self.window, 'stream_url', '')):
-            update()                # a page's playlist follows Repeat and Shuffle too
+            update()                # a page's playlist's too
 
     def set_queue(self, paths):
         self.changes += 1
@@ -843,9 +825,6 @@ class QueueFeature(Feature):
     def restore(self, settings):
         self.queue = PlayQueue.load(settings.value('queue/items', '') or '')
         self.seasons = settings.value('library/seasons', True, bool)
-        repeat = settings.value('queue/repeat', 'off')
-        self.repeat = repeat if repeat in REPEATS else 'off'
-        self.shuffle = settings.value('queue/shuffle', False, bool)
 
     def set_seasons(self, enabled):
         self.seasons = bool(enabled)
@@ -936,7 +915,7 @@ class QueueFeature(Feature):
             self.announce[2] = getattr(self.window, '_resume_toast', 0)
         # Repeat ▸ This video: mpv plays the file again at its end (per file, so a stream or a
         # calibration clip after it is unaffected).
-        return {'loop-file': 'inf' if self.repeat == 'one' else 'no'}
+        return {'loop-file': 'inf' if self.window.repeat == 'one' else 'no'}
 
     # -- several paths at once, folders or playlists among them
     def open_several(self, paths, subtitles=(), record=None):
@@ -1381,11 +1360,7 @@ class QueueFeature(Feature):
 
     def fill(self, menu, page):
         if page == 'repeat':
-            menu.note('What plays at the end of a video: Off plays the next video in the playlist, This video '
-                      'plays it again, The whole playlist starts the playlist again after the last video.')
-            for mode, label in REPEATS.items():
-                menu.row(label, checked=self.repeat == mode,
-                         callback=menu._stay(page, lambda m=mode: self.set_repeat(m), label))
+            self.window.fill_repeat(menu)
             return True
         if page != ROOT_PAGE and not page.startswith(ROOT_PAGE + ':'):
             return False
@@ -1460,15 +1435,7 @@ class QueueFeature(Feature):
             menu.row('Save playlist…', glyph='content-save-outline',
                      callback=lambda: (menu.hide(), self.save_playlist()), opens='dialog')
             menu.row('Clear playlist', glyph='playlist-remove', callback=lambda: (self.clear(), self._stay(menu, 'Add to')))
-        menu.toggle_row('Shuffle', '', self.shuffle,
-                        lambda _=False: (self.set_shuffle(not self.shuffle), self._stay(menu, 'Shuffle')),
-                        glyph='shuffle-variant').setToolTip('Next and Previous follow a shuffled order of the playlist, or of a '
-                                     "page's playlist while one plays; the list keeps its own.")
-        menu.row('Repeat', REPEAT_SHORT[self.repeat], 'repeat', lambda: menu.options('repeat'), arrow=True)
-        autoplay = bool(getattr(window, 'autoplay_next', True))
-        menu.toggle_row('Play the next file automatically', '', autoplay,
-                        lambda _=False: (window.set_autoplay(not autoplay), self._stay(menu, 'Play the next')),
-                        glyph='skip-next').setToolTip('At the end of a video, count down and open the next one (Esc cancels).')
+        window.fill_next_choices(menu, lambda focus: self._stay(menu, focus))
         menu.toggle_row('Continue into the next season folder', '', self.seasons,
                         lambda _=False: (self.set_seasons(not self.seasons), self._stay(menu, 'Continue into')),
                         glyph='folder-arrow-right-outline').setToolTip('At the end of a season folder ("Season 1", "S01", "Staffel 1"…), the player goes '

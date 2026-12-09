@@ -905,7 +905,8 @@ the video's subtitle languages under **Subtitles/CC**, and its audio tracks unde
 
 Use the keyboard's media keys, the Windows media flyout or the lock screen to play
 or pause the video, including when its picture is in the page. Next and Previous
-use the connected YouTube page's controls. During a browser ad, YouTube handles
+go through a playlist you opened in this window, else use the connected YouTube page's controls. During a browser
+ad, YouTube handles
 the keys. A tab that handles Play and Pause keeps doing so on YouTube Home. If
 you close the tab and keep the player window, the window handles Play and Pause.
 When the tab handles the controls, its timeline and seek buttons move desktop
@@ -923,17 +924,22 @@ The player sends no channel name or video artwork.
   `https://www.youtube.com/playlist?list=…`, or a playlist page of another site
   yt-dlp supports) plays its videos in order, as in Lux Acris: **Playlist** on
   the gear menu's main page reads where you are (`2/5`) and lists the videos
-  under the playlist's own title; a row plays its video. At the end of a video an
-  **Up next** card counts down 5 seconds to the next one: **Play now** (N) plays
-  it at once, **Cancel** (Esc) stays on this one; the last video stops at its
-  end. Shift+N / Shift+P go to the next and previous video. A video that cannot
-  open says why in its row while the next one plays. Each video has its own
-  qualities, audio tracks and chapters, and a quality change or your sign-in
-  reloads the video playing where it is. A video's address that names a
-  playlist too (`watch?v=…&list=…`) plays that video alone, as in Lux Acris.
+  under the playlist's own title; a row plays its video. A YouTube video's
+  address in a playlist (`watch?v=…&list=…`) plays that video, then the playlist
+  on from it, as YouTube does; a video handed over from YouTube's page is that
+  video alone. At the end of a video an **Up next** card counts down 5 seconds
+  to the next one: **Play now** (N) plays it at once, **Cancel** (Esc) stays on
+  this one; the last video stops at its end. **Playlist ▸ Shuffle**, **Repeat**
+  and **Play the next file automatically** work as in Lux Acris and are
+  remembered for this window, apart from the local player's. Shift+N / Shift+P,
+  the ⏮ ⏭ buttons on the bar (shown while a playlist plays) and the media keys
+  go to the next and previous video. A video that cannot open says why in its
+  row while the next one plays. Each video has its own qualities, audio tracks
+  and chapters, and a quality change reloads the video playing where it is.
   Privacy: yt-dlp lists the playlist once and opens each video as it plays, as
-  for any address you open here; the player keeps nothing of the playlist and
-  saves no position for its videos.
+  for any address you open here, without the sign-in of a video handed over
+  from YouTube's page; the player keeps no list of the playlist and saves no
+  position for its videos.
 - **Always on top** (Shift+T, or right-click) keeps this window above other windows, as in
   Lux Acris, and is remembered for this window apart from the local player's. While the video
   plays in the page it keeps the browser's place among the windows instead; back in this window,
@@ -1398,7 +1404,7 @@ messages on the picture. These keys cannot be changed here.
 | **Playback** | |
 | Space, K | Play / pause |
 | Media keys | Play, pause, play/pause (fixed) |
-| Previous track key / Next track key | Use Previous or Next when available on the connected YouTube page |
+| Previous track key / Next track key | Previous / next video: of a playlist opened in this window, else the connected YouTube page's |
 | Left / Right | Back / forward 5 s |
 | J / L | Back / forward 10 s |
 | Ctrl+Left / Ctrl+Right | Back / forward 1 min |
@@ -1407,7 +1413,7 @@ messages on the picture. These keys cannot be changed here.
 | PgUp / PgDown | Previous / next chapter (the video's YouTube chapters) |
 | , / . | Previous / next frame |
 | N | Play Up next now (during the countdown) |
-| Shift+P / Shift+N | Previous / next video of a playlist opened in this window |
+| Shift+P / Shift+N | Previous / next video: of a playlist opened in this window, else the connected YouTube page's |
 | **Audio** | |
 | Up / Down | Volume up / down |
 | M | Mute |

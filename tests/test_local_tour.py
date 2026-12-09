@@ -1618,7 +1618,8 @@ def so_far(runner, step=0):
 
 def entry_coming(window):
     """An entry of a page's playlist asked is on its way: mpv has neither started nor refused it."""
-    return window._entry_asked is not None
+    from luxacris.page_playlist import page_playlist_of
+    return page_playlist_of(window).asked is not None
 
 
 def loads(fake, count, timeout=5):
@@ -2082,7 +2083,7 @@ def test_a_step_shown_while_a_page_entry_asked_starts_waits_for_it(tmp_path, mon
         expanded(window, current=1)                             # mpv starts Entry 2, and it loads
         settle(runner, timeout=5)
         assert recorded(runner, 1) == [('seek', True, '')]
-        # Entry 2, asked for, plays from its start (set as mpv starts it)
+        # Entry 2, asked for, plays (set as mpv starts it)
         assert playback(fake) == [('loadfile', Path(PAGE).name), ('set_property', 'pause', False),
                                   ('seek', 60.0, 'absolute+exact')]
         assert channel.calls == taken(('seek', True, ''))

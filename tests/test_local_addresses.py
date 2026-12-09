@@ -336,8 +336,12 @@ SIX = [{'filename': f'https://videos.example.com/watch?v=s{n}', 'id': 10 + n, 't
 
 
 def expanded(window, current=0, page=ENTRIES):
-    """mpv expanded the page into ``page``'s entries (the backend follows them) and plays entry ``current``."""
-    window.backend.expanded = {e['id'] for e in page}
+    """mpv expanded the page into ``page``'s entries (its redirect, once per page: the backend and the window follow
+    them) and plays entry ``current``."""
+    ids = [e['id'] for e in page]
+    if not set(ids) <= page_playlist.page_playlist_of(window).ids:
+        window._event({'event': 'end-file', 'reason': 'redirect', 'playlist_entry_id': 1, 'inserted_ids': ids})
+    window.backend.expanded = set(ids)
     entries = [{k: v for k, v in e.items() if k not in ('current', 'playing')} for e in page]
     entries[current].update(current=True, playing=True)
     window.backend.current_entry = entries[current]['id']      # the backend's own at start-file
@@ -412,10 +416,11 @@ def test_a_pages_playlist_is_the_windows_playlist(tmp_path, monkeypatch):
         opens = window.asked_open
         rows(menu)['videos.example.com · watch'].click()
         assert ('playlist-play-index', 2) in fake.calls and window.asked_open is not opens     # an open asked
-        # mpv opens an entry itself: the window shows it opening and keeps it at its end, for Up next.
+        # mpv opens an entry itself: the window shows it opening (mpv's script keeps it open at its end, for Up
+        # next: test_youtube_playlist_mpv).
         fake.clear()
         window._event({'event': 'start-file', 'playlist_entry_id': 5})
-        assert window.loading and ('file-local-options/keep-open', 'always') in fake.sets()
+        assert window.loading and not [s for s in fake.sets() if 'keep-open' in s[0]]
     finally:
         window.close()
 
@@ -926,8 +931,8 @@ def test_shuffle_plays_a_pages_playlist_in_an_order_of_its_own(tmp_path, monkeyp
     shown = []
     try:
         queue = local_queue.queue_of(window)
-        queue.shuffler.seed(7)
-        queue.set_shuffle(True)
+        window.shuffler.seed(7)
+        window.set_shuffle(True)
         window.open_stream(PAGE)
         expanded(window, 0, SIX)
         order = [0, 5, 1, 4, 2, 3]                    # random.Random(7)'s order of the other five
@@ -953,13 +958,13 @@ def test_shuffle_plays_a_pages_playlist_in_an_order_of_its_own(tmp_path, monkeyp
         window.play_neighbor(-1)
         assert asked(fake) == [2]
         expanded(window, 3, SIX)                       # back on the order's last
-        queue.set_repeat('one')                        # Repeat ▸ This video goes round no page
+        window.set_repeat('one')                        # Repeat ▸ This video goes round no page
         assert not window.next_button.isEnabled()
         fake.clear()
         window.play_neighbor(1)
         assert asked(fake) == [] and shown[-1] == 'No next video'
         # Repeat ▸ The whole playlist: past the end, the order's first; the buttons follow at once.
-        queue.set_repeat('all')
+        window.set_repeat('all')
         assert window.next_button.isEnabled() and window.next_button.toolTip().startswith('Next: Song 0')
         fake.clear()
         window.play_neighbor(1)
@@ -968,15 +973,15 @@ def test_shuffle_plays_a_pages_playlist_in_an_order_of_its_own(tmp_path, monkeyp
         window.play_neighbor(-1)
         assert asked(fake)[-1] == 3
         # Shuffle off: the page's own order; on again, a new order from the entry playing.
-        queue.set_repeat('off')
-        queue.set_shuffle(False)
+        window.set_repeat('off')
+        window.set_shuffle(False)
         expanded(window, 2, SIX)
         fake.clear()
         window.play_neighbor(1)
         assert asked(fake) == [3]
         expanded(window, 2, SIX)                       # still on entry 2
-        queue.shuffler.seed(4)
-        queue.set_shuffle(True)
+        window.shuffler.seed(4)
+        window.set_shuffle(True)
         assert page(window).order == [2, 4, 5, 0, 3, 1]   # random.Random(4)'s order of the other five
         assert window.next_button.toolTip().startswith('Next: Song 4')
     finally:
@@ -988,8 +993,8 @@ def test_shuffle_uses_the_first_start_when_the_second_entry_fails(tmp_path, monk
     window, fake = make_window(tmp_path, monkeypatch)
     try:
         queue = local_queue.queue_of(window)
-        queue.shuffler.seed(seed)
-        queue.set_shuffle(True)
+        window.shuffler.seed(seed)
+        window.set_shuffle(True)
         window.open_stream(PAGE)
         fake.clear()
         dispatch(window.backend, {'event': 'start-file', 'playlist_entry_id': 1}, redirect(1, 2, 3),
@@ -1016,8 +1021,8 @@ def test_with_shuffle_an_entry_that_fails_goes_on_in_its_order(tmp_path, monkeyp
     shown = []
     try:
         queue = local_queue.queue_of(window)
-        queue.shuffler.seed(7)
-        queue.set_shuffle(True)
+        window.shuffler.seed(7)
+        window.set_shuffle(True)
         window.open_stream(PAGE)
         expanded(window, 0, SIX)
         assert page(window).order == [0, 5, 1, 4, 2, 3]
@@ -1063,8 +1068,8 @@ def test_with_shuffle_a_failure_and_an_entry_asked_for(tmp_path, monkeypatch):
     window, fake = make_window(tmp_path, monkeypatch)
     try:
         queue = local_queue.queue_of(window)
-        queue.shuffler.seed(7)
-        queue.set_shuffle(True)
+        window.shuffler.seed(7)
+        window.set_shuffle(True)
         window.open_stream(PAGE)
         expanded(window, 0, SIX)
         assert page(window).order == [0, 5, 1, 4, 2, 3]
@@ -1167,8 +1172,8 @@ def test_with_shuffle_new_entries_get_an_order_of_their_own(tmp_path, monkeypatc
     window, fake = make_window(tmp_path, monkeypatch)
     try:
         queue = local_queue.queue_of(window)
-        queue.shuffler.seed(7)
-        queue.set_shuffle(True)
+        window.shuffler.seed(7)
+        window.set_shuffle(True)
         window.open_stream(PAGE)
         expanded(window, 0, SIX)
         assert page(window).order == [0, 5, 1, 4, 2, 3]
@@ -1510,7 +1515,7 @@ def test_a_second_next_goes_on_from_the_entry_asked_for(tmp_path, monkeypatch):
             ('playlist-play-index', 1), ('playlist-play-index', 2)]
         # mpv's playlist shows the entry asked for: its own current counts again.
         expanded(window, 2)
-        assert page(window).asked_index is None and page(window).current_index() == 2
+        assert page(window).asked is None and page(window).current_index() == 2     # mpv started it
         # mpv went elsewhere than asked (an entry failed): its playlist wins.
         page(window).play_entry(page(window).page_entries()[0])
         expanded(window, 1)
@@ -1519,7 +1524,7 @@ def test_a_second_next_goes_on_from_the_entry_asked_for(tmp_path, monkeypatch):
         page(window).play_entry(page(window).page_entries()[2])
         assert page(window).current_index() == 2
         window._event({'event': 'property-change', 'name': 'playlist', 'data': list(page(window).playlist)})
-        assert page(window).asked_index is None and page(window).current_index() == 1
+        assert page(window).current_index() == 1
     finally:
         window.close()
 

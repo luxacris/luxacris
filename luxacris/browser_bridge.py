@@ -215,7 +215,7 @@ class BrowserBridge(QObject):
             if journal.private_video:
                 from .backend import BOT_CHECK
                 from .ytdlp import failure
-                cause = failure(self.window.backend.last_log)
+                cause = failure(self.window.backend.failure_log())
                 kind = cause[0].replace('_', ' ') if cause and cause[0] != 'other' else reason
                 if self.last_error == BOT_CHECK:
                     kind = "sign-in/bot check"
@@ -258,7 +258,10 @@ class BrowserBridge(QObject):
             return
         w = self.window
         title = self._media_title()
-        buttons = (self.track_buttons or ()) if self.watcher and self.page_video == self._source_video() else ()
+        if self.watcher and self.page_video == self._source_video():
+            buttons = self.track_buttons or ()      # the page's, which plays what comes next there
+        else:       # the window's own page playlist's (player_next)
+            buttons = tuple(name for name, step in (('previous', -1), ('next', 1)) if w._neighbor(step) is not None)
         status = 'paused' if self._media_paused() else 'playing'
         state = (title, status, 'previous' in buttons, 'next' in buttons)
         if state == self.transport_state:
@@ -303,8 +306,26 @@ class BrowserBridge(QObject):
             self._play()
         elif button == 'pause':
             self.window.request_pause()
-        elif self.watcher and self.page_video == self._source_video() and button in (self.track_buttons or ()):
+        elif button in ('next', 'previous'):
+            self.window.play_neighbor(1 if button == 'next' else -1)   # the window's playlist, or the page's
+
+    def page_track(self, button):
+        """Next or Previous ('next', 'previous') of the YouTube page that owns the video playing, which plays what
+        comes next there (PlayerWindow.play_neighbor): told to it, True; False when no page owns it, or it has none."""
+        if self.watcher and self.page_video == self._source_video() and button in (self.track_buttons or ()):
             self._notify_page({'track': button})
+            return True
+        return False
+
+    def neighbors_changed(self):
+        """The window's Next and Previous changed (its page playlist, Shuffle, Repeat): the media flyout follows."""
+        self._sync_transport()
+
+    def window_opens(self):
+        """The window opens something of its own (an address, a file): no hand-off is on its way, and the hand-off's
+        sign-in, the page's for its video, is not this open's (PRIVACY.md: removed at the next video)."""
+        self.opening = self.pending_open = None
+        self.signin_error = self.window.set_signin(None)
 
     def _play(self):
         if self.window.page_end() == 'finished':

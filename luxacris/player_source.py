@@ -157,10 +157,26 @@ class SourceMixin:
         return (page.playing_address() if page is not None else '') or self.source
 
     def open_on_its_way(self):
-        """An open that can still take over the window is on its way: an entry of a page's playlist asked and not
-        started (the local player has more)."""
+        """An open that can still take over the window is on its way: a local file asked for being looked at, an entry
+        of a page's playlist asked for and not started (the local player has more)."""
         page = page_playlist_of(self)
-        return page is not None and page.asked_index is not None
+        return self._opener.pending is not None or (page is not None and page.asked is not None)
+
+    def entry_failure_words(self, message):
+        """What an entry of a page's playlist that could not open says (its row, the picture: PagePlaylistFeature):
+        the window's own words for the failure, its error banner's (playback_error)."""
+        return self.backend.failure_message(message.get('file_error', 'unknown error'))
+
+    def entry_opens(self):
+        """An entry of a page's playlist starts as another video (PagePlaylistFeature): what the window knew of the
+        last one goes, and no YouTube position is kept for it (an entry is no video the viewer opened)."""
+        self._new_video()
+        self.position = 0.0
+        if self.youtube_resume:
+            self.youtube_resume.stop()
+
+    def entry_refused(self, record):
+        """mpv refused an entry asked for: its error said why (command_error); nothing else to end here."""
 
     def _init_playback(self):
         """What plays, on a new window (PlayerWindow.__init__): nothing yet. open_source() sets them for a
@@ -244,6 +260,7 @@ class SourceMixin:
         keeps the one asked for the video."""
         if prepared is None and not resume:
             self._opener.cancel()       # a newer open: one still being looked at is dropped
+            self._withdraw_up_next()    # this open takes its place, also while its file is looked at
             if self._open_local(start_position, start_paused, status):
                 return
         # The player's own reopen of the playing file (a device-loss restart, another stream quality, a sign-in)
@@ -263,7 +280,7 @@ class SourceMixin:
             return
         bridge = getattr(self, 'browser_bridge', None)
         if bridge and not resume and viewing is None:
-            bridge.opening = bridge.pending_open = None
+            bridge.window_opens()       # the window's own open: no hand-off's, nor its sign-in
         if self.restart_pending:
             # The old mpv is still connected but about to be replaced: open in the new one.
             if not resume:            # (a reload of the playing file is what the restart does anyway)
@@ -287,7 +304,6 @@ class SourceMixin:
         page = page_playlist_of(self)
         if not resume:
             self._new_video(audio)
-            self._withdraw_up_next()        # this open takes its place
             if page is not None:
                 page.reset()                # the last page's playlist is not this address's
         self.restore_subtitle = resume and self.subtitle_preference is not None
@@ -393,9 +409,15 @@ class SourceMixin:
                              prepared=result)
         self.status.setText(status or "Opening video…")
         self._opener.start(os.path.basename(text.rstrip('\\/')) or text, work, deliver, worker=self.OPEN_WORKER,
-                           path=text, failed=self._playback_state_changed)
+                           path=text, failed=self._look_failed)
         self._playback_state_changed()
         return True
+
+    def _look_failed(self):
+        """The local file asked for could not be opened (the opener said why): nothing of it is on its way, and
+        what plays next is read again (up_next_changed)."""
+        self._playback_state_changed()
+        self.up_next_changed()
 
     @staticmethod
     def _probe_colour(source):
@@ -448,10 +470,19 @@ class SourceMixin:
     def load_options(self, position, paused):
         """Per-file loadfile options. The file's audio track is the format choice's (audio_language): mpv takes
         the track the format choice marks default (aid auto), never the number a pick in another file left."""
+        from .browser_protocol import youtube_address
         from .youtube_audio import selector
+        raw = self._ytdl_ready()
+        parts = urlsplit(self.source)
+        if youtube_address(parts) and 'list' in parse_qs(parts.query):
+            # A YouTube address the viewer gave that names a video of a playlist (watch?v=…&list=…): the video, then
+            # the playlist on from it, as YouTube plays it (yt-dlp lists it, mpv's hook starts at the video). A
+            # hand-over names the video alone.
+            raw += ',yes-playlist='
+        # a video opened here plays once: Repeat is its page playlist's (the entries, NextMixin.set_repeat)
         return {"ytdl-format": format_selector(self.quality_preference, self.quality_limits,
                                                selector(self.audio_language)),
-                "ytdl-raw-options": self._ytdl_ready(), "aid": "auto", "start": str(position),
+                "ytdl-raw-options": raw, "aid": "auto", "loop-file": "no", "start": str(position),
                 "pause": "yes" if paused else "no"}
 
     def _ytdl_ready(self):

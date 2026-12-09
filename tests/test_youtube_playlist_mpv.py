@@ -9,6 +9,7 @@ leaves the machine); it records what mpv's hook asked it. The window stays off-s
 (conftest); mpv runs with --ao=null, so nothing is heard.
 """
 import json
+import os
 import sys
 
 import pytest
@@ -96,12 +97,18 @@ def runs(record):
     return found
 
 
+def asked(record):
+    """The arguments of each run mpv's hook made of the stand-in."""
+    lines = record.read_text(encoding='utf-8').splitlines() if record.is_file() else ()
+    return [args for args in map(json.loads, lines) if '--version' not in args]
+
+
 def playing(w, title):
     """The entry titled ``title`` has started and loaded in the window, and mpv's playlist says it plays (mpv's
     playlist names the entry asked for at once, before the entry before it ends)."""
     page = page_playlist.page_playlist_of(w)
     entries, at = page.page_entries(), page.current_index()
-    return (w.loaded and not w.loading and at is not None and entries[at].title == title and page.asked_index is None
+    return (w.loaded and not w.loading and at is not None and entries[at].title == title and page.asked is None
             and w.backend.current_entry == entries[at].id)
 
 
@@ -127,7 +134,7 @@ def test_a_pages_playlist_plays_in_order_with_its_list_and_up_next(window):
     listing, entry = runs(record)
     fresh = w.load_options(0, False)['ytdl-format']
     assert listing[0].endswith('list=pl') and entry == (f'http://localhost:{port}/watch?v=e1', fresh)
-    assert query(w, 'file-local-options/keep-open') == 'always'
+    assert query(w, 'file-local-options/keep-open') == 'always'     # (mpv_scripts/ytdlp_addresses.lua)
     w.backend.command('seek', 7.5, 'absolute')
     wait_until(app, lambda: w.up_next_active(), 20)
     assert w.up_next_target.name == 'Entry 2' and w.plays_next()
@@ -171,6 +178,54 @@ def test_an_entry_that_fails_says_why_and_the_next_one_plays(window):
     wait_until(app, lambda: playing(w, 'Entry 2'), 60)
     assert w.error_banner.isHidden() and list(page.failures.values()) == ['The video is private.']
     assert 'Player: playlist entry not opened: The video is private.' in w.log_window.text()
+
+
+def test_a_video_of_a_youtube_playlist_plays_on_through_it_on_the_keys(window, monkeypatch):
+    """YouTube's address of a video in a playlist plays the video, then the playlist on from it: yt-dlp lists it
+    (--yes-playlist; its entries are asked without), and mpv's hook starts at the video. Shift+P and Shift+N, the bar's
+    buttons and the media keys (Windows' media controls a stand-in here) go through the playlist; a page's playlist
+    opened next starts at its first video."""
+    from PySide6.QtCore import Qt
+    from luxacris import local_shell
+    from luxacris.browser_bridge import BrowserBridge
+    from luxacris.local_keys import parse
+    from test_local_shell import FakeControls
+    w, served, record = window
+    app = styled_app()
+    page = page_playlist.page_playlist_of(w)
+    made = []
+    monkeypatch.setattr(local_shell, 'SMTC_ENABLED', True)
+    monkeypatch.setattr(local_shell, 'media_controls', lambda hwnd: made.append(FakeControls(hwnd)) or made[-1])
+    w.browser_bridge = BrowserBridge(w, name=f'luxacris-unit-{os.getpid()}-{id(w)}')
+
+    def press(key):
+        code, modifiers = parse(key)
+        w.key_action(code, Qt.KeyboardModifier(modifiers))()
+
+    # (A space in the address: mpv quotes the argument for the stand-in, which runs through cmd.exe, where a bare &
+    # would end the command; yt-dlp itself is no batch file.)
+    address = 'https://www.youtube.com/watch?v=e2&pp=a b&list=pl'
+    w.url.setText(address)
+    w.open_source()
+    wait_until(app, lambda: playing(w, 'Entry 2'), 60)
+    listing, *entries = asked(record)
+    assert '--yes-playlist' in listing and listing[-1] == address
+    assert entries and not [args for args in entries if '--yes-playlist' in args]
+    assert page.playlist_label() == '2/2' and [e.title for e in page.page_entries()] == ['Entry 1', 'Entry 2']
+    press('Shift+P')
+    wait_until(app, lambda: playing(w, 'Entry 1'), 60)
+    assert w.next_button.isVisibleTo(w.controls) and w.next_button.toolTip() == 'Next: Entry 2 (Shift+N)'
+    w.next_button.click()                       # the bar's Next
+    wait_until(app, lambda: playing(w, 'Entry 2'), 60)
+    wait_until(app, lambda: made and ('set_buttons', True, False) in made[-1].calls, 10)
+    made[-1].buttonPressed.emit('previous')     # the media key, or the flyout's Previous
+    wait_until(app, lambda: playing(w, 'Entry 1'), 60)
+    press('Shift+N')
+    wait_until(app, lambda: playing(w, 'Entry 2'), 60)
+    w.url.setText(f'http://127.0.0.1:{served.rsplit(":", 1)[1]}/watch?list=pl')
+    w.open_source()
+    wait_until(app, lambda: w.loaded and not w.loading and page.playlist_label(), 60)
+    assert page.playlist_label() == '1/2' and playing(w, 'Entry 1')
 
 
 def track(w):

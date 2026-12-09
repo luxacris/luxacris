@@ -762,10 +762,6 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
         """The widget filling the window below the error banner."""
         return self.video
 
-    def leading_controls(self):
-        """Console widgets placed around play/pause: the first half before it, the rest after it."""
-        return []
-
     def trailing_controls(self):
         """Control-bar widgets placed right before the captions button: Playback info,
         underlined like the captions button while the overlay shows."""
@@ -812,6 +808,7 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
         self.dither.setCurrentText(self._saved_choice("dither", "dither", DITHERS, DEFAULT_DITHER))
         self.gpu_fit.setCurrentText(self._saved_choice("gpuFit", "gpuFit", GPU_FIT, DEFAULT_GPU_FIT))
         self.display.restore(self.settings)
+        self._restore_next(self.settings)
         self.subtitle_style = subtitle_size.restored(self.settings)
         self.your_shaders.restore()
         self.presets.restore()      # after the saved choices: the first start makes them the Defaults preset
@@ -858,6 +855,10 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
             self._prepare_decide()
 
     def _ready(self):
+        # A new mpv has none of the last one's playlist: a page's playlist of the last one has ended
+        page = page_playlist_of(self)
+        if page is not None:
+            page.reset()
         # A restarted mpv has connected and not yet named its renderer: the one known is the old mpv's
         self._renderer_awaited = bool(self.restart_pending)
         self.restart_pending = False
@@ -871,6 +872,8 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
         self.status.setText("Ready · paste a link or drop a video file")
         self.backend.set("speed", self.speed.value())
         self.backend.set("volume", self.volume.value())
+        # Repeat ▸ This video for what mpv opens itself (a page's entries); an open gives its own (load_options)
+        self.backend.set("loop-file", "inf" if self.repeat == "one" else "no")
         self._sent_video_sync = self._shader_opts_sent = None    # a new mpv: nothing of ours is set yet
         self._new_mpv_dither()              # nor checked (player_shaders)
         if self.info_visible:
@@ -944,18 +947,12 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
     def _event(self, message):
         if self._playback is not None:
             self._playback.observe(message)
-        page = page_playlist_of(self) if self.browser_refresh is not None else None    # the YouTube window's
-        event = message.get('event')
-        if (page is not None and event == 'end-file' and message.get('reason') == 'error'
-                and page.entry_goes_on(message)):
-            # An entry of a page's playlist failed and mpv opens the next (design 11.31; in the page's order here: no
-            # Shuffle asks for another): the window stays on the video, and the entry's row, the picture and the
-            # Playback log say why
-            page.entry_not_opened(message.get('playlist_entry_id'), self.backend.failure_found())
+        page = page_playlist_of(self)
+        if self.browser_refresh is not None and page is not None and page.entry_failure(message):
+            # An entry of a page's playlist failed and the next one opens (design 11.31): the page said why, and the
+            # window stays on the video (the local window asks its page itself: LocalPlayerWindow._event)
             message = {**message, 'reason': 'entry-error'}
-        elif page is not None and event == 'start-file' and page.opens_anew(message):
-            self._new_video()               # an entry of a page's playlist is another video
-            self.position = 0.0
+        event = message.get('event')
         super()._event(message)
         if self.browser_preview is not None and message.get('name') in ('storyboard', 'duration'):
             self.browser_preview.refresh()
@@ -1205,8 +1202,10 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
         return False
 
     def page_playlist_changed(self):
-        """What a page's playlist shows changed (page_playlist): an open menu page that shows it is drawn again."""
+        """What a page's playlist shows changed (page_playlist): an open menu page that shows it is drawn again, and
+        Previous and Next follow it."""
         self.settings_menu.refresh_picture()
+        self._update_neighbor_buttons()
 
     def exit_fullscreen(self):
         if self.isFullScreen():
@@ -1273,7 +1272,7 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
                 self._prepare_timer.stop()
             self._close_browser_features()
             self._opener.cancel()             # a file still being looked at does not open
-            self.up_next_timer.stop()         # nor what Up next counted down to
+            self._withdraw_up_next()          # nor what Up next counted down to: the countdown and its card go
             self._update_awake()              # the display may sleep again
             self._restart_timer.stop()
             self._parse_timer.stop()          # a pending parse failure: no fallback after the window is gone

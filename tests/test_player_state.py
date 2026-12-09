@@ -421,6 +421,9 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
                          | chro | band | rate | fail | prep | passes | hooks | info | picture | subs)
     # an open starts these again for its file, and so does an entry of a page's playlist (_new_video)
     assert stored(SourceMixin._new_video) >= {'media_tracks', 'original_language', 'chapters'}
+    open_calls = {node.func.attr for node in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(
+        SourceMixin.open_source)))) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
+    assert '_new_video' in open_calls
     assert stored(SourceMixin.set_storyboard) == {'storyboard'}
     pruned = []
     monkeypatch.setattr('luxacris.player_source.signin.prune', lambda: pruned.append(True))

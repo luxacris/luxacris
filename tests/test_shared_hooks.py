@@ -163,8 +163,9 @@ def test_load_options_and_track_label(tmp_path, monkeypatch):
     window, _ = make_window(tmp_path, monkeypatch)
     try:
         options = window.load_options(12.5, True)
-        assert set(options) == {"ytdl-format", "ytdl-raw-options", "aid", "start", "pause"}
+        assert set(options) == {"ytdl-format", "ytdl-raw-options", "aid", "start", "pause", "loop-file"}
         assert options["start"] == "12.5" and options["pause"] == "yes" and options["aid"] == "auto"
+        assert options["loop-file"] == "no"         # a video alone plays once (Repeat is a page's playlist's)
         assert window.load_options(0, False)["pause"] == "no"
         assert window.track_label({'id': 3, 'lang': 'en', 'title': 'SDH'}) == 'en · SDH'
         assert window.track_label({'id': 4}) == 'Subtitle 4'

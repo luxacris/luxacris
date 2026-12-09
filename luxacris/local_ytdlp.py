@@ -1115,6 +1115,16 @@ class AddressesFeature(Feature):
             parts.append(f'extra arguments not used: {self.extra_error}')
         return ('Player: playlist entry: ' if entry else 'Player: address: ') + ' · '.join(parts)
 
+    def entry_failure_words(self):
+        """Why the entry of a page's playlist mpv opened could not open (LocalPlayerWindow.entry_failure_words):
+        yt-dlp's reason as the addresses say it, read with what the entry ran (its yt-dlp, Browser sign-in, Deno)."""
+        found = None
+        if self.used is not None:
+            url, copy, browser, opened_deno = self.used
+            found = ytdlp.failure(self.backend.failure_log(), copy, browser, getattr(self.backend, 'deno_path', None),
+                                  opened_deno, self.names_runtime())
+        return found[1] if found is not None else 'it could not be loaded'
+
     def file_loaded(self):
         self.reopened = None
 
@@ -1145,14 +1155,12 @@ class AddressesFeature(Feature):
             self._send_globals()
             if used is not None and message.get('reason') == 'error':
                 url, copy, browser, opened_deno = used
-                found = ytdlp.failure(self.backend.last_log, copy, browser, getattr(self.backend, 'deno_path', None),
-                                      opened_deno, self.names_runtime())
+                found = ytdlp.failure(self.backend.failure_log(), copy, browser,
+                                      getattr(self.backend, 'deno_path', None), opened_deno, self.names_runtime())
                 from .page_playlist import page_playlist_of
                 page = page_playlist_of(self.window)
-                if page is not None and page.entry_goes_on(message):
-                    # An entry of a page's playlist: mpv opens the next one, the window stays on it.
-                    page.entry_not_opened(message.get('playlist_entry_id'), found)
-                elif found is not None:
+                # (an entry of a page's playlist that another follows: the page said why, entry_failure_words)
+                if found is not None and not (page is not None and page.entry_goes_on(message)):
                     self.window._error(f'Could not open the address: {found[1]}')
 
 

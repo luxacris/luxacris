@@ -17,6 +17,13 @@
 -- player's too. The YouTube player's window (luxacris.player_source) sends the same
 -- before each open, with entries and aid (its audio track: the format's).
 --
+-- An entry of a web page's playlist is kept open at its end (keep-open=always): the player's Up next decides
+-- what plays next (luxacris.page_playlist, player_next), whichever player and whatever state.
+--
+-- mpv's ytdl hook starts a playlist listed for a video in it (YouTube's watch?v=…&list=…) at that video
+-- (playlist-start) and leaves the option set: each address starts from mpv's default, so a playlist opened
+-- after it starts at its first entry unless the hook names another.
+--
 -- user-data/luxacris/ytdlp-resume ({entry, start, format}): the playlist entry the
 -- player opens again (another Quality, a sign-in), where, and with which format
 -- when the window gives one; that entry starts there, and the script deletes it
@@ -49,10 +56,10 @@ local function listed(host, sites)
     return nil
 end
 
-local function expanded()
-    -- an entry mpv expanded from a page's playlist: it names the playlist it came from
+local function playlist_path()
+    -- the playlist an entry mpv expanded came from ('' for an address opened as it is)
     local pos = mp.get_property_number('playlist-playing-pos', -1)
-    return pos >= 0 and mp.get_property('playlist/' .. pos .. '/playlist-path', '') ~= ''
+    return pos >= 0 and mp.get_property('playlist/' .. pos .. '/playlist-path', '') or ''
 end
 
 mp.add_hook('on_load', 5, function()
@@ -63,11 +70,16 @@ mp.add_hook('on_load', 5, function()
     -- Told to the player as it opens, between the file's start-file and its end-file in mpv's order: the
     -- player knows the address of a playlist entry mpv opens itself only from this (luxacris.local_ytdlp).
     mp.commandv('script-message', 'luxacris-opening', url)
+    mp.set_property('playlist-start', 'auto')
+    local from = playlist_path()
+    if from:find('^[hH][tT][tT][pP][sS]?://') then
+        mp.set_property('file-local-options/keep-open', 'always')
+    end
     local state = mp.get_property_native('user-data/luxacris/ytdlp')
     if type(state) ~= 'table' or type(state.raw) ~= 'string' or type(state.format) ~= 'string' then
         return
     end
-    if state.entries and not expanded() then
+    if state.entries and from == '' then
         return
     end
     local raw = state.raw

@@ -251,8 +251,8 @@ class EventsMixin:
                 self._output_float32_refused(message.get("text") or "")
             failed = HWDEC_FAILED.search(message.get("text") or "")
             if failed:
-                self.backend.note(f"Player: hardware decoding ({self.journal.text(failed.group(1), '<hidden>')}) failed during play; "
-                                  "mpv decodes with its next method from here")
+                self.backend.note("Player: hardware decoding ({}) failed during play; "
+                                  "mpv decodes with its next method from here", failed.group(1))
             self.display.log_message(message)     # a colour profile mpv cannot open
             return
         if self._hook_request is not None and message.get("request_id") == self._hook_request:

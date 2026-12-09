@@ -72,8 +72,9 @@ test does not check: `config` with `mpv_updates` and `ytdlp`, `component_updates
   class is in mixins, one module each, which `PlayerWindow` inherits; `app` still exports the
   names other modules and tests import from it:
   - `player_controls`: the playback commands (keys, wheel, volume, chapters, frames, seeking);
-  - `player_next`: Up next and Next and Previous through a page's playlist (`page_playlist`, a feature both
-    windows have; the local player adds its files);
+  - `player_next`: what plays next: Shuffle, Repeat and Play the next file automatically (one state each, kept in
+    the window's settings), Up next, and Next and Previous through a page's playlist (`page_playlist`, a feature
+    both windows have; the local player adds its files);
   - `player_source`: opening a source, yt-dlp's options, the quality list;
   - `player_subtitles`: subtitles and the track list;
   - `player_picture`: the Post-processing settings, presets and `apply_picture`;

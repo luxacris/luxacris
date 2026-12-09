@@ -409,7 +409,7 @@ def test_a_hardware_decoder_failing_during_play_is_said(make_player, monkeypatch
     whose new decoder could not be made): the Playback log says so; mpv's own lines below it say why."""
     notes = []
     window = make_player()
-    monkeypatch.setattr(window.backend, 'note', notes.append)
+    monkeypatch.setattr(window.backend, 'note', lambda message, *quoted: notes.append(message.format(*quoted)))
     playing(window, 1920, 1080, 'yuv420p')
     change(window, 'hwdec-current', 'd3d11va')
     window._event({'event': 'log-message', 'prefix': 'vd', 'level': 'warn',
