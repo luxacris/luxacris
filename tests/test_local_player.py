@@ -569,7 +569,7 @@ def test_up_next_countdown_stays_the_same_width_as_it_ticks(countdown, monkeypat
 def test_the_up_next_card_never_takes_the_keys_or_activation():
     """Its own flags, on a card built without a player (the tests park the player's windows with
     the same flags, so a card of a player window would not show their loss)."""
-    from luxacris.local_ui import UpNextCard
+    from luxacris.player_ui import UpNextCard
     qapp()
     owner = QWidget()
     card = UpNextCard(owner, lambda: None, lambda: None)

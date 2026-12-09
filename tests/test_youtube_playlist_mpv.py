@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 The Lux Acris authors
+"""A page's playlist in the YouTube player's own window against a real mpv and its ytdl hook. Run with
+LUXACRIS_INTEGRATION=1 on Windows.
+
+A stand-in for yt-dlp (tests/ytdlp_stub.py, through LUXACRIS_YT_DLP) lists a page of two entries and answers each
+entry with an 8 s HLS stream the test makes with ffmpeg and serves on 127.0.0.1 (tests/stream_server.py; nothing
+leaves the machine); it records what mpv's hook asked it. The window stays off-screen and never takes focus
+(conftest); mpv runs with --ao=null, so nothing is heard.
+"""
+import json
+import sys
+
+import pytest
+from PySide6.QtCore import QSettings
+
+from luxacris import page_playlist
+from conftest import background_window, styled_app
+from test_player import wait_until
+from test_youtube_audio_mpv import STUB, served  # noqa: F401 (served: a fixture)
+import stream_server
+from luxacris import youtube_audio
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope='module')
+def server(tmp_path_factory):
+    if stream_server.ffmpeg() is None:
+        pytest.skip('no ffmpeg to make the streams')
+    folder = tmp_path_factory.mktemp('streams')
+    stream_server.make_vod(folder)
+    served = stream_server.Server(folder)
+    yield served
+    served.close()
+
+
+@pytest.fixture
+def window(server, tmp_path, monkeypatch):
+    """The YouTube window on a real mpv, its yt-dlp the stand-in: (window, the address its listing page has, the
+    stand-in's runs)."""
+    from luxacris.app import PlayerWindow
+    address = server.address
+    stub = tmp_path / 'yt-dlp.cmd'
+    record = tmp_path / 'runs.jsonl'
+    stub.write_text(f'@"{sys.executable}" -I "{STUB}" "{record}" "{address}/v432/index.m3u8" %*\r\n',
+                    encoding='ascii')
+    monkeypatch.setenv('LUXACRIS_YT_DLP', str(stub))
+    arguments = PlayerWindow.mpv_arguments
+    monkeypatch.setattr(PlayerWindow, 'mpv_arguments', lambda self: [*arguments(self), '--ao=null'])
+    app = styled_app()
+    settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
+    settings.setValue('rescale', False)
+    w = PlayerWindow(settings=settings)
+    background_window(w)
+    try:
+        wait_until(app, lambda: w.backend.connected, 30)
+        yield w, address, record
+    finally:
+        w.close()
+        app.processEvents()
+
+
+@pytest.fixture
+def dubbed(served, tmp_path, monkeypatch):  # noqa: F811
+    """The YouTube window on a real mpv, its yt-dlp the stand-in answering each video with a picture and two
+    sounds, English (the original, YouTube's default) and German (test_youtube_audio_mpv's)."""
+    from luxacris.app import PlayerWindow
+    address, _ = served
+    stub = tmp_path / 'yt-dlp.cmd'
+    stub.write_text(f'@"{sys.executable}" -I "{STUB}" "{tmp_path / "runs.jsonl"}" "{address}/video.mp4" %*\r\n',
+                    encoding='ascii')
+    monkeypatch.setenv('LUXACRIS_YT_DLP', str(stub))
+    arguments = PlayerWindow.mpv_arguments
+    monkeypatch.setattr(PlayerWindow, 'mpv_arguments', lambda self: [*arguments(self), '--ao=null'])
+    app = styled_app()
+    settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
+    settings.setValue('rescale', False)
+    w = PlayerWindow(settings=settings)
+    background_window(w)
+    try:
+        wait_until(app, lambda: w.backend.connected, 30)
+        yield w
+    finally:
+        w.close()
+        app.processEvents()
+
+
+def runs(record):
+    """The addresses mpv's hook asked the stand-in for, with the format it gave each (its --format)."""
+    found = []
+    for line in record.read_text(encoding='utf-8').splitlines() if record.is_file() else ():
+        args = json.loads(line)
+        if '--version' not in args:
+            found.append((args[-1], args[args.index('--format') + 1] if '--format' in args else None))
+    return found
+
+
+def playing(w, title):
+    """The entry titled ``title`` has started and loaded in the window, and mpv's playlist says it plays (mpv's
+    playlist names the entry asked for at once, before the entry before it ends)."""
+    page = page_playlist.page_playlist_of(w)
+    entries, at = page.page_entries(), page.current_index()
+    return (w.loaded and not w.loading and at is not None and entries[at].title == title and page.asked_index is None
+            and w.backend.current_entry == entries[at].id)
+
+
+def query(w, prop):
+    got = []
+    w.query(prop, got.append)
+    wait_until(styled_app(), lambda: got, 10)
+    return got[0]
+
+
+def test_a_pages_playlist_plays_in_order_with_its_list_and_up_next(window):
+    w, address, record = window
+    app = styled_app()
+    page = page_playlist.page_playlist_of(w)
+    port = address.rsplit(':', 1)[1]
+    w.url.setText(f'http://127.0.0.1:{port}/watch?list=pl')
+    w.open_source()
+    wait_until(app, lambda: playing(w, 'Entry 1'), 60)
+    assert [e.title for e in page.page_entries()] == ['Entry 1', 'Entry 2']
+    assert ('Playlist', '1/2', 'playlist-play', 'queue') in w.settings_menu.main_rows()
+    # The page listed once, then its entry, which ran with the window's format (the script's: loadfile's options
+    # never reach an entry mpv opens itself), kept open at its end for Up next
+    listing, entry = runs(record)
+    fresh = w.load_options(0, False)['ytdl-format']
+    assert listing[0].endswith('list=pl') and entry == (f'http://localhost:{port}/watch?v=e1', fresh)
+    assert query(w, 'file-local-options/keep-open') == 'always'
+    w.backend.command('seek', 7.5, 'absolute')
+    wait_until(app, lambda: w.up_next_active(), 20)
+    assert w.up_next_target.name == 'Entry 2' and w.plays_next()
+    w.backend.set('pause', True)                # as mpv pauses at the end (keep-open), when its sound has ended
+    wait_until(app, lambda: w.paused, 10)
+    w.play_up_next()
+    wait_until(app, lambda: playing(w, 'Entry 2'), 60)
+    assert runs(record)[-1] == (f'http://127.0.0.1:{port}/watch?v=e2', fresh)
+    wait_until(app, lambda: w.position > 0.5, 10)     # it plays, from its start
+    assert query(w, 'pause') is False and not w.paused
+    # A reload (another Quality, the sign-in) opens the entry again where it is, with its own choices (here a
+    # German track asked for it), not the page from its first entry. (A Quality's height is not asked here: the
+    # stand-in runs through cmd.exe, which reads its format's < as a redirection.)
+    w.backend.command('seek', 2.0, 'absolute')
+    wait_until(app, lambda: abs(w.position - 2.0) < 0.5, 10)
+    w.audio_language = 'de'
+    w.url.setText(w.source)
+    w.open_source(resume=True, status='Changing resolution…')
+    wait_until(app, lambda: len(runs(record)) == 4 and playing(w, 'Entry 2'), 60)
+    again, reopened = runs(record)[-1]
+    assert again == f'http://127.0.0.1:{port}/watch?v=e2' and 'bestaudio[language=de]' in reopened
+    wait_until(app, lambda: w.position > 0, 10)
+    assert 1.5 < w.position < 4.0 and page.playlist_label() == '2/2'      # its first time is where it was
+    # The last entry's end: nothing counts down; Previous goes back
+    w.backend.command('seek', 7.5, 'absolute')
+    wait_until(app, lambda: w.display.at_end, 20)
+    app.processEvents()
+    assert not w.up_next_active() and not w.plays_next()
+    w.play_neighbor(-1)
+    wait_until(app, lambda: playing(w, 'Entry 1'), 60)
+    assert runs(record)[4:] == [(f'http://localhost:{port}/watch?v=e1', fresh)]     # a new video: YouTube's track
+
+
+def test_an_entry_that_fails_says_why_and_the_next_one_plays(window):
+    w, address, record = window
+    app = styled_app()
+    page = page_playlist.page_playlist_of(w)
+    port = address.rsplit(':', 1)[1]
+    w.url.setText(f'http://127.0.0.1:{port}/watch?list=pf')
+    w.open_source()
+    wait_until(app, lambda: playing(w, 'Entry 2'), 60)
+    assert w.error_banner.isHidden() and list(page.failures.values()) == ['The video is private.']
+    assert 'Player: playlist entry not opened: The video is private.' in w.log_window.text()
+
+
+def track(w):
+    return (youtube_audio.playing(w) or {}).get('key')
+
+
+def test_each_entry_starts_on_youtubes_track_after_a_pick(dubbed):
+    """A track picked in one video of the playlist is that video's: the next starts on the track YouTube marks as
+    its default, as a video opened does (mpv would take the track number a pick left: the entries have mpv's
+    aid=auto as their own, from the window's options for them)."""
+    w, app = dubbed, styled_app()
+    w.url.setText('https://www.youtube.com/playlist?list=pd')
+    w.open_source()
+    wait_until(app, lambda: playing(w, 'Dub 1') and w.audio_tracks and track(w), 60)
+    assert track(w) == 'en' and w.youtube_source() == 'dubbedEntr1'
+    assert w.select_audio_track('de')
+    wait_until(app, lambda: track(w) == 'de', 20)
+    w.play_neighbor(1)
+    wait_until(app, lambda: playing(w, 'Dub 2') and w.audio_tracks and track(w), 60)
+    assert track(w) == 'en' and w.youtube_source() == 'dubbedEntr2' and w.audio_language is None

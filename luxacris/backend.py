@@ -27,7 +27,7 @@ def playback_error(log, file_error='unknown error', started_deno=None, opened_de
     opened (MpvBackend.opened_deno); ``names``: whether its options named a Deno found since
     (MpvBackend.runtime_names; None: the browser player's rule, names_runtime of Automatic's copy)."""
     text = log.lower()
-    from .ytdlp import failure, names_runtime, override_missing, resolve
+    from .ytdlp import override_missing, resolve
     if 'youtube-dl failed: not found or not enough permissions' in text:
         # mpv's hook found no yt-dlp at the path it was given: the player ships none, or
         # LUXACRIS_YT_DLP names no file (then its reason: no other yt-dlp runs in its place).
@@ -36,8 +36,7 @@ def playback_error(log, file_error='unknown error', started_deno=None, opened_de
             return f'This video cannot play here: {copy.reason}'
         return ('yt-dlp is not installed, so this video cannot play here: download it in Browser setup, '
                 'or put your own yt-dlp.exe on PATH.')
-    names = names_runtime(resolve('auto')) if names is None else names
-    found = failure(log, started_deno=started_deno, opened_deno=opened_deno, names=names)
+    found = youtube_failure(log, started_deno, opened_deno, names)
     if found and found[0] == 'runtime_override':
         return found[1]
     if found and found[0] == 'runtime':
@@ -50,6 +49,14 @@ def playback_error(log, file_error='unknown error', started_deno=None, opened_de
     if 'confirm' in text and 'not a bot' in text:
         return BOT_CHECK
     return 'Could not open the video: ' + file_error + '. See Playback log for details.'
+
+
+def youtube_failure(log, started_deno=None, opened_deno=None, names=None):
+    """ytdlp.failure's (kind, text) of an address the YouTube player could not open, its yt-dlp Automatic's
+    (playback_error's arguments), or None."""
+    from .ytdlp import failure, names_runtime, resolve
+    names = names_runtime(resolve('auto')) if names is None else names
+    return failure(log, started_deno=started_deno, opened_deno=opened_deno, names=names)
 
 
 # Volume 100 is mpv's unity gain: the decoded samples reach the device bit for bit
@@ -742,13 +749,23 @@ class MpvBackend(QObject):
         self._lines("stderr", self.process.readAllStandardError(), final)
 
     def failure_message(self, file_error='unknown error'):
+        self._read_output()
+        return playback_error(self.last_log, file_error, getattr(self, 'deno_path', None),
+                              getattr(self, 'opened_deno', None), getattr(self, 'runtime_names', None))
+
+    def failure_found(self):
+        """What yt-dlp said of the address that could not open (youtube_failure, read as failure_message reads it):
+        an entry of a page's playlist in the YouTube player's window (page_playlist.entry_not_opened)."""
+        self._read_output()
+        return youtube_failure(self.last_log, getattr(self, 'deno_path', None), getattr(self, 'opened_deno', None),
+                               getattr(self, 'runtime_names', None))
+
+    def _read_output(self):
         # IPC can deliver end-file before Qt dispatches the process output signal. While mpv
         # still runs (idle after a failed file), a held part line may yet be completed.
         final = self.process.state() == QProcess.ProcessState.NotRunning
         self._stdout(final=final)
         self._stderr(final=final)
-        return playback_error(self.last_log, file_error, getattr(self, 'deno_path', None),
-                              getattr(self, 'opened_deno', None), getattr(self, 'runtime_names', None))
 
     def _stdout(self, final=False):
         self._lines("stdout", self.process.readAllStandardOutput(), final)

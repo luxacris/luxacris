@@ -353,7 +353,7 @@ per 720 px of picture height (mpv's OSD margin and two lines at `--osd-font-size
 OSD with the window). mpv draws its messages there: the status lines ("Preparing … for this GPU"),
 Compare and the first lines of the I overlay.
 
-**Up next** (local player, `local_ui.UpNextCard`): a card on the raised surface (`SURFACE_RAISED`, a
+**Up next** (local player, and the YouTube player's own window for a page's playlist; `player_ui.UpNextCard`): a card on the raised surface (`SURFACE_RAISED`, a
 1 px `SEPARATOR` border, 8 px corners), 300 px wide at the picture's bottom left, 16 px from its edge
 and above the console's place: a caption (`Up next in 5 s`, secondary text), the file's name (body,
 strong) and two buttons, Play now (the accent, primary) and Cancel (plain). It shows only while the

@@ -20,7 +20,7 @@ from luxacris.browser_protocol import DISPLAY, PAGE_KEY_ACTIONS, validate, valid
 from luxacris.display_menu import DISPLAY_PAGES, GLYPHS, display_rows
 from luxacris.display_output import DV_OUTPUT_REASON, SDR_PROPERTIES, DisplaySetup
 from luxacris.display_probe import DisplayInfo
-from luxacris.player_ui import KEY_TABLE, PAGE_ACTIONS, YOUTUBE_ACTIONS, MenuRow, key_bindings
+from luxacris.player_ui import KEY_TABLE, PAGE_ACTIONS, WINDOW_ACTIONS, YOUTUBE_ACTIONS, MenuRow, key_bindings
 from step_sliders import pick, sliders
 from test_picture_status import change
 from test_youtube_parity import ElideLabel, make_local, make_youtube
@@ -226,14 +226,18 @@ def test_the_browser_changes_hdr_output_and_the_reply_shows_it(bridge):
 
 def test_the_status_keys_are_the_window_key_table(bridge):
     """The page's keys come from the table the window binds (player_ui.KEY_TABLE): every
-    window key is there under the browser's name but Always on top, the window's own, and nothing else."""
+    window key is there under the browser's name but the window's own, Always on top and what plays next in it
+    (Up next, Next and Previous of a page's playlist: YouTube's own N, Shift+N and Shift+P in the page), and nothing
+    else."""
     w = bridge.window
     keys = bridge.state()['keys']
     assert keys == key_bindings(PAGE_ACTIONS, w.SHORTCUT_KEYS)
-    assert sorted(set(keys.values())) == sorted(a for a in YOUTUBE_ACTIONS if a != 'on_top' and any(
+    assert sorted(set(keys.values())) == sorted(a for a in YOUTUBE_ACTIONS if a not in WINDOW_ACTIONS and any(
         k not in w.SHORTCUT_KEYS for k in KEY_TABLE[a][2]))
-    assert len(keys) == len(w.key_map()) - 1 and 'on_top' in w.key_map().values()
+    assert len(keys) == len(w.key_map()) - 4 and {'on_top', 'up_next_now', 'next_file', 'previous_file'} <= set(
+        w.key_map().values())
     assert 'Shift+t' not in keys and keys['t'] == 'theater'
+    assert not {'n', 'N', 'Shift+n', 'Shift+N', 'Shift+p', 'Shift+P'} & set(keys)
     assert keys['Ctrl+ArrowLeft'] == 'back_60' and keys['PageDown'] == 'next_chapter' and keys[','] == 'previous_frame'
     assert 'F11' not in keys and 'Escape' not in keys       # the browser's own in the page
 

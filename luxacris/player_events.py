@@ -365,7 +365,8 @@ class EventsMixin:
             elif prop == 'storyboard' and data:
                 from .browser_protocol import youtube_id
                 try:
-                    if data.get('video') == youtube_id(self.source, direct=True):
+                    # what plays: the source, or the entry of its page's playlist (playing_source)
+                    if data.get('video') == youtube_id(self.playing_source(), direct=True):
                         self.page_stream = 'live' if data.get('live') else 'recorded' if data.get('recorded') else ''
                         if self.youtube_resume and self.youtube_resume.video and self.loaded:
                             if self.page_stream == 'recorded':
@@ -492,6 +493,10 @@ class EventsMixin:
                     if self.youtube_resume:
                         self.youtube_resume.save(finished=self.page_end() == 'finished')
                     self.status.setText("End of video · seek backward to replay")
+                    if self.loaded:
+                        self._start_up_next()       # what plays next counts down (player_next)
+                else:
+                    self._cancel_up_next(quiet=True)    # the video plays again: nothing comes next yet
             self.presets.fields_known()     # a field a rule asks about, known late: the rules choose again
             self._show_clock()
 

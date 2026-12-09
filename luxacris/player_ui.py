@@ -27,6 +27,7 @@ from .config import (DEBAND_STRENGTHS, DENOISERS, DITHERS, GPU_FIT, LEVELS, MOTI
 from .picture_status import switch_value
 from .step_slider import StepSlider
 from .display_menu import DISPLAY_PAGES, DISPLAY_PARENTS, DISPLAY_TITLES, display_rows
+from .page_playlist import page_playlist_of
 
 # The approved palette and type (luxacris/design_tokens.py, docs/brand/design-code.md): ink
 # surfaces, beam-yellow accent, the orange-to-yellow beam on the seek bar only.
@@ -1045,16 +1046,18 @@ KEY_TABLE = {
     'size_fit': ('Window size: fit the screen', 'Window', ()),
     'escape': ('Cancel Up next · exit full screen', 'Window', ('Esc',)),
 }
-# What the YouTube window has of them: one stream (no audio tracks or delay, no files, no Up
-# next); Ctrl+O / Ctrl+L open a file / a URL there, and F11 and Esc stay its QShortcuts.
+# What the YouTube window has of them: one stream (no audio delay, no files); Up next, Next and Previous through a
+# page's playlist (player_next); Ctrl+O / Ctrl+L open a file / a URL there, and F11 and Esc stay its QShortcuts.
 YOUTUBE_ACTIONS = ('pause', 'back_5', 'forward_5', 'back_10', 'forward_10', 'back_60', 'forward_60', 'start_over',
-                   'previous_chapter', 'next_chapter', 'previous_frame', 'next_frame', 'seek_percent', 'volume_up',
-                   'volume_down', 'mute', 'next_audio', 'captions', 'next_subtitles', 'subtitles_earlier',
+                   'previous_chapter', 'next_chapter', 'previous_frame', 'next_frame', 'up_next_now', 'seek_percent',
+                   'volume_up', 'volume_down', 'mute', 'next_audio', 'captions', 'next_subtitles', 'subtitles_earlier',
                    'subtitles_later', 'subtitles_larger', 'subtitles_smaller', 'subtitles_higher', 'subtitles_lower',
-                   'compare', 'fullscreen', 'theater', 'info', 'on_top')
-# ... and the page's (the status 'keys'): all but Always on top, which is the window's own. In the page the
-# picture keeps the browser's place among the windows (attached_overlay).
-PAGE_ACTIONS = tuple(action for action in YOUTUBE_ACTIONS if action != 'on_top')
+                   'compare', 'previous_file', 'next_file', 'fullscreen', 'theater', 'info', 'on_top', 'escape')
+# ... and the page's (the status 'keys'): all but the window's own, Always on top and what plays next in the window
+# (a page's playlist there; in the page YouTube's own keys go to the page). In the page the picture keeps the
+# browser's place among the windows (attached_overlay).
+WINDOW_ACTIONS = ('on_top', 'up_next_now', 'previous_file', 'next_file', 'escape')
+PAGE_ACTIONS = tuple(action for action in YOUTUBE_ACTIONS if action not in WINDOW_ACTIONS)
 
 
 def osd_literal(text):
@@ -1465,6 +1468,143 @@ def key_bindings(actions, skip=()):
     return keys
 
 
+class UpNextCard(QWidget):
+    """Up next on the picture (player_next.NextMixin._count_up_next): a tool window of the player at the
+    picture's bottom left, above the console's place (the settings sheet opens on the right),
+    never activated and never focused (the console's rule: the keys stay the player window's). It
+    names what plays next, counts down, and has Play now and Cancel, which name their keys (N and
+    Esc by default). Shown while the countdown runs and the video page shows, and only while the player
+    is the active window, as the console: a window of the player shown over another app's window
+    lifts the player above it. Hidden with the window, while it is minimized and on the local player's home
+    page.
+    In a window narrower than the card and the settings sheet together the sheet, a popup, lies over it."""
+    WIDTH = 300         # logical px at scale 1
+    MARGIN = 16         # from the picture's left edge and from the console's place
+    FOLLOW_MS = 100     # placed again this often while counting (the window may move)
+
+    def __init__(self, player, play_now, cancel):
+        super().__init__(player, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.player = player
+        self.k = None
+        self.counting = False
+        self.name = ''
+        self.setObjectName('upNextCard')
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setAccessibleName('Up next')
+        outer = QVBoxLayout(self)
+        self.caption = self._label('caption')
+        self.caption.setFont(time_font())
+        self.title = self._label('title')
+        outer.addWidget(self.caption)
+        outer.addWidget(self.title)
+        row = QHBoxLayout()
+        outer.addLayout(row)
+        self.now_button = self._button('primary', play_now, row)
+        row.addStretch(1)
+        self.cancel_button = self._button('plain', cancel, row)
+        self.timer = QTimer(self)
+        self.timer.setInterval(self.FOLLOW_MS)
+        self.timer.timeout.connect(self.follow)
+
+    def _label(self, name):
+        label = QLabel()
+        label.setObjectName(name)
+        label.setWordWrap(True)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        return label
+
+    def _button(self, name, callback, row):
+        button = QPushButton()
+        button.setObjectName(name)
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)     # the keys stay the player window's
+        button.clicked.connect(lambda _=False: callback())
+        row.addWidget(button)
+        return button
+
+    def show_for(self, name, seconds, now_key='', cancel_key=''):
+        """Count down to ``name``: the card shows (where it can) until withdraw()."""
+        from .local_tour import wrap_long_words
+        self.name = name
+        self.title.setText(wrap_long_words(name))       # a long name without spaces wraps too
+        self.set_keys(now_key, cancel_key)
+        self.counting = True
+        self.count(seconds)
+        self.timer.start()
+        self.follow()
+
+    def set_keys(self, now_key, cancel_key):
+        """The buttons name the keys in effect (the shortcuts editor may change them while it counts)."""
+        for button, text, key in ((self.now_button, 'Play now', now_key), (self.cancel_button, 'Cancel', cancel_key)):
+            button.setText(f'{text} ({key})' if key else text)
+            button.setAccessibleName(button.text())
+        if self.isVisible():
+            self.place()
+
+    def count(self, seconds):
+        self.caption.setText(f'Up next in {seconds} s')
+        self.setAccessibleDescription(f'{self.name}, in {seconds} s')
+
+    def withdraw(self):
+        self.counting = False
+        self.timer.stop()
+        self.hide()
+
+    def follow(self):
+        """In place while it counts and the picture shows; hidden otherwise."""
+        p = self.player
+        active = QApplication.activeWindow() in (p, p.controls, p.settings_menu)
+        shown = (self.counting and active and p.isVisible() and not p.isMinimized() and not p.home_visible()
+                 and not getattr(p, 'video_covered', False))
+        if shown:
+            self.place()
+            if not self.isVisible():
+                self.show()
+        elif self.isVisible():
+            self.hide()
+
+    def place(self):
+        p = self.player
+        self.restyle(ui_scale(p))
+        px = lambda value: max(1, round(value * self.k))     # noqa: E731
+        video = p.video
+        width = min(px(self.WIDTH), max(1, video.width() - 2 * px(self.MARGIN)))
+        layout = self.layout()
+        for _ in range(2):      # again once laid out at the new size and fonts (measured right only then)
+            layout.invalidate()
+            height = layout.totalHeightForWidth(width)
+            if self.size() == QSize(width, height):
+                break
+            self.setFixedSize(width, height)
+            layout.activate()
+        point = video.mapToGlobal(QPoint(px(self.MARGIN),
+                                         video.height() - px(Controls.HEIGHT) - px(self.MARGIN) - height))
+        if point != self.pos():
+            self.move(point)
+
+    def restyle(self, k):
+        if k == self.k:
+            return
+        self.k = k
+        px = lambda value: max(1, round(value * k))     # noqa: E731
+        self.layout().setContentsMargins(px(16), px(12), px(16), px(12))
+        self.layout().setSpacing(px(6))
+        self.setStyleSheet(
+            f'QWidget#upNextCard {{ background: {T.SURFACE_RAISED}; border: 1px solid {T.SEPARATOR}; '
+            f'border-radius: {px(8)}px; }} '
+            f'QLabel {{ color: {T.TEXT_PRIMARY}; font-size: {px(T.TYPE_BODY[0])}px; background: transparent; }} '
+            f'QLabel#caption {{ color: {T.TEXT_SECONDARY}; font-size: {px(T.TYPE_CAPTION[0])}px; }} '
+            f'QLabel#title {{ font-weight: {T.TYPE_BODY_STRONG[1]}; }} '
+            f'QPushButton {{ color: {T.TEXT_PRIMARY}; background: transparent; border: 1px solid {T.BORDER_CONTROL}; '
+            f'border-radius: {px(8)}px; padding: {px(6)}px {px(10)}px; font-size: {px(13)}px; }} '
+            f'QPushButton:hover {{ background: {T.rgba(T.TINT, T.TINT_HOVER)}; }} '
+            f'QPushButton#primary {{ color: {T.TEXT_ON_ACCENT}; background: {T.ACCENT}; border: none; '
+            f'font-weight: {T.TYPE_BODY_STRONG[1]}; }} '
+            f'QPushButton#primary:hover {{ background: {T.ACCENT_HOVER}; }} '
+            f'QPushButton#primary:pressed {{ background: {T.ACCENT_PRESSED}; }}')
+
+
 class SettingsMenu(QWidget):
     TITLES = {**PAGE_TITLES, **DISPLAY_TITLES, **preset_menu.TITLES}  # page -> back-row title
     # sub-page -> page that Back/Escape returns to (else main)
@@ -1484,7 +1624,8 @@ class SettingsMenu(QWidget):
         super().__init__(player, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.player = player
         if player.browser_refresh is not None:
-            self.TITLES = {**self.TITLES, 'video': 'Video', **player.browser_refresh.PAGES}
+            # the YouTube window's own pages: Video, and Playlist while a page's playlist plays (fill_queue)
+            self.TITLES = {**self.TITLES, 'video': 'Video', 'queue': 'Playlist', **player.browser_refresh.PAGES}
             self.PARENTS = {**self.PARENTS, **player.browser_refresh.PARENTS}
         # A click on the gear while the menu is open closes the popup; replaying
         # that press would reach the gear and open the menu again. This does not
@@ -1894,9 +2035,13 @@ class SettingsMenu(QWidget):
         p = self.player
         quality = p.quality.currentData()
         playing = p.playing_height()
+        page = page_playlist_of(p)
+        playlist = page.playlist_label() if page is not None else None
         return [youtube_audio.main_row(p),
                 ('Subtitles/CC', p.subtitles.currentText(), 'closed-caption-outline', 'subtitles'),
                 ('Playback speed', 'Normal' if p.speed.value() == 1 else f'{p.speed.value():g}×', 'play-speed', 'speed'),
+                # while a page's playlist plays in the window (page_playlist): the entry's place, as the local player's
+                *([('Playlist', playlist, 'playlist-play', 'queue')] if playlist else []),
                 ('Quality', p.quality.currentText() if quality else f'Auto · {playing}p' if playing else 'Auto', 'tune', 'quality'),
                 ('Video', p.browser_refresh.menu_value(), 'video-outline', 'video'),
                 display_menu.main_row(p),
@@ -2006,9 +2151,19 @@ class SettingsMenu(QWidget):
             self.fill_display(page)
         elif page in youtube_audio.PAGES:
             self.fill_youtube_audio(page)
+        elif page == 'queue':
+            self.fill_queue()
         if page == 'subtitles':
             self.row('Load subtitles…', glyph='folder-open-outline', callback=lambda: (self.hide(), p.open_subtitle()),
                      opens='dialog')
+
+    def fill_queue(self):
+        """The Playlist page: a page's playlist (page_playlist), in view at the entry playing."""
+        page = page_playlist_of(self.player)
+        row = page.fill_playlist(self) if page is not None else None
+        if row is not None:
+            body = self.body
+            QTimer.singleShot(0, self, lambda: self.scroll.reveal(row) if self.body is body else None)
 
     def fill_youtube_audio(self, page):
         """An Audio page from its one definition (youtube_audio.rows), as the browser's in-page menu renders
@@ -2207,6 +2362,9 @@ class SettingsMenu(QWidget):
                 return refresh.status_line(), refresh.sync_value(), refresh.policy, refresh.every_frame, refresh.hold
         if page == 'main' and not hasattr(self, 'live_values'):
             return tuple(value for _, value, _, _ in self.main_rows())
+        if page == 'queue':
+            playlist = page_playlist_of(self.player)
+            return playlist.view() if playlist is not None else None
         if page in youtube_audio.PAGES and not hasattr(self, 'live_values'):    # the local player's are its own
             return repr(youtube_audio.rows(self.player, page))
         if page in DISPLAY_PAGES:

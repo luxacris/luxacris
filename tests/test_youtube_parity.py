@@ -947,7 +947,7 @@ def test_both_players_start_mpv_with_the_osd_size_the_overlay_wraps_for(tmp_path
     from luxacris.backend import MpvBackend
     started = []
     youtube, local = make_youtube(tmp_path, monkeypatch), make_local(tmp_path, monkeypatch)
-    monkeypatch.setattr(MpvBackend, 'start', lambda self, window_id, extra=(), **kw: started.append(list(extra)))
+    monkeypatch.setattr(MpvBackend, 'start', lambda self, window_id, extra=(), *rest, **kw: started.append(list(extra)))
     try:
         youtube._start_backend()
         local._start_backend()

@@ -419,8 +419,8 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert not init & source, sorted(init & source)
     assert not source & (motion | fit | restore | double | cost | store | dith | restart | sharp | noise | scale
                          | chro | band | rate | fail | prep | passes | hooks | info | picture | subs)
-    # an open starts these again for its file
-    assert stored(SourceMixin.open_source) >= {'media_tracks', 'original_language', 'chapters'}
+    # an open starts these again for its file, and so does an entry of a page's playlist (_new_video)
+    assert stored(SourceMixin._new_video) >= {'media_tracks', 'original_language', 'chapters'}
     assert stored(SourceMixin.set_storyboard) == {'storyboard'}
     pruned = []
     monkeypatch.setattr('luxacris.player_source.signin.prune', lambda: pruned.append(True))

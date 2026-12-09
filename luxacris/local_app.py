@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLineEdit
 from . import app_ids
 from . import (display_probe, local_addresses, local_audio_extras, local_disc, local_film, local_hdr, local_keys,
                local_library, local_previews, local_queue, local_refresh, local_release, local_shell, local_speed,
-               local_view, local_volume, local_ytdlp)
+               local_view, local_volume, local_ytdlp, page_playlist)
 from . import about
 from . import gpu_prepare, media_colour, prepare_screen, quality_tiers, shader_warmup
 from . import app_identity, player_log, release_check, shader_names
@@ -46,7 +46,7 @@ from .local_media import (DISC_IMAGE_EXTENSIONS, SUBTITLE_EXTENSIONS, SUBTITLE_M
 from . import diagnostics
 from .display_output import OVERLAY_PROPERTIES
 from .local_shell import OPEN_DIALOG
-from .local_ui import BLOCK_LIST, OVERFLOW_NAME, HomePage, LocalSettingsMenu, UpNextCard, delay_text
+from .local_ui import BLOCK_LIST, OVERFLOW_NAME, HomePage, LocalSettingsMenu, delay_text
 from .player_ui import KEY_TABLE, STYLE, icon_button, osd_literal
 from .subtitles import language, language_name
 
@@ -54,7 +54,7 @@ APP_ID = app_identity.LOCAL_APP_ID
 log = logging.getLogger(__name__)
 # Feature modules (design 9.1 F1), in the order their hooks run and rows appear.
 FEATURE_MODULES = (local_refresh, local_hdr, local_audio_extras, local_volume, local_disc, local_queue, local_shell,
-                   local_view, local_previews, local_film, local_ytdlp, local_addresses, local_release)
+                   local_view, local_previews, local_film, local_ytdlp, page_playlist, local_addresses, local_release)
 # Discs open from their image, index.bdmv or VIDEO_TS.IFO (or a folder: Open folder…).
 DISC_PATTERNS = " ".join(["*" + e for e in sorted(DISC_IMAGE_EXTENSIONS)] + ["index.bdmv", "VIDEO_TS.IFO"])
 PLAYLIST_PATTERNS = " ".join("*" + e for e in local_queue.PLAYLIST_EXTENSIONS)
@@ -224,11 +224,6 @@ class LocalPlayerWindow(PlayerWindow):
         self.subtitle_outcome = None
         self._announce_chapter = False
         self._local_closed = False
-        self.up_next_target = None
-        self.up_next_left = 0
-        self.up_next_timer = QTimer(self)
-        self.up_next_timer.timeout.connect(self._up_next_tick)
-        self.up_next_card = UpNextCard(self, self.play_up_next, self._cancel_up_next)
         self.save_timer = QTimer(self)
         self.save_timer.setInterval(self.SAVE_INTERVAL_MS)
         self.save_timer.timeout.connect(self._record_soon)
@@ -463,7 +458,7 @@ class LocalPlayerWindow(PlayerWindow):
         list) or Up next opens: an open of its own, on its way until mpv starts it (the entry before plays until
         then) or refuses it (_event)."""
         record = self._count_open()
-        request = local_addresses.streams_of(self).play_entry(entry)
+        request = page_playlist.page_playlist_of(self).play_entry(entry)
         if request is None:
             self._fail(record, '')      # mpv is away
         else:
@@ -799,25 +794,19 @@ class LocalPlayerWindow(PlayerWindow):
         """Where Next (step > 0) or Previous goes: a page's playlist entry while one plays (design
         11.31), else the queue, the folder, the next season (local_queue.target)."""
         if self.stream_url and not self.local_path:
-            streams = local_addresses.streams_of(self)
-            return streams.neighbor(step) if streams is not None else None
+            return super()._neighbor(step)
         return local_queue.target(self, step) if self.local_path else None
 
     def _open_target(self, target):
-        if isinstance(target, local_addresses.PageEntry):
+        if isinstance(target, page_playlist.PageEntry):
             self.open_page_entry(target)
         else:
             self.open_path(target)
 
     def play_neighbor(self, step):
-        """Next/previous: a page's playlist, the queue, then the folder, then the next season."""
+        """Next/previous: a page's playlist (player_next), the queue, then the folder, then the next season."""
         if self.stream_url and not self.local_path:
-            target = self._neighbor(step)
-            if target is None:
-                self.show_text("No next video" if step > 0 else "No previous video")
-                return
-            self._withdraw_up_next()
-            self._open_target(target)
+            super().play_neighbor(step)
             return
         if not self.local_path:
             return
@@ -892,6 +881,11 @@ class LocalPlayerWindow(PlayerWindow):
         if waiting[2]:
             self.up_next_changed()      # the request open_on_its_way counted is answered: what plays next changed
 
+    def page_playlist_changed(self):
+        """What a page's playlist shows changed (page_playlist): Previous and Next follow it (the Playlist page
+        follows by itself: LocalSettingsMenu.refresh_values)."""
+        self._update_neighbor_buttons()
+
     def _update_neighbor_buttons(self):
         if self.local_path:
             self._find_neighbors()          # the buttons follow once found
@@ -906,7 +900,7 @@ class LocalPlayerWindow(PlayerWindow):
             target = found.get(step)
             button.setEnabled(target is not None)
             action = "next_file" if step > 0 else "previous_file"
-            name = target.name if isinstance(target, local_addresses.PageEntry) else media_name(target)
+            name = target.name if isinstance(target, page_playlist.PageEntry) else media_name(target)
             label = (self.key_tip(f"{text}: {name}", action) if target is not None
                      else f"No {text.lower()} {noun}")
             button.setToolTip(label)
@@ -1958,7 +1952,7 @@ class LocalPlayerWindow(PlayerWindow):
             return
         super()._show_frame()
 
-    # ------------------------------------------------------------ up next
+    # ------------------------------------------------------------ up next (player_next counts down)
     def _start_up_next(self):
         if self.up_next_target or not self.autoplay_next or local_queue.scanning(self):
             return
@@ -1977,29 +1971,7 @@ class LocalPlayerWindow(PlayerWindow):
         if target is None or self.open_on_its_way():
             return                  # (an open asked meanwhile, on its way: it goes on)
         self._record_soon()
-        self.up_next_target = target
-        self.up_next_left = self.UP_NEXT_SECONDS
-        self.up_next_card.show_for(target.name, self.up_next_left, self.key_text("up_next_now"),
-                                   self.key_text("escape"))
-        self.up_next_timer.start(self.UP_NEXT_TICK_MS)
-        self._up_next_tick()
-
-    def _up_next_tick(self):
-        target = self.up_next_target
-        if target is None:
-            self.up_next_timer.stop()
-            return
-        if self.up_next_left <= 0:
-            self.up_next_timer.stop()
-            self.up_next_target = None
-            self.up_next_card.withdraw()
-            self._open_target(target)
-            return
-        self.up_next_card.count(self.up_next_left)     # the card on the picture: Play now, Cancel
-        self.up_next_left -= 1
-
-    def up_next_active(self):
-        return self.up_next_target is not None
+        self._count_up_next(target)
 
     def plays_next(self):
         """Something plays after this video (PlayerWindow.plays_next): Up next counts down, or an open is on its way
@@ -2025,34 +1997,6 @@ class LocalPlayerWindow(PlayerWindow):
             queue.put_back()
         elif self.home_visible():
             self.home.undo_remove()
-
-    def play_up_next(self):
-        if self.up_next_target is not None:
-            self.up_next_left = 0
-            self._up_next_tick()
-
-    def _withdraw_up_next(self):
-        """Up next's countdown goes, if it runs (True then), for what takes its place and says what plays next: an
-        open asked or found, a Next being found, the close."""
-        if self.up_next_target is None:
-            return False
-        self.up_next_target = None
-        self.up_next_timer.stop()
-        self.up_next_card.withdraw()
-        # A check of the output left due at the end (a seek back cancels Up next after end_reached ran)
-        # runs once nothing waits there any more.
-        self.display.resume_check()
-        return True
-
-    def _cancel_up_next(self, quiet=False):
-        """Up next ends with nothing in its place (Cancel, Escape, Up next turned off, a seek back): the features
-        read what plays next again (up_next_changed)."""
-        if not self._withdraw_up_next():
-            return False
-        self.up_next_changed()
-        if not quiet:
-            self.show_text("Autoplay cancelled")
-        return True
 
     def set_autoplay(self, enabled):
         self.autoplay_next = bool(enabled)
@@ -2572,15 +2516,15 @@ class LocalPlayerWindow(PlayerWindow):
             return
         ended = event == "end-file" and message.get("reason") == "error" and self._calibration is None
         failed = self.local_path if ended else ''
-        streams = local_addresses.streams_of(self)
+        page = page_playlist.page_playlist_of(self)
         if (event == "end-file" and message.get("reason") == "error" and self.stream_url
-                and streams is not None and streams.entry_goes_on(message)):
+                and page is not None and page.entry_goes_on(message)):
             # An entry of a page's playlist failed and the next in play order opens (design 11.31): the
             # window stays on the video; local_ytdlp says why it failed.
             super()._event({**message, "reason": "entry-error"})
             for feature in self.features:
                 feature.event(message)
-            streams.open_after_failure(message)
+            page.open_after_failure(message)
             return
         if event == "start-file":
             self._await_track_decoder = self._output_pending = False
@@ -2603,8 +2547,8 @@ class LocalPlayerWindow(PlayerWindow):
                 self.refresh_audio_state()
         elif event == "end-file" and message.get("reason") == "error" and self._calibration is not None:
             self.end_calibration(False)
-        elif ended and self.stream_url and streams is not None:
-            streams.end_after_failure(message)      # mpv does not open the page's next entry itself
+        elif ended and self.stream_url and page is not None:
+            page.end_after_failure(message)         # mpv does not open the page's next entry itself
         elif event == "property-change":
             self._property(message.get("name"), message.get("data"))
         for feature in self.features:
@@ -2741,12 +2685,8 @@ class LocalPlayerWindow(PlayerWindow):
             self.unpause_waiting = False  # playing: nothing is waiting any more
         elif name == "pause" and data and self.loaded:
             self._record_soon()
-        elif name == "eof-reached":
-            if data and self.loaded:
-                self._record_soon()
-                self._start_up_next()
-            elif not data:
-                self._cancel_up_next(quiet=True)
+        elif name == "eof-reached" and data and self.loaded:
+            self._record_soon()     # (Up next starts in the base: player_next)
         elif name == "file-format":
             self.file_format = data if isinstance(data, str) else ''
         elif name == "media-title" and data and self.stream_url:

@@ -69,6 +69,7 @@ LAYERS = {
                'user_shader_player', 'win_smtc', 'window_previews', 'youtube_audio', 'ytdlp',
                # PlayerWindow's parts, the mixins app.py builds it from
                'player_controls', 'player_display', 'player_events', 'player_failures', 'player_fit', 'player_info',
+               'player_next', 'page_playlist',
                'player_motion', 'player_passes', 'player_picture', 'player_prepare', 'player_rate', 'player_shaders',
                'player_source', 'player_stages', 'player_subtitles'},
     # The extension's Python side: its native host and the WGSL made from the shaders.

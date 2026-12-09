@@ -1362,19 +1362,18 @@ class QueueFeature(Feature):
     def live_value(self):
         """The Playlist pages re-render when the list or the playing item changes (R1), or a file is found gone
         or back (check_found), a page's playlist too (its entries, the one playing, opening or failed, its title)."""
-        from .local_addresses import streams_of
-        streams = streams_of(self.window)
-        page = (tuple(streams.page_entries()), streams.current_index(), tuple(streams.failures.items()),
-                bool(self.window.loading), streams.page_title) if streams is not None else None
+        from .page_playlist import page_playlist_of
+        playlist = page_playlist_of(self.window)
+        page = playlist.view() if playlist is not None else None
         gone = tuple(sorted(name for name, there in self.found.items() if not there))
         return tuple(self.queue.items), self.queue.index(self.window.local_path), page, gone
 
     def main_rows(self):
         # Always shown (11.2): "3/24" while the open file is in it, "24 files" when not; a page's
         # playlist's "2/5" while one plays (design 11.31).
-        from .local_addresses import streams_of
-        streams = streams_of(self.window)
-        page = streams.playlist_label() if streams is not None else None
+        from .page_playlist import page_playlist_of
+        playlist = page_playlist_of(self.window)
+        page = playlist.playlist_label() if playlist is not None else None
         if page:
             return [('after:speed', ('Playlist', page, 'playlist-play', 'queue'))]
         value = self.queue.label(self.window.local_path) if len(self.queue) else 'Empty'
@@ -1405,9 +1404,11 @@ class QueueFeature(Feature):
         reveal = None
         if folder is tree:
             # A page's playlist plays (design 11.31): its entries first, then the playlist of files.
-            from .local_addresses import streams_of
-            streams = streams_of(window)
-            reveal = streams.fill_playlist(menu) if streams is not None else None
+            from .page_playlist import page_playlist_of
+            playlist = page_playlist_of(window)
+            if playlist is not None and playlist.page_entries():
+                reveal = playlist.fill_playlist(menu)
+                menu.section('Playlist')
         # The folder's own videos, then its subfolders: the playlist's order.
         files = [path for _, path in folder.files]
         for at, (index, path) in enumerate(folder.files):

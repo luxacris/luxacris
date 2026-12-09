@@ -39,6 +39,8 @@ class ControlsMixin:
                 'start_over': self.start_over,
                 'previous_chapter': lambda: self.step_chapter(-1), 'next_chapter': lambda: self.step_chapter(1),
                 'previous_frame': lambda: self.frame_step(False), 'next_frame': lambda: self.frame_step(True),
+                'up_next_now': self.play_up_next,
+                'previous_file': lambda: self.play_neighbor(-1), 'next_file': lambda: self.play_neighbor(1),
                 'seek_percent': lambda: self.seek_percent((key - Qt.Key.Key_0) * 10),
                 'volume_up': lambda: self.change_volume(5), 'volume_down': lambda: self.change_volume(-5),
                 'mute': self.toggle_mute, 'next_audio': self.cycle_audio_tracks, 'captions': self.toggle_captions,
@@ -56,10 +58,10 @@ class ControlsMixin:
         return self.key_callback(action, key) if action else None
 
     def key_text(self, action):
-        """The key of a player action as menus name it ('B'); '' when it has none."""
+        """The key of a player action as menus name it ('B', a QShortcut's: Esc); '' when it has none."""
         if action not in YOUTUBE_ACTIONS:
             return ""
-        return next((k for k in KEY_TABLE[action][2] if k not in self.SHORTCUT_KEYS), "")
+        return next(iter(KEY_TABLE[action][2]), "")
 
     def key_hint(self, text, action):
         """A menu entry's text with the key in effect after a tab (the Local Player's hint_menu names only

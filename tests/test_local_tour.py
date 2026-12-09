@@ -601,6 +601,9 @@ def restarting_window(tmp_path, monkeypatch, connect=True):
     def restart(self, start=None):
         restarts.append(getattr(start, '__name__', start))
         self.failed = self.closing = self._lost = False
+        # a new mpv: nothing of the last one's files and playlist (MpvBackend._start_new)
+        self.load_request = self.load_entry = self.current_entry = None
+        self.expanded = set()
         self.generation += 1
     monkeypatch.setattr(MpvBackend, 'restart', restart)
     return window, fake, restarts
@@ -2079,7 +2082,9 @@ def test_a_step_shown_while_a_page_entry_asked_starts_waits_for_it(tmp_path, mon
         expanded(window, current=1)                             # mpv starts Entry 2, and it loads
         settle(runner, timeout=5)
         assert recorded(runner, 1) == [('seek', True, '')]
-        assert playback(fake) == [('loadfile', Path(PAGE).name), ('seek', 60.0, 'absolute+exact')]
+        # Entry 2, asked for, plays from its start (set as mpv starts it)
+        assert playback(fake) == [('loadfile', Path(PAGE).name), ('set_property', 'pause', False),
+                                  ('seek', 60.0, 'absolute+exact')]
         assert channel.calls == taken(('seek', True, ''))
     finally:
         runner.close()

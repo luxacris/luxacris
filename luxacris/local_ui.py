@@ -13,7 +13,7 @@ import weakref
 
 import time
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QFileDialog, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPushButton, QSizePolicy, QSpacerItem,
@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (QApplication, QBoxLayout, QFileDialog, QHBoxLayou
 
 from . import design_tokens as T
 from . import icons
-from .player_ui import RingButton as _RingButton, time_font
+from .player_ui import RingButton as _RingButton
 from .brand import lockup_label
 from .config import clock_text
 from . import home_tour
@@ -415,143 +415,6 @@ NEXT_EPISODES = NextEpisodeWorker()
 # right-click menus, the key table and the guide.
 OPEN_FILE, OPEN_FOLDER, OPEN_URL = 'Open file…', 'Open folder…', 'Open URL…'
 CONTINUE_WATCHING, WATCHED = 'Continue watching', 'Watched'
-
-
-class UpNextCard(QWidget):
-    """Up next on the picture (LocalPlayerWindow._start_up_next): a tool window of the player at the
-    picture's bottom left, above the console's place (the settings sheet opens on the right),
-    never activated and never focused (the console's rule: the keys stay the player window's). It
-    names what plays next, counts down, and has Play now and Cancel, which name their keys (N and
-    Esc by default). Shown while the countdown runs and the video page shows, and only while the player
-    is the active window, as the console: a window of the player shown over another app's window
-    lifts the player above it. Hidden with the window, while it is minimized and on the home page.
-    In a window narrower than the card and the settings sheet together the sheet, a popup, lies over it."""
-    WIDTH = 300         # logical px at scale 1
-    MARGIN = 16         # from the picture's left edge and from the console's place
-    FOLLOW_MS = 100     # placed again this often while counting (the window may move)
-
-    def __init__(self, player, play_now, cancel):
-        super().__init__(player, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
-                         | Qt.WindowType.WindowDoesNotAcceptFocus)
-        self.player = player
-        self.k = None
-        self.counting = False
-        self.name = ''
-        self.setObjectName('upNextCard')
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        self.setAccessibleName('Up next')
-        outer = QVBoxLayout(self)
-        self.caption = self._label('caption')
-        self.caption.setFont(time_font())
-        self.title = self._label('title')
-        outer.addWidget(self.caption)
-        outer.addWidget(self.title)
-        row = QHBoxLayout()
-        outer.addLayout(row)
-        self.now_button = self._button('primary', play_now, row)
-        row.addStretch(1)
-        self.cancel_button = self._button('plain', cancel, row)
-        self.timer = QTimer(self)
-        self.timer.setInterval(self.FOLLOW_MS)
-        self.timer.timeout.connect(self.follow)
-
-    def _label(self, name):
-        label = QLabel()
-        label.setObjectName(name)
-        label.setWordWrap(True)
-        label.setTextFormat(Qt.TextFormat.PlainText)
-        return label
-
-    def _button(self, name, callback, row):
-        button = QPushButton()
-        button.setObjectName(name)
-        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)     # the keys stay the player window's
-        button.clicked.connect(lambda _=False: callback())
-        row.addWidget(button)
-        return button
-
-    def show_for(self, name, seconds, now_key='', cancel_key=''):
-        """Count down to ``name``: the card shows (where it can) until withdraw()."""
-        from .local_tour import wrap_long_words
-        self.name = name
-        self.title.setText(wrap_long_words(name))       # a long name without spaces wraps too
-        self.set_keys(now_key, cancel_key)
-        self.counting = True
-        self.count(seconds)
-        self.timer.start()
-        self.follow()
-
-    def set_keys(self, now_key, cancel_key):
-        """The buttons name the keys in effect (the shortcuts editor may change them while it counts)."""
-        for button, text, key in ((self.now_button, 'Play now', now_key), (self.cancel_button, 'Cancel', cancel_key)):
-            button.setText(f'{text} ({key})' if key else text)
-            button.setAccessibleName(button.text())
-        if self.isVisible():
-            self.place()
-
-    def count(self, seconds):
-        self.caption.setText(f'Up next in {seconds} s')
-        self.setAccessibleDescription(f'{self.name}, in {seconds} s')
-
-    def withdraw(self):
-        self.counting = False
-        self.timer.stop()
-        self.hide()
-
-    def follow(self):
-        """In place while it counts and the picture shows; hidden otherwise."""
-        p = self.player
-        active = QApplication.activeWindow() in (p, p.controls, p.settings_menu)
-        shown = (self.counting and active and p.isVisible() and not p.isMinimized() and not p.home_visible()
-                 and not getattr(p, 'video_covered', False))
-        if shown:
-            self.place()
-            if not self.isVisible():
-                self.show()
-        elif self.isVisible():
-            self.hide()
-
-    def place(self):
-        from .player_ui import Controls, ui_scale
-        p = self.player
-        self.restyle(ui_scale(p))
-        px = lambda value: max(1, round(value * self.k))     # noqa: E731
-        video = p.video
-        width = min(px(self.WIDTH), max(1, video.width() - 2 * px(self.MARGIN)))
-        layout = self.layout()
-        for _ in range(2):      # again once laid out at the new size and fonts (measured right only then)
-            layout.invalidate()
-            height = layout.totalHeightForWidth(width)
-            if self.size() == QSize(width, height):
-                break
-            self.setFixedSize(width, height)
-            layout.activate()
-        point = video.mapToGlobal(QPoint(px(self.MARGIN),
-                                         video.height() - px(Controls.HEIGHT) - px(self.MARGIN) - height))
-        if point != self.pos():
-            self.move(point)
-
-    def restyle(self, k):
-        if k == self.k:
-            return
-        self.k = k
-        px = lambda value: max(1, round(value * k))     # noqa: E731
-        self.layout().setContentsMargins(px(16), px(12), px(16), px(12))
-        self.layout().setSpacing(px(6))
-        self.setStyleSheet(
-            f'QWidget#upNextCard {{ background: {T.SURFACE_RAISED}; border: 1px solid {T.SEPARATOR}; '
-            f'border-radius: {px(8)}px; }} '
-            f'QLabel {{ color: {T.TEXT_PRIMARY}; font-size: {px(T.TYPE_BODY[0])}px; background: transparent; }} '
-            f'QLabel#caption {{ color: {T.TEXT_SECONDARY}; font-size: {px(T.TYPE_CAPTION[0])}px; }} '
-            f'QLabel#title {{ font-weight: {T.TYPE_BODY_STRONG[1]}; }} '
-            f'QPushButton {{ color: {T.TEXT_PRIMARY}; background: transparent; border: 1px solid {T.BORDER_CONTROL}; '
-            f'border-radius: {px(8)}px; padding: {px(6)}px {px(10)}px; font-size: {px(13)}px; }} '
-            f'QPushButton:hover {{ background: {T.rgba(T.TINT, T.TINT_HOVER)}; }} '
-            f'QPushButton#primary {{ color: {T.TEXT_ON_ACCENT}; background: {T.ACCENT}; border: none; '
-            f'font-weight: {T.TYPE_BODY_STRONG[1]}; }} '
-            f'QPushButton#primary:hover {{ background: {T.ACCENT_HOVER}; }} '
-            f'QPushButton#primary:pressed {{ background: {T.ACCENT_PRESSED}; }}')
 
 
 class HomePage(QWidget):

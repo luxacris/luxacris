@@ -919,6 +919,21 @@ The player sends no channel name or video artwork.
 
 - **Opening.** Paste a video URL (Ctrl+L), open a local file (Ctrl+O), or drop
   either on the window.
+- **A playlist** you open in this window (a YouTube playlist's address,
+  `https://www.youtube.com/playlist?list=…`, or a playlist page of another site
+  yt-dlp supports) plays its videos in order, as in Lux Acris: **Playlist** on
+  the gear menu's main page reads where you are (`2/5`) and lists the videos
+  under the playlist's own title; a row plays its video. At the end of a video an
+  **Up next** card counts down 5 seconds to the next one: **Play now** (N) plays
+  it at once, **Cancel** (Esc) stays on this one; the last video stops at its
+  end. Shift+N / Shift+P go to the next and previous video. A video that cannot
+  open says why in its row while the next one plays. Each video has its own
+  qualities, audio tracks and chapters, and a quality change or your sign-in
+  reloads the video playing where it is. A video's address that names a
+  playlist too (`watch?v=…&list=…`) plays that video alone, as in Lux Acris.
+  Privacy: yt-dlp lists the playlist once and opens each video as it plays, as
+  for any address you open here; the player keeps nothing of the playlist and
+  saves no position for its videos.
 - **Always on top** (Shift+T, or right-click) keeps this window above other windows, as in
   Lux Acris, and is remembered for this window apart from the local player's. While the video
   plays in the page it keeps the browser's place among the windows instead; back in this window,
@@ -1140,7 +1155,8 @@ The desktop player takes the video when the ad finishes. In a detached
 window, as on the page, a message tells you when YouTube is playing an ad or waiting for you in the browser, cannot
 play the video there, or waits for you to open the YouTube tab.
 If playback stops early, the player stays on that video.
-A video opened directly in the desktop player stops at its end.
+A video opened directly in the desktop player stops at its end; a playlist opened there goes on to its next
+video (see [The browser player window](#the-browser-player-window)).
 
 Back and forward in the browser reconnect the tab without another switch. With several player windows
 open, the extension drives the first one that took the browser connection.
@@ -1390,6 +1406,8 @@ messages on the picture. These keys cannot be changed here.
 | 0 … 9 | Jump to 0 %, 10 % … 90 % |
 | PgUp / PgDown | Previous / next chapter (the video's YouTube chapters) |
 | , / . | Previous / next frame |
+| N | Play Up next now (during the countdown) |
+| Shift+P / Shift+N | Previous / next video of a playlist opened in this window |
 | **Audio** | |
 | Up / Down | Volume up / down |
 | M | Mute |
@@ -1407,7 +1425,7 @@ messages on the picture. These keys cannot be changed here.
 | T | Theater (maximise / restore) |
 | I | Playback info |
 | Shift+T | Always on top |
-| Esc | Leave full screen |
+| Esc | Cancel Up next, then leave full screen |
 | Ctrl+L | Open a URL |
 | Ctrl+O | Open a local file |
 

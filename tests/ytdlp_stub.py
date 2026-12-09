@@ -5,7 +5,8 @@
 It appends ARGS (what mpv's hook passed) to RECORD as one JSON line and answers as yt-dlp would:
 ``--version`` prints a version; an address ending in ``v=private`` gets yt-dlp's private-video
 error; one ending in ``list=pl`` gets a playlist of two entries (localhost and 127.0.0.1, on its
-port), one ending in ``list=pf`` a playlist whose first entry is a private video; one ending in
+port), one ending in ``list=pf`` a playlist whose first entry is a private video, one ending in ``list=pd`` a
+YouTube playlist of two dubbed videos (dubbed_video); one ending in
 ``v=live`` a live video (``is_live``) of two HLS formats, as a site's live video is answered: CLIP
 (320×180, chosen) and a taller one whose address is not served (``gone.m3u8`` beside it); one ending in
 ``v=dubbed`` and five more characters a video of two audio tracks (dubbed_video); any other address gets the
@@ -48,6 +49,12 @@ def main():
                    for name, title in (('private', 'Entry 1'), ('e2', 'Entry 2'))]
         print(json.dumps({'_type': 'playlist', 'id': 'pf', 'title': 'Stub playlist', 'extractor': 'generic',
                           'extractor_key': 'Generic', 'webpage_url': url, 'entries': entries}))
+        return 0
+    if url.endswith('list=pd'):
+        entries = [{'_type': 'url', 'id': video, 'title': title, 'url': f'https://www.youtube.com/watch?v={video}'}
+                   for video, title in (('dubbedEntr1', 'Dub 1'), ('dubbedEntr2', 'Dub 2'))]
+        print(json.dumps({'_type': 'playlist', 'id': 'pd', 'title': 'Stub dubs', 'extractor': 'youtube:tab',
+                          'extractor_key': 'YoutubeTab', 'webpage_url': url, 'entries': entries}))
         return 0
     if url.endswith('list=pl'):
         # A playlist of two entries on this address's port: one at localhost, one at 127.0.0.1.

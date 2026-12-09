@@ -76,9 +76,12 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
                     key, modifiers = parse(text)
                     bound[(key, modifiers)] = action
                     assert callable(window.key_action(key, M(modifiers))), text
-        assert len(bound) == 41 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
+        assert len(bound) == 44 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
         assert bound[parse('Shift+Up')] == 'subtitles_higher'
-        for text in ('F11', 'Esc', 'Ctrl+O', 'Ctrl+L', 'N', 'Shift+N', 'Shift+P', 'Ctrl+W', 'Ctrl+=', 'Ctrl+-'):
+        # a page's playlist in the window (player_next): Up next, Next and Previous
+        assert (bound[parse('N')], bound[parse('Shift+N')], bound[parse('Shift+P')]) == (
+            'up_next_now', 'next_file', 'previous_file')
+        for text in ('F11', 'Esc', 'Ctrl+O', 'Ctrl+L', 'Ctrl+W', 'Ctrl+=', 'Ctrl+-'):
             key, modifiers = parse(text)
             assert window.key_action(key, M(modifiers)) is None, text
         for modifier in (M.ShiftModifier, M.AltModifier):
@@ -88,6 +91,7 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
         assert window.key_action(K.Key_Left, M.KeypadModifier) is not None
         assert window.key_text('compare') == 'B' and window.key_text('fullscreen') == 'F'
         assert window.key_text('next_audio') == 'A' and window.key_text('open_file') == ''
+        assert window.key_text('escape') == 'Esc'          # its QShortcut's, which Up next's card names
         assert window.key_action(K.Key_Space, none).__func__ is PlayerWindow.toggle_pause
         assert window.key_action(K.Key_K, none).__func__ is PlayerWindow.toggle_pause
         assert window.key_action(K.Key_F, none).__func__ is PlayerWindow.toggle_fullscreen
@@ -248,7 +252,10 @@ def test_start_backend_calls_start_positionally(tmp_path, monkeypatch):
     monkeypatch.setattr(window.display, 'arguments', lambda: ['--display-arg'])   # not this machine's display
     try:
         window._start_backend()
-        assert calls == [((int(window.video.winId()), ['--osd-font-size=28', '--display-arg', '--video-sync=display-resample']), {})]
+        from luxacris import local_ytdlp, page_playlist
+        assert calls == [((int(window.video.winId()), ['--osd-font-size=28', '--display-arg', '--video-sync=display-resample',
+                                                       f'--script={local_ytdlp.SCRIPT}'],
+                           True, ('video-sync', 'video-params', 'playlist', page_playlist.PAGE_TITLE)), {})]
     finally:
         window.close()
 

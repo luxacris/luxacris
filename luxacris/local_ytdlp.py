@@ -734,9 +734,11 @@ class AddressesFeature(Feature):
         read, with one variant, whose variant for that height gives no bandwidth or that plays it already; an
         HLS entry of a list) it plays on and the player says why. True when reopened."""
         from . import local_addresses, manifests
+        from .page_playlist import page_playlist_of
         window, backend = self.window, self.backend
         url = getattr(window, 'stream_url', '')
         streams = local_addresses.streams_of(window)
+        page = page_playlist_of(window)
         if (not url or not (window.loaded or window.loading) or not backend.connected
                 or (streams is not None and streams.waiting is not None)
                 or (not window.loaded and window.open_on_its_way())):
@@ -751,7 +753,7 @@ class AddressesFeature(Feature):
         if entry is not None and entry in getattr(backend, 'expanded', set()):
             # An entry of a page's playlist (or of a plain list), which mpv opened itself: mpv opens it
             # again, and the script gives it the new format and its place.
-            address = streams.entry_address(entry) if streams is not None else ''
+            address = page.entry_address(entry) if page is not None else ''
             if manifests.is_manifest(address) == 'hls':
                 # mpv opens a list's HLS streams itself, without hls-bitrate: their highest variant
                 return self._plays_on(f'Quality {name} not used: mpv opens the HLS streams of a list itself, '
@@ -767,10 +769,8 @@ class AddressesFeature(Feature):
                 start = self.reopened[1] if self.reopened and self.reopened[0] == entry else 0.0
             self.reopened = (entry, start)
             self._send_resume(entry, start)
-            if streams is not None:
-                streams.requality_entry = entry     # its start-file says Changing quality…
             window._tier_reopen = True              # the same play for Fit to this GPU (_tier_play)
-            backend.command('playlist-play-index', 'current')
+            page.play_again(entry, 'Changing quality…')
             return True
         if local_addresses.direct(url) and not manifests.is_manifest(url):
             return self._plays_on(ONE_QUALITY)
@@ -1147,14 +1147,11 @@ class AddressesFeature(Feature):
                 url, copy, browser, opened_deno = used
                 found = ytdlp.failure(self.backend.last_log, copy, browser, getattr(self.backend, 'deno_path', None),
                                       opened_deno, self.names_runtime())
-                from .local_addresses import streams_of
-                streams = streams_of(self.window)
-                if streams is not None and streams.entry_goes_on(message):
+                from .page_playlist import page_playlist_of
+                page = page_playlist_of(self.window)
+                if page is not None and page.entry_goes_on(message):
                     # An entry of a page's playlist: mpv opens the next one, the window stays on it.
-                    reason = found[1] if found is not None else 'it could not be loaded'
-                    streams.entry_failed(message.get('playlist_entry_id'), reason)
-                    self.window.show_text(f'Could not open this entry: {reason} · the next one opens', 6000)
-                    self.backend.note(f'Player: playlist entry not opened: {reason}')
+                    page.entry_not_opened(message.get('playlist_entry_id'), found)
                 elif found is not None:
                     self.window._error(f'Could not open the address: {found[1]}')
 

@@ -16,7 +16,7 @@ import pytest
 from PySide6.QtCore import QSettings
 
 from conftest import styled_app
-from luxacris import display_probe, local_addresses, local_ytdlp
+from luxacris import display_probe, local_addresses, local_ytdlp, page_playlist
 from luxacris.display_probe import DisplayInfo
 from test_hdr_first_frames_mpv import RECORDER, changed_after
 from test_local_integration import WAIT_S, Player
@@ -376,9 +376,9 @@ def test_a_slow_stream_says_it_is_buffering(app, server, tmp_path):
 
 def playing(window, title):
     """The entry titled ``title`` has loaded in the window (its playlist entry is mpv's current one)."""
-    streams = local_addresses.streams_of(window)
-    at = streams.current_index()
-    entries = streams.page_entries()
+    page = page_playlist.page_playlist_of(window)
+    at = page.current_index()
+    entries = page.page_entries()
     return (window.loaded and not window.loading and at is not None and entries[at].title == title
             and window.windowTitle().startswith(title))
 
@@ -389,7 +389,7 @@ def test_a_pages_playlist_plays_in_the_window(app, server, tmp_path, monkeypatch
     monkeypatch.setenv('LUXACRIS_YT_DLP', str(path))
     player = player_with(app, tmp_path)
     window = player.window
-    streams = local_addresses.streams_of(window)
+    streams = page_playlist.page_playlist_of(window)
     try:
         start = time.monotonic()
         assert window.open_stream(f'http://127.0.0.1:{port}/watch?list=pl')
@@ -429,7 +429,7 @@ def test_an_entry_that_fails_says_why_and_the_next_one_plays(app, server, tmp_pa
     monkeypatch.setenv('LUXACRIS_YT_DLP', str(path))
     player = player_with(app, tmp_path)
     window = player.window
-    streams = local_addresses.streams_of(window)
+    streams = page_playlist.page_playlist_of(window)
     try:
         assert window.open_stream(f'http://127.0.0.1:{port}/watch?list=pf')
         player.wait(lambda: playing(window, 'Entry 2'), 60)

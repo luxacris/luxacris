@@ -9,7 +9,8 @@ import json
 import pytest
 from PySide6.QtCore import QSettings
 
-from luxacris import local_addresses, local_queue, local_ytdlp, manifests, playback_log, player_log
+from luxacris import (local_addresses, local_queue, local_ytdlp, manifests, page_playlist, playback_log,
+                      player_log)
 from luxacris.backend import MpvBackend
 from luxacris.local_addresses import HeaderError, check_headers, header_options, stripped
 from test_local_player import AUDIO, loadfile, make_window, qapp  # noqa: F401
@@ -56,6 +57,10 @@ def served(monkeypatch):
 
 def streams(window):
     return local_addresses.streams_of(window)
+
+
+def page(window):
+    return page_playlist.page_playlist_of(window)
 
 
 def started(window):
@@ -386,7 +391,11 @@ def test_a_pages_playlist_is_the_windows_playlist(tmp_path, monkeypatch):
         assert ('Playlist', '1/3', 'playlist-play', 'queue') in menu.main_rows()
         menu.options('queue')
         assert {'Entry 1', 'Entry 2', 'videos.example.com · watch'} <= set(rows(menu))
-        assert "This page's playlist · 3 videos" in all_text(menu)
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QLabel
+        headings = [label.text() for label in menu.body.findChildren(
+            QLabel, options=Qt.FindChildOption.FindDirectChildrenOnly)]
+        assert headings[:2] == ["This page's playlist · 3 videos", 'Playlist']     # then the playlist of files
         # Next and Previous follow mpv's playlist.
         assert window.next_button.isEnabled() and not window.previous_button.isEnabled()
         assert window.next_button.toolTip().startswith('Next: Entry 2')
@@ -413,7 +422,7 @@ def test_a_pages_playlist_is_the_windows_playlist(tmp_path, monkeypatch):
 
 def page_title(window, data):
     """mpv's ytdl hook set (a str) or cleared (None) the entry's tag for the page's playlist title."""
-    window._event({'event': 'property-change', 'name': local_addresses.PAGE_TITLE, 'data': data})
+    window._event({'event': 'property-change', 'name': page_playlist.PAGE_TITLE, 'data': data})
 
 
 def isolated(title, count=3):
@@ -434,7 +443,7 @@ def test_a_pages_playlist_is_headed_by_the_pages_own_title(tmp_path, monkeypatch
     heads the entries with it, keeps it while the next entry opens, and forgets it with the address."""
     window, fake = make_window(tmp_path, monkeypatch)
     try:
-        assert local_addresses.PAGE_TITLE in window.observed_properties()
+        assert page_playlist.PAGE_TITLE in window.observed_properties()
         window.open_stream(PAGE)
         expanded(window)
         assert heading(window) == "This page's playlist · 3 videos"        # until an entry gives it
@@ -854,7 +863,7 @@ def test_an_entry_that_fails_says_why_and_the_next_one_plays(tmp_path, monkeypat
                  {'event': 'property-change', 'name': 'playlist', 'data': [{'id': 2, 'filename': PAGE}]},
                  redirect(2, 3, 2), {'event': 'start-file', 'playlist_entry_id': 3},
                  {'event': 'client-message', 'args': ['luxacris-opening', ENTRIES[0]['filename']]})
-        assert not streams(window).page_entries()
+        assert not page(window).page_entries()
         backend.last_log += '\n[ytdl_hook] ERROR: [youtube] e1: Private video.'
         monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
         fake.clear()
@@ -922,7 +931,7 @@ def test_shuffle_plays_a_pages_playlist_in_an_order_of_its_own(tmp_path, monkeyp
         window.open_stream(PAGE)
         expanded(window, 0, SIX)
         order = [0, 5, 1, 4, 2, 3]                    # random.Random(7)'s order of the other five
-        assert streams(window).order == order
+        assert page(window).order == order
         assert window.next_button.toolTip().startswith('Next: Song 5') and not window.previous_button.isEnabled()
         assert window.previous_button.toolTip() == 'No previous video'   # play_neighbor's words for a page
         for at, following in zip(order, order[1:]):
@@ -968,7 +977,7 @@ def test_shuffle_plays_a_pages_playlist_in_an_order_of_its_own(tmp_path, monkeyp
         expanded(window, 2, SIX)                       # still on entry 2
         queue.shuffler.seed(4)
         queue.set_shuffle(True)
-        assert streams(window).order == [2, 4, 5, 0, 3, 1]   # random.Random(4)'s order of the other five
+        assert page(window).order == [2, 4, 5, 0, 3, 1]   # random.Random(4)'s order of the other five
         assert window.next_button.toolTip().startswith('Next: Song 4')
     finally:
         window.close()
@@ -1011,7 +1020,7 @@ def test_with_shuffle_an_entry_that_fails_goes_on_in_its_order(tmp_path, monkeyp
         queue.set_shuffle(True)
         window.open_stream(PAGE)
         expanded(window, 0, SIX)
-        assert streams(window).order == [0, 5, 1, 4, 2, 3]
+        assert page(window).order == [0, 5, 1, 4, 2, 3]
         monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
 
         def fail(entry):
@@ -1058,7 +1067,7 @@ def test_with_shuffle_a_failure_and_an_entry_asked_for(tmp_path, monkeypatch):
         queue.set_shuffle(True)
         window.open_stream(PAGE)
         expanded(window, 0, SIX)
-        assert streams(window).order == [0, 5, 1, 4, 2, 3]
+        assert page(window).order == [0, 5, 1, 4, 2, 3]
 
         def fail(entry):
             fake.clear()
@@ -1118,7 +1127,7 @@ def test_a_failure_after_an_entry_expands_keeps_its_sibling(tmp_path, monkeypatc
                   'data': [{'id': 2, 'filename': f'{HOST}/inner.m3u', 'current': True}, sibling]})
         assert window.next_button.isEnabled()
         dispatch(backend, redirect(2, 4, 1))
-        assert not window.next_button.isEnabled() and streams(window).neighbor(1) is None
+        assert not window.next_button.isEnabled() and page(window).neighbor(1) is None
         fake.clear()
         dispatch(backend, {'event': 'start-file', 'playlist_entry_id': 4},
                  {'event': 'end-file', 'reason': 'error', 'playlist_entry_id': 4, 'file_error': 'loading failed'},
@@ -1127,7 +1136,7 @@ def test_a_failure_after_an_entry_expands_keeps_its_sibling(tmp_path, monkeypatc
                   'data': [dict(ENTRIES[2], id=4), dict(sibling, current=True, playing=True)]},
                  {'event': 'file-loaded'})
         assert window.loaded and window.stack.currentWidget() is window.video and window.error_banner.isHidden()
-        assert [row.id for row in streams(window).page_entries()] == [4, 3]
+        assert [row.id for row in page(window).page_entries()] == [4, 3]
         assert window.previous_button.isEnabled() and not window.next_button.isEnabled()
         assert not asked(fake) and not fake.named('stop')
     finally:
@@ -1141,11 +1150,11 @@ def test_a_new_address_has_no_rows_from_the_page_that_was_playing(tmp_path, monk
     try:
         window.open_stream(PAGE)
         expanded(window, 0, SIX)
-        assert streams(window).playlist_label() == '1/6' and window.next_button.isEnabled()
+        assert page(window).playlist_label() == '1/6' and window.next_button.isEnabled()
         fake.clear()
         window.open_stream(MASTER)
         assert window.stream_url == MASTER and not fake.named('loadfile')
-        assert not streams(window).page_entries() and not window.next_button.isEnabled()
+        assert not page(window).page_entries() and not window.next_button.isEnabled()
         window.play_neighbor(1)
         assert not asked(fake)
     finally:
@@ -1162,16 +1171,16 @@ def test_with_shuffle_new_entries_get_an_order_of_their_own(tmp_path, monkeypatc
         queue.set_shuffle(True)
         window.open_stream(PAGE)
         expanded(window, 0, SIX)
-        assert streams(window).order == [0, 5, 1, 4, 2, 3]
+        assert page(window).order == [0, 5, 1, 4, 2, 3]
         expanded(window, 5, SIX)                       # another entry of the same page: the same order
-        assert streams(window).order == [0, 5, 1, 4, 2, 3]
+        assert page(window).order == [0, 5, 1, 4, 2, 3]
         assert window.next_button.toolTip().startswith('Next: Song 1')
         again = [dict(e, id=30 + n) for n, e in enumerate(SIX)]      # as many entries, new ones
         expanded(window, 3, again)
-        assert streams(window).order[0] == 3 and sorted(streams(window).order) == list(range(6))
+        assert page(window).order[0] == 3 and sorted(page(window).order) == list(range(6))
         three = [dict(e, id=20 + n) for n, e in enumerate(SIX[:3])]
         expanded(window, 1, three)
-        order = streams(window).order
+        order = page(window).order
         assert order[0] == 1 and sorted(order) == [0, 1, 2]
         fake.clear()
         window.play_neighbor(1)
@@ -1501,16 +1510,16 @@ def test_a_second_next_goes_on_from_the_entry_asked_for(tmp_path, monkeypatch):
             ('playlist-play-index', 1), ('playlist-play-index', 2)]
         # mpv's playlist shows the entry asked for: its own current counts again.
         expanded(window, 2)
-        assert streams(window).asked_index is None and streams(window).current_index() == 2
+        assert page(window).asked_index is None and page(window).current_index() == 2
         # mpv went elsewhere than asked (an entry failed): its playlist wins.
-        streams(window).play_entry(streams(window).page_entries()[0])
+        page(window).play_entry(page(window).page_entries()[0])
         expanded(window, 1)
-        assert streams(window).current_index() == 1
+        assert page(window).current_index() == 1
         # playlist-play-index failed: mpv's next playlist still shows the old entry, which counts again.
-        streams(window).play_entry(streams(window).page_entries()[2])
-        assert streams(window).current_index() == 2
-        window._event({'event': 'property-change', 'name': 'playlist', 'data': list(streams(window).playlist)})
-        assert streams(window).asked_index is None and streams(window).current_index() == 1
+        page(window).play_entry(page(window).page_entries()[2])
+        assert page(window).current_index() == 2
+        window._event({'event': 'property-change', 'name': 'playlist', 'data': list(page(window).playlist)})
+        assert page(window).asked_index is None and page(window).current_index() == 1
     finally:
         window.close()
 
@@ -1879,7 +1888,7 @@ def test_a_quality_change_reopens_a_dash_entry_of_a_list_at_the_new_height(tmp_p
         window.open_stream(PAGE)
         expanded(window, 1)
         window.backend.current_entry = 4
-        playlist = [dict(e, filename=f'https://files.example.com/{n}/manifest.mpd') for n, e in enumerate(streams(window).playlist)]
+        playlist = [dict(e, filename=f'https://files.example.com/{n}/manifest.mpd') for n, e in enumerate(page(window).playlist)]
         window._event({'event': 'property-change', 'name': 'playlist', 'data': playlist})
         fake.clear()
         local_ytdlp.feature_of(window).set_quality('720')
@@ -1898,7 +1907,7 @@ def test_a_quality_change_leaves_a_video_file_entry_of_a_list_playing(tmp_path, 
         window.open_stream(PAGE)
         expanded(window, 1)
         window.backend.current_entry = 4
-        playlist = [dict(e, filename=f'https://files.example.com/{n}.mp4') for n, e in enumerate(streams(window).playlist)]
+        playlist = [dict(e, filename=f'https://files.example.com/{n}.mp4') for n, e in enumerate(page(window).playlist)]
         window._event({'event': 'property-change', 'name': 'playlist', 'data': playlist})
         fake.clear()
         local_ytdlp.feature_of(window).set_quality('720')
