@@ -683,12 +683,12 @@ other apps look as Windows shows SDR apps in HDR (Settings ▸ Display ▸ HDR �
 YouTube plays another video next (its countdown, or a playlist's next video, an ad first too), HDR stays on
 until that video starts, and an SDR video turns it off. HDR goes off once YouTube shows that nothing follows:
 the countdown cancelled, a YouTube page with no video, or YouTube waiting for you in the browser, as soon as
-YouTube shows it; its end screen with no countdown, a second or two after it appears (a playlist shows it a
-moment before its next video), longer, up to about a minute, while the YouTube tab has been out of view for some
-minutes. Once off at the end, HDR stays off until the next video's own picture, or a seek back into the video,
-turns it on again. It also goes off when the video returns to YouTube's own player. The YouTube player says
-that HDR may have been left on in its own window; while it plays only in the page, the local player says it
-when it next starts.
+YouTube shows it; its end screen with no countdown once the page has seen it twice (a playlist shows it a moment
+before its next video): a second or two after it appears, or up to two minutes while the YouTube tab has been out
+of view for some minutes (the browser then lets the page look about once a minute). Once off at the end, HDR
+stays off until the next video's own picture, or a seek back into the video, turns it on again. It also goes off
+when the video returns to YouTube's own player. The YouTube player says that HDR may have been left on in its
+own window; while it plays only in the page, the local player says it when it next starts.
 
 ### SDR video on an HDR display
 

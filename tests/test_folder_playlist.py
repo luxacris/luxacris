@@ -379,6 +379,7 @@ def test_up_next_and_close_file_never_take_over_a_running_scan(tmp_path, monkeyp
     try:
         window.open_path(root / 'Show' / 'Season 2' / 'S02E01.mkv')
         listed(window)                              # its folder is the playlist (listed off the GUI thread)
+        window.display.end_reached(True)            # at its end: Up next counts down
         window._start_up_next()
         assert str(window.up_next_target) == str(root / 'Show' / 'Season 2' / 'S02E02.mkv')
         window.open_path(root)

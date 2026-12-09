@@ -127,7 +127,7 @@ def test_no_open_looks_at_the_disk_on_the_gui_thread(tmp_path, monkeypatch, rout
                 window.play_neighbor(1)
             elif route == 'up next':
                 window.autoplay_next = True
-                window._property('eof-reached', True)
+                window._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
             elif route == 'disc folder':
                 window.open_path(slow_root / 'Disc')
             elif route == 'disc image':

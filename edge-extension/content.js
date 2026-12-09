@@ -421,14 +421,19 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       : document.querySelector('#movie_player.countdown-running') ? true
       : pageEnd.phase==='delivered' || document.querySelector('#movie_player.ended-mode') ? 'end' : null;
   }
+  // The end's answer to what the page sees (endSeen): its end screen with no countdown is a stop once the countdown it
+  // showed went (the viewer cancelled it: at its end YouTube moves to the next video first), else once still there at
+  // a second look (`settled`: the status before saw it too; a playlist moves on a moment after showing it).
+  function endAnswer(end,seen,settled) {
+    return seen!=='end' ? seen : end.said===true || settled ? false : null;
+  }
   // The end's answer, sent with each status while the page plays that end (the player's Up next, which keeps Windows HDR
-  // on for the video YouTube plays next): the end screen with no countdown is a stop once still there at the next
-  // status (a playlist moves on a moment after showing it); a stop stays the end's answer until YouTube commits to
-  // another video; null until YouTube decides. No status goes while YouTube moves (tick).
+  // on for the video YouTube plays next): a stop stays the end's answer until YouTube commits to another video; null
+  // until YouTube decides. No status goes while YouTube moves (tick).
   function nextHeld() {
     const end=pageEnd;
     if(!end || !state?.playId) return {};
-    const seen=endSeen(), now=seen==='end' ? (end.seen==='end' ? false : null) : seen;
+    const seen=endSeen(), now=endAnswer(end,seen,end.seen==='end');
     end.seen=seen;
     if(now!==null) end.said=now;
     end.sent=now===null && end.said===false ? false : now;
@@ -438,8 +443,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   // (a status), not with the next timed one: a page out of view runs its timers about once a minute after a while.
   function followPage(event) {
     followEnd(event);
-    const end=pageEnd, seen=end && endSeen();
-    if(end && active && !busy && !navigating && state?.playId && (seen===true || seen===false) && seen!==end.sent) poll();
+    const end=pageEnd, now=end && endAnswer(end,endSeen(),false);
+    if(end && active && !busy && !navigating && state?.playId && (now===true || now===false) && now!==end.sent) poll();
   }
   function followEnd(event) {
     const end=pageEnd;

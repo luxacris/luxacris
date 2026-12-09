@@ -390,7 +390,8 @@ test('desktop EOF lets the page finish once in silence and follows the address Y
     p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
     p.w.history.pushState({},'',URL_B+'&list=PL1&index=3');
     p.setHook(m=>{      // the player plays the next video once the page's follow reaches it
-      if(m.type==='connect') Object.assign(p.host,{video:'Ab3_dE5-gH7',ended:false,position:0,paused:false});
+      if(m.type==='connect')
+        Object.assign(p.host,{video:'Ab3_dE5-gH7',ended:false,end:'',position:0,paused:false,playId:'b'.repeat(32)});
       return {...p.host};
     });
     p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();
@@ -674,7 +675,7 @@ test('each status tells the player what YouTube does after the video the player 
     ['a playlist\'s next video',[classes('ended-mode'),navigate(URL_B+'&list=PL1&index=2')],[null,true]],
     ['nothing next, said with each status',[classes('ended-mode'),wait,wait],[null,false,false]],
     ['the countdown cancelled',[classes('ended-mode','countdown-running'),p=>p.player.classList.remove('countdown-running'),
-      wait],[true,null,false]],
+      wait],[true,false,false]],
     ['YouTube\'s home page during the countdown',[classes('ended-mode','countdown-running'),
       navigate('https://www.youtube.com/')],[true,false]],
     ['a prompt waiting for the viewer',[prompt],[false]],
@@ -704,16 +705,43 @@ test('each status tells the player what YouTube does after the video the player 
 });
 
 test('a commit or a stop at the end goes to the player at once, not with the next timed status',async t=>{
-  const p=await endSession(t);
-  await p.poll({ended:true});
-  const statuses=()=>p.calls.filter(m=>m.type==='status' && 'upNext' in m).map(m=>m.upNext);
-  p.player.classList.add('ended-mode','countdown-running');await settle();
-  assert.deepEqual(statuses(),[true],'the countdown');
-  p.player.classList.remove('countdown-running');await settle();
-  assert.deepEqual(statuses(),[true],'a bare end screen waits for a second look');
-  const dialog=p.w.document.createElement('div');dialog.setAttribute('aria-modal','true');
-  dialog.getClientRects=()=>[{}];p.player.append(dialog);p.video.dispatchEvent(new p.w.Event('pause'));await settle();
-  assert.deepEqual(statuses(),[true,false],'a prompt');
+  const statuses=p=>p.calls.filter(m=>m.type==='status' && 'upNext' in m).map(m=>m.upNext);
+  const navigate=(p,url)=>{p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    p.w.history.pushState({},'',url);p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));};
+  await t.test('the countdown, then cancelled',async t=>{
+    const p=await endSession(t);
+    await p.poll({ended:true});
+    p.player.classList.add('ended-mode','countdown-running');await settle();
+    assert.deepEqual(statuses(p),[true]);
+    p.player.classList.remove('countdown-running');await settle();
+    assert.deepEqual(statuses(p),[true,false]);
+  });
+  await t.test('a bare end screen waits for a second look, a prompt does not',async t=>{
+    const p=await endSession(t);
+    await p.poll({ended:true});
+    p.player.classList.add('ended-mode');await settle();
+    assert.deepEqual(statuses(p),[]);
+    await p.poll({});
+    p.player.append(p.w.document.createElement('div'));await settle();     // the page changes before the next status
+    assert.deepEqual(statuses(p),[null]);
+    const dialog=p.w.document.createElement('div');dialog.setAttribute('aria-modal','true');
+    dialog.getClientRects=()=>[{}];p.player.append(dialog);p.video.dispatchEvent(new p.w.Event('pause'));await settle();
+    assert.deepEqual(statuses(p),[null,false]);
+  });
+  await t.test('YouTube\'s home page during the countdown',async t=>{
+    const p=await endSession(t);
+    await p.poll({ended:true});
+    p.player.classList.add('ended-mode','countdown-running');await settle();
+    navigate(p,'https://www.youtube.com/');await settle();
+    assert.deepEqual(statuses(p),[true,false]);
+  });
+  await t.test('another video after the stop',async t=>{
+    const p=await endSession(t);
+    await p.poll({ended:true});
+    p.player.classList.add('ended-mode');await p.poll({});await p.poll({});
+    navigate(p,URL_B+'&list=PL1&index=3');await settle();
+    assert.deepEqual(statuses(p),[null,false,true]);
+  });
 });
 
 test('replay withdraws the page countdown and lets the same video finish again',async t=>{

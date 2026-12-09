@@ -321,6 +321,100 @@ def test_up_next_being_found_ends_with_a_close_or_another_open(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize('worker', [False, True], ids=['opened at once', 'looked at on the open worker'])
+@pytest.mark.parametrize('how', ['play now', 'countdown'])
+def test_up_next_whose_file_is_gone_turns_windows_hdr_off(tmp_path, monkeypatch, media, hdr, how, worker):
+    """Up next's file went away during its countdown: Play now, or the countdown's end, reaches File not found, and
+    the finished video stays at its end with nothing next."""
+    from luxacris.app import PlayerWindow
+    folder, files = media
+    window, fake, feature = playing(tmp_path, monkeypatch, files)
+    try:
+        change(window, 'eof-reached', True)
+        assert window.up_next_target is not None and on_off(hdr) == [True]
+        os.remove(files['Ep 2.mkv'])
+        monkeypatch.setattr(PlayerWindow, 'OPEN_WORKER', worker)
+        if how == 'play now':
+            window.play_up_next()
+        else:
+            window.up_next_left = 0
+            window.up_next_timer.timeout.emit()
+        assert wait_for(lambda: window.asked_open.outcome == 'failed')
+        assert 'File not found' in window.asked_open.reason and window.display.at_end
+        assert on_off(hdr) == [True, False]
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('asked', ['open', 'next'], ids=['another file, gone', 'Next of the last file'])
+def test_an_open_on_its_way_at_the_end_that_brings_no_file_turns_windows_hdr_off(tmp_path, monkeypatch, media, hdr,
+                                                                                  asked):
+    """Up next off, the viewer asks for another video before the end: a file that turns out to be gone, or Next of the
+    last file (nothing found). HDR is kept while it is on its way, and goes off when it ends without a file."""
+    from luxacris.app import PlayerWindow
+    folder, files = media
+    window, fake, feature = playing(tmp_path, monkeypatch, files, path='Ep 10.mkv')
+    try:
+        window.set_autoplay(False)
+        assert finder_done()
+        monkeypatch.setattr(PlayerWindow, 'OPEN_WORKER', True)
+        if asked == 'open':
+            os.remove(files['Ep 2.mkv'])
+            window.open_path(files['Ep 2.mkv'])
+        else:
+            window.play_neighbor(1)
+        change(window, 'eof-reached', True)
+        assert window.plays_next() and on_off(hdr) == [True]
+        assert wait_for(lambda: not window.open_on_its_way())
+        assert finder_done() and on_off(hdr) == [True, False]
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('asked', ['open', 'next'], ids=['another file', 'Next'])
+def test_another_file_opened_during_the_countdown_takes_its_place(tmp_path, monkeypatch, media, hdr, asked):
+    """An HDR file opened during Up next's countdown, or Next: HDR is kept while it is found and looked at, a display
+    change meanwhile included, and stays on for its own HDR frames."""
+    from luxacris.app import PlayerWindow
+    folder, files = media
+    window, fake, feature = playing(tmp_path, monkeypatch, files)
+    path = files['Ep 10.mkv' if asked == 'open' else 'Ep 2.mkv']
+    try:
+        change(window, 'eof-reached', True)
+        assert window.up_next_target is not None
+        monkeypatch.setattr(PlayerWindow, 'OPEN_WORKER', True)
+        window.open_path(path) if asked == 'open' else window.play_neighbor(1)
+        assert window.up_next_target is None and window.open_on_its_way() and on_off(hdr) == [True]
+        assert finder_done() and wait_for(lambda: window.opening() is None)
+        window.display_changed()
+        load(window, fake, path, open=False)
+        change(window, 'video-params', HDR)
+        assert on_off(hdr) == [True]
+    finally:
+        window.close()
+
+
+def test_up_next_ends_when_its_video_plays_again_or_autoplay_is_turned_off(tmp_path, monkeypatch, media, hdr):
+    """A seek back while Up next's file is found: the answer that comes once the video plays again starts no countdown,
+    and HDR stays on for the video. Autoplay turned off during the countdown: HDR goes off at the end."""
+    from luxacris.app import PlayerWindow
+    folder, files = media
+    window, fake, feature = playing(tmp_path, monkeypatch, files)
+    try:
+        with monkeypatch.context() as worker:
+            worker.setattr(PlayerWindow, 'OPEN_WORKER', True)
+            change(window, 'eof-reached', True)
+            assert window.open_on_its_way()
+            change(window, 'eof-reached', False)
+            assert finder_done() and window.up_next_target is None and on_off(hdr) == [True]
+        change(window, 'eof-reached', True)
+        assert window.up_next_target is not None and on_off(hdr) == [True]
+        window.set_autoplay(False)
+        assert window.up_next_target is None and on_off(hdr) == [True, False]
+    finally:
+        window.close()
+
+
+@pytest.mark.parametrize('worker', [False, True], ids=['opened at once', 'looked at on the open worker'])
 def test_the_file_up_next_opens_keeps_windows_hdr_until_its_own_frames_decide(tmp_path, monkeypatch, media, hdr, worker):
     """Play now, as the countdown's end: the file Up next opens counts as next while it is looked at and while it
     opens, a display change meanwhile included; its own frames decide."""
