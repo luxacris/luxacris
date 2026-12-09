@@ -74,11 +74,13 @@ ONLINE = [pytest.mark.skipif(os.environ.get('LUXACRIS_ONLINE') != '1', reason='Y
                              reason='player playback needs LUXACRIS_HIDDEN_DESKTOP_TESTS=1')]
 
 
-@pytest.mark.parametrize('child', [pytest.param(youtube_handoff, id='handoff', marks=ONLINE),
-                                   pytest.param(youtube_audio_handoff, id='audio track', marks=ONLINE),
-                                   pytest.param(youtube_caption_handoff, id='caption size', marks=ONLINE),
-                                   pytest.param(youtube_follow, id='follow', marks=ONLINE)])
-def test_youtube_hands_playback_to_player_and_back(child, browser_name, browser_root, extension, browser_build):
+@pytest.mark.parametrize(('child', 'args'), [
+    pytest.param(youtube_handoff, (), id='handoff', marks=ONLINE),
+    pytest.param(youtube_audio_handoff, (), id='audio track', marks=ONLINE),
+    pytest.param(youtube_caption_handoff, (), id='caption size', marks=ONLINE),
+    *[pytest.param(youtube_follow, (case, location), id=f'follow {case} {location}', marks=ONLINE)
+      for case in youtube_follow.CASES for location in youtube_follow.LOCATIONS]])
+def test_youtube_plays_in_the_desktop_player(child, args, browser_name, browser_root, extension, browser_build):
     extractor = ytdlp.resolve('auto', downloaded=False)
     if not extractor.path:
         pytest.skip(f'YouTube playback needs yt-dlp: {extractor.reason}')
@@ -104,8 +106,8 @@ def test_youtube_hands_playback_to_player_and_back(child, browser_name, browser_
     manifest = player_copy(root / 'app', browser_name, bundle)
     register_copy(root, browser_name, extension, manifest)
     code, output = hidden_desktop.run(
-        [sys.executable, child.__file__, browser_name, str(extension), str(root)],
-        env=env, cwd=hb.ROOT, timeout=1200 if child is youtube_follow else 400)
+        [sys.executable, child.__file__, browser_name, str(extension), str(root), *args],
+        env=env, cwd=hb.ROOT, timeout=child.TIMEOUT)
     print(output)     # what the child saw (-rA shows it)
     if code == 77:
         pytest.skip(output.strip())

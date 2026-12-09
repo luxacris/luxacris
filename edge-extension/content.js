@@ -404,9 +404,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   function pageError() {
     return !!document.querySelector('#movie_player .ytp-error-content-wrap, ytd-player-error-message-renderer')?.getClientRects().length;
   }
-  function followNote(reason,text) {
+  function followNote(reason) {
     if(noteOwner===reason) return;
-    render(text,reason);
+    render(LuxAcris.FOLLOW_NOTES[reason],reason);
     if(state?.mode==='detached' && state.playId)
       send({type:'followNote',value:reason,video:state.video,playId:state.playId});
   }
@@ -456,16 +456,16 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
         !document.querySelector('#movie_player.ended-mode'))) {
       parkTail();
       if(video===tail.video && !navigating && !otherTimeline() && video.currentSrc===tail.src) {
-        end.phase='blocked';followNote('blocked','Open the YouTube tab or turn off the switch to continue.');
+        end.phase='blocked';followNote('blocked');
       }
     }
     const ad=otherTimeline();
-    if(ad) followNote('ad','YouTube is playing an ad in the browser.');
+    if(ad) followNote('ad');
     else {
       if(navigating || end.phase==='replay') return;
-      if(pageWaits()) {parkTail();followNote('prompt','YouTube is waiting for you in the browser.');return;}
+      if(pageWaits()) {parkTail();followNote('prompt');return;}
       if(video?.error || pageError()) {
-        parkTail();followNote('unavailable','YouTube cannot play the video in the browser.');return;
+        parkTail();followNote('unavailable');return;
       }
     }
     if(ad || nextPage()) {
@@ -489,7 +489,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
         event?.target===video && event?.type==='loadedmetadata')) end.phase='pending';
     if(end.phase!=='pending' || end.tail) return;
     if(!video || !Number.isFinite(video.duration) || video.duration<=0) {
-      followNote('unavailable','YouTube cannot play the video in the browser.');return;
+      followNote('unavailable');return;
     }
     if(['ad','blocked','prompt','unavailable'].includes(noteOwner)) render('');
     // YouTube set the element to loop: the browser would repeat without an end screen.
@@ -502,7 +502,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     video.play().catch(()=>{
       if(pageEnd!==end || end.tail!==attempt) return;
       parkTail();end.phase='blocked';
-      followNote('blocked','Open the YouTube tab or turn off the switch to continue.');
+      followNote('blocked');
     });
   }
   function replayPage(position) {
@@ -786,6 +786,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     busy = false;
     if(controls!==controlRevision) return;
     if (!response?.ok || response.error) {
+      // A busy player keeps the session (LuxAcris.sessionEnds): the next tick asks again.
+      if(!LuxAcris.sessionEnds(response)) return;
       active = false;
       syncTransport();
       ++revision;
@@ -1035,6 +1037,10 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
         lastNotice = current.notice?.id;
         confirmLoad(current);syncPageEnd();
         render();
+      } else if(!LuxAcris.sessionEnds(current)) {
+        // A busy player: the session stays the worker's, and the page asks again in a second.
+        active=false;
+        setTimeout(()=>{if(operation===revision && !suspended) restoreSession();},1000);
       } else { active = false; release(); render(current?.error,null,current?.cannotPlay===true,visit); }
     } else render();
   }

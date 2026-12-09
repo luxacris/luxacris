@@ -15,6 +15,7 @@ from hidden_desktop import off_the_input_desktop
 from youtube_handoff import CHECKED, TOGGLE, switch_ready
 
 DUBBED, DESCRIBED = '0e3GPea1Tyg', 'BJ_PrIVI5Ac'
+TIMEOUT = 400    # the run's own limit (test_extension_youtube)
 VIDEO = "document.querySelector('video.html5-main-video')"
 NOTE = "document.querySelector('.luxacris-note')?.textContent || ''"
 # The page's track as the extension reads it (page-audio.js), and YouTube's own choice of one (its menu's call).

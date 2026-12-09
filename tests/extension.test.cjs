@@ -135,13 +135,13 @@ function background(options={}) {
       onMessage:{addListener(fn){listener=fn}},onInstalled:{addListener(fn){onInstalled=fn;}},connectNative(){return {
       onMessage:{addListener(fn){nativeListener=fn}},onDisconnect:{addListener(){}},
       disconnect(){disconnects++;},
-      postMessage(msg){messages.push(msg);queueMicrotask(()=>nativeListener({...response,requestId:msg.requestId}))}
+      postMessage(msg){messages.push(msg);queueMicrotask(()=>nativeListener({...(typeof response==='function' ? response(msg) : response),requestId:msg.requestId}))}
     }}}
   };
   const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto')});
   runBackground(context, options.firefox);
   return {storage,local,tabRemoved,tabUpdated,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
-    push:msg=>nativeListener(msg),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response={protocol:7,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
+    push:msg=>nativeListener(msg),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response=typeof r==='function' ? msg=>({protocol:7,...r(msg)}) : {protocol:7,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
     send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve))};
 }
 
@@ -1753,6 +1753,19 @@ test('manual handoff preserves pause; navigation through home keeps follow mode 
   p.dom.window.close();
 });
 
+test('a busy status keeps the session: the page asks again, and the end\'s stop still reaches the player',async t=>{
+  const p=await endSession(t);
+  await p.poll({ended:true});
+  p.player.classList.add('ended-mode');await p.poll({});
+  let late=true;
+  p.setHook(msg=>msg.type==='status' && late ? (late=false,{...BUSY}) : {...p.host});
+  await p.poll({});
+  assert.equal(p.el('connect').getAttribute('aria-checked'),'true');
+  assert.notEqual(p.el('note').textContent,BUSY.error);
+  await p.poll({});
+  assert.deepEqual(p.calls.filter(m=>m.type==='status' && 'upNext' in m).map(m=>m.upNext),[null,false,false]);
+});
+
 test('closing native playback restores the browser from the last good state',async()=>{
   const p=page();await settle();
   p.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:2});
@@ -2445,6 +2458,21 @@ test('rapid playback toggles use the latest intent and ignore older poll snapsho
   p.dom.window.close();
 });
 
+test('a busy status at a restored page keeps the session: the page asks again a second later',async()=>{
+  const p=page();await settle();p.el('connect').click();await settle();
+  p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide',{persisted:true}));
+  let late=true;
+  p.setHook(msg=>msg.type==='session' ? {ok:true,active:true} : msg.type==='status' && late ? (late=false,{...BUSY})
+    : {ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1.5});
+  p.w.dispatchEvent(new p.w.PageTransitionEvent('pageshow',{persisted:true}));await settle();
+  assert.equal(p.calls.filter(m=>m.type==='status').length,1);
+  assert.notEqual(p.el('note').textContent,BUSY.error);
+  await new Promise(resolve=>setTimeout(resolve,1100));await settle();
+  assert.equal(p.calls.filter(m=>m.type==='status').length,2);
+  assert.equal(p.el('connect').getAttribute('aria-checked'),'true');
+  p.dom.window.close();
+});
+
 test('back-forward cache restoration resumes session polling and follows navigation',async()=>{
   const p=page();await settle();p.el('connect').click();await settle();
   p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide',{persisted:true}));
@@ -2519,6 +2547,36 @@ test('return waits for a replaced video element to load, and navigation cancels 
   p.w.document.querySelector('#movie_player').classList.remove('ad-showing');
   await p.tick();assert.equal(replacement.currentTime,0);
   p.dom.window.close();
+});
+
+// The host's reply when the player took a request and did not answer in time (native_host.BUSY).
+const BUSY={ok:false,busy:true,error:'The desktop player is busy and did not respond. Try again in a moment.'};
+
+test('a busy native status keeps the tab\'s session and its connection, and a closed player still ends it',async()=>{
+  const b=background();await b.send({type:'connect',url:URL_A});
+  const disconnects=b.disconnects();
+  b.setResponse(BUSY);
+  assert.equal((await b.send({type:'status'})).busy,true);
+  assert.equal((await b.send({type:'session'})).active,true);
+  assert.equal(b.disconnects(),disconnects);
+  b.setResponse({ok:false,error:'The desktop player is closed.'});
+  await b.send({type:'status'});
+  assert.equal((await b.send({type:'session'})).active,false);
+});
+
+test('a late answer to an open is read from the player\'s status: an open it took is the tab\'s, one it did not is refused',async()=>{
+  const playId='b'.repeat(32), refused={ok:false,error:'This video is unavailable.'};
+  // The video shown with no playback id: not a page's open (the player's own window plays it).
+  for(const [opened,shown,id,taken,asked] of [[BUSY,'aqz-KE-bpKQ',playId,true,['status','open','status']],
+      [BUSY,'Ab3_dE5-gH7',playId,false,['status','open','status']],[BUSY,'aqz-KE-bpKQ',undefined,false,['status','open','status']],
+      [refused,'aqz-KE-bpKQ',playId,false,['status','open']]]) {
+    const b=background();
+    b.setResponse(msg=>msg.action==='open' ? opened : {ok:true,loaded:false,loading:true,video:shown,playId:id});
+    const reply=await b.send({type:'connect',url:URL_A});
+    assert.equal(reply.ok,taken,shown);assert.equal(reply.error,taken ? undefined : opened.error,shown);
+    assert.deepEqual([b.storage.ownerTab,b.storage.ownerVideo,b.storage.playId],taken ? [1,'aqz-KE-bpKQ',playId] : [undefined,undefined,undefined]);
+    assert.deepEqual(b.messages.map(m=>m.action),asked);
+  }
 });
 
 test('failed native status clears stale session ownership',async()=>{
