@@ -205,6 +205,7 @@ def bridge(tmp_path, monkeypatch):
     window = make_youtube(tmp_path, monkeypatch)
     bridge = BrowserBridge(window, name=f'luxacris-hdr-{os.getpid()}-{id(window)}')
     window.source = f'https://www.youtube.com/watch?v={VIDEO}'
+    bridge.page_video = VIDEO  # as a page's hand-over of it, whose open records it
     window.loaded = True
     yield bridge
     bridge.close()

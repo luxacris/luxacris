@@ -925,11 +925,13 @@ The player sends no channel name or video artwork.
   yt-dlp supports) plays its videos in order, as in Lux Acris: **Playlist** on
   the gear menu's main page reads where you are (`2/5`) and lists the videos
   under the playlist's own title; a row plays its video. A YouTube video's
-  address in a playlist (`watch?v=…&list=…`) plays that video, then the playlist
-  on from it, as YouTube does; a video handed over from YouTube's page is that
-  video alone. At the end of a video an **Up next** card counts down 5 seconds
-  to the next one: **Play now** (N) plays it at once, **Cancel** (Esc) stays on
-  this one; the last video stops at its end. **Playlist ▸ Shuffle**, **Repeat**
+  address in a playlist (`watch?v=…&list=…`) plays that video, from the time the
+  address gives or where you left it, then the playlist on from it, as YouTube
+  does; a video handed over from YouTube's page is that video alone, and once you
+  open something here the page no longer controls the window. At the end of a
+  video an **Up next** card counts down 5 seconds to the next one: **Play now**
+  (N) plays it at once, **Cancel** (Esc) stays on this one; the last video stops
+  at its end, unless **Repeat** is The whole playlist. **Playlist ▸ Shuffle**, **Repeat**
   and **Play the next file automatically** work as in Lux Acris and are
   remembered for this window, apart from the local player's. Shift+N / Shift+P,
   the ⏮ ⏭ buttons on the bar (shown while a playlist plays) and the media keys
@@ -937,9 +939,10 @@ The player sends no channel name or video artwork.
   row while the next one plays. Each video has its own qualities, audio tracks
   and chapters, and a quality change reloads the video playing where it is.
   Privacy: yt-dlp lists the playlist once and opens each video as it plays, as
-  for any address you open here, without the sign-in of a video handed over
-  from YouTube's page; the player keeps no list of the playlist and saves no
-  position for its videos.
+  for any address you open here, with the sign-in you turned on for a video
+  handed over from an ordinary YouTube window (a private window's ends when you
+  open something here); the player keeps no list of the playlist and saves a
+  position only for the video its address names.
 - **Always on top** (Shift+T, or right-click) keeps this window above other windows, as in
   Lux Acris, and is remembered for this window apart from the local player's. While the video
   plays in the page it keeps the browser's place among the windows instead; back in this window,
@@ -1196,7 +1199,9 @@ shows the streams your account may play.
 - Only that tab's youtube.com cookies are shared, only with the desktop
   player on this PC, and fresh with each video. They are kept in a file in your
   Windows temporary folder for yt-dlp. The player stops using the file and tries to delete it
-  when it receives Off or closes. Cookies are never logged.
+  when it receives Off or closes; for a private window's video also when you open another video, in the
+  page or in the player's own window. Until then a video you open in the player's own window uses it
+  too. Cookies are never logged.
 - The switch shows whether the desktop player last reported using a browser sign-in. While the
   page waits for an answer to your click, the row says **Waiting…**. If sign-in fails, the row shows the reason. Hover over the
   row for the full message. For **No account cookies received**, sign in on youtube.com and

@@ -228,6 +228,7 @@ def test_the_browser_status_carries_no_page_and_keeps_every_old_field(tmp_path, 
         bridge.overlay.surface = Surface()
         bridge.overlay.attach()
         window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+        bridge.page_video = 'aqz-KE-bpKQ'  # as a page's hand-over of it, whose open records it
         state = bridge.handle({'action': 'status', 'page': None})
         assert state['protocol'] == 7
         for key in ('picture', 'pictureSummary', 'compare', 'quality', 'qualities', 'subtitle', 'subtitleMenu'):
@@ -398,6 +399,7 @@ def test_the_browser_sets_the_subtitle_delay(tmp_path, monkeypatch):
     try:
         bridge = BrowserBridge(window, name=f'luxacris-parity-delay-{os.getpid()}-{id(window)}')
         window.source = f'https://www.youtube.com/watch?v={video}'
+        bridge.page_video = video  # as a page's hand-over of it, whose open records it
         window.loaded = True
         state = bridge.handle({'action': 'subtitleDelay', 'video': video, 'value': 0.2})
         assert window.subtitle_delay() == 0.2 and state['subtitleDelay'] == 0.2
@@ -527,6 +529,7 @@ def test_the_browser_sets_the_subtitle_size_and_position(tmp_path, monkeypatch):
     try:
         bridge = BrowserBridge(window, name=f'luxacris-parity-style-{os.getpid()}-{id(window)}')
         window.source = f'https://www.youtube.com/watch?v={video}'
+        bridge.page_video = video  # as a page's hand-over of it, whose open records it
         window.loaded = True
         page = bridge.handle({'action': 'page', 'video': video, 'value': 'sub_style', 'page': 'sub_style'})
         assert page['pages']['sub_style']['rows'] == menu_page(window, 'sub_style')['rows']
@@ -571,6 +574,7 @@ def taken_window(tmp_path, monkeypatch, name='taken'):
     monkeypatch.setattr(window, 'open_source', lambda **kwargs: window.opens.append(kwargs))
     bridge = BrowserBridge(window, name=f'luxacris-parity-{name}-{os.getpid()}-{id(window)}')
     window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+    bridge.page_video = 'aqz-KE-bpKQ'  # as a page's hand-over of it, whose open records it
     return window, bridge
 
 
@@ -835,6 +839,7 @@ def test_the_browser_turns_the_overlay_on_and_reads_it(tmp_path, monkeypatch):
     try:
         bridge = BrowserBridge(window, name=f'luxacris-parity-info-{os.getpid()}-{id(window)}')
         playing_youtube(window)
+        bridge.page_video = video  # as a page's hand-over of it, whose open records it
         assert bridge.state()['info'] is False
         state = bridge.handle({'action': 'info', 'video': video, 'value': True})
         assert window.info_visible and state['info'] is True

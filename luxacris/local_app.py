@@ -797,6 +797,12 @@ class LocalPlayerWindow(PlayerWindow):
             return super()._neighbor(step)
         return local_queue.target(self, step) if self.local_path else None
 
+    def _find_next(self, then):
+        if self.local_path:         # the queue, the folder, the next season: found off the GUI thread
+            self._find_neighbors(lambda found: then(found.get(1)))
+        else:
+            super()._find_next(then)
+
     def _open_target(self, target):
         if isinstance(target, page_playlist.PageEntry):
             self.open_page_entry(target)

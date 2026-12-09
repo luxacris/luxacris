@@ -56,6 +56,7 @@ def window(tmp_path, monkeypatch):
         return len(w.calls)
     monkeypatch.setattr(w.backend, 'command', command)
     monkeypatch.setattr(w, 'show_text', lambda text, *_: w.shown.append(text))
+    w.backend.ipc_level = 'v'           # mpv's log, which the window asks for as mpv starts (_ready)
     yield w
     w.up_next_timer.stop()
     w.settings_menu.hide()
@@ -125,10 +126,11 @@ def said(w, log):
 
 
 def fails(w, current, log=PRIVATE):
-    """mpv starts entry ``current``, yt-dlp says ``log`` and the entry ends with an error."""
+    """mpv starts entry ``current``, yt-dlp says ``log`` (None: nothing) and the entry ends with an error."""
     entry = ENTRIES[current]['id']
     mpv(w, {'event': 'start-file', 'playlist_entry_id': entry})
-    said(w, log)
+    if log is not None:
+        said(w, log)
     mpv(w, {'event': 'end-file', 'reason': 'error', 'playlist_entry_id': entry, 'file_error': 'loading failed'})
 
 
@@ -299,6 +301,34 @@ def test_the_media_keys_and_flyout_go_through_the_windows_playlist(bridged):
     assert asked(w) == [1, 0]
     playing(w, 2)
     assert ('set_buttons', True, False) in w.media[-1].calls
+    calls = len(w.media[-1].calls)
+    w.set_repeat('all')                         # the flyout follows at once: the first entry comes next
+    assert ('set_buttons', True, True) in w.media[-1].calls[calls:]
+
+
+def test_the_keyboards_media_keys_go_through_the_windows_playlist(bridged, monkeypatch):
+    """The keyboard's Previous track and Next track keys, which Qt sees while the window is in front."""
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+    w, bridge = bridged.window, bridged
+    monkeypatch.setattr(QApplication, 'activeWindow', staticmethod(lambda: w))
+    opened(w)
+    expanded(w, 1)
+    for key, kind, step in ((Qt.Key.Key_MediaNext, 'next', 2), (Qt.Key.Key_MediaPrevious, 'previous', 1)):
+        assert bridge.qt_media_key(kind, QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier))
+        assert asked(w)[-1] == step
+        playing(w, step)
+
+
+def test_repeat_this_video_reaches_each_new_renderer(window):
+    """Repeat ▸ This video, kept from before, for what mpv opens itself (a page's entries): a renderer that starts
+    is told it, as a video opened is (its own options say once)."""
+    w = window
+    for mode, sent in (('one', 'inf'), ('off', 'no')):
+        w.set_repeat(mode)
+        w.calls.clear()
+        w._ready()
+        assert ('set', 'loop-file', sent) in w.calls
 
 
 def test_next_and_previous_follow_the_pages_order_on_their_keys(window):
@@ -373,23 +403,63 @@ def test_a_hand_over_takes_the_window_from_its_playlist(bridged):
     assert asked(w) == [] and w.shown[-1] == 'No next video'
 
 
-def test_the_window_drops_a_hand_overs_sign_in_when_it_opens_its_own(bridged, tmp_path, monkeypatch):
-    """The sign-in a hand-over brings is the page's, for its video: an address the viewer opens in the window, and
-    that playlist's entries, run without it, and its file goes."""
+@pytest.mark.parametrize('history', ['auto', 'off'], ids=['ordinary', 'private'])
+def test_a_hand_overs_sign_in_lasts_as_the_viewer_chose(bridged, tmp_path, monkeypatch, history):
+    """The sign-in an ordinary tab's hand-over brings stays until the viewer turns it off or the player closes: an
+    address the viewer then opens in the window, and that playlist's entries, use it too. A private window's goes
+    when the window opens something of its own, and its file with it."""
     from luxacris import signin
     from test_signin import ACCOUNT
     w, bridge = bridged.window, bridged
     write = signin.write
     monkeypatch.setattr(signin, 'write', lambda cookies: write(cookies, tmp_path / 'cookies'))
-    assert bridge.handle({'action': 'open', 'url': 'https://youtu.be/aqz-KE-bpKQ', 'cookies': ACCOUNT})['signedIn']
+    assert bridge.handle({'action': 'open', 'url': 'https://youtu.be/aqz-KE-bpKQ', 'cookies': ACCOUNT,
+                          'history': history})['signedIn']
     path = w.signin_file
     assert path.is_file() and 'cookies=' in loads(w)[-1][4]['ytdl-raw-options']
     opened(w)
-    assert w.signin_file is None and not path.exists() and not bridge.state()['signedIn']
-    assert 'cookies=' not in loads(w)[-1][4]['ytdl-raw-options'] and 'cookies=' not in entry_options(w)['raw']
+    kept = history != 'off'
+    assert (w.signin_file is not None, path.exists(), bridge.state()['signedIn']) == (kept, kept, kept)
+    assert ('cookies=' in loads(w)[-1][4]['ytdl-raw-options'], 'cookies=' in entry_options(w)['raw']) == (kept, kept)
     expanded(w)
     press(w, 'Shift+N')
-    assert asked(w) == [1] and 'cookies=' not in entry_options(w)['raw']
+    assert asked(w) == [1] and ('cookies=' in entry_options(w)['raw']) is kept
+
+
+V = 'aqz-KE-bpKQ'       # a video handed over, then the first entry of its playlist opened in the window
+OWN = [{**ENTRIES[0], 'filename': f'https://www.youtube.com/watch?v={V}'}, *ENTRIES[1:]]
+
+
+def test_a_playlist_the_viewer_opens_is_not_the_tabs(bridged):
+    """A video handed over from a tab, then the tab's own address of it in its playlist (watch?v=…&list=…) opened
+    in the window: the window's own open ends the hand-over, so the tab is told nothing more, its commands (its
+    release, its controls, a hand-over of what comes next there) reach none of the playlist, and the status and the
+    flyout say what plays."""
+    from test_browser import FakeClient
+    w, bridge = bridged.window, bridged
+    reply = bridge.handle({'action': 'open', 'url': f'https://youtu.be/{V}'})
+    play = reply['playId']
+    tab = bridge.watcher = FakeClient(b'')
+    assert bridge.handle({'action': 'transport', 'video': V, 'playId': play, 'value': ['next']})['ok']
+    opened(w, f'https://www.youtube.com/watch?v={V}&list=PLpage')
+    told = tab.written
+    expanded(w, 0, OWN)
+    assert 'playId' not in bridge.state() and bridge.watcher is None
+    commands = [{'action': 'release', 'video': V}, {'action': 'pause', 'video': V, 'value': True},
+                {'action': 'transport', 'video': V, 'playId': play, 'value': ['previous', 'next']},
+                {'action': 'open', 'url': f'https://youtu.be/{V}', 'follow': play}]
+    for command in commands:
+        with pytest.raises(ValueError):
+            bridge.handle(command)
+    assert not w._parked and w.isVisible() is not False and playlist_row(w)
+    playing(w, 1, OWN)
+    assert bridge.state()['video'] == bridge.overlay_state()['video'] == 'entryTwo002'
+    assert ('set_buttons', True, True) in w.media[-1].calls      # the playlist's Previous and Next, not the tab's
+    at_end(w)
+    assert tab.written == told and w.up_next_target.name == 'Bridge'
+    with pytest.raises(ValueError):
+        bridge.handle({'action': 'release', 'video': V})
+    assert not w._parked and playlist_row(w)
 
 
 def test_turning_the_sign_in_off_reloads_the_entry_playing(window, tmp_path, monkeypatch):
@@ -421,7 +491,6 @@ def test_a_video_of_a_playlist_plays_on_through_its_list(bridged):
     assert raw.endswith(',yes-playlist=') and 'yes-playlist' not in entry_options(w)['raw']
     expanded(w, current=1)
     assert ('Playlist', '2/3', 'playlist-play', 'queue') in w.settings_menu.main_rows()
-    assert w.position == 0 and w.youtube_resume.video is None   # no YouTube position for an entry
     at_end(w)
     assert w.up_next_target.name == 'Bridge'
     opened(w, 'https://www.youtube.com/watch?v=singleVideo')
@@ -431,6 +500,30 @@ def test_a_video_of_a_playlist_plays_on_through_its_list(bridged):
     assert bridge.handle({'action': 'open', 'url': 'https://www.youtube.com/watch?v=aqz-KE-bpKQ&list=PLpage'})['ok']
     assert loads(w)[-1][1] == 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
     assert 'yes-playlist' not in loads(w)[-1][4]['ytdl-raw-options']
+
+
+def test_a_video_of_a_playlist_starts_where_its_address_says_and_keeps_its_position(window, monkeypatch):
+    """The start a YouTube address gives (t=, else the video's YouTube position) is the video's it names, which
+    mpv opens as an entry of the playlist (its script starts it there, once), and the video keeps its YouTube
+    position as the window keeps one; the playlist's other entries keep none."""
+    w = window
+    saved = []
+    monkeypatch.setattr(w.youtube_resume.library, 'record_youtube',
+                        lambda video, position, duration: saved.append((video, position)))
+    opened(w, 'https://www.youtube.com/watch?v=entryTwo002&t=90&list=PLpage')
+    resume = ('set', 'user-data/luxacris/ytdlp-resume', {'video': 'entryTwo002', 'start': 90.0})
+    assert resume in w.calls and w.calls.index(resume) < w.calls.index(loads(w)[-1])
+    expanded(w, 1)
+    preview = {'recorded': True, 'chapters': [], 'audio': [], 'storyboard': None, 'qualities': None}
+    mpv(w, {'event': 'property-change', 'name': 'duration', 'data': 300.0})
+    w._event({'event': 'property-change', 'name': 'storyboard', 'data': {**preview, 'video': 'entryTwo002'}})
+    assert w.youtube_resume.video == 'entryTwo002' and w.youtube_resume.timer.isActive()
+    mpv(w, {'event': 'property-change', 'name': 'time-pos', 'data': 95.0})
+    playing(w, 2)                               # the next entry: what the video played is kept
+    assert saved == [('entryTwo002', 95.0)]
+    w._event({'event': 'property-change', 'name': 'storyboard', 'data': {**preview, 'video': 'entryThre03'}})
+    mpv(w, {'event': 'property-change', 'name': 'time-pos', 'data': 12.0})
+    assert w.youtube_resume.video is None and saved == [('entryTwo002', 95.0)]
 
 
 def test_up_next_counts_down_to_the_next_entry(window, monkeypatch):
@@ -505,8 +598,52 @@ def test_up_next_gives_way_to_a_file_asked_for(window, tmp_path, monkeypatch):
     at_end(w)
     assert not w.up_next_active() and w.plays_next() and asked(w) == []
     w._opener.pending = None
-    looks[-1]()                 # it could not be opened
+    looks[-1]()                 # it could not be opened (the opener said why)
     assert not w.open_on_its_way() and not w.plays_next()
+
+
+def test_an_open_that_does_not_take_the_window_says_so_and_leaves_up_next_as_it_is(window, tmp_path,
+                                                                                       monkeypatch):
+    """An address mistyped during Up next is said and opens nothing: the countdown goes on. A local file that is not
+    there takes the window as it is looked at: the countdown goes, and once the look fails nothing is on its way. Each
+    time, what plays next is read again (up_next_changed)."""
+    w = window
+    monkeypatch.setattr(w.up_next_timer, 'start', lambda interval: None)
+    w.OPEN_WORKER = False           # the file looked at at once
+    told = []
+    monkeypatch.setattr(w, 'up_next_changed', lambda: told.append(w.plays_next()))
+    opened(w)
+    expanded(w)
+    at_end(w)
+    opened(w, 'htps://www.youtube.com/watch?v=entryTwo002')
+    assert w.error_banner.message() == 'Use an http(s) video URL or an existing local file.'
+    assert w.up_next_active() and w.up_next_card.counting and told == [True]
+    opened(w, str(tmp_path / 'missing.mp4'))
+    assert w.error_banner.message() == 'Use an http(s) video URL or an existing local file.'
+    assert not w.up_next_active() and not w.up_next_card.counting and told == [True, False]
+
+
+def test_up_next_follows_shuffle_and_repeat_as_they_change(window, monkeypatch):
+    """A countdown running counts down to what is next once a choice changes it, and ends, quietly, when nothing
+    is."""
+    import random
+    w = window
+    monkeypatch.setattr(w.up_next_timer, 'start', lambda interval: None)
+    w.set_repeat('all')
+    opened(w)
+    expanded(w, 2)
+    at_end(w)
+    assert w.up_next_target.name == 'Night walk'      # round to the first
+    w.set_repeat('off')
+    assert not w.up_next_active() and not w.up_next_card.counting and w.shown == [] and not w.plays_next()
+    w.set_repeat('all')
+    at_end(w, False)
+    at_end(w)
+    w.shuffler = random.Random(1)       # from the last: the second, then the first
+    w.set_shuffle(True)
+    assert w.up_next_target.name == 'Harbour' and w.up_next_card.title.text() == 'Harbour'
+    w.play_up_next()
+    assert asked(w) == [1]
 
 
 def test_an_entry_asked_for_plays_from_its_start(window):
@@ -622,13 +759,16 @@ def test_an_entry_that_fails_says_why_and_the_next_one_plays(window, monkeypatch
 
 @pytest.mark.parametrize('log,words', [
     (BOT, backend_module.BOT_CHECK),
-    (AGE, 'Could not open the video: loading failed. See Playback log for details.'),
     (PRIVATE, 'The video is private.'),
-    (UPCOMING, 'Could not open the video: loading failed. See Playback log for details.'),
-], ids=['bot', 'age', 'private', 'upcoming'])
+    (AGE, 'yt-dlp could not open the page: [youtube] entryOne001: Sign in to confirm your age. This video may be '
+          'inappropriate for some users.'),
+    (UPCOMING, 'yt-dlp could not open the page: [youtube] entryOne001: Premieres in 2 hours'),
+    (None, 'it could not be loaded'),
+], ids=['bot', 'private', 'age', 'upcoming', 'nothing said'])
 def test_an_entrys_failure_is_said_in_the_windows_words(window, log, words):
-    """An entry's row and the picture say what the window's banner says of the same failure for a video of its own
-    (playback_error): never a place of the local player's menus."""
+    """An entry's row and the picture give its reason: the window's words for a failure it knows (its banner's),
+    else yt-dlp's as the local player quotes them, else that it could not be loaded; never a place of the local
+    player's menus."""
     w = window
     opened(w)
     redirected(w)
@@ -650,6 +790,21 @@ def test_a_later_entrys_failure_says_its_own_reason(window):
                        'Could not open this entry: The video was removed or does not exist. · the next one opens']
 
 
+def test_an_entry_says_only_what_mpv_said_of_it(window):
+    """An entry mpv says nothing of could not be loaded (an earlier entry's reason is not its own), and an address
+    that fails in mpv's own words (a server's 404) says its reason."""
+    w = window
+    opened(w)
+    redirected(w)
+    fails(w, 0, PRIVATE)
+    fails(w, 1, None)
+    assert w.shown[-1] == 'Could not open this entry: it could not be loaded · the next one opens'
+    mpv(w, {'event': 'start-file', 'playlist_entry_id': 5},
+        {'event': 'log-message', 'prefix': 'curl', 'level': 'error', 'text': 'HTTP error 404\n'},
+        {'event': 'end-file', 'reason': 'error', 'playlist_entry_id': 5, 'file_error': 'loading failed'})
+    assert w.error_banner.message() == 'The video was removed or does not exist.'      # the last: the banner's
+
+
 def test_a_protected_session_keeps_an_entrys_id_out_of_the_logs(window, monkeypatch):
     """A private window's hand-off protects the window; a playlist address entered then (no video ID) keeps the
     protection (PRIVACY.md). An entry that fails: its ID stays out of the automatic log and the Playback log, which
@@ -663,6 +818,7 @@ def test_a_protected_session_keeps_an_entrys_id_out_of_the_logs(window, monkeypa
     assert w.journal.private_video == 'privVideo01'
     redirected(w)
     fails(w, 0, UPCOMING)
+    assert w.shown[-1] == 'Could not open this entry: it could not be loaded · the next one opens'  # yt-dlp's, hidden
     assert not [line for line in journaled + shown if 'entryOne001' in line]
     assert [line for line in journaled if line.startswith('Player: playlist entry not opened: ')]
 

@@ -2138,8 +2138,8 @@ def test_an_address_with_nothing_to_play_fails_its_open_and_a_newer_look_goes_on
         window.close()
 
 
-@pytest.mark.parametrize('then', ['nothing else', 'mpv refuses it', 'a file opened', 'Close file', 'a new renderer',
-                                  'mpv is away'])
+@pytest.mark.parametrize('then', ['nothing else', 'mpv refuses it', 'a file opened', 'a file held for a renderer',
+                                  'Close file', 'a new renderer', 'mpv is away'])
 def test_a_page_entry_asked_is_waited_for_until_another_load_close_or_renderer_ends_it(tmp_path, monkeypatch, media,
                                                                                       then):
     """The viewer asks for a page's next entry, which mpv has not started yet, and then mpv refuses it (its open
@@ -2165,12 +2165,16 @@ def test_a_page_entry_asked_is_waited_for_until_another_load_close_or_renderer_e
         elif then == 'a file opened':
             window.open_path(files['Ep 1.mkv'])
             sent_file(fake, 'Ep 1.mkv')
+        elif then == 'a file held for a renderer':
+            window.restart_pending = True       # a new renderer is on its way: the file waits for it
+            window.open_path(files['Ep 1.mkv'])
         elif then == 'Close file':
             window.close_file()
         elif then == 'a new renderer':
             window._ready()
         assert entry_coming(window) is (then == 'nothing else')
-        assert asked.outcome == {'Close file': 'closed', 'a file opened': '', 'nothing else': ''}.get(then, 'failed')
+        assert asked.outcome == {'Close file': 'closed', 'a file opened': '', 'a file held for a renderer': '',
+                                 'nothing else': ''}.get(then, 'failed')
         if then == 'nothing else':
             expanded(window, current=1)
             assert not entry_coming(window)

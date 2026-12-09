@@ -1113,6 +1113,7 @@ def test_the_browser_asks_for_a_presets_page_and_sends_its_commands(tmp_path, mo
     try:
         bridge = BrowserBridge(window, name=f'luxacris-presets-{os.getpid()}-{id(window)}')
         window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+        bridge.page_video = 'aqz-KE-bpKQ'  # as a page's hand-over of it, whose open records it
         window.loaded = True
         video = bridge.overlay_state()['video']
         reply = bridge.handle({'action': 'page', 'video': video, 'value': 'presets', 'page': 'presets'})

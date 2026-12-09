@@ -322,10 +322,20 @@ class BrowserBridge(QObject):
         self._sync_transport()
 
     def window_opens(self):
-        """The window opens something of its own (an address, a file): no hand-off is on its way, and the hand-off's
-        sign-in, the page's for its video, is not this open's (PRIVACY.md: removed at the next video)."""
+        """The window opens something of its own (an address, a file): the hand-over ends, the open on its way, the
+        page's watch, its play and the video it named, so nothing the tab sends reaches what the window opened
+        (_handed_over); a private window's hand-over takes its sign-in with it, an ordinary one's stays until the
+        viewer turns it off or the player closes (PRIVACY.md)."""
+        if self.window.journal.private_video:      # (the hand-over's protection, before the open chooses its own)
+            self.signin_error = self.window.set_signin(None)
         self.opening = self.pending_open = None
-        self.signin_error = self.window.set_signin(None)
+        self._end_watch()
+
+    def _handed_over(self, message):
+        """A tab's command reaches only the playback it handed over, playing or opening here (page_video, which its
+        open records and the window's own open ends), never what the window opened itself."""
+        if self.page_video is None or message['video'] != self.page_video:
+            raise ValueError("This browser video is no longer playing in the desktop player.")
 
     def _play(self):
         if self.window.page_end() == 'finished':
@@ -483,8 +493,10 @@ class BrowserBridge(QObject):
     HEAVY = ("storyboard", "chapters", "subtitleMenu")
 
     def _source_video(self):
+        """The YouTube video that plays: the source, or the entry of its page's playlist that plays (an address that
+        names a video names it for every entry)."""
         try:
-            return youtube_id(self.window.source)
+            return youtube_id(self.window.playing_source())
         except ValueError:
             return None
 
@@ -717,8 +729,7 @@ class BrowserBridge(QObject):
             else:
                 self._open(message)
         elif action == "release":
-            if message["video"] != self.overlay_state()["video"]:
-                raise ValueError("This browser video is no longer playing in the desktop player.")
+            self._handed_over(message)
             if self.pending_open:
                 self.signin_error = self.window.set_signin(None)
             state = self.state()
@@ -764,8 +775,7 @@ class BrowserBridge(QObject):
             self.window.show_log()
             return {'ok': True}
         elif action in ('overlay', 'mode'):
-            if message['video'] != self.overlay_state()['video']:
-                raise ValueError('This browser video is no longer playing in the desktop player.')
+            self._handed_over(message)
             if action == 'overlay':
                 self.overlay.update(message['value'])
                 # Firefox: a report the player did not take (the window moved meanwhile): the page reads it again
@@ -775,12 +785,11 @@ class BrowserBridge(QObject):
             else:
                 self.overlay.detach()
         elif action == "signin":
-            if message["value"] is not None and message["video"] != self._source_video():
-                raise ValueError("This browser video is no longer playing in the desktop player.")
+            if message["value"] is not None:
+                self._handed_over(message)      # (off is the viewer's, from any tab)
             self.signin_error = self.window.set_signin(message["value"], reload=not self.pending_open)
         elif action != "status":
-            if message["video"] != self.overlay_state()["video"]:
-                raise ValueError("This browser video is no longer playing in the desktop player.")
+            self._handed_over(message)
             if self.pending_open or not self.window.loaded:
                 state = self._playback_state()
                 reply = {"ok": False, "loading": not bool(state["error"]),

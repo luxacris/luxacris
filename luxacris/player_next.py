@@ -57,7 +57,7 @@ class NextMixin:
         self.shuffle = bool(enabled)
         self.settings.setValue('queue/shuffle', self.shuffle)
         self.shuffle_turns += 1     # a new order, from what plays
-        self._update_neighbor_buttons()
+        self._choices_changed()
 
     def set_repeat(self, mode):
         if mode not in REPEATS:
@@ -66,7 +66,14 @@ class NextMixin:
         self.settings.setValue('queue/repeat', mode)
         if self.loaded:
             self.backend.set('loop-file', 'inf' if mode == 'one' else 'no')    # this file; the next as it opens
+        self._choices_changed()
+
+    def _choices_changed(self):
+        """Shuffle or Repeat changed: Previous and Next follow, and so does a countdown running, to what is next now,
+        ending when nothing is."""
         self._update_neighbor_buttons()
+        if self.up_next_target is not None:
+            self._find_next(self._retarget_up_next)
 
     def set_autoplay(self, enabled):
         self.autoplay_next = bool(enabled)
@@ -131,6 +138,11 @@ class NextMixin:
         if bridge is not None:
             bridge.neighbors_changed()      # the media flyout's ⏮ ⏭
 
+    def _find_next(self, then):
+        """then(where Next goes now): an entry of a page's playlist, or None (the local player finds its files off the
+        GUI thread)."""
+        then(self._neighbor(1))
+
     def _neighbor(self, step):
         """Where Next (step > 0) or Previous goes: the neighbouring entry of a page's playlist, or None."""
         page = page_playlist_of(self)
@@ -168,6 +180,15 @@ class NextMixin:
         files)."""
         target = self._neighbor(1) if self.autoplay_next else None
         if target is not None and not self.open_on_its_way():
+            self._count_up_next(target)
+
+    def _retarget_up_next(self, target):
+        """A countdown running counts down to ``target`` from here, or ends when it is None."""
+        if self.up_next_target is None or target == self.up_next_target:
+            return      # ended meanwhile, or the same
+        if target is None:
+            self._cancel_up_next(quiet=True)
+        else:
             self._count_up_next(target)
 
     def _count_up_next(self, target):

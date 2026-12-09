@@ -184,7 +184,7 @@ def test_a_video_of_a_youtube_playlist_plays_on_through_it_on_the_keys(window, m
     """YouTube's address of a video in a playlist plays the video, then the playlist on from it: yt-dlp lists it
     (--yes-playlist; its entries are asked without), and mpv's hook starts at the video. Shift+P and Shift+N, the bar's
     buttons and the media keys (Windows' media controls a stand-in here) go through the playlist; a page's playlist
-    opened next starts at its first video."""
+    opened next starts at its first video. The address's time (t=) is the video's: its entry starts there."""
     from PySide6.QtCore import Qt
     from luxacris import local_shell
     from luxacris.browser_bridge import BrowserBridge
@@ -204,10 +204,11 @@ def test_a_video_of_a_youtube_playlist_plays_on_through_it_on_the_keys(window, m
 
     # (A space in the address: mpv quotes the argument for the stand-in, which runs through cmd.exe, where a bare &
     # would end the command; yt-dlp itself is no batch file.)
-    address = 'https://www.youtube.com/watch?v=e2&pp=a b&list=pl'
+    address = 'https://www.youtube.com/watch?v=e2&pp=a b&t=3&list=pl'
     w.url.setText(address)
     w.open_source()
-    wait_until(app, lambda: playing(w, 'Entry 2'), 60)
+    wait_until(app, lambda: playing(w, 'Entry 2') and w.position > 0, 60)
+    assert 2.5 <= w.position < 6        # from the address's time, not the entry's start
     listing, *entries = asked(record)
     assert '--yes-playlist' in listing and listing[-1] == address
     assert entries and not [args for args in entries if '--yes-playlist' in args]
@@ -226,6 +227,34 @@ def test_a_video_of_a_youtube_playlist_plays_on_through_it_on_the_keys(window, m
     w.open_source()
     wait_until(app, lambda: w.loaded and not w.loading and page.playlist_label(), 60)
     assert page.playlist_label() == '1/2' and playing(w, 'Entry 1')
+
+
+def test_the_tab_has_no_say_over_a_playlist_the_viewer_opens(window, monkeypatch):
+    """A video handed over from a tab, then the tab's own address of it in a playlist opened in the window: the
+    window's own open ends the hand-over, so the tab's release and controls reach nothing of the playlist, and it is
+    told nothing of its ends."""
+    from luxacris.browser_bridge import BrowserBridge
+    from test_browser import FakeClient
+    w, served, record = window
+    app = styled_app()
+    monkeypatch.setattr(w, 'show', lambda: None)
+    bridge = w.browser_bridge = BrowserBridge(w, name=f'luxacris-unit-{os.getpid()}-{id(w)}')
+    video = 'aqz-KE-bpKQ'
+    play = bridge.handle({'action': 'open', 'url': f'https://youtu.be/{video}', 'history': 'auto'})['playId']
+    wait_until(app, lambda: w.loaded and not w.loading, 60)
+    tab = bridge.watcher = FakeClient(b'')
+    w.url.setText(f'https://www.youtube.com/watch?v={video}&pp=a b&list=pl')       # (pp: as above)
+    w.open_source()
+    wait_until(app, lambda: playing(w, 'Entry 1'), 60)
+    told = tab.written
+    for command in ({'action': 'release', 'video': video}, {'action': 'pause', 'video': video, 'value': True},
+                    {'action': 'transport', 'video': video, 'playId': play, 'value': ['next']}):
+        with pytest.raises(ValueError):
+            bridge.handle(command)
+    w.backend.command('seek', 7.5, 'absolute')
+    wait_until(app, lambda: w.up_next_active(), 20)
+    assert not w._parked and w.up_next_target.name == 'Entry 2' and tab.written == told
+    assert 'playId' not in bridge.state()
 
 
 def track(w):

@@ -27,7 +27,9 @@
 -- user-data/luxacris/ytdlp-resume ({entry, start, format}): the playlist entry the
 -- player opens again (another Quality, a sign-in), where, and with which format
 -- when the window gives one; that entry starts there, and the script deletes it
--- at the next address it reads it for.
+-- at the next address it reads it for. {video, start}: the entry whose address names
+-- that video (v=) starts there, the start of an address that named it with its
+-- playlist (YouTube's watch?v=…&list=…), which mpv's expanded entries never inherit.
 
 local function host_of(url)
     local authority = url:match('^[hH][tT][tT][pP][sS]?://([^/?#]*)')
@@ -95,7 +97,9 @@ mp.add_hook('on_load', 5, function()
     local resume = mp.get_property_native('user-data/luxacris/ytdlp-resume')
     if type(resume) == 'table' then
         local pos = mp.get_property_number('playlist-playing-pos', -1)
-        if pos >= 0 and mp.get_property_number('playlist/' .. pos .. '/id', -1) == tonumber(resume.entry) then
+        local entry = pos >= 0 and mp.get_property_number('playlist/' .. pos .. '/id', -1)
+        local video = url:match('[?&]v=([%w_-]+)')
+        if entry == tonumber(resume.entry) or (video and video == resume.video) then
             mp.set_property('file-local-options/start', tostring(tonumber(resume.start) or 0))
             if type(resume.format) == 'string' then
                 mp.set_property('file-local-options/ytdl-format', resume.format)

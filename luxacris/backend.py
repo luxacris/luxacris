@@ -25,12 +25,19 @@ SAID_AS_IS = ('private', 'geo', 'removed', 'drm', 'unsupported', 'network')
 
 
 def playback_error(log, file_error='unknown error', started_deno=None, opened_deno=None, names=None):
-    """Translate known extraction failures without exposing URLs or credentials: the YouTube window's words for an
-    address it could not open, its banner's and an entry's of a page's playlist (its row and the picture). A
-    failure whose own words name no place of the local player's (SAID_AS_IS) is said in them. ``started_deno``:
-    the Deno mpv started with (MpvBackend.deno_path); ``opened_deno``: the one found when the video
-    opened (MpvBackend.opened_deno); ``names``: whether its options named a Deno found since
-    (MpvBackend.runtime_names; None: the browser player's rule, names_runtime of Automatic's copy)."""
+    """The YouTube window's banner for an address it could not open: its words for a failure it knows
+    (failure_words), else that it could not, the Playback log saying more."""
+    return (failure_words(log, started_deno, opened_deno, names)
+            or 'Could not open the video: ' + file_error + '. See Playback log for details.')
+
+
+def failure_words(log, started_deno=None, opened_deno=None, names=None):
+    """The YouTube window's words for a failure it knows, without URLs or credentials, or None: its banner's and an
+    entry's of a page's playlist (MpvBackend.failure_reason). A failure whose own words name no place of the local
+    player's (SAID_AS_IS) is said in them. ``started_deno``: the Deno mpv started with (MpvBackend.deno_path);
+    ``opened_deno``: the one found when the video opened (MpvBackend.opened_deno); ``names``: whether its options
+    named a Deno found since (MpvBackend.runtime_names; None: the browser player's rule, names_runtime of
+    Automatic's copy)."""
     text = log.lower()
     from .ytdlp import override_missing, resolve
     if 'youtube-dl failed: not found or not enough permissions' in text:
@@ -55,7 +62,7 @@ def playback_error(log, file_error='unknown error', started_deno=None, opened_de
         return BOT_CHECK
     if found and found[0] in SAID_AS_IS:
         return found[1]
-    return 'Could not open the video: ' + file_error + '. See Playback log for details.'
+    return None
 
 
 def youtube_failure(log, started_deno=None, opened_deno=None, names=None):
@@ -771,6 +778,20 @@ class MpvBackend(QObject):
         return playback_error(self.failure_log(), file_error, getattr(self, 'deno_path', None),
                               getattr(self, 'opened_deno', None), getattr(self, 'runtime_names', None))
 
+    def failure_reason(self):
+        """Why the file that could not open failed, as a reason the window quotes (an entry of a page's playlist: its
+        row and the picture): its words for a failure it knows (failure_words), else yt-dlp's own as the local player
+        quotes them (ytdlp.said), which a private session's say nothing of; None when nothing is known."""
+        from .ytdlp import said
+        log = self.failure_log()
+        words = failure_words(log, getattr(self, 'deno_path', None), getattr(self, 'opened_deno', None),
+                              getattr(self, 'runtime_names', None))
+        if words is None:
+            words = said(log)
+            if words and self.privacy is not None:
+                words = self.privacy.text(words, None)
+        return words
+
     def _file_line(self, message):
         """A line of mpv's log (the level the window asked: log_messages_level) for file_log: its warnings and
         errors, and its ytdl hook's lines (yt-dlp's own words among them)."""
@@ -781,9 +802,10 @@ class MpvBackend(QObject):
 
     def failure_log(self):
         """mpv's lines of the file that could not open or play, which its failure reads (playback_error, ytdlp.failure):
-        its own (file_log), else, with mpv's log not asked for, mpv's latest output (last_log)."""
+        its own from mpv's log, which the window asks for (file_log, empty when mpv said nothing of it), else mpv's
+        latest output (last_log)."""
         self._read_output()
-        return self.file_log or self.last_log
+        return self.file_log if self.ipc_level != "no" else self.last_log
 
     def _read_output(self):
         # IPC can deliver end-file before Qt dispatches the process output signal. While mpv

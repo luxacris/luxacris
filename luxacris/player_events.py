@@ -368,11 +368,14 @@ class EventsMixin:
                     # what plays: the source, or the entry of its page's playlist (playing_source)
                     if data.get('video') == youtube_id(self.playing_source(), direct=True):
                         self.page_stream = 'live' if data.get('live') else 'recorded' if data.get('recorded') else ''
-                        if self.youtube_resume and self.youtube_resume.video and self.loaded:
-                            if self.page_stream == 'recorded':
-                                self.youtube_resume.timer.start()
+                        resume = self.youtube_resume
+                        if resume and resume.video and self.loaded:
+                            if data.get('video') != resume.video:
+                                resume.stop()       # an entry of its playlist: no position kept for it
+                            elif self.page_stream == 'recorded':
+                                resume.timer.start()
                             else:
-                                self.youtube_resume.timer.stop()
+                                resume.timer.stop()
                         self.set_storyboard(data.get('storyboard'))
                         self.chapters = data.get('chapters', [])
                         self.set_qualities(*data.get('qualities') or (None,))
