@@ -51,9 +51,8 @@ To report a problem, see [CONTRIBUTING.md](../../CONTRIBUTING.md#report-a-bug).
 - **yt-dlp is missing or out of date.** Sites change often, and an old yt-dlp stops working.
   - No yt-dlp: **Download yt-dlp…** in the local player (**Video ▸ Addresses ▸ yt-dlp**) or in
     **Browser setup**.
-  - The copy the player downloaded: **Video ▸ Addresses ▸ yt-dlp ▸ Update** in the local player. The
-    browser player updates it once a week by itself while **Browser setup ▸ More options ▸ Keep the
-    downloaded yt-dlp and Deno up to date** is on (the default).
+  - The copy the player downloaded: **Update** on the same page, in either place. Both players update it
+    once a week by themselves while **Use updates** is on (the default).
   - Your own copy: update it yourself.
 - **The page needs a JavaScript runtime.** The message says so. Use **Download Deno…** in the same
   places, or put your own `deno.exe` on PATH. With the yt-dlp the player downloaded, the next page or

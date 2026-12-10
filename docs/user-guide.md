@@ -77,9 +77,11 @@ supports through [yt-dlp](https://github.com/yt-dlp/yt-dlp), a separate
 open-source program that Lux Acris does not include. Use your own copy (on
 PATH, or `yt-dlp.exe` next to the player), or let the player download one when
 you ask (local player: **Video ▸ Addresses ▸ yt-dlp ▸ Download yt-dlp…**;
-browser player: **Browser setup**). Without one, web pages do not open and the
-player says why; HLS and DASH streams, video files on the web and your own
-files still play. Follow the terms of each site whose videos you open.
+browser player: **Browser setup**). Which copy runs is one setting for both
+players: choose it in either place, which show the same page. Without one, web
+pages do not open and the player says why; HLS and DASH streams, video files
+on the web and your own files still play. Follow the terms of each site whose
+videos you open.
 
 ### Discs
 
@@ -197,7 +199,9 @@ In the Local Player:
     player, then the one on PATH (PATH's folders only, never the current
     folder). You can also choose one of these alone, or your own copy (Choose
     file…, a yt-dlp `.exe`). A copy that is not there is never replaced by
-    another: pages then say yt-dlp is not installed.
+    another: pages then say yt-dlp is not installed. The choice is one setting
+    for both players: the browser player runs the same copy, and its
+    **Browser setup** shows this page.
     **Download yt-dlp…** (until the player has downloaded one) asks first, then
     fetches the latest yt-dlp from yt-dlp's official release on GitHub into your
     own `%LOCALAPPDATA%\LuxAcris\Updates`, never the install folder, and the next page
@@ -1049,13 +1053,18 @@ recommendations, likes, comments) and the video plays in the desktop player.
 No account credentials are copied, unless you turn on the sign-in below.
 
 The desktop player opens the video through yt-dlp, which is not included (see
-[Web videos and yt-dlp](#web-videos-and-yt-dlp)): **Browser setup** shows which
-copy it uses, or why there is none, and **Download yt-dlp…** fetches one after
-you confirm. **More options → Keep the downloaded yt-dlp and Deno up to date** checks
-weekly for a new yt-dlp release, and downloads the newer Deno an update of the
-player names, for the copies the player downloaded only. Both players check while they
-run; the local player's switch is **Use updates** on its yt-dlp page. Follow the terms of each site whose
-videos you open.
+[Web videos and yt-dlp](#web-videos-and-yt-dlp)). **Browser setup**'s yt-dlp card
+is the local player's **Video ▸ Addresses ▸ yt-dlp** page (see
+[Web addresses and streams](#web-addresses-and-streams)): it shows which copy
+plays the videos, or why none does, and chooses it (one
+setting for both players; a chosen copy that is not there is never replaced,
+and a video then says why). **Download yt-dlp…**, **Check for updates**,
+**Update**, **Remove downloaded yt-dlp…** and Deno's rows work as there: each
+runs only when you press it, and a download or a removal asks first. **Use updates**, shown once the player has downloaded
+a copy, checks weekly for a new yt-dlp release, and downloads the newer Deno an
+update of the player names, for the copies the player downloaded only; both
+players check while they run. Follow the terms of each site whose videos you
+open.
 
 ### Where the video plays
 

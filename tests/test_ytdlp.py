@@ -481,11 +481,16 @@ def test_a_profile_goes_to_yt_dlp_as_a_folder_name_and_the_messages_never_name_i
     assert 'Profile 9' not in text
 
 
-def test_the_browser_player_says_when_there_is_no_yt_dlp():
+def test_the_browser_player_says_when_there_is_no_yt_dlp(monkeypatch, tmp_path):
+    """None found (Automatic): the reason, and where to download one or choose another."""
     from luxacris.backend import playback_error
+    monkeypatch.delenv('LUXACRIS_YT_DLP', raising=False)
+    monkeypatch.setattr(ytdlp, 'ROOT', tmp_path)
+    monkeypatch.setattr(ytdlp, 'RUNTIME', tmp_path)
+    monkeypatch.setattr(ytdlp, 'on_path', lambda name='yt-dlp.exe', path=None: None)
     assert playback_error('[ytdl_hook] youtube-dl failed: not found or not enough permissions', 'loading failed') == (
-        'yt-dlp is not installed, so this video cannot play here: download it in Browser setup, or put your own '
-        'yt-dlp.exe on PATH.')
+        f'yt-dlp is not installed: {ytdlp.NOT_FOUND}, so this video cannot play here. Download it or choose another '
+        'copy in Browser setup.')
 
 
 def test_extract_audio_and_download_options_change_nothing_on_disk():

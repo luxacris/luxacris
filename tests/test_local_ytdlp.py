@@ -147,7 +147,7 @@ def test_a_page_runs_the_chosen_yt_dlp_with_the_players_options_and_says_so(tmp_
         assert ('Player: address: yt-dlp 2026.08.19 · next to the player · config and plugins off · quality Best'
                 in window.log_window.text())
         # mpv's hook was given the copy at start (the fake backend's start is the window's call).
-        assert local_ytdlp.hook_path(window) == str(copies)
+        assert local_ytdlp.hook_path() == str(copies)
         # A local file never gets any of it.
         fake.clear()
         folder, files = media
@@ -155,6 +155,17 @@ def test_a_page_runs_the_chosen_yt_dlp_with_the_players_options_and_says_so(tmp_
         assert not {'ytdl-format', 'ytdl-raw-options'} & set(loadfile(fake)[4])
     finally:
         window.close()
+
+
+def test_mpvs_hook_and_open_urls_note_name_the_chosen_copy_not_automatics(copies):
+    """The copy both players run: what mpv's hook gets at the player's start and what Open URL… says, also while the
+    chosen copy is not there (Automatic would find the one next to the player: nothing stands in for it)."""
+    ytdlp.choose('path', '')
+    assert local_ytdlp.hook_path() == ytdlp.NO_COPY
+    assert local_ytdlp.url_note().startswith('yt-dlp is not installed, so pages cannot open')
+    ytdlp.choose('auto', '')
+    assert local_ytdlp.hook_path() == str(copies)
+    assert local_ytdlp.url_note().startswith('Pages of sites yt-dlp supports open through yt-dlp')
 
 
 def test_quality_and_the_users_config_are_remembered_and_used(tmp_path, monkeypatch):
@@ -928,8 +939,8 @@ def test_without_a_copy_pages_stay_off_and_download_asks_before_it_fetches_one(t
         text = all_text(menu)
         assert 'separate open-source project' in text and "official release on GitHub" in text and 'release key' in text
         # Open URL… says it too, with the user's part.
-        assert local_ytdlp.url_note(window).startswith('yt-dlp is not installed, so pages cannot open')
-        assert local_ytdlp.url_note(window).endswith(ytdlp.TERMS_NOTE)
+        assert local_ytdlp.url_note().startswith('yt-dlp is not installed, so pages cannot open')
+        assert local_ytdlp.url_note().endswith(ytdlp.TERMS_NOTE)
         checks = []
         monkeypatch.setattr(updates, 'check_for_update', lambda folder, now=None, force=False: checks.append(force) or {
             'pending': {'version': '2026.09.29'}, 'status': 'ready'})
@@ -947,13 +958,13 @@ def test_without_a_copy_pages_stay_off_and_download_asks_before_it_fetches_one(t
         rows(menu)['Download yt-dlp…'].click()
         assert asked == [1, 2] and checks == [True]
         # The user asked for it: the downloaded copy is the one chosen now, and mpv's hook runs it.
-        assert f.source == 'downloaded' and window.settings.value('ytdlp/source') == 'downloaded'
+        assert f.source == 'downloaded' and ytdlp.choice_store().value('ytdlp/source') == 'downloaded'
         assert f.copy().path == DOWNLOADED.format('2026.09.29')
         assert fake.named('change-list') == [('change-list', 'script-opts', 'append',
                                               f'ytdl_hook-ytdl_path={DOWNLOADED.format("2026.09.29")}')]
         menu.options('ytdlp')
         assert 'Download yt-dlp…' not in rows(menu) and rows(menu)['Update'].isEnabled()
-        assert local_ytdlp.url_note(window).startswith('Pages of sites yt-dlp supports open through yt-dlp')
+        assert local_ytdlp.url_note().startswith('Pages of sites yt-dlp supports open through yt-dlp')
     finally:
         window.close()
 
@@ -1048,7 +1059,7 @@ def test_remove_says_why_a_copy_stays_and_a_removed_choice_leaves_pages_off(tmp_
         assert shown[-1] == ('yt-dlp 2026.08.19 removed · pages cannot open until you download yt-dlp again or '
                              'choose another copy')
         assert f.remove_text == ''
-        assert f.source == 'downloaded' and window.settings.value('ytdlp/source') == 'downloaded'
+        assert f.source == 'downloaded' and ytdlp.choice_store().value('ytdlp/source') == 'downloaded'
         assert fake.named('change-list') == [('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={ytdlp.NO_COPY}')]
         menu.options('ytdlp')
         assert 'Remove downloaded yt-dlp…' not in rows(menu) and rows(menu)['Download yt-dlp…'].isEnabled()
@@ -1216,6 +1227,31 @@ def test_an_unknown_saved_source_reads_as_automatic(tmp_path, monkeypatch, copie
         window.close()
 
 
+def test_the_copy_this_player_chose_before_both_players_shared_one_is_kept_once(tmp_path, monkeypatch, copies):
+    """The copy is one setting for both players (ytdlp.choice): the one this player saved in its own settings before
+    is taken at its start while none is shared, with its file, and never over a shared one; a player that saved
+    none writes none."""
+    own = tmp_path / 'mine' / 'yt-dlp.exe'
+    own.parent.mkdir()
+    own.write_bytes(b'mine')
+    (tmp_path / 'none').mkdir()
+    window, fake = make_window(tmp_path / 'none', monkeypatch)
+    window.close()
+    assert not ytdlp.choice_store().contains('ytdlp/source') and ytdlp.choice() == ('auto', '')
+    window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/source': 'own', 'ytdlp/own': str(own)})
+    try:
+        assert ytdlp.choice() == ('own', str(own)) and feature(window).copy() == Copy('own', str(own), 'own')
+    finally:
+        window.close()
+    ytdlp.choose('beside', '')                              # changed since, here or in Browser setup
+    (tmp_path / 'again').mkdir()
+    window, fake = make_window(tmp_path / 'again', monkeypatch, settings={'ytdlp/source': 'own', 'ytdlp/own': str(own)})
+    try:
+        assert ytdlp.choice() == ('beside', '') and feature(window).copy().origin == 'beside'
+    finally:
+        window.close()
+
+
 def test_download_activates_a_copy_another_process_downloaded(tmp_path, monkeypatch, installed):
     """Up to date, since Browser setup downloaded it meanwhile: the copy is activated all the same,
     becomes the chosen one, and mpv's hook runs it."""
@@ -1371,7 +1407,7 @@ def test_a_switch_that_names_no_file_is_said_everywhere_and_nothing_stands_in(tm
         assert not download.isEnabled() and download.accessibleName().endswith('LUXACRIS_YT_DLP chooses the copy')
         assert 'Download Deno…' not in rows(menu) and 'Deno LUXACRIS_DENO: not a file' in values(menu)
         assert 'yt-dlp uses no JavaScript runtime: LUXACRIS_DENO names ' in all_text(menu)
-        assert local_ytdlp.url_note(window).startswith(f'Pages cannot open: {reason}')
+        assert local_ytdlp.url_note().startswith(f'Pages cannot open: {reason}')
         options = opened(window, fake)
         assert 'no-js-runtimes=' in options['ytdl-raw-options']
         assert f'yt-dlp not used: {reason}' in window.log_window.text()

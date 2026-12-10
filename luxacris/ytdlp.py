@@ -6,7 +6,8 @@ what its failures mean.
 - **The copy** (``resolve``): the player ships none. Automatic (the default)
   runs the first of: the copy the player downloaded at the user's request (luxacris.component_updates),
   a yt-dlp.exe next to the player, the one on PATH; the user can also pick one of them, or their
-  own file. A chosen copy that is not there is never replaced by another, and with none found
+  own file, one choice both players run (``choice``, ``chosen``: the local player's yt-dlp page and Browser
+  setup show and change it). A chosen copy that is not there is never replaced by another, and with none found
   mpv's hook gets a path that does not exist (``NO_COPY``), so a page fails and says yt-dlp is not
   installed (off means off).
 - **What it is told** (``raw_options``): the player's subtitle options, ``--no-update``, and unless
@@ -304,6 +305,51 @@ def resolve(source, own='', downloaded=True):
         if path:
             return _found('auto', path, origin)
     return Copy('auto', reason=NOT_FOUND)
+
+
+# The copy both players run is one choice (a SOURCES key and Your own copy's file), kept with the update switches
+# in the store the local player, the YouTube player and Browser setup each open themselves.
+CHOICE = ('ytdlp/source', 'ytdlp/own')
+
+
+def choice_store():
+    """The store of the copy both players run (tests: a file of their own)."""
+    from . import app_ids
+    from .settings_check import open_store
+    return open_store(app_ids.MAINTENANCE_SCOPE)
+
+
+def choice():
+    """(source, own) both players run, as the viewer chose it: Automatic until a choice is saved, and for a source
+    this version does not know."""
+    store = choice_store()
+    source = str(store.value(CHOICE[0], 'auto') or 'auto')
+    return source if source in SOURCES else 'auto', str(store.value(CHOICE[1], '') or '')
+
+
+def chosen():
+    """The Copy both players run (``resolve`` of the viewer's choice)."""
+    return resolve(*choice())
+
+
+def choose(source, own, check=None):
+    """Save the copy both players run. ``check``: a player's settings check, which says a write not kept."""
+    store = choice_store()
+    store.setValue(CHOICE[0], source)
+    store.setValue(CHOICE[1], own)
+    store.sync()
+    if check is not None:
+        check.check(store)
+
+
+def adopt_choice(settings):
+    """The local player's own choice from before both players shared one (its ``settings``), taken once: while the
+    shared store holds no choice."""
+    store = choice_store()
+    if not store.contains(CHOICE[0]) and settings.contains(CHOICE[0]):
+        for key in CHOICE:
+            store.setValue(key, settings.value(key, ''))
+        store.sync()
 
 
 def probe_version(path, timeout=30):

@@ -7,16 +7,16 @@ import sys
 
 from PySide6.QtCore import QMimeData, QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QPushButton, QScrollArea, QTabBar, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QPushButton, QRadioButton, QScrollArea, QTabBar, QVBoxLayout, QWidget)
 
 from . import design_tokens as T
 from .config import ROOT
 from . import firefox_release
+from .local_ytdlp import YtdlpPage
 from .player_ui import MessageLabel
-from .ytdlp import (DENO_NOTE, DENO_ORIGINS, DENO_QUESTION, DENO_TITLE, DOWNLOAD_NOTE, DOWNLOAD_QUESTION,
-                    DOWNLOAD_TITLE, ORIGINS, TERMS_NOTE, installed, names_runtime, resolve)
-from .ytdlp import deno as find_deno, override_missing
+from .settings_check import SettingsCheck
+from .ytdlp import TERMS_NOTE
 
 # The footer's note: Browser setup opens no site.
 NEXT_NOTE = "Then open a video in the browser and turn on the switch next to the player's gear, as in step 4."
@@ -33,6 +33,7 @@ QLabel#muted {{ color: {T.TEXT_SECONDARY}; }}
 QLabel#warning {{ color: {T.WARNING}; }}
 QLabel#heading {{ font-family: "{T.FONT_FAMILY_DISPLAY}", "{T.FONT_FALLBACK}"; font-size: 22pt; font-weight: 600; }}
 QLabel#step {{ font-size: 12pt; font-weight: 600; }}
+QLabel#section {{ color: {T.TEXT_SECONDARY}; font-weight: 600; }}
 QFrame#card {{ background: {T.SURFACE_RAISED}; border: 1px solid {T.SEPARATOR}; border-radius: 12px; }}
 QLineEdit {{ background: {T.SURFACE_BASE}; color: {T.TEXT_PRIMARY}; border: 1px solid {T.BORDER_CONTROL};
             padding: 9px; border-radius: 6px; font-size: 9pt; }}
@@ -45,7 +46,7 @@ QPushButton:disabled {{ color: {T.TEXT_DISABLED}; }}
 QPushButton#primary {{ background: {T.ACCENT}; color: {T.TEXT_ON_ACCENT}; border-color: {T.ACCENT}; font-weight: 600; }}
 QPushButton#primary:hover {{ background: {T.ACCENT_HOVER}; border-color: {T.ACCENT_HOVER}; }}
 QPushButton#primary:focus {{ border: 2px solid {T.FOCUS_RING}; }}
-QCheckBox {{ color: {T.TEXT_PRIMARY}; spacing: 9px; }}
+QCheckBox, QRadioButton {{ color: {T.TEXT_PRIMARY}; spacing: 9px; }}
 QTabBar::tab {{ background: {T.SURFACE_RAISED}; color: {T.TEXT_SECONDARY}; padding: 10px 30px; }}
 QTabBar::tab:selected {{ background: {T.SURFACE_OVERLAY}; color: {T.TEXT_PRIMARY}; border-bottom: 3px solid {T.ACCENT}; }}
 QTabBar::tab:selected:focus {{ border-bottom: 3px solid {T.FOCUS_RING}; }}
@@ -123,6 +124,130 @@ def preferred_browser(root):
         if connection_configured(root, name):
             return name
     return installed[0] if installed else 'edge'
+
+
+class SetupPage(YtdlpPage):
+    """The yt-dlp page as Browser setup shows it (its host): outcomes on the card's line, no log, a change not kept
+    said on the card (its own settings check), the page drawn again in the card. The YouTube player reads the copy
+    and the Deno as each video opens (player_source._ytdl_ready), so a change needs nothing more."""
+    SHARED_NOTE = 'One setting for both players: the local player uses this copy too (Video ▸ Addresses ▸ yt-dlp).'
+
+    def __init__(self, setup):
+        super().__init__()
+        self.window = setup         # the questions' parent
+
+    def _say(self, text, ms):
+        self.window.say(text, ms)
+
+    def _check(self):
+        return self.window.ytdlp_check
+
+    def _refresh(self):
+        card = self.window.ytdlp_card
+        focus = QApplication.focusWidget()
+        card.options('ytdlp', focus.property('title') if focus is not None and card.isAncestorOf(focus) else None)
+
+
+class YtdlpCard(QWidget):
+    """Draws a page of the player's menu with the guide's widgets, from the same calls (``fill(card)``: note,
+    section, row, toggle_row, options): a copy to choose is a radio button, a switch a check box, an action a
+    button with its value beside it, greyed with its reason as its tip; a row without an action is a line of text.
+    Each action draws the page again (options), so every widget shows the setting in use."""
+
+    def __init__(self, fill):
+        super().__init__()
+        self._fill = fill
+        self.status_note = None     # the page's first line (YtdlpPage._fill_ytdlp sets it)
+        self.rows = None
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self.options()
+
+    def options(self, page=None, focus=None):
+        """Draw the page again; the focus goes to the row titled ``focus`` (or starting with it)."""
+        old, self.rows = self.rows, QWidget(self)
+        self._page = QVBoxLayout(self.rows)
+        self._page.setContentsMargins(0, 0, 0, 0)
+        self._page.setSpacing(8)
+        self._fill(self)
+        if old is None:
+            self._layout.addWidget(self.rows)
+        else:
+            self._layout.replaceWidget(old, self.rows)
+            old.hide()
+            old.deleteLater()       # it may hold the button whose click runs this
+        self.rows.show()
+        if focus:
+            found = [w for w in self.rows.findChildren(QWidget) if w.isEnabled()
+                     and w.focusPolicy() != Qt.FocusPolicy.NoFocus and str(w.property('title') or '').startswith(focus)]
+            if found:
+                found[0].setFocus()
+
+    def _stay(self, page, callback, focus):
+        def run(_=False):
+            callback()
+            self.options(page, focus)
+        return run
+
+    def _label(self, text, name=None):
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        if name:
+            label.setObjectName(name)
+        return label
+
+    def note(self, text, kind=None):
+        if kind == 'warning':
+            label = MessageLabel('warning', text, icon_x=0, icon_size=18, margins=(26, 0, 0, 0))
+            label.setObjectName('warning')
+        else:
+            label = self._label(text, kind)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._page.addWidget(label)
+        return label
+
+    def section(self, text):
+        label = self._label(text, 'section')
+        self._page.addWidget(label)
+        return label
+
+    def row(self, title, value='', callback=None, checked=None, opens=None, reason=None):
+        """``checked``: a copy to choose (its radio button's state); ``opens`` is the player's control channel's
+        (none here)."""
+        value = reason.short if reason else value
+        if callback is None:
+            label = self._label(' · '.join(part for part in (title, value) if part))
+            label.setProperty('title', title)
+            label.setAccessibleName(f'{title} {value}'.strip())
+            self._page.addWidget(label)
+            return label
+        button = QPushButton(title) if checked is None else QRadioButton(title)
+        if checked is not None:
+            button.setChecked(checked)
+        button.clicked.connect(callback)
+        return self._add(button, title, value, reason)
+
+    def toggle_row(self, title, value, checked, callback):
+        box = QCheckBox(title)
+        box.setChecked(checked)
+        box.toggled.connect(callback)
+        return self._add(box, title, value, None)
+
+    def _add(self, control, title, value, reason):
+        control.setProperty('title', title)
+        control.setAccessibleName(f'{title} {value}'.strip())
+        if reason:
+            control.setEnabled(False)
+            control.setToolTip(reason)
+        line = QHBoxLayout()
+        line.addWidget(control)
+        if value:
+            line.addWidget(self._label(value, 'muted'), 1)
+        else:
+            line.addStretch()
+        self._page.addLayout(line)
+        return control
 
 
 class ExtensionSetup(QDialog):
@@ -259,26 +384,6 @@ class ExtensionSetup(QDialog):
         help_text.setObjectName('muted')
         help_text.setWordWrap(True)
         details_layout.addWidget(help_text)
-        from . import component_updates
-        from .component_updates import enabled, read_state, cache_root, status_text
-        updates = QCheckBox('Keep the downloaded yt-dlp and Deno up to date')
-        updates.setChecked(enabled())
-        details_layout.addWidget(updates)
-        self.updates_switch = updates
-        self.updates_warning = self._switch(updates, component_updates, details_layout)
-        update_note = QLabel('Checks weekly for a new yt-dlp release, and downloads the newer Deno that a player '
-                             'update names, only for the copies the player downloaded when you asked; updates '
-                             'apply on the next launch. Your own yt-dlp and Deno are never changed.')
-        update_note.setWordWrap(True)
-        update_note.setObjectName('muted')
-        details_layout.addWidget(update_note)
-        status = status_text(read_state(cache_root()))
-        self.update_status = None
-        if status:
-            self.update_status = QLabel(status)
-            self.update_status.setObjectName('muted')
-            self.update_status.setWordWrap(True)
-            details_layout.addWidget(self.update_status)
         from . import mpv_updates
         self.mpv_updates = QCheckBox('Automatically install mpv security updates')
         # Off means off: a build that cannot check shows the switch off and greyed, and the
@@ -360,7 +465,7 @@ class ExtensionSetup(QDialog):
         refresh()
 
     def _switch(self, box, module, layout, refresh=None):
-        """A switch both players share (component_updates, mpv_updates, release_check): after a change it shows
+        """A switch both players share (mpv_updates, release_check): after a change it shows
         the setting in use, `module.enabled()` (off means off: never shown off while the checks run), with a
         Warning under it when its store did not keep the change (set_enabled's answer); the player that opened
         the guide logs and says it too (its settings_check). The Warning, hidden until then, is returned."""
@@ -386,8 +491,8 @@ class ExtensionSetup(QDialog):
         return warning
 
     def _ytdlp_card(self, outer):
-        """yt-dlp, which plays the videos: the copy found (luxacris.ytdlp, Automatic), or why there is none
-        and Download yt-dlp (the player ships none)."""
+        """yt-dlp, which plays the videos: the local player's yt-dlp page (local_ytdlp.YtdlpPage, one definition for
+        both players), drawn by YtdlpCard; the copy chosen here is the one both players run (ytdlp.choice)."""
         card = QFrame()
         card.setObjectName('card')
         layout = QVBoxLayout(card)
@@ -402,152 +507,34 @@ class ExtensionSetup(QDialog):
         about.setObjectName('muted')
         about.setWordWrap(True)
         layout.addWidget(about)
-        self.ytdlp_status = QLabel()
-        self.ytdlp_status.setWordWrap(True)
-        self.ytdlp_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.ytdlp_status)
-        row = QHBoxLayout()
-        layout.addLayout(row)
-        self.download = QPushButton(DOWNLOAD_TITLE + '…')
-        self.download.setToolTip(DOWNLOAD_NOTE)
-        self.download.clicked.connect(self.download_ytdlp)
-        row.addWidget(self.download)
-        row.addStretch()
-        # yt-dlp's JavaScript runtime, which some sites need: Download Deno while none is found.
-        self.deno_status = QLabel()
-        self.deno_status.setWordWrap(True)
-        self.deno_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.deno_status)
-        deno_row = QHBoxLayout()
-        layout.addLayout(deno_row)
-        from .deno_runtime import DENO_VERSION
-        self.download_deno = QPushButton(DENO_TITLE + '…')
-        self.download_deno.setToolTip(DENO_NOTE.format(version=DENO_VERSION))
-        self.download_deno.clicked.connect(self.download_deno_runtime)
-        deno_row.addWidget(self.download_deno)
-        deno_row.addStretch()
+        self.ytdlp = SetupPage(self)
+        self.ytdlp_card = YtdlpCard(self.ytdlp._fill_ytdlp)
+        layout.addWidget(self.ytdlp_card)
+        # An action's outcome (the local player says it on the picture), and a change its store did not keep.
+        self.ytdlp_said = QLabel()
+        self.ytdlp_said.setTextFormat(Qt.TextFormat.PlainText)
+        self.ytdlp_said.setWordWrap(True)
+        layout.addWidget(self.ytdlp_said)
+        self.ytdlp_said.hide()
+        self.ytdlp_warning = MessageLabel('warning', icon_x=0, icon_size=18, margins=(26, 0, 0, 0))
+        self.ytdlp_warning.setObjectName('warning')
+        layout.addWidget(self.ytdlp_warning)    # parented before it can show (no stray window)
+        self.ytdlp_warning.hide()
+        self.ytdlp_check = SettingsCheck(lambda line: None, self._ytdlp_not_saved, self)
+        self._said_timer = QTimer(self)
+        self._said_timer.setSingleShot(True)
+        self._said_timer.timeout.connect(self.ytdlp_said.hide)
         outer.addWidget(card)
-        self.refresh_ytdlp()
-        self.refresh_deno()
 
-    def refresh_ytdlp(self, text=''):
-        copy = resolve('auto')
-        if copy.path:
-            origin = ORIGINS.get(copy.origin, copy.origin)
-            line = f'yt-dlp {copy.version} · {origin}' if copy.version else f'yt-dlp · {origin}'
-            status = f'{line}\n{copy.path}'
-        elif override_missing(copy):
-            # Off means off: no other yt-dlp, and no download in its place.
-            status = f'Videos cannot play in the desktop player: {copy.reason}'
-        else:
-            status = (f'yt-dlp is not installed: {copy.reason}. Videos cannot play in the desktop player '
-                      'until you download it or add your own.')
-        self.ytdlp_status.setText('\n'.join(part for part in (status, text) if part))
-        # Download yt-dlp: only while no copy is found, and only in the installed player.
-        offer = not copy.path and not override_missing(copy)
-        self.download.setVisible(offer)
-        self.download.setEnabled(installed() and offer and not getattr(self, 'downloading', False))
+    def _ytdlp_not_saved(self, text):
+        self.ytdlp_warning.setText(text)
+        self.ytdlp_warning.show()
 
-    def ask_download(self):
-        """Download yt-dlp's confirmation: True only when the user says yes (tests replace it)."""
-        answer = QMessageBox.question(self, DOWNLOAD_TITLE, DOWNLOAD_QUESTION,
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                      QMessageBox.StandardButton.No)
-        return answer == QMessageBox.StandardButton.Yes
-
-    def download_ytdlp(self):
-        copy = resolve('auto')
-        if not installed() or copy.path or override_missing(copy) or getattr(self, 'downloading', False):
-            return
-        if not self.ask_download():
-            return
-        from . import component_updates as updates
-        from .local_ytdlp import run_async
-
-        def work():
-            try:
-                result = updates.check_for_update(updates.cache_root(), force=True)
-            except OSError as error:      # another update running (Busy), or the update folder's own error
-                return {'status': f"Update deferred: {updates.reason(error, 'yt-dlp')}"}
-            if result and not str(result.get('status', '')).startswith('Update deferred'):
-                # Also when up to date: another process may have downloaded the copy.
-                updates.activate()
-            return result
-        self.downloading = True
-        self.refresh_ytdlp('Downloading…')
-        run_async(work, self._downloaded)
-
-    def _downloaded(self, result):
-        from . import component_updates as updates
-        self.downloading = False
-        if isinstance(result, Exception):
-            result = {'status': f'Update deferred: {updates.describe(result)}'}
-        status = str((result or {}).get('status', ''))
-        if resolve('auto').path:
-            text = 'Downloaded · the next video uses it'
-        else:
-            reason = status.removeprefix('Update deferred: ') or 'the download did not finish'
-            text = f'yt-dlp not downloaded: {reason}'
-        self.refresh_ytdlp(text)
-
-    def refresh_deno(self, text=''):
-        runtime = find_deno()
-        if runtime.path:
-            origin = DENO_ORIGINS.get(runtime.origin, runtime.origin)
-            line = f'Deno {runtime.version} · {origin}' if runtime.version else f'Deno · {origin}'
-            status = f'{line}\n{runtime.path}'
-        elif override_missing(runtime):
-            # Off means off: yt-dlp uses no JavaScript runtime, and none is downloaded in its place.
-            status = f'yt-dlp uses no JavaScript runtime: {runtime.reason}'
-        else:
-            status = (f'No JavaScript runtime for yt-dlp: {runtime.reason}. Videos of sites that need one '
-                      'cannot play in the desktop player until you download Deno or add your own.')
-        self.deno_status.setText('\n'.join(part for part in (status, text) if part))
-        # Download Deno: only while none is found, and only in the installed player.
-        offer = not runtime.path and not override_missing(runtime)
-        self.download_deno.setVisible(offer)
-        self.download_deno.setEnabled(installed() and offer and not getattr(self, 'downloading_deno', False))
-
-    def ask_deno(self):
-        """Download Deno's confirmation: True only when the user says yes (tests replace it)."""
-        from .deno_runtime import DENO_VERSION
-        answer = QMessageBox.question(self, DENO_TITLE, DENO_QUESTION.format(version=DENO_VERSION),
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                      QMessageBox.StandardButton.No)
-        return answer == QMessageBox.StandardButton.Yes
-
-    def download_deno_runtime(self):
-        runtime = find_deno()
-        if not installed() or runtime.path or override_missing(runtime) or getattr(self, 'downloading_deno',
-                                                                                   False):
-            return
-        if not self.ask_deno():
-            return
-        from . import deno_runtime
-        from .local_ytdlp import run_async
-
-        def work():
-            result = deno_runtime.download()
-            if 'deno' in result or result.get('status') == deno_runtime.UP_TO_DATE:
-                deno_runtime.activate()
-            return result
-        self.downloading_deno = True
-        self.refresh_deno('Downloading…')
-        run_async(work, self._deno_downloaded)
-
-    def _deno_downloaded(self, result):
-        from . import component_updates as updates
-        self.downloading_deno = False
-        if isinstance(result, Exception):
-            result = {'status': f'Deno not downloaded: {updates.describe(result)}'}
-        status = str((result or {}).get('status', ''))
-        if find_deno().path:
-            # named to the next video's yt-dlp when it is the one the player downloaded (ytdlp.names_runtime)
-            text = ('Downloaded · the next video uses it' if names_runtime(resolve('auto'))
-                    else 'Downloaded · used from the next start of the player')
-        else:
-            text = status or 'Deno not downloaded: the download did not finish'
-        self.refresh_deno(text)
+    def say(self, text, ms):
+        """The yt-dlp card's outcome line, for about ``ms`` milliseconds."""
+        self.ytdlp_said.setText(text)
+        self.ytdlp_said.show()
+        self._said_timer.start(ms)
 
     # Extra clipboard formats for each copy, {MIME name: bytes} (the package check keeps its copies out of
     # clipboard history: package_check.PRIVATE_CLIPBOARD).

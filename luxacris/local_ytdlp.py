@@ -15,6 +15,9 @@ so it runs the user's own copy or the one it downloaded when the user asked (Dow
 confirmation); that copy's download and updates, verified against yt-dlp's signed checksums, are
 luxacris.component_updates'. Network use is the user's alone: Check for updates, Update and Download
 contact GitHub when pressed, nothing else here does.
+
+The yt-dlp page is one definition for both players (YtdlpPage): this player's, and Browser setup's yt-dlp card
+(luxacris.extension_setup), which draws the same rows; the copy chosen on either is the one both players run.
 """
 from datetime import datetime
 from pathlib import Path
@@ -91,17 +94,15 @@ def feature_of(window):
     return next((f for f in getattr(window, 'features', ()) if isinstance(f, AddressesFeature)), None)
 
 
-def hook_path(window):
-    """The yt-dlp mpv's hook runs for ``window`` (a window without this feature: the player's own)."""
-    feature = feature_of(window)
-    return feature.copy().hook_path if feature is not None else ytdlp.resolve('auto').hook_path
+def hook_path():
+    """The yt-dlp mpv's hook runs: the copy both players run (ytdlp.chosen)."""
+    return ytdlp.chosen().hook_path
 
 
-def url_note(window):
+def url_note():
     """Open URL…'s note: pages go through yt-dlp, or cannot open without it (and where to get it),
     and the user's part (TERMS_NOTE)."""
-    feature = feature_of(window)
-    copy = feature.copy() if feature is not None else ytdlp.resolve('auto')
+    copy = ytdlp.chosen()
     if copy.path:
         text = 'Pages of sites yt-dlp supports open through yt-dlp, a separate program.'
     elif ytdlp.override_missing(copy):
@@ -152,19 +153,17 @@ def _date(stamp):
 ONE_QUALITY = 'A video file on the web has one quality: the change applies to the next address'
 
 
-class AddressesFeature(Feature):
-    PAGES = {'addresses': TITLE, 'address_quality': 'Quality', 'ytdlp': 'yt-dlp', 'ytdlp_signin': SIGNIN_TITLE}
-    PARENTS = {'addresses': 'video', 'address_quality': 'addresses', 'ytdlp': 'addresses',
-               'ytdlp_signin': 'addresses'}
+class YtdlpPage:
+    """The yt-dlp page, one definition for both players: the local player's Video ▸ Addresses ▸ yt-dlp
+    (AddressesFeature) and Browser setup's yt-dlp card (extension_setup), which draws the same rows. Which copy runs
+    is one choice both players share (ytdlp.choice); the copies, the version of each, Download, Check for updates,
+    Update, Use updates and Remove, Deno's, with their questions and outcomes. What its host provides: ``window``
+    (the questions' parent), where an outcome is said (``_say``) and logged (``_log``), the settings check that
+    says a change not kept (``_check``), the page drawn again (``_refresh``), and what a changed copy or Deno does
+    to its player (``copy_changed``, ``runtime_changed``)."""
+    SHARED_NOTE = ''        # under the copies: the other player that runs the same copy
 
-    def __init__(self, window):
-        super().__init__(window)
-        self.source, self.own, self.user_config, self.quality = 'auto', '', False, 'best'
-        self.extra_text, self.extra, self.extra_error = '', [], ''
-        self.signin, self.browser, self.sites = False, '', []
-        self.profile = ''           # Browser sign-in's profile folder ('': the one yt-dlp finds used last)
-        self.container = ''         # Firefox's container ('': all; 'none': the cookies outside every one)
-        self.refused = ''           # the last Extra arguments or Sites typed and refused (the page says why)
+    def __init__(self):
         self.versions = {}          # (path, mtime, size) -> (version, why) of a probed copy
         self.probing = set()
         self.check_text = ''        # Check for updates' outcome
@@ -173,15 +172,531 @@ class AddressesFeature(Feature):
         self.remove_text = ''       # Remove downloaded yt-dlp's outcome
         self.deno_remove_text = ''  # Remove downloaded Deno's outcome
         self.busy = ''              # 'check', 'update', 'deno', 'remove', 'deno-remove' while one runs
+
+    # -- the host's
+    def _say(self, text, ms):
+        """An outcome said to the viewer for about ``ms`` milliseconds."""
+        raise NotImplementedError
+
+    def _log(self, line):
+        """An outcome's line in the player's log (none where there is no log)."""
+
+    def _check(self):
+        """The settings check that says a change its store did not keep."""
+        raise NotImplementedError
+
+    def _refresh(self):
+        """Show what changed."""
+        raise NotImplementedError
+
+    def copy_changed(self):
+        """Another copy is chosen, installed or removed: what the player that shows the page does with it."""
+
+    def runtime_changed(self):
+        """Deno was installed or removed: what the player that shows the page does with it."""
+
+    def names_runtime(self):
+        """True when a page names a Deno found since mpv started to its yt-dlp (ytdlp.names_runtime)."""
+        return ytdlp.names_runtime(self.copy())
+
+    # -- the copy
+    @property
+    def source(self):
+        return ytdlp.choice()[0]
+
+    @property
+    def own(self):
+        return ytdlp.choice()[1]
+
+    def copy(self):
+        return ytdlp.chosen()
+
+    def version_of(self, copy):
+        """(version, why) of ``copy``: known, probed, or ('', '') while its probe runs (started here)."""
+        if not copy.path:
+            return '', copy.reason
+        if copy.version:
+            return copy.version, ''
+        try:
+            info = Path(copy.path).stat()
+            key = (copy.path, info.st_mtime_ns, info.st_size)
+        except OSError:
+            return '', 'it cannot be read'
+        if key not in self.versions and key not in self.probing:
+            self.probing.add(key)
+            run_async(lambda: probe_version(copy.path), lambda found, key=key: self._probed(key, found))
+        return self.versions.get(key, ('', ''))
+
+    def _probed(self, key, found):
+        self.probing.discard(key)
+        self.versions[key] = found if isinstance(found, tuple) else ('', 'it could not be started')
+        # Shown from the next event pass: the answer can come while a page is being built.
+        QTimer.singleShot(0, self.window, self._refresh)
+
+    def updatable(self, copy=None):
+        """'' when Update can run for the copy in use (the one the player downloaded), else why not."""
+        copy = copy or self.copy()
+        if not ytdlp.installed():
+            return 'only in the installed player'
+        if copy.origin == 'override':
+            return 'LUXACRIS_YT_DLP chooses the copy'
+        if copy.origin != 'downloaded':
+            return 'the player updates only the copy it downloaded'
+        return ''
+
+    def downloadable(self):
+        """'' when Download yt-dlp can run (no copy downloaded yet), else why not; None: the player has
+        downloaded one already (Update updates it)."""
+        if not ytdlp.installed():
+            return 'only in the installed player'
+        if self.copy().origin == 'override':
+            return 'LUXACRIS_YT_DLP chooses the copy'
+        return None if ytdlp.resolve('downloaded').path else ''
+
+    def status_line(self):
+        copy = self.copy()
+        if ytdlp.override_missing(copy):
+            return (f'Pages cannot open: {copy.reason} HLS and DASH streams and video files '
+                    'play.')
+        if not copy.path:
+            return (f'yt-dlp is not installed: {copy.reason}. Pages cannot open; HLS and DASH streams and '
+                    'video files on the web still play. Download yt-dlp below, or choose your own copy.')
+        version, why = self.version_of(copy)
+        origin = {**ytdlp.ORIGINS, 'override': 'chosen by LUXACRIS_YT_DLP'}.get(copy.origin, copy.origin)
+        text = f"yt-dlp {version or ('version unknown: ' + why if why else '…')} · {origin}"
+        if copy.updated:
+            text += f' on {_date(copy.updated)}'
+        if copy.origin in ('own', 'path', 'beside', 'override'):
+            text += f'\n{copy.path}'
+        if copy.origin == 'downloaded':
+            last = updates.status_text(updates.read_state(updates.cache_root()))
+            if last:
+                text += f'\n{last}'
+        return text
+
+    def _fill_ytdlp(self, menu):
+        menu.status_note = menu.note(self.status_line())
+        for key, name in SOURCES.items():
+            copy = ytdlp.resolve(key, self.own)
+            if key == 'auto':
+                # What Automatic finds, in its order: downloaded, next to the player, on PATH.
+                found = ytdlp.ORIGINS.get(copy.origin, copy.origin)
+                value = found[:1].upper() + found[1:] if copy.path else (
+                    'LUXACRIS_YT_DLP: not a file' if ytdlp.override_missing(copy) else 'None found')
+            else:
+                value = '' if copy.path else 'Not there'
+            # Your own copy with no file chosen (or the chosen one gone) asks for the file first (set_source).
+            menu.row(name, value, checked=self.source == key,
+                     callback=lambda _=False, key=key, name=name: (self.set_source(key, menu), menu.options('ytdlp', name)),
+                     opens='dialog' if key == 'own' and not copy.path else None)
+        own = Path(self.own).name if self.own else ''
+        menu.row('Choose file…', own, callback=lambda: (self.choose_own(), menu.options('ytdlp', 'Choose file')),
+                 opens='dialog')
+        menu.note(self.SHARED_NOTE, 'muted')
+        copy = self.copy()
+        download = self.downloadable()
+        if download is not None:
+            # No copy downloaded yet: the one way to get one, asked for and confirmed by the user.
+            menu.section('Download')
+            menu.row(DOWNLOAD_TITLE + '…', self.update_text, callback=lambda: self.download(), opens='download',
+                     reason=self._held({'update': 'Downloading…'}, download))
+            menu.note(ytdlp.DOWNLOAD_NOTE, 'muted')
+        self._fill_deno(menu)
+        menu.section('Updates')
+        menu.row('Check for updates', self.check_text, callback=lambda: self.check_updates(), opens='network',
+                 reason=self._held({'check': 'Checking…'}))
+        if download is None:
+            menu.row('Update', self.update_text, callback=lambda: self.update_now(), opens='download',
+                     reason=self._held({'update': 'Updating…'}, self.updatable(copy)))
+            # A change not saved: the player says it (settings_check), and the row shows the setting in use.
+            menu.toggle_row('Use updates', '', updates.enabled(),
+                            menu._stay('ytdlp', lambda: updates.set_enabled(not updates.enabled(),
+                                                                            self._check()),
+                                       'Use updates'))
+            menu.note('For the copy the player downloaded, one setting for both players. Each player checks '
+                      'weekly while it runs; Update here checks now.', 'muted')
+            menu.row(REMOVE_TITLE + '…', self.remove_text, callback=lambda: self.remove(), opens='dialog',
+                     reason=self._held({'remove': 'Removing…'}))
+        menu.note(UPDATES_NOTE, 'muted')
+
+    def _held(self, own, why=''):
+        """Why an action of this page cannot run now (a Reason, design 10 R6), or None: a job of the page running
+        (busy, JOBS; the job's own row says its own word, `own`: {job: word}), or `why`, why it cannot run at all."""
+        if self.busy:
+            job = JOBS[self.busy]
+            return Reason(job, own.get(self.busy, job.short))
+        return Reason(why) if why else None
+
+    def deno_downloadable(self, runtime=None):
+        """'' when Download Deno (or Update Deno) can run, else why not; None: a runtime is there and
+        nothing is to update (the user's own Deno on PATH is never changed)."""
+        runtime = runtime or ytdlp.deno()
+        if runtime.origin == 'override':
+            return None
+        if runtime.path and not (runtime.origin == 'downloaded' and deno_runtime.update_due()):
+            return None
+        if not ytdlp.installed():
+            return 'only in the installed player'
+        return ''
+
+    def _fill_deno(self, menu):
+        """yt-dlp's JavaScript runtime: what yt-dlp finds, and Download Deno while there is none (off
+        means off: without one the pages that need it fail and say why)."""
+        runtime = ytdlp.deno()
+        menu.section('JavaScript runtime')
+        if runtime.path:
+            origin = ytdlp.DENO_ORIGINS.get(runtime.origin, runtime.origin)
+            value = ' · '.join(part for part in (f'Deno {runtime.version}' if runtime.version else 'Deno', origin))
+        else:
+            value = 'LUXACRIS_DENO: not a file' if ytdlp.override_missing(runtime) else 'None found'
+        menu.row('Deno', value)
+        if ytdlp.override_missing(runtime):
+            # Off means off: no other Deno, and nothing to download in its place.
+            menu.note(f'yt-dlp uses no JavaScript runtime: {runtime.reason}', 'warning')
+        why = self.deno_downloadable(runtime)
+        if why is not None:
+            update = bool(runtime.path)
+            title = 'Update Deno' if update else ytdlp.DENO_TITLE + '…'
+            menu.row(title, self.deno_text, callback=lambda: self.download_deno(), opens='download',
+                     reason=self._held({'deno': 'Downloading…'}, why))
+            if update:
+                menu.note(f'This player uses Deno {deno_runtime.DENO_VERSION}: Update Deno replaces the copy it '
+                          'downloaded.', 'muted')
+            else:
+                menu.note(f'yt-dlp {DENO_FOUND_NONE}. ' + ytdlp.DENO_NOTE.format(version=deno_runtime.DENO_VERSION),
+                          'muted')
+        if runtime.origin == 'downloaded':
+            menu.row(REMOVE_DENO_TITLE + '…', self.deno_remove_text, callback=lambda: self.remove_deno(),
+                     opens='dialog', reason=self._held({'deno-remove': 'Removing…'}))
+
+    def ask_deno(self):
+        """Download Deno's confirmation: True only when the user says yes (tests replace it)."""
+        answer = QMessageBox.question(self.window, ytdlp.DENO_TITLE,
+                                      ytdlp.DENO_QUESTION.format(version=deno_runtime.DENO_VERSION),
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def download_deno(self):
+        """Download Deno (asked first) or Update Deno (the copy the player downloaded): the pinned
+        release, verified (luxacris.deno_runtime)."""
+        runtime = ytdlp.deno()
+        why = self.deno_downloadable(runtime)
+        if why or why is None or self.busy:
+            if why:
+                self._say(f'Deno not downloaded: {why}', 4000)
+            return
+        if not runtime.path and not self.ask_deno():
+            return
+        self.busy, self.deno_text, self.deno_remove_text = 'deno', '', ''     # an earlier removal's outcome too
+        self._refresh()
+        run_async(self._download_deno, self._deno_downloaded)
+
+    @staticmethod
+    def _download_deno():
+        result = deno_runtime.download()
+        if 'deno' in result or result.get('status') == deno_runtime.UP_TO_DATE:
+            deno_runtime.activate()
+        return result
+
+    def ask_remove_deno(self, version):
+        """Remove downloaded Deno's confirmation, naming the Deno pages use without it (ytdlp.deno without the
+        downloaded copy) or none. True only when the user says yes (No is the default)."""
+        found = ytdlp.deno(downloaded=False)
+        then = (f'Pages then use the Deno {ytdlp.DENO_ORIGINS.get(found.origin, found.origin)}.' if found.path
+                else f'Then {NO_DENO_LEFT}.')
+        answer = QMessageBox.question(self.window, REMOVE_DENO_TITLE,
+                                      REMOVE_DENO_QUESTION.format(version=version, then=then),
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def remove_deno(self):
+        """Remove downloaded Deno (with the downloaded copy in use): only after the user confirms
+        (luxacris.deno_runtime.remove). Pages then use the next Deno found, or none (off means off)."""
+        runtime = ytdlp.deno()
+        if self.busy or runtime.origin != 'downloaded':
+            return
+        if not self.ask_remove_deno(runtime.version):
+            return
+        self.busy, self.deno_remove_text = 'deno-remove', ''
+        self._refresh()
+        run_async(self._remove_deno, lambda why: self._deno_removed(why, runtime.version))
+
+    @staticmethod
+    def _remove_deno():
+        try:
+            return deno_runtime.remove(updates.cache_root())
+        except OSError as error:      # another update running (Busy), or the update folder's own error
+            return updates.reason(error, 'Deno')
+
+    def _deno_removed(self, why, version):
+        self.busy = ''
+        if isinstance(why, Exception):
+            why = updates.describe(why)
+        now = ytdlp.deno()
+        if why and now.origin == 'downloaded':      # nothing changed: this player keeps its copy
+            self.deno_remove_text = 'Not removed'
+            self._say(f'Deno {version} not removed: {why}', 6000)
+            self._log(f'Player: Deno {version} not removed: {why}')
+        else:                           # remove_deno() cleared deno_remove_text
+            self.deno_text = ''         # Download or Update Deno's outcome was the removed copy's
+            then = (f'the next page uses the Deno {ytdlp.DENO_ORIGINS.get(now.origin, now.origin)}' if now.path
+                    else NO_DENO_LEFT)
+            self._say(f'Deno {version} removed · {then}', 6000)
+            # An error after the copy was deleted (its record could not be saved) is the log's only.
+            self._log(f'Player: Deno {version} removed; {then}' + (f'; afterwards {why}' if why else ''))
+            self.runtime_changed()        # mpv's own options and the script's: the Deno found now
+        self._refresh()
+
+    def _deno_downloaded(self, result):
+        self.busy = ''
+        if isinstance(result, Exception):
+            result = {'status': f'Deno not downloaded: {updates.describe(result)}'}
+        status = str((result or {}).get('status', ''))
+        if 'deno' in result:
+            version = result['deno']['version']
+            self.deno_text = f'{version} installed'
+            used = 'the next page uses it' if self.names_runtime() else 'used from the next start of the player'
+            self._say(f'Deno {version} installed · {used}', 5000)
+            self._log(f'Player: Deno {version} downloaded; {used}')
+            self.runtime_changed()        # named to yt-dlp for the next page (ytdlp.runtime_options)
+        elif status == deno_runtime.UP_TO_DATE:
+            self.deno_text = 'Up to date'
+        else:
+            self.deno_text = 'Failed'
+            self._say(status, 6000)
+            self._log(f'Player: {status}')
+        self._refresh()
+
+    def set_source(self, key, menu=None):
+        if key not in SOURCES:
+            return
+        if key == 'own' and not ytdlp.resolve('own', self.own).path:
+            self.choose_own()           # nothing chosen yet (or it is gone): ask for the file first
+            if not ytdlp.resolve('own', self.own).path:
+                return                  # the dialog cancelled: the source stays as it was
+        ytdlp.choose(key, self.own, self._check())
+        self.check_text = self.update_text = ''
+        self.copy_changed()
+
+    def choose_own(self):
+        path = self.ask_file()
+        if not path:
+            return
+        ytdlp.choose(self.source, str(Path(path)), self._check())
+        if self.source == 'own':
+            self.copy_changed()
+
+    # -- questions (tests replace them)
+    def ask_download(self):
+        """Download yt-dlp's confirmation: True only when the user says yes."""
+        answer = QMessageBox.question(self.window, DOWNLOAD_TITLE, DOWNLOAD_QUESTION,
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def ask_remove(self, version):
+        """Remove downloaded yt-dlp's confirmation, naming what pages run without it: Automatic's next copy (in
+        its order) or none, none for Downloaded by the player, the chosen copy otherwise. True only when the user
+        says yes (No is the default)."""
+        if self.source in NEXT_COPY:
+            then = f'Pages keep using {NEXT_COPY[self.source]}, which you chose.'
+        else:
+            found = ytdlp.resolve('auto', downloaded=False) if self.source == 'auto' else ytdlp.Copy(self.source)
+            then = f'Pages then open with {copy_words(found.origin)}.' if found.path else f'Then {NO_COPY_LEFT}.'
+        answer = QMessageBox.question(self.window, REMOVE_TITLE, REMOVE_QUESTION.format(version=version, then=then),
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def ask_file(self):
+        start = str(Path(self.own).parent) if self.own else ''
+        path, _ = QFileDialog.getOpenFileName(self.window, 'Your own yt-dlp', start,
+                                              'yt-dlp (yt-dlp*.exe);;Programs (*.exe)')
+        return path or None
+
+    # -- updates (the user's own actions: the only network use here)
+    def check_updates(self):
+        if self.busy:
+            return
+        self.busy, self.check_text = 'check', ''
+        self._refresh()
+        run_async(updates.latest_release, self._checked)
+
+    def _checked(self, found):
+        self.busy = ''
+        if isinstance(found, Exception):
+            self.check_text = f'Could not check: {updates.describe(found)}'
+        else:
+            copy = self.copy()
+            version, _ = self.version_of(copy)
+            try:
+                # A nightly's fourth part (2026.08.19.232816) is the time of that day's build.
+                newer = not version or updates.version(found) > updates.version('.'.join(version.split('.')[:3]))
+            except ValueError:
+                newer = True
+            if not newer:
+                self.check_text = f'Up to date · {found}'
+            elif not copy.path:
+                self.check_text = f'{found} is out'
+            elif self.updatable(copy):
+                self.check_text = f'{found} is out · update your copy yourself'
+            else:
+                self.check_text = f'{found} is out · Update installs it'
+        self._refresh()
+
+    def update_now(self):
+        why = self.updatable()
+        if why:
+            self._say(f'yt-dlp not updated: {why}', 4000)
+            return
+        if self.busy:
+            return
+        self.busy, self.update_text = 'update', ''
+        self._refresh()
+        run_async(self._update, self._updated)
+
+    def download(self):
+        """Download yt-dlp: only after the user confirms; then the latest release, verified as an
+        update is. A chosen copy that is not Automatic's or the downloaded one becomes the downloaded
+        one: the user asked for it."""
+        why = self.downloadable()
+        if why or why is None or self.busy:
+            if why:
+                self._say(f'yt-dlp not downloaded: {why}', 4000)
+            return
+        if not self.ask_download():
+            return
+        self.busy, self.update_text = 'update', ''
+        self._refresh()
+        run_async(self._update, self._downloaded)
+
+    def remove(self):
+        """Remove downloaded yt-dlp: only after the user confirms. The copy choice stays (off means off):
+        Downloaded by the player then has no copy until one is downloaded again; Automatic finds the next."""
+        if self.busy or self.downloadable() is not None:
+            return
+        version = ytdlp.resolve('downloaded').version
+        if not self.ask_remove(version):
+            return
+        self.busy, self.remove_text = 'remove', ''
+        self._refresh()
+        run_async(self._remove, lambda why: self._removed(why, version))
+
+    @staticmethod
+    def _remove():
+        try:
+            return updates.remove(updates.cache_root())
+        except OSError as error:      # another update running (Busy), or the update folder's own: nothing deleted
+            return [], '', updates.reason(error, 'yt-dlp')
+
+    def _removed(self, report, version):
+        """The outcome as updates.remove reports it: what it deleted, the staged update it left, why."""
+        self.busy = ''
+        removed, left, why = ([], '', updates.describe(report)) if isinstance(report, Exception) else report
+        if why and not removed:         # nothing deleted: this player keeps its copy
+            self.remove_text = 'Not removed'
+            self._say(f'yt-dlp {version} not removed: {why}', 6000)
+            self._log(f'Player: yt-dlp {version} not removed: {why}')
+        else:                           # remove() cleared remove_text
+            if left:
+                self.remove_text = 'Not removed'
+            now = self.copy()
+            then = f'the next address uses {copy_words(now.origin)}' if now.path else NO_COPY_LEFT
+            done = f'yt-dlp {version} removed' + (f' · yt-dlp {left} not removed: {why}' if left else '')
+            self._say(f'{done} · {then}', 6000)
+            # An error after the copies were deleted (their record could not be saved) is the log's only.
+            self._log(f'Player: {done}; {then}' + (f'; afterwards {why}' if why and not left else ''))
+        self.copy_changed()               # also after a failure: a removal can delete the copy, then fail to save
+        self._refresh()
+
+    def _downloaded(self, result):
+        if (isinstance(result, dict) and ytdlp.resolve('downloaded').path
+                and self.source not in ('auto', 'downloaded')):
+            ytdlp.choose('downloaded', self.own, self._check())
+        self._updated(result)
+
+    @staticmethod
+    def _update():
+        try:
+            result = updates.check_for_update(updates.cache_root(), force=True)
+            if result and not str(result.get('status', '')).startswith('Update deferred'):
+                # Promote and start-check it here, off the GUI thread (it runs the new copy once); also
+                # when it was up to date: another process (Browser setup) may have downloaded it.
+                updates.activate()
+            return result
+        except OSError as error:      # another update running (Busy), or the update folder's own error
+            return {'status': f"Update deferred: {updates.reason(error, 'yt-dlp')}"}
+
+    def _updated(self, result):
+        self.busy = ''
+        before = self.copy()
+        if isinstance(result, Exception):
+            result = {'status': f'Update deferred: {updates.describe(result)}'}
+        result = result or {}
+        status = str(result.get('status', ''))
+        if 'pending' in result:
+            tag = result['pending']['version']
+            now = self.copy()
+            if now.path and now.version == tag:
+                self.update_text = f'{tag} installed'
+                self._say(f'yt-dlp {tag} installed · the next address uses it', 4000)
+                self.copy_changed()
+            else:
+                self.update_text = f'{tag} is ready for the next start'
+        elif status == updates.UP_TO_DATE:
+            self.update_text = 'Up to date'
+            self.copy_changed()
+        else:
+            reason = status.removeprefix('Update deferred: ') or 'the update did not finish'
+            # Off means off: the copy in use stays, and the player says so.
+            kept = f'yt-dlp {before.version} stays in use' if before.path and before.version else (
+                'yt-dlp stays in use' if before.path else 'yt-dlp is still not installed')
+            self.update_text = 'Failed'
+            self._say(f'yt-dlp not updated: {reason} · {kept}', 6000)
+            self._log(f'Player: yt-dlp not updated: {reason}; {kept}')
+        self._refresh()
+
+
+class AddressesFeature(Feature, YtdlpPage):
+    PAGES = {'addresses': TITLE, 'address_quality': 'Quality', 'ytdlp': 'yt-dlp', 'ytdlp_signin': SIGNIN_TITLE}
+    PARENTS = {'addresses': 'video', 'address_quality': 'addresses', 'ytdlp': 'addresses',
+               'ytdlp_signin': 'addresses'}
+    SHARED_NOTE = 'One setting for both players: the browser player uses this copy too.'
+
+    def __init__(self, window):
+        super().__init__(window)
+        YtdlpPage.__init__(self)
+        self.user_config, self.quality = False, 'best'
+        self.extra_text, self.extra, self.extra_error = '', [], ''
+        self.signin, self.browser, self.sites = False, '', []
+        self.profile = ''           # Browser sign-in's profile folder ('': the one yt-dlp finds used last)
+        self.container = ''         # Firefox's container ('': all; 'none': the cookies outside every one)
+        self.refused = ''           # the last Extra arguments or Sites typed and refused (the page says why)
         self.sent_path = None       # the path mpv's hook was last given
         self.used = None            # (address, Copy, browser, the Deno found then) of the address opening
         self.reopened = None        # (entry id, start) of the entry a Quality change opens again, until it loads
 
+    # -- the page's host (YtdlpPage)
+    def _say(self, text, ms):
+        self.window.show_text(text, ms)
+
+    def _log(self, line):
+        self.backend.note(line)
+
+    def _check(self):
+        return self.window.settings_check
+
+    def copy_changed(self):
+        self._send_path()
+
+    def runtime_changed(self):
+        self._send_options()
+
     # -- settings
     def restore(self, settings):
-        saved = str(settings.value('ytdlp/source', 'auto') or 'auto')
-        self.source = saved if saved in SOURCES else 'auto'
-        self.own = str(settings.value('ytdlp/own', '') or '')
+        ytdlp.adopt_choice(settings)        # the copy this player chose before both players shared one
         self.user_config = settings.value('ytdlp/user_config', False, type=bool)
         quality = str(settings.value('ytdlp/quality', 'best'))
         self.quality = quality if quality in QUALITIES else 'best'
@@ -293,10 +808,7 @@ class AddressesFeature(Feature):
         if self.backend.connected:
             self.backend.set('user-data/luxacris/ytdlp-resume', {'entry': entry, 'start': start})
 
-    # -- the copy
-    def copy(self):
-        return ytdlp.resolve(self.source, self.own)
-
+    # -- mpv's hook (the copy in use)
     def hook_path(self):
         path = self.copy().hook_path
         self.sent_path = path
@@ -310,48 +822,6 @@ class AddressesFeature(Feature):
             return
         self.sent_path = path
         self.backend.command('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={path}')
-
-    def version_of(self, copy):
-        """(version, why) of ``copy``: known, probed, or ('', '') while its probe runs (started here)."""
-        if not copy.path:
-            return '', copy.reason
-        if copy.version:
-            return copy.version, ''
-        try:
-            info = Path(copy.path).stat()
-            key = (copy.path, info.st_mtime_ns, info.st_size)
-        except OSError:
-            return '', 'it cannot be read'
-        if key not in self.versions and key not in self.probing:
-            self.probing.add(key)
-            run_async(lambda: probe_version(copy.path), lambda found, key=key: self._probed(key, found))
-        return self.versions.get(key, ('', ''))
-
-    def _probed(self, key, found):
-        self.probing.discard(key)
-        self.versions[key] = found if isinstance(found, tuple) else ('', 'it could not be started')
-        # Shown from the next event pass: the answer can come while a page is being built.
-        QTimer.singleShot(0, self.window, self._refresh)
-
-    def updatable(self, copy=None):
-        """'' when Update can run for the copy in use (the one the player downloaded), else why not."""
-        copy = copy or self.copy()
-        if not ytdlp.installed():
-            return 'only in the installed player'
-        if copy.origin == 'override':
-            return 'LUXACRIS_YT_DLP chooses the copy'
-        if copy.origin != 'downloaded':
-            return 'the player updates only the copy it downloaded'
-        return ''
-
-    def downloadable(self):
-        """'' when Download yt-dlp can run (no copy downloaded yet), else why not; None: the player has
-        downloaded one already (Update updates it)."""
-        if not ytdlp.installed():
-            return 'only in the installed player'
-        if self.copy().origin == 'override':
-            return 'LUXACRIS_YT_DLP chooses the copy'
-        return None if ytdlp.resolve('downloaded').path else ''
 
     # -- rows
     def copy_value(self, short=False):
@@ -393,27 +863,6 @@ class AddressesFeature(Feature):
         if self.extra_error:
             return 'Not used · refused'
         return self.extra_text or 'None'
-
-    def status_line(self):
-        copy = self.copy()
-        if ytdlp.override_missing(copy):
-            return (f'Pages cannot open: {copy.reason} HLS and DASH streams and video files '
-                    'play.')
-        if not copy.path:
-            return (f'yt-dlp is not installed: {copy.reason}. Pages cannot open; HLS and DASH streams and '
-                    'video files on the web still play. Download yt-dlp below, or choose your own copy.')
-        version, why = self.version_of(copy)
-        origin = {**ytdlp.ORIGINS, 'override': 'chosen by LUXACRIS_YT_DLP'}.get(copy.origin, copy.origin)
-        text = f"yt-dlp {version or ('version unknown: ' + why if why else '…')} · {origin}"
-        if copy.updated:
-            text += f' on {_date(copy.updated)}'
-        if copy.origin in ('own', 'path', 'beside', 'override'):
-            text += f'\n{copy.path}'
-        if copy.origin == 'downloaded':
-            last = updates.status_text(updates.read_state(updates.cache_root()))
-            if last:
-                text += f'\n{last}'
-        return text
 
     def main_rows(self):
         return [('video', (TITLE, self.copy_value(short=True), 'web', 'addresses'))]
@@ -465,200 +914,6 @@ class AddressesFeature(Feature):
         else:
             self._fill_signin(menu)
         return True
-
-    def _fill_ytdlp(self, menu):
-        menu.status_note = menu.note(self.status_line())
-        for key, name in SOURCES.items():
-            copy = ytdlp.resolve(key, self.own)
-            if key == 'auto':
-                # What Automatic finds, in its order: downloaded, next to the player, on PATH.
-                found = ytdlp.ORIGINS.get(copy.origin, copy.origin)
-                value = found[:1].upper() + found[1:] if copy.path else (
-                    'LUXACRIS_YT_DLP: not a file' if ytdlp.override_missing(copy) else 'None found')
-            else:
-                value = '' if copy.path else 'Not there'
-            # Your own copy with no file chosen (or the chosen one gone) asks for the file first (set_source).
-            menu.row(name, value, checked=self.source == key,
-                     callback=lambda _=False, key=key, name=name: (self.set_source(key, menu), menu.options('ytdlp', name)),
-                     opens='dialog' if key == 'own' and not copy.path else None)
-        own = Path(self.own).name if self.own else ''
-        menu.row('Choose file…', own, callback=lambda: (self.choose_own(), menu.options('ytdlp', 'Choose file')),
-                 opens='dialog')
-        copy = self.copy()
-        download = self.downloadable()
-        if download is not None:
-            # No copy downloaded yet: the one way to get one, asked for and confirmed by the user.
-            menu.section('Download')
-            menu.row(DOWNLOAD_TITLE + '…', self.update_text, callback=lambda: self.download(), opens='download',
-                     reason=self._held({'update': 'Downloading…'}, download))
-            menu.note(ytdlp.DOWNLOAD_NOTE, 'muted')
-        self._fill_deno(menu)
-        menu.section('Updates')
-        menu.row('Check for updates', self.check_text, callback=lambda: self.check_updates(), opens='network',
-                 reason=self._held({'check': 'Checking…'}))
-        if download is None:
-            menu.row('Update', self.update_text, callback=lambda: self.update_now(), opens='download',
-                     reason=self._held({'update': 'Updating…'}, self.updatable(copy)))
-            # A change not saved: the player says it (settings_check), and the row shows the setting in use.
-            menu.toggle_row('Use updates', '', updates.enabled(),
-                            menu._stay('ytdlp', lambda: updates.set_enabled(not updates.enabled(),
-                                                                            self.window.settings_check),
-                                       'Use updates'))
-            menu.note('For the copy the player downloaded, shared with the browser player. Each player checks '
-                      'weekly while it runs; Update here checks now.', 'muted')
-            menu.row(REMOVE_TITLE + '…', self.remove_text, callback=lambda: self.remove(), opens='dialog',
-                     reason=self._held({'remove': 'Removing…'}))
-        menu.note(UPDATES_NOTE, 'muted')
-
-    def _held(self, own, why=''):
-        """Why an action of this page cannot run now (a Reason, design 10 R6), or None: a job of the page running
-        (busy, JOBS; the job's own row says its own word, `own`: {job: word}), or `why`, why it cannot run at all."""
-        if self.busy:
-            job = JOBS[self.busy]
-            return Reason(job, own.get(self.busy, job.short))
-        return Reason(why) if why else None
-
-    def deno_downloadable(self, runtime=None):
-        """'' when Download Deno (or Update Deno) can run, else why not; None: a runtime is there and
-        nothing is to update (the user's own Deno on PATH is never changed)."""
-        runtime = runtime or ytdlp.deno()
-        if runtime.origin == 'override':
-            return None
-        if runtime.path and not (runtime.origin == 'downloaded' and deno_runtime.update_due()):
-            return None
-        if not ytdlp.installed():
-            return 'only in the installed player'
-        return ''
-
-    def _fill_deno(self, menu):
-        """yt-dlp's JavaScript runtime: what yt-dlp finds, and Download Deno while there is none (off
-        means off: without one the pages that need it fail and say why)."""
-        runtime = ytdlp.deno()
-        menu.section('JavaScript runtime')
-        if runtime.path:
-            origin = ytdlp.DENO_ORIGINS.get(runtime.origin, runtime.origin)
-            value = ' · '.join(part for part in (f'Deno {runtime.version}' if runtime.version else 'Deno', origin))
-        else:
-            value = 'LUXACRIS_DENO: not a file' if ytdlp.override_missing(runtime) else 'None found'
-        menu.row('Deno', value)
-        if ytdlp.override_missing(runtime):
-            # Off means off: no other Deno, and nothing to download in its place.
-            menu.note(f'yt-dlp uses no JavaScript runtime: {runtime.reason}', 'warning')
-        why = self.deno_downloadable(runtime)
-        if why is not None:
-            update = bool(runtime.path)
-            title = 'Update Deno' if update else ytdlp.DENO_TITLE + '…'
-            menu.row(title, self.deno_text, callback=lambda: self.download_deno(), opens='download',
-                     reason=self._held({'deno': 'Downloading…'}, why))
-            if update:
-                menu.note(f'This player uses Deno {deno_runtime.DENO_VERSION}: Update Deno replaces the copy it '
-                          'downloaded.', 'muted')
-            else:
-                menu.note(f'yt-dlp {DENO_FOUND_NONE}. ' + ytdlp.DENO_NOTE.format(version=deno_runtime.DENO_VERSION),
-                          'muted')
-        if runtime.origin == 'downloaded':
-            menu.row(REMOVE_DENO_TITLE + '…', self.deno_remove_text, callback=lambda: self.remove_deno(),
-                     opens='dialog', reason=self._held({'deno-remove': 'Removing…'}))
-
-    def ask_deno(self):
-        """Download Deno's confirmation: True only when the user says yes (tests replace it)."""
-        answer = QMessageBox.question(self.window, ytdlp.DENO_TITLE,
-                                      ytdlp.DENO_QUESTION.format(version=deno_runtime.DENO_VERSION),
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                      QMessageBox.StandardButton.No)
-        return answer == QMessageBox.StandardButton.Yes
-
-    def download_deno(self):
-        """Download Deno (asked first) or Update Deno (the copy the player downloaded): the pinned
-        release, verified (luxacris.deno_runtime)."""
-        runtime = ytdlp.deno()
-        why = self.deno_downloadable(runtime)
-        if why or why is None or self.busy:
-            if why:
-                self.window.show_text(f'Deno not downloaded: {why}', 4000)
-            return
-        if not runtime.path and not self.ask_deno():
-            return
-        self.busy, self.deno_text, self.deno_remove_text = 'deno', '', ''     # an earlier removal's outcome too
-        self._refresh()
-        run_async(self._download_deno, self._deno_downloaded)
-
-    @staticmethod
-    def _download_deno():
-        result = deno_runtime.download()
-        if 'deno' in result or result.get('status') == deno_runtime.UP_TO_DATE:
-            deno_runtime.activate()
-        return result
-
-    def ask_remove_deno(self, version):
-        """Remove downloaded Deno's confirmation, naming the Deno pages use without it (ytdlp.deno without the
-        downloaded copy) or none. True only when the user says yes (No is the default)."""
-        found = ytdlp.deno(downloaded=False)
-        then = (f'Pages then use the Deno {ytdlp.DENO_ORIGINS.get(found.origin, found.origin)}.' if found.path
-                else f'Then {NO_DENO_LEFT}.')
-        answer = QMessageBox.question(self.window, REMOVE_DENO_TITLE,
-                                      REMOVE_DENO_QUESTION.format(version=version, then=then),
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                      QMessageBox.StandardButton.No)
-        return answer == QMessageBox.StandardButton.Yes
-
-    def remove_deno(self):
-        """Remove downloaded Deno (with the downloaded copy in use): only after the user confirms
-        (luxacris.deno_runtime.remove). Pages then use the next Deno found, or none (off means off)."""
-        runtime = ytdlp.deno()
-        if self.busy or runtime.origin != 'downloaded':
-            return
-        if not self.ask_remove_deno(runtime.version):
-            return
-        self.busy, self.deno_remove_text = 'deno-remove', ''
-        self._refresh()
-        run_async(self._remove_deno, lambda why: self._deno_removed(why, runtime.version))
-
-    @staticmethod
-    def _remove_deno():
-        try:
-            return deno_runtime.remove(updates.cache_root())
-        except OSError as error:      # another update running (Busy), or the update folder's own error
-            return updates.reason(error, 'Deno')
-
-    def _deno_removed(self, why, version):
-        self.busy = ''
-        if isinstance(why, Exception):
-            why = updates.describe(why)
-        now = ytdlp.deno()
-        if why and now.origin == 'downloaded':      # nothing changed: this player keeps its copy
-            self.deno_remove_text = 'Not removed'
-            self.window.show_text(f'Deno {version} not removed: {why}', 6000)
-            self.backend.note(f'Player: Deno {version} not removed: {why}')
-        else:                           # remove_deno() cleared deno_remove_text
-            self.deno_text = ''         # Download or Update Deno's outcome was the removed copy's
-            then = (f'the next page uses the Deno {ytdlp.DENO_ORIGINS.get(now.origin, now.origin)}' if now.path
-                    else NO_DENO_LEFT)
-            self.window.show_text(f'Deno {version} removed · {then}', 6000)
-            # An error after the copy was deleted (its record could not be saved) is the log's only.
-            self.backend.note(f'Player: Deno {version} removed; {then}' + (f'; afterwards {why}' if why else ''))
-            self._send_options()        # mpv's own options and the script's: the Deno found now
-        self._refresh()
-
-    def _deno_downloaded(self, result):
-        self.busy = ''
-        if isinstance(result, Exception):
-            result = {'status': f'Deno not downloaded: {updates.describe(result)}'}
-        status = str((result or {}).get('status', ''))
-        if 'deno' in result:
-            version = result['deno']['version']
-            self.deno_text = f'{version} installed'
-            used = 'the next page uses it' if self.names_runtime() else 'used from the next start of the player'
-            self.window.show_text(f'Deno {version} installed · {used}', 5000)
-            self.backend.note(f'Player: Deno {version} downloaded; {used}')
-            self._send_options()        # named to yt-dlp for the next page (ytdlp.runtime_options)
-        elif status == deno_runtime.UP_TO_DATE:
-            self.deno_text = 'Up to date'
-        else:
-            self.deno_text = 'Failed'
-            self.window.show_text(status, 6000)
-            self.backend.note(f'Player: {status}')
-        self._refresh()
 
     def _fill_signin(self, menu):
         menu.note(SIGNIN_NOTE, 'warning')
@@ -804,27 +1059,6 @@ class AddressesFeature(Feature):
         self._save('user_config', self.user_config)
         self._send_options()
 
-    def set_source(self, key, menu=None):
-        if key not in SOURCES:
-            return
-        if key == 'own' and not ytdlp.resolve('own', self.own).path:
-            self.choose_own()           # nothing chosen yet (or it is gone): ask for the file first
-            if not ytdlp.resolve('own', self.own).path:
-                return                  # the dialog cancelled: the source stays as it was
-        self.source = key
-        self._save('source', key)
-        self.check_text = self.update_text = ''
-        self._send_path()
-
-    def choose_own(self):
-        path = self.ask_file()
-        if not path:
-            return
-        self.own = str(Path(path))
-        self._save('own', self.own)
-        if self.source == 'own':
-            self._send_path()
-
     def set_signin(self, on):
         self.signin = bool(on)
         self._save('signin', self.signin)
@@ -894,176 +1128,7 @@ class AddressesFeature(Feature):
         value, ok = QInputDialog.getText(self.window, title, label, QLineEdit.EchoMode.Normal, text)
         return value if ok else None
 
-    def ask_download(self):
-        """Download yt-dlp's confirmation: True only when the user says yes."""
-        answer = QMessageBox.question(self.window, DOWNLOAD_TITLE, DOWNLOAD_QUESTION,
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                      QMessageBox.StandardButton.No)
-        return answer == QMessageBox.StandardButton.Yes
-
-    def ask_remove(self, version):
-        """Remove downloaded yt-dlp's confirmation, naming what pages run without it: Automatic's next copy (in
-        its order) or none, none for Downloaded by the player, the chosen copy otherwise. True only when the user
-        says yes (No is the default)."""
-        if self.source in NEXT_COPY:
-            then = f'Pages keep using {NEXT_COPY[self.source]}, which you chose.'
-        else:
-            found = ytdlp.resolve('auto', downloaded=False) if self.source == 'auto' else ytdlp.Copy(self.source)
-            then = f'Pages then open with {copy_words(found.origin)}.' if found.path else f'Then {NO_COPY_LEFT}.'
-        answer = QMessageBox.question(self.window, REMOVE_TITLE, REMOVE_QUESTION.format(version=version, then=then),
-                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                      QMessageBox.StandardButton.No)
-        return answer == QMessageBox.StandardButton.Yes
-
-    def ask_file(self):
-        start = str(Path(self.own).parent) if self.own else ''
-        path, _ = QFileDialog.getOpenFileName(self.window, 'Your own yt-dlp', start,
-                                              'yt-dlp (yt-dlp*.exe);;Programs (*.exe)')
-        return path or None
-
-    # -- updates (the user's own actions: the only network use here)
-    def check_updates(self):
-        if self.busy:
-            return
-        self.busy, self.check_text = 'check', ''
-        self._refresh()
-        run_async(updates.latest_release, self._checked)
-
-    def _checked(self, found):
-        self.busy = ''
-        if isinstance(found, Exception):
-            self.check_text = f'Could not check: {updates.describe(found)}'
-        else:
-            copy = self.copy()
-            version, _ = self.version_of(copy)
-            try:
-                # A nightly's fourth part (2026.08.19.232816) is the time of that day's build.
-                newer = not version or updates.version(found) > updates.version('.'.join(version.split('.')[:3]))
-            except ValueError:
-                newer = True
-            if not newer:
-                self.check_text = f'Up to date · {found}'
-            elif not copy.path:
-                self.check_text = f'{found} is out'
-            elif self.updatable(copy):
-                self.check_text = f'{found} is out · update your copy yourself'
-            else:
-                self.check_text = f'{found} is out · Update installs it'
-        self._refresh()
-
-    def update_now(self):
-        why = self.updatable()
-        if why:
-            self.window.show_text(f'yt-dlp not updated: {why}', 4000)
-            return
-        if self.busy:
-            return
-        self.busy, self.update_text = 'update', ''
-        self._refresh()
-        run_async(self._update, self._updated)
-
-    def download(self):
-        """Download yt-dlp: only after the user confirms; then the latest release, verified as an
-        update is. A chosen copy that is not Automatic's or the downloaded one becomes the downloaded
-        one: the user asked for it."""
-        why = self.downloadable()
-        if why or why is None or self.busy:
-            if why:
-                self.window.show_text(f'yt-dlp not downloaded: {why}', 4000)
-            return
-        if not self.ask_download():
-            return
-        self.busy, self.update_text = 'update', ''
-        self._refresh()
-        run_async(self._update, self._downloaded)
-
-    def remove(self):
-        """Remove downloaded yt-dlp: only after the user confirms. The copy choice stays (off means off):
-        Downloaded by the player then has no copy until one is downloaded again; Automatic finds the next."""
-        if self.busy or self.downloadable() is not None:
-            return
-        version = ytdlp.resolve('downloaded').version
-        if not self.ask_remove(version):
-            return
-        self.busy, self.remove_text = 'remove', ''
-        self._refresh()
-        run_async(self._remove, lambda why: self._removed(why, version))
-
-    @staticmethod
-    def _remove():
-        try:
-            return updates.remove(updates.cache_root())
-        except OSError as error:      # another update running (Busy), or the update folder's own: nothing deleted
-            return [], '', updates.reason(error, 'yt-dlp')
-
-    def _removed(self, report, version):
-        """The outcome as updates.remove reports it: what it deleted, the staged update it left, why."""
-        self.busy = ''
-        removed, left, why = ([], '', updates.describe(report)) if isinstance(report, Exception) else report
-        if why and not removed:         # nothing deleted: this player keeps its copy
-            self.remove_text = 'Not removed'
-            self.window.show_text(f'yt-dlp {version} not removed: {why}', 6000)
-            self.backend.note(f'Player: yt-dlp {version} not removed: {why}')
-        else:                           # remove() cleared remove_text
-            if left:
-                self.remove_text = 'Not removed'
-            now = self.copy()
-            then = f'the next address uses {copy_words(now.origin)}' if now.path else NO_COPY_LEFT
-            done = f'yt-dlp {version} removed' + (f' · yt-dlp {left} not removed: {why}' if left else '')
-            self.window.show_text(f'{done} · {then}', 6000)
-            # An error after the copies were deleted (their record could not be saved) is the log's only.
-            self.backend.note(f'Player: {done}; {then}' + (f'; afterwards {why}' if why and not left else ''))
-        self._send_path()               # also after a failure: a removal can delete the copy, then fail to save
-        self._refresh()
-
-    def _downloaded(self, result):
-        if (isinstance(result, dict) and ytdlp.resolve('downloaded').path
-                and self.source not in ('auto', 'downloaded')):
-            self.source = 'downloaded'
-            self._save('source', 'downloaded')
-        self._updated(result)
-
-    @staticmethod
-    def _update():
-        try:
-            result = updates.check_for_update(updates.cache_root(), force=True)
-            if result and not str(result.get('status', '')).startswith('Update deferred'):
-                # Promote and start-check it here, off the GUI thread (it runs the new copy once); also
-                # when it was up to date: another process (Browser setup) may have downloaded it.
-                updates.activate()
-            return result
-        except OSError as error:      # another update running (Busy), or the update folder's own error
-            return {'status': f"Update deferred: {updates.reason(error, 'yt-dlp')}"}
-
-    def _updated(self, result):
-        self.busy = ''
-        before = self.copy()
-        if isinstance(result, Exception):
-            result = {'status': f'Update deferred: {updates.describe(result)}'}
-        result = result or {}
-        status = str(result.get('status', ''))
-        if 'pending' in result:
-            tag = result['pending']['version']
-            now = self.copy()
-            if now.path and now.version == tag:
-                self.update_text = f'{tag} installed'
-                self.window.show_text(f'yt-dlp {tag} installed · the next address uses it', 4000)
-                self._send_path()
-            else:
-                self.update_text = f'{tag} is ready for the next start'
-        elif status == updates.UP_TO_DATE:
-            self.update_text = 'Up to date'
-            self._send_path()
-        else:
-            reason = status.removeprefix('Update deferred: ') or 'the update did not finish'
-            # Off means off: the copy in use stays, and the player says so.
-            kept = f'yt-dlp {before.version} stays in use' if before.path and before.version else (
-                'yt-dlp stays in use' if before.path else 'yt-dlp is still not installed')
-            self.update_text = 'Failed'
-            self.window.show_text(f'yt-dlp not updated: {reason} · {kept}', 6000)
-            self.backend.note(f'Player: yt-dlp not updated: {reason}; {kept}')
-        self._refresh()
-
+    # -- the page drawn again
     def _refresh(self):
         """Show what changed: the open page of these, else the Video page's row (live values)."""
         menu = getattr(self.window, 'settings_menu', None)

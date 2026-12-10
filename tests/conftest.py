@@ -715,8 +715,9 @@ YTDLP_REACHED = []     # what a test reached of yt-dlp's outside world: ('networ
 
 @pytest.fixture(autouse=True)
 def keep_ytdlp_contained(request, monkeypatch, private_folder):
-    """yt-dlp's updates and the local player's Addresses pages never reach the network, the user's
-    update folder (%LOCALAPPDATA%\\LuxAcris\\Updates) or a real dialog, and never run a yt-dlp to ask its
+    """yt-dlp's updates, the local player's Addresses pages and Browser setup's yt-dlp card never reach the
+    network, the user's update folder (%LOCALAPPDATA%\\LuxAcris\\Updates), the copy both players run in the
+    user's registry (ytdlp.choice_store: a file of the test's) or a real dialog, and never run a yt-dlp to ask its
     version: a test that needs one of them patches it (fetch, probe_version, ask_text, ask_file).
     Browser sign-in finds no browser's profile folders (ytdlp.BROWSER_ROOTS: none; a test gives its own).
     Work the pages run on a thread runs at once here (local_ytdlp.run_async)."""
@@ -725,6 +726,7 @@ def keep_ytdlp_contained(request, monkeypatch, private_folder):
     if not QT:
         yield
         return
+    from PySide6.QtCore import QSettings
     from luxacris import component_updates
     try:
         from luxacris import local_ytdlp
@@ -733,6 +735,8 @@ def keep_ytdlp_contained(request, monkeypatch, private_folder):
     YTDLP_REACHED.clear()
     folder = private_folder('ytdlp-updates')
     monkeypatch.setattr(component_updates, 'cache_root', lambda: folder)
+    choice = str(private_folder('ytdlp-choice') / 'maintenance.ini')
+    monkeypatch.setattr(ytdlp, 'choice_store', lambda: QSettings(choice, QSettings.Format.IniFormat))
     if request.module.__name__ not in ('test_component_updates', 'test_mpv_updates'):     # their tests of fetch
         def no_network(url, *args, **kwargs):
             YTDLP_REACHED.append(('network', url))
@@ -743,22 +747,12 @@ def keep_ytdlp_contained(request, monkeypatch, private_folder):
         monkeypatch.setattr(local_ytdlp, 'probe_version', lambda path: ('2026.08.19', ''))
         monkeypatch.setattr(local_ytdlp.AddressesFeature, 'ask_text',
                             lambda self, title, label, text: YTDLP_REACHED.append(('dialog', title)))
-        monkeypatch.setattr(local_ytdlp.AddressesFeature, 'ask_file',
-                            lambda self: YTDLP_REACHED.append(('dialog', 'Your own yt-dlp')))
-        # Download yt-dlp's confirmation, in both players (declined: nothing is fetched).
-        monkeypatch.setattr(local_ytdlp.AddressesFeature, 'ask_download',
+        # The yt-dlp page's questions, in both players (declined: nothing is fetched or removed).
+        page = local_ytdlp.YtdlpPage
+        monkeypatch.setattr(page, 'ask_file', lambda self: YTDLP_REACHED.append(('dialog', 'Your own yt-dlp')))
+        monkeypatch.setattr(page, 'ask_download',
                             lambda self: YTDLP_REACHED.append(('dialog', 'Download yt-dlp')) or False)
-        monkeypatch.setattr(local_ytdlp.AddressesFeature, 'ask_deno',
-                            lambda self: YTDLP_REACHED.append(('dialog', 'Download Deno')) or False)
-    try:
-        from luxacris import extension_setup
-    except ImportError:
-        extension_setup = None
-    if extension_setup is not None:
-        monkeypatch.setattr(extension_setup.ExtensionSetup, 'ask_download',
-                            lambda self: YTDLP_REACHED.append(('dialog', 'Download yt-dlp')) or False)
-        monkeypatch.setattr(extension_setup.ExtensionSetup, 'ask_deno',
-                            lambda self: YTDLP_REACHED.append(('dialog', 'Download Deno')) or False)
+        monkeypatch.setattr(page, 'ask_deno', lambda self: YTDLP_REACHED.append(('dialog', 'Download Deno')) or False)
     try:
         from luxacris import deno_runtime
     except ImportError:

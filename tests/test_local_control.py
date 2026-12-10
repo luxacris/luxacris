@@ -13,7 +13,7 @@ import pytest
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog
 
-from luxacris import local_control, local_instance, local_pipes
+from luxacris import local_control, local_instance, local_pipes, ytdlp
 from luxacris.local_control import Control
 from luxacris.local_instance import CONTROL_OFF, LocalInstance
 from luxacris.local_pipes import PipeRefused
@@ -151,14 +151,14 @@ def test_your_own_copy_asks_for_its_file_until_one_is_there(playing, tmp_path, m
     copies = feature(window, 'choose_own')
     asked = []
     monkeypatch.setattr(copies, 'ask_file', lambda: asked.append('file dialog') or '')
-    copies.own = ''                                         # none chosen: picking it asks for the file
+    ytdlp.choose(copies.source, '')                         # none chosen: picking it asks for the file
     refused_unclicked(control, 'ytdlp', 'Your own copy', 'opens a dialog')
-    copies.own = str(tmp_path / 'gone' / 'yt-dlp.exe')      # the chosen one is gone: the same
+    ytdlp.choose(copies.source, str(tmp_path / 'gone' / 'yt-dlp.exe'))     # the chosen one is gone: the same
     refused_unclicked(control, 'ytdlp', 'Your own copy', 'opens a dialog')
     assert asked == [] and copies.source != 'own'
     own = tmp_path / 'yt-dlp.exe'
     own.write_bytes(b'MZ')
-    copies.own = str(own)                                   # a copy that is there: a plain choice
+    ytdlp.choose(copies.source, str(own))                   # a copy that is there: a plain choice
     assert 'opens' not in row(control.handle({'cmd': 'menu', 'page': 'ytdlp'}), 'Your own copy')
     answer = control.handle({'cmd': 'set', 'page': 'ytdlp', 'row': 'Your own copy'})
     assert answer['ok'] and answer['row']['marked'], answer
