@@ -124,11 +124,17 @@ def caption_track(tracks, choice, exact=False, own=None):
                                     _code(t) != code.lower()))['id'] if same else None
 
 
+# A script as YouTube and Windows name it where Qt's name differs ('Traditional Han').
+SCRIPT_NAMES = {'Hant': 'Traditional', 'Hans': 'Simplified'}
+
+
 def not_offered(tracks, code):
     """Captions in `code` that `tracks` do not offer, named as the local player names a language ('Chinese'), with
-    the script where the video has that language in another one ('Chinese (Traditional Han)')."""
+    the script where the video has that language in another one ('Chinese (Traditional)')."""
     name = language_name(code)
     wanted, script = language_and_script(code)
     other = any(lang == wanted and written != script for lang, written in
                 (language_and_script(t['lang']) for t in tracks if t.get('type') == 'sub' and t.get('lang')))
-    return f'{name} ({QLocale.scriptToString(QLocale.codeToScript(script))})' if other and script else name
+    if not (other and script):
+        return name
+    return f'{name} ({SCRIPT_NAMES.get(script) or QLocale.scriptToString(QLocale.codeToScript(script))})'

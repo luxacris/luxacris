@@ -140,7 +140,7 @@ language end with their playback: the switch turned off, the window's own open, 
 window's browser or the extension's connection to it gone. Where the video has no track for it, the subtitles stay
 off: the OSD says `German subtitles are not offered for this video here.` and the mode's row
 `Auto · German not offered here`, the script named where the video has the language in another one
-(`Chinese (Traditional Han) not offered here`); YouTube's translations of its automatic captions are offered,
+(`Chinese (Traditional) not offered here`); YouTube's translations of its automatic captions are offered,
 translations of a video's own tracks are not. The mode's row says what started the open video: `Auto · as on
 YouTube` (the switch's video alone), `Auto · kept your choice`, `Auto · English`, `Always · next video`; under Off
 only `Off · as on YouTube`, else `Off` (the mode's own off, a pick). C, and the page's captions button (sent to the

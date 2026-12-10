@@ -802,7 +802,9 @@ def test_a_region_reads_as_its_script_and_a_videos_own_track_comes_first():
     assert (caption_track(ted, ('zh-Hant', False), own=own), caption_track(ted, ('zh-Hans', False), own=own)) == (3, 4)
     assert caption_track(ted, ('zh-Hant', False)) == 2                 # (own tracks not read: the same code)
     assert caption_track(subs('sr-Latn', 'sr'), ('sr-RS', False)) == 2
-    assert not_offered(subs('zh-Hans'), 'zh-TW') == 'Chinese (Traditional Han)'
+    assert not_offered(subs('zh-Hans'), 'zh-TW') == 'Chinese (Traditional)'
+    assert not_offered(subs('zh-Hant'), 'zh-CN') == 'Chinese (Simplified)'
+    assert not_offered(subs('sr-Latn'), 'sr') == 'Serbian (Cyrillic)'
     assert not_offered(subs('en'), 'zh-TW') == 'Chinese' and not_offered(subs('en'), 'en-GB') == 'English'
 
 
