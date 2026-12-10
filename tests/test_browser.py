@@ -393,18 +393,23 @@ def test_the_hand_over_connections_end_ends_a_private_windows_sign_in(bridge, mo
     assert opens[loads:] == ([{"resume": True, "status": "Reloading without your sign-in…"}] if private else [])
 
 
+@pytest.mark.parametrize("end", ["the browser's exit", "the hand-over connection's end"])
 def test_a_private_sign_in_ending_while_its_open_waits_for_the_renderer_leaves_the_open_as_asked(
-        bridge, monkeypatch, tmp_path):
-    """The browser closed while the renderer starts: the queued hand-over opens without the sign-in, where and as
-    the page asked, never as the window's own open."""
+        bridge, monkeypatch, tmp_path, end):
+    """The browser closed, or the extension's connection ended, while the renderer starts: the queued hand-over
+    opens without the sign-in, where and as the page asked, never as the window's own open."""
     from test_signin import ACCOUNT
     opens = signed(bridge, monkeypatch, tmp_path)
     bridge.handle({"action": "open", "url": bridge.window.source, "history": "off", "cookies": ACCOUNT,
                    "signer": S, "position": 754, "paused": True})
     assert bridge.pending_open and bridge.window.signin_file is not None     # the renderer is not there yet
     monkeypatch.setattr(bridge.window, "isVisible", lambda: True)
-    bridge.browser_pid = 4242
-    bridge.browser_exited(4242)
+    if end == "the browser's exit":
+        bridge.browser_pid = 4242
+        bridge.browser_exited(4242)
+    else:
+        bridge.host_pid = 4242
+        bridge.host_exited(4242)
     assert bridge.window.signin_file is None and opens == [] and bridge.window.initial_source == ""
     assert (bridge.pending_open["position"], bridge.pending_open["paused"]) == (754, True)
 
@@ -932,13 +937,13 @@ def test_a_starting_players_confirmation_asks_in_the_opens_form(monkeypatch):
 
 @pytest.mark.parametrize('shown,taken', [('b' * 32, False), ('a' * 32, True)])
 def test_a_starting_players_confirmation_takes_only_the_opens_own_hand_over(monkeypatch, shown, taken):
-    """An open that names its hand-over is confirmed by that hand-over alone, never by another browser's of the
-    same video."""
+    """An open that may have reached the player is confirmed by its own hand-over alone, never by another browser's
+    of the same video, and never sent again: without its own, the host answers Busy (the page's late answer decides)."""
     from luxacris import browser_bridge, native_host
     sent = []
 
     def request(message, timeout=2000):
-        sent.append(message)
+        sent.append(message['action'])
         if len(sent) == 1:
             raise ConnectionError           # no player yet: the host starts one
         if message['action'] == 'open':
@@ -951,8 +956,8 @@ def test_a_starting_players_confirmation_takes_only_the_opens_own_hand_over(monk
     monkeypatch.setattr(native_host, 'start_player', lambda *_: None)
     monkeypatch.setattr(native_host.time, 'sleep', lambda _: None)
     reply = native_host.dispatch({'action': 'open', 'url': 'https://youtu.be/aqz-KE-bpKQ', 'playId': 'a' * 32})
-    assert (reply.get('playId') == 'a' * 32) is taken
-    assert taken or reply['error'].startswith('Could not start the desktop player')
+    assert reply == ({'ok': True, 'video': 'aqz-KE-bpKQ', 'playId': 'a' * 32} if taken else native_host.BUSY)
+    assert sent.count('open') == 2 and sent[:2] == ['open', 'open'] and set(sent[2:]) == {'status'}
 
 
 def test_show_log_from_the_page_opens_the_playback_log_whatever_plays(bridge, monkeypatch):

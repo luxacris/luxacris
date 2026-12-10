@@ -76,19 +76,21 @@ Both sign-ins are off by default.
   in the player's own window (and a playlist's videos opened there) uses it too.
   The player stops using the file and tries to delete it when you turn the sign-in off (the switch, or
   **Browser sign-in** in the extension's toolbar menu), when the next video handed to it brings the sign-in
-  of the browser that hands it over, or none, and when it closes. A video that used the sign-in and is still playing
-  reloads without it. Closing the tab does not end the sign-in of an ordinary window, nor does closing the
-  browser while the player's own window plays on. If the player is too busy to answer, the extension asks it
-  again until it does, while the browser runs and when it next starts; closing the player ends the sign-in too. Turning the sign-in off in one browser, browser
-  profile or kind of window ends only the sign-in that one gave. Removing or turning off the extension does
-  not end an ordinary window's sign-in: turn the sign-in off first, or close the player. If yt-dlp still holds the file or
-  writes it back, the player tries again when the video loads and at close. At its next start the player
-  tries to remove files left by a crash.
+  of the browser that hands it over, or none, and when it closes. A video that used the sign-in and is
+  still playing reloads without it. Closing the tab does not end the sign-in of an ordinary window, nor
+  does closing the browser while the player's own window plays on. If the player does not answer, the
+  extension asks it again until it does, while the browser runs and when it next starts; closing the player
+  ends the sign-in too. With a desktop player of the same version as the extension, turning the sign-in off
+  in one browser, browser profile or kind of window ends only the sign-in that one gave; an earlier player
+  ends whichever sign-in it holds. Removing or turning off the extension does not end an ordinary window's
+  sign-in: turn the sign-in off first, or close the player. If yt-dlp still holds the file or writes it
+  back, the player tries again when the video loads and at close. At its next start the player tries to
+  remove files left by a crash.
   In Edge InPrivate and Chrome incognito windows, turning sign-in on uses the same temporary-file
   mechanism. That sign-in also ends when its tab closes or leaves YouTube, when the switch takes the video
   back, when you open something in the player's own window, when the extension is updated, turned off or
-  removed, and when the browser closes. Sign-in stays off
-  in private Firefox windows so their cookies never go to the player. Cookies are never logged.
+  removed, and when the browser closes. Sign-in stays off in private Firefox windows so their cookies
+  never go to the player. Cookies are never logged.
 
 ## The browser extension
 

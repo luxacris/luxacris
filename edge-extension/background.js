@@ -136,52 +136,51 @@ async function signerOf(key) {
   return signinIds[key];
 }
 // The kinds of window (signInKey) whose sign-in the player has not confirmed it stopped using, kept in storage.local
-// (the kinds alone) and asked until it answers. An alarm asks again while any is owed: it wakes a stopped worker; the
-// browser allows one every 30 s at the most. `extra`: the choice that goes with it, in the same write.
+// (the kinds alone) and asked until it answers. `extra`: the choice that goes with it, in the same write.
 const ASK_AGAIN='signinOwed';
-const askAgain=owed=>owed.length ? chrome.alarms.create(ASK_AGAIN,{periodInMinutes:0.5}) : chrome.alarms.clear(ASK_AGAIN);
-async function keepOwed(owed,extra={}) {
-  await chrome.storage.local.set({...extra,signinOwed:owed});
-  await askAgain(owed);
-}
 async function owe(keys,extra={}) {
   const {signinOwed=[]}=await chrome.storage.local.get('signinOwed');
-  await keepOwed([...new Set([...signinOwed,...keys])],extra);
+  await chrome.storage.local.set({...extra,signinOwed:[...new Set([...signinOwed,...keys])]});
 }
 // What the player confirmed ends what was owed for `keys`: an Off of that kind, or an open or a sign-in it took
 // (either replaced its file, whosever it was). `extra`: the confirmed choice, in the same write.
 async function confirmed(keys,extra={}) {
   const {signinOwed=[]}=await chrome.storage.local.get('signinOwed');
-  await keepOwed(signinOwed.filter(k=>!keys.includes(k)),extra);
+  await chrome.storage.local.set({...extra,signinOwed:signinOwed.filter(k=>!keys.includes(k))});
 }
-// An Off's answer that ends it: anything but Busy (the player is there: asked again) or the sign-in still in use. A
-// player of this version confirms it; any other answer (closed, no host, a player from before refusing an Off it
-// cannot read) comes where no player of this version can answer it.
-const offEnded=reply=>!reply.busy && !(reply.ok && reply.signedIn);
+// An Off's answer. One the player's host gave (each carries its request's requestId) ends what was owed for its kind:
+// a player of this version confirms it, any other answer (closed, a player from before refusing an Off it cannot
+// read) comes where none of this version can take it. Busy excepted: the player is there, and an alarm asks again (it
+// wakes a stopped worker; the browser allows one every 30 s at the most). One the worker made itself (the connection
+// lost, no answer in 15 s, no host installed) keeps it, asked again at the worker's next start, the next status and a
+// session's end, with no alarm: a missing host costs nothing. True where the player is busy.
+async function answered(key,reply) {
+  if(!('requestId' in reply)) return false;
+  if(reply.busy) {await chrome.alarms.create(ASK_AGAIN,{periodInMinutes:0.5});return true;}
+  await confirmed([key]);
+  return false;
+}
 // An Off of this browser's sign-in of kind `key`. A player from before reads only an Off that names a video, which
 // only the Offs sent to it before carry: the switch's, and the access taken back while a tab plays.
 const offRequest=async(key,video)=>({action:'signin',value:null,signer:await signerOf(key),...(video ? {video} : {})});
-// Each Off owed asked of the player (at the worker's start, the alarm, the access taken back, a status that finds
-// this browser's sign-in in use without its consent, a private window's hand-over ended); the alarm kept while any
-// is owed (the browser's start may have dropped it).
+// Each Off owed asked of the player (at the worker's start, the alarm, a status, a session's end, the access taken
+// back while the sign-in is on); the alarm kept only while the player answers Busy.
 async function settle(video=null) {
   const {signinOwed=[]}=await chrome.storage.local.get('signinOwed');
-  await askAgain(signinOwed);
-  if(!signinOwed.length) return;
-  for(const key of signinOwed) if(offEnded(await native(await offRequest(key,video)))) await confirmed([key]);
+  let busy=false;
+  for(const key of signinOwed) busy=await answered(key,await native(await offRequest(key,video))) || busy;
+  if(!busy) await chrome.alarms.clear(ASK_AGAIN);
   // A connection made only to ask closes again.
-  if((await chrome.storage.session.get('ownerTab')).ownerTab==null) closeNative();
+  if(signinOwed.length && (await chrome.storage.session.get('ownerTab')).ownerTab==null) closeNative();
 }
 // The tab's hand-over session ends here: its tab closed or left YouTube, the switch turned off, the player took it
 // back or closed. A private window's sign-in, while on, ends with it (turned off, it was asked to end then); an
-// ordinary window's lasts until it is turned off or the player closes.
+// ordinary window's lasts until it is turned off or the player closes. What is owed is asked as the session ends.
 async function sessionEnded() {
   const {ownerKey=null}=await chrome.storage.session.get('ownerKey');
   await chrome.storage.session.remove(['ownerTab','ownerVideo','playId','ownerKey']);
-  if(ownerKey==='signInIncognito' && (await chrome.storage.local.get(ownerKey))[ownerKey]) {
-    await owe([ownerKey]);
-    await settle();
-  }
+  if(ownerKey==='signInIncognito' && (await chrome.storage.local.get(ownerKey))[ownerKey]) await owe([ownerKey]);
+  await settle();
   closeNative();
 }
 
@@ -216,7 +215,8 @@ function native(message) {
           for (const [id,entry] of pending) {
             if(entry.connection!==connection) continue;
             clearTimeout(entry.timer);
-            entry.resolve({ok: false, error: detail + " If it keeps happening, run the Lux Acris installer again and choose this browser's connection (or, from a source checkout, run install-browser.ps1)."});
+            // A reply the worker makes itself, here and below, carries no requestId: each of the host's does.
+        entry.resolve({ok: false, error: detail + " If it keeps happening, run the Lux Acris installer again and choose this browser's connection (or, from a source checkout, run install-browser.ps1)."});
             pending.delete(id);
           }
         });
@@ -428,9 +428,11 @@ async function handle(message, sender) {
     if(off?.value!==inPageOff?.value)
       await (off ? chrome.storage.session.set({inPageOff:off}) : chrome.storage.session.remove('inPageOff'));
     const wanted=key && !!(await chrome.storage.local.get(key))[key];
-    // This browser's sign-in in use without its consent (an On whose answer was lost): it ends, as at an Off. Only a
-    // player that keeps whose sign-in it holds (signers) says that it is this browser's.
-    if(key && state.signers && state.signedIn && !(wanted && await cookiesAllowed())) {await owe([key]);await settle();}
+    // This browser's sign-in in use without its consent (an On whose answer was lost) is owed an Off, as at the
+    // switch's Off: only a player that keeps whose sign-in it holds (signers) says that it is this browser's. What is
+    // owed is asked.
+    if(key && state.signers && state.signedIn && !(wanted && await cookiesAllowed())) await owe([key]);
+    if((await chrome.storage.local.get('signinOwed')).signinOwed?.length) await settle();
     return {...await signinView(mediaView(state,sender.tab),wanted,sender.tab),inPageOff:off};
   }
   if (message.type === "signin") {
@@ -438,7 +440,9 @@ async function handle(message, sender) {
     const key=signInKey(sender.tab);
     if (!key) return {ok:false, signedIn:false, error:privateSignInIssue.tip, signinIssue:privateSignInIssue};
     if(message.value===true) {
-      // On is kept only once the player accepted it, for this tab's own hand-over.
+      // On is kept only once the player accepted it, for this tab's own hand-over. It owes its kind's Off from its
+      // send: an On the player took but did not answer is ended, as an Off.
+      await owe([key]);
       const response=await requestSignin(sender.tab,{action:'signin',video:message.video,
         ...(stored.playId ? {playId:stored.playId} : {}),...revisions(message)},true);
       // The player took it, which replaced its file: the choice saved with nothing of this browser's owed any more.
@@ -450,7 +454,7 @@ async function handle(message, sender) {
     await owe([key],{[key]:false});
     browserIssue=null;
     const response=await native({...await offRequest(key,message.video),...revisions(message)});
-    if(offEnded(response)) await confirmed([key]);
+    await answered(key,response);
     await releaseCookies();
     return signinView(response,false);
   }
