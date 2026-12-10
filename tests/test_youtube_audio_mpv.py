@@ -175,6 +175,13 @@ def test_the_sound_choices_reach_mpv_and_its_answers_reach_the_rows(window):
     wait_until(styled_app(), lambda: local_volume.feature_of(w).volume_max_value() == '150 %', 10)
     youtube_audio.change(w, {'delay': 50})
     assert ask(w, 'audio-delay') == pytest.approx(w.audio_delay()) and w.sound.device_delay() == 0.05
+    # A device the Local Player chose while this video plays (one that would not open): a delay key moves the delay
+    # of the device mpv plays on and leaves the device as it is
+    from PySide6.QtCore import Qt
+    w.settings.setValue('audio/device', UNOPENED)
+    w.key_action(Qt.Key.Key_Equal, Qt.KeyboardModifier.ControlModifier)()
+    assert ask(w, 'audio-delay') == pytest.approx(w.audio_delay()) and w.sound.device_delay() == 0.06
+    assert ask(w, 'audio-device') == 'auto'
     assert not [e for e in errors if "'get_property'" not in e], errors      # the player's own questions aside
 
 
@@ -205,10 +212,11 @@ WORKING = 'null/test'           # mpv's null output: it opens, and nothing reach
 
 @pytest.mark.parametrize('local', [False, True], ids=['youtube', 'local'])
 def test_a_working_output_picked_after_one_that_did_not_open_plays_the_track_there(tmp_path, monkeypatch, local):
-    """mpv drops the track whose output does not open, and a reload of no output does nothing: a pick of an output
-    that opens selects the viewer's track again, which plays there (local_audio.reopen, both players); meanwhile the
-    status says no output plays. No device opens: the first output is an endpoint WASAPI refuses, the second mpv's
-    null output (taken as a device the player offers); muted, at volume 0, playing silence."""
+    """mpv drops the track whose output does not open, and a reload of no output does nothing: a device pick, of the
+    same device again too, selects the viewer's track again (local_audio.reopen, both players), and the track plays on
+    one that opens; meanwhile the status says no output plays. No device opens: the first output is an endpoint WASAPI
+    refuses, the second mpv's null output (taken as a device the player offers); muted, at volume 0, playing
+    silence."""
     from luxacris import local_audio
     from luxacris.app import PlayerWindow
     from luxacris.local_app import LocalPlayerWindow
@@ -244,13 +252,20 @@ def test_a_working_output_picked_after_one_that_did_not_open_plays_the_track_the
         track = next(t['id'] for t in ask(w, 'track-list') if t['type'] == 'audio')
         if local:
             wait_until(app, lambda: w.audio_status()[0] == 'No output', 15)
-            w.set_audio_setup(device=WORKING)               # its Output device page's pick
+            pick = lambda device: w.set_audio_setup(device=device)     # noqa: E731 (its Output device page's)
         else:
             wait_until(app, lambda: 'Now: No audio output (see the Playback log)' in
                        [r.get('text') for r in youtube_audio.rows(w, 'audio')], 10)
             assert youtube_audio.main_row(w)[1] == 'No output'
-            monkeypatch.setattr(w.sound, 'choices', lambda: [('auto', 'System default'), (WORKING, 'Test output')])
-            assert youtube_audio.change(w, {'device': WORKING})
+            monkeypatch.setattr(w.sound, 'choices', lambda: [('auto', 'System default'), (WORKING, 'Test output'),
+                                                             (UNOPENED, 'Saved device (unavailable)')])
+            pick = lambda device: youtube_audio.change(w, {'device': device})  # noqa: E731
+        sent, command = [], w.backend.command
+        monkeypatch.setattr(w.backend, 'command', lambda *args: (sent.append(args), command(*args))[1])
+        pick(UNOPENED)                                      # the same device again: its track asked for again
+        assert ('set_property', 'aid', track) in sent
+        wait_until(app, lambda: ask(w, 'aid') is False and ask(w, 'current-ao') is None, 15)
+        pick(WORKING)
         wait_until(app, lambda: ask(w, 'aid') == track and ask(w, 'current-ao') == 'null', 15)
         start = w.position
         wait_until(app, lambda: w.position > start + 1, 15)     # it plays on, there

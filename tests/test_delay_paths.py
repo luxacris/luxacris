@@ -134,7 +134,8 @@ def test_a_setup_change_waits_for_mpvs_new_output(tmp_path, monkeypatch, media):
 
 def test_a_delay_changed_while_the_file_opens_is_sent_again(tmp_path, monkeypatch, media):
     """loadfile carries the delay as a per-file option, applied when the file
-    starts: a change made in between would be undone, so it is sent again."""
+    starts: a change made in between would be undone, so the delay mpv plays with is sent again at each file's load
+    (an entry mpv opens itself has no option of ours)."""
     folder, files = media
     window, fake = make_window(tmp_path, monkeypatch)
     try:
@@ -144,12 +145,12 @@ def test_a_delay_changed_while_the_file_opens_is_sent_again(tmp_path, monkeypatc
         fake.clear()
         load(window, fake, files['Ep 1.mkv'], open=False)
         assert ('audio-delay', -0.05) in fake.sets()
-        # Unchanged since loadfile: nothing more is sent.
+        # Unchanged since loadfile: the same delay again.
         window.close_file()
         load(window, fake, files['Ep 2.mkv'])
         fake.clear()
         load(window, fake, files['Ep 2.mkv'], open=False)
-        assert [s for s in fake.sets() if s[0] == 'audio-delay'] == []
+        assert [s for s in fake.sets() if s[0] == 'audio-delay'] == [('audio-delay', -0.05)]
     finally:
         window.close()
 
@@ -176,7 +177,7 @@ def test_by_default_the_sound_waits_for_the_screen_on_vulkan(tmp_path, monkeypat
         window.audio_state['audio-out-params'] = {'format': 'floatp'}
         window._update_audio_status()                   # an output change before the track list's reply
         prop(window, 'track-list', [{'type': 'video', 'id': 1, 'selected': True}])
-        assert delays() == []                           # nothing without the share, nothing again after
+        assert delays() == [('audio-delay', 0.125)]     # its load's, never one without the share
     finally:
         window.close()
 

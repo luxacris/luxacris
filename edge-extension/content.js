@@ -733,9 +733,12 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const speed = manual ? Math.min(4, Math.max(0.25, (waited ? waited.speed : browserVideo?.playbackRate) || 1))
       : (state?.speed || 1);
     const paused = waited ? !!waited.paused : manual && !other && !ended ? !!browserVideo?.paused : false;
-    // The switch also carries the page's sound (pageSound); never a preview's. A video that follows keeps the
-    // player's own unless the viewer changed mute during an ad.
-    const sound = manual && browserVideo ? pageSound(browserVideo) : typeof adMute==='boolean' ? {muted:adMute} : {};
+    // The switch also carries the page's sound: the main player's volume (as YouTube's slider sets
+    // its video's, in the player's scale, as a slider change sends it) and mute; never a preview's.
+    // A video that follows keeps the player's own unless the viewer changed mute during an ad.
+    const volume=ui.sliderVolume();
+    const sound = manual && browserVideo
+      ? {...(volume===null ? {} : {volume}), muted: !!browserVideo.muted} : typeof adMute==='boolean' ? {muted:adMute} : {};
     seeTrack();
     const audio = pageTrack?.video===videoId ? pageTrack.key : '';
     const caption = captionChoice();
@@ -825,12 +828,12 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       settingsShown = state.settingsWarning;
     render([notice, unplaced, settings].filter(Boolean).join(' ') || undefined);
   }
-  // The page's sound: the main player's volume (as YouTube's slider sets its video's, in the player's scale, as a
-  // slider change sends it) and mute. A handoff and the switch to In the page carry it: there YouTube's controls set
-  // the sound.
-  function pageSound(video) {
-    const volume=ui.sliderVolume();
-    return {...(volume===null ? {} : {volume}), muted: !!video.muted};
+  // The player's sound (a reply's volume and mute: the viewer's latest, from the page or the player's window) shown
+  // on YouTube's controls once the picture is in the page, where they set it (page-audio.js).
+  function showSound(reply) {
+    if(Number.isFinite(reply.volume) && typeof reply.muted==='boolean')
+      document.dispatchEvent(new CustomEvent('luxacris-sound-set',
+        {detail:JSON.stringify({level:LuxAcris.pageLevel(reply.volume),muted:reply.muted})}));
   }
   async function control(type, value, shows) {
     const request=type, mediaKey=type==='mediaPause' || type==='mediaSeek';
@@ -867,8 +870,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(type==='picture') state.compare=false;
     render();
     // The reply leaves out the metadata and menu the page holds: a held key's repeats stay light.
-    const inPage=type==='mode' && value==='attached' && mainVideo();
-    const response = await send({type:request, video, value, ...(inPage ? pageSound(inPage) : {}),
+    const response = await send({type:request, video, value,
       ...(mediaKey ? {playId:state.playId} : {}), ...revisionsHeld(shows)});
     if(type==='signin' && signinRequest===operation) signinRequest=null;
     if(operation!==revision || (!mediaKey && video!==LuxAcris.videoId(location.href)) || suspended) return;
@@ -892,7 +894,10 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       if('menu' in response) for(const key of MENU) state[key]=response[key];
       render();
     }
-    if(response?.ok && type==='mode') {preferredMode=value;lastFrame='';syncOverlay();}
+    if(response?.ok && type==='mode') {
+      preferredMode=value;lastFrame='';syncOverlay();
+      if(value==='attached') showSound(response);
+    }
     return response;
   }
   // Timestamp links in descriptions/comments must seek the player that owns

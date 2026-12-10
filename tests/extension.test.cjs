@@ -1003,38 +1003,59 @@ test('the switch carries the main player volume and mute; a video that follows c
   } finally {p.dom.window.close();}
 });
 
-test('the switch to In the page carries the page volume and mute; to the Detached window neither',async()=>{
-  const p=page();await settle();
+test('the switch to In the page keeps the player\'s sound and shows it on YouTube\'s controls',async()=>{
+  // The player's volume and mute are the viewer's latest (YouTube's slider and mute button send theirs, the window
+  // has its own): the switch sends none of the page's, and once the player answers it is in the page YouTube's
+  // controls show the player's (at most 100 %), which set the sound there. Not a refused switch, nor the Detached
+  // window.
+  const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});await settle();
   try {
+    const site=p.w.document.getElementById('movie_player'), shown=[];
+    Object.assign(site,{setVolume:level=>shown.push(['volume',level]),mute:()=>shown.push(['mute']),
+      unMute:()=>shown.push(['unmute'])});
     p.setResponse({ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:100,muted:false});
     p.el('connect').click();await settle();
-    p.slider.setAttribute('aria-valuenow','37');p.video.muted=true;
+    p.slider.setAttribute('aria-valuenow','37');p.video.muted=false;
     const choose=text=>[...p.w.document.querySelectorAll('.luxacris-menu button')].find(b=>b.textContent.includes(text)).click();
-    p.w.document.querySelector('.ytp-settings-button').click();
-    choose('Playback location');choose('In the page');await settle();
-    const attach=p.calls.filter(m=>m.type==='mode').at(-1);
-    assert.equal(attach.value,'attached');assert.equal(attach.volume,72);assert.equal(attach.muted,true);
-    p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true});
-    p.w.document.querySelector('.ytp-settings-button').click();
-    choose('Playback location');choose('Detached window');await settle();
-    const detach=p.calls.filter(m=>m.type==='mode').at(-1);
-    assert.equal(detach.value,'detached');assert.equal('volume' in detach,false);assert.equal('muted' in detach,false);
+    const location=async(name,reply)=>{
+      p.setResponse(reply);
+      p.w.document.querySelector('.ytp-settings-button').click();
+      choose('Playback location');choose(name);await settle();
+      return p.calls.filter(m=>m.type==='mode').at(-1);
+    };
+    const refused=await location('In the page',{ok:false,error:'Attached playback currently requires Windows.'});
+    assert.equal(refused.value,'attached');assert.equal(shown.length,0,'a refused switch shows nothing');
+    const attach=await location('In the page',{ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,
+      volume:15,muted:true});
+    assert.equal('volume' in attach,false);assert.equal('muted' in attach,false);
+    assert.deepEqual(shown,[['volume',100*0.15**3],['mute']]);
+    shown.length=0;
+    const detach=await location('Detached window',{ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:true,
+      volume:15,muted:false});
+    assert.equal(detach.value,'detached');assert.equal('volume' in detach,false);assert.equal(shown.length,0);
   } finally {p.dom.window.close();}
 });
 
-test('the worker passes the sound of a switch to In the page to the host as a handoff\'s',async()=>{
+test('the worker passes no page sound with a switch of the playback location',async()=>{
   const b=background();
   b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
   await b.send({type:'connect',url:URL_A,position:0,speed:1});
-  await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'attached',volume:250,muted:'yes'});
-  let mode=b.messages.filter(m=>m.action==='mode').at(-1);
-  assert.equal(mode.volume,100);assert.equal('muted' in mode,false);
   await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'attached',volume:42,muted:false});
-  mode=b.messages.filter(m=>m.action==='mode').at(-1);
-  assert.equal(mode.volume,42);assert.equal(mode.muted,false);
-  await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'detached'});
-  mode=b.messages.filter(m=>m.action==='mode').at(-1);
-  assert.equal('volume' in mode,false);assert.equal('muted' in mode,false);
+  const mode=b.messages.filter(m=>m.action==='mode').at(-1);
+  assert.equal(mode.value,'attached');assert.equal('volume' in mode,false);assert.equal('muted' in mode,false);
+});
+
+test('page-audio shows the desktop player\'s sound on YouTube\'s controls',async t=>{
+  const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+  t.after(()=>p.w.close());await settle();
+  const site=p.w.document.getElementById('movie_player'), shown=[];
+  Object.assign(site,{setVolume:level=>shown.push(['volume',level]),mute:()=>shown.push(['mute']),
+    unMute:()=>shown.push(['unmute'])});
+  const set=detail=>p.w.document.dispatchEvent(new p.w.CustomEvent('luxacris-sound-set',{detail}));
+  set(JSON.stringify({level:12.5,muted:false}));
+  set(JSON.stringify({level:100,muted:true}));
+  set('not json');
+  assert.deepEqual(shown,[['volume',12.5],['unmute'],['volume',100],['mute']]);
 });
 
 // The menu's Output device (popup.js, background.js outputDevice): the player's own page of devices, by name, in the
@@ -1047,13 +1068,16 @@ test('the menu lists the desktop player\'s output devices by name and sets one t
   const p=processingPopup({answer:m=>m.type==='outputDevice' ? (asked.push(m),{ok:true,rows:rows(m.value || 'auto')}) : undefined});
   try {
     await flush();
-    const select=p.$('device');
-    assert.deepEqual([...select.options].map(o=>[o.value,o.textContent]),[['auto','System default · HDMI TV'],
-      ['wasapi/{tv}','HDMI TV (HDMI Audio)'],['wasapi/{phones}','Headphones (USB Audio)']]);
-    assert.equal(select.value,'auto');assert.equal(select.disabled,false);assert.equal(p.$('device-state').hidden,true);
-    select.value='wasapi/{phones}';select.dispatchEvent(new p.dom.window.Event('change'));await flush();
-    assert.equal(JSON.stringify(asked),JSON.stringify([{type:'outputDevice'},{type:'outputDevice',value:'wasapi/{phones}'}]));
-    assert.equal(select.value,'wasapi/{phones}');
+    const list=p.$('device'), inputs=()=>[...list.querySelectorAll('input')];
+    assert.deepEqual(inputs().map(i=>[i.value,i.parentElement.textContent,i.checked]),[['auto','System default · HDMI TV',true],
+      ['wasapi/{tv}','HDMI TV (HDMI Audio)',false],['wasapi/{phones}','Headphones (USB Audio)',false]]);
+    assert.equal(list.querySelector('legend').textContent,'Output device');
+    assert.equal(list.disabled,false);assert.equal(p.$('device-state').hidden,true);
+    inputs()[2].click();await flush();
+    assert.equal(inputs()[2].checked,true);
+    inputs()[2].click();await flush();                  // the checked one again: its output reopens where it did not open
+    assert.equal(JSON.stringify(asked),JSON.stringify([{type:'outputDevice'},{type:'outputDevice',value:'wasapi/{phones}'},
+      {type:'outputDevice',value:'wasapi/{phones}'}]));
   } finally {p.dom.window.close();}
   const closed='The desktop player is closed. Turn on the switch to start it again.';
   const q=processingPopup({answer:m=>m.type==='outputDevice' ? {ok:false,error:closed} : undefined});

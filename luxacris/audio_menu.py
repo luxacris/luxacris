@@ -129,8 +129,9 @@ class NightMode:
         self.failed = False     # mpv said the filter failed on this file's sound (NIGHT_FAILED)
 
     def chosen(self):
+        """The mode chosen; one not offered (another version's) plays as Off, and stays stored."""
         mode = self.window.settings.value(NIGHT_KEY)
-        return mode if mode in NIGHT_MODES else 'off'
+        return mode if isinstance(mode, str) and mode in NIGHT_MODES else 'off'
 
     def _runs(self):
         """The mode mpv is to run: the chosen one, unless mpv refused its filter."""

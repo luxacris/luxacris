@@ -14,6 +14,7 @@ from PySide6.QtCore import QSettings, Qt
 from luxacris.local_audio import RELEASED, night_filter
 from luxacris.local_audio_extras import AudioExtrasFeature
 from test_local_integration import Player, app, media  # noqa: F401
+from test_youtube_playlist_mpv import server  # noqa: F401
 
 pytestmark = pytest.mark.integration
 
@@ -188,5 +189,49 @@ def test_a_track_chosen_at_runtime_does_not_carry_into_the_next_file(app, media,
         player.loaded(media['movie'])
         assert player.query('aid') == 1 and window.current_audio_track()['id'] == 1
         assert not player.errors, player.errors
+    finally:
+        player.close()
+
+
+@pytest.mark.parametrize('choice', ['night', 'delay'])
+def test_the_next_entry_mpv_opens_itself_plays_the_sound_the_youtube_player_chose(server, tmp_path, monkeypatch,
+                                                                                    choice):
+    """A page's playlist, whose next entry mpv opens itself: Night mode and the delay the YouTube player changed
+    meanwhile (the shared store) are what mpv holds for that entry, as the rows say. Muted, --ao=null (conftest)."""
+    from PySide6.QtTest import QTest
+    from conftest import styled_app
+    from luxacris.local_app import LocalPlayerWindow
+    from test_local_addresses_mpv import playing
+    from test_local_ytdlp_mpv import player_with, stub
+    path, _ = stub(tmp_path / 'stubs', 'playlist', f'{server.address}/v432/index.m3u8')
+    monkeypatch.setenv('LUXACRIS_YT_DLP', str(path))
+    arguments = LocalPlayerWindow.mpv_arguments
+    monkeypatch.setattr(LocalPlayerWindow, 'mpv_arguments', lambda w: [*arguments(w), '--mute=yes'])
+    monkeypatch.setattr(LocalPlayerWindow, 'screen_lag', lambda w: 0.0)     # the viewer's delay alone
+    monkeypatch.setattr(LocalPlayerWindow, 'motion_lag', lambda w: 0.0)
+    player = player_with(styled_app(), tmp_path)
+    w = player.window
+    try:
+        w.mute.setChecked(True)
+        w.backend.set('mute', True)
+        if choice == 'night':
+            w.audio_extras.set_night('light')
+        assert w.open_stream(f'{server.address}/watch?list=pl')
+        player.wait(lambda: playing(w, 'Entry 1'), 45)
+        assert player.query('current-ao') == 'null' and player.query('mute') is True
+        if choice == 'night':
+            player.wait(lambda: [f.get('label') for f in player.query('af') or []] == ['luxacris-night'], 15)
+            w.settings.setValue('audio/night', 'off')       # the YouTube player's pick
+        else:
+            w.set_audio_delay(0.1)
+            player.wait(lambda: player.query('audio-delay') == pytest.approx(0.1), 10)
+            w.settings.setValue('audio/delays', '{}')
+        w.play_neighbor(1)
+        player.wait(lambda: playing(w, 'Entry 2'), 45)
+        QTest.qWait(1000)                                   # what entry 2 settles on
+        if choice == 'night':
+            assert w.audio_extras.night_value() == 'Off' and [f.get('label') for f in player.query('af') or []] == []
+        else:
+            assert w.audio_delay() == 0.0 and player.query('audio-delay') == pytest.approx(0.0)
     finally:
         player.close()

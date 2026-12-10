@@ -91,7 +91,6 @@ class AudioExtrasFeature(Feature):
         self.setup = ReceiverSetup()
         self.offset = 0.0         # this file's delay on top of the device's (seconds)
         self.offset_path = ''     # the file the offset belongs to
-        self.loaded_delay = None  # the delay loadfile sent (mpv text)
         self.released = False     # the device was released while paused
         self.restoring = False    # an unpause waits for the device to come back
         # mpv's clock as Fit, the wait for the screen and Sync to the display read it (window.clock_said_off)
@@ -174,8 +173,7 @@ class AudioExtrasFeature(Feature):
         self.bitstreaming = None if window.audio_setup().passthrough else False
         self.output_fresh = False
         self._apply_night()
-        self.loaded_delay = _seconds(window.audio_delay())   # the window re-sends a later change on file-loaded
-        return {'audio-delay': self.loaded_delay}
+        return {'audio-delay': _seconds(window.audio_delay())}  # sent again at file-loaded
 
     def entry_state(self):
         return {'audio_offset': self.offset} if round(self.offset * 1000) else {}
@@ -222,6 +220,10 @@ class AudioExtrasFeature(Feature):
             self.output_fresh = True
             self._reset_release()
             self.night.file_started()
+            # The store's mode for this file, also one mpv opens itself (a page's playlist: no load_options), its
+            # filter where nothing can bitstream until the output says
+            self.bitstreaming = None if self.window.audio_setup().passthrough else False
+            self._apply_night()
         elif event == 'log-message' and self.night.heard(str(message.get('text') or '')):
             self.window.settings_menu.refresh_status()
 

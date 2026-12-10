@@ -769,10 +769,10 @@ def test_a_change_writes_only_its_own_setting(tmp_path, monkeypatch, media):
         settings.setValue('audio/delays', json.dumps({'wasapi/{tv}|pcm': 0.1, 'wasapi/{phones}|pcm': 0.04}))
         window.set_audio_setup(channels='stereo')
         extras_of(window).set_receiver(release_after=30)
-        window.set_audio_delay(0.2)
+        window.set_audio_delay(0.2)         # no file: the delay of the device the next file opens on
         assert settings.value('audio/device') == 'wasapi/{phones}' and settings.value('audio/night') == 'strong'
         assert settings.value('audio/channels') == 'stereo' and int(settings.value('audio/release_paused')) == 30
-        assert json.loads(settings.value('audio/delays')) == {'wasapi/{tv}|pcm': 0.2, 'wasapi/{phones}|pcm': 0.04}
+        assert json.loads(settings.value('audio/delays')) == {'wasapi/{tv}|pcm': 0.1, 'wasapi/{phones}|pcm': 0.2}
     finally:
         window.close()
 
@@ -878,10 +878,79 @@ def test_a_device_picked_after_one_that_did_not_open_gets_the_track_back(tmp_pat
         fake.clear()
         window.set_audio_setup(device='wasapi/{phones}')
         assert reopened() == [('set_property', 'aid', 1)]
+        prop(window, 'aid', False)                      # nor there
+        fake.clear()
+        window.set_audio_setup(device='wasapi/{phones}')        # the same device again (switched on meanwhile)
+        assert reopened() == [('set_property', 'aid', 1)]
         prop(window, 'aid', 1)                          # it plays there
         fake.clear()
+        window.set_audio_setup(device='wasapi/{phones}')
+        assert reopened() == [], 'a device that plays is not reopened by its own pick'
         window.set_audio_setup(device='auto')
         assert reopened() == [('ao-reload',)]
+        load(window, fake, files['Ep 2.mkv'], aid=False)        # its first report already no track
+        fake.clear()
+        window.set_audio_setup(device='wasapi/{phones}')
+        assert reopened() == [('set_property', 'aid', 'auto')], "mpv's own choice"
+    finally:
+        window.close()
+
+
+def test_the_delay_belongs_to_the_output_it_adjusts(tmp_path, monkeypatch, media):
+    """The rule of both players: with no file the delay shown and changed is that of the device the next file opens
+    on, one the YouTube player chose meanwhile too, and that file starts with it; while a file plays it is that of the
+    device mpv plays on, and a delay change applies nothing else (a device chosen in the YouTube player meanwhile waits
+    for a device pick here or the next file). The rows read the device chosen."""
+    import json
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/delays': json.dumps({'auto|pcm': 0.04})})
+    try:
+        prop(window, 'audio-device-list', [{'name': 'auto', 'description': 'Autoselect device'},
+                                           {'name': 'wasapi/{tv}', 'description': 'HDMI TV (HDMI Audio)'}])
+        settings = window.settings
+        settings.setValue('audio/device', 'wasapi/{tv}')                # the YouTube player's pick
+        assert window.settings_menu.device_value() == 'HDMI TV'
+        window.settings_menu.options('delay')
+        assert [label.text() for label in window.settings_menu.body.findChildren(QLabel)
+                if ' · PCM · ' in label.text()] == ['HDMI TV · PCM · 0 ms · Ctrl+− / Ctrl+=']
+        window.nudge_audio_delay(10)
+        assert json.loads(settings.value('audio/delays')) == {'auto|pcm': 0.04, 'wasapi/{tv}|pcm': 0.01}
+        settings.setValue('audio/device', 'wasapi/{gone}')              # one not connected now
+        assert ('wasapi/{gone}', 'Saved device (unavailable)') in window.audio_devices()
+        settings.setValue('audio/device', 'wasapi/{tv}')
+        load(window, fake, files['Ep 1.mkv'])
+        assert loadfile(fake)[4]['audio-delay'] == '0.01' and window.audio.device == 'wasapi/{tv}'
+        settings.setValue('audio/device', 'auto')                       # the YouTube player's, while this plays
+        fake.clear()
+        window.set_audio_delay(0.05, osd=False)
+        assert fake.sets() == [('audio-delay', 0.05)] and window.audio.device == 'wasapi/{tv}'
+        assert json.loads(settings.value('audio/delays')) == {'auto|pcm': 0.04, 'wasapi/{tv}|pcm': 0.05}
+        assert window.device_audio_delay() == 0.05 and window.settings_menu.device_value() == 'Default'
+        window.settings_menu.options('delay')           # no output reported yet: the section names the device
+        assert [label.text() for label in window.settings_menu.body.findChildren(QLabel)
+                if ' · PCM · ' in label.text()] == ['HDMI TV · PCM · +50 ms']
+    finally:
+        window.close()
+
+
+def test_an_entry_mpv_opens_itself_plays_the_sound_stored_meanwhile(tmp_path, monkeypatch, media):
+    """A page's playlist: mpv opens its next entry itself, with no load options of the player's. Night mode and the
+    delay as stored, the YouTube player's change since, apply at that entry's start and load as at a file the player
+    opens."""
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/night': 'light'})
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        prop(window, 'current-ao', 'wasapi')
+        prop(window, 'audio-out-params', PCM)
+        window.set_audio_delay(0.1, osd=False)
+        assert extras_of(window).night.given
+        window.settings.setValue('audio/night', 'off')                  # the YouTube player's, meanwhile
+        window.settings.remove('audio/delays')
+        fake.clear()
+        load(window, fake, files['Ep 2.mkv'], open=False)               # mpv's own next entry
+        assert night_commands(fake) == [('af', 'remove', '@luxacris-night')] and not extras_of(window).night.given
+        assert [s for s in fake.sets() if s[0] == 'audio-delay'] == [('audio-delay', 0.0)]
     finally:
         window.close()
 

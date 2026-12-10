@@ -16,17 +16,23 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
 // The desktop player's Output device (one setting for both players), as its own window lists it: here, where YouTube's
 // page cannot read the names (background.js, outputDevice), while the menu shows.
 (() => {
-  const choice=document.querySelector('#device'), state=document.querySelector('#device-state');
+  const list=document.querySelector('#device'), state=document.querySelector('#device-state');
   const ask=message=>chrome.runtime.sendMessage(message).catch(()=>null);
   function show(reply) {
     const rows=reply?.ok ? reply.rows : null;
-    choice.disabled=!rows;state.hidden=!!rows;
+    list.disabled=!rows;state.hidden=!!rows;
     state.textContent=rows ? '' : reply?.error || 'Player disconnected.';
-    if(rows) choice.replaceChildren(...rows.map(row=>new Option(row.value ? `${row.title} · ${row.value}` : row.title,
-      row.change.device,false,row.checked)));
+    if(!rows) return;
+    list.replaceChildren(list.querySelector('legend'), ...rows.map(row => {
+      const label=document.createElement('label'), input=document.createElement('input');
+      input.type='radio';input.name='device';input.value=row.change.device;input.checked=row.checked;
+      // A click, the checked device's too: picked again, it reopens the sound where its output did not open.
+      input.addEventListener('click',()=>ask({type:'outputDevice',value:input.value}).then(show));
+      label.append(input,row.value ? `${row.title} · ${row.value}` : row.title);
+      return label;
+    }));
   }
   ask({type:'outputDevice'}).then(show);
-  choice.addEventListener('change',()=>ask({type:'outputDevice',value:choice.value}).then(show));
 })();
 
 // The browser sign-in's permission: the cookies permission is optional, and only an extension page

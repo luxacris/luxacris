@@ -1569,7 +1569,8 @@ class LocalSettingsMenu(SettingsMenu):
             if p.current_output_path():
                 title = 'This output'
             else:
-                title = 'Last output' if p.path_on_chosen_device() else self.device_value()
+                title = ('Last output' if p.path_on_chosen_device()
+                         else device_value(p.delay_device(), p.audio_devices(), self.default_device_name()))
             # The rest of the total: Motion's own delay while it runs, and the time a picture waits to be shown
             # (Vulkan: display sync, or the display's rate)
             # Ctrl+= / Ctrl+- are named on the section they move: the file's, else the output's (nudge_audio_delay)

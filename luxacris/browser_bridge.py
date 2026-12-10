@@ -11,7 +11,7 @@ from PySide6.QtCore import QEventLoop, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
-from . import local_pipes, local_shell, preset_menu, subtitle_size, youtube_audio
+from . import local_pipes, local_shell, local_volume, preset_menu, subtitle_size, youtube_audio
 from .local_instance import allow_foreground
 from .player_ui import PAGE_ACTIONS, key_bindings, menu_pages, menu_rows
 
@@ -724,6 +724,7 @@ class BrowserBridge(QObject):
             if message['mode'] == 'attached':
                 self.overlay.attach()
                 self.overlay.reset()
+                local_volume.feature_of(self.window).into_page()     # a video that follows keeps the player's sound
             else:
                 self.overlay.detach()
                 if 'follow' not in message and self.window.isMinimized():
@@ -816,8 +817,8 @@ class BrowserBridge(QObject):
                 # Firefox: a report the player did not take (the window moved meanwhile): the page reads it again
                 return {**self.overlay_state(), 'readAgain': self.overlay.read_again}
             elif message['value'] == 'attached':
-                self._sound(message)            # in the page YouTube's controls set the sound
                 self.overlay.attach()
+                local_volume.feature_of(self.window).into_page()
             else:
                 self.overlay.detach()
         elif action == "signin":
@@ -899,7 +900,7 @@ class BrowserBridge(QObject):
         return reply
 
     def _sound(self, message):
-        """The page's volume and mute, when a handoff or the switch to In the page carries them. An mpv still
+        """The page's volume and mute, when the handoff carries them. An mpv still
         starting gets both when it is ready (the slider's volume, the mute button's state)."""
         w = self.window
         if "volume" in message:

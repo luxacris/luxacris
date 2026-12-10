@@ -327,7 +327,9 @@ async function handle(message, sender) {
     // window at once, saying why (shared.js, inPageOff).
     const off=LuxAcris.inPageOff(running,message.placeHidden===true);
     const wanted=await signInOn(sender.tab);
-    const sound = pageSound(message);
+    // Only the sound settings carried by this handoff.
+    const sound = {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
+      ...(typeof message.muted === "boolean" ? {muted: message.muted} : {})};
     // The caption size chosen on YouTube (its step, or YouTube's Reset: a reading of its own, sent as its 100 %),
     // with when YouTube saved it: sent only where it differs from what the extension last read on this site in this
     // profile, a first reading too. A size is kept alone (YouTube saves one time for all its caption options, so a
@@ -471,8 +473,7 @@ async function handle(message, sender) {
   if (["pause", "seek", "speed", "picture", "preview", "quality", "subtitle", "audio", "volume", "mute", "compare", "fullscreen", "mode",
        "subtitleDelay", "subtitleStyle", "info", "display", "key", "preset", "page"].includes(message.type)) {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
-    const response=await native({action: message.type, video: message.video, value: message.value, ...revisions(message),
-      ...(message.type==='mode' ? pageSound(message) : {})});
+    const response=await native({action: message.type, video: message.video, value: message.value, ...revisions(message)});
     if(response.ok && message.type==='mode') await chrome.storage.session.set({preferredMode:message.value});
     // A level drag shows a step on the player until its end or a pick (dragLeft)
     if(message.type==='preview' || message.type==='picture')
@@ -480,12 +481,6 @@ async function handle(message, sender) {
     return response;
   }
   return {ok: false, error: "Unknown extension request."};
-}
-
-// Only the sound settings a handoff or the switch to In the page carries (the page's volume and mute).
-function pageSound(message) {
-  return {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
-    ...(typeof message.muted === "boolean" ? {muted: message.muted} : {})};
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {

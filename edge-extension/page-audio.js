@@ -3,7 +3,7 @@
 // YouTube's world: the audio track YouTube's player plays, read for a handoff and set at a return, for the
 // isolated scripts (content.js), which ask by an event and get the answer at once: {url, key, name} as JSON, the
 // address of the video the player has, the track's name in the desktop player and YouTube's ('' where it names
-// none), or null without YouTube's player.
+// none), or null without YouTube's player; and the desktop player's sound set on YouTube's controls.
 (() => {
   const TRACK=/^([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3})\.\d+$/;
   // A tag of a track's stream, in its id: the format, ';', then the stream's tags as base64 key-value pairs (as a
@@ -37,6 +37,16 @@
     document.dispatchEvent(new CustomEvent('luxacris-audio',{detail:JSON.stringify(reading)}));
   }
   document.addEventListener('luxacris-audio-read',answer);
+  // The desktop player's sound on YouTube's controls when its picture moves into the page, where they set the sound
+  // (content.js, showSound): {level: YouTube's 0-100, muted}.
+  document.addEventListener('luxacris-sound-set',event=>{
+    try {
+      const {level,muted}=JSON.parse(event.detail);
+      const site=player();
+      site?.setVolume?.(level);
+      if(muted) site?.mute?.(); else site?.unMute?.();
+    } catch {}
+  });
   // The track the desktop player played, where the page's player has it; the answer says what plays then.
   document.addEventListener('luxacris-audio-set',event=>{
     const wanted=typeof event.detail==='string' ? event.detail : '';

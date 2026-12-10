@@ -32,7 +32,7 @@ from .config import clock_text
 from .audio_menu import chosen_delays, chosen_device, delay_text, save_delay
 from .local_audio import (PASSTHROUGH, SETUP_KEYS, audio_arguments, audio_properties, audio_status,
                           can_bitstream, delay_for, device_choices, dump_setup, encode_value, encoder_command,
-                          is_bitstreaming, load_setup, output_path, reload_plan, reopen)
+                          is_bitstreaming, load_setup, output_dropped, output_path, reload_plan, reopen)
 from .local_audio import ENCODE_NAME, OUTPUT_PATHS, RELEASED, delay_osd
 from .local_audio_extras import AudioExtrasFeature
 from .local_features import key_id
@@ -1441,10 +1441,10 @@ class LocalPlayerWindow(PlayerWindow):
         return state
 
     def path_on_chosen_device(self):
-        """The output path (output_path) was last followed on the device chosen now: the delay page's "Last
+        """The output path (output_path) was last followed on the delay's device (delay_device): the delay page's "Last
         output" is that device's; after another device was chosen it names the device until it reports. Within the
         session: at a start the chosen device is taken as the last path's."""
-        return self._path_device == self.audio.device
+        return self._path_device == self.delay_device()
 
     def current_output_path(self):
         """The output path open now whose delay is in use (output_path, local_audio.output_path): '' without a
@@ -1533,12 +1533,16 @@ class LocalPlayerWindow(PlayerWindow):
 
     def set_audio_setup(self, **changes):
         """A pick of the output setup: what was picked is stored (the device one setting for both players), then the
-        setup applied live."""
-        new = self._normal_setup(replace(self.audio, **changes))
+        setup applied live; a device picked again where its output did not open reopens the track on it."""
+        old = self.audio
+        new = self._normal_setup(replace(old, **changes))
         for key, value in dump_setup(new).items():
             if key in changes:
                 self.settings.setValue(f"audio/{key}", value)
         self._apply_audio_setup(new)
+        if "device" in changes and new.device == old.device and output_dropped(self.audio_state.get("aid"),
+                                                                               self.media_tracks):
+            self._reload_output()
 
     @staticmethod
     def _normal_setup(setup):
@@ -1584,10 +1588,12 @@ class LocalPlayerWindow(PlayerWindow):
 
     def _reload_output(self, reselects=False):
         """The output reopens (local_audio.reopen): an ao-reload where a track plays; where mpv dropped the track (its
-        output did not open), the track selected again, unless a reselect follows (`reselects`), which selects it."""
+        output did not open), the viewer's track (picked or played, else mpv's own choice) selected again, unless a
+        reselect of it follows (`reselects`: _reselect_audio)."""
         extras = self.audio_extras
-        if self._audio_playing() and not (extras is not None and extras.released):   # it opens with them anyway
-            command = reopen(self.audio_state.get("aid"), None if reselects else self.intended_aid)
+        if self.loaded and not (extras is not None and extras.released):   # it opens with them anyway
+            follows = reselects and self._audio_playing()
+            command = reopen(self.audio_state.get("aid"), None if follows else self.intended_aid or "auto")
             if command:
                 self._start_audio_switch()
                 self.backend.command(*command)
@@ -1723,10 +1729,16 @@ class LocalPlayerWindow(PlayerWindow):
         """The WP-B feature (receiver, release on pause, this file's delay, night mode)."""
         return next((f for f in getattr(self, "features", ()) if isinstance(f, AudioExtrasFeature)), None)
 
+    def delay_device(self):
+        """The output the delay belongs to (both players): while a file plays, the device mpv plays on (one the YouTube
+        player chose meanwhile waits for a device pick here or the next file); with none, the device the next file
+        opens on."""
+        return self.audio.device if self.loaded else chosen_device(self.settings)
+
     def device_audio_delay(self):
-        """The output's delay, stored per device and output path (a TV takes a
+        """The output's delay (delay_device), stored per device and output path (a TV takes a
         different time for PCM, a Dolby Digital it decodes, an Atmos bitstream)."""
-        return delay_for(chosen_delays(self.settings), self.audio.device, self.output_path)
+        return delay_for(chosen_delays(self.settings), self.delay_device(), self.output_path)
 
     def file_audio_offset(self):
         """The open file's delay on top of the device's (library extras.audio_offset)."""
@@ -1738,8 +1750,8 @@ class LocalPlayerWindow(PlayerWindow):
         return round(self.device_audio_delay() + self.file_audio_offset(), 3)
 
     def set_audio_delay(self, seconds, osd=True):
-        """This output's delay (the device's for its current path; the delay page)."""
-        save_delay(self.settings, self.audio.device, seconds, self.output_path)
+        """This output's delay (delay_device's for its current path; the delay page); nothing else is applied."""
+        save_delay(self.settings, self.delay_device(), seconds, self.output_path)
         self.backend.set("audio-delay", self.audio_delay())
         if osd:
             self.show_text(delay_osd(self.device_audio_delay(), self.file_audio_offset(), path=self.output_path))
@@ -2614,11 +2626,9 @@ class LocalPlayerWindow(PlayerWindow):
         self._resume_entry = None
         self._apply_subtitle_mode()
         self.save_timer.start()
-        # loadfile carried the delay as a per-file option, which mpv applies at
-        # the start of the file: a change made while it was opening was undone.
-        extras = self.audio_extras
-        if extras is not None and extras.loaded_delay not in (None, local_audio_extras._seconds(self.audio_delay())):
-            self.backend.set("audio-delay", self.audio_delay())
+        # The delay mpv plays with, sent again: loadfile's per-file option undid a change made while the file opened,
+        # and an entry mpv opens itself (a page's playlist) has none of ours.
+        self.backend.set("audio-delay", self.audio_delay())
         self._update_audio_status()
         self.refresh_audio_state()
         if self.stream_url:

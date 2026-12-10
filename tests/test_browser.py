@@ -680,6 +680,24 @@ def test_the_extensions_menu_gets_the_output_device_page_by_name_and_sets_one(br
             validate({'action': 'device', 'value': bad})
 
 
+
+def test_a_video_that_follows_in_the_page_plays_at_most_100(bridge, monkeypatch):
+    """A video that follows in the page (no page sound in its open) keeps the player's own, at most 100 %: there
+    YouTube's slider sets the volume."""
+    w = bridge.window
+    monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: True))
+    monkeypatch.setattr(w.backend, 'set', lambda name, value: None)
+    monkeypatch.setattr(w, 'open_source', lambda **_: None)
+    monkeypatch.setattr(bridge.overlay, 'attach', lambda: None)
+    monkeypatch.setattr(bridge.overlay, 'reset', lambda: None)
+    w.volume.setRange(0, 200)
+    w.volume.setValue(150)
+    w.mute.setChecked(True)
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'position': 0, 'speed': 1,
+                   'paused': False, 'mode': 'attached', 'language': 'en'})
+    assert (w.volume.value(), w.mute.isChecked()) == (100, True)
+
+
 @pytest.mark.parametrize('connected', [True, False], ids=['running', 'starting'])
 def test_a_handoff_takes_the_pages_volume_and_mute(bridge, monkeypatch, connected):
     w = bridge.window
@@ -712,29 +730,35 @@ def test_a_handoff_takes_the_pages_volume_and_mute(bridge, monkeypatch, connecte
     assert (w.volume.value(), w.mute.isChecked()) == (44, True)
 
 
-def test_the_switch_to_in_the_page_takes_the_pages_volume_and_mute(bridge, monkeypatch):
-    """In the page YouTube's controls set the sound: the switch there carries the page's volume and mute, as a handoff
-    does (a volume the window's slider raised above 100 % does not stay); the switch to the Detached window keeps the
-    player's."""
+def test_the_switch_to_in_the_page_keeps_the_players_sound_up_to_100(bridge, monkeypatch):
+    """The player's volume and mute are the viewer's latest (YouTube's slider and mute button send theirs, the window
+    has its own): the switch to In the page keeps them, the volume at most 100 % once the attach succeeded, where
+    YouTube's slider sets it; the reply carries them for YouTube's controls (content.js, showSound). A refused attach
+    changes nothing; the switch to the Detached window keeps the player's."""
     w = bridge.window
     sent = []
     monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: True))
     monkeypatch.setattr(w.backend, 'set', lambda name, value: sent.append((name, value)))
-    monkeypatch.setattr(bridge.overlay, 'attach', lambda: sent.append('attach'))
     monkeypatch.setattr(bridge.overlay, 'detach', lambda: sent.append('detach'))
     monkeypatch.setattr(bridge, '_handed_over', lambda message: None)
     w.volume.setRange(0, 200)
     w.volume.setValue(180)
+    w.mute.setChecked(True)                             # in the window, after the page's last change
     control = {'action': 'mode', 'video': 'aqz-KE-bpKQ'}
-    bridge.handle(validate({**control, 'value': 'attached', 'volume': 61, 'muted': True}))
-    assert (w.volume.value(), w.mute.isChecked()) == (61, True) and sent[-1] == 'attach'
-    assert ('volume', 61) in sent and ('mute', True) in sent
-    w.volume.setValue(150)
+
+    def refused():
+        raise ValueError('Attached playback currently requires Windows and Edge, Chrome or Firefox.')
+    monkeypatch.setattr(bridge.overlay, 'attach', refused)
+    with pytest.raises(ValueError):
+        bridge.handle(validate({**control, 'value': 'attached'}))
+    assert (w.volume.value(), w.mute.isChecked()) == (180, True), 'a refused attach changes nothing'
+    monkeypatch.setattr(bridge.overlay, 'attach', lambda: sent.append('attach'))
+    reply = bridge.handle(validate({**control, 'value': 'attached', 'volume': 61, 'muted': False}))     # an older page
+    assert (w.volume.value(), w.mute.isChecked()) == (100, True) and ('volume', 100) in sent
+    assert (reply['volume'], reply['muted']) == (100, True)
+    w.volume.setValue(40)
     bridge.handle(validate({**control, 'value': 'detached'}))
-    assert (w.volume.value(), w.mute.isChecked(), sent[-1]) == (150, True, 'detach')
-    for bad in ({'volume': 250}, {'volume': 'loud'}, {'muted': 'yes'}):
-        with pytest.raises(ValueError):
-            validate({**control, 'value': 'attached', **bad})
+    assert (w.volume.value(), w.mute.isChecked(), sent[-1]) == (40, True, 'detach')
 
 
 def test_open_accepts_only_a_valid_browser_process_id():

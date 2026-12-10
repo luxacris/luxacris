@@ -552,27 +552,87 @@ def test_the_output_device_is_chosen_among_mpvs_and_reopens_the_sound_there(soun
     assert youtube_audio.change(w, {'device': 'wasapi/{gone}'}) is False and w.calls == [], 'one not offered'
 
 
-def test_a_device_that_could_not_open_gets_the_track_back_on_the_next_one(sound):
-    """mpv drops the audio track where the output it was told cannot open, and a reload of no output does nothing:
-    a pick of another device selects the track the viewer had again, which plays there (local_audio.reopen)."""
+def test_a_device_pick_reopens_the_track_wherever_its_output_did_not_open(sound):
+    """mpv drops the audio track where the output it was told cannot open, and a reload of no output does nothing: a
+    device pick, of the same device again too, selects the viewer's track again (local_audio.reopen): the one picked or
+    played, else mpv's own choice. A device that plays is not reopened by a pick of it."""
     w = sound
-    w.loaded = True
-    w._event({'event': 'property-change', 'name': 'aid', 'data': 2})
+    playing(w)                                          # English plays
+    english, german = aid(w, ENGLISH), aid(w, GERMAN)
+    w._event({'event': 'property-change', 'name': 'aid', 'data': english})
+    dropped = {'event': 'property-change', 'name': 'aid', 'data': False}
     youtube_audio.change(w, {'device': 'wasapi/{phones}'})
-    w._event({'event': 'property-change', 'name': 'aid', 'data': False})      # it could not open: no track
+    w.media_tracks = mpv_tracks(SEVERAL, None)          # it could not open: mpv dropped the track
+    w._event(dropped)
     assert rows_of(w, 'audio')['Now: No audio output (see the Playback log)']['kind'] == 'status'
     assert youtube_audio.main_row(w)[1] == 'No output'
     w.calls.clear()
+    youtube_audio.change(w, {'device': 'wasapi/{phones}'})      # the same device again (switched on meanwhile)
+    assert w.calls == [('set_property', 'aid', english), ('get_property', 'track-list'), ('set', 'audio-delay', 0.0)]
+    w.media_tracks = mpv_tracks(SEVERAL, ENGLISH)
+    w._event({'event': 'property-change', 'name': 'aid', 'data': english})        # it plays there
+    w.calls.clear()
+    youtube_audio.change(w, {'device': 'wasapi/{phones}'})
+    assert w.calls == [('set', 'audio-delay', 0.0)], 'a device that plays is not reopened'
+    w.select_audio_track('de')                          # picked; mpv's report of it lost with the drop
+    w.media_tracks = mpv_tracks(SEVERAL, None)
+    w._event(dropped)
+    w.calls.clear()
     youtube_audio.change(w, {'device': 'wasapi/{tv}'})
-    assert w.calls == [('set', 'audio-device', 'wasapi/{tv}'), ('set_property', 'aid', 2),
+    assert w.calls == [('set', 'audio-device', 'wasapi/{tv}'), ('set_property', 'aid', german),
                        ('get_property', 'track-list'), ('set', 'audio-delay', 0.0)]
-    w._event({'event': 'property-change', 'name': 'aid', 'data': 2})          # it plays there
-    assert youtube_audio.main_row(w)[1] == 'None' and 'Now: No audio track' in rows_of(w, 'audio')
-    w._event({'event': 'start-file'})                  # another video: its own track, none yet
+    w._event({'event': 'start-file'})                   # another video, its first report already no track
     w.loaded = True
+    w._event(dropped)
     w.calls.clear()
     youtube_audio.change(w, {'device': 'auto'})
-    assert w.calls == [('set', 'audio-device', 'auto'), ('set', 'audio-delay', 0.0)]
+    assert w.calls == [('set', 'audio-device', 'auto'), ('set_property', 'aid', 'auto'),
+                       ('get_property', 'track-list'), ('set', 'audio-delay', 0.0)]
+    w.media_tracks = [t for t in w.media_tracks if t['type'] != 'audio']     # a video with no sound
+    assert youtube_audio.main_row(w)[1] == 'None' and 'Now: No audio track' in rows_of(w, 'audio')
+
+
+def test_a_delay_change_belongs_to_the_output_it_adjusts(sound, monkeypatch):
+    """The rule of both players: while a video plays the delay is that of the device mpv plays on, one the Local Player
+    chose meanwhile waiting for a device pick here or the next video; a delay key or step stores and sends that delay
+    and applies nothing else, and the delay page reads that device, its section and its total. With nothing playing
+    the delay is that of the device the next video opens on. The Output device rows read the device chosen."""
+    from PySide6.QtCore import Qt
+    w = sound
+    youtube_audio.change(w, {'device': 'wasapi/{tv}'})
+    w.loaded = True
+    w.settings.setValue('audio/device', 'wasapi/{phones}')              # the Local Player's pick
+    w.settings.setValue('audio/delays', json.dumps({'wasapi/{tv}|pcm': 0.1, 'wasapi/{phones}|pcm': 0.04}))
+    w.calls.clear()
+    w.key_action(Qt.Key.Key_Equal, Qt.KeyboardModifier.ControlModifier)()
+    assert w.calls == [('set', 'audio-delay', 0.11)] and w.sound.device == 'wasapi/{tv}'
+    assert json.loads(w.settings.value('audio/delays')) == {'wasapi/{tv}|pcm': 0.11, 'wasapi/{phones}|pcm': 0.04}
+    delay = youtube_audio.rows(w, 'delay')
+    assert [r['text'] for r in delay if r['kind'] == 'section'][0] == 'HDMI TV · PCM · +110 ms · Ctrl+− / Ctrl+='
+    assert rows_of(w, 'audio')['Audio delay']['value'] == '+110 ms'
+    assert rows_of(w, 'audio')['Output device']['value'] == 'Headphones'
+    assert [r['title'] for r in youtube_audio.rows(w, 'device') if r['checked']] == ['Headphones (USB Audio)']
+    w.loaded = False                                    # nothing plays: the next video's device
+    w.calls.clear()
+    youtube_audio.change(w, {'delay': 10})
+    assert w.calls == [('set', 'audio-delay', 0.05)]
+    assert json.loads(w.settings.value('audio/delays')) == {'wasapi/{tv}|pcm': 0.11, 'wasapi/{phones}|pcm': 0.05}
+
+
+def test_a_device_the_local_player_chose_unplugged_is_offered_as_saved(sound):
+    w = sound
+    youtube_audio.change(w, {'device': 'wasapi/{tv}'})
+    w.loaded = True
+    w.settings.setValue('audio/device', 'wasapi/{gone}')                # the Local Player's, not connected here
+    rows = youtube_audio.rows(w, 'device')
+    assert [(r['title'], r['checked']) for r in rows][-1] == ('Saved device (unavailable)', True)
+    assert youtube_audio.change(w, {'device': 'wasapi/{gone}'}), 'picked again here'
+
+
+def test_a_saved_night_mode_this_player_cannot_read_plays_as_off_and_stays(sound):
+    w = sound
+    w.settings.setValue('audio/night', ['light', 'strong'])
+    assert w.sound.night.chosen() == 'off' and w.settings.value('audio/night') == ['light', 'strong']
 
 
 def test_a_chosen_device_unplugged_stays_chosen_and_says_so(sound):

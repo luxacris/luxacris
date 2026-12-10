@@ -169,7 +169,6 @@ def validate(message):
     elif action == 'mode':
         if value not in ('attached', 'detached'):
             raise ValueError('Unsupported playback location.')
-        return {'action': action, 'video': video, 'value': value, **page_sound(message), **revisions(message)}
     elif action in ("pause", "mute", "compare", "fullscreen", "info"):
         if not isinstance(value, bool):
             raise ValueError("Expected true or false.")
@@ -235,8 +234,8 @@ PRESET_ID = re.compile(r"defaults|p[1-9][0-9]{0,3}")
 
 def page_sound(message):
     """The page's volume (0-100, on the player's scale: the extension's LuxAcris.playerVolume) and mute, carried by a
-    handoff the switch started and by the switch to In the page (where YouTube's controls set the sound); a video that
-    follows, and an older extension, send neither: the player keeps its own."""
+    handoff the switch started; a video that follows, and an older extension, send neither: the player keeps its
+    own."""
     sound = {}
     if "volume" in message:
         sound["volume"] = number(message["volume"], 0, 100)

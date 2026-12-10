@@ -906,8 +906,11 @@ the video's subtitle languages under **Subtitles/CC**, and its audio tracks unde
   and sound format, System default as one device whichever one Windows uses; a file's own delay stays with the
   file) are one setting for the local player and the browser player: a change in one is used by the other from its
   next video. An output device that is not connected reads **Saved device (unavailable)**: the sound is not sent to
-  another device in its place. If the chosen device does not open, the status reads **No output**, and choosing a
-  device that opens plays the track there.
+  another device in its place. If the chosen device does not open, the status reads **No output**; choosing a device,
+  the same one again too, plays the track there once it opens. While a video plays, **Audio delay** is the delay of
+  the device it plays on, also where the other player has chosen another device since: that device is used from the
+  next video, or when you choose a device. With nothing playing, it is the delay of the device the next video opens
+  on.
 
 ## The browser player window
 
@@ -989,8 +992,9 @@ The player sends no channel name or video artwork.
   YouTube's page its gear menu names no output device, since the page can read that menu: it offers System
   default, and you choose another device in the extension's menu (its button in the browser's toolbar), which the
   page cannot read, in this window or in the local player. While the video plays in the page, YouTube's volume
-  slider and mute button set the sound, up to 100 %: moving the video into the page takes their volume and mute, and
-  Maximum volume does nothing there and says so.
+  slider and mute button set the sound, up to 100 %, and Maximum volume does nothing there and says so. Moving the
+  video into the page keeps the sound you last set, in the page or in this window: a volume above 100 % comes down
+  to 100 %, and YouTube's slider and mute button show it.
 - **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
   Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Size and position** makes
   the captions larger or smaller (= or + / -) and higher or lower (Shift+Up / Shift+Down),

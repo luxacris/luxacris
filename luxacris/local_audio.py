@@ -512,15 +512,20 @@ def night_arguments(mode):
     return [f'--ad-lavc-ac3drc={_seconds(NIGHT_DRC[mode])}', '--audio-normalize-downmix=yes']
 
 
-def reopen(aid, intended):
+def reopen(aid, track):
     """The mpv command that reopens a playing file's sound on the output device set now (both players): an ao-reload
-    where a track plays (`aid`, mpv's); where mpv dropped the track because its output failed to open (ao-reload
-    then does nothing), the track the viewer had (`intended`) selected again; None without one."""
+    where a track plays (`aid`, mpv's); where mpv dropped the track because its output did not open (ao-reload then
+    does nothing), the viewer's track (`track`: an mpv id, or 'auto' for mpv's own choice) selected again; None
+    without one."""
     if isinstance(aid, int) and not isinstance(aid, bool):
         return ('ao-reload',)
-    if isinstance(intended, int) and not isinstance(intended, bool):
-        return ('set_property', 'aid', intended)
-    return None
+    return None if track is None else ('set_property', 'aid', track)
+
+
+def output_dropped(aid, tracks):
+    """mpv dropped the file's audio track: none is selected (`aid`, mpv's) where the file has one (`tracks`, mpv's
+    track list). Neither player offers a track off, so its output did not open (both players)."""
+    return aid is False and any(isinstance(t, Mapping) and t.get('type') == 'audio' for t in tracks or ())
 
 
 def night_filter(mode, bitstreaming=False):

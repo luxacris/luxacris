@@ -111,6 +111,13 @@ class VolumeFeature(Feature):
         """A pick of the slider (its step's change)."""
         self.set_volume_max(change['volumeMax'])
 
+    def into_page(self):
+        """The picture moved into the page (browser_bridge, once the attach succeeded), where YouTube's slider sets
+        the volume, up to 100 %: the volume set louder in the window comes down to it; the mute stays (the extension
+        shows both on YouTube's controls)."""
+        slider = self.window.volume
+        slider.setValue(min(slider.value(), DEFAULT_VOLUME_MAX))
+
     # -- UI: its row on the Audio page (LocalSettingsMenu.fill_audio)
     def audio_rows(self, menu):
         menu.fill_rows('audio', [self.slider()], self.change)
