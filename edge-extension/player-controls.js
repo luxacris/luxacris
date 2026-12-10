@@ -1003,23 +1003,33 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     if(before) seen=Object.keys(sound).length ? ask({}) : before;
     return before;
   }
+  // The control of YouTube's the viewer used last: its slider (a pointer or a key on it), else its mute button or M.
+  let used=null;
+  document.addEventListener('pointerdown',event=>{
+    if(LuxAcris.trusted(event)) used=event.target.closest?.('.ytp-volume-panel') ? 'slider' : 'other';
+  },true);
+  document.addEventListener('keydown',event=>{
+    if(LuxAcris.trusted(event)) used=event.target.closest?.('.ytp-volume-panel') ? 'slider' : 'other';
+  },true);
   // A change on YouTube's slider or mute button: the viewer's move where YouTube's player differs from what was last
-  // seen or written (not the extension's own write, nor the slider's display). A mute press changes the mute alone:
-  // while the picture holds YouTube's controls the level YouTube moved with it (its unmute raises a low level to 5)
-  // is written back. A slider move sets the volume. Either is the viewer's YouTube choice too (`ownSound`).
+  // seen or written (not the extension's own write, nor the slider's display), as the control they used. A mute
+  // press (the mute changed by any other control) changes the mute alone: while the picture holds YouTube's controls
+  // the level YouTube moved with it (its unmute raises a low level to 5) is written back. A slider move sets the
+  // volume, with the unmute YouTube makes with it. Either is the viewer's YouTube choice too (`ownSound`).
   function observe() {
     const before=seen, now=youtube();
-    if(!before || !now) return;
+    if(!before || !now || now.level===before.level && now.muted===before.muted) return;
+    const slider=used==='slider';
     if(now.muted!==before.muted) {
-      if(ownSound) {ownSound={...ownSound,muted:now.muted};youtube({level:before.level});}
+      if(ownSound) ownSound={...ownSound,muted:now.muted};
+      if(ownSound && !slider) youtube({level:before.level});
       if(getState().siteAd) control('mute',now.muted);
       else if(current() && now.muted!==(queued.get('mute')?.value ?? current().muted)) latest('mute',now.muted);
-    } else if(now.level!==before.level) {
-      if(ownSound) ownSound={...ownSound,level:now.level};
-      const volume=LuxAcris.playerVolume(now.level/100);
-      if(current() && ownsControls() && volume!==(queued.get('volume')?.value ?? current().volume))
-        latest('volume',volume);
+      if(!slider) return;
     }
+    if(ownSound) ownSound={...ownSound,level:now.level};
+    const volume=LuxAcris.playerVolume(now.level/100);
+    if(current() && volume!==(queued.get('volume')?.value ?? current().volume)) latest('volume',volume);
   }
   const volumeChanges=new MutationObserver(observe), muteChanges=new MutationObserver(observe);
   function mount() {

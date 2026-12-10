@@ -832,10 +832,11 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     render([notice, unplaced, settings].filter(Boolean).join(' ') || undefined);
   }
   // The player's sound (a reply's volume and mute: the viewer's latest, from the page or the player's window) shown
-  // on YouTube's controls where the picture takes them in the page, at a switch and at a video that follows; never
-  // while the end-of-video tail plays, whose mute is the extension's (player-controls.js, showSound).
+  // on YouTube's controls where the picture takes them in the page (player-controls.js, showSound): at a switch, a
+  // video that follows, a session restored while its video plays; not once the desktop video finished (the end tail,
+  // the next video the page plays, before it, an ad), where the controls are the page player's own.
   function showSound(reply) {
-    if(reply.mode==='attached' && !pageEnd?.tail && Number.isFinite(reply.volume) && typeof reply.muted==='boolean')
+    if(reply.mode==='attached' && !pageEnd && Number.isFinite(reply.volume) && typeof reply.muted==='boolean')
       ui.showSound(reply.volume,reply.muted);
   }
   async function control(type, value, shows) {

@@ -1040,7 +1040,9 @@ function youtubeSound(p,level,muted) {
   p.video.muted=muted;show();
   // the viewer's drag of YouTube's slider, their press of its mute button
   site.drag=level=>{held=level;show();};
-  site.press=()=>{p.video.muted=!p.video.muted;show();};
+  site.press=()=>{button.dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));p.video.muted=!p.video.muted;show();};
+  // the viewer's click on YouTube's slider: YouTube takes the level, unmuted
+  site.click=level=>{p.slider.dispatchEvent(new p.w.Event('pointerdown',{bubbles:true}));p.video.muted=false;held=level;show();};
   Object.assign(site,{getVolume:()=>held,isMuted:()=>p.video.muted,
     setVolume:l=>{log.push(['setVolume',l,!p.video.paused]);held=Math.floor(l);show();},
     mute:()=>{log.push(['mute',!p.video.paused]);p.video.muted=true;show();},
@@ -1222,6 +1224,91 @@ test('a reload of a tab playing in the page shows the player\'s sound on YouTube
   assert.deepEqual(youtubeNow(p),[1,true]);
   p.el('back').click();await settle();
   assert.deepEqual(youtubeNow(p),[50,false]);
+});
+
+test('a click on YouTube\'s slider in the page takes the level clicked, with the unmute YouTube makes with it',
+  async()=>{
+  // Each change is the control the viewer used: a pointer or a key on the slider is a slider move (the level, and the
+  // unmute YouTube makes with it); the mute button, a mute press (the mute alone).
+  const p=page();await settle();
+  try {
+    youtubeSound(p,50,false);
+    p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:15,muted:true});
+    p.el('connect').click();await settle();
+    assert.deepEqual(youtubeNow(p),[1,true]);
+    const site=p.w.document.getElementById('movie_player');
+    site.click(59);await settle();                       // at 15 % muted, a click at 59 on YouTube's slider
+    assert.deepEqual(sounds(p).sort(),[['mute',false],['volume',84]]);
+    assert.deepEqual(youtubeNow(p),[59,false],'the level clicked stays');
+    site.click(59);await settle();                       // the same level again: no change
+    site.press();await settle();                         // then YouTube's mute button
+    assert.deepEqual(sounds(p).slice(2),[['mute',true]]);
+    p.slider.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));
+    site.unMute();site.drag(64);await settle();          // a key on the slider: YouTube unmutes and steps up
+    assert.deepEqual(sounds(p).slice(3).sort(),[['mute',false],['volume',86]]);
+    p.el('back').click();await settle();
+    assert.deepEqual(youtubeNow(p),[64,false],'the viewer\'s YouTube choice');
+  } finally {p.dom.window.close();}
+});
+
+test('while YouTube plays its own ad its controls are its own: no write back, the next take reads them afresh',
+  async t=>{
+  const p=await endSession(t,'detached');
+  youtubeSound(p,1,true);
+  Object.assign(p.host,{mode:'attached',volume:79,muted:false});
+  await chooseLocation(p,'In the page',{...p.host});
+  assert.deepEqual(youtubeNow(p),[50,false]);
+  await p.poll({ended:true});
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+  p.w.history.pushState({},'',URL_B);
+  p.player.classList.add('ad-showing');
+  p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();
+  p.video.currentTime=0;await p.video.play();await settle();
+  assert.deepEqual(youtubeNow(p),[1,true]);
+  const before=sounds(p).length;
+  p.player.unMute();await settle();
+  assert.deepEqual(youtubeNow(p),[5,false],'YouTube\'s own unmute, its raise to 5 included');
+  p.player.drag(30);await settle();                      // the viewer's own level for YouTube, during the ad
+  p.setHook(m=>{
+    if(m.type==='connect') Object.assign(p.host,{video:'Ab3_dE5-gH7',ended:false,end:'',position:0,paused:false,
+      playId:'b'.repeat(32)});
+    return {...p.host};
+  });
+  adEndsAndContentStarts(p);await settle();
+  assert.equal(p.calls.filter(m=>m.type==='connect').length,2);
+  assert.deepEqual(youtubeNow(p),[50,false],'the follow takes the controls again');
+  assert.deepEqual(sounds(p).slice(before),[],'nothing of the ad goes to the player');
+  p.el('back').click();await settle();
+  assert.deepEqual(youtubeNow(p),[30,false],'read afresh at the follow');
+});
+
+test('a session restored during an ad, after the desktop video finished, writes nothing onto YouTube\'s player',
+  async t=>{
+  const p=page(URL_A,{navigation:'reload',sessionActive:true});t.after(()=>p.w.close());
+  const log=youtubeSound(p,50,false);
+  p.w.document.getElementById('movie_player').classList.add('ad-showing');
+  p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',duration:104,position:104,paused:true,
+    ended:true,end:'finished',volume:15,muted:true,playId:'a'.repeat(32)});
+  await settle();await settle();
+  assert.ok(p.calls.some(m=>m.type==='status'));
+  assert.match(p.el('note').textContent,/ad/i);
+  assert.deepEqual(log,[]);assert.deepEqual(youtubeNow(p),[50,false]);
+});
+
+test('YouTube\'s own low level comes back as it was, after an unmute in the page',async()=>{
+  const p=page();await settle();
+  try {
+    const log=youtubeSound(p,1,true);
+    p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:15,muted:true});
+    p.el('connect').click();await settle();
+    p.w.document.getElementById('movie_player').press();await settle();
+    assert.deepEqual(sounds(p),[['mute',false]]);
+    assert.deepEqual(youtubeNow(p),[1,false]);
+    p.el('back').click();await settle();
+    assert.deepEqual(youtubeNow(p),[1,false]);
+    assert.equal(log.at(-1)[1],1);
+  } finally {p.dom.window.close();}
 });
 
 test('a write YouTube\'s player does not take is not read later as the viewer\'s move',async()=>{
