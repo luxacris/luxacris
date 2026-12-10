@@ -6,6 +6,7 @@ words, keys, choices of what plays next and Up next; each entry is a video of it
 window's yt-dlp options. mpv and its ytdl hook are stand-ins here (mpv's messages, read by the backend as from its
 pipe); test_youtube_playlist_mpv runs them for real."""
 import io
+import itertools
 import json
 import os
 
@@ -14,7 +15,7 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
-from luxacris import backend as backend_module, page_playlist
+from luxacris import page_playlist
 from luxacris.local_keys import parse
 from luxacris.player_next import AUTOPLAY_TITLE, NextMixin
 from isolation import require_isolated
@@ -55,6 +56,7 @@ def window(tmp_path, monkeypatch):
             w.backend.load_entry, w.backend.expanded = None, set()
         return len(w.calls)
     monkeypatch.setattr(w.backend, 'command', command)
+    monkeypatch.setattr(w.backend, 'command_now', command)
     monkeypatch.setattr(w, 'show_text', lambda text, *_: w.shown.append(text))
     w.backend.ipc_level = 'v'           # mpv's log, which the window asks for as mpv starts (_ready)
     yield w
@@ -110,12 +112,44 @@ def listed(w, current, entries=ENTRIES):
     mpv(w, {'event': 'property-change', 'name': 'playlist', 'data': rows})
 
 
+ASKED = itertools.count(1)       # the script's requests
+
+
+def starts(w, current, entries=ENTRIES):
+    """mpv starts entry ``current``: its script asks the window for the entry's yt-dlp options and waits; given them,
+    it takes them and says so (mpv_scripts/ytdlp_addresses.lua). The answer, None for an empty one."""
+    entry = entries[current]
+    mpv(w, {'event': 'start-file', 'playlist_entry_id': entry['id']})
+    return ask(w, entry['id'], entry['filename'])
+
+
+def ask(w, entry, address, request=None):
+    """The script's question for ``address``, mpv's ``entry``, and its taking the answer, as starts."""
+    request = str(next(ASKED)) if request is None else request
+    mpv(w, {'event': 'client-message', 'args': ['luxacris-entry', request, str(entry), address]})
+    answers = [call[3] for call in w.calls if call[:3] == ('script-message', 'luxacris-entry-options', request)]
+    answer = json.loads(answers[-1]) if answers and answers[-1] else None
+    if answer is not None:
+        mpv(w, {'event': 'client-message', 'args': ['luxacris-entry-applied', request]})
+    return answer
+
+
+def entry_answer(w):
+    """The options the window gave the last entry that asked (its answer to the script)."""
+    answers = [call[3] for call in w.calls if call[:2] == ('script-message', 'luxacris-entry-options') and call[3]]
+    return json.loads(answers[-1])['options']
+
+
+def entry_raw(w):
+    """The yt-dlp options the window gave the last entry that asked."""
+    return entry_answer(w)['ytdl-raw-options']
+
+
 def playing(w, current, entries=ENTRIES):
     """mpv starts, lists and loads entry ``current``."""
-    entry = entries[current]['id']
-    mpv(w, {'event': 'start-file', 'playlist_entry_id': entry})
+    starts(w, current, entries)
     listed(w, current, entries)
-    mpv(w, {'event': 'file-loaded', 'playlist_entry_id': entry})
+    mpv(w, {'event': 'file-loaded', 'playlist_entry_id': entries[current]['id']})
 
 
 def said(w, log):
@@ -126,9 +160,9 @@ def said(w, log):
 
 
 def fails(w, current, log=PRIVATE):
-    """mpv starts entry ``current``, yt-dlp says ``log`` (None: nothing) and the entry ends with an error."""
+    """mpv starts entry ``current`` (starts), yt-dlp says ``log`` (None: nothing) and the entry ends with an error."""
     entry = ENTRIES[current]['id']
-    mpv(w, {'event': 'start-file', 'playlist_entry_id': entry})
+    starts(w, current)
     if log is not None:
         said(w, log)
     mpv(w, {'event': 'end-file', 'reason': 'error', 'playlist_entry_id': entry, 'file_error': 'loading failed'})
@@ -175,11 +209,6 @@ def loads(w):
     return [call for call in w.calls if call[0] == 'loadfile']
 
 
-def entry_options(w):
-    """The last options the window gave mpv's script for the entries of a page's playlist."""
-    return [call[2] for call in w.calls if call[:2] == ('set', 'user-data/luxacris/ytdlp')][-1]
-
-
 def test_a_playlist_address_lists_its_entries_on_the_playlist_page(window):
     w, menu = window, window.settings_menu
     opened(w)
@@ -198,12 +227,13 @@ def test_a_playlist_address_lists_its_entries_on_the_playlist_page(window):
     mpv(w, {'event': 'property-change', 'name': page_playlist.PAGE_TITLE, 'data': 'Evening walks'})
     menu.options('queue')
     assert '\u2068Evening walks\u2069 · 3 videos' in all_text(menu)
-    # a row plays its entry, with the window's yt-dlp options for it
+    # a row plays its entry, with the window's yt-dlp options for it as it starts
     w.calls.clear()
     rows(menu)['Bridge'].click()
-    assert asked(w) == [2] and w.calls.index(('playlist-play-index', 2)) > w.calls.index(
-        ('set', 'user-data/luxacris/ytdlp', entry_options(w)))
+    assert asked(w) == [2]
     playing(w, 2)
+    answer = next(i for i, call in enumerate(w.calls) if call[:2] == ('script-message', 'luxacris-entry-options'))
+    assert w.calls.index(('playlist-play-index', 2)) < answer and entry_raw(w)
     assert ('Playlist', '3/3', 'playlist-play', 'queue') in menu.main_rows()
     # mpv opens an entry itself: the window shows it opening (mpv's script keeps it open at its end, for Up next)
     w.calls.clear()
@@ -420,10 +450,12 @@ def test_a_hand_overs_sign_in_lasts_as_the_viewer_chose(bridged, tmp_path, monke
     opened(w)
     kept = history != 'off'
     assert (w.signin_file is not None, path.exists(), bridge.state()['signedIn']) == (kept, kept, kept)
-    assert ('cookies=' in loads(w)[-1][4]['ytdl-raw-options'], 'cookies=' in entry_options(w)['raw']) == (kept, kept)
+    assert ('cookies=' in loads(w)[-1][4]['ytdl-raw-options']) is kept
     expanded(w)
+    assert ('cookies=' in entry_raw(w)) is kept
     press(w, 'Shift+N')
-    assert asked(w) == [1] and ('cookies=' in entry_options(w)['raw']) is kept
+    playing(w, 1)
+    assert asked(w) == [1] and ('cookies=' in entry_raw(w)) is kept
 
 
 V = 'aqz-KE-bpKQ'       # a video handed over, then the first entry of its playlist opened in the window
@@ -487,18 +519,21 @@ def test_turning_the_sign_in_off_reloads_the_entry_playing(window, tmp_path, mon
     from luxacris import signin
     w = window
     opened(w)
+    w.signin_file = tmp_path / 'cookie-file'     # a path only (nothing written or read), held as the entry starts
     expanded(w, current=1)
+    assert 'cookies=' in entry_raw(w)
     w.position = 37
     w.backend.ytdl_extracted = True
-    w.signin_file = tmp_path / 'cookie-file'     # a path only: nothing written or read
     removed = []
     monkeypatch.setattr(signin, 'remove', lambda path: removed.append(path) or True)
     w.calls.clear()
     w.set_signin(None, reload=True)
-    assert removed == [tmp_path / 'cookie-file'] and 'cookies=' not in entry_options(w)['raw']
+    assert removed == [tmp_path / 'cookie-file']
     assert asked(w) == ['current'] and not loads(w)
     assert [c[2]['start'] for c in w.calls if c[:2] == ('set', 'user-data/luxacris/ytdlp-resume')] == [37]
     assert w.status.text() == 'Reloading without your sign-in…'
+    starts(w, 1)
+    assert 'cookies=' not in entry_raw(w)
 
 
 def test_a_video_of_a_playlist_plays_on_through_its_list(bridged):
@@ -509,8 +544,9 @@ def test_a_video_of_a_playlist_plays_on_through_its_list(bridged):
     w, bridge = bridged.window, bridged
     opened(w, 'https://www.youtube.com/watch?v=entryTwo002&list=PLpage')
     raw = loads(w)[-1][4]['ytdl-raw-options']
-    assert raw.endswith(',yes-playlist=') and 'yes-playlist' not in entry_options(w)['raw']
+    assert raw.endswith(',yes-playlist=')
     expanded(w, current=1)
+    assert 'yes-playlist' not in entry_raw(w)
     assert ('Playlist', '2/3', 'playlist-play', 'queue') in w.settings_menu.main_rows()
     at_end(w)
     assert w.up_next_target.name == 'Bridge'
@@ -827,23 +863,26 @@ def test_an_entry_that_fails_says_why_and_the_next_one_plays(window, monkeypatch
 
 
 @pytest.mark.parametrize('log,words', [
-    (BOT, backend_module.BOT_CHECK),
+    (BOT, "The site wants you to sign in. Browser sign-in can use your browser's sign-in for the sites you list "
+          '(Video ▸ Browser sign-in).'),
     (PRIVATE, 'The video is private.'),
-    (AGE, 'yt-dlp could not open the page: [youtube] entryOne001: Sign in to confirm your age. This video may be '
-          'inappropriate for some users.'),
+    ('The player gave this playlist entry no options, so it did not open.',
+     'The player did not give this entry its options in time: try it again.'),
+    (AGE, "The site wants you to sign in. Browser sign-in can use your browser's sign-in for the sites you list "
+          '(Video ▸ Browser sign-in).'),
     (UPCOMING, 'yt-dlp could not open the page: [youtube] entryOne001: Premieres in 2 hours'),
     (None, 'it could not be loaded'),
-], ids=['bot', 'private', 'age', 'upcoming', 'nothing said'])
+], ids=['bot', 'private', 'unanswered', 'age', 'upcoming', 'nothing said'])
 def test_an_entrys_failure_is_said_in_the_windows_words(window, log, words):
-    """An entry's row and the picture give its reason: the window's words for a failure it knows (its banner's),
-    else yt-dlp's as the local player quotes them, else that it could not be loaded; never a place of the local
-    player's menus."""
+    """An entry's row and the picture give its reason: the window's words for a failure it knows (its banner's;
+    a site that wants an account, YouTube's bot check too, names the window's own Browser sign-in), else yt-dlp's
+    as the local player quotes them, else that it could not be loaded; never a place of the local player's menus."""
     w = window
     opened(w)
     redirected(w)
     fails(w, 0, log)
     assert w.shown[-1] == f'Could not open this entry: {words} · the next one opens'
-    assert '▸' not in w.shown[-1]
+    assert 'Addresses' not in w.shown[-1]
 
 
 def test_a_later_entrys_failure_says_its_own_reason(window):
@@ -937,28 +976,24 @@ def test_a_quality_change_opens_the_entry_again_where_it_is(window):
 
 
 def test_the_entries_get_the_windows_yt_dlp_options(window, monkeypatch):
-    """mpv opens a page's entries itself, without the loadfile's options: mpv_scripts/ytdlp_addresses.lua gives
-    them the window's, sent before each open: Quality's choice for a new video (YouTube's default track), the
-    sign-in, and only to entries (an address the window opens has its own)."""
+    """mpv opens a page's entries itself, without the loadfile's options: mpv_scripts/ytdlp_addresses.lua asks the
+    window as each starts, and it answers as for an open: Quality's choice for a new video (YouTube's default track),
+    no subtitles until the window starts them, the yt-dlp options of now, the sign-in among them."""
     from luxacris import local_ytdlp
     w = window
     assert f'--script={local_ytdlp.SCRIPT}' in w.mpv_arguments()
     w.quality_preference = 1080
     opened(w)
     load = loads(w)[-1]
-    state = entry_options(w)
-    assert w.calls.index(('set', 'user-data/luxacris/ytdlp', state)) < w.calls.index(load)
-    assert state == {'format': load[4]['ytdl-format'], 'raw': load[4]['ytdl-raw-options'],
-                     'signed': '', 'sites': [], 'aid': 'auto', 'subtitles': {'sid': 'no', 'secondary-sid': 'no'},
-                     'entries': True}
     expanded(w)
+    assert entry_answer(w) == {'ytdl-format': load[4]['ytdl-format'], 'ytdl-raw-options': load[4]['ytdl-raw-options'],
+                               'aid': 'auto', 'sid': 'no', 'secondary-sid': 'no'}
     w.audio_language = 'de'                 # a track picked in this entry
     monkeypatch.setattr(w, 'signin_file', 'C:\\cookies.txt')
-    w.calls.clear()
     press(w, 'Shift+N')
-    state = entry_options(w)
-    assert state['format'] == load[4]['ytdl-format'] and 'language=de' not in state['format']
-    assert 'cookies=%14%C:\\cookies.txt' in state['raw'] and asked(w) == [1]
+    starts(w, 1)
+    assert entry_answer(w)['ytdl-format'] == load[4]['ytdl-format'] and 'language=de' not in load[4]['ytdl-format']
+    assert 'cookies=%14%C:\\cookies.txt' in entry_raw(w) and asked(w) == [1]
 
 
 def test_closing_the_window_ends_up_next(window):

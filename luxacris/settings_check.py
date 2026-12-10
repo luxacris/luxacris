@@ -147,11 +147,15 @@ def legacy_fields(old, library, defaults, omitted):
 
 # Video ▸ Screenshots' choices (local_view.Screenshots): one set for both players.
 SCREENSHOT_KEYS = ('screenshot/format', 'screenshot/hdr', 'screenshot/hdr_output', 'screenshot/folder')
+# The yt-dlp choices both players share: Use my yt-dlp config and plugins (local_ytdlp.config_chosen) and Browser
+# sign-in's (local_ytdlp.SigninPage).
+YTDLP_KEYS = ('ytdlp/user_config', 'ytdlp/signin', 'ytdlp/browser', 'ytdlp/sites', 'ytdlp/profile', 'ytdlp/container')
 
 
 class PlayerSettings:
     """The settings a window uses, with the choices both players share (the picture's, the sound's:
-    audio_menu.SHARED, and the screenshots': SCREENSHOT_KEYS) kept across the two window scopes."""
+    audio_menu.SHARED, the screenshots': SCREENSHOT_KEYS, and yt-dlp's: YTDLP_KEYS) kept across the two window
+    scopes."""
 
     def __init__(self, scope, watch, store=None):
         from . import app_ids, presets
@@ -165,7 +169,7 @@ class PlayerSettings:
             *('display/' + k for k in dump_display(DisplaySetup())), HDR_SWITCH,
             MOTION_MODE_SETTING, MOTION_RATE_SETTING, 'view/auto_crop', 'presets/defaults', 'presets/chosen',
             'rescalePolicy',  # read-only input for a pipeline this build cannot decode
-            *SOUND, *SCREENSHOT_KEYS,
+            *SOUND, *SCREENSHOT_KEYS, *YTDLP_KEYS,
         }
         self.private = store if store is not None else open_store(scope)
         watch(self.private)
@@ -204,7 +208,7 @@ class PlayerSettings:
             self.picture.sync()
         # Shared keys that joined the set after a store's first import, which took the keys of its time: a key added
         # to picture_keys later is listed here too.
-        for key in (HDR_SWITCH, *SOUND, *SCREENSHOT_KEYS):
+        for key in (HDR_SWITCH, *SOUND, *SCREENSHOT_KEYS, *YTDLP_KEYS):
             self._join(scope, key)
 
     def _join(self, scope, key):

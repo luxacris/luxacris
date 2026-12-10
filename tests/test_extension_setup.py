@@ -522,45 +522,64 @@ def test_the_browser_players_mpv_runs_the_chosen_copy_and_a_gone_one_plays_nothi
                      'it or choose another copy in Browser setup.') and str(own.parent) not in words
 
 
-def test_the_browser_players_options_name_a_new_deno_only_to_the_chosen_downloaded_copy(monkeypatch, installed):
+VIDEO = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+
+
+def video_window(tmp_path):
+    """A stand-in for the YouTube window as its video opens (PlayerWindow._ytdl_ready and the steps it takes): its
+    own open, no sign-in held, its settings a file of the test's."""
+    from PySide6.QtCore import QSettings
+    from luxacris.app import PlayerWindow
+    window = SimpleNamespace(backend=SimpleNamespace(deno_path='', opened_deno=None), signin_file=None,
+                             opened_from='own', settings=QSettings(str(tmp_path / 'window.ini'),
+                                                                   QSettings.Format.IniFormat),
+                             _send_ytdlp_path=lambda copy: None)
+    for name in ('_signin_for', '_yt_dlp_for', '_ran_with'):
+        setattr(window, name, (lambda method: lambda *args: method(window, *args))(getattr(PlayerWindow, name)))
+    return window
+
+
+def test_the_browser_players_options_name_a_new_deno_only_to_the_chosen_downloaded_copy(monkeypatch, installed,
+                                                                                         tmp_path):
     """The YouTube player's video names a Deno found since mpv started only to the copy the player downloaded (one it
     runs: the chosen one), and a page that wanted one says what comes next by the same copy."""
     from luxacris.app import PlayerWindow
     from luxacris.backend import playback_error
     deno = Copy('deno', r'C:\u\Updates\deno\2.9.7\deno.exe', 'downloaded', '2.9.7')
     monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: deno)
-    entries = []
-    window = SimpleNamespace(backend=SimpleNamespace(deno_path='', opened_deno=None), signin_file=None,
-                             _send_ytdlp_path=lambda copy: None, _send_entry_options=entries.append)
+    window = video_window(tmp_path)
     log = '[ytdl_hook] WARNING: [youtube] No supported JavaScript runtime could be found'
     named = f'js-runtimes=%{len("deno:" + deno.path)}%deno:{deno.path}'
 
     def said():                                         # by what the open recorded (MpvBackend.failure_message)
         b = window.backend
         return playback_error(log, 'loading failed', b.deno_path, b.opened_deno, b.runtime_names, b.opened_copy)
-    assert named in PlayerWindow._ytdl_ready(window)    # Automatic: the downloaded copy
+    assert named in PlayerWindow._ytdl_ready(window, VIDEO)     # Automatic: the downloaded copy
+    assert window.backend.runtime_names is True
+    window.settings.setValue('ytdlp/user_config', True)  # the viewer's config may choose runtimes: none named
+    assert named not in PlayerWindow._ytdl_ready(window, VIDEO) and window.backend.runtime_names is False
+    window.settings.setValue('ytdlp/user_config', False)
+    assert named in PlayerWindow._ytdl_ready(window, VIDEO)
     window.backend.opened_deno = ''                     # a Deno came while it opened
     assert said() == 'yt-dlp needs a JavaScript runtime for this video: Deno is there now; play the video again.'
     ytdlp.RUNTIME.mkdir()
     (ytdlp.RUNTIME / 'yt-dlp.exe').write_bytes(b'beside')
     ytdlp.choose('beside', '')                           # the copy next to the player may be older: not named
-    raw = PlayerWindow._ytdl_ready(window)
-    assert 'js-runtimes' not in raw and entries[-1] == raw
+    assert 'js-runtimes' not in PlayerWindow._ytdl_ready(window, VIDEO)
     window.backend.opened_deno = ''
     assert said() == 'yt-dlp needs a JavaScript runtime for this video: Deno is there now; restart the player.'
     ytdlp.choose('auto', '')                            # chosen since: the failed video's words stay its own
     assert said().endswith('restart the player.')
 
 
-def test_the_youtube_players_video_reads_its_deno_once(monkeypatch, installed):
+def test_the_youtube_players_video_reads_its_deno_once(monkeypatch, installed, tmp_path):
     """The Deno found as a YouTube video is prepared is read once: its options name it and its record keeps it, even
     when another is found a moment later."""
     from luxacris.app import PlayerWindow
     found = iter([DOWNLOADED_DENO, Copy('deno', reason=ytdlp.DENO_NOT_FOUND)])
     monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: next(found))
-    window = SimpleNamespace(backend=SimpleNamespace(deno_path='', opened_deno=None), signin_file=None,
-                             _send_ytdlp_path=lambda copy: None, _send_entry_options=lambda raw: None)
-    assert f'deno:{DOWNLOADED_DENO.path}' in PlayerWindow._ytdl_ready(window)
+    window = video_window(tmp_path)
+    assert f'deno:{DOWNLOADED_DENO.path}' in PlayerWindow._ytdl_ready(window, VIDEO)
     assert window.backend.opened_deno == DOWNLOADED_DENO.path
 
 

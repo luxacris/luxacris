@@ -389,20 +389,30 @@ SHADER_FAILURE = ('failed compiling', 'shader compilation failed', 'failed parsi
 YTDL_RAW_OPTIONS = "write-subs=,write-auto-subs=,sub-langs=all,extractor-args=youtube:skip=translated_subs"
 
 
-def ytdl_raw_options(cookies=None, started=None, copy=None, found=None) -> str:
-    """yt-dlp options, with the sign-in cookie file when there is one. mpv's
+def ytdl_raw_options(signin=None, started=None, copy=None, found=None, user_config=False) -> str:
+    """yt-dlp options of the YouTube player's videos, with the sign-in their load decided (``signin``:
+    player_source.OpenSignin, SourceMixin._signin_for) as the last word on yt-dlp's command line, after its own
+    configuration: Browser sign-in's browser (local_ytdlp.SigninPage.cookie_source) and no cookie file, or the cookie
+    file a page handed over and no browser, or for a page's video without one neither; only the window's own open
+    without a sign-in leaves the configuration's. yt-dlp's own configuration files and plugins are not read
+    (luxacris.ytdlp.CLEAN_OPTIONS) unless ``user_config``, the local player's Use my yt-dlp config and plugins, one
+    setting for both players; yt-dlp never updates itself here (--no-update, as in the local player). mpv's
     %bytes% quoting keeps a path with commas intact. While LUXACRIS_DENO names no file, yt-dlp is
     told to use no JavaScript runtime (luxacris.ytdlp.runtime_options: no other Deno in its place); a Deno
     downloaded since mpv started with ``started`` is named to it (js-runtimes) when ``copy``, the yt-dlp the
     video runs, is the one the player downloaded (luxacris.ytdlp.names_runtime); ``found``: the Deno the video's
     attempt found (None: found now)."""
-    from .ytdlp import _quote, names_runtime, runtime_options
-    runtime = runtime_options(started if names_runtime(copy) else None, found)
-    options = ','.join([YTDL_RAW_OPTIONS, *(f'{name}={_quote(value)}' for name, value in runtime.items())])
-    if not cookies:
-        return options
-    path = str(cookies)
-    return f"{options},cookies=%{len(path.encode('utf-8'))}%{path}"
+    from .ytdlp import CLEAN_OPTIONS, _quote, names_runtime, runtime_options
+    pairs = {} if user_config else dict(CLEAN_OPTIONS)
+    pairs['no-update'] = ''
+    pairs.update(runtime_options(started if names_runtime(copy, user_config) else None, found))
+    if signin is not None and signin.browser:
+        pairs.update({'no-cookies': '', 'cookies-from-browser': signin.browser})
+    elif signin is not None and signin.file:
+        pairs.update({'no-cookies-from-browser': '', 'cookies': str(signin.file)})
+    elif signin is not None and signin.origin == 'page':
+        pairs.update({'no-cookies': '', 'no-cookies-from-browser': ''})
+    return ','.join([YTDL_RAW_OPTIONS, *(f'{name}={_quote(value)}' for name, value in pairs.items())])
 
 
 def format_selector(quality=0, limits=None, audio="bestaudio") -> str:

@@ -358,7 +358,8 @@ def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypa
     imported = {'deband': False, 'motion': 'auto', 'motionRate': 60, 'display/peak': '600'}
     assert {k: settings.picture.value(k) for k in settings.picture.allKeys()} == {
         **imported, 'imported': True, 'joined/display/hdr_switch': True,
-        **{f'joined/{key}': True for key in (*audio_menu.SHARED, *settings_check.SCREENSHOT_KEYS)}}
+        **{f'joined/{key}': True for key in (*audio_menu.SHARED, *settings_check.SCREENSHOT_KEYS,
+                                             *settings_check.YTDLP_KEYS)}}
     assert settings.value('deband', True, bool) is False
     assert settings.value('motionRate', 0, int) == 60
     assert settings.value('denoise', False, bool) is False and not settings.contains('denoise')
@@ -693,6 +694,7 @@ def test_the_two_window_stores_route_each_kind_of_choice(windows):
         sdr_mode sdr_white sdr_peak sdr_wide sub_white icc_mode icc_file room hdr_switch""".split())
     picture_keys.update('audio/' + k for k in 'night volume_max device delays'.split())     # the sound's too
     picture_keys.update('screenshot/' + k for k in 'format hdr hdr_output folder'.split())    # and the screenshots'
+    picture_keys.update('ytdlp/' + k for k in 'user_config signin browser sites profile container'.split())  # yt-dlp's
     assert picture_keys == local.picture_keys
     picture_keys.update("pipeline/" + k for k in ("double_from", "shrink", "enlarge", "chroma", "double"))
     picture_keys.update("fine/balanced/" + k for k in ("strength", "grain"))
@@ -708,8 +710,7 @@ def test_the_two_window_stores_route_each_kind_of_choice(windows):
         subtitles/position subtitles/position_bars subtitles/text_colour subtitles/text_edge subtitles/text_outline
         subtitles/text_ass queue/items
         queue/repeat queue/shuffle library/seasons library/folder library/autoplay shell/removed addresses/headers
-        addresses/header_sites addresses/recent_on addresses/recent ytdlp/user_config
-        ytdlp/quality ytdlp/signin ytdlp/browser ytdlp/profile ytdlp/container ytdlp/sites ytdlp/extra""".split()
+        addresses/header_sites addresses/recent_on addresses/recent ytdlp/quality ytdlp/extra""".split()
     for key in private_keys:
         youtube.setValue(key, 'window choice')
         assert youtube.private.value(key) == 'window choice' and not youtube.picture.contains(key), key
@@ -1028,3 +1029,27 @@ def test_the_sound_choices_are_one_set_for_both_players(tmp_path, monkeypatch):
     local.setValue('audio/night', 'off')            # the player's own store is not read for it again
     local.sync()
     assert settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None).value('audio/night') == 'strong'
+
+
+def test_browser_sign_in_and_the_users_config_are_one_set_for_both_players(tmp_path, monkeypatch):
+    """Browser sign-in's choices and Use my yt-dlp config and plugins (settings_check.YTDLP_KEYS) joined the shared
+    choices after the shared store was made: the local player's saved ones are taken into it once; then either
+    player's change is the other's. The local player's other yt-dlp choices stay its own."""
+    from luxacris import app_ids
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    saved = {'ytdlp/signin': 'true', 'ytdlp/browser': 'firefox', 'ytdlp/sites': 'youtube.com',
+             'ytdlp/profile': 'k3x9.default', 'ytdlp/container': 'none', 'ytdlp/user_config': 'true'}
+    for key, value in {**saved, 'ytdlp/extra': '--geo-bypass'}.items():
+        local.setValue(key, value)
+    local.sync()
+    shared = settings_check.open_store(app_ids.PICTURE_SCOPE)
+    shared.setValue('imported', True)
+    shared.sync()
+    youtube = settings_check.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
+    assert set(settings_check.YTDLP_KEYS) == set(saved)
+    assert {key: youtube.value(key) for key in saved} == saved and youtube.value('ytdlp/extra') is None
+    youtube.setValue('ytdlp/signin', False)
+    youtube.sync()
+    again = settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None)
+    assert again.value('ytdlp/signin', True, bool) is False and again.value('ytdlp/extra') == '--geo-bypass'

@@ -14,6 +14,7 @@ from luxacris.app import PlayerWindow
 from luxacris.backend import MpvBackend
 from luxacris.config import DEFAULT_DEBANDER
 from luxacris.local_keys import parse
+from luxacris.player_source import OpenSignin
 from luxacris.display_menu import DISPLAY_PAGES, DISPLAY_PARENTS
 from luxacris.player_ui import KEY_TABLE, PARENT_PAGES, PIPELINE_PAGES, YOUTUBE_ACTIONS, SeekBar, SettingsMenu, icon_button
 from isolation import require_isolated
@@ -701,6 +702,7 @@ def test_signin_off_reloads_only_an_affected_source(tmp_path, monkeypatch, addre
         window.backend.ytdl_extracted = extracted
         path = window.signin_file = tmp_path / "signin.txt"
         path.write_text("made-up")
+        window.backend.opened_signin = OpenSignin('page', path)      # the load ran with it
         opened = []
         monkeypatch.setattr(window, "open_source", lambda **kwargs: opened.append(window.url.text()))
         window.set_signin(None, reload=True)
@@ -720,6 +722,7 @@ def test_a_reopen_of_the_playing_video_says_why(tmp_path, monkeypatch):
         window.backend.ytdl_extracted = True
         window.signin_file = tmp_path / "signin.txt"
         window.signin_file.write_text("made-up")
+        window.backend.opened_signin = OpenSignin('page', window.signin_file)      # the load ran with it
         window.set_signin(None, reload=True)
         assert window.status.text() == 'Reloading without your sign-in…'
         assert any(c[0] == 'loadfile' for c in calls)

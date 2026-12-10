@@ -150,7 +150,7 @@ def test_a_pages_playlist_entries_run_with_the_players_options_and_sign_in_by_th
     try:
         # localhost is listed (the Sites box takes only names with a dot; the rule is the same). The stub
         # never reads a browser: --cookies-from-browser is only recorded.
-        local_ytdlp.feature_of(window).sites = ['localhost']
+        monkeypatch.setattr(local_ytdlp, 'check_sites', lambda text: ['localhost'])
         page = f'http://localhost:{port}/watch?list=pl'
         assert window.open_stream(page)
         # mpv opens the entries itself; the window does not play a page's playlist yet (the
@@ -220,5 +220,36 @@ def test_a_playlist_entry_reopened_for_another_quality_starts_where_it_was(app, 
             assert time.monotonic() < deadline, runs(record)
         assert not str(player.query('file-local-options/start') or '').lstrip('+').startswith('4')
         assert player.query('user-data/luxacris/ytdlp-resume') is None
+    finally:
+        player.close()
+
+
+def test_an_entry_mpv_opens_after_a_failed_one_runs_with_the_sign_in_of_its_start(app, served, tmp_path, monkeypatch):
+    """The local player answers each entry of a page's playlist as it starts (its script waits): Browser sign-in
+    turned off in the YouTube player (the store both read) while the first entry opened, the entry mpv opens after
+    that one failed runs without it. The stub never reads a browser: --cookies-from-browser is only recorded."""
+    address, _ = served
+    port = address.rsplit(':', 1)[1]
+    path, record = stub(tmp_path / 'stubs', 'failed', clip(served))
+    monkeypatch.setenv('LUXACRIS_YT_DLP', str(path))
+    # localhost and 127.0.0.1 are listed (the Sites box takes only names with a dot; the rule is the same)
+    monkeypatch.setattr(local_ytdlp, 'check_sites', lambda text: ['localhost', '127.0.0.1'])
+    player = player_with(app, tmp_path, signin=True, browser='firefox', sites='localhost')
+    window = player.window
+    decide = local_ytdlp.AddressesFeature.entry_options
+
+    def first_then_off(feature, url):
+        given = decide(feature, url)
+        window.settings.setValue('ytdlp/signin', False)        # the YouTube player's Off, as this entry opens
+        return given
+    monkeypatch.setattr(local_ytdlp.AddressesFeature, 'entry_options', first_then_off)
+    try:
+        assert window.open_stream(f'http://localhost:{port}/watch?list=pf')
+        player.wait(lambda: len([args for args in runs(record) if '--version' not in args]) >= 3, 60)
+        listing, failed, second = [args for args in runs(record) if '--version' not in args][:3]
+        assert [args[-1].rsplit('/', 1)[1] for args in (listing, failed, second)] == [
+            'watch?list=pf', 'watch?v=private', 'watch?v=e2']
+        assert [option(args, '--cookies-from-browser') for args in (listing, failed, second)] == [
+            'firefox', 'firefox', None]
     finally:
         player.close()

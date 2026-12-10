@@ -11,6 +11,7 @@ import pytest
 
 from luxacris.browser_protocol import MAX_MESSAGE, validate, youtube_id
 from luxacris.native_host import read_message, write_message
+from luxacris.player_source import OpenSignin
 
 
 @pytest.mark.parametrize("url", [
@@ -228,6 +229,7 @@ def test_signin_reply_and_status_follow_the_cookie_file(bridge, monkeypatch, tmp
             bridge.window_opens()
             assert bridge.window.signin_file is not None
             bridge.window.source = "https://www.youtube.com/watch?v=Ab3_dE5-gH7"
+            bridge.window.backend.opened_signin = OpenSignin('own', bridge.window.signin_file)   # it ran with it
             with pytest.raises(ValueError, match="no longer playing"):
                 bridge.handle({"action": "signin", "video": "aqz-KE-bpKQ", "value": ACCOUNT})
         reply = bridge.handle({"action": "signin", "video": "aqz-KE-bpKQ", "value": cookies})
@@ -366,6 +368,7 @@ def test_the_browsers_exit_ends_a_private_windows_sign_in(bridge, monkeypatch, t
                    "signer": S})
     bridge.pending_open, bridge.window.loaded, bridge.window.loading = None, True, False     # loaded
     bridge.window.backend.ytdl_extracted = True        # fetched with the sign-in
+    bridge.window.backend.opened_signin = OpenSignin('page', bridge.window.signin_file)     # (its load's record)
     monkeypatch.setattr(bridge.window, "isVisible", lambda: True)     # its own window plays on
     bridge.browser_pid = 4242
     loads = len(opens)
@@ -385,6 +388,7 @@ def test_the_hand_over_connections_end_ends_a_private_windows_sign_in(bridge, mo
                    "signer": S})
     bridge.pending_open, bridge.window.loaded, bridge.window.loading = None, True, False     # loaded
     bridge.window.backend.ytdl_extracted = True        # fetched with the sign-in
+    bridge.window.backend.opened_signin = OpenSignin('page', bridge.window.signin_file)     # (its load's record)
     bridge.host_pid = 4242
     loads = len(opens)
     bridge.host_exited(4242)
@@ -1824,6 +1828,19 @@ def test_an_unchanged_playback_clock_does_not_repeat_a_checkpoint(bridge, viewin
         elapsed(window, seconds)
         window.youtube_resume.timer.timeout.emit()
     assert writes == [(video, 93, 600), (video, 97, 600)]
+
+
+def test_an_entrys_answer_is_not_held_by_the_wait_after_a_private_video(bridge, viewing):
+    """mpv holds an entry of a page's playlist until the player answers (page_playlist): the answer goes out at once,
+    also while the commands of an ordinary open wait for mpv's idle after a private video, which mpv would never reach
+    while it waits for the answer."""
+    window, _, commands = viewing
+    backend = window.backend
+    backend.after_idle = [(0, 'loadfile', b'')]         # an ordinary open's commands, waiting for idle
+    commands.clear()
+    window._event({'event': 'client-message', 'args': ['luxacris-entry', '3', '9', 'https://youtu.be/aqz-KE-bpKQ']})
+    assert commands == [('script-message', 'luxacris-entry-options', '3', '')]     # its load replaced: released
+    backend.after_idle = None
 
 
 @pytest.mark.parametrize('history', [{'history': 'off'}, {}], ids=['private', 'unknown'])

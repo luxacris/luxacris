@@ -122,7 +122,8 @@ def test_the_video_page_lists_youtubes_chapters_and_a_pick_plays_one(window):
     play(window)
     menu = window.settings_menu
     menu.open_page('video')
-    assert [title for title, _ in rows(menu)] == ['Picture size', 'Refresh rate', 'Screenshots'], 'no chapters, no row'
+    assert [title for title, _ in rows(menu)] == ['Picture size', 'Refresh rate', 'Screenshots', 'Browser sign-in'], \
+        'no chapters, no row'
     window.chapters, window.position = CHAPTERS, 60.0       # at a chapter's very start: that chapter
     menu.options('video')
     assert rows(menu)[0] == ('Chapters', '2/3')
@@ -204,10 +205,10 @@ def test_the_chapter_playing_is_drawn_again_as_the_video_moves_into_another(wind
 def test_picture_size_is_on_the_video_page_while_a_video_plays(window):
     menu = window.settings_menu
     menu.open_page('video')
-    assert [title for title, _ in rows(menu)] == ['Refresh rate', 'Screenshots']
+    assert [title for title, _ in rows(menu)] == ['Refresh rate', 'Screenshots', 'Browser sign-in']
     play(window)
     menu.options('video')
-    assert rows(menu)[0] == ('Picture size', 'Fit') and rows(menu)[-1] == ('Screenshots', 'JPEG')
+    assert rows(menu)[0] == ('Picture size', 'Fit') and ('Screenshots', 'JPEG') in rows(menu)
 
 
 def test_picture_size_picks_reach_mpv_as_the_files_own_options_and_w_steps_the_sizes(window):
@@ -543,7 +544,7 @@ def test_the_screenshots_page_and_row_show_the_choices_before_a_video(tmp_path, 
     try:
         menu = window.settings_menu
         menu.open_page('video')
-        assert rows(menu)[-1] == ('Screenshots', 'PNG')
+        assert ('Screenshots', 'PNG') in rows(menu)
         menu.options('screenshots')
         titles = [title for title, _ in rows(menu)]
         assert titles[:2] == ['JPEG', 'PNG (lossless)'] and titles[-3:] == ['Change…', 'Open', 'Default']

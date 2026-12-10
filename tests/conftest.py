@@ -747,7 +747,8 @@ def keep_ytdlp_contained(request, monkeypatch, private_folder):
     if local_ytdlp is not None:
         monkeypatch.setattr(local_ytdlp, 'run_async', lambda work, done: done(_value_of(work)))
         monkeypatch.setattr(local_ytdlp, 'probe_version', lambda path: ('2026.08.19', ''))
-        monkeypatch.setattr(local_ytdlp.AddressesFeature, 'ask_text',
+        # The text boxes of both players' pages (Sites… in the YouTube window's Browser sign-in too).
+        monkeypatch.setattr(local_ytdlp.SigninPage, 'ask_text',
                             lambda self, title, label, text: YTDLP_REACHED.append(('dialog', title)))
         # The yt-dlp page's questions, in both players (declined: nothing is fetched or removed).
         page = local_ytdlp.YtdlpPage

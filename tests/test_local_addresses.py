@@ -867,7 +867,8 @@ def test_an_entry_that_fails_says_why_and_the_next_one_plays(tmp_path, monkeypat
         dispatch(backend, {'event': 'start-file', 'playlist_entry_id': 2},
                  {'event': 'property-change', 'name': 'playlist', 'data': [{'id': 2, 'filename': PAGE}]},
                  redirect(2, 3, 2), {'event': 'start-file', 'playlist_entry_id': 3},
-                 {'event': 'client-message', 'args': ['luxacris-opening', ENTRIES[0]['filename']]})
+                 {'event': 'client-message', 'args': ['luxacris-entry', 'r1', '3', ENTRIES[0]['filename']]},
+                 {'event': 'client-message', 'args': ['luxacris-entry-applied', 'r1']})
         assert not page(window).page_entries()
         backend.last_log += '\n[ytdl_hook] ERROR: [youtube] e1: Private video.'
         monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
@@ -905,7 +906,9 @@ def test_the_last_entry_to_fail_ends_the_page(tmp_path, monkeypatch):
         fake.clear()
         for row in ENTRIES[:2]:
             dispatch(backend, {'event': 'start-file', 'playlist_entry_id': row['id']},
-                     {'event': 'client-message', 'args': ['luxacris-opening', row['filename']]})
+                     {'event': 'client-message', 'args': ['luxacris-entry', f"r{row['id']}", str(row['id']),
+                                                          row['filename']]},
+                     {'event': 'client-message', 'args': ['luxacris-entry-applied', f"r{row['id']}"]})
             backend.last_log += '\n[ytdl_hook] ERROR: [youtube] entry: Private video.'
             dispatch(backend, {'event': 'end-file', 'reason': 'error', 'playlist_entry_id': row['id'],
                                'file_error': 'loading failed'})
@@ -1549,11 +1552,10 @@ def test_a_quality_change_reopens_the_playing_page_where_it_is(tmp_path, monkeyp
         fake.clear()
         f.set_quality('720')
         command = loadfile(fake)
-        # the same page, where it was, its tracks kept; the script gives it the new format
+        # the same page, where it was, its tracks kept, with the new format (mpv's own, given before it)
         assert command is not None and command[1] == page and command[4]['start'] == '75.5', fake.calls
         assert command[4]['aid'] == '1'
-        states = [a[2] for a in fake.calls if a[:2] == ('set_property', 'user-data/luxacris/ytdlp')]
-        assert states[-1]['format'] == local_ytdlp.ytdlp.format_for('720') and 'resume' not in states[-1]
+        assert dict(fake.sets())['ytdl-format'] == local_ytdlp.ytdlp.format_for('720')
         assert window.status.text() == 'Changing quality…'
         # the same choice again: nothing reopens
         window._event({'event': 'file-loaded', 'playlist_entry_id': 2})
@@ -1592,14 +1594,16 @@ def test_a_quality_change_reopens_a_playlist_entry_at_its_place(tmp_path, monkey
         f.set_quality('1080')
         # mpv opens the entry again itself (not the page: its playlist stays), the script at this place once
         assert ('playlist-play-index', 'current') in fake.calls and loadfile(fake) is None, fake.calls
-        state = [a[2] for a in fake.calls if a[:2] == ('set_property', 'user-data/luxacris/ytdlp')][-1]
-        assert state['format'] == local_ytdlp.ytdlp.format_for('1080') and 'resume' not in state
         resume = fake.calls.index(('set_property', 'user-data/luxacris/ytdlp-resume', {'entry': 4, 'start': 12.25}))
         assert resume < fake.calls.index(('playlist-play-index', 'current'))
-        # its start-file: the same play for Fit to this GPU, said as a change of quality
+        # its start-file: the same play for Fit to this GPU, said as a change of quality; asking as it starts, it gets
+        # the new format
         assert window._tier_reopen
         window._event({'event': 'start-file', 'playlist_entry_id': 4})
         assert window.status.text() == 'Changing quality…'
+        window._event({'event': 'client-message', 'args': ['luxacris-entry', 'r1', '4', ENTRIES[1]['filename']]})
+        answer = json.loads([a[3] for a in fake.calls if a[:2] == ('script-message', 'luxacris-entry-options')][-1])
+        assert answer['options']['ytdl-format'] == local_ytdlp.ytdlp.format_for('1080')
     finally:
         window.close()
 

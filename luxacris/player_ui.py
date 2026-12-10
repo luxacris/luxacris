@@ -978,6 +978,13 @@ def view_of(p):
     return feature_of(p)
 
 
+def signin_of(p):
+    """The YouTube window's Browser sign-in (local_ytdlp.signin_of), None elsewhere; imported when first asked, as
+    view_of."""
+    from .local_ytdlp import signin_of
+    return signin_of(p)
+
+
 def kept_line(choice):
     """The status line of a switch's page while the switch is off (Noise reduction, Artifact
     removal, Debanding, Motion, Sharpening): nothing runs, and the choice ticked on the page is kept for
@@ -1765,13 +1772,14 @@ class SettingsMenu(QWidget):
         super().__init__(player, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.player = player
         if player.browser_refresh is not None:
-            # the YouTube window's own pages: Video with Chapters, Picture size and Screenshots (local_view), and
-            # Playlist while a page's playlist plays (fill_queue)
+            # the YouTube window's own pages: Video with Chapters, Picture size and Screenshots (local_view) and
+            # Browser sign-in (local_ytdlp), and Playlist while a page's playlist plays (fill_queue)
             from .local_view import WindowViewFeature as view
+            from .local_ytdlp import WindowSigninFeature as signin
             self.TITLES = {**self.TITLES, 'video': 'Video', 'chapters': 'Chapters', 'queue': 'Playlist',
-                           'repeat': 'Repeat', **player.browser_refresh.PAGES, **view.PAGES}
+                           'repeat': 'Repeat', **player.browser_refresh.PAGES, **view.PAGES, **signin.PAGES}
             self.PARENTS = {**self.PARENTS, 'chapters': 'video', 'repeat': 'queue', **player.browser_refresh.PARENTS,
-                            **view.PARENTS}
+                            **view.PARENTS, **signin.PARENTS}
         # A click on the gear while the menu is open closes the popup; replaying
         # that press would reach the gear and open the menu again. This does not
         # cover the gear itself: it is in another window (Controls), and Qt
@@ -2271,10 +2279,11 @@ class SettingsMenu(QWidget):
         elif page == 'sub_mode':
             self.fill_rows(page, subtitle_mode_rows(p), p.set_subtitle_mode)
         elif page == 'video':
-            # the local player's Video rows this window has, in their order (local_ui.VIDEO_ORDER)
+            # the local player's Video rows this window has, in their order (local_ui.VIDEO_ORDER): Browser sign-in in
+            # the place of Addresses, which holds it there
             view = view_of(p)
             for row in (self.chapters_row(), view.size_row(), *(row for _, row in p.browser_refresh.main_rows()),
-                        view.shots_row()):
+                        view.shots_row(), *(row for _, row in signin_of(p).main_rows())):
                 if row is not None:
                     self.main_row(*row)
         elif page == 'chapters':
@@ -2305,6 +2314,8 @@ class SettingsMenu(QWidget):
             self.fill_queue()
         elif page == 'repeat':
             p.fill_repeat(self)
+        elif page == 'ytdlp_signin':
+            signin_of(p).fill(self, page)
         if page == 'subtitles':
             self.row('Load subtitles…', glyph='folder-open-outline', callback=lambda: (self.hide(), p.open_subtitle()),
                      opens='dialog')

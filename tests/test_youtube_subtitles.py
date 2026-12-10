@@ -258,7 +258,7 @@ def test_a_reload_keeps_the_second_subtitles_and_another_video_starts_without(tm
     by their name once its tracks are read, whatever their ids then; another video, a page's next entry too, starts
     without them, in mpv as well (the entries' own options)."""
     window = youtube(tmp_path, monkeypatch)
-    monkeypatch.setattr(window, '_ytdl_ready', lambda: '')
+    monkeypatch.setattr(window, '_ytdl_ready', lambda address: '')
     try:
         opens(window)
         window.set_secondary(1, osd=False)                     # German
@@ -272,9 +272,8 @@ def test_a_reload_keeps_the_second_subtitles_and_another_video_starts_without(tm
         assert not any(k == 'secondary-sid' for k, _ in window.sets) and window.secondary_preference is None
         opens(window)
         assert window.secondary_sid == 'no' and window.secondary_preference is None
-        window._send_entry_options('')
-        entries = next(v for k, v in window.sets if k == 'user-data/luxacris/ytdlp')
-        assert entries['subtitles'] == {'sid': 'no', 'secondary-sid': 'no'}
+        answer, _ = window.entry_options('https://www.youtube.com/watch?v=Ab3_dE5-gH7')     # the next entry's
+        assert (answer['options']['sid'], answer['options']['secondary-sid']) == ('no', 'no')
     finally:
         window.close()
 

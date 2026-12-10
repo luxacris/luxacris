@@ -225,7 +225,9 @@ In the Local Player:
     so, and nothing stands in for it.
   - **Use my yt-dlp config and plugins** is off by default: yt-dlp then ignores
     your yt-dlp config files and plugins, so what the player gets does not
-    depend on them. Turn it on to use them.
+    depend on them. Turn it on to use them; a sign-in the player uses stays the
+    only one, and yt-dlp never updates itself. It is one setting for both
+    players: the browser player's own window has it too, under Browser sign-in.
   - **Extra arguments** passes yt-dlp options of your own, such as
     `--extractor-args "youtube:player_client=web"`. Options that run programs,
     write or read files, change what yt-dlp tells the player, or hold a password
@@ -240,7 +242,9 @@ In the Local Player:
     embeds (a video host, a player), which see your account there too.
     Addresses you open on other sites never use it; the player keeps and logs
     none. A browser that is open may lock its cookies: close it, or choose
-    another. List each site itself (bbc.co.uk, not co.uk).
+    another. List each site itself (bbc.co.uk, not co.uk). It is one setting
+    for both players: the browser player uses it for the addresses you open in
+    its own window, where it is in the Video menu.
   - When a page cannot open, the message says why in a few words (the video is
     private, removed or not available in your country, the site wants you to
     sign in, the site is not supported, the network, yt-dlp too old or not
@@ -451,7 +455,17 @@ box puts the speed back; a second Escape closes the menu.
 The YouTube player's own window has Audio, Subtitles/CC, Playback speed, Quality (the stream's
 resolution), Video, HDR output and Post-processing in its gear menu. Its Playback speed is the control
 above, with the same steps and keys; its Video menu has Chapters (YouTube's chapters, also marked on the
-seek bar), Picture size, Refresh rate and Screenshots. A picture size is the video's own, kept while it plays
+seek bar), Picture size, Refresh rate, Screenshots and Browser sign-in. Browser sign-in is the local player's
+(**Video ▸ Addresses ▸ Browser sign-in**, see [Web addresses and streams](#web-addresses-and-streams)), with the
+same choices and one setting for both players: while it is on, an address you open in this window on a site you
+list, and each video of its playlist that is on a site you list, use that browser's sign-in, in place of the
+sign-in a YouTube tab handed over; a video moved here from YouTube's page uses only that page's sign-in
+([Use my browser sign-in](#use-my-browser-sign-in)), also after its browser closed. Each video decides as it
+opens, a playlist's videos too, in either player, so a change in either player counts from the next one. When an
+address you open here cannot use it, or its site wants you to sign in, YouTube's bot check included, the message
+says so as in the local player. The Browser sign-in page also has the local player's Use my yt-dlp config and
+plugins, one setting for both players: while it is off, yt-dlp reads no config files or plugins of yours here
+either. A picture size is the video's own, kept while it plays
 (another quality keeps it): each video starts at Fit, or at Auto crop where you chose it last in either player.
 Auto crop looks only at a file on this PC: for a YouTube video its row is greyed and says why, the video starts
 at Fit, and a Fit picked there leaves Auto crop the choice for your films. In the page, open
@@ -973,8 +987,9 @@ The player sends no channel name or video artwork.
   Privacy: yt-dlp lists the playlist once and opens each video as it plays, as
   for any address you open here, with the sign-in you turned on for a video
   handed over from an ordinary YouTube window (a private window's ends when you
-  open something here); the player keeps no list of the playlist and saves a
-  position only for the video its address names.
+  open something here), or, for a video on a site **Video ▸ Browser sign-in**
+  lists while it is on, with that browser's sign-in instead; the player keeps no list of the
+  playlist and saves a position only for the video its address names.
 - **Always on top** (Shift+T, or right-click) keeps this window above other windows, as in
   Lux Acris, and is remembered for this window apart from the local player's. While the video
   plays in the page it keeps the browser's place among the windows instead; back in this window,
@@ -1286,7 +1301,8 @@ shows the streams your account may play.
   using the file and tries to delete it when you turn the sign-in off, when another video handed to it
   brings another sign-in or none, or when it closes. Closing the tab does not end it, nor does closing
   the browser while the player's own window plays on, and until then the videos you open in the player's
-  own window use it too. For a video from a private
+  own window use it too, except those on a site **Video ▸ Browser sign-in** lists while it is on, which use
+  that browser's sign-in instead. For a video from a private
   window, it also does so when its tab closes or leaves YouTube, when the switch takes the video back,
   when you open something in the player's own window, when the extension is updated, turned off or
   removed, and when the browser closes. A video that used the

@@ -153,9 +153,9 @@ class NextMixin:
 
     def open_page_entry(self, entry):
         """An entry of the playing page's playlist the viewer asks for (Next, Previous, a row of its list) or Up next
-        opens: mpv plays it (the entry before plays until then), with the yt-dlp options of now (player_source)."""
+        opens: mpv plays it (the entry before plays until then), with the yt-dlp options of its start
+        (page_playlist.PagePlaylistFeature, entry_options)."""
         self._withdraw_up_next()
-        self._ytdl_ready()
         page_playlist_of(self).play_entry(entry)
 
     def play_neighbor(self, step):

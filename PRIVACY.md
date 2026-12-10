@@ -65,15 +65,21 @@ publishers sign or the player pins. Your own copies of yt-dlp and Deno are never
 
 Both sign-ins are off by default.
 
-- **The local player: Video ▸ Addresses ▸ Browser sign-in.** yt-dlp reads the cookies of the browser
+- **Browser sign-in: Video ▸ Addresses ▸ Browser sign-in in the local player, Video ▸ Browser sign-in
+  in the browser player's own window**, one setting for both players. yt-dlp reads the cookies of the browser
   you choose, on your PC, for the sites you list, and sends each listed site its own cookies, so the
   site sees your account. For such a video, yt-dlp also sends matching cookies to the sites that
-  page redirects to or embeds. The player keeps and logs none of them.
+  page redirects to or embeds. The player keeps and logs none of them. The browser player uses it for the
+  addresses you open in its own window and the videos of their playlists that are on a listed site, never for
+  a video a browser hands over to it, also once that browser has closed. In both players each video, and
+  each video of a playlist, reads the setting as it opens. Your own yt-dlp configuration adds no sign-in
+  beside the player's ([Other programs and sites](#other-programs-and-sites)).
 - **The browser player: Quality ▸ Use my browser sign-in**, in the gear menu over a YouTube
   video. The extension reads that tab's youtube.com cookies and gives them to the player on your PC,
   fresh with each video. The player keeps one browser sign-in at a time, the one that came with the last
   video a browser handed to it, in a file in your Windows temporary folder for yt-dlp. An address you open
-  in the player's own window (and a playlist's videos opened there) uses it too.
+  in the player's own window (and a playlist's videos opened there) uses it too, except on a site Browser
+  sign-in lists while it is on: there Browser sign-in is used in its place, never both.
   The player stops using the file and tries to delete it when you turn the sign-in off (the switch, or
   **Browser sign-in** in the extension's toolbar menu), when the next video handed to it brings the sign-in
   of the browser that hands it over, or none, and when it closes. A video that used the sign-in and is
@@ -203,8 +209,8 @@ copy or save. The same applies if you open an address of another video and the p
 YouTube ID. The automatic log file can name an ordinary video in a warning or a failure. A video
 that plays without a warning leaves no ID there.
 The local player can also log a video by ID. Older log files can still contain IDs.
-Your own yt-dlp configuration and plugins also apply in private windows. A file you ask yt-dlp
-to write can contain the ID, address or title.
+Where your own yt-dlp configuration and plugins run ([Other programs and sites](#other-programs-and-sites)),
+they run for private windows' videos too. A file you ask yt-dlp to write can contain the ID, address or title.
 
 **Open URL…** in the local player reads the clipboard when it opens, to offer the address it holds; it keeps nothing of it
 unless you open it. **Clear viewing history…** on the local player's
@@ -263,10 +269,12 @@ Read a file before you attach it to a public issue.
 
 yt-dlp, Deno, GitHub and the sites you watch follow their own privacy policies.
 
-- The browser player always runs yt-dlp with your own yt-dlp config files and plugins, if you have
-  any.
-- The local player ignores them unless you turn on **Use my yt-dlp config and plugins** (off by
-  default). Its **Extra arguments** pass yt-dlp options of your own.
+- Neither player runs yt-dlp with your own yt-dlp config files and plugins unless you turn on **Use my
+  yt-dlp config and plugins** (off by default, one setting for both players: **Video ▸ Addresses** in the
+  local player, **Video ▸ Browser sign-in** in the browser player's own window). Even then the sign-in the
+  player uses (Browser sign-in, or one a browser handed over) is the only one yt-dlp takes: a cookie option
+  of yours applies only where the player uses none, and yt-dlp never updates itself.
+- The local player's **Extra arguments** pass yt-dlp options of your own.
 
 Your own yt-dlp settings and plugins may do more than the player asks. Follow the terms of each site
 whose videos you open.

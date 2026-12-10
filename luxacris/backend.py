@@ -22,24 +22,32 @@ BOT_CHECK = ("YouTube blocked the player's video request with a sign-in/bot chec
              "Continue in YouTube for now.")
 # The failures whose own words (ytdlp.REASONS) the YouTube window says as they are: they name no place of the local
 # player's menus.
-SAID_AS_IS = ('private', 'geo', 'removed', 'drm', 'unsupported', 'network')
+SAID_AS_IS = ('private', 'geo', 'removed', 'drm', 'unsupported', 'network', 'unanswered')
+# Browser sign-in's failures and a site that wants an account, which the window says for its own open with its own
+# page's place (ytdlp.WINDOW_SIGNIN_PLACE); a video a page handed over runs with that page's sign-in, and keeps the
+# window's words.
+SIGNIN_FAILURES = ('cookies', 'container', 'profile', 'signin', 'signin_used')
 
 
-def playback_error(log, file_error='unknown error', started_deno=None, opened_deno=None, names=None, copy=None):
+def playback_error(log, file_error='unknown error', started_deno=None, opened_deno=None, names=None, copy=None,
+                   signin=None):
     """The YouTube window's banner for an address it could not open: its words for a failure it knows
     (failure_words), else that it could not, the Playback log saying more."""
-    return (failure_words(log, started_deno, opened_deno, names, copy)
+    return (failure_words(log, started_deno, opened_deno, names, copy, signin)
             or 'Could not open the video: ' + file_error + '. See Playback log for details.')
 
 
-def failure_words(log, started_deno=None, opened_deno=None, names=None, copy=None):
+def failure_words(log, started_deno=None, opened_deno=None, names=None, copy=None, signin=None):
     """The YouTube window's words for a failure it knows, without URLs, credentials or a copy's path, or None: its
     banner's and an entry's of a page's playlist (MpvBackend.failure_reason), which the extension shows in YouTube's
-    page. A failure whose own words name no place of the local player's (SAID_AS_IS) is said in them. What the open
+    page. A failure whose own words name no place of the local player's (SAID_AS_IS) is said in them, and Browser
+    sign-in's (SIGNIN_FAILURES) for an address the window opened itself, naming the window's own page. What the open
     ran with, recorded as it went to mpv (never the choices at failure time): ``started_deno``, the Deno mpv started
     with (MpvBackend.deno_path); ``opened_deno``, the one found when the video opened (MpvBackend.opened_deno);
     ``names``, whether its options named a Deno found since (MpvBackend.runtime_names); ``copy``, the yt-dlp it ran
-    (MpvBackend.opened_copy, None when no open has gone to this mpv yet)."""
+    (MpvBackend.opened_copy, None when no open has gone to this mpv yet); ``signin``, the sign-in the address ran
+    with (MpvBackend.opened_signin, player_source.OpenSignin: where the video came from and what it used; None
+    for a file, or before any address)."""
     text = log.lower()
     from .ytdlp import override_missing
     if 'youtube-dl failed: not found or not enough permissions' in text:
@@ -51,7 +59,8 @@ def failure_words(log, started_deno=None, opened_deno=None, names=None, copy=Non
         why = f': {copy.unnamed_reason}' if copy is not None and copy.reason else ''
         return (f'yt-dlp is not installed{why}, so this video cannot play here. Download it or choose another '
                 'copy in Browser setup.')
-    found = youtube_failure(log, started_deno, opened_deno, names)
+    own = signin is not None and signin.origin == 'own'
+    found = youtube_failure(log, started_deno, opened_deno, names, signin.browser if signin is not None else '')
     if found and found[0] == 'runtime_override':
         return found[1]
     if found and found[0] == 'runtime':
@@ -61,18 +70,28 @@ def failure_words(log, started_deno=None, opened_deno=None, names=None, copy=Non
         return 'yt-dlp needs a JavaScript runtime for this video: Deno is there now; play the video again.'
     if found and found[0] == 'runtime_restart':
         return 'yt-dlp needs a JavaScript runtime for this video: Deno is there now; restart the player.'
+    if own and found and found[0] in SIGNIN_FAILURES:
+        # the window's own open, YouTube's bot check among them: the local player's words, or that the sign-in a page
+        # handed over, which it ran with, did not give access
+        from .ytdlp import WINDOW_SIGNIN_PLACE
+        return (found[1] if found[0] != 'signin' or not signin.file else
+                'The site wants you to sign in, and the sign-in your browser handed over did not give access: sign '
+                f'in there, or list the site in Browser sign-in ({WINDOW_SIGNIN_PLACE}).')
     if 'confirm' in text and 'not a bot' in text:
         return BOT_CHECK
     if found and found[0] in SAID_AS_IS:
         return found[1]
+    if found and found[0] == 'old':     # (--no-plugin-dirs among what a copy too old does not know)
+        return 'yt-dlp may be too old for this video: update it or choose a newer copy in Browser setup.'
     return None
 
 
-def youtube_failure(log, started_deno=None, opened_deno=None, names=None):
+def youtube_failure(log, started_deno=None, opened_deno=None, names=None, browser=''):
     """ytdlp.failure's (kind, text) of an address the YouTube player could not open, by what the open ran with
-    (playback_error's arguments), without a copy's path, or None."""
-    from .ytdlp import failure
-    return failure(log, started_deno=started_deno, opened_deno=opened_deno, names=bool(names), unnamed=True)
+    (playback_error's arguments; ``browser``: Browser sign-in's), without a copy's path, or None."""
+    from .ytdlp import WINDOW_SIGNIN_PLACE, failure
+    return failure(log, browser=browser, started_deno=started_deno, opened_deno=opened_deno, names=bool(names),
+                   unnamed=True, place=WINDOW_SIGNIN_PLACE)
 
 
 # Volume 100 is mpv's unity gain: the decoded samples reach the device bit for bit
@@ -457,6 +476,12 @@ class MpvBackend(QObject):
     def command(self, *args):
         return self._send(args)
 
+    def command_now(self, *args):
+        """command() written at once, ahead of the commands that wait for the renderer to stop (a GPU preparation)
+        or for idle after a private video: an answer mpv waits for, which holds it until it comes (an entry of a page's
+        playlist, page_playlist.PagePlaylistFeature), and carries nothing of a private video."""
+        return self._send(args, during_load=True, now=True)
+
     def when_idle(self, callback):
         """Notify after mpv acknowledges the stop, including when it was already idle."""
         if self.socket.state() != QLocalSocket.LocalSocketState.ConnectedState:
@@ -476,7 +501,7 @@ class MpvBackend(QObject):
         slow commands); the reply carries the request id when it has finished."""
         return self._send(args, {"async": True})
 
-    def _send(self, args, extra=None, *, during_load=False):
+    def _send(self, args, extra=None, *, during_load=False, now=False):
         if not self.connected:
             return None
         if args[0] == "request_log_messages":
@@ -499,18 +524,18 @@ class MpvBackend(QObject):
         payload = json.dumps({"command": args, "request_id": request, **(extra or {})}) + "\n"
         packet = payload.encode("utf-8")
         if self.session is None or during_load:
-            self._write_command(request, args[0], packet)
+            self._write_command(request, args[0], packet, now)
         else:
             self.session.packet(request, args, lambda: self._write_command(request, args[0], packet))
         return request
 
-    def _write_command(self, request, command, packet):
+    def _write_command(self, request, command, packet, now=False):
         # Log events have no entry ID. Even a failed file's warnings can arrive after
         # start-file for its successor. At the private-to-ordinary boundary wait for
         # idle and replace mpv's log subscription before sending the ordinary commands.
         # A hook that writes new output after that boundary still supplies no entry ID.
         private = request in self.private_requests
-        if self.after_idle is not None:
+        if self.after_idle is not None and not now:
             if command == "stop":
                 self.load_request = None
             self.after_idle.append((request, command, packet))
@@ -788,7 +813,7 @@ class MpvBackend(QObject):
     def failure_message(self, file_error='unknown error'):
         return playback_error(self.failure_log(), file_error, getattr(self, 'deno_path', None),
                               getattr(self, 'opened_deno', None), getattr(self, 'runtime_names', None),
-                              getattr(self, 'opened_copy', None))
+                              getattr(self, 'opened_copy', None), getattr(self, 'opened_signin', None))
 
     def failure_reason(self):
         """Why the file that could not open failed, as a reason the window quotes (an entry of a page's playlist: its
@@ -797,7 +822,8 @@ class MpvBackend(QObject):
         from .ytdlp import said
         log = self.failure_log()
         words = failure_words(log, getattr(self, 'deno_path', None), getattr(self, 'opened_deno', None),
-                              getattr(self, 'runtime_names', None), getattr(self, 'opened_copy', None))
+                              getattr(self, 'runtime_names', None), getattr(self, 'opened_copy', None),
+                              getattr(self, 'opened_signin', None))
         if words is None:
             words = said(log)
             if words and self.privacy is not None:
