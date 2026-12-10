@@ -94,31 +94,40 @@ def validated_path(root, record, hold=False):
 
 def selected_deno():
     """The Deno the player downloaded at the user's request, or None: in an installed build only.
-    A copy found stays this process's (held open); none found is looked for again when the state
-    file changed (another process may download it). A look with no Deno recorded also removes the
-    copies left behind that nothing runs any more (_tidy)."""
+    A copy found stays this process's (held open), until the viewer's Download or Update Deno in any player or
+    Browser setup (activate: component_updates.mark_chosen) makes the next look select again; none found is looked
+    for again when the state file changed (another process may download it). A look with no Deno recorded also
+    removes the copies left behind that nothing runs any more (_tidy)."""
     if not getattr(sys, 'frozen', False):
         return None
-    if _SELECTED.get('path'):
-        return _SELECTED['path']
     try:
         root = updates.cache_root()
     except (OSError, ValueError):
         return None
+    if _SELECTED.get('path'):
+        # the mark read each time (the file's time and size can be a later write's too)
+        if updates.chosen_mark(root, 'deno') in (None, _SELECTED.get('chosen')):
+            return _SELECTED['path']
     stamp = (root, updates._state_stamp(root))
-    if 'path' in _SELECTED and _SELECTED.get('stamp') == stamp:
+    if 'path' in _SELECTED and not _SELECTED.get('path') and _SELECTED.get('stamp') == stamp:
         return None
-    path = None
     try:
-        if (root / 'state.json').is_file():
-            record = updates.read_state(root).get('deno')
-            found = validated_path(root, record, hold=True)
-            path = str(found) if found else None
-            if record is None:
-                _tidy(root)
-    except (OSError, KeyError, TypeError, ValueError):
-        path = None
-    _SELECTED.update(path=path, stamp=stamp)
+        return _take(root, stamp)
+    except OSError:
+        return _SELECTED.get('path')    # the state not readable now: no reading, the copy held stays; read again next
+
+
+def _take(root, stamp):
+    """This process's Deno, the one recorded in `root`'s state, kept for its session; with none recorded, the copies
+    left behind go (_tidy). Raises OSError when the state cannot be read now: nothing changes then."""
+    path = None
+    if (root / 'state.json').is_file():
+        record = updates.read_recorded(root).get('deno')
+        found = validated_path(root, record, hold=True)
+        path = str(found) if found else None
+        if record is None:
+            _tidy(root)
+    _SELECTED.update(path=path, stamp=stamp, chosen=updates.chosen_mark(root, 'deno'))
     return path
 
 
@@ -168,7 +177,7 @@ def _download(root, now, update):
     try:
         root.mkdir(parents=True, exist_ok=True)
         with updates.locked(root):
-            current = validated_path(root, updates.read_state(root).get('deno'))
+            current = validated_path(root, updates.read_recorded(root).get('deno'))
         if current is not None and version(current.parent.name) >= version(DENO_VERSION):
             return {'status': UP_TO_DATE}
         if current is None and update:
@@ -195,7 +204,7 @@ def _download(root, now, update):
             raise ValueError('The downloaded Deno did not pass its startup check')
         record = {'version': DENO_VERSION, 'sha256': DENO_EXE_SHA256, 'staged': now, 'requested': True}
         with updates.locked(root, wait=10):
-            state = updates.read_state(root)
+            state = updates.read_recorded(root)     # not readable: nothing written over it
             if update and not isinstance(state.get('deno'), dict):     # removed while it downloaded
                 return {'status': NOTHING_TO_UPDATE}
             candidate.replace(target / 'deno.exe')
@@ -253,7 +262,7 @@ def _tidy(root):
         return
     with suppress(OSError):
         with updates.locked(root):
-            if 'deno' not in updates.read_state(root):
+            if 'deno' not in updates.read_recorded(root):     # not readable: nothing pruned
                 prune(root, keep='')
 
 
@@ -284,9 +293,9 @@ def remove(root):
         return ''                       # nothing recorded and nothing held: nothing to remove
     try:
         with updates.locked(root, wait=2):
-            touched = True              # Busy before this: nothing changed, this process keeps its copy
+            state = updates.read_recorded(root)
+            touched = True              # Busy or no reading before this: nothing changed, this process keeps its copy
             held = _release(folder)
-            state = updates.read_state(root)
             record = state.get('deno')
             tag = record.get('version') if isinstance(record, dict) else None
             tag = tag if isinstance(tag, str) and re.fullmatch(VERSION, tag) else ''
@@ -316,6 +325,12 @@ def remove(root):
 
 def activate():
     """Choose the downloaded Deno again (after Download or Update Deno); the next page uses it where
-    ytdlp.names_runtime allows (ytdlp.runtime_options), else mpv's next start."""
-    selected_deno.cache_clear()
-    return selected_deno()
+    ytdlp.names_runtime allows (ytdlp.runtime_options), else mpv's next start, in every player
+    (component_updates.mark_chosen). Raises OSError when the state cannot be read now: nothing is written, and this
+    process keeps the Deno it has."""
+    root = updates.cache_root()
+    path = _take(root, (root, updates._state_stamp(root)))
+    mark = updates.mark_chosen('deno') if path else None
+    if mark is not None:
+        _SELECTED['chosen'] = mark          # this process has it already
+    return path

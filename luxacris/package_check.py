@@ -423,11 +423,12 @@ def main():
             # ytdl hook fills user-data/mpv/ytdl only once it ran yt-dlp for a file (the backend
             # consumes replies to its json-subprocess-result itself, so the parent is asked).
             assert query('ytdl') is True, 'The local player opens addresses through yt-dlp'
-            # Its hook runs the copy Automatic finds (local_ytdlp, luxacris.ytdlp), named by its path so
-            # the hook never searches for another; none found: a path that does not exist.
+            # Its hook runs the copy both players run (luxacris.ytdlp.chosen, Automatic unless the viewer chose
+            # another), named by its path so the hook never searches for another; none found: a path that does not
+            # exist.
             hook = (query('script-opts') or {}).get('ytdl_hook-ytdl_path')
-            from .ytdlp import resolve
-            assert hook == resolve('auto').hook_path, ("The local player's yt-dlp is Automatic's", hook)
+            from .ytdlp import chosen
+            assert hook == chosen().hook_path, ("The local player's yt-dlp is the chosen copy", hook)
             report['ytdlp'] = hook
             # The yt-dlp key check (RSA, through pycryptodomex) works in the frozen build.
             from .component_updates import pinned_key_self_check

@@ -1030,7 +1030,7 @@ def test_with_shuffle_an_entry_that_fails_goes_on_in_its_order(tmp_path, monkeyp
 
         def fail(entry):
             local_ytdlp.feature_of(window).used = (SIX[entry]['filename'], local_ytdlp.feature_of(window).copy(), '',
-                                                   '')
+                                                   '', False)
             window.backend.last_log += f'\n[ytdl_hook] ERROR: [youtube] s{entry}: Private video.'
             fake.clear()
             window._event({'event': 'end-file', 'reason': 'error', 'playlist_entry_id': SIX[entry]['id'],

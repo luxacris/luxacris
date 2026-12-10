@@ -68,9 +68,9 @@ not include. Streams, video files on the web and your own files play without it.
   it matches the checksums yt-dlp signs.
 
 Some sites also need Deno, a JavaScript runtime for yt-dlp. Use your own `deno.exe` on PATH, or
-**Download Deno…** in the same places. In the local player, **Video ▸ Addresses ▸ yt-dlp** also removes
-what the player downloaded: **Remove downloaded yt-dlp…** and **Remove downloaded Deno…**. Follow the terms of each
-site whose videos you open.
+**Download Deno…** in the same places. Both places show the same page: which copy runs (one setting for both
+players), updates, and **Remove downloaded yt-dlp…** and **Remove downloaded Deno…** for what the player
+downloaded. Follow the terms of each site whose videos you open.
 
 ## The first start
 

@@ -24,30 +24,32 @@ BOT_CHECK = ("YouTube blocked the player's video request with a sign-in/bot chec
 SAID_AS_IS = ('private', 'geo', 'removed', 'drm', 'unsupported', 'network')
 
 
-def playback_error(log, file_error='unknown error', started_deno=None, opened_deno=None, names=None):
+def playback_error(log, file_error='unknown error', started_deno=None, opened_deno=None, names=None, copy=None):
     """The YouTube window's banner for an address it could not open: its words for a failure it knows
     (failure_words), else that it could not, the Playback log saying more."""
-    return (failure_words(log, started_deno, opened_deno, names)
+    return (failure_words(log, started_deno, opened_deno, names, copy)
             or 'Could not open the video: ' + file_error + '. See Playback log for details.')
 
 
-def failure_words(log, started_deno=None, opened_deno=None, names=None):
-    """The YouTube window's words for a failure it knows, without URLs or credentials, or None: its banner's and an
-    entry's of a page's playlist (MpvBackend.failure_reason). A failure whose own words name no place of the local
-    player's (SAID_AS_IS) is said in them. ``started_deno``: the Deno mpv started with (MpvBackend.deno_path);
-    ``opened_deno``: the one found when the video opened (MpvBackend.opened_deno); ``names``: whether its options
-    named a Deno found since (MpvBackend.runtime_names; None: the browser player's rule, names_runtime of
-    Automatic's copy)."""
+def failure_words(log, started_deno=None, opened_deno=None, names=None, copy=None):
+    """The YouTube window's words for a failure it knows, without URLs, credentials or a copy's path, or None: its
+    banner's and an entry's of a page's playlist (MpvBackend.failure_reason), which the extension shows in YouTube's
+    page. A failure whose own words name no place of the local player's (SAID_AS_IS) is said in them. What the open
+    ran with, recorded as it went to mpv (never the choices at failure time): ``started_deno``, the Deno mpv started
+    with (MpvBackend.deno_path); ``opened_deno``, the one found when the video opened (MpvBackend.opened_deno);
+    ``names``, whether its options named a Deno found since (MpvBackend.runtime_names); ``copy``, the yt-dlp it ran
+    (MpvBackend.opened_copy, None when no open has gone to this mpv yet)."""
     text = log.lower()
-    from .ytdlp import override_missing, resolve
+    from .ytdlp import override_missing
     if 'youtube-dl failed: not found or not enough permissions' in text:
-        # mpv's hook found no yt-dlp at the path it was given: the player ships none, or
-        # LUXACRIS_YT_DLP names no file (then its reason: no other yt-dlp runs in its place).
-        copy = resolve('auto')
-        if override_missing(copy):
-            return f'This video cannot play here: {copy.reason}'
-        return ('yt-dlp is not installed, so this video cannot play here: download it in Browser setup, '
-                'or put your own yt-dlp.exe on PATH.')
+        # mpv's hook found no yt-dlp at the path it was given: the player ships none, the chosen copy is not
+        # there, or LUXACRIS_YT_DLP names no file (then its reason: no other yt-dlp runs in its place). Said by the
+        # copy's kind, never its path (Copy.unnamed_reason).
+        if copy is not None and override_missing(copy):
+            return f'This video cannot play here: {copy.unnamed_reason}'
+        why = f': {copy.unnamed_reason}' if copy is not None and copy.reason else ''
+        return (f'yt-dlp is not installed{why}, so this video cannot play here. Download it or choose another '
+                'copy in Browser setup.')
     found = youtube_failure(log, started_deno, opened_deno, names)
     if found and found[0] == 'runtime_override':
         return found[1]
@@ -66,11 +68,10 @@ def failure_words(log, started_deno=None, opened_deno=None, names=None):
 
 
 def youtube_failure(log, started_deno=None, opened_deno=None, names=None):
-    """ytdlp.failure's (kind, text) of an address the YouTube player could not open, its yt-dlp Automatic's
-    (playback_error's arguments), or None."""
-    from .ytdlp import failure, names_runtime, resolve
-    names = names_runtime(resolve('auto')) if names is None else names
-    return failure(log, started_deno=started_deno, opened_deno=opened_deno, names=names)
+    """ytdlp.failure's (kind, text) of an address the YouTube player could not open, by what the open ran with
+    (playback_error's arguments), without a copy's path, or None."""
+    from .ytdlp import failure
+    return failure(log, started_deno=started_deno, opened_deno=opened_deno, names=bool(names), unnamed=True)
 
 
 # Volume 100 is mpv's unity gain: the decoded samples reach the device bit for bit
@@ -262,7 +263,7 @@ class MpvBackend(QObject):
         browser player: yt-dlp extraction and its metadata (storyboards, chapters,
         qualities). `ytdl` (default: `web`) enables yt-dlp extraction alone, for
         web addresses opened in the local player; `ytdl_path` the yt-dlp its hook
-        runs (default: Automatic's, luxacris.ytdlp; always a path, so the hook never
+        runs (default: the copy both players run, luxacris.ytdlp.chosen; always a path, so the hook never
         searches for another: with none, one that does not exist); `observe` adds
         properties to OBSERVED."""
         ytdl = web if ytdl is None else ytdl
@@ -333,8 +334,8 @@ class MpvBackend(QObject):
         if ytdl:
             args += ["--ytdl=yes", f"--ytdl-raw-options={ytdl_raw_options()}"]
             if ytdl_path is None:
-                from .ytdlp import resolve
-                ytdl_path = resolve("auto").hook_path
+                from .ytdlp import chosen
+                ytdl_path = chosen().hook_path
             self.ytdl_path = ytdl_path
             # A separate argument avoids shell quoting and comma-separated list escaping.
             args.append(f"--script-opts-append=ytdl_hook-ytdl_path={ytdl_path}")
@@ -344,12 +345,12 @@ class MpvBackend(QObject):
             found = find_deno()
             deno = deno_folder(found)
             # The Deno this mpv has: a later one is named to yt-dlp for each page (ytdlp.runtime_options).
-            self.deno_path, self.opened_deno, self.runtime_names = found.path, None, None
+            self.deno_path, self.opened_deno, self.runtime_names, self.opened_copy = found.path, None, None, None
             if deno:
                 env.insert("PATH", str(deno) + os.pathsep + env.value("PATH"))
         else:
             self.ytdl_path = None
-            self.deno_path, self.opened_deno, self.runtime_names = '', None, None
+            self.deno_path, self.opened_deno, self.runtime_names, self.opened_copy = '', None, None, None
             args.append("--ytdl=no")
         args += list(extra)
         self.process.setProcessEnvironment(env)
@@ -780,7 +781,8 @@ class MpvBackend(QObject):
 
     def failure_message(self, file_error='unknown error'):
         return playback_error(self.failure_log(), file_error, getattr(self, 'deno_path', None),
-                              getattr(self, 'opened_deno', None), getattr(self, 'runtime_names', None))
+                              getattr(self, 'opened_deno', None), getattr(self, 'runtime_names', None),
+                              getattr(self, 'opened_copy', None))
 
     def failure_reason(self):
         """Why the file that could not open failed, as a reason the window quotes (an entry of a page's playlist: its
@@ -789,7 +791,7 @@ class MpvBackend(QObject):
         from .ytdlp import said
         log = self.failure_log()
         words = failure_words(log, getattr(self, 'deno_path', None), getattr(self, 'opened_deno', None),
-                              getattr(self, 'runtime_names', None))
+                              getattr(self, 'runtime_names', None), getattr(self, 'opened_copy', None))
         if words is None:
             words = said(log)
             if words and self.privacy is not None:

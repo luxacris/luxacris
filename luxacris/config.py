@@ -389,14 +389,15 @@ SHADER_FAILURE = ('failed compiling', 'shader compilation failed', 'failed parsi
 YTDL_RAW_OPTIONS = "write-subs=,write-auto-subs=,sub-langs=all,extractor-args=youtube:skip=translated_subs"
 
 
-def ytdl_raw_options(cookies=None, started=None, copy=None) -> str:
+def ytdl_raw_options(cookies=None, started=None, copy=None, found=None) -> str:
     """yt-dlp options, with the sign-in cookie file when there is one. mpv's
     %bytes% quoting keeps a path with commas intact. While LUXACRIS_DENO names no file, yt-dlp is
     told to use no JavaScript runtime (luxacris.ytdlp.runtime_options: no other Deno in its place); a Deno
     downloaded since mpv started with ``started`` is named to it (js-runtimes) when ``copy``, the yt-dlp the
-    video runs, is the one the player downloaded (luxacris.ytdlp.names_runtime)."""
+    video runs, is the one the player downloaded (luxacris.ytdlp.names_runtime); ``found``: the Deno the video's
+    attempt found (None: found now)."""
     from .ytdlp import _quote, names_runtime, runtime_options
-    runtime = runtime_options(started if names_runtime(copy) else None)
+    runtime = runtime_options(started if names_runtime(copy) else None, found)
     options = ','.join([YTDL_RAW_OPTIONS, *(f'{name}={_quote(value)}' for name, value in runtime.items())])
     if not cookies:
         return options

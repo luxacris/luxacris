@@ -707,7 +707,7 @@ def test_the_two_window_stores_route_each_kind_of_choice(windows):
         subtitles/position subtitles/position_bars subtitles/text_colour subtitles/text_edge subtitles/text_outline
         subtitles/text_ass screenshot/format screenshot/hdr screenshot/hdr_output screenshot/folder queue/items
         queue/repeat queue/shuffle library/seasons library/folder library/autoplay shell/removed addresses/headers
-        addresses/header_sites addresses/recent_on addresses/recent ytdlp/source ytdlp/own ytdlp/user_config
+        addresses/header_sites addresses/recent_on addresses/recent ytdlp/user_config
         ytdlp/quality ytdlp/signin ytdlp/browser ytdlp/profile ytdlp/container ytdlp/sites ytdlp/extra""".split()
     for key in private_keys:
         youtube.setValue(key, 'window choice')

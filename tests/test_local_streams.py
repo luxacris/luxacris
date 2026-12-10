@@ -332,8 +332,10 @@ def test_mpvs_path_gets_no_deno_folder_in_an_installed_build(monkeypatch, tmp_pa
         monkeypatch.setattr(backend.process, 'start', lambda program, args: None)
         monkeypatch.setattr(backend.retry, 'start', lambda *a: None)
         backend.opened_deno, backend.runtime_names = r'C:\old\deno.exe', True     # a page's, before a restart
+        backend.opened_copy = ytdlp.Copy('own', r'C:\old\yt-dlp.exe', 'own')
         backend.start(1, ytdl=True, ytdl_path=r'C:\own\yt-dlp.exe')
         assert backend.opened_deno is None and backend.runtime_names is None            # a new mpv: no page yet
+        assert backend.opened_copy is None
         path = backend.process.processEnvironment().value('PATH')
         inherited = backend_module.QProcessEnvironment.systemEnvironment().value('PATH')
         assert path == (inherited if first is None else first + os.pathsep + inherited)

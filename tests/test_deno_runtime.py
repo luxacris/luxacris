@@ -215,15 +215,13 @@ def test_a_deno_found_after_a_page_started_says_try_again(release, monkeypatch):
     assert kind == 'runtime_later' and text.endswith('Deno is there now; try again.')
     assert ytdlp.failure(log, copy, started_deno='')[1].endswith('Deno is there now, and the player uses it from '
                                                                  'its next start.')
-    # The browser player: its yt-dlp, the one the player downloaded (named), or another (mpv's next start).
+    # The browser player, by what its open recorded: its yt-dlp the one the player downloaded (a Deno named), or
+    # another (mpv's next start).
     from luxacris.backend import playback_error
-    monkeypatch.setattr(ytdlp, 'resolve', lambda source, own='', downloaded=True: copy)
-    assert playback_error(log, started_deno='').endswith('Deno is there now; play the video again.')
+    assert playback_error(log, started_deno='', names=True).endswith('Deno is there now; play the video again.')
     now = ytdlp.deno().path
-    assert 'download Deno in Browser setup' in playback_error(log, started_deno='', opened_deno=now)
-    monkeypatch.setattr(ytdlp, 'resolve', lambda source, own='', downloaded=True: ytdlp.Copy(
-        'auto', 'C:/p/yt-dlp.exe', 'path'))
-    assert playback_error(log, started_deno='').endswith('Deno is there now; restart the player.')
+    assert 'download Deno in Browser setup' in playback_error(log, started_deno='', opened_deno=now, names=True)
+    assert playback_error(log, started_deno='', names=False).endswith('Deno is there now; restart the player.')
     # mpv started with this Deno and still found none: never "try again" (it would repeat forever), and
     # without what mpv started with, nothing is promised either.
     assert ytdlp.failure(log, copy, started_deno=now, names=True)[0] == 'runtime'
@@ -290,7 +288,7 @@ def test_deno_s_update_says_nothing_while_another_player_holds_the_lock(release,
 def test_deno_s_update_says_a_file_error_without_its_path(release, monkeypatch):
     def denied(folder):
         raise PermissionError(13, 'Access is denied', str(folder / 'state.json'))
-    monkeypatch.setattr(updates, 'read_state', denied)
+    monkeypatch.setattr(updates, 'read_recorded', denied)
     result = deno_runtime.download()
     assert result['status'] == 'Deno not downloaded: the update folder could not be used (Access is denied)'
     work, lines = _deno_worker(monkeypatch)
@@ -357,6 +355,95 @@ def recorded(root, tag='2.9.6', data=b'old deno'):
     record = {'version': tag, 'sha256': hashlib.sha256(data).hexdigest(), 'requested': True}
     updates.save_state(root, {**updates.read_state(root), 'deno': record})
     return root / 'deno' / tag / 'deno.exe'
+
+
+def test_a_deno_the_viewer_updates_elsewhere_reaches_this_players_next_page(release, tmp_path, monkeypatch):
+    """The Deno found stays this process's, a player's start update (unasked) waiting for the next start; the
+    viewer's Download or Update Deno in another process (activate: marked in the shared state) is this player's
+    from its next page on."""
+    root = tmp_path / 'Updates'
+    here = recorded(root, '2.9.6', b'old deno')
+    assert deno_runtime.selected_deno() == str(here)
+    ours = dict(deno_runtime._SELECTED)         # this player's selection
+    recorded(root, '2.9.7', b'started')         # another player's start updated it: not for this session
+    assert deno_runtime.selected_deno() == str(here)
+    deno_runtime._SELECTED.clear()              # Browser setup's process: Update Deno
+    newer = recorded(root, '2.9.8', b'new deno')
+    assert deno_runtime.activate() == str(newer)
+    deno_runtime._SELECTED.clear()
+    deno_runtime._SELECTED.update(ours)         # back in this player
+    assert deno_runtime.selected_deno() == str(newer)
+    monkeypatch.setattr(updates, 'read_state', lambda folder: {})     # the state being replaced: not readable now
+    assert deno_runtime.selected_deno() == str(newer)
+
+
+def test_a_state_another_program_holds_is_no_reading_for_deno(release, tmp_path):
+    """Deno's state file held by another program: a player looking for the Deno Browser setup downloaded meanwhile
+    selects nothing, tidies nothing away (the new copy stays on disk) and writes nothing, and its next look reads
+    again and finds it; Download or Update Deno there says the update folder could not be used."""
+    from test_component_updates import held
+    root = tmp_path / 'Updates'
+    root.mkdir()
+    updates.save_state(root, {'status': 'Not checked yet'})
+    assert deno_runtime.selected_deno() is None             # this player: no Deno yet
+    ours = dict(deno_runtime._SELECTED)
+    deno_runtime._SELECTED.clear()              # Browser setup's process: Download Deno, then it closes
+    new = recorded(root, '2.9.8', b'new deno')
+    assert deno_runtime.activate() == str(new)
+    for stream in [s for s in deno_runtime._IN_USE if Path(s.name) == new]:
+        deno_runtime._IN_USE.remove(stream)
+        stream.close()
+    deno_runtime._SELECTED.clear()
+    deno_runtime._SELECTED.update(ours)         # back in this player
+    before = (root / 'state.json').read_bytes()
+    with held(root / 'state.json'):
+        assert deno_runtime.selected_deno() is None
+        assert new.is_file()                                 # nothing tidied away
+        with pytest.raises(OSError):
+            deno_runtime.activate()
+        assert deno_runtime.download()['status'].startswith(
+            'Deno not downloaded: the update folder could not be used (')
+        with pytest.raises(OSError):
+            deno_runtime.remove(root)                        # Remove downloaded Deno: nothing deleted
+        assert new.is_file()
+    assert (root / 'state.json').read_bytes() == before
+    assert deno_runtime.selected_deno() == str(new)          # read again
+
+
+@pytest.mark.parametrize('case', ['a look again', 'Remove downloaded Deno', 'copies left behind'])
+def test_a_deno_state_read_that_fails_for_a_moment_changes_nothing(release, tmp_path, monkeypatch, case):
+    """A read of the state that fails for a moment (another program holding it, the file writable): a look the other
+    player's Update Deno called for keeps the Deno this player holds; Remove downloaded Deno deletes nothing and
+    writes nothing; a look that finds no Deno recorded leaves the copies on disk where its confirming read fails."""
+    from test_component_updates import failing_read
+    root = tmp_path / 'Updates'
+    if case == 'copies left behind':
+        recorded(root, '2.9.6', b'old deno')
+        state = updates.read_state(root)
+        state.pop('deno')
+        updates.save_state(root, state)         # removed by the other player, its copy left
+        failing_read(monkeypatch, 2)            # the record's read, then the check before the copies go
+        assert deno_runtime.selected_deno() is None
+        assert (root / 'deno' / '2.9.6' / 'deno.exe').is_file()
+        return
+    here = recorded(root, '2.9.6', b'old deno')
+    assert deno_runtime.selected_deno() == str(here)
+    if case == 'a look again':
+        ours = dict(deno_runtime._SELECTED)
+        deno_runtime._SELECTED.clear()          # Browser setup's process: Update Deno
+        recorded(root, '2.9.8', b'new deno')
+        deno_runtime.activate()
+        deno_runtime._SELECTED.clear()
+        deno_runtime._SELECTED.update(ours)
+        failing_read(monkeypatch, 2)            # the mark's read, then the record's
+        assert deno_runtime.selected_deno() == str(here)
+        return
+    before = (root / 'state.json').read_bytes()
+    failing_read(monkeypatch, 1)
+    with pytest.raises(OSError):
+        deno_runtime.remove(root)
+    assert here.is_file() and (root / 'state.json').read_bytes() == before
+    assert deno_runtime.selected_deno() == str(here)
 
 
 def test_remove_deletes_the_downloaded_deno_with_its_record_and_leaves_yt_dlp(release, tmp_path, monkeypatch):

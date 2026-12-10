@@ -299,7 +299,7 @@ class LocalPlayerWindow(PlayerWindow):
         # yt-dlp, and what it is told for each page, is local_ytdlp's (design 11.30).
         self.backend.start(int(self.video.winId()), extra=self.mpv_arguments(), web=False,
                            observe=self.observed_properties(), ytdl=True,
-                           ytdl_path=local_ytdlp.hook_path(self))
+                           ytdl_path=local_ytdlp.hook_path())
 
     # ------------------------------------------------------------ settings
     def _restore(self):
@@ -338,7 +338,7 @@ class LocalPlayerWindow(PlayerWindow):
         with the clipboard's address, if it holds one, and lists Recent addresses while they are
         on (design 11.31). Tests replace it."""
         clip = stream_url(QApplication.clipboard().text()) or ''
-        label = local_ytdlp.url_note(self) + "\n\nAddress of a video, an HLS or DASH stream, or a page with a video:"
+        label = local_ytdlp.url_note() + "\n\nAddress of a video, an HLS or DASH stream, or a page with a video:"
         items = self.url_choices(clip)
         if len(items) > 1 or (items and items[0] != clip):
             text, ok = QInputDialog.getItem(self, "Open URL", label, items, 0, True)
@@ -442,8 +442,10 @@ class LocalPlayerWindow(PlayerWindow):
     def open_page_entry(self, entry):
         """An entry of the playing page's playlist (design 11.31) the viewer asks for (Next, Previous, a row of its
         list) or Up next opens: an open of its own, on its way until mpv starts it (the entry before plays until
-        then) or refuses it (PagePlaylistFeature.asked, entry_refused)."""
+        then) or refuses it (PagePlaylistFeature.asked, entry_refused); it runs the yt-dlp chosen now
+        (local_ytdlp, entry_opening)."""
         record = self._count_open()
+        local_ytdlp.feature_of(self).entry_opening()
         if page_playlist.page_playlist_of(self).play_entry(entry, record) is None:
             self._fail(record, '')      # mpv is away
 
