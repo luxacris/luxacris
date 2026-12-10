@@ -3,16 +3,14 @@
 // The popup: the default playback location of YouTube videos, and Picture processing on a site
 // of the current tab.
 const locationChoice=document.querySelector('#location');
-if(!LuxAcris.inPage) {
-  // Firefox: In the page stays off and says why; videos play in a detached window.
-  locationChoice.querySelector('option[value="attached"]').disabled=true;
-  locationChoice.value='detached';
+// Where In the page cannot run in this browser (shared.js, inPageOff, as the last switch-on found): Detached window, which
+// plays, and In the page greyed with the reason; the viewer's default stays for when it can.
+chrome.storage.session.get(['preferredMode','inPageOff']).then(({preferredMode='attached',inPageOff})=>{
+  locationChoice.value=inPageOff ? 'detached' : preferredMode;
+  locationChoice.querySelector('option[value="attached"]').disabled=!!inPageOff;
   const off=document.querySelector('#location-off');
-  off.textContent=LuxAcris.IN_PAGE_OFF;off.hidden=false;
-  document.querySelector('#location-help').hidden=true;
-} else {
-  chrome.storage.session.get('preferredMode').then(({preferredMode='attached'})=>locationChoice.value=preferredMode);
-}
+  off.textContent=inPageOff?.tip || '';off.hidden=!inPageOff;
+});
 locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferredMode:locationChoice.value}));
 
 // The browser sign-in's permission: the cookies permission is optional, and only an extension page

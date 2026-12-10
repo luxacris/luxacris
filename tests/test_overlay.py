@@ -10,7 +10,7 @@ from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtWidgets import QApplication, QWidget
 
 from luxacris import attached_overlay
-from luxacris.attached_overlay import AttachedOverlay, layout
+from luxacris.attached_overlay import AttachedOverlay, layout, page_fit, page_place
 from luxacris.browser_protocol import validate
 from luxacris.app import PlayerWindow
 from conftest import FOREGROUND, background_window
@@ -66,11 +66,256 @@ def test_layout_snaps_video_and_cutouts_to_shared_device_pixel_edges():
 
 @pytest.mark.parametrize('patch', [dict(dpr=math.nan), dict(dpr=20), dict(width=True),
     dict(title=''), dict(holes=[{}]*33), dict(rect={'x':0,'y':0,'width':-1,'height':200}),
-    dict(visible='yes')])
+    dict(visible='yes'), dict(screen=[8, 86]), dict(screen={}), dict(screen={'x': 8}),
+    dict(screen={'x': '8', 'y': 86}), dict(screen={'x': 8, 'y': 131073})])
 def test_invalid_overlay_geometry_rejected(patch):
     value = frame(); value.update(patch)
     with pytest.raises(ValueError):
         validate(dict(action='overlay', video='aqz-KE-bpKQ', value=value))
+
+
+def test_the_page_s_place_on_the_screen_is_kept_only_where_the_page_gives_it():
+    """Firefox's frame carries the viewport's place on the screen (CSS pixels, as far as the screen reaches at the
+    smallest scale); Chromium's has none, and none is made up."""
+    message = dict(action='overlay', video='aqz-KE-bpKQ')
+    placed = validate(dict(message, value=frame(screen={'x': -131072, 'y': 86.4})))['value']
+    assert placed['screen'] == {'x': -131072.0, 'y': 86.4}
+    assert 'screen' not in validate(dict(message, value=frame()))['value']
+
+
+@pytest.mark.parametrize('view, client, full, place', [
+    # inside the client area, below the toolbars
+    ((100, 150, 1600, 900), (100, 50, 1600, 1000), False, (100, 150, 1600, 900)),
+    # left of it, above it
+    ((99, 150, 1600, 900), (100, 50, 1600, 1000), False, None),
+    ((100, 49, 1600, 900), (100, 50, 1600, 1000), False, None),
+    # at its top edge: a window has its toolbars above the page, so this is no place Firefox gives
+    ((0, 0, 1600, 900), (0, 0, 1600, 1000), False, None),
+    # full screen: the window fills its monitor and the page spans it, or spans its height (a sidebar) or its width
+    # (the find bar)
+    ((0, 0, 1600, 1000), (0, 0, 1600, 1000), True, (0, 0, 1600, 1000)),
+    ((300, 0, 1300, 1000), (0, 0, 1600, 1000), True, (300, 0, 1300, 1000)),
+    ((0, 0, 1300, 1000), (0, 0, 1600, 1000), True, (0, 0, 1300, 1000)),
+    ((0, 0, 1600, 940), (0, 0, 1600, 1000), True, (0, 0, 1600, 940)),
+    # resistFingerprinting's full screen at 250 % display scaling: 0, 0 and a scale of 2, so 80 % of the window
+    ((0, 0, 3072, 1728), (0, 0, 3840, 2160), True, None),
+    # the page's whole-pixel size may pass the far edges by 4 pixels, no more; the place stops at them
+    ((100, 150, 1604, 904), (100, 50, 1600, 1000), False, (100, 150, 1600, 900)),
+    ((100, 150, 1605, 900), (100, 50, 1600, 1000), False, None),
+    ((100, 150, 1600, 905), (100, 50, 1600, 1000), False, None),
+])
+def test_a_firefox_page_s_place_counts_only_where_it_fits_its_window(view, client, full, place):
+    assert page_fit(view, client, full) == place
+
+
+def test_a_firefox_page_s_place_is_rounded_to_the_pixel_as_layout_rounds():
+    """Firefox's own numbers, floats as a page read them after a move at 250 %: 22.8 is 56.999998 pixels."""
+    value = dict(frame(), dpr=2.5, screen=dict(x=22.799999237060547, y=83.5999984741211), width=500, height=241)
+    assert page_place(value) == (57, 209, 1250, 603)
+
+
+def firefox_window(surface, width=1600, height=1100):
+    """A window never shown, standing for Firefox's as far as its client area goes, and its client area's reading."""
+    import ctypes
+    from ctypes import wintypes
+    window = QWidget()
+    hwnd = int(window.winId())
+    surface.u.SetWindowPos(hwnd, None, -10000, -9000, width, height, 0x14)    # no z-order, no activation
+
+    def client():
+        r, origin = wintypes.RECT(), wintypes.POINT()
+        assert surface.u.GetClientRect(hwnd, ctypes.byref(r)) and surface.u.ClientToScreen(hwnd, ctypes.byref(origin))
+        return origin.x, origin.y, r.right, r.bottom
+    return window, hwnd, client
+
+
+def report(x, y, width, height, scale=1.5):
+    """A Firefox page's report of its place on the screen and its size, in physical pixels at `scale`."""
+    return dict(frame(), dpr=scale, screen=dict(x=x/scale, y=y/scale), width=width/scale, height=height/scale)
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Win32 window placement')
+def test_a_firefox_page_s_place_is_taken_only_from_a_report_read_where_the_window_is():
+    """A report's place is taken where the window has not moved since the report before it: the first one (none
+    before it) and one read before a move and handled after it are not (`stale`: the page reads its place again).
+    A place taken stays relative to the window: it moves with the window, without a word from the page."""
+    from luxacris.attached_overlay import WindowsSurface
+    app = QApplication.instance() or QApplication([])
+    surface = WindowsSurface()
+    window, hwnd, client = firefox_window(surface)
+    other, second, _ = firefox_window(surface)
+    try:
+        x, y, w, h = client()
+        first = report(x+30, y+180, w-30, h-204)
+        assert surface.page_viewport(hwnd, first) is None and surface.stale is first
+        taken = dict(first)
+        assert surface.page_viewport(hwnd, taken) == (hwnd, (x+30, y+180, w-30, h-204)) and surface.stale is None
+        surface.u.SetWindowPos(hwnd, None, -9000, -8500, 0, 0, 0x15)          # moved, not resized
+        x2, y2, _, _ = client()
+        assert (x2, y2) != (x, y)
+        assert surface.page_viewport(hwnd, taken) == (hwnd, (x2+30, y2+180, w-30, h-204))
+        # read before the move, handled after it: not taken (it would put the picture where the window was)
+        crossed = dict(first)
+        assert surface.page_viewport(hwnd, crossed) == (hwnd, (x2+30, y2+180, w-30, h-204))
+        assert surface.stale is crossed
+        # read again: a toolbar shown above the page and the find bar gone below it, the same size
+        moved = report(x2+30, y2+204, w-30, h-204)
+        assert surface.page_viewport(hwnd, moved) == (hwnd, (x2+30, y2+204, w-30, h-204)) and surface.stale is None
+        # no place taken for another window; a page that gives no place (an add-on from before) has none
+        assert surface.page_viewport(second, moved) is None
+        assert surface.page_viewport(hwnd, frame()) == (hwnd, None)
+        app.processEvents()
+    finally:
+        window.close()
+        other.close()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Win32 window placement')
+def test_a_report_read_while_the_window_was_elsewhere_and_handled_after_it_came_back_is_not_taken():
+    """The window moves and comes back to its place between two reports, the page reading its place while the window
+    was away: Windows' location events of the bound window say each move, so that report is not taken (the page reads
+    its place again), and the place taken before stays with the window."""
+    from luxacris.attached_overlay import WindowsSurface
+    app = QApplication.instance() or QApplication([])
+    surface = WindowsSurface()
+    window, hwnd, client = firefox_window(surface)
+    surface.changed = lambda event: None
+    try:
+        x, y, w, h = client()
+        first = report(x+30, y+180, w-30, h-204)
+        surface.page_viewport(hwnd, first)
+        assert surface.page_viewport(hwnd, dict(first)) == (hwnd, (x+30, y+180, w-30, h-204))
+        surface.binding = hwnd, os.getpid()
+        surface.watch(os.getpid())
+        surface.u.SetWindowPos(hwnd, None, -9000, -8500, 0, 0, 0x15)          # away
+        x2, y2, _, _ = client()
+        away = report(x2+30, y2+180, w-30, h-204)                            # read there
+        surface.u.SetWindowPos(hwnd, None, -10000, -9000, 0, 0, 0x15)         # back
+        for _ in range(20):
+            app.processEvents()
+        assert client()[:2] == (x, y)
+        assert surface.page_viewport(hwnd, away) == (hwnd, (x+30, y+180, w-30, h-204)) and surface.stale is away
+        again = report(x+30, y+180, w-30, h-204)
+        assert surface.page_viewport(hwnd, again) == (hwnd, (x+30, y+180, w-30, h-204)) and surface.stale is None
+    finally:
+        surface.watch(None)
+        window.close()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Win32 window placement')
+def test_a_firefox_page_s_place_goes_when_the_window_changes_size_and_counts_only_where_it_fits():
+    """A place taken at one client size is not used at another (a smaller window keeps no old size, a restored window
+    no full-screen place) until a report taken at the new size; a place taken that does not fit the window gives the
+    window with no viewport (hidden, and the alignment fails after 3 s)."""
+    from luxacris.attached_overlay import WindowsSurface
+    app = QApplication.instance() or QApplication([])
+    surface = WindowsSurface()
+    window, hwnd, client = firefox_window(surface)
+    try:
+        x, y, w, h = client()
+        value = report(x+30, y+180, w-30, h-204)
+        surface.page_viewport(hwnd, value)
+        taken = dict(value)
+        assert surface.page_viewport(hwnd, taken) == (hwnd, (x+30, y+180, w-30, h-204))
+        surface.u.SetWindowPos(hwnd, None, 0, 0, 1600, 1000, 0x16)            # only shorter (the find bar, say)
+        assert surface.page_viewport(hwnd, taken) is None
+        surface.u.SetWindowPos(hwnd, None, 0, 0, 1000, 700, 0x16)             # resized, not moved
+        x, y, w, h = client()
+        assert surface.page_viewport(hwnd, value) is None
+        assert surface.page_viewport(hwnd, report(x+30, y+180, w-30, h-204)) == (hwnd, (x+30, y+180, w-30, h-204))
+        assert surface.page_viewport(hwnd, report(x+30, y, w-30, h)) == (hwnd, None)      # at the top: no full screen
+        app.processEvents()
+    finally:
+        window.close()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Win32 window placement')
+def test_firefox_s_full_screen_is_its_window_covering_its_monitor_exactly():
+    """A window that covers its monitor exactly is in full screen; a pixel narrower, or a maximized window (it reaches
+    past its monitor by its frame), is not."""
+    import ctypes
+    from luxacris.attached_overlay import WindowsSurface
+    app = QApplication.instance() or QApplication([])
+    surface = WindowsSurface()
+    window = QWidget()          # never shown
+    window.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+    hwnd = int(window.winId())
+    try:
+        monitor = surface.monitor_info()
+        monitor.cbSize = ctypes.sizeof(monitor)
+        assert surface.u.GetMonitorInfoW(surface.u.MonitorFromWindow(hwnd, 2), ctypes.byref(monitor))
+        m = monitor.rcMonitor
+        width, height = m.right-m.left, m.bottom-m.top
+        for place, fills in (((m.left, m.top, width, height), True), ((m.left, m.top, width-1, height), False),
+                             ((m.left-8, m.top-8, width+16, height+16), False)):
+            surface.u.SetWindowPos(hwnd, None, *place, 0x14)
+            assert surface.fills_monitor(hwnd) is fills, place
+        app.processEvents()
+    finally:
+        window.close()
+
+
+def test_each_browser_s_window_is_followed_only_with_its_own_program_its_page_s_title_and_no_menu_open():
+    """Edge's and Chrome's window class with their programs, Firefox's with firefox.exe: a window of one class owned
+    by another program is no browser the picture follows; nor a window whose title is not the page's, nor one in a
+    menu. Firefox's viewport is the page's place."""
+    import ctypes
+    from luxacris.attached_overlay import WindowsSurface
+    surface = WindowsSurface.__new__(WindowsSurface)
+    foreground, flags = [0], [0]
+
+    def thread_process(hwnd, pid):
+        ctypes.cast(pid, ctypes.POINTER(ctypes.c_ulong)).contents.value = 500 + hwnd
+        return 1
+
+    def gui_thread(thread, info):
+        ctypes.cast(info, ctypes.POINTER(surface.gui_info)).contents.flags = flags[0]
+        return 1
+    surface.u = types.SimpleNamespace(IsIconic=lambda h: 0, IsWindowVisible=lambda h: 1,
+                                      GetForegroundWindow=lambda: foreground[0], GetGUIThreadInfo=gui_thread,
+                                      GetWindowThreadProcessId=thread_process, EnumChildWindows=lambda *a: 1)
+    surface.callback = lambda fn: fn
+    surface.gui_info = type('Info', (ctypes.Structure,), {'_fields_': [('cbSize', ctypes.c_ulong),
+                                                                      ('flags', ctypes.c_ulong)]})
+    surface.page_viewport = lambda hwnd, value: (hwnd, (1, 2, 3, 4))
+    title = ['Video - YouTube — Mozilla Firefox']
+    cases = [('MozillaWindowClass', 'firefox.exe', (5, (1, 2, 3, 4))),
+             ('MozillaWindowClass', 'chrome.exe', None),
+             ('MozillaWindowClass', 'librewolf.exe', None),
+             ('Chrome_WidgetWin_1', 'firefox.exe', None),
+             ('Chrome_WidgetWin_1', 'msedge.exe', (5, None)),     # no renderer here
+             ('Chrome_WidgetWin_1', 'chrome.exe', (5, None)),
+             ('MozillaDropShadowWindowClass', 'firefox.exe', None)]
+    for kind, program, found in cases:
+        surface.browsers = {}
+        surface.text = lambda hwnd, name='GetWindowTextW', kind=kind: kind if name == 'GetClassNameW' else title[0]
+        surface.program = lambda pid, program=program: program
+        assert surface.browser_viewport(5, frame(screen=dict(x=8, y=86))) == found, (kind, program)
+    surface.text = lambda hwnd, name='GetWindowTextW': 'MozillaWindowClass' if name == 'GetClassNameW' else title[0]
+    surface.program = lambda pid: 'firefox.exe'
+    assert surface.browser_viewport(5, frame(screen=dict(x=8, y=86))) == (5, (1, 2, 3, 4))
+    title[0] = 'Another page — Mozilla Firefox'
+    assert surface.browser_viewport(5, frame(screen=dict(x=8, y=86))) is None
+    title[0] = 'Video - YouTube — Mozilla Firefox'
+    foreground[0], flags[0] = 5, 4                      # the browser in front, its menu open (GUI_INMENUMODE)
+    assert surface.browser_viewport(5, frame(screen=dict(x=8, y=86))) is None
+    flags[0] = 0
+    assert surface.browser_viewport(5, frame(screen=dict(x=8, y=86))) == (5, (1, 2, 3, 4))
+
+
+def test_the_page_reads_its_place_again_only_for_the_report_the_player_did_not_take(player):
+    """read_again: the surface did not take the last report (the window moved): the page reads its place again, once."""
+    surface = Surface()
+    overlay = AttachedOverlay(player, surface)
+    player.attached_overlay = overlay
+    assert not overlay.read_again
+    overlay.attach(); player.loaded = True
+    overlay.update(frame(screen=dict(x=8, y=86)))
+    assert not overlay.read_again
+    surface.stale = overlay.frame
+    assert overlay.read_again
+    overlay.update(frame(screen=dict(x=8, y=86)))
+    assert not overlay.read_again
 
 
 def test_hidden_overlay_discards_all_coordinates():
@@ -195,6 +440,7 @@ class Surface:
     def hide(self, hwnd): self.hidden = True
     def viewport(self, value): return self.found
     def place(self, hwnd, *args): self.hidden = False; self.placements.append(args)
+    stale = None              # Firefox: the report the surface did not take (WindowsSurface.stale)
 
 
 @pytest.fixture
@@ -354,15 +600,26 @@ def test_tracking_timer_and_banner_only_while_attached(player):
     assert not overlay.timer.isActive()
 
 
-def test_ambiguous_renderer_recovers_instead_of_guessing(player):
+def test_a_picture_with_no_place_over_the_page_plays_on_in_the_own_window_saying_why(player, monkeypatch):
+    """No place over the page for over 3 s (an ambiguous renderer, a Firefox place that does not fit its window): never
+    a guessed place, and the same playback goes on in the player's own window, as Detached window would; the page is
+    told why, once for each time."""
     clock = [0]; surface = Surface(); surface.found = (7, None)
     overlay = AttachedOverlay(player, surface, lambda: clock[0]); player.attached_overlay = overlay
-    overlay.attach(); player.loaded = True; player.paused = True
+    paused = []
+    monkeypatch.setattr(player.backend, 'set', lambda name, value: paused.append(value) if name == 'pause' else None)
+    overlay.attach(); player.loaded = True
     overlay.update(frame())
-    for i in range(1,5):
-        clock[0]=i; overlay.update(frame())
-    assert 'Could not align' in overlay.error
-    assert overlay.recovery_paused is True and not overlay.visible
+    for i in range(1, 4):
+        clock[0] = i; overlay.update(frame())
+        assert overlay.mode == 'attached' and not overlay.visible and not overlay.unplaced
+    clock[0] = 4; overlay.update(frame())
+    assert overlay.mode == 'detached' and not overlay.error and paused == []
+    assert overlay.unplaced == (1, attached_overlay.UNPLACED) and player.isVisible()
+    overlay.attach(); overlay.update(frame())
+    for i in range(5, 10):
+        clock[0] = i; overlay.update(frame())
+    assert overlay.mode == 'detached' and overlay.unplaced == (2, attached_overlay.UNPLACED)
 
 
 @pytest.mark.integration

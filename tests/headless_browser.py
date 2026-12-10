@@ -20,11 +20,18 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+try:
+    import firefox_copy
+finally:
+    del sys.path[0]
 
 ROOT = Path(__file__).resolve().parents[1]
 BROWSERS = {
@@ -32,8 +39,6 @@ BROWSERS = {
                r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe'],
     'edge': [r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
              r'C:\Program Files\Microsoft\Edge\Application\msedge.exe'],
-    'firefox': [r'C:\Program Files\Mozilla Firefox\firefox.exe',
-                r'C:\Program Files (x86)\Mozilla Firefox\firefox.exe'],
 }
 NO_WINDOW = 0x08000000
 START_SECONDS = 20   # for the browser to open DevTools (it writes DevToolsActivePort)
@@ -45,11 +50,20 @@ CPU_FLAGS = ('--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader')
 
 
 def executable(name):
-    """The browser's executable, or None when it is not installed."""
+    """The browser's executable, or None when it is not installed. Firefox's is the tests' own copy (own_firefox),
+    never a Firefox program given by its path."""
+    if name == 'firefox':
+        return own_firefox()
     for path in BROWSERS.get(name, [name]):
-        if Path(path).is_file():
+        if Path(path).is_file() and Path(path).name.lower() != 'firefox.exe':
             return path
     return None
+
+
+def own_firefox():
+    """The tests' Firefox: a copy of the installed one that cannot update itself (scripts/firefox_copy.py). None
+    where Firefox is not installed."""
+    return firefox_copy.own(ROOT)
 
 
 class _Handler(http.server.SimpleHTTPRequestHandler):
@@ -143,6 +157,8 @@ class Browser:
     """A headless browser process with its own profile; `evaluate` opens a page in a new tab."""
 
     def __init__(self, name='chrome', flags=GPU_FLAGS, extension=None, scratch=None):
+        if name == 'firefox':
+            raise ValueError('Browser drives Edge and Chrome; Firefox runs through Firefox, from the tests\' copy')
         self.path = executable(name)
         if not self.path:
             raise FileNotFoundError(f'{name} is not installed')
@@ -434,8 +450,8 @@ class Firefox:
     BiDi may not navigate a tab to an extension page; `extension_page(path)` opens one from the browser's own
     window script, which needs `system=True` (MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: the session may run script there)."""
 
-    def __init__(self, prefs=None, extension_id=None, system=False, headless=True):
-        self.path = executable('firefox')
+    def __init__(self, prefs=None, extension_id=None, system=False, headless=True, program=None):
+        self.path = program or own_firefox()
         if not self.path:
             raise FileNotFoundError('firefox is not installed')
         if not headless:

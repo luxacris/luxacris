@@ -6,12 +6,10 @@ globalThis.LuxAcrisPackages = {
   "browsers": {
     "chromium": {
       "processing": true,
-      "inPage": true,
       "privateSignIn": true
     },
     "firefox": {
       "processing": false,
-      "inPage": false,
       "privateSignIn": false,
       "signInData": [
         "authenticationInfo",
@@ -60,13 +58,27 @@ globalThis.LuxAcris = {
   privateSignInOff(tab) { return !this.capabilities.privateSignIn && tab?.incognito === true; },
   PRIVATE_SIGN_IN_OFF: 'Sign-in is off in private Firefox windows because the desktop player saves sign-in data to a temporary file.',
 
-  // In the page (the attached mode) lays the desktop player's picture over the page's video in the
-  // browser's own window, which the player finds in Edge and Chrome only (luxacris/attached_overlay.py).
-  // In Firefox (a moz-extension address) the video plays in a detached window, and In the page stays off
-  // with IN_PAGE_OFF; its greyed choice says IN_PAGE_NEEDS beside it (design 10 R6).
-  get inPage() { return this.capabilities.inPage; },
-  IN_PAGE_OFF: 'In the page needs Edge or Chrome. In Firefox, videos play in a detached window.',
-  IN_PAGE_NEEDS: 'Needs Edge or Chrome',
+  // In the page (the attached mode) needs the desktop player to follow this browser's window, and in Firefox the page's
+  // place on the screen. Where it cannot run (inPageOff), the switch plays the video in a detached window at once and
+  // says why: on the page's note, in short beside the gear's greyed In the page and whole as its tip, and in the popup
+  // (design 10 R6). The worker keeps the reason for the browser session (background.js, connect).
+  IN_PAGE_BROWSER: {value: 'Not in this browser', tip: "In the page works in Edge, Chrome and Firefox: the desktop " +
+    "player cannot follow this browser's window, so videos play in a detached window."},
+  IN_PAGE_PLAYER: {value: 'Update the player', tip: 'In the page in Firefox needs a newer desktop player: update it. ' +
+    'Until then, videos play in a detached window.'},
+  IN_PAGE_HIDDEN: {value: 'Hidden by Firefox', tip: "Firefox's fingerprinting protection (privacy.resistFingerprinting) " +
+    'hides where the page is on the screen, so videos play in a detached window.'},
+  // Why In the page cannot run, or null: from the native host's status (`inPage`, whether the player follows the window
+  // of the browser that started the host; a host from before says nothing, and Firefox's In the page needs a newer one:
+  // only a reply the host gave says that, which carries the request's id, not a request it never answered) and from
+  // the page (Firefox hides its place: overlay.js, hidesPlace).
+  inPageOff(status, placeHidden) {
+    if (status?.inPage === false) return this.IN_PAGE_BROWSER;
+    if (this.browser !== 'firefox') return null;
+    if (status && 'requestId' in status && typeof status.inPage !== 'boolean') return this.IN_PAGE_PLAYER;
+    return placeHidden ? this.IN_PAGE_HIDDEN : null;
+  },
+
   // Picture processing (processing/) needs the browser to say what colours a video's frames have: Firefox says
   // nothing (no colour space at all), so an HDR video could not be told from SDR. In Firefox the popup shows the
   // processing off with PROCESSING_OFF and asks for no site; the content script turns off any video whose
@@ -92,9 +104,6 @@ globalThis.LuxAcris = {
       if (!['http:', 'https:'].includes(u.protocol)) return 'page';
       return /(^|\.)youtube\.com$|(^|\.)youtube-nocookie\.com$|^youtu\.be$/.test(u.hostname) ? 'youtube' : null;
     } catch { return 'page'; }
-  },
-  defaultMode() {
-    return this.inPage ? 'attached' : 'detached';
   },
   // Whether an event comes from the user (a click, a key) and not from a script of the page: the
   // injected controls live in YouTube's page, whose scripts could click them (turn the sign-in on,

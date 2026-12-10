@@ -159,7 +159,7 @@
 
 function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,mediaSound) {
   document.documentElement.dataset.luxacrisInstalled = 'true';
-  let active=false, busy=false, switching=false, lastVideo=null, playbackVisit=null, lastNotice, settingsShown, state=null, lastPoll=0;
+  let active=false, busy=false, switching=false, lastVideo=null, playbackVisit=null, lastNotice, lastUnplaced, settingsShown, state=null, lastPoll=0;
   let restored=false, suppress=false, navigating=false, lastSeen=LuxAcris.videoId(location.href);
   let pendingReturn=null;
   // The page's own player may not come back after a long hold: its video never loads, or it stalls
@@ -172,7 +172,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   try {pauseOnce=sessionStorage.getItem('luxacris-paused');sessionStorage.removeItem('luxacris-paused');} catch {}
   let revision=0, controlRevision=0, suspended=false, signinRequest=null;
   const lastEdit=new Map();   // the latest optimistic change to each setting, for a refused command
-  let preferredMode=LuxAcris.defaultMode(), overlayBusy=false, lastOverlay=0;
+  // The default playback location, and why In the page cannot run in this browser (null where it can: shared.js,
+  // inPageOff), as the worker last said.
+  let preferredMode='attached', inPageOff=null, overlayBusy=false, lastOverlay=0;
   let overlayQueued=false, overlayForce=false, overlayScheduled=false, lastFrame='';
   const OVERLAY_HEARTBEAT=1000;
   const overlay=LuxAcrisOverlay();
@@ -191,7 +193,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(video && !suspended && (active || switching))
       phase=current ? (loaded(current) ? 'loaded' : 'opening') : 'switching';
     return {phase,siteAd:siteAd(),state:current,seekable:phase==='loaded' && current.duration>0,error:here?.error,
-      active,switching,signinPending:signinRequest===revision,mode:state?.mode || preferredMode};
+      active,switching,signinPending:signinRequest===revision,mode:state?.mode || preferredMode,inPageOff};
   }
   // The actual controls for this visit decide where a track key can go.
   function trackButton(track) {
@@ -746,7 +748,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const sent=Date.now();
     const pageStart=!!(ended || waited || watched || visit.picked || visit.arrival);
     const response = await send({type: "connect", url: location.href, position, speed, paused, language, pageStart, ...predecessor,
-      ...sound, ...(audio ? {audio} : {}), ...(caption ? {caption} : {})});
+      ...sound, ...(audio ? {audio} : {}), ...(caption ? {caption} : {}), placeHidden: overlay.hidesPlace()});
     if(response) response.receivedAt=(sent+Date.now())/2;
     if(operation!==revision || suspended) return;
     busy = false;
@@ -761,8 +763,11 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       state = response;
       if(response.audible) mediaSound.remember(response.video,sounding);
       lastNotice = response.notice?.id;   // a restart before this connection is old news
+      lastUnplaced = response.unplaced?.id;
+      inPageOff = response.inPageOff || null;
       syncOverlay();
-      if(loaded(response)) render('Connected to the desktop player.');
+      if(inPageOff) render(inPageOff.tip);        // the video plays in a detached window: why
+      else if(loaded(response)) render('Connected to the desktop player.');
       else render('Opening video in the desktop player…','opening');
     } else {
       active = false;
@@ -797,6 +802,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       return;
     }
     state = response;
+    inPageOff = response.inPageOff || null;
     ui.received(response);
     // A replacement native port has its own watcher. Reassert the page's claim if it expired.
     if('mediaButtons' in state && JSON.stringify([state.playId,state.mediaButtons])!==lastTransport) lastTransport='';
@@ -804,6 +810,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     // The player restarted its renderer (a display-driver reset or an mpv crash): say so once.
     const notice = state.notice && state.notice.id !== lastNotice ? state.notice.text : undefined;
     if (state.notice) lastNotice = state.notice.id;
+    // The picture found no place over the page and the video plays on in the player's own window: say why once.
+    const unplaced = state.unplaced && state.unplaced.id !== lastUnplaced ? state.unplaced.text : undefined;
+    if (state.unplaced) lastUnplaced = state.unplaced.id;
     if (!state.loading && state.video && state.video !== lastVideo) {
       active = false;
       release();
@@ -817,7 +826,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const settings = state.settingsWarning !== settingsShown ? state.settingsWarning : undefined;
     if (document.visibilityState !== 'hidden' && document.querySelector('#movie_player'))
       settingsShown = state.settingsWarning;
-    render([notice, settings].filter(Boolean).join(' ') || undefined);
+    render([notice, unplaced, settings].filter(Boolean).join(' ') || undefined);
   }
   async function control(type, value, shows) {
     const request=type, mediaKey=type==='mediaPause' || type==='mediaSeek';
@@ -909,8 +918,11 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const key=JSON.stringify([revision,document.hasFocus(),frame]);
     if(key===lastFrame && Date.now()-lastOverlay<OVERLAY_HEARTBEAT) return;
     overlayBusy=true;lastFrame=key;lastOverlay=Date.now();
-    try { await send({type:'overlay',value:frame}); }
+    let reply;
+    try { reply=await send({type:'overlay',value:frame,pageFocus:document.hasFocus()}); }
     finally {overlayBusy=false;}
+    // Firefox: the player did not take this place, read before its window moved: read it again.
+    if(reply?.readAgain) {lastFrame='';scheduleOverlay();}
     if(overlayQueued) {
       const force=overlayForce;overlayQueued=overlayForce=false;
       syncOverlay(force,force);
@@ -1018,6 +1030,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(operation!==revision || suspended) return;
     restored = true;
     preferredMode=response?.mode || preferredMode;
+    inPageOff=response?.inPageOff || null;
     if (response?.active) {
       const sounding=mediaSound.sample();
       active = true;

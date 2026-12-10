@@ -531,6 +531,12 @@ Every routine test leaves the foreground window unchanged.
   (`PostMessage`); `SendInput` cannot reach that desktop.
 - Off-screen mpv still renders and is muted (the [real-GPU tier's](#tiers) flags), so GPU paths are
   exercised without sound in the user's session.
+- A test's Firefox, and the one the release's signature check starts, is a copy of the installed Firefox
+  (`scripts/firefox_copy.py`; the tests' `own_firefox()`) in `.tools/firefox/<version>/` (about 365 MB), its updates
+  off by its own policy (`distribution/policies.json`, `DisableAppUpdate`), made when first started and again when the
+  installed version changes; an older copy goes once no Firefox runs from it. Never start the installed Firefox from a
+  test, a probe or a script, headless or windowed: at its start it applies an update Firefox has staged and starts
+  again through its updater, outside the process that started it, on the user's desktop.
 - Probes outside pytest ([above](#probes-outside-pytest)) follow the same rules. To inspect pixels of
   a real window, use `PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT)` on an off-screen or occluded
   window instead of moving it on-screen or grabbing the screen.
@@ -799,9 +805,10 @@ the visible permission prompt, signed-in playback, picture placement and sound.
 7. Choose Detached window, then close the native window. Browser playback
    recovers; turning the switch on launches a fresh player.
 
-In Firefox (the temporary add-on, COMPATIBILITY.md "Firefox on Windows") the video plays only
-in a detached window: run steps 1, 3, 5 and 7, step 2 with the video following in the detached
-window, and step 4's detached part; check that the popup's In the page is disabled with its reason. `tests/test_firefox_extension.py` covers the rest without a visible
-browser. Its integration tests install the folder and the `.xpi` in headless Firefox, then reach
-the native host through a temporary current-user registration that the test removes again. Its
-hidden-desktop test keeps processing off.
+In Firefox (the temporary add-on, COMPATIBILITY.md "Firefox on Windows") run the same steps.
+`tests/test_firefox_extension.py` covers part of them without a visible browser. Its integration
+tests install the folder and the `.xpi` in headless Firefox, then reach the native host through a
+temporary current-user registration that the test removes again, from Firefox and from a fork's stand-in (the tests'
+Firefox under another program name). Its hidden-desktop tests keep processing off, place a real player's picture over
+a test page's player in a windowed Firefox, checked against Firefox's own picture of the page while the window is
+dragged and resized, and check that a page says whether Firefox's fingerprinting protection hides its place.

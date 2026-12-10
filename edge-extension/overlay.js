@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 The Lux Acris authors
-/* Report CSS geometry only. The native app discovers and verifies its own HWNDs. */
+/* Report CSS geometry only (in Firefox also the viewport's place on the screen). The native app finds and checks
+   the browser's windows itself (luxacris/attached_overlay.py). */
 globalThis.LuxAcrisOverlay = function () {
   const rectangle = r => ({x:r.left,y:r.top,width:r.width,height:r.height});
   function visible(element) {
@@ -52,7 +53,20 @@ globalThis.LuxAcrisOverlay = function () {
     }
     if(videoRect.height<2) return {visible:false};
     return {visible:true,title:document.title.slice(0,512),dpr:devicePixelRatio,
-      width:innerWidth,height:innerHeight,rect:videoRect,holes};
+      width:innerWidth,height:innerHeight,rect:videoRect,holes,
+      // Firefox draws every tab in its one window, where the player finds no window of the page's own: the page
+      // gives its viewport's place on the screen (CSS pixels). Chromium has no such property.
+      ...(typeof mozInnerScreenX==='number' ? {screen:{x:mozInnerScreenX,y:mozInnerScreenY}} : {})};
   }
-  return {frame};
+  // Firefox's fingerprinting protection hides the page's place on the screen: the page reads 0, 0, and the window's
+  // outer size as its own, which no window with a frame and toolbars has. In full screen (YouTube's, or the
+  // browser's) a page reads the same without it, so there the last reading made outside full screen holds.
+  let placeHidden=false;
+  function hidesPlace() {
+    if(typeof mozInnerScreenX==='number' && !matchMedia('(display-mode: fullscreen)').matches)
+      placeHidden=mozInnerScreenX===0 && mozInnerScreenY===0 && outerWidth===innerWidth && outerHeight===innerHeight;
+    return placeHidden;
+  }
+  hidesPlace();
+  return {frame,hidesPlace};
 };

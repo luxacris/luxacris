@@ -326,12 +326,31 @@ def test_deband_again_is_neither_listed_nor_taken(bridge):
             bridge.handle({'action': 'picture', 'video': 'aqz-KE-bpKQ', 'value': bad})
 
 
+def test_the_status_says_once_why_the_video_plays_in_the_own_window(bridge):
+    """Where the picture found no place over the page and plays on in the player's own window, the status carries
+    the reason with a count, which the page shows once."""
+    from luxacris import attached_overlay
+    assert bridge.state()['unplaced'] is None
+    bridge.overlay.unplaced = (3, attached_overlay.UNPLACED)
+    assert bridge.state()['unplaced'] == {'id': 3, 'text': attached_overlay.UNPLACED}
+
+
 def test_overlay_heartbeat_gets_a_compact_reply(bridge):
     reply = bridge.handle({'action': 'overlay', 'video': 'aqz-KE-bpKQ', 'value': {'visible': False}})
     assert reply['ok'] and reply['mode'] == 'detached' and reply['video'] == 'aqz-KE-bpKQ'
     assert 'subtitleMenu' not in reply and len(json.dumps(reply)) < 512
     with pytest.raises(ValueError):
         bridge.handle({'action': 'overlay', 'video': 'Ab3_dE5-gH7', 'value': {'visible': False}})
+
+
+def test_the_overlay_reply_asks_the_page_to_read_its_place_again_where_the_player_did_not_take_it(bridge, monkeypatch):
+    """Firefox: a report the player did not take (its window moved meanwhile, AttachedOverlay.read_again): the reply
+    says so, and the page reads its place again."""
+    from luxacris.attached_overlay import AttachedOverlay
+    message = {'action': 'overlay', 'video': 'aqz-KE-bpKQ', 'value': {'visible': False}}
+    for again in (True, False):
+        monkeypatch.setattr(AttachedOverlay, 'read_again', property(lambda self, again=again: again))
+        assert bridge.handle(message)['readAgain'] is again
 
 
 def test_only_fatal_backend_errors_end_the_browser_session(bridge):
@@ -716,8 +735,11 @@ def test_a_player_that_answers_late_is_busy_not_closed(monkeypatch):
 
     monkeypatch.setattr(browser_bridge, 'request', request)
     monkeypatch.setattr(native_host, 'start_player', lambda *_: pytest.fail('A late answer launched a player'))
+    monkeypatch.setattr(native_host, 'browser_process', lambda kind='chromium': None)
+    # with what the host says itself: whether the player follows the window of the browser that started it
     assert native_host.dispatch({'action': 'status'}) == {
-        'ok': False, 'busy': True, 'error': 'The desktop player is busy and did not respond. Try again in a moment.'}
+        'ok': False, 'busy': True, 'error': 'The desktop player is busy and did not respond. Try again in a moment.',
+        'inPage': False}
 
 
 def test_a_starting_players_confirmation_asks_in_the_opens_form(monkeypatch):

@@ -40,7 +40,8 @@ set up the connection and add the extension later.
 
 Open `about:addons`, choose **Extensions**, then open the gear menu and choose **Install Add-on From
 File…**. Select the XPI and confirm. Refresh YouTube and turn on the switch next to the gear. Videos
-open in a separate player window. In-page picture processing is off in Firefox.
+play in the page, as in Edge and Chrome, with the differences
+[COMPATIBILITY.md](../../COMPATIBILITY.md#firefox-on-windows) lists. In-page picture processing is off in Firefox.
 
 ### Edge and Chrome
 
@@ -138,8 +139,8 @@ powershell -ExecutionPolicy Bypass -File .\install-browser.ps1 -Browser firefox
 For Firefox (140 or later) the script also builds the add-on into `build\firefox-extension`. In
 Firefox open `about:debugging`, choose **This Firefox**, then **Load Temporary Add-on…**, and
 select `build\firefox-extension\manifest.json`. Firefox removes the add-on when it closes, so
-load it again after a restart. In Firefox, videos play in a detached window and picture
-processing stays off. The checkout needs its own yt-dlp and, for sites that require it, Deno.
+load it again after a restart. In Firefox, picture processing stays off. The checkout needs its
+own yt-dlp and, for sites that require it, Deno.
 Browser setup’s downloads and update controls are available with the installed player.
 ([COMPATIBILITY.md](../../COMPATIBILITY.md#firefox-on-windows))
 

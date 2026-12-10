@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""Windows native video aligned with a Chromium tab; never reparents the browser.
+"""Windows native video aligned with a browser tab (Edge, Chrome, Firefox); never reparents the browser.
 
-Only our own HWND is modified. Chromium's visible renderer HWND supplies the
-physical viewport origin (including vertical tabs, zoom, DPI and browser chrome).
-An ambiguous/missing renderer is a reason to hide, never to guess coordinates.
+Only our own HWND is modified. In Edge and Chrome the tab's visible renderer HWND supplies the
+physical viewport origin (including vertical tabs, zoom, DPI and browser chrome). Firefox draws
+every tab in its one window, so there the page supplies it (its own place on the screen), kept
+relative to that window and checked against it. An ambiguous/missing viewport is a reason to hide,
+never to guess coordinates.
 """
 import ctypes as C
 from ctypes import wintypes as W
@@ -31,6 +33,16 @@ def trace_path():
 # frame), its place is logged once a second at most.
 SHOWN_EVERY_S = 1.0
 
+# What the page is told where the picture found no place over it for 3 s and plays on in the player's own window
+# (AttachedOverlay.unplace).
+UNPLACED = 'The video could not be placed over this page, so it plays in a detached window.'
+
+# The browsers whose window the picture follows: the class of their top-level window, and the programs that own such
+# a window. The native host tells the page where the browser that started it is none of these (native_host.dispatch).
+CHROMIUM = ('msedge.exe', 'chrome.exe')
+FIREFOX = ('firefox.exe',)
+BROWSERS = {'Chrome_WidgetWin_1': CHROMIUM, 'MozillaWindowClass': FIREFOX}
+
 
 def layout(frame, viewport):
     """CSS -> physical screen rectangle and local visible region/cutouts."""
@@ -48,6 +60,29 @@ def layout(frame, viewport):
     return (x+left, y+top, w, h), clip, holes
 
 
+def page_place(frame):
+    """Firefox: the page's viewport in physical pixels (left, top, width, height), from its own place on the screen
+    (frame['screen'], CSS pixels) and its size, snapped as layout snaps."""
+    scale = frame['dpr']
+    px = lambda value: math.floor(value * scale + .5)
+    return px(frame['screen']['x']), px(frame['screen']['y']), px(frame['width']), px(frame['height'])
+
+
+def page_fit(view, client, full):
+    """Firefox: the page's viewport `view` where it fits its window's client area `client` as it is now (both left,
+    top, width, height), stopped at the area's far edges; else None. A page lies inside the area (its far edges allow
+    the page's whole-pixel size, as the renderer's match does), below the toolbars; at the area's top edge only in
+    full screen: the window fills its monitor (`full`) and the page spans its width or its height (YouTube's full
+    screen; the browser's, with a sidebar or the find bar)."""
+    left, top, width, height = view
+    x, y, w, h = client
+    if left < x or top < y or left+width > x+w+4 or top+height > y+h+4:
+        return None
+    if top == y and not (full and (abs(width-w) <= 4 or abs(height-h) <= 4)):
+        return None
+    return left, top, min(width, x+w-left), min(height, y+h-top)
+
+
 class WindowsSurface:
     def __init__(self):
         self.u = C.WinDLL('user32', use_last_error=True)
@@ -56,6 +91,15 @@ class WindowsSurface:
         self.placements = {}
         self.regions = {}
         self.browsers = {}
+        # Firefox (page_viewport): the page's last report; the window's client area as last seen; the moves and size
+        # changes of the window seen (each of Windows' location events of the bound window, each change a refresh
+        # sees) and their count when the report before was handled; the page's place relative to the window (with
+        # the window and the client area's size it was taken at); and a report not taken because the window moved
+        # meanwhile (the page reads its place again: AttachedOverlay.read_again).
+        self.page_report = self.page_window = None
+        self.page_moves = self.page_mark = 0
+        self.page_offset = None
+        self.stale = None
         self.binding = None
         self.binding_token = None
         self.changed = None
@@ -67,6 +111,9 @@ class WindowsSurface:
             'GetForegroundWindow': (W.HWND, []),
             'GetWindow': (W.HWND, [W.HWND, W.UINT]),
             'GetWindowRect': (W.BOOL, [W.HWND, C.POINTER(W.RECT)]),
+            'GetClientRect': (W.BOOL, [W.HWND, C.POINTER(W.RECT)]),
+            'ClientToScreen': (W.BOOL, [W.HWND, C.POINTER(W.POINT)]),
+            'MonitorFromWindow': (W.HANDLE, [W.HWND, W.DWORD]),
             'GetClassNameW': (C.c_int, [W.HWND, W.LPWSTR, C.c_int]),
             'GetWindowTextW': (C.c_int, [W.HWND, W.LPWSTR, C.c_int]),
             'GetWindowThreadProcessId': (W.DWORD, [W.HWND, C.POINTER(W.DWORD)]),
@@ -99,6 +146,11 @@ class WindowsSurface:
         self.gui_info = GUIThreadInfo
         self.u.GetGUIThreadInfo.argtypes = [W.DWORD, C.POINTER(GUIThreadInfo)]
         self.u.GetGUIThreadInfo.restype = W.BOOL
+        class MonitorInfo(C.Structure):
+            _fields_ = [('cbSize', W.DWORD), ('rcMonitor', W.RECT), ('rcWork', W.RECT), ('dwFlags', W.DWORD)]
+        self.monitor_info = MonitorInfo
+        self.u.GetMonitorInfoW.argtypes = [W.HANDLE, C.POINTER(MonitorInfo)]
+        self.u.GetMonitorInfoW.restype = W.BOOL
 
     def text(self, hwnd, kind='GetWindowTextW'):
         value = C.create_unicode_buffer(1024)
@@ -157,13 +209,16 @@ class WindowsSurface:
         # Menus report their own popup HWND; everything else must be the bound
         # top-level window itself (OBJID_WINDOW), not carets or child renderers.
         menu = 0x0004 <= event <= 0x0007
+        if event == 0x800B and self.binding and hwnd == self.binding[0] and object_id == 0:
+            self.page_moves += 1          # also a move undone before the next refresh sees the window
         if self.changed and self.binding and (menu or (hwnd == self.binding[0] and object_id == 0)):
             self.changed(event)
 
     def browser_viewport(self, hwnd, frame):
         if not hwnd or self.u.IsIconic(hwnd) or not self.u.IsWindowVisible(hwnd):
             return None
-        if self.text(hwnd, 'GetClassNameW') != 'Chrome_WidgetWin_1':
+        browser = BROWSERS.get(self.text(hwnd, 'GetClassNameW'))
+        if browser is None:
             return None
         # The active tab (not window focus) is checked in the extension worker.
         title_matches = self.text(hwnd).startswith(frame['title'])
@@ -177,9 +232,11 @@ class WindowsSurface:
         if (hwnd, pid.value) not in self.browsers:
             if len(self.browsers) > 64:
                 self.browsers.clear()
-            self.browsers[hwnd, pid.value] = self.is_browser(pid.value)
-        if not self.browsers[hwnd, pid.value] or not title_matches:
+            self.browsers[hwnd, pid.value] = self.program(pid.value)
+        if self.browsers[hwnd, pid.value] not in browser or not title_matches:
             return None
+        if browser is FIREFOX:
+            return self.page_viewport(hwnd, frame)
         candidates = []
         @self.callback
         def visit(child, _):
@@ -193,15 +250,57 @@ class WindowsSurface:
         self.u.EnumChildWindows(hwnd, visit, 0)
         return candidates[0] if len(candidates) == 1 else (hwnd, None)
 
-    def is_browser(self, process_id):
+    def page_viewport(self, hwnd, frame):
+        """Firefox, as browser_viewport: (hwnd, the page's viewport) where its place fits the window now,
+        (hwnd, None) where it does not (or the page gives none), None while no place has been taken for the window as
+        it is (a passing state, as a moment without focus).
+
+        A report's place on the screen (page_place) is taken only where the window has not moved or changed size since
+        the report before it was handled: the page reads each report after the reply to the one before, so a report
+        read where the window was, before a move or a resize, also one undone since, is not taken. Every move is
+        counted: each of Windows' location events of the bound window (watch), and each change of the client area a
+        refresh sees. One not taken is `stale`, and the page reads its place again (its next report comes then). The
+        place is kept relative to the window, which a drag moves without an event in the page, until the client area's
+        size changes; it is checked against the window at each refresh."""
+        r, origin = W.RECT(), W.POINT()
+        if not self.u.GetClientRect(hwnd, C.byref(r)) or not self.u.ClientToScreen(hwnd, C.byref(origin)):
+            return None
+        if 'screen' not in frame:
+            return hwnd, None
+        client = origin.x, origin.y, r.right, r.bottom
+        if self.page_window != (hwnd, client):
+            self.page_window = hwnd, client
+            self.page_moves += 1
+        if frame is not self.page_report:
+            still = self.page_mark == self.page_moves
+            self.page_report, self.page_mark = frame, self.page_moves
+            self.stale = None if still else frame
+            if still:
+                left, top, width, height = page_place(frame)
+                self.page_offset = hwnd, client[2:], left-client[0], top-client[1], width, height
+        if not self.page_offset or self.page_offset[:2] != (hwnd, client[2:]):
+            return None
+        _, _, x, y, width, height = self.page_offset
+        return hwnd, page_fit((client[0]+x, client[1]+y, width, height), client, self.fills_monitor(hwnd))
+
+    def fills_monitor(self, hwnd):
+        """Whether the window covers its monitor exactly (full screen; a maximized window reaches past it)."""
+        monitor = self.monitor_info(); monitor.cbSize = C.sizeof(monitor)
+        if not self.u.GetMonitorInfoW(self.u.MonitorFromWindow(hwnd, 2), C.byref(monitor)):  # MONITOR_DEFAULTTONEAREST
+            return False
+        m = monitor.rcMonitor
+        return self.window_rect(hwnd) == (m.left, m.top, m.right, m.bottom)
+
+    def program(self, process_id):
+        """The file name of a process's program, in lower case ('' where it cannot be read)."""
         handle = self.k.OpenProcess(0x1000, False, process_id)
         if not handle:
-            return False
+            return ''
         try:
             path, size = C.create_unicode_buffer(32768), W.DWORD(32768)
             if not self.k.QueryFullProcessImageNameW(handle, 0, path, C.byref(size)):
-                return False
-            return os.path.basename(path.value).lower() in ('msedge.exe', 'chrome.exe')
+                return ''
+            return os.path.basename(path.value).lower()
         finally:
             self.k.CloseHandle(handle)
 
@@ -328,6 +427,9 @@ class AttachedOverlay(QObject):
         self.missing_since = None
         self.recovery_paused = None
         self.refreshing = False
+        # The page's note where the picture found no place over it and plays on in the own window (unplace): its
+        # count and text, which the player's status carries (browser_bridge), each shown once.
+        self.unplaced = None
         self.traced = None
         self.traced_at = float('-inf')
         self.trace_pending = None
@@ -343,7 +445,7 @@ class AttachedOverlay(QObject):
         if self.mode == 'attached':
             return
         if not self.surface:
-            raise ValueError('Attached playback currently requires Windows and Edge or Chrome.')
+            raise ValueError('Attached playback currently requires Windows and Edge, Chrome or Firefox.')
         p = self.player
         self.saved_geometry = p.saveGeometry()
         self.saved_minimum = p.minimumSize()
@@ -459,6 +561,14 @@ class AttachedOverlay(QObject):
             self.player.backend.set('pause', True)
             self.error = message + ' Browser playback will resume; you can also choose Detached window.'
 
+    def unplace(self):
+        """No place over the page for over 3 s (a browser window with no one renderer of the page's size, a Firefox
+        page whose place does not fit its window): the same playback goes on in the player's own window, as Detached
+        window would, and the page is told why (UNPLACED, once)."""
+        self.trace('hidden: no place over the page for over 3s; playing detached')
+        self.detach()
+        self.unplaced = ((self.unplaced[0] if self.unplaced else 0) + 1, UNPLACED)
+
     def window_changed(self, event):
         if self.mode != 'attached':
             return
@@ -507,7 +617,7 @@ class AttachedOverlay(QObject):
             if self.missing_since is None:
                 self.missing_since = now
             elif now-self.missing_since > 3:
-                self.fail('Could not align video with this browser viewport.')
+                self.unplace()
             return
         self.missing_since = None
         if not self.player.loaded:
@@ -537,6 +647,11 @@ class AttachedOverlay(QObject):
                 self.player._screen_changed()   # the picture is on this display now (local_hdr's switch reads it)
         except OSError as exc:
             self.fail(str(exc), log_reason=self.player.journal.text(str(exc), "Could not place the video window."))
+
+    @property
+    def read_again(self):
+        """Whether the page should read its place again: Firefox's last report was not taken (WindowsSurface.stale)."""
+        return self.frame is not None and self.surface is not None and self.surface.stale is self.frame
 
     def close(self):
         self.timer.stop()
