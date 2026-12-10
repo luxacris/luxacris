@@ -169,15 +169,51 @@ def dispatch(raw, browser="chromium", owner=None):
     message = validate(raw)
     if message['action'] == 'watch':
         raise ValueError('Unsupported browser action.')
+    if message['action'] == 'versions':
+        return versions(message)        # the host's own answers: the player need not run
+    if message['action'] == 'dismiss':
+        from .release_check import dismiss
+        return {'ok': dismiss(message['value'])}    # Close on the page's notice: a player's Close, where it was kept
     if message["action"] == "open" and owner:
         message["browser"] = owner
     answer = relay(message, browser)
     if message['action'] == 'status':
         # What the player can do in this browser: lay its picture in the page where the browser that started this host
         # is one whose window it follows (attached_overlay.BROWSERS); the extension plays in a detached window where
-        # not, saying why (shared.js, inPageOff).
-        answer = {**answer, 'inPage': owner is not None}
+        # not, saying why (shared.js, inPageOff). And New versions, read at each status (status_extras).
+        answer = {**answer, 'inPage': owner is not None, **status_extras()}
     return answer
+
+
+def status_extras():
+    """What each status adds of New versions, read on this PC at each one: the player's version, which the
+    extension compares with its own (shared.js, olderStep), and `release`, the notice the page shows while one is due
+    (release_check.notice_due, the players' own rule: an Off, a Close in any player or an install ends it at the next
+    status), in words without a version number, as the page is a document the site's scripts read."""
+    from . import release_check as rc
+    current = rc.running_version()
+    found = rc.notice_due(current=current)
+    return {'version': current,
+            'release': dict(tag=found[0], page=found[1], text=rc.PAGE_NOTICE, tip=rc.DOWNLOAD_TIP) if found else None}
+
+
+def versions(message):
+    """New versions as the local player's Video ▸ New versions page says them (release_check), for the extension's menu,
+    after its switch where the request sets it (one setting for both players; where this build cannot check, the
+    switch stays off and the request changes nothing), with the player's version, which the menu compares with the
+    extension's own. Read from this PC: nothing is asked online."""
+    from . import release_check as rc
+    from .settings_check import SWITCH_NOT_SAVED
+    reason = rc.off_reason()
+    kept = True
+    if 'value' in message and not reason:
+        kept = rc.set_enabled(message['value'])
+    on = not reason and rc.enabled()
+    current, state = rc.running_version(), rc.read_state()
+    found = rc.newer(state, current) if on else None
+    return {'ok': True, 'title': rc.TITLE, 'status': rc.status_line(state, current), 'switch': rc.SWITCH,
+            'on': on, 'reason': reason, 'warning': '' if kept else SWITCH_NOT_SAVED, 'note': rc.NOTE,
+            'download': found[1] if found else None, 'tip': rc.DOWNLOAD_TIP, 'version': current}
 
 
 def relay(message, browser):

@@ -145,17 +145,24 @@ function background(options={}) {
     tabs:{get:async()=>({active:tabActive,windowId:1,url:URL_A}),sendMessage:async(id,msg)=>released.push([id,msg]),onRemoved:{addListener(fn){tabRemoved=fn;}},onUpdated:{addListener(fn){tabUpdated=fn;}}},
     windows:{get:async()=>({focused,state:'normal'})},
     runtime:{getURL:path=>(options.firefox ? 'moz-extension://uuid/' : 'chrome-extension://id/')+path,
+      getManifest:()=>({version:'1.0.1'}),
       onMessage:{addListener(fn){listener=fn}},onInstalled:{addListener(fn){onInstalled=fn;}},connectNative(){return {
       onMessage:{addListener(fn){nativeListener=fn}},onDisconnect:{addListener(fn){disconnectListener=fn}},
       disconnect(){disconnects++;},
       postMessage(msg){messages.push(msg);grants.push(apis.has('cookies'));if(!silent) queueMicrotask(()=>nativeListener({...(typeof response==='function' ? response(msg) : response),requestId:msg.requestId}))}
     }}}
   };
-  const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto')});
+  // The extension's folder: its manifest now (options.folder; the loaded one's version by default).
+  const fetch=async url=>{
+    assert.equal(url,chrome.runtime.getURL('manifest.json'));
+    if(options.folder===null) throw new TypeError('Failed to fetch');      // the installer replacing the folder
+    return {json:async()=>({version:options.folder ?? '1.0.1'})};
+  };
+  const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto'),fetch});
   runBackground(context, options.firefox);
   return {storage,local,writes,tabRemoved,tabUpdated,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
     alarms,alarm:name=>onAlarm({name}),onCookieRead:fn=>onRead=fn,onLocalGet:fn=>onLocalGet=fn,grants,restart:()=>runBackground(vm.createContext({chrome,URL,setTimeout,clearTimeout,console,
-      crypto:require('node:crypto')}),options.firefox),
+      crypto:require('node:crypto'),fetch}),options.firefox),
     push:msg=>nativeListener(msg),runtime:chrome.runtime,silence:(s=true)=>silent=s,closePort:p=>disconnectListener(p),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response=typeof r==='function' ? msg=>({protocol:7,inPage:true,...r(msg)}) : {protocol:7,inPage:true,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
     send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve)),
     sendAs:(msg,sender)=>new Promise(resolve=>listener(msg,sender,resolve))};
@@ -1454,6 +1461,163 @@ test('the worker gives the player\'s output devices to the extension\'s menu alo
   assert.equal(b.disconnects(),before);
 });
 
+// The menu's New versions (popup.js, native_host.versions): the local player's Video ▸ New versions page as the host
+// words it, with its switch (one setting for both players) and Download; hidden where the worker or the host answers
+// nothing.
+const RELEASE='https://github.com/luxacris/luxacris/releases/tag/v1.0.2';
+const versionsView=(on,extra={})=>({ok:true,title:'New versions',on,reason:'',warning:'',version:'1.0.1',
+  status:on ? 'Version 1.0.2 is out. You have 1.0.1.' : 'Off: nothing is checked.',switch:'Tell me about new versions',
+  note:'Once a day the player asks GitHub for the latest release.',tip:'Open the release page in your browser',
+  download:on ? RELEASE : null,...extra});
+test('the menu shows New versions as the local player\'s page: its line, switch, Download and note',async()=>{
+  const asked=[],opened=[];
+  const p=processingPopup({answer:m=>m.type==='versions' ? (asked.push(m),versionsView('value' in m ? m.value : true)) : undefined});
+  p.dom.window.chrome.tabs.create=async query=>{opened.push(query.url);};
+  try {
+    await flush();
+    const button=p.$('versions-switch'),text=id=>p.$(id).textContent;
+    assert.equal(p.$('versions').hidden,false);
+    assert.deepEqual([text('versions-title'),text('versions-status'),text('versions-label'),text('versions-note')],
+      ['New versions','Version 1.0.2 is out. You have 1.0.1.','Tell me about new versions',
+        'Once a day the player asks GitHub for the latest release.']);
+    assert.equal(button.getAttribute('aria-checked'),'true');assert.equal(button.disabled,false);
+    assert.equal(p.$('download').hidden,false);assert.equal(p.$('download').title,'Open the release page in your browser');
+    assert.equal(p.$('older').hidden,true);assert.equal(p.$('versions-warning').hidden,true);
+    p.$('download').click();
+    assert.deepEqual(opened,[RELEASE],'the release page, in a new tab');
+    button.click();await flush();
+    assert.equal(button.getAttribute('aria-checked'),'false');
+    assert.equal(text('versions-status'),'Off: nothing is checked.');assert.equal(p.$('download').hidden,true);
+    button.click();await flush();
+    assert.equal(JSON.stringify(asked),JSON.stringify([{type:'versions'},{type:'versions',value:false},{type:'versions',value:true}]));
+    assert.equal(button.getAttribute('aria-checked'),'true');assert.equal(p.$('download').hidden,false);
+  } finally {p.dom.window.close();}
+  // Off where this build cannot check: the switch greyed, the line says why; a change Windows did not keep, a Warning.
+  const warning='Windows could not save this change, so it is not kept. The switch shows the setting in use.';
+  const q=processingPopup({answer:m=>m.type==='versions' ? versionsView(false,{reason:'only in the installed player',
+    status:'Off: only in the installed player.',warning}) : undefined});
+  try {
+    await flush();
+    assert.equal(q.$('versions-switch').disabled,true);assert.equal(q.$('versions-switch').getAttribute('aria-checked'),'false');
+    assert.equal(q.$('versions-status').textContent,'Off: only in the installed player.');
+    assert.equal(q.$('versions-warning').hidden,false);assert.equal(q.$('versions-warning').textContent,`Warning: ${warning}`);
+  } finally {q.dom.window.close();}
+  // A host from before (it refuses the request), or a worker from before (it answers the menu with an error): hidden.
+  for(const reply of [{ok:false,error:'Unsupported browser action.'},{ok:false,error:'Only a YouTube tab can control the desktop player.'}]) {
+    const r=processingPopup({answer:m=>m.type==='versions' ? reply : undefined});
+    try { await flush(); assert.equal(r.$('versions').hidden,true); } finally {r.dom.window.close();}
+  }
+});
+
+// This extension older than the player, in the menu (popup.js, shared.js olderStep): the menu runs the code in the
+// extension's folder while the worker keeps what the browser loaded, so it reads the loaded manifest and the folder's
+// itself, beside a worker from before that answers it nothing; the player's version from the host for a folder of the
+// viewer's own. Never in Firefox, whose signed add-on Firefox updates.
+test('the menu says this extension is older than the player, and the step that brings it up to date',async()=>{
+  const reload='click Reload on its card in the browser\'s extensions page, then refresh YouTube.';
+  const replace='replace its folder with the new version\'s, then click Reload on its card in the browser\'s extensions page and refresh YouTube.';
+  const before={ok:false,error:'Only a YouTube tab can control the desktop player.'};
+  for(const [name,loaded,folder,reply,firefox,said] of [
+      ['the folder replaced, a worker from before','1.0.1','1.0.2',before,false,`This extension (1.0.1) is older than the version in its folder (1.0.2): ${reload}`],
+      ['the player\'s own folder replaced','1.0.1','1.0.2',versionsView(true,{version:'1.0.2'}),false,`This extension (1.0.1) is older than the desktop player (1.0.2): ${reload}`],
+      ['a folder of the viewer\'s own replaced first','1.0.1','1.0.2',versionsView(true,{version:'1.0.1'}),false,`This extension (1.0.1) is older than the version in its folder (1.0.2): ${reload}`],
+      ['the folder replaced, the player newer still','1.0.1','1.0.2',versionsView(true,{version:'1.0.3'}),false,`This extension (1.0.1) is older than the version in its folder (1.0.2): ${reload}`],
+      ['a folder of the viewer\'s own','1.0.1','1.0.1',versionsView(true,{version:'1.0.2'}),false,`This extension (1.0.1) is older than the desktop player (1.0.2): ${replace}`],
+      ['a folder of the viewer\'s own, a worker from before','1.0.1','1.0.1',before,false,''],
+      ['up to date','1.0.2','1.0.2',versionsView(true,{version:'1.0.2'}),false,''],
+      ['newer than the player','1.0.10','1.0.10',versionsView(true,{version:'1.0.9'}),false,''],
+      ['a shorter version','1.0','1.0.1',before,false,`This extension (1.0) is older than the version in its folder (1.0.1): ${reload}`],
+      ['a folder that does not read','1.0.1',null,versionsView(true,{version:'1.0.2'}),false,''],
+      ['Firefox','1.0.1','1.0.2',versionsView(true,{version:'1.0.3'}),true,'']]) {
+    const p=processingPopup({loaded,folder,firefox,answer:m=>m.type==='versions' ? reply : undefined});
+    try {
+      await flush();
+      assert.equal(p.$('older').hidden,!said,name);
+      if(said) assert.equal(p.$('older').textContent,said,name);
+    } finally {p.dom.window.close();}
+  }
+});
+
+// Private windows: the switch shows there only once the browser allows the extension there, which the menu says
+// where it does not, in the words of the browser it runs in.
+test('the menu says how to allow the extension in private windows, in its browser\'s words, while the browser does not',async()=>{
+  const where='Details on its card in the browser\'s extensions page, then';
+  const EDGE='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0';
+  const CHROME='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+  for(const [firefox,agent,allowed,words] of [
+      [false,EDGE,false,`In InPrivate windows the switch shows once you allow this extension there: ${where} Allow in InPrivate.`],
+      [false,CHROME,false,`In incognito windows the switch shows once you allow this extension there: ${where} Allow in Incognito.`],
+      [true,CHROME,false,'In private windows the switch shows once you allow this add-on there: open it in about:addons and set Run in Private Windows to Allow.'],
+      [false,EDGE,true,null]]) {
+    const c=processingChrome({});
+    c.chrome.extension={isAllowedIncognitoAccess:async()=>allowed};
+    const p=processingPopup({firefox},c);
+    Object.defineProperty(p.dom.window.navigator,'userAgent',{value:agent});   // read once the browser answers
+    try {
+      await flush();
+      assert.equal(p.$('private').hidden,allowed);
+      if(words) assert.equal(p.$('private').textContent,words);
+    } finally {p.dom.window.close();}
+  }
+});
+
+test('the worker passes the menu\'s New versions and its switch to the host, for the menu alone',async()=>{
+  const b=background();
+  b.setResponse(msg=>msg.action==='versions' ? versionsView(msg.value ?? true) : {ok:true,loaded:true,video:'aqz-KE-bpKQ'});
+  const menu={id:'ext',url:'chrome-extension://id/popup.html'};
+  const asked=()=>{const {requestId:_,...message}=b.messages.at(-1);return message;};
+  assert.equal((await b.sendAs({type:'versions'},menu)).status,'Version 1.0.2 is out. You have 1.0.1.');
+  assert.deepEqual(asked(),{action:'versions'});
+  assert.equal(b.disconnects(),1,'a connection opened for it alone closes after it');
+  assert.equal((await b.sendAs({type:'versions',value:false},menu)).on,false);
+  assert.deepEqual(asked(),{action:'versions',value:false});
+  await b.sendAs({type:'versions',value:'off'},menu);
+  assert.deepEqual(asked(),{action:'versions'},'a switch is only true or false');
+  // A YouTube tab, or another page of the extension: nothing is asked.
+  const count=b.messages.length;
+  for(const sender of [{id:'ext',tab:{id:1},url:URL_A,frameId:0},{id:'ext',url:'chrome-extension://id/other.html'}])
+    assert.equal((await b.sendAs({type:'versions',value:true},sender)).ok,false);
+  assert.equal(b.messages.length,count);
+});
+
+// This extension older than the player, for the page (background.js, olderLine): at a switch-on taken, from the loaded
+// manifest, the folder's and the player's version a status gives (the host's, a player running or not), in words
+// without a version number; none in Firefox, none once its Close is kept for this loaded version in the browser session.
+test('a switch-on gives the page the older-extension line, until its Close in this browser session',async()=>{
+  const step='click Reload on its card in the browser\'s extensions page, then refresh YouTube.';
+  const reload=`This extension is older than the desktop player: ${step}`;
+  const folderNewer=`This extension is older than the version in its folder: ${step}`;
+  const replace='This extension is older than the desktop player: replace its folder with the new version\'s, then click Reload on its card in the browser\'s extensions page and refresh YouTube.';
+  const closed={ok:false,error:'The desktop player is closed. Turn on the switch to start it again.'};
+  for(const [name,folder,status,firefox,said] of [['the folder replaced','1.0.2',{ok:true,version:'1.0.2'},false,reload],
+      ['a folder of the viewer\'s own','1.0.1',{ok:true,version:'1.0.2'},false,replace],
+      ['a folder of the viewer\'s own replaced first','1.0.2',{ok:true,version:'1.0.1'},false,folderNewer],
+      ['a folder that cannot be read now','null',{ok:true,version:'1.0.2'},false,''],
+      ['no player yet','1.0.1',{...closed,version:'1.0.2'},false,replace],
+      ['up to date','1.0.1',{ok:true,version:'1.0.1'},false,''],['a host from before','1.0.1',{ok:true},false,''],
+      ['Firefox','1.0.2',{ok:true,version:'1.0.2'},true,'']]) {
+    const b=background({folder:folder==='null' ? null : folder,firefox});
+    b.setResponse(msg=>msg.action==='status' ? status : {ok:true,loaded:true,video:'aqz-KE-bpKQ'});
+    const reply=await b.send({type:'connect',url:URL_A});
+    assert.equal(reply.ok,true,name);assert.equal(reply.older,said,name);
+    if(!said) continue;
+    assert.deepEqual({...await b.send({type:'olderClosed'})},{ok:true});
+    assert.equal(b.storage.olderClosed,'1.0.1');
+    assert.equal((await b.send({type:'connect',url:URL_A})).older,'',name+': closed for this loaded version');
+    for(const key of Object.keys(b.storage)) delete b.storage[key];       // a new browser session
+    assert.equal((await b.send({type:'connect',url:URL_A})).older,said,name+': a new browser session');
+  }
+});
+
+test('Close on the page\'s notice of a new version goes to the host, for the release it named',async()=>{
+  const b=background();
+  b.setResponse(msg=>msg.action==='dismiss' ? {ok:true} : {ok:true,loaded:true,video:'aqz-KE-bpKQ'});
+  await b.send({type:'connect',url:URL_A});
+  assert.equal((await b.send({type:'dismiss',value:'v1.0.2'})).ok,true);
+  const {requestId:_,...asked}=b.messages.at(-1);
+  assert.deepEqual(asked,{action:'dismiss',value:'v1.0.2'});
+});
+
 test('the worker passes the page sound to the host only when sent, within 0-100',async()=>{
   const b=background();
   b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
@@ -2607,6 +2771,83 @@ function pageWithNoteTimer(t) {
 const PLAYING={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:73,duration:100,paused:false,speed:1};
 // The player's own report that it cannot play the video, as its status says it.
 const FAILING=reason=>({...PLAYING,error:reason,cannotPlay:true});
+
+// The page's notice of New versions (content.js, notice; player-controls.js, showNotice): the note's notice form, its
+// words and Download and Close, where nothing plays in the page (before the load, paused, ended), until its Close or
+// until the status no longer has it; a message takes the note for its time; no version number or address in YouTube's
+// document. This extension older than the player first, then the new version.
+const NOTICE={tag:'v1.0.2',page:'https://github.com/luxacris/luxacris/releases/tag/v1.0.2',text:'A new version is out.',
+  tip:'Open the release page in your browser'};
+const OLDER='This extension is older than the desktop player: click Reload on its card in the browser\'s extensions page, then refresh YouTube.';
+// The page's status, a second later each time (the page asks once a second).
+function statuses(p) {
+  let now=Date.now();p.w.Date.now=()=>now;
+  return async response=>{p.setResponse(response);now+=1500;await p.tick();await settle();};
+}
+test('the page\'s notice shows where nothing plays, with Download and Close, until its Close or the status drops it',async t=>{
+  const p=pageWithNoteTimer(t);await settle();
+  const status=statuses(p);
+  const opened=[];p.w.open=(...args)=>{opened.push(args);return null;};
+  const shown=()=>p.note().hidden ? null : [p.note().dataset.kind,p.said(),p.actions().map(a=>[a.textContent,a.title])];
+  const actions=[['Download','Open the release page in your browser'],['Close','Close this message']];
+  p.setResponse({...PLAYING,loaded:false,loading:true,release:NOTICE});p.el('connect').click();await settle();
+  assert.equal(p.said(),'Opening video in the desktop player…','a message holds the note for its time');
+  await status({...PLAYING,loaded:false,loading:true,release:NOTICE});
+  assert.equal(p.said(),'Opening video in the desktop player…');
+  p.fiveSeconds();
+  assert.deepEqual(shown(),['notice','A new version is out.',actions],'before the load');
+  await status({...PLAYING,release:NOTICE});
+  assert.equal(shown(),null,'never over a playing video');
+  await status({...PLAYING,paused:true,release:NOTICE});
+  assert.deepEqual(shown(),['notice','A new version is out.',actions],'paused');
+  const close=p.actions()[1];close.focus();
+  await status({...PLAYING,paused:true,release:NOTICE});
+  assert.equal(p.w.document.activeElement,close,'the focus stays on its button');
+  await status({...PLAYING,paused:true,release:NOTICE,notice:{id:7,text:'The video renderer restarted.'}});
+  assert.equal(p.said(),'The video renderer restarted.','a message takes the note');
+  p.fiveSeconds();
+  assert.deepEqual(shown(),['notice','A new version is out.',actions],'and gives it back');
+  await status({...PLAYING,end:'early',release:NOTICE});
+  assert.equal(shown()?.[1],'A new version is out.','ended');
+  await status({...PLAYING,paused:true,release:NOTICE});
+  p.fiveSeconds();await status({...PLAYING,paused:true,release:NOTICE});
+  assert.equal(shown()?.[1],'A new version is out.','no five-second life');
+  assert.equal(p.w.document.documentElement.outerHTML.includes('1.0.2'),false,'no version or address in the document');
+  p.actions()[0].click();
+  assert.deepEqual(opened,[[NOTICE.page,'_blank','noopener,noreferrer']]);
+  p.setHook(m=>m.type==='dismiss' ? {ok:false} : {...PLAYING,paused:true,release:NOTICE});
+  p.actions()[1].click();await settle();
+  assert.equal(shown()?.[1],'A new version is out.','a Close the player\'s record did not keep: it stays');
+  p.setHook(null);
+  p.actions()[1].click();await settle();
+  assert.equal(shown(),null);
+  assert.deepEqual(p.calls.filter(m=>m.type==='dismiss').map(m=>({...m})),[{type:'dismiss',value:'v1.0.2'},{type:'dismiss',value:'v1.0.2'}]);
+  await status({...PLAYING,paused:true,release:NOTICE});
+  assert.equal(shown(),null,'closed, while the status still has it');
+  await status({...PLAYING,paused:true,release:{...NOTICE,tag:'v1.0.3'}});
+  assert.equal(shown()?.[1],'A new version is out.','a newer release');
+  for(const release of [null,undefined]) {
+    await status({...PLAYING,paused:true,...(release===null ? {release} : {})});
+    assert.equal(shown(),null,'no longer due: an Off, a Close in a player, an install');
+  }
+});
+
+test('the page\'s notices: the older extension first, its Close kept, a message or an error over them',async t=>{
+  const p=pageWithNoteTimer(t);await settle();
+  const status=statuses(p);
+  const tip='In the page works in Edge, Chrome and Firefox: the desktop player cannot follow this browser\'s window, so videos play in a detached window.';
+  const opening={...PLAYING,loaded:false,loading:true,inPageOff:{value:'Not in this browser',tip},release:NOTICE};
+  p.setResponse({...opening,older:OLDER});p.el('connect').click();await settle();
+  await status(opening);
+  assert.equal(p.said(),tip,'why the video plays apart, while it opens');
+  p.fiveSeconds();
+  assert.equal(p.said(),OLDER);assert.deepEqual(p.actions().map(a=>a.textContent),['Close']);
+  p.actions()[0].click();await settle();
+  assert.deepEqual(p.calls.filter(m=>m.type==='olderClosed').map(m=>m.type),['olderClosed']);
+  assert.equal(p.said(),'A new version is out.','then the new version');
+  await status({...PLAYING,error:'This video is unavailable.',cannotPlay:true,release:NOTICE});
+  assert.equal(p.note().dataset.kind,'error');assert.equal(p.said(),'Error: This video is unavailable.');
+});
 
 test('why the desktop player could not go on with the video stays the note, an error with Show log and Close',async t=>{
   const p=pageWithNoteTimer(t);await settle();
@@ -7825,7 +8066,13 @@ test('the worker changes one site at a time, and an Off does not wait for a tab 
 function processingPopup(options, c = options?.worker ? processingWorker(options) : processingChrome(options)) {
   const scheme = options?.firefox ? 'moz-extension' : 'chrome-extension';
   const dom = new JSDOM(read('popup.html'), {url: `${scheme}://id/popup.html`, runScripts: 'outside-only'});
-  dom.window.chrome = {...c.chrome, runtime: {...c.chrome.runtime, getURL: path => `${scheme}://id/${path}`}};
+  const loaded = options?.loaded ?? '1.0.1', folder = options && 'folder' in options ? options.folder : loaded;
+  dom.window.chrome = {...c.chrome, runtime: {...c.chrome.runtime, getURL: path => `${scheme}://id/${path}`,
+    getManifest: () => ({version: loaded})}};
+  dom.window.fetch = async url => {
+    if (url !== `${scheme}://id/manifest.json` || folder === null) throw new TypeError('Failed to fetch');
+    return {json: async () => ({version: folder})};
+  };
   // jsdom runs outside scripts explicitly, including the popup's local picture modules.
   const head = dom.window.document.head;
   const append = head.appendChild.bind(head);
@@ -9860,4 +10107,35 @@ test('a page that goes under a held slider ends its drag on the player',async()=
     b.tabUpdated(1,{url:URL_A},{id:1,url:URL_A});await b.send({type:'session'});
     assert.equal(b.messages.slice(before).filter(m=>m.action==='preview').length,ends.length,'once');
   }
+});
+
+// While YouTube's own playback holds the page after the desktop video's end (an ad), no notice: the page's ownership,
+// not the desktop video's end, decides.
+test('the page\'s notice waits while YouTube plays an ad after the desktop video\'s end',async t=>{
+  // A desktop session at its end (endSession's), the note's 5-second timer run when the test says.
+  let now=10000;const later=[];
+  const p=page(URL_A,{before:w=>{
+    w.Date.now=()=>now;
+    const timeout=w.setTimeout.bind(w),clear=w.clearTimeout.bind(w);
+    w.setTimeout=(fn,ms)=>ms===5000 ? (later.push(fn),1e6+later.length) : timeout(fn,ms);
+    w.clearTimeout=id=>id>1e6 ? (later[id-1e6-1]=null) : clear(id);
+  }});
+  t.after(()=>p.w.close());await settle();
+  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',duration:104,position:103.9,paused:true,ended:false,speed:1,
+    mode:'attached',volume:42,playId:'a'.repeat(32),release:NOTICE};
+  p.setHook(()=>({...host}));
+  p.el('connect').click();await settle();
+  const play=p.video.play;
+  p.video.play=async()=>{await play();p.video.dispatchEvent(new p.w.Event('play'));};
+  const poll=async changes=>{Object.assign(host,changes);host.end=host.ended?'finished':'';now+=1200;await p.tick();await settle();};
+  const fiveSeconds=()=>later.splice(0).forEach(fn=>fn && fn());
+  const note=()=>{const n=p.el('note');return n.hidden ? null : [n.dataset.kind,n.querySelector('.luxacris-note-text')?.textContent ?? n.textContent];};
+  await poll({ended:true});
+  p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));await poll({});
+  fiveSeconds();await poll({});
+  assert.deepEqual(note(),['notice','A new version is out.'],'the desktop video ended: nothing plays');
+  p.w.document.querySelector('#movie_player').classList.add('ad-showing');await p.video.play();await poll({});
+  assert.equal(p.playing(),true);
+  fiveSeconds();await poll({});
+  assert.equal(note(),null,'YouTube\'s ad plays');
 });

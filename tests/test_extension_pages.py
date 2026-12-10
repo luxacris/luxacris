@@ -425,3 +425,48 @@ def test_closing_a_private_window_ends_its_sign_in(stand_in, browser_name, brows
         assert [(m.get('video'), m['signer']) for m in sent] == [(None, signers(worker)['signInIncognito'])]
         assert [m['action'] for m in stand_in.messages()] == ['status', 'signin'], 'its tab\'s close, then the Off'
         assert worker.evaluate('chrome.storage.session.get("ownerTab").then(r => r.ownerTab ?? null)') is None
+
+
+def test_the_menu_says_the_extension_is_older_once_its_folder_is_replaced(browser, browser_name, site, extension):
+    """The installer replaces the player's copy of the extension's files while the browser runs what it loaded: the
+    menu runs the folder's code and says the extension is older than the version in its folder from the two manifests
+    by itself, while the worker keeps the code it loaded and gets no New versions here (no host answers, so the
+    player's version is not known). In a profile that does not allow the extension in private windows, the menu
+    also says how, in its browser's words."""
+    loaded = browser.worker().evaluate('chrome.runtime.getManifest().version')
+    manifest = json.loads((extension / 'manifest.json').read_text(encoding='utf-8'))
+    manifest['version'] = '999.0.0'
+    (extension / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    worker = extension / 'background.js'
+    worker.write_text(worker.read_text(encoding='utf-8') + '\nself.replaced = true;\n', encoding='utf-8')
+    with browser.page(site.url('/index.html')) as page, popup_for(browser, page) as popup:
+        popup.wait("!document.querySelector('#older').hidden")
+        assert popup.evaluate("document.querySelector('#older').textContent") == (
+            f"This extension ({loaded}) is older than the version in its folder (999.0.0): click Reload on its card in the "
+            "browser's extensions page, then refresh YouTube.")
+        assert popup.evaluate("document.querySelector('#versions').hidden") is True
+        popup.wait("!document.querySelector('#private').hidden")
+        words = {'edge': 'In InPrivate windows ', 'chrome': 'In incognito windows '}[browser_name]
+        assert popup.evaluate("document.querySelector('#private').textContent").startswith(words)
+    assert browser.worker().evaluate('self.replaced === true') is False, 'the worker runs the code it loaded'
+
+
+@pytest.mark.parametrize('player, than', [('999.0.0', 'the desktop player'), ('0.0.1', 'the version in its folder')],
+                         ids=['players-folder', 'own-folder'])
+def test_the_menu_names_what_the_extension_is_behind(stand_in, browser, site, extension, player, than):
+    """With the player's version from the host (a stand-in's New versions): the folder replaced to the player's version
+    (Browser setup's, the player's own copy) is "the desktop player"; a folder of the viewer's own replaced before the
+    player was updated is "the version in its folder"."""
+    stand_in.reply({'ok': True, 'title': 'New versions', 'status': 'Version 999.0.0. Not checked yet.',
+                    'switch': 'Tell me about new versions', 'on': True, 'reason': '', 'warning': '', 'note': '',
+                    'download': None, 'tip': '', 'version': player})
+    loaded = browser.worker().evaluate('chrome.runtime.getManifest().version')
+    manifest = json.loads((extension / 'manifest.json').read_text(encoding='utf-8'))
+    manifest['version'] = '999.0.0'
+    (extension / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    with browser.page(site.url('/index.html')) as page, popup_for(browser, page) as popup:
+        popup.wait("!document.querySelector('#versions').hidden")
+        popup.wait(f"document.querySelector('#older').textContent.includes({json.dumps(than)})")
+        assert popup.evaluate("document.querySelector('#older').textContent") == (
+            f"This extension ({loaded}) is older than {than} (999.0.0): click Reload on its card in the browser's "
+            "extensions page, then refresh YouTube.")

@@ -18,7 +18,7 @@ from .page_playlist import PagePlaylistFeature, page_playlist_of
 from .local_media import SUBTITLE_MODES
 from .playback_log import PlaybackLog
 from . import (matrix_check, matrix_cores, picture_status, player_log, preset_player,
-               quality_tiers, settings_check, shader_names, signin, user_shader_player)
+               quality_tiers, release_check, settings_check, shader_names, signin, user_shader_player)
 from .backend import START_VOLUME, MpvBackend
 from .brand import PLAYER_NAME, app_icon, mark_label
 from .config import (DEBAND_STRENGTHS, DEBANDERS, DEFAULT_DEBANDER, DEFAULT_DENOISER, DEFAULT_DENOISE_TEMPORAL,
@@ -1134,8 +1134,10 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
                 self._tier_rendering_again()
                 self._drops_restart()   # the swapchain changes
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
-            # Windows HDR may have been toggled (or calibrated) meanwhile.
+            # Windows HDR may have been toggled (or calibrated) meanwhile; a newer release closed or turned off
+            # elsewhere (the other player, the browser) meanwhile.
             self.display.maybe_reprobe()
+            release_check.offer(self)
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -1399,7 +1401,6 @@ def main():
     mpv_updates.start_optional_update(log=journal)
     window = PlayerWindow(args.source)
     window._quit_on_close = True
-    from . import release_check
     release_check.start(window)     # installed builds only: new versions, once a day
     # Run from source: a pinned taskbar button starts this checkout's player, not python.
     app_identity.attach(window, app_identity.PLAYER_APP_ID, local=False)

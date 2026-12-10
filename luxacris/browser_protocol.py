@@ -88,6 +88,17 @@ def validate(message):
         return {'action': action}
     if action == 'device':
         return {'action': action, 'value': validate_sound({'device': message.get('value')})['device']}
+    # New versions, which the host answers itself (native_host): the extension's menu, with its switch where it sets it;
+    # Close on the page's notice, for the release it named (a stable version: release_check.STABLE).
+    if action == 'versions':
+        if 'value' in message and type(message['value']) is not bool:
+            raise ValueError('Expected true or false.')
+        return {'action': action, **({'value': message['value']} if 'value' in message else {})}
+    if action == 'dismiss':
+        from .release_check import STABLE
+        if not isinstance(message.get('value'), str) or not STABLE.fullmatch(message['value']):
+            raise ValueError('Expected a release.')
+        return {'action': action, 'value': message['value']}
     if action in ('watch', 'transport') or action == 'open' and 'follow' in message:
         token = message.get('follow' if action == 'open' else 'playId')
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):

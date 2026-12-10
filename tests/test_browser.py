@@ -680,6 +680,19 @@ def test_the_extensions_menu_gets_the_output_device_page_by_name_and_sets_one(br
             validate({'action': 'device', 'value': bad})
 
 
+def test_new_versions_requests_carry_only_the_menus_switch_and_a_closed_release():
+    """New versions, which the host answers itself (native_host): the menu's switch, true or false, and the release a
+    Close on the page's notice names, a stable version (release_check.STABLE); nothing else is passed on."""
+    assert validate({'action': 'versions', 'video': 'aqz-KE-bpKQ', 'value': False}) == {'action': 'versions', 'value': False}
+    assert validate({'action': 'versions', 'extension': '1.0.1'}) == {'action': 'versions'}
+    assert validate({'action': 'dismiss', 'value': 'v1.0.2', 'video': 'aqz-KE-bpKQ'}) == {'action': 'dismiss', 'value': 'v1.0.2'}
+    for bad in ({'action': 'versions', 'value': 'on'}, {'action': 'versions', 'value': 1},
+                {'action': 'versions', 'value': None}, {'action': 'dismiss'}, {'action': 'dismiss', 'value': 'v1.0.2-rc.1'},
+                {'action': 'dismiss', 'value': 'v1.0.2 '}, {'action': 'dismiss', 'value': 102}):
+        with pytest.raises(ValueError):
+            validate(bad)
+
+
 
 def test_a_video_that_follows_in_the_page_plays_at_most_100(bridge, monkeypatch):
     """A video that follows in the page (no page sound in its open) keeps the player's own, at most 100 %: there
@@ -1003,7 +1016,7 @@ def test_a_player_that_answers_late_is_busy_not_closed(monkeypatch):
     # with what the host says itself: whether the player follows the window of the browser that started it
     assert native_host.dispatch({'action': 'status'}) == {
         'ok': False, 'busy': True, 'error': 'The desktop player is busy and did not respond. Try again in a moment.',
-        'inPage': False}
+        'inPage': False, **native_host.status_extras()}
 
 
 def test_a_starting_players_confirmation_asks_in_the_opens_form(monkeypatch):

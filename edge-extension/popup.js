@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 The Lux Acris authors
-// The popup: the default playback location of YouTube videos, the desktop player's output device, and Picture
-// processing on a site of the current tab.
+// The popup: the default playback location of YouTube videos, the desktop player's output device, New versions, what
+// private windows need, and Picture processing on a site of the current tab.
 const locationChoice=document.querySelector('#location');
 // Where In the page cannot run in this browser (shared.js, inPageOff, as the last switch-on found): Detached window, which
 // plays, and In the page greyed with the reason; the viewer's default stays for when it can.
@@ -42,6 +42,58 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
     return label;
   }
   ask({type:'outputDevice'}).then(show);
+})();
+
+// New versions, as the local player's Video ▸ New versions page (native_host.versions, which the host answers: the
+// player need not run): the last check's line, the switch (one setting for both players; greyed where this build cannot
+// check), Download while a newer version is out (the release page in a new tab) and the note. A worker or a host from
+// before answers nothing: the part stays hidden.
+// And this extension older (shared.js, older; Edge and Chrome): this page runs the code in the
+// extension's folder, the worker the code the browser loaded, so the menu reads the two manifests itself, and says
+// it beside a worker from before too; the player's version, where the host gives it, for a folder of the viewer's own.
+(() => {
+  const $=id=>document.getElementById(id), button=$('versions-switch');
+  const loaded=chrome.runtime.getManifest().version;
+  const folder=fetch(chrome.runtime.getURL('manifest.json')).then(r=>r.json()).then(m=>m.version,()=>null);
+  let page=null;
+  async function older(player) {
+    const older=LuxAcris.older(loaded,await folder,player);
+    $('older').textContent=older ? LuxAcris.olderLine(older,loaded) : '';
+    $('older').hidden=!older;
+  }
+  function show(reply) {
+    $('versions').hidden=!reply?.ok;
+    if(!reply?.ok) return;
+    older(reply.version);
+    $('versions-title').textContent=reply.title;
+    $('versions-status').textContent=reply.status;
+    $('versions-label').textContent=reply.switch;
+    button.setAttribute('aria-checked',String(reply.on));button.disabled=!!reply.reason;
+    $('versions-warning').textContent=reply.warning && `Warning: ${reply.warning}`;$('versions-warning').hidden=!reply.warning;
+    page=reply.download;$('download').hidden=!page;$('download').title=reply.tip;
+    $('versions-note').textContent=reply.note;
+  }
+  const ask=message=>chrome.runtime.sendMessage(message).catch(()=>null);
+  button.addEventListener('click',()=>ask({type:'versions',value:button.getAttribute('aria-checked')!=='true'}).then(show));
+  $('download').addEventListener('click',()=>{if(page) chrome.tabs.create({url:page});});
+  older(null);
+  ask({type:'versions'}).then(show);
+})();
+
+// Private windows: the switch shows there only once the browser allows this extension there, on the browser's own page,
+// in the words of the browser the menu runs in (Edge names itself in its user agent).
+(() => {
+  const line=document.querySelector('#private');
+  const where="Details on its card in the browser's extensions page, then";
+  chrome.extension?.isAllowedIncognitoAccess?.().then(allowed=>{
+    line.textContent=LuxAcris.browser==='firefox'
+      ? 'In private windows the switch shows once you allow this add-on there: open it in about:addons and set Run in ' +
+        'Private Windows to Allow.'
+      : / Edg\//.test(navigator.userAgent)
+        ? `In InPrivate windows the switch shows once you allow this extension there: ${where} Allow in InPrivate.`
+        : `In incognito windows the switch shows once you allow this extension there: ${where} Allow in Incognito.`;
+    line.hidden=allowed;
+  }).catch(()=>{});
 })();
 
 // The browser sign-in's permission: the cookies permission is optional, and only an extension page

@@ -1071,6 +1071,8 @@ The player sends no channel name or video artwork.
 With the **Lux Acris** switch on, YouTube's page stays as it is (navigation,
 recommendations, likes, comments) and the video plays in the desktop player.
 No account credentials are copied, unless you turn on the sign-in below.
+In InPrivate, incognito and Firefox's private windows the switch shows only once you allow the
+extension there ([Add the browser extension](user-guide/install.md#add-the-browser-extension)).
 
 The desktop player opens the video through yt-dlp, which is not included (see
 [Web videos and yt-dlp](#web-videos-and-yt-dlp)). **Browser setup**'s yt-dlp card
@@ -1396,9 +1398,22 @@ Once a day the installed players ask GitHub for the latest release. When a newer
 a note says so while nothing plays (on the local player's home page, or in the browser player's
 window): **Download** opens the release page in your browser, and **Close** hides the note until
 the next version. Nothing is downloaded or installed for you: install the new version yourself.
-Turn it off with **Tell me about new versions**, in the local player under **Video ▸ New versions**
-or in **Browser setup ▸ More options** (one setting for both players). GitHub sees your IP address
-and the player's version, nothing else ([PRIVACY.md](../PRIVACY.md)).
+Turn it off with **Tell me about new versions**, in the local player under **Video ▸ New versions**,
+in **Browser setup ▸ More options** or in the extension's menu (its button in the browser's toolbar):
+one setting for both players. GitHub sees your IP address and the player's version, nothing else
+([PRIVACY.md](../PRIVACY.md)).
+
+In the browser, the extension's menu has the local player's **New versions** page: the last check,
+the switch, and **Download** while a newer version is out. While a video from YouTube is in the
+desktop player, the note over the video says `A new version is out.` with **Download** and **Close**
+whenever that video is not playing: while it opens (once `Opening video in the desktop player…` has
+had its few seconds), paused or at its end; never while it plays or YouTube plays an ad. It stays
+until you close it or it no longer applies (the switch turned off, the new version installed).
+**Close** there or on a player's notice keeps that version, and any older one, quiet in both
+players; the menu still shows it. In Edge and Chrome the browser runs the extension's old code until
+you reload it: the menu says when the extension is older than its folder or the player, and so does
+that note ([Update](user-guide/install.md#update)). The menu and the note read what the players last
+found on your PC; they ask nothing online themselves.
 
 ## Keyboard controls
 

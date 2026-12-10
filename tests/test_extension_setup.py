@@ -125,6 +125,22 @@ def test_firefox_shows_the_signed_file_steps_and_the_connection_separately(guide
     assert window.firefox_steps.isHidden() and not window.chromium_steps.isHidden()
 
 
+def test_the_steps_say_what_private_windows_need_in_each_browser(guide):
+    """The switch shows in a private window only once the browser allows the extension there: under step 4 in its
+    browser's words, and in Firefox's steps once an add-on is offered."""
+    window = guide(browser='edge')
+    assert window.private_note.text() == ('In InPrivate windows the switch shows once you allow the extension there: '
+                                          'Details on its card, then Allow in InPrivate.')
+    window.tabs.setCurrentIndex(1)
+    assert window.private_note.text() == ('In incognito windows the switch shows once you allow the extension there: '
+                                          'Details on its card, then Allow in Incognito.')
+    firefox = ('In private windows the switch shows once you allow the add-on there: open it in about:addons and set '
+               'Run in Private Windows to Allow.')
+    assert firefox not in guide(browser='firefox').firefox_steps.text()       # no add-on to allow yet
+    (guide.root / 'build-info.json').write_text('{"firefox":{"compatible":"1.0.2"}}')
+    assert guide(browser='firefox').firefox_steps.text().endswith('\n\n' + firefox)
+
+
 def test_the_guide_names_the_brand_once_even_in_its_longest_state(guide):
     """Worst case: extension files missing, no browser found or connected, every option's text
     counted (shown or not). The window title carries the name; the page names it once, in the
