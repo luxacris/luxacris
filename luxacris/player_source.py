@@ -546,11 +546,11 @@ class SourceMixin:
         runs with is kept for its failure's words (MpvBackend.failure_message: the copy, the Deno, whether a Deno
         found since mpv started is named), never read again at the failure. The open's ytdl-raw-options."""
         from .ytdlp import chosen, deno, names_runtime
-        copy = chosen()
+        copy, found = chosen(), deno()
         self._send_ytdlp_path(copy)
         backend = self.backend
-        backend.opened_copy, backend.opened_deno, backend.runtime_names = copy, deno().path, names_runtime(copy)
-        raw = ytdl_raw_options(self.signin_file, getattr(backend, "deno_path", None), copy)
+        backend.opened_copy, backend.opened_deno, backend.runtime_names = copy, found.path, names_runtime(copy)
+        raw = ytdl_raw_options(self.signin_file, getattr(backend, "deno_path", None), copy, found)
         self._send_entry_options(raw)
         return raw
 

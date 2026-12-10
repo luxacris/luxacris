@@ -498,7 +498,7 @@ def test_the_browser_player_says_why_there_is_no_yt_dlp_by_its_kind_never_its_pa
     for own, kind in ((home / 'yt-dlp.exe', 'your own copy is not there'),
                       (home / 'yt-dlp.txt', 'your own copy is not a program (.exe)'),
                       ('someone\\yt-dlp.exe', 'your own copy is not a full path'),
-                      (home / 'a;b' / 'yt-dlp.exe', "your own copy's path has a ; which mpv cannot pass on"),
+                      (home / 'a;b' / 'yt-dlp.exe', "your own copy's path has a ; which the video renderer cannot pass on"),
                       ('', 'your own copy has no file chosen')):
         copy = resolve('own', str(own))
         assert playback_error(log, 'loading failed', copy=copy) == said.format(kind)
@@ -546,7 +546,7 @@ def test_the_users_own_copy_or_path_never_falls_back_to_another(tmp_path, monkey
     assert resolve('own', str(own)).reason == f'{own} is not there'
     own.write_bytes(b'x')
     assert resolve('own', str(own)) == Copy('own', str(own), 'own')
-    assert resolve('own', 'C:/a;b/yt-dlp.exe').reason == 'its path has a ; which mpv cannot pass on'
+    assert resolve('own', 'C:/a;b/yt-dlp.exe').reason == 'its path has a ; which the video renderer cannot pass on'
     monkeypatch.setattr(ytdlp, 'on_path', lambda name='yt-dlp.exe', path=None: None)
     assert resolve('path').path == '' and resolve('path').reason == 'there is no yt-dlp on PATH'
     monkeypatch.setattr(ytdlp, 'on_path', lambda name='yt-dlp.exe', path=None: own if name == 'yt-dlp.exe' else None)

@@ -125,11 +125,26 @@ def version(value):
     return parts
 
 
-def read_state(folder):
+def read_recorded(folder):
+    """The update state as recorded: {} where nothing is (no state file, or one that holds no state). Raises OSError
+    when the file is there but cannot be read now (another program holds it, a file error): no reading, which what
+    selects, prunes or writes never takes for an empty state (the copy held stays, nothing is pruned or written over
+    it, and the next look reads again)."""
     try:
         state = json.loads((folder / 'state.json').read_text(encoding='utf-8'))
-        return state if isinstance(state, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return {}
+    except ValueError:          # not a state (cut short, not UTF-8): nothing recorded
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def read_state(folder):
+    """The update state for what is only shown (a status line) and for the components that keep their own state
+    file here (mpv's updates, new versions): {} also where the file cannot be read now (read_recorded)."""
+    try:
+        return read_recorded(folder)
+    except OSError:
         return {}
 
 
@@ -273,7 +288,10 @@ def _state_stamp(folder):
 def chosen_mark(folder, key):
     """The count of the viewer's Updates and Downloads of ``key`` ('yt-dlp', 'deno') in `folder`'s state (mark_chosen),
     or None (none yet, or a state that cannot be read now: a selection kept stays)."""
-    marks = read_state(folder).get('chosen')
+    try:
+        marks = read_recorded(folder).get('chosen')
+    except OSError:
+        return None
     return marks.get(key) if isinstance(marks, dict) else None
 
 
@@ -285,7 +303,7 @@ def mark_chosen(key):
     try:
         folder = cache_root()
         with locked(folder, wait=2):
-            state = read_state(folder)
+            state = read_recorded(folder)       # not readable: nothing written over it
             marks = state.get('chosen') if isinstance(state.get('chosen'), dict) else {}
             mark = marks.get(key) + 1 if isinstance(marks.get(key), int) else 1
             state['chosen'] = {**marks, key: mark}
@@ -316,12 +334,18 @@ def selected_extractor():
     elif 'path' in _SELECTED and _SELECTED.get('stamp') == (folder, _state_stamp(folder)):
         return None
     try:
-        path = _select(folder)
+        return _take(folder)
     except OSError as error:
-        # The folder busy (another player holds its lock) or a file error: not kept, so the next
-        # call reads it again; selected_why says why there is no copy meanwhile (a copy in use stays).
+        # The folder busy (another player holds its lock), its state not readable now or a file error: not kept, so
+        # the next call reads it again; selected_why says why there is no copy meanwhile (a copy in use stays).
         _SELECTED['why'] = reason(error, 'yt-dlp')
         return _SELECTED.get('path')
+
+
+def _take(folder):
+    """This process's copy, the one in `folder`'s state (_select), kept for its session. Raises OSError as _select
+    does: nothing changes then."""
+    path = _select(folder)
     _SELECTED.update(path=path, stamp=(folder, _state_stamp(folder)), chosen=chosen_mark(folder, 'yt-dlp'), why='')
     return path
 
@@ -337,14 +361,14 @@ def selected_why():
 
 def _select(folder):
     """The copy in `folder`'s state (a staged one promoted first), or None; raises OSError (Busy
-    too) when the folder cannot be read."""
+    too) when the folder or its state cannot be read: nothing promoted, pruned or written."""
     try:
         if not (folder / 'state.json').is_file():
             return None
         # Another instance may briefly hold the lock to commit a check; wait for
         # it instead of missing its copy all session.
         with locked(folder, wait=2):
-            state = read_state(folder)
+            state = read_recorded(folder)
             pending = validated_path(folder, state.get('pending', {}))
             if pending:
                 state['active'] = state.pop('pending')
@@ -371,19 +395,19 @@ def remove(folder):
     (another player or a page opening runs it), the file error's otherwise. With nothing left the check's
     record goes too (the next Download starts afresh). A state that cannot be saved afterwards gives why too,
     the deletions standing. Deno's copy is not touched. Raises OSError (Busy too) when the folder cannot be
-    used, before anything is deleted."""
+    used or its state read, before anything is deleted."""
     if not (folder / 'state.json').is_file():
         return [], '', ''
     why, held, touched, removed, left = '', [], False, [], ''
     try:
         with locked(folder, wait=2):
-            touched = True              # Busy before this: nothing changed, this process keeps its copy
+            state = read_recorded(folder)
+            touched = True              # Busy or no reading before this: nothing changed, this process keeps its copy
             for stream in list(_IN_USE):
                 if Path(stream.name).resolve().is_relative_to(folder.resolve()):
                     held.append(Path(stream.name))
                     stream.close()
                     _IN_USE.remove(stream)
-            state = read_state(folder)
             for key in ('active', 'pending'):
                 record = state.get(key)
                 try:
@@ -430,9 +454,9 @@ def downloaded_record():
 def activate():
     """Use a staged copy now (the viewer's Update and Download, on the yt-dlp page of either player or Browser
     setup): this process's next address runs it, and every other player's next one too (mark_chosen); an address
-    playing keeps the copy it started with. The path selected, or None."""
-    selected_extractor.cache_clear()
-    path = selected_extractor()
+    playing keeps the copy it started with. The path selected, or None. Raises OSError (Busy too) when the update
+    folder or its state cannot be read or used: nothing is written, and this process keeps the copy it has."""
+    path = _take(cache_root())
     mark = mark_chosen('yt-dlp') if path else None
     if mark is not None:
         _SELECTED['chosen'] = mark          # this process has it already
@@ -582,14 +606,29 @@ def verified_checksums(sums, signature, now=None, keys=None):
     return found
 
 
-def signed_digest(tag, name='yt-dlp.exe', now=None):
-    """``name``'s SHA-256 in release ``tag``'s signed SHA2-256SUMS (verified_checksums)."""
-    sums = fetch(f'{RELEASES}/{tag}/{SUMS}', SUMS_LIMIT)
-    signature = fetch(f'{RELEASES}/{tag}/{SUMS_SIGNATURE}', SIGNATURE_LIMIT)
+def signed_digest(tag, name='yt-dlp.exe', now=None, get=None):
+    """``name``'s SHA-256 in release ``tag``'s signed SHA2-256SUMS (verified_checksums); ``get``: how each file is
+    fetched (fetch; the weekly check's _while_on)."""
+    get = fetch if get is None else get
+    sums = get(f'{RELEASES}/{tag}/{SUMS}', SUMS_LIMIT)
+    signature = get(f'{RELEASES}/{tag}/{SUMS_SIGNATURE}', SIGNATURE_LIMIT)
     digest = verified_checksums(sums, signature, now).get(name)
     if digest is None:
         raise ValueError(f"yt-dlp's signed checksums do not list {name}")
     return digest
+
+
+class Withdrawn(Exception):
+    """A weekly check stopped because Use updates was turned off while it ran (_while_on)."""
+
+
+def _while_on(url, limit):
+    """fetch for the weekly check, each request only while Use updates is on (enabled), read as it is made: turned
+    off meanwhile, the check stops there and asks nothing more (Withdrawn). The viewer's own Check for updates,
+    Update and Download are theirs whatever the switch says."""
+    if not enabled():
+        raise Withdrawn('updates were turned off')
+    return fetch(url, limit)
 
 
 def latest_release():
@@ -735,7 +774,7 @@ def _check_for_update(folder, now, force):
     if not force and not (folder / 'state.json').is_file():
         return None     # never asked for: nothing to update, nothing is created
     with locked(folder):
-        state = read_state(folder)
+        state = read_recorded(folder)
         if not force and (not due(state, now) or installed_version(folder, state) is None):
             return None
         # Claim the check before network work, so other instances skip it and an
@@ -745,17 +784,18 @@ def _check_for_update(folder, now, force):
         save_state(folder, state)
         current = installed_version(folder, state) or (0, 0, 0)
     candidate = None
+    get = fetch if force else _while_on
     try:
         try:
-            tag, url, digest, size = read_release(fetch(API, 2 * 1024 * 1024))
+            tag, url, digest, size = read_release(get(API, 2 * 1024 * 1024))
             if version(tag) <= current:
                 result = dict(status=UP_TO_DATE)
             else:
                 # The release's digest must be the one yt-dlp signed, before anything is downloaded.
-                signed = signed_digest(tag, now=now)
+                signed = signed_digest(tag, now=now, get=get)
                 if signed != digest:
                     raise ValueError("The release's checksum differs from yt-dlp's signed checksums")
-                data = fetch(url, LIMIT)
+                data = get(url, LIMIT)
                 if len(data) != size or hashlib.sha256(data).hexdigest() != signed:
                     raise ValueError("Download checksum does not match yt-dlp's signed checksums")
                 target = folder / tag
@@ -774,7 +814,7 @@ def _check_for_update(folder, now, force):
             # Playback always keeps its existing extractor if offline or any check fails.
             result = dict(status=f'Update deferred: {describe(error)}')
         with locked(folder, wait=10):
-            state = read_state(folder)
+            state = read_recorded(folder)       # not readable: nothing staged, written or pruned over it
             if not force and installed_version(folder, state) is None:
                 # The user removed the copy while this weekly check ran: nothing is staged or saved.
                 state.pop('checking_since', None)

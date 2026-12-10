@@ -1478,8 +1478,10 @@ def test_a_video_runs_the_copy_chosen_as_it_opens_and_its_error_is_that_copys_wi
     monkeypatch.setattr(window.backend, 'failure_log',
                         lambda: '[ytdl_hook] youtube-dl failed: not found or not enough permissions')
     window.backend.event.emit({'event': 'end-file', 'reason': 'error', 'file_error': 'loading failed'})
-    assert bridge.state()['error'] == ('yt-dlp is not installed: your own copy is not there, so this video cannot '
-                                       'play here. Download it or choose another copy in Browser setup.')
+    said = ('yt-dlp is not installed: your own copy is not there, so this video cannot play here. Download it or '
+            'choose another copy in Browser setup.')
+    assert bridge.state()['error'] == said
+    assert window.backend.failure_reason() == said          # an entry of a page's playlist: its row's words
 
 
 @pytest.mark.parametrize('stop', ['checkpoint', 'release', 'replacement', 'close'])

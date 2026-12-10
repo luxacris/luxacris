@@ -653,6 +653,98 @@ def test_a_page_playlist_entry_runs_the_copy_chosen_since_the_page_opened(tmp_pa
         window.close()
 
 
+DENO_COPY = Copy('deno', r'C:\u\Updates\deno\2.9.7\deno.exe', 'downloaded', '2.9.7')
+
+
+def test_each_attempt_gets_its_copys_path_and_options_in_one_step(tmp_path, monkeypatch, installed):
+    """One preparation per attempt: another copy chosen while a page's playlist plays (Your own copy, which may be
+    older than the one the player downloaded and refuse the option that names a Deno found since mpv started): the
+    next entry the player asks for gets its path and its options together, before the entry (mpv's hook path, mpv's
+    own options and the script's state, none naming that Deno); the entry's record is the copy prepared for it, not
+    one chosen since; a Quality reopen of the entry playing gets the copy chosen then, with its options."""
+    from test_local_addresses import ENTRIES, PAGE, expanded
+    own = tmp_path / 'mine' / 'yt-dlp.exe'
+    own.parent.mkdir()
+    own.write_bytes(b'mine')
+    downloaded = DOWNLOADED.format('2026.08.19')
+    monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: DENO_COPY)
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        f = feature(window)
+        window.backend.deno_path = ''               # mpv started with no Deno: the downloaded one is named
+        window.open_stream(PAGE)
+        expanded(window)
+        assert 'js-runtimes' in sent_state(fake)['raw']
+
+        def prepared(calls, before):
+            """The hook path, mpv's own raw options and the script's state sent last before ``before``."""
+            end = calls.index(before)
+            hook = [a[3] for a in calls[:end] if a[:3] == ('change-list', 'script-opts', 'append')]
+            raw = [a[2] for a in calls[:end] if a[:2] == ('set_property', 'ytdl-raw-options')]
+            state = [a[2] for a in calls[:end] if a[:2] == ('set_property', 'user-data/luxacris/ytdlp')]
+            return hook[-1:], raw[-1:], state[-1:]
+        ytdlp.choose('own', str(own))               # in Browser setup
+        fake.clear()
+        window.play_neighbor(1)
+        hook, raw, state = prepared(fake.calls, ('playlist-play-index', 1))
+        assert hook == [f'ytdl_hook-ytdl_path={own}'] and raw and state
+        assert 'js-runtimes' not in raw[0] and 'js-runtimes' not in state[0]['raw'] and state[0]['raw'] == raw[0]
+        window._event({'event': 'end-file', 'reason': 'stop', 'playlist_entry_id': ENTRIES[0]['id']})
+        ytdlp.choose('auto', '')                    # chosen again as the entry opens: its record is what it got
+        window._event({'event': 'client-message', 'args': ['luxacris-opening', ENTRIES[1]['filename']]})
+        assert window.backend.opened_copy == Copy('own', str(own), 'own') and window.backend.runtime_names is False
+        expanded(window, 1)
+        fake.clear()
+        f.set_quality('720')                        # a Quality reopen: the copy chosen now, with its options
+        hook, raw, state = prepared(fake.calls, ('playlist-play-index', 'current'))
+        assert hook == [f'ytdl_hook-ytdl_path={downloaded}'] and 'js-runtimes' in raw[0] and state[0]['raw'] == raw[0]
+    finally:
+        window.close()
+
+
+def test_a_failure_says_what_comes_next_by_the_rule_its_open_ran_with(tmp_path, monkeypatch, installed):
+    """A page that wanted a JavaScript runtime and failed says what comes next by the naming rule its open ran with
+    (a Deno found since mpv started named to the copy the player downloaded: try again), also after another copy is
+    chosen before the failure comes (which would wait for the player's next start)."""
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: DENO_COPY)
+        window.backend.deno_path = ''
+        opened(window, fake)
+        window.backend.opened_deno = ''         # the Deno came while it opened
+        feature(window).used = (*feature(window).used[:3], '', feature(window).used[4])
+        ytdlp.choose('beside', '')
+        (ytdlp.RUNTIME).mkdir(exist_ok=True)
+        (ytdlp.RUNTIME / 'yt-dlp.exe').write_bytes(b'beside')
+        window.backend.last_log += ('\n[ytdl_hook] WARNING: [youtube] No supported JavaScript runtime could be found'
+                                    '\n[ytdl_hook] ERROR: [youtube] abc: Requested format is not available')
+        # an entry of a page's playlist: its row's words
+        assert feature(window).entry_failure_words() == ('yt-dlp needs a JavaScript runtime for this page: Deno is '
+                                                         'there now; try again.')
+        window._event({'event': 'end-file', 'reason': 'error', 'file_error': 'loading failed'})
+        assert window.error_banner.label.text() == ('Error: Could not open the address: yt-dlp needs a JavaScript '
+                                                    'runtime for this page: Deno is there now; try again.')
+    finally:
+        window.close()
+
+
+def test_an_attempts_deno_is_read_once(tmp_path, monkeypatch, installed):
+    """The Deno found as an attempt is prepared is read once: the options name it, and the record keeps it, even
+    when another is found a moment later."""
+    found = iter([DENO_COPY, Copy('deno', reason=ytdlp.DENO_NOT_FOUND)])
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        f = feature(window)
+        window.backend.deno_path = ''
+        monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: next(found))
+        copy, deno = f._prepare()
+        assert deno == DENO_COPY and 'js-runtimes' in sent_state(fake)['raw']
+        f._opening(PAGE, '')
+        assert window.backend.opened_deno == DENO_COPY.path
+    finally:
+        window.close()
+
+
 def test_a_local_file_gets_no_ytdl_options_of_its_own(tmp_path, monkeypatch, media):
     window, fake = make_window(tmp_path, monkeypatch)
     try:
@@ -1355,6 +1447,30 @@ def test_without_a_runtime_download_deno_asks_first_and_a_runtime_on_path_is_lef
         assert rows(menu)['Deno'].accessibleName() == 'Deno Deno · on PATH'
         assert 'Download Deno…' not in rows(menu) and 'Update Deno' not in rows(menu)
         assert f.deno_downloadable() is None
+    finally:
+        window.close()
+
+
+def test_a_deno_that_cannot_be_taken_into_use_says_the_update_folder_could_not_be_used(tmp_path, monkeypatch,
+                                                                                         installed):
+    """Downloaded, but its state cannot be read to take it into use (another program holds it): the page says the
+    update folder could not be used, and the Deno in use stays."""
+    from luxacris import deno_runtime
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        shown = []
+        monkeypatch.setattr(window, 'show_text', lambda text, ms=2000: shown.append(text))
+        monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: Copy('deno', reason=ytdlp.DENO_NOT_FOUND))
+        monkeypatch.setattr(deno_runtime, 'download', lambda: {'status': 'Deno 2.9.7 is installed',
+                                                               'deno': {'version': '2.9.7'}})
+
+        def held():
+            raise PermissionError(13, 'Access is denied', 'state.json')
+        monkeypatch.setattr(deno_runtime, 'activate', held)
+        monkeypatch.setattr(local_ytdlp.AddressesFeature, 'ask_deno', lambda self: True)
+        feature(window).download_deno()
+        assert shown == ['Deno not installed: the update folder could not be used (Access is denied)']
+        assert feature(window).deno_text == 'Failed'
     finally:
         window.close()
 

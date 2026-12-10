@@ -362,35 +362,59 @@ def test_download_activates_a_copy_another_process_downloaded(guide, monkeypatch
 
 
 def test_download_keeps_automatic_and_a_copy_picked_while_it_runs_wins(guide, tmp_path, monkeypatch, installed):
-    """Download yt-dlp makes the downloaded copy the choice only where the choice it was confirmed with would not run
-    it (On PATH here), and only while that choice stands: Automatic stays Automatic (it finds the downloaded copy
-    itself), and a copy picked while the download ran, here or in the other player, stays picked."""
+    """Download yt-dlp makes the downloaded copy the choice only where the choice shown as its question opened would
+    not run it (On PATH here), and only while that choice stands: Automatic stays Automatic (it finds the downloaded
+    copy itself), and a copy picked while the question was open or the download ran, here or in the other player,
+    stays picked."""
     own = tmp_path / 'mine' / 'yt-dlp.exe'
     own.parent.mkdir()
     own.write_bytes(b'mine')
-    picked = []
+    picked, asked = [], []
 
     def check(folder, now=None, force=False):
         if picked:
             ytdlp.choose(*picked.pop())         # the viewer's pick while the download runs
         return {'status': component_updates.UP_TO_DATE}
 
+    def ask(self):
+        if asked:
+            ytdlp.choose(*asked.pop())          # a pick in the other window while the question is open
+        return True
+
     def activate():
         installed['copy'] = Copy('downloaded', DOWNLOADED.format('2026.09.29'), 'downloaded', '2026.09.29')
         return installed['copy'].path
     monkeypatch.setattr(component_updates, 'check_for_update', check)
     monkeypatch.setattr(component_updates, 'activate', activate)
-    monkeypatch.setattr(extension_setup.SetupPage, 'ask_download', lambda self: True)
+    monkeypatch.setattr(extension_setup.SetupPage, 'ask_download', ask)
     window = guide()
-    for confirmed, pick, after in ((('auto', ''), None, ('auto', '')),
-                                   (('path', ''), None, ('downloaded', '')),
-                                   (('path', ''), ('own', str(own)), ('own', str(own)))):
+    for confirmed, pick, at, after in ((('auto', ''), None, None, ('auto', '')),
+                                       (('path', ''), None, None, ('downloaded', '')),
+                                       (('path', ''), ('own', str(own)), picked, ('own', str(own))),
+                                       (('path', ''), ('own', str(own)), asked, ('own', str(own)))):
         installed['copy'] = None
         ytdlp.choose(*confirmed)
-        picked[:] = [pick] if pick else []
+        picked[:], asked[:] = [], []
+        if pick:
+            at.append(pick)
         window.ytdlp._refresh()
         card(window)['Download yt-dlp…'].click()
         assert ytdlp.choice() == after, (confirmed, pick)
+
+
+def test_browser_setup_shown_again_shows_the_copy_chosen_since(guide, tmp_path, monkeypatch, copies):
+    """The player keeps its Browser setup: shown again after the local player chose another copy, its card shows
+    that one chosen, as Download and Update then run with it."""
+    from PySide6.QtGui import QShowEvent
+    on_path = tmp_path / 'bin' / 'yt-dlp.exe'
+    on_path.parent.mkdir()
+    on_path.write_bytes(b'path')
+    monkeypatch.setattr(ytdlp, 'on_path', lambda name='yt-dlp.exe', path=None: on_path if name == 'yt-dlp.exe' else None)
+    window = guide()
+    assert card(window)['Automatic'].isChecked()
+    ytdlp.choose('path', '')                    # in the local player, Browser setup closed
+    window.showEvent(QShowEvent())
+    assert card(window)['On PATH'].isChecked() and not card(window)['Automatic'].isChecked()
 
 
 def test_a_copy_chosen_in_browser_setup_is_the_one_both_players_run(guide, tmp_path, monkeypatch, copies):
@@ -510,6 +534,18 @@ def test_the_browser_players_options_name_a_new_deno_only_to_the_chosen_download
     assert said() == 'yt-dlp needs a JavaScript runtime for this video: Deno is there now; restart the player.'
     ytdlp.choose('auto', '')                            # chosen since: the failed video's words stay its own
     assert said().endswith('restart the player.')
+
+
+def test_the_youtube_players_video_reads_its_deno_once(monkeypatch, installed):
+    """The Deno found as a YouTube video is prepared is read once: its options name it and its record keeps it, even
+    when another is found a moment later."""
+    from luxacris.app import PlayerWindow
+    found = iter([DOWNLOADED_DENO, Copy('deno', reason=ytdlp.DENO_NOT_FOUND)])
+    monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: next(found))
+    window = SimpleNamespace(backend=SimpleNamespace(deno_path='', opened_deno=None), signin_file=None,
+                             _send_ytdlp_path=lambda copy: None, _send_entry_options=lambda raw: None)
+    assert f'deno:{DOWNLOADED_DENO.path}' in PlayerWindow._ytdl_ready(window)
+    assert window.backend.opened_deno == DOWNLOADED_DENO.path
 
 
 def test_the_footer_opens_no_site_and_close_is_its_one_action(guide):

@@ -526,6 +526,12 @@ class ExtensionSetup(QDialog):
         self._said_timer.timeout.connect(self.ytdlp_said.hide)
         outer.addWidget(card)
 
+    def showEvent(self, event):
+        """Shown (again: the player keeps its guide): the yt-dlp card from the setting in force, which the other player
+        may have changed since."""
+        super().showEvent(event)
+        self.ytdlp._refresh()
+
     def _ytdlp_not_saved(self, text):
         self.ytdlp_warning.setText(text)
         self.ytdlp_warning.show()

@@ -230,14 +230,15 @@ def names_runtime(copy, user_config=False, extra=()):
             and not any(name in RUNTIME_EXTRAS for name, _ in extra))
 
 
-def runtime_options(started=None):
+def runtime_options(started=None, found=None):
     """yt-dlp options for its JavaScript runtime. While LUXACRIS_DENO names no file: NO_RUNTIME, so yt-dlp
     does not find another Deno itself (on PATH) in its place. ``started``: the Deno mpv started with
     (MpvBackend.deno_path, '' for none; None when not known, or when names_runtime says no Deno may be named).
     A copy the player names (NAMED) found now that mpv did not start with (downloaded since, or updated with
     Update Deno) is named to yt-dlp, ``js-runtimes deno:<path>``, so the next page uses it without mpv's next
-    start. Otherwise none: yt-dlp finds the one on mpv's PATH."""
-    copy = deno()
+    start. Otherwise none: yt-dlp finds the one on mpv's PATH. ``found``: the Deno an attempt found (deno()), read
+    once with what it runs with; None: found now."""
+    copy = deno() if found is None else found
     if override_missing(copy):
         return dict(NO_RUNTIME)
     if started is not None and copy.path and copy.path != started and copy.origin in NAMED:
@@ -274,7 +275,7 @@ def on_path(name='yt-dlp.exe', path=None):
 def _found(source, path, origin):
     if ';' in str(path):
         # mpv's hook splits its path at ';' (a list of names to try).
-        return Copy(source, reason='its path has a ; which mpv cannot pass on')
+        return Copy(source, reason='its path has a ; which the video renderer cannot pass on')
     return Copy(source, str(path), origin)
 
 
@@ -293,8 +294,8 @@ def resolve(source, own='', downloaded=True):
         if not own:
             return Copy('own', reason='no file chosen', reason_kind='your own copy has no file chosen')
         if ';' in own:
-            return Copy('own', reason='its path has a ; which mpv cannot pass on',
-                        reason_kind="your own copy's path has a ; which mpv cannot pass on")
+            return Copy('own', reason='its path has a ; which the video renderer cannot pass on',
+                        reason_kind="your own copy's path has a ; which the video renderer cannot pass on")
         if not Path(own).is_absolute():
             # A relative path would depend on the folder mpv starts in (and mpv's config folders).
             return Copy('own', reason=f'{own} is not a full path', reason_kind='your own copy is not a full path')
@@ -568,17 +569,17 @@ def browser_label(source):
     return f'the chosen {name} profile' if profile else name
 
 
-def raw_options(user_config=False, extra=(), browser='', started=None, copy=None):
+def raw_options(user_config=False, extra=(), browser='', started=None, copy=None, found=None):
     """mpv's ytdl-raw-options for a page: BASE_OPTIONS, CLEAN_OPTIONS unless ``user_config``,
     runtime_options (NO_RUNTIME while LUXACRIS_DENO names no file; a Deno mpv did not start with, ``started``,
-    when names_runtime allows it for ``copy``, the page's yt-dlp),
+    when names_runtime allows it for ``copy``, the page's yt-dlp; ``found``: the Deno the attempt found),
     ``--cookies-from-browser <browser>`` when ``browser`` (cookie_source's), then ``extra`` [(option, value)]
     (check_extra's), which replace an own option of the same name. Values keep their commas
     (mpv's %bytes% quoting)."""
     pairs = dict(BASE_OPTIONS)
     if not user_config:
         pairs.update(CLEAN_OPTIONS)
-    pairs.update(runtime_options(started if names_runtime(copy, user_config, extra) else None))
+    pairs.update(runtime_options(started if names_runtime(copy, user_config, extra) else None, found))
     if browser:
         pairs['cookies-from-browser'] = browser
     for name, value in extra:

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
+from contextlib import contextmanager
 from datetime import datetime
 import hashlib
 import io
@@ -202,6 +203,20 @@ def release_handles():
     yield
     while updates._IN_USE:
         updates._IN_USE.pop().close()
+
+
+@contextmanager
+def held(path):
+    """Another program holding ``path`` (a Windows byte-range lock): every read of it fails until it lets go."""
+    import msvcrt
+    size = path.stat().st_size
+    with open(path, 'r+b') as stream:
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, size)
+        try:
+            yield
+        finally:
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, size)
 
 
 def stage(folder, tag, data=b'extractor'):
@@ -906,6 +921,134 @@ def test_an_update_the_viewer_asks_for_elsewhere_reaches_this_players_next_addre
         updates.selected_extractor.cache_clear()
 
 
+def test_a_state_another_program_holds_is_no_reading(tmp_path, monkeypatch, release_handles):
+    """A state file that cannot be read now (another program holds it) is no reading, never an empty state: a player
+    looking for the copy Browser setup downloaded meanwhile selects nothing, prunes nothing (the new copy stays on
+    disk) and writes nothing, and its next look reads again and finds it; the viewer's Update or Download there
+    raises (the page says the update folder could not be used) and writes nothing. No state file is nothing
+    recorded."""
+    monkeypatch.setattr(updates.sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(updates, 'cache_root', lambda: tmp_path)
+    updates.selected_extractor.cache_clear()
+    try:
+        assert updates.read_recorded(tmp_path) == {}
+        updates.save_state(tmp_path, {'status': 'Not checked yet'})
+        assert updates.selected_extractor() is None             # this player: no copy yet
+        ours = dict(updates._SELECTED)
+        updates._SELECTED.clear()               # Browser setup's process: Download, then it closes
+        updates.save_state(tmp_path, {'pending': stage(tmp_path, '2026.09.29', b'new')})
+        new = Path(updates.activate())
+        for stream in [s for s in updates._IN_USE if Path(s.name) == new]:
+            updates._IN_USE.remove(stream)
+            stream.close()
+        updates._SELECTED.clear()
+        updates._SELECTED.update(ours)          # back in this player
+        before = (tmp_path / 'state.json').read_bytes()
+        with held(tmp_path / 'state.json'):
+            with pytest.raises(PermissionError):
+                updates.read_recorded(tmp_path)
+            assert updates.read_state(tmp_path) == {}           # what is only shown: nothing
+            assert updates.selected_extractor() is None
+            assert updates.selected_why().startswith('the update folder could not be used (')
+            assert new.is_file()                                # nothing pruned
+            with pytest.raises(OSError):
+                updates.activate()
+            assert updates.mark_chosen('yt-dlp') is None        # no mark written over it
+            with pytest.raises(OSError):
+                updates.remove(tmp_path)                        # Remove downloaded yt-dlp: nothing deleted
+            assert new.is_file()
+        assert (tmp_path / 'state.json').read_bytes() == before     # nothing written
+        assert Path(updates.selected_extractor()) == new        # read again
+    finally:
+        updates.selected_extractor.cache_clear()
+
+
+def test_the_weekly_check_asks_the_switch_before_each_request(tmp_path, monkeypatch, release_handles):
+    """Use updates turned off while a weekly check runs, after any of its requests (the release, its checksums, their
+    signature): it asks nothing more, and its status says why. The viewer's own Update asks whatever the switch
+    says."""
+    payload, on, calls, asked = b'verified extractor', [True], [], ['latest', 'SHA2-256SUMS', 'SHA2-256SUMS.sig',
+                                                                     'yt-dlp.exe']
+    serve = signed(lambda url, limit: json.dumps(release(payload)).encode() if url == updates.API else payload,
+                   payload)
+
+    def fetch(url, limit):
+        calls.append(url.rsplit('/', 1)[-1])
+        if len(calls) == off_after:
+            on.append(False)                    # turned off as this answer comes
+        return serve(url, limit)
+    monkeypatch.setattr(updates, 'fetch', fetch)
+    monkeypatch.setattr(updates, 'enabled', lambda: on[-1])
+    monkeypatch.setattr(updates.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=0,
+                                                                                     stdout='2026.09.29\n'))
+    for off_after in (1, 2, 3):
+        on[:], calls[:] = [True], []
+        updates.save_state(tmp_path, {'active': stage(tmp_path, '2026.09.01', b'old'), 'last_check': 0})
+        result = updates.check_for_update(tmp_path, now=updates.WEEK * 2)
+        assert calls == asked[:off_after] and result['status'] == 'Update deferred: updates were turned off'
+        assert 'pending' not in updates.read_state(tmp_path)
+    calls.clear()
+    off_after = 1
+    updates.check_for_update(tmp_path, now=updates.WEEK * 3, force=True)       # the viewer's Update
+    assert calls == asked
+    assert updates.read_state(tmp_path)['pending']['version'] == '2026.09.29'
+
+
+def failing_read(monkeypatch, at):
+    """read_recorded failing at its ``at``-th read (another program holding the state for that moment), the file
+    writable all along."""
+    read, reads = updates.read_recorded, []
+
+    def recorded(folder):
+        reads.append(folder)
+        if len(reads) == at:
+            raise PermissionError(13, 'Access is denied', str(folder / 'state.json'))
+        return read(folder)
+    monkeypatch.setattr(updates, 'read_recorded', recorded)
+
+
+def test_a_mark_that_cannot_read_the_state_writes_nothing(tmp_path, monkeypatch, release_handles):
+    """The viewer's Update marked for the other players: a state that cannot be read at that moment gets no mark
+    written over it (its records stay)."""
+    monkeypatch.setattr(updates, 'cache_root', lambda: tmp_path)
+    updates.save_state(tmp_path, {'active': stage(tmp_path, '2026.09.29', b'new')})
+    before = (tmp_path / 'state.json').read_bytes()
+    failing_read(monkeypatch, 1)
+    assert updates.mark_chosen('yt-dlp') is None
+    assert (tmp_path / 'state.json').read_bytes() == before
+    assert updates.mark_chosen('yt-dlp') == 1
+
+
+@pytest.mark.parametrize('fails', ['as it starts', 'as it saves'])
+def test_a_check_that_cannot_read_the_state_writes_nothing(tmp_path, monkeypatch, release_handles, fails):
+    """A weekly check whose read of the state fails (another program holds it), as it claims the check or as it
+    saves what it found, writes nothing and keeps the copy on disk: no reading is no state."""
+    payload = b'verified extractor'
+    monkeypatch.setattr(updates, 'fetch', signed(
+        lambda url, limit: json.dumps(release(payload)).encode() if url == updates.API else payload, payload))
+    monkeypatch.setattr(updates.subprocess, 'run', lambda *a, **kw: SimpleNamespace(returncode=0,
+                                                                                     stdout='2026.09.29\n'))
+    monkeypatch.setattr(updates, 'enabled', lambda: True)
+    old = stage(tmp_path, '2026.09.01', b'old')
+    updates.save_state(tmp_path, {'active': old, 'last_check': 0})
+    read, reads = updates.read_recorded, []
+
+    def recorded(folder):
+        reads.append(folder)
+        if len(reads) == (1 if fails == 'as it starts' else 2):
+            raise PermissionError(13, 'Access is denied', str(folder / 'state.json'))
+        return read(folder)
+    monkeypatch.setattr(updates, 'read_recorded', recorded)
+    before = (tmp_path / 'state.json').read_bytes() if fails == 'as it starts' else None
+    with pytest.raises(OSError):
+        updates.check_for_update(tmp_path, now=updates.WEEK * 2)
+    assert (tmp_path / '2026.09.01' / 'yt-dlp.exe').is_file()
+    state = updates.read_state(tmp_path)
+    assert state.get('active') == old and 'pending' not in state
+    if before is not None:
+        assert (tmp_path / 'state.json').read_bytes() == before
+
+
 def test_a_check_that_did_not_finish_is_one_line_without_a_path():
     denied = PermissionError(13, 'Access is denied', r'C:\Users\someone\AppData\Local\state.tmp')
     assert updates.unfinished('yt-dlp update', denied) == 'yt-dlp update: the check did not finish (Access is denied)'
@@ -1017,6 +1160,24 @@ def test_the_starts_check_reads_the_switch_again_after_its_delay(monkeypatch):
     updates.start_optional_update()
     started[0]()
     assert order == []
+
+
+def test_use_updates_turned_off_during_the_yt_dlp_step_starts_no_deno_update(monkeypatch):
+    """Off while the start's yt-dlp check runs: the Deno update after it never starts."""
+    from luxacris import deno_runtime
+    started, order, on = [], [], [True]
+    monkeypatch.setattr(updates, 'threading', SimpleNamespace(
+        Thread=lambda target, **kw: SimpleNamespace(start=lambda: started.append(target))))
+    monkeypatch.setattr(updates.sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(updates, 'enabled', lambda: on[-1])
+    monkeypatch.setattr(updates, 'selected_extractor', lambda: 'yt-dlp.exe')
+    monkeypatch.setattr(deno_runtime, 'update_due', lambda: True)
+    monkeypatch.setattr(updates, 'check_for_update', lambda folder: order.append('check') or on.append(False))
+    monkeypatch.setattr(deno_runtime, 'download', lambda update=False: order.append('deno') or {})
+    monkeypatch.setattr(updates.time, 'sleep', lambda s: None)
+    updates.start_optional_update()
+    started[0]()
+    assert order == ['check']
 
 
 def on_a_thread(call):

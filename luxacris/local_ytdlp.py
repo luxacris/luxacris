@@ -402,7 +402,10 @@ class YtdlpPage:
     def _download_deno():
         result = deno_runtime.download()
         if 'deno' in result or result.get('status') == deno_runtime.UP_TO_DATE:
-            deno_runtime.activate()
+            try:
+                deno_runtime.activate()
+            except OSError as error:      # the update folder's state not readable now: the Deno in use stays
+                return {'status': f"Deno not installed: {updates.reason(error, 'Deno')}"}
         return result
 
     def ask_remove_deno(self, version):
@@ -576,9 +579,9 @@ class YtdlpPage:
             if why:
                 self._say(f'yt-dlp not downloaded: {why}', 4000)
             return
+        confirmed = ytdlp.choice()      # what the viewer sees as the question opens (a pick meanwhile wins)
         if not self.ask_download():
             return
-        confirmed = ytdlp.choice()      # what the viewer confirmed it with
         self.busy, self.update_text = 'update', ''
         self._refresh()
         run_async(self._update, lambda result: self._downloaded(result, confirmed))
@@ -689,7 +692,8 @@ class AddressesFeature(Feature, YtdlpPage):
         self.container = ''         # Firefox's container ('': all; 'none': the cookies outside every one)
         self.refused = ''           # the last Extra arguments or Sites typed and refused (the page says why)
         self.sent_path = None       # the path mpv's hook was last given
-        self.used = None            # (address, Copy, browser, the Deno found then) of the address opening
+        self.prepared = None        # (Copy, the Deno found) the next open runs with (_prepare)
+        self.used = None            # (address, Copy, browser, the Deno found, whether it is named) of the address opening
         self.reopened = None        # (entry id, start) of the entry a Quality change opens again, until it loads
 
     # -- the page's host (YtdlpPage)
@@ -703,7 +707,7 @@ class AddressesFeature(Feature, YtdlpPage):
         return self.window.settings_check
 
     def copy_changed(self):
-        self._send_path()
+        self._send_options()
 
     def runtime_changed(self):
         self._send_options()
@@ -752,14 +756,16 @@ class AddressesFeature(Feature, YtdlpPage):
     def format(self):
         return ytdlp.format_for(self.quality)
 
-    def raw(self, browser=''):
-        # a Deno found that mpv did not start with is named to yt-dlp (ytdlp.runtime_options, names_runtime)
+    def raw(self, browser='', copy=None, found=None):
+        """mpv's ytdl-raw-options for ``copy`` (the copy in use) with Browser sign-in's ``browser``: a Deno ``found``
+        (the one found now) that mpv did not start with is named to yt-dlp (ytdlp.runtime_options, names_runtime)."""
         return ytdlp.raw_options(self.user_config, self.extra, browser, getattr(self.backend, 'deno_path', None),
-                                 self.copy())
+                                 self.copy() if copy is None else copy, found)
 
-    def names_runtime(self):
-        """True when pages name a Deno found since mpv started (ytdlp.names_runtime)."""
-        return ytdlp.names_runtime(self.copy(), self.user_config, self.extra)
+    def names_runtime(self, copy=None):
+        """True when pages run by ``copy`` (the copy in use) name a Deno found since mpv started
+        (ytdlp.names_runtime)."""
+        return ytdlp.names_runtime(self.copy() if copy is None else copy, self.user_config, self.extra)
 
     def cookie_source(self):
         """Browser sign-in's browser, with its chosen profile and Firefox's container (ytdlp.cookie_source). A
@@ -786,34 +792,37 @@ class AddressesFeature(Feature, YtdlpPage):
         return self.cookie_source() if (self.signin and self.browser and ytdlp.site_of(url, self.sites)) else ''
 
     def _send_options(self):
-        """mpv's own ytdl-format and ytdl-raw-options, the script's state and DASH's height
-        (stream_quality.lua), after a change: every page, and every entry mpv opens from a playlist (a DASH
-        stream among them), runs with them."""
+        """After a change (a choice of these pages, the copy, Deno): what every page, and every entry mpv opens from
+        a playlist, runs with (_prepare), and DASH's height (stream_quality.lua)."""
         from . import local_addresses
-        self._send_globals()
-        self._send_state()
+        self._prepare()
         streams = local_addresses.streams_of(self.window)
         if streams is not None:
             streams._send_state()
 
-    def _send_globals(self):
-        """mpv's own ytdl-format and ytdl-raw-options as the choices are now. Also at every end-file, and
-        at idle while no address is open: a file (or playlist entry) with options of its own gets mpv's
-        previous ones put back when it ends, which would undo a change made while it played."""
+    def _prepare(self):
+        """What the next open runs with, resolved once and given to mpv in one step before it: the copy in use (its
+        path to mpv's hook), the Deno found, mpv's own ytdl-format and ytdl-raw-options for them, and the script's
+        state, which gives each address and entry those as its own (Browser sign-in's form only for a listed site's
+        host). Never the path without the options, or the options without the path. Before each address the player
+        opens (load_options), each entry of a page's playlist it asks for (entry_opening), after a change (a Quality
+        reopen among them: _send_options), and at each end-file and at idle while no address is open: a file (or
+        playlist entry) with options of its own gets mpv's previous ones put back when it ends, which would undo a
+        change made while it played, and mpv opens the next entry of a playlist itself. The attempt's record
+        (_opening) is the same values. Returns them, (Copy, the Deno found)."""
+        copy, found = self.prepared = (self.copy(), ytdlp.deno())
         if self.backend.connected:
+            if copy.hook_path != self.sent_path:
+                self.sent_path = copy.hook_path
+                self.backend.command('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={copy.hook_path}')
+            on = self.signin and self.browser and self.sites
+            raw = self.raw(copy=copy, found=found)
             self.backend.set('ytdl-format', self.format())
-            self.backend.set('ytdl-raw-options', self.raw())
-
-    def state(self):
-        """What mpv_scripts/ytdlp_addresses.lua gives each address it opens as the file's own options
-        (user-data/luxacris/ytdlp): Browser sign-in's form only for a listed site's host."""
-        on = self.signin and self.browser and self.sites
-        return {'format': self.format(), 'raw': self.raw(), 'signed': self.raw(self.cookie_source()) if on else '',
-                'sites': list(self.sites) if on else []}
-
-    def _send_state(self):
-        if self.backend.connected:
-            self.backend.set('user-data/luxacris/ytdlp', self.state())
+            self.backend.set('ytdl-raw-options', raw)
+            self.backend.set('user-data/luxacris/ytdlp', {
+                'format': self.format(), 'raw': raw, 'signed': self.raw(self.cookie_source(), copy, found) if on else '',
+                'sites': list(self.sites) if on else []})
+        return self.prepared
 
     def _send_resume(self, entry, start):
         """The playlist entry the script opens at ``start`` seconds once, a Quality change while it plays or
@@ -826,17 +835,6 @@ class AddressesFeature(Feature, YtdlpPage):
         path = self.copy().hook_path
         self.sent_path = path
         return path
-
-    def _send_path(self):
-        """Give mpv's hook the copy in use now (a changed choice, here or in the other player, an update or
-        install): the next page runs it, one opening keeps its own. Before each address the player opens
-        (load_options), each entry of a page's playlist it opens (entry_opening) and at each end-file (mpv's own
-        advance)."""
-        path = self.copy().hook_path
-        if path == self.sent_path or not self.backend.connected:
-            return
-        self.sent_path = path
-        self.backend.command('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={path}')
 
     # -- rows
     def copy_value(self, short=False):
@@ -1077,7 +1075,7 @@ class AddressesFeature(Feature, YtdlpPage):
     def set_signin(self, on):
         self.signin = bool(on)
         self._save('signin', self.signin)
-        self._send_state()
+        self._prepare()
 
     def set_browser(self, name):
         if name in BROWSERS:
@@ -1087,7 +1085,7 @@ class AddressesFeature(Feature, YtdlpPage):
                 self._save('container', '')
             self.browser = name
             self._save('browser', name)
-            self._send_state()
+            self._prepare()
 
     def set_profile(self, folder):
         """Browser sign-in's profile: a folder of the browser's (ytdlp.browser_profiles), or '' for the one
@@ -1098,7 +1096,7 @@ class AddressesFeature(Feature, YtdlpPage):
                 self._save('container', '')
             self.profile = folder
             self._save('profile', folder)
-            self._send_state()
+            self._prepare()
 
     def set_container(self, value):
         """Browser sign-in's Firefox container: '' (all), 'none' (the cookies outside every container) or a
@@ -1106,7 +1104,7 @@ class AddressesFeature(Feature, YtdlpPage):
         if self.browser == 'firefox' and (value in ('', 'none') or ytdlp.plain_container(value)):
             self.container = value
             self._save('container', value)
-            self._send_state()
+            self._prepare()
 
     def edit_sites(self):
         text = self.ask_text(SIGNIN_TITLE, 'Sites that use your browser\'s sign-in, such as youtube.com, vimeo.com:',
@@ -1121,7 +1119,7 @@ class AddressesFeature(Feature, YtdlpPage):
             return
         self.refused = ''
         self._save('sites', ', '.join(self.sites))
-        self._send_state()
+        self._prepare()
 
     def edit_extra(self, menu=None):
         text = self.ask_text('Extra arguments', 'yt-dlp options for every page, such as '
@@ -1160,30 +1158,30 @@ class AddressesFeature(Feature, YtdlpPage):
         if not url:
             self.used = None
             return {}
-        copy, browser = self.copy(), self.browser_for(url)
-        self._opening(url, copy, browser)
-        if copy.hook_path != self.sent_path:
-            self._send_path()
-        self._send_state()      # before the loadfile: the script reads it at the address's on_load
+        copy, found = self._prepare()   # before the loadfile: the script reads its state at the address's on_load
+        browser = self.browser_for(url)
+        self._opening(url, browser)
         # mpv's own options are the player's; a listed site's address adds Browser sign-in as its own.
-        return {'ytdl-raw-options': self.raw(browser)} if browser else {}
+        return {'ytdl-raw-options': self.raw(browser, copy, found)} if browser else {}
 
-    def _opening(self, url, copy, browser):
-        """The page or entry now opening: its address, yt-dlp, Browser sign-in and the Deno found as it opens
-        (a failure's try again: ytdlp.failure). The backend's own message for its failure (the Playback log's
-        line before this feature's) reads the same Deno and naming rule (MpvBackend.failure_message)."""
-        deno = ytdlp.deno().path
-        self.used = (url, copy, browser, deno)
+    def _opening(self, url, browser):
+        """The page or entry now opening: its address and Browser sign-in, with the copy and the Deno its preparation
+        gave mpv (_prepare) and whether that Deno is named to it, kept for its failure (a failure's try again:
+        ytdlp.failure). The backend's own message for its failure (the Playback log's line before this feature's)
+        reads the same record (MpvBackend.failure_message)."""
+        copy, found = self.prepared or self._prepare()
+        names = self.names_runtime(copy)
+        self.used = (url, copy, browser, found.path, names)
         backend = self.backend
-        backend.opened_copy, backend.opened_deno, backend.runtime_names = copy, deno, self.names_runtime()
+        backend.opened_copy, backend.opened_deno, backend.runtime_names = copy, found.path, names
 
     def entry_opening(self):
-        """An entry of a page's playlist the player opens (Next, Previous, a row, Up next): mpv's hook gets the copy
-        chosen now first (the other player may have chosen another since the page opened)."""
-        self._send_path()
+        """An entry of a page's playlist the player opens (Next, Previous, a row, Up next): it runs what is chosen
+        now (the other player may have chosen another copy since the page opened), prepared before it (_prepare)."""
+        self._prepare()
 
     def _opening_note(self, entry=False):
-        url, copy, browser, _ = self.used
+        url, copy, browser, _, _ = self.used
         if copy.path:
             version, _ = self.version_of(copy)
             parts = [f"yt-dlp {version or '(version unknown)'} · {ytdlp.ORIGINS.get(copy.origin, copy.origin)}"]
@@ -1206,9 +1204,9 @@ class AddressesFeature(Feature, YtdlpPage):
         yt-dlp's reason as the addresses say it, read with what the entry ran (its yt-dlp, Browser sign-in, Deno)."""
         found = None
         if self.used is not None:
-            url, copy, browser, opened_deno = self.used
+            url, copy, browser, opened_deno, names = self.used
             found = ytdlp.failure(self.backend.failure_log(), copy, browser, getattr(self.backend, 'deno_path', None),
-                                  opened_deno, self.names_runtime())
+                                  opened_deno, names)
         return found[1] if found is not None else 'it could not be loaded'
 
     def file_loaded(self):
@@ -1229,21 +1227,20 @@ class AddressesFeature(Feature, YtdlpPage):
             # An entry mpv opens from the page's playlist (the player loaded none since), told by the script as it
             # opens: said, and its failure explained, as a page's; the script gave it the options by the same rule.
             url = message['args'][1]
-            self._opening(url, self.copy(), self.browser_for(url))
+            self._opening(url, self.browser_for(url))
             self.backend.note(self._opening_note(entry=True))
         elif event == 'idle' and self.used is None:
             # Only while no address is open: an idle read after a page's loadfile (a new mpv's first, from
             # before it) would put mpv's own options over the page's file-local ones while yt-dlp is still
             # to run, and Browser sign-in would be lost for it (it happens every time a page is the first thing opened).
-            self._send_globals()
+            self._prepare()
         elif event == 'end-file':
             used, self.used = self.used, None
-            self._send_globals()
-            self._send_path()
+            self._prepare()
             if used is not None and message.get('reason') == 'error':
-                url, copy, browser, opened_deno = used
+                url, copy, browser, opened_deno, names = used
                 found = ytdlp.failure(self.backend.failure_log(), copy, browser,
-                                      getattr(self.backend, 'deno_path', None), opened_deno, self.names_runtime())
+                                      getattr(self.backend, 'deno_path', None), opened_deno, names)
                 from .page_playlist import page_playlist_of
                 page = page_playlist_of(self.window)
                 # (an entry of a page's playlist that another follows: the page said why, entry_failure_words)
