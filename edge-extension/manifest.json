@@ -13,7 +13,8 @@
     "nativeMessaging",
     "storage",
     "scripting",
-    "activeTab"
+    "activeTab",
+    "alarms"
   ],
   "optional_permissions": [
     "cookies"

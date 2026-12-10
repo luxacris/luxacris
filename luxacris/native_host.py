@@ -182,7 +182,7 @@ def dispatch(raw, browser="chromium", owner=None):
 
 def relay(message, browser):
     """A checked request to the player, which an open starts where none runs."""
-    from .browser_bridge import CLOSED, REFUSED, NoResponse, request
+    from .browser_bridge import CLOSED, REFUSED, NoResponse, NotRunning, request
     from .local_pipes import PipeRefused
     try:
         answer = request(message)
@@ -193,9 +193,10 @@ def relay(message, browser):
         # A running but momentarily busy player: starting a second instance
         # would only leave an orphan window that cannot own the bridge.
         return BUSY
-    except ConnectionError:
+    except ConnectionError as exc:
         if message["action"] != "open" or "follow" in message:
-            return dict(CLOSED)
+            # Closed only where no player has the name: one that holds it and does not answer (starting) is not.
+            return dict(CLOSED) if isinstance(exc, NotRunning) else {"ok": False, "error": CLOSED["error"]}
     else:
         # An open the player took as it closed: it starts again, as for a player that is gone.
         if message["action"] != "open" or "follow" in message or answer != CLOSED:

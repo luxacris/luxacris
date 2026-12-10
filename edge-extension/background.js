@@ -72,13 +72,15 @@ const accountIssue={value:'No account cookies received',
 const unusedIssue={value:'Sign-in unavailable',tip:'The desktop player could not use your browser sign-in.'};
 // The reason only the browser can supply for the current video. Consent lives in storage.
 let browserIssue=null;
-const stillInUse={value:'Still in use',tip:'The desktop player is still using a browser sign-in. Turn the switch off again or close the desktop player.'};
+const stillInUse={value:'Still in use',tip:'The desktop player has not yet stopped using your browser sign-in. '+
+  'The extension asks it again until it does. Closing the desktop player ends it too.'};
 async function signinView(reply, wanted, tab) {
   if (LuxAcris.privateSignInOff(tab)) return {...reply, signedIn:false, signinIssue:privateSignInIssue};
   const allowed=await cookiesAllowed();
   if(reply.signedIn) browserIssue=null;
   if(reply.signedIn && (!wanted || !allowed)) reply.signinIssue=stillInUse;
-  else if(!wanted && !reply.ok && reply.signedIn===undefined) reply.signinIssue={value:'Request failed',tip:reply.error};
+  // An Off the player did not answer: it stays owed and is asked again (settle).
+  else if(!wanted && !reply.ok && !reply.closed) reply.signinIssue=stillInUse;
   else if(!allowed) reply.signinIssue=permissionIssue;
   else if(reply.signinError) reply.signinIssue={value:'File not written',tip:reply.signinError};
   else reply.signinIssue=(browserIssue===permissionIssue ? null : browserIssue) ||
@@ -86,18 +88,25 @@ async function signinView(reply, wanted, tab) {
   return reply;
 }
 async function requestSignin(tab, request, wanted) {
-  const opening=request.action==='open';
+  const opening=request.action==='open', key=signInKey(tab);
   let account=null, issue=null;
   if(wanted && !opening && !await cookiesAllowed()) issue=permissionIssue;
   else if(wanted) {
     try {
       const cookies=await youtubeCookies(tab);
-      if(cookies.some(c=>SIGNED_IN.includes(c.name))) account=cookies;
+      // The access read again as the cookies leave: taken back meanwhile, none go.
+      if(!await cookiesAllowed()) issue=permissionIssue;
+      else if(cookies.some(c=>SIGNED_IN.includes(c.name))) account=cookies;
       else issue=accountIssue;
     } catch {issue={value:'Cookies unavailable',tip:'The browser could not read the YouTube sign-in for this tab. Try again.'};}
   }
+  // This kind's cookies sent again: the file they make replaces the one an Off was owed for.
+  if(account) {
+    const {signinOwed={}}=await chrome.storage.local.get('signinOwed');
+    if(key in signinOwed) {delete signinOwed[key];await chrome.storage.local.set({signinOwed});}
+  }
   const reply=issue && !opening ? {ok:false,error:issue.tip} :
-    await native({...request,[opening?'cookies':'value']:account});
+    await native({...request,[opening?'cookies':'value']:account,...(key ? {signer:await signerOf(key)} : {})});
   // A refused open does not replace the video the other tab still owns.
   if(!opening || reply.ok) browserIssue=issue || (wanted && !reply.ok && !reply.signinError
     ? {value:'Request failed',tip:reply.error} : null);
@@ -117,6 +126,63 @@ async function releaseCookies() {
   const stored=await chrome.storage.local.get(SIGN_IN_KEYS);
   if(SIGN_IN_KEYS.some(k=>stored[k])) return;
   try { await chrome.permissions.remove(COOKIES); } catch {}
+}
+// Whose sign-in the player holds: a random id for each kind of window of this profile (signInKey), made once and
+// sent with each open, click, Off and status. The player keeps it beside the cookie file: an Off or a status of this
+// browser reads its own sign-in alone, never another browser's, profile's or kind of window's.
+async function signerOf(key) {
+  const {signinIds={}}=await chrome.storage.local.get('signinIds');
+  if(!signinIds[key]) {
+    signinIds[key]=crypto.randomUUID().replace(/-/g,'');
+    await chrome.storage.local.set({signinIds});
+  }
+  return signinIds[key];
+}
+// The Offs the player has not confirmed: kind (signInKey) -> the video a player from before this needs named (null where
+// none is known). Written with the choice that goes with it (`extra`), in one write.
+async function owe(keys,video,extra={}) {
+  const {signinOwed={}}=await chrome.storage.local.get('signinOwed');
+  for(const key of keys) signinOwed[key]=video || signinOwed[key] || null;
+  await chrome.storage.local.set({...extra,signinOwed});
+}
+const offRequest=async(key,video)=>({action:'signin',value:null,signer:await signerOf(key),...(video ? {video} : {})});
+// An Off's answer that ends what was owed: the player no longer uses that signer's file, or the player is closed.
+const signinEnded=reply=>reply.closed===true || reply.ok===true && reply.signedIn===false;
+const ASK_AGAIN='signinOwed';
+// An Off's answer: an end clears what was owed for its kind. While anything stays owed an alarm asks again, which
+// wakes a stopped worker; the browser allows one every 30 s at the most.
+async function answered(key,reply) {
+  const {signinOwed={}}=await chrome.storage.local.get('signinOwed');
+  if(signinEnded(reply)) delete signinOwed[key];
+  await chrome.storage.local.set({signinOwed});
+  if(Object.keys(signinOwed).length) await chrome.alarms.create(ASK_AGAIN,{periodInMinutes:0.5});
+  else await chrome.alarms.clear(ASK_AGAIN);
+}
+// Each Off owed asked of the player (at the worker's start, the alarm, a withdrawal, a status that finds this
+// browser's sign-in in use without its consent, a private window's hand-over ended).
+async function settle() {
+  const {signinOwed={}}=await chrome.storage.local.get('signinOwed');
+  const owed=Object.entries(signinOwed);
+  for(const [key,video] of owed) await answered(key,await native(await offRequest(key,video)));
+  if(!owed.length) await chrome.alarms.clear(ASK_AGAIN);
+  // A connection made only to ask closes again.
+  else if((await chrome.storage.session.get('ownerTab')).ownerTab==null) closeNative();
+}
+// The private windows' sign-in ends (with the hand-over that shared it), while it is on: an ordinary window's lasts
+// until it is turned off or the player closes.
+async function privateEnds(video) {
+  if(!SIGN_IN_KEYS.includes('signInIncognito') || !(await chrome.storage.local.get('signInIncognito')).signInIncognito)
+    return;
+  await owe(['signInIncognito'],video);
+  await settle();
+}
+// The tab's hand-over session ends here: its tab closed or left YouTube, the switch turned off, the player took it
+// back or closed.
+async function sessionEnded() {
+  const {ownerVideo=null}=await chrome.storage.session.get('ownerVideo');
+  await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);
+  await privateEnds(ownerVideo);
+  closeNative();
 }
 
 function native(message) {
@@ -279,7 +345,7 @@ async function handle(message, sender) {
       if(state.ok && !state.error && state.video===video && state.playId) response=state;
     }
     // The player ended this tab's playback (its own window opened something): the tab's session ends, as at a status.
-    if (response.released) {await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);closeNative();}
+    if (response.released) await sessionEnded();
     if (response.ok) {
       await (off ? chrome.storage.session.set({inPageOff:off}) : chrome.storage.session.remove('inPageOff'));
       await (read ? captions.set({[readKey]:read}) : captions.remove(readKey));
@@ -331,21 +397,23 @@ async function handle(message, sender) {
     return native({action:'overlay',video:ownerVideo,value});
   }
   if (message.type === "disconnect") {
-    const state = await native({action: "release", video: ownerVideo || LuxAcris.videoId(pageUrl(sender))});
-    await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);
-    closeNative();
+    const state = await native({action: "release", video: ownerVideo || LuxAcris.videoId(pageUrl(sender)),
+      ...(stored.playId ? {playId:stored.playId} : {})});
+    await sessionEnded();
     return state;
   }
   if (message.type === "status") {
+    const key=signInKey(sender.tab);
     const request={action: "status", ...(stored.playId ? {watchPlay:stored.playId} : {}), ...revisions(message),
+      ...(key ? {signer:await signerOf(key)} : {}),
       // What YouTube does after the finished video, as the page sees it, for the playback this tab owns.
       ...(stored.playId && (message.upNext===null || typeof message.upNext==='boolean')
         ? {upNext:{playId:stored.playId,value:message.upNext}} : {})};
     const state = await native(request);
     if(state.ok && state.error && state.video===(ownerVideo || LuxAcris.videoId(pageUrl(sender))))
-      await native({action:'release',video:state.video});
+      await native({action:'release',video:state.video,...(stored.playId ? {playId:stored.playId} : {})});
     if (!state.ok || state.error) {
-      if(LuxAcris.sessionEnds(state)) {await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);closeNative();}
+      if(LuxAcris.sessionEnds(state)) await sessionEnded();
       return state;
     }
     // Why In the page cannot run, as the host says it now: a player updated meanwhile gives way; the page's own reason
@@ -353,20 +421,30 @@ async function handle(message, sender) {
     const off=inPageOff?.value===LuxAcris.IN_PAGE_HIDDEN.value ? inPageOff : LuxAcris.inPageOff(state,false);
     if(off?.value!==inPageOff?.value)
       await (off ? chrome.storage.session.set({inPageOff:off}) : chrome.storage.session.remove('inPageOff'));
-    const key=signInKey(sender.tab);
-    return {...await signinView(mediaView(state,sender.tab),key && !!(await chrome.storage.local.get(key))[key],sender.tab),
-      inPageOff:off};
+    const wanted=key && !!(await chrome.storage.local.get(key))[key];
+    // This browser's sign-in in use without its consent (an On whose answer was lost): it ends, as at an Off.
+    if(key && state.signedIn && !(wanted && await cookiesAllowed())) {await owe([key],ownerVideo);await settle();}
+    return {...await signinView(mediaView(state,sender.tab),wanted,sender.tab),inPageOff:off};
   }
   if (message.type === "signin") {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
     const key=signInKey(sender.tab);
     if (!key) return {ok:false, signedIn:false, error:privateSignInIssue.tip, signinIssue:privateSignInIssue};
-    // Off takes effect at once; on is kept only once the player accepted it.
-    if(message.value!==true) await chrome.storage.local.set({[key]:false});
-    const response=await requestSignin(sender.tab,{action:'signin',video:message.video,...revisions(message)},message.value===true);
-    if(message.value===true && response.ok) await chrome.storage.local.set({[key]:true});
-    if(message.value!==true) await releaseCookies();
-    return signinView(response,message.value===true);
+    if(message.value===true) {
+      // On is kept only once the player accepted it, for this tab's own hand-over.
+      const response=await requestSignin(sender.tab,{action:'signin',video:message.video,
+        ...(stored.playId ? {playId:stored.playId} : {}),...revisions(message)},true);
+      if(response.ok) await chrome.storage.local.set({[key]:true});
+      return signinView(response,true);
+    }
+    // Off: the choice and the Off owed in one write, then asked at once. It names this browser's sign-in (its signer),
+    // whatever the player plays; unanswered, it is asked again (settle).
+    await owe([key],message.video,{[key]:false});
+    browserIssue=null;
+    const response=await native({...await offRequest(key,message.video),...revisions(message)});
+    await answered(key,response);
+    await releaseCookies();
+    return signinView(response,false);
   }
   if (["pause", "seek", "speed", "picture", "preview", "quality", "subtitle", "audio", "volume", "mute", "compare", "fullscreen", "mode",
        "subtitleDelay", "subtitleStyle", "info", "display", "key", "preset", "page"].includes(message.type)) {
@@ -409,13 +487,12 @@ function tabLeft(tabId) {
     const {ownerTab,ownerVideo,playId}=await chrome.storage.session.get(['ownerTab','ownerVideo','playId']);
     if(ownerTab!==tabId) return;
     const state=await native({action:'status'});
-    if(state.ok && state.video===ownerVideo) {
-      if(state.mode==='attached') await native({action:'release',video:ownerVideo});
-      else if(state.mediaControls && playId)
-        await native({action:'transport',video:ownerVideo,playId,value:[]});
+    // Its own hand-over still plays (another browser's of the same video is not this tab's).
+    if(state.ok && playId && state.playId===playId) {
+      if(state.mode==='attached') await native({action:'release',video:ownerVideo,playId});
+      else if(state.mediaControls) await native({action:'transport',video:ownerVideo,playId,value:[]});
     }
-    await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);
-    closeNative();
+    await sessionEnded();
   }).catch(()=>{});
 }
 chrome.tabs.onRemoved.addListener(tabLeft);
@@ -435,21 +512,23 @@ chrome.tabs.onUpdated?.addListener((tabId,change,tab)=>{
 // asked for it at install leaves it granted). A browser update keeps it: the user may just have allowed it.
 chrome.runtime.onInstalled?.addListener(details => {
   if (LuxAcris.processing) syncSites();
-  if(['install','update'].includes(details?.reason)) chain = chain.then(releaseCookies).catch(() => {});
+  // An update also ends the private window's hand-over this worker knew of (its session's record is gone): its
+  // sign-in ends.
+  if(['install','update'].includes(details?.reason))
+    chain = chain.then(async()=>{await releaseCookies();await privateEnds(null);}).catch(() => {});
 });
 chrome.permissions?.onRemoved?.addListener(change => {
   if (LuxAcris.processing) syncSites();
-  // The cookies permission taken back (in the popup or the browser's settings): the sign-in is off, and
-  // the player drops it for the video it plays, as when it is turned off in the page.
-  // (Turned off in the page, both opt-ins were off already and the player was told.)
+  // The cookies permission taken back (in the popup or the browser's settings): the sign-in is off in both kinds of
+  // window, and the player stops using this browser's, whatever it plays and with no tab (settle).
   if(change?.permissions?.includes('cookies') || change?.data_collection?.some(k => COOKIES.data_collection?.includes(k))) chain = chain.then(async () => {
-    const stored=await chrome.storage.local.get(SIGN_IN_KEYS);
-    if(SIGN_IN_KEYS.some(k=>stored[k])) {
-      await chrome.storage.local.set({signIn:false,signInIncognito:false});
-      const {ownerTab=null,ownerVideo=null}=await chrome.storage.session.get(['ownerTab','ownerVideo']);
-      if(ownerTab!==null && ownerVideo) await native({action:'signin',video:ownerVideo,value:null});
-    }
+    const {ownerVideo=null}=await chrome.storage.session.get('ownerVideo');
+    await owe(SIGN_IN_KEYS,ownerVideo,{signIn:false,signInIncognito:false});
+    await settle();
     // Firefox can revoke one part by itself. Finish returning the grant after turning sign-in off.
     if (COOKIES.data_collection) await releaseCookies();
   }).catch(() => {});
 });
+// An Off owed is asked again as the worker starts (an alarm need not outlive the browser) and at its alarm.
+chain = chain.then(settle).catch(() => {});
+chrome.alarms.onAlarm.addListener(alarm => {if(alarm.name===ASK_AGAIN) chain = chain.then(settle).catch(() => {});});

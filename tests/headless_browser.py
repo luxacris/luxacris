@@ -156,7 +156,8 @@ class Server:
 class Browser:
     """A headless browser process with its own profile; `evaluate` opens a page in a new tab."""
 
-    def __init__(self, name='chrome', flags=GPU_FLAGS, extension=None, scratch=None):
+    def __init__(self, name='chrome', flags=GPU_FLAGS, extension=None, scratch=None, incognito=False):
+        """`incognito`: the extension also runs in private windows (as the viewer's switch in the browser allows)."""
         if name == 'firefox':
             raise ValueError('Browser drives Edge and Chrome; Firefox runs through Firefox, from the tests\' copy')
         self.path = executable(name)
@@ -164,6 +165,7 @@ class Browser:
             raise FileNotFoundError(f'{name} is not installed')
         self.flags = list(flags)
         self.extension = extension
+        self.incognito = incognito
         self.extension_id = None
         self.scratch = scratch
         self.errors = []
@@ -190,7 +192,8 @@ class Browser:
             self.port = self._wait_for_port(self.profile / 'DevToolsActivePort', START_SECONDS)
             if self.extension:
                 path = str(Path(self.extension).resolve())
-                self.extension_id = self.pipe_call('Extensions.loadUnpacked', path=path)['id']
+                self.extension_id = self.pipe_call('Extensions.loadUnpacked', path=path,
+                                                   **({'enableInIncognito': True} if self.incognito else {}))['id']
         except BaseException:
             # `with` calls __exit__ only after __enter__ returned: a failed start cleans up here,
             # so no browser keeps running and no profile stays behind.

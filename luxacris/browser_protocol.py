@@ -79,7 +79,7 @@ def validate(message):
             if not isinstance(message['watchPlay'], str) or not re.fullmatch(r'[0-9a-f]{32}', message['watchPlay']):
                 raise ValueError('Expected a playback id.')
             held['watchPlay'] = message['watchPlay']
-        return held
+        return {**held, **identity(message, 'signer')}
     if action == "log":
         return {"action": action}      # the page's Show log: the Playback log, whatever plays now
     if action in ('watch', 'transport') or action == 'open' and 'follow' in message:
@@ -141,19 +141,23 @@ def validate(message):
             if isinstance(browser, bool) or not isinstance(browser, int) or not 0 < browser < 2 ** 32:
                 raise ValueError("Expected a browser process id.")
             opened["browser"] = browser
-        return opened
+        return {**opened, **identity(message, 'signer')}
     if action not in ("pause", "seek", "speed", "picture", "preview", "quality", "signin", "subtitle", "audio", "volume",
                       "mute", "compare",
                       "fullscreen", "release", "mode", "overlay", "subtitleDelay", "subtitleStyle", "info", "display",
                       "key", "preset",
                       "page", "followNote", "transport"):
         raise ValueError("Unsupported browser action.")
+    if action == "signin" and message.get("value") is None and "video" not in message and "signer" in message:
+        # An Off the extension asks with no tab: it names the browser's sign-in (its signer), no video.
+        return {"action": action, "video": None, "value": None, **identity(message, "signer")}
     video = message.get("video", "")
     if not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
         raise ValueError("A video identity is required for playback controls.")
     value = message.get("value")
+    ids = {}
     if action == "release":
-        return {"action": action, "video": video}
+        return {"action": action, "video": video, **identity(message, "playId")}
     if action == 'transport':
         if value is not None and (not isinstance(value, list) or len(value) > 2
                                   or any(button not in ('previous', 'next') for button in value)):
@@ -193,6 +197,7 @@ def validate(message):
         value = signin.validate(value)
         if message.get("value") is not None and not signin.signed_in(value):
             raise ValueError("Expected YouTube sign-in cookies.")
+        ids = {**identity(message, "signer"), **identity(message, "playId")}
     elif action == "quality":
         # The player checks the value against the source's own choices.
         if value != PREMIUM and (isinstance(value, bool) or not isinstance(value, int)
@@ -213,7 +218,18 @@ def validate(message):
         bounds = {"seek": (0, 604800), "speed": (0.25, 4), "volume": (0, 100), "subtitleDelay": (-60, 60)}
         value = number(value, *bounds[action])
     # A control's reply is the status too: the revisions the extension holds keep it light.
-    return {"action": action, "video": video, "value": value, **revisions(message)}
+    return {"action": action, "video": video, "value": value, **revisions(message), **ids}
+
+
+def identity(message, key):
+    """An id the extension adds, 32 hex digits, as {key: id} ({} where it sends none: an older extension): 'playId',
+    the hand-over a release or a sign-in names; 'signer', whose browser sign-in an open, a sign-in or a status
+    means (BrowserBridge.signer)."""
+    if key not in message:
+        return {}
+    if not isinstance(message[key], str) or not re.fullmatch(r'[0-9a-f]{32}', message[key]):
+        raise ValueError('Expected a browser hand-over or sign-in id.')
+    return {key: message[key]}
 
 
 PRESET_ID = re.compile(r"defaults|p[1-9][0-9]{0,3}")

@@ -48,8 +48,9 @@ FAILED = 'The desktop player could not do that (see its Playback log).'
 # What the extension shows when the host reached a pipe that is not this user's player.
 REFUSED = ("Another program holds the desktop player's connection, so nothing was sent to it. "
            "Restart the PC if this stays.")
-# The reply once the player is closed (the host's, with nothing listening) or closing (closing()).
-CLOSED = {"ok": False, "error": "The desktop player is closed. Turn on the switch to start it again."}
+# The reply once the player is closed (the host's, with no pipe of its name) or closing (closing()): `closed`, so the
+# extension takes it as no sign-in in use.
+CLOSED = {"ok": False, "closed": True, "error": "The desktop player is closed. Turn on the switch to start it again."}
 # The reply to a page whose hand-over the window's own open ended: its session ends (LuxAcris.sessionEnds) and its
 # video stays as it is in the page (released: nothing of the window's playback is its to take back).
 OPENED_HERE = {"ok": False, "released": True,
@@ -147,6 +148,9 @@ class BrowserBridge(QObject):
         window.backend.error.connect(self._error)
         self.last_error = ""
         self.signin_error = None
+        # Whose browser sign-in the player holds (its file, or its failed write): the signer the extension sent with
+        # it (one per browser profile and kind of window; None from an older extension: anyone's). _sign sets both.
+        self.signer = None
         self.pending_open = None
         self.opening = None
         # What orders the caption size set in YouTube's caption options against the player's own (take_youtube_size),
@@ -332,16 +336,28 @@ class BrowserBridge(QObject):
         (_handed_over); a private window's hand-over takes its sign-in with it, an ordinary one's stays until the
         viewer turns it off or the player closes (PRIVACY.md)."""
         if self.window.journal.private_video:      # (the hand-over's protection, before the open chooses its own)
-            self.signin_error = self.window.set_signin(None)
+            self._sign(None)
         self.ended_play = self.play_id or self.ended_play
         self.opening = self.pending_open = None
         self._end_watch()
 
     def _handed_over(self, message):
         """A tab's command reaches only the playback it handed over, playing or opening here (page_video, which its
-        open records and the window's own open ends), never what the window opened itself."""
-        if self.page_video is None or message['video'] != self.page_video:
+        open records and the window's own open ends), never what the window opened itself; one that names its
+        hand-over (playId: a release, a sign-in) only that one, never another browser's of the same video."""
+        if (self.page_video is None or message['video'] != self.page_video
+                or message.get('playId', self.play_id) != self.play_id):
             raise ValueError("This browser video is no longer playing in the desktop player.")
+
+    def _sign(self, cookies, signer=None, reload=False):
+        """Use the browser sign-in `cookies` that `signer` gave (None: end the one held), the file and whose it is
+        together; `reload` as set_signin."""
+        self.signin_error = self.window.set_signin(cookies, reload=reload)
+        self.signer = signer
+
+    def _signs(self, signer):
+        """Whether the sign-in held is `signer`'s: an older extension's (None) and an unsigned one are anyone's."""
+        return signer is None or self.signer in (None, signer)
 
     def _play(self):
         if self.window.page_end() == 'finished':
@@ -712,7 +728,7 @@ class BrowserBridge(QObject):
             self.window.journal.event(f"browser open at {message['position']:.1f} s, "
                           f"{message['mode']}, {'paused' if message['paused'] else 'playing'}")
             self.last_error = ""
-            self.signin_error = self.window.set_signin(message.pop("cookies"))
+            self._sign(message.pop("cookies"), message.get("signer"))
             self.window.initial_source = ""
             message["position"], message["viewing"] = self.window.youtube_resume.choose(
                 message["url"], message["position"], message["history"])
@@ -739,8 +755,6 @@ class BrowserBridge(QObject):
                 self._open(message)
         elif action == "release":
             self._handed_over(message)
-            if self.pending_open:
-                self.signin_error = self.window.set_signin(None)
             state = self.state()
             self._end_watch()
             self.window.journal.event(f"browser release at {state['position']:.1f} s")
@@ -794,9 +808,11 @@ class BrowserBridge(QObject):
             else:
                 self.overlay.detach()
         elif action == "signin":
-            if message["value"] is not None:
-                self._handed_over(message)      # (off is the viewer's, from any tab)
-            self.signin_error = self.window.set_signin(message["value"], reload=not self.pending_open)
+            if message["value"] is not None:     # On: for the tab's own hand-over
+                self._handed_over(message)
+                self._sign(message["value"], message.get("signer"), reload=not self.pending_open)
+            elif self._signs(message.get("signer")):     # Off: its browser's sign-in, whatever plays and from any tab
+                self._sign(None, reload=not self.pending_open)
         elif action != "status":
             self._handed_over(message)
             if self.pending_open or not self.window.loaded:
@@ -863,8 +879,11 @@ class BrowserBridge(QObject):
             elif action == "mute":
                 self.window.mute.setChecked(message["value"])
                 self.window.backend.set("mute", message["value"])
-        return self.state(message.get("metaRevision"), message.get("menuRevision"), page,
-                          message.get("pageRevision"), older)
+        reply = self.state(message.get("metaRevision"), message.get("menuRevision"), page,
+                           message.get("pageRevision"), older)
+        if "signer" in message:        # the asking browser's own sign-in
+            reply["signedIn"] = reply["signedIn"] and self._signs(message["signer"])
+        return reply
 
     def _sound(self, message):
         """The page's volume and mute, when the handoff carries them. An mpv still starting gets
@@ -949,6 +968,8 @@ class BrowserBridge(QObject):
         if self.overlay.mode == "attached" or not self.window.isVisible():
             self.window.close()
         else:
+            if self.window.journal.private_video:   # a private window's sign-in ends with its browser
+                self._sign(None, reload=True)
             self._sync_transport()
 
     def closing(self):
@@ -1010,6 +1031,10 @@ class CannotPlay(ValueError):
     'cannotPlay', and the page keeps it as an error, with Show log."""
 
 
+class NotRunning(ConnectionError):
+    """No pipe of the player's name: no player runs (one starting, or busy, holds it)."""
+
+
 class NoResponse(ConnectionError):
     """The player accepted the request but did not answer in time. It may still
     act on it, so the caller must neither resend it blindly nor start another player."""
@@ -1063,6 +1088,8 @@ def _send_request(message, name, timeout):
     socket = QLocalSocket()
     socket.connectToServer(name)
     if not socket.waitForConnected(timeout):
+        if socket.error() == QLocalSocket.LocalSocketError.ServerNotFoundError:
+            raise NotRunning("The desktop player is not running.")
         raise ConnectionError("The desktop player is not running.")
     local_pipes.check_server(socket)
     if message.get('action') == 'log':

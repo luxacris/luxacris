@@ -598,7 +598,9 @@ class SourceMixin:
                 reason = ("Your sign-in is not used: its file could not be written "
                           f"({error.strerror or 'an unexpected error'})")
                 self.message_banner.show_message(reason)
-        if (reload and (self.loaded or self.loading) and self.source.startswith(("https://", "http://"))
+        # (a parked video, the browser's again, stays as it is)
+        if (reload and (self.loaded or self.loading) and not self._parked
+                and self.source.startswith(("https://", "http://"))
                 and (self.signin_file or (had_file and (self.loading or self.backend.ytdl_extracted is not False)))):
             self.url.setText(self.source)
             self.open_source(resume=True, status="Reloading with your sign-in…" if self.signin_file
