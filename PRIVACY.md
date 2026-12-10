@@ -150,8 +150,8 @@ last read them (above), with the time YouTube saved them; the extension reads bo
 in your browser. The YouTube player keeps in its settings on your PC when its own size was last set, by you there
 or from YouTube, to tell which came last. None of it leaves your PC.
 It follows changes you make with YouTube's volume slider, mute button or M key. While the video plays in the page,
-YouTube's slider and mute button in the open page show the desktop player's sound; YouTube's own volume and mute come
-back when YouTube's player takes over again, unless you changed them on those controls. At the end of a recording the page plays its last moment
+YouTube's slider and mute button in the open page show the desktop player's sound; YouTube's own volume and mute, with
+any change you make on those controls, come back whenever YouTube's own player plays again. At the end of a recording the page plays its last moment
 silently and out of view. YouTube can receive that progress and record the video as watched.
 YouTube chooses the next video and plays any ads on the page with the sound you set on YouTube. The icons the controls show must be loadable by the YouTube page, which displays them; the
 browser gives them an address that changes with each browser session, so a page cannot load them

@@ -471,6 +471,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       }
     }
     if(ad || nextPage()) {
+      ui.putBackSound();      // YouTube's own player plays: its own sound, until the follow
       // Resume only the media that the hold paused. Wait for the successor's own content clock.
       const source=held.get(video)?.source;
       held.delete(video);
@@ -734,12 +735,12 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const speed = manual ? Math.min(4, Math.max(0.25, (waited ? waited.speed : browserVideo?.playbackRate) || 1))
       : (state?.speed || 1);
     const paused = waited ? !!waited.paused : manual && !other && !ended ? !!browserVideo?.paused : false;
-    // The switch also carries the page's sound: the main player's volume (as YouTube's slider sets
-    // its video's, in the player's scale, as a slider change sends it) and mute; never a preview's.
-    // A video that follows keeps the player's own unless the viewer changed mute during an ad.
-    const volume=ui.sliderVolume();
-    const sound = manual && browserVideo
-      ? {...(volume===null ? {} : {volume}), muted: !!browserVideo.muted} : typeof adMute==='boolean' ? {muted:adMute} : {};
+    // The switch also carries the page's sound: the main player's volume (as YouTube's player holds it, in the
+    // player's scale, as a slider change sends it) and mute; never a preview's. A video that follows keeps the
+    // player's own unless the viewer changed mute during an ad.
+    const page=manual && browserVideo ? ui.youtubeSound() : null;
+    const sound = page ? {volume:LuxAcris.playerVolume(page.level/100), muted:page.muted}
+      : typeof adMute==='boolean' ? {muted:adMute} : {};
     seeTrack();
     const audio = pageTrack?.video===videoId ? pageTrack.key : '';
     const caption = captionChoice();
@@ -1061,6 +1062,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
         if(currentVisit().arrival) return connect(false);
         lastNotice = current.notice?.id;
         confirmLoad(current);syncPageEnd();
+        showSound(current);
         render();
       } else if(!LuxAcris.sessionEnds(current)) {
         // A busy player: the session stays the worker's, and the page asks again in a second.

@@ -37,9 +37,9 @@
     document.dispatchEvent(new CustomEvent('luxacris-audio',{detail:JSON.stringify(reading)}));
   }
   document.addEventListener('luxacris-audio-read',answer);
-  // YouTube's player's sound set (player-controls.js, setSite): {level: a whole level 0-100, muted}, either left out;
-  // the answer is its sound before, {level, muted}, or null without YouTube's player. The mute first, where it
-  // differs, then the level: YouTube's unMute raises a low level to its own least.
+  // YouTube's player's sound read and set (player-controls.js, youtube): {level: a whole level 0-100, muted}, either
+  // or both left out (a reading alone); the answer is its sound before, {level, muted}, or null without YouTube's
+  // player. The mute first, where it differs, then the level: YouTube's unMute raises a low level to its own least.
   document.addEventListener('luxacris-sound-set',event=>{
     let before=null;
     try {

@@ -301,7 +301,7 @@ function page(url=URL_A, options={}) {
   const calls=[];
   const slider=w.document.createElement('div');slider.className='ytp-volume-panel';
   slider.setAttribute('aria-valuenow','100');w.document.querySelector('#movie_player').append(slider);
-  let tick,playing=true,sendHook=null,sessionActive=false;const listeners=[];
+  let tick,playing=true,sendHook=null,sessionActive=!!options.sessionActive;const listeners=[];
   w.performance.getEntriesByType=kind=>kind==='navigation' ? [{type:options.navigation || 'navigate'}] : [];
   const video=w.document.querySelector('video');
   Object.defineProperty(video,'paused',{get:()=>!playing});
@@ -336,6 +336,15 @@ function page(url=URL_A, options={}) {
   });
   const browserTrusted=w.LuxAcris.trusted;
   w.LuxAcris.trusted=event=>['play','playing','ended','volumechange'].includes(event.type) || !pageEvents.has(event);
+  // YouTube's player as its API gives its sound to page-audio.js (YouTube's world): the level its slider shows, held
+  // while muted (the slider shows 0 then), and the mute its button shows (not the video element's, which the
+  // end-of-video tail mutes on its own). Read only: a test that has YouTube set its sound gives it setters
+  // (youtubeSound).
+  const site=w.document.getElementById('movie_player');
+  let held=100;
+  site.isMuted=()=>/^Unmute/.test(mute.getAttribute('aria-label') || '');
+  site.getVolume=()=>{const shown=Number(slider.getAttribute('aria-valuenow'));if(!site.isMuted() || shown) held=shown;return held;};
+  w.eval(read('page-audio.js'));
   w.eval(read('seek-preview.js'));
   w.eval(read('player-controls.js'));
   w.eval(read('overlay.js'));
@@ -1002,7 +1011,7 @@ test('the switch carries the main player volume and mute; a video that follows c
     const first=p.calls.find(m=>m.type==='connect');
     assert.equal(first.volume,72);assert.equal(first.muted,false);
     p.el('back').click();await settle();
-    p.video.muted=true;
+    p.w.document.querySelector('.ytp-mute-button button').click();     // YouTube's own mute button
     p.el('connect').click();await settle();
     assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).muted,true);
     assert.equal(p.video.muted,true,'the page keeps its own mute');
@@ -1054,7 +1063,7 @@ test('the switch to In the page shows the player\'s sound on YouTube\'s controls
   // controls, at most 100 %), and the switch changes none of it; YouTube's controls show it as the whole level YouTube
   // holds at or above it, never 0, and that write is no move of the viewer's; YouTube's own sound comes back when its
   // own player takes over. Not at a refused switch, nor at the Detached window.
-  const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});await settle();
+  const p=page(URL_A,{});await settle();
   try {
     const log=youtubeSound(p,50,false), before=youtubeNow(p);
     p.setResponse({ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:79,muted:false});
@@ -1081,7 +1090,7 @@ test('the switch to In the page shows the player\'s sound on YouTube\'s controls
 });
 
 test('a move on YouTube\'s controls in the page is the viewer\'s: the player takes it, YouTube keeps it after',async()=>{
-  const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});await settle();
+  const p=page(URL_A,{});await settle();
   try {
     const log=youtubeSound(p,50,true);
     p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:79,muted:false});
@@ -1092,9 +1101,9 @@ test('a move on YouTube\'s controls in the page is the viewer\'s: the player tak
     log.length=0;
     p.el('back').click();await settle();
     assert.deepEqual(youtubeNow(p),[30,true],'their level stays; the mute YouTube had comes back');
-    assert.deepEqual(log.map(([name])=>name),['mute']);
+    assert.deepEqual(log.map(([name])=>name),['mute','setVolume'],'the whole of YouTube\'s own');
   } finally {p.dom.window.close();}
-  const q=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});await settle();
+  const q=page(URL_A,{});await settle();
   try {
     youtubeSound(q,50,false);
     q.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:79,muted:false});
@@ -1106,9 +1115,145 @@ test('a move on YouTube\'s controls in the page is the viewer\'s: the player tak
   } finally {q.dom.window.close();}
 });
 
+test('the viewer\'s moves on YouTube\'s controls in the page stay YouTube\'s through a trip to the detached window',
+  async()=>{
+  // One record of YouTube's own sound: read the first time the picture takes its controls, each move of the viewer's
+  // there written into it exactly (97 and 98 apart, though both are the player's 99), put back whole.
+  const reply={ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:79,muted:false};
+  for(const [name,move,player,kept] of [
+    ['a level',site=>site.drag(30),{volume:90},[30,false]],
+    ['a mute',site=>site.press(),{muted:false},[50,true]]]) {
+    const p=page();await settle();
+    try {
+      youtubeSound(p,50,false);
+      p.setResponse(reply);p.el('connect').click();await settle();
+      move(p.w.document.getElementById('movie_player'));await settle();
+      await chooseLocation(p,'Detached window',{...reply,mode:'detached'});
+      await chooseLocation(p,'In the page',{...reply,...player});      // changed in the player's window meanwhile
+      p.el('back').click();await settle();
+      assert.deepEqual(youtubeNow(p),kept,name);
+    } finally {p.dom.window.close();}
+  }
+  const p=page();await settle();
+  try {
+    youtubeSound(p,50,false);
+    p.setResponse({...reply,volume:99});p.el('connect').click();await settle();
+    assert.deepEqual(youtubeNow(p),[98,false]);
+    p.w.document.getElementById('movie_player').drag(97);await settle();
+    assert.deepEqual(sounds(p),[],'the player\'s 99 either way');
+    p.el('back').click();await settle();
+    assert.deepEqual(youtubeNow(p),[97,false],'YouTube\'s exact level');
+  } finally {p.dom.window.close();}
+});
+
+test('an unmute on YouTube\'s button in the page changes the player\'s mute alone',async()=>{
+  const p=page();await settle();
+  try {
+    youtubeSound(p,50,false);
+    p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:15,muted:true});
+    p.el('connect').click();await settle();
+    assert.deepEqual(youtubeNow(p),[1,true]);
+    p.w.document.getElementById('movie_player').unMute();await settle();     // YouTube raises its level to 5 with it
+    assert.deepEqual(sounds(p),[['mute',false]]);
+    assert.deepEqual(youtubeNow(p),[1,false],'the level YouTube moved put back');
+    p.el('back').click();await settle();
+    assert.deepEqual(youtubeNow(p),[50,false]);
+  } finally {p.dom.window.close();}
+});
+
+test('the switch takes a muted YouTube\'s volume from its player, not its slider\'s 0',async()=>{
+  const p=page();await settle();
+  try {
+    youtubeSound(p,50,true);
+    assert.equal(p.slider.getAttribute('aria-valuenow'),'0');
+    p.setResponse({ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:79,muted:true});
+    p.el('connect').click();await settle();
+    const {volume,muted}=p.calls.find(m=>m.type==='connect');
+    assert.deepEqual({volume,muted},{volume:79,muted:true});
+  } finally {p.dom.window.close();}
+});
+
+test('YouTube\'s own sound plays an ad before the next video, the page going away and the switch off',async t=>{
+  await t.test('an ad',async t=>{
+    const p=await endSession(t,'detached');
+    youtubeSound(p,50,false);
+    Object.assign(p.host,{mode:'attached',volume:15,muted:true});
+    await chooseLocation(p,'In the page',{...p.host});
+    assert.deepEqual(youtubeNow(p),[1,true]);
+    await p.poll({ended:true});
+    p.video.pause();p.video.dispatchEvent(new p.w.Event('ended'));
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    p.w.history.pushState({},'',URL_B);
+    p.player.classList.add('ad-showing');
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();
+    p.video.currentTime=0;await p.video.play();await settle();
+    assert.match(p.el('note').textContent,/ad/i);
+    assert.deepEqual(youtubeNow(p),[50,false]);
+  });
+  await t.test('the page going away',async t=>{
+    const p=page();t.after(()=>p.w.close());await settle();
+    youtubeSound(p,50,false);
+    p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:15,muted:true});
+    p.el('connect').click();await settle();
+    p.w.dispatchEvent(new p.w.PageTransitionEvent('pagehide'));
+    assert.deepEqual(youtubeNow(p),[50,false]);
+  });
+  await t.test('the switch off while the end-of-video tail plays: parked first',async t=>{
+    const p=await endSession(t,'detached');
+    const log=youtubeSound(p,50,false);
+    Object.assign(p.host,{mode:'attached',volume:15,muted:true});
+    await chooseLocation(p,'In the page',{...p.host});
+    await p.poll({ended:true});
+    assert.equal(p.playing(),true);
+    log.length=0;
+    p.el('back').click();await settle();
+    assert.deepEqual(log,[['unMute',false],['setVolume',50,false]]);
+    assert.deepEqual(youtubeNow(p),[50,false]);
+  });
+});
+
+test('a reload of a tab playing in the page shows the player\'s sound on YouTube\'s controls again',async t=>{
+  const p=page(URL_A,{navigation:'reload',sessionActive:true});
+  t.after(()=>p.w.close());
+  youtubeSound(p,50,false);
+  p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:15,muted:true});
+  await settle();await settle();
+  assert.ok(p.calls.some(m=>m.type==='status'),'the session restored');
+  assert.deepEqual(youtubeNow(p),[1,true]);
+  p.el('back').click();await settle();
+  assert.deepEqual(youtubeNow(p),[50,false]);
+});
+
+test('a write YouTube\'s player does not take is not read later as the viewer\'s move',async()=>{
+  // What YouTube holds after a write is read from it, not assumed: here its player takes no write (no setters).
+  const p=page();await settle();
+  try {
+    p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:15,muted:true});
+    p.el('connect').click();await settle();
+    p.slider.setAttribute('aria-valuenow','100');await settle();       // YouTube refreshing its unchanged slider
+    assert.deepEqual(sounds(p),[]);
+  } finally {p.dom.window.close();}
+});
+
+test('repeated switches at low volumes send nothing back and put YouTube\'s own back',async()=>{
+  const p=page();await settle();
+  try {
+    youtubeSound(p,50,false);
+    const reply={ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:1,muted:false};
+    p.setResponse(reply);p.el('connect').click();await settle();
+    for(const [volume,muted,level] of [[1,false,1],[5,true,1],[15,false,1],[21,false,1],[100,false,100]]) {
+      await chooseLocation(p,'In the page',{...reply,mode:'attached',volume,muted});
+      assert.deepEqual(youtubeNow(p),[level,muted]);
+      await chooseLocation(p,'Detached window',{...reply,volume,muted});
+    }
+    assert.deepEqual(sounds(p),[]);
+    p.el('back').click();await settle();
+    assert.deepEqual(youtubeNow(p),[50,false]);
+  } finally {p.dom.window.close();}
+});
+
 test('no write of YouTube\'s sound while the end-of-video tail plays',async t=>{
   const p=await endSession(t,'detached');
-  p.w.eval(read('page-audio.js'));
   const log=youtubeSound(p,100,false);
   await p.poll({ended:true});                            // the desktop video ended: the page plays its last moment
   assert.equal(p.video.muted,true);
@@ -1118,7 +1263,7 @@ test('no write of YouTube\'s sound while the end-of-video tail plays',async t=>{
 });
 
 test('a video that follows in the page shows the player\'s sound on YouTube\'s new controls',async()=>{
-  const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});await settle();
+  const p=page(URL_A,{});await settle();
   try {
     const log=youtubeSound(p,100,false);
     p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:false,volume:72,muted:false});
@@ -1144,7 +1289,7 @@ test('the worker passes no page sound with a switch of the playback location',as
 });
 
 test('page-audio sets YouTube\'s sound and answers with the one it had',async t=>{
-  const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+  const p=page(URL_A,{});
   t.after(()=>p.w.close());await settle();
   const site=p.w.document.getElementById('movie_player'), shown=[];
   let level=50, muted=false;
@@ -1343,7 +1488,7 @@ test('page-audio names the track YouTube plays as the desktop player does and se
     ytTrack('en.5','English (US) descriptive','descriptive')],own:[{id:'en-US.4',name:'English'},{id:'de.3',name:'German'},
     {id:'en.5',name:'English descriptive'}]};
   for(const shape of ['held','own']) await t.test(shape,async()=>{
-    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    const p=page(URL_A,{});
     t.after(()=>p.w.close());await settle();
     const player=youtubePlayer(p.w,tracks[shape]);
     assert.deepEqual(asked(p),{url:URL_A,key:'en-US',name:tracks[shape][0].Vb?.name || 'English'});
@@ -1401,7 +1546,7 @@ test('a handoff sends the caption size chosen in YouTube\'s caption options, or 
 
 test('a handoff carries the last track the page\'s own video played: during an ad too, and in a follow once its player has it',async t=>{
   await t.test('manual, then during an ad',async()=>{
-    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    const p=page(URL_A,{});
     t.after(()=>p.w.close());await settle();
     const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')]);
     p.el('connect').click();await settle();
@@ -1415,7 +1560,7 @@ test('a handoff carries the last track the page\'s own video played: during an a
     assert.equal(p.calls.filter(m=>m.type==='connect')[1].audio,'fr');
   });
   await t.test('an ad before anything of the video played',async()=>{
-    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    const p=page(URL_A,{});
     t.after(()=>p.w.close());await settle();
     const player=youtubePlayer(p.w,[ytTrack('de.3','German')]);
     player.classList.add('ad-showing');
@@ -1423,7 +1568,7 @@ test('a handoff carries the last track the page\'s own video played: during an a
     assert.equal('audio' in p.calls.find(m=>m.type==='connect'),false);
   });
   for(const loaded of [false,true]) await t.test(loaded ? 'a follow its player has' : 'a follow its player has not loaded',async()=>{
-    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    const p=page(URL_A,{});
     t.after(()=>p.w.close());await settle();
     const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')]);
     p.el('connect').click();await settle();
@@ -1440,7 +1585,7 @@ test('a handoff carries the last track the page\'s own video played: during an a
 
 test('a return sets the page\'s track first and its time, speed and pause once the page plays that track again',async t=>{
   await t.test('the track the page plays',async()=>{
-    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    const p=page(URL_A,{});
     t.after(()=>p.w.close());await settle();
     const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')]);
     p.el('connect').click();await settle();
@@ -1451,7 +1596,7 @@ test('a return sets the page\'s track first and its time, speed and pause once t
   });
   for(const paused of [false,true]) for(const reload of ['at once','later'])
   await t.test(`${paused ? 'paused' : 'playing'}, the media loaded again ${reload}`,async()=>{
-    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    const p=page(URL_A,{});
     t.after(()=>p.w.close());await settle();
     const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')],URL_A,reload);
     p.el('connect').click();await settle();
@@ -1474,7 +1619,7 @@ test('a return the page\'s player does not take the track of goes on at the time
     ['taken, never loaded again','fr',true],['taken, then back to German','fr',true]];
   for(const [kind,audio,paused] of cases) await t.test(kind,async()=>{
     let now=10000;
-    const p=page(URL_A,{before:w=>{w.Date.now=()=>now;w.eval(read('page-audio.js'));}});
+    const p=page(URL_A,{before:w=>{w.Date.now=()=>now;}});
     t.after(()=>p.w.close());await settle();
     const player=youtubePlayer(p.w,[ytTrack('de.3','German'),ytTrack('fr.3','French')]);
     const taken=kind.startsWith('taken');

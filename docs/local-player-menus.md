@@ -88,11 +88,13 @@ Output device as a list: the player's page of devices by name, asked for while t
 the player's volume and mute, the viewer's latest (the page sends YouTube's slider and mute button, the window has its
 own); the switch to In the page changes none of it but the volume above 100 %, which comes down to it once the attach
 succeeds (`VolumeFeature.into_page`). YouTube's own sound is YouTube's: where the picture takes YouTube's controls in
-the page (a switch, a video that follows; never while the end-of-video tail plays) the extension shows the player's
-sound on them, the whole level YouTube holds at or above its volume, never 0 (`LuxAcris.pageLevel`), and keeps
-YouTube's own, which it puts back when YouTube's own player takes over (`player-controls.js` `showSound`,
-`putBackSound`); its own write is never read back as the viewer's move, and a move of the viewer's on those controls
-is their YouTube choice too, which stays.
+the page (a switch, a video that follows, a session restored after a reload; never while the end-of-video tail
+plays) the extension shows the player's sound on them, the whole level YouTube holds at or above its volume, never 0
+(`LuxAcris.pageLevel`), and keeps YouTube's own, read from YouTube's player (never its slider, 0 while muted), which it
+puts back whenever YouTube's own player plays (the switch off, the return, an ad or a next video before the follow,
+`pagehide`; `player-controls.js` `showSound`, `putBackSound`). The viewer's moves are YouTube's player differing from
+what was last written or read (`observe`): a mute press changes the player's mute alone, the level YouTube moved with
+it written back; a slider move sets the player's volume; each is written into YouTube's own exactly.
 
 ### Subtitles (`subtitles`)
 - Track → `sub_track`: Off, then every subtitle track, the shown one checked. The row shows the track, or Off. A pick returns to Subtitles.
