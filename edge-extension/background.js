@@ -216,7 +216,7 @@ function native(message) {
             if(entry.connection!==connection) continue;
             clearTimeout(entry.timer);
             // A reply the worker makes itself, here and below, carries no requestId: each of the host's does.
-        entry.resolve({ok: false, error: detail + " If it keeps happening, run the Lux Acris installer again and choose this browser's connection (or, from a source checkout, run install-browser.ps1)."});
+            entry.resolve({ok: false, error: detail + " If it keeps happening, run the Lux Acris installer again and choose this browser's connection (or, from a source checkout, run install-browser.ps1)."});
             pending.delete(id);
           }
         });
