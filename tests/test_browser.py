@@ -578,6 +578,19 @@ def test_open_carries_the_pages_volume_and_mute_only_when_sent():
             validate({**base, **bad})
 
 
+def test_a_volume_mute_or_speed_carries_that_a_key_made_it_and_nothing_else_does():
+    controls = {'volume': 40, 'mute': True, 'speed': 1.25, 'pause': True, 'seek': 30, 'compare': True}
+    for action, value in controls.items():
+        control = {'action': action, 'video': 'aqz-KE-bpKQ', 'value': value}
+        keyed = action in ('volume', 'mute', 'speed')
+        assert validate({**control, 'byKey': True}).get('byKey') is (True if keyed else None), action
+        assert 'byKey' not in validate({**control, 'byKey': False}) and 'byKey' not in validate(control)
+        for bad in (1, 'yes', None):
+            if keyed:
+                with pytest.raises(ValueError):
+                    validate({**control, 'byKey': bad})
+
+
 def test_open_carries_the_pages_audio_track_only_when_sent():
     base = {'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7'}
     assert 'audio' not in validate(base)
@@ -772,6 +785,28 @@ def test_the_switch_to_in_the_page_keeps_the_players_sound_up_to_100(bridge, mon
     w.volume.setValue(40)
     bridge.handle(validate({**control, 'value': 'detached'}))
     assert (w.volume.value(), w.mute.isChecked(), sent[-1]) == (40, True, 'detach')
+
+
+@pytest.mark.parametrize(('action', 'mouse', 'value', 'said'), [
+    ('volume', 30, 40, 'Volume 40 %'), ('mute', False, True, 'Mute'), ('mute', True, False, 'Sound on'),
+    ('speed', 1.5, 2, 'Speed 2×')])
+def test_a_volume_mute_or_speed_a_key_made_in_the_page_shows_the_windows_message(bridge, monkeypatch, action, mouse,
+                                                                                    value, said):
+    """YouTube's own Up, Down and M and the page's < and > (byKey) show what the window's own key shows for the value
+    then held, for as long, also where it held it already (a range's end); a change made with the mouse on YouTube's
+    controls shows none, as on the window's."""
+    w = bridge.window
+    shown = []
+    monkeypatch.setattr(w.backend, 'set', lambda name, value: None)
+    monkeypatch.setattr(w, 'show_text', lambda text, ms=2000: shown.append((text, ms)))
+    w.loaded = True
+    held = {'volume': w.volume.value, 'mute': w.mute.isChecked, 'speed': w.speed.value}[action]
+    control = {'action': action, 'video': 'aqz-KE-bpKQ'}
+    bridge.handle({**control, 'value': mouse})
+    assert shown == [] and held() == mouse, 'the mouse: the change, no message'
+    bridge.handle({**control, 'value': value, 'byKey': True})
+    bridge.handle({**control, 'value': value, 'byKey': True})
+    assert held() == value and shown == [(said, 1000)] * 2
 
 
 def test_open_accepts_only_a_valid_browser_process_id():

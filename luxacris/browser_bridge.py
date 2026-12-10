@@ -917,6 +917,9 @@ class BrowserBridge(QObject):
             elif action == "mute":
                 self.window.mute.setChecked(message["value"])
                 self.window.backend.set("mute", message["value"])
+            if message.get("byKey"):    # a key left it in the page: the message the window's own key shows
+                {"volume": self.window.say_volume, "mute": self.window.say_mute,
+                 "speed": self.window.say_speed}[action]()
         reply = self.state(message.get("metaRevision"), message.get("menuRevision"), page,
                            message.get("pageRevision"), older)
         if "signer" in message and not self._signs(message["signer"]):     # another browser's sign-in: not its own

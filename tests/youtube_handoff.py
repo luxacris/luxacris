@@ -104,6 +104,34 @@ def handoff(name, extension, scratch):
             playing = until(status, lambda s: not s['paused'] and s['position'] > sought['position'] + 1)
             assert playing['muted'] and playing['volume'] == 0
             assert page.evaluate(f'[{video}.paused, {video}.currentTime]') == [True, held]
+            # YouTube's own M, twice: its unmute and mute reach the player (at volume 0) as a key's changes, which the
+            # player says on the picture.
+            worker.evaluate('(() => {const pass = native; globalThis.keyed = [];'
+                            ' native = message => (keyed.push(message), pass(message)); return true;})()')
+            for muted in (False, True):
+                for kind in ('rawKeyDown', 'keyUp'):
+                    page.call('Input.dispatchKeyEvent', type=kind, key='m', code='KeyM', windowsVirtualKeyCode=77)
+                assert until(status, lambda s: s['muted'] is muted)['volume'] == 0
+            keyed = worker.evaluate("keyed.filter(m => m.action === 'mute').map(m => [m.value, m.byKey === true])")
+            assert keyed == [[False, True], [True, True]], keyed
+            # YouTube's own Down, twice with its player focused: to 0 (the player's volume already) and at 0, the end of
+            # the range; each is said. With the focus outside its player YouTube leaves Down to the page (a scroll):
+            # nothing is said.
+            def downs():
+                return worker.evaluate("keyed.filter(m => m.action === 'volume').map(m => [m.value, m.byKey === true])")
+
+            def down():
+                for kind in ('rawKeyDown', 'keyUp'):
+                    page.call('Input.dispatchKeyEvent', type=kind, key='ArrowDown', code='ArrowDown',
+                              windowsVirtualKeyCode=40)
+            page.evaluate("document.querySelector('#movie_player').focus()")
+            for count in (1, 2):
+                down()
+                assert until(downs, lambda said: len(said) == count) == [[0, True]] * count
+            page.evaluate('document.activeElement.blur()')
+            down()
+            time.sleep(1)
+            assert downs() == [[0, True]] * 2 and status()['volume'] == 0
             assert switch_ready(page) is True
             switched = time.monotonic()
             page.click(TOGGLE)

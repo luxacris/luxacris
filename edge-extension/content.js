@@ -868,7 +868,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(reply.mode==='attached' && !pageEnd && Number.isFinite(reply.volume) && typeof reply.muted==='boolean')
       ui.showSound(reply.volume,reply.muted);
   }
-  async function control(type, value, shows) {
+  // `byKey`: the value a key left, changed or not (YouTube's own Up, Down and M, the page's < and >): the player says
+  // it on the picture, as its own key's (BrowserBridge); one the mouse set it does not.
+  async function control(type, value, shows, byKey=false) {
     const request=type, mediaKey=type==='mediaPause' || type==='mediaSeek';
     if(mediaKey) type=type==='mediaPause' ? 'pause' : 'seek';
     const video=mediaKey ? state.video : LuxAcris.videoId(location.href);
@@ -903,7 +905,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(type==='picture') state.compare=false;
     render();
     // The reply leaves out the metadata and menu the page holds: a held key's repeats stay light.
-    const response = await send({type:request, video, value,
+    const response = await send({type:request, video, value, ...(byKey ? {byKey:true} : {}),
       ...(mediaKey ? {playId:state.playId} : {}), ...revisionsHeld(shows)});
     if(type==='signin' && signinRequest===operation) signinRequest=null;
     if(operation!==revision || (!mediaKey && video!==LuxAcris.videoId(location.href)) || suspended) return;

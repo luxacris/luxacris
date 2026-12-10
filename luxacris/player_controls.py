@@ -129,11 +129,23 @@ class ControlsMixin:
             self.show_text("Volume is controlled by your TV or receiver")
             return
         self.volume.setValue(self.volume.value() + step)
-        self.show_text(f"Volume {self.volume.value()} %", 1000)
+        self.say_volume()
 
     def toggle_mute(self):
         self.mute.click()
+        self.say_mute()
+
+    # What a key's change of the volume, the mute or the speed says on the picture, as the window holds it then: the
+    # keys (and the wheel) here, and YouTube's own keys in its page (BrowserBridge: a change the page sends as made by
+    # a key). A slider or button moved with the mouse says nothing: it shows the change itself.
+    def say_volume(self):
+        self.show_text(f"Volume {self.volume.value()} %", 1000)
+
+    def say_mute(self):
         self.show_text("Mute" if self.mute.isChecked() else "Sound on", 1000)
+
+    def say_speed(self):
+        self.show_text(f"Speed {local_speed.text(self.speed.value())}×", 1000)
 
     def toggle_compare(self):
         self.compare.click()
@@ -198,7 +210,7 @@ class ControlsMixin:
         value = self.speed.value()
         speed = 1.0 if not step else local_speed.step_up(value) if step > 0 else local_speed.step_down(value)
         self.speed.setValue(speed)
-        self.show_text(f"Speed {local_speed.text(self.speed.value())}×", 1000)
+        self.say_speed()
 
     # Window size presets: of the video's own size (one video pixel per screen pixel), or as large
     # as the screen allows; never full screen, never larger than the screen's work area.

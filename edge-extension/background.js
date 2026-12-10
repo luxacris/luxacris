@@ -499,7 +499,9 @@ async function handle(message, sender) {
        "subtitleDelay", "subtitleStyle", "subtitleText", "secondSubtitles", "subtitleMode", "info", "display", "key",
        "preset", "page", "view"].includes(message.type)) {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
-    const response=await native({action: message.type, video: message.video, value: message.value, ...revisions(message)});
+    // byKey: a key left this volume, mute or speed: the player says it on the picture.
+    const response=await native({action: message.type, video: message.video, value: message.value,
+      ...(message.byKey===true ? {byKey: true} : {}), ...revisions(message)});
     if(response.ok && message.type==='mode') await chrome.storage.session.set({preferredMode:message.value});
     // A level drag shows a step on the player until its end or a pick (dragLeft)
     if(message.type==='preview' || message.type==='picture')

@@ -790,16 +790,17 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     lastSeek=position;latest('seek',position);
   }
   // Send only the newest pending value of a rapidly repeated control (drag,
-  // key repeat, volume slider). One request per control is in flight at a time.
-  async function latest(type,value) {
-    queued.set(type,{video:getState().state?.video,value});
+  // key repeat, volume slider). One request per control is in flight at a time. `byKey` goes with its value
+  // (content.js, control).
+  async function latest(type,value,byKey=false) {
+    queued.set(type,{video:getState().state?.video,value,byKey});
     if(sending.has(type)) return;
     sending.add(type);
     try {
       while(queued.has(type)) {
         const target=queued.get(type);queued.delete(type);
         if(!current() || target.video!==getState().state.video) break;
-        await control(type,target.value);
+        await control(type,target.value,undefined,target.byKey);
       }
     } finally {sending.delete(type);}
   }
@@ -827,7 +828,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   function stepSpeed(direction) {
     const speeds=[.25,.5,.75,1,1.25,1.5,1.75,2,2.5,3,4],speed=getState().state.speed || 1;
     const next=direction>0 ? speeds.find(v=>v>speed+1e-6) : speeds.findLast(v=>v<speed-1e-6);
-    if(next) control('speed',next);
+    control('speed',next ?? speed,undefined,true);     // < and >, YouTube's own speed keys: said also at an end
   }
   function intercept(event) {
     if (!trusted(event) || !ownsControls() || !player?.contains(event.target) || event.target.closest('.luxacris-menu,.luxacris-toggle,.luxacris-chapter-button,.luxacris-info-button')) return;
@@ -941,7 +942,10 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     if (!ownsControls()) return;
     // Arrow keys belong to a focused widget that uses them (YouTube's volume slider, chips, listboxes).
     if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key) &&
-        origin.closest('[role=slider]:not(.luxacris-timeline),[role=listbox],[role=tablist],[role=radiogroup],[role=menu]:not(.luxacris-menu),[role=menubar],[role=tree],[role=grid]')) return;
+        origin.closest('[role=slider]:not(.luxacris-timeline),[role=listbox],[role=tablist],[role=radiogroup],[role=menu]:not(.luxacris-menu),[role=menubar],[role=tree],[role=grid]')) {
+      if(origin.closest('.ytp-volume-panel')) soundKey(keyCombo(key,event),event);    // Up and Down there too
+      return;
+    }
     // Space/Enter should activate a focused button, including YouTube account
     // actions and the gear, rather than becoming a global playback shortcut.
     if([' ', 'Enter'].includes(event.key) && event.target.closest('button,[role=button]') && !mouseSpace) {
@@ -971,6 +975,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     const row=digitRow(key,event), bindings=state || {};
     const action=pageKeyAction(key,event,bindings) || (row && pageKeyAction(row,event,bindings));
     if(action) take(event,action);
+    else soundKey(keyCombo(key,event),event);
   },true);
   // The player's keys come with its status ('keys': key -> action, player_ui.KEY_TABLE as the
   // window binds it). Hosts before it send none: these are the keys the page always had.
@@ -1049,25 +1054,44 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   document.addEventListener('keydown',event=>{
     if(LuxAcris.trusted(event)) used=event.target.closest?.('.ytp-volume-panel') ? 'slider' : 'other';
   },true);
-  // A change on YouTube's slider or mute button: the viewer's move where YouTube's player differs from what was last
-  // seen or written (not the extension's own write, nor the slider's display), as the control they used. A mute
-  // press (the mute changed by any other control) changes the mute alone: while the picture holds YouTube's controls
-  // the level YouTube moved with it (its unmute raises a low level to 5) is written back. A slider move sets the
-  // volume, with the unmute YouTube makes with it. Either is the viewer's YouTube choice too (`ownSound`).
-  function observe() {
+  // YouTube's own sound keys, which the page leaves to it: Up and Down set the level, M the mute. A press owns the
+  // change YouTube makes with it, from its keydown (the page's first handler, before anything is stopped) until that
+  // change is seen, or until the next task where it made none (sendSound).
+  const soundKeys={ArrowUp:true,ArrowDown:true,m:false};
+  let keyed=null;
+  function soundKey(combo,event) {
+    if(!(combo in soundKeys)) return;
+    const pending=keyed={level:soundKeys[combo],event};
+    setTimeout(()=>{if(keyed===pending) landKey();});
+  }
+  function landKey() {const {level,event}=keyed;keyed=null;sendSound(level,event);}
+  function observe() {if(keyed) landKey();else sendSound(used==='slider');}
+  // A change of YouTube's sound, as the control that made it. A level control (its slider, Up, Down) sets the volume,
+  // with the unmute YouTube makes with it; a mute press (its mute button, M, any other control that changed the mute)
+  // the mute alone: while the picture holds YouTube's controls the level YouTube moved with it (its unmute raises a low
+  // level to 5) is written back. Either is the viewer's YouTube choice too (`ownSound`). A change with no key is sent
+  // where YouTube's player differs from what was last seen or written (not the extension's own write, nor the slider's
+  // display). A key YouTube took (it changed the sound, or kept the key from the page at an end of the range) sends
+  // its own setting, changed or not, for the player to say on the picture as its own key's.
+  function sendSound(level, key=null) {
     const before=seen, now=youtube();
-    if(!before || !now || now.level===before.level && now.muted===before.muted) return;
-    const slider=used==='slider';
-    if(now.muted!==before.muted) {
-      if(ownSound) ownSound={...ownSound,muted:now.muted};
-      if(ownSound && !slider) youtube({level:before.level});
+    if(!before || !now) return;
+    const muted=now.muted!==before.muted, changed=muted || now.level!==before.level;
+    const byKey=!!key && (changed || key.defaultPrevented), mutePress=byKey && !level;
+    if(!changed && !byKey) return;
+    if(muted || mutePress) {
+      if(muted && ownSound) {
+        ownSound={...ownSound,muted:now.muted};
+        if(!level) youtube({level:before.level});
+      }
       if(getState().siteAd) control('mute',now.muted);
-      else if(current() && now.muted!==(queued.get('mute')?.value ?? current().muted)) latest('mute',now.muted);
-      if(!slider) return;
+      else if(current() && (mutePress || now.muted!==(queued.get('mute')?.value ?? current().muted)))
+        latest('mute',now.muted,mutePress);
+      if(!level) return;
     }
     if(ownSound) ownSound={...ownSound,level:now.level};
     const volume=LuxAcris.playerVolume(now.level/100);
-    if(current() && volume!==(queued.get('volume')?.value ?? current().volume)) latest('volume',volume);
+    if(current() && (byKey || volume!==(queued.get('volume')?.value ?? current().volume))) latest('volume',volume,byKey);
   }
   const volumeChanges=new MutationObserver(observe), muteChanges=new MutationObserver(observe);
   function mount() {
