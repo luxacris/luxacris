@@ -1110,11 +1110,7 @@ class LocalPlayerWindow(PlayerWindow):
         current = self.subtitles.currentData()
         current = current if isinstance(current, int) and not isinstance(current, bool) else "no"
         if choice != current:
-            self._before_sid(choice)
-            self.backend.set("sid", choice)
-            self._set_subtitle_combo(choice)
-        if choice != "no":
-            self.last_sid = choice
+            self.set_main(choice)
 
     def track_label(self, track):
         return track_label(track)
@@ -1203,34 +1199,21 @@ class LocalPlayerWindow(PlayerWindow):
         self._subtitle_chosen = choice
 
     def select_subtitle(self, track_id, remember=True):
-        self._before_sid(track_id)
+        """A pick of the main subtitles (set_main: a swap with the second subtitles in the order mpv takes), this
+        file's choice."""
         if track_id in (None, False, "no"):
             self._choose_subtitle((SUBS_OFF, None))
-            self.backend.set("sid", "no")
-            self._set_subtitle_combo("no")
+            self.set_main("no")
             self.show_text("Subtitles off")
             return
         track = self._track("sub", track_id)
         if track is None:
             return
         self._choose_subtitle(self._subtitle_entry(track_id))
-        self.backend.set("sid", track_id)
-        self._set_subtitle_combo(track_id)
-        self.last_sid = track_id
+        self.set_main(track_id)
         if remember:
             self._remember_subtitle(track_id)
         self.show_text("Subtitles: " + osd_literal(track_label(track)))
-
-    def _before_sid(self, track_id):
-        """Every main-subtitle change asks the features first (mpv refuses a
-        track that is already the second subtitles)."""
-        for feature in self.features:
-            feature.before_select_subtitle(track_id if track_id not in (None, False) else "no")
-
-    def _subtitle_picked(self, track_id):
-        # The base's subtitles model changed without select_subtitle (never shown here; kept so no path can skip
-        # the features or the library's record).
-        self._choose_subtitle(self._subtitle_entry(track_id))
 
     def second_name(self, track, short=False):
         """A second subtitle track by its language and title (track_label), on its row by language and codec."""
@@ -1240,12 +1223,6 @@ class LocalPlayerWindow(PlayerWindow):
         """The second subtitles' choices in the file's order, text first (view_math.secondary_choices)."""
         tracks = {t['id']: t for t in self.media_tracks if t.get('type') == 'sub'}
         return [tracks[i] for i in secondary_choices(self.media_tracks, self.subtitles.currentData())]
-
-    def _set_subtitle_combo(self, track_id):
-        self.subtitles.blockSignals(True)
-        self.subtitles.setCurrentIndex(max(0, self.subtitles.findData(track_id)))
-        self.subtitles.blockSignals(False)
-        self.controls.sync()
 
     def _remember_subtitle(self, track_id):
         track = self._track("sub", track_id)

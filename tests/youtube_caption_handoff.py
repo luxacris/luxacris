@@ -15,7 +15,10 @@ leaves the 120 %. 150 % chosen in B is taken; 160 % set in the player stays over
 A gives the player's largest, 200 %; another video's page keeps A's record as it was.
 
 Then the captions YouTube shows go with the switch (page-audio.js): turned on with YouTube's captions button, the
-player shows a track in the language YouTube shows them in; turned off there, none."""
+player shows the track YouTube shows (its language, its automatic captions where those show); the page moved on to
+a video with an English track of its own while the player plays, the video follows and the player keeps English,
+that own track (YouTube's page may show other captions for it: it prints both); turned off on YouTube, the player
+shows none."""
 
 import json
 from pathlib import Path
@@ -35,6 +38,8 @@ OTHER = '0e3GPea1Tyg'
 TIMEOUT = 400    # the run's own limit (test_extension_youtube)
 NOTE = "document.querySelector('.luxacris-note')?.textContent || ''"
 KEPT = "localStorage.getItem('yt-player-caption-display-settings')"
+# The kind of the track YouTube's player shows ('asr': its automatic captions; '' its own track).
+KIND = "document.getElementById('movie_player')?.getOption?.('captions', 'track')?.kind ?? ''"
 # The captions YouTube's player shows: its track's language ('' while it shows none), as page-audio.js reads it.
 SHOWN = ("(() => { const t = document.getElementById('movie_player')?.getOption?.('captions', 'track');"
          " return t?.translationLanguage?.languageCode || t?.languageCode || ''; })()")
@@ -108,6 +113,10 @@ def captions_turned(page, on):
         page.click('.ytp-subtitles-button')
         page.wait(f'!!{SHOWN} === {json.dumps(on)}', 20)
     return page.evaluate(SHOWN)
+
+
+def names_of(state):
+    return {t['id']: t['name'] for t in state['subtitleMenu']['primary'] + state['subtitleMenu']['more']}
 
 
 def returned(page):
@@ -259,20 +268,36 @@ def run(name, extension, scratch):
             if unavailable:
                 return unavailable
             for on in (True, False):
-                language = captions_turned(page, on)
+                language, kind = captions_turned(page, on), page.evaluate(KIND)
                 handed_off(page, a.status)
                 # the player's pick follows its track list
                 state = until(a.status, lambda s: len(s['subtitleMenu']['primary'] + s['subtitleMenu']['more']) > 2,
                               60)
-                if on:
-                    state = until(a.status, lambda s: s.get('subtitle') not in (None, 'no'), 30)
-                    names = {t['id']: t['name'] for t in state['subtitleMenu']['primary'] + state['subtitleMenu']['more']}
-                    print('YouTube shows', language, '; the player', names[state['subtitle']], flush=True)
-                    assert subtitles.language_name(language) in names[state['subtitle']], \
-                        (language, names[state['subtitle']])
-                else:
+                if not on:
                     assert state.get('subtitle') == 'no', state.get('subtitle')
+                    returned(page)
+                    continue
+                state = until(a.status, lambda s: s.get('subtitle') not in (None, 'no'), 30)
+                names = {t['id']: t['name'] for t in state['subtitleMenu']['primary'] + state['subtitleMenu']['more']}
+                print('YouTube shows', language, kind, '; the player', names[state['subtitle']], flush=True)
+                assert subtitles.language_name(language) in names[state['subtitle']], (language, names[state['subtitle']])
+                assert (kind == 'asr') == ('Original' in names[state['subtitle']]), (kind, names[state['subtitle']])
+                # The page goes on to a video with an English track of its own while the player plays: the video
+                # follows, and keeps the language, its own track before automatic captions.
+                nav = page.call('Page.navigate', url=f'https://www.youtube.com/watch?v={OTHER}&hl=en', timeout=60)
+                if 'errorText' in nav:
+                    return f'YouTube watch page unavailable: {nav["errorText"]}'
+                state = until(a.status, lambda s: s.get('video') == OTHER and s.get('loaded')
+                              and s.get('subtitle') not in (None, 'no'), 120)
+                own = {t['id']: t.get('lang') for t in state['subtitleMenu']['more']}
+                page.wait(f'!!{SHOWN}', 30)
+                print('the following video: YouTube shows', page.evaluate(SHOWN), page.evaluate(KIND), '; the player',
+                      own.get(state['subtitle']) or names_of(state)[state['subtitle']], flush=True)
+                assert own.get(state['subtitle']) == 'en', names_of(state)[state['subtitle']]
                 returned(page)
+                unavailable = opened(page, VIDEO)
+                if unavailable:
+                    return unavailable
     return None
 
 

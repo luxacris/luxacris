@@ -360,8 +360,10 @@ class BrowserBridge(QObject):
 
     def _end_signin(self):
         """End the sign-in held: a video fetched with it that plays reloads without it; one still to open (a renderer
-        starting) opens without it, as the browser asked."""
+        starting) opens without it, as the browser asked. A private window's hand-over's captions end with it."""
         self._sign(None, reload=not self.pending_open)
+        if self.window.journal.private_video:
+            self.window.end_caption_sequence()
 
     def _play(self):
         if self.window.page_end() == 'finished':
@@ -718,6 +720,8 @@ class BrowserBridge(QObject):
             self.window.source_titles.clear()
             # The hand-over's id: the extension's for this open (a late answer is known as its own by it), else new.
             self.play_id, self.page_video = message.get('playId') or uuid.uuid4().hex, message['video']
+            if 'follow' not in message:
+                self.window.end_caption_sequence()      # a new hand-over: its own captions (its reading) or the mode
             self.tells_next = message.get('upNext', False)
             # From here the page's video opens (the window may show, or its surface attach, before it loads)
             self.opening = message
@@ -766,6 +770,7 @@ class BrowserBridge(QObject):
             self._handed_over(message)
             state = self.state()
             self._end_watch()
+            self.window.end_caption_sequence()
             self.window.journal.event(f"browser release at {state['position']:.1f} s")
             self.pending_open = None
             self.opening = None
@@ -879,7 +884,10 @@ class BrowserBridge(QObject):
                 index = combo.findData(message["value"])
                 if index < 0:
                     raise ValueError("That setting is no longer available.")
-                combo.setCurrentIndex(index)
+                if action == "subtitle":
+                    w.select_subtitle(message["value"], osd=False)     # a pick, also of the track shown
+                else:
+                    combo.setCurrentIndex(index)
             elif action == "audio":         # a track, or a sound choice (youtube_audio.change)
                 if not youtube_audio.change(self.window, message["value"]):
                     raise ValueError("That setting is no longer available.")
@@ -938,8 +946,10 @@ class BrowserBridge(QObject):
         w = self.window
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
+        shown = message.get("captions")       # the player's (language, generated) from the wire's form
         w.open_source(start_position=message["position"], start_paused=message["paused"], viewing=message["viewing"],
-                      audio=message.get("audio"), captions=message.get("captions"))
+                      audio=message.get("audio"),
+                      captions=shown if shown in (None, 'off') else (shown['language'], shown['generated']))
 
     def watch_browser(self, pid):
         """Wait (without polling) for the owning browser process to exit."""

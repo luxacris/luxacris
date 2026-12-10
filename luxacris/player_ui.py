@@ -1134,15 +1134,15 @@ def second_subtitle_rows(p):
 def subtitle_outcome(p):
     """What the subtitle mode did for the open video (PlayerWindow.subtitle_outcome, recorded when it ran): 'English',
     'English · Forced', 'off for this video', 'no subtitles', 'resumed', 'kept your choice', 'your choice', 'as on
-    YouTube', 'German not offered here'; 'next file' ('next video') when the mode was changed since; '' before it
-    ran."""
+    YouTube', 'German not offered here', 'waiting for its tracks'; 'next file' ('next video') when the mode was changed
+    since; '' before it ran, and for the Off mode's own off (its name says it)."""
     mode, outcome = p.subtitle_outcome or (None, None)
     if not p.loaded or outcome is None:
         return ''
     if mode != p.subtitle_mode:
         return f'next {p.ITEM_NAME}'
     if isinstance(outcome, str):
-        return outcome
+        return '' if (mode, outcome) == ('off', 'off for this video') else outcome
     track = next((t for t in p.media_tracks if t.get('type') == 'sub' and t.get('id') == outcome), {})
     code = str(track.get('lang') or '')
     name = language_name(code) if code and language(code) not in ('', 'und', 'mis', 'zxx', 'mul') else ''
@@ -1151,9 +1151,10 @@ def subtitle_outcome(p):
 
 
 def subtitle_mode_value(p):
-    """'Auto · English', 'Auto · kept your choice', 'Always · next file' (design 10 R1)."""
+    """'Auto · English', 'Auto · kept your choice', 'Always · next file', 'Off · as on YouTube' (design 10 R1): the
+    mode and what started the open video, whatever the mode."""
     name = SUBTITLE_MODES.get(p.subtitle_mode, 'Auto')
-    outcome = subtitle_outcome(p) if p.subtitle_mode != 'off' else ''
+    outcome = subtitle_outcome(p)
     return f'{name} · {outcome}' if outcome else name
 
 
@@ -1167,9 +1168,21 @@ def subtitle_mode_rows(p):
     rows = [{'kind': 'note', 'text': ' '.join(text for text in (note, p.MODE_NOTE) if text)}]
     outcome = subtitle_outcome(p)
     for mode, name in SUBTITLE_MODES.items():
-        rows.append({'kind': 'choice', 'title': name, 'value': outcome if p.subtitle_mode == mode and mode != 'off' else '',
+        rows.append({'kind': 'choice', 'title': name, 'value': outcome if p.subtitle_mode == mode else '',
                      'checked': p.subtitle_mode == mode, 'change': mode, 'next': 'subtitles'})
     return rows
+
+
+def subtitle_page_rows(p):
+    """The Subtitles page's rows below its tracks, both players, in the local player's order, as (title, glyph,
+    value, page): Second subtitles (Shift+S) while a video is open, Size and position (= / -, Shift+Up / Shift+Down),
+    Text style, Subtitle delay (Z / X) and Subtitle mode; and its slider Brightness in HDR (display_menu)."""
+    rows = [(*SECOND_SUBTITLES[:2], second_subtitles_value(p), 'sub_second')] if p.loaded else []
+    rows += [(subtitle_size.TITLE, subtitle_size.GLYPH, subtitle_size.value(p.subtitle_style), subtitle_size.PAGE),
+             (subtitle_text.TITLE, subtitle_text.GLYPH, subtitle_text.value(p.subtitle_text), subtitle_text.PAGE),
+             ('Subtitle delay', 'timer-outline', delay_text(p.subtitle_delay()), 'sub_delay'),
+             (*SUBTITLE_MODE[:2], subtitle_mode_value(p), 'sub_mode')]
+    return rows, display_menu.sub_white_slider(p)
 
 
 def subtitle_page(p, page):
@@ -2002,18 +2015,11 @@ class SettingsMenu(QWidget):
         return run
 
     def subtitle_rows(self):
-        """The Subtitles page's rows below its tracks (both players, in the local player's order): Second subtitles
-        (Shift+S) while a video is open, Size and position (= / -, Shift+Up / Shift+Down), Text style, Subtitle delay
-        (Z / X), Subtitle mode and the slider Brightness in HDR."""
+        """The Subtitles page's rows below its tracks (both players: subtitle_page_rows) and its slider."""
         p = self.player
-        rows = [(*SECOND_SUBTITLES[:2], second_subtitles_value(p), 'sub_second')] if p.loaded else []
-        rows += [(subtitle_size.TITLE, subtitle_size.GLYPH, subtitle_size.value(p.subtitle_style), subtitle_size.PAGE),
-                 (subtitle_text.TITLE, subtitle_text.GLYPH, subtitle_text.value(p.subtitle_text), subtitle_text.PAGE),
-                 ('Subtitle delay', 'timer-outline', delay_text(p.subtitle_delay()), 'sub_delay'),
-                 (*SUBTITLE_MODE[:2], subtitle_mode_value(p), 'sub_mode')]
+        rows, item = subtitle_page_rows(p)
         for title, glyph, value, page in rows:
             self.row(title, value, glyph, lambda _=False, page=page: self.options(page), arrow=True)
-        item = display_menu.sub_white_slider(p)
         self.step_slider(item, lambda step: (p.set_display_setup(**step['change']),
                                              self.options('subtitles', item['title'])))
 
@@ -2199,7 +2205,7 @@ class SettingsMenu(QWidget):
             groups = p.subtitle_menu()
             for track in groups['primary' if page == 'subtitles' else 'more']:
                 button = self.row(track['name'], checked=p.subtitles.currentData() == track['id'],
-                    callback=lambda _=False, track=track: select(lambda: p.subtitles.setCurrentIndex(p.subtitles.findData(track['id']))))
+                    callback=lambda _=False, track=track: select(lambda: p.select_subtitle(track['id'], osd=False)))
                 button.setEnabled(track['id'] is not None)
             if page == 'subtitles' and groups['more']:
                 self.row('More languages', str(len(groups['more'])), callback=lambda: self.options('subtitle_more'), arrow=True)
@@ -2494,8 +2500,10 @@ class SettingsMenu(QWidget):
             return repr(subtitle_delay_rows(self.player))
         if page == subtitle_size.PAGE:
             return self.player.subtitle_style, self.player.lowest_position()
-        if page == 'subtitles':
-            return delay_text(self.player.subtitle_delay()), self.player.subtitle_style
+        if page == 'subtitles':     # its tracks' check and the rows below them (subtitle_page_rows)
+            return self.player.subtitles.currentData(), repr(subtitle_page_rows(self.player))
+        if page in ('sub_second', subtitle_text.PAGE, 'sub_mode'):
+            return repr(subtitle_page(self.player, page)['rows'])
         if preset_menu.is_page(page):
             return repr(preset_menu.rows(self.player.presets, page))
         if page not in PICTURE_PAGES:

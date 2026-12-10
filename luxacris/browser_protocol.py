@@ -114,8 +114,8 @@ def validate(message):
         if "audio" in message:
             opened["audio"] = audio_track(message["audio"], blank=False)
         # How YouTube's own player showed the captions as the viewer moved its video here (the switch): 'off', or
-        # {language, generated: its automatic captions}, which the player keeps as (language, generated)
-        # (subtitles.caption_choice).
+        # {language, generated: its automatic captions}, the same form after the check, so that the native host's
+        # checked open passes the player's check again.
         if "captions" in message:
             opened["captions"] = captions_shown(message["captions"])
         # The caption size chosen in YouTube's caption options, where it changed in the browser profile (YouTube's
@@ -235,13 +235,13 @@ LANGUAGE = re.compile(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}')
 
 
 def captions_shown(value):
-    """A hand-over's captions as YouTube showed them: 'off', or (language, generated) from {language, generated}."""
+    """A hand-over's captions as YouTube showed them, 'off' or {language, generated}, checked: the form it takes."""
     if value == 'off':
         return value
     if (not isinstance(value, dict) or set(value) != {'language', 'generated'} or not isinstance(value['language'], str)
             or not LANGUAGE.fullmatch(value['language']) or not isinstance(value['generated'], bool)):
         raise ValueError('Expected the captions YouTube showed.')
-    return value['language'], value['generated']
+    return {'language': value['language'], 'generated': value['generated']}
 
 
 def identity(message, key):

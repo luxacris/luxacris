@@ -91,15 +91,29 @@ def caption_choice(track):
     return code.removesuffix('-orig'), _generated(track)
 
 
-def caption_track(tracks, choice):
-    """The subtitle track of `tracks` that shows `choice` (caption_choice; a hand-over's, as YouTube showed its
-    captions): 'no' for 'off'; else the id of a track in its language, of the same kind first (automatic captions or
-    not), then with the same code ('en-GB'), then in mpv's order; None where none is in that language."""
+def _code(track):
+    """A track's caption code as YouTube names it: its lang without yt-dlp's '-orig', lower case."""
+    return str(track['lang']).lower().removesuffix('-orig')
+
+
+def _language_and_script(code):
+    """A caption code's language (as language() reads it) and its script ('hant' in 'zh-Hant'; '' for none): what
+    the next videos keep of a choice, its region apart."""
+    parts = str(code).lower().removesuffix('-orig').replace('_', '-').split('-')
+    return language(parts[0]), next((part for part in parts[1:] if len(part) == 4 and part.isalpha()), '')
+
+
+def caption_track(tracks, choice, exact=False):
+    """The subtitle track of `tracks` that shows `choice` (caption_choice; a hand-over's reading, as YouTube showed
+    its captions): 'no' for 'off'. `exact`, the video handed over: the track with the code YouTube showed ('en-US',
+    'zh-Hant') and its kind (automatic captions or not). Else, the next videos: a track in its language and script
+    ('zh-Hant' is not 'zh-Hans'), a video's own track before automatic captions, as YouTube does, then the same
+    code, then mpv's order. None where none matches."""
     if choice == 'off':
         return 'no'
     code, generated = choice
-    subs = [t for t in tracks if t.get('type') == 'sub' and t.get('lang') and language(t['lang']) == language(code)]
-    if not subs:
-        return None
-    return min(subs, key=lambda t: (_generated(t) != generated,
-                                    str(t['lang']).lower().removesuffix('-orig') != code.lower()))['id']
+    subs = [t for t in tracks if t.get('type') == 'sub' and t.get('lang')]
+    if exact:
+        return next((t['id'] for t in subs if _code(t) == code.lower() and _generated(t) == generated), None)
+    same = [t for t in subs if _language_and_script(t['lang']) == _language_and_script(code)]
+    return min(same, key=lambda t: (_generated(t), _code(t) != code.lower()))['id'] if same else None

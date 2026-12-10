@@ -778,11 +778,6 @@ class ViewFeature(Feature):
             return None
         return next((t for t in self.window.media_tracks if t.get('type') == 'sub' and t.get('id') == track_id), None)
 
-    def before_select_subtitle(self, sid):
-        """The main subtitles are moving from the track the menu shows to `sid`: the second subtitles make way
-        (PlayerWindow.swap_secondary)."""
-        self.window.swap_secondary(sid, self.window.subtitles.currentData())
-
     # ------------------------------------------------------------ screenshots
     def _shot_folder(self):
         """The screenshot folder, made if missing; None (said) when it cannot be."""

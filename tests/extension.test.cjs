@@ -5720,6 +5720,26 @@ test('Subtitles/CC: the player\'s rows in its order with the slider Brightness i
   await forwardsToHost('subtitleMode','off');
 });
 
+test('Subtitles/CC: an open page shows the brightness the player reads back with its next status',async()=>{
+  const slider=value=>({kind:'slider',title:'Brightness in HDR',value,glyph:'brightness-5',tip:'',
+    steps:[{label:'Windows',title:'Windows SDR white',checked:true,enabled:true,tip:'',change:{sub_white:0}},
+      {label:'203',title:'203 nits',checked:false,enabled:true,tip:'',change:{sub_white:203}}]});
+  const reply=value=>({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,
+    speed:1,compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
+    subtitleDelay:0,menu:MODEL,menuRows:{sub_hdr:slider(value)},keys:{}});   // the menu's part whole, as a status has it
+  const p=modelPage();p.setResponse(reply('Windows · 160 nits'));
+  await settle();p.el('connect').click();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
+  const shown=()=>rowNamed(d,'Brightness in HDR').querySelector('.luxacris-value').textContent;
+  assert.equal(shown(),'Windows · 160 nits');
+  p.setResponse(reply('Windows · 240 nits'));       // the Windows SDR white changed: mpv reads back another white
+  now+=2000;await p.tick();await settle();
+  assert.equal(shown(),'Windows · 240 nits','the open page drawn again');
+  p.dom.window.close();
+});
+
 test('Size and position: quick picks before the player answers each send their step, so they add up',async()=>{
   const p=modelPage();
   p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,

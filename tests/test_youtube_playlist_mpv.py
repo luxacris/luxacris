@@ -135,6 +135,8 @@ def test_a_pages_playlist_plays_in_order_with_its_list_and_up_next(window):
     fresh = w.load_options(0, False)['ytdl-format']
     assert listing[0].endswith('list=pl') and entry == (f'http://localhost:{port}/watch?v=e1', fresh)
     assert query(w, 'file-local-options/keep-open') == 'always'     # (mpv_scripts/ytdlp_addresses.lua)
+    # and with no subtitles of mpv's own, the window starting them once their tracks are read (SUBTITLES_START)
+    assert (query(w, 'file-local-options/sid'), query(w, 'file-local-options/secondary-sid')) == (False, False)
     w.backend.command('seek', 7.5, 'absolute')
     wait_until(app, lambda: w.up_next_active(), 20)
     assert w.up_next_target.name == 'Entry 2' and w.plays_next()

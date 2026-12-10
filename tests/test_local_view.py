@@ -1063,8 +1063,8 @@ def test_second_subtitles_cycle_text_first_and_are_remembered(tmp_path, monkeypa
         fake.clear()
         menu.options('sub_track')
         next(b for b in menu.body.findChildren(QPushButton) if b.accessibleName() == 'German · SRT').click()
-        assert fake.sets()[:2] == [('secondary-sid', 1), ('sid', 2)] and window.secondary_sid == 1
-        assert menu.page == 'subtitles'
+        assert fake.sets()[:3] == [('secondary-sid', 'no'), ('sid', 2), ('secondary-sid', 1)]   # the order mpv takes
+        assert window.secondary_sid == 1 and menu.page == 'subtitles'
         menu.options('sub_second')
         names = [b.accessibleName() for b in menu.body.findChildren(QPushButton)]
         assert names == ['Second subtitles', 'Off', 'French · ASS', 'English · PGS · Forced']
@@ -2155,7 +2155,7 @@ def test_main_subtitles_never_take_the_second_track(tmp_path, monkeypatch, media
         window.set_secondary(2)
         fake.clear()
         press(window, K.Key_S)                          # S: PGS → German, the second track: swapped
-        assert fake.sets()[:2] == [('secondary-sid', 1), ('sid', 2)]
+        assert fake.sets()[:3] == [('secondary-sid', 'no'), ('sid', 2), ('secondary-sid', 1)]   # the order mpv takes
         assert window.subtitles.currentData() == 2 and window.secondary_sid == 1
         press(window, K.Key_C)                          # off, then C brings German back
         press(window, K.Key_C)

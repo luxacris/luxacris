@@ -309,8 +309,9 @@ class SourceMixin:
         A local file is looked at off the GUI thread first (`_open_local`); `prepared` is what that
         found: (the source, its header read or None), the wait for the header already spent. `audio`: the
         YouTube audio track asked for a new video (youtube_audio.KEY; None: YouTube's default); a reopen
-        keeps the one asked for the video. `captions`: how YouTube's page showed the new video's captions
-        (subtitles.caption_choice), which it starts with; None: as the viewer last chose them (caption_carry)."""
+        keeps the one asked for the video. `captions`: how YouTube's page showed the new video's captions at the
+        viewer's switch ('off' or (code, automatic captions)), which it starts with (new_video_subtitles). The window's
+        own open (no `viewing`) is a playback sequence of its own (end_caption_sequence)."""
         if prepared is None and not resume:
             self._opener.cancel()       # a newer open: one still being looked at is dropped
             if self._open_local(start_position, start_paused, status):
@@ -333,8 +334,10 @@ class SourceMixin:
         if not resume:
             self._withdraw_up_next()    # this open takes the window
         bridge = getattr(self, 'browser_bridge', None)
-        if bridge and not resume and viewing is None:
-            bridge.window_opens()       # the window's own open: no hand-off's, nor its sign-in
+        if not resume and viewing is None:
+            self.end_caption_sequence()     # the window's own open: none of a hand-over's captions
+            if bridge:
+                bridge.window_opens()       # nor its hand-off, nor its sign-in
         if self.restart_pending:
             # The old mpv is still connected but about to be replaced: open in the new one.
             if not resume:            # (a reload of the playing file is what the restart does anyway)

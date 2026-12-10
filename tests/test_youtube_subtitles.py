@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication
 from luxacris import display_menu, subtitle_text
 from luxacris.display_output import DisplaySetup, dump_display
 from luxacris.browser_protocol import validate
+from luxacris.player_source import SourceMixin
 from luxacris.player_ui import menu_page, menu_rows
 from luxacris.subtitles import caption_choice, caption_track
 from step_sliders import pick, slider_names
@@ -218,25 +219,33 @@ def test_the_local_player_names_its_second_subtitles_as_before(tmp_path, monkeyp
         window.close()
 
 
-def test_the_main_subtitles_take_the_second_track_and_the_second_takes_the_main(tmp_path, monkeypatch):
-    """mpv refuses a track shown twice: picking the second subtitles' track as the main one swaps them (the main
-    track mpv shows becomes the second), and from off turns the second off; the second goes before the main."""
-    window = youtube(tmp_path, monkeypatch)
-    try:
-        opens(window)
-        window._tracks([dict(t, selected=True) if t.get('id') == 3 and t['type'] == 'sub' else t for t in TRACKS])
-        assert window.subtitles.currentData() == 3
-        window.set_secondary(1, osd=False)
-        window.sets.clear()
-        window.subtitles.setCurrentIndex(window.subtitles.findData(1))
-        assert window.sets[:2] == [('secondary-sid', 3), ('sid', 1)] and window.secondary_sid == 3
-        window._tracks(TRACKS)                      # mpv shows none now: from off the second goes off
-        window.set_secondary(4, osd=False)
-        window.sets.clear()
-        window.subtitles.setCurrentIndex(window.subtitles.findData(4))
-        assert window.sets[:2] == [('secondary-sid', 'no'), ('sid', 4)] and window.secondary_sid == 'no'
-    finally:
-        window.close()
+def test_the_main_subtitles_take_the_second_track_and_the_second_takes_the_main(window, monkeypatch):
+    """Both players: mpv refuses a track in two slots, so picking the second subtitles' track as the main one frees
+    the second slot first, then shows the new main and the old main second; from off, or picked in the Advanced
+    window's list (which moves first), the second goes off. The menu names mpv's main (main-selection 0), never the
+    last track marked selected."""
+    recorded(window, monkeypatch)
+    window.loaded = True
+    both = [dict(t, selected=True, **{'main-selection': 1 if t.get('id') == 3 else 0}) if t.get('id') in (1, 3)
+            and t['type'] == 'sub' else t for t in TRACKS]
+    window._tracks(both)                     # mpv shows German (1) as the main, English (3) second, listed after it
+    assert window.subtitles.currentData() == 1
+    window.set_secondary(3, osd=False)
+    window.sets.clear()
+    window.select_subtitle(3)                # either player's pick of English as the main
+    assert [s for s in window.sets if s[0] in ('sid', 'secondary-sid')] == [
+        ('secondary-sid', 'no'), ('sid', 3), ('secondary-sid', 1)]
+    assert (window.subtitles.currentData(), window.secondary_sid) == (3, 1)
+    window.select_subtitle('no')
+    window.sets.clear()
+    window.select_subtitle(1)                # the second's track from off: the second goes off
+    assert [s for s in window.sets if s[0] in ('sid', 'secondary-sid')] == [('secondary-sid', 'no'), ('sid', 1)]
+    assert window.secondary_sid == 'no'
+    window.set_secondary(3, osd=False)
+    window.sets.clear()
+    window.subtitles.setCurrentIndex(window.subtitles.findData(3))     # the Advanced window's list
+    assert [s for s in window.sets if s[0] in ('sid', 'secondary-sid')] == [('secondary-sid', 'no'), ('sid', 3)]
+    assert (window.subtitles.currentData(), window.secondary_sid) == (3, 'no')
 
 
 def test_a_reload_keeps_the_second_subtitles_and_another_video_starts_without(tmp_path, monkeypatch):
@@ -296,70 +305,127 @@ def test_the_page_sets_the_second_subtitles_and_shift_s_is_its_key(tmp_path, mon
 
 # ---------------------------------------------------------------- what starts a YouTube video's captions
 
-def test_caption_choices_carry_a_language_and_kind_and_find_it_on_another_video():
-    english, generated = TRACKS[4], TRACKS[3]
-    assert [caption_choice(t) for t in (None, english, generated, {'id': 9, 'type': 'sub'})] == [
+def handed_over(window, captions, tracks=TRACKS):
+    """A new hand-over at the viewer's switch, as the browser's side starts it: a sequence of its own, its video
+    starting with `captions` (how YouTube showed them: subtitles.caption_choice's form, or None: no reading)."""
+    window.end_caption_sequence()
+    opens(window, tracks, captions)
+
+
+def test_every_checked_open_checks_again_unchanged():
+    """The native host checks an open and relays what it checked; the player checks it again: whatever the check
+    gives (captions shown or off, an audio track, YouTube's caption size, a follow) passes it again, unchanged, after a
+    JSON round trip."""
+    import json
+    opened = {'action': 'open', 'url': f'https://www.youtube.com/watch?v={VIDEO}', 'position': 20, 'speed': 1,
+              'paused': False, 'language': 'en', 'mode': 'attached', 'history': 'page', 'playId': 'a' * 32}
+    for extra in ({}, {'captions': 'off'}, {'captions': {'language': 'en', 'generated': True}},
+                  {'captions': {'language': 'zh-Hant', 'generated': False}}, {'audio': 'de'},
+                  {'captionSize': 1, 'captionWritten': 1796766373974}, {'follow': 'b' * 32}, {'upNext': True}):
+        once = validate({**opened, **extra})
+        assert validate(json.loads(json.dumps(once))) == once, extra
+    assert validate({**opened, 'captions': {'language': 'en', 'generated': True}})['captions'] == {
+        'language': 'en', 'generated': True}
+
+
+def test_the_hand_over_carries_youtubes_captions_to_the_open(tmp_path, monkeypatch):
+    """'captions' at the viewer's switch: 'off' or {language, generated}, checked, the open taking it as the player's
+    (code, automatic captions); a hand-over without it (an older extension) has none."""
+    from test_youtube_parity import OPENED, taken_window
+    opened = {**OPENED, 'video': VIDEO}
+    assert validate({**opened, 'captions': 'off'})['captions'] == 'off'
+    assert 'captions' not in validate(opened)
+    for bad in ('on', None, {'language': 'en'}, {'language': 'en', 'generated': 1}, {'language': 'e', 'generated': False},
+                {'language': 'en', 'generated': False, 'name': 'English'}):
+        with pytest.raises(ValueError):
+            validate({**opened, 'captions': bad})
+    window, bridge = taken_window(tmp_path, monkeypatch, 'captions')
+    try:
+        for given, want in (({'captions': {'language': 'de', 'generated': False}}, ('de', False)),
+                            ({'captions': 'off'}, 'off'), ({}, None)):
+            bridge.handle({**OPENED, **given})
+            bridge._ready()
+            assert window.opens[-1]['captions'] == want
+    finally:
+        bridge.close()
+        window.close()
+
+
+def test_the_matcher_takes_what_youtube_showed_then_its_language_and_script():
+    """The handed-over video: the track YouTube showed, its code and kind exactly (automatic captions are yt-dlp's
+    '-orig' or so titled). The next videos: the language and script ('zh-Hant' is not 'zh-Hans'), a video's own track
+    before automatic captions, then the same code. None where none matches."""
+    english, automatic = TRACKS[4], TRACKS[3]
+    assert [caption_choice(t) for t in (None, english, automatic, {'id': 9, 'type': 'sub'})] == [
         'off', ('en', False), ('en-US', True), None]
-    assert caption_track(TRACKS, 'off') == 'no'
-    assert caption_track(TRACKS, ('en', False)) == 3 and caption_track(TRACKS, ('en', True)) == 2
+    assert caption_track(TRACKS, 'off') == 'no' and caption_track(TRACKS, 'off', exact=True) == 'no'
+    assert caption_track(TRACKS, ('en', False), exact=True) == 3 and caption_track(TRACKS, ('en-US', True), exact=True) == 2
+    assert caption_track(TRACKS, ('en', True), exact=True) is None       # YouTube's own en-US automatic: not 'en'
+    titled = [{'type': 'sub', 'id': 8, 'lang': 'en', 'title': 'English (auto-generated)'}, TRACKS[4]]
+    assert caption_track(titled, ('en', True), exact=True) == 8 and caption_track(titled, ('en', False), exact=True) == 3
+    assert caption_track(TRACKS, ('en', True)) == 3                     # the next video: its own track first
     assert caption_track(TRACKS, ('en-GB', False)) == 3                 # the language, whatever its region
     regions = [{'type': 'sub', 'id': 5, 'lang': 'en-US', 'title': 'English'}, {'type': 'sub', 'id': 6, 'lang': 'en-GB'}]
-    assert caption_track(regions, ('en-GB', False)) == 6 and caption_track(regions, ('en', False)) == 5   # its region first
-    assert caption_track([TRACKS[2], TRACKS[3]], ('en', False)) == 2    # another kind before no captions
+    assert caption_track(regions, ('en-GB', False)) == 6 and caption_track(regions, ('en', False)) == 5   # its code first
+    chinese = [{'type': 'sub', 'id': 7, 'lang': 'zh-Hans', 'title': 'Chinese (Simplified)'},
+               {'type': 'sub', 'id': 9, 'lang': 'zh-Hant', 'title': 'Chinese (Traditional)'}]
+    assert caption_track(chinese, ('zh-Hant', False), exact=True) == 9 and caption_track(chinese, ('zh-Hant', True)) == 9
+    assert caption_track(chinese[:1], ('zh-Hant', False)) is None       # another script is no match
+    assert caption_track([TRACKS[2], TRACKS[3]], ('en', False)) == 2    # automatic captions where it has no own
     assert caption_track(TRACKS, ('es', False)) is None
 
 
-@pytest.mark.parametrize('shown, sid, outcome', [
-    (('en', False), 3, 'as on YouTube'), (('en', True), 2, 'as on YouTube'), ('off', 'no', 'as on YouTube'),
-    (('fr-CA', False), 4, 'as on YouTube')])
-def test_a_handed_over_video_starts_with_the_captions_youtube_showed(tmp_path, monkeypatch, shown, sid, outcome):
-    """The captions YouTube's own player showed as the viewer moved the video here: its language (a caption track,
-    or its automatic captions), or off, whatever the Subtitle mode; the mode's row says so."""
+@pytest.mark.parametrize('shown, sid', [(('en', False), 3), (('en-US', True), 2), ('off', 'no'), (('fr', False), 4)])
+def test_a_handed_over_video_starts_with_the_captions_youtube_showed(tmp_path, monkeypatch, shown, sid):
+    """The captions YouTube's own player showed as the viewer moved the video here, whatever the Subtitle mode, and
+    the mode's row says so."""
     window = youtube(tmp_path, monkeypatch)
     try:
         window.subtitle_mode = 'always'
-        opens(window, captions=shown)
+        handed_over(window, shown)
         assert window.subtitles.currentData() == sid
         assert (('sid', sid) in window.sets) == (sid != 'no')
-        assert window.subtitle_outcome == ('always', outcome)
-        assert menu_rows(window)['sub_mode']['value'] == f'Always · {outcome}'
+        assert window.subtitle_outcome == ('always', 'as on YouTube')
+        assert menu_rows(window)['sub_mode']['value'] == 'Always · as on YouTube'
     finally:
         window.close()
 
 
-def test_youtubes_language_with_no_track_here_stays_off_and_says_why(tmp_path, monkeypatch):
-    """An auto-translation YouTube showed (yt-dlp gives the player none) or a language the video lacks here: off,
-    said on the OSD and on the mode's row; never another language in its place."""
+def test_youtubes_captions_with_no_such_track_here_stay_off_and_say_why(tmp_path, monkeypatch):
+    """A track YouTube showed that the video has not here (another code or kind), or a language it lacks: off, said
+    on the OSD and on the mode's row; never another track in its place. With no subtitles at all: the mode's."""
     window = youtube(tmp_path, monkeypatch)
     try:
-        opens(window, captions=('es', False))
-        assert window.subtitles.currentData() == 'no' and not any(k == 'sid' for k, _ in window.sets)
-        assert window.shown == ['Spanish subtitles are not offered for this video here.']
-        assert window.subtitle_outcome == ('auto', 'Spanish not offered here')
+        for shown, name in ((('es', False), 'Spanish'), (('en-GB', False), 'English'), (('en', True), 'English')):
+            window.shown.clear()
+            handed_over(window, shown)
+            assert window.subtitles.currentData() == 'no' and not any(k == 'sid' for k, _ in window.sets)
+            assert window.shown == [f'{name} subtitles are not offered for this video here.']
+            assert window.subtitle_outcome == ('auto', f'{name} not offered here')
         window.shown.clear()
-        opens(window, [t for t in TRACKS if t['type'] != 'sub'], captions=('es', False))   # no subtitles at all
+        handed_over(window, ('es', False), [t for t in TRACKS if t['type'] != 'sub'])   # no subtitles at all
         assert window.shown == [] and window.subtitle_outcome == ('auto', 'no subtitles')
     finally:
         window.close()
 
 
-def test_the_next_videos_start_with_the_last_choice_until_a_mode_is_picked(tmp_path, monkeypatch):
-    """YouTube's captions at the switch carry to the next videos (YouTube's next video, a page's entry, an open in
-    the window), as YouTube keeps them on; a track or Off picked in the player since does the same; a Subtitle mode
-    picked then decides from the next video, in the account's language, then English."""
+def test_the_next_videos_keep_the_choice_until_a_mode_is_picked(tmp_path, monkeypatch):
+    """The sequence's next videos (YouTube's next video, a page's entry) start with its choice: YouTube's reading,
+    then every pick in the player, in its language and script, a video's own track first, said "kept your choice";
+    a Subtitle mode picked then decides from the next video, for the account's language, then English."""
     window = youtube(tmp_path, monkeypatch)
     try:
-        opens(window, captions=('de', False))
-        assert window.subtitles.currentData() == 1
-        opens(window)
-        assert window.subtitles.currentData() == 1 and window.subtitle_outcome == ('auto', 'as on YouTube')
-        window.subtitles.setCurrentIndex(window.subtitles.findData(2))    # the viewer's pick: automatic English
+        handed_over(window, ('en-US', True))                  # YouTube's automatic captions
+        assert window.subtitles.currentData() == 2
+        opens(window)                                         # a video that follows: its own English track
+        assert window.subtitles.currentData() == 3 and window.subtitle_outcome == ('auto', 'kept your choice')
+        window.select_subtitle(1, osd=False)                  # the viewer's pick: German
         assert window.subtitle_outcome == ('auto', 'your choice')
         opens(window)
-        assert window.subtitles.currentData() == 2 and window.subtitle_outcome == ('auto', 'kept your choice')
-        window.toggle_captions()                                          # C: off
+        assert window.subtitles.currentData() == 1 and window.subtitle_outcome == ('auto', 'kept your choice')
+        window.toggle_captions()                              # C: off
         opens(window)
-        assert window.subtitles.currentData() == 'no'
+        assert window.subtitles.currentData() == 'no' and window.subtitle_outcome == ('auto', 'kept your choice')
         window.set_subtitle_mode('always')
         assert window.shown[-1] == 'Subtitle mode: Always · from the next video'
         assert menu_rows(window)['sub_mode']['value'] == 'Always · next video'
@@ -367,64 +433,200 @@ def test_the_next_videos_start_with_the_last_choice_until_a_mode_is_picked(tmp_p
         opens(window)
         assert window.subtitles.currentData() == 4 and window.subtitle_outcome == ('always', 4)
         assert menu_rows(window)['sub_mode']['value'] == 'Always · French'
-        window.set_subtitle_mode('off')                                   # Off also turns them off now
+        window.set_subtitle_mode('off')                       # Off also turns them off now
         assert window.subtitles.currentData() == 'no' and window.shown[-1] == 'Subtitles off'
         assert window.settings.value('subtitles/mode') == 'off'
     finally:
         window.close()
 
 
-def test_without_youtubes_captions_the_mode_picks_for_the_account_language(tmp_path, monkeypatch):
-    """An open in the window, a first video with no reading: Auto shows full subtitles where the audio is not in
-    the viewer's language, else only forced ones (YouTube's have none); Off shows none."""
+@pytest.mark.parametrize('pick', ['window menu', 'page', 'C'])
+def test_every_pick_is_the_choice_even_where_it_shows_already(tmp_path, monkeypatch, pick):
+    """German at the switch, then a video without German (off, said): Off picked there, in the window's Subtitles/CC,
+    by the page's (its captions button too) or C, is the choice, so the next video with German starts off."""
+    from luxacris.browser_bridge import BrowserBridge
     window = youtube(tmp_path, monkeypatch)
-    japanese = [dict(t, lang='ja') if t['type'] == 'audio' else t for t in TRACKS]
+    bridge = BrowserBridge(window, name=f'luxacris-subs-pick-{os.getpid()}-{id(window)}')
+    window.source = f'https://www.youtube.com/watch?v={VIDEO}'
+    bridge.page_video = VIDEO
     try:
-        window.account_language = 'de-DE'
-        opens(window, japanese)
-        assert window.subtitles.currentData() == 1 and window.subtitle_outcome == ('auto', 1)
-        assert menu_rows(window)['sub_mode']['value'] == 'Auto · German'
+        handed_over(window, ('de', False))
+        opens(window, [t for t in TRACKS if t.get('lang') != 'de'])
+        assert window.subtitles.currentData() == 'no' and window.captions_chosen == ('de', False)
+        if pick == 'window menu':
+            window.settings_menu.open_page('subtitles')
+            next(b for b in window.settings_menu.page_widgets() if b.property('title') == 'Off').click()
+            window.settings_menu.hide()
+        elif pick == 'page':
+            assert bridge.handle({'action': 'subtitle', 'video': VIDEO, 'value': 'no'})['ok']
+        else:
+            window.select_subtitle(3, osd=False)
+            window.toggle_captions()
+        assert window.captions_chosen == 'off'
+        opens(window)
+        assert window.subtitles.currentData() == 'no' and window.subtitle_outcome == ('auto', 'kept your choice')
+    finally:
+        bridge.close()
+        window.close()
+
+
+def test_a_pick_before_the_tracks_are_read_is_kept(tmp_path, monkeypatch):
+    """A video's start waits for its track list, and its row says so; a pick before it is kept ("kept your
+    choice") and the start does not run; a track list read before the video is loaded starts nothing yet."""
+    window = youtube(tmp_path, monkeypatch)
+    try:
+        window._new_video(None, ('de', False))
+        window.loaded = True
+        assert menu_rows(window)['sub_mode']['value'] == 'Auto · waiting for its tracks'
+        window.select_subtitle('no', osd=False)
+        assert window.subtitle_outcome == ('auto', 'kept your choice')
+        window._tracks([dict(t) for t in TRACKS])
+        assert window.subtitles.currentData() == 'no' and window.subtitle_outcome == ('auto', 'kept your choice')
+        window.end_caption_sequence()
+        window._new_video(None, ('de', False))
+        window.loaded = False
         window.sets.clear()
-        opens(window)                                     # English audio: English is the viewer's too
-        assert window.subtitles.currentData() == 'no' and window.subtitle_outcome == ('auto', 'off for this video')
-        assert not any(k == 'sid' for k, _ in window.sets)
+        window._tracks([dict(t) for t in TRACKS])            # before file-loaded: nothing started
+        assert window.subtitles.currentData() == 'no' and not any(k == 'sid' for k, _ in window.sets)
+        window.loaded = True
+        window._tracks([dict(t) for t in TRACKS])            # the list read again at file-loaded
+        assert window.subtitles.currentData() == 1 and window.subtitle_outcome == ('auto', 'as on YouTube')
     finally:
         window.close()
 
 
-def test_a_reload_keeps_the_captions_the_video_started_with(tmp_path, monkeypatch):
-    """The captions YouTube's page or the mode started are the video's choice: a reload shows them again by name."""
+def test_the_captions_chosen_end_with_their_playback(tmp_path, monkeypatch):
+    """The choice lives with its hand-over's playback (its follows, its page's entries) and ends with it: at a new
+    hand-over (with no reading: the mode), the window's own open, a release, a private hand-over's sign-in. No
+    "as on YouTube" for a video YouTube did not show."""
+    from test_youtube_parity import OPENED
+    from luxacris.browser_bridge import BrowserBridge
+    window = youtube(tmp_path, monkeypatch)
+    bridge = BrowserBridge(window, name=f'luxacris-subs-end-{os.getpid()}-{id(window)}')
+    def open_source(**kwargs):
+        window.source = OPENED['url']
+        window._new_video(None, kwargs.get('captions'))
+    monkeypatch.setattr(window, 'open_source', open_source)
+    german = {'captions': {'language': 'de', 'generated': False}}
+
+    def hand_over(**given):
+        bridge.handle({**OPENED, **given})
+        bridge._ready()
+        window.loaded = True
+        window._tracks([dict(t) for t in TRACKS])
+        return window.subtitles.currentData(), window.subtitle_outcome[1]
+    try:
+        assert hand_over(**german) == (1, 'as on YouTube')
+        assert hand_over(follow=bridge.play_id) == (1, 'kept your choice')     # a video that follows
+        assert hand_over() == ('no', 'off for this video')                     # a new hand-over, no reading
+        for end in ('own open', 'release', 'private sign-in'):
+            hand_over(**german)
+            if end == 'own open':           # the window's own open (window_opens, also with no browser)
+                SourceMixin.open_source(window, viewing=None)
+            elif end == 'release':
+                bridge.handle({'action': 'release', 'video': VIDEO})
+            else:
+                window.journal.private_video = True
+                bridge._end_signin()
+                window.journal.private_video = None
+            assert window.captions_chosen is None, end
+        # A private hand-over's sign-in ends before its video's tracks are read: the video (reloaded, the same one)
+        # starts from the mode, not from that window's reading.
+        bridge.handle({**OPENED, **german})
+        bridge._ready()
+        window.journal.private_video = True
+        bridge._end_signin()
+        window.journal.private_video = None
+        window.loaded = True
+        window._tracks([dict(t) for t in TRACKS])
+        assert (window.subtitles.currentData(), window.subtitle_outcome[1]) == ('no', 'off for this video')
+    finally:
+        bridge.close()
+        window.close()
+
+
+def test_mode_off_says_what_started_the_video(tmp_path, monkeypatch):
+    """The Mode row and page say what started the open video whatever the mode, but the Off mode's own off; the
+    note says a switch always starts with YouTube's captions."""
+    from luxacris.player_ui import subtitle_mode_rows
     window = youtube(tmp_path, monkeypatch)
     try:
-        opens(window, captions=('en', True))
-        assert window.subtitle_preference == (window.subtitles.currentText(), False) and window.subtitles.currentData() == 2
-        window.restore_subtitle = True                                    # as open_source(resume=True) sets it
-        window.sets.clear()
-        window._tracks([dict(t, id=7) if t.get('id') == 2 and t['type'] == 'sub' else t for t in TRACKS])
-        assert ('sid', 7) in window.sets
+        window.set_subtitle_mode('off')
+        opens(window)
+        assert menu_rows(window)['sub_mode']['value'] == 'Off'
+        assert subtitle_mode_rows(window)[-1] == {'kind': 'choice', 'title': 'Off', 'value': '', 'checked': True,
+                                                  'change': 'off', 'next': 'subtitles'}
+        handed_over(window, ('en', False))
+        assert window.subtitles.currentData() == 3 and menu_rows(window)['sub_mode']['value'] == 'Off · as on YouTube'
+        assert subtitle_mode_rows(window)[-1]['value'] == 'as on YouTube'
+        assert 'always starts with the captions YouTube showed for it, whatever the mode' in window.MODE_NOTE
     finally:
         window.close()
 
 
-def test_the_hand_over_carries_youtubes_captions_to_the_open(tmp_path, monkeypatch):
-    """'captions' at the viewer's switch: 'off' or {language, generated}, checked, handed to the open as the player
-    keeps it; a hand-over without it (a video that follows, an older extension) leaves the player's own."""
-    from test_youtube_parity import OPENED, taken_window
-    opened = {**OPENED, 'video': VIDEO}
-    assert validate({**opened, 'captions': 'off'})['captions'] == 'off'
-    assert validate({**opened, 'captions': {'language': 'pt-BR', 'generated': True}})['captions'] == ('pt-BR', True)
-    assert 'captions' not in validate(opened)
-    for bad in ('on', None, {'language': 'en'}, {'language': 'en', 'generated': 1}, {'language': 'e', 'generated': False},
-                {'language': 'en', 'generated': False, 'name': 'English'}, ['en', False]):
-        with pytest.raises(ValueError):
-            validate({**opened, 'captions': bad})
-    window, bridge = taken_window(tmp_path, monkeypatch, 'captions')
+def test_c_turns_on_the_last_track_the_choice_or_the_first_offered(tmp_path, monkeypatch):
+    """C on a video started without captions: its last shown track, else the sequence's choice (its language), else
+    the first language the Subtitles/CC page offers; never mpv's first track (Afar, by its code)."""
+    listed = [*TRACKS[:2], {'type': 'sub', 'id': 9, 'lang': 'aa', 'title': 'Afar'}, *TRACKS[2:]]
+    window = youtube(tmp_path, monkeypatch)
     try:
-        for given, want in (({'captions': {'language': 'de', 'generated': False}}, ('de', False)), ({}, None)):
-            bridge.handle({**OPENED, **given})
-            bridge._ready()
-            assert window.opens[-1]['captions'] == want
+        handed_over(window, 'off', listed)
+        window.toggle_captions()
+        assert window.subtitles.currentData() == 2 and window.shown[-1] == 'Subtitles: English · Original'
+        window.toggle_captions()
+        window.select_subtitle(4, osd=False)
+        window.toggle_captions()
+        window.toggle_captions()                              # off, then on again: its last track
+        assert window.subtitles.currentData() == 4
+        handed_over(window, ('en-GB', False), listed)         # not offered as YouTube showed it
+        assert window.subtitles.currentData() == 'no'
+        window.toggle_captions()                              # its choice's language: English
+        assert window.subtitles.currentData() == 3
     finally:
+        window.close()
+
+
+def test_the_open_subtitles_pages_show_what_changed(tmp_path, monkeypatch):
+    """The window's open Subtitles page and its Second subtitles, Text style and Subtitle mode pages follow a change
+    made elsewhere (the page's menu, a key) and the brightness mpv reads back."""
+    from luxacris.browser_bridge import BrowserBridge
+    from test_youtube_parity import rendered_rows
+    window = youtube(tmp_path, monkeypatch)
+    bridge = BrowserBridge(window, name=f'luxacris-subs-open-{os.getpid()}-{id(window)}')
+    window.source = f'https://www.youtube.com/watch?v={VIDEO}'
+    bridge.page_video = VIDEO
+    menu = window.settings_menu
+
+    def shown(checked=False):
+        for _ in range(3):
+            QApplication.processEvents()
+        return {row[0]: row[3 if checked else 1] for row in rendered_rows(menu)}
+    try:
+        opens(window)
+        window.display.info = HDR_DESKTOP
+        menu.open_page('subtitles')
+        for action, value in (('secondSubtitles', 4), ('subtitleText', 'yellow'), ('subtitleMode', 'always'),
+                              ('subtitle', 2)):
+            assert bridge.handle({'action': action, 'video': VIDEO, 'value': value})['ok']
+        rows = shown()
+        assert (rows['Second subtitles'], rows['Text style'], rows['Subtitle mode']) == (
+            'French', 'Yellow · outline', 'Always · your choice')
+        checked = shown(checked=True)
+        assert checked['English · Original'] and not checked['Off']
+        window._event({'event': 'property-change', 'name': 'sub-hdr-peak', 'data': 250})
+        shown()
+        assert slider_names(menu) == ['Brightness in HDR 250 nits']
+        window.toggle_captions()                                # C, alone: the open page checks Off
+        assert shown(checked=True)['Off']
+        for page, action, value, title in (('sub_second', 'secondSubtitles', 'no', 'Off'),
+                                           (subtitle_text.PAGE, 'subtitleText', 'box', 'Box'),
+                                           ('sub_mode', 'subtitleMode', 'forced', 'Forced only')):
+            menu.open_page(page)
+            assert not shown(checked=True)[title], page
+            bridge.handle({'action': action, 'video': VIDEO, 'value': value})
+            assert shown(checked=True)[title], page
+    finally:
+        menu.hide()
         bridge.close()
         window.close()
 
@@ -442,13 +644,13 @@ def test_the_page_picks_the_subtitle_mode(tmp_path, monkeypatch):
         bridge = BrowserBridge(window, name=f'luxacris-subs-mode-{os.getpid()}-{id(window)}')
         window.source = f'https://www.youtube.com/watch?v={VIDEO}'
         bridge.page_video = VIDEO
-        opens(window, captions=('en', False))
+        handed_over(window, ('en', False))
         rows = menu_page(window, 'sub_mode')['rows']
         assert rows[0]['text'].startswith('Which subtitles start automatically.') and window.MODE_NOTE in rows[0]['text']
         assert [(r['title'], r.get('value', ''), r.get('checked', False)) for r in rows[1:]] == [
             ('Auto', 'as on YouTube', True), ('Always', '', False), ('Forced only', '', False), ('Off', '', False)]
         state = bridge.handle({'action': 'subtitleMode', 'video': VIDEO, 'value': 'forced', 'page': 'sub_mode'})
-        assert window.subtitle_mode == 'forced' and window.caption_carry is None
+        assert window.subtitle_mode == 'forced' and window.captions_chosen is None
         assert state['menuRows']['sub_mode']['value'] == 'Forced only · next video'
     finally:
         if bridge is not None:

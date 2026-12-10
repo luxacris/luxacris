@@ -8,7 +8,7 @@ package adds behaviour without editing another package's functions.
 ``LocalPlayerWindow`` creates one instance of each class in
 ``feature_classes`` and fans its own hooks out to them, after it has handled
 the event itself; by nature the ``before_*`` hooks (``before_unpause``,
-``before_pause``, ``before_select_subtitle``), ``load_options`` (the options
+``before_pause``), ``load_options`` (the options
 of the file about to load) and ``close`` run before the window acts. Every
 hook here is a no-op, so a feature overrides only what it uses.
 
@@ -356,10 +356,6 @@ class Feature:
     def before_pause(self):
         """Called by window.request_pause(), which every pause path uses (keys,
         media session; features pause through it too): drop a deferred unpause."""
-
-    def before_select_subtitle(self, sid):
-        """The window is about to set the main subtitle track ``sid`` (an id or
-        'no'); e.g. free it if it is shown as the second subtitles."""
 
     def close(self):
         """Release everything (display mode, shell registrations, helpers). Called
