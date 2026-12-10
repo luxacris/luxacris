@@ -804,6 +804,11 @@ class BrowserBridge(QObject):
             # Show log on the page's error note: the playback it was about has ended.
             self.window.show_log()
             return {'ok': True}
+        elif action in ('devices', 'device'):
+            # The extension's own menu, which YouTube's page cannot read: the Output device page, by name.
+            if action == 'device' and not youtube_audio.change(self.window, {'device': message['value']}):
+                raise ValueError("That setting is no longer available.")
+            return {'ok': True, 'rows': youtube_audio.rows(self.window, 'device', fresh=True)}
         elif action in ('overlay', 'mode'):
             self._handed_over(message)
             if action == 'overlay':
@@ -811,6 +816,7 @@ class BrowserBridge(QObject):
                 # Firefox: a report the player did not take (the window moved meanwhile): the page reads it again
                 return {**self.overlay_state(), 'readAgain': self.overlay.read_again}
             elif message['value'] == 'attached':
+                self._sound(message)            # in the page YouTube's controls set the sound
                 self.overlay.attach()
             else:
                 self.overlay.detach()
@@ -893,8 +899,8 @@ class BrowserBridge(QObject):
         return reply
 
     def _sound(self, message):
-        """The page's volume and mute, when the handoff carries them. An mpv still starting gets
-        both when it is ready (the slider's volume, the mute button's state)."""
+        """The page's volume and mute, when a handoff or the switch to In the page carries them. An mpv still
+        starting gets both when it is ready (the slider's volume, the mute button's state)."""
         w = self.window
         if "volume" in message:
             w.volume.setValue(round(message["volume"]))

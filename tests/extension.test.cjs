@@ -144,7 +144,7 @@ function background(options={}) {
       }},
     tabs:{get:async()=>({active:tabActive,windowId:1,url:URL_A}),sendMessage:async(id,msg)=>released.push([id,msg]),onRemoved:{addListener(fn){tabRemoved=fn;}},onUpdated:{addListener(fn){tabUpdated=fn;}}},
     windows:{get:async()=>({focused,state:'normal'})},
-    runtime:{...(options.firefox?{getURL:path=>'moz-extension://uuid/'+path}:{}),
+    runtime:{getURL:path=>(options.firefox ? 'moz-extension://uuid/' : 'chrome-extension://id/')+path,
       onMessage:{addListener(fn){listener=fn}},onInstalled:{addListener(fn){onInstalled=fn;}},connectNative(){return {
       onMessage:{addListener(fn){nativeListener=fn}},onDisconnect:{addListener(fn){disconnectListener=fn}},
       disconnect(){disconnects++;},
@@ -157,7 +157,8 @@ function background(options={}) {
     alarms,alarm:name=>onAlarm({name}),onCookieRead:fn=>onRead=fn,onLocalGet:fn=>onLocalGet=fn,grants,restart:()=>runBackground(vm.createContext({chrome,URL,setTimeout,clearTimeout,console,
       crypto:require('node:crypto')}),options.firefox),
     push:msg=>nativeListener(msg),runtime:chrome.runtime,silence:(s=true)=>silent=s,closePort:p=>disconnectListener(p),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response=typeof r==='function' ? msg=>({protocol:7,inPage:true,...r(msg)}) : {protocol:7,inPage:true,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
-    send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve))};
+    send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve)),
+    sendAs:(msg,sender)=>new Promise(resolve=>listener(msg,sender,resolve))};
 }
 
 test('the seek preview loads storyboard sheets from YouTube\'s image host over HTTPS only',()=>{
@@ -1000,6 +1001,90 @@ test('the switch carries the main player volume and mute; a video that follows c
     assert.equal(follow.url,URL_B);
     assert.equal('volume' in follow,false);assert.equal('muted' in follow,false);
   } finally {p.dom.window.close();}
+});
+
+test('the switch to In the page carries the page volume and mute; to the Detached window neither',async()=>{
+  const p=page();await settle();
+  try {
+    p.setResponse({ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:100,muted:false});
+    p.el('connect').click();await settle();
+    p.slider.setAttribute('aria-valuenow','37');p.video.muted=true;
+    const choose=text=>[...p.w.document.querySelectorAll('.luxacris-menu button')].find(b=>b.textContent.includes(text)).click();
+    p.w.document.querySelector('.ytp-settings-button').click();
+    choose('Playback location');choose('In the page');await settle();
+    const attach=p.calls.filter(m=>m.type==='mode').at(-1);
+    assert.equal(attach.value,'attached');assert.equal(attach.volume,72);assert.equal(attach.muted,true);
+    p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true});
+    p.w.document.querySelector('.ytp-settings-button').click();
+    choose('Playback location');choose('Detached window');await settle();
+    const detach=p.calls.filter(m=>m.type==='mode').at(-1);
+    assert.equal(detach.value,'detached');assert.equal('volume' in detach,false);assert.equal('muted' in detach,false);
+  } finally {p.dom.window.close();}
+});
+
+test('the worker passes the sound of a switch to In the page to the host as a handoff\'s',async()=>{
+  const b=background();
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
+  await b.send({type:'connect',url:URL_A,position:0,speed:1});
+  await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'attached',volume:250,muted:'yes'});
+  let mode=b.messages.filter(m=>m.action==='mode').at(-1);
+  assert.equal(mode.volume,100);assert.equal('muted' in mode,false);
+  await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'attached',volume:42,muted:false});
+  mode=b.messages.filter(m=>m.action==='mode').at(-1);
+  assert.equal(mode.volume,42);assert.equal(mode.muted,false);
+  await b.send({type:'mode',video:'aqz-KE-bpKQ',value:'detached'});
+  mode=b.messages.filter(m=>m.action==='mode').at(-1);
+  assert.equal('volume' in mode,false);assert.equal('muted' in mode,false);
+});
+
+// The menu's Output device (popup.js, background.js outputDevice): the player's own page of devices, by name, in the
+// extension's own page alone.
+test('the menu lists the desktop player\'s output devices by name and sets one there',async()=>{
+  const rows=chosen=>[['auto','System default','HDMI TV'],['wasapi/{tv}','HDMI TV (HDMI Audio)',''],
+    ['wasapi/{phones}','Headphones (USB Audio)','']]
+    .map(([device,title,value])=>({kind:'choice',title,value,checked:device===chosen,change:{device}}));
+  const asked=[];
+  const p=processingPopup({answer:m=>m.type==='outputDevice' ? (asked.push(m),{ok:true,rows:rows(m.value || 'auto')}) : undefined});
+  try {
+    await flush();
+    const select=p.$('device');
+    assert.deepEqual([...select.options].map(o=>[o.value,o.textContent]),[['auto','System default · HDMI TV'],
+      ['wasapi/{tv}','HDMI TV (HDMI Audio)'],['wasapi/{phones}','Headphones (USB Audio)']]);
+    assert.equal(select.value,'auto');assert.equal(select.disabled,false);assert.equal(p.$('device-state').hidden,true);
+    select.value='wasapi/{phones}';select.dispatchEvent(new p.dom.window.Event('change'));await flush();
+    assert.equal(JSON.stringify(asked),JSON.stringify([{type:'outputDevice'},{type:'outputDevice',value:'wasapi/{phones}'}]));
+    assert.equal(select.value,'wasapi/{phones}');
+  } finally {p.dom.window.close();}
+  const closed='The desktop player is closed. Turn on the switch to start it again.';
+  const q=processingPopup({answer:m=>m.type==='outputDevice' ? {ok:false,error:closed} : undefined});
+  try {
+    await flush();
+    assert.equal(q.$('device').disabled,true);assert.equal(q.$('device-state').hidden,false);
+    assert.equal(q.$('device-state').textContent,closed);
+  } finally {q.dom.window.close();}
+});
+
+test('the worker gives the player\'s output devices to the extension\'s menu alone',async()=>{
+  const b=background();
+  b.setResponse(msg=>['devices','device'].includes(msg.action) ? {ok:true,rows:[{title:'System default',change:{device:'auto'}}]}
+    : {ok:true,loaded:true,video:'aqz-KE-bpKQ'});
+  const menu={id:'ext',url:'chrome-extension://id/popup.html'};
+  const reply=await b.sendAs({type:'outputDevice'},menu);
+  assert.equal(reply.ok,true);assert.equal(reply.rows[0].title,'System default');
+  assert.deepEqual(b.messages.map(m=>m.action),['devices']);
+  assert.equal(b.disconnects(),1,'a connection opened for it alone closes after it');
+  await b.sendAs({type:'outputDevice',value:'wasapi/{phones}'},menu);
+  assert.deepEqual([b.messages.at(-1).action,b.messages.at(-1).value],['device','wasapi/{phones}']);
+  // A YouTube tab, another page of the extension, or no page of it: nothing is asked.
+  for(const sender of [{id:'ext',tab:{id:1},url:URL_A,frameId:0},{id:'ext',url:'chrome-extension://id/other.html'},
+    {id:'ext',url:'https://www.youtube.com/popup.html'}])
+    assert.equal((await b.sendAs({type:'outputDevice'},sender)).ok,false);
+  assert.equal(b.messages.length,2);
+  // While a tab plays in the player the connection stays.
+  await b.send({type:'connect',url:URL_A});
+  const before=b.disconnects();
+  await b.sendAs({type:'outputDevice'},menu);
+  assert.equal(b.disconnects(),before);
 });
 
 test('the worker passes the page sound to the host only when sent, within 0-100',async()=>{
@@ -6894,7 +6979,7 @@ test('the gate times a chain at the size asked for, the picture drawn at it', as
 // `allSites`: the user gave the extension access to every site in the browser (getAll then lists
 // https://*/* instead of each site). `frames`: the tab's documents (tabDocument), the page first.
 function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.example/watch', incognito = false, allow = true,
-  allSites = false, apis = [], frames = [], session = {}} = {}) {
+  allSites = false, apis = [], frames = [], session = {}, answer = () => undefined} = {}) {
   const local = {sites};
   const log = [];
   // What the scripts listen to: storage's changes, access given and taken back, messages to the worker.
@@ -6950,6 +7035,9 @@ function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.exa
     // A message goes to the service worker where one runs (processingWorker).
     runtime: {id: 'ext', onMessage: {addListener: fn => on.message.push(fn)}, sendMessage: async message => {
       log.push(['message', message.type, message.site]);
+      // `answer`: the worker's reply to a message the test gives one (the menu's Output device)
+      const given = answer(message);
+      if (given !== undefined) return given;
       return on.message.length ? new Promise(resolve => on.message[0](message, {id: 'ext'}, resolve)) : {ok: true};
     }},
     scripting: {

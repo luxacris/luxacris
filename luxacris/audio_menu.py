@@ -4,16 +4,20 @@
 
 Their rows and pages as data, one definition that both players' gear menus render (SettingsMenu.fill_rows) and
 the browser's in-page menu receives for the YouTube player (youtube_audio.page); and the settings both players keep
-them under, one set for both (SHARED, settings_check.PlayerSettings). A player takes the other's change when its
-next video starts (stored). Kept apart: the volume itself and the Local Player's delay for a file (its library
-record; a YouTube video has none).
+them under, one set for both (SHARED, settings_check.PlayerSettings). The store is the one owner of each choice: a
+pick writes it, the rows read it, and a player holds only what it told mpv, applying the store's choice when it
+sends mpv the sound's settings (a pick, a video's start). Kept apart: the volume itself and the Local Player's delay
+for a file (its library record; a YouTube video has none). Night mode itself is one owner for both players
+(NightMode).
 
 A row's `change` is one choice: {'night': mode}, {'volumeMax': percent}, {'device': mpv's name}, {'delay': ms or
 'reset'} (the output's delay) or {'fileDelay': ms or 'reset'} (the Local Player's file)."""
 import json
 import time
 
-from .local_audio import NIGHT_MODES, OUTPUT_PATHS, UNAVAILABLE, load_receiver, load_setup, path_delays, with_delay
+from .local_audio import (NIGHT_LABEL, NIGHT_MODES, OUTPUT_PATHS, UNAVAILABLE, load_setup, night_arguments,
+                          night_filter, night_properties, path_delays, with_delay)
+from .local_tone import not_used
 from .picture_status import Reason
 
 # The settings both players share (one set: settings_check.PlayerSettings, joined from the Local Player's).
@@ -33,6 +37,8 @@ BITSTREAM_ROW = 'By your receiver (bitstreaming)'
 # the sound): the row's short form and tip, and the message on the picture
 NIGHT_NOT_TAKEN = 'The video renderer did not take the night filter, so the sound plays as it is.'
 NIGHT_NOT_RUN = Reason(f'{NIGHT_NOT_TAKEN} The Playback log says why.', 'Not used · not taken')
+# mpv's word that the night filter failed on the sound (it then passes the sound through)
+NIGHT_FAILED = f'Disabling filter {NIGHT_LABEL[1:]} because it has failed'
 BITSTREAM_NOTE = (f"{BITSTREAM_ROW}: the player sends the sound untouched, so use the receiver's own night mode "
                   '(dynamic range compression).')
 
@@ -40,8 +46,8 @@ DEVICE_TITLE = 'Output device'
 DEVICE_DEFAULT = 'System default'
 # The in-page menu sits in YouTube's page, which can read it: it names no device.
 DEVICE_CHOSEN = 'Chosen device'
-DEVICE_PAGE_NOTE = ("Device names stay out of the web page. Choose a device in the player's own window "
-                    '(Playback location → Detached window) or in the local player: one setting for both players.')
+DEVICE_PAGE_NOTE = ("Device names stay out of the web page. Choose a device in this extension's menu (its button in "
+                    "the toolbar), in the player's own window or in the local player: one setting for both players.")
 
 DELAY_TITLE = 'Audio delay'
 DELAY_STEPS = (-50, -10, 10, 50)    # ms
@@ -96,15 +102,115 @@ def read_volume_max(value):
     return value if value in VOLUME_MAX else DEFAULT_VOLUME_MAX
 
 
-def stored(settings):
-    """The shared choices the store holds, by setting: what the other player may have changed (each player takes
-    them when a video starts). A setting the store does not hold is left out: nothing read is no change."""
-    readers = {NIGHT_KEY: lambda v: load_receiver({'night': v}).night, VOLUME_KEY: read_volume_max,
-               DEVICE_KEY: lambda v: load_setup({'device': v}).device, DELAYS_KEY: read_delays}
-    return {key: read(settings.value(key)) for key, read in readers.items() if settings.contains(key)}
+def chosen_device(settings):
+    """The output device chosen ('auto' or mpv's name); one not offered (another version's) plays as System default,
+    and stays stored."""
+    return load_setup({'device': settings.value(DEVICE_KEY)}).device
+
+
+def chosen_delays(settings):
+    """The output delays chosen, by device and path (read_delays)."""
+    return read_delays(settings.value(DELAYS_KEY))
 
 
 # ---------------------------------------------------------------- Night mode
+class NightMode:
+    """Night mode in a player's window, one owner for both players. The choice is the store's (NIGHT_KEY: a pick
+    writes it, the row reads it); this holds what mpv has: the filter entry in its chain (`given`) and the mode whose
+    decoder options it was told (`told`), the entry it refused (left out until a pick), and whether it said the
+    filter failed on this file's sound. The player says where the filter can run (`can_run`: the YouTube player always
+    decodes; the Local Player on known PCM, never on a bitstream)."""
+
+    def __init__(self, window):
+        self.window = window
+        self.given = ''         # the filter entry in mpv's chain ('' none)
+        self.told = 'off'       # the mode whose decoder options mpv was told
+        self.refused = ''       # the entry mpv refused: left out until a pick
+        self.failed = False     # mpv said the filter failed on this file's sound (NIGHT_FAILED)
+
+    def chosen(self):
+        mode = self.window.settings.value(NIGHT_KEY)
+        return mode if mode in NIGHT_MODES else 'off'
+
+    def _runs(self):
+        """The mode mpv is to run: the chosen one, unless mpv refused its filter."""
+        mode = self.chosen()
+        return 'off' if self.refused and night_filter(mode) == self.refused else mode
+
+    def arguments(self, can_run):
+        """mpv's start arguments: the decoder options and, where the filter can run, the filter first in the chain
+        (prepended: the Local Player's Dolby Digital encoder stays after it)."""
+        self.told = self._runs()
+        self.given = night_filter(self.told, not can_run)
+        return [*night_arguments(self.told), *([f'--af-pre={self.given}'] if self.given else [])]
+
+    def pick(self, mode, can_run):
+        """A pick: stored, then applied; a filter mpv refused, or disabled on this file's sound, is asked for again.
+        False for a mode not offered."""
+        if mode not in NIGHT_MODES:
+            return False
+        self.window.settings.setValue(NIGHT_KEY, mode)
+        self.refused = ''
+        self.apply(can_run, again=self.failed)
+        return True
+
+    def apply(self, can_run, again=False):
+        """mpv runs the chosen mode: its decoder options, and its filter where it can run (none elsewhere); `again`:
+        given anew where mpv holds it (disabled on this file's sound; a labelled entry replaces it in place)."""
+        mode, backend = self._runs(), self.window.backend
+        if mode != self.told:
+            for key, value in night_properties(mode).items():
+                backend.set(key, value)
+            self.told = mode
+        wanted = night_filter(mode, not can_run)
+        if wanted and (again or wanted != self.given):
+            backend.command('af', 'pre', wanted)    # a labelled entry replaces ours in place
+            self.given, self.failed = wanted, False
+        elif not wanted and self.given:
+            backend.command('af', 'remove', NIGHT_LABEL)
+            self.given = ''
+
+    def refuse(self):
+        """mpv refused the filter it was given last and keeps the chain it had: the entry it may still hold of an
+        earlier mode is taken out and the decoder options go back to none, so the sound plays as it is, as the row
+        says, and Off has nothing left behind. True where Night mode is on (the player says why)."""
+        if not self.given:
+            return False        # refused after an Off took it out: nothing is left
+        self.refused, self.given = self.given, ''
+        self.window.backend.command('af', 'remove', NIGHT_LABEL)
+        self.apply(False)       # the decoder options of none
+        return self.chosen() != 'off'
+
+    def heard(self, text):
+        """A line of mpv's log: True where it says the filter failed on the sound (the row then says so)."""
+        if self.given and not self.failed and NIGHT_FAILED in text:
+            self.failed = True
+            return True
+        return False
+
+    def file_started(self):
+        """A file's chain is made anew: mpv's word on the filter is to come."""
+        self.failed = False
+
+    def reason(self):
+        """Why the chosen mode does nothing, or None: mpv refused its filter, or said it failed on the sound."""
+        mode = self.chosen()
+        if mode != 'off' and (self.failed or self.refused and night_filter(mode) == self.refused):
+            return NIGHT_NOT_RUN
+        return None
+
+    def value(self, no_sound=False, bitstream=False):
+        """The Night mode row: the chosen mode, or why it does nothing (the receiver decodes a bitstream, the track
+        has no sound now: the Local Player's)."""
+        mode = self.chosen()
+        if mode != 'off' and no_sound:
+            return not_used('no sound')
+        if bitstream:
+            return BITSTREAM_ROW
+        reason = self.reason()
+        return reason.short if reason else NIGHT_MODES[mode]
+
+
 def night_row(value, why=None):
     """The Audio page's Night mode row: `value` what it does now, its tooltip too, or why it does nothing (`why`,
     a picture_status.Reason) whole."""

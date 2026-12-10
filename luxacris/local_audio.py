@@ -163,6 +163,10 @@ def _rate(params):
     return f'{rate / 1000:.1f}'.removesuffix('.0') + ' kHz'
 
 
+# The status of a track whose output did not open (both players)
+NO_OUTPUT = ('No output', 'No audio output (see the Playback log)')
+
+
 def audio_status(state, setup):
     """(short, long) status, e.g. ('Bitstream', 'Bitstream · TrueHD Atmos → default device ·
     TV or receiver decodes'): a bitstream names the output device it goes to, as PCM
@@ -180,7 +184,7 @@ def audio_status(state, setup):
     if state.get('no_sound'):
         return 'No sound', 'This track has no sound at this point'
     if not state.get('current-ao'):
-        return 'No output', 'No audio output (see the Playback log)'
+        return NO_OUTPUT
     out = state.get('audio-out-params')
     decoded = state.get('audio-params')
     if not isinstance(out, Mapping) or not out.get('format'):
@@ -458,7 +462,6 @@ class ReceiverSetup:
     silence: bool = False      # --audio-stream-silence: the receiver stays locked
     wait_open: float = 0.0     # --audio-wait-open: a wait after opening the device (silence with `silence`)
     release_after: int = 0     # release the exclusive device after a pause this long; 0 keeps it
-    night: str = 'off'
 
 
 def load_receiver(values):
@@ -472,16 +475,14 @@ def load_receiver(values):
         except (TypeError, ValueError):
             return default
         return next((c for c in choices if abs(c - value) < 1e-6), default)
-    night = values.get('night')
     return ReceiverSetup(silence=_flag(values.get('silence')), wait_open=choice('wait_open', WAIT_OPEN, 0.0),
-                         release_after=int(choice('release_paused', RELEASE_AFTER, 0)),
-                         night=night if isinstance(night, str) and night in NIGHT_MODES else 'off')
+                         release_after=int(choice('release_paused', RELEASE_AFTER, 0)))
 
 
 def dump_receiver(setup):
     """{key under audio/: value}; the keys are WP-B's reserved settings."""
     return {'silence': bool(setup.silence), 'wait_open': float(setup.wait_open),
-            'release_paused': int(setup.release_after), 'night': setup.night}
+            'release_paused': int(setup.release_after)}
 
 
 def receiver_properties(setup):
@@ -501,9 +502,25 @@ def receiver_arguments(setup):
         arguments.append('--audio-stream-silence=yes')
     if setup.wait_open:
         arguments.append(f'--audio-wait-open={_seconds(setup.wait_open)}')
-    if setup.night in NIGHT_GRAPHS:
-        arguments += [f'--ad-lavc-ac3drc={_seconds(NIGHT_DRC[setup.night])}', '--audio-normalize-downmix=yes']
     return arguments
+
+
+def night_arguments(mode):
+    """Night mode's decoder options as mpv start arguments; only what differs from mpv's defaults."""
+    if mode not in NIGHT_GRAPHS:
+        return []
+    return [f'--ad-lavc-ac3drc={_seconds(NIGHT_DRC[mode])}', '--audio-normalize-downmix=yes']
+
+
+def reopen(aid, intended):
+    """The mpv command that reopens a playing file's sound on the output device set now (both players): an ao-reload
+    where a track plays (`aid`, mpv's); where mpv dropped the track because its output failed to open (ao-reload
+    then does nothing), the track the viewer had (`intended`) selected again; None without one."""
+    if isinstance(aid, int) and not isinstance(aid, bool):
+        return ('ao-reload',)
+    if isinstance(intended, int) and not isinstance(intended, bool):
+        return ('set_property', 'aid', intended)
+    return None
 
 
 def night_filter(mode, bitstreaming=False):

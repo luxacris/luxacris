@@ -6,7 +6,7 @@ default); above it mpv amplifies the decoded sound, which can clip. Sent at star
 own `volume-max` back (observed). In the YouTube page YouTube's own slider sets the volume, up to 100 %: there the
 row says it does nothing (IN_PAGE).
 """
-from .audio_menu import DEFAULT_VOLUME_MAX, VOLUME_KEY, VOLUME_MAX, VOLUME_TIP, read_volume_max, stored, volume_slider
+from .audio_menu import DEFAULT_VOLUME_MAX, VOLUME_KEY, VOLUME_MAX, VOLUME_TIP, read_volume_max, volume_slider
 from .backend import START_VOLUME
 from .local_features import Feature
 from .local_tone import not_used
@@ -24,23 +24,29 @@ def feature_of(window):
 
 
 class VolumeFeature(Feature):
-    """Maximum volume, in both players' windows: taken from the other player's change when a video starts."""
+    """Maximum volume, in both players' windows. The choice is the store's (a pick writes it, the row reads it); this
+    holds the ceiling mpv was told (`told`), which the slider follows, applying the store's at a pick and at each
+    video's start (the other player's change since)."""
     OBSERVE = ('volume-max',)
 
     def __init__(self, window):
         super().__init__(window)
-        self.volume_max = DEFAULT_VOLUME_MAX
+        self.told = None          # the ceiling mpv was told (arguments, _apply)
         self.readback = {}        # mpv's volume-max as it reports it
+
+    def chosen(self):
+        """The ceiling chosen; one not offered (another version's) plays as the default, and stays stored."""
+        return read_volume_max(self.settings.value(VOLUME_KEY, DEFAULT_VOLUME_MAX))
 
     # -- settings
     def arguments(self):
-        return [f'--volume-max={self.volume_max}']
+        self.told = self.chosen()
+        return [f'--volume-max={self.told}']
 
     def restore(self, settings):
-        self.volume_max = read_volume_max(settings.value(VOLUME_KEY, DEFAULT_VOLUME_MAX))
         # The window restored the volume before this ran, capped at the slider's
         # old top: widen the slider first, then restore the saved volume again.
-        self._slider_range(self.volume_max)
+        self._slider_range(self.chosen())
         slider = getattr(self.window, 'volume', None)
         if slider is not None:
             try:
@@ -50,18 +56,22 @@ class VolumeFeature(Feature):
 
     def event(self, message):
         if message.get('event') == 'start-file':      # the other player's change since (one setting for both)
-            self.set_volume_max(stored(self.settings).get(VOLUME_KEY, self.volume_max), save=False)
+            self._apply()
 
-    def set_volume_max(self, value, save=True):
-        if value not in VOLUME_MAX or value == self.volume_max:
+    def set_volume_max(self, value):
+        """A pick: stored, then applied."""
+        if value not in VOLUME_MAX:
             return
-        self.volume_max = value
-        if save:
-            self.settings.setValue(VOLUME_KEY, value)
+        self.settings.setValue(VOLUME_KEY, value)
+        self._apply()
+
+    def _apply(self):
+        value = self.chosen()
         # Lowering it caps the slider, which sends the lower volume to mpv itself.
         self._slider_range(value)
-        if self.backend.connected:
+        if value != self.told and self.backend.connected:
             self.backend.set('volume-max', value)
+            self.told = value
 
     def _slider_range(self, top):
         slider = getattr(self.window, 'volume', None)
@@ -72,8 +82,8 @@ class VolumeFeature(Feature):
     def property(self, name, data):
         if name in self.OBSERVE:
             self.readback[name] = data
-            if isinstance(data, (int, float)) and not isinstance(data, bool) and int(data) == self.volume_max:
-                self._slider_range(int(data))      # the slider ends where mpv does (a stale value is ignored)
+            if isinstance(data, (int, float)) and not isinstance(data, bool) and int(data) == self.told:
+                self._slider_range(int(data))      # the slider ends where mpv does (a stale report is ignored)
 
     # -- values
     def in_page(self):
@@ -87,7 +97,7 @@ class VolumeFeature(Feature):
             return IN_PAGE.short
         value = self.readback.get('volume-max')
         if not isinstance(value, (int, float)) or isinstance(value, bool):
-            value = self.volume_max
+            value = self.told or self.chosen()
         return f'{value:g} %'
 
     def live_value(self):
@@ -95,7 +105,7 @@ class VolumeFeature(Feature):
 
     def slider(self):
         """The Audio page's Maximum volume row (audio_menu.volume_slider)."""
-        return volume_slider(self.volume_max, self.volume_max_value(), IN_PAGE if self.in_page() else VOLUME_TIP)
+        return volume_slider(self.chosen(), self.volume_max_value(), IN_PAGE if self.in_page() else VOLUME_TIP)
 
     def change(self, change):
         """A pick of the slider (its step's change)."""

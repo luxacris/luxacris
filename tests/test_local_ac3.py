@@ -178,7 +178,7 @@ def test_night_mode_stays_before_the_encoder(tmp_path, monkeypatch, media):
         load(window, fake, files['Ep 1.mkv'], tracks=[{'type': 'video', 'id': 1}, FLAC51])
         QTest.qWait(20)
         fake.clear()
-        feature.set_receiver(night='light')
+        feature.set_night('light')
         # Passthrough is set: night mode waits until the output is known.
         assert night_commands(fake) == []
         # spdif-ac3 is the encoder's or an AC3 passthrough: the decoder's output tells.

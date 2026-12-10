@@ -29,10 +29,10 @@ from . import app_identity, player_log, release_check, shader_names
 from .brand import BRAND, LOCAL_PLAYER_NAME, app_icon
 from .app import PlayerWindow
 from .config import clock_text
-from .audio_menu import DELAYS_KEY, DEVICE_KEY, delay_text, read_delays, save_delay, stored
+from .audio_menu import chosen_delays, chosen_device, delay_text, save_delay
 from .local_audio import (PASSTHROUGH, SETUP_KEYS, audio_arguments, audio_properties, audio_status,
                           can_bitstream, delay_for, device_choices, dump_setup, encode_value, encoder_command,
-                          is_bitstreaming, load_setup, output_path, reload_plan)
+                          is_bitstreaming, load_setup, output_path, reload_plan, reopen)
 from .local_audio import ENCODE_NAME, OUTPUT_PATHS, RELEASED, delay_osd
 from .local_audio_extras import AudioExtrasFeature
 from .local_features import key_id
@@ -164,7 +164,6 @@ class LocalPlayerWindow(PlayerWindow):
         self.file_format = ''
         self.last_folder = ''
         self.audio = load_setup({})
-        self.audio_delays = {}
         # The output path the delay is kept for (local_audio.OUTPUT_PATHS): the
         # last one seen, also across sessions, so the next file starts with its
         # delay; PCM before any.
@@ -307,7 +306,6 @@ class LocalPlayerWindow(PlayerWindow):
         super()._restore()
         values = self.settings
         self.audio = load_setup({key: values.value(f"audio/{key}") for key in SETUP_KEYS})
-        self.audio_delays = read_delays(values.value(DELAYS_KEY))
         path = values.value("audio/output_path", "pcm")
         self.output_path = path if path in OUTPUT_PATHS else "pcm"
         self._path_device = self.audio.device
@@ -1398,7 +1396,7 @@ class LocalPlayerWindow(PlayerWindow):
         return self.audio
 
     def audio_devices(self):
-        return device_choices(self.audio_state.get("audio-device-list"), self.audio.device)
+        return device_choices(self.audio_state.get("audio-device-list"), chosen_device(self.settings))
 
     def _device_label(self):
         if self.audio.device in ("", "auto"):
@@ -1534,17 +1532,25 @@ class LocalPlayerWindow(PlayerWindow):
         self.set_audio_setup(passthrough=tuple(c for c in PASSTHROUGH if c in codes))
 
     def set_audio_setup(self, **changes):
-        """Change the output setup and apply it live (see local_audio.reload_plan)."""
-        new = replace(self.audio, **changes)
-        new = replace(new, passthrough=tuple(c for c in PASSTHROUGH if c in set(new.passthrough)),
-                      device=new.device or "auto")
+        """A pick of the output setup: what was picked is stored (the device one setting for both players), then the
+        setup applied live."""
+        new = self._normal_setup(replace(self.audio, **changes))
+        for key, value in dump_setup(new).items():
+            if key in changes:
+                self.settings.setValue(f"audio/{key}", value)
+        self._apply_audio_setup(new)
+
+    @staticmethod
+    def _normal_setup(setup):
+        return replace(setup, passthrough=tuple(c for c in PASSTHROUGH if c in set(setup.passthrough)),
+                       device=setup.device or "auto")
+
+    def _apply_audio_setup(self, new):
+        """Tell mpv the output setup `new` (see local_audio.reload_plan)."""
+        new = self._normal_setup(new)
         old, self.audio = self.audio, new
         if new == old:
             return
-        before = dump_setup(old)
-        for key, value in dump_setup(new).items():
-            if before[key] != value:        # only what changed: the YouTube player may have changed the device
-                self.settings.setValue(f"audio/{key}", value)
         props, action = reload_plan(old, new)
         if (old.encode_ac3, old.passthrough) != (new.encode_ac3, new.passthrough):
             # mpv's output state still describes the old setup until it reports
@@ -1563,7 +1569,7 @@ class LocalPlayerWindow(PlayerWindow):
             self.refresh_audio_state()
         if action == "reselect":
             if any(key in props for key in ("audio-device", "audio-exclusive", "audio-channels")):
-                self._reload_output()
+                self._reload_output(reselects=True)
             self._reselect_audio()
         elif action == "ao-reload":
             self._reload_output()
@@ -1576,12 +1582,16 @@ class LocalPlayerWindow(PlayerWindow):
         aid = self.intended_aid
         return self.loaded and isinstance(aid, int) and not isinstance(aid, bool)
 
-    def _reload_output(self):
+    def _reload_output(self, reselects=False):
+        """The output reopens (local_audio.reopen): an ao-reload where a track plays; where mpv dropped the track (its
+        output did not open), the track selected again, unless a reselect follows (`reselects`), which selects it."""
         extras = self.audio_extras
         if self._audio_playing() and not (extras is not None and extras.released):   # it opens with them anyway
-            self._start_audio_switch()      # the device reopens
-            self.backend.command("ao-reload")
-            self.refresh_audio_state()
+            command = reopen(self.audio_state.get("aid"), None if reselects else self.intended_aid)
+            if command:
+                self._start_audio_switch()
+                self.backend.command(*command)
+                self.refresh_audio_state()
 
     def _reselect_audio(self):
         """A new passthrough list only takes effect when the decoder is recreated
@@ -1609,7 +1619,7 @@ class LocalPlayerWindow(PlayerWindow):
         for key, value in audio_properties(self.audio).items():
             self.backend.set(key, value)
         self.backend.set("audio-delay", self.audio_delay())
-        self._reload_output()
+        self._reload_output(reselects=True)
         self._reselect_audio()
         self._update_audio_status()
         extras = self.audio_extras
@@ -1716,7 +1726,7 @@ class LocalPlayerWindow(PlayerWindow):
     def device_audio_delay(self):
         """The output's delay, stored per device and output path (a TV takes a
         different time for PCM, a Dolby Digital it decodes, an Atmos bitstream)."""
-        return delay_for(self.audio_delays, self.audio.device, self.output_path)
+        return delay_for(chosen_delays(self.settings), self.audio.device, self.output_path)
 
     def file_audio_offset(self):
         """The open file's delay on top of the device's (library extras.audio_offset)."""
@@ -1729,7 +1739,7 @@ class LocalPlayerWindow(PlayerWindow):
 
     def set_audio_delay(self, seconds, osd=True):
         """This output's delay (the device's for its current path; the delay page)."""
-        self.audio_delays = save_delay(self.settings, self.audio.device, seconds, self.output_path)
+        save_delay(self.settings, self.audio.device, seconds, self.output_path)
         self.backend.set("audio-delay", self.audio_delay())
         if osd:
             self.show_text(delay_osd(self.device_audio_delay(), self.file_audio_offset(), path=self.output_path))
@@ -1778,12 +1788,10 @@ class LocalPlayerWindow(PlayerWindow):
         self.set_audio_delay(self.device_audio_delay() + ms / 1000)
 
     def _take_shared_sound(self):
-        """A file starts: the output device and delays as stored, one setting for both players (audio_menu.SHARED),
-        the YouTube player's changes since; Maximum volume and Night mode take theirs in their features."""
-        values = stored(self.settings)
-        if values.get(DEVICE_KEY, self.audio.device) != self.audio.device:
-            self.set_audio_setup(device=values[DEVICE_KEY])
-        self.audio_delays = values.get(DELAYS_KEY, self.audio_delays)
+        """A file starts: mpv plays on the output device chosen, one setting for both players (audio_menu.SHARED), the
+        YouTube player's change since, not stored again; the delays are read where sent, Maximum volume and Night mode
+        apply theirs in their features."""
+        self._apply_audio_setup(replace(self.audio, device=chosen_device(self.settings)))
 
     def _update_audio_status(self):
         self._follow_output_path()

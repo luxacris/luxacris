@@ -903,9 +903,11 @@ the video's subtitle languages under **Subtitles/CC**, and its audio tracks unde
   player holds the device in exclusive mode and is paused. The Audio line of the I overlay shows what actually
   happens.
 - **Night mode**, **Maximum volume**, **Output device** and the output's **Audio delay** (kept for each device
-  and sound format; a file's own delay stays with the file) are one setting for the local player and the browser
-  player: a change in one is used by the other from its next video. An output device that is not connected
-  reads **Saved device (unavailable)**: the sound is not sent to another device in its place.
+  and sound format, System default as one device whichever one Windows uses; a file's own delay stays with the
+  file) are one setting for the local player and the browser player: a change in one is used by the other from its
+  next video. An output device that is not connected reads **Saved device (unavailable)**: the sound is not sent to
+  another device in its place. If the chosen device does not open, the status reads **No output**, and choosing a
+  device that opens plays the track there.
 
 ## The browser player window
 
@@ -981,12 +983,14 @@ The player sends no channel name or video artwork.
   video's sound comes with its picture, and **Track** shows what plays.
   Below Track, **Night mode**, **Maximum volume**, **Output device** and **Audio delay** are the local
   player's, with the same choices and one setting for both players ([Audio](#audio)). This player always
-  plays the sound as PCM, so Night mode always works on it, and Audio delay is the output device's delay
-  for PCM: Ctrl+= (or Ctrl++) and Ctrl+- shift it by 10 ms in this window; a YouTube video has no
-  delay of its own. In YouTube's page its gear menu names no output device, since the page can read
-  that menu: it offers System default, and you choose another device in this window (Playback
-  location → Detached window) or in the local player. While the video plays in the page, YouTube's
-  volume slider sets the volume, up to 100 %, so Maximum volume does nothing there and says so.
+  plays the sound as PCM, so Night mode is never left to a receiver (the row says when the video renderer does not
+  take its filter), and Audio delay is the output device's delay for PCM: Ctrl+= (or Ctrl++) and Ctrl+- shift it
+  by 10 ms in this window (in the page they stay the browser's zoom); a YouTube video has no delay of its own. In
+  YouTube's page its gear menu names no output device, since the page can read that menu: it offers System
+  default, and you choose another device in the extension's menu (its button in the browser's toolbar), which the
+  page cannot read, in this window or in the local player. While the video plays in the page, YouTube's volume
+  slider and mute button set the sound, up to 100 %: moving the video into the page takes their volume and mute, and
+  Maximum volume does nothing there and says so.
 - **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
   Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Size and position** makes
   the captions larger or smaller (= or + / -) and higher or lower (Shift+Up / Shift+Down),
@@ -1094,10 +1098,10 @@ Playback info over the picture, underlined while it shows. Timestamp links in th
 player and keep the pause state and speed. Full screen (its button,
 double-click or F) is YouTube's own while the video sits in the page, and the
 player's own when detached; YouTube's theater control still changes the page
-layout. Audio and Post-processing have the same rows, values and tooltips as the
-player's own gear menu, the Preset pages included (Rename… and Import presets from a file… only in the player),
-but for the output device's name, which stays out of the page ([the player's window](#the-browser-player-window),
-Audio). The Rescale pipeline, a window in the player, opens as pages of this menu. Compare, or turning effects off, does not reproduce YouTube's own
+layout. Audio and Post-processing have the same rows as the player's own gear menu, the Preset pages included
+(Rename… and Import presets from a file… only in the player), with the same values and tooltips but for three on
+Audio ([the player's window](#the-browser-player-window), Audio): the output device's name stays out of the page,
+Maximum volume does nothing there and says why, and the delay page names no keys. The Rescale pipeline, a window in the player, opens as pages of this menu. Compare, or turning effects off, does not reproduce YouTube's own
 renderer pixel for pixel. With the switch off, YouTube's own settings menu is
 unchanged.
 

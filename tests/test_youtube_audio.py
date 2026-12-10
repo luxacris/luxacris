@@ -323,9 +323,10 @@ NIGHT_FILTER = '@luxacris-night:lavfi=[acompressor=threshold=-24dB:ratio=3:attac
 
 @pytest.fixture
 def sound(window, monkeypatch):
-    """The YouTube window with mpv's devices reported, Windows' default the TV."""
+    """The YouTube window with mpv started and its devices reported, Windows' default the TV."""
     from luxacris import local_audio_extras
     monkeypatch.setattr(local_audio_extras, 'default_output_device', lambda: 'wasapi/{tv}')
+    window.sound.arguments()
     window._event({'event': 'property-change', 'name': 'audio-device-list', 'data': DEVICES})
     window.calls.clear()
     return window
@@ -384,11 +385,38 @@ def test_night_mode_removes_only_a_filter_mpv_was_given(sound):
     w = sound
     w.sound.arguments()                     # a new mpv, started with Night mode off
     youtube_audio.change(w, {'night': 'off'})
-    w.sound.set_night('light', save=False)
+    assert w.calls == [] and w.shown == ['Night mode: Off']
+    w.settings.setValue('audio/night', 'light')     # the Local Player's pick
+    assert w.sound.arguments()[1:] == ['--ad-lavc-ac3drc=1', '--audio-normalize-downmix=yes',
+                                       f'--af-pre={NIGHT_FILTER}'], 'a new mpv started with it'
+    youtube_audio.change(w, {'night': 'off'})
+    assert w.calls == [('set', 'ad-lavc-ac3drc', 0.0), ('set', 'audio-normalize-downmix', False),
+                       ('af', 'remove', '@luxacris-night')]
+
+
+@pytest.mark.parametrize('key, value, other, stored, sent', [
+    ('night', 'light', 'strong', 'audio/night', ('af', 'pre', NIGHT_FILTER)),
+    ('device', 'wasapi/{phones}', 'wasapi/{tv}', 'audio/device', ('set', 'audio-device', 'wasapi/{phones}')),
+    ('volumeMax', 150, 200, 'audio/volume_max', ('set', 'volume-max', 150))], ids=['night', 'device', 'volume'])
+def test_a_pick_is_stored_and_played_whatever_the_other_player_stored_meanwhile(sound, monkeypatch, key, value,
+                                                                                  other, stored, sent):
+    """The store is the one owner of each choice: a pick always writes it, and mpv is told what it is to play, also
+    where the Local Player's pick since is not played here yet, both ways."""
+    from luxacris import local_volume
+    w = sound
+    monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: True))
+    w.sound.arguments()
+    local_volume.feature_of(w).arguments()             # a started mpv
+    youtube_audio.change(w, {key: value})               # played here
+    w.settings.setValue(stored, other)                  # the Local Player's pick since
     w.calls.clear()
-    w.sound.night_on = ''                   # an mpv started meanwhile without it
-    w.sound.set_night('off', save=False)
-    assert w.calls == [('set', 'ad-lavc-ac3drc', 0.0), ('set', 'audio-normalize-downmix', False)]
+    youtube_audio.change(w, {key: value})               # picked again here: stored again, mpv has it
+    assert str(w.settings.value(stored)) == str(value) and sent not in w.calls
+    youtube_audio.change(w, {key: other})               # played here
+    w.settings.setValue(stored, value)                  # the Local Player's pick since
+    w.calls.clear()
+    youtube_audio.change(w, {key: value})               # mpv was not told it: it is
+    assert sent in w.calls and str(w.settings.value(stored)) == str(value)
 
 
 REFUSED = "mpv: error running command (('af', 'pre', '@luxacris-night'))"
@@ -402,37 +430,62 @@ def test_night_mode_says_why_where_mpv_refuses_its_filter_and_changes_nothing_el
     w = sound
     logged = []
     monkeypatch.setattr(w, '_diagnostic', logged.append)
+    redraws = []
+    monkeypatch.setattr(w.settings_menu, 'refresh_status', lambda: redraws.append(1))
     youtube_audio.change(w, {'night': 'strong'})
     w.calls.clear()
     w._error(REFUSED)
     row = rows_of(w, 'audio')['Night mode']
     assert (row['value'], row['tip']) == ('Not used · not taken', NOT_TAKEN + ' The Playback log says why.')
-    assert w.shown[-1] == NOT_TAKEN and w.error_banner.isHidden() and logged == [REFUSED]
+    assert w.shown[-1] == NOT_TAKEN and w.error_banner.isHidden() and logged == [REFUSED] and redraws
+    assert w.calls == [('af', 'remove', '@luxacris-night'), ('set', 'ad-lavc-ac3drc', 0.0),
+                       ('set', 'audio-normalize-downmix', False)], 'the sound plays as it is'
     w._event({'event': 'start-file'})
-    assert w.sound.night_value() == 'Not used · not taken'
+    assert w.sound.night.value() == 'Not used · not taken'
+    w.calls.clear()
     youtube_audio.change(w, {'night': 'off'})          # nothing of it in mpv's chain: nothing to take out
-    assert [c for c in w.calls if c[0] == 'af'] == [] and w.sound.night_value() == 'Off'
+    assert [c for c in w.calls if c[0] == 'af'] == [] and w.sound.night.value() == 'Off'
     youtube_audio.change(w, {'night': 'light'})        # a pick asks again
-    assert w.calls[-1] == ('af', 'pre', NIGHT_FILTER) and w.sound.night_value() == 'Light'
+    assert w.calls[-1] == ('af', 'pre', NIGHT_FILTER) and w.sound.night.value() == 'Light'
     w._error(REFUSED)                                   # refused again: a new mpv starts without it
-    assert w.sound.arguments() == ['--audio-device=auto', '--ad-lavc-ac3drc=1', '--audio-normalize-downmix=yes']
-    assert w.sound.night_value() == 'Not used · not taken'
+    assert w.sound.arguments() == ['--audio-device=auto']
+    assert w.sound.night.value() == 'Not used · not taken'
+    youtube_audio.change(w, {'night': 'light'})        # the same mode picked again asks again
+    assert w.calls[-1] == ('af', 'pre', NIGHT_FILTER) and w.sound.night.value() == 'Light'
     w._error("mpv: error running command (('af', 'add', '@luxacris-ac3'))")    # no feature's here: as before
-    assert not w.error_banner.isHidden() and w.sound.night_value() == 'Not used · not taken'
+    assert not w.error_banner.isHidden() and w.sound.night.value() == 'Light'
 
 
-def test_night_mode_says_why_where_mpv_disables_its_filter_on_the_sound(sound):
+def test_night_mode_refused_in_place_of_another_mode_leaves_no_filter(sound):
+    """mpv keeps the chain it had where it refuses a new entry: the mode it held before is taken out too, so the
+    sound plays as it is, as the row says."""
     w = sound
+    youtube_audio.change(w, {'night': 'strong'})       # taken
+    youtube_audio.change(w, {'night': 'light'})
+    w.calls.clear()
+    w._error(REFUSED)                                   # Light refused: mpv still holds Strong
+    assert ('af', 'remove', '@luxacris-night') in w.calls and w.sound.night.given == ''
+    assert w.sound.night.value() == 'Not used · not taken'
+
+
+def test_night_mode_says_why_where_mpv_disables_its_filter_on_the_sound(sound, monkeypatch):
+    w = sound
+    redraws = []
+    monkeypatch.setattr(w.settings_menu, 'refresh_status', lambda: redraws.append(1))
     youtube_audio.change(w, {'night': 'light'})
     failed = {'event': 'log-message', 'prefix': 'af', 'level': 'error',
               'text': 'Disabling filter luxacris-night because it has failed.\n'}
     w._event(failed)                           # failed on the sound: mpv passes it through
-    assert w.sound.night_value() == 'Not used · not taken'
+    assert w.sound.night.value() == 'Not used · not taken' and redraws == [1]
     w._event({'event': 'start-file'})          # the next file's chain: mpv's word is to come
-    assert w.sound.night_value() == 'Light'
+    assert w.sound.night.value() == 'Light'
     w._event(failed)
     youtube_audio.change(w, {'night': 'strong'})
-    assert w.sound.night_value() == 'Strong', 'a new filter'
+    assert w.sound.night.value() == 'Strong', 'a new filter'
+    w._event(failed)
+    w.calls.clear()
+    youtube_audio.change(w, {'night': 'strong'})       # the same mode picked again: mpv's chain gets it anew
+    assert w.calls == [('af', 'pre', w.sound.night.given)] and w.sound.night.value() == 'Strong'
 
 
 @pytest.mark.parametrize('private', [False, True], ids=['ordinary', 'private video'])
@@ -481,12 +534,13 @@ def test_the_output_device_is_chosen_among_mpvs_and_reopens_the_sound_there(soun
         ('System default', 'HDMI TV', True), ('HDMI TV (HDMI Audio)', '', False),
         ('Headphones (USB Audio)', '', False)]
     w.settings.setValue('audio/delays', json.dumps({'wasapi/{phones}|pcm': 0.04}))
-    device.restore(w.settings)
     w.loaded = True
+    w._event({'event': 'property-change', 'name': 'aid', 'data': 1})
     menu = w.settings_menu
     menu.options('device')
     click(menu, 'Headphones (USB Audio)')
-    assert w.calls == [('set', 'audio-device', 'wasapi/{phones}'), ('ao-reload',), ('set', 'audio-delay', 0.04)]
+    assert w.calls == [('set', 'audio-device', 'wasapi/{phones}'), ('ao-reload',), ('get_property', 'track-list'),
+                       ('set', 'audio-delay', 0.04)]
     assert menu.page == 'audio' and w.settings.value('audio/device') == 'wasapi/{phones}'
     assert device.arguments() == ['--audio-device=wasapi/{phones}']
     assert rows_of(w, 'audio')['Output device']['value'] == 'Headphones'
@@ -496,6 +550,29 @@ def test_the_output_device_is_chosen_among_mpvs_and_reopens_the_sound_there(soun
     assert w.calls == [('set', 'audio-device', 'auto'), ('set', 'audio-delay', 0.0)], 'nothing plays: no reload'
     w.calls.clear()
     assert youtube_audio.change(w, {'device': 'wasapi/{gone}'}) is False and w.calls == [], 'one not offered'
+
+
+def test_a_device_that_could_not_open_gets_the_track_back_on_the_next_one(sound):
+    """mpv drops the audio track where the output it was told cannot open, and a reload of no output does nothing:
+    a pick of another device selects the track the viewer had again, which plays there (local_audio.reopen)."""
+    w = sound
+    w.loaded = True
+    w._event({'event': 'property-change', 'name': 'aid', 'data': 2})
+    youtube_audio.change(w, {'device': 'wasapi/{phones}'})
+    w._event({'event': 'property-change', 'name': 'aid', 'data': False})      # it could not open: no track
+    assert rows_of(w, 'audio')['Now: No audio output (see the Playback log)']['kind'] == 'status'
+    assert youtube_audio.main_row(w)[1] == 'No output'
+    w.calls.clear()
+    youtube_audio.change(w, {'device': 'wasapi/{tv}'})
+    assert w.calls == [('set', 'audio-device', 'wasapi/{tv}'), ('set_property', 'aid', 2),
+                       ('get_property', 'track-list'), ('set', 'audio-delay', 0.0)]
+    w._event({'event': 'property-change', 'name': 'aid', 'data': 2})          # it plays there
+    assert youtube_audio.main_row(w)[1] == 'None' and 'Now: No audio track' in rows_of(w, 'audio')
+    w._event({'event': 'start-file'})                  # another video: its own track, none yet
+    w.loaded = True
+    w.calls.clear()
+    youtube_audio.change(w, {'device': 'auto'})
+    assert w.calls == [('set', 'audio-device', 'auto'), ('set', 'audio-delay', 0.0)]
 
 
 def test_a_chosen_device_unplugged_stays_chosen_and_says_so(sound):
@@ -531,6 +608,44 @@ def test_the_audio_delay_is_the_output_devices_pcm_delay_with_its_page_and_keys(
     assert w.audio_delay() == 0.042 and w.user_audio_delay() == 0.0
 
 
+def test_another_device_list_asks_windows_for_its_default_again_and_redraws(sound, monkeypatch):
+    from luxacris import local_audio_extras
+    w = sound
+    redraws = []
+    monkeypatch.setattr(w.settings_menu, 'refresh_status', lambda: redraws.append(1))
+    assert rows_of(w, 'audio')['Output device']['value'] == 'Default · HDMI TV'
+    monkeypatch.setattr(local_audio_extras, 'default_output_device', lambda: 'wasapi/{phones}')    # Windows' changed
+    assert rows_of(w, 'audio')['Output device']['value'] == 'Default · HDMI TV', 'a live re-check does not ask'
+    w._event({'event': 'property-change', 'name': 'audio-device-list', 'data': DEVICES})
+    assert rows_of(w, 'audio')['Output device']['value'] == 'Default · Headphones' and redraws == [1]
+
+
+def test_a_pick_keeps_the_focus_on_its_row_or_on_the_row_that_opened_its_page(sound, monkeypatch):
+    w = sound
+    menu = w.settings_menu
+    shown = []
+    render = menu.options
+    monkeypatch.setattr(menu, 'options', lambda page, focus=None: (shown.append((page, focus)), render(page, focus)))
+    menu.options('night')
+    click(menu, 'Light')                                # stays on its page
+    menu.options('device')
+    click(menu, 'Headphones (USB Audio)')               # back to Audio
+    assert shown == [('night', None), ('night', 'Light'), ('device', None), ('audio', 'Output device')]
+
+
+def test_maximum_volume_ignores_a_late_report_of_a_ceiling_mpv_was_told_before(sound, monkeypatch):
+    from luxacris import local_volume
+    w = sound
+    monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: True))
+    local_volume.feature_of(w).arguments()              # mpv started at 100 %
+    youtube_audio.change(w, {'volumeMax': 200})
+    w.volume.setValue(170)
+    w._event({'event': 'property-change', 'name': 'volume-max', 'data': 100})     # the start's, late
+    assert (w.volume.maximum(), w.volume.value()) == (200, 170)
+    w._event({'event': 'property-change', 'name': 'volume-max', 'data': 200})
+    assert (w.volume.maximum(), w.volume.value()) == (200, 170)
+
+
 def test_the_audio_delay_keys_are_the_windows_not_the_pages():
     """In the page Ctrl+= and Ctrl+- stay the browser's zoom."""
     from luxacris.browser_protocol import PAGE_KEY_ACTIONS
@@ -558,42 +673,54 @@ def test_the_in_page_menu_names_no_device(sound):
     assert rows_of(w, 'delay', browser=True)['Chosen device · PCM · 0 ms']['kind'] == 'section'
 
 
-def test_a_video_takes_the_local_players_changes_since(sound):
-    """One set for both players: what the Local Player saved meanwhile plays from the next video, not saved again
-    and without a message; a setting the store does not hold changes nothing."""
+def test_a_video_takes_the_local_players_changes_since(sound, monkeypatch):
+    """One set for both players: what the Local Player stored meanwhile plays from the next video, not stored again
+    and without a message; the device and its delay as one output state, the final delay sent (also where it is the
+    last device's); a choice the store no longer holds plays as its default."""
     from luxacris import local_volume
+    from luxacris.audio_menu import SHARED
     w = sound
+    monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: True))
+    volume = local_volume.feature_of(w)
+    volume.arguments()
+    youtube_audio.change(w, {'delay': 100})            # +100 ms on the default device
     w.settings.setValue('audio/night', 'strong')
     w.settings.setValue('audio/device', 'wasapi/{tv}')
-    w.settings.setValue('audio/delays', json.dumps({'wasapi/{tv}|pcm': 0.1, 'wasapi/{tv}|ac3': 0.3}))
+    w.settings.setValue('audio/delays', json.dumps({'auto|pcm': 0.1, 'wasapi/{tv}|pcm': 0.1, 'wasapi/{tv}|ac3': 0.3}))
     w.settings.setValue('audio/volume_max', 130)
+    stored = {key: w.settings.value(key) for key in SHARED}
+    w.calls.clear()
+    w.shown.clear()
     w._event({'event': 'start-file'})
-    assert w.sound.night == 'strong' and w.sound.device == 'wasapi/{tv}' and w.audio_delay() == 0.1
-    assert local_volume.feature_of(w).volume_max == 130 and w.volume.maximum() == 130
     assert [c for c in w.calls if c[0] in ('af', 'set') and c[1] in ('pre', 'audio-device', 'audio-delay')] == [
         ('af', 'pre', '@luxacris-night:lavfi=[dynaudnorm=f=150:g=15:p=0.9:m=8,'
                       'acompressor=threshold=-30dB:ratio=6:attack=5:release=200:makeup=9dB]'),
         ('set', 'audio-device', 'wasapi/{tv}'), ('set', 'audio-delay', 0.1)]
-    assert w.shown == []
+    assert ('set', 'volume-max', 130) in w.calls and w.volume.maximum() == 130 and w.audio_delay() == 0.1
+    assert w.shown == [] and {key: w.settings.value(key) for key in SHARED} == stored
     w.calls.clear()
-    for key in ('audio/night', 'audio/device', 'audio/delays', 'audio/volume_max'):
+    for key in SHARED:
         w.settings.remove(key)
     w._event({'event': 'start-file'})
-    assert [c for c in w.calls if c[0] in ('af', 'ao-reload') or c[0] == 'set' and c[1].startswith('audio')] == []
-    assert (w.sound.night, w.sound.device, local_volume.feature_of(w).volume_max) == ('strong', 'wasapi/{tv}', 130)
+    assert all(call in w.calls for call in (('af', 'remove', '@luxacris-night'), ('set', 'audio-device', 'auto'),
+                                            ('set', 'audio-delay', 0.0), ('set', 'volume-max', 100)))
+    assert [w.settings.value(key) for key in SHARED] == [None] * 4, 'not stored'
 
 
-def test_a_value_this_player_does_not_offer_is_taken_as_its_default_and_left_stored(sound):
+def test_a_value_this_player_does_not_offer_is_taken_as_its_default_and_left_stored(sound, monkeypatch):
     """A choice a newer version stored (a mode, a step this one does not have) plays as the default, as at the
     player's start, and stays stored for the version that knows it."""
     from luxacris import local_volume
     w = sound
+    monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: True))
+    volume = local_volume.feature_of(w)
+    volume.arguments()
     youtube_audio.change(w, {'night': 'light'})
     youtube_audio.change(w, {'volumeMax': 150})
     w.settings.setValue('audio/night', 'extreme')
     w.settings.setValue('audio/volume_max', 175)
     w._event({'event': 'start-file'})
-    assert (w.sound.night, local_volume.feature_of(w).volume_max) == ('off', 100)
+    assert (w.sound.night.chosen(), w.sound.night.given, volume.chosen(), volume.told) == ('off', '', 100, 100)
     assert (w.settings.value('audio/night'), int(w.settings.value('audio/volume_max'))) == ('extreme', 175)
 
 

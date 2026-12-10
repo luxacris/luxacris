@@ -12,12 +12,10 @@ delay, which its window's SoundFeature applies."""
 import re
 
 from . import local_volume
-from .audio_menu import (DELAYS_KEY, DEVICE_KEY, NIGHT_KEY, NIGHT_NOT_RUN, NIGHT_NOT_TAKEN, PCM_NOTE, DefaultDevice,
-                         delay_row, delay_rows,
-                         device_row, device_rows, device_tip, device_value, keys_text, night_row, night_rows,
-                         output_name, save_delay, stored)
-from .local_audio import (NIGHT_LABEL, NIGHT_MODES, ReceiverSetup, delay_for, delay_osd, device_choices,
-                          night_filter, night_properties, receiver_arguments)
+from .audio_menu import (DEVICE_KEY, NIGHT_NOT_TAKEN, PCM_NOTE, DefaultDevice, NightMode, chosen_delays,
+                         chosen_device, delay_row, delay_rows, device_row, device_rows, device_tip, device_value,
+                         keys_text, night_row, night_rows, output_name, save_delay)
+from .local_audio import NIGHT_LABEL, NIGHT_MODES, NO_OUTPUT, delay_for, delay_osd, device_choices, reopen
 from .local_features import Feature
 from .local_media import channel_label, codec_label
 from .subtitles import language_name
@@ -117,14 +115,14 @@ def name(track):
 
 
 def value(p):
-    """The Audio and Track rows' value: the track playing, else mpv's audio stream ('AAC 2.0', a live video's),
-    else None."""
+    """The Audio and Track rows' value: the track playing, else mpv's audio stream ('AAC 2.0', a live video's), else
+    why none plays: its output did not open, or none is selected."""
     track = playing(p)
     if track is not None:
         return name(track)
     current = _selected(p.media_tracks)
     if current is None:
-        return 'None'
+        return NO_OUTPUT[0] if p.sound.output_failed() else 'None'
     return ' '.join(part for part in (codec_label(current), channel_label(current)) if part) or 'Audio'
 
 
@@ -143,17 +141,18 @@ def rows(p, page, browser=False, fresh=False):
     a page being built (audio_menu.DefaultDevice)."""
     sound, named = p.sound, not browser
     if page == 'night':
-        return night_rows(sound.night)
+        return night_rows(sound.night.chosen())
     if page == 'device':
-        return device_rows(sound.device, sound.choices(), sound.default_name(fresh) if named else None, named)
+        return device_rows(sound.chosen(), sound.choices(), sound.default_name(fresh) if named else None, named)
     if page == 'delay':
         keys = keys_text(p.key_text('audio_earlier'), p.key_text('audio_later')) if named else ''
         output = f'{sound.device_value(named, fresh)} · {output_name(sound.PATH)}'
-        return delay_rows(p.audio_delay(), PCM_NOTE, output, sound.device_delay(), keys, motion=p.motion_lag(),
+        return delay_rows(p.audio_delay(), PCM_NOTE, output, sound.chosen_delay(), keys, motion=p.motion_lag(),
                           screen=p.screen_lag())
     if page == 'audio':
         playing_now = _selected(p.media_tracks) is not None
-        out = [{'kind': 'status', 'text': 'Now: ' + (p.audio_line() if playing_now else 'No audio track')},
+        now = p.audio_line() if playing_now else NO_OUTPUT[1] if sound.output_failed() else 'No audio track'
+        out = [{'kind': 'status', 'text': 'Now: ' + now},
                {'kind': 'link', 'title': TITLES['audio_track'], 'value': value(p), 'page': 'audio_track',
                 'glyph': GLYPH}]
         asked = p.audio_language
@@ -161,7 +160,7 @@ def rows(p, page, browser=False, fresh=False):
             track = language_name(asked) + (' descriptive' if asked.endswith('-desc') else '')
             out.append({'kind': 'note', 'tone': 'info',
                         'text': f'{track} is not offered for this video here: {value(p)} plays.'})
-        return out + [night_row(sound.night_value(), sound.night_reason()), local_volume.feature_of(p).slider(),
+        return out + [night_row(sound.night.value(), sound.night.reason()), local_volume.feature_of(p).slider(),
                       device_row(sound.device_value(named, fresh), sound.device_name(fresh) if named else ''),
                       delay_row(p.audio_delay())]
     now = playing(p)
@@ -202,67 +201,65 @@ def change(p, change):
     return p.sound.change(key, value)
 
 
-# mpv's word that the night filter failed on the sound (it then passes the sound through)
-NIGHT_FAILED = f'Disabling filter {NIGHT_LABEL[1:]} because it has failed'
-
-
 class SoundFeature(Feature):
     """The YouTube window's Night mode, Output device and Audio delay (its Maximum volume is
-    local_volume.VolumeFeature): one set with the Local Player's (audio_menu.SHARED), read at the window's start and
-    again as each video starts (the Local Player's change since). The player always decodes the sound (no
-    passthrough or encoding), so Night mode always filters it, and its delay is the output device's for PCM, which
-    the Local Player's PCM delay on that device is too. A YouTube video has no file record: the delay keys move the
-    output's delay."""
-    OBSERVE = ('audio-device-list',)
+    local_volume.VolumeFeature). The choices are the store's, one set with the Local Player's (audio_menu.SHARED): a
+    pick writes them, the rows read them, and this holds only what mpv was told: the device and the track it plays
+    (`device`, `intended`) and Night mode's own state (audio_menu.NightMode), applying the store's choices at a pick
+    and at each video's start (the Local Player's change since). The player always decodes the sound (no passthrough
+    or encoding), so Night mode can always run on it, and its delay is the output device's for PCM, which the Local
+    Player's PCM delay on that device is too. A YouTube video has no file record: the delay keys move the output's
+    delay."""
+    OBSERVE = ('audio-device-list', 'aid')
     PATH = 'pcm'
 
     def __init__(self, window):
         super().__init__(window)
-        self.night, self.device, self.delays = 'off', 'auto', {}
-        self.night_on = ''          # the filter entry in mpv's chain ('' none)
-        self.night_failed = False   # mpv said it failed on this file's sound (NIGHT_FAILED)
-        self.night_refused = False  # mpv refused this mode's filter (filter_refused); a pick tries again
+        self.night = NightMode(window)
+        self.device = None          # the device mpv was told (arguments, apply)
+        self.intended = None        # the audio track mpv plays, kept where it drops it (local_audio.reopen)
         self.readback = {}          # mpv's audio-device-list as it reports it
         self.default = DefaultDevice()
 
-    # -- settings
-    def restore(self, settings):
-        values = stored(settings)
-        self.night = values.get(NIGHT_KEY, self.night)
-        self.device = values.get(DEVICE_KEY, self.device)
-        self.delays = values.get(DELAYS_KEY, self.delays)
-
     def arguments(self):
-        self.night_on = '' if self.night_refused else night_filter(self.night)
-        return [f'--audio-device={self.device}', *receiver_arguments(ReceiverSetup(night=self.night)),
-                *([f'--af-pre={self.night_on}'] if self.night_on else [])]
+        self.device = chosen_device(self.settings)
+        return [f'--audio-device={self.device}', *self.night.arguments(True)]
 
     def event(self, message):
         event = message.get('event')
         if event == 'start-file':
-            self.night_failed = False       # a new file's chain
-            self.take(stored(self.settings))
-        elif event == 'log-message' and NIGHT_FAILED in str(message.get('text') or ''):
-            self.night_failed = True
+            self.readback.pop('aid', None)      # the last video's track
+            self.intended = None
+            self.night.file_started()
+            self.apply()                # the Local Player's choices since
+        elif event == 'log-message' and self.night.heard(str(message.get('text') or '')):
             self._refresh_menu()
 
-    def take(self, values):
-        """The shared choices as stored (audio_menu.stored), the other player's changes since: applied, not saved
-        again, without a message."""
-        before = self.window.audio_delay()
-        self.set_night(values.get(NIGHT_KEY, self.night), save=False)
-        self.set_device(values.get(DEVICE_KEY, self.device), save=False)
-        self.delays = values.get(DELAYS_KEY, self.delays)
-        self._follow_delay(before)
+    def apply(self):
+        """The store's choices, as one output state: Night mode, the device (the playing file's sound reopened on
+        it) and, once both are in, the delay mpv plays with, sent once (PlayerWindow.audio_delay reads the delay of
+        the device mpv was told)."""
+        self.night.apply(True)
+        device = chosen_device(self.settings)
+        if device != self.device:
+            self.device = device
+            self.backend.set('audio-device', device)
+            command = reopen(self.readback.get('aid'), self.intended) if self.window.loaded else None
+            if command:
+                self.backend.command(*command)
+                self.backend.command('get_property', 'track-list')     # what plays now, as a track's pick reads it
+        self.backend.set('audio-delay', self.window.audio_delay())
 
     def change(self, key, value):
-        """A pick of a sound choice (youtube_audio.change); False where it is no longer offered."""
+        """A pick of a sound choice (youtube_audio.change): stored, then applied; False where it is no longer
+        offered."""
         if key == 'night':
             self.set_night(value)
         elif key == 'device':
             if value not in dict(self.choices()):
                 return False
-            self.set_device(value)
+            self.settings.setValue(DEVICE_KEY, value)
+            self.apply()
         elif value == 'reset':
             self.set_delay(0.0)
         else:
@@ -271,11 +268,20 @@ class SoundFeature(Feature):
 
     # -- mpv
     def property(self, name, data):
-        if name in self.OBSERVE:
-            self.readback[name] = data
-            if name == 'audio-device-list':     # Windows' default may have changed too
-                self.default.forget()
-            self._refresh_menu()
+        if name not in self.OBSERVE:
+            return
+        self.readback[name] = data
+        if name == 'aid':
+            if isinstance(data, int) and not isinstance(data, bool):
+                self.intended = data
+            return
+        self.default.forget()           # another device list: Windows' default may have changed too
+        self._refresh_menu()
+
+    def output_failed(self):
+        """mpv dropped the track the viewer had: its output did not open (a pick of a device that opens plays it there,
+        local_audio.reopen)."""
+        return self.readback.get('aid') is False and self.intended is not None
 
     def _refresh_menu(self):
         menu = getattr(self.window, 'settings_menu', None)
@@ -283,86 +289,54 @@ class SoundFeature(Feature):
             menu.refresh_status()
 
     # -- Night mode
-    def set_night(self, mode, save=True):
-        if mode not in NIGHT_MODES or mode == self.night:
-            return
-        self.night = mode
-        for key, value in night_properties(mode).items():
-            self.backend.set(key, value)
-        wanted = night_filter(mode)
-        if wanted:
-            self.backend.command('af', 'pre', wanted)     # a labelled entry replaces ours in place
-        elif self.night_on:
-            self.backend.command('af', 'remove', NIGHT_LABEL)
-        self.night_on, self.night_failed, self.night_refused = wanted, False, False
-        if save:
-            self.settings.setValue(NIGHT_KEY, mode)
+    def set_night(self, mode):
+        if self.night.pick(mode, True):
             self.window.show_text(f'Night mode: {NIGHT_MODES[mode]}')
 
     def filter_refused(self, label):
-        """mpv refused the night filter (PlayerWindow._error): it is not in mpv's chain; Night mode says why, on its
-        row and on the picture, and the sound plays as it is."""
+        """mpv refused the night filter (PlayerWindow._error): Night mode says why, on its row and on the picture,
+        and the sound plays as it is (audio_menu.NightMode.refuse)."""
         if label != NIGHT_LABEL:
             return False
-        self.night_on = ''
-        if self.night != 'off':
-            self.night_refused = True
+        if self.night.refuse():
             self.window.show_text(NIGHT_NOT_TAKEN)
             self._refresh_menu()
         return True
 
-    def night_reason(self):
-        """Why Night mode does nothing, or None: mpv refused its filter, or said it failed on this file's sound."""
-        return NIGHT_NOT_RUN if self.night != 'off' and (self.night_refused or self.night_failed) else None
-
-    def night_value(self):
-        """The Night mode row: the mode, or why it does nothing (night_reason, its short form)."""
-        reason = self.night_reason()
-        return reason.short if reason else NIGHT_MODES[self.night]
-
     # -- Output device
+    def chosen(self):
+        """The output device chosen (the store's)."""
+        return chosen_device(self.settings)
+
     def choices(self):
         """[(mpv's name, label)] of the devices (local_audio.device_choices)."""
-        return device_choices(self.readback.get('audio-device-list'), self.device)
+        return device_choices(self.readback.get('audio-device-list'), self.chosen())
 
     def default_name(self, fresh=False):
         """The name of the device 'auto' opens (audio_menu.DefaultDevice; `fresh`: a page being built)."""
         return self.default.name(self.choices(), fresh)
 
     def device_value(self, named=True, fresh=False):
-        return device_value(self.device, self.choices(), self.default_name(fresh) if named else None, named)
+        return device_value(self.chosen(), self.choices(), self.default_name(fresh) if named else None, named)
 
     def device_name(self, fresh=False):
         """The Output device row's tooltip: the device's whole name."""
-        return device_tip(self.device, self.choices(), self.default_name(fresh))
-
-    def set_device(self, device, save=True):
-        """Play on `device` ('auto' or mpv's name), the next video too; the output reopens on it."""
-        if device == self.device:
-            return
-        before = self.window.audio_delay()
-        self.device = device
-        if save:
-            self.settings.setValue(DEVICE_KEY, device)
-        self.backend.set('audio-device', device)
-        if self.window.loaded:
-            self.backend.command('ao-reload')
-        self._follow_delay(before)          # this device's delay
+        return device_tip(self.chosen(), self.choices(), self.default_name(fresh))
 
     # -- Audio delay
+    def chosen_delay(self):
+        """The chosen device's delay for PCM, as stored (the rows')."""
+        return delay_for(chosen_delays(self.settings), self.chosen(), self.PATH)
+
     def device_delay(self):
-        """The output's delay: the device's for PCM (local_audio.delay_for)."""
-        return delay_for(self.delays, self.device, self.PATH)
+        """The delay mpv plays with: the stored delay of the device mpv was told, for PCM."""
+        return delay_for(chosen_delays(self.settings), self.device or self.chosen(), self.PATH)
 
     def set_delay(self, seconds):
-        self.delays = save_delay(self.settings, self.device, seconds, self.PATH)
-        self.backend.set('audio-delay', self.window.audio_delay())
-        self.window.show_text(delay_osd(self.device_delay(), 0.0, path=self.PATH))
+        save_delay(self.settings, self.chosen(), seconds, self.PATH)
+        self.apply()
+        self.window.show_text(delay_osd(self.chosen_delay(), 0.0, path=self.PATH))
 
     def nudge_delay(self, ms):
         """+10 ms, −50 ms… (the page's steps, Ctrl+= / Ctrl+-)."""
-        self.set_delay(self.device_delay() + ms / 1000)
-
-    def _follow_delay(self, before):
-        if self.window.audio_delay() != before:
-            self.backend.set('audio-delay', self.window.audio_delay())
+        self.set_delay(self.chosen_delay() + ms / 1000)

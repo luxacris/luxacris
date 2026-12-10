@@ -82,6 +82,11 @@ def validate(message):
         return {**held, **identity(message, 'signer')}
     if action == "log":
         return {"action": action}      # the page's Show log: the Playback log, whatever plays now
+    # The extension's own menu (never a page, background.js): the output devices by name, and a pick of one.
+    if action == 'devices':
+        return {'action': action}
+    if action == 'device':
+        return {'action': action, 'value': validate_sound({'device': message.get('value')})['device']}
     if action in ('watch', 'transport') or action == 'open' and 'follow' in message:
         token = message.get('follow' if action == 'open' else 'playId')
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
@@ -117,9 +122,6 @@ def validate(message):
         if history not in ('off', 'auto', 'page'):
             raise ValueError('Unsupported viewing history choice.')
         opened['history'] = history
-        # The page's volume (0-100, on the player's scale: the extension's LuxAcris.playerVolume) and
-        # mute at a handoff the switch started; a video that follows, and an older extension, send
-        # neither: the player keeps its own.
         if 'follow' in message:
             opened['follow'] = token
         # A page that says, with its statuses, whether YouTube plays a video after the one the player finished.
@@ -128,12 +130,7 @@ def validate(message):
         # The page this extension's menu shows (none yet): it takes the player's pages one at a time (revisions).
         if 'page' in message:
             opened['page'] = shown_page(message['page'])
-        if "volume" in message:
-            opened["volume"] = number(message["volume"], 0, 100)
-        if "muted" in message:
-            if not isinstance(message["muted"], bool):
-                raise ValueError("Muted must be true or false.")
-            opened["muted"] = message["muted"]
+        opened.update(page_sound(message))
         # Added by the native host (never the page): the browser process whose
         # exit ends a player that has nothing left to show.
         browser = message.get("browser")
@@ -172,6 +169,7 @@ def validate(message):
     elif action == 'mode':
         if value not in ('attached', 'detached'):
             raise ValueError('Unsupported playback location.')
+        return {'action': action, 'video': video, 'value': value, **page_sound(message), **revisions(message)}
     elif action in ("pause", "mute", "compare", "fullscreen", "info"):
         if not isinstance(value, bool):
             raise ValueError("Expected true or false.")
@@ -233,6 +231,20 @@ def identity(message, key):
 
 
 PRESET_ID = re.compile(r"defaults|p[1-9][0-9]{0,3}")
+
+
+def page_sound(message):
+    """The page's volume (0-100, on the player's scale: the extension's LuxAcris.playerVolume) and mute, carried by a
+    handoff the switch started and by the switch to In the page (where YouTube's controls set the sound); a video that
+    follows, and an older extension, send neither: the player keeps its own."""
+    sound = {}
+    if "volume" in message:
+        sound["volume"] = number(message["volume"], 0, 100)
+    if "muted" in message:
+        if not isinstance(message["muted"], bool):
+            raise ValueError("Muted must be true or false.")
+        sound["muted"] = message["muted"]
+    return sound
 
 
 def audio_track(value, blank=True):

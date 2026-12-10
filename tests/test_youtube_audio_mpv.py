@@ -6,7 +6,8 @@ Windows.
 A stand-in for yt-dlp (tests/ytdlp_stub.py, through LUXACRIS_YT_DLP) answers for a video of two audio tracks
 whose streams the test serves on 127.0.0.1 (nothing leaves the machine): the picture alone, and an English and a
 German sound alone. The window stays off-screen and never takes focus (conftest); mpv runs with --ao=null, so
-nothing is heard.
+nothing is heard (the test of an output that does not open: an endpoint WASAPI refuses, then mpv's null output, muted,
+playing silence: no device opens).
 """
 import functools
 import http.server
@@ -165,7 +166,7 @@ def test_the_sound_choices_reach_mpv_and_its_answers_reach_the_rows(window):
     assert opened(w, audio='en') == 'en'
     assert youtube_audio.change(w, {'night': 'strong'})
     wait_until(styled_app(), lambda: night_in_chain(w) == [('luxacris-night', True)], 10)
-    assert w.sound.night_value() == 'Strong'
+    assert w.sound.night.value() == 'Strong'
     assert ask(w, 'ad-lavc-ac3drc') == 2 and ask(w, 'audio-normalize-downmix') is True
     youtube_audio.change(w, {'night': 'off'})
     wait_until(styled_app(), lambda: night_in_chain(w) == [], 10)
@@ -188,9 +189,76 @@ def test_a_night_filter_mpv_does_not_run_is_said_and_nothing_else_changes(window
     assert opened(w, audio='en') == 'en'
     monkeypatch.setitem(local_audio.NIGHT_GRAPHS, 'light', 'nosuchfilter=x=1')
     youtube_audio.change(w, {'night': 'light'})
-    wait_until(styled_app(), lambda: w.sound.night_value() == 'Not used · not taken', 10)
+    wait_until(styled_app(), lambda: w.sound.night.value() == 'Not used · not taken', 10)
     assert shown[-1] == 'The video renderer did not take the night filter, so the sound plays as it is.'
     assert w.error_banner.isHidden() and night_in_chain(w) == []
     start = w.position
     wait_until(styled_app(), lambda: w.position > start + 0.5, 20)     # it plays on
     assert ask(w, 'aid') is not False
+
+
+
+# An endpoint no machine has: WASAPI refuses it, and mpv does not fall back (--audio-fallback-to-null=no)
+UNOPENED = 'wasapi/{00000000-0000-0000-0000-000000000000}'
+WORKING = 'null/test'           # mpv's null output: it opens, and nothing reaches a device
+
+
+@pytest.mark.parametrize('local', [False, True], ids=['youtube', 'local'])
+def test_a_working_output_picked_after_one_that_did_not_open_plays_the_track_there(tmp_path, monkeypatch, local):
+    """mpv drops the track whose output does not open, and a reload of no output does nothing: a pick of an output
+    that opens selects the viewer's track again, which plays there (local_audio.reopen, both players); meanwhile the
+    status says no output plays. No device opens: the first output is an endpoint WASAPI refuses, the second mpv's
+    null output (taken as a device the player offers); muted, at volume 0, playing silence."""
+    from luxacris import local_audio
+    from luxacris.app import PlayerWindow
+    from luxacris.local_app import LocalPlayerWindow
+    app = styled_app()
+    offered = local_audio.is_wasapi_device
+    monkeypatch.setattr(local_audio, 'is_wasapi_device', lambda name: name == WORKING or offered(name))
+    player = LocalPlayerWindow if local else PlayerWindow
+    arguments = player.mpv_arguments
+    # Without --ao=null (the null output is the device picked): the device names the output, mpv opens no other
+    monkeypatch.setattr(player, 'mpv_arguments', lambda self: [
+        *(a for a in arguments(self) if a != '--ao=null'), '--audio-fallback-to-null=no', '--mute=yes', '--volume=0'])
+    settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
+    settings.setValue('rescale', False)
+    settings.setValue('audio/device', UNOPENED)
+    w = player(settings=settings)
+    background_window(w)
+    try:
+        wait_until(app, lambda: w.backend.connected, 30)
+        assert ask(w, 'audio-device') == UNOPENED and ask(w, 'ao') in ([], None, '')
+        video, sound = tmp_path / 'clip.y4m', tmp_path / 'silence.wav'
+        write_y4m(video, seconds=20)
+        with wave.open(str(sound), 'wb') as out:
+            out.setparams((2, 2, 48000, 0, 'NONE', ''))
+            out.writeframes(bytes(4 * 48000 * 20))
+        if local:
+            w.open_path(video)
+        else:
+            w.backend.command('loadfile', str(video), 'replace')
+        wait_until(app, lambda: w.loaded, 20)
+        w.backend.command('audio-add', str(sound), 'select')
+        wait_until(app, lambda: any(t['type'] == 'audio' for t in ask(w, 'track-list') or [])
+                   and ask(w, 'aid') is False and ask(w, 'current-ao') is None and w.position > 0.5, 15)
+        track = next(t['id'] for t in ask(w, 'track-list') if t['type'] == 'audio')
+        if local:
+            wait_until(app, lambda: w.audio_status()[0] == 'No output', 15)
+            w.set_audio_setup(device=WORKING)               # its Output device page's pick
+        else:
+            wait_until(app, lambda: 'Now: No audio output (see the Playback log)' in
+                       [r.get('text') for r in youtube_audio.rows(w, 'audio')], 10)
+            assert youtube_audio.main_row(w)[1] == 'No output'
+            monkeypatch.setattr(w.sound, 'choices', lambda: [('auto', 'System default'), (WORKING, 'Test output')])
+            assert youtube_audio.change(w, {'device': WORKING})
+        wait_until(app, lambda: ask(w, 'aid') == track and ask(w, 'current-ao') == 'null', 15)
+        start = w.position
+        wait_until(app, lambda: w.position > start + 1, 15)     # it plays on, there
+        if local:
+            wait_until(app, lambda: w.audio_status()[0] == 'PCM 2.0', 15)
+        else:
+            wait_until(app, lambda: youtube_audio.rows(w, 'audio')[0]['text'].startswith('Now: PCM 2.0'), 10)
+        assert ask(w, 'audio-device') == WORKING and settings.value('audio/device') == WORKING
+    finally:
+        w.close()
+        app.processEvents()

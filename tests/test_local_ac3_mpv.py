@@ -212,11 +212,11 @@ def test_live_switch_night_mode_order_and_release(app, media, tmp_path, monkeypa
         player.wait(lambda: out_params(window).get('format') == 'spdif-ac3')
         assert not any(c[:2] == ('set_property', 'aid') for c in player.sent)
         # Night mode goes first (`af pre`): the compressor works on PCM before encoding.
-        feature.set_receiver(night='light')
+        feature.set_night('light')
         player.wait(lambda: labels(player) == ['luxacris-night', 'luxacris-ac3'])
         assert all(f.get('enabled') for f in player.query('af'))
         assert feature.night_value() == 'Light'
-        feature.set_receiver(night='strong')      # replaced in place, still first
+        feature.set_night('strong')      # replaced in place, still first
         player.wait(lambda: player.query('af')[0]['params']['graph'].startswith('dynaudnorm'))
         assert labels(player) == ['luxacris-night', 'luxacris-ac3']
         # A rebuilt chain resyncs within a moment (dynaudnorm adds its look-ahead).

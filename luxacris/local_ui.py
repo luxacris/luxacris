@@ -28,7 +28,8 @@ from . import home_tour
 from . import display_menu
 from .display_menu import DISPLAY_PAGES
 from .display_output import DEFAULT_SUB_WHITE, SUB_WHITES, same_path, sub_white
-from .audio_menu import (PATHS_NOTE, DefaultDevice, delay_row, delay_rows, device_row, device_rows, device_tip,
+from .audio_menu import (PATHS_NOTE, DefaultDevice, chosen_device, delay_row, delay_rows, device_row, device_rows,
+                         device_tip,
                          device_value, keys_text, night_row, night_rows)
 from .local_audio import CHANNELS, OUTPUT_PATHS, PASSTHROUGH
 from .local_audio import ENCODE_NAME, RECEIVER_DECODES, RELEASE_AFTER, encoded_layout, is_bitstreaming, output_layout
@@ -1184,7 +1185,7 @@ class LocalSettingsMenu(SettingsMenu):
     def device_value(self, fresh=False):
         """'Default · HDMI TV' (the device 'auto' opens), or the chosen device (audio_menu.device_value)."""
         p = self.player
-        return device_value(p.audio_setup().device, p.audio_devices(), self.default_device_name(fresh))
+        return device_value(chosen_device(p.settings), p.audio_devices(), self.default_device_name(fresh))
 
     def channels_value(self):
         """'Windows · 5.1': the layout mpv sends (audio-out-params) on the output
@@ -1499,10 +1500,11 @@ class LocalSettingsMenu(SettingsMenu):
                      arrow=True)
             extras = p.audio_extras
             if extras is not None:
-                self.fill_rows(page, [night_row(extras.night_value(), extras.night_reason())], None)
+                self.fill_rows(page, [night_row(extras.night_value(), extras.night.reason())], None)
             for feature in self.features:     # Maximum volume (local_volume), ReplayGain (local_replaygain)
                 feature.audio_rows(self)
-            self.fill_rows(page, [device_row(self.device_value(), device_tip(setup.device, p.audio_devices(),
+            self.fill_rows(page, [device_row(self.device_value(), device_tip(chosen_device(p.settings),
+                                                                                 p.audio_devices(),
                                                                                  self.default_device_name()))], None)
             self.row('Passthrough (HDMI)', passthrough_value(setup.passthrough), 'surround-sound',
                      lambda: self.options('passthrough'), arrow=True)
@@ -1529,12 +1531,12 @@ class LocalSettingsMenu(SettingsMenu):
                      callback=self._stay(page, p.apply_audio, 'Restart audio output'))
         elif page == 'night':       # one definition with the YouTube player's (audio_menu)
             extras = p.audio_extras
-            self.fill_rows(page, night_rows(extras.setup.night, extras.receiver_decodes()),
-                           lambda change: extras.set_receiver(**change))
+            self.fill_rows(page, night_rows(extras.night.chosen(), extras.receiver_decodes()),
+                           lambda change: extras.set_night(change['night']))
             self.status_note = self.note(self.status_text())
         elif page == 'device':      # one definition with the YouTube player's (audio_menu)
-            self.fill_rows(page, device_rows(p.audio_setup().device, p.audio_devices(), self.default_device_name()),
-                           lambda change: p.set_audio_setup(**change))
+            self.fill_rows(page, device_rows(chosen_device(p.settings), p.audio_devices(),
+                                             self.default_device_name()), lambda change: p.set_audio_setup(**change))
         elif page == 'passthrough':
             self.note('Sends these formats untouched to a receiver or TV that decodes them. Uses exclusive '
                       'mode, so other apps are silent while the player plays.')

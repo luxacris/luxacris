@@ -733,12 +733,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const speed = manual ? Math.min(4, Math.max(0.25, (waited ? waited.speed : browserVideo?.playbackRate) || 1))
       : (state?.speed || 1);
     const paused = waited ? !!waited.paused : manual && !other && !ended ? !!browserVideo?.paused : false;
-    // The switch also carries the page's sound: the main player's volume (as YouTube's slider sets
-    // its video's, in the player's scale, as a slider change sends it) and mute; never a preview's.
-    // A video that follows keeps the player's own unless the viewer changed mute during an ad.
-    const volume=ui.sliderVolume();
-    const sound = manual && browserVideo
-      ? {...(volume===null ? {} : {volume}), muted: !!browserVideo.muted} : typeof adMute==='boolean' ? {muted:adMute} : {};
+    // The switch also carries the page's sound (pageSound); never a preview's. A video that follows keeps the
+    // player's own unless the viewer changed mute during an ad.
+    const sound = manual && browserVideo ? pageSound(browserVideo) : typeof adMute==='boolean' ? {muted:adMute} : {};
     seeTrack();
     const audio = pageTrack?.video===videoId ? pageTrack.key : '';
     const caption = captionChoice();
@@ -828,6 +825,13 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       settingsShown = state.settingsWarning;
     render([notice, unplaced, settings].filter(Boolean).join(' ') || undefined);
   }
+  // The page's sound: the main player's volume (as YouTube's slider sets its video's, in the player's scale, as a
+  // slider change sends it) and mute. A handoff and the switch to In the page carry it: there YouTube's controls set
+  // the sound.
+  function pageSound(video) {
+    const volume=ui.sliderVolume();
+    return {...(volume===null ? {} : {volume}), muted: !!video.muted};
+  }
   async function control(type, value, shows) {
     const request=type, mediaKey=type==='mediaPause' || type==='mediaSeek';
     if(mediaKey) type=type==='mediaPause' ? 'pause' : 'seek';
@@ -863,7 +867,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(type==='picture') state.compare=false;
     render();
     // The reply leaves out the metadata and menu the page holds: a held key's repeats stay light.
-    const response = await send({type:request, video, value,
+    const inPage=type==='mode' && value==='attached' && mainVideo();
+    const response = await send({type:request, video, value, ...(inPage ? pageSound(inPage) : {}),
       ...(mediaKey ? {playId:state.playId} : {}), ...revisionsHeld(shows)});
     if(type==='signin' && signinRequest===operation) signinRequest=null;
     if(operation!==revision || (!mediaKey && video!==LuxAcris.videoId(location.href)) || suspended) return;

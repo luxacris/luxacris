@@ -1820,7 +1820,7 @@ def test_a_track_without_sound_has_no_bitstream_encoding_or_night_mode_rows(wind
     asked again."""
     bitstream_on_receiver(window)
     extras, volume = window.audio_extras, feature(window, ReplayGainFeature)
-    extras.set_receiver(night='light')
+    extras.set_night('light')
     volume.set_replaygain('track')
     prop(window, 'replaygain', 'track')
     window.select_audio(3)

@@ -285,7 +285,19 @@ function closeNative() {
   try { connection?.disconnect(); } catch {}
 }
 
+// The menu's Output device (popup.js): the player's Output device page by name, for this extension's own page
+// alone (YouTube's page never gets it), and a pick of one there (the player's setting, one for both players).
+// Nothing of it is kept; a connection opened for it alone closes after it.
+async function outputDevice(message) {
+  const {ownerTab=null}=await chrome.storage.session.get('ownerTab');
+  const response=await native('value' in message ? {action:'device',value:message.value} : {action:'devices'});
+  if(ownerTab===null) closeNative();
+  return response;
+}
+
 async function handle(message, sender) {
+  if(message.type==='outputDevice' && !sender.tab && sender.url===chrome.runtime.getURL('popup.html'))
+    return outputDevice(message);
   if (!trustedTab(sender)) return {ok: false, error: "Only a YouTube tab can control the desktop player."};
   if(message.type==='audibility') return {audible:tabAudibleFor(sender.tab,message.video)};
   const tabId = sender.tab.id;
@@ -315,9 +327,7 @@ async function handle(message, sender) {
     // window at once, saying why (shared.js, inPageOff).
     const off=LuxAcris.inPageOff(running,message.placeHidden===true);
     const wanted=await signInOn(sender.tab);
-    // Only the sound settings carried by this handoff.
-    const sound = {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
-      ...(typeof message.muted === "boolean" ? {muted: message.muted} : {})};
+    const sound = pageSound(message);
     // The caption size chosen on YouTube (its step, or YouTube's Reset: a reading of its own, sent as its 100 %),
     // with when YouTube saved it: sent only where it differs from what the extension last read on this site in this
     // profile, a first reading too. A size is kept alone (YouTube saves one time for all its caption options, so a
@@ -461,7 +471,8 @@ async function handle(message, sender) {
   if (["pause", "seek", "speed", "picture", "preview", "quality", "subtitle", "audio", "volume", "mute", "compare", "fullscreen", "mode",
        "subtitleDelay", "subtitleStyle", "info", "display", "key", "preset", "page"].includes(message.type)) {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
-    const response=await native({action: message.type, video: message.video, value: message.value, ...revisions(message)});
+    const response=await native({action: message.type, video: message.video, value: message.value, ...revisions(message),
+      ...(message.type==='mode' ? pageSound(message) : {})});
     if(response.ok && message.type==='mode') await chrome.storage.session.set({preferredMode:message.value});
     // A level drag shows a step on the player until its end or a pick (dragLeft)
     if(message.type==='preview' || message.type==='picture')
@@ -469,6 +480,12 @@ async function handle(message, sender) {
     return response;
   }
   return {ok: false, error: "Unknown extension request."};
+}
+
+// Only the sound settings a handoff or the switch to In the page carries (the page's volume and mute).
+function pageSound(message) {
+  return {...(Number.isFinite(message.volume) ? {volume: Math.min(100, Math.max(0, message.volume))} : {}),
+    ...(typeof message.muted === "boolean" ? {muted: message.muted} : {})};
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {

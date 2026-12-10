@@ -2959,7 +2959,7 @@
   "rows": [
    {
     "kind": "note",
-    "text": "Device names stay out of the web page. Choose a device in the player's own window (Playback location → Detached window) or in the local player: one setting for both players."
+    "text": "Device names stay out of the web page. Choose a device in this extension's menu (its button in the toolbar), in the player's own window or in the local player: one setting for both players."
    },
    {
     "kind": "choice",

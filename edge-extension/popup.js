@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 The Lux Acris authors
-// The popup: the default playback location of YouTube videos, and Picture processing on a site
-// of the current tab.
+// The popup: the default playback location of YouTube videos, the desktop player's output device, and Picture
+// processing on a site of the current tab.
 const locationChoice=document.querySelector('#location');
 // Where In the page cannot run in this browser (shared.js, inPageOff, as the last switch-on found): Detached window, which
 // plays, and In the page greyed with the reason; the viewer's default stays for when it can.
@@ -12,6 +12,22 @@ chrome.storage.session.get(['preferredMode','inPageOff']).then(({preferredMode='
   off.textContent=inPageOff?.tip || '';off.hidden=!inPageOff;
 });
 locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferredMode:locationChoice.value}));
+
+// The desktop player's Output device (one setting for both players), as its own window lists it: here, where YouTube's
+// page cannot read the names (background.js, outputDevice), while the menu shows.
+(() => {
+  const choice=document.querySelector('#device'), state=document.querySelector('#device-state');
+  const ask=message=>chrome.runtime.sendMessage(message).catch(()=>null);
+  function show(reply) {
+    const rows=reply?.ok ? reply.rows : null;
+    choice.disabled=!rows;state.hidden=!!rows;
+    state.textContent=rows ? '' : reply?.error || 'Player disconnected.';
+    if(rows) choice.replaceChildren(...rows.map(row=>new Option(row.value ? `${row.title} · ${row.value}` : row.title,
+      row.change.device,false,row.checked)));
+  }
+  ask({type:'outputDevice'}).then(show);
+  choice.addEventListener('change',()=>ask({type:'outputDevice',value:choice.value}).then(show));
+})();
 
 // The browser sign-in's permission: the cookies permission is optional, and only an extension page
 // can ask for it, in the user's click. Use my browser sign-in in a video's Quality menu needs it;

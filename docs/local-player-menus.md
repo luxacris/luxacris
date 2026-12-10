@@ -43,10 +43,10 @@ Five glyphs the player already had are reused (`dolby`, `skip-next`, `play`, `fi
 ### Audio (`audio`)
 A status line first: `Now: ` and the audio path in effect, live (the former Audio output page's). Then:
 - Track → `audio_track`: every audio track, the playing one checked; `No audio tracks` (disabled) without any. No Off. The row shows the playing track, or None. A pick returns to Audio.
-- Night mode → `night`: Off, Light, Strong. Where the video renderer refuses its filter (in both players, `PlayerWindow._error`: the refusal names the filter, `Feature.filter_refused`), the row reads `Not used · not taken` (the whole as its tip: `The video renderer did not take the night filter, so the sound plays as it is. The Playback log says why.`), the picture says `The video renderer did not take the night filter, so the sound plays as it is.` and mpv's own words go to the Playback log alone, no error banner; it is not asked for again, at the next file or a new mpv, until a mode is picked.
+- Night mode → `night`: Off, Light, Strong. Where the video renderer refuses its filter (in both players, `PlayerWindow._error`: the refusal names the filter, `Feature.filter_refused`), the row reads `Not used · not taken` (the whole as its tip: `The video renderer did not take the night filter, so the sound plays as it is. The Playback log says why.`), the picture says `The video renderer did not take the night filter, so the sound plays as it is.` and mpv's own words go to the Playback log alone, no error banner; whatever mpv kept of an earlier mode is taken out, so the sound plays as it is, and it is not asked for again, at the next file or a new mpv, until a mode is picked (the checked one too). Where mpv says the filter failed on the sound (`Disabling filter … because it has failed`), the row reads the same until the next file or a pick, with no message.
 - Maximum volume (a slider): 100 % (default, unity gain), 130 %, 150 %, 200 %. The top of the volume slider and mpv's `volume-max`; the row reads mpv's value back.
 - ReplayGain → `replaygain`: Off (default), Track, Album. The row names the playing track's gain (`Track · −6.5 dB`, `Album · −6.5 dB (track)` without an album gain, `Track · no tags in this file`), or `Not used · bitstreaming`.
-- Output device → `device`. The row: `Default · ` and the device Windows uses, the chosen device, or `Saved device (unavailable)` for one not connected now (the sound goes to no other device). A choice returns to Audio.
+- Output device → `device`. The row: `Default · ` and the device Windows uses, the chosen device, or `Saved device (unavailable)` for one not connected now (the sound goes to no other device). A choice returns to Audio. Where the device does not open, mpv drops the track and the status reads `No output`; a choice of a device that opens selects the track again there (`local_audio.reopen`, both players).
 - Passthrough (HDMI) → `passthrough`: a switch each for Dolby Digital (AC3), Dolby Digital Plus (E-AC3), DTS, DTS-HD MA / DTS:X, Dolby TrueHD / Atmos.
 - Speaker layout → `channels`. A choice returns to Audio.
 - Encode to Dolby Digital (switch).
@@ -58,7 +58,7 @@ A status line first: `Now: ` and the audio path in effect, live (the former Audi
 
 The Audio output page (`output`) is retired: its rows moved here unchanged, in the same order.
 
-Night mode, Maximum volume, Output device and Audio delay have one definition, `audio_menu` (rows and pages as data), which the YouTube player's Audio page uses too, and one setting each for both players (`audio_menu.SHARED`: the Audio delay's output delays per device and path; This file's delay stays the file's). Each player takes the other's change when its next video starts.
+Night mode, Maximum volume, Output device and Audio delay have one definition, `audio_menu` (rows and pages as data), which the YouTube player's Audio page uses too, and one setting each for both players (`audio_menu.SHARED`: the Audio delay's output delays per device and path, System default one device; This file's delay stays the file's). The store owns each choice: a pick writes it, the rows read it, and a player holds only what mpv was told; each player plays the other's change from its next video, without saving it again.
 
 The YouTube player's Audio page (the first row of its main page) has one definition,
 `youtube_audio.rows`: its gear menu renders it and the browser's in-page menu receives it (a pick through the
@@ -73,16 +73,19 @@ lists the stream playing alone; with no sound, `No audio tracks` (disabled). An 
 the track asked for the video (the page's at a handoff, or one picked, at a reload) is not offered: `Portuguese
 is not offered for this video here: English (US) original plays.` (a described track: `English descriptive`).
 Then the Local Player's Night mode, Maximum volume, Output device and Audio delay (`audio_menu`: the same rows,
-values, steps and pages, one setting for both players). The YouTube player always plays PCM: Night mode always
-filters (a mode whose filter the video renderer refuses, as in the Local Player, or says failed on the sound reads
-`Not used · not taken`),
+values, steps and pages, one setting for both players, one Night mode owner, `audio_menu.NightMode`). The YouTube
+player always plays PCM: Night mode is never left to a receiver (a mode whose filter the video renderer refuses, or
+says failed on the sound, reads `Not used · not taken`, as in the Local Player),
 and Audio delay is the output device's PCM delay: its section names the device (`Default · HDMI TV · PCM · +40 ms
 · Ctrl+− / Ctrl+=`), with no This file section, and Ctrl+= / Ctrl+- move it in the player's window (not in the
 page, where they zoom the page). The browser's in-page menu, which YouTube's page can read, names no device: the
 Output device row reads `Default`, `Chosen device` or `Saved device (unavailable)`, and its page has a note (choose
-a device in the player's own window or the Local Player), System default and the chosen device; the delay page
-names no keys. While the picture is in the page, Maximum volume reads `Not used · in the page`: YouTube's slider
-sets the volume there, up to 100 %.
+a device in the extension's menu, the player's own window or the Local Player), System default and the chosen
+device; the delay page names no keys. The extension's menu (its toolbar button), which the page cannot read, has
+Output device as a list: the player's page of devices by name, asked for while the menu shows (the `devices` and
+`device` actions, from the extension's own page alone). While the picture is in the page, Maximum volume reads
+`Not used · in the page`: YouTube's slider sets the volume there, up to 100 %, and the switch to In the page takes
+the page's volume and mute, as a handoff does.
 
 ### Subtitles (`subtitles`)
 - Track → `sub_track`: Off, then every subtitle track, the shown one checked. The row shows the track, or Off. A pick returns to Subtitles.

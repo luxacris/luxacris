@@ -79,7 +79,7 @@ def test_night_mode_filters_pcm_and_steps_aside_for_a_bitstream(app, media, tmp_
         player.loaded()
         window.select_audio(2, remember=False)  # AC3 5.1, decoded
         player.wait(lambda: out_format(window) and not out_format(window).startswith('spdif'))
-        feature.set_receiver(night='strong')
+        feature.set_night('strong')
         player.wait(lambda: night() == ['luxacris-night'])
         # VERIFY: the dB levels parse (a bad graph fails and mpv disables it).
         assert 'threshold=-30dB' in night_filter('strong')
@@ -94,7 +94,7 @@ def test_night_mode_filters_pcm_and_steps_aside_for_a_bitstream(app, media, tmp_
         window.set_passthrough('ac3', False)
         player.wait(lambda: out_format(window) and not out_format(window).startswith('spdif'))
         player.wait(lambda: night() == ['luxacris-night'])
-        feature.set_receiver(night='off')
+        feature.set_night('off')
         player.wait(lambda: night() == [])
         assert not player.errors, player.errors
     finally:
@@ -112,7 +112,7 @@ def test_a_night_filter_mpv_refuses_is_said_and_the_sound_plays_on(app, media, t
         player.loaded()
         player.wait(lambda: out_format(window) and not out_format(window).startswith('spdif'))
         monkeypatch.setitem(local_audio.NIGHT_GRAPHS, 'light', 'nosuchfilter=x=1')
-        feature.set_receiver(night='light')
+        feature.set_night('light')
         player.wait(lambda: feature.night_value() == 'Not used · not taken')
         assert window.error_banner.isHidden() and [f.get('label') for f in player.query('af') or []] == []
         start = player.query('time-pos')
