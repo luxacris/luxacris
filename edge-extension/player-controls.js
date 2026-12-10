@@ -983,7 +983,13 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     return null;    // volume and theater stay YouTube's
   }
   document.addEventListener('click',event=>{if(!event.target.closest('.luxacris-menu,.ytp-settings-button,.luxacris-row,.luxacris-chapter-button')) close();});
-  let slider=null, siteVolume=null, muteButton=null;
+  // The page's volume and mute as last seen, or as the extension last wrote them (setSite): a reading of either is
+  // the viewer's move on YouTube's controls only where it differs.
+  let slider=null, siteVolume=null, siteMuted=null, muteButton=null;
+  // YouTube's own sound, {level, muted} as its player held it before the desktop player's was shown on its controls
+  // (showSound), put back when YouTube's own player takes over (putBackSound); a part the viewer moved on YouTube's
+  // controls since is their YouTube choice, and stays.
+  let siteSound=null;
   const muteLabel=()=>muteButton?.getAttribute('aria-label');
   function sliderVolume() {
     const value=slider?.getAttribute('aria-valuenow');
@@ -997,12 +1003,17 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     if(volume===null || volume===0 && player.querySelector('video.html5-main-video')?.muted) return;
     const changed=siteVolume!==null && volume!==siteVolume;
     siteVolume=volume;
+    if(changed && siteSound) delete siteSound.level;
     if(changed && current() && ownsControls() && volume!==(queued.get('volume')?.value ?? current().volume))
       latest('volume',volume);
   });
   const muteChanges=new MutationObserver(records=>{
     const video=player?.querySelector('video.html5-main-video');
     if(!video || records[0].oldValue===muteButton.getAttribute('aria-label')) return;
+    const own=video.muted===siteMuted;
+    siteMuted=video.muted;
+    if(own) return;
+    if(siteSound) delete siteSound.muted;
     if(getState().siteAd) control('mute',video.muted);
     else if(current() && video.muted!==(queued.get('mute')?.value ?? current().muted)) latest('mute',video.muted);
   });
@@ -1014,6 +1025,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     const button=player.querySelector('.ytp-mute-button button,button.ytp-mute-button');
     if(muteButton!==button) {
       muteChanges.disconnect();muteButton=button;
+      siteMuted=player.querySelector('video.html5-main-video')?.muted ?? null;
       if(button) muteChanges.observe(button,{attributes:true,attributeOldValue:true,attributeFilter:['aria-label']});
     }
     const volume=player.querySelector('.ytp-volume-panel[aria-valuenow]');
@@ -1177,5 +1189,30 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     const pressed=String(shown && state.info);
     if(infoButton.getAttribute('aria-pressed')!==pressed) infoButton.setAttribute('aria-pressed',pressed);
   }
-  return {mount,render,close,sliderVolume,muteLabel,clock,shown,received};
+  // The desktop player's sound shown on YouTube's controls, where the picture takes them in the page: the whole
+  // level YouTube holds at or above its volume (LuxAcris.pageLevel) and its mute. The first time in a session
+  // YouTube's own sound is kept, to be put back.
+  function showSound(volume,muted) {
+    const before=setSite(LuxAcris.pageLevel(volume),muted);
+    if(!siteSound && before) siteSound=before;
+  }
+  // YouTube's own sound back on its player, where its own player takes over (content.js, release).
+  function putBackSound() {
+    const sound=siteSound;
+    siteSound=null;
+    if(sound) setSite(sound.level,sound.muted);
+  }
+  // YouTube's player set through page-audio.js (a level, a mute, either left out), which answers with its sound
+  // before, {level, muted}, or null. What YouTube then reports is this write: the page's sound as last seen.
+  function setSite(level,muted) {
+    if(Number.isFinite(level)) siteVolume=LuxAcris.playerVolume(level/100);
+    if(typeof muted==='boolean') siteMuted=muted;
+    let before=null;
+    const take=event=>{try {before=JSON.parse(event.detail);} catch {}};
+    document.addEventListener('luxacris-sound',take);
+    document.dispatchEvent(new CustomEvent('luxacris-sound-set',{detail:JSON.stringify({level,muted})}));
+    document.removeEventListener('luxacris-sound',take);
+    return before;
+  }
+  return {mount,render,close,sliderVolume,muteLabel,clock,shown,received,showSound,putBackSound};
 };

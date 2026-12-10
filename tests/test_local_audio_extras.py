@@ -913,7 +913,8 @@ def test_the_delay_belongs_to_the_output_it_adjusts(tmp_path, monkeypatch, media
         window.settings_menu.options('delay')
         assert [label.text() for label in window.settings_menu.body.findChildren(QLabel)
                 if ' · PCM · ' in label.text()] == ['HDMI TV · PCM · 0 ms · Ctrl+− / Ctrl+=']
-        window.nudge_audio_delay(10)
+        assert window.home_visible()
+        window.key_action(K.Key_Equal, M.ControlModifier)()      # the keys the page names act on the home page
         assert json.loads(settings.value('audio/delays')) == {'auto|pcm': 0.04, 'wasapi/{tv}|pcm': 0.01}
         settings.setValue('audio/device', 'wasapi/{gone}')              # one not connected now
         assert ('wasapi/{gone}', 'Saved device (unavailable)') in window.audio_devices()

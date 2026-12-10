@@ -65,6 +65,12 @@ def old_key_action(w, view, disc, queue, key, modifiers, home):
     plain = modifiers == M.NoModifier
     if ctrl and key == K.Key_W:
         return w.close_file
+    # Changed on purpose since: Ctrl+= / Ctrl+- act on the home page too, on the delay of the device the next file
+    # opens on, which its delay page names them for.
+    if home and (ctrl or modifiers == (CTRL | SHIFT)) and key in (K.Key_Equal, K.Key_Plus):
+        return lambda: w.nudge_audio_delay(10)
+    if home and ctrl and key == K.Key_Minus:
+        return lambda: w.nudge_audio_delay(-10)
     if home:
         return w.toggle_fullscreen if plain and key == K.Key_F else None
     if shift:
@@ -305,7 +311,7 @@ def test_registry_ids_labels_groups_and_fixed_keys(tmp_path, monkeypatch):
         assert [key_text(c) for c in keymap.keys('seek_percent')] == list('0123456789')
         assert keymap.text('pause') == 'K' and keymap.text('audio_later') == 'Ctrl+='
         assert {a.id for a in actions if a.home} == {'open_file', 'open_folder', 'open_url', 'close_file', 'undo_remove',
-                                                     'fullscreen',
+                                                     'fullscreen', 'audio_later', 'audio_earlier',
                                                      'shortcuts', 'user_guide', 'escape', 'add_to_queue', 'on_top',
                                                      *(f'menu_{page}' for page in ('audio', 'subtitles', 'queue',
                                                                                   'video', 'display', 'post'))}

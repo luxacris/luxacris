@@ -84,10 +84,15 @@ a device in the extension's menu, the player's own window or the Local Player), 
 device; the delay page names no keys. The extension's menu (its toolbar button), which the page cannot read, has
 Output device as a list: the player's page of devices by name, asked for while the menu shows (the `devices` and
 `device` actions, from the extension's own page alone). While the picture is in the page, Maximum volume reads
-`Not used · in the page`: YouTube's slider sets the volume there, up to 100 %. The switch to In the page keeps the
-player's volume and mute, the viewer's latest (the page sends YouTube's slider and mute button, the window has its
-own): once the attach succeeds the volume comes down to 100 % (`VolumeFeature.into_page`) and the extension shows
-both on YouTube's controls.
+`Not used · in the page`: YouTube's slider sets the volume there, up to 100 %. Two owners: what plays in the page is
+the player's volume and mute, the viewer's latest (the page sends YouTube's slider and mute button, the window has its
+own); the switch to In the page changes none of it but the volume above 100 %, which comes down to it once the attach
+succeeds (`VolumeFeature.into_page`). YouTube's own sound is YouTube's: where the picture takes YouTube's controls in
+the page (a switch, a video that follows; never while the end-of-video tail plays) the extension shows the player's
+sound on them, the whole level YouTube holds at or above its volume, never 0 (`LuxAcris.pageLevel`), and keeps
+YouTube's own, which it puts back when YouTube's own player takes over (`player-controls.js` `showSound`,
+`putBackSound`); its own write is never read back as the viewer's move, and a move of the viewer's on those controls
+is their YouTube choice too, which stays.
 
 ### Subtitles (`subtitles`)
 - Track → `sub_track`: Off, then every subtitle track, the shown one checked. The row shows the track, or Off. A pick returns to Subtitles.
@@ -340,7 +345,7 @@ Change them with right-click → Keyboard shortcuts…. Overrides are stored in 
 | | User guide | F1 |
 | | Cancel Up next / exit full screen | Esc (fixed) |
 
-On the home page only Open file, Open folder, Open URL, Close file, Full screen, Add to playlist, the six menu keys, Always on top, Keyboard shortcuts and the User guide act. The arrows, Enter, Delete, Home, End, PgUp and PgDown always stay with the list there.
+On the home page only Open file, Open folder, Open URL, Close file, Full screen, Add to playlist, the six menu keys, Always on top, Keyboard shortcuts, the User guide and the Audio delay keys (the delay of the device the next file opens on, which the delay page names them for) act. The arrows, Enter, Delete, Home, End, PgUp and PgDown always stay with the list there.
 
 A window size makes the picture the video's own size in screen pixels times the preset (its display size: anamorphic video counts as shown). It leaves full screen or a maximised window first, stays within the screen's work area (larger presets fit it and say so) and never below the window's minimum, and keeps the window's centre. mpv has the same keys (Alt+0 / 1 / 2, Shift+T, [ ], Backspace); none clashes with a key above (design 11.26).
 

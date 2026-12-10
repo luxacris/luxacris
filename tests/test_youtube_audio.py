@@ -612,11 +612,33 @@ def test_a_delay_change_belongs_to_the_output_it_adjusts(sound, monkeypatch):
     assert rows_of(w, 'audio')['Audio delay']['value'] == '+110 ms'
     assert rows_of(w, 'audio')['Output device']['value'] == 'Headphones'
     assert [r['title'] for r in youtube_audio.rows(w, 'device') if r['checked']] == ['Headphones (USB Audio)']
+    page = [r['text'] for r in youtube_audio.rows(w, 'delay', browser=True) if r['kind'] == 'section']
+    assert page[0] == 'Chosen device · PCM · +110 ms', 'in the page too, the device that plays'
+    w.settings.setValue('audio/device', 'auto')         # the Local Player's System default, pending
+    assert [r['text'] for r in youtube_audio.rows(w, 'delay', browser=True) if r['kind'] == 'section'][0] == \
+        'Chosen device · PCM · +110 ms'
+    w.settings.setValue('audio/device', 'wasapi/{phones}')
     w.loaded = False                                    # nothing plays: the next video's device
     w.calls.clear()
     youtube_audio.change(w, {'delay': 10})
     assert w.calls == [('set', 'audio-delay', 0.05)]
     assert json.loads(w.settings.value('audio/delays')) == {'wasapi/{tv}|pcm': 0.11, 'wasapi/{phones}|pcm': 0.05}
+
+
+def test_a_device_pick_applies_the_device_alone_and_no_report_is_no_drop(sound):
+    """A device pick applies the device and its delay; Night mode the Local Player chose meanwhile waits for its own
+    pick or the next video. Before mpv's first report of the video's track, nothing reads as dropped."""
+    w = sound
+    youtube_audio.change(w, {'night': 'light'})
+    w.loaded = True
+    w.settings.setValue('audio/night', 'strong')        # the Local Player's, while this video plays
+    w.calls.clear()
+    youtube_audio.change(w, {'device': 'wasapi/{tv}'})
+    assert [c for c in w.calls if c[0] == 'af' or c[1] in ('ad-lavc-ac3drc', 'audio-normalize-downmix')] == []
+    w._event({'event': 'start-file'})                   # the next video: Night mode as stored
+    assert ('af', 'pre', w.sound.night.given) in w.calls and 'Strong' == w.sound.night.value()
+    playing(w)                                          # its tracks listed, mpv's word on the one it plays to come
+    assert youtube_audio.main_row(w)[1] != 'No output' and not w.sound.output_failed()
 
 
 def test_a_device_the_local_player_chose_unplugged_is_offered_as_saved(sound):

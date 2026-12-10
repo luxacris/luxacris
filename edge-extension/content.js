@@ -554,6 +554,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       video?.pause();
     }
     parkTail();pageEnd=null;
+    ui.putBackSound();      // YouTube's own player takes over: its own sound
     destination=null;
     suppress = false;
     for (const [video, previous] of held) {
@@ -766,6 +767,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       lastUnplaced = response.unplaced?.id;
       inPageOff = response.inPageOff || null;
       syncOverlay();
+      showSound(response);
       if(inPageOff) render(inPageOff.tip);        // the video plays in a detached window: why
       else if(loaded(response)) render('Connected to the desktop player.');
       else render('Opening video in the desktop player…','opening');
@@ -829,11 +831,11 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     render([notice, unplaced, settings].filter(Boolean).join(' ') || undefined);
   }
   // The player's sound (a reply's volume and mute: the viewer's latest, from the page or the player's window) shown
-  // on YouTube's controls once the picture is in the page, where they set it (page-audio.js).
+  // on YouTube's controls where the picture takes them in the page, at a switch and at a video that follows; never
+  // while the end-of-video tail plays, whose mute is the extension's (player-controls.js, showSound).
   function showSound(reply) {
-    if(Number.isFinite(reply.volume) && typeof reply.muted==='boolean')
-      document.dispatchEvent(new CustomEvent('luxacris-sound-set',
-        {detail:JSON.stringify({level:LuxAcris.pageLevel(reply.volume),muted:reply.muted})}));
+    if(reply.mode==='attached' && !pageEnd?.tail && Number.isFinite(reply.volume) && typeof reply.muted==='boolean')
+      ui.showSound(reply.volume,reply.muted);
   }
   async function control(type, value, shows) {
     const request=type, mediaKey=type==='mediaPause' || type==='mediaSeek';
@@ -896,7 +898,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     }
     if(response?.ok && type==='mode') {
       preferredMode=value;lastFrame='';syncOverlay();
-      if(value==='attached') showSound(response);
+      showSound(response);
     }
     return response;
   }

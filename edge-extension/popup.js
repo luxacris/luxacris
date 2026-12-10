@@ -23,14 +23,23 @@ locationChoice.addEventListener('change',()=>chrome.storage.session.set({preferr
     list.disabled=!rows;state.hidden=!!rows;
     state.textContent=rows ? '' : reply?.error || 'Player disconnected.';
     if(!rows) return;
-    list.replaceChildren(list.querySelector('legend'), ...rows.map(row => {
-      const label=document.createElement('label'), input=document.createElement('input');
-      input.type='radio';input.name='device';input.value=row.change.device;input.checked=row.checked;
-      // A click, the checked device's too: picked again, it reopens the sound where its output did not open.
-      input.addEventListener('click',()=>ask({type:'outputDevice',value:input.value}).then(show));
-      label.append(input,row.value ? `${row.title} · ${row.value}` : row.title);
-      return label;
-    }));
+    // Each device keeps its radio across replies, in its place: the keyboard's focus stays on the one picked.
+    const kept=new Map([...list.querySelectorAll('label')].map(label=>[label.firstChild.value,label]));
+    for(const row of rows) {
+      const label=kept.get(row.change.device) || list.appendChild(radio(row.change.device));
+      kept.delete(row.change.device);
+      label.firstChild.checked=row.checked;
+      label.lastChild.textContent=row.value ? `${row.title} · ${row.value}` : row.title;
+    }
+    for(const gone of kept.values()) gone.remove();
+  }
+  function radio(device) {
+    const label=document.createElement('label'), input=document.createElement('input');
+    input.type='radio';input.name='device';input.value=device;
+    // A click, the checked device's too: picked again, it reopens the sound where its output did not open.
+    input.addEventListener('click',()=>ask({type:'outputDevice',value:device}).then(show));
+    label.append(input,'');
+    return label;
   }
   ask({type:'outputDevice'}).then(show);
 })();

@@ -977,6 +977,20 @@ test('the player volume plays the page level: a page volume multiplies, mpv cube
   } finally {p.dom.window.close();}
 });
 
+test('YouTube\'s slider shows a player volume as the least whole level at or above it, never 0',()=>{
+  const p=page();
+  try {
+    const {pageLevel,playerVolume}=p.w.LuxAcris;
+    for(let volume=0;volume<=100;volume++) {
+      const level=pageLevel(volume);
+      assert.ok(Number.isInteger(level) && level>=1 && level<=100,String(volume));
+      assert.ok(playerVolume(level/100)>=volume,`${volume}: at or above`);
+      assert.ok(level===1 || (level-1)/100<(volume/100)**3,`${volume}: the least`);
+    }
+    assert.deepEqual([15,60,72,100,150].map(pageLevel),[1,22,38,100,100]);
+  } finally {p.dom.window.close();}
+});
+
 test('the switch carries the main player volume and mute; a video that follows carries neither',async()=>{
   const p=page();await settle();
   try {
@@ -1003,36 +1017,120 @@ test('the switch carries the main player volume and mute; a video that follows c
   } finally {p.dom.window.close();}
 });
 
-test('the switch to In the page keeps the player\'s sound and shows it on YouTube\'s controls',async()=>{
-  // The player's volume and mute are the viewer's latest (YouTube's slider and mute button send theirs, the window
-  // has its own): the switch sends none of the page's, and once the player answers it is in the page YouTube's
-  // controls show the player's (at most 100 %), which set the sound there. Not a refused switch, nor the Detached
-  // window.
+// YouTube's player as page-audio.js sets its sound, as measured on YouTube's page: it holds whole levels (the whole
+// level below one asked), its slider shows the level held and 0 while muted, its mute button the mute, and unMute
+// raises a level below 5 to 5.
+function youtubeSound(p,level,muted) {
+  const site=p.w.document.getElementById('movie_player'), button=p.w.document.querySelector('.ytp-mute-button button'),
+    log=[];
+  let held=level;
+  const show=()=>{
+    button.setAttribute('aria-label',p.video.muted ? 'Unmute (m)' : 'Mute (m)');
+    p.slider.setAttribute('aria-valuenow',String(p.video.muted ? 0 : held));
+  };
+  p.video.muted=muted;show();
+  // the viewer's drag of YouTube's slider, their press of its mute button
+  site.drag=level=>{held=level;show();};
+  site.press=()=>{p.video.muted=!p.video.muted;show();};
+  Object.assign(site,{getVolume:()=>held,isMuted:()=>p.video.muted,
+    setVolume:l=>{log.push(['setVolume',l,!p.video.paused]);held=Math.floor(l);show();},
+    mute:()=>{log.push(['mute',!p.video.paused]);p.video.muted=true;show();},
+    unMute:()=>{log.push(['unMute',!p.video.paused]);p.video.muted=false;held=Math.max(held,5);show();}});
+  return log;
+}
+const youtubeNow=p=>{const site=p.w.document.getElementById('movie_player');return [site.getVolume(),site.isMuted()];};
+async function chooseLocation(p,name,reply) {
+  p.setResponse(reply);
+  p.w.document.querySelector('.ytp-settings-button').click();
+  const choose=text=>[...p.w.document.querySelectorAll('.luxacris-menu button')].find(b=>b.textContent.includes(text)).click();
+  choose('Playback location');choose(name);await settle();
+  return p.calls.filter(m=>m.type==='mode').at(-1);
+}
+const sounds=p=>p.calls.filter(m=>['volume','mute'].includes(m.type)).map(m=>[m.type,m.value]);
+
+test('the switch to In the page shows the player\'s sound on YouTube\'s controls and puts YouTube\'s own back after',
+  async()=>{
+  // Two owners: what plays in the page is the player's (the viewer's latest, set in its window or on YouTube's
+  // controls, at most 100 %), and the switch changes none of it; YouTube's controls show it as the whole level YouTube
+  // holds at or above it, never 0, and that write is no move of the viewer's; YouTube's own sound comes back when its
+  // own player takes over. Not at a refused switch, nor at the Detached window.
   const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});await settle();
   try {
-    const site=p.w.document.getElementById('movie_player'), shown=[];
-    Object.assign(site,{setVolume:level=>shown.push(['volume',level]),mute:()=>shown.push(['mute']),
-      unMute:()=>shown.push(['unmute'])});
-    p.setResponse({ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:100,muted:false});
+    const log=youtubeSound(p,50,false), before=youtubeNow(p);
+    p.setResponse({ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:79,muted:false});
     p.el('connect').click();await settle();
-    p.slider.setAttribute('aria-valuenow','37');p.video.muted=false;
-    const choose=text=>[...p.w.document.querySelectorAll('.luxacris-menu button')].find(b=>b.textContent.includes(text)).click();
-    const location=async(name,reply)=>{
-      p.setResponse(reply);
-      p.w.document.querySelector('.ytp-settings-button').click();
-      choose('Playback location');choose(name);await settle();
-      return p.calls.filter(m=>m.type==='mode').at(-1);
-    };
-    const refused=await location('In the page',{ok:false,error:'Attached playback currently requires Windows.'});
-    assert.equal(refused.value,'attached');assert.equal(shown.length,0,'a refused switch shows nothing');
-    const attach=await location('In the page',{ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,
-      volume:15,muted:true});
+    const refused=await chooseLocation(p,'In the page',{ok:false,error:'Attached playback currently requires Windows.'});
+    assert.equal(refused.value,'attached');assert.equal(log.length,0,'a refused switch writes nothing');
+    const attach=await chooseLocation(p,'In the page',{ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',
+      paused:true,volume:15,muted:true});                // set in the window meanwhile
     assert.equal('volume' in attach,false);assert.equal('muted' in attach,false);
-    assert.deepEqual(shown,[['volume',100*0.15**3],['mute']]);
-    shown.length=0;
-    const detach=await location('Detached window',{ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:true,
-      volume:15,muted:false});
-    assert.equal(detach.value,'detached');assert.equal('volume' in detach,false);assert.equal(shown.length,0);
+    assert.deepEqual(log.map(entry=>entry.slice(0,entry[0]==='setVolume' ? 2 : 1)),[['mute'],['setVolume',1]]);
+    assert.deepEqual(youtubeNow(p),[1,true]);
+    assert.deepEqual(sounds(p),[],'its own write is no move of the viewer\'s');
+    log.length=0;
+    await chooseLocation(p,'Detached window',{ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:true,
+      volume:15,muted:true});
+    assert.equal(log.length,0);
+    await chooseLocation(p,'In the page',{ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,
+      volume:15,muted:false});                           // unmuted in the window since: YouTube's slider at 1
+    assert.deepEqual(youtubeNow(p),[1,false]);
+    assert.deepEqual(sounds(p),[],'its own write is no move of the viewer\'s: the player stays at 15 %');
+    p.el('back').click();await settle();                 // the switch off: YouTube's own player again
+    assert.deepEqual(youtubeNow(p),before);assert.deepEqual(sounds(p),[]);
+  } finally {p.dom.window.close();}
+});
+
+test('a move on YouTube\'s controls in the page is the viewer\'s: the player takes it, YouTube keeps it after',async()=>{
+  const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});await settle();
+  try {
+    const log=youtubeSound(p,50,true);
+    p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:79,muted:false});
+    p.el('connect').click();await settle();              // in the page at once: YouTube shows the player's sound
+    assert.deepEqual(youtubeNow(p),[50,false]);assert.deepEqual(sounds(p),[]);
+    p.w.document.getElementById('movie_player').drag(30);await settle();   // the viewer's move on YouTube's slider
+    assert.deepEqual(sounds(p),[['volume',67]]);                       // the player's scale (LuxAcris.playerVolume)
+    log.length=0;
+    p.el('back').click();await settle();
+    assert.deepEqual(youtubeNow(p),[30,true],'their level stays; the mute YouTube had comes back');
+    assert.deepEqual(log.map(([name])=>name),['mute']);
+  } finally {p.dom.window.close();}
+  const q=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});await settle();
+  try {
+    youtubeSound(q,50,false);
+    q.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:true,volume:79,muted:false});
+    q.el('connect').click();await settle();
+    q.w.document.getElementById('movie_player').press();await settle();  // the viewer's press of YouTube's mute button
+    assert.deepEqual(sounds(q),[['mute',true]]);
+    q.el('back').click();await settle();
+    assert.deepEqual(youtubeNow(q),[50,true],'their mute stays');
+  } finally {q.dom.window.close();}
+});
+
+test('no write of YouTube\'s sound while the end-of-video tail plays',async t=>{
+  const p=await endSession(t,'detached');
+  p.w.eval(read('page-audio.js'));
+  const log=youtubeSound(p,100,false);
+  await p.poll({ended:true});                            // the desktop video ended: the page plays its last moment
+  assert.equal(p.video.muted,true);
+  Object.assign(p.host,{mode:'attached',muted:false});
+  await chooseLocation(p,'In the page',{...p.host});
+  assert.deepEqual(log,[]);assert.equal(p.video.muted,true);
+});
+
+test('a video that follows in the page shows the player\'s sound on YouTube\'s new controls',async()=>{
+  const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});await settle();
+  try {
+    const log=youtubeSound(p,100,false);
+    p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:false,volume:72,muted:false});
+    p.el('connect').click();await settle();
+    p.w.document.getElementById('movie_player').drag(100);   // a page load's new controls at YouTube's own
+    log.length=0;
+    p.w.history.pushState({},'',URL_B);                  // YouTube plays the next video in the page
+    p.setResponse({ok:true,mode:'attached',loaded:true,video:'Ab3_dE5-gH7',paused:false,volume:72,muted:false});
+    await p.tick();await settle();
+    assert.equal(p.calls.filter(m=>m.type==='connect').length,2);
+    assert.equal(p.slider.getAttribute('aria-valuenow'),'38');
+    assert.deepEqual(sounds(p),[]);
   } finally {p.dom.window.close();}
 });
 
@@ -1045,17 +1143,27 @@ test('the worker passes no page sound with a switch of the playback location',as
   assert.equal(mode.value,'attached');assert.equal('volume' in mode,false);assert.equal('muted' in mode,false);
 });
 
-test('page-audio shows the desktop player\'s sound on YouTube\'s controls',async t=>{
+test('page-audio sets YouTube\'s sound and answers with the one it had',async t=>{
   const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
   t.after(()=>p.w.close());await settle();
   const site=p.w.document.getElementById('movie_player'), shown=[];
-  Object.assign(site,{setVolume:level=>shown.push(['volume',level]),mute:()=>shown.push(['mute']),
-    unMute:()=>shown.push(['unmute'])});
-  const set=detail=>p.w.document.dispatchEvent(new p.w.CustomEvent('luxacris-sound-set',{detail}));
-  set(JSON.stringify({level:12.5,muted:false}));
-  set(JSON.stringify({level:100,muted:true}));
-  set('not json');
-  assert.deepEqual(shown,[['volume',12.5],['unmute'],['volume',100],['mute']]);
+  let level=50, muted=false;
+  Object.assign(site,{getVolume:()=>level,isMuted:()=>muted,setVolume:l=>{shown.push(['volume',l]);level=l;},
+    mute:()=>{shown.push(['mute']);muted=true;},unMute:()=>{shown.push(['unmute']);muted=false;}});
+  const set=detail=>{
+    let answer;const take=e=>{answer=JSON.parse(e.detail);};
+    p.w.document.addEventListener('luxacris-sound',take);
+    p.w.document.dispatchEvent(new p.w.CustomEvent('luxacris-sound-set',{detail}));
+    p.w.document.removeEventListener('luxacris-sound',take);return answer;
+  };
+  assert.deepEqual(set(JSON.stringify({level:12,muted:true})),{level:50,muted:false});
+  assert.deepEqual(set(JSON.stringify({muted:false})),{level:12,muted:true},'a mute alone');
+  assert.deepEqual(set(JSON.stringify({level:30,muted:false})),{level:12,muted:false},'a mute that is already so');
+  // the mute first: YouTube's unMute raises a low level to its least
+  assert.deepEqual(shown,[['mute'],['volume',12],['unmute'],['volume',30]]);
+  delete site.getVolume;
+  assert.equal(set(JSON.stringify({level:20})),null,'a player without the API');
+  assert.equal(set('not json'),null);
 });
 
 // The menu's Output device (popup.js, background.js outputDevice): the player's own page of devices, by name, in the
@@ -1073,9 +1181,11 @@ test('the menu lists the desktop player\'s output devices by name and sets one t
       ['wasapi/{tv}','HDMI TV (HDMI Audio)',false],['wasapi/{phones}','Headphones (USB Audio)',false]]);
     assert.equal(list.querySelector('legend').textContent,'Output device');
     assert.equal(list.disabled,false);assert.equal(p.$('device-state').hidden,true);
-    inputs()[2].click();await flush();
-    assert.equal(inputs()[2].checked,true);
-    inputs()[2].click();await flush();                  // the checked one again: its output reopens where it did not open
+    const picked=inputs()[2];
+    picked.focus();picked.click();await flush();
+    assert.equal(inputs()[2],picked,'each device keeps its radio');
+    assert.equal(picked.checked,true);assert.equal(p.dom.window.document.activeElement,picked,'the focus stays');
+    picked.click();await flush();                       // the checked one again: its output reopens where it did not open
     assert.equal(JSON.stringify(asked),JSON.stringify([{type:'outputDevice'},{type:'outputDevice',value:'wasapi/{phones}'},
       {type:'outputDevice',value:'wasapi/{phones}'}]));
   } finally {p.dom.window.close();}

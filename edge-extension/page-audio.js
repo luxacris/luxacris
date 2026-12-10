@@ -37,15 +37,19 @@
     document.dispatchEvent(new CustomEvent('luxacris-audio',{detail:JSON.stringify(reading)}));
   }
   document.addEventListener('luxacris-audio-read',answer);
-  // The desktop player's sound on YouTube's controls when its picture moves into the page, where they set the sound
-  // (content.js, showSound): {level: YouTube's 0-100, muted}.
+  // YouTube's player's sound set (player-controls.js, setSite): {level: a whole level 0-100, muted}, either left out;
+  // the answer is its sound before, {level, muted}, or null without YouTube's player. The mute first, where it
+  // differs, then the level: YouTube's unMute raises a low level to its own least.
   document.addEventListener('luxacris-sound-set',event=>{
+    let before=null;
     try {
       const {level,muted}=JSON.parse(event.detail);
       const site=player();
-      site?.setVolume?.(level);
-      if(muted) site?.mute?.(); else site?.unMute?.();
+      before={level:site.getVolume(),muted:site.isMuted()};
+      if(typeof muted==='boolean' && muted!==before.muted) muted ? site.mute() : site.unMute();
+      if(Number.isFinite(level)) site.setVolume(level);
     } catch {}
+    document.dispatchEvent(new CustomEvent('luxacris-sound',{detail:JSON.stringify(before)}));
   });
   // The track the desktop player played, where the page's player has it; the answer says what plays then.
   document.addEventListener('luxacris-audio-set',event=>{

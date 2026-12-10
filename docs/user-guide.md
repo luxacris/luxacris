@@ -993,8 +993,10 @@ The player sends no channel name or video artwork.
   default, and you choose another device in the extension's menu (its button in the browser's toolbar), which the
   page cannot read, in this window or in the local player. While the video plays in the page, YouTube's volume
   slider and mute button set the sound, up to 100 %, and Maximum volume does nothing there and says so. Moving the
-  video into the page keeps the sound you last set, in the page or in this window: a volume above 100 % comes down
-  to 100 %, and YouTube's slider and mute button show it.
+  video into the page keeps the volume and mute you last set, in the page or in this window, a volume above 100 %
+  coming down to 100 %; YouTube's slider shows the nearest of its own levels at or above it, and its mute button
+  shows the mute. When the video goes back to YouTube's own player, YouTube's own volume and mute come back, unless
+  you changed them on its slider or mute button in the page.
 - **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
   Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Size and position** makes
   the captions larger or smaller (= or + / -) and higher or lower (Shift+Up / Shift+Down),
@@ -1435,7 +1437,7 @@ keyboards); Ctrl with a symbol key is the symbol that key types on your layout (
 main + key on a German keyboard is Ctrl++, Ctrl + - on Swiss and Nordic keyboards is Ctrl+-).
 On the home page only Open file, Open folder, Open URL,
 Close file, Full screen, Add to playlist, the menu keys, Always on top,
-Keyboard shortcuts and the User guide act. The arrows, Enter, Delete, Home, End, PgUp and PgDown stay with the list there.
+Keyboard shortcuts, the User guide and Audio delay (the next file's device) act. The arrows, Enter, Delete, Home, End, PgUp and PgDown stay with the list there.
 
 ### Browser player
 
