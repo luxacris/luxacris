@@ -278,7 +278,7 @@ def test_every_page_of_the_in_page_menu_comes_alone(tmp_path, monkeypatch):
         assert set(MENU_PAGES) == set(pages) == {*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_second', 'sub_style', 'sub_text',
                                                  'sub_delay', 'sub_mode', *DISPLAY_PAGES,
                                                  *preset_menu.PAGES, 'audio', 'audio_track', 'night', 'device',
-                                                 'delay'}
+                                                 'delay', 'speed', 'view', 'aspect'}
         for page in MENU_PAGES:
             model = menu_page(window, page)
             assert validate_page(page) == page and model['title'] and isinstance(model['rows'], list), page
@@ -305,7 +305,7 @@ def test_every_action_of_the_in_page_menu_goes_to_the_player(tmp_path, monkeypat
                                                                     if 'action' in row))}
     finally:
         window.close()
-    assert {'picture', 'display', 'preset', 'audio'} <= actions
+    assert {'picture', 'display', 'preset', 'audio', 'speed', 'view'} <= actions
     assert actions <= set(re.findall(r'"(\w+)"', listed))
 
 

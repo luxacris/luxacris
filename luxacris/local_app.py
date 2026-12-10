@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLineEdit
 
 from . import app_ids
 from . import (display_probe, local_addresses, local_audio_extras, local_disc, local_film, local_hdr, local_keys,
-               local_library, local_previews, local_queue, local_refresh, local_release, local_shell, local_speed,
+               local_library, local_previews, local_queue, local_refresh, local_release, local_shell,
                local_view, local_volume, local_replaygain, local_ytdlp, page_playlist)
 from . import about
 from . import gpu_prepare, media_colour, prepare_screen, quality_tiers, shader_warmup
@@ -118,7 +118,6 @@ class LocalPlayerWindow(PlayerWindow):
     SIGNAL_LINES = False          # the Output and Tone mapping lines: its HDR output page and I overlay
     SUBTITLE_FILTER = "Subtitles (*.srt *.ass *.ssa *.vtt *.sup *.sub *.idx);;All files (*)"
     settings_menu_class = LocalSettingsMenu
-    SPEED_DECIMALS = local_speed.DECIMALS   # a typed speed keeps its decimals (design 11.24)
     RANGES_PARENT = "video"               # the ranges on the Video page
     OBSERVE = ("aid", "audio-params", "audio-out-params", "audio-codec-name", "current-ao",
                "audio-device-list", "chapter", "chapter-list",
@@ -1322,9 +1321,7 @@ class LocalPlayerWindow(PlayerWindow):
     # ------------------------------------------------------------ chapters
     def _update_chapters(self):
         self.chapter_items = chapter_marks(self.chapter_list, self.duration)
-        self.seek.marks = ([c["start"] / self.duration for c in self.chapter_items if c["start"] > 0]
-                           if self.duration > 0 else [])
-        self.seek.update()
+        self.show_chapter_marks()
 
     def chapter_menu(self):
         return [{**c, "selected": c["index"] == self.chapter_index} for c in self.chapter_items]
@@ -2075,14 +2072,6 @@ class LocalPlayerWindow(PlayerWindow):
         return sub
 
     # ------------------------------------------------------------ keys and the window
-    def change_speed(self, step):
-        """[ and ] step the speed along the inline control's steps (0.25-4×, local_speed.STEPS);
-        Backspace sets 1×. The speed box stays the one model (design 11.24)."""
-        value = self.speed.value()
-        speed = 1.0 if not step else local_speed.step_up(value) if step > 0 else local_speed.step_down(value)
-        self.speed.setValue(speed)
-        self.show_text(f"Speed {local_speed.text(self.speed.value())}×", 1000)
-
     def toggle_block(self, page):
         """Ctrl+1 … Ctrl+6: open a block's menu, or close it when that block is open."""
         menu = self.settings_menu
@@ -2092,64 +2081,6 @@ class LocalPlayerWindow(PlayerWindow):
             menu.hide()
         else:
             menu.open_block(page)
-
-    # Window size presets: of the video's own size (one video pixel per screen pixel), or as large
-    # as the screen allows; never full screen, never larger than the screen's work area.
-    WINDOW_SIZES = ((0.5, "50 %", "size_50"), (1.0, "100 %", "size_100"), (2.0, "200 %", "size_200"),
-                    (None, "Fit the screen", "size_fit"))
-
-    def _video_size(self):
-        """The shown picture's size in device pixels (mpv's dw × dh), or None without a video."""
-        params = self.video_params or {}
-        width, height = params.get("dw"), params.get("dh")
-        if not self.loaded or not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
-            return None
-        return width, height
-
-    def size_window(self, scale):
-        """Resize the window so the picture is ``scale`` × the video (None: as large as the screen's
-        work area allows), with the video's shape. Full screen and maximized windows become normal
-        first. The window keeps its centre, and a window on the screen stays inside its work area."""
-        video = self._video_size()
-        if video is None:
-            self.show_text("Window size: open a video first")
-            return
-        if self.isFullScreen():
-            self.exit_fullscreen()
-        if self.isMaximized():
-            self.showNormal()
-        screen = self.screen()
-        available = screen.availableGeometry()
-        frame = self.frameGeometry()
-        around = (self.width() - self.video.width(), self.height() - self.video.height())   # inside the window
-        border = (frame.width() - self.width(), frame.height() - self.height())             # title bar and edges
-        ratio = self.devicePixelRatioF() or 1.0
-        picture = (video[0] / ratio, video[1] / ratio)
-        room = (available.width() - around[0] - border[0], available.height() - around[1] - border[1])
-        fits = min(room[0] / picture[0], room[1] / picture[1])
-        # The window's own minimum (the control bar's buttons) sets the smallest picture.
-        least = max((self.minimumWidth() - around[0]) / picture[0], (self.minimumHeight() - around[1]) / picture[1], 0)
-        shown = fits if scale is None else max(least, min(scale, fits))
-        width, height = round(picture[0] * shown) + around[0], round(picture[1] * shown) + around[1]
-        on_screen = available.intersects(frame)
-        centre = frame.center()
-        self.resize(width, height)
-        frame = self.frameGeometry()
-        frame.moveCenter(centre)
-        if on_screen:
-            frame.moveLeft(max(available.left(), min(frame.left(), available.right() - frame.width() + 1)))
-            frame.moveTop(max(available.top(), min(frame.top(), available.bottom() - frame.height() + 1)))
-        self.move(frame.topLeft())
-        percent = round(shown * 100)
-        if scale is None:
-            text = f"Window size: fits the screen ({percent} %)"
-        elif shown < scale - 0.005:
-            text = f"Window size {percent} % ({round(scale * 100)} % is larger than the screen)"
-        elif shown > scale + 0.005:
-            text = f"Window size {percent} % (the window is not made smaller than this)"
-        else:
-            text = f"Window size {percent} %"
-        self.show_text(text, 1500)
 
     # ------------------------------------------------------------ Save diagnostics…
     def diagnostics_path(self):
@@ -2675,10 +2606,7 @@ class LocalPlayerWindow(PlayerWindow):
         close.setEnabled(bool(self.opened))
         menu.addSeparator()
         self.hint_blocks(self.settings_menu.add_settings_menu(menu))
-        sizes = menu.addMenu("Window size")
-        for scale, name, action in self.WINDOW_SIZES:
-            sizes.addAction(self.key_hint(name, action), lambda scale=scale: self.size_window(scale))
-        sizes.setEnabled(self._video_size() is not None)
+        self.add_window_sizes(menu)
         self.add_on_top(menu)
         info = menu.addAction("Playback info\tI", self.toggle_info)
         info.setCheckable(True)

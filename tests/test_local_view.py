@@ -149,6 +149,24 @@ def params(window, data=UHD):
     window._event({'event': 'property-change', 'name': 'video-params', 'data': data})
 
 
+def test_a_file_takes_the_screenshot_and_auto_crop_choices_the_other_player_made_since(tmp_path, monkeypatch,
+                                                                                         media):
+    """Screenshots' choices and Auto crop's are one setting for both players: the next file opened uses what the
+    YouTube player chose meanwhile."""
+    folder, files = media
+    window, fake, view, _ = view_window(tmp_path, monkeypatch)
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        assert (view.shot_format, view.mode) == ('jpg', 'fit')
+        window.settings.setValue('screenshot/format', 'png')         # the YouTube player's picks
+        window.settings.setValue('screenshot/folder', str(tmp_path / 'theirs'))
+        window.settings.setValue('view/auto_crop', True)
+        load(window, fake, files['Ep 2.mkv'])
+        assert (view.shot_format, view.screenshot_folder(), view.mode) == ('png', tmp_path / 'theirs', 'auto')
+    finally:
+        window.close()
+
+
 def test_keys_are_exactly_the_reserved_ones(tmp_path, monkeypatch):
     window, fake, view, _ = view_window(tmp_path, monkeypatch)
     try:

@@ -251,7 +251,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   const originals=new WeakMap();
   const glyphs = {post:'auto-fix',speed:'play-speed',quality:'tune',subtitle:'closed-caption-outline',
     size:'format-size',delay:'timer-outline',display:'hdr',audio:'music-note-outline',second:'format-vertical-align-top',
-    text:'format-color-text',mode:'translate'};
+    text:'format-color-text',mode:'translate',view:'aspect-ratio'};
   function asset(name, className='') {
     const img=document.createElement('img');img.src=chrome.runtime.getURL(`icons/${name}.png`);
     img.alt='';img.className=className;return img;
@@ -265,7 +265,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   const subtitleState=state=>JSON.stringify([state?.subtitleMenu,state?.subtitle,
     ...subtitleRows.map(([id])=>menuRow(id)?.value),state?.menuRows?.sub_hdr]);
   const labels = {chapters:'Chapters',post:'Post-processing',speed:'Playback speed',quality:'Quality',subtitle:'Subtitles/CC',
-    subtitleMore:'More languages',mode:'Playback location',display:'HDR output',audio:'Audio'};
+    subtitleMore:'More languages',mode:'Playback location',display:'HDR output',audio:'Audio',view:'Picture size'};
   const parents = {subtitleMore:'subtitle'};
   function row(name, value, callback, key, selected=false, arrow=false) {
     const button = document.createElement('button');
@@ -377,7 +377,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       return tracks.find(t=>t.id===state.subtitle)?.name || 'Off';
     }
     if (key === 'post') return state?.compare ? 'Original · comparison' : state?.pictureSummary || '';
-    if (key === 'display' || key === 'audio') return menuRow(key)?.value || '';
+    if (key === 'display' || key === 'audio' || key === 'view') return menuRow(key)?.value || '';
     return '';
   }
   // The player's pages as its own gear menu has them (player_ui.menu_page): the same rows, order, values,
@@ -390,6 +390,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   const pages={};
   const olderHostGives=id=>/^(preset|fit_)/.test(id);
   const fresh=id=>!!pages[id] && getState().state?.pageRevisions?.[id]===pages[id].revision;
+  // The host has page `id` of its own (Playback speed: the player's steps, where an older host leaves this menu's list).
+  const hostHas=id=>Number.isInteger(getState().state?.pageRevisions?.[id]);
   function modelPage(id) {
     const older=getState().state?.menu;
     if(older && typeof older==='object' && older[id] && Array.isArray(older[id].rows)) return older[id];
@@ -621,9 +623,10 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     if(phase==='switching') {
       menu.appendChild(pageNote(switchingNote));
     } else if (page === 'main') {
-      // Audio and HDR output: hosts that send their pages (youtube_audio, display_menu); older ones have none.
+      // Audio, Picture size (while a video plays) and HDR output: hosts that send their pages (youtube_audio,
+      // local_view, display_menu); older ones have none.
       for (const key of [...(menuRow('audio') ? ['audio'] : []),'subtitle','speed','quality',
-        ...(menuRow('display') ? ['display'] : []),'post','mode']) {
+        ...(menuRow('view') ? ['view'] : []),...(menuRow('display') ? ['display'] : []),'post','mode']) {
         const setting=row(labels[key],value(key),()=>show(key),key,false,true);
         setting.dataset.setting=key;menu.appendChild(setting);
       }
@@ -663,7 +666,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
           menu.appendChild(option);
         }
         if(!state.chapters?.length) menu.appendChild(row('No chapters available','',()=>{}));
-      } else if(model || !['quality','speed','subtitle','subtitleMore'].includes(page)) {
+      } else if(model || hostHas(page) || !['quality','speed','subtitle','subtitleMore'].includes(page)) {
         // A player's page: its copy here while it is the player's, else '…' until it comes; asked for where
         // the host gives it (this host: a page not current here; an older host: the presets pages, the others
         // come with its status).
@@ -970,9 +973,10 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     ArrowLeft:'back_5',ArrowRight:'forward_5',j:'back_10',l:'forward_10',Home:'start_over'};
   for(let n=0;n<10;n++) pageKeys[n]='seek_percent';
   // What the host runs with the window's own callback and OSD text (browser_protocol.PAGE_KEY_ACTIONS).
-  const forwardedKeys=['start_over','previous_chapter','next_chapter','previous_frame','next_frame','mute',
-    'next_audio','captions','next_subtitles','second_subtitles','subtitles_earlier','subtitles_later','subtitles_larger','subtitles_smaller',
-    'subtitles_higher','subtitles_lower','compare'];
+  const forwardedKeys=['start_over','previous_chapter','next_chapter','previous_frame','next_frame','speed_down',
+    'speed_up','speed_reset','mute','next_audio','captions','next_subtitles','second_subtitles','subtitles_earlier',
+    'subtitles_later','subtitles_larger','subtitles_smaller','subtitles_higher','subtitles_lower','compare','screenshot',
+    'screenshot_plain','screenshot_pair','picture_size'];
   // The table's name of a key: modifiers first; Shift only before a letter or a named key
   // (a shifted character such as < is its own key).
   function keyCombo(key, event) {

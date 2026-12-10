@@ -294,7 +294,7 @@ function currentHost() {
     if(!model) return reply;
     if(msg.type==='page' && !model[msg.value]) return {ok:false,error:'Unsupported menu page.'};
     answer.menuRows={...answer.menuRows};      // a reply's own (the Subtitles page's slider, 'sub_hdr')
-    for(const id of ['audio','display','sub_second','sub_style','sub_text','sub_delay','sub_mode'])
+    for(const id of ['audio','view','display','sub_second','sub_style','sub_text','sub_delay','sub_mode'])
       if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
     answer.pageRevisions=Object.fromEntries(Object.entries(model).map(([id,entry])=>[id,revision(JSON.stringify(entry))]));
     if(typeof msg.page==='string' && model[msg.page] && msg.pageRevision!==answer.pageRevisions[msg.page])
@@ -4960,6 +4960,7 @@ test('every Post-processing page renders exactly the rows the player sends',asyn
     if(entry.parent==='subtitles') continue;     // Subtitle delay: its own test below
     if(entry.action==='display') continue;       // HDR output: from the main page, below
     if(entry.action==='audio') continue;         // Audio: from the main page, below
+    if(['speed','view'].includes(entry.action)) continue;   // Playback speed and Picture size: from the main page, below
     if(id!=='post') {
       // Reached the way a user reaches it: from Post-processing, the row or chevron of each page on
       // the way (the Rescale pipeline's pages are one more step down).
@@ -4989,6 +4990,56 @@ test('every Post-processing page renders exactly the rows the player sends',asyn
       assert.notEqual(d.querySelector('.luxacris-menu .luxacris-name').textContent,at,'Back leaves the page');
     }
   }
+  p.dom.window.close();
+});
+
+test('Playback speed is the player\'s page: the inline control\'s steps as one slider, a pick sends the speed',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="speed"]').click();await settle();
+  const [row]=MODEL.speed.rows;
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-row .luxacris-name').textContent,'Playback speed');
+  assert.deepEqual(shown(d),[{title:row.title,value:row.value}]);
+  assert.deepEqual([...d.querySelectorAll('.luxacris-step-labels span')].map(s=>s.textContent).filter(Boolean),
+    ['0.25','0.5','1','1.5','2','4']);
+  const range=d.querySelector('.luxacris-menu .luxacris-step-range');
+  assert.equal(range.max,String(row.steps.length-1));
+  range.value=String(row.steps.findIndex(s=>s.change===1.5));
+  range.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();
+  assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['speed',1.5]);
+  p.dom.window.close();
+  // A host without the page (an older player): the menu's own list.
+  const old=page(URL_A,{older:true});await settle();
+  old.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',speed:1});old.el('connect').click();await settle();
+  const od=old.w.document;
+  od.querySelector('.ytp-settings-button').click();od.querySelector('[data-setting="speed"]').click();await settle();
+  assert.equal(od.querySelector('.luxacris-menu .luxacris-step-range'),null);
+  assert.ok(shown(od).some(r=>r.title==='Normal'));
+  old.dom.window.close();
+});
+
+test('Picture size is a main-page row while the player sends it, and its pages change the picture with the view action',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();
+  const settings=[...d.querySelectorAll('.luxacris-menu [data-setting]')].map(e=>e.dataset.setting);
+  assert.deepEqual(settings.slice(settings.indexOf('quality'),settings.indexOf('quality')+3),['quality','view','display']);
+  const row=d.querySelector('[data-setting="view"]');
+  assert.equal(row.querySelector('.luxacris-name').textContent,'Picture size');
+  assert.equal(row.querySelector('.luxacris-value').textContent,MODEL.view.value);
+  assert.match(row.querySelector('.luxacris-icon img').src,/icons\/aspect-ratio\.png$/);
+  row.click();await settle();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-row .luxacris-name').textContent,'Picture size');
+  assert.deepEqual(shown(d),MODEL.view.rows.map(modelRow));
+  rowNamed(d,'Fill').click();await settle();
+  assert.deepEqual([p.calls.at(-1).type,JSON.parse(JSON.stringify(p.calls.at(-1).value))],['view',{mode:'fill'}]);
+  rowNamed(d,'Zoom in').click();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.calls.at(-1).value)),{zoom:1});
+  rowNamed(d,'Aspect ratio').click();await settle();
+  assert.deepEqual(shown(d),MODEL.aspect.rows.map(modelRow));
+  rowNamed(d,'4:3').click();await settle();
+  assert.deepEqual([p.calls.at(-1).type,JSON.parse(JSON.stringify(p.calls.at(-1).value))],['view',{aspect:'4:3'}]);
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Picture size','back on Picture size');
   p.dom.window.close();
 });
 
@@ -5505,8 +5556,8 @@ test('every HDR output page renders exactly the rows the player sends',async()=>
   const d=p.w.document;
   d.querySelector('.ytp-settings-button').click();
   const main=[...d.querySelectorAll('.luxacris-menu [data-setting]')].map(e=>e.dataset.setting);
-  assert.deepEqual(main,['audio','subtitle','speed','quality','display','post','mode'],
-    'Audio first, as on the player\'s main page; HDR output before Post-processing');
+  assert.deepEqual(main,['audio','subtitle','speed','quality','view','display','post','mode'],
+    'Audio first, as on the player\'s main page; Picture size after Quality; HDR output before Post-processing');
   const hdr=d.querySelector('[data-setting="display"]');
   assert.equal(hdr.querySelector('.luxacris-name').textContent,'HDR output');
   assert.equal(hdr.querySelector('.luxacris-value').textContent,MODEL.display.value);
@@ -5719,7 +5770,9 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
     PageDown:'next_chapter',',':'previous_frame','.':'next_frame',ArrowUp:'volume_up',ArrowDown:'volume_down',
     m:'mute',a:'next_audio',c:'captions',s:'next_subtitles',z:'subtitles_earlier',x:'subtitles_later',b:'compare',
     f:'fullscreen',t:'theater',i:'info','=':'subtitles_larger','+':'subtitles_larger','-':'subtitles_smaller',
-    'Shift+ArrowUp':'subtitles_higher','Shift+ArrowDown':'subtitles_lower'};
+    'Shift+ArrowUp':'subtitles_higher','Shift+ArrowDown':'subtitles_lower','[':'speed_down',']':'speed_up',
+    Backspace:'speed_reset',w:'picture_size','Ctrl+s':'screenshot','Ctrl+Shift+s':'screenshot_plain',
+    'Alt+s':'screenshot_pair'};
   for(let n=0;n<10;n++) keys[n]='seek_percent';
   const p=page();await settle();
   const now=Date.now();p.w.Date.now=()=>now;
@@ -5734,6 +5787,13 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
     for(const [k,action] of [['PageDown','next_chapter'],['PageUp','previous_chapter'],[',','previous_frame'],['.','next_frame'],
         ['a','next_audio'],['s','next_subtitles'],['z','subtitles_earlier'],['x','subtitles_later'],['b','compare']]) {
       assert.equal(key(k).defaultPrevented,true,k);await settle();
+      assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
+    }
+    // The local player's speed steps, Picture size and screenshots: the player's window runs them, with its messages.
+    for(const [k,options,action] of [['[',{},'speed_down'],[']',{},'speed_up'],['Backspace',{},'speed_reset'],
+        ['w',{},'picture_size'],['s',{ctrlKey:true},'screenshot'],['S',{ctrlKey:true,shiftKey:true},'screenshot_plain'],
+        ['s',{altKey:true},'screenshot_pair']]) {
+      assert.equal(key(k,options).defaultPrevented,true,k);await settle();
       assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
     }
     // Size and position: YouTube's own caption-size keys (+ / -) size the player's subtitles while it plays.

@@ -190,6 +190,8 @@ def test_the_open_page_waits_once_while_the_handle_is_held(qapp):
         _picture_pending = False
         _picture_shown = 'old'
         page = 'motion'
+        speed_control = None
+        editing = SettingsMenu.editing      # a slider held or a value typed (the speed's control: none here)
 
         def isVisible(self):
             return True

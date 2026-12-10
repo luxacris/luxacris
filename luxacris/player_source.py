@@ -437,6 +437,7 @@ class SourceMixin:
         self.set_qualities(None)
         self.audio_tracks, self.audio_language = None, audio
         self.duration = 0
+        self.show_chapter_marks()
 
     PROBE_BUDGET = 0.1      # s an open waits for media_colour before loadfile
     PROBE_LATE = 5.0        # s after which a late header read no longer counts (not a disc's)

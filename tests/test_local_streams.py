@@ -273,7 +273,7 @@ def test_screenshot_of_a_stream_is_named_after_it(tmp_path, monkeypatch):
     window, fake = make_window(tmp_path, monkeypatch)
     try:
         view = next(f for f in window.features if isinstance(f, ViewFeature))
-        view.folder = str(screenshot_folder(tmp_path, monkeypatch))
+        view.set_screenshot_options(folder=str(screenshot_folder(tmp_path, monkeypatch)))
         monkeypatch.setattr(window.backend, 'command_async', lambda *args: fake.command(*args))
         monkeypatch.setattr(window.backend, 'set', lambda *args: None)
         window.open_stream(HLS)

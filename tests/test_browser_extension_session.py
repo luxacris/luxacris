@@ -213,7 +213,8 @@ def test_hidden_player_receives_only_its_session_settings(tmp_path, monkeypatch,
         assert routed.value('display/refresh_match') == routed.value('display/hdr_switch') == 'off'
         # The seeded switch is a choice of both players: the first start takes it into the shared store.
         assert routed.picture.allKeys() == ['display/hdr_switch', 'imported', 'joined/audio/delays', 'joined/audio/device',
-                                            'joined/audio/night', 'joined/audio/volume_max', 'joined/display/hdr_switch']
+                                            'joined/audio/night', 'joined/audio/volume_max', 'joined/display/hdr_switch',
+                                            *(f'joined/{key}' for key in sorted(settings_check.SCREENSHOT_KEYS))]
         assert (folder / 'Maintenance.ini').read_text().splitlines() == [
             '[General]', 'updateMpv=false', 'updateExtractor=false', 'checkReleases=false']
         if player_writes:

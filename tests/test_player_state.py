@@ -560,7 +560,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert not controls & (motion | fit | restore | double | cost | store | dith | restart | sharp | noise | scale
                            | chro | band | rate | fail | prep | passes | hooks | info | picture | subs | source
                            | video | renderer | sizing | screen | power | playing)
-    assert started(ControlsMixin._init_controls) == {'_frame_back': False}
+    assert started(ControlsMixin._init_controls) == {'_frame_back': False, '_chapter_now': -1}
     assert player._frame_back is False                             # the window ran it
     from luxacris.local_app import LocalPlayerWindow
     every = set().union(*(stored(getattr(PlayerWindow, n)) for n in dir(PlayerWindow) if n.startswith('_init_')))
