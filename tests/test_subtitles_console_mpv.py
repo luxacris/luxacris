@@ -366,6 +366,35 @@ def two_tracks(tmp_path):
     return a, b
 
 
+def test_c_brings_back_the_file_load_subtitles_showed_in_mpv(tmp_path, monkeypatch):
+    """The YouTube window: English shown, then a file loaded with Load subtitles... (mpv adds it and shows it); C turns
+    the subtitles off, and C again brings back that file's track, the one mpv showed last, not English."""
+    from luxacris import player_subtitles
+    movie = write_y4m(tmp_path / 'flat.y4m', 640, 360, frames=24, level=40)
+    a, b = two_tracks(tmp_path)
+    player = YoutubeWindow(tmp_path, movie)
+    window = player.window
+    try:
+        window.backend.command('sub-add', str(a), 'auto')
+        player.wait(lambda: any(t.get('type') == 'sub' for t in window.media_tracks))
+        english = next(t['id'] for t in window.media_tracks if t.get('type') == 'sub')
+        window.select_subtitle(english)
+        player.wait(lambda: player.query('sid') == english)
+        monkeypatch.setattr(player_subtitles, 'QFileDialog',
+                            type('Dialog', (), {'getOpenFileName': staticmethod(lambda *args: (str(b), ''))}))
+        window.open_subtitle()                                          # Load subtitles...
+        player.wait(lambda: len([t for t in window.media_tracks if t.get('type') == 'sub']) == 2
+                    and player.query('sid') not in (english, False))
+        loaded = player.query('sid')
+        window.toggle_captions()
+        player.wait(lambda: player.query('sid') is False)
+        window.toggle_captions()
+        player.wait(lambda: player.query('sid') == loaded)
+        assert window.subtitles.currentData() == loaded
+    finally:
+        player.close()
+
+
 @pytest.mark.parametrize('player_kind', ['youtube', 'local'])
 def test_the_second_subtitles_track_picked_as_the_main_one_swaps_in_mpv(app, tmp_path, player_kind):  # noqa: F811
     """Two tracks shown, A main and B second; B picked as the main one: mpv shows B main and A second (it refuses a

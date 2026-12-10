@@ -1131,18 +1131,25 @@ def second_subtitle_rows(p):
     return rows
 
 
+# What started a video handed over from YouTube's page: how YouTube showed its captions, whatever the mode.
+AS_ON_YOUTUBE = 'as on YouTube'
+
+
 def subtitle_outcome(p):
-    """What the subtitle mode did for the open video (PlayerWindow.subtitle_outcome, recorded when it ran): 'English',
+    """What started the open video's subtitles (PlayerWindow.subtitle_outcome, recorded when it ran): 'English',
     'English · Forced', 'off for this video', 'no subtitles', 'resumed', 'kept your choice', 'your choice', 'as on
     YouTube', 'German not offered here', 'waiting for its tracks'; 'next file' ('next video') when the mode was changed
-    since; '' before it ran, and for the Off mode's own off (its name says it)."""
+    since; '' before it ran. Under Off only a hand-over's 'as on YouTube', which no mode decides: the Off mode's own
+    off, a pick and a resume are its name's."""
     mode, outcome = p.subtitle_outcome or (None, None)
     if not p.loaded or outcome is None:
         return ''
+    if p.subtitle_mode == 'off':
+        return outcome if outcome == AS_ON_YOUTUBE else ''
     if mode != p.subtitle_mode:
         return f'next {p.ITEM_NAME}'
     if isinstance(outcome, str):
-        return '' if (mode, outcome) == ('off', 'off for this video') else outcome
+        return outcome
     track = next((t for t in p.media_tracks if t.get('type') == 'sub' and t.get('id') == outcome), {})
     code = str(track.get('lang') or '')
     name = language_name(code) if code and language(code) not in ('', 'und', 'mis', 'zxx', 'mul') else ''

@@ -1030,8 +1030,8 @@ The player sends no channel name or video artwork.
   player's own, Brightness in HDR one setting for both players. YouTube's own caption
   colours and fonts are not carried over.
   When you turn the switch on, the video starts with the captions YouTube showed, whatever
-  the subtitle mode: on, the very track YouTube showed (its language, region or script,
-  and its automatic captions if YouTube showed those), or off. The videos that follow it
+  the subtitle mode: on, in the language and kind YouTube showed (its language, region or
+  script, and its automatic captions if YouTube showed those), or off. The videos that follow it
   (YouTube's next video, a playlist) keep the captions you last chose, on YouTube or here,
   in that language and script, a video's own captions before its automatic ones. Where a
   video has no such captions here, they stay off and the player says so; YouTube's
@@ -1040,9 +1040,10 @@ The player sends no channel name or video artwork.
   decides from the next video once you pick one, and for a video you open in this window:
   with Auto, a video whose sound is in neither your language nor English starts with
   subtitles in your language, else in English; your language is that of your YouTube
-  interface after a switch, else Windows'. Its row says what started the video
-  (`as on YouTube`, `kept your choice`). **C** turns on the video's last captions, else
-  those you chose, else the first language Subtitles/CC offers.
+  interface for the videos a switch brings, else Windows'. Its row says what started the
+  video (`as on YouTube`, `kept your choice`; under Off only `as on YouTube`). **C** and the
+  captions button turn on the video's last captions, else those you chose, else the first
+  language Subtitles/CC offers.
 - **Playback info** (I, the ⓘ button left of the captions button, or right-click)
   shows the overlay described in [The I overlay](#the-i-overlay-what-is-playing-and-how):
   the video's title, then Input (YouTube for a stream), Processing, Output,

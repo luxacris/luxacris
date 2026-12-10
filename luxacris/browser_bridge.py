@@ -360,10 +360,14 @@ class BrowserBridge(QObject):
 
     def _end_signin(self):
         """End the sign-in held: a video fetched with it that plays reloads without it; one still to open (a renderer
-        starting) opens without it, as the browser asked. A private window's hand-over's captions end with it."""
+        starting) opens without it, as the browser asked."""
         self._sign(None, reload=not self.pending_open)
-        if self.window.journal.private_video:
-            self.window.end_caption_sequence()
+
+    def _private_ends(self):
+        """A private window's hand-over ends with the extension's connection or the browser that made it: its sign-in,
+        and the captions chosen in its playback."""
+        self._end_signin()
+        self.window.end_caption_sequence()
 
     def _play(self):
         if self.window.page_end() == 'finished':
@@ -720,8 +724,10 @@ class BrowserBridge(QObject):
             self.window.source_titles.clear()
             # The hand-over's id: the extension's for this open (a late answer is known as its own by it), else new.
             self.play_id, self.page_video = message.get('playId') or uuid.uuid4().hex, message['video']
-            if 'follow' not in message:
-                self.window.end_caption_sequence()      # a new hand-over: its own captions (its reading) or the mode
+            shown = message.pop('captions', None)      # the window holds them from here, a pick made meanwhile too
+            if 'follow' not in message:     # a new hand-over: its own captions, as YouTube showed them, or the mode
+                self.window.captions_handed_over(
+                    shown if shown in (None, 'off') else (shown['language'], shown['generated']))
             self.tells_next = message.get('upNext', False)
             # From here the page's video opens (the window may show, or its surface attach, before it loads)
             self.opening = message
@@ -946,10 +952,8 @@ class BrowserBridge(QObject):
         w = self.window
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
-        shown = message.get("captions")       # the player's (language, generated) from the wire's form
         w.open_source(start_position=message["position"], start_paused=message["paused"], viewing=message["viewing"],
-                      audio=message.get("audio"),
-                      captions=shown if shown in (None, 'off') else (shown['language'], shown['generated']))
+                      audio=message.get("audio"))
 
     def watch_browser(self, pid):
         """Wait (without polling) for the owning browser process to exit."""
@@ -973,10 +977,10 @@ class BrowserBridge(QObject):
             w.set_playback_pause(True, for_switch=True)
         self.track_buttons = []
         self._sync_transport()
-        # A private window's sign-in ends with the extension's connection that handed it over (the extension turned
-        # off or removed, the browser gone): every other end of its hand-over has asked its Off before.
+        # A private window's hand-over ends with the extension's connection that made it (the extension turned off or
+        # removed, the browser gone): every other end of it has asked the sign-in's Off before.
         if self.window.journal.private_video:
-            self._end_signin()
+            self._private_ends()
 
     def _continue_host_playback(self):
         if self.host_hold:
@@ -1004,8 +1008,8 @@ class BrowserBridge(QObject):
         if self.overlay.mode == "attached" or not self.window.isVisible():
             self.window.close()
         else:
-            if self.window.journal.private_video:   # a private window's sign-in ends with its browser
-                self._end_signin()
+            if self.window.journal.private_video:   # a private window's hand-over ends with its browser
+                self._private_ends()
             self._sync_transport()
 
     def closing(self):

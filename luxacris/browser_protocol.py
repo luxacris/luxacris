@@ -439,10 +439,10 @@ DISPLAY = {"sync": bool, "hdr_switch": bool, "mode": tuple(key for key in OUTPUT
            "peak": ("nits", PEAK_RANGE, (None,)), "sdr_white": ("nits", SDR_WHITE_RANGE, ()),
            "sdr_peak": ("nits", PEAK_RANGE, (None,)), "sub_white": ("nits", SUB_WHITE_RANGE, (0,))}
 # Keys the in-page menu forwards to the player (status 'keys'; the window's own callback runs, with its
-# OSD text). The page runs the others itself (play/pause, seeks, captions, info, full screen) or
-# leaves them to YouTube (volume, theater).
+# OSD text); captions, also its captions button, where the player has the Subtitle mode row. The page runs the
+# others itself (play/pause, seeks, info, full screen) or leaves them to YouTube (volume, theater).
 PAGE_KEY_ACTIONS = ("start_over", "previous_chapter", "next_chapter", "previous_frame", "next_frame", "mute",
-                    "next_audio", "next_subtitles", "second_subtitles", "subtitles_earlier", "subtitles_later",
+                    "next_audio", "captions", "next_subtitles", "second_subtitles", "subtitles_earlier", "subtitles_later",
                     "subtitles_larger",
                     "subtitles_smaller", "subtitles_higher", "subtitles_lower", "compare")
 

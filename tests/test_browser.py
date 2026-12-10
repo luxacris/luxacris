@@ -234,8 +234,7 @@ def test_signin_reply_and_status_follow_the_cookie_file(bridge, monkeypatch, tmp
         assert reply["ok"] and not reply["error"] and reply["signedIn"] is expected
         assert bridge.handle({"action": "status"})["signedIn"] is expected
         assert bool(list(tmp_path.glob(f"{signin.PREFIX}*"))) is expected
-    assert reloads == [{"start_position": 0, "start_paused": False, "viewing": ("aqz-KE-bpKQ", 0), "audio": None,
-                        "captions": None},
+    assert reloads == [{"start_position": 0, "start_paused": False, "viewing": ("aqz-KE-bpKQ", 0), "audio": None},
                        {"resume": True, "status": "Reloading with your sign-in…"},
                        {"resume": True, "status": "Reloading without your sign-in…"}]
     assert bridge.window.signin_file is None
@@ -1149,8 +1148,7 @@ def test_only_an_explicit_open_restores_a_minimized_window(bridge, monkeypatch, 
     source = {'follow': bridge.play_id} if follow else {}
     bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'mode': 'detached', **source})
     assert shown == ([] if follow else ['showNormal']) + [('open', {'start_position': 0, 'start_paused': False,
-                                                                    'viewing': (None, 0), 'audio': None,
-                                                                    'captions': None})]
+                                                                    'viewing': (None, 0), 'audio': None})]
 
 
 def test_page_clock_holds_a_seek_target_and_stops_while_buffering(bridge, monkeypatch):

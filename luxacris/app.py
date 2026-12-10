@@ -132,9 +132,10 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
     CAPTIONS_NAME = "Subtitles/closed captions"   # the captions button's tooltip and accessible name
     ITEM_NAME = "video"     # what a Subtitle mode applies from the next of ("from the next video")
     # The Subtitle mode page's own words for the YouTube player's videos (player_ui.subtitle_mode_rows)
-    MODE_NOTE = ("A video moved here from YouTube's page with the switch always starts with the captions YouTube "
-                 "showed for it, whatever the mode; the videos that follow it keep the captions you last chose, until "
-                 "you pick a mode here.")
+    MODE_NOTE = ("A video moved here from YouTube's page with the switch starts with the captions YouTube showed for "
+                 "it, whatever the mode, or off with the reason where they are not offered here; where the switch read "
+                 "none, the mode starts it. The videos that follow it keep the captions you last chose, until you pick "
+                 "a mode here.")
     settings_menu_class = None  # install() falls back to player_ui.SettingsMenu
     # A missing doubler shader is generated (25-50 ms of Python) on a worker thread, off the
     # GUI thread; Upscale enlarges meanwhile, and the Rescale row says so.

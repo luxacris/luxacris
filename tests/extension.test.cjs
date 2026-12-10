@@ -5740,6 +5740,41 @@ test('Subtitles/CC: an open page shows the brightness the player reads back with
   p.dom.window.close();
 });
 
+test('Subtitles/CC: an open page checks the track the player shows, also one shown from elsewhere',async()=>{
+  const reply=subtitle=>({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,
+    speed:1,compare:false,picture:{},pictureSummary:'',subtitle,
+    subtitleMenu:{primary:[{id:'no',name:'Off'},{id:1,name:'English'},{id:2,name:'German'}],more:[]},
+    subtitleDelay:0,menu:MODEL,menuRows:{},keys:{}});
+  const p=modelPage();p.setResponse(reply(1));
+  await settle();p.el('connect').click();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
+  const checked=()=>[...d.querySelectorAll('.luxacris-menu [aria-checked="true"] .luxacris-name')].map(e=>e.textContent);
+  assert.deepEqual(checked(),['English']);
+  p.setResponse(reply(2));          // the player shows German now (a key, its window's menu)
+  now+=2000;await p.tick();await settle();
+  assert.deepEqual(checked(),['German'],'the open page drawn again');
+  p.dom.window.close();
+});
+
+test('CC and c send the player its own captions toggle where it has the Subtitle mode row',async()=>{
+  const p=modelPage();
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',subtitle:'no',
+    subtitleMenu:{primary:[{id:'no',name:'Off'},{id:2,name:'English'}],more:[{id:4,name:'French',lang:'fr'}]},
+    subtitleDelay:0,menu:MODEL,menuRows:{sub_mode:{title:'Subtitle mode',value:'Auto · English'}},
+    keys:{c:'captions'}});
+  const cc=p.w.document.createElement('button');cc.className='ytp-subtitles-button';
+  p.w.document.querySelector('#movie_player').appendChild(cc);
+  await settle();p.el('connect').click();await settle();
+  cc.click();await settle();
+  p.w.document.body.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'c',bubbles:true,cancelable:true}));await settle();
+  assert.deepEqual(p.calls.filter(m=>['key','subtitle'].includes(m.type)).map(m=>[m.type,m.value]),
+    [['key','captions'],['key','captions']]);
+  p.dom.window.close();
+});
+
 test('Size and position: quick picks before the player answers each send their step, so they add up',async()=>{
   const p=modelPage();
   p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,

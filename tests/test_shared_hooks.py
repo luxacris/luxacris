@@ -548,6 +548,7 @@ def test_the_youtube_window_has_the_standalone_keys_and_osd_texts(tmp_path, monk
         assert window.subtitles.currentData() == 1 and shown[-1] == 'Subtitles: English'
         press('S')
         assert window.subtitles.currentData() == 2 and shown[-1] == 'Subtitles: German $$1'
+        window._event({'event': 'property-change', 'name': 'sid', 'data': 2})     # mpv reports the track it shows
         press('C')
         assert window.subtitles.currentData() == 'no' and shown[-1] == 'Subtitles off'
         press('C')

@@ -149,9 +149,10 @@ track YouTube's player plays, the captions it shows (on or off, their language, 
 automatic captions), and the caption size you changed in YouTube's caption options since the extension last read
 them (above), with the time YouTube saved them; the extension reads the size from YouTube's own record of it in
 your browser. The YouTube player keeps in its settings on your PC when its own size was last set, by you there or
-from YouTube, to tell which came last. It keeps the captions read at the switch in memory only, with that playback:
-they go when you turn off the switch, when the player's own window opens something, at your next switch, and with
-the sign-in of a private window. None of it leaves your PC.
+from YouTube, to tell which came last. It keeps the captions read at the switch, and your YouTube interface's
+language, in memory only, with that playback: they go when you turn off the switch, when the player's own window
+opens something, at your next switch, and, from a private window, when its browser closes or the extension is turned
+off. None of it leaves your PC.
 It follows changes you make with YouTube's volume slider, mute button or M key. While the video plays in the page,
 YouTube's slider and mute button in the open page show the desktop player's sound; YouTube's own volume and mute, with
 any change you make on those controls, come back whenever YouTube's own player plays again. At the end of a recording the page plays its last moment

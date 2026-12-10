@@ -362,11 +362,11 @@ class EventsMixin:
                 self.read_subtitle_header()
             elif prop == 'source-language':
                 self.original_language = data or ''
-            elif prop == 'storyboard' and data:
+            elif prop == 'storyboard':
                 from .browser_protocol import youtube_id
                 try:
                     # what plays: the source, or the entry of its page's playlist (playing_source)
-                    if data.get('video') == youtube_id(self.playing_source(), direct=True):
+                    if data and data.get('video') == youtube_id(self.playing_source(), direct=True):
                         self.page_stream = 'live' if data.get('live') else 'recorded' if data.get('recorded') else ''
                         resume = self.youtube_resume
                         if resume and resume.video and self.loaded:
@@ -379,6 +379,7 @@ class EventsMixin:
                         self.chapters = data.get('chapters', [])
                         self.set_qualities(*data.get('qualities') or (None,))
                         self.set_audio_tracks(data.get('audio') or [])
+                        self.own_captions = frozenset(data.get('own_captions') or ())
                         # The selected format's video bitrate, for both Auto choices. It
                         # arrives with this video's id: mpv keeps the last yt-dlp
                         # result while a local file plays.
@@ -386,10 +387,12 @@ class EventsMixin:
                         self._video_format_changed()
                 except ValueError:
                     pass
+                self._apply_subtitle_mode()     # yt-dlp's answer read: a web video's subtitles start (its own captions)
             elif prop == "sid":
                 self.subtitles.blockSignals(True)
                 self.subtitles.setCurrentIndex(max(0, self.subtitles.findData(data if data else "no")))
                 self.subtitles.blockSignals(False)
+                self._main_shown(data)
                 self.place_subtitles()          # text, styled and image subtitles rise differently
                 self.read_subtitle_header()
             elif prop in ('force-media-title', 'metadata/by-key/title'):

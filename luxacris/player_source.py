@@ -303,15 +303,15 @@ class SourceMixin:
         return media_source(text)
 
     def open_source(self, checked=False, *, resume=False, start_position=0, start_paused=False, status=None,
-                    prepared=None, viewing=None, audio=None, captions=None):
+                    prepared=None, viewing=None, audio=None):
         """Open the source box's text; `resume` reopens the playing file where it is, `status` says why
         (the status line; by default "Opening video…", or "Reopening the video…" with `resume`).
         A local file is looked at off the GUI thread first (`_open_local`); `prepared` is what that
         found: (the source, its header read or None), the wait for the header already spent. `audio`: the
         YouTube audio track asked for a new video (youtube_audio.KEY; None: YouTube's default); a reopen
-        keeps the one asked for the video. `captions`: how YouTube's page showed the new video's captions at the
-        viewer's switch ('off' or (code, automatic captions)), which it starts with (new_video_subtitles). The window's
-        own open (no `viewing`) is a playback sequence of its own (end_caption_sequence)."""
+        keeps the one asked for the video. A new video's subtitles start from the window's playback sequence (a
+        hand-over's: captions_handed_over); the window's own open (no `viewing`) is a sequence of its own
+        (end_caption_sequence)."""
         if prepared is None and not resume:
             self._opener.cancel()       # a newer open: one still being looked at is dropped
             if self._open_local(start_position, start_paused, status):
@@ -360,7 +360,7 @@ class SourceMixin:
         paused = self.viewer_paused if resume else start_paused
         page = page_playlist_of(self)
         if not resume:
-            self._new_video(audio, captions)
+            self._new_video(audio)
             if page is not None:
                 page.reset()                # the last page's playlist is not this address's
         self.restore_subtitle = resume and self.subtitle_preference is not None
@@ -421,13 +421,12 @@ class SourceMixin:
         self.video.setFocus()
         self.controls.last_move = time.monotonic()
 
-    def _new_video(self, audio=None, captions=None):
+    def _new_video(self, audio=None):
         """What the window knows of a video, forgotten for another one (an open, an entry of a page's playlist
         mpv opens): its subtitle choice and files, tracks, storyboard, chapters, qualities, audio tracks and
-        duration; ``audio``: the YouTube audio track asked for it (youtube_audio.KEY; None: YouTube's default);
-        ``captions``: how YouTube's page showed its captions (subtitles.caption_choice; new_video_subtitles)."""
+        duration; ``audio``: the YouTube audio track asked for it (youtube_audio.KEY; None: YouTube's default)."""
         self.subtitle_preference = None
-        self.new_video_subtitles(captions)
+        self.new_video_subtitles()
         self.external_subtitles.clear()
         self.media_tracks = []
         self.original_language = ''

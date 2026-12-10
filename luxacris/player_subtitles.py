@@ -2,13 +2,13 @@
 # Copyright 2026 The Lux Acris authors
 """Subtitles, the YouTube player's audio tracks and the track list: captions on and off, the second subtitles, the
 subtitle mode, the subtitle delay, the text style, subtitles clear of the console, ASS headers, subtitle files."""
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QLocale, QTimer
 from PySide6.QtWidgets import QFileDialog
 
 from . import subtitle_size, subtitle_text, youtube_audio
 from .local_media import SUBTITLE_MODES, choose_subtitle
-from .player_ui import delay_text, osd_literal
-from .subtitles import caption_choice, caption_track, language_name
+from .player_ui import AS_ON_YOUTUBE, delay_text, osd_literal
+from .subtitles import caption_choice, caption_track, not_offered
 from .view_math import (is_image_subtitle, lifted_subtitles, lowest_position, next_choice, secondary_choices,
                         subtitle_kind)
 
@@ -42,11 +42,13 @@ class SubtitlesMixin:
         # The YouTube player's playback sequence (a hand-over with its follows and its page's playlist, or the
         # window's own open with its playlist): the captions chosen in it, which its next videos start with
         # (_apply_subtitle_mode): None (none chosen: the mode decides), 'off', or (code, automatic captions)
-        # (subtitles.caption_choice); written by the reading at the viewer's switch and by every pick, cleared by a
-        # Subtitle mode picked, ended with the sequence (end_caption_sequence). _handed_over: how YouTube showed the
-        # captions of the video being handed over, which starts that video alone, exactly as there.
+        # (subtitles.caption_choice); written by the reading at the viewer's switch (captions_handed_over) and by every
+        # pick, cleared by a Subtitle mode picked, ended with the sequence (end_caption_sequence). _handed_over: how
+        # YouTube showed the captions of the video being handed over, which starts that video alone, exactly as
+        # there, unless a pick for it comes first.
         self.captions_chosen = None
         self._handed_over = None
+        # The main subtitles a reload of the video shows again (_tracks): a track's _identity, 'off', None for none.
         self.subtitle_preference = None
         # The second subtitles (Shift+S): the track shown at the top, or 'no' (the local player keeps it per file:
         # local_view); the name (second_name) the YouTube player's reload of its video shows again (_tracks).
@@ -54,7 +56,12 @@ class SubtitlesMixin:
         self.secondary_preference = None
         self.external_subtitles = []
         self.restore_subtitle = False
-        self.last_sid = None          # the video's last shown track, which C turns subtitles back on with
+        self.last_sid = None          # the local player's last main track, which its C turns on (local_app)
+        # The YouTube player's: the video's last shown main track as mpv reports it (_main_shown), by _identity, which
+        # C turns on; own_captions, the codes of the video's own caption tracks, which yt-dlp lists apart from its
+        # automatic captions (None: not read).
+        self.last_shown = None
+        self.own_captions = None
         # The YouTube player's audio tracks of the video (youtube_audio.tracks; None until yt-dlp's answer is
         # read), and the one asked for it (a KEY: the page's at the hand-off, a pick; None: YouTube's default),
         # which a reload of the video asks yt-dlp for (load_options).
@@ -113,19 +120,22 @@ class SubtitlesMixin:
                        else "Subtitles: " + osd_literal(self.subtitle_name(track)))
 
     def toggle_captions(self):
-        """C: subtitles off, or on with the video's last shown track, else with the sequence's choice, else with the
-        first language the Subtitles/CC page offers (as the page's captions button does): a pick."""
+        """C, also the page's captions button: subtitles off, or on with the video's last shown track, else with the
+        sequence's choice, else with the first language the Subtitles/CC page offers: a pick."""
         if self.subtitles.count() < 2:
             self.show_text("No subtitles")
             return
         if self.subtitles.currentData() not in (None, "no"):
             self.select_subtitle("no")
             return
-        listed = [t["id"] for t in self.media_tracks if t.get("type") == "sub"]
-        chosen = caption_track(self.media_tracks, self.captions_chosen) if self.captions_chosen else None
+        subs = [t for t in self.media_tracks if t.get("type") == "sub"]
+        last = next((t["id"] for t in subs if self._identity(t) == self.last_shown), None)
+        chosen = (caption_track(self.media_tracks, self.captions_chosen, own=self.own_captions)
+                  if self.captions_chosen else None)
         groups = self.subtitle_menu()
         offered = next((row["id"] for row in groups["primary"] + groups["more"] if row["id"] not in (None, "no")), None)
-        self.select_subtitle(next((track for track in (self.last_sid, chosen, offered) if track in listed), "no"))
+        listed = [t["id"] for t in subs]
+        self.select_subtitle(next((track for track in (last, chosen, offered) if track in listed), "no"))
 
     def cycle_subtitles(self):
         """S: the next subtitle track, then off: a pick."""
@@ -140,7 +150,7 @@ class SubtitlesMixin:
         where it shows already (_subtitle_picked); a reload of the video shows it again."""
         self.set_main(track_id)
         self._subtitle_picked(track_id)
-        self.subtitle_preference = (self.subtitles.currentText(), track_id == "no")
+        self.subtitle_preference = self._identity(self._sub_track(track_id))
         if osd:
             self._show_subtitle()
 
@@ -162,8 +172,6 @@ class SubtitlesMixin:
         self.subtitles.setCurrentIndex(max(0, self.subtitles.findData(track_id)))
         self.subtitles.blockSignals(False)
         self.controls.sync()
-        if track_id not in (None, "no"):
-            self.last_sid = track_id
         menu = getattr(self, "settings_menu", None)
         if menu is not None:
             menu.refresh_picture()     # an open Subtitles page names the track
@@ -173,6 +181,7 @@ class SubtitlesMixin:
         its next videos (a track without a language changes nothing there)."""
         self.subtitle_outcome = (self.subtitle_mode, "kept your choice" if self._auto_subtitle else "your choice")
         self._auto_subtitle = False
+        self._handed_over = None        # (a pick while the handed-over video opens: that video's)
         choice = caption_choice(self._sub_track(track_id))
         if choice is not None:
             self.captions_chosen = choice
@@ -181,21 +190,48 @@ class SubtitlesMixin:
         """The subtitle track `track_id` of the open video, or None ('no', not one of its tracks)."""
         return next((t for t in self.media_tracks if t.get("type") == "sub" and t.get("id") == track_id), None)
 
-    def new_video_subtitles(self, captions=None):
-        """Another video opens (_new_video): no second subtitles, and its subtitles still to be started once its tracks
-        are read (_apply_subtitle_mode; the Subtitle mode's row says so meanwhile); `captions`: how YouTube showed them
-        for it at the viewer's switch, the sequence's choice from then on."""
+    @staticmethod
+    def _identity(track):
+        """A subtitle track as C and a reload find it again: its language, title and file, never its id (a reload's
+        list may give the id another track); 'off' for none."""
+        if track is None:
+            return "off"
+        return track.get("lang") or "", track.get("title") or "", track.get("external-filename") or ""
+
+    def _main_shown(self, track_id):
+        """mpv shows `track_id` as the main subtitles (its sid, its track list's main), whatever showed it (a pick, Load
+        subtitles…, a reload's restore): the video's last shown track."""
+        track = self._sub_track(track_id)
+        if track is not None:
+            self.last_shown = self._identity(track)
+
+    def _not_offered(self, code):
+        """Captions in `code` the open video does not offer here: said; what the Subtitle mode's row says."""
+        name = not_offered(self.media_tracks, code)
+        self.show_text(f"{osd_literal(name)} subtitles are not offered for this video here.")
+        return f"{name} not offered here"
+
+    def new_video_subtitles(self):
+        """Another video opens (_new_video): no second subtitles, no last shown track, its own captions not read, and
+        its subtitles still to be started once its tracks are read (_apply_subtitle_mode; the Subtitle mode's row says
+        so meanwhile), from the window's sequence."""
         self.secondary_sid, self.secondary_preference = "no", None
+        self.last_shown = self.own_captions = None
         self._auto_subtitle, self.subtitle_outcome = True, (self.subtitle_mode, WAITING)
-        self._handed_over = captions
-        if captions is not None:
-            self.captions_chosen = captions
+
+    def captions_handed_over(self, captions):
+        """A hand-over accepted (browser_bridge), its video still to open: a playback sequence of its own, the old one
+        ended; `captions`, how YouTube showed that video's captions at the viewer's switch (None: not read), start it
+        (_apply_subtitle_mode) and are the sequence's choice."""
+        self.end_caption_sequence()
+        self.captions_chosen = self._handed_over = captions
 
     def end_caption_sequence(self):
-        """The playback sequence ends (the window's own open, a new hand-over, a release, a private hand-over's
-        sign-in): the captions chosen in it and a reading not yet used with it; the next video starts from the mode,
-        or from its own hand-over's reading."""
+        """The playback sequence ends (a new hand-over, the window's own open, a release, a private hand-over's host or
+        browser gone): the captions chosen in it, a reading not used yet and its tab's interface language (Windows'
+        from here); the next video starts from the mode, or from its own hand-over's reading."""
         self.captions_chosen = self._handed_over = None
+        self.account_language = QLocale.system().bcp47Name()
 
     # ---------------------------------------------------------------- the subtitle mode (both players)
     def set_subtitle_mode(self, mode):
@@ -206,6 +242,7 @@ class SubtitlesMixin:
         self.settings.setValue("subtitles/mode", mode)
         if mode == "off" and self.loaded:
             self.select_subtitle("no")
+            self.subtitle_outcome = (mode, "off for this video")     # the mode's own off, not a pick
         else:
             self.show_text(f"Subtitle mode: {SUBTITLE_MODES[mode]}"
                            + (f" · from the next {self.ITEM_NAME}" if self.loaded else ""))
@@ -220,8 +257,9 @@ class SubtitlesMixin:
         language and script, a video's own track first), each off and said where the video has no such track; with no
         choice, the Subtitle mode's pick (local_media.choose_subtitle) for the account's language, then English. The
         outcome is recorded for the menus."""
-        if not self._auto_subtitle or not self.loaded or not self.media_tracks:
-            return
+        if (not self._auto_subtitle or not self.loaded or not self.media_tracks
+                or self.backend.web and self.backend.ytdl_extracted is None):
+            return      # (a web video's own captions come with yt-dlp's answer, read after its tracks: player_events)
         self._auto_subtitle = False
         shown, self._handed_over = self._handed_over, None
         wanted = shown if shown is not None else self.captions_chosen
@@ -231,17 +269,14 @@ class SubtitlesMixin:
                                      audio.get("lang"))
             outcome = "no subtitles" if choice is None else "off for this video" if choice == "no" else choice
         else:
-            choice = caption_track(self.media_tracks, wanted, exact=shown is not None)
-            outcome = "as on YouTube" if shown is not None else "kept your choice"
+            choice = caption_track(self.media_tracks, wanted, exact=shown is not None, own=self.own_captions)
+            outcome = AS_ON_YOUTUBE if shown is not None else "kept your choice"
             if choice is None:
-                name = language_name(wanted[0])
-                outcome = f"{name} not offered here"
-                self.show_text(f"{osd_literal(name)} subtitles are not offered for this video here.")
-                choice = "no"
+                outcome, choice = self._not_offered(wanted[0]), "no"
         self.subtitle_outcome = (self.subtitle_mode, outcome)
         if choice is not None and choice != self.subtitles.currentData():
             self.set_main(choice)
-            self.subtitle_preference = (self.subtitles.currentText(), choice == "no")   # a reload keeps it
+            self.subtitle_preference = self._identity(self._sub_track(choice))   # a reload keeps it
 
     # ---------------------------------------------------------------- the second subtitles (Shift+S, both players)
     def secondary_tracks(self):
@@ -460,12 +495,18 @@ class SubtitlesMixin:
                     selected = track["id"]
         self.subtitles.setCurrentIndex(max(0, self.subtitles.findData(selected)))
         self.subtitles.blockSignals(False)
+        self._main_shown(selected)
         if self.restore_subtitle and self.subtitle_preference:
-            name, off = self.subtitle_preference
-            index = 0 if off else self.subtitles.findText(name)
-            if index >= 0:
+            # a reload's: the main track again, by identity, else off and said (a loaded file comes back later)
+            wanted = self.subtitle_preference
+            track = "no" if wanted == "off" else next(
+                (t["id"] for t in tracks if t.get("type") == "sub" and self._identity(t) == wanted), None)
+            if track is not None:
                 self.restore_subtitle = False
-                self.backend.set("sid", self.subtitles.itemData(index))
+                self.backend.set("sid", track)
+            elif not wanted[2]:
+                self.restore_subtitle = False
+                self.subtitle_outcome = (self.subtitle_mode, self._not_offered(wanted[0]))
         if self.secondary_preference:
             # a reload of the YouTube player's video: its second subtitles again, by their name (the ids may differ)
             track = next((t for t in self.secondary_tracks() if self.second_name(t) == self.secondary_preference), None)

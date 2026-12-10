@@ -411,7 +411,8 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
                        | chro | band | rate | fail | prep | passes | hooks | info | picture)
     assert started(SubtitlesMixin._init_subtitles) == {
         'console_lift': 0, '_subtitles_sent': {}, 'subtitle_preference': None, 'external_subtitles': [],
-        'restore_subtitle': False, 'last_sid': None, 'audio_tracks': None, 'audio_language': None,
+        'restore_subtitle': False, 'last_sid': None, 'last_shown': None, 'own_captions': None, 'audio_tracks': None,
+        'audio_language': None,
         'subtitle_style': subtitle_size.DEFAULT, 'subtitle_text': subtitle_text.DEFAULT, 'subtitle_mode': 'auto',
         'subtitle_outcome': None, '_auto_subtitle': False, 'captions_chosen': None, '_handed_over': None, 'secondary_sid': 'no',
         'secondary_preference': None}

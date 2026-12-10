@@ -15,7 +15,8 @@ leaves the 120 %. 150 % chosen in B is taken; 160 % set in the player stays over
 A gives the player's largest, 200 %; another video's page keeps A's record as it was.
 
 Then the captions YouTube shows go with the switch (page-audio.js): turned on with YouTube's captions button, the
-player shows the track YouTube shows (its language, its automatic captions where those show); the page moved on to
+player shows captions in the language and kind YouTube shows (its automatic captions where those show, the Subtitle
+mode's row saying so); the page moved on to
 a video with an English track of its own while the player plays, the video follows and the player keeps English,
 that own track (YouTube's page may show other captions for it: it prints both); turned off on YouTube, the player
 shows none."""
@@ -140,6 +141,12 @@ class Profile:
         state = self.worker.evaluate('native({action:"status"})', timeout=20)
         assert state.get('ok') and not state.get('error'), state
         return state
+
+    def mode_row(self):
+        """The Subtitle mode's row, as this extension's status carries it."""
+        state = self.worker.evaluate('native({action:"status", page:null})', timeout=20)
+        assert state.get('ok'), state
+        return state['menuRows']['sub_mode']['value']
 
     def sized(self, value):
         """The Subtitles page's Size and position row, as this extension's status carries it, reaching `value`."""
@@ -281,7 +288,9 @@ def run(name, extension, scratch):
                 names = {t['id']: t['name'] for t in state['subtitleMenu']['primary'] + state['subtitleMenu']['more']}
                 print('YouTube shows', language, kind, '; the player', names[state['subtitle']], flush=True)
                 assert subtitles.language_name(language) in names[state['subtitle']], (language, names[state['subtitle']])
-                assert (kind == 'asr') == ('Original' in names[state['subtitle']]), (kind, names[state['subtitle']])
+                # Its kind as well: the Subtitle mode's row says the player found the track by YouTube's code and kind
+                # (the track's own metadata: yt-dlp's '-orig' for automatic captions), not by a menu label.
+                assert a.mode_row().endswith('as on YouTube'), (kind, a.mode_row())
                 # The page goes on to a video with an English track of its own while the player plays: the video
                 # follows, and keeps the language, its own track before automatic captions.
                 nav = page.call('Page.navigate', url=f'https://www.youtube.com/watch?v={OTHER}&hl=en', timeout=60)

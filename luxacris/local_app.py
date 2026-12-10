@@ -448,7 +448,7 @@ class LocalPlayerWindow(PlayerWindow):
         addresses say it (local_ytdlp)."""
         return local_ytdlp.feature_of(self).entry_failure_words()
 
-    def new_video_subtitles(self, captions=None):
+    def new_video_subtitles(self):
         """A file's subtitles start from its open's record (open_path: its library entry, or the mode) and its second
         subtitles from the view feature's (local_view.load_options), each per file."""
 
@@ -1111,6 +1111,8 @@ class LocalPlayerWindow(PlayerWindow):
         current = current if isinstance(current, int) and not isinstance(current, bool) else "no"
         if choice != current:
             self.set_main(choice)
+        if choice != "no":
+            self.last_sid = choice
 
     def track_label(self, track):
         return track_label(track)
@@ -1211,6 +1213,7 @@ class LocalPlayerWindow(PlayerWindow):
             return
         self._choose_subtitle(self._subtitle_entry(track_id))
         self.set_main(track_id)
+        self.last_sid = track_id
         if remember:
             self._remember_subtitle(track_id)
         self.show_text("Subtitles: " + osd_literal(track_label(track)))

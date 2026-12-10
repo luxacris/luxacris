@@ -642,7 +642,10 @@ class MpvBackend(QObject):
                         source_language = original_audio_language(info)
                         preview.update(storyboard=storyboard(info), chapters=chapters(info),
                                        qualities=qualities(info), bitrate=declared_video_bitrate(info),
-                                       audio=youtube_audio.tracks(info))
+                                       audio=youtube_audio.tracks(info),
+                                       # its own caption tracks' codes (the rest are its automatic captions)
+                                       own_captions=list(info['subtitles']) if isinstance(info.get('subtitles'), dict)
+                                       else [])
                     except (ValueError, TypeError, AttributeError):
                         pass
                 if self.first_track_request is not None and request >= self.first_track_request:

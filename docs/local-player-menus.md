@@ -126,21 +126,28 @@ the page while the switch is on. Its Second subtitles page lists the tracks in i
 languages, then More languages), by their names there; a reload of the video (another quality, a restart) shows them
 again by name, another video starts without them. What starts a YouTube video's captions in the YouTube player
 (`SubtitlesMixin._apply_subtitle_mode`), all of it in mpv off until the window has read the video's tracks (the
-mode's row reads `Auto · waiting for its tracks` meanwhile): the video moved at the viewer's switch, as YouTube's
-own player showed them then (the track YouTube showed, its code and kind exactly: the language, a region or script
-such as `en-US` or `zh-Hant`, automatic captions or not; or off), whatever the Subtitle mode; the videos of that
-playback after it (YouTube's next one, a page's playlist), the playback's choice: that reading, then every pick in
-the player (either menu's rows, the page's, its captions button, C, S, also of the track shown), in its language
-and script, a video's own track before automatic captions; with no choice (a first open in the window, a switch
+mode's row reads `Auto · waiting for its tracks` meanwhile; a web video's also until yt-dlp's answer, which lists
+a video's own captions apart from its automatic ones, is read): the video moved at the viewer's switch, as YouTube's
+own player showed them then (the language and kind YouTube showed, by its code exactly: the language, a region or
+script such as `en-US` or `zh-Hant`, automatic captions or not; or off), whatever the Subtitle mode; the videos of
+that playback after it (YouTube's next one, a page's playlist), the playback's choice: that reading, then every
+pick in the player (either menu's rows, the page's, its captions button, C, S, also of the track shown, also while
+the handed-over video still opens), in its language and script (a region read as the script it implies: `zh-TW` is
+`zh-Hant`), a video's own track before automatic captions; with no choice (a first open in the window, a switch
 with no reading, after a Subtitle mode is picked), the Subtitle mode, with the local player's rules for the
-account's language (the page's at a switch, else Windows'), then English. The choice ends with its playback: the
-switch turned off, the window's own open, the next switch, a private window's sign-in. Where the video has no track
-for it, the subtitles stay off: the OSD says `German subtitles are not offered for this video here.` and the mode's
-row `Auto · German not offered here` (YouTube's translations of its automatic captions are offered, translations
-of a video's own tracks are not). The mode's row says what started the open video, whatever the mode:
-`Auto · as on YouTube` (the switch's video alone), `Auto · kept your choice`, `Off · as on YouTube`,
-`Auto · English`, `Always · next video`; the Off mode's own off reads `Off`. C turns on the video's last shown
-track, else the playback's choice, else the first language the Subtitles/CC page offers. Both players change the
+account's language (the tab's for the videos of a switch, else Windows'), then English. The choice and the tab's
+language end with their playback: the switch turned off, the window's own open, the next switch, a private
+window's browser or the extension's connection to it gone. Where the video has no track for it, the subtitles stay
+off: the OSD says `German subtitles are not offered for this video here.` and the mode's row
+`Auto · German not offered here`, the script named where the video has the language in another one
+(`Chinese (Traditional Han) not offered here`); YouTube's translations of its automatic captions are offered,
+translations of a video's own tracks are not. The mode's row says what started the open video: `Auto · as on
+YouTube` (the switch's video alone), `Auto · kept your choice`, `Auto · English`, `Always · next video`; under Off
+only `Off · as on YouTube`, else `Off` (the mode's own off, a pick). C, and the page's captions button (sent to the
+player as C), turns on the video's last shown main track (mpv's report, by its language, title and file: a pick,
+Load subtitles…, a reload's restore), else the playback's choice, else the first language the Subtitles/CC page
+offers. A reload of the video shows its main track again by the same identity; where the new list lacks it, off,
+said, the mode's row `German not offered here`. Both players change the
 main subtitles in the order mpv takes (`set_main`): where the new main is the second subtitles' track, the second
 slot is freed first, then the old main shown second. A handoff brings the
 caption size set in YouTube's caption options where it differs from what the extension last read on that site in
