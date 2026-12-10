@@ -97,7 +97,7 @@ def test_auto_times_and_draws_the_stream_presets_on_start_and_after_a_choice(bro
 
 
 def test_the_chain_runs_over_the_video_on_this_gpu_and_keeps_the_letterbox(browser):
-    """Restore, Deband and the levels run on the real GPU, each timed by the gate first; the canvas
+    """Restore, Deband and the levels run on the real GPU, timed by the gate first as one chain; the canvas
     covers the picture only (a 16:9 video in a 4:3 box keeps its bars) and shows a brighter
     picture when brightness is raised."""
     site = {'on': True, 'restore': 'compressed', 'deband': 'quality', 'brightness': 10}
@@ -108,7 +108,10 @@ def test_the_chain_runs_over_the_video_on_this_gpu_and_keeps_the_letterbox(brows
         assert r['video']['stages'] == {'restore': 'On', 'deband': 'On', 'levels': 'On'}
         assert r['video']['running'] == ['restore', 'deband', 'levels']
         gates = page.evaluate('store.gates')
-        assert len(gates) == 3 and all(g['ms'] > 0 and g['at'] > 0 for g in gates.values()), gates
+        assert len(gates) == 1 and all(g['ms'] > 0 and g['at'] > 0 for g in gates.values()), gates
+        # The timing covers the canvas drawn (640x360) or more: its size is in the key.
+        size = [int(n) for n in next(iter(gates)).split('@')[1].split('x')]
+        assert size[0] >= 640 and size[1] >= 360, gates
         rect = page.evaluate('(() => { const r = document.querySelector("canvas.luxacris-processing")'
                              '.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()')
         assert rect == [0, 60, 640, 360]
@@ -393,6 +396,358 @@ RESTORE_PLANES = '''(async () => {
 })()'''
 
 
+def restore_planes(clips, name='restore.mkv', bits=8):
+    """Writes the first frame's planes of Restore's golden input to the clips folder (/media/restore-planes.raw)."""
+    raw = subprocess.run([hb.ffmpeg(), '-hide_banner', '-loglevel', 'error', '-i',
+                          str(hb.ROOT / 'tests' / 'data' / 'golden' / 'inputs' / name), '-frames:v', '1', '-f',
+                          'rawvideo', '-pix_fmt', 'yuv420p' if bits == 8 else 'yuv420p10le', '-'],
+                         check=True, capture_output=True, stdin=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    (clips[0] / 'restore-planes.raw').write_bytes(raw)
+
+
+# Restore luma only against the whole Restore, 8, 10 and 12 bits, on planes of a pattern in each depth's code units:
+# the luma bit for bit Restore's own, and no chroma written (the chain keeps the chroma it read).
+RESTORE_LUMA = '''(async () => {
+  const {device} = await LuxAcrisChain.open();
+  const planes = LuxAcrisChain.stagePlanes(128, 72);
+  const result = [];
+  for (const bits of [8, 10, 12]) {
+    const values = planes.map(({width, height, components}) => Float32Array.from({length: width * height * components},
+      (_, i) => (24 + (i * 37 + Math.floor(i / 31) * 9) % 210) * 2 ** (bits - 8)));
+    const out = [];
+    for (const form of [null, 'luma']) {
+      out.push(await LuxAcrisChain.guarded(device, async () => {
+        const stage = await LuxAcrisRestore.create(device, planes, 'compressed', bits, null, form);
+        const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+        const sets = [0, 1].map(n => values.map(a => {
+          const b = device.createBuffer({size: a.byteLength, usage});
+          if (!n) device.queue.writeBuffer(b, 0, a);
+          return b;
+        }));
+        const reads = values.map(a => device.createBuffer({size: a.byteLength,
+          usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST}));
+        const e = device.createCommandEncoder(), pass = e.beginComputePass();
+        stage.encode(pass, sets[0], sets[1]);
+        pass.end();
+        reads.forEach((r, k) => e.copyBufferToBuffer(sets[1][k], 0, r, 0, r.size));
+        device.queue.submit([e.finish()]);
+        const got = [];
+        for (const r of reads) { await r.mapAsync(GPUMapMode.READ); got.push(new Float32Array(r.getMappedRange()).slice()); }
+        [...reads, ...sets.flat()].forEach(b => b.destroy());
+        stage.destroy();
+        return {lumaOnly: stage.lumaOnly, planes: got};
+      }));
+    }
+    const differs = (a, b) => a.reduce((n, x, i) => n + (x !== b[i]), 0);
+    const [whole, luma] = out;
+    result.push({bits, lumaOnly: [whole.lumaOnly, luma.lumaOnly], lumaChanged: differs(whole.planes[0], values[0]),
+      lumaDiffers: differs(luma.planes[0], whole.planes[0]),
+      chromaWritten: [whole.planes[1], luma.planes[1]].map(p => p.some(v => v !== 0))});
+  }
+  return result;
+})()'''
+
+
+def test_restore_luma_only_runs_its_luma_net_alone_on_this_gpu(browser):
+    """Restore luma only (the gate's step before Restore off), 8, 10 and 12 bits: its luma is Restore's own, bit for
+    bit, and it writes no chroma, where the whole Restore writes both."""
+    with open_page(browser, {'on': False}) as page:
+        page.evaluate("loadFile(LuxAcrisSites.STAGE_FILES.restore)")
+        result = page.evaluate(RESTORE_LUMA, timeout=120)
+    assert [r['bits'] for r in result] == [8, 10, 12]
+    for r in result:
+        assert r['lumaOnly'] == [False, True], r
+        assert r['lumaChanged'] > 0 and r['lumaDiffers'] == 0, r
+        assert r['chromaWritten'] == [True, False], r
+
+
+# Restore luma only in a chain on the GPU, 8, 10 and 12 bits, after Denoise and before Deband, Double and the scalers:
+# the picture is the one a reference stage gives, Restore luma only with a copy of the chroma it read into the
+# chroma it writes, bit for bit; and it differs from the chain without Restore.
+RESTORE_LUMA_CHAIN = '''(async () => {
+  const {device} = await LuxAcrisChain.open();
+  const width = 128, height = 72, planes = LuxAcrisChain.stagePlanes(width, height);
+  const space = {matrix: 'bt709', fullRange: false}, format = 'rgba16float';
+  const input = device.createTexture({size: [width, height], format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST});
+  const colors = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++)
+    colors.set([60 + ((x * 3 + y * 2) % 130), 80 + ((x + y * 5) % 110), 70 + ((x * 5 + y) % 135), 255], (y * width + x) * 4);
+  device.queue.writeTexture({texture: input}, colors, {bytesPerRow: width * 4}, [width, height]);
+  const copy = device.createComputePipeline({layout: 'auto', compute: {entryPoint: 'main', module: device.createShaderModule({code: `
+    @group(0) @binding(0) var<storage, read> src: array<f32>;
+    @group(0) @binding(1) var<storage, read_write> dst: array<f32>;
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+      if (id.x < arrayLength(&src)) { dst[id.x] = src[id.x]; }
+    }`})}});
+  async function render(bits, form, tail, size) {
+    return LuxAcrisChain.guarded(device, async () => {
+      const stages = [{name: 'denoise', stage: await LuxAcrisDenoise.create(device, planes, 'strong', bits)}];
+      if (form) {
+        const restore = await LuxAcrisRestore.create(device, planes, 'detail', bits, null, 'luma');
+        stages.push({name: 'restore-luma', stage: form === 'luma' ? restore : {destroy: restore.destroy,
+          encode(pass, inputs, outputs) {
+            restore.encode(pass, inputs, outputs);
+            pass.setPipeline(copy);
+            pass.setBindGroup(0, device.createBindGroup({layout: copy.getBindGroupLayout(0), entries: [
+              {binding: 0, resource: {buffer: inputs[1]}}, {binding: 1, resource: {buffer: outputs[1]}}]}));
+            pass.dispatchWorkgroups(Math.ceil(inputs[1].size / 256));
+          }}});
+      }
+      if (tail !== 'present') stages.push({name: 'deband', stage: await LuxAcrisDeband.create(device, planes, 'quality', bits)});
+      if (tail.startsWith('double')) stages.push({name: 'double', stage: await LuxAcrisDouble.create(device, planes, 'on', bits)});
+      if (tail.endsWith('downscale')) stages.push({name: 'downscale', stage: await LuxAcrisDownscale.create(device)});
+      if (tail.endsWith('upscale')) stages.push({name: 'upscale', stage: await LuxAcrisUpscale.create(device)});
+      const chain = LuxAcrisChain.create(device, {width, height, bits, planes, colour: LuxAcrisLogic.colours(space, bits)},
+        stages, format);
+      const target = device.createTexture({size, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
+      const bytesPerRow = Math.ceil(size[0] * 8 / 256) * 256;
+      const read = device.createBuffer({size: bytesPerRow * size[1], usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+      try {
+        const e = device.createCommandEncoder();
+        chain.encode(e, input.createView(), 'texture', target.createView(), {size, fullSize: size});
+        e.copyTextureToBuffer({texture: target}, {buffer: read, bytesPerRow}, size);
+        device.queue.submit([e.finish()]);
+        await read.mapAsync(GPUMapMode.READ);
+        return new Uint16Array(read.getMappedRange()).slice();
+      } finally { read.destroy(); target.destroy(); chain.destroy(); }
+    });
+  }
+  const out = [];
+  const differs = (a, b) => a.reduce((n, x, i) => n + (x !== b[i]), 0);
+  for (const bits of [8, 10, 12]) for (const [tail, size] of [['present', [128, 72]], ['double', [256, 144]],
+      ['double-downscale', [224, 126]], ['double-upscale', [288, 162]], ['upscale', [192, 108]]]) {
+    const luma = await render(bits, 'luma', tail, size);
+    out.push([bits, tail, differs(luma, await render(bits, 'reference', tail, size)), differs(luma, await render(bits, null, tail, size))]);
+  }
+  input.destroy();
+  return out;
+})()'''
+
+
+def test_restore_luma_only_in_a_chain_leaves_the_chroma_it_read_on_this_gpu(browser):
+    """Restore luma only in a chain, 8, 10 and 12 bits, before Deband, Double, Double with Downscale or Upscale after
+    it, and Upscale: the picture is, bit for bit, the one of a reference stage that copies the chroma it read into
+    the chroma it writes, and differs from the chain without Restore."""
+    with open_page(browser, {'on': False}) as page:
+        page.evaluate("Promise.all(['restore', 'deband', 'double', 'downscale', 'upscale', 'denoise']"
+                      ".map(s => loadFile(LuxAcrisSites.STAGE_FILES[s])))")
+        result = page.evaluate(RESTORE_LUMA_CHAIN, timeout=120)
+    assert len(result) == 15
+    for bits, tail, mismatch, changed in result:
+        assert mismatch == 0 and changed > 0, (bits, tail, mismatch, changed)
+
+
+def hold_slow(page, slow, held=(), ms=1000):
+    """Holds every chain that holds all the stages of a set in `slow` `ms` over what this GPU measured, keeps the
+    timing of a chain in `held` (its stages joined) waiting until `window.release()`, records each timing's chain and
+    size (`window.timings`), and has every chain timed again from another playback speed (the interval not known yet,
+    so the first chain timed draws): the gate then steps down as on a slower GPU."""
+    page.evaluate('''(async (slow, held, ms) => {
+      const create = LuxAcrisChain.create, time = LuxAcrisChain.time;
+      window.timings = [];
+      LuxAcrisChain.create = (...args) => Object.assign(create(...args), {names: args[2].map(s => s.name)});
+      LuxAcrisChain.time = async (device, chain, format, options) => {
+        window.timings.push([chain.names.join('+'), options.size]);
+        if (held.includes(chain.names.join('+'))) await new Promise(r => window.release = r);
+        return (await time(device, chain, format, options)) +
+          (slow.some(set => set.every(name => chain.names.includes(name))) ? ms : 0);
+      };
+      const v = document.getElementById('v');
+      await new Promise(r => { v.addEventListener('ratechange', r, {once: true}); v.playbackRate = v.playbackRate === 1 ? 1.25 : 1; });
+      store.gates = {};
+      listeners.forEach(f => f({gates: {newValue: {}}}, 'local'));
+    })(%s, %s, %s)''' % (json.dumps(slow), json.dumps(list(held)), ms))
+
+
+def stored_reading(page, stages, ms):
+    """Sets the stored readings of the chain of `stages` (its labels joined, as in its key) to `ms` and has the gate
+    read the frame interval again (another playback speed): as on a GPU where that chain does or does not fit."""
+    page.evaluate('''((stages, ms) => {
+      for (const [key, entry] of Object.entries(store.gates))
+        if (key.split('|')[6].split('@')[0] === stages && entry.ms) entry.ms = ms;
+      listeners.forEach(f => f({gates: {newValue: structuredClone(store.gates)}}, 'local'));
+      const v = document.getElementById('v');
+      v.playbackRate = v.playbackRate === 1 ? 1.25 : 1;
+    })(%s, %s)''' % (json.dumps(stages), ms))
+
+
+def test_the_gate_steps_restore_down_to_its_luma_net_on_this_gpu(browser):
+    """Where the whole Restore does not fit the 30 fps video (held 1000 ms over), the page runs Restore luma only on
+    the real GPU, and the row says so."""
+    with open_page(browser, {'on': True, 'restore': 'detail'}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['restore'])
+        hold_slow(page, [['restore']])
+        r = wait(page, lambda r: r['video']['running'] == ['restore-luma'])
+        assert r['video']['stages'] == {'restore': 'On · luma only for this GPU'}
+        frames = r['video']['frames']
+        wait(page, lambda r: r['video']['frames'] >= frames + 10)
+        keys = page.evaluate('Object.keys(store.gates)')
+        assert any('|640x360|restore-luma:detail@' in k for k in keys), keys
+        # The step's chain is timed at the size drawn only, which decides.
+        sizes = [size for names, size in page.evaluate('window.timings') if names == 'restore-luma']
+        assert sizes == [[640, 360]], page.evaluate('window.timings')
+
+
+def test_a_late_chain_stops_at_once_where_its_replacement_was_timed_before_on_this_gpu(browser):
+    """With Restore and Restore luma only both timed, where Restore's reading turns over the interval again (its stored
+    reading set to 1000 ms) and Restore luma only's making is held: nothing is drawn with the late Restore meanwhile,
+    though nothing is timed; then Restore luma only draws."""
+    with open_page(browser, {'on': True, 'restore': 'detail'}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['restore'] and r['video']['frames'] >= 5)
+        hold_slow(page, [['restore']])
+        wait(page, lambda r: r['video']['running'] == ['restore-luma'])
+        stored_reading(page, 'restore:detail', 1)
+        wait(page, lambda r: r['video']['running'] == ['restore'])
+        timed = len(page.evaluate('window.timings'))
+        page.evaluate('''(() => {
+          const create = LuxAcrisRestore.create;
+          LuxAcrisRestore.create = async (...args) => {
+            if (args[5] === 'luma') await new Promise(r => window.release = r);
+            return create(...args);
+          };
+          window.release = null;
+        })()''')
+        stored_reading(page, 'restore:detail', 1000)
+        page.evaluate('until(() => window.release, 20000)')
+        frames = report(page)['video']['frames']
+        time.sleep(0.5)
+        assert report(page)['video']['frames'] == frames, 'nothing drawn with the late chain'
+        assert page.evaluate('document.querySelector("canvas.luxacris-processing").style.visibility') == 'hidden'
+        assert len(page.evaluate('window.timings')) == timed, 'nothing timed'
+        page.evaluate('window.release()')
+        wait(page, lambda r: r['video']['running'] == ['restore-luma'] and r['video']['frames'] > frames)
+
+
+def test_a_chain_whose_own_buffers_cannot_be_made_gives_up_its_last_stage_there_only_on_this_gpu(browser):
+    """Where the chain of Restore and Deband cannot be made (its own buffer larger than the device allows), Deband is
+    off with the GPU's reason in that chain only and Restore runs whole; Deband alone is still tried, and runs."""
+    with open_page(browser, {'on': True, 'restore': 'detail', 'deband': 'quality'}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['restore', 'deband'])
+        page.evaluate('''(() => {
+          const create = LuxAcrisChain.create;
+          LuxAcrisChain.create = (device, info, stages, format) => {
+            if (stages.map(s => s.name).join('+') === 'restore+deband')
+              device.createBuffer({size: device.limits.maxBufferSize + 4, usage: GPUBufferUsage.STORAGE});
+            return create(device, info, stages, format);
+          };
+          store.gates = {};
+          listeners.forEach(f => f({gates: {newValue: {}}}, 'local'));
+        })()''')
+        r = wait(page, lambda r: r['video']['running'] == ['restore'])
+        assert r['video']['stages'] == {'restore': 'On', 'deband': 'Off · the GPU could not run it'}
+        assert r['video']['fit'] == 'Auto'
+        failed = [k.split('|')[-2].split('@')[0] for k in page.evaluate('Object.keys(store.gates)') if 'failed' in k]
+        assert failed and set(failed) == {'restore:detail+deband:quality'}, failed
+        page.evaluate('setSite({on: true, deband: "quality"})')
+        wait(page, lambda r: r['video']['running'] == ['deband'])
+
+
+def test_the_gate_gives_restore_up_before_deband_on_this_gpu(browser):
+    """Where Restore, in either form, does not fit beside Deband (held 1000 ms over), Restore goes first, as in the
+    players, though it comes before Deband in the chain."""
+    with open_page(browser, {'on': True, 'restore': 'detail', 'deband': 'quality'}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['restore', 'deband'])
+        hold_slow(page, [['restore', 'deband'], ['restore-luma', 'deband']])
+        r = wait(page, lambda r: r['video']['running'] == ['deband'])
+        assert r['video']['stages']['deband'] == 'On'
+        assert r['video']['stages']['restore'].startswith('Off · too slow on this GPU ('), r
+
+
+@pytest.fixture(scope='module', params=['chrome', 'edge'])
+def default_browser(clips, request, tmp_path_factory):
+    """The browser as a viewer runs it: no developer features, so the GPU's clock reads rounded."""
+    if not hb.executable(request.param):
+        pytest.skip(f'{request.param} is not installed')
+    folder = clips[0]
+    routes = {'/': hb.ROOT / 'tests' / 'data' / 'browser', '/ext/': hb.ROOT / 'edge-extension', '/media/': folder}
+    with hb.Server(routes) as site, hb.Server({'/media/': folder}) as other, hb.Browser(
+            request.param, flags=(), scratch=tmp_path_factory.mktemp(request.param + '-default')) as b:
+        yield b, site, other
+
+
+LEVELS_TIMINGS = '''(async () => {
+  const {device, features} = await LuxAcrisChain.open();
+  const video = {width: 640, height: 360, bits: 8, colour: LuxAcrisLogic.colours({matrix: 'bt709', fullRange: false}, 8)};
+  const chain = LuxAcrisChain.create(device, video, [], 'rgba8unorm');
+  const out = [];
+  for (let i = 0; i < 40; i++)
+    out.push(await LuxAcrisChain.guarded(device, () => LuxAcrisChain.time(device, chain, 'rgba8unorm', {features})));
+  chain.destroy();
+  return {features, out};
+})()'''
+
+
+def test_a_chain_faster_than_the_rounded_clock_reads_as_one_step_of_it(default_browser):
+    """In the browser as a viewer runs it, its GPU clock rounded, the levels alone (a few microseconds on this GPU)
+    read as a time on each of 40 timings, never as none (the developer features' clock reads about 0.004 ms; this one
+    a step of 0.01 ms or more), and the page runs them."""
+    with open_page(default_browser, {'on': True, 'contrast': 110}) as page:
+        r = wait(page, lambda r: r['video'] and r['video']['running'] == ['levels'])
+        assert r['video']['stages'] == {'levels': 'On'}
+        assert all(g['ms'] > 0 for g in page.evaluate('store.gates').values())
+        got = page.evaluate(LEVELS_TIMINGS, timeout=120)
+    assert 'timestamp-query' in got['features'], got
+    assert all(isinstance(t, (int, float)) and t > 0 for t in got['out']), got
+    assert min(got['out']) >= 0.01, got
+
+
+def test_keep_my_choices_draws_the_chain_as_chosen_on_this_gpu(browser):
+    """Keep my choices: where Restore (held 1000 ms over what this GPU measured) does not fit the interval, it still
+    runs whole on the real GPU, and the Fit to this GPU row says frames drop, as in the players."""
+    with open_page(browser, {'on': True, 'restore': 'detail', 'gpuFit': 'keep'}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['restore'] and r['video']['frames'] >= 5)
+        assert report(page)['video']['fit'] == 'Keep my choices'
+        hold_slow(page, [['restore']])
+        r = wait(page, lambda r: r['video']['fit'] == 'Keep my choices · frames drop')
+        assert r['video']['running'] == ['restore'] and r['video']['stages'] == {'restore': 'On'}
+        frames = r['video']['frames']
+        wait(page, lambda r: r['video']['frames'] >= frames + 10)
+
+
+def test_a_late_chain_is_not_drawn_while_a_lighter_one_is_timed_on_this_gpu(browser):
+    """Where the chain drawn turns out over the interval (Restore held 1000 ms over), it is not drawn while the gate
+    times Restore luma only (that timing held until released): the page's own picture shows; then the lighter chain
+    draws."""
+    with open_page(browser, {'on': True, 'restore': 'detail'}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['restore'] and r['video']['frames'] >= 5)
+        hold_slow(page, [['restore']], held=['restore-luma'])
+        page.evaluate('until(() => window.release, 20000)')
+        r = report(page)
+        assert r['video']['stages'] == {'restore': 'Timing this GPU…'} and r['video']['fit'] == 'Auto · measuring…', r
+        frames = r['video']['frames']
+        time.sleep(0.5)
+        assert report(page)['video']['frames'] == frames, 'nothing drawn with the late chain'
+        assert page.evaluate('document.querySelector("canvas.luxacris-processing").style.visibility') == 'hidden'
+        page.evaluate('window.release()')
+        r = wait(page, lambda r: r['video']['running'] == ['restore-luma'])
+        assert r['video']['fit'] == 'Auto · 1 step down'
+        wait(page, lambda r: r['video']['frames'] > frames)
+
+
+def test_a_stage_that_cannot_be_made_is_off_with_its_own_reason_on_this_gpu(browser):
+    """A Restore whose creation makes the GPU report an error (a buffer larger than the device allows) is off with
+    the GPU's reason, read in its own error scopes (Deband comes after it) and kept apart from the timings; Deband
+    runs."""
+    with open_page(browser, {'on': True, 'restore': 'detail', 'deband': 'quality'}) as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['restore', 'deband'])
+        page.evaluate('''(() => {
+          const create = LuxAcrisRestore.create;
+          LuxAcrisRestore.create = async (device, ...rest) => {
+            device.createBuffer({size: device.limits.maxBufferSize + 4, usage: GPUBufferUsage.STORAGE});
+            return create(device, ...rest);
+          };
+          store.gates = {};
+          listeners.forEach(f => f({gates: {newValue: {}}}, 'local'));
+        })()''')
+        r = wait(page, lambda r: r['video']['running'] == ['deband'])
+        assert r['video']['stages'] == {'restore': 'Off · the GPU could not run it', 'deband': 'On'}
+        assert r['video']['fit'] == 'Auto'
+        failed = {k.split('|')[-2]: g['fail'] for k, g in page.evaluate('store.gates').items() if '|failed@' in k}
+        assert failed == {'restore:detail': 'gpu-error'}
+
+
 @pytest.mark.parametrize('name, bits', [('restore.mkv', 8), ('restore10.mkv', 10)])
 def test_restore_on_the_planes_of_its_golden_input(browser, clips, name, bits):
     """The translated Restore on the planes of the player's Restore input (tests/data/golden/inputs), 8- and
@@ -400,12 +755,7 @@ def test_restore_on_the_planes_of_its_golden_input(browser, clips, name, bits):
     luma 0.46-1.89, chroma 0.11-0.40 8-bit codes on average), the compressed preset more
     than detail, every value is finite, and the same input gives the same output. How close it is to
     the player's own output is checked outside this repository (docs/dev/browser-processing.md, Limits)."""
-    raw =subprocess.run([hb.ffmpeg(), '-hide_banner', '-loglevel', 'error', '-i',
-                          str(hb.ROOT / 'tests' / 'data' / 'golden' / 'inputs' / name), '-frames:v', '1', '-f',
-                          'rawvideo', '-pix_fmt', 'yuv420p' if bits == 8 else 'yuv420p10le', '-'],
-                         check=True, capture_output=True, stdin=subprocess.DEVNULL,
-                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
-    (clips[0] / 'restore-planes.raw').write_bytes(raw)
+    restore_planes(clips, name, bits)
     with open_page(browser, {'on': False}) as page:
         page.evaluate("loadFile(LuxAcrisSites.STAGE_FILES.restore)")
         r = page.evaluate(RESTORE_PLANES.replace('@BITS@', str(bits)), timeout=120)
@@ -547,7 +897,7 @@ def test_restore_runs_on_a_4k_video_on_this_gpu(browser, clips):
         assert r['video']['stages'] == {'restore': 'On'}
         assert r['video']['running'] == ['restore']
         gates = page.evaluate('store.gates')
-        assert [g['ms'] > 0 for k, g in gates.items() if k.endswith('|3840x2160|restore:detail')] == [True], gates
+        assert [g['ms'] > 0 for k, g in gates.items() if '|3840x2160|restore:detail@' in k] == [True], gates
 
 
 def _denoise_planes(folder):
@@ -584,13 +934,13 @@ def test_denoise_on_noisy_planes_runs_both_levels_on_this_gpu(browser, clips):
 
 
 def test_denoise_runs_first_on_the_video_on_this_gpu(browser):
-    """Denoise is timed alone, then with Restore after it, and both run on the video, in the players' order."""
+    """Denoise and Restore after it run on the video, in the players' order, timed as one chain."""
     with open_page(browser, {'on': True, 'restore': 'detail', 'denoise': 'strong'}) as page:
         r = wait(page, lambda r: r['video'] and r['video']['frames'] >= 10)
         assert r['video']['running'] == ['denoise', 'restore']
         assert r['video']['stages'] == {'denoise': 'On', 'restore': 'On'}
         keys = page.evaluate('Object.keys(store.gates)')
-        assert sorted(k.split('|')[-1] for k in keys) == ['denoise:strong', 'denoise:strong+restore:detail'], keys
+        assert [k.split('|')[-1].split('@')[0] for k in keys] == ['denoise:strong+restore:detail'], keys
 
 
 SAME_PICTURE = """(async () => {

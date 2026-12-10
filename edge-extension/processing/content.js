@@ -64,7 +64,9 @@
     return gpuOpening;
   }
 
+  // A stage's script, also for a lighter form of it (L.form).
   function stageFactory(name) {
+    name = L.form(name)[0];
     if (name === 'denoise') return globalThis.LuxAcrisDenoise;
     if (name === 'deband') return globalThis.LuxAcrisDeband;
     if (name === 'restore') return globalThis.LuxAcrisRestore;
@@ -111,54 +113,73 @@
     choices.push([dir]);
     return choices;
   }
-  function unavailable(name, video, doubled) {
+  // Why stage `name` cannot run here, or null; `size`: the size its chain is drawn at, where a stage
+  // that could not be made at that size is off with its reason.
+  function unavailable(name, video, doubled, size = null) {
+    const failed = size && L.failure(gates[failKey(name, video, size)], Date.now());
+    if (failed) return failed;
     if (name === 'levels') return null;
     if (scales(name)) {
       const reason = scaleReason(video, doubled);
       if (reason) return reason;
     }
     if (!video.square) return 'anamorphic';
-    if (L.preset(settings, name, video.width, video.height) === null) return 'auto-source';
+    if (L.preset(settings, L.form(name)[0], video.width, video.height) === null) return 'auto-source';
     const factory = stageFactory(name);
     if (!factory) return 'not-loaded';
     return factory.available?.(gpu, video) || null;
   }
   // The plane stages of `list` for this video, made on the device; throws a failure ({reason,
-  // stage}) when one cannot be made (the ones already made are destroyed).
+  // stage}) when one cannot be made (the ones already made are destroyed): its own throw, or an
+  // error the device reports while it is made (each stage is made in error scopes of its own).
   async function makeStages(list, video) {
-    const out = [];
+    const out = [], device = gpu.device, scoped = !!device.pushErrorScope;
     let name = null;
     try {
       for (name of list) {
         if (name === 'levels') continue;
         const why = unavailable(name, video, out.some(s => s.name === 'double'));
         if (why) throw Object.assign(new Error(why), {reason: why});
-        const preset = L.preset(settings, name, video.width, video.height);
-        out.push({name, stage: await stageFactory(name).create(gpu.device, video.planes, preset, video.bits, gpu)});
+        const [base, form] = L.form(name);
+        const preset = L.preset(settings, base, video.width, video.height);
+        if (scoped) { device.pushErrorScope('out-of-memory'); device.pushErrorScope('validation'); }
+        let stage = null, thrown = null;
+        try { stage = await stageFactory(name).create(device, video.planes, preset, video.bits, gpu, form); }
+        catch (error) { thrown = error || new Error('failed'); }
+        const invalid = scoped && await device.popErrorScope(), memory = scoped && await device.popErrorScope();
+        if (stage) out.push({name, stage});
+        if (thrown) throw thrown;
+        if (memory || invalid) throw Object.assign(new Error('failed'), {reason: memory ? 'gpu-memory' : 'gpu-error'});
       }
     } catch (error) {
       out.forEach(s => s.stage.destroy?.());
-      throw Object.assign(error || new Error('failed'), {stage: name});
+      throw Object.assign(error, {stage: name});
     }
     return out;
   }
   // A chain of `list` on the device, or a thrown failure ({reason}); every error the device
   // reports while it is made counts.
-  function makeChain(list, info) {
-    return Chain.guarded(gpu.device, async () => {
-      const stages = await makeStages(list, info);
-      try { return Chain.create(gpu.device, info, stages, gpu.format); }
-      catch (error) { stages.forEach(s => s.stage.destroy?.()); throw error; }
-    });
+  async function makeChain(list, info) {
+    let chain = null;
+    try {
+      return await Chain.guarded(gpu.device, async () => {
+        const stages = await makeStages(list, info);
+        try { return chain = Chain.create(gpu.device, info, stages, gpu.format); }
+        catch (error) { stages.forEach(s => s.stage.destroy?.()); throw error; }
+      });
+    } catch (error) {
+      // An error the device reports after the chain was made: the chain goes with it.
+      chain?.destroy();
+      throw error;
+    }
   }
   function label(list, info) {
-    return list.map(s => s === 'levels' || scales(s) ? s : s + ':' + L.preset(settings, s, info.width, info.height));
+    return list.map(s => s === 'levels' || scales(s) ? s : s + ':' + L.preset(settings, L.form(s)[0], info.width, info.height));
   }
 
-  // The visible target, followed by the whole picture when a scaler draws it.
+  // The visible target (the canvas drawn), followed by the whole picture when a scaler draws it.
   function targetSize(list, info, screenSized = false) {
     const scaler = list.find(scales);
-    if (!scaler && !list.includes('double') && !list.some(s => L.OUTPUT.includes(s))) return [];
     if (!screenSized || scaler === 'downscale') return scaler ? [...info.visible, ...info.shown] : info.visible;
     const screenSize = [screen.width, screen.height].map(n => Math.min(limit(), Math.round(n * devicePixelRatio)));
     const full = info.shown.map((n, i) => Math.max(n, screenSize[i]));
@@ -169,10 +190,25 @@
     const base = L.gateKey(gpu.info, browser, info.width, info.height, label(list, info));
     return size.length ? base + '@' + size.join('x') : base;
   }
+  // Where a stage that could not be made here, in a chain drawn at `size`, is kept: apart from every
+  // timing, by its stage and preset (a failure applies only to the size it was made at).
+  function failKey(name, info, size) {
+    return L.gateKey(gpu.info, browser, info.width, info.height, label([L.form(name)[0]], info)) + '|failed@' +
+      size.join('x');
+  }
+  // Where a chain that could not be made here (its own buffers: no stage named) is kept, beside its timing.
+  function chainFailKey(list, info, size) {
+    return timingKey(list, info, size) + '|failed';
+  }
+  // Keeps a failure to make `list` at `size` with what failed: the stage it names, else the chain.
+  function saveFailure(error, list, info, size) {
+    const fail = {fail: error?.reason || 'gpu-error'};
+    return saveGate(list.includes(error?.stage) ? failKey(error.stage, info, size) : chainFailKey(list, info, size), fail);
+  }
   function reading(list, info, ms) {
     const size = targetSize(list, info), key = timingKey(list, info, size), now = Date.now();
     const exact = L.gateEntry(gates[key], now, ms);
-    if (exact !== undefined || !size.length || list.includes('downscale')) return exact;
+    if (exact !== undefined || list.includes('downscale')) return exact;
     const prefix = timingKey(list, info, []) + '@';
     for (const [other, entry] of Object.entries(gates)) {
       if (!other.startsWith(prefix)) continue;
@@ -220,6 +256,8 @@
       this.version = 0;
       this.ready = false;
       this.building = null;
+      this.steps = 0;
+      this.late = false;
       this.onEvent = () => this.schedule();
       this.onSource = () => { this.times = []; this.seen = 0; this.start(); };
       this.onRate = () => { this.times = []; this.seen = 0; };
@@ -270,7 +308,6 @@
       this.notice?.remove();
       const v = this.video, version = ++this.version;
       this.ready = false;
-      this.rebuilt = 0;
       this.hide();
       this.reason = L.precheck(v);
       if (this.reason) return this.off(this.reason);
@@ -321,14 +358,18 @@
       })();
       return this.building;
     }
+    // The gate's reading of a chain: its time, undefined, or {reason, stage}: that stage cannot run in it
+    // (a chain that could not be made here names its last stage, for that chain only).
     timingOf(info) {
       return list => {
+        const size = info.visible && targetSize(list, info);
         for (const [i, name] of list.entries()) {
-          if (!info.visible) return 'no-size';
-          if (info.visible.some(n => n > limit())) return 'scale-limit';
-          const why = unavailable(name, info, list.indexOf('double') >= 0 && list.indexOf('double') < i);
-          if (why) return why;
+          const why = !info.visible ? 'no-size' : info.visible.some(n => n > limit()) ? 'scale-limit'
+            : unavailable(name, info, list.indexOf('double') >= 0 && list.indexOf('double') < i, size);
+          if (why) return {reason: why, stage: name};
         }
+        const failed = L.failure(gates[chainFailKey(list, info, size)], Date.now());
+        if (failed) return {reason: failed, stage: list.at(-1)};
         return reading(list, info, this.interval());
       };
     }
@@ -336,34 +377,41 @@
     async build(version) {
       const info = this.info;
       if (!info || this.reason || !gpu?.device) return;
-      const wanted = L.wanted(settings), choices = rescaleChoices(info);
+      const wanted = L.wanted(settings), choices = rescaleChoices(info), keep = settings.gpuFit === 'keep';
       const timing = this.timingOf(info);
       while (this.info === info && this.version === version) {
-        const {verdicts, pending: list} = L.gate(wanted, timing, this.interval(), choices);
+        const {verdicts, pending: list, stepping} = L.gate(wanted, timing, this.interval(), choices, keep);
+        // The chain drawn goes on while the next one is timed or made, unless its own reading does not let
+        // it run: then it goes at once, and the browser's own picture shows meanwhile.
+        const drawn = this.chain && timing(this.running);
+        if (typeof drawn === 'number' && !L.allowed(drawn, this.interval(), keep)) this.dropChain();
         if (!list) break;
-        let at = targetSize(list, info, true);
-        if (L.gateEntry(gates[timingKey(list, info, at)], Date.now(), this.interval()) !== undefined)
-          at = targetSize(list, info);
+        // The whole chain at the screen's size first (covering a larger picture later), unless that was timed
+        // or failed already; a step's chain at the size drawn, which decides.
+        const screenSized = targetSize(list, info, true), now = Date.now();
+        const at = !stepping && L.gateEntry(gates[timingKey(list, info, screenSized)], now, this.interval()) === undefined &&
+          !L.failure(gates[chainFailKey(list, info, screenSized)], now) &&
+          !list.some(name => L.failure(gates[failKey(name, info, screenSized)], now)) ? screenSized : targetSize(list, info);
         const key = timingKey(list, info, at);
         this.verdicts = verdicts;
         if (!this.ready) this.dropChain();
         report();
-        let entry;
+        let ms = null, failure = null;
         try {
-          const ms = await Chain.guarded(gpu.device, async () => {
+          ms = await Chain.guarded(gpu.device, async () => {
             const chain = await makeChain(list, info);
-            const size = at.length ? at.slice(0, 2) : null;
             const fullSize = at.length === 4 ? at.slice(2) : null;
-            try { return await Chain.time(gpu.device, chain, gpu.format, {features: gpu.features, size, fullSize}); }
+            try { return await Chain.time(gpu.device, chain, gpu.format, {features: gpu.features, size: at.slice(0, 2), fullSize}); }
             finally { chain.destroy(); }
           });
-          entry = ms > 0 ? {ms} : {fail: 'untimed'};
-        } catch (error) { entry = {fail: error?.reason || 'gpu-error'}; }
+        } catch (error) { failure = error; }
         if (version !== this.version || gpu.error) return;
-        await saveGate(key, entry);
+        // What could not be made is kept apart from the timings: it is off with its reason, never a step.
+        if (failure) await saveFailure(failure, list, info, at);
+        else await saveGate(key, {ms});
       }
       if (version !== this.version || info !== this.info) return;
-      const decision = L.gate(wanted, timing, this.interval(), choices);
+      const decision = L.gate(wanted, timing, this.interval(), choices, keep);
       const key = `${label(decision.running, info).join('+')}@${info.width}x${info.height}:${info.bits}:` +
         JSON.stringify(info.colour);
       if (key !== this.chainKey || !this.chain) {
@@ -372,15 +420,10 @@
           try { chain = await makeChain(decision.running, info); }
           catch (error) {
             if (version !== this.version) return;
-            // A lost device keeps its own reason; otherwise the stage that failed is off with its
-            // reason (stored like a failed timing) and the chain is made again without it.
+            // A lost device keeps its own reason; otherwise what could not be made is kept with its
+            // reason, and the gate decides again without it: each time one stage fewer in that chain.
             if (gpu.error) return this.off(gpu.error);
-            const reason = error?.reason || 'gpu-error';
-            const failed = decision.running.includes(error?.stage) ? error.stage : decision.running.at(-1);
-            const end = decision.running.indexOf(failed) + 1;
-            const prefix = decision.running.slice(0, failed === 'double' && scales(decision.running[end]) ? end + 1 : end);
-            if ((this.rebuilt = (this.rebuilt || 0) + 1) > wanted.length) return this.off(reason);
-            await saveGate(timingKey(prefix, info, targetSize(prefix, info)), {fail: reason});
+            await saveFailure(error, decision.running, info, targetSize(decision.running, info));
             if (version !== this.version) return;
             return this.build(version);
           }
@@ -390,9 +433,10 @@
         this.chain = chain;
         this.chainKey = key;
       }
-      this.rebuilt = 0;
       this.verdicts = decision.verdicts;
       this.running = decision.running;
+      this.steps = decision.steps;
+      this.late = decision.late;
       this.applied = info;
       this.ready = true;
       if (!this.chain) this.hide();
@@ -403,11 +447,14 @@
     interval() { return L.interval(this.times, this.video.playbackRate); }
     // A new interval can make a stage too slow, or fast enough again.
     regate() {
-      // Not while start() reads the video again: its own build follows.
-      if (!this.info || !this.ready) return;
+      // Not while start() reads the video again (its own build follows), nor under Compare original,
+      // which holds the processed decision until it ends.
+      if (!this.info || !this.ready || compare) return;
       if (this.building) { this.dirty = true; return; }
-      const decision = L.gate(L.wanted(settings), this.timingOf(this.info), this.interval(), rescaleChoices(this.info));
+      const decision = L.gate(L.wanted(settings), this.timingOf(this.info), this.interval(), rescaleChoices(this.info),
+        settings.gpuFit === 'keep');
       if (decision.pending || decision.running.join() !== this.running.join()) this.request();
+      else this.late = decision.late;
     }
     loop() {
       if (this.handle !== null || !this.video.requestVideoFrameCallback) return;
@@ -571,6 +618,7 @@
           notes.push(v.reason === 'scale-range' ? 'very small picture' : v.reason === 'slow'
             ? names[s] + ' too slow on this GPU' : names[s] + ' off · ' + L.verdictText(v).replace(/^Off · /, ''));
         }
+        if (doubled && this.late) notes.push('frames drop');
         for (const s of ['double', dir]) if (this.verdicts[s]?.state === 'on') chain.push(names[s]);
         if (dir === 'stretched' || scales(dir) && this.verdicts[dir]?.state === 'off') {
           if (dir === 'stretched') notes.unshift('stretched one way');
@@ -586,7 +634,10 @@
       const status = reason ? L.OFF[reason] : this.ready && !this.chain && !this.building ? Object.values(stages)[0] : null;
       const ms = this.interval();
       const width = this.info?.width ?? this.video.videoWidth, height = this.info?.height ?? this.video.videoHeight;
-      return {width, height, fps: ms ? Math.round(10000 / ms) / 10 : null, status: status || null, stages,
+      const measuring = !!this.building && Object.values(this.verdicts).some(v => v?.state === 'measuring');
+      const fit = reason || this.waiting || !Object.keys(stages).length ? null
+        : L.fitText(settings.gpuFit, this.steps, this.late, measuring, compare);
+      return {width, height, fps: ms ? Math.round(10000 / ms) / 10 : null, status: status || null, stages, fit,
         auto: L.autoPicks(width, height),
         compare, canCompare: this.canCompare, running: this.showing ? this.running : [], frames: this.drawn || 0};
     }
@@ -631,7 +682,7 @@
     compare = original;
     session?.notice?.remove();
     if (original) session.hide();
-    else session?.draw();
+    else { session?.regate(); session?.draw(); }
     return report();
   }
   globalThis.LuxAcrisProcessing = {report, last: null, setCompare, toggleCompare: () => setCompare(!compare)};

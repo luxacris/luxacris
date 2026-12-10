@@ -6,6 +6,7 @@ globalThis.showProcessing = async function (tab, page, host, $) {
     const select = $(stage);
     for (const [value, label] of Object.entries(L.CHOICES[stage])) select.add(new Option(label, value));
   }
+  for (const [value, label] of Object.entries(L.GPU_FIT)) $('gpuFit').add(new Option(label, value));
   // A video showing the original gets the return click. Prefer a processed picture to an off reason.
   function videoFor(reports) {
     const videos = reports.filter(r => r.video).sort((a, b) =>
@@ -24,12 +25,13 @@ globalThis.showProcessing = async function (tab, page, host, $) {
     for (const stage of L.STAGES) $(stage).value = v.s[stage];
     for (const key of ['brightness', 'contrast', 'saturation']) $(key).value = v.s[key];
     $('expand').checked = v.s.expand;
+    $('gpuFit').value = v.s.gpuFit;
     $('sites').value = v.site;
     status();
   }
   function status() {
     const text = $('status');
-    for (const stage of [...L.STAGES, 'levels']) $(`${stage}-state`).textContent = '';
+    for (const stage of [...L.STAGES, 'levels', 'gpuFit']) $(`${stage}-state`).textContent = '';
     const own = seen.filter(r => r.site === view.site), best = videoFor(own);
     const v = best?.video;
     // The Auto choice says what Auto picks for the video shown (its fixed label while none is shown).
@@ -49,6 +51,7 @@ globalThis.showProcessing = async function (tab, page, host, $) {
     }
     text.textContent = v.status || (v.width ? `${v.width}×${v.height}${v.fps ? ` · ${v.fps} fps` : ''}` : '');
     for (const [stage, state] of Object.entries(v.stages)) $(`${stage}-state`).textContent = state;
+    $('gpuFit-state').textContent = v.fit || '';
     if (!Object.keys(v.stages).length && !v.status) text.textContent += ' · nothing chosen';
   }
   show(viewOf(page));
@@ -97,6 +100,7 @@ globalThis.showProcessing = async function (tab, page, host, $) {
   for (const key of ['brightness', 'contrast', 'saturation'])
     $(key).addEventListener('change', () => change({[key]: Number($(key).value)}));
   $('expand').addEventListener('change', () => change({expand: $('expand').checked}));
+  $('gpuFit').addEventListener('change', () => change({gpuFit: $('gpuFit').value}));
   $('sites').addEventListener('change', () => { chosen = true; show(viewOf($('sites').value)); });
   // Every site's GPU timings are made again (a timing taken while the GPU was busy).
   $('retime').addEventListener('click', async () => {

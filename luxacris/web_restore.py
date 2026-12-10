@@ -146,7 +146,8 @@ globalThis.LuxAcrisRestore = (() => {
     const limit = gpu?.device?.limits?.maxStorageBufferBindingSize ?? 134217728;
     return featureBytes(video.planes) > limit ? 'too-large' : null;
   }
-  async function create(device, planes, preset, bits) {
+  // `form` 'luma': Restore luma only (Fit to this GPU's lighter step), the luma net alone; the chroma stays as read.
+  async function create(device, planes, preset, bits, gpu, form = null) {
     if (!Object.hasOwn(PRESETS, preset)) throw Object.assign(new Error('unsupported'), {reason: 'unsupported'});
     const shared = pipelines(device);
     const pipes = await shared.ready;
@@ -177,13 +178,16 @@ globalThis.LuxAcrisRestore = (() => {
       }
       return g;
     }
+    const lumaOnly = form === 'luma';
+    const run = PASSES.map(([, plane], k) => [plane, pipes[k]]).filter(([plane]) => !lumaOnly || plane === 'Y');
     return {
+      lumaOnly,
       encode(pass, inputs, outputs) {
         pass.setBindGroup(0, group(inputs, outputs));
-        PASSES.forEach(([name, plane], k) => {
-          pass.setPipeline(pipes[k]);
+        for (const [plane, pipe] of run) {
+          pass.setPipeline(pipe);
           pass.dispatchWorkgroups(...groups[plane]);
-        });
+        }
       },
       destroy() { [fa, fb, uniform].forEach(b => b.destroy()); bind.clear(); },
     };
