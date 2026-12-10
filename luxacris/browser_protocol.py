@@ -161,7 +161,7 @@ def validate(message):
                       "fullscreen", "release", "mode", "overlay", "subtitleDelay", "subtitleStyle", "subtitleText",
                       "secondSubtitles", "subtitleMode", "info", "display",
                       "key", "preset",
-                      "page", "followNote", "transport"):
+                      "page", "followNote", "transport", "view"):
         raise ValueError("Unsupported browser action.")
     if action == "signin" and message.get("value") is None and "video" not in message and "signer" in message:
         # An Off the extension asks with no tab: it names the browser's sign-in (its signer), no video.
@@ -199,6 +199,8 @@ def validate(message):
                 raise ValueError("Unsupported picture preview.")
     elif action == "display":
         value = validate_display(value)
+    elif action == "view":
+        value = validate_view(value)
     elif action == "preset":
         if not isinstance(value, dict) or set(value) - {"change", "page"}:
             raise ValueError("Expected a preset change.")
@@ -451,11 +453,25 @@ DISPLAY = {"sync": bool, "hdr_switch": bool, "mode": tuple(key for key in OUTPUT
            "sdr_peak": ("nits", PEAK_RANGE, (None,)), "sub_white": ("nits", SUB_WHITE_RANGE, (0,))}
 # Keys the in-page menu forwards to the player (status 'keys'; the window's own callback runs, with its
 # OSD text); captions, also its captions button, where the player has the Subtitle mode row. The page runs the
-# others itself (play/pause, seeks, info, full screen) or leaves them to YouTube (volume, theater).
-PAGE_KEY_ACTIONS = ("start_over", "previous_chapter", "next_chapter", "previous_frame", "next_frame", "mute",
-                    "next_audio", "captions", "next_subtitles", "second_subtitles", "subtitles_earlier", "subtitles_later",
-                    "subtitles_larger",
-                    "subtitles_smaller", "subtitles_higher", "subtitles_lower", "compare")
+# others itself (play/pause, seeks, info, full screen) or leaves them to YouTube (volume, theater, its < > speed
+# steps).
+PAGE_KEY_ACTIONS = ("start_over", "previous_chapter", "next_chapter", "previous_frame", "next_frame", "speed_down",
+                    "speed_up", "speed_reset", "mute", "next_audio", "captions", "next_subtitles", "second_subtitles",
+                    "subtitles_earlier", "subtitles_later", "subtitles_larger", "subtitles_smaller", "subtitles_higher",
+                    "subtitles_lower", "compare", "screenshot", "screenshot_plain", "screenshot_pair", "picture_size")
+
+
+def validate_view(change):
+    """A pick on Picture size or Aspect ratio (local_view.PictureSize.change_view): one picture size, zoom step or
+    aspect ratio the pages offer."""
+    from .view_math import ASPECTS, MODES
+    offered = {'mode': (str, MODES), 'zoom': (int, (-1, 0, 1)), 'aspect': (str, ASPECTS)}
+    if not isinstance(change, dict) or len(change) != 1:
+        raise ValueError("Expected a picture size change.")
+    (key, value), = change.items()
+    if key not in offered or type(value) is not offered[key][0] or value not in offered[key][1]:
+        raise ValueError("Unsupported picture size change.")
+    return {key: value}
 
 
 def validate_display(changes):

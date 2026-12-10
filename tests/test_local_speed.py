@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
 """The local player's Playback speed (design 11.24): the step and
-position maths, and the inline control on the Video block. The YouTube player keeps its
-spin box and presets page. Real mpv: tests/test_local_integration.py."""
+position maths, and the inline control on the Video block, which the YouTube window has on its Playback speed page
+and the browser's in-page menu as the slider's steps. Real mpv: tests/test_local_integration.py."""
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
 from PySide6.QtGui import QFocusEvent, QFont
@@ -329,25 +329,68 @@ def test_the_sounds_delay_re_renders_only_the_pages_that_show_it(tmp_path, monke
         window.close()
 
 
-def test_the_youtube_players_speed_is_unchanged(tmp_path, monkeypatch):
+def youtube_window(tmp_path, monkeypatch):
     QApplication.instance() or QApplication([])     # its own: alone, no earlier test has made one
     from luxacris.app import PlayerWindow
     from luxacris.backend import MpvBackend
     monkeypatch.setattr(MpvBackend, 'start', lambda *_: None)
     window = PlayerWindow(settings=QSettings(str(tmp_path / 'youtube.ini'), QSettings.Format.IniFormat))
+    window.shown = []
+    monkeypatch.setattr(window, 'show_text', lambda text, *_: window.shown.append(text))
+    return window
+
+
+def test_the_youtube_windows_speed_page_is_the_inline_control(tmp_path, monkeypatch):
+    """Its speed box keeps a typed speed's three decimals, its Playback speed page is the inline control on it, and
+    the main page's row reads Normal or the speed as the field shows it."""
+    window = youtube_window(tmp_path, monkeypatch)
     try:
         speed = window.speed
-        assert (speed.minimum(), speed.maximum(), speed.singleStep(), speed.decimals()) == (0.25, 4.0, 0.25, 2)
-        speed.setValue(1.35)
-        assert speed.value() == 1.35
+        assert (speed.minimum(), speed.maximum(), speed.decimals()) == (0.25, 4.0, S.DECIMALS)
         speed.setValue(1.125)
-        assert speed.value() in (1.12, 1.13)          # two decimals, as before
-        speed.setValue(2.25)
+        assert speed.value() == 1.125
         menu = window.settings_menu
-        menu.options('speed')                          # its presets page, with a Custom row
-        assert menu.page == 'speed' and getattr(menu, 'speed_control', None) is None
-        names = [b.accessibleName() for b in menu.body.findChildren(QPushButton)]
-        assert names[names.index('2') + 1] == '2.25 Custom' and names[names.index('2') + 2] == '2.5'
-        assert ('Playback speed', '2.25×', 'play-speed', 'speed') in menu.main_rows()
+        menu.options('speed')
+        control = menu.speed_control
+        assert menu.page == 'speed' and control.model is speed and control.field.text() == '1.125×'
+        control.field.setText('1.35')
+        control.apply_field()
+        assert speed.value() == 1.35 and ('Playback speed', '1.35×', 'play-speed', 'speed') in menu.main_rows()
+        control.plus.click()                         # from a typed value to the next step
+        assert speed.value() == 1.4 and control.field.text() == '1.4×'
+        speed.setValue(1.0)
+        assert ('Playback speed', 'Normal', 'play-speed', 'speed') in menu.main_rows()
     finally:
         window.close()
+
+
+def test_the_youtube_windows_speed_keys_step_the_inline_controls_steps(tmp_path, monkeypatch):
+    """[ and ] walk the steps (from a speed between them to the next one), Backspace is 1×, each said as the local
+    player says it; the field follows."""
+    window = youtube_window(tmp_path, monkeypatch)
+    try:
+        window.settings_menu.options('speed')
+        window.speed.setValue(1.35)
+        for action in ('speed_up', 'speed_up', 'speed_down', 'speed_reset', 'speed_down'):
+            window.key_callback(action, None)()
+        assert window.shown == ['Speed 1.4×', 'Speed 1.5×', 'Speed 1.4×', 'Speed 1×', 'Speed 0.9×']
+        assert window.settings_menu.speed_control.field.text() == '0.9×'
+    finally:
+        window.close()
+
+
+def test_the_in_page_speed_page_has_the_sliders_steps():
+    """For the browser's in-page menu: one slider over the steps, labelled as the control's, the speed in effect
+    picked; a speed between the steps is a step of its own, Custom."""
+    page = S.page(1.0)
+    assert (page['title'], page['parent'], page['action']) == ('Playback speed', 'main', 'speed')
+    [row] = page['rows']
+    assert (row['kind'], row['title'], row['value']) == ('slider', 'Playback speed', '1×')
+    assert [step['change'] for step in row['steps']] == list(S.STEPS)
+    assert [step['label'] for step in row['steps'] if step['label']] == ['0.25', '0.5', '1', '1.5', '2', '4']
+    assert [step['change'] for step in row['steps'] if step['checked']] == [1.0]
+    [row] = S.page(1.35)['rows']
+    custom = [step for step in row['steps'] if 'tip' in step]
+    assert row['value'] == '1.35×' and len(row['steps']) == len(S.STEPS) + 1
+    assert custom == [{'title': '1.35×', 'label': '', 'change': 1.35, 'checked': True, 'tip': 'Custom'}]
+    assert [step['change'] for step in row['steps']][11:14] == [1.3, 1.35, 1.4]

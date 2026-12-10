@@ -3186,5 +3186,315 @@
     "text": "Motion · +46 ms, keeps the sound with the picture"
    }
   ]
+ },
+ "speed": {
+  "title": "Playback speed",
+  "parent": "main",
+  "action": "speed",
+  "rows": [
+   {
+    "kind": "slider",
+    "title": "Playback speed",
+    "value": "1×",
+    "glyph": "play-speed",
+    "steps": [
+     {
+      "title": "0.25×",
+      "label": "0.25",
+      "change": 0.25,
+      "checked": false
+     },
+     {
+      "title": "0.3×",
+      "label": "",
+      "change": 0.3,
+      "checked": false
+     },
+     {
+      "title": "0.4×",
+      "label": "",
+      "change": 0.4,
+      "checked": false
+     },
+     {
+      "title": "0.5×",
+      "label": "0.5",
+      "change": 0.5,
+      "checked": false
+     },
+     {
+      "title": "0.6×",
+      "label": "",
+      "change": 0.6,
+      "checked": false
+     },
+     {
+      "title": "0.7×",
+      "label": "",
+      "change": 0.7,
+      "checked": false
+     },
+     {
+      "title": "0.8×",
+      "label": "",
+      "change": 0.8,
+      "checked": false
+     },
+     {
+      "title": "0.9×",
+      "label": "",
+      "change": 0.9,
+      "checked": false
+     },
+     {
+      "title": "1×",
+      "label": "1",
+      "change": 1.0,
+      "checked": true
+     },
+     {
+      "title": "1.1×",
+      "label": "",
+      "change": 1.1,
+      "checked": false
+     },
+     {
+      "title": "1.2×",
+      "label": "",
+      "change": 1.2,
+      "checked": false
+     },
+     {
+      "title": "1.3×",
+      "label": "",
+      "change": 1.3,
+      "checked": false
+     },
+     {
+      "title": "1.4×",
+      "label": "",
+      "change": 1.4,
+      "checked": false
+     },
+     {
+      "title": "1.5×",
+      "label": "1.5",
+      "change": 1.5,
+      "checked": false
+     },
+     {
+      "title": "1.6×",
+      "label": "",
+      "change": 1.6,
+      "checked": false
+     },
+     {
+      "title": "1.7×",
+      "label": "",
+      "change": 1.7,
+      "checked": false
+     },
+     {
+      "title": "1.8×",
+      "label": "",
+      "change": 1.8,
+      "checked": false
+     },
+     {
+      "title": "1.9×",
+      "label": "",
+      "change": 1.9,
+      "checked": false
+     },
+     {
+      "title": "2×",
+      "label": "2",
+      "change": 2.0,
+      "checked": false
+     },
+     {
+      "title": "2.5×",
+      "label": "",
+      "change": 2.5,
+      "checked": false
+     },
+     {
+      "title": "3×",
+      "label": "",
+      "change": 3.0,
+      "checked": false
+     },
+     {
+      "title": "3.5×",
+      "label": "",
+      "change": 3.5,
+      "checked": false
+     },
+     {
+      "title": "4×",
+      "label": "4",
+      "change": 4.0,
+      "checked": false
+     }
+    ]
+   }
+  ]
+ },
+ "view": {
+  "title": "Picture size",
+  "parent": "main",
+  "action": "view",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "W cycles these. Crop removes black bars encoded in the picture (a 2.39:1 or 1.85:1 film in a 16:9 frame); image subtitles (PGS) are drawn smaller while cropped. Auto crop finds the bars in the file itself, so only in a file on this PC (W passes it elsewhere); once chosen, the next files start at it until Fit is chosen on one."
+   },
+   {
+    "kind": "choice",
+    "title": "Fit",
+    "checked": true,
+    "change": {
+     "mode": "fit"
+    },
+    "next": "view"
+   },
+   {
+    "kind": "choice",
+    "title": "Fill",
+    "change": {
+     "mode": "fill"
+    },
+    "next": "view"
+   },
+   {
+    "kind": "choice",
+    "title": "Crop 2.39:1",
+    "change": {
+     "mode": "crop-2.39"
+    },
+    "next": "view"
+   },
+   {
+    "kind": "choice",
+    "title": "Crop 1.85:1",
+    "change": {
+     "mode": "crop-1.85"
+    },
+    "next": "view"
+   },
+   {
+    "kind": "choice",
+    "title": "Auto crop",
+    "change": {
+     "mode": "auto"
+    },
+    "next": "view"
+   },
+   {
+    "kind": "choice",
+    "title": "Zoom in",
+    "value": "100 %",
+    "change": {
+     "zoom": 1
+    },
+    "next": "view"
+   },
+   {
+    "kind": "choice",
+    "title": "Zoom out",
+    "change": {
+     "zoom": -1
+    },
+    "next": "view"
+   },
+   {
+    "kind": "link",
+    "title": "Aspect ratio",
+    "value": "Auto",
+    "page": "aspect"
+   }
+  ],
+  "value": "Fit"
+ },
+ "aspect": {
+  "title": "Aspect ratio",
+  "parent": "view",
+  "action": "view",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "Only for a file whose shape is wrong; Auto follows the file."
+   },
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "checked": true,
+    "change": {
+     "aspect": "no"
+    },
+    "next": "view"
+   },
+   {
+    "kind": "choice",
+    "title": "4:3",
+    "change": {
+     "aspect": "4:3"
+    },
+    "next": "view"
+   },
+   {
+    "kind": "choice",
+    "title": "16:9",
+    "change": {
+     "aspect": "16:9"
+    },
+    "next": "view"
+   },
+   {
+    "kind": "choice",
+    "title": "1.85:1",
+    "change": {
+     "aspect": "1.85:1"
+    },
+    "next": "view"
+   },
+   {
+    "kind": "choice",
+    "title": "2.39:1",
+    "change": {
+     "aspect": "2.39:1"
+    },
+    "next": "view"
+   }
+  ]
+ },
+ "shots": {
+  "title": "Screenshots",
+  "parent": "main",
+  "action": "key",
+  "value": "JPEG",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Screenshot",
+    "value": "Ctrl+S",
+    "change": "screenshot",
+    "next": "shots"
+   },
+   {
+    "kind": "choice",
+    "title": "Screenshot without subtitles",
+    "value": "Ctrl+Shift+S",
+    "change": "screenshot_plain",
+    "next": "shots"
+   },
+   {
+    "kind": "choice",
+    "title": "Screenshots original and processed",
+    "value": "Alt+S",
+    "change": "screenshot_pair",
+    "next": "shots"
+   }
+  ]
  }
 }

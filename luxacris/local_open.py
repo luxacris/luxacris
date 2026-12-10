@@ -16,7 +16,7 @@ from pathlib import Path
 import threading
 
 from . import local_disc, local_queue, media_colour
-from .field_check import file_key
+from .field_check import file_video
 from .local_media import media_target
 
 log = logging.getLogger(__name__)
@@ -65,7 +65,7 @@ class Found:
     probe: object = None              # media_colour.probe_async's Future (None: no header to read)
     error: str = ''                   # UNREADABLE: why
     existing: list | None = None      # of request.several, those that exist (local_queue.existing)
-    key: tuple | None = None          # a plain file's (path, size, time) as read here (field_check.file_key)
+    video: object = None              # what plays as the view's session knows it, read here (field_check.Video)
 
 
 def _same(a, b):
@@ -191,7 +191,7 @@ def _find(request, library, path):
         if entry.sid_external and os.path.isfile(entry.sid_external):
             selected = entry.sid_external
     found = Found(request, MEDIA, path, target, entry, titles, name, subtitles, selected)
-    found.key = None if target.disc else file_key(path)     # the view's "written since", read off the GUI thread
+    found.video = file_video(path, disc=target.disc)     # its key and Auto crop's reason, read off the GUI thread
     found.probe = _probe(found)
     if found.probe is not None:
         try:

@@ -807,6 +807,7 @@ def test_settings_popup_pages(tmp_path, monkeypatch, media):
         assert values['Audio'] == 'English · TrueHD' and values['Video'] == ''   # no Picture size feature here
         # Playback speed is the Video page's inline control, not a row (design 11.24).
         assert menu.video_rows()[:1] == [('Chapters', '1/3', 'bookmark-multiple-outline', 'chapters')]
+        assert window.seek.marks == [0.3, 0.9]       # mpv's chapters after the first, on the seek bar
         # The ranges and the colour profile are on the Video page, not HDR.
         assert [row[3] for row in menu.video_rows()] == ['chapters', 'input_range', 'output_range', 'icc']
         # Auto mode, English audio: the English forced track (choose_subtitle).

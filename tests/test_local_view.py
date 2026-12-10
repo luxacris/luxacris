@@ -149,6 +149,42 @@ def params(window, data=UHD):
     window._event({'event': 'property-change', 'name': 'video-params', 'data': data})
 
 
+def test_the_screenshot_and_auto_crop_choices_are_the_shared_stores_where_used(tmp_path, monkeypatch, media):
+    """Screenshots' choices and Auto crop's are one setting for both players, read where used: a shot takes what the
+    YouTube player chose meanwhile at once, the next file opens at its Auto crop; a Fit picked here is the films'
+    choice whatever the other player picked since."""
+    folder, files = media
+    window, fake, view, _ = view_window(tmp_path, monkeypatch)
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        assert (view.shot_format, view.mode) == ('jpg', 'fit')
+        window.settings.setValue('screenshot/format', 'png')         # the YouTube player's picks
+        window.settings.setValue('screenshot/folder', str(tmp_path / 'theirs'))
+        window.settings.setValue('view/auto_crop', True)
+        assert (view.shot_format, view.screenshot_folder(), view.mode) == ('png', tmp_path / 'theirs', 'fit')
+        load(window, fake, files['Ep 2.mkv'])
+        assert view.mode == 'auto'
+        window.settings.setValue('view/auto_crop', True)
+        view.set_mode('fit')
+        assert window.settings.value('view/auto_crop') in (False, 'false')
+    finally:
+        window.close()
+
+
+def test_a_shot_asked_while_a_file_opens_says_nothing(tmp_path, monkeypatch, media):
+    """The local player's keys act on a file open or opening: a shot asked while it opens says nothing (the YouTube
+    window, where nothing may be open, says why)."""
+    folder, files = media
+    window, fake, view, _ = view_window(tmp_path, monkeypatch)
+    try:
+        window.open_path(files['Ep 1.mkv'])          # asked for, not loaded yet
+        fake.clear()
+        press(window, K.Key_S, M.ControlModifier)
+        assert texts(fake) == [] and not window.loaded
+    finally:
+        window.close()
+
+
 def test_keys_are_exactly_the_reserved_ones(tmp_path, monkeypatch):
     window, fake, view, _ = view_window(tmp_path, monkeypatch)
     try:
@@ -260,7 +296,7 @@ def test_picture_modes_crop_from_the_coded_size_and_are_per_file(tmp_path, monke
         assert ('video-aspect-override', '4:3') in fake.sets()
         assert ('video-crop', '3840x1206+0+477') in fake.sets()   # the crop follows the overridden shape
         window.close_file()
-        assert view.mode == 'fit' and view.path == ''
+        assert view.mode == 'fit' and view.video is None
     finally:
         window.close()
 
@@ -391,21 +427,25 @@ def test_auto_crop_says_why_it_crops_nothing_and_passing_it_by_sets_nothing(tmp_
         window.close_file()                         # and by closing the video
         assert not view.crop_check.running and view.auto_verdict is None
 
-        window.open_stream('https://example.com/film.m3u8')     # a stream is not looked at
-        for message in ({'event': 'start-file'}, {'event': 'file-loaded'},
+        window.open_stream('https://example.com/film.m3u8')     # a stream is not looked at: it opens at Fit,
+        for message in ({'event': 'start-file'}, {'event': 'file-loaded'},     # Auto crop greyed with the reason
                         {'event': 'property-change', 'name': 'track-list', 'data': AUDIO}):
             window._event(message)
         params(window)
-        assert view.mode == 'auto' and len(starts) == 3
-        assert view.view_text() == 'Auto crop · not checked: not a file on this PC'
-
-        press(window, K.Key_W)                      # from Auto crop W wraps to Fit: the next videos at Fit
-        assert view.mode == 'fit' and window.settings.value('view/auto_crop') in (False, 'false')
+        assert view.mode == 'fit' and len(starts) == 3
+        auto = next(r for r in view.view_rows('view') if r.get('change') == {'mode': 'auto'})
+        assert (auto['value'], auto['enabled']) == ('Not checked: not a file on this PC', False)
+        view.set_mode('auto')
+        assert view.mode == 'fit'
         view.set_mode('crop-1.85')
-        press(window, K.Key_W)
-        press(window, K.Key_W)                      # Auto crop passed by on the way to Fit
-        assert texts(fake)[-2:] == ['Picture: Auto crop · not checked: not a file on this PC', 'Picture: Fit']
-        assert window.settings.value('view/auto_crop') in (False, 'false')
+        press(window, K.Key_W)                      # W passes Auto crop on the way to Fit
+        assert texts(fake)[-1] == 'Picture: Fit' and view.mode == 'fit'
+        assert window.settings.value('view/auto_crop') in (True, 'true'), 'the films\' choice, not the stream\'s'
+        window.open_path(files['Ep 1.mkv'])
+        load(window, fake, files['Ep 1.mkv'], open=False)
+        view.set_mode('auto')
+        press(window, K.Key_W)                      # from Auto crop on a file W wraps to Fit: the next videos at Fit
+        assert view.mode == 'fit' and window.settings.value('view/auto_crop') in (False, 'false')
     finally:
         window.close()
 
@@ -584,10 +624,7 @@ def test_auto_crop_does_not_check_a_disc_or_a_still_picture(tmp_path, monkeypatc
     starts = auto_checks(view, monkeypatch)
     try:
         load(window, fake, files['Ep 1.mkv'])
-        view.set_mode('auto', False)
-        window.source = 'bd://mpls/800'             # a disc plays from its device (local_disc)
-        params(window)
-        assert starts == [] and view.view_text() == 'Auto crop · not checked: a disc'
+        view.set_mode('auto', False)                # the next videos start at it
         window.close_file()
         cover = [{'type': 'video', 'id': 1, 'codec': 'mjpeg', 'image': True, 'albumart': True, 'selected': True},
                  *AUDIO[1:]]
@@ -597,6 +634,40 @@ def test_auto_crop_does_not_check_a_disc_or_a_still_picture(tmp_path, monkeypatc
         assert view.view_text() == 'Auto crop · not checked: a still picture'
     finally:
         window.close()
+
+
+def test_auto_crop_is_greyed_where_the_open_finds_on_the_disk_it_cannot_look(tmp_path, monkeypatch, media):
+    """What only the disk tells, a file on a mapped network drive or an edit list, the open reads on its own thread
+    (local_open: field_check.Video): Auto crop is greyed with the reason as the file opens, the file opens at Fit
+    where Auto crop is the films' choice, W passes it, and a Fit there leaves that choice; the next file on this PC
+    opens at Auto crop."""
+    from luxacris import field_check
+    folder, files = media
+    window, fake, view, _ = view_window(tmp_path, monkeypatch, settings={'view/auto_crop': True})
+    starts = auto_checks(view, monkeypatch)
+    share = os.path.normcase(str(files['Ep 2.mkv'].resolve()))
+    monkeypatch.setattr(field_check, '_drive_type',             # Ep 2 on a mapped share
+                        lambda path: field_check.DRIVE_REMOTE if os.path.normcase(path) == share else 0)
+    edl = folder / 'Parts.mkv'
+    edl.write_bytes(b'# mpv EDL v0\n' + bytes(64))
+    try:
+        for path, reason in ((files['Ep 2.mkv'], 'a network drive'), (edl, 'an edit list')):
+            load(window, fake, path)
+            params(window)
+            assert view.mode == 'fit' and starts == [], reason
+            auto = next(r for r in view.view_rows('view') if r.get('change') == {'mode': 'auto'})
+            assert (auto['value'], auto['enabled']) == (f'Not checked: {reason}', False)
+            view.set_mode('auto')
+            assert view.mode == 'fit'
+            view.set_mode('crop-1.85')
+            press(window, K.Key_W)                  # W passes Auto crop on the way to Fit
+            assert view.mode == 'fit'
+            assert window.settings.value('view/auto_crop') in (True, 'true'), reason
+        load(window, fake, files['Ep 1.mkv'])
+        assert view.mode == 'auto' and not view.auto_cannot
+    finally:
+        window.close()
+
 
 
 def test_auto_crop_checks_a_picture_known_before_its_file_was_loaded(tmp_path, monkeypatch, media):
@@ -1957,13 +2028,13 @@ def test_a_folder_chosen_before_the_rename_is_kept(tmp_path):
     old = tmp_path / 'Pictures' / 'Earlier'
     old.mkdir(parents=True)
     (old / 'shot.jpg').write_bytes(b'jpg')
+    from types import SimpleNamespace
     settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
     settings.setValue('screenshot/folder', str(old))
     view = local_view.ViewFeature.__new__(local_view.ViewFeature)
-    view.restore(settings)
+    view.window = SimpleNamespace(settings=settings)
     assert view.screenshot_folder() == old and (old / 'shot.jpg').read_bytes() == b'jpg'
     settings.remove('screenshot/folder')
-    view.restore(settings)
     assert view.screenshot_folder() == local_view.pictures_folder()
 
 
@@ -2302,11 +2373,11 @@ def test_the_pair_waiting_for_its_processed_chain_is_cancelled_by_the_user(tmp_p
         window._shader_jobs.clear()
         QTest.qWait(120)
         assert len(shots.calls) == before + 1
-        # Another video opened during the wait: nothing of the pair reaches it.
+        # Another video opened during the wait: nothing of the pair reaches it, Compare as the viewer had it.
         before = waiting(playing=True)
         load(window, fake, files['Ep 2.mkv'])
         window._event({'event': 'property-change', 'name': 'pause', 'data': True})
-        assert view.pair_wait is None and not window.compare.isChecked()
+        assert view.pair_wait is None and window.compare.isChecked()
         assert any(t.startswith('Screenshot pair failed (processed) · another video opened') for t in texts(fake))
         window._shader_jobs.clear()
         QTest.qWait(120)
@@ -2330,18 +2401,18 @@ def test_the_pair_waiting_for_its_processed_chain_is_cancelled_by_the_user(tmp_p
         assert view.pair_wait is None
         assert ('pause', False) not in fake.sets()
         assert texts(fake)[-1].startswith('Screenshot pair failed (original) · the video was played on · saved')
-        # The video closed during the wait: no pause sent, no Compare put back.
+        # The video closed during the wait: no pause sent; Compare as the viewer had it.
         before = waiting(playing=True)
         window.close_file()
-        assert view.pair_wait is None and not window.compare.isChecked() and ('pause', False) not in fake.sets()
+        assert view.pair_wait is None and window.compare.isChecked() and ('pause', False) not in fake.sets()
         # said on the home page and in the Playback log
         assert 'Player: Screenshot pair failed (processed) · the video was closed' in window.backend.last_log
         window._shader_jobs.clear()
         QTest.qWait(120)
         assert len(shots.calls) == before + 1 and ('pause', False) not in fake.sets()
         # Played on, the video closed, or another video opened while the second shot is out (the original,
-        # with Compare original on): mpv's answer for it ends the pair, putting back only Compare and only after playing on; the
-        # pair is said as it went (both saved here), once.
+        # with Compare original on): mpv's answer for it ends the pair; Compare is put back as the viewer had it (off),
+        # as the video ends or with the answer after playing on; the pair is said as it went (both saved here), once.
         failed = []
         monkeypatch.setattr(view, '_failed', failed.append)
         for end in ('played on', 'closed', 'opened'):
@@ -2364,12 +2435,12 @@ def test_the_pair_waiting_for_its_processed_chain_is_cancelled_by_the_user(tmp_p
             else:
                 load(window, fake, files['Ep 2.mkv'])
                 window._event({'event': 'property-change', 'name': 'pause', 'data': False})   # it plays
-            compare = window.compare.isChecked()
+            assert window.compare.isChecked() == (end == 'played on'), end
             fake.clear()
             window._event({'request_id': request, 'error': 'success', 'data': {}})
             assert not view.shots and view.pair_wait is None and not view.resume, end
             assert ('pause', False) not in fake.sets(), end
-            assert window.compare.isChecked() == (False if end == 'played on' else compare), end
+            assert not window.compare.isChecked(), end
             assert view.last_shot is not None and view.last_shot.name.endswith(' processed.png'), end
             assert failed == [], (end, failed)
     finally:
@@ -2546,7 +2617,7 @@ def test_a_disc_opened_again_after_its_time_changed_keeps_its_view(tmp_path, mon
     window, fake, view, _ = view_window(tmp_path, monkeypatch)
     try:
         load(window, fake, disc, duration=0)
-        assert loadfile(fake)[1] == 'dvd://'
+        assert loadfile(fake)[1] == 'dvd://' and view.auto_cannot == 'a disc'
         view.set_mode('fill', False)
         assert window.library.entry(disc) is None
         stamp = disc.stat().st_mtime_ns + 2_000_000_000

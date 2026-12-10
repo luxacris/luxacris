@@ -104,8 +104,9 @@ def test_ctrl_and_a_symbol_key_is_ctrl_and_its_symbol(kind, vk, qt, text, char, 
 def test_the_digit_row_seeks_on_layouts_that_type_symbols_there(kind, tmp_path, monkeypatch):
     """On AZERTY the digit row types & é " ' ( - è _ ç à without Shift: its keys (VK_1 ... VK_0) jump to 10 % ...
     0 % in both players as the digits do, Ctrl + the 1 key is Ctrl+1 (the Local Player's Audio block) and
-    Alt + it Alt+1 (its window at 100 %). A symbol an action takes keeps it: Ctrl + AZERTY's "-" (the 6 key) is
-    Ctrl+- (Audio delay -10 ms). Shift types the digit itself there; AltGr (Ctrl+Alt) keeps its symbol."""
+    Alt + it Alt+1 (the window at 100 %, both players). A symbol an action takes keeps it: Ctrl + AZERTY's "-"
+    (the 6 key) is Ctrl+- (Audio delay -10 ms). Shift types the digit itself there; AltGr (Ctrl+Alt) keeps its
+    symbol."""
     window, _ = make_window(kind, tmp_path, monkeypatch)
     calls, seen = [], []
     monkeypatch.setattr(window.backend, 'command', lambda *args: calls.append(args))
@@ -133,13 +134,12 @@ def test_the_digit_row_seeks_on_layouts_that_type_symbols_there(kind, tmp_path, 
             monkeypatch.setattr(window, 'nudge_audio_delay', lambda step: delays.append(step), raising=False)
             assert press(K.Key_Minus, 0x36, '', M.ControlModifier) is True
             assert seen == [K.Key_Minus] and blocks == ['audio']             # Audio delay, not the Post block
-            sizes = []
-            monkeypatch.setattr(window, 'size_window', lambda scale: sizes.append(scale))
-            assert press(K.Key_Ampersand, 0x31, '&', M.AltModifier) is True and sizes == [1.0]   # Alt+1: 100 %
-            assert seen == [K.Key_Ampersand, K.Key_1]
         else:
             assert press(K.Key_Ampersand, 0x31, '', M.ControlModifier) is False   # no Ctrl+1 here
-            assert press(K.Key_Ampersand, 0x31, '&', M.AltModifier) is False and calls == []   # nor Alt+1
+        sizes = []
+        monkeypatch.setattr(window, 'size_window', lambda scale: sizes.append(scale))
+        assert press(K.Key_Ampersand, 0x31, '&', M.AltModifier) is True and sizes == [1.0]   # Alt+1: 100 %, both
+        assert seen == [K.Key_Ampersand, K.Key_1]
     finally:
         window.close()
 

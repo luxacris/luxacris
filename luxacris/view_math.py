@@ -19,6 +19,11 @@ MODES = {'fit': 'Fit', 'fill': 'Fill', 'crop-2.39': 'Crop 2.39:1', 'crop-1.85': 
 CROP_RATIOS = {'crop-2.39': 2.39, 'crop-1.85': 1.85}
 # video-aspect-override values; 'no' follows the file.
 ASPECTS = {'no': 'Auto', '4:3': '4:3', '16:9': '16:9', '1.85:1': '1.85:1', '2.39:1': '2.39:1'}
+# Video ▸ Picture size's pages (local_view.PictureSize), both players' and the browser's in-page menu's;
+# Screenshots' page (local_view.Screenshots), the players', and the in-page menu's page of the three shots.
+SIZE_PAGES = {'view': 'Picture size', 'aspect': 'Aspect ratio'}
+SHOT_PAGES = {'screenshots': 'Screenshots'}
+PAGE_SHOTS = 'shots'
 ZOOM_STEP, ZOOM_MIN, ZOOM_MAX = 0.1, -1.0, 1.0   # video-zoom is log2: 0.1 ≈ 7 %
 SCALE_STEP, SCALE_MIN, SCALE_MAX = 0.1, 0.5, 2.0
 # The viewer's subtitle position (mpv's sub-pos), kept as chosen; subtitle_position resolves it for each kind.

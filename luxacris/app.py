@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, Q
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QSplitter, QPlainTextEdit, QVBoxLayout, QWidget)
 
-from . import app_ids, config, local_hdr, local_refresh, local_volume, subtitle_size, subtitle_text, youtube_audio
+from . import (app_ids, config, local_hdr, local_refresh, local_speed, local_view, local_volume, subtitle_size,
+               subtitle_text, youtube_audio)
 from .page_playlist import PagePlaylistFeature, page_playlist_of
 from .local_media import SUBTITLE_MODES
 from .playback_log import PlaybackLog
@@ -148,9 +149,9 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
     matrix_cores_known = Signal()                     # the Vulkan device probe has answered
     subtitle_size_chosen = Signal()                   # the viewer set the subtitles' size here (change_subtitle_style)
     LOG_NAME = "youtube"          # the persistent player log: %LOCALAPPDATA%\LuxAcris\Logs\youtube.log
-    # Decimals the speed box keeps: the YouTube player's presets need two; the local player's
-    # typed speeds keep three (local_speed.DECIMALS), so 1.35 or 1.125 reach mpv as typed.
-    SPEED_DECIMALS = 2
+    # Decimals the speed box keeps: both players' typed speeds keep three (local_speed.DECIMALS), so 1.35 or 1.125
+    # reach mpv as typed.
+    SPEED_DECIMALS = local_speed.DECIMALS
 
     def __init__(self, source="", settings=None):
         super().__init__()
@@ -570,12 +571,12 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
 
     def _build_extra(self, controls):
         """The YouTube window's features: the refresh controls, the Windows HDR switch (local_hdr), Maximum volume
-        (local_volume) and the other sound choices (youtube_audio.SoundFeature). The local window builds its feature
-        list here."""
+        (local_volume), the other sound choices (youtube_audio.SoundFeature), and Picture size and Screenshots
+        (local_view.WindowViewFeature). The local window builds its feature list here."""
         self.browser_refresh = local_refresh.BrowserRefreshRate(self)
         self.sound = youtube_audio.SoundFeature(self)
         self.features = (self.browser_refresh, local_hdr.HdrSwitchFeature(self), PagePlaylistFeature(self),
-                         local_volume.VolumeFeature(self), self.sound)
+                         local_volume.VolumeFeature(self), self.sound, local_view.WindowViewFeature(self))
         for feature in self.features:
             feature.restore(self.settings)
         QApplication.instance().aboutToQuit.connect(self._close_browser_features)

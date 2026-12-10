@@ -497,7 +497,7 @@ async function handle(message, sender) {
   }
   if (["pause", "seek", "speed", "picture", "preview", "quality", "subtitle", "audio", "volume", "mute", "compare", "fullscreen", "mode",
        "subtitleDelay", "subtitleStyle", "subtitleText", "secondSubtitles", "subtitleMode", "info", "display", "key",
-       "preset", "page"].includes(message.type)) {
+       "preset", "page", "view"].includes(message.type)) {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
     const response=await native({action: message.type, video: message.video, value: message.value, ...revisions(message)});
     if(response.ok && message.type==='mode') await chrome.storage.session.set({preferredMode:message.value});

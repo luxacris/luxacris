@@ -355,7 +355,7 @@ def test_an_hdr_screenshot_only_for_an_hdr_picture(tmp_path, monkeypatch):
     window, fake = hdr_window(tmp_path, monkeypatch)
     try:
         view = next(f for f in window.features if isinstance(f, local_view.ViewFeature))
-        view.shot_hdr = 'png'
+        view.set_screenshot_options(hdr='png')
         load(window, fake, dv, tracks=dv_track())
         params(window, DV_FRAMES)
         assert view.hdr_png()

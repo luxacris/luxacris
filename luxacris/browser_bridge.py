@@ -13,7 +13,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
 from . import local_pipes, local_shell, local_volume, preset_menu, subtitle_size, youtube_audio
 from .local_instance import allow_foreground
-from .player_ui import LATER_PAGES, PAGE_ACTIONS, key_bindings, menu_pages, menu_rows
+from .player_ui import LATER_PAGES, PAGE_ACTIONS, key_bindings, menu_pages, menu_rows, view_of
 
 # New capabilities are additive keys (an extension tests for them), never a new number: an
 # extension refuses a host whose protocol differs (background.js), so a bump would lock out every
@@ -874,6 +874,8 @@ class BrowserBridge(QObject):
                 self.window.preview_picture(message["value"], self)
             elif action == "display":
                 self.window.set_display_setup(**message["value"])
+            elif action == "view":
+                view_of(self.window).change_view(message["value"])
             elif action == "preset":
                 self.window.presets.command(message["value"]["change"])
                 if older:

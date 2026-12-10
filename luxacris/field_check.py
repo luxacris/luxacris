@@ -41,7 +41,7 @@ player's `deinterlace=auto`), but for film in 3:2 pulldown. Undetermined frames 
 pictures) count for neither. A file of which any sampled part is interlaced without the pulldown (a film
 with interlaced passages) is deinterlaced whole; a part between the samples is not seen.
 """
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import logging
 import os
 import re
@@ -456,14 +456,23 @@ def _drive_type(path):
         return 0
 
 
-def unchecked(source):
-    """Why `source` is not checked ('' when it is): only a plain local file mpv plays itself, on this
-    PC's own drives (a network share would be read twice over the network while it plays); not an edit list
-    (mpv's EDL file, parts of other files)."""
+def unchecked_address(source):
+    """Why `source` is not checked, as its address alone tells ('' where only the disk can: unchecked): not a
+    plain local file path (a stream, an edit list's or a lavf address), or a file on a share."""
     if not source or '://' in source or source.startswith(('edl:', 'av:', 'lavf:')):
         return 'not a file on this PC'
     # A share first: asking whether the file is there would already go over the network.
-    if str(source).startswith(('\\\\', '//')) or _drive_type(source) == DRIVE_REMOTE:
+    return 'a network drive' if str(source).startswith(('\\\\', '//')) else ''
+
+
+def unchecked(source):
+    """Why `source` is not checked ('' when it is): only a plain local file mpv plays itself, on this
+    PC's own drives (a network share would be read twice over the network while it plays); not an edit list
+    (mpv's EDL file, parts of other files). Its address first (unchecked_address), then the disk."""
+    reason = unchecked_address(source)
+    if reason:
+        return reason
+    if _drive_type(source) == DRIVE_REMOTE:
         return 'a network drive'
     try:
         if not os.path.isfile(source):
@@ -488,6 +497,24 @@ def file_key(path):
     except (OSError, ValueError):
         return None
     return (os.path.normcase(os.path.abspath(path)), stat.st_size, stat.st_mtime_ns)
+
+
+@dataclass
+class Video:
+    """A video as the window's open decides it (player_source.opened_video; an entry of a page's playlist:
+    page_playlist): the picture size and the shots of local_view's session are its own. ``key``, what two opens of one
+    video share: a file's (path, size, time) as its open read it (written since, it is another video), a YouTube
+    video's id, another address as it is. ``auto_cannot``: why Auto crop's check cannot look at it ('' where it can)."""
+    key: object
+    auto_cannot: str = field(default='', compare=False)
+
+
+def file_video(path, disc=False):
+    """A local file's or a disc's Video, read from the disk: on an open's own thread only (design 11.34). A disc, or a
+    file whose size cannot be read, by its path alone."""
+    path = os.fspath(path)
+    key = None if disc else file_key(path)
+    return Video(key or (os.path.normcase(os.path.abspath(path)), None, None), 'a disc' if disc else unchecked(path))
 
 
 class HelperCheck(QObject):

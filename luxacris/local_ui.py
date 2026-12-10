@@ -23,7 +23,6 @@ from . import design_tokens as T
 from . import icons
 from .player_ui import RingButton as _RingButton
 from .brand import lockup_label
-from .config import clock_text
 from . import home_tour
 from . import display_menu
 from .display_menu import DISPLAY_PAGES
@@ -37,8 +36,6 @@ from .local_features import ANCHORS
 from .local_library import Entry
 from .local_media import DISC_KINDS, episode_text, media_name
 from .local_queue import group_recent, key as queue_key, next_episode
-from .local_speed import SpeedControl
-from .step_slider import StepSlider
 from .player_ui import ON_STYLE, SettingsMenu, icon, row_named, subtitle_mode_rows, subtitle_mode_value
 
 
@@ -1107,20 +1104,6 @@ class LocalSettingsMenu(SettingsMenu):
         if speed and self.speed_control is not None:
             self.speed_control.slider.setFocus()
 
-    speed_control = None    # the Video page's Playback speed (local_speed.SpeedControl) while shown
-
-    def reset(self):
-        self.speed_control = None
-        super().reset()
-
-    def editing(self):
-        """Whether a value is being typed in the open page, or a slider's handle or a speed button is held (the
-        page is not rebuilt meanwhile)."""
-        control = self.speed_control
-        if control is not None and control.editing():
-            return True
-        return any(slider.track is not None and slider.track.isSliderDown() for slider in self.page_widgets(StepSlider))
-
     def refresh_values(self):
         """Re-render the open page when a value it shows has changed (a file
         loaded, mpv's target or the audio output changed). Compared first, so a
@@ -1237,12 +1220,8 @@ class LocalSettingsMenu(SettingsMenu):
         Colour profile, Seek-bar thumbnails, Screenshots (VIDEO_ORDER), then any
         other feature row anchored 'video'."""
         p = self.player
-        rows = []
-        chapters = p.chapter_menu()
-        if chapters:
-            current = next((i for i, c in enumerate(chapters) if c['selected']), None)
-            rows.append(('Chapters', f'{current + 1}/{len(chapters)}' if current is not None else str(len(chapters)),
-                         'bookmark-multiple-outline', 'chapters'))
+        chapters = self.chapters_row()
+        rows = [chapters] if chapters else []
         rows += (self.anchored_rows() if anchored is None else anchored).get('video', [])
         # The ranges and the colour profile belong to the picture, not to HDR;
         # the range pages are display_menu's, with Back to Video.
@@ -1297,16 +1276,9 @@ class LocalSettingsMenu(SettingsMenu):
         elif page in SUBTITLE_PAGES:
             self.fill_subtitles(page)
         elif page == 'video':
-            # Playback speed first: an inline control, not a row (design 11.24).
-            self.speed_control = SpeedControl(p.speed, self.k, icon('play-speed'))
-            self.add_to_page(self.speed_control)
-            self.speed_control.show()
+            self.speed_row()        # Playback speed first: an inline control, not a row (design 11.24)
             for name, value, glyph, target in self.video_rows():
                 self.row(name, value, glyph, lambda _=False, target=target: self.options(target), arrow=True)
-        elif page == 'chapters':
-            for chapter in p.chapter_menu():
-                self.row(chapter['title'], clock_text(chapter['start']), checked=chapter['selected'],
-                         callback=lambda _=False, c=chapter: (p.select_chapter(c['index']), self.hide()))
         elif page == 'icc':
             self.fill_icc(page)
         else:

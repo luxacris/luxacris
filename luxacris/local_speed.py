@@ -7,8 +7,8 @@ The slider has STEPS, each the same distance apart (INTERVALS, piecewise linear 
 speed): it snaps to them, and minus and plus walk them. A typed value is kept as typed
 (clamped to LOW-HIGH) and sits between two steps; from there plus and minus go to the
 next step up or down. The field, the slider and mpv's ``speed`` all follow the player's
-``speed`` box (app.py; the local player keeps SPEED_DECIMALS there, so 1.35 survives).
-The YouTube player keeps its spin box and its presets page."""
+``speed`` box (app.py, which keeps SPEED_DECIMALS there, so 1.35 survives). Both desktop players have it (the YouTube
+window on its Playback speed page); the browser's in-page menu has the slider's steps (page)."""
 import math
 import re
 
@@ -86,6 +86,18 @@ def parse(typed):
         return None
     value = float(typed)
     return clamp(round(value, DECIMALS)) if math.isfinite(value) else None
+
+
+def page(speed):
+    """Playback speed for the browser's in-page menu, which has no typed value: {title, parent, action, rows}, its
+    one row a step slider over STEPS (labelled at LABELS), a speed between them a step of its own (Custom), the speed
+    in effect picked. A pick is the browser's 'speed' action."""
+    steps = sorted({*STEPS, round(float(speed), DECIMALS)})
+    return {'title': TITLE, 'parent': 'main', 'action': 'speed',
+            'rows': [{'kind': 'slider', 'title': TITLE, 'value': f'{text(speed)}×', 'glyph': 'play-speed',
+                      'steps': [{'title': f'{text(step)}×', 'label': text(step) if step in LABELS else '',
+                                 'change': step, 'checked': abs(step - speed) < _EPSILON,
+                                 **({} if step in STEPS else {'tip': 'Custom'})} for step in steps]}]}
 
 
 class SpeedSlider(QSlider):

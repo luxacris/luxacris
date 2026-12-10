@@ -327,6 +327,7 @@ class EventsMixin:
                 if self.youtube_resume and data != self.position:
                     self.youtube_resume.observe(data)
                 self.position = float(data or 0)
+                self.follow_chapter()
                 self._stages_rendered(shown=True)   # a new frame shown: the 32-bit output stages' check counts it
                 if not self.seek.isSliderDown():
                     self.seek.setValue(int(self.position / self.duration * 10000) if self.duration else 0)
@@ -334,6 +335,7 @@ class EventsMixin:
                 if self.loading and data is None:
                     return
                 self.duration = float(data or 0)
+                self.show_chapter_marks()
                 self.seek.setEnabled(self.duration > 0 and not self.loading)
                 if not self.seek.isSliderDown():
                     self.seek.setValue(int(self.position / self.duration * 10000) if self.duration else 0)
@@ -377,6 +379,7 @@ class EventsMixin:
                                 resume.timer.stop()
                         self.set_storyboard(data.get('storyboard'))
                         self.chapters = data.get('chapters', [])
+                        self.show_chapter_marks()
                         self.set_qualities(*data.get('qualities') or (None,))
                         self.set_audio_tracks(data.get('audio') or [])
                         self.own_captions = frozenset(data.get('own_captions') or ())

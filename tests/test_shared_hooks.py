@@ -76,8 +76,13 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
                     key, modifiers = parse(text)
                     bound[(key, modifiers)] = action
                     assert callable(window.key_action(key, M(modifiers))), text
-        assert len(bound) == 48 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
+        assert len(bound) == 58 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
         assert bound[parse('Shift+Up')] == 'subtitles_higher' and bound[parse('Shift+S')] == 'second_subtitles'
+        # the local player's speed steps, screenshots, picture size and window sizes
+        assert [bound[parse(text)] for text in ('[', ']', 'Backspace', 'Ctrl+S', 'Ctrl+Shift+S', 'Alt+S', 'W', 'Alt+0',
+                                                'Alt+1', 'Alt+2')] == [
+            'speed_down', 'speed_up', 'speed_reset', 'screenshot', 'screenshot_plain', 'screenshot_pair',
+            'picture_size', 'size_50', 'size_100', 'size_200']
         # a page's playlist in the window (player_next): Up next, Next and Previous
         assert (bound[parse('N')], bound[parse('Shift+N')], bound[parse('Shift+P')]) == (
             'up_next_now', 'next_file', 'previous_file')
@@ -220,7 +225,8 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
         menu.open_page('speed')
         assert menu.isVisible() and menu.page == 'speed'
         names = [b.accessibleName() for b in menu.body.findChildren(QPushButton)]
-        assert names[0] == 'Playback speed' and 'Normal' in names
+        # the local player's inline control (local_speed): its back row, then minus and plus around the slider
+        assert names == ['Playback speed', 'Slower', 'Faster'] and menu.speed_control.model is window.speed
         menu.options('subtitles')
         names = [b.accessibleName() for b in menu.body.findChildren(QPushButton)]
         assert names[-5:] == ['Size and position 100 %', 'Text style White · outline', 'Subtitle delay 0 ms',
@@ -230,9 +236,10 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
         context = QMenu(window)
         window.context_actions(context)
         assert [a.text() for a in context.actions()] == [
-            'Open URL…\tCtrl+L', 'Open file…\tCtrl+O', '', 'Settings', 'Always on top\tShift+T', 'Playback info\tI',
-            'Advanced…',
-            'Playback log', 'Browser setup…', '', 'User guide', 'About…']
+            'Open URL…\tCtrl+L', 'Open file…\tCtrl+O', '', 'Settings', 'Window size', 'Always on top\tShift+T',
+            'Playback info\tI', 'Advanced…',
+            'Playback log', 'Browser setup…', '', 'Screenshot\tCtrl+S', 'Screenshot without subtitles\tCtrl+Shift+S',
+            'Screenshots original and processed\tAlt+S', 'Open screenshot folder', '', 'User guide', 'About…']
         context.deleteLater()
     finally:
         window.close()
@@ -726,8 +733,8 @@ def test_a_reopen_of_the_playing_video_says_why(tmp_path, monkeypatch):
 
 def test_one_key_table_for_both_players():
     """player_ui.KEY_TABLE owns every action's label, group and default keys:
-    the local player's actions are its rows (Second subtitles' and Size and position's bound by its view feature,
-    which owns those keys there), and the YouTube window's are a subset of them."""
+    the local player's actions are its rows (Screenshots', Picture size's, Second subtitles' and Size and position's
+    bound by its view feature, which owns those keys there), and the YouTube window's are a subset of them."""
     from luxacris import local_keys, subtitle_size
     from luxacris.local_view import ViewFeature
     from luxacris.player_ui import KEY_TABLE, YOUTUBE_ACTIONS
@@ -737,7 +744,8 @@ def test_one_key_table_for_both_players():
             return lambda *a, **k: None
     actions = local_keys.window_actions(Window())
     view = [a for a in ViewFeature.actions(Window()) if a.id in KEY_TABLE]
-    assert [a.id for a in view] == ['second_subtitles', *(f'subtitles_{step}' for step in subtitle_size.STEPS)]
+    assert [a.id for a in view] == ['screenshot', 'screenshot_plain', 'screenshot_pair', 'picture_size',
+                                    'second_subtitles', *(f'subtitles_{step}' for step in subtitle_size.STEPS)]
     assert [a.id for a in actions] == [key for key in KEY_TABLE if key not in {a.id for a in view}]
     assert all((a.label, a.group, tuple(a.keys)) == KEY_TABLE[a.id] for a in actions + view)
     assert set(YOUTUBE_ACTIONS) <= set(KEY_TABLE)

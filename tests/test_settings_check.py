@@ -358,7 +358,7 @@ def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypa
     imported = {'deband': False, 'motion': 'auto', 'motionRate': 60, 'display/peak': '600'}
     assert {k: settings.picture.value(k) for k in settings.picture.allKeys()} == {
         **imported, 'imported': True, 'joined/display/hdr_switch': True,
-        **{f'joined/{key}': True for key in audio_menu.SHARED}}
+        **{f'joined/{key}': True for key in (*audio_menu.SHARED, *settings_check.SCREENSHOT_KEYS)}}
     assert settings.value('deband', True, bool) is False
     assert settings.value('motionRate', 0, int) == 60
     assert settings.value('denoise', False, bool) is False and not settings.contains('denoise')
@@ -692,6 +692,7 @@ def test_the_two_window_stores_route_each_kind_of_choice(windows):
         enhancement_layer tone_curve tone_peak_detect tone_contrast scene_ahead dv_offsets dv_trims dv_levels
         sdr_mode sdr_white sdr_peak sdr_wide sub_white icc_mode icc_file room hdr_switch""".split())
     picture_keys.update('audio/' + k for k in 'night volume_max device delays'.split())     # the sound's too
+    picture_keys.update('screenshot/' + k for k in 'format hdr hdr_output folder'.split())    # and the screenshots'
     assert picture_keys == local.picture_keys
     picture_keys.update("pipeline/" + k for k in ("double_from", "shrink", "enlarge", "chroma", "double"))
     picture_keys.update("fine/balanced/" + k for k in ("strength", "grain"))
@@ -705,7 +706,7 @@ def test_the_two_window_stores_route_each_kind_of_choice(windows):
         audio/output_path audio/silence audio/wait_open audio/release_paused
         audio/replaygain languages/audio languages/subtitles subtitles/mode subtitles/scale
         subtitles/position subtitles/position_bars subtitles/text_colour subtitles/text_edge subtitles/text_outline
-        subtitles/text_ass screenshot/format screenshot/hdr screenshot/hdr_output screenshot/folder queue/items
+        subtitles/text_ass queue/items
         queue/repeat queue/shuffle library/seasons library/folder library/autoplay shell/removed addresses/headers
         addresses/header_sites addresses/recent_on addresses/recent ytdlp/user_config
         ytdlp/quality ytdlp/signin ytdlp/browser ytdlp/profile ytdlp/container ytdlp/sites ytdlp/extra""".split()

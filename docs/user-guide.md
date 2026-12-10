@@ -260,7 +260,7 @@ In the Local Player:
    (**Playback location → In the page**). Choose **Detached window** for a TV
    or a second monitor.
 3. YouTube's own controls and keys now drive the desktop player. Its gear menu holds
-   Audio, Subtitles/CC, Playback speed, Quality, HDR output, Post-processing and
+   Audio, Subtitles/CC, Playback speed, Quality, Picture size, Screenshots, HDR output, Post-processing and
    Playback location. Likes, comments and recommendations stay on the page, and other
    videos you open in that tab follow.
 4. Turn the switch off to return to the browser at the same position.
@@ -315,8 +315,9 @@ Right-click the video for Open file, Open folder, Open URL, Close file, Settings
 shortcuts, Add to playlist, Screenshot (with or without subtitles), Screenshots original
 and processed, Open screenshot folder, A-B loop, Go to live (on a live stream), User guide and About.
 
-The browser player's right-click menu has Open URL, Open file, Settings,
-Always on top, Playback info, Advanced, Playback log, Browser setup, User guide and About.
+The browser player's right-click menu has Open URL, Open file, Settings, Window size,
+Always on top, Playback info, Advanced, Playback log, Browser setup, Screenshot (with or without
+subtitles), Screenshots original and processed, Open screenshot folder, User guide and About.
 
 ### Screenshots
 
@@ -332,13 +333,21 @@ an SDR copy there. HDR video on an SDR display is saved tone-mapped as you see i
 an HDR PNG at the video's own size if you choose that (a Dolby Vision profile 5 video as you see it). The message after a shot names the file and says when it
 is HDR; a shot that fails says why.
 
+The browser player takes screenshots the same way, with the same keys, in its own window and with the
+Lux Acris switch on in YouTube's page (there of the picture in the page's player); a shot asked for while
+no video plays says so. The format, HDR and folder choices are one setting for both players: a choice made in
+one is the other's next shot. A shot is named after its video and the time in it: a YouTube video by its title,
+a video from a private window (or one the player cannot tell is not private) as `Private video`, a file by its
+name. The player saves each shot in the folder chosen and uploads none of them.
+
 ### The window
 
 **Always on top** (Shift+T) keeps the player above other
 windows, and is remembered. **Window size** makes the picture 50 % (Alt+0),
 100 % (Alt+1) or 200 % (Alt+2) of the video's own size, or as large as the
 screen allows; it leaves full screen first and never makes the window larger
-than the screen. While a video plays, the display does not dim or sleep; paused,
+than the screen. The browser player's own window and its detached window have it too; in the page, the
+page's player sets the size. While a video plays, the display does not dim or sleep; paused,
 Windows' own timer applies again. The title bars are dark.
 
 ### Save diagnostics
@@ -440,7 +449,12 @@ steps, Home and End to the slowest and the fastest. Escape while typing in the
 box puts the speed back; a second Escape closes the menu.
 
 The YouTube player's own window has Audio, Subtitles/CC, Playback speed, Quality (the stream's
-resolution), Video, HDR output and Post-processing in its gear menu. In the page, open
+resolution), Video, HDR output and Post-processing in its gear menu. Its Playback speed is the control
+above, with the same steps and keys; its Video menu has Chapters (YouTube's chapters, also marked on the
+seek bar), Picture size, Refresh rate and Screenshots. A picture size is the video's own, kept while it plays
+(another quality keeps it): each video starts at Fit, or at Auto crop where you chose it last in either player.
+Auto crop looks only at a file on this PC: for a YouTube video its row is greyed and says why, the video starts
+at Fit, and a Fit picked there leaves Auto crop the choice for your films. In the page, open
 Post-processing ▸ Motion for the refresh-rate controls. Playback location lets you move the
 picture into the detached window. Hover over the seek bar there to see the time. If that moment is in a chapter,
 its title appears too. When YouTube has a thumbnail for that moment, it appears above the time.
@@ -1123,7 +1137,11 @@ finishes, the page plays its last moment silently and out of view. YouTube sees
 the video end and decides what follows. Your YouTube volume and mute stay as you set them.
 YouTube's play/pause, seek bar, mute, volume and keys drive
 the player, and its gear menu holds Audio, Subtitles/CC, Playback speed,
-Quality, HDR output, Post-processing and Playback location. Once the desktop
+Quality, Picture size, Screenshots, HDR output, Post-processing and Playback location. Playback speed
+is the player's slider, with its steps from 0.25× to 4×; a speed between the steps is typed in the player's
+window, and shows here as a step of its own. YouTube's < and > still step its own speeds. Picture size has the
+player's sizes, Zoom and Aspect ratio, for the video playing. Screenshots takes the player's three shots (with
+subtitles, without, original and processed); their format and folder are set in the player's window. Once the desktop
 player opens the video, the play button, a click on the picture with the menu
 closed, Space or K can play or pause it before the time appears. With the gear
 open, the arrows and Escape navigate the menu, Space and Enter activate a focused
@@ -1456,7 +1474,7 @@ Space, Esc and Tab for itself.
 | Shift+Up / Shift+Down | Subtitles higher / lower |
 | **Picture** | |
 | B | Compare with the original |
-| W | Next picture size (Fit, Fill, Crop 2.39:1, Crop 1.85:1, Auto crop: the black bars the file itself has, looked for once per file; it stays for the next videos until Fit) |
+| W | Next picture size (Fit, Fill, Crop 2.39:1, Crop 1.85:1, Auto crop: the black bars the file itself has, looked for once per file, only in a file on this PC: on a stream, a disc or a network drive W passes it and its row is greyed; once chosen, the next files start at it until Fit is chosen on one) |
 | Ctrl+S | Screenshot |
 | Ctrl+Shift+S | Screenshot without subtitles |
 | Alt+S | Screenshots original and processed |
@@ -1506,6 +1524,8 @@ messages on the picture. These keys cannot be changed here.
 | 0 … 9 | Jump to 0 %, 10 % … 90 % |
 | PgUp / PgDown | Previous / next chapter (the video's YouTube chapters) |
 | , / . | Previous / next frame |
+| [ / ] | Slower / faster (the speed control's steps, 0.25×-4×) |
+| Backspace | Normal speed |
 | N | Play Up next now (during the countdown) |
 | Shift+P / Shift+N | Previous / next video: of a playlist opened in this window, else the connected YouTube page's |
 | **Audio** | |
@@ -1522,21 +1542,29 @@ messages on the picture. These keys cannot be changed here.
 | Shift+Up / Shift+Down | Subtitles higher / lower |
 | **Picture** | |
 | B | Compare with the original |
+| Ctrl+S | Screenshot |
+| Ctrl+Shift+S | Screenshot without subtitles |
+| Alt+S | Screenshots original and processed |
+| W | Next picture size |
 | **Window** | |
 | F, F11 | Full screen |
 | T | Theater (maximise / restore) |
 | I | Playback info |
 | Shift+T | Always on top |
+| Alt+0 / Alt+1 / Alt+2 | Window size 50 % / 100 % / 200 % |
 | Esc | Cancel Up next, then leave full screen |
 | Ctrl+L | Open a URL |
 | Ctrl+O | Open a local file |
 
 ### In the browser, with the Lux Acris switch on
 
-The browser player's keys above, except Always on top, which is the window's own, Ctrl+= and Ctrl+-,
-which zoom the page, and where YouTube's own keys stay in charge.
-PgUp / PgDown, the frame steps (, and .), Home, M, A, S, Shift+S, Z, X, B, = (or +), - and
-Shift+Up / Shift+Down show the same messages on the picture as in the player's window. The other keys show their
+The browser player's keys above, except Always on top and the window sizes, which are the window's own,
+Ctrl+= and Ctrl+-, which zoom the page, and where YouTube's own keys stay in charge.
+PgUp / PgDown, the frame steps (, and .), [ / ], Backspace, Home, M, A, S, Shift+S, Z, X, B, W, = (or +), -,
+Shift+Up / Shift+Down and the screenshot keys show the same messages on the picture as in the player's window.
+While the switch is on, Ctrl+S and Ctrl+Shift+S take a screenshot in the page instead of the browser's own use
+of them; Edge keeps Ctrl+Shift+S for its own web capture, so there the shot without subtitles is in the gear's
+Screenshots. The keys typed with AltGr ([ and ] on German and other layouts) work as typed. The other keys show their
 change in the controls under the video, without a message on the picture:
 
 | Key | Action |
@@ -1549,7 +1577,9 @@ change in the controls under the video, without a message on the picture:
 | Home / End | Start over / end (with the focus in the player) |
 | PgUp / PgDown | Previous / next chapter |
 | , / . | Previous / next frame |
-| < / > | Slower / faster |
+| < / > | Slower / faster (YouTube's own speeds) |
+| [ / ] | Slower / faster (the player's steps, 0.25×-4×) |
+| Backspace | Normal speed |
 | Up / Down | Volume (YouTube's own keys; the desktop player follows the YouTube volume) |
 | M | Mute |
 | A | Next audio track |
@@ -1560,6 +1590,9 @@ change in the controls under the video, without a message on the picture:
 | = (or +) / - | Subtitles larger / smaller |
 | Shift+Up / Shift+Down | Subtitles higher / lower |
 | B | Compare with the original |
+| W | Next picture size |
+| Ctrl+S / Ctrl+Shift+S | Screenshot / without subtitles |
+| Alt+S | Screenshots original and processed |
 | I | Playback info |
 | F, Esc | Full screen, leave full screen (YouTube's own full screen while the video sits in the page) |
 | T | YouTube's theater mode |

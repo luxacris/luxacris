@@ -18,17 +18,19 @@ from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout,
 from . import design_tokens as T
 from . import icons
 from . import display_menu
+from . import local_speed
 from . import preset_menu
 from . import rescale_pipeline
 from . import subtitle_size
 from . import subtitle_text
 from . import youtube_audio
 from .config import (DEBAND_STRENGTHS, DENOISERS, DITHERS, GPU_FIT, LEVELS, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES,
-                     SHARPENERS, level_text)
+                     SHARPENERS, clock_text, level_text)
 from .audio_menu import delay_text
 from .local_media import SUBTITLE_MODES
 from .picture_status import switch_value
 from .step_slider import StepSlider
+from .view_math import PAGE_SHOTS, SHOT_PAGES, SIZE_PAGES
 from .display_menu import DISPLAY_PAGES, DISPLAY_PARENTS, DISPLAY_TITLES, display_rows
 from .page_playlist import page_playlist_of
 from .subtitles import language, language_name
@@ -969,6 +971,13 @@ DENOISE_TEMPORAL_TIP = ('Temporal makes the picture steadier and a little cleane
                         'Vision full enhancement layer, nor on a GPU with too little video memory for it.')
 
 
+def view_of(p):
+    """The window's Picture size and Screenshots (local_view.feature_of), None without them. local_view imports
+    this module: it is imported here when first asked."""
+    from .local_view import feature_of
+    return feature_of(p)
+
+
 def kept_line(choice):
     """The status line of a switch's page while the switch is off (Noise reduction, Artifact
     removal, Debanding, Motion, Sharpening): nothing runs, and the choice ticked on the page is kept for
@@ -1022,6 +1031,11 @@ KEY_TABLE = {
     'subtitles_higher': ('Subtitles higher', 'Subtitles', ('Shift+Up',)),
     'subtitles_lower': ('Subtitles lower', 'Subtitles', ('Shift+Down',)),
     'compare': ('Compare with the original', 'Picture', ('B',)),
+    # Screenshots and Picture size (local_view: the local player's view feature binds them, and the YouTube window's)
+    'screenshot': ('Screenshot', 'Picture', ('Ctrl+S',)),
+    'screenshot_plain': ('Screenshot without subtitles', 'Picture', ('Ctrl+Shift+S',)),
+    'screenshot_pair': ('Screenshots original and processed', 'Picture', ('Alt+S',)),
+    'picture_size': ('Next picture size', 'Picture', ('W',)),
     'open_file': ('Open file…', 'Files', ('Ctrl+O',)),
     'open_folder': ('Open folder…', 'Files', ('Ctrl+F',)),   # VLC's; mpv has none
     # Ctrl+L as in a browser's address bar and the YouTube window's Open URL… (design 11.15).
@@ -1056,16 +1070,19 @@ KEY_TABLE = {
 # Next and Previous through a page's playlist (player_next); Ctrl+O / Ctrl+L open a file / a URL there, and F11 and
 # Esc stay its QShortcuts.
 YOUTUBE_ACTIONS = ('pause', 'back_5', 'forward_5', 'back_10', 'forward_10', 'back_60', 'forward_60', 'start_over',
-                   'previous_chapter', 'next_chapter', 'previous_frame', 'next_frame', 'up_next_now', 'seek_percent',
-                   'volume_up', 'volume_down', 'mute', 'next_audio', 'audio_later', 'audio_earlier', 'captions',
-                   'next_subtitles', 'second_subtitles', 'subtitles_earlier', 'subtitles_later', 'subtitles_larger',
-                   'subtitles_smaller', 'subtitles_higher', 'subtitles_lower', 'compare', 'previous_file', 'next_file',
-                   'fullscreen', 'theater', 'info', 'on_top', 'escape')
+                   'previous_chapter', 'next_chapter', 'previous_frame', 'next_frame', 'up_next_now', 'speed_down',
+                   'speed_up', 'speed_reset', 'seek_percent', 'volume_up', 'volume_down', 'mute', 'next_audio',
+                   'audio_later', 'audio_earlier', 'captions', 'next_subtitles', 'second_subtitles', 'subtitles_earlier',
+                   'subtitles_later', 'subtitles_larger', 'subtitles_smaller', 'subtitles_higher', 'subtitles_lower',
+                   'compare', 'screenshot', 'screenshot_plain', 'screenshot_pair', 'picture_size', 'previous_file',
+                   'next_file', 'fullscreen', 'theater', 'info', 'on_top', 'size_50', 'size_100', 'size_200', 'size_fit',
+                   'escape')
 # ... and the page's (the status 'keys'): all but the window's own, Always on top, what plays next in the window
-# (a page's playlist there; in the page YouTube's own keys go to the page) and the audio delay's Ctrl+= and Ctrl+-
-# (the browser's zoom in the page). In the page the picture keeps the browser's place among the windows
-# (attached_overlay).
-WINDOW_ACTIONS = ('on_top', 'up_next_now', 'previous_file', 'next_file', 'escape', 'audio_later', 'audio_earlier')
+# (a page's playlist there; in the page YouTube's own keys go to the page), the audio delay's Ctrl+= and Ctrl+-
+# (the browser's zoom in the page) and the window sizes (in the page its player's box sets the size). In the page the
+# picture keeps the browser's place among the windows (attached_overlay).
+WINDOW_ACTIONS = ('on_top', 'up_next_now', 'previous_file', 'next_file', 'escape', 'audio_later', 'audio_earlier',
+                  'size_50', 'size_100', 'size_200', 'size_fit')
 PAGE_ACTIONS = tuple(action for action in YOUTUBE_ACTIONS if action not in WINDOW_ACTIONS)
 
 
@@ -1481,9 +1498,10 @@ def picture_page(p, page, state):
 
 # The pages the browser's in-page menu gets from the player, each when it shows it (menu_page): the
 # Post-processing pages, the Subtitles page's (Second subtitles, Size and position, Text style, Subtitle delay,
-# Subtitle mode), the HDR output pages, the presets pages and the Audio pages.
+# Subtitle mode), the HDR output pages, the presets pages, the Audio pages, Playback speed, Picture size and
+# Screenshots.
 MENU_PAGES = (*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_second', subtitle_size.PAGE, subtitle_text.PAGE, 'sub_delay',
-              'sub_mode', *DISPLAY_PAGES, *preset_menu.PAGES, *youtube_audio.PAGES)
+              'sub_mode', *DISPLAY_PAGES, *preset_menu.PAGES, *youtube_audio.PAGES, 'speed', *SIZE_PAGES, PAGE_SHOTS)
 # Pages no extension that takes the whole menu at once ('menu', BrowserBridge._older_menu) has a row for: left out
 # of it (the Second subtitles page of a video in many languages alone would not fit its message).
 LATER_PAGES = ('sub_second', subtitle_text.PAGE, 'sub_mode')
@@ -1493,8 +1511,9 @@ def menu_page(p, page, state=None):
     """Page `page` of MENU_PAGES as the browser's in-page menu renders it: picture_page (`state`:
     p.picture_state(), given where several pages are made), Size and position (subtitle_size.page), Subtitle
     delay and the other pages of the Subtitles page (subtitle_page), whose 'value' is each one's row there, an HDR
-    output page (display_menu.display_page),
-    a presets page (preset_menu.page_model) or an Audio page (youtube_audio.page). A page id is the gear menu's;
+    output page (display_menu.display_page), a presets page (preset_menu.page_model), an Audio page
+    (youtube_audio.page), Playback speed (local_speed.page) or Picture size and Aspect ratio
+    (local_view.PictureSize.view_page). A page id is the gear menu's;
     'subtitles' is the extension's own Subtitles/CC page. A row's fields that hold nothing (an empty
     tip or value, no page, not checked, not staying) are left out: the extension reads a missing one
     as that."""
@@ -1511,6 +1530,12 @@ def menu_page(p, page, state=None):
         model = display_menu.display_page(p, page)
     elif page in youtube_audio.PAGES:
         model = youtube_audio.page(p, page)
+    elif page == 'speed':
+        model = local_speed.page(p.speed.value())
+    elif page in SIZE_PAGES:
+        model = view_of(p).view_page(page)
+    elif page == PAGE_SHOTS:
+        model = view_of(p).shots_page()
     else:
         model = picture_page(p, page, p.picture_state() if state is None else state)
         if page == 'motion' and p.browser_refresh is not None and p._match_feature() is None:
@@ -1529,12 +1554,16 @@ def menu_pages(p, pages=MENU_PAGES):
 
 def menu_rows(p):
     """The rows that open a page of MENU_PAGES from the in-page menu's own pages, which the status
-    carries (key 'menuRows'): Audio and HDR output on the main page, and on the Subtitles page Second subtitles
-    (while a video is open), Size and position, Text style, Subtitle delay and Subtitle mode, {page: {title, value}};
-    with them the Subtitles page's slider Brightness in HDR ('sub_hdr', a row of kind 'slider' whose steps' changes
-    go with the 'display' action)."""
+    carries (key 'menuRows'): Audio, Picture size and Screenshots while a video plays and HDR output on the main
+    page, and on the Subtitles page Second subtitles (while a video is open), Size and position, Text style, Subtitle
+    delay and Subtitle mode, {page: {title, value}}; with them the Subtitles page's slider Brightness in HDR
+    ('sub_hdr', a row of kind 'slider' whose steps' changes go with the 'display' action)."""
+    view = view_of(p)
+    size = view.size_row()
+    shots = [(SHOT_PAGES['screenshots'], view.screenshot_value(), None, PAGE_SHOTS)] if size else []
     rows = {page: {'title': title, 'value': value}
-            for title, value, _glyph, page in (youtube_audio.main_row(p), display_menu.main_row(p))}
+            for title, value, _glyph, page in (youtube_audio.main_row(p), *([size] if size else []), *shots,
+                                                display_menu.main_row(p))}
     if p.loaded:
         rows['sub_second'] = {'title': PAGE_TITLES['sub_second'], 'value': second_subtitles_value(p)}
     return {**rows, subtitle_size.PAGE: {'title': subtitle_size.TITLE, 'value': subtitle_size.value(p.subtitle_style)},
@@ -1736,10 +1765,13 @@ class SettingsMenu(QWidget):
         super().__init__(player, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.player = player
         if player.browser_refresh is not None:
-            # the YouTube window's own pages: Video, and Playlist while a page's playlist plays (fill_queue)
-            self.TITLES = {**self.TITLES, 'video': 'Video', 'queue': 'Playlist', 'repeat': 'Repeat',
-                           **player.browser_refresh.PAGES}
-            self.PARENTS = {**self.PARENTS, 'repeat': 'queue', **player.browser_refresh.PARENTS}
+            # the YouTube window's own pages: Video with Chapters, Picture size and Screenshots (local_view), and
+            # Playlist while a page's playlist plays (fill_queue)
+            from .local_view import WindowViewFeature as view
+            self.TITLES = {**self.TITLES, 'video': 'Video', 'chapters': 'Chapters', 'queue': 'Playlist',
+                           'repeat': 'Repeat', **player.browser_refresh.PAGES, **view.PAGES}
+            self.PARENTS = {**self.PARENTS, 'chapters': 'video', 'repeat': 'queue', **player.browser_refresh.PARENTS,
+                            **view.PARENTS}
         # A click on the gear while the menu is open closes the popup; replaying
         # that press would reach the gear and open the menu again. This does not
         # cover the gear itself: it is in another window (Controls), and Qt
@@ -1810,7 +1842,18 @@ class SettingsMenu(QWidget):
         for control in self.page_widgets(StepSlider):
             control.cancel()
 
+    speed_control = None    # Playback speed's inline control (local_speed.SpeedControl) while its page shows
+
+    def editing(self):
+        """Whether a value is being typed in the open page, or a slider's handle or a speed button is held (the
+        page is not drawn again meanwhile)."""
+        control = self.speed_control
+        if control is not None and control.editing():
+            return True
+        return any(slider.track is not None and slider.track.isSliderDown() for slider in self.page_widgets(StepSlider))
+
     def reset(self):
+        self.speed_control = None
         self.end_drags()
         self.status_note = None     # the open page's live status line (fill_display)
         self._picture_shown = self.picture_view(self.page)
@@ -2228,8 +2271,16 @@ class SettingsMenu(QWidget):
         elif page == 'sub_mode':
             self.fill_rows(page, subtitle_mode_rows(p), p.set_subtitle_mode)
         elif page == 'video':
-            for _, row in p.browser_refresh.main_rows():
-                self.main_row(*row)
+            # the local player's Video rows this window has, in their order (local_ui.VIDEO_ORDER)
+            view = view_of(p)
+            for row in (self.chapters_row(), view.size_row(), *(row for _, row in p.browser_refresh.main_rows()),
+                        view.shots_row()):
+                if row is not None:
+                    self.main_row(*row)
+        elif page == 'chapters':
+            self.fill_chapters()
+        elif page in (*SIZE_PAGES, *SHOT_PAGES):
+            view_of(p).fill(self, page)
         elif page == 'refresh':
             p.browser_refresh.fill(self, page)
         elif page == 'quality':
@@ -2240,11 +2291,7 @@ class SettingsMenu(QWidget):
                 self.row(p.quality.itemText(i), f'{playing}p' if auto and playing else '', checked=i == p.quality.currentIndex(),
                          callback=lambda _=False, i=i: select(lambda: p.quality.setCurrentIndex(i)))
         elif page == 'speed':
-            presets = (0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4)
-            for speed in sorted({*presets, p.speed.value()}):
-                self.row('Normal' if speed == 1 else f'{speed:g}', '' if speed in presets else 'Custom',
-                         checked=p.speed.value() == speed,
-                         callback=lambda _=False, speed=speed: select(lambda: p.speed.setValue(speed)))
+            self.speed_row()
         elif page in PICTURE_PAGES:
             self.fill_picture(page)
         elif preset_menu.is_page(page):
@@ -2261,6 +2308,30 @@ class SettingsMenu(QWidget):
         if page == 'subtitles':
             self.row('Load subtitles…', glyph='folder-open-outline', callback=lambda: (self.hide(), p.open_subtitle()),
                      opens='dialog')
+
+    def speed_row(self):
+        """Playback speed's inline control (both players: the local player's Video block, the YouTube window's
+        Playback speed page), on the player's speed box."""
+        self.speed_control = local_speed.SpeedControl(self.player.speed, self.k, icon('play-speed'))
+        self.add_to_page(self.speed_control)
+        self.speed_control.show()
+
+    def chapters_row(self):
+        """Video ▸ Chapters as (name, value, glyph, page) while the video has chapters (both players): the chapter
+        playing and how many there are ('3/12'), else how many; None without chapters."""
+        chapters = self.player.chapter_menu()
+        if not chapters:
+            return None
+        current = next((i for i, c in enumerate(chapters) if c['selected']), None)
+        return ('Chapters', f'{current + 1}/{len(chapters)}' if current is not None else str(len(chapters)),
+                'bookmark-multiple-outline', 'chapters')
+
+    def fill_chapters(self):
+        """The video's chapters with their start, the one playing ticked; a pick plays it and closes the menu."""
+        p = self.player
+        for chapter in p.chapter_menu():
+            self.row(chapter['title'], clock_text(chapter['start']), checked=chapter['selected'],
+                     callback=lambda _=False, c=chapter: (p.select_chapter(c['index']), self.hide()))
 
     def fill_queue(self):
         """The Playlist page: a page's playlist (page_playlist) and the choices of what plays next (player_next),
@@ -2489,8 +2560,13 @@ class SettingsMenu(QWidget):
         """What `page` shows of what runs (None for a page that shows none of it)."""
         refresh = self.player.browser_refresh
         if refresh is not None:
+            view = view_of(self.player)
             if page == 'video':
-                return refresh.row_value(), refresh.sync
+                return refresh.row_value(), refresh.sync, self.chapters_row(), view.size_row(), view.shots_row()
+            if page == 'chapters':
+                return repr(self.player.chapter_menu())
+            if page in SIZE_PAGES:
+                return repr(view.view_rows(page))
             if page == 'refresh':
                 return refresh.status_line(), refresh.sync_value(), refresh.policy, refresh.every_frame, refresh.hold
         if page == 'main' and not hasattr(self, 'live_values'):
@@ -2529,9 +2605,9 @@ class SettingsMenu(QWidget):
         self._picture_pending = False
         if not self.isVisible() or self._picture_shown is None or self.picture_view(self.page) == self._picture_shown:
             return
-        if any(control.track is not None and control.track.isSliderDown() for control in self.page_widgets(StepSlider)):
+        if self.editing():
             self._picture_pending = True                          # one wait, however many updates come
-            QTimer.singleShot(200, self, self._refresh_picture)   # after the handle is let go
+            QTimer.singleShot(200, self, self._refresh_picture)   # after the handle is let go, the value typed
             return
         focus = self.focusWidget()
         title = focus.property('title') if focus in self.focus_stops() else None
@@ -3232,11 +3308,13 @@ def install(player):
 
 
 def default_context_actions(p, menu):
-    """The YouTube player's video context menu."""
+    """The YouTube player's video context menu: the local player's Window size and Screenshot entries among its
+    own."""
     menu.addAction('Open URL…\tCtrl+L', p.show_source)
     menu.addAction('Open file…\tCtrl+O', p.open_file)
     menu.addSeparator()
     menu.addAction('Settings', p.settings_menu.toggle)
+    p.add_window_sizes(menu)
     p.add_on_top(menu)
     info = menu.addAction('Playback info\tI', p.toggle_info)
     info.setCheckable(True)
@@ -3253,6 +3331,7 @@ def default_context_actions(p, menu):
         p.extension_setup.raise_()
         p.extension_setup.activateWindow()
     menu.addAction('Browser setup…', setup)
+    view_of(p).add_shot_actions(menu)
     menu.addSeparator()
     from . import about
     menu.addAction('User guide', lambda: about.show_guide(p))

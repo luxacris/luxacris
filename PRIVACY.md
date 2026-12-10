@@ -178,7 +178,7 @@ settings from the extension: it cannot open your files or run other commands.
 | The GPU measurements | `%LOCALAPPDATA%\LuxAcris\gpu-fit.json` |
 | The yt-dlp and Deno the player downloaded, and the last check for a new version (when, and the latest version) | `%LOCALAPPDATA%\LuxAcris\Updates` |
 | Shader caches, copies of your own shaders that mpv loads, and the sign-in cookie file while it is in use | `%TEMP%\LuxAcris` |
-| Screenshots you take in the local player | `Pictures\Lux Acris`, or the folder you choose; each is named after its video (the file's name, a web video's title) and the time in it |
+| Screenshots you take in either desktop player (in the browser player's window or with the switch on in YouTube's page) | `Pictures\Lux Acris`, or the folder you choose (one folder for both players); each is named after its video (the file's name, a web video's title; a YouTube video from a private window, or one the player cannot tell is not private, is named `Private video`) and the time in it. The player saves them in that folder and uploads none of them |
 | The test pack, when you run it | `Documents\Player test pack <date> <time>.zip` (below) |
 
 The browser player uses these positions to continue a video in the page or in its own window. It forgets
