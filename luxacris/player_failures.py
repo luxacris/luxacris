@@ -11,6 +11,9 @@ from PySide6.QtCore import QTimer
 from .plugin_shaders import SHADER_NAMES
 from .config import SHADER_FAILURE
 
+# mpv's refusal of a filter of ours, as the backend names it: "mpv: <error> (('af', 'pre', '@luxacris-night'))"
+REFUSED_FILTER = re.compile(r"mpv: .* \(\('[av]f', '[\w-]+', '(@luxacris-[\w-]+)'\)\)$")
+
 # A pass of a shader with a matrix-core variant, and whether it is that variant's: its pass
 # names end in ' mma' (luxacris.rca.shader.MMA_TAG, luxacris.doubler.shader.MMA_TAG).
 VARIANT_PASS = {"rca": re.compile(r"\bRCA [YC] \w+( mma)?(?!\w)"), "double": re.compile(r"\bDBL \w+( mma)?(?!\w)")}
@@ -80,6 +83,12 @@ class FailuresMixin:
         self._parse_log = None
 
     def _error(self, message):
+        # A filter of ours mpv refused (its label named: backend._dispatch): the feature that owns it says why in the
+        # player's words, its row and a message; mpv's own words go to the Playback log.
+        refused = REFUSED_FILTER.match(message)
+        if refused and any(feature.filter_refused(refused.group(1)) for feature in self.features):
+            self._diagnostic(self.journal.text(message))
+            return
         # Failed on-demand queries (query(): a frame number a live stream cannot give, the
         # Local Player's video-target-params before the first frame) are expected; they
         # belong in the log, not the error banner; so do Playback info's own requests (its frame

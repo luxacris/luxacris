@@ -378,7 +378,7 @@ def test_window_settings_stay_out_of_reserved_namespaces(tmp_path, monkeypatch, 
     window, fake = make_window(tmp_path, monkeypatch)
     try:
         load(window, fake, files['Ep 1.mkv'], chapters=CHAPTERS)
-        window.set_audio_setup(passthrough=('ac3',), channels='stereo')
+        window.set_audio_setup(device='wasapi/{tv}', passthrough=('ac3',), channels='stereo')
         window.set_audio_delay(0.05)
         window.set_display_setup(mode='sdr', peak=600)
         window.set_subtitle_mode('always')

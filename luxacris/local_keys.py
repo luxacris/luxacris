@@ -78,8 +78,9 @@ def window_actions(w):
         A('volume_down', lambda: w.change_volume(-5)),
         A('mute', 'toggle_mute'),
         A('next_audio', 'cycle_audio'),
-        A('audio_later', lambda: w.nudge_audio_delay(10)),
-        A('audio_earlier', lambda: w.nudge_audio_delay(-10)),
+        # On the home page too: the delay of the device the next file opens on (its delay page names them)
+        A('audio_later', lambda: w.nudge_audio_delay(10), home=True),
+        A('audio_earlier', lambda: w.nudge_audio_delay(-10), home=True),
         A('captions', 'toggle_captions'),
         A('next_subtitles', 'cycle_subtitles'),
         A('subtitles_earlier', lambda: w.nudge_subtitle_delay(-0.1)),

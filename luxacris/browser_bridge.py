@@ -11,7 +11,7 @@ from PySide6.QtCore import QEventLoop, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
-from . import local_pipes, local_shell, preset_menu, subtitle_size, youtube_audio
+from . import local_pipes, local_shell, local_volume, preset_menu, subtitle_size, youtube_audio
 from .local_instance import allow_foreground
 from .player_ui import PAGE_ACTIONS, key_bindings, menu_pages, menu_rows
 
@@ -724,6 +724,7 @@ class BrowserBridge(QObject):
             if message['mode'] == 'attached':
                 self.overlay.attach()
                 self.overlay.reset()
+                local_volume.feature_of(self.window).into_page()     # a video that follows keeps the player's sound
             else:
                 self.overlay.detach()
                 if 'follow' not in message and self.window.isMinimized():
@@ -804,6 +805,11 @@ class BrowserBridge(QObject):
             # Show log on the page's error note: the playback it was about has ended.
             self.window.show_log()
             return {'ok': True}
+        elif action in ('devices', 'device'):
+            # The extension's own menu, which YouTube's page cannot read: the Output device page, by name.
+            if action == 'device' and not youtube_audio.change(self.window, {'device': message['value']}):
+                raise ValueError("That setting is no longer available.")
+            return {'ok': True, 'rows': youtube_audio.rows(self.window, 'device', fresh=True)}
         elif action in ('overlay', 'mode'):
             self._handed_over(message)
             if action == 'overlay':
@@ -812,6 +818,7 @@ class BrowserBridge(QObject):
                 return {**self.overlay_state(), 'readAgain': self.overlay.read_again}
             elif message['value'] == 'attached':
                 self.overlay.attach()
+                local_volume.feature_of(self.window).into_page()
             else:
                 self.overlay.detach()
         elif action == "signin":
@@ -872,8 +879,8 @@ class BrowserBridge(QObject):
                 if index < 0:
                     raise ValueError("That setting is no longer available.")
                 combo.setCurrentIndex(index)
-            elif action == "audio":
-                if not self.window.select_audio_track(message["value"]):
+            elif action == "audio":         # a track, or a sound choice (youtube_audio.change)
+                if not youtube_audio.change(self.window, message["value"]):
                     raise ValueError("That setting is no longer available.")
             elif action == "volume":
                 self.window.volume.setValue(round(message["value"]))
@@ -893,8 +900,8 @@ class BrowserBridge(QObject):
         return reply
 
     def _sound(self, message):
-        """The page's volume and mute, when the handoff carries them. An mpv still starting gets
-        both when it is ready (the slider's volume, the mute button's state)."""
+        """The page's volume and mute, when the handoff carries them. An mpv still
+        starting gets both when it is ready (the slider's volume, the mute button's state)."""
         w = self.window
         if "volume" in message:
             w.volume.setValue(round(message["volume"]))

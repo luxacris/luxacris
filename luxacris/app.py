@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, Q
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QSplitter, QPlainTextEdit, QVBoxLayout, QWidget)
 
-from . import app_ids, config, local_hdr, local_refresh, subtitle_size
+from . import app_ids, config, local_hdr, local_refresh, local_volume, subtitle_size, youtube_audio
 from .page_playlist import PagePlaylistFeature, page_playlist_of
 from .playback_log import PlaybackLog
 from . import (matrix_check, matrix_cores, picture_status, player_log, preset_player,
@@ -122,6 +122,7 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
     # below; the base values are the YouTube player's.
     browser_preview = None
     browser_refresh = None
+    sound = None                      # the YouTube window's Night mode, Output device and Audio delay (_build_extra)
     features = ()
     _clock_keep_bitstream = False     # only the local audio output can retain a bitstream clock
     SETTINGS_SCOPE = app_ids.BROWSER_SCOPE
@@ -259,9 +260,11 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
         picture_status.fit wraps the I overlay for (mpv's default is 30); then the HDR
         output (DisplayIntegration.arguments, design section 8)."""
         arguments = [f"--osd-font-size={picture_status.OSD_FONT_SIZE}", *self.display.arguments()]
-        if self.browser_refresh:
+        if self.browser_refresh:        # the YouTube window's features (the local window adds its own)
             from .local_ytdlp import SCRIPT     # the yt-dlp options of a page's entries (player_source)
-            arguments += [*self.browser_refresh.arguments(), f"--script={SCRIPT}"]
+            for feature in self.features:
+                arguments += feature.arguments()
+            arguments.append(f"--script={SCRIPT}")
         return arguments
 
     def observed_properties(self):
@@ -559,10 +562,13 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
             widget.setToolTip(tip if runs else MPV_DEBAND_OFF)
 
     def _build_extra(self, controls):
-        """The YouTube window's features: the refresh controls and the Windows HDR switch (local_hdr). The local
-        window builds its feature list here."""
+        """The YouTube window's features: the refresh controls, the Windows HDR switch (local_hdr), Maximum volume
+        (local_volume) and the other sound choices (youtube_audio.SoundFeature). The local window builds its feature
+        list here."""
         self.browser_refresh = local_refresh.BrowserRefreshRate(self)
-        self.features = (self.browser_refresh, local_hdr.HdrSwitchFeature(self), PagePlaylistFeature(self))
+        self.sound = youtube_audio.SoundFeature(self)
+        self.features = (self.browser_refresh, local_hdr.HdrSwitchFeature(self), PagePlaylistFeature(self),
+                         local_volume.VolumeFeature(self), self.sound)
         for feature in self.features:
             feature.restore(self.settings)
         QApplication.instance().aboutToQuit.connect(self._close_browser_features)

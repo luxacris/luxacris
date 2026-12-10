@@ -159,6 +159,12 @@ globalThis.LuxAcris = {
   playerVolume(volume) {
     return Math.round(100 * Math.cbrt(Math.min(1, Math.max(0, Number(volume) || 0))));
   },
+  // The whole level of YouTube's slider (1-100, the levels it holds) at or above the desktop player's volume (0-100,
+  // at most 100 in the page): playerVolume's inverse, never 0, which YouTube's slider shows as silence.
+  pageLevel(volume) {
+    const player = Math.round(Math.min(100, Math.max(0, Number(volume) || 0)));
+    return Math.max(1, Math.ceil(player ** 3 / 10000));
+  },
   // The page's own reload at an address (content.js: a page video that did not come back).
   reload(url) {
     location.replace(url);

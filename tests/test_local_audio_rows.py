@@ -9,8 +9,9 @@ from dataclasses import replace
 import pytest
 from PySide6.QtWidgets import QLabel, QPushButton
 
+from luxacris.audio_menu import chosen_delays
 from luxacris.local_audio import night_filter
-from luxacris.local_volume import VolumeFeature
+from luxacris.local_replaygain import ReplayGainFeature
 from test_local_display_options import (bitstream_on_receiver, delay_sections, expired_audio_switch, feature,  # noqa: F401
                                         prop, window)
 from test_local_player import load, make_window, media, qapp  # noqa: F401
@@ -80,7 +81,7 @@ def receiver_notes(window):
 
 
 def rows(window):
-    extras, volume = window.audio_extras, feature(window, VolumeFeature)
+    extras, volume = window.audio_extras, feature(window, ReplayGainFeature)
     return {'status': window.audio_status(), 'night': extras.night_value(), 'gain': volume.replaygain_value(),
             'layout': window.settings_menu.channels_value(), 'encode': window.encode_status(),
             'volume': (window.volume.isEnabled(), window.volume.toolTip()), 'delay': delay_sections(window),
@@ -111,13 +112,14 @@ def playing(window, kind):
     window.fake.reply(window, 'audio-params', DECODED[kind])
     window.fake.reply(window, 'audio-out-params', AC3_OUT if kind == 'passthrough' else ENCODED)
     window.set_audio_delay(0.12)
-    window.audio_extras.set_receiver(night='light', release_after=30)
-    feature(window, VolumeFeature).set_replaygain('track')
+    window.audio_extras.set_night('light')
+    window.audio_extras.set_receiver(release_after=30)
+    feature(window, ReplayGainFeature).set_replaygain('track')
     prop(window, 'replaygain', 'track')
     prop(window, 'pause', False)
     window.fake.clear()
     assert phase(window) == (PLAYING[kind], [])
-    assert window.audio_extras.night_on == ('' if kind == 'passthrough' else night_filter('light'))
+    assert window.audio_extras.night.given == ('' if kind == 'passthrough' else night_filter('light'))
 
 
 def release(window, kind, rows=None):
@@ -151,7 +153,7 @@ def test_an_output_lost_while_playing_reads_no_output(window, kind):
     prop(window, 'current-ao', None)
     window.fake.reply(window, 'audio-out-params', None)
     assert phase(window) == (no_output(PATH[kind], TRACK[kind][0]), [])
-    window.audio_extras.set_receiver(night='strong')      # its message names no receiver either
+    window.audio_extras.set_night('strong')      # its message names no receiver either
     # the filter's own state is the last output's: kept out of a bitstream, replaced in place on PCM
     stronger = [] if kind == 'passthrough' else [('af', 'pre', night_filter('strong'))]
     assert window.fake.calls == [('set_property', 'ad-lavc-ac3drc', 2.0),
@@ -201,7 +203,7 @@ def test_a_reopen_mpv_cannot_make_reads_opening_then_no_output(window, kind):
     if kind == 'encode':        # its path as before; night mode asks whether the encoder's AC3 carries PCM
         assert phase(window) == (PLAYING['encode'], [*asked, ('get_property', 'audio-params')])
         window.fake.reply(window, 'audio-params', decoded)
-        assert window.fake.calls == [] and window.audio_extras.night_on == night_filter('light')
+        assert window.fake.calls == [] and window.audio_extras.night.given == night_filter('light')
     else:
         assert phase(window) == (pcm(lang, '5.1', 'Passthrough not accepted by device · decoding to PCM 5.1'),
                                  [*asked, ('set_property', 'audio-delay', 0.0), NIGHT_IN])
@@ -287,7 +289,7 @@ def test_a_restore_that_may_bitstream_takes_the_night_filter_out_first(window, d
         opens = {**opening('PCM', 'Japanese', 'AC3', LOCKED), 'delay': ['Last output · PCM · 0 ms']}
     assert extras.before_unpause()
     assert phase(window) == (opens, [('af', 'remove', '@luxacris-night'), ('set_property', 'file-local-options/aid', 2)])
-    assert extras.night_on == ''
+    assert extras.night.given == ''
     out = AC3_OUT if device == 'other' else PCM51
     for name, data in (('aid', 2), ('current-ao', 'wasapi'), ('audio-params', out), ('pause', False),
                        ('audio-out-params', out)):
@@ -298,7 +300,7 @@ def test_a_restore_that_may_bitstream_takes_the_night_filter_out_first(window, d
         long = 'Bitstream · AC3 → Other HDMI · TV or receiver decodes'
         assert (now, calls) == ({**PLAYING['passthrough'], 'status': ('Bitstream', long), 'line': f'Japanese · {long}',
                                  'delay': ['This output · AC3 passthrough · 0 ms']}, asked)
-        assert extras.night_on == ''
+        assert extras.night.given == ''
     else:
         assert (now, calls) == (pcm('Japanese', '5.1', REFUSED_LONG), [*asked, NIGHT_IN])
 
@@ -369,7 +371,7 @@ def test_passthrough_changed_while_released_reopens_nothing_until_play(window, t
         assert phase(window) == (pcm('Japanese', '5.1', DECODED_AC3), [('set_property', 'audio-delay', 0.0), NIGHT_IN])
     else:
         assert phase(window) == (PLAYING['passthrough'], [('set_property', 'audio-delay', 0.12)])
-        assert extras.night_on == ''
+        assert extras.night.given == ''
     assert not extras.released and not window.audio_output_opening()
 
 
@@ -582,7 +584,7 @@ def test_a_reply_for_the_output_before_a_switch_leaves_the_night_filter_out(wind
     prop(window, 'audio-out-params', PCM71)
     window.fake.clear()
     extras = window.audio_extras
-    assert extras.night_on == night_filter('light')
+    assert extras.night.given == night_filter('light')
     extras._query_output()                     # asked as the switch starts
     window.select_audio(2)
     extras._query_output()                     # its own question while it opens: not asked
@@ -591,10 +593,10 @@ def test_a_reply_for_the_output_before_a_switch_leaves_the_night_filter_out(wind
     assert phase(window) == (opens, [('get_property', 'audio-out-params'), ('af', 'remove', '@luxacris-night'),
                                      ('set_property', 'aid', 2), ('show-text', 'Audio: Japanese · AC3 5.1', 2000)])
     window.fake.reply(window, 'audio-out-params', PCM71)
-    assert phase(window) == (opens, []) and extras.night_on == ''
+    assert phase(window) == (opens, []) and extras.night.given == ''
     decoded = PCM51 if output == 'pcm' else AC3_OUT
     prop(window, 'audio-params', decoded)      # the decoder reports; the output reported is still the PCM before it
-    assert phase(window) == (opens, [('get_property', 'audio-out-params')]) and extras.night_on == ''
+    assert phase(window) == (opens, [('get_property', 'audio-out-params')]) and extras.night.given == ''
     window.fake.reply(window, 'audio-out-params', decoded)
     if output == 'pcm':
         assert phase(window) == (pcm('Japanese', '5.1', 'Passthrough not accepted by device · decoding to PCM 5.1'),
@@ -602,7 +604,7 @@ def test_a_reply_for_the_output_before_a_switch_leaves_the_night_filter_out(wind
     else:
         assert phase(window) == ({**PLAYING['passthrough'], 'delay': ['This output · AC3 passthrough · +120 ms']},
                                  [('set_property', 'audio-delay', 0.12)])
-        assert extras.night_on == ''
+        assert extras.night.given == ''
 
 
 @pytest.mark.parametrize('answer', ['reply', 'report'])
@@ -619,9 +621,9 @@ def test_a_pcm_reply_after_the_decoder_reports_a_bitstream_moves_no_filter(windo
         prop(window, name, data)
     window.fake.reply(window, 'audio-out-params', old)
     extras = window.audio_extras
-    extras.set_receiver(night='light')
+    extras.set_night('light')
     prop(window, 'pause', False)
-    assert extras.night_on == night_filter('light')
+    assert extras.night.given == night_filter('light')
     window.fake.clear()
     if how == 'track':
         window.select_audio(2)
@@ -636,11 +638,11 @@ def test_a_pcm_reply_after_the_decoder_reports_a_bitstream_moves_no_filter(windo
         window.fake.reply(window, 'audio-out-params', old)    # mpv answers with the PCM it still has
     else:
         prop(window, 'audio-out-params', old)                 # or reports it
-    assert phase(window) == (opens, []) and extras.night_on == ''
+    assert phase(window) == (opens, []) and extras.night.given == ''
     prop(window, 'audio-out-params', AC3_OUT)                 # the bitstream opens
     assert phase(window) == ({**PLAYING['passthrough'], 'gain': 'Off', 'delay': ['This output · AC3 passthrough · 0 ms']},
                              [])
-    assert extras.night_on == ''
+    assert extras.night.given == ''
 
 
 def test_a_pcm_reported_while_a_bitstream_opens_leaves_the_night_filter_out(window):
@@ -653,16 +655,16 @@ def test_a_pcm_reported_while_a_bitstream_opens_leaves_the_night_filter_out(wind
     prop(window, 'audio-out-params', PCM71)
     window.select_audio(2)
     extras = window.audio_extras
-    assert extras.night_on == ''
+    assert extras.night.given == ''
     window.fake.clear()
     opens = {**opening('PCM', 'Japanese', 'AC3', LOCKED), 'delay': ['Last output · PCM · 0 ms']}
     prop(window, 'audio-out-params', PCM51)
-    assert phase(window) == (opens, []) and extras.night_on == ''
+    assert phase(window) == (opens, []) and extras.night.given == ''
     prop(window, 'audio-params', AC3_OUT)
     assert phase(window) == (opens, [('get_property', 'audio-out-params')])
     prop(window, 'audio-out-params', AC3_OUT)
     assert phase(window) == (PLAYING['passthrough'], [('set_property', 'audio-delay', 0.12)])
-    assert extras.night_on == '' and extras.bitstreaming is True
+    assert extras.night.given == '' and extras.bitstreaming is True
 
 
 def test_a_new_files_decoder_leaves_the_night_filter_out_until_its_output_reports(window):
@@ -685,10 +687,10 @@ def test_a_new_files_decoder_leaves_the_night_filter_out_until_its_output_report
     assert now == kept and [c for c in calls if c[0] == 'af'] == [('af', 'remove', '@luxacris-night')]
     prop(window, 'audio-params', AC3_OUT)
     assert phase(window) == (kept, [('get_property', 'audio-out-params')])
-    assert extras.night_on == '' and extras.bitstreaming is None
+    assert extras.night.given == '' and extras.bitstreaming is None
     window.fake.reply(window, 'audio-out-params', AC3_OUT)
     assert phase(window) == (PLAYING['passthrough'], [('set_property', 'audio-delay', 0.12)])
-    assert extras.night_on == '' and extras.bitstreaming is True
+    assert extras.night.given == '' and extras.bitstreaming is True
 
 
 def test_a_device_chosen_while_a_bitstream_plays_names_its_own_delay(window):
@@ -706,7 +708,7 @@ def test_a_device_chosen_while_a_bitstream_plays_names_its_own_delay(window):
     assert phase(window) == ({**opens, 'delay': ['Other HDMI · AC3 passthrough · +10 ms']},
                              [('set_property', 'audio-delay', 0.01),
                               ('show-text', 'Audio delay +10 ms · AC3 passthrough', 2000)])
-    assert window.audio_delays == {'auto|ac3': 0.12, f'{OTHER}|ac3': 0.01}
+    assert chosen_delays(window.settings) == {'auto|ac3': 0.12, f'{OTHER}|ac3': 0.01}
     prop(window, 'audio-params', AC3_OUT)
     window.fake.reply(window, 'audio-out-params', AC3_OUT)
     long = 'Bitstream · AC3 → Other HDMI · TV or receiver decodes'
@@ -726,7 +728,7 @@ def test_a_start_with_another_device_chosen_reads_last_output(tmp_path, monkeypa
                                                            'audio/output_path_device': 'auto'})
     try:
         prop(again, 'audio-device-list', OTHER_LIST)
-        assert delay_sections(again) == ['Last output · AC3 passthrough · 0 ms']
+        assert delay_sections(again) == ['Last output · AC3 passthrough · 0 ms · Ctrl+− / Ctrl+=']
     finally:
         again.settings_menu.hide()
         again.close()

@@ -82,6 +82,11 @@ def validate(message):
         return {**held, **identity(message, 'signer')}
     if action == "log":
         return {"action": action}      # the page's Show log: the Playback log, whatever plays now
+    # The extension's own menu (never a page, background.js): the output devices by name, and a pick of one.
+    if action == 'devices':
+        return {'action': action}
+    if action == 'device':
+        return {'action': action, 'value': validate_sound({'device': message.get('value')})['device']}
     if action in ('watch', 'transport') or action == 'open' and 'follow' in message:
         token = message.get('follow' if action == 'open' else 'playId')
         if not isinstance(token, str) or not re.fullmatch(r'[0-9a-f]{32}', token):
@@ -117,9 +122,6 @@ def validate(message):
         if history not in ('off', 'auto', 'page'):
             raise ValueError('Unsupported viewing history choice.')
         opened['history'] = history
-        # The page's volume (0-100, on the player's scale: the extension's LuxAcris.playerVolume) and
-        # mute at a handoff the switch started; a video that follows, and an older extension, send
-        # neither: the player keeps its own.
         if 'follow' in message:
             opened['follow'] = token
         # A page that says, with its statuses, whether YouTube plays a video after the one the player finished.
@@ -128,12 +130,7 @@ def validate(message):
         # The page this extension's menu shows (none yet): it takes the player's pages one at a time (revisions).
         if 'page' in message:
             opened['page'] = shown_page(message['page'])
-        if "volume" in message:
-            opened["volume"] = number(message["volume"], 0, 100)
-        if "muted" in message:
-            if not isinstance(message["muted"], bool):
-                raise ValueError("Muted must be true or false.")
-            opened["muted"] = message["muted"]
+        opened.update(page_sound(message))
         # Added by the native host (never the page): the browser process whose
         # exit ends a player that has nothing left to show.
         browser = message.get("browser")
@@ -204,7 +201,7 @@ def validate(message):
                                  or not (value == 0 or 100 <= value <= 4320)):
             raise ValueError("Unsupported quality.")
     elif action == "audio":
-        value = audio_track(value)
+        value = audio_track(value) if isinstance(value, str) else validate_sound(value)
     elif action == "subtitleStyle":
         if value not in subtitle_size.CHANGES:
             raise ValueError("Unsupported subtitle size or position.")
@@ -235,12 +232,48 @@ def identity(message, key):
 PRESET_ID = re.compile(r"defaults|p[1-9][0-9]{0,3}")
 
 
+def page_sound(message):
+    """The page's volume (0-100, on the player's scale: the extension's LuxAcris.playerVolume) and mute, carried by a
+    handoff the switch started; a video that follows, and an older extension, send neither: the player keeps its
+    own."""
+    sound = {}
+    if "volume" in message:
+        sound["volume"] = number(message["volume"], 0, 100)
+    if "muted" in message:
+        if not isinstance(message["muted"], bool):
+            raise ValueError("Muted must be true or false.")
+        sound["muted"] = message["muted"]
+    return sound
+
+
 def audio_track(value, blank=True):
     """A YouTube audio track's key (youtube_audio.KEY); `blank`: '' too, a video's one unnamed track."""
     from .youtube_audio import KEY
     if not isinstance(value, str) or not (KEY.fullmatch(value) or blank and value == ""):
         raise ValueError("Expected an audio track.")
     return value
+
+
+def validate_sound(change):
+    """One sound choice of the YouTube player's Audio pages (audio_menu): a Night mode, a Maximum volume step, an
+    output device ('auto' or mpv's WASAPI name; the player takes only one it offers) or an audio delay step or
+    Reset."""
+    from .audio_menu import DELAY_STEPS, VOLUME_MAX
+    from .local_audio import NIGHT_MODES, is_wasapi_device
+    checks = {"night": lambda v: v in NIGHT_MODES,
+              "volumeMax": lambda v: v in VOLUME_MAX,
+              "device": lambda v: v == "auto" or is_wasapi_device(v) and len(v) <= 512,
+              "delay": lambda v: v == "reset" or v in DELAY_STEPS}
+    if not isinstance(change, dict) or len(change) != 1:
+        raise ValueError("Expected a sound choice.")
+    key, value = next(iter(change.items()))
+    try:
+        valid = key in checks and not isinstance(value, float) and checks[key](value)     # 10.0 is no step
+    except TypeError:       # an unhashable value
+        valid = False
+    if not valid:
+        raise ValueError("Unsupported sound choice.")
+    return {key: value}
 
 
 def shown_page(page):

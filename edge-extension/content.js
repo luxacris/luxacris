@@ -471,6 +471,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       }
     }
     if(ad || nextPage()) {
+      ui.putBackSound();      // YouTube's own player plays: its own sound, until the follow
       // Resume only the media that the hold paused. Wait for the successor's own content clock.
       const source=held.get(video)?.source;
       held.delete(video);
@@ -554,6 +555,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       video?.pause();
     }
     parkTail();pageEnd=null;
+    ui.putBackSound();      // YouTube's own player takes over: its own sound
     destination=null;
     suppress = false;
     for (const [video, previous] of held) {
@@ -733,12 +735,12 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const speed = manual ? Math.min(4, Math.max(0.25, (waited ? waited.speed : browserVideo?.playbackRate) || 1))
       : (state?.speed || 1);
     const paused = waited ? !!waited.paused : manual && !other && !ended ? !!browserVideo?.paused : false;
-    // The switch also carries the page's sound: the main player's volume (as YouTube's slider sets
-    // its video's, in the player's scale, as a slider change sends it) and mute; never a preview's.
-    // A video that follows keeps the player's own unless the viewer changed mute during an ad.
-    const volume=ui.sliderVolume();
-    const sound = manual && browserVideo
-      ? {...(volume===null ? {} : {volume}), muted: !!browserVideo.muted} : typeof adMute==='boolean' ? {muted:adMute} : {};
+    // The switch also carries the page's sound: the main player's volume (as YouTube's player holds it, in the
+    // player's scale, as a slider change sends it) and mute; never a preview's. A video that follows keeps the
+    // player's own unless the viewer changed mute during an ad.
+    const page=manual && browserVideo ? ui.youtubeSound() : null;
+    const sound = page ? {volume:LuxAcris.playerVolume(page.level/100), muted:page.muted}
+      : typeof adMute==='boolean' ? {muted:adMute} : {};
     seeTrack();
     const audio = pageTrack?.video===videoId ? pageTrack.key : '';
     const caption = captionChoice();
@@ -766,6 +768,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       lastUnplaced = response.unplaced?.id;
       inPageOff = response.inPageOff || null;
       syncOverlay();
+      showSound(response);
       if(inPageOff) render(inPageOff.tip);        // the video plays in a detached window: why
       else if(loaded(response)) render('Connected to the desktop player.');
       else render('Opening video in the desktop player…','opening');
@@ -828,6 +831,14 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       settingsShown = state.settingsWarning;
     render([notice, unplaced, settings].filter(Boolean).join(' ') || undefined);
   }
+  // The player's sound (a reply's volume and mute: the viewer's latest, from the page or the player's window) shown
+  // on YouTube's controls where the picture takes them in the page (player-controls.js, showSound): at a switch, a
+  // video that follows, a session restored while its video plays; not once the desktop video finished (the end tail,
+  // the next video the page plays, before it, an ad), where the controls are the page player's own.
+  function showSound(reply) {
+    if(reply.mode==='attached' && !pageEnd && Number.isFinite(reply.volume) && typeof reply.muted==='boolean')
+      ui.showSound(reply.volume,reply.muted);
+  }
   async function control(type, value, shows) {
     const request=type, mediaKey=type==='mediaPause' || type==='mediaSeek';
     if(mediaKey) type=type==='mediaPause' ? 'pause' : 'seek';
@@ -887,7 +898,10 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       if('menu' in response) for(const key of MENU) state[key]=response[key];
       render();
     }
-    if(response?.ok && type==='mode') {preferredMode=value;lastFrame='';syncOverlay();}
+    if(response?.ok && type==='mode') {
+      preferredMode=value;lastFrame='';syncOverlay();
+      showSound(response);
+    }
     return response;
   }
   // Timestamp links in descriptions/comments must seek the player that owns
@@ -1049,6 +1063,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
         if(currentVisit().arrival) return connect(false);
         lastNotice = current.notice?.id;
         confirmLoad(current);syncPageEnd();
+        showSound(current);
         render();
       } else if(!LuxAcris.sessionEnds(current)) {
         // A busy player: the session stays the worker's, and the page asks again in a second.

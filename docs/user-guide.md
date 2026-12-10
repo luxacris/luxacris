@@ -884,7 +884,9 @@ the video's subtitle languages under **Subtitles/CC**, and its audio tracks unde
 - **Audio ▸ Night mode** (Off by default, Light, Strong) evens out loud and quiet passages
   for listening at low volume. Sound that goes to a receiver as a bitstream is left to the
   receiver's own night mode: the row then reads "By your receiver (bitstreaming)", and so does the
-  message when you change the setting. Audio also sets the delays
+  message when you change the setting. If the video renderer does not take the night filter, the row
+  reads "Not used · not taken" and the picture says "The video renderer did not take the night filter,
+  so the sound plays as it is."; the Playback log has the renderer's own words. Audio also sets the delays
   (**Audio ▸ Audio delay**; Ctrl+= and Ctrl+- shift the audio by 10 ms). With
   **Video ▸ Refresh rate ▸ Sync video to the display** on (as it is by default), and while Motion runs, the player
   also delays the sound by the time each picture waits to be shown when it renders with
@@ -900,6 +902,15 @@ the video's subtitle languages under **Subtitles/CC**, and its audio tracks unde
   awake is on), for one that misses the start; **Audio ▸ Release when paused** lets other apps play while the
   player holds the device in exclusive mode and is paused. The Audio line of the I overlay shows what actually
   happens.
+- **Night mode**, **Maximum volume**, **Output device** and the output's **Audio delay** (kept for each device
+  and sound format, System default as one device whichever one Windows uses; a file's own delay stays with the
+  file) are one setting for the local player and the browser player: a change in one is used by the other from its
+  next video. An output device that is not connected reads **Saved device (unavailable)**: the sound is not sent to
+  another device in its place. If the chosen device does not open, the status reads **No output**; choosing a device,
+  the same one again too, plays the track there once it opens. While a video plays, **Audio delay** is the delay of
+  the device it plays on, also where the other player has chosen another device since: that device is used from the
+  next video, or when you choose a device. With nothing playing, it is the delay of the device the next video opens
+  on.
 
 ## The browser player window
 
@@ -973,6 +984,21 @@ The player sends no channel name or video artwork.
   for a video (the page's, or one you picked, at a reload) is not offered to the
   player, **Audio** says so and names the track that plays. A video with one track shows that track; a live
   video's sound comes with its picture, and **Track** shows what plays.
+  Below Track, **Night mode**, **Maximum volume**, **Output device** and **Audio delay** are the local
+  player's, with the same choices and one setting for both players ([Audio](#audio)). This player always
+  plays the sound as PCM, so Night mode is never left to a receiver (the row says when the video renderer does not
+  take its filter), and Audio delay is the output device's delay for PCM: Ctrl+= (or Ctrl++) and Ctrl+- shift it
+  by 10 ms in this window (in the page they stay the browser's zoom); a YouTube video has no delay of its own. In
+  YouTube's page its gear menu names no output device, since the page can read that menu: it offers System
+  default, and you choose another device in the extension's menu (its button in the browser's toolbar), which the
+  page cannot read, in this window or in the local player. While the video plays in the page, YouTube's volume
+  slider and mute button set the sound, up to 100 %, and Maximum volume does nothing there and says so. Moving the
+  video into the page keeps the volume and mute you last set, in the page or in this window, a volume above 100 %
+  coming down to 100 %; YouTube's slider shows the nearest of its own levels at or above it (0 while muted, as
+  YouTube's slider always does), and its mute button shows the mute. Its mute button changes the mute alone. YouTube's
+  own volume and mute, with any change you make on its slider or mute button in the page, come back whenever
+  YouTube's own player plays: the switch turned off, an ad or the next video before it moves to this window, the
+  page reloaded or left.
 - **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
   Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Size and position** makes
   the captions larger or smaller (= or + / -) and higher or lower (Shift+Up / Shift+Down),
@@ -1080,9 +1106,10 @@ Playback info over the picture, underlined while it shows. Timestamp links in th
 player and keep the pause state and speed. Full screen (its button,
 double-click or F) is YouTube's own while the video sits in the page, and the
 player's own when detached; YouTube's theater control still changes the page
-layout. Audio and Post-processing have the same rows, values and tooltips as the
-player's own gear menu, the Preset pages included (Rename… and Import presets from a file… only in the player).
-The Rescale pipeline, a window in the player, opens as pages of this menu. Compare, or turning effects off, does not reproduce YouTube's own
+layout. Audio and Post-processing have the same rows as the player's own gear menu, the Preset pages included
+(Rename… and Import presets from a file… only in the player), with the same values and tooltips but for three on
+Audio ([the player's window](#the-browser-player-window), Audio): the output device's name stays out of the page,
+Maximum volume does nothing there and says why, and the delay page names no keys. The Rescale pipeline, a window in the player, opens as pages of this menu. Compare, or turning effects off, does not reproduce YouTube's own
 renderer pixel for pixel. With the switch off, YouTube's own settings menu is
 unchanged.
 
@@ -1412,7 +1439,7 @@ keyboards); Ctrl with a symbol key is the symbol that key types on your layout (
 main + key on a German keyboard is Ctrl++, Ctrl + - on Swiss and Nordic keyboards is Ctrl+-).
 On the home page only Open file, Open folder, Open URL,
 Close file, Full screen, Add to playlist, the menu keys, Always on top,
-Keyboard shortcuts and the User guide act. The arrows, Enter, Delete, Home, End, PgUp and PgDown stay with the list there.
+Keyboard shortcuts, the User guide and Audio delay (the next file's device) act. The arrows, Enter, Delete, Home, End, PgUp and PgDown stay with the list there.
 
 ### Browser player
 
@@ -1438,6 +1465,7 @@ messages on the picture. These keys cannot be changed here.
 | Up / Down | Volume up / down |
 | M | Mute |
 | A | Next audio track |
+| Ctrl+= (or Ctrl++) / Ctrl+- | Audio delay +10 ms / −10 ms |
 | **Subtitles** | |
 | C | Subtitles on / off |
 | S | Next subtitle track |
@@ -1457,8 +1485,8 @@ messages on the picture. These keys cannot be changed here.
 
 ### In the browser, with the Lux Acris switch on
 
-The browser player's keys above, except Always on top, which is the window's own, and where
-YouTube's own keys stay in charge.
+The browser player's keys above, except Always on top, which is the window's own, Ctrl+= and Ctrl+-,
+which zoom the page, and where YouTube's own keys stay in charge.
 PgUp / PgDown, the frame steps (, and .), Home, M, A, S, Z, X, B, = (or +), - and
 Shift+Up / Shift+Down show the same messages on the picture as in the player's window. The other keys show their
 change in the controls under the video, without a message on the picture:

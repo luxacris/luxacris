@@ -43,24 +43,26 @@ Five glyphs the player already had are reused (`dolby`, `skip-next`, `play`, `fi
 ### Audio (`audio`)
 A status line first: `Now: ` and the audio path in effect, live (the former Audio output page's). Then:
 - Track → `audio_track`: every audio track, the playing one checked; `No audio tracks` (disabled) without any. No Off. The row shows the playing track, or None. A pick returns to Audio.
-- Night mode → `night`: Off, Light, Strong.
+- Night mode → `night`: Off, Light, Strong. Where the video renderer refuses its filter (in both players, `PlayerWindow._error`: the refusal names the filter, `Feature.filter_refused`), the row reads `Not used · not taken` (the whole as its tip: `The video renderer did not take the night filter, so the sound plays as it is. The Playback log says why.`), the picture says `The video renderer did not take the night filter, so the sound plays as it is.` and mpv's own words go to the Playback log alone, no error banner; whatever mpv kept of an earlier mode is taken out, so the sound plays as it is, and it is not asked for again, at the next file or a new mpv, until a mode is picked (the checked one too). Where mpv says the filter failed on the sound (`Disabling filter … because it has failed`), the row reads the same until the next file or a pick, with no message.
 - Maximum volume (a slider): 100 % (default, unity gain), 130 %, 150 %, 200 %. The top of the volume slider and mpv's `volume-max`; the row reads mpv's value back.
 - ReplayGain → `replaygain`: Off (default), Track, Album. The row names the playing track's gain (`Track · −6.5 dB`, `Album · −6.5 dB (track)` without an album gain, `Track · no tags in this file`), or `Not used · bitstreaming`.
-- Output device → `device`. A choice returns to Audio.
+- Output device → `device`. The row: `Default · ` and the device Windows uses, the chosen device, or `Saved device (unavailable)` for one not connected now (the sound goes to no other device). A choice returns to Audio. Where the device does not open, mpv drops the track and the status reads `No output`; a choice of a device, the same one again too, selects the viewer's track again (picked or played, else mpv's own choice) where the output did not open (`local_audio.reopen`, `output_dropped`, both players).
 - Passthrough (HDMI) → `passthrough`: a switch each for Dolby Digital (AC3), Dolby Digital Plus (E-AC3), DTS, DTS-HD MA / DTS:X, Dolby TrueHD / Atmos.
 - Speaker layout → `channels`. A choice returns to Audio.
 - Encode to Dolby Digital (switch).
 - Exclusive mode (switch; greyed when passthrough, encoding or a layout forces it, saying which: `Required for passthrough`, `Required for Dolby Digital`, `Required for the speaker layout`, the whole as its tip).
-- Audio delay → `delay`. The device delay for this output path (PCM, Dolby Digital encoding or each passthrough codec): ±10 ms, ±50 ms, Reset. Without a file, with no output and while the output opens it is the last path's ("Last output"); the next file starts with it. After another output device was chosen in this session, until a path plays on it, the section names that device (its delay for the last path). Then the file's own delay: ±10 ms, ±50 ms, Reset. While Motion runs, a last line names its share of the total (`Motion · +42 ms, keeps the sound with the picture`). On Vulkan, under display sync or with mpv's audio clock where the frames come at the display's rate, another line names the time each picture waits to be shown (`Display · +125 ms, keeps the sound with the picture`; design 10.5).
+- Audio delay → `delay`. The device delay for this output path (PCM, Dolby Digital encoding or each passthrough codec): ±10 ms, ±50 ms, Reset. It belongs to the output it adjusts (both players, `delay_device`): while a file plays, the device mpv plays on (a device chosen in the YouTube player meanwhile waits for a device pick or the next file); with none, the device the next file opens on. A delay change applies nothing else. Without a file, with no output and while the output opens it is the last path's ("Last output"); the next file starts with it. After another output device was chosen in this session, until a path plays on it, the section names that device (its delay for the last path). Then the file's own delay: ±10 ms, ±50 ms, Reset. The delay keys (Ctrl+= / Ctrl+-) are named on the section they move: the file's while a file is open, else the output's (`Last output · PCM · +40 ms · Ctrl+− / Ctrl+=`). While Motion runs, a last line names its share of the total (`Motion · +42 ms, keeps the sound with the picture`). On Vulkan, under display sync or with mpv's audio clock where the frames come at the display's rate, another line names the time each picture waits to be shown (`Display · +125 ms, keeps the sound with the picture`; design 10.5).
 - Keep receiver awake → `receiver` (titled Keep receiver awake): the switch, then the slider Wait for the receiver (Off, 0.5, 1, 2 s: the silence sent first after the device opens).
 - Release when paused → `release`: Keep, After 30 s, After 5 min.
 - Restart audio output. While the device is released on pause it waits for Play (`Audio output restarts at Play`).
 
 The Audio output page (`output`) is retired: its rows moved here unchanged, in the same order.
 
-The YouTube player's Audio page (the first row of its main page) has two rows, with one definition,
+Night mode, Maximum volume, Output device and Audio delay have one definition, `audio_menu` (rows and pages as data), which the YouTube player's Audio page uses too, and one setting each for both players (`audio_menu.SHARED`: the Audio delay's output delays per device and path, System default one device; This file's delay stays the file's). The store owns each choice: a pick writes it, the rows read it, and a player holds only what mpv was told. Each choice is applied by its own pick and at each file's start, a file mpv opens itself too (a page's playlist), without saving it again: the other player's change plays from the next file, or a device from a device pick here.
+
+The YouTube player's Audio page (the first row of its main page) has one definition,
 `youtube_audio.rows`: its gear menu renders it and the browser's in-page menu receives it (a pick through the
-`audio` action). A status line first: `Now: ` and what plays, as the I overlay's Audio line (`German · Opus 2.0 ·
+`audio` action: a track's key, or one sound choice). A status line first: `Now: ` and what plays, as the I overlay's Audio line (`German · Opus 2.0 ·
 48 kHz`), or `No audio track`. Then Track → `audio_track`: the video's audio tracks as YouTube names them
 (`English (US) original`, `German`, `English descriptive`), sorted by name, each with its
 codec, channels and bitrate (`Opus 2.0 · 128 kb/s`), the playing one checked; the row shows the playing track, or
@@ -70,6 +72,31 @@ format choice asks for), and a pick returns to Audio. A video with one unnamed t
 lists the stream playing alone; with no sound, `No audio tracks` (disabled). An info note follows the Track row when
 the track asked for the video (the page's at a handoff, or one picked, at a reload) is not offered: `Portuguese
 is not offered for this video here: English (US) original plays.` (a described track: `English descriptive`).
+Then the Local Player's Night mode, Maximum volume, Output device and Audio delay (`audio_menu`: the same rows,
+values, steps and pages, one setting for both players, one Night mode owner, `audio_menu.NightMode`). The YouTube
+player always plays PCM: Night mode is never left to a receiver (a mode whose filter the video renderer refuses, or
+says failed on the sound, reads `Not used · not taken`, as in the Local Player),
+and Audio delay is the output device's PCM delay: its section names the device (`Default · HDMI TV · PCM · +40 ms
+· Ctrl+− / Ctrl+=`), with no This file section, and Ctrl+= / Ctrl+- move it in the player's window (not in the
+page, where they zoom the page). The browser's in-page menu, which YouTube's page can read, names no device: the
+Output device row reads `Default`, `Chosen device` or `Saved device (unavailable)`, and its page has a note (choose
+a device in the extension's menu, the player's own window or the Local Player), System default and the chosen
+device; the delay page names no keys. The extension's menu (its toolbar button), which the page cannot read, has
+Output device as a list: the player's page of devices by name, asked for while the menu shows (the `devices` and
+`device` actions, from the extension's own page alone). While the picture is in the page, Maximum volume reads
+`Not used · in the page`: YouTube's slider sets the volume there, up to 100 %. Two owners: what plays in the page is
+the player's volume and mute, the viewer's latest (the page sends YouTube's slider and mute button, the window has its
+own); the switch to In the page changes none of it but the volume above 100 %, which comes down to it once the attach
+succeeds (`VolumeFeature.into_page`). YouTube's own sound is YouTube's: where the picture takes YouTube's controls in
+the page (a switch, a video that follows, a session restored after a reload while its video plays; never once the
+desktop video finished: the end-of-video tail, an ad or YouTube's next video before the follow) the extension shows the
+player's sound on them, the whole level YouTube holds at or above its volume, never 0
+(`LuxAcris.pageLevel`), and keeps YouTube's own, read from YouTube's player (never its slider, 0 while muted), which it
+puts back whenever YouTube's own player plays (the switch off, the return, an ad or a next video before the follow,
+`pagehide`; `player-controls.js` `showSound`, `putBackSound`). The viewer's moves are YouTube's player differing from
+what was last written or read (`observe`), as the control the viewer used: a press of the mute button or M changes the
+player's mute alone, the level YouTube moved with it written back; a pointer or a key on the slider sets the player's
+volume, with the unmute YouTube makes with it; each is written into YouTube's own exactly.
 
 ### Subtitles (`subtitles`)
 - Track → `sub_track`: Off, then every subtitle track, the shown one checked. The row shows the track, or Off. A pick returns to Subtitles.
@@ -322,7 +349,7 @@ Change them with right-click → Keyboard shortcuts…. Overrides are stored in 
 | | User guide | F1 |
 | | Cancel Up next / exit full screen | Esc (fixed) |
 
-On the home page only Open file, Open folder, Open URL, Close file, Full screen, Add to playlist, the six menu keys, Always on top, Keyboard shortcuts and the User guide act. The arrows, Enter, Delete, Home, End, PgUp and PgDown always stay with the list there.
+On the home page only Open file, Open folder, Open URL, Close file, Full screen, Add to playlist, the six menu keys, Always on top, Keyboard shortcuts, the User guide and the Audio delay keys (the delay of the device the next file opens on, which the delay page names them for) act. The arrows, Enter, Delete, Home, End, PgUp and PgDown always stay with the list there.
 
 A window size makes the picture the video's own size in screen pixels times the preset (its display size: anamorphic video counts as shown). It leaves full screen or a maximised window first, stays within the screen's work area (larger presets fit it and say so) and never below the window's minimum, and keeps the window's centre. mpv has the same keys (Alt+0 / 1 / 2, Shift+T, [ ], Backspace); none clashes with a key above (design 11.26).
 

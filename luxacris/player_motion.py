@@ -1025,9 +1025,15 @@ class MotionMixin:
         return bool(track.get("image") or track.get("albumart")) or (
             isinstance(fps, (int, float)) and not isinstance(fps, bool) and 0 < fps * self.playback_speed() < 2)
 
+    def user_audio_delay(self):
+        """The viewer's own audio delay (Audio ▸ Audio delay): the YouTube window's output's
+        (youtube_audio.SoundFeature); the Local Player's adds its file's."""
+        return self.sound.device_delay() if self.sound is not None else 0.0
+
     def audio_delay(self):
-        """The audio delay mpv plays with: Motion's lag and the screen's (the Local Player adds the output's own)."""
-        return round(self.motion_lag() + self.screen_lag(), 3)
+        """The audio delay mpv plays with: the viewer's own (user_audio_delay), Motion's lag while it runs and the
+        screen's (screen_lag)."""
+        return round(self.user_audio_delay() + self.motion_lag() + self.screen_lag(), 3)
 
     def _follow_screen(self):
         """Something the screen's share depends on changed (the display's rate, the GPU API, the sync mode,

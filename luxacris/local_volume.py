@@ -1,71 +1,52 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""Maximum volume and ReplayGain (the Audio page).
-
-- **Maximum volume** (`audio/volume_max`): the top of the volume slider and of
-  mpv's `volume-max`. 100 % is unity gain (the default); above it mpv amplifies the decoded sound, which can clip.
-- **ReplayGain** (`audio/replaygain`): mpv's `replaygain` (Off, Track, Album)
-  from the file's tags. mpv applies it to decoded audio only, so it does nothing
-  while the sound is bitstreamed; Album uses the track gain where a file has no
-  album gain (mpv's demuxer copies it).
-
-Both are sent at start and set live; the rows read mpv's own `volume-max` and
-`replaygain` back (observed), and the ReplayGain row names the playing track's
-gain from track-list.
+"""Maximum volume, a row of the Audio page in both players' windows (`audio/volume_max`, one setting for both
+players: audio_menu.SHARED): the top of the volume slider and of mpv's `volume-max`. 100 % is unity gain (the
+default); above it mpv amplifies the decoded sound, which can clip. Sent at start and set live; the row reads mpv's
+own `volume-max` back (observed). In the YouTube page YouTube's own slider sets the volume, up to 100 %: there the
+row says it does nothing (IN_PAGE).
 """
+from .audio_menu import DEFAULT_VOLUME_MAX, VOLUME_KEY, VOLUME_MAX, VOLUME_TIP, read_volume_max, volume_slider
 from .backend import START_VOLUME
 from .local_features import Feature
 from .local_tone import not_used
+from .picture_status import Reason
 
-VOLUME_MAX = (100, 130, 150, 200)            # %; 100 = unity gain (the default)
-DEFAULT_VOLUME_MAX = 100
-REPLAYGAIN = {'no': 'Off', 'track': 'Track', 'album': 'Album'}
-
-
-def gain_text(db):
-    """'−6.5 dB', '+1.2 dB' (a real minus sign, as the delay rows)."""
-    return f'{db:+.1f} dB'.replace('-', '−')
+# Why Maximum volume does nothing while the YouTube player's picture is in the page (attached_overlay)
+IN_PAGE = Reason("In the page YouTube's volume slider sets the volume, up to 100 %. Maximum volume is the top of "
+                 "the desktop player's own volume slider: Playback location → Detached window.",
+                 not_used('in the page'))
 
 
-def track_gain(track, mode):
-    """The gain mpv applies to `track` (a track-list entry) in ReplayGain `mode`,
-    as (dB, from) with from 'track' / 'album', or None without tags."""
-    def number(key):
-        value = (track or {}).get(key)
-        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-    if mode == 'album' and number('replaygain-album-gain') is not None:
-        return number('replaygain-album-gain'), 'album'
-    if mode in ('track', 'album') and number('replaygain-track-gain') is not None:
-        return number('replaygain-track-gain'), 'track'
-    return None
+def feature_of(window):
+    """The window's Maximum volume (both players' windows have one)."""
+    return next((f for f in getattr(window, 'features', ()) if isinstance(f, VolumeFeature)), None)
 
 
 class VolumeFeature(Feature):
-    PAGES = {'replaygain': 'ReplayGain'}
-    PARENTS = {'replaygain': 'audio'}
-    OBSERVE = ('volume-max', 'replaygain')
+    """Maximum volume, in both players' windows. The choice is the store's (a pick writes it, the row reads it); this
+    holds the ceiling mpv was told (`told`), which the slider follows, applying the store's at a pick and at each
+    video's start (the other player's change since)."""
+    OBSERVE = ('volume-max',)
 
     def __init__(self, window):
         super().__init__(window)
-        self.volume_max = DEFAULT_VOLUME_MAX
-        self.replaygain = 'no'
-        self.readback = {}        # mpv's volume-max and replaygain as it reports them
+        self.told = None          # the ceiling mpv was told (arguments, _apply)
+        self.readback = {}        # mpv's volume-max as it reports it
+
+    def chosen(self):
+        """The ceiling chosen; one not offered (another version's) plays as the default, and stays stored."""
+        return read_volume_max(self.settings.value(VOLUME_KEY, DEFAULT_VOLUME_MAX))
 
     # -- settings
     def arguments(self):
-        return [f'--volume-max={self.volume_max}', f'--replaygain={self.replaygain}']
+        self.told = self.chosen()
+        return [f'--volume-max={self.told}']
 
     def restore(self, settings):
-        try:
-            value = int(float(settings.value('audio/volume_max', DEFAULT_VOLUME_MAX)))
-        except (TypeError, ValueError):
-            value = DEFAULT_VOLUME_MAX
-        self.volume_max = value if value in VOLUME_MAX else DEFAULT_VOLUME_MAX
-        mode = settings.value('audio/replaygain', 'no')
-        self.replaygain = mode if mode in REPLAYGAIN else 'no'
         # The window restored the volume before this ran, capped at the slider's
         # old top: widen the slider first, then restore the saved volume again.
-        self._slider_range(self.volume_max)
+        self._slider_range(self.chosen())
         slider = getattr(self.window, 'volume', None)
         if slider is not None:
             try:
@@ -73,23 +54,24 @@ class VolumeFeature(Feature):
             except (TypeError, ValueError):
                 pass
 
+    def event(self, message):
+        if message.get('event') == 'start-file':      # the other player's change since (one setting for both)
+            self._apply()
+
     def set_volume_max(self, value):
-        if value not in VOLUME_MAX or value == self.volume_max:
+        """A pick: stored, then applied."""
+        if value not in VOLUME_MAX:
             return
-        self.volume_max = value
-        self.settings.setValue('audio/volume_max', value)
+        self.settings.setValue(VOLUME_KEY, value)
+        self._apply()
+
+    def _apply(self):
+        value = self.chosen()
         # Lowering it caps the slider, which sends the lower volume to mpv itself.
         self._slider_range(value)
-        if self.backend.connected:
+        if value != self.told and self.backend.connected:
             self.backend.set('volume-max', value)
-
-    def set_replaygain(self, mode):
-        if mode not in REPLAYGAIN or mode == self.replaygain:
-            return
-        self.replaygain = mode
-        self.settings.setValue('audio/replaygain', mode)
-        if self.backend.connected:
-            self.backend.set('replaygain', mode)
+            self.told = value
 
     def _slider_range(self, top):
         slider = getattr(self.window, 'volume', None)
@@ -100,70 +82,45 @@ class VolumeFeature(Feature):
     def property(self, name, data):
         if name in self.OBSERVE:
             self.readback[name] = data
-            if name == 'volume-max' and isinstance(data, (int, float)) and not isinstance(data, bool) \
-                    and int(data) == self.volume_max:
-                self._slider_range(int(data))      # the slider ends where mpv does (a stale value is ignored)
+            if isinstance(data, (int, float)) and not isinstance(data, bool) and int(data) == self.told:
+                self._slider_range(int(data))      # the slider ends where mpv does (a stale report is ignored)
 
     # -- values
+    def in_page(self):
+        """The YouTube player's picture is in the page, where YouTube's slider sets the volume."""
+        overlay = getattr(self.window, 'attached_overlay', None)
+        return overlay is not None and overlay.mode == 'attached'
+
     def volume_max_value(self):
-        """'100 %' (mpv's own volume-max once it has reported it)."""
+        """'100 %' (mpv's own volume-max once it has reported it); in the page, why it does nothing there."""
+        if self.in_page():
+            return IN_PAGE.short
         value = self.readback.get('volume-max')
         if not isinstance(value, (int, float)) or isinstance(value, bool):
-            value = self.volume_max
+            value = self.told or self.chosen()
         return f'{value:g} %'
 
-    def replaygain_value(self):
-        """'Off', 'Track · −6.5 dB', 'Album · −7.0 dB (track)', 'Track · no tags in
-        this file', 'Not used · bitstreaming'. The mode is mpv's (read back)."""
-        mode = self.readback.get('replaygain')
-        mode = mode if mode in REPLAYGAIN else self.replaygain
-        name = REPLAYGAIN[mode]
-        window = self.window
-        if mode == 'no' or not window.loaded:
-            return name
-        extras = getattr(window, 'audio_extras', None)
-        if extras is not None and extras.receiver_decodes():
-            return not_used('bitstreaming')
-        track = window.current_audio_track()
-        if track is None:
-            return name
-        gain = track_gain(track, mode)
-        if gain is None:
-            return f'{name} · no tags in this file'
-        db, source = gain
-        return f'{name} · {gain_text(db)}' + (' (track)' if source != mode else '')
-
     def live_value(self):
-        return self.volume_max_value(), self.replaygain_value()
+        return self.volume_max_value()
 
-    # -- UI: rows on the Audio page (LocalSettingsMenu.fill_audio), pages here
+    def slider(self):
+        """The Audio page's Maximum volume row (audio_menu.volume_slider)."""
+        return volume_slider(self.chosen(), self.volume_max_value(), IN_PAGE if self.in_page() else VOLUME_TIP)
+
+    def change(self, change):
+        """A pick of the slider (its step's change)."""
+        self.set_volume_max(change['volumeMax'])
+
+    def into_page(self):
+        """The picture moved into the page (browser_bridge, once the attach succeeded), where YouTube's slider sets
+        the volume, up to 100 %: the volume set louder in the window comes down to it; the mute stays (the extension
+        shows both on YouTube's controls)."""
+        slider = self.window.volume
+        slider.setValue(min(slider.value(), DEFAULT_VOLUME_MAX))
+
+    # -- UI: its row on the Audio page (LocalSettingsMenu.fill_audio)
     def audio_rows(self, menu):
-        # A slider over the steps; a pick stays on the Audio page
-        menu.step_slider({'title': 'Maximum volume', 'value': self.volume_max_value(), 'glyph': 'volume-high',
-                          'tip': 'The top of the volume slider. 100 % plays the sound as it is; above it the player '
-                                 'amplifies it, which can distort loud passages.',
-                          'steps': [{'label': str(value), 'title': f'{value} %', 'checked': self.volume_max == value,
-                                     'enabled': True, 'tip': 'Default' if value == DEFAULT_VOLUME_MAX else '',
-                                     'change': value} for value in VOLUME_MAX]},
-                         lambda step: (self.set_volume_max(step['change']), menu.options('audio', 'Maximum volume')))
-        menu.row('ReplayGain', self.replaygain_value(), 'equalizer-outline',
-                 lambda: menu.options('replaygain'), arrow=True)
-
-    def fill(self, menu, page):
-        if page not in self.PAGES:
-            return False
-        if page == 'replaygain':
-            menu.note('Evens out loudness between files from their ReplayGain tags (common in music files). '
-                      'Track uses each file\'s own gain; Album keeps the levels within an album. Files '
-                      'without tags play unchanged.')
-            for mode, label in REPLAYGAIN.items():
-                menu.row(label, checked=self.replaygain == mode,
-                         callback=lambda _=False, m=mode: (self.set_replaygain(m), menu.options('audio')))
-            extras = getattr(self.window, 'audio_extras', None)
-            if extras is not None and extras.receiver_decodes():
-                menu.note('The sound is bitstreamed to your receiver now, so the player cannot change its level.',
-                          'muted')
-        return True
+        menu.fill_rows('audio', [self.slider()], self.change)
 
 
 FEATURES = (VolumeFeature,)

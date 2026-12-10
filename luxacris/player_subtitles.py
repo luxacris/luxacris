@@ -65,6 +65,7 @@ class SubtitlesMixin:
             return False
         self.audio_language = key or None
         self.backend.set("aid", aid)
+        self.sound.track_picked(aid)
         self._drops_restart()       # another audio track: mpv resyncs it without a seek
         self.backend.command("get_property", "track-list")
         self.show_text("Audio: " + osd_literal(youtube_audio.name(track)))

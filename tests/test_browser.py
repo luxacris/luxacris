@@ -635,6 +635,69 @@ def test_the_page_picks_an_audio_track_and_takes_the_one_playing_back(bridge, mo
     assert bridge.state()['audio'] is None
 
 
+def test_the_page_changes_a_sound_choice_and_one_no_longer_offered_is_refused(bridge, monkeypatch):
+    """The Audio pages' sound choices (audio_menu) from the in-page menu, as the window's gear menu takes them."""
+    w = bridge.window
+    sent = []
+    monkeypatch.setattr(w.backend, 'set', lambda name, value: sent.append((name, value)))
+    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args))
+    monkeypatch.setattr(w, 'show_text', lambda *_: None)
+    w.loaded, w.loading = True, False
+    w.sound.arguments()                 # a started mpv
+    control = {'action': 'audio', 'video': 'aqz-KE-bpKQ'}
+    assert bridge.handle({**control, 'value': {'delay': 10}})['ok'] is not False
+    assert sent == [('audio-delay', 0.01)] and w.sound.device_delay() == 0.01
+    with pytest.raises(ValueError, match='no longer available'):
+        bridge.handle({**control, 'value': {'device': 'wasapi/{gone}'}})
+    assert sent == [('audio-delay', 0.01)] and w.sound.device == 'auto'
+
+
+def test_the_extensions_menu_gets_the_output_device_page_by_name_and_sets_one(bridge, monkeypatch):
+    """The extension's own menu, which YouTube's page cannot read (background.js, outputDevice): the window's Output
+    device page, by name, with no video; a pick there is the window's pick (the store's, one for both players)."""
+    w = bridge.window
+    monkeypatch.setattr(w.backend, 'set', lambda *_: None)
+    monkeypatch.setattr(w.backend, 'command', lambda *_: None)
+    from luxacris import local_audio_extras
+    monkeypatch.setattr(local_audio_extras, 'default_output_device', lambda: 'wasapi/{tv}')
+    w.sound.arguments()
+    w._event({'event': 'property-change', 'name': 'audio-device-list',
+              'data': [{'name': 'auto', 'description': 'Autoselect device'},
+                       {'name': 'wasapi/{tv}', 'description': 'HDMI TV (HDMI Audio)'},
+                       {'name': 'wasapi/{phones}', 'description': 'Headphones (USB Audio)'}]})
+    rows = lambda reply: [(r['title'], r['value'], r['checked'], r['change']) for r in reply['rows']]   # noqa: E731
+    assert validate({'action': 'devices', 'video': 'ignored'}) == {'action': 'devices'}
+    assert rows(bridge.handle({'action': 'devices'})) == [
+        ('System default', 'HDMI TV', True, {'device': 'auto'}), ('HDMI TV (HDMI Audio)', '', False, {'device': 'wasapi/{tv}'}),
+        ('Headphones (USB Audio)', '', False, {'device': 'wasapi/{phones}'})]
+    reply = bridge.handle({'action': 'device', 'value': 'wasapi/{phones}'})
+    assert [r[0] for r in rows(reply) if r[2]] == ['Headphones (USB Audio)']
+    assert w.settings.value('audio/device') == 'wasapi/{phones}' and w.sound.device == 'wasapi/{phones}'
+    with pytest.raises(ValueError, match='no longer available'):
+        bridge.handle({'action': 'device', 'value': 'wasapi/{gone}'})
+    for bad in (None, 'openal/x', 'auto ', 3):
+        with pytest.raises(ValueError):
+            validate({'action': 'device', 'value': bad})
+
+
+
+def test_a_video_that_follows_in_the_page_plays_at_most_100(bridge, monkeypatch):
+    """A video that follows in the page (no page sound in its open) keeps the player's own, at most 100 %: there
+    YouTube's slider sets the volume."""
+    w = bridge.window
+    monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: True))
+    monkeypatch.setattr(w.backend, 'set', lambda name, value: None)
+    monkeypatch.setattr(w, 'open_source', lambda **_: None)
+    monkeypatch.setattr(bridge.overlay, 'attach', lambda: None)
+    monkeypatch.setattr(bridge.overlay, 'reset', lambda: None)
+    w.volume.setRange(0, 200)
+    w.volume.setValue(150)
+    w.mute.setChecked(True)
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'position': 0, 'speed': 1,
+                   'paused': False, 'mode': 'attached', 'language': 'en'})
+    assert (w.volume.value(), w.mute.isChecked()) == (100, True)
+
+
 @pytest.mark.parametrize('connected', [True, False], ids=['running', 'starting'])
 def test_a_handoff_takes_the_pages_volume_and_mute(bridge, monkeypatch, connected):
     w = bridge.window
@@ -665,6 +728,37 @@ def test_a_handoff_takes_the_pages_volume_and_mute(bridge, monkeypatch, connecte
     w.mute.setChecked(True)
     bridge.handle(open_)
     assert (w.volume.value(), w.mute.isChecked()) == (44, True)
+
+
+def test_the_switch_to_in_the_page_keeps_the_players_sound_up_to_100(bridge, monkeypatch):
+    """The player's volume and mute are the viewer's latest (YouTube's slider and mute button send theirs, the window
+    has its own): the switch to In the page keeps them, the volume at most 100 % once the attach succeeded, where
+    YouTube's slider sets it; the reply carries them for YouTube's controls (content.js, showSound). A refused attach
+    changes nothing; the switch to the Detached window keeps the player's."""
+    w = bridge.window
+    sent = []
+    monkeypatch.setattr(type(w.backend), 'connected', property(lambda _: True))
+    monkeypatch.setattr(w.backend, 'set', lambda name, value: sent.append((name, value)))
+    monkeypatch.setattr(bridge.overlay, 'detach', lambda: sent.append('detach'))
+    monkeypatch.setattr(bridge, '_handed_over', lambda message: None)
+    w.volume.setRange(0, 200)
+    w.volume.setValue(180)
+    w.mute.setChecked(True)                             # in the window, after the page's last change
+    control = {'action': 'mode', 'video': 'aqz-KE-bpKQ'}
+
+    def refused():
+        raise ValueError('Attached playback currently requires Windows and Edge, Chrome or Firefox.')
+    monkeypatch.setattr(bridge.overlay, 'attach', refused)
+    with pytest.raises(ValueError):
+        bridge.handle(validate({**control, 'value': 'attached'}))
+    assert (w.volume.value(), w.mute.isChecked()) == (180, True), 'a refused attach changes nothing'
+    monkeypatch.setattr(bridge.overlay, 'attach', lambda: sent.append('attach'))
+    reply = bridge.handle(validate({**control, 'value': 'attached', 'volume': 61, 'muted': False}))     # an older page
+    assert (w.volume.value(), w.mute.isChecked()) == (100, True) and ('volume', 100) in sent
+    assert (reply['volume'], reply['muted']) == (100, True)
+    w.volume.setValue(40)
+    bridge.handle(validate({**control, 'value': 'detached'}))
+    assert (w.volume.value(), w.mute.isChecked(), sent[-1]) == (40, True, 'detach')
 
 
 def test_open_accepts_only_a_valid_browser_process_id():

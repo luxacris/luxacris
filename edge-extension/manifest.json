@@ -99,12 +99,14 @@
         "icons/play.png",
         "icons/refresh.png",
         "icons/resize.png",
+        "icons/speaker.png",
         "icons/television.png",
         "icons/timer-outline.png",
         "icons/tune-variant.png",
         "icons/tune.png",
         "icons/volume-high.png",
-        "icons/volume-off.png"
+        "icons/volume-off.png",
+        "icons/weather-night.png"
       ],
       "matches": [
         "https://www.youtube.com/*",

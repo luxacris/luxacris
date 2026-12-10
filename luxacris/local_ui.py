@@ -28,6 +28,9 @@ from . import home_tour
 from . import display_menu
 from .display_menu import DISPLAY_PAGES
 from .display_output import DEFAULT_SUB_WHITE, SUB_WHITES, same_path, sub_white
+from .audio_menu import (PATHS_NOTE, DefaultDevice, chosen_device, delay_row, delay_rows, device_row, device_rows,
+                         device_tip,
+                         device_value, keys_text, night_row, night_rows)
 from .local_audio import CHANNELS, OUTPUT_PATHS, PASSTHROUGH
 from .local_audio import ENCODE_NAME, RECEIVER_DECODES, RELEASE_AFTER, encoded_layout, is_bitstreaming, output_layout
 from .local_features import ANCHORS
@@ -38,7 +41,7 @@ from .local_view import ViewFeature
 from .local_queue import group_recent, key as queue_key, next_episode
 from .local_speed import SpeedControl
 from .step_slider import StepSlider
-from .player_ui import ON_STYLE, SettingsMenu, delay_text, icon, row_named
+from .player_ui import ON_STYLE, SettingsMenu, icon, row_named
 
 
 # ---------------------------------------------------------------- home page
@@ -905,7 +908,7 @@ BLOCKS = (('audio', 'Audio', 'music-note-outline'), ('subtitles', 'Subtitles', '
           ('display', 'HDR', display_menu.MAIN_GLYPH), ('post', 'Post-processing', 'auto-fix'))
 BLOCK_LIST = 'blocks'
 OVERFLOW_NAME = 'Settings'    # the overflow button's tooltip, its page's title, the right-click submenu
-AUDIO_PAGES = ('audio', 'audio_track', 'device', 'passthrough', 'channels', 'delay')
+AUDIO_PAGES = ('audio', 'audio_track', 'night', 'device', 'passthrough', 'channels', 'delay')
 SUBTITLE_PAGES = ('subtitles', 'sub_track', 'sub_mode', 'sub_delay')
 # The Video page (design 11.1): its rows, known pages first in this order, then
 # any other 'video' row of a feature (local_features.ANCHORS) in feature order.
@@ -938,14 +941,6 @@ def icon_rule(page):
 LIVE_PAGES = frozenset({BLOCK_LIST, *DISPLAY_PAGES, *AUDIO_PAGES, *SUBTITLE_PAGES,
                         'video', 'refresh', 'view', 'aspect', 'release', 'night', 'previews', 'icc',
                         'replaygain'})
-DEFAULT_DEVICE_SECONDS = 2.0   # a page opened later than this re-reads the Windows default output
-
-
-def device_short(name):
-    """"HDMI TV (HDMI Audio)" → "HDMI TV"; pages list full names."""
-    return name.split(' (')[0] if ' (' in name and not name.startswith('(') else name
-
-
 class LocalSettingsMenu(SettingsMenu):
     TITLES = {**SettingsMenu.TITLES, **{page: name for page, name, _ in BLOCKS if page != 'queue'},
               BLOCK_LIST: OVERFLOW_NAME, 'audio_track': 'Track', 'sub_track': 'Track',
@@ -975,7 +970,7 @@ class LocalSettingsMenu(SettingsMenu):
         super().__init__(player)
         self.status_note = None
         self.shown = None           # live_values() of the page as rendered
-        self._default_device = None   # (read at, mpv device name); None: read it again
+        self.default_device = DefaultDevice()     # the Windows default output, as mpv names it
         # The features' pages (local_features.Feature.PAGES/PARENTS), per window.
         self.features = list(getattr(player, 'features', ()))
         self.TITLES = {**self.TITLES, **{k: v for f in self.features for k, v in f.PAGES.items()}}
@@ -1179,33 +1174,18 @@ class LocalSettingsMenu(SettingsMenu):
     # -- what Auto and the defaults resolve to (design 10 R1/R2), from mpv and Windows;
     # the HDR output values are display_menu's (SettingsMenu.curve_value and the rest)
     def default_device_name(self, fresh=False):
-        """The Windows default output's name in mpv's device list (what 'auto'
-        opens), or None. Windows is asked again only after audio_changed() (mpv
-        reported another device list or output) or, `fresh` (a page is being
-        built), when the last answer is older than DEFAULT_DEVICE_SECONDS; a
-        live re-check while a page is open never asks Windows by itself."""
-        from . import local_audio_extras
-        import time
-        now = time.monotonic()
-        cached = self._default_device
-        if cached is None or (fresh and now - cached[0] > DEFAULT_DEVICE_SECONDS):
-            cached = self._default_device = (now, local_audio_extras.default_output_device())
-        device = cached[1]
-        names = dict(self.player.audio_devices())
-        return names.get(device) if device and device != 'auto' else None
+        """The Windows default output's name in mpv's device list (what 'auto' opens), or None
+        (audio_menu.DefaultDevice: `fresh`, a page being built)."""
+        return self.default_device.name(self.player.audio_devices(), fresh)
 
     def audio_changed(self):
         """mpv's device list, output or output format changed: the Windows default may have too."""
-        self._default_device = None
+        self.default_device.forget()
 
     def device_value(self, fresh=False):
-        """'Default · HDMI TV' (the device 'auto' opens), or the chosen device."""
+        """'Default · HDMI TV' (the device 'auto' opens), or the chosen device (audio_menu.device_value)."""
         p = self.player
-        setup = p.audio_setup()
-        if setup.device in ('', 'auto'):
-            name = self.default_device_name(fresh)
-            return f'Default · {device_short(name)}' if name else 'Default'
-        return device_short(dict(p.audio_devices()).get(setup.device, setup.device))
+        return device_value(chosen_device(p.settings), p.audio_devices(), self.default_device_name(fresh))
 
     def channels_value(self):
         """'Windows · 5.1': the layout mpv sends (audio-out-params) on the output
@@ -1361,6 +1341,15 @@ class LocalSettingsMenu(SettingsMenu):
         else:
             super().fill(page)     # also the HDR output pages (display_menu)
 
+    def _delay_change(self, change):
+        """A step or Reset of the delay page: the output's ('delay') or the file's ('fileDelay')."""
+        p = self.player
+        (key, value), = change.items()
+        if key == 'delay':
+            p.set_audio_delay(0) if value == 'reset' else p.nudge_device_delay(value)
+        else:
+            p.set_file_audio_delay(0) if value == 'reset' else p.nudge_audio_delay(value)
+
     def _back_to(self, page, focus, callback):
         """A track pick: ``callback``, then back to its block's ``page`` on the ``focus`` row."""
         def run(_=False):
@@ -1511,17 +1500,12 @@ class LocalSettingsMenu(SettingsMenu):
                      arrow=True)
             extras = p.audio_extras
             if extras is not None:
-                self.row('Night mode', extras.night_value(), 'weather-night',
-                         lambda: self.options('night'), arrow=True).setToolTip(extras.night_value())
-            for feature in self.features:     # local_volume: Maximum volume, ReplayGain
+                self.fill_rows(page, [night_row(extras.night_value(), extras.night.reason())], None)
+            for feature in self.features:     # Maximum volume (local_volume), ReplayGain (local_replaygain)
                 feature.audio_rows(self)
-            if setup.device in ('', 'auto'):
-                default = self.default_device_name()
-                device = f'System default · {default}' if default else 'System default'
-            else:
-                device = dict(p.audio_devices()).get(setup.device, setup.device)
-            self.row('Output device', self.device_value(), 'speaker', lambda: self.options('device'),
-                     arrow=True).setToolTip(device)
+            self.fill_rows(page, [device_row(self.device_value(), device_tip(chosen_device(p.settings),
+                                                                                 p.audio_devices(),
+                                                                                 self.default_device_name()))], None)
             self.row('Passthrough (HDMI)', passthrough_value(setup.passthrough), 'surround-sound',
                      lambda: self.options('passthrough'), arrow=True)
             self.row('Speaker layout', self.channels_value(), 'speaker-wireless',
@@ -1536,8 +1520,7 @@ class LocalSettingsMenu(SettingsMenu):
                             self._stay(page, lambda: p.set_audio_setup(exclusive=not setup.exclusive),
                                        'Exclusive mode'),
                             glyph='lock-outline', reason=setup.exclusive_reason or None)
-            self.row('Audio delay', delay_text(p.audio_delay()), 'timer-outline',
-                     lambda: self.options('delay'), arrow=True)
+            self.fill_rows(page, [delay_row(p.audio_delay())], None)
             extras = p.audio_extras
             if extras is not None:  # the WP-B feature's pages
                 self.row('Keep receiver awake', extras.receiver_value(), 'amplifier',
@@ -1546,15 +1529,14 @@ class LocalSettingsMenu(SettingsMenu):
                          lambda: self.options('release'), arrow=True)
             self.row('Restart audio output', glyph='refresh',
                      callback=self._stay(page, p.apply_audio, 'Restart audio output'))
-        elif page == 'device':
-            setup = p.audio_setup()
-            default = self.default_device_name()
-            for name, label in p.audio_devices():
-                # The default row names the device Windows uses as default (mpv's 'auto').
-                self.row(label, device_short(default) if name == 'auto' and default else '',
-                         checked=name == setup.device,
-                         callback=lambda _=False, name=name: (p.set_audio_setup(device=name),
-                                                              self.options('audio', 'Output device')))
+        elif page == 'night':       # one definition with the YouTube player's (audio_menu)
+            extras = p.audio_extras
+            self.fill_rows(page, night_rows(extras.night.chosen(), extras.receiver_decodes()),
+                           lambda change: extras.set_night(change['night']))
+            self.status_note = self.note(self.status_text())
+        elif page == 'device':      # one definition with the YouTube player's (audio_menu)
+            self.fill_rows(page, device_rows(chosen_device(p.settings), p.audio_devices(),
+                                             self.default_device_name()), lambda change: p.set_audio_setup(**change))
         elif page == 'passthrough':
             self.note('Sends these formats untouched to a receiver or TV that decodes them. Uses exclusive '
                       'mode, so other apps are silent while the player plays.')
@@ -1579,11 +1561,7 @@ class LocalSettingsMenu(SettingsMenu):
                 self.row(name, now if setup.channels == value else '', checked=setup.channels == value,
                          callback=lambda _=False, value=value: (p.set_audio_setup(channels=value),
                                                                 self.options('audio', 'Speaker layout')))
-        elif page == 'delay':
-            self.note(f'{delay_text(p.audio_delay())} in total. Positive values play the sound later (use '
-                      'when the picture lags behind, for example on a TV with processing). The output delay is kept '
-                      'separately for PCM, Dolby Digital encoding and each passthrough format, and follows '
-                      'the one playing.')
+        elif page == 'delay':       # one definition with the YouTube player's (audio_menu)
             path = OUTPUT_PATHS.get(getattr(p, 'output_path', ''), '')
             # The last path's delay until the output open now is that path: without a file (the next file
             # starts with it), with no output, while it opens, for a track with no sound at this point; after
@@ -1591,27 +1569,14 @@ class LocalSettingsMenu(SettingsMenu):
             if p.current_output_path():
                 title = 'This output'
             else:
-                title = 'Last output' if p.path_on_chosen_device() else self.device_value()
-            self.section(f"{title}{' · ' + path if path else ''} · "
-                         f"{delay_text(p.device_audio_delay())}")
-            for ms in (-50, -10, 10, 50):
-                label = f'{ms:+d} ms'.replace('-', '−')
-                self.row(label, callback=self._stay(page, lambda ms=ms: p.nudge_device_delay(ms), label))
-            self.row('Reset', callback=self._stay(page, lambda: p.set_audio_delay(0), 'Reset'))
-            if p.local_path:
-                # Rows named "File …" so a click keeps the focus in this section.
-                keys = ' / '.join(k for k in (p.key_text('audio_earlier'), p.key_text('audio_later')) if k)
-                self.section(f'This file · {delay_text(p.file_audio_offset())}'
-                             + (f" · {keys.replace('-', '−')}" if keys else ''))
-                for ms in (-50, -10, 10, 50):
-                    label = f'{ms:+d} ms'.replace('-', '−')
-                    self.row(label, callback=self._stay(page, lambda ms=ms: p.nudge_audio_delay(ms),
-                                                        f'File {label}')).setAccessibleName(f'File {label}')
-                self.row('Reset', callback=self._stay(page, lambda: p.set_file_audio_delay(0), 'File reset')
-                         ).setAccessibleName('File reset')
-            lag = p.motion_lag() if hasattr(p, 'motion_lag') else 0
-            if lag:      # the rest of the total: Motion's own delay while it runs
-                self.section(f'Motion · {delay_text(lag)}, keeps the sound with the picture')
-            screen = p.screen_lag() if hasattr(p, 'screen_lag') else 0
-            if screen:   # and the time a picture waits to be shown (Vulkan: display sync, or the display's rate)
-                self.section(f'Display · {delay_text(screen)}, keeps the sound with the picture')
+                title = ('Last output' if p.path_on_chosen_device()
+                         else device_value(p.delay_device(), p.audio_devices(), self.default_device_name()))
+            # The rest of the total: Motion's own delay while it runs, and the time a picture waits to be shown
+            # (Vulkan: display sync, or the display's rate)
+            # Ctrl+= / Ctrl+- are named on the section they move: the file's, else the output's (nudge_audio_delay)
+            keys = keys_text(p.key_text('audio_earlier'), p.key_text('audio_later'))
+            file = p.file_audio_offset() if p.local_path else None
+            self.fill_rows(page, delay_rows(p.audio_delay(), PATHS_NOTE, title + (f' · {path}' if path else ''),
+                                            p.device_audio_delay(), '' if file is not None else keys, file=file,
+                                            file_keys=keys, motion=p.motion_lag(), screen=p.screen_lag()),
+                           self._delay_change)

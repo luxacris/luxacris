@@ -274,7 +274,8 @@ def test_every_page_of_the_in_page_menu_comes_alone(tmp_path, monkeypatch):
         pages = menu_pages(window)
         assert set(MENU_PAGES) == set(pages) == {*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_style', 'sub_delay',
                                                  *DISPLAY_PAGES,
-                                                 *preset_menu.PAGES, 'audio', 'audio_track'}
+                                                 *preset_menu.PAGES, 'audio', 'audio_track', 'night', 'device',
+                                                 'delay'}
         for page in MENU_PAGES:
             model = menu_page(window, page)
             assert validate_page(page) == page and model['title'] and isinstance(model['rows'], list), page

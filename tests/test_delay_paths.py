@@ -7,6 +7,7 @@ import json
 
 from PySide6.QtWidgets import QLabel
 
+from luxacris.audio_menu import chosen_delays
 from luxacris.local_audio import AudioSetup, delay_for, delay_osd, output_path, path_delays, with_delay
 from test_local_ac3 import AC3, DEC20, DEC71, ENCODE, PCM20, SPDIF, TRUEHD71, state
 from test_local_audio_extras import loadfile, prop
@@ -47,7 +48,7 @@ def test_the_delay_follows_the_output_path(tmp_path, monkeypatch, media):
     window, fake = make_window(tmp_path, monkeypatch, {'audio/encode_ac3': 'true', 'audio/passthrough': 'ac3',
                                                        'audio/delays': json.dumps({'auto': -0.17})})
     try:
-        assert window.audio_delays == {}   # the old device-wide delay is gone: 0 everywhere
+        assert chosen_delays(window.settings) == {}   # the old device-wide delay is gone: 0 everywhere
         load(window, fake, files['Ep 1.mkv'], tracks=[{'type': 'video', 'id': 1}, TRUEHD71])
         assert window.output_path == 'pcm' and window.audio_delay() == 0   # PCM until known
         fake.clear()
@@ -75,7 +76,7 @@ def test_the_delay_follows_the_output_path(tmp_path, monkeypatch, media):
         menu.options('delay')
         texts = [w.text() for w in menu.body.findChildren(QLabel)]
         assert 'This output · Dolby Digital encoding · -50 ms' in texts, texts
-        assert window.audio_delays == {'auto|encode': -0.05, 'auto|pcm': -0.12}
+        assert chosen_delays(window.settings) == {'auto|encode': -0.05, 'auto|pcm': -0.12}
         # The file's own offset stays on top of whichever path plays.
         window.set_file_audio_delay(0.02)
         assert window.audio_delay() == -0.03
@@ -133,7 +134,8 @@ def test_a_setup_change_waits_for_mpvs_new_output(tmp_path, monkeypatch, media):
 
 def test_a_delay_changed_while_the_file_opens_is_sent_again(tmp_path, monkeypatch, media):
     """loadfile carries the delay as a per-file option, applied when the file
-    starts: a change made in between would be undone, so it is sent again."""
+    starts: a change made in between would be undone, so the delay mpv plays with is sent again at each file's load
+    (an entry mpv opens itself has no option of ours)."""
     folder, files = media
     window, fake = make_window(tmp_path, monkeypatch)
     try:
@@ -143,12 +145,12 @@ def test_a_delay_changed_while_the_file_opens_is_sent_again(tmp_path, monkeypatc
         fake.clear()
         load(window, fake, files['Ep 1.mkv'], open=False)
         assert ('audio-delay', -0.05) in fake.sets()
-        # Unchanged since loadfile: nothing more is sent.
+        # Unchanged since loadfile: the same delay again.
         window.close_file()
         load(window, fake, files['Ep 2.mkv'])
         fake.clear()
         load(window, fake, files['Ep 2.mkv'], open=False)
-        assert [s for s in fake.sets() if s[0] == 'audio-delay'] == []
+        assert [s for s in fake.sets() if s[0] == 'audio-delay'] == [('audio-delay', -0.05)]
     finally:
         window.close()
 
@@ -175,7 +177,7 @@ def test_by_default_the_sound_waits_for_the_screen_on_vulkan(tmp_path, monkeypat
         window.audio_state['audio-out-params'] = {'format': 'floatp'}
         window._update_audio_status()                   # an output change before the track list's reply
         prop(window, 'track-list', [{'type': 'video', 'id': 1, 'selected': True}])
-        assert delays() == []                           # nothing without the share, nothing again after
+        assert delays() == [('audio-delay', 0.125)]     # its load's, never one without the share
     finally:
         window.close()
 

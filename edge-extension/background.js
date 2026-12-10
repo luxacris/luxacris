@@ -285,7 +285,19 @@ function closeNative() {
   try { connection?.disconnect(); } catch {}
 }
 
+// The menu's Output device (popup.js): the player's Output device page by name, for this extension's own page
+// alone (YouTube's page never gets it), and a pick of one there (the player's setting, one for both players).
+// Nothing of it is kept; a connection opened for it alone closes after it.
+async function outputDevice(message) {
+  const {ownerTab=null}=await chrome.storage.session.get('ownerTab');
+  const response=await native('value' in message ? {action:'device',value:message.value} : {action:'devices'});
+  if(ownerTab===null) closeNative();
+  return response;
+}
+
 async function handle(message, sender) {
+  if(message.type==='outputDevice' && !sender.tab && sender.url===chrome.runtime.getURL('popup.html'))
+    return outputDevice(message);
   if (!trustedTab(sender)) return {ok: false, error: "Only a YouTube tab can control the desktop player."};
   if(message.type==='audibility') return {audible:tabAudibleFor(sender.tab,message.video)};
   const tabId = sender.tab.id;
