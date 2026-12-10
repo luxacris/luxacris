@@ -251,8 +251,8 @@ class EventsMixin:
                 self._output_float32_refused(message.get("text") or "")
             failed = HWDEC_FAILED.search(message.get("text") or "")
             if failed:
-                self.backend.note(f"Player: hardware decoding ({self.journal.text(failed.group(1), '<hidden>')}) failed during play; "
-                                  "mpv decodes with its next method from here")
+                self.backend.note("Player: hardware decoding ({}) failed during play; "
+                                  "mpv decodes with its next method from here", failed.group(1))
             self.display.log_message(message)     # a colour profile mpv cannot open
             return
         if self._hook_request is not None and message.get("request_id") == self._hook_request:
@@ -365,13 +365,16 @@ class EventsMixin:
             elif prop == 'storyboard' and data:
                 from .browser_protocol import youtube_id
                 try:
-                    if data.get('video') == youtube_id(self.source, direct=True):
+                    # what plays: the source, or the entry of its page's playlist (playing_source)
+                    if data.get('video') == youtube_id(self.playing_source(), direct=True):
                         self.page_stream = 'live' if data.get('live') else 'recorded' if data.get('recorded') else ''
-                        if self.youtube_resume and self.youtube_resume.video and self.loaded:
-                            if self.page_stream == 'recorded':
-                                self.youtube_resume.timer.start()
+                        resume = self.youtube_resume
+                        if resume and resume.video and self.loaded:
+                            # the video opened (each time its entry of the playlist plays, the others none)
+                            if data.get('video') == resume.video and self.page_stream == 'recorded':
+                                resume.timer.start()
                             else:
-                                self.youtube_resume.timer.stop()
+                                resume.timer.stop()
                         self.set_storyboard(data.get('storyboard'))
                         self.chapters = data.get('chapters', [])
                         self.set_qualities(*data.get('qualities') or (None,))
@@ -492,6 +495,10 @@ class EventsMixin:
                     if self.youtube_resume:
                         self.youtube_resume.save(finished=self.page_end() == 'finished')
                     self.status.setText("End of video · seek backward to replay")
+                    if self.loaded:
+                        self._start_up_next()       # what plays next counts down (player_next)
+                else:
+                    self._cancel_up_next(quiet=True)    # the video plays again: nothing comes next yet
             self.presets.fields_known()     # a field a rule asks about, known late: the rules choose again
             self._show_clock()
 
@@ -593,7 +600,8 @@ class EventsMixin:
         self.restart_pending = True
         self._restart_generation = self.backend.generation
         resume = bool(self.source) and (self.loaded or self.loading) and not self._parked
-        self._resume = {"source": self.source, "position": self.position, "paused": self.viewer_paused} if resume else None
+        self._resume = ({"source": self.reopened_source(), "position": self.position, "paused": self.viewer_paused}
+                        if resume else None)
         self.cancel_switch_hold()
         serial = (self.renderer_notice[0] + 1) if self.renderer_notice else 1
         self._notice_base = f"{what} at {time.strftime('%H:%M')}. The player restarted its video renderer."

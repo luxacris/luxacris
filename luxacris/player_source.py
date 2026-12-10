@@ -14,6 +14,7 @@ from PySide6.QtCore import QLocale, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QFileDialog
 
 from . import local_library, signin
+from .page_playlist import page_playlist_of
 from .config import PREMIUM, format_selector, media_source, ytdl_raw_options
 from . import media_colour
 from . import release_check
@@ -69,10 +70,21 @@ class YoutubeResume:
         return max(position, kept), (video, kept if kept > position else 0)
 
     def file_loaded(self):
+        """The open's first file loaded: where it resumed is said, if it is the video resumed (a playlist's address
+        may start another): an entry of the playlist mpv expanded the address into by its own address, not said while
+        mpv has not named it."""
         if self.resumed:
+            from .browser_protocol import youtube_id
             from .config import clock_text
             key = self.window.key_text('start_over')
-            self.window.show_text(f'Resumed at {clock_text(self.resumed)}' + (f' · {key}: start over' if key else ''))
+            page = page_playlist_of(self.window)
+            playing = page.playing_address() if page is not None and page.ids else self.window.source
+            try:
+                started = youtube_id(playing, direct=True)
+            except ValueError:
+                started = None
+            if started == self.video:
+                self.window.show_text(f'Resumed at {clock_text(self.resumed)}' + (f' · {key}: start over' if key else ''))
             self.resumed = 0
 
     def seek_sent(self, request, command):
@@ -121,6 +133,14 @@ class YoutubeResume:
             self.library.record_youtube(self.video, position, self.window.duration)
         self.sample = None
 
+    def hold(self):
+        """Another file of the playlist mpv expanded the address into starts: what the video opened played is saved,
+        and nothing more is until yt-dlp names the file's video as the one opened (its storyboard, EventsMixin):
+        the video keeps its identity while the playlist plays."""
+        self.save()
+        self.timer.stop()
+        self.pending_seek = None
+
     def stop(self):
         self.save()
         self.timer.stop()
@@ -141,12 +161,70 @@ class SourceMixin:
             return stream_name(self.source, title)
         return Path(self.source).stem
 
+    def playlist_video(self, source, video=None):
+        """A YouTube address that names a video of its playlist (watch?v=…&list=…, youtu.be/…?list=…; YouTube plays
+        the video, then the playlist on from it): (the address mpv opens, watch?v=…&list=… with the address's other
+        parameters, whose v= its ytdl hook starts the listed playlist at; that video's ID), else None. ``video``: the playlist's video to start at instead
+        (the one playing when it is opened again: its start is the open's own, so not the address's t= or start=),
+        also for a playlist's own address. (The local player opens an address as it is: its own options decide a
+        playlist, local_ytdlp.)"""
+        from .browser_protocol import youtube_address, youtube_id
+        parts = urlsplit(source)
+        playlist = parse_qs(parts.query).get('list')
+        if not playlist or not youtube_address(parts):
+            return None
+        dropped = ('v=',) if video is None else ('v=', 't=', 'start=')
+        if video is None:
+            try:
+                video = youtube_id(source, direct=True)
+            except ValueError:
+                return None             # the playlist's own address: from its first video
+        rest = '&'.join(part for part in parts.query.split('&') if not part.startswith(dropped))
+        return f'https://www.youtube.com/watch?v={video}&{rest}', video
+
+    def reopened_source(self):
+        """What opening the video that plays again opens (a renderer restart): the source, or a YouTube playlist's
+        address from the video of it that plays, which starts again at its own time (playlist_video)."""
+        named = self.playlist_video(self.source, self.youtube_source())
+        return named[0] if named else self.source
+
     def youtube_source(self):
+        """The YouTube video's id of what plays (playing_source), or None."""
         from .browser_protocol import youtube_id
         try:
-            return youtube_id(self.source, direct=True)
+            return youtube_id(self.playing_source(), direct=True)
         except ValueError:
             return None
+
+    def playing_source(self):
+        """The address or file of the video that plays: the entry of a page's playlist that plays or opens
+        (page_playlist), else the source opened."""
+        page = page_playlist_of(self)
+        return (page.playing_address() if page is not None else '') or self.source
+
+    def open_on_its_way(self):
+        """An open that can still take over the window is on its way: a local file asked for being looked at, an entry
+        of a page's playlist asked for and not started (the local player has more)."""
+        page = page_playlist_of(self)
+        return self._opener.pending is not None or (page is not None and page.asked is not None)
+
+    def entry_failure_words(self, message):
+        """Why an entry of a page's playlist could not open (its row, the picture: PagePlaylistFeature): the window's
+        words for a failure it knows, else yt-dlp's (MpvBackend.failure_reason), else, as the local player says, that
+        it could not be loaded."""
+        return self.backend.failure_reason() or 'it could not be loaded'
+
+    def entry_opens(self):
+        """An entry of a page's playlist starts as another video (PagePlaylistFeature): what the window knew of the
+        last one goes, and its YouTube position is kept only if it is the video the viewer opened (YoutubeResume.hold:
+        yt-dlp's answer names it)."""
+        if self.youtube_resume:
+            self.youtube_resume.hold()      # (what the last one played, with its duration)
+        self._new_video()
+        self.position = 0.0
+
+    def entry_refused(self, record):
+        """mpv refused an entry asked for: its error said why (command_error); nothing else to end here."""
 
     def _init_playback(self):
         """What plays, on a new window (PlayerWindow.__init__): nothing yet. open_source() sets them for a
@@ -241,15 +319,17 @@ class SourceMixin:
             try:
                 source = self.resolve_source(self.url.text())
             except (ValueError, OSError) as exc:
-                self._error(str(exc))
-                self._playback_state_changed()
+                self._not_opened(str(exc))
                 return
         if self.backend.failed and not self.revive():
-            self._error(self.stopped_message() if self.stopped_after_loss else "The video renderer is not running. Restart the player.")
+            self._not_opened(self.stopped_message() if self.stopped_after_loss
+                             else "The video renderer is not running. Restart the player.")
             return
+        if not resume:
+            self._withdraw_up_next()    # this open takes the window
         bridge = getattr(self, 'browser_bridge', None)
         if bridge and not resume and viewing is None:
-            bridge.opening = bridge.pending_open = None
+            bridge.window_opens()       # the window's own open: no hand-off's, nor its sign-in
         if self.restart_pending:
             # The old mpv is still connected but about to be replaced: open in the new one.
             if not resume:            # (a reload of the playing file is what the restart does anyway)
@@ -270,24 +350,16 @@ class SourceMixin:
                     position, viewing = self.youtube_resume.choose(source, position, 'window')
                 self.youtube_resume.video, self.youtube_resume.resumed = viewing
         paused = self.viewer_paused if resume else start_paused
+        page = page_playlist_of(self)
         if not resume:
-            self.subtitle_preference = None
-            self.external_subtitles.clear()
-            self.media_tracks = []
-            self.original_language = ''
-            self.page_stream = ''
-            self.set_storyboard(None)
-            self.chapters = []
-            self.last_sid = None
-            self.set_qualities(None)
-            self.audio_tracks, self.audio_language = None, audio
+            self._new_video(audio)
+            if page is not None:
+                page.reset()                # the last page's playlist is not this address's
         self.restore_subtitle = resume and self.subtitle_preference is not None
         self.source_titles.clear()
         self.source = source
         self.position = position
         self.set_load_pause(paused)
-        if not resume:
-            self.duration = 0
         self.source_dialog.hide()
         self.error_banner.hide()
         release_check.withdraw(self)   # the notice of a newer release waits until nothing plays
@@ -318,7 +390,18 @@ class SourceMixin:
             self.log_window.heading(heading)
             self.frame_counts = {}          # mpv counts each file's dropped and late frames anew
         self._film_before_load()            # the last file's film filter, out of mpv's chain first
-        self.backend.command("loadfile", source, "replace", -1, options)
+        # (a new open forgot the page's rows above: an entry plays here only for a reopen)
+        entry = self.backend.current_entry if page is not None and page.playing_address() else None
+        if entry is not None:
+            # An entry of a page's playlist (design 11.31) opens again where it is, not the page from its first
+            # entry: mpv_scripts/ytdlp_addresses.lua gives it its place once, and this open's format where the
+            # window chooses one for each open (the YouTube player's: its Quality and audio track).
+            self.backend.set('user-data/luxacris/ytdlp-resume',
+                             {'entry': entry, 'start': position, 'format': options.get('ytdl-format')})
+            page.play_again(entry, self.status.text())
+        else:
+            named = self.playlist_video(source)
+            self.backend.command("loadfile", named[0] if named else source, "replace", -1, options)
         self.display.expect(colour)
         self.display.apply()
         if probe is not None and colour is None:
@@ -329,6 +412,22 @@ class SourceMixin:
             self._colour_late(probe, self._open_count, None if disc else time.monotonic() + self.PROBE_LATE)
         self.video.setFocus()
         self.controls.last_move = time.monotonic()
+
+    def _new_video(self, audio=None):
+        """What the window knows of a video, forgotten for another one (an open, an entry of a page's playlist
+        mpv opens): its subtitle choice and files, tracks, storyboard, chapters, qualities, audio tracks and
+        duration; ``audio``: the YouTube audio track asked for it (youtube_audio.KEY; None: YouTube's default)."""
+        self.subtitle_preference = None
+        self.external_subtitles.clear()
+        self.media_tracks = []
+        self.original_language = ''
+        self.page_stream = ''
+        self.set_storyboard(None)
+        self.chapters = []
+        self.last_sid = None
+        self.set_qualities(None)
+        self.audio_tracks, self.audio_language = None, audio
+        self.duration = 0
 
     PROBE_BUDGET = 0.1      # s an open waits for media_colour before loadfile
     PROBE_LATE = 5.0        # s after which a late header read no longer counts (not a disc's)
@@ -353,16 +452,25 @@ class SourceMixin:
 
         def deliver(result):
             if isinstance(result, Exception):
-                self._error(str(result))
-                self._playback_state_changed()
+                self._not_opened(str(result))
                 return
             self.open_source(start_position=start_position, start_paused=start_paused, status=status,
                              prepared=result)
+        self._withdraw_up_next()        # the file's open takes the window while it is looked at
         self.status.setText(status or "Opening video…")
         self._opener.start(os.path.basename(text.rstrip('\\/')) or text, work, deliver, worker=self.OPEN_WORKER,
-                           path=text, failed=self._playback_state_changed)
+                           path=text, failed=self._not_opened)
         self._playback_state_changed()
         return True
+
+    def _not_opened(self, reason=None):
+        """An open asked did not take the window (a mistyped address, a file not there, no renderer): the window says
+        why (None: the opener said it), and what plays next is read again, nothing of the open being on its way
+        (up_next_changed)."""
+        if reason is not None:
+            self._error(reason)
+        self._playback_state_changed()
+        self.up_next_changed()
 
     @staticmethod
     def _probe_colour(source):
@@ -415,16 +523,44 @@ class SourceMixin:
     def load_options(self, position, paused):
         """Per-file loadfile options. The file's audio track is the format choice's (audio_language): mpv takes
         the track the format choice marks default (aid auto), never the number a pick in another file left."""
-        from .ytdlp import deno, resolve
         from .youtube_audio import selector
+        raw = self._ytdl_ready()
+        named = self.playlist_video(self.source)
+        if named is not None:
+            # A YouTube address the viewer gave that names a video of a playlist: the video, then the playlist on from
+            # it, as YouTube plays it (yt-dlp lists it, mpv's hook starts at the video). A hand-over names the video
+            # alone. The open's start (the address's t=, the video's YouTube position, where a reopen was) is the
+            # video's: mpv opens it as an entry, which loadfile's options never reach (mpv_scripts/ytdlp_addresses.lua
+            # starts it there, once).
+            raw += ',yes-playlist='
+            self.backend.set('user-data/luxacris/ytdlp-resume', {'video': named[1], 'start': position})
+        # a video opened here plays once: Repeat is its page playlist's (the entries, NextMixin.set_repeat)
+        return {"ytdl-format": format_selector(self.quality_preference, self.quality_limits,
+                                               selector(self.audio_language)),
+                "ytdl-raw-options": raw, "aid": "auto", "loop-file": "no", "start": str(position),
+                "pause": "yes" if paused else "no"}
+
+    def _ytdl_ready(self):
+        """Before mpv opens an address or an entry of a page's playlist: the yt-dlp its hook runs, the Deno found
+        now, and what the script gives the page's entries (_send_entry_options). The open's ytdl-raw-options."""
+        from .ytdlp import deno, resolve
         self._send_ytdlp_path()
         # the Deno found as this video opens (a failure's "play the video again": MpvBackend.failure_message)
         self.backend.opened_deno = deno().path
-        return {"ytdl-format": format_selector(self.quality_preference, self.quality_limits,
-                                               selector(self.audio_language)),
-                "ytdl-raw-options": ytdl_raw_options(self.signin_file, getattr(self.backend, "deno_path", None),
-                                                     resolve("auto")),
-                "aid": "auto", "start": str(position), "pause": "yes" if paused else "no"}
+        raw = ytdl_raw_options(self.signin_file, getattr(self.backend, "deno_path", None), resolve("auto"))
+        self._send_entry_options(raw)
+        return raw
+
+    def _send_entry_options(self, raw):
+        """What mpv_scripts/ytdlp_addresses.lua gives each entry of a page's playlist as its own options (mpv opens
+        the entries itself: loadfile's options never reach them), sent before each open: a new video's (Quality's
+        choice, YouTube's default audio track) and ``raw``, the yt-dlp options of the open (the sign-in among them).
+        Only entries (``entries``): an address the window opens has its own loadfile options."""
+        from .youtube_audio import selector
+        self.backend.set('user-data/luxacris/ytdlp', {'format': format_selector(self.quality_preference, None,
+                                                                                selector(None)),
+                                                      'raw': raw, 'signed': '', 'sites': [], 'aid': 'auto',
+                                                      'entries': True})
 
     def _send_ytdlp_path(self):
         """Automatic's yt-dlp for the next video, when it changed since mpv started: a copy Browser

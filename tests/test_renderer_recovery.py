@@ -39,6 +39,7 @@ def player(tmp_path, monkeypatch):
     window.backend.fake_connected = True
     window.url.setText(URL)
     window.source, window.loaded, window.position, window.duration = URL, True, 754.2, 3600.0
+    window.browser_bridge.page_video = 'aqz-KE-bpKQ'  # as a page's hand-over of it, whose open records it
     window.sent, window.restarts, window.app = sent, restarts, app
     yield window
     window.close()

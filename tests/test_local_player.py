@@ -412,6 +412,50 @@ def test_bitstream_status_disables_volume(tmp_path, monkeypatch, media):
         window.close()
 
 
+def test_up_next_follows_a_choice_through_files_found_off_the_gui_thread(tmp_path, monkeypatch, media):
+    """A countdown to the next file follows a change of Repeat or Shuffle; the next file is found as Next finds it, off
+    the GUI thread (the folder and the next season are looked at: a share asleep would hold the window)."""
+    import threading
+    from luxacris import local_queue
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setattr(window.up_next_timer, 'start', lambda interval: None)
+        load(window, fake, files['Ep 1.mkv'])
+        window._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+        assert window.up_next_active() and Path(window.up_next_target).name == 'Ep 2.mkv'
+        window.OPEN_WORKER = True       # (the routine tests' finder runs inline: conftest)
+        on_gui = []
+        find = local_queue.Route.find
+        monkeypatch.setattr(local_queue.Route, 'find', lambda route, step: on_gui.append(
+            threading.current_thread() is threading.main_thread()) or find(route, step))
+        window.set_repeat('all')
+        for _ in range(500):
+            if window._neighbor_waiting is None and on_gui:
+                break
+            QTest.qWait(10)
+        assert on_gui and not any(on_gui)
+        assert window.up_next_active() and Path(window.up_next_target).name == 'Ep 2.mkv'
+    finally:
+        window.close()
+
+
+def test_the_end_of_a_file_is_recorded(tmp_path, monkeypatch, media):
+    """A file played to its end has its place saved there, as a pause saves it (the next open finds it played);
+    with Play the next file automatically off, nothing else saves it then."""
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        window.set_autoplay(False)
+        load(window, fake, files['Ep 1.mkv'])
+        saved = []
+        monkeypatch.setattr(window, '_record_soon', lambda: saved.append(window.local_path))
+        window._event({'event': 'property-change', 'name': 'eof-reached', 'data': True})
+        assert saved == [str(files['Ep 1.mkv'])]
+    finally:
+        window.close()
+
+
 def test_the_up_next_card_plays_now_cancels_and_goes_with_the_file(tmp_path, monkeypatch, media):
     """Up next is a card on the picture: Play now and Cancel name their keys and do what N and Esc
     do; it sits at the picture's bottom left above the console's place, shows only with the
@@ -569,7 +613,7 @@ def test_up_next_countdown_stays_the_same_width_as_it_ticks(countdown, monkeypat
 def test_the_up_next_card_never_takes_the_keys_or_activation():
     """Its own flags, on a card built without a player (the tests park the player's windows with
     the same flags, so a card of a player window would not show their loss)."""
-    from luxacris.local_ui import UpNextCard
+    from luxacris.player_ui import UpNextCard
     qapp()
     owner = QWidget()
     card = UpNextCard(owner, lambda: None, lambda: None)

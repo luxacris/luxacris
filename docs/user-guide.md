@@ -905,7 +905,8 @@ the video's subtitle languages under **Subtitles/CC**, and its audio tracks unde
 
 Use the keyboard's media keys, the Windows media flyout or the lock screen to play
 or pause the video, including when its picture is in the page. Next and Previous
-use the connected YouTube page's controls. During a browser ad, YouTube handles
+go through a playlist you opened in this window, else use the connected YouTube page's controls. During a browser
+ad, YouTube handles
 the keys. A tab that handles Play and Pause keeps doing so on YouTube Home. If
 you close the tab and keep the player window, the window handles Play and Pause.
 When the tab handles the controls, its timeline and seek buttons move desktop
@@ -919,6 +920,32 @@ The player sends no channel name or video artwork.
 
 - **Opening.** Paste a video URL (Ctrl+L), open a local file (Ctrl+O), or drop
   either on the window.
+- **A playlist** you open in this window (a YouTube playlist's address,
+  `https://www.youtube.com/playlist?list=…`, or a playlist page of another site
+  yt-dlp supports) plays its videos in order, as in Lux Acris: **Playlist** on
+  the gear menu's main page reads where you are (`2/5`) and lists the videos
+  under the playlist's own title; a row plays its video. A YouTube video's
+  address in a playlist (`watch?v=…&list=…`, or its share link `youtu.be/…?list=…`)
+  plays that video, from the time the address gives or where you left it, then
+  the playlist on from it, as YouTube does; a video handed over from YouTube's
+  page is that video alone, and once you open something here that page's switch
+  turns off and the page no longer controls the window. At the end of a
+  video an **Up next** card counts down 5 seconds to the next one: **Play now**
+  (N) plays it at once, **Cancel** (Esc) stays on this one; the last video stops
+  at its end, unless **Repeat** plays it again (This video) or goes round the
+  playlist again in play order (The whole playlist; with Shuffle, its shuffled
+  order). **Playlist ▸ Shuffle**, **Repeat**
+  and **Play the next file automatically** work as in Lux Acris and are
+  remembered for this window, apart from the local player's. Shift+N / Shift+P,
+  the ⏮ ⏭ buttons on the bar (shown while a playlist plays) and the media keys
+  go to the next and previous video. A video that cannot open says why in its
+  row while the next one plays. Each video has its own qualities, audio tracks
+  and chapters, and a quality change reloads the video playing where it is.
+  Privacy: yt-dlp lists the playlist once and opens each video as it plays, as
+  for any address you open here, with the sign-in you turned on for a video
+  handed over from an ordinary YouTube window (a private window's ends when you
+  open something here); the player keeps no list of the playlist and saves a
+  position only for the video its address names.
 - **Always on top** (Shift+T, or right-click) keeps this window above other windows, as in
   Lux Acris, and is remembered for this window apart from the local player's. While the video
   plays in the page it keeps the browser's place among the windows instead; back in this window,
@@ -1140,7 +1167,8 @@ The desktop player takes the video when the ad finishes. In a detached
 window, as on the page, a message tells you when YouTube is playing an ad or waiting for you in the browser, cannot
 play the video there, or waits for you to open the YouTube tab.
 If playback stops early, the player stays on that video.
-A video opened directly in the desktop player stops at its end.
+A video opened directly in the desktop player stops at its end; a playlist opened there goes on to its next
+video (see [The browser player window](#the-browser-player-window)).
 
 Back and forward in the browser reconnect the tab without another switch. With several player windows
 open, the extension drives the first one that took the browser connection.
@@ -1173,8 +1201,10 @@ shows the streams your account may play.
   the access back.
 - Only that tab's youtube.com cookies are shared, only with the desktop
   player on this PC, and fresh with each video. They are kept in a file in your
-  Windows temporary folder for yt-dlp. The player stops using the file and tries to delete it
-  when it receives Off or closes. Cookies are never logged.
+  Windows temporary folder for yt-dlp. For a video from an ordinary window, the player stops using the file
+  and tries to delete it when it receives Off or closes; until then the videos you open in the player's own
+  window use it too. For a video from a private window, it also does so when you open another video, in the
+  page or in the player's own window. Cookies are never logged.
 - The switch shows whether the desktop player last reported using a browser sign-in. While the
   page waits for an answer to your click, the row says **Waiting…**. If sign-in fails, the row shows the reason. Hover over the
   row for the full message. For **No account cookies received**, sign in on youtube.com and
@@ -1382,7 +1412,7 @@ messages on the picture. These keys cannot be changed here.
 | **Playback** | |
 | Space, K | Play / pause |
 | Media keys | Play, pause, play/pause (fixed) |
-| Previous track key / Next track key | Use Previous or Next when available on the connected YouTube page |
+| Previous track key / Next track key | Previous / next video: of a playlist opened in this window, else the connected YouTube page's |
 | Left / Right | Back / forward 5 s |
 | J / L | Back / forward 10 s |
 | Ctrl+Left / Ctrl+Right | Back / forward 1 min |
@@ -1390,6 +1420,8 @@ messages on the picture. These keys cannot be changed here.
 | 0 … 9 | Jump to 0 %, 10 % … 90 % |
 | PgUp / PgDown | Previous / next chapter (the video's YouTube chapters) |
 | , / . | Previous / next frame |
+| N | Play Up next now (during the countdown) |
+| Shift+P / Shift+N | Previous / next video: of a playlist opened in this window, else the connected YouTube page's |
 | **Audio** | |
 | Up / Down | Volume up / down |
 | M | Mute |
@@ -1407,7 +1439,7 @@ messages on the picture. These keys cannot be changed here.
 | T | Theater (maximise / restore) |
 | I | Playback info |
 | Shift+T | Always on top |
-| Esc | Leave full screen |
+| Esc | Cancel Up next, then leave full screen |
 | Ctrl+L | Open a URL |
 | Ctrl+O | Open a local file |
 

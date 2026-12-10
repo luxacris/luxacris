@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, Q
                                QSpinBox, QSplitter, QPlainTextEdit, QVBoxLayout, QWidget)
 
 from . import app_ids, config, local_hdr, local_refresh, subtitle_size
+from .page_playlist import PagePlaylistFeature, page_playlist_of
 from .playback_log import PlaybackLog
 from . import (matrix_check, matrix_cores, picture_status, player_log, preset_player,
                quality_tiers, settings_check, shader_names, signin, user_shader_player)
@@ -30,6 +31,7 @@ from .player_ui import (DENOISE_TEMPORAL_TIP, MENU_KEYS, MenuRow, PICTURE_TIPS, 
                         VolumeSlider, default_context_actions, icon_button, install, time_font)
 from .local_features import digit_row, typed_key
 from .player_controls import ControlsMixin
+from .player_next import NextMixin
 from .player_info import InfoMixin
 from .player_subtitles import SubtitlesMixin
 from .player_source import SourceMixin, YoutubeResume
@@ -113,7 +115,7 @@ class VideoSurface(QFrame):
         event.accept()
 
 
-class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, PictureMixin, StagesMixin,
+class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMixin, PictureMixin, StagesMixin,
                    PassesMixin, MotionMixin, ShadersMixin, PrepareMixin, FitMixin, RateMixin, DisplayMixin,
                    EventsMixin, FailuresMixin, QMainWindow):
     # Subclasses (the local-file player) override these and the hook methods
@@ -217,6 +219,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self._init_hooks()                  # the pass check's state (player_passes)
         self._requests = {}           # query(): request id -> callback
         self._init_controls()               # the playback commands' state (player_controls)
+        self._init_next()                   # Up next's state (player_next)
         # The Playback log (live, this session's lines): made now, so it holds what came before it opens
         self.log_window = PlaybackLog(self)
         self.setWindowTitle(self.WINDOW_TITLE)
@@ -257,11 +260,17 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         output (DisplayIntegration.arguments, design section 8)."""
         arguments = [f"--osd-font-size={picture_status.OSD_FONT_SIZE}", *self.display.arguments()]
         if self.browser_refresh:
-            arguments += self.browser_refresh.arguments()
+            from .local_ytdlp import SCRIPT     # the yt-dlp options of a page's entries (player_source)
+            arguments += [*self.browser_refresh.arguments(), f"--script={SCRIPT}"]
         return arguments
 
+    def observed_properties(self):
+        """What the features observe besides the backend's own (a page's playlist: page_playlist)."""
+        return tuple(dict.fromkeys(p for f in self.features for p in f.OBSERVE))
+
     def _start_backend(self):
-        self.backend.start(int(self.video.winId()), self.mpv_arguments())   # positional: tests patch start(*_)
+        # positional: tests patch start(*_)
+        self.backend.start(int(self.video.winId()), self.mpv_arguments(), True, self.observed_properties())
 
     def _button(self, text, callback, primary=False):
         button = QPushButton(text)
@@ -553,7 +562,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         """The YouTube window's features: the refresh controls and the Windows HDR switch (local_hdr). The local
         window builds its feature list here."""
         self.browser_refresh = local_refresh.BrowserRefreshRate(self)
-        self.features = (self.browser_refresh, local_hdr.HdrSwitchFeature(self))
+        self.features = (self.browser_refresh, local_hdr.HdrSwitchFeature(self), PagePlaylistFeature(self))
         for feature in self.features:
             feature.restore(self.settings)
         QApplication.instance().aboutToQuit.connect(self._close_browser_features)
@@ -753,10 +762,6 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         """The widget filling the window below the error banner."""
         return self.video
 
-    def leading_controls(self):
-        """Console widgets placed around play/pause: the first half before it, the rest after it."""
-        return []
-
     def trailing_controls(self):
         """Control-bar widgets placed right before the captions button: Playback info,
         underlined like the captions button while the overlay shows."""
@@ -803,6 +808,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.dither.setCurrentText(self._saved_choice("dither", "dither", DITHERS, DEFAULT_DITHER))
         self.gpu_fit.setCurrentText(self._saved_choice("gpuFit", "gpuFit", GPU_FIT, DEFAULT_GPU_FIT))
         self.display.restore(self.settings)
+        self._restore_next(self.settings)
         self.subtitle_style = subtitle_size.restored(self.settings)
         self.your_shaders.restore()
         self.presets.restore()      # after the saved choices: the first start makes them the Defaults preset
@@ -849,6 +855,10 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
             self._prepare_decide()
 
     def _ready(self):
+        # A new mpv has none of the last one's playlist: a page's playlist of the last one has ended
+        page = page_playlist_of(self)
+        if page is not None:
+            page.reset()
         # A restarted mpv has connected and not yet named its renderer: the one known is the old mpv's
         self._renderer_awaited = bool(self.restart_pending)
         self.restart_pending = False
@@ -862,6 +872,8 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.status.setText("Ready · paste a link or drop a video file")
         self.backend.set("speed", self.speed.value())
         self.backend.set("volume", self.volume.value())
+        # Repeat ▸ This video for what mpv opens itself (a page's entries); an open gives its own (load_options)
+        self.backend.set("loop-file", "inf" if self.repeat == "one" else "no")
         self._sent_video_sync = self._shader_opts_sent = None    # a new mpv: nothing of ours is set yet
         self._new_mpv_dither()              # nor checked (player_shaders)
         if self.info_visible:
@@ -935,11 +947,16 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
     def _event(self, message):
         if self._playback is not None:
             self._playback.observe(message)
+        page = page_playlist_of(self)
+        if self.browser_refresh is not None and page is not None and page.entry_failure(message):
+            # An entry of a page's playlist failed and the next one opens (design 11.31): the page said why, and the
+            # window stays on the video (the local window asks its page itself: LocalPlayerWindow._event)
+            message = {**message, 'reason': 'entry-error'}
+        event = message.get('event')
         super()._event(message)
         if self.browser_preview is not None and message.get('name') in ('storyboard', 'duration'):
             self.browser_preview.refresh()
         if self.browser_refresh is not None:       # the YouTube window's features (the local window hands out its own)
-            event = message.get('event')
             for feature in self.features:
                 if event == 'file-loaded':
                     feature.file_loaded()
@@ -1013,8 +1030,11 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         return self.source
 
     def plays_next(self):
-        """Something plays after this video (local_hdr's end keeps a held switch for it): the video YouTube plays next,
-        as the page says (BrowserBridge.youtube_follows). The local window's is its Up next or an open on its way."""
+        """Something plays after this video (local_hdr's end keeps a held switch for it): Up next counts down or an
+        open is on its way (an entry of a page's playlist asked), or the video YouTube plays next, as the page says
+        (BrowserBridge.youtube_follows). The local window's is its Up next or an open on its way."""
+        if self.up_next_target is not None or self.open_on_its_way():
+            return True
         bridge = getattr(self, 'browser_bridge', None)
         return bridge is not None and bridge.youtube_follows()
 
@@ -1171,8 +1191,21 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
         self.controls.last_move = time.monotonic()
 
     def escape(self):
-        """The Escape shortcut (subclasses may give it more to cancel first)."""
+        """The Escape shortcut: cancels Up next's countdown, then leaves full screen (subclasses may give it more
+        to cancel first)."""
+        if self._cancel_up_next():
+            return
         self.exit_fullscreen()
+
+    def home_visible(self):
+        """The YouTube player has no home page (the local player's shows while nothing is loaded)."""
+        return False
+
+    def page_playlist_changed(self):
+        """What a page's playlist shows changed (page_playlist): an open menu page that shows it is drawn again, and
+        Previous and Next follow it."""
+        self.settings_menu.refresh_picture()
+        self._update_neighbor_buttons()
 
     def exit_fullscreen(self):
         if self.isFullScreen():
@@ -1239,6 +1272,7 @@ class PlayerWindow(ControlsMixin, InfoMixin, SubtitlesMixin, SourceMixin, Pictur
                 self._prepare_timer.stop()
             self._close_browser_features()
             self._opener.cancel()             # a file still being looked at does not open
+            self._withdraw_up_next()          # nor what Up next counted down to: the countdown and its card go
             self._update_awake()              # the display may sleep again
             self._restart_timer.stop()
             self._parse_timer.stop()          # a pending parse failure: no fallback after the window is gone

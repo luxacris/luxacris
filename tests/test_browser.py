@@ -109,6 +109,7 @@ def bridge(tmp_path, monkeypatch):
     window = PlayerWindow(settings=QSettings(str(tmp_path / 'bridge.ini'), QSettings.Format.IniFormat))
     window.browser_bridge = BrowserBridge(window, name=f'luxacris-unit-{os.getpid()}-{id(window)}')
     window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+    window.browser_bridge.page_video = 'aqz-KE-bpKQ'  # as a page's hand-over of it, whose open records it
     yield window.browser_bridge
     window.close()
     app.processEvents()
@@ -218,11 +219,14 @@ def test_signin_reply_and_status_follow_the_cookie_file(bridge, monkeypatch, tmp
     monkeypatch.setattr(bridge.window, "open_source", reload)
     write = signin.write
     monkeypatch.setattr(signin, "write", lambda cookies: write(cookies, tmp_path))
-    bridge.handle({"action": "open", "url": bridge.window.source})
+    bridge.handle({"action": "open", "url": bridge.window.source, "history": "auto"})     # an ordinary window's
     bridge._ready()  # the browser's video is loading when the viewer opens another address
     for cookies, expected in [(ACCOUNT, True), (None, False)]:
         if cookies is None:
-            # The viewer opened another address in the player before the toolbar withdrew access.
+            # The viewer opened another address in the player before the toolbar withdrew access: the hand-over
+            # ends, its sign-in stays until the viewer turns it off.
+            bridge.window_opens()
+            assert bridge.window.signin_file is not None
             bridge.window.source = "https://www.youtube.com/watch?v=Ab3_dE5-gH7"
             with pytest.raises(ValueError, match="no longer playing"):
                 bridge.handle({"action": "signin", "video": "aqz-KE-bpKQ", "value": ACCOUNT})
@@ -230,7 +234,7 @@ def test_signin_reply_and_status_follow_the_cookie_file(bridge, monkeypatch, tmp
         assert reply["ok"] and not reply["error"] and reply["signedIn"] is expected
         assert bridge.handle({"action": "status"})["signedIn"] is expected
         assert bool(list(tmp_path.glob(f"{signin.PREFIX}*"))) is expected
-    assert reloads == [{"start_position": 0, "start_paused": False, "viewing": (None, 0), "audio": None},
+    assert reloads == [{"start_position": 0, "start_paused": False, "viewing": ("aqz-KE-bpKQ", 0), "audio": None},
                        {"resume": True, "status": "Reloading with your sign-in…"},
                        {"resume": True, "status": "Reloading without your sign-in…"}]
     assert bridge.window.signin_file is None

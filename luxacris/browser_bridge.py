@@ -50,6 +50,10 @@ REFUSED = ("Another program holds the desktop player's connection, so nothing wa
            "Restart the PC if this stays.")
 # The reply once the player is closed (the host's, with nothing listening) or closing (closing()).
 CLOSED = {"ok": False, "error": "The desktop player is closed. Turn on the switch to start it again."}
+# The reply to a page whose hand-over the window's own open ended: its session ends (LuxAcris.sessionEnds) and its
+# video stays as it is in the page (released: nothing of the window's playback is its to take back).
+OPENED_HERE = {"ok": False, "released": True,
+               "error": "Another video was opened in the desktop player. Turn on the switch to play this one there."}
 # How long closing() waits, for all the pages it answers together, for each to read the answer and hang up
 # (at once when it does; each answer is also given up to 200 ms to leave): a page still writing its request when
 # its connection closes can lose the answer, and says the player did not respond.
@@ -125,6 +129,7 @@ class BrowserBridge(QObject):
         self.server.newConnection.connect(self._accept)
         self.clients = {}
         self.play_id = self.page_video = self.watcher = self.last_end = None
+        self.ended_play = None          # the hand-over the window's own open ended last (window_opens)
         # Whether YouTube plays a video after the finished one, as the page's statuses say (None: not known yet), and
         # whether this playback's page says it (its open's upNext): youtube_follows
         self.up_next = None
@@ -215,7 +220,7 @@ class BrowserBridge(QObject):
             if journal.private_video:
                 from .backend import BOT_CHECK
                 from .ytdlp import failure
-                cause = failure(self.window.backend.last_log)
+                cause = failure(self.window.backend.failure_log())
                 kind = cause[0].replace('_', ' ') if cause and cause[0] != 'other' else reason
                 if self.last_error == BOT_CHECK:
                     kind = "sign-in/bot check"
@@ -258,7 +263,10 @@ class BrowserBridge(QObject):
             return
         w = self.window
         title = self._media_title()
-        buttons = (self.track_buttons or ()) if self.watcher and self.page_video == self._source_video() else ()
+        if self.watcher and self.page_video == self._source_video():
+            buttons = self.track_buttons or ()      # the page's, which plays what comes next there
+        else:       # the window's own page playlist's (player_next)
+            buttons = tuple(name for name, step in (('previous', -1), ('next', 1)) if w._neighbor(step) is not None)
         status = 'paused' if self._media_paused() else 'playing'
         state = (title, status, 'previous' in buttons, 'next' in buttons)
         if state == self.transport_state:
@@ -303,8 +311,37 @@ class BrowserBridge(QObject):
             self._play()
         elif button == 'pause':
             self.window.request_pause()
-        elif self.watcher and self.page_video == self._source_video() and button in (self.track_buttons or ()):
+        elif button in ('next', 'previous'):
+            self.window.play_neighbor(1 if button == 'next' else -1)   # the window's playlist, or the page's
+
+    def page_track(self, button):
+        """Next or Previous ('next', 'previous') of the YouTube page that owns the video playing, which plays what
+        comes next there (PlayerWindow.play_neighbor): told to it, True; False when no page owns it, or it has none."""
+        if self.watcher and self.page_video == self._source_video() and button in (self.track_buttons or ()):
             self._notify_page({'track': button})
+            return True
+        return False
+
+    def neighbors_changed(self):
+        """The window's Next and Previous changed (its page playlist, Shuffle, Repeat): the media flyout follows."""
+        self._sync_transport()
+
+    def window_opens(self):
+        """The window opens something of its own (an address, a file): the hand-over ends, the open on its way, the
+        page's watch, its play and the video it named, so nothing the tab sends reaches what the window opened
+        (_handed_over); a private window's hand-over takes its sign-in with it, an ordinary one's stays until the
+        viewer turns it off or the player closes (PRIVACY.md)."""
+        if self.window.journal.private_video:      # (the hand-over's protection, before the open chooses its own)
+            self.signin_error = self.window.set_signin(None)
+        self.ended_play = self.play_id or self.ended_play
+        self.opening = self.pending_open = None
+        self._end_watch()
+
+    def _handed_over(self, message):
+        """A tab's command reaches only the playback it handed over, playing or opening here (page_video, which its
+        open records and the window's own open ends), never what the window opened itself."""
+        if self.page_video is None or message['video'] != self.page_video:
+            raise ValueError("This browser video is no longer playing in the desktop player.")
 
     def _play(self):
         if self.window.page_end() == 'finished':
@@ -462,8 +499,10 @@ class BrowserBridge(QObject):
     HEAVY = ("storyboard", "chapters", "subtitleMenu")
 
     def _source_video(self):
+        """The YouTube video that plays: the source, or the entry of its page's playlist that plays (an address that
+        names a video names it for every entry)."""
         try:
-            return youtube_id(self.window.source)
+            return youtube_id(self.window.playing_source())
         except ValueError:
             return None
 
@@ -639,6 +678,9 @@ class BrowserBridge(QObject):
         # action or a 'preset' command's, and gets the other pages in 'menu'.
         older = "page" not in message
         page = message.get("page")
+        if self.ended_play is not None and self.ended_play in (message.get('watchPlay'), message.get('follow'),
+                                                               message.get('playId')):
+            return dict(OPENED_HERE)        # the hand-over the window's own open ended: its page's session ends with it
         if action == "open":
             if 'follow' in message and (message['follow'] != self.play_id or self.page_video != self._source_video()):
                 raise ValueError('This playback is no longer connected.')
@@ -696,8 +738,7 @@ class BrowserBridge(QObject):
             else:
                 self._open(message)
         elif action == "release":
-            if message["video"] != self.overlay_state()["video"]:
-                raise ValueError("This browser video is no longer playing in the desktop player.")
+            self._handed_over(message)
             if self.pending_open:
                 self.signin_error = self.window.set_signin(None)
             state = self.state()
@@ -743,8 +784,7 @@ class BrowserBridge(QObject):
             self.window.show_log()
             return {'ok': True}
         elif action in ('overlay', 'mode'):
-            if message['video'] != self.overlay_state()['video']:
-                raise ValueError('This browser video is no longer playing in the desktop player.')
+            self._handed_over(message)
             if action == 'overlay':
                 self.overlay.update(message['value'])
                 # Firefox: a report the player did not take (the window moved meanwhile): the page reads it again
@@ -754,12 +794,11 @@ class BrowserBridge(QObject):
             else:
                 self.overlay.detach()
         elif action == "signin":
-            if message["value"] is not None and message["video"] != self._source_video():
-                raise ValueError("This browser video is no longer playing in the desktop player.")
+            if message["value"] is not None:
+                self._handed_over(message)      # (off is the viewer's, from any tab)
             self.signin_error = self.window.set_signin(message["value"], reload=not self.pending_open)
         elif action != "status":
-            if message["video"] != self.overlay_state()["video"]:
-                raise ValueError("This browser video is no longer playing in the desktop player.")
+            self._handed_over(message)
             if self.pending_open or not self.window.loaded:
                 state = self._playback_state()
                 reply = {"ok": False, "loading": not bool(state["error"]),

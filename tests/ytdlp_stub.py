@@ -5,7 +5,11 @@
 It appends ARGS (what mpv's hook passed) to RECORD as one JSON line and answers as yt-dlp would:
 ``--version`` prints a version; an address ending in ``v=private`` gets yt-dlp's private-video
 error; one ending in ``list=pl`` gets a playlist of two entries (localhost and 127.0.0.1, on its
-port), one ending in ``list=pf`` a playlist whose first entry is a private video; one ending in
+port), one ending in ``list=yt`` YouTube's playlist answer of two videos on youtube.com (ytEntryOne1, ytEntryTwo2,
+each answered as a recorded video of CLIP), which mpv's hook starts at the video its address names (a video's address
+in it only with --yes-playlist: the video otherwise), one ending in ``list=pf`` a
+playlist whose first entry is a private video, one ending in ``list=pd`` a
+YouTube playlist of two dubbed videos (dubbed_video); one ending in
 ``v=live`` a live video (``is_live``) of two HLS formats, as a site's live video is answered: CLIP
 (320×180, chosen) and a taller one whose address is not served (``gone.m3u8`` beside it); one ending in
 ``v=dubbed`` and five more characters a video of two audio tracks (dubbed_video); any other address gets the
@@ -15,7 +19,7 @@ whose stream is CLIP. It never reaches the network and reads nothing but its arg
 import json
 import re
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 
 def main():
@@ -49,6 +53,12 @@ def main():
         print(json.dumps({'_type': 'playlist', 'id': 'pf', 'title': 'Stub playlist', 'extractor': 'generic',
                           'extractor_key': 'Generic', 'webpage_url': url, 'entries': entries}))
         return 0
+    if url.endswith('list=pd'):
+        entries = [{'_type': 'url', 'id': video, 'title': title, 'url': f'https://www.youtube.com/watch?v={video}'}
+                   for video, title in (('dubbedEntr1', 'Dub 1'), ('dubbedEntr2', 'Dub 2'))]
+        print(json.dumps({'_type': 'playlist', 'id': 'pd', 'title': 'Stub dubs', 'extractor': 'youtube:tab',
+                          'extractor_key': 'YoutubeTab', 'webpage_url': url, 'entries': entries}))
+        return 0
     if url.endswith('list=pl'):
         # A playlist of two entries on this address's port: one at localhost, one at 127.0.0.1.
         port = urlsplit(url).port
@@ -56,6 +66,17 @@ def main():
                    for n, host in ((1, 'localhost'), (2, '127.0.0.1'))]
         print(json.dumps({'_type': 'playlist', 'id': 'pl', 'title': 'Stub playlist', 'extractor': 'generic',
                           'extractor_key': 'Generic', 'webpage_url': url, 'entries': entries}))
+        return 0
+    if url.endswith('list=yt') and ('v' not in parse_qs(urlsplit(url).query) or '--yes-playlist' in args):
+        entries = [{'_type': 'url', 'id': video, 'title': f'Entry {n}', 'url': f'https://www.youtube.com/watch?v={video}'}
+                   for n, video in ((1, 'ytEntryOne1'), (2, 'ytEntryTwo2'))]
+        print(json.dumps({'_type': 'playlist', 'id': 'yt', 'title': 'Stub list', 'extractor': 'youtube:tab',
+                          'extractor_key': 'YoutubeTab', 'webpage_url': url, 'entries': entries}))
+        return 0
+    if re.search(r'v=ytEntry\w{4}$', url):
+        print(json.dumps({'id': url.rsplit('v=', 1)[1], 'title': 'Stub entry', 'extractor': 'youtube',
+                          'extractor_key': 'Youtube', 'webpage_url': url, 'url': clip, 'ext': 'mp4', 'protocol': 'http',
+                          'duration': 8, 'vcodec': 'h264', 'acodec': 'none', 'live_status': 'not_live'}))
         return 0
     if re.search(r'v=dubbed[\w-]{5}$', url):
         print(json.dumps(dubbed_video(url, clip, args)))

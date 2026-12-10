@@ -788,6 +788,29 @@ _URL = re.compile(r'https?://\S+', re.I)
 _MODULE = re.compile(r'\[[\w/.-]+\] ')     # the start of an mpv module's line: "[ffmpeg] ", "[vo/gpu-next] "
 
 
+def _hooked(log):
+    """mpv's lines of ``log`` that count for a page: once the hook ran, only what it said (its lines, and the lines
+    that continue one; mpv's own first try at a page can fail in its own words: an HTTP 404 of a page that is not
+    one), and those lines of the hook."""
+    lines = [line for line in str(log or '').splitlines() if not line.startswith('Player:')]
+    hooked, inside = [], False
+    for line in lines:
+        inside = line.startswith('[ytdl_hook]') or (inside and not _MODULE.match(line))
+        if inside:
+            hooked.append(line)
+    return hooked or lines, hooked
+
+
+def said(log):
+    """yt-dlp's own words for a page it could not open (its first error, the address left out), as the player
+    quotes them, or None when yt-dlp said no error."""
+    errors = [line for line in _hooked(log)[1] if 'error:' in line.lower()]
+    if not errors:
+        return None
+    words = _URL.sub('<address>', errors[0].split('ERROR:', 1)[-1].split('error:', 1)[-1]).strip()
+    return f'yt-dlp could not open the page: {words[:200]}'
+
+
 def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, names=False):
     """(kind, text) of a page that failed, from mpv's ``log`` of the address (the backend's
     last_log), or None when yt-dlp said nothing the player knows. ``copy``: the Copy that ran
@@ -799,15 +822,7 @@ def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, nam
     and that the next page has (named, or the one mpv started with) says try again ('runtime_later'); one
     the page's yt-dlp is not told of, mpv's next start ('runtime_restart'); the Deno the page opened with,
     named and failing, the reason for none, so neither repeats."""
-    lines = [line for line in str(log or '').splitlines() if not line.startswith('Player:')]
-    # Once the hook ran, only what it said counts (its lines, and the lines that continue one):
-    # mpv's own first try at a page can fail in its own words (an HTTP 404 of a page that is not one).
-    hooked, inside = [], False
-    for line in lines:
-        inside = line.startswith('[ytdl_hook]') or (inside and not _MODULE.match(line))
-        if inside:
-            hooked.append(line)
-    lines = hooked or lines
+    lines, hooked = _hooked(log)
     text = '\n'.join(lines).lower()
     name = browser_label(browser)
     kind = None
@@ -819,14 +834,12 @@ def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, nam
         kind = 'container'              # the chosen container is gone, or its profile has none
     errors = [line for line in hooked if 'error:' in line.lower()]
     if kind is None and any(mark in text for mark in JS_RUNTIME):
-        said = '\n'.join(errors).lower()
-        if not errors or any(mark in said for mark in JS_RUNTIME_ERRORS):
+        told = '\n'.join(errors).lower()
+        if not errors or any(mark in told for mark in JS_RUNTIME_ERRORS):
             kind = 'runtime'
     if kind is None:
-        if not errors:
-            return None
-        said = _URL.sub('<address>', errors[0].split('ERROR:', 1)[-1].split('error:', 1)[-1]).strip()
-        return 'other', f'yt-dlp could not open the page: {said[:200]}'
+        words = said(log)
+        return ('other', words) if words else None
     runtime = deno() if kind == 'runtime' else None
     if runtime is not None and override_missing(runtime):
         kind, copy = 'runtime_override', runtime     # LUXACRIS_DENO names no file: its reason

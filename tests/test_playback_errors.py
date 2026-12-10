@@ -8,6 +8,24 @@ from PySide6.QtWidgets import QApplication
 from luxacris.backend import MpvBackend, playback_error
 
 
+def test_a_note_hides_what_it_quotes_in_a_private_session():
+    """A player line quoting mpv's or yt-dlp's words (an entry's failure, mpv's start error) keeps them out of the
+    automatic log and the Playback log while a private session plays, as mpv's own lines are kept out; its own words
+    stay."""
+    from luxacris.player_log import PlaybackJournal
+    QApplication.instance() or QApplication([])
+    backend = MpvBackend()
+    journaled, shown = [], []
+    backend._journal = journaled.append
+    backend.diagnostic.connect(shown.append)
+    backend.privacy = PlaybackJournal('youtube')
+    for private in (None, 'privVideo01'):
+        backend.privacy.select(private)
+        backend.note('Player: playlist entry not opened: {}', '[youtube] entryOne001: Incomplete data received')
+    assert journaled == shown == ['Player: playlist entry not opened: [youtube] entryOne001: Incomplete data received',
+                                  'Player: playlist entry not opened: <hidden>']
+
+
 def test_bot_check_is_reported_instead_of_misleading_file_format_error():
     message = playback_error("[ytdl_hook] ERROR: Sign in to confirm you’re not a bot. "
                              "Use --cookies https://example.test/private?token=secret",

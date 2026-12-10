@@ -19,15 +19,27 @@ from .config import GPU_SHADER_CACHE, MissingOverride, executable, renderer_argu
 
 BOT_CHECK = ("YouTube blocked the player's video request with a sign-in/bot check. "
              "Continue in YouTube for now.")
+# The failures whose own words (ytdlp.REASONS) the YouTube window says as they are: they name no place of the local
+# player's menus.
+SAID_AS_IS = ('private', 'geo', 'removed', 'drm', 'unsupported', 'network')
 
 
 def playback_error(log, file_error='unknown error', started_deno=None, opened_deno=None, names=None):
-    """Translate known extraction failures without exposing URLs or credentials. ``started_deno``:
-    the Deno mpv started with (MpvBackend.deno_path); ``opened_deno``: the one found when the video
-    opened (MpvBackend.opened_deno); ``names``: whether its options named a Deno found since
-    (MpvBackend.runtime_names; None: the browser player's rule, names_runtime of Automatic's copy)."""
+    """The YouTube window's banner for an address it could not open: its words for a failure it knows
+    (failure_words), else that it could not, the Playback log saying more."""
+    return (failure_words(log, started_deno, opened_deno, names)
+            or 'Could not open the video: ' + file_error + '. See Playback log for details.')
+
+
+def failure_words(log, started_deno=None, opened_deno=None, names=None):
+    """The YouTube window's words for a failure it knows, without URLs or credentials, or None: its banner's and an
+    entry's of a page's playlist (MpvBackend.failure_reason). A failure whose own words name no place of the local
+    player's (SAID_AS_IS) is said in them. ``started_deno``: the Deno mpv started with (MpvBackend.deno_path);
+    ``opened_deno``: the one found when the video opened (MpvBackend.opened_deno); ``names``: whether its options
+    named a Deno found since (MpvBackend.runtime_names; None: the browser player's rule, names_runtime of
+    Automatic's copy)."""
     text = log.lower()
-    from .ytdlp import failure, names_runtime, override_missing, resolve
+    from .ytdlp import override_missing, resolve
     if 'youtube-dl failed: not found or not enough permissions' in text:
         # mpv's hook found no yt-dlp at the path it was given: the player ships none, or
         # LUXACRIS_YT_DLP names no file (then its reason: no other yt-dlp runs in its place).
@@ -36,8 +48,7 @@ def playback_error(log, file_error='unknown error', started_deno=None, opened_de
             return f'This video cannot play here: {copy.reason}'
         return ('yt-dlp is not installed, so this video cannot play here: download it in Browser setup, '
                 'or put your own yt-dlp.exe on PATH.')
-    names = names_runtime(resolve('auto')) if names is None else names
-    found = failure(log, started_deno=started_deno, opened_deno=opened_deno, names=names)
+    found = youtube_failure(log, started_deno, opened_deno, names)
     if found and found[0] == 'runtime_override':
         return found[1]
     if found and found[0] == 'runtime':
@@ -49,7 +60,17 @@ def playback_error(log, file_error='unknown error', started_deno=None, opened_de
         return 'yt-dlp needs a JavaScript runtime for this video: Deno is there now; restart the player.'
     if 'confirm' in text and 'not a bot' in text:
         return BOT_CHECK
-    return 'Could not open the video: ' + file_error + '. See Playback log for details.'
+    if found and found[0] in SAID_AS_IS:
+        return found[1]
+    return None
+
+
+def youtube_failure(log, started_deno=None, opened_deno=None, names=None):
+    """ytdlp.failure's (kind, text) of an address the YouTube player could not open, its yt-dlp Automatic's
+    (playback_error's arguments), or None."""
+    from .ytdlp import failure, names_runtime, resolve
+    names = names_runtime(resolve('auto')) if names is None else names
+    return failure(log, started_deno=started_deno, opened_deno=opened_deno, names=names)
 
 
 # Volume 100 is mpv's unity gain: the decoded samples reach the device bit for bit
@@ -178,6 +199,10 @@ class MpvBackend(QObject):
         self.attempts = 0
         self.closing = False
         self.last_log = ""
+        # mpv's lines of the file playing, from its log in order with its events (start-file starts it): what a
+        # failure of that file reads (failure_log). mpv's output pipe can run ahead of its events, so last_log
+        # can already hold the next entry's lines when an entry of a page's playlist ends.
+        self.file_log = ""
         self.still_combed = 0    # field matching's frames left combed this video (STILL_COMBED), the first logged
         self._partial = {}       # stream -> the end of mpv's last read, a line not yet complete
         self.endpoint = ""
@@ -380,7 +405,7 @@ class MpvBackend(QObject):
         self.load_request = self.load_entry = self.current_entry = None
         self.expanded = set()
         self.was_ready = self._lost = False
-        self.last_log = ""
+        self.last_log = self.file_log = ""
         self.generation += 1
         self._journal("restarting mpv")
         start()
@@ -563,6 +588,7 @@ class MpvBackend(QObject):
                 mpv_updates.started(self.mpv_path, "frame")
             if message.get("event") == "start-file":
                 self.first_track_request = None
+                self.file_log = ""      # each file's own lines: an entry of a page's playlist after another's
                 self.current_entry = message.get("playlist_entry_id")
                 if self.load_request is None and self.current_entry in self.expanded:
                     self.load_entry = self.current_entry     # an entry of the loaded page's playlist
@@ -570,6 +596,8 @@ class MpvBackend(QObject):
                 # Belongs to a file that a newer loadfile already replaced.
                 # Applying it would mark the new video loaded (or failed) early.
                 continue
+            if message.get("event") == "log-message":
+                self._file_line(message)
             if message.get("event") == "log-message" and self.ipc_diagnostics:
                 if self.current_entry is None or self.current_entry != self.load_entry or self.load_request is not None:
                     continue    # a replaced file, or between the request and its entry
@@ -659,8 +687,13 @@ class MpvBackend(QObject):
         entry = message.get("playlist_entry_id") if message.get("event") == "end-file" else self.current_entry
         return entry != self.load_entry
 
-    def note(self, message):
-        """A line of the player's own in the Playback log (e.g. the GPU API fallback)."""
+    def note(self, message, *quoted):
+        """A line of the player's own in the Playback log (e.g. the GPU API fallback). ``quoted``: what it quotes of
+        mpv's or yt-dlp's own words, put in its ``{}``s: they can name a private session's video, so the privacy
+        filter, their one owner here, hides them there (<hidden>), as it hides mpv's own lines."""
+        if quoted:
+            message = message.format(*(self.privacy.text(str(q), '<hidden>') if self.privacy else str(q)
+                                       for q in quoted))
         self._log(message.encode('utf-8'), player=True)
 
     def note_apart(self, message):
@@ -742,13 +775,44 @@ class MpvBackend(QObject):
         self._lines("stderr", self.process.readAllStandardError(), final)
 
     def failure_message(self, file_error='unknown error'):
+        return playback_error(self.failure_log(), file_error, getattr(self, 'deno_path', None),
+                              getattr(self, 'opened_deno', None), getattr(self, 'runtime_names', None))
+
+    def failure_reason(self):
+        """Why the file that could not open failed, as a reason the window quotes (an entry of a page's playlist: its
+        row and the picture): its words for a failure it knows (failure_words), else yt-dlp's own as the local player
+        quotes them (ytdlp.said), which a private session's say nothing of; None when nothing is known."""
+        from .ytdlp import said
+        log = self.failure_log()
+        words = failure_words(log, getattr(self, 'deno_path', None), getattr(self, 'opened_deno', None),
+                              getattr(self, 'runtime_names', None))
+        if words is None:
+            words = said(log)
+            if words and self.privacy is not None:
+                words = self.privacy.text(words, None)
+        return words
+
+    def _file_line(self, message):
+        """A line of mpv's log (the level the window asked: log_messages_level) for file_log: its warnings and
+        errors, and its ytdl hook's lines (yt-dlp's own words among them)."""
+        level, prefix = message.get("level"), message.get("prefix")
+        if level in ("warn", "error", "fatal") or prefix == "ytdl_hook":
+            line = f"[{prefix}] {str(message.get('text') or '').rstrip()}"
+            self.file_log = (self.file_log + "\n" + line)[-6000:]
+
+    def failure_log(self):
+        """mpv's lines of the file that could not open or play, which its failure reads (playback_error, ytdlp.failure):
+        its own from mpv's log, which the window asks for (file_log, empty when mpv said nothing of it), else mpv's
+        latest output (last_log)."""
+        self._read_output()
+        return self.file_log if self.ipc_level != "no" else self.last_log
+
+    def _read_output(self):
         # IPC can deliver end-file before Qt dispatches the process output signal. While mpv
         # still runs (idle after a failed file), a held part line may yet be completed.
         final = self.process.state() == QProcess.ProcessState.NotRunning
         self._stdout(final=final)
         self._stderr(final=final)
-        return playback_error(self.last_log, file_error, getattr(self, 'deno_path', None),
-                              getattr(self, 'opened_deno', None), getattr(self, 'runtime_names', None))
 
     def _stdout(self, final=False):
         self._lines("stdout", self.process.readAllStandardOutput(), final)
@@ -759,8 +823,7 @@ class MpvBackend(QObject):
             if self._fall_back("it could not be started"):
                 return
             self.failed = True
-            self.note("Player: mpv could not start: " + (self.privacy.text(self.process.errorString())
-                                                        if self.privacy else self.process.errorString()))
+            self.note("Player: mpv could not start: {}", self.process.errorString())
             self.error.emit("The video renderer (mpv) could not start. Reinstall the players, or restart the PC.")
 
     def _finished(self, code, status):

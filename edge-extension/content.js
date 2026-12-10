@@ -771,7 +771,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       else render('Opening video in the desktop player…','opening');
     } else {
       active = false;
-      release("previous");
+      release(response?.released ? false : "previous");     // released: nothing of the player's is the page's
       state={video:videoId,error:response?.error || "Connection failed."};
       render(state.error,null,response?.cannotPlay===true,visit);
     }

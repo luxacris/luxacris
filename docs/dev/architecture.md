@@ -72,6 +72,9 @@ test does not check: `config` with `mpv_updates` and `ytdlp`, `component_updates
   class is in mixins, one module each, which `PlayerWindow` inherits; `app` still exports the
   names other modules and tests import from it:
   - `player_controls`: the playback commands (keys, wheel, volume, chapters, frames, seeking);
+  - `player_next`: what plays next: Shuffle, Repeat and Play the next file automatically (one state each, kept in
+    the window's settings), Up next, and Next and Previous through a page's playlist (`page_playlist`, a feature
+    both windows have; the local player adds its files);
   - `player_source`: opening a source, yt-dlp's options, the quality list;
   - `player_subtitles`: subtitles and the track list;
   - `player_picture`: the Post-processing settings, presets and `apply_picture`;
@@ -102,8 +105,8 @@ test does not check: `config` with `mpv_updates` and `ytdlp`, `component_updates
   (`player_rate`), `_init_failures` (`player_failures`), `_init_passes`, `_init_hooks` (`player_passes`),
   `_init_info` (`player_info`), `_init_picture` (`player_picture`), `_init_subtitles` (`player_subtitles`),
   `_init_playback`, `_init_source` (`player_source`), `_init_video`, `_init_renderer` (`player_events`),
-  `_init_scaling` (`player_stages`), `_init_display` (`player_display`), `_init_power` (`player_fit`) and
-  `_init_controls` (`player_controls`)
+  `_init_scaling` (`player_stages`), `_init_display` (`player_display`), `_init_power` (`player_fit`),
+  `_init_controls` (`player_controls`) and `_init_next` (`player_next`)
   where their start values stood;
   `tests/test_player_state.py` keeps them out of `__init__`.
 

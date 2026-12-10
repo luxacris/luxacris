@@ -628,9 +628,9 @@ def test_speed_keys_repeat_wheel_and_awake_reach_mpv(app, media, tmp_path, keep_
         player.wait(lambda: player.query('speed') == 1.0)
         from luxacris import local_queue
         queue = local_queue.queue_of(window)
-        queue.set_repeat('one')
+        window.set_repeat('one')
         player.wait(lambda: player.query('loop-file') == 'inf')
-        queue.set_repeat('off')
+        window.set_repeat('off')
         player.wait(lambda: player.query('loop-file') in ('no', False))
         volume = player.query('volume')
         window.wheel_turned(-120, 0)

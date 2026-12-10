@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QLabel, QPushButton
 
 from luxacris import local_queue
 from luxacris.local_queue import PlayQueue, is_playlist, read_playlist, write_playlist
@@ -185,8 +185,8 @@ def test_shuffle_follows_its_own_order_and_ends(tmp_path, monkeypatch, media):
     try:
         window.open_path(files['Ep 1.mkv'])
         settle(window)
-        queue.shuffler.seed(3)
-        queue.set_shuffle(True)
+        window.shuffler.seed(3)
+        window.set_shuffle(True)
         order = queue.play_order()
         assert order[0] == str(files['Ep 1.mkv']) and sorted(order) == sorted(queue.queue.items)
         assert window.settings.value('queue/shuffle', False, bool) is True
@@ -195,7 +195,7 @@ def test_shuffle_follows_its_own_order_and_ends(tmp_path, monkeypatch, media):
         settle(window)
         assert local_queue.target(window, 1) is None      # played through: no folder order after it
         assert local_queue.target(window, -1) == Path(order[1])
-        queue.set_repeat('all')
+        window.set_repeat('all')
         assert local_queue.target(window, 1) == Path(order[0])
         # A changed playlist keeps the order played so far; a new video joins it after
         # the file playing.
@@ -205,7 +205,7 @@ def test_shuffle_follows_its_own_order_and_ends(tmp_path, monkeypatch, media):
         queue.add([str(extra)])
         assert queue.play_order()[:2] == [order[0], order[2]] and queue.play_order()[2] == str(extra)
         queue.toggle_shuffle()
-        assert not queue.shuffle and ('show-text', 'Shuffle off', 2000) in fake.calls
+        assert not window.shuffle and ('show-text', 'Shuffle off', 2000) in fake.calls
     finally:
         window.close()
 
@@ -220,23 +220,23 @@ def test_repeat_this_video_and_the_whole_playlist(tmp_path, monkeypatch, media):
         assert loadfile(fake)[4]['loop-file'] == 'no'
         load(window, fake, files['Ep 10.mkv'], open=False)
         assert local_queue.target(window, 1) is None                    # the last one, repeat off: no next
-        queue.set_repeat('all')
+        window.set_repeat('all')
         assert local_queue.target(window, 1) == files['Ep 1.mkv']      # the last one: the first again
-        queue.set_repeat('one')
+        window.set_repeat('one')
         assert ('loop-file', 'inf') in fake.sets()
         window.open_path(files['Ep 1.mkv'])
         settle(window)
         assert loadfile(fake)[4]['loop-file'] == 'inf'
         queue.cycle_repeat()
         queue.cycle_repeat()
-        assert queue.repeat == 'off' and ('show-text', 'Repeat: Off', 2000) in fake.calls
+        assert window.repeat == 'off' and ('show-text', 'Repeat: Off', 2000) in fake.calls
     finally:
         window.close()
     # Both are remembered.
     window, fake = make_window(tmp_path, monkeypatch, settings={'queue/repeat': 'all', 'queue/shuffle': True})
     try:
         queue = local_queue.queue_of(window)
-        assert queue.repeat == 'all' and queue.shuffle
+        assert window.repeat == 'all' and window.shuffle
     finally:
         window.close()
 
@@ -252,6 +252,9 @@ def test_the_playlist_page_removes_moves_and_repeats(tmp_path, monkeypatch, medi
         load(window, fake, files['Ep 1.mkv'], open=False)
         menu.open_block('queue')
         assert names(menu)[:4] == ['Playlist', 'Ep 1.mkv', 'Ep 2.mkv', 'Ep 10.mkv']
+        direct = Qt.FindChildOption.FindDirectChildrenOnly
+        headings = [label.text() for label in menu.body.findChildren(QLabel, options=direct)]
+        assert 'Playlist' not in headings       # the files' heading: only below a page's playlist
         assert 'Delete' in row(menu, 'Ep 2.mkv').toolTip()
         # Alt+Down moves the focused row down; the row keeps the focus.
         target = row(menu, 'Ep 1.mkv')
@@ -286,12 +289,12 @@ def test_the_playlist_page_removes_moves_and_repeats(tmp_path, monkeypatch, medi
         row(menu, 'Repeat').click()
         assert menu.page == 'repeat'
         row(menu, 'The whole playlist').click()
-        assert queue.repeat == 'all' and menu.page == 'repeat'
+        assert window.repeat == 'all' and menu.page == 'repeat'
         assert window.settings.value('queue/repeat') == 'all'
         menu.go_back()
         assert 'Repeat Playlist' in names(menu)
         row(menu, 'Shuffle').click()
-        assert queue.shuffle and 'Shuffle on' in names(menu)
+        assert window.shuffle and 'Shuffle on' in names(menu)
         menu.hide()
     finally:
         window.close()
@@ -462,8 +465,8 @@ def test_removing_the_file_playing_keeps_next_in_the_playlist(tmp_path, monkeypa
         settle(window)
         queue.set_queue([str(p) for p in (a, b, c, d)])
         load(window, fake, b)
-        queue.shuffler.seed(1)
-        queue.set_shuffle(True)
+        window.shuffler.seed(1)
+        window.set_shuffle(True)
         order = queue.play_order()
         queue.remove(str(b))
         after = [p for p in order if p != str(b)]

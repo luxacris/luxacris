@@ -75,6 +75,10 @@ def validate(message):
                     or not (said.get('value') is None or type(said.get('value')) is bool)):
                 raise ValueError('Expected what YouTube plays next.')
             held['upNext'] = {'playId': said['playId'], 'value': said['value']}
+        if 'watchPlay' in message:      # the playback the page's worker holds (its open's playId)
+            if not isinstance(message['watchPlay'], str) or not re.fullmatch(r'[0-9a-f]{32}', message['watchPlay']):
+                raise ValueError('Expected a playback id.')
+            held['watchPlay'] = message['watchPlay']
         return held
     if action == "log":
         return {"action": action}      # the page's Show log: the Playback log, whatever plays now
