@@ -4561,6 +4561,12 @@ test('rows from the player send their own change, and the reply re-renders the p
   assert.ok(rowNamed(d,"Mitchell · mpv's scaler").disabled);
   rowNamed(d,"Mitchell · mpv's scaler").click();await settle();
   assert.equal(p.calls.length,before,'a disabled choice sends nothing');
+  // A Double model (Double Stream, opt-in) sends its model and returns to the pipeline page.
+  d.querySelector('.luxacris-menu .luxacris-row').click();await settle();
+  rowNamed(d,'Double model').click();await settle();
+  rowNamed(d,'Double Stream · faster, less faithful').click();await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='picture').value,{rescaleDouble:'double-stream'});
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Rescale pipeline');
   p.dom.window.close();
 });
 

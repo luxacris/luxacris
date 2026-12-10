@@ -43,9 +43,6 @@ STREAM_LABEL = 'Double Stream · faster, less faithful'
 STREAM_NOTE = ('With Restore, about 40 % less GPU time than Double Movie; on clean video 1.7 dB below it '
                '(PSNR), with more flicker')
 NOT_IN_BUILD = 'Double Max is not in this build'
-# The browser's in-page pages offer the models it can be asked for: not Double Stream (opt-in in the
-# desktop players' editor window only; browser_protocol allowlists the same)
-BROWSER_DOUBLERS = tuple(d for d in DOUBLERS if d != DOUBLER_STREAM)
 
 
 def not_in_build(double):
@@ -75,6 +72,11 @@ class Option(NamedTuple):
     label: str
     reason: str = ''        # why it cannot be chosen now ('' when it can)
     note: str = ''          # what it does here, when that is not what its name says
+
+    @property
+    def tip(self):
+        """Its tooltip, in the editor window and on the browser's pages alike: its reason, else its note."""
+        return str(self.reason or self.note)
 
 
 class Segment(NamedTuple):
@@ -204,12 +206,11 @@ def _option(policy, key, value, label, note=''):
     return Option(value, label, '', note)
 
 
-def options(policy, key, matrix_off='', doublers=DOUBLERS):
-    """The choices for one field, each with why it cannot be chosen now. 'double_from': GATE_PRESETS,
-    the current threshold when it is another value, and never (None). `matrix_off`: why Double Max
-    cannot run on this GPU ('' when it can): it stays a choice, with that note (the row then says
-    why Upscale enlarges in its place). `doublers`: the Double models this view offers (the browser's
-    pages: BROWSER_DOUBLERS); a saved one it does not offer is shown, checked, but cannot be chosen."""
+def options(policy, key, matrix_off=''):
+    """The choices for one field, each with why it cannot be chosen now, the same in the editor window and
+    on the browser's pages. 'double_from': GATE_PRESETS, the current threshold when it is another value, and
+    never (None). `matrix_off`: why Double Max cannot run on this GPU ('' when it can): it stays a choice,
+    with that note (the row then says why Upscale enlarges in its place)."""
     if key == 'double_from':
         gate = policy.double_above
         values = sorted({*GATE_PRESETS, *([gate] if gate != math.inf else [])})
@@ -231,11 +232,8 @@ def options(policy, key, matrix_off='', doublers=DOUBLERS):
             if not_in_build(value):
                 if policy.double == value:
                     out.append(Option(value, DOUBLE_NAMES[value], not_in_build(value)))
-            elif value in doublers:
+            else:
                 out.append(_option(policy, key, value, label, note))
-            elif policy.double == value:
-                out.append(Option(value, label, Reason(f'{DOUBLE_NAMES[value]} is chosen in the desktop player',
-                                                       'Chosen in the desktop player')))
         return out
     raise ValueError(f'unknown pipeline setting {key!r}')
 
@@ -405,7 +403,7 @@ def menu_rows(policy, state, page):
         rows.append(band_picture(policy, state))
         rows.append({'kind': 'status', 'text': state.get('video', '')})
         section('Bands')
-        double_from_slider(policy, state, rows)
+        double_from_slider(policy, rows)
         bands = segments(policy)
         link(bands[0].title, 'shrink', 'pipeline_shrink')
         link(bands[1].title, 'enlarge', 'pipeline_enlarge')
@@ -428,7 +426,7 @@ def menu_rows(policy, state, page):
     key, picture_key = _PAGE_FIELDS[page]
     default = getattr(fields(RescalePolicy()), key)
     current = getattr(f, key)
-    choices = options(policy, key, state.get('doubleMax', ''), BROWSER_DOUBLERS)
+    choices = options(policy, key, state.get('doubleMax', ''))
     for option in choices:
         value = math.inf if key == 'double_from' and option.value is None else option.value
         row = {'kind': 'choice', 'title': option.label, 'change': {picture_key: option.value}, 'next': 'pipeline'}
@@ -438,18 +436,22 @@ def menu_rows(policy, state, page):
             row['checked'] = True
         if option.reason:
             row.update(option.reason.row())
+        if option.tip:
+            row['tip'] = option.tip
         rows.append(row)
-    for text in explanations(choices)[1] + (chroma_off_lines(state) if key == 'chroma' else []):
+    for text in explanations(choices)[1]:     # a choice's note: the editor window's muted line
+        note(text, 'muted')
+    for text in chroma_off_lines(state) if key == 'chroma' else []:
         note(text, 'warning')
     return rows
 
 
-def double_from_slider(policy, state, rows):
+def double_from_slider(policy, rows):
     """Double from on the pipeline page: a slider over GATE_PRESETS (with a threshold saved between them), Off at
     its high end; a step that cannot be chosen now is greyed, its reason as its tip and once below. The
     editor window keeps its spin box (any step from GATE_MIN to GATE_MAX)."""
     current, default = fields(policy).double_from, fields(RescalePolicy()).double_from
-    choices = options(policy, 'double_from', state.get('doubleMax', ''), BROWSER_DOUBLERS)
+    choices = options(policy, 'double_from')
     steps = []
     for option in choices:
         value = math.inf if option.value is None else option.value
