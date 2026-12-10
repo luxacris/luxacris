@@ -270,7 +270,7 @@ class PipelineEditor(QDialog):
     @staticmethod
     def _fill(combo, options, current):
         """Options (rescale_pipeline.Option) into `combo`, those with a reason disabled, said in short after
-        their name and whole as their tooltip; returns the notes below it (rescale_pipeline.explanations)."""
+        their name; each with its tooltip (Option.tip); returns the notes below it (rescale_pipeline.explanations)."""
         combo.blockSignals(True)
         model = combo.model()
         model.clear()
@@ -280,8 +280,7 @@ class PipelineEditor(QDialog):
             item = model.item(model.rowCount() - 1)
             if option.reason:
                 item.setEnabled(False)
-            if option.reason or option.note:
-                item.setToolTip(option.reason or option.note)
+            item.setToolTip(option.tip)
             if option.value == current:
                 combo.setCurrentIndex(model.rowCount() - 1)
         combo.blockSignals(False)

@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import local_pipes, signin, subtitle_size
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DEINTERLACERS, DENOISERS, DITHERS,
-                     DOUBLER_STREAM, DOUBLERS, GPU_FIT, LEVELS, MOTION_CHOICES, PREMIUM, RESCALE_GATE_RANGE, RESTORERS,
+                     DOUBLERS, GPU_FIT, LEVELS, MOTION_CHOICES, PREMIUM, RESCALE_GATE_RANGE, RESTORERS,
                      ROOT, SHARPENERS)
 from .rescale_pipeline import ENLARGE, SHRINK
 from .display_output import (CONTRAST_RECOVERY, OUTPUT_MODES, PEAK_RANGE, RANGES, SDR_MODES, SDR_WHITE_RANGE,
@@ -320,8 +320,8 @@ def revisions(message):
 
 
 # The rescale* keys are the Rescale pipeline editor's (rescale_pipeline.PICTURE_KEYS): "rescaleDoubleFrom"
-# is a threshold in RESCALE_GATE_RANGE or None (never), "rescaleReset" only True, "rescaleDouble" not Double Stream (opt-in in the desktop
-# players' editor window only: rescale_pipeline.BROWSER_DOUBLERS). "motionRate" is Motion's cap of pictures a
+# is a threshold in RESCALE_GATE_RANGE or None (never), "rescaleReset" only True, "rescaleDouble" a Double model (the
+# player refuses one not in this build, rescale_pipeline.change). "motionRate" is Motion's cap of pictures a
 # second (luxacris.motion_rate; 0: none). A "level" is one of its sliders' steps (config.LEVELS).
 PICTURE = {"denoise": bool, "denoiser": tuple(DENOISERS), "denoiseTemporal": bool, "deband": bool, "artifacts": bool, "rescale": bool,
            "sharpen": bool,
@@ -331,7 +331,7 @@ PICTURE = {"denoise": bool, "denoiser": tuple(DENOISERS), "denoiseTemporal": boo
            "chroma": tuple(CHROMA_SCALERS), "deinterlace": tuple(DEINTERLACERS), "motion": tuple(MOTION_CHOICES),
            "gpuFit": tuple(GPU_FIT), "motionRate": "rate",
            "rescaleDoubleFrom": "gate", "rescaleShrink": tuple(SHRINK), "rescaleEnlarge": tuple(ENLARGE),
-           "rescaleDouble": tuple(d for d in DOUBLERS if d != DOUBLER_STREAM), "rescaleReset": (True,)}
+           "rescaleDouble": tuple(DOUBLERS), "rescaleReset": (True,)}
 
 
 def _gate(value):

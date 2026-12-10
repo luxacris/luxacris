@@ -24,10 +24,10 @@ ahead of both in every group (Measured against). On the RX 9070 XT Double Movie 
 
 * **Double Movie** has about 44k multiply-adds per source pixel. Its weights passed every ship gate.
 * **Double Stream** restores the luma and doubles it in one network. Auto never takes it (`choose`,
-  `luxacris/doubler/__init__.py`). The viewer chooses it in the Rescale pipeline editor of either desktop
+  `luxacris/doubler/__init__.py`). The viewer chooses it in the Rescale pipeline of either desktop
   player (`config.DOUBLER_STREAM`, saved `double-stream`; label `Double Stream · faster, less faithful`,
-  with a note of its limits); the browser's in-page pages do not offer it, and `browser_protocol`
-  refuses it. Fit to this GPU may take it in Double Movie's place ("Too slow").
+  with a note of its limits): in its editor window, and on YouTube in the page's menu while the desktop
+  player shows the video in the page. Fit to this GPU may take it in Double Movie's place ("Too slow").
   * **Strength** (`PlayerWindow._doubler_choice`, `SIGMA`): that of the Restore preset that applies
     (detail 1.0 SDR / 0.4 HDR, compressed 3.0 / 1.5), else the detail strength. Until Restore's Auto
     has decided, Double waits, so the strength never changes under the picture. Restore's luma net

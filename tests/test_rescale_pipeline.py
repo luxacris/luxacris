@@ -160,39 +160,64 @@ def test_double_max_is_offered_only_where_its_weights_ship(monkeypatch, ships):
     assert RP.change(saved, 'double', DOUBLER).double == DOUBLER
 
 
-def test_double_stream_is_an_opt_in_choice_of_the_editor_window_only(monkeypatch):
-    """Double Stream (opt-in only) is a Double model of the desktop players' editor
-    window where b.json ships: its label and note say what it trades. The browser's in-page pages do not
-    offer it (the extension cannot run it; browser_protocol refuses it too): a policy that has it shows
-    it checked there, not to be chosen."""
+def test_double_stream_is_an_opt_in_choice_of_the_window_and_the_browsers_pages_alike(monkeypatch):
+    """Double Stream (opt-in only) is a Double model where b.json ships, offered alike in the desktop players'
+    editor window and on the browser's in-page pages (the desktop player renders the video there): the same
+    choices in the same order, its label and note saying what it trades, the note on the page a muted line as
+    the window has it; browser_protocol takes it, and a saved one is checked and can be chosen again. Double
+    Movie stays the default; the main page says nothing more of it. A build without b.json names it only for a
+    saved policy, greyed with its reason."""
     from luxacris import browser_protocol
     monkeypatch.setitem(SCALERS, DOUBLER_STREAM, 'Double Stream · learned')
-    stream = next(o for o in RP.options(DEFAULT, 'double') if o.value == DOUBLER_STREAM)
-    assert stream == RP.Option(DOUBLER_STREAM, 'Double Stream · faster, less faithful', '', RP.STREAM_NOTE)
-    assert 'Double Stream: with Restore, about 40 % less GPU time than Double Movie; on clean video 1.7 dB ' \
-           'below it (PSNR), with more flicker' in RP.explanations(RP.options(DEFAULT, 'double'))[1]
+    double_max(monkeypatch, True)
+    model = RP.options(DEFAULT, 'double')
+    assert model[1] == RP.Option(DOUBLER_STREAM, 'Double Stream · faster, less faithful', '', RP.STREAM_NOTE)
+    note = ('Double Stream: with Restore, about 40 % less GPU time than Double Movie; on clean video 1.7 dB '
+            'below it (PSNR), with more flicker')
+    assert RP.explanations(model)[1] == [note]
     chosen = RP.change(DEFAULT, 'double', DOUBLER_STREAM)
     assert chosen.double == DOUBLER_STREAM and RP.summary(chosen) == 'Custom · Double Stream'
     assert RP.current_value(chosen, 'double') == 'Double Stream'
-    # the browser's pages
-    page = RP.menu_rows(DEFAULT, {}, 'pipeline_double')
-    assert 'Double Stream' not in json.dumps(page, ensure_ascii=False)
-    assert DOUBLER_STREAM not in browser_protocol.PICTURE['rescaleDouble']
-    assert set(browser_protocol.PICTURE['rescaleDouble']) == {DOUBLER, DOUBLER_MAX}
-    page = RP.menu_rows(chosen, {}, 'pipeline_double')
-    row = next(r for r in page if r.get('change') == {'rescaleDouble': DOUBLER_STREAM})
-    assert row['checked'] and row['enabled'] is False
-    assert (row['value'], row['tip']) == ('Chosen in the desktop player',
-                                          'Double Stream is chosen in the desktop player')
-    assert [r for r in page if r['kind'] != 'choice'] == []        # said on its row, not in a line of its own
-    # a build without b.json: a saved Double Stream is named only in its reason
+    # the browser's page: the model's choices, Double Movie the default, the checked one the policy's
+    for policy in (DEFAULT, chosen):
+        page = RP.menu_rows(policy, {}, 'pipeline_double')
+        assert [(r['title'], r['change'], r.get('enabled', True), r.get('value'), r.get('checked', False),
+                 r.get('tip', '')) for r in page if r['kind'] == 'choice'] == [
+            ('Double Movie', {'rescaleDouble': DOUBLER}, True, 'Default', policy.double == DOUBLER, ''),
+            (RP.STREAM_LABEL, {'rescaleDouble': DOUBLER_STREAM}, True, None, policy.double == DOUBLER_STREAM,
+             RP.STREAM_NOTE),
+            ('Double Max', {'rescaleDouble': DOUBLER_MAX}, True, None, False, '')]
+        assert [r for r in page if r['kind'] != 'choice'] == [{'kind': 'note', 'tone': 'muted', 'text': note}]
+    main = RP.menu_rows(chosen, {}, 'pipeline')
+    assert next(r for r in main if r.get('page') == 'pipeline_double')['value'] == 'Double Stream'
+    assert [r for r in main if r['kind'] == 'note'] == []
+    assert browser_protocol.validate_picture({'rescaleDouble': DOUBLER_STREAM}) == {'rescaleDouble': DOUBLER_STREAM}
+    # a build without b.json: a saved Double Stream is named only in its reason, on the page as in the window
     monkeypatch.delitem(SCALERS, DOUBLER_STREAM)
     assert DOUBLER_STREAM not in [o.value for o in RP.options(DEFAULT, 'double')]
+    assert 'Double Stream' not in json.dumps(RP.menu_rows(DEFAULT, {}, 'pipeline_double'), ensure_ascii=False)
     with pytest.raises(ValueError, match='Double Stream is not in this build'):
-        RP.change(DEFAULT, 'double', DOUBLER_STREAM)
+        RP.change(DEFAULT, 'double', DOUBLER_STREAM)       # what the page sends is refused by the player's rule
     missing = next(o for o in RP.options(chosen, 'double') if o.value == DOUBLER_STREAM)
     assert (missing.label, missing.reason, missing.reason.short) == (
         'Double Stream', 'Double Stream is not in this build', 'Not in this build')
+    row = next(r for r in RP.menu_rows(chosen, {}, 'pipeline_double') if r.get('change') == {'rescaleDouble': DOUBLER_STREAM})
+    assert (row['title'], row['checked'], row['enabled'], row['value'], row['tip']) == (
+        'Double Stream', True, False, 'Not in this build', 'Double Stream is not in this build')
+
+
+def test_a_choices_note_is_a_muted_line_on_the_page_and_chroma_off_a_warning(monkeypatch):
+    """On the browser's pages a choice's note (Double Max's on a GPU without matrix cores) is a muted line, as the
+    editor window says it under its list; that Chroma is off for this video stays a warning."""
+    monkeypatch.delitem(SCALERS, DOUBLER_STREAM, raising=False)
+    double_max(monkeypatch, True)
+    why = 'Needs matrix cores (Vulkan only): Upscale enlarges in its place here'
+    page = RP.menu_rows(DEFAULT, {'doubleMax': why}, 'pipeline_double')
+    assert [r for r in page if r['kind'] == 'note'] == [
+        {'kind': 'note', 'tone': 'muted', 'text': 'Double Max: needs matrix cores (Vulkan only): Upscale enlarges in its place here'}]
+    page = RP.menu_rows(DEFAULT, {'chromaOff': 'its shader failed'}, 'pipeline_chroma')
+    assert [r for r in page if r['kind'] == 'note'] == [
+        {'kind': 'note', 'tone': 'warning', 'text': 'Chroma is off for this video: its shader failed. Spline36 scales the chroma.'}]
 
 
 @pytest.mark.parametrize('bands', [
@@ -432,14 +457,48 @@ def test_the_browser_pages_offer_what_the_model_offers(tmp_path, monkeypatch):
             assert menu[page]['parent'] == 'pipeline'
             rows = menu[page]['rows']
             choices = [r for r in rows if r['kind'] == 'choice']
-            model = RP.options(window.rescale_policy, key, window.pipeline_state()['doubleMax'],
-                               RP.BROWSER_DOUBLERS)     # the browser's pages: not Double Stream
+            model = RP.options(window.rescale_policy, key, window.pipeline_state()['doubleMax'])
             assert [(r['title'], r.get('enabled', True), r.get('tip', '')) for r in choices] == [
-                (o.label, not o.reason, o.reason) for o in model], page
+                (o.label, not o.reason, o.tip) for o in model], page
             assert all(r['next'] == 'pipeline' and list(r['change']) == [picture_key] for r in choices)
             assert not [r for r in rows if r['kind'] == 'section'], page       # a reason is said on its choice
     finally:
         window.close()
+
+
+def test_a_model_chosen_on_the_page_runs_and_is_read_again_from_the_saved_choice(tmp_path, monkeypatch):
+    """The page's Double Stream row, sent as the in-page menu sends it (the bridge's picture action, through its
+    allowlist): the renderer gets Double Stream's shader at once, the choice is saved, and a player started on the
+    same settings runs it and shows it checked on its page."""
+    import os
+    from luxacris.browser_bridge import BrowserBridge
+    from luxacris.player_ui import PIPELINE_PAGES, menu_pages
+    monkeypatch.setitem(SCALERS, DOUBLER_STREAM, 'Double Stream · learned')
+    window = _window(tmp_path, monkeypatch)
+    props = {}
+    monkeypatch.setattr(window.backend, 'set', lambda key, value: props.__setitem__(key, value))
+    bridge = BrowserBridge(window, name=f'luxacris-page-double-{os.getpid()}-{id(window)}')
+    try:
+        window.set_picture({'deband': False, 'artifacts': False, 'sharpen': False})
+        _show(window, 1920, 1080, 3456, 1944)
+        assert window.doubler_model == 'clean'
+        bridge.page_video, window.loaded = 'aqz-KE-bpKQ', True
+        row = next(r for r in menu_pages(window, PIPELINE_PAGES)['pipeline_double']['rows']
+                   if r.get('change') == {'rescaleDouble': DOUBLER_STREAM})
+        bridge.handle({'action': 'picture', 'video': 'aqz-KE-bpKQ', 'page': row['next'], 'value': row['change']})
+        assert window.rescale_policy.double == DOUBLER_STREAM and window.doubler_model == 'streamed'
+        assert any('streamed' in Path(s).name for s in effects(props['glsl-shaders'])), props['glsl-shaders']
+    finally:
+        bridge.close()
+        window.close()
+    again = _window(tmp_path, monkeypatch)
+    try:
+        _show(again, 1920, 1080, 3456, 1944)
+        assert again.rescale_policy.double == DOUBLER_STREAM and again.doubler_model == 'streamed'
+        assert next(r for r in menu_pages(again, PIPELINE_PAGES)['pipeline_double']['rows']
+                    if r.get('change') == {'rescaleDouble': DOUBLER_STREAM}).get('checked')
+    finally:
+        again.close()
 
 
 def test_a_greyed_choice_says_why_on_its_own_row(tmp_path, monkeypatch):
@@ -592,14 +651,9 @@ def test_the_editor_window_offers_what_the_pages_offer(tmp_path, monkeypatch, lo
                           and r.get('value') else r['title'], r.get('enabled', True))
                          for r in rows if r['kind'] == 'choice']
                 lines = [r['text'] for r in rows if r['kind'] in ('section', 'note')]
-                if page == 'pipeline_double' and DOUBLER_STREAM in SCALERS:
-                    # the window offers Double Stream too, with its note (opt-in; not on the browser's pages)
-                    note = f'Double Stream: {RP.lower_first(RP.STREAM_NOTE)}'
-                    assert _items(combo)[1] == (RP.STREAM_LABEL, True) and note in reason.text().split('\n')
-                    assert [i for i in _items(combo) if i[0] != RP.STREAM_LABEL] == items
-                    assert [ln for ln in reason.text().split('\n') if ln != note] == lines, page
-                    continue
                 assert _items(combo) == items
+                assert [combo.model().item(i).toolTip() for i in range(combo.count())] == [
+                    r.get('tip', '') for r in rows if r['kind'] == 'choice'], page
                 assert combo.currentText() == next(r['title'] for r in rows if r['kind'] == 'choice' and r.get('checked'))
                 if reason is not None:
                     assert (reason.text().split('\n') if reason.text() else []) == lines, page

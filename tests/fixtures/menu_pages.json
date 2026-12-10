@@ -1845,15 +1845,30 @@
    },
    {
     "kind": "choice",
+    "title": "Double Stream · faster, less faithful",
+    "change": {
+     "rescaleDouble": "double-stream"
+    },
+    "next": "pipeline",
+    "tip": "With Restore, about 40 % less GPU time than Double Movie; on clean video 1.7 dB below it (PSNR), with more flicker"
+   },
+   {
+    "kind": "choice",
     "title": "Double Max",
     "change": {
      "rescaleDouble": "double-max"
     },
-    "next": "pipeline"
+    "next": "pipeline",
+    "tip": "Needs matrix cores (Vulkan only): Upscale enlarges in its place here"
    },
    {
     "kind": "note",
-    "tone": "warning",
+    "tone": "muted",
+    "text": "Double Stream: with Restore, about 40 % less GPU time than Double Movie; on clean video 1.7 dB below it (PSNR), with more flicker"
+   },
+   {
+    "kind": "note",
+    "tone": "muted",
     "text": "Double Max: needs matrix cores (Vulkan only): Upscale enlarges in its place here"
    }
   ]
