@@ -1196,20 +1196,31 @@ shows the streams your account may play.
 - It needs the extension's access to cookies, which is not part of the
   install: allow **Browser sign-in** in the extension's toolbar menu first.
   Without access, an unsigned video shows **Permission needed**. Turning **Browser sign-in**
-  off there (or taking access back in the browser's extension settings) clears the ordinary and
-  private window choices. Turning sign-in off in every kind of window that had it on gives
-  the access back.
+  off there clears the ordinary and private window choices and ends the sign-in in the desktop
+  player, with no tab needed; so does taking the access back anywhere the browser offers it.
+  Turning sign-in off in every kind of window that had it on gives the access back.
 - Only that tab's youtube.com cookies are shared, only with the desktop
   player on this PC, and fresh with each video. They are kept in a file in your
-  Windows temporary folder for yt-dlp. For a video from an ordinary window, the player stops using the file
-  and tries to delete it when it receives Off or closes; until then the videos you open in the player's own
-  window use it too. For a video from a private window, it also does so when you open another video, in the
-  page or in the player's own window. Cookies are never logged.
-- The switch shows whether the desktop player last reported using a browser sign-in. While the
+  Windows temporary folder for yt-dlp. The player keeps one browser sign-in at a time, the one that
+  came with the last video a browser handed to it. For a video from an ordinary window, the player stops
+  using the file and tries to delete it when you turn the sign-in off, when another video handed to it
+  brings another sign-in or none, or when it closes. Closing the tab does not end it, nor does closing
+  the browser while the player's own window plays on, and until then the videos you open in the player's
+  own window use it too. For a video from a private
+  window, it also does so when its tab closes or leaves YouTube, when the switch takes the video back,
+  when you open something in the player's own window, when the extension is updated, turned off or
+  removed, and when the browser closes. A video that used the
+  sign-in and is still playing reloads without it. With a desktop player of the same version as the
+  extension, turning the sign-in off in one browser (or browser profile, or kind of window) ends only that
+  one's. Cookies are never logged.
+- Removing or turning off the extension does not end an ordinary window's sign-in: the desktop player
+  keeps it until another video is handed to it or it closes. Turn the sign-in off first.
+- The switch shows whether the desktop player last reported using this browser's sign-in. While the
   page waits for an answer to your click, the row says **Waiting…**. If sign-in fails, the row shows the reason. Hover over the
   row for the full message. For **No account cookies received**, sign in on youtube.com and
-  check that the extension has access to youtube.com. For **Still in use**, turn the switch off
-  again or close the desktop player.
+  check that the extension has access to youtube.com. **Still in use** means the desktop player has
+  not stopped using your sign-in yet: turn the switch off again or close the desktop player. While the
+  player is too busy to answer, the extension also asks it again by itself.
 
 ### Limits
 

@@ -23,8 +23,10 @@ decoding and rendering. On other sites the extension processes the picture in th
 page with WebGPU, so the GPU and the browser version decide which stages run
 ([docs/dev/browser-processing.md](docs/dev/browser-processing.md)).
 Edge, Chrome and Firefox can each control the same native player, but session ownership is
-stored separately per browser. Simultaneous control from more than one browser has
-not been validated; use one controlling browser at a time.
+stored separately per browser. Each browser's sign-in is its own: the player uses the one that came with
+the last video a browser handed to it, turning the sign-in off in one browser ends only that browser's (with
+a player of the same version as the extension), and closing a tab takes back only that tab's own video.
+Simultaneous control from more than one browser has not been validated; use one controlling browser at a time.
 
 Signed-out Chrome exposed two advertisement-specific issues: an ad card could
 cover the custom settings menu, and returning to YouTube could seek the ad

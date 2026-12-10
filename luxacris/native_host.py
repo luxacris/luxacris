@@ -206,13 +206,15 @@ def relay(message, browser):
         time.sleep(0.2)
         try:
             if delivered:
-                # The new player received the open but answered slowly. Resending
-                # would restart extraction; confirm it took effect instead.
+                # The open may have reached the player, which answered slowly: it is never sent again (that would
+                # restart extraction, or replace another browser's hand-over of the video); its own hand-over in the
+                # status confirms it (an open that names it: that one alone), else the status is asked again.
                 # in the open's form: one that names the page its menu shows gets that form's reply
                 state = request({"action": "status", **({"page": message["page"]} if "page" in message else {})},
                                 timeout=200)
-                if state.get("video") == message["video"]:
+                if state.get("video") == message["video"] and message.get("playId") in (None, state.get("playId")):
                     return state
+                continue
             return request(message, timeout=200)
         except PipeRefused:
             return {"ok": False, "error": REFUSED}
@@ -220,7 +222,8 @@ def relay(message, browser):
             delivered = True
         except ConnectionError:
             pass
-    return {"ok": False, "error": "Could not start the desktop player. Open Lux Acris for the browser from the Start menu, or reinstall the players."}
+    # An open the player may have taken and not shown: Busy, which leaves it to the page's late answer (its status).
+    return dict(BUSY) if delivered else {"ok": False, "error": "Could not start the desktop player. Open Lux Acris for the browser from the Start menu, or reinstall the players."}
 
 
 def main():

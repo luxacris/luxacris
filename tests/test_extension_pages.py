@@ -2,13 +2,15 @@
 # Copyright 2026 The Lux Acris authors
 """The installed extension's toolbar popup, site permissions and picture in headless Chrome and Edge."""
 import json
+from pathlib import Path
+import sys
 from urllib.parse import urlsplit
 
 import pytest
 
 import golden_frames as gf
 import headless_browser as hb
-from browser_extension import browser_build, browser_name, browser_root, extension, until, version
+from browser_extension import browser_build, browser_name, browser_root, extension, host_registration, until, version
 from scripts.register_browser import extension_id
 
 pytestmark = [pytest.mark.integration, pytest.mark.serial]
@@ -27,8 +29,21 @@ ASKED = 'chrome.storage.session.get("asked").then(r => r.asked || null)'
 REGISTERED = 'chrome.scripting.getRegisteredContentScripts().then(rs => rs.map(r => r.matches))'
 
 
+def own_host(extension, browser_root, browser_name):
+    """The extension's copy calls a native host of its own name (stand_in registers one): nothing it sends, an Off
+    at the access taken back for one, reaches a player installed on this PC."""
+    name, _, _ = host_registration(browser_root, browser_name)
+    worker = extension / 'background.js'
+    text = worker.read_text(encoding='utf-8')
+    declaration = 'const HOST = "com.luxacris.player";'
+    assert text.count(declaration) == 1
+    worker.write_text(text.replace(declaration, f'const HOST = "{name}";'), encoding='utf-8')
+    return extension
+
+
 @pytest.fixture
 def browser(browser_name, browser_root, extension):
+    own_host(extension, browser_root, browser_name)
     with hb.Browser(browser_name, extension=extension, scratch=browser_root) as b:
         yield b
     assert b.errors == []
@@ -274,3 +289,139 @@ def test_sign_in_switch_grants_and_removes_cookies(browser, site):
         popup.click('#signin')
         popup.wait(f'{switch} === "false"')
         assert popup.evaluate(label) == off and worker.evaluate(cookies) is False
+
+
+# The browser sign-in's ends (background.js, owe and settle) as the browser runs them: its permission event, its
+# alarm waking a stopped worker, a private window's tab closing. A stand-in host answers in place of the player.
+STAND_IN = """import json, msvcrt, os, struct, sys
+msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
+msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
+log, reply = {log!r}, {reply!r}
+while True:
+    head = sys.stdin.buffer.read(4)
+    if len(head) < 4:
+        break
+    message = json.loads(sys.stdin.buffer.read(struct.unpack('<I', head)[0]))
+    with open(log, 'a', encoding='utf-8') as out:
+        out.write(json.dumps(message) + '\\n')
+    with open(reply, encoding='utf-8') as answer:
+        data = json.dumps({{**json.load(answer), 'requestId': message.get('requestId')}}).encode()
+    sys.stdout.buffer.write(struct.pack('<I', len(data)) + data)
+    sys.stdout.buffer.flush()
+"""
+
+
+@pytest.fixture
+def stand_in(browser_name, browser_root):
+    """A native host registered for this browser under the name the extension copy calls (browser): it writes each
+    message to host.jsonl and answers with reply.json (the player's answer)."""
+    from types import SimpleNamespace
+    from scripts import register_browser
+    name, key, manifest = host_registration(browser_root, browser_name)
+    log, reply = browser_root / 'host.jsonl', browser_root / 'reply.json'
+    reply.write_text(json.dumps({'ok': True, 'signedIn': False}), encoding='utf-8')
+    script = browser_root / 'stand_in_host.py'
+    script.write_text(STAND_IN.format(log=str(log), reply=str(reply)), encoding='utf-8')
+    python = Path(sys.executable).with_name('pythonw.exe')
+    launcher = browser_root / 'stand_in_host.bat'
+    launcher.write_text(f'@"{python}" "{script}" %*\r\n', encoding='utf-8')
+    register_browser.register(key, manifest, {**register_browser.host_manifest(hb.ROOT, browser_name), 'name': name,
+                                              'path': str(launcher)}, builder=lambda: None)
+
+    def messages():
+        return [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()] if log.is_file() else []
+
+    return SimpleNamespace(messages=messages,
+                           reply=lambda answer: reply.write_text(json.dumps(answer), encoding='utf-8'))
+
+
+def offs(stand_in):
+    return [m for m in stand_in.messages() if m.get('action') == 'signin' and m.get('value') is None]
+
+
+def signers(worker):
+    return worker.evaluate('chrome.storage.local.get("signinIds").then(r => r.signinIds || {})')
+
+
+def settled(browser):
+    """The extension's worker, once what its install queued has run (its `chain`)."""
+    worker = browser.worker()
+    worker.evaluate('chain.then(() => true)')
+    return worker
+
+
+def test_taking_the_sign_in_access_back_asks_the_player_with_no_tab(stand_in, browser, site):
+    worker = browser.worker()
+    switch = "document.querySelector('#signin').getAttribute('aria-checked')"
+    with browser.page(site.url('/index.html')) as page, popup_for(browser, page) as popup:
+        popup.wait("document.querySelector('#signin-state').textContent !== ''")
+        popup.click('#signin')
+        popup.wait(f'{switch} === "true"')
+        worker.evaluate('chrome.storage.local.set({signIn: true}).then(() => true)')
+        popup.click('#signin')
+        popup.wait(f'{switch} === "false"')
+    sent = until(lambda: offs(stand_in), lambda found: len(found) >= 2)
+    ids = signers(worker)
+    assert [(m.get('video'), m['signer']) for m in sent] == [(None, ids['signIn']), (None, ids['signInIncognito'])]
+    assert worker.evaluate('chrome.storage.local.get(["signIn", "signinOwed"]).then(r => [r.signIn, r.signinOwed])') == [
+        False, []]
+
+
+def test_the_switchs_last_off_asks_the_player_once(stand_in, browser, site):
+    """The last kind's Off gives the access back, which fires the browser's own event: that asks nothing more."""
+    import time
+    worker = settled(browser)
+    switch = "document.querySelector('#signin').getAttribute('aria-checked')"
+    with browser.page(site.url('/index.html')) as page, popup_for(browser, page) as popup:
+        popup.wait("document.querySelector('#signin-state').textContent !== ''")
+        popup.click('#signin')
+        popup.wait(f'{switch} === "true"')
+    url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+    worker.evaluate(f'chrome.storage.local.set({{signIn: true}}).then(() => chrome.storage.session.set({{ownerTab: 7, '
+                    f'ownerVideo: "aqz-KE-bpKQ", playId: "{"a" * 32}", ownerKey: "signIn"}})).then(() => true)')
+    sender = json.dumps({'tab': {'id': 7, 'url': url, 'incognito': False}, 'frameId': 0, 'url': url})
+    worker.evaluate(f'handle({{type: "signin", video: "aqz-KE-bpKQ", value: false}}, {sender}).then(() => true)')
+    assert worker.evaluate('chrome.permissions.contains({permissions: ["cookies"]})') is False
+    time.sleep(2)       # the browser's event for the access given back reaches the worker meanwhile
+    worker.evaluate('chain.then(() => true)')
+    assert [(m.get('video'), m['signer']) for m in offs(stand_in)] == [('aqz-KE-bpKQ', signers(worker)['signIn'])]
+
+
+def test_an_owed_off_is_asked_again_by_the_alarm_after_the_worker_stops(stand_in, browser):
+    stand_in.reply({'ok': False, 'busy': True, 'error': 'The desktop player is busy.'})
+    worker = settled(browser)
+    worker.evaluate('chrome.storage.local.set({signinOwed: ["signIn"]}).then(() => settle()).then(() => true)')
+    assert len(offs(stand_in)) == 1
+    assert worker.evaluate('chrome.alarms.get("signinOwed").then(a => a && a.periodInMinutes)') == 0.5
+    stand_in.reply({'ok': True, 'signedIn': False})
+    url = browser.extension_url('background.js')
+    target, = [t for t in browser.targets() if t['type'] == 'service_worker' and t['url'] == url]
+    worker.close()
+    browser.pipe_call('Target.closeTarget', targetId=target['id'])
+    until(browser.targets, lambda ts: not any(t['type'] == 'service_worker' and t['url'] == url for t in ts))
+    # Nothing else wakes the worker: the alarm does, within its period, and the Off it asks is confirmed.
+    until(lambda: offs(stand_in), lambda found: len(found) >= 2, seconds=90)
+    worker = browser.worker()
+    until(lambda: worker.evaluate('chrome.storage.local.get("signinOwed").then(r => r.signinOwed)'), lambda o: o == [])
+    assert worker.evaluate('chrome.alarms.get("signinOwed").then(a => a || null)') is None
+
+
+def test_closing_a_private_window_ends_its_sign_in(stand_in, browser_name, browser_root, extension):
+    own_host(extension, browser_root, browser_name)
+    with hb.Browser(browser_name, extension=extension, scratch=browser_root, incognito=True) as browser:
+        worker = settled(browser)
+        if not worker.evaluate('chrome.extension.isAllowedIncognitoAccess()'):
+            pytest.skip('this browser does not load an unpacked extension for private windows over DevTools')
+        # A private window's hand-over, its sign-in on; the player since plays another hand-over of that video, so
+        # the tab's close releases nothing and asks the private Off alone.
+        window, tab = worker.evaluate('chrome.windows.create({incognito: true, url: "about:blank"})'
+                                      '.then(w => [w.id, w.tabs[0].id])')
+        worker.evaluate(f'chrome.storage.local.set({{signInIncognito: true}}).then(() => chrome.storage.session.set('
+                        f'{{ownerTab: {tab}, ownerVideo: "aqz-KE-bpKQ", playId: "{"a" * 32}", ownerKey: "signInIncognito"}}))'
+                        '.then(() => true)')
+        stand_in.reply({'ok': True, 'signedIn': False, 'playId': 'b' * 32})
+        worker.evaluate(f'chrome.windows.remove({window}).then(() => true)')
+        sent = until(lambda: offs(stand_in), bool)
+        assert [(m.get('video'), m['signer']) for m in sent] == [(None, signers(worker)['signInIncognito'])]
+        assert [m['action'] for m in stand_in.messages()] == ['status', 'signin'], 'its tab\'s close, then the Off'
+        assert worker.evaluate('chrome.storage.session.get("ownerTab").then(r => r.ownerTab ?? null)') is None
