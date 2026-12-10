@@ -48,11 +48,12 @@ from PySide6.QtWidgets import QFileDialog
 from . import crop_check, subtitle_size, subtitle_text
 from . import design_tokens as T
 from .display_output import HDR_MODES
-from .local_disc import is_disc_url, playing_edition, variant_of
+from .local_disc import playing_edition, variant_of
 from .local_features import Action, Feature
 from .local_media import stream_name
 from .player_ui import KEY_TABLE, osd_literal
-from .view_math import (ASPECTS, MODES, SHOT_PAGES, SIZE_PAGES, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clamp, crop_for_mode,
+from .view_math import (ASPECTS, MODES, PAGE_SHOTS, SHOT_PAGES, SIZE_PAGES, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clamp,
+                        crop_for_mode,
                         crop_ratio,
                         display_aspect, is_hdr,
                         loop_range, precise, PAIR_KINDS, screenshot_pair_paths, screenshot_path,
@@ -209,12 +210,15 @@ class PairWait:
     """Alt+S from its first shot until it is said (screenshot_pair). ``cancel(reason, compare, pause)``: the second
     shot is not taken (once asked, mpv's answer for it ends the pair), and Compare and the pause are put back only
     where every cancel let them (never onto another video or the home page), once mpv has answered for the shots
-    out; ``paused_seen``: mpv has reported the pause the pair asked for; ``second_out``: its second shot is asked."""
+    out; ``paused_seen``: mpv has reported the pause the pair asked for; ``second_out``: its second shot is asked;
+    ``switched_from``: Compare as the viewer had it, once the pair has switched it for its second shot (None before):
+    the switch is the pair's while it is out, put back as its video ends (Screenshots.leave_video)."""
 
     def __init__(self, timer, cancel, paused_seen):
         self.timer, self.cancel, self.paused_seen = timer, cancel, paused_seen
         self.second_out = False
         self.compare_back = self.pause_back = True
+        self.switched_from = None
 
 
 def _number(value, default, kind=float):
@@ -288,23 +292,31 @@ class PictureSize:
     """Video ▸ Picture size, the desktop players' (a part of their view feature, a Feature: its window, backend and
     settings): Fit, Fill, the two crops, Auto crop, the zoom and Aspect ratio, of one video at a time. Its pages are
     one definition (view_rows), which both players' gear menus and the browser's in-page menu render. Where Auto
-    crop was chosen last, every next video starts at it until Fit is chosen (view/auto_crop: one setting for both
-    players, read as each video opens: auto_crop_chosen). The feature decides what a video starts at and sends it
-    (the local player as loadfile options, the YouTube window as each video loads)."""
+    crop was chosen last on a video it can look at, every next video it can look at starts at it until Fit is chosen
+    there (view/auto_crop: one setting for both players, the shared store's, read where used: auto_crop_chosen); on a
+    video it cannot look at (a stream, a disc, a network drive, an edit list: auto_cannot, the reason the window's open
+    found, field_check.Video) its row is greyed with the reason and the video opens at Fit. The feature decides what a video starts at (opening_mode) and sends it (the
+    local player as loadfile options, the YouTube window as each video loads)."""
     PAGES = SIZE_PAGES
     PARENTS = {'view': 'video', 'aspect': 'view'}
     variant = None      # the disc title or edition the view is of (ViewFeature's per-file state; None: the default)
+    # Where the view's options go (_send): the local player gives each file its view as loadfile options, which are the
+    # file's own (mpv puts them back when the file ends), so a change sets the option itself; the YouTube window opens
+    # no file with them (mpv opens a page's entries itself) and sets them as the file's own (WindowViewFeature).
+    VIEW_OPTIONS = ''
 
     def _init_size(self):
         self.mode, self.zoom, self.aspect, self.crop = 'fit', 0.0, 'no', ''
-        # Auto crop (crop_check): where it was chosen last, every next video starts at it until Fit is chosen
-        # (QSettings view/auto_crop); its check's Verdict for the open file, video track and edition (None before
+        # The video the session is of (field_check.Video: the window's open decides it), None before one and once
+        # closed; why Auto crop cannot look at it ('' where it can), its Video's
+        self.video = None
+        self.auto_cannot = ''
+        # Auto crop (crop_check): its check's Verdict for the open file, video track and edition (None before
         # it) and the check's key (auto_of: path, size, time, track, edition), why the open file is not checked
         # ('' when it is), its crop stored with the file (load_options: a StoredCrop, None), and whether its
         # state is said on the OSD once known (W chose Auto crop before it was: _say_auto); auto_alone: the
         # verdict's video track is the file's only one (a crop is stored only then: the next opening sends it
         # before the track is known)
-        self.auto_default = False
         self.auto_verdict = None
         self.auto_alone = False
         self.auto_of = None
@@ -317,6 +329,22 @@ class PictureSize:
     def auto_crop_chosen(self):
         """Auto crop was chosen last (view/auto_crop, one setting for both players): a new video starts at it."""
         return _flag(self.settings.value('view/auto_crop', False))
+
+    def _source(self):
+        """The open video's file or address."""
+        window = self.window
+        source = getattr(window, 'source', None)
+        return (window.local_path or getattr(window, 'stream_url', '')) if source is None else source
+
+    def opening_mode(self, kept=None):
+        """The picture size a video opens at (auto_cannot set for it first): ``kept`` (its own, the local player's
+        record of the file), else Auto crop where it was chosen last, else Fit; Fit where Auto crop cannot look at
+        the video (its row says why)."""
+        mode = kept if kept in MODES else 'auto' if self.auto_crop_chosen() else 'fit'
+        return 'fit' if mode == 'auto' and self.auto_cannot else mode
+
+    def _send(self, key, value):
+        self.backend.set(self.VIEW_OPTIONS + key, value)
 
     def property(self, name, data):
         super().property(name, data)
@@ -351,7 +379,7 @@ class PictureSize:
         crop = self._wanted_crop()
         if crop != self.crop:
             self.crop = crop
-            self.backend.set('video-crop', crop)
+            self._send('video-crop', crop)
 
     def _edition(self):
         """The edition the open file plays (mpv's id; the view's variant), None for mpv's default."""
@@ -396,19 +424,10 @@ class PictureSize:
         if (self.auto_verdict is not None or self.auto_stored is not None or self.auto_unchecked
                 or self.crop_check.running):
             return
-        source = getattr(window, 'source', None)
-        if source is None:
-            source = window.local_path or getattr(window, 'stream_url', '')
-        if not crop_check.ENABLED:
-            self.auto_unchecked = 'the check is off'
-        elif is_disc_url(source):
-            self.auto_unchecked = 'a disc'
-        elif still:
-            self.auto_unchecked = STILL
-        else:
-            self.auto_unchecked = crop_check.unchecked(source)
+        # what the open could not know (a video Auto crop cannot look at never is at it: opening_mode, set_mode)
+        self.auto_unchecked = 'the check is off' if not crop_check.ENABLED else STILL if still else ''
         if not self.auto_unchecked:
-            self.crop_check.start(source, vid, edition)
+            self.crop_check.start(self._source(), vid, edition)
 
     def _crop_checked(self, key, verdict):
         """The check's verdict for the open file (a check of another file is cancelled before it ends; one of
@@ -455,18 +474,19 @@ class PictureSize:
 
     def _send_view(self):
         for key, value in view_properties(self.mode, self.zoom, self.aspect, self.crop).items():
-            self.backend.set(key, value)
+            self._send(key, value)
 
     def set_mode(self, mode, osd=True):
-        if mode not in MODES or not self.window.loaded:
+        """A picture size picked (its row, W, the page): Fit or Auto crop picked on a video Auto crop can look at is
+        what the next videos it can look at start at, in both players; Auto crop is not taken where it cannot look."""
+        if mode not in MODES or not self.window.loaded or mode == 'auto' and self.auto_cannot:
             return
         self.mode = mode
         self._check_bars()
         self.crop = self._wanted_crop()
         self._send_view()
-        if mode in ('fit', 'auto') and self.auto_default != (mode == 'auto'):
-            self.auto_default = mode == 'auto'          # the next videos start at it
-            self.settings.setValue('view/auto_crop', self.auto_default)
+        if mode in ('fit', 'auto') and not self.auto_cannot:
+            self.settings.setValue('view/auto_crop', mode == 'auto')
         if osd:
             nothing = mode in ('crop-2.39', 'crop-1.85') and not self.crop and self.window.video_params
             state = self._auto_text() if mode == 'auto' else 'nothing to crop' if nothing else ''
@@ -476,14 +496,15 @@ class PictureSize:
             self.auto_osd = mode == 'auto' and state in ('', 'checking…')
 
     def cycle_mode(self):
-        modes = list(MODES)
+        """W: the next picture size, past Auto crop where it cannot look at the video."""
+        modes = [mode for mode in MODES if mode != 'auto' or not self.auto_cannot]
         self.set_mode(modes[(modes.index(self.mode) + 1) % len(modes)] if self.mode in modes else 'fit')
 
     def nudge_zoom(self, steps):
         if not self.window.loaded:
             return
         self.zoom = 0.0 if steps == 0 else round(clamp(self.zoom + steps * ZOOM_STEP, ZOOM_MIN, ZOOM_MAX), 2)
-        self.backend.set('video-zoom', f'{self.zoom:g}')
+        self._send('video-zoom', f'{self.zoom:g}')
         self.window.show_text(f'Zoom {zoom_percent(self.zoom)} %', 1500)
 
     def set_aspect(self, aspect):
@@ -523,7 +544,8 @@ class PictureSize:
         """Picture size ('view') or Aspect ratio ('aspect') below their back row, as data: a note, a choice per
         picture size, Zoom in (its value the zoom), Zoom out, Reset zoom while zoomed and the Aspect ratio row; a
         choice per aspect ratio, which returns to Picture size. A pick of a picture size stays on its page and says
-        nothing (its row says it); the zoom and the aspect ratio say theirs on the picture (change_view)."""
+        nothing (its row says it); the zoom and the aspect ratio say theirs on the picture (change_view). Auto crop is
+        greyed with the reason where it cannot look at the video (design 10 R6)."""
         if page == 'aspect':
             return [{'kind': 'note', 'text': 'Only for a file whose shape is wrong; Auto follows the file.'},
                     *({'kind': 'choice', 'title': name, 'value': self.stream_aspect() if aspect == 'no' else '',
@@ -532,12 +554,16 @@ class PictureSize:
         key = self.window.key_text('picture_size')
         rows = [{'kind': 'note', 'text': (f'{key} cycles these. ' if key else '') + 'Crop removes black bars encoded '
                  'in the picture (a 2.39:1 or 1.85:1 film in a 16:9 frame); image subtitles (PGS) are drawn smaller '
-                 'while cropped. Auto crop finds the bars in the file itself and stays for the next videos until Fit '
-                 'is chosen.'}]
+                 'while cropped. Auto crop finds the bars in the file itself, so only in a file on this PC (W '
+                 'passes it elsewhere); once chosen, the next files start at it until Fit is chosen on one.'}]
         rows += [{'kind': 'choice', 'title': name,
                   'value': self._auto_text() if mode == 'auto' and self.mode == 'auto' else '',
                   'checked': self.mode == mode, 'change': {'mode': mode}, 'next': 'view'}
                  for mode, name in MODES.items()]
+        if self.auto_cannot:
+            rows[len(MODES)].update(value=f'Not checked: {self.auto_cannot}', enabled=False,
+                                    tip=f'Auto crop finds the black bars by reading the file itself, so it checks only '
+                                        f'a file on this PC. Not checked: {self.auto_cannot}.')
         zoom = [('Zoom in', f'{zoom_percent(self.zoom)} %', 1), ('Zoom out', '', -1)]
         zoom += [('Reset zoom', '', 0)] if self.zoom else []
         rows += [{'kind': 'choice', 'title': title, 'value': value, 'checked': False, 'change': {'zoom': step},
@@ -572,13 +598,14 @@ class PictureSize:
 class Screenshots:
     """Video ▸ Screenshots, the desktop players' (a part of their view feature, a Feature): the picture as shown, or
     the original and processed side by side (design 11.29), in the folder chosen, each named after its video and the
-    time in it. Format, HDR and folder are one setting for both players (the shared store: settings_check), read at
-    the start and as each video opens (read_shot_settings). The feature names its video (shot_source)."""
+    time in it. Format, HDR and folder are one setting for both players, the shared store's (settings_check), read
+    where used. The feature names its video (shot_source) and says, where it does, that none can be shot (unready).
+    The browser's in-page menu has the three shots (shots_page)."""
     PAGES = SHOT_PAGES
     PARENTS = {'screenshots': 'video'}
+    ACTIONS = ('screenshot', 'screenshot_plain', 'screenshot_pair')
 
     def _init_shots(self):
-        self.shot_format, self.shot_hdr, self.shot_hdr_out, self.folder = 'jpg', 'sdr', 'png', ''
         self.shots = {}      # screenshot request id -> Shot: asked of mpv, not answered yet (one at a time: _busy)
         self.target_set = set()         # the target options set for the shot (_shot_target), put back after it
         self.queued = []                # shots and pairs asked while one is out (_busy), taken in order (_next)
@@ -597,13 +624,29 @@ class Screenshots:
         file's), or None while no video that can be shot is open."""
         raise NotImplementedError
 
-    def read_shot_settings(self, settings):
-        fmt, hdr = settings.value('screenshot/format', 'jpg'), settings.value('screenshot/hdr', 'sdr')
-        self.shot_format = fmt if fmt in FORMATS else 'jpg'
-        self.shot_hdr = hdr if hdr in HDR_SHOTS else 'sdr'
-        hdr_out = settings.value('screenshot/hdr_output', 'png')
-        self.shot_hdr_out = hdr_out if hdr_out in HDR_OUTPUT_SHOTS else 'png'
-        self.folder = str(settings.value('screenshot/folder', '') or '')
+    def unready(self):
+        """A shot asked for while no video can be shot: the local player's keys act on a file open or opening, and
+        say nothing then (WindowViewFeature says it)."""
+
+    def _chosen(self, key, choices, default):
+        value = self.settings.value(f'screenshot/{key}', default)
+        return value if value in choices else default
+
+    @property
+    def shot_format(self):
+        return self._chosen('format', FORMATS, 'jpg')
+
+    @property
+    def shot_hdr(self):
+        return self._chosen('hdr', HDR_SHOTS, 'sdr')
+
+    @property
+    def shot_hdr_out(self):
+        return self._chosen('hdr_output', HDR_OUTPUT_SHOTS, 'png')
+
+    @property
+    def folder(self):
+        return str(self.settings.value('screenshot/folder', '') or '')
 
     def end_shots(self):
         """A new mpv (arguments): it starts from the output plan's own options, and a shot asked of the one before
@@ -618,10 +661,14 @@ class Screenshots:
 
     def leave_video(self, reason):
         """The video the shots are of is left (another opens, it is closed): those waiting are dropped and said, and
-        a pair's second shot, which would be of another video, is not taken."""
+        a pair's second shot, which would be of another video, is not taken; the pair's switch of Compare is put back
+        now, where the viewer has not changed it since (compare_back), and nothing later."""
         self._drop_queued(reason)
-        if self.pair_wait is not None:
-            self.pair_wait.cancel(reason, compare=False, pause=False)
+        wait = self.pair_wait
+        if wait is not None:
+            if wait.switched_from is not None and wait.compare_back:
+                self._compare_to(wait.switched_from)
+            wait.cancel(reason, compare=False, pause=False)
 
     def property(self, name, data):
         if name == 'pause' and not data:
@@ -639,7 +686,9 @@ class Screenshots:
         super().close()
 
     def screenshot_folder(self):
-        return Path(self.folder) if self.folder else pictures_folder()
+        """The folder chosen, read once (another player may change it meanwhile), else pictures_folder()."""
+        folder = self.folder
+        return Path(folder) if folder else pictures_folder()
 
     def event(self, message):
         request = message.get('request_id')
@@ -745,10 +794,10 @@ class Screenshots:
         return f' · HDR ({transfer})' if transfer else ''
 
     def _shot_folder(self):
-        """The screenshot folder, made if missing; None (said) where no video is open to shoot (shot_source) or the
-        folder cannot be made."""
+        """The screenshot folder, made if missing; None where no video is open to shoot (shot_source: unready), or
+        (said) where the folder cannot be made."""
         if self.shot_source() is None:
-            self.window.show_text('Screenshot: open a video first')
+            self.unready()
             return None
         folder = self.screenshot_folder()
         try:
@@ -996,6 +1045,7 @@ class Screenshots:
                 finish()
                 return
             self._compare_to(not was_compare)
+            wait.switched_from = was_compare
             if not was_compare:
                 take_second()
                 return
@@ -1066,30 +1116,24 @@ class Screenshots:
         return str((display.target or {}).get('gamma') or '') in ('pq', 'hlg')
 
     def open_screenshot_folder(self):
+        """The folder chosen now, the last shot selected where it lies there."""
         folder = self.screenshot_folder()
         try:
             folder.mkdir(parents=True, exist_ok=True)
         except OSError:
             pass
-        if os.name == 'nt' and self.last_shot is not None and self.last_shot.exists():
+        last = self.last_shot
+        if os.name == 'nt' and last is not None and last.parent == folder and last.exists():
             import subprocess
             subprocess.Popen(['explorer', '/select,', os.path.normpath(self.last_shot)])
         else:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def set_screenshot_options(self, **changes):
+        offered = {'format': FORMATS, 'hdr': HDR_SHOTS, 'hdr_output': HDR_OUTPUT_SHOTS}
         for key, value in changes.items():
-            if key == 'format' and value in FORMATS:
-                self.shot_format = value
-            elif key == 'hdr' and value in HDR_SHOTS:
-                self.shot_hdr = value
-            elif key == 'hdr_output' and value in HDR_OUTPUT_SHOTS:
-                self.shot_hdr_out = value
-            elif key == 'folder':
-                self.folder = str(value or '')
-            else:
-                continue
-            self.settings.setValue(f'screenshot/{key}', value or '')
+            if key == 'folder' or value in offered.get(key, ()):
+                self.settings.setValue(f'screenshot/{key}', value or '')
 
     def choose_folder(self):
         folder = QFileDialog.getExistingDirectory(self.window, 'Screenshot folder', str(self.screenshot_folder()))
@@ -1100,12 +1144,13 @@ class Screenshots:
         """What a screenshot of the open video is saved as ('JPEG', 'PNG · HDR as shown',
         'PNG · HDR · video size', 'JPEG · SDR copy · video size'); without one, the setting
         ('JPEG · HDR as PNG')."""
-        short = FORMAT_SHORT[self.shot_format]
         if self.shot_source() is not None:
-            kind = self.shot_plan()[4]
+            extension, *_, kind = self.shot_plan()      # each choice read once
+            short = FORMAT_SHORT[extension]
             return {'hdr': 'PNG · HDR as shown', 'native_hdr': 'PNG · HDR · video size',
                     'sdr_copy': f'{short} · SDR copy · video size'}.get(kind, short)
-        return short + (' · HDR as PNG' if self.shot_hdr == 'png' and self.shot_format != 'png' else '')
+        fmt = self.shot_format
+        return FORMAT_SHORT[fmt] + (' · HDR as PNG' if fmt != 'png' and self.shot_hdr == 'png' else '')
 
     def hdr_png(self):
         """HDR video on an SDR output is saved at its own size, as a 16-bit HDR PNG."""
@@ -1166,11 +1211,19 @@ class Screenshots:
         names its key."""
         loaded = bool(self.window.loaded)
         menu.addSeparator()
-        for action, shoot in (('screenshot', lambda: self.screenshot(True)),
-                              ('screenshot_plain', lambda: self.screenshot(False)),
-                              ('screenshot_pair', self.screenshot_pair)):
+        for action, shoot in zip(self.ACTIONS, (lambda: self.screenshot(True), lambda: self.screenshot(False),
+                                                self.screenshot_pair)):
             menu.addAction(self.window.key_hint(KEY_TABLE[action][0], action), shoot).setEnabled(loaded)
         menu.addAction('Open screenshot folder', self.open_screenshot_folder)
+
+    def shots_page(self):
+        """Screenshots in the browser's in-page menu: the right-click menu's three shots, each with its key (Edge keeps
+        Ctrl+Shift+S for its own capture: here is the page's way to the shot without subtitles); the format, HDR and
+        folder are the players' windows' (a folder's path names the Windows account). A row is the key's action;
+        a shot keeps the page open. Its main-page row has the format a shot is saved in."""
+        return {'title': SHOT_PAGES['screenshots'], 'parent': 'main', 'action': 'key', 'value': self.screenshot_value(),
+                'rows': [{'kind': 'choice', 'title': KEY_TABLE[action][0], 'value': self.window.key_text(action),
+                          'checked': False, 'change': action, 'next': PAGE_SHOTS} for action in self.ACTIONS]}
 
 
 class ViewFeature(PictureSize, Screenshots, Feature):
@@ -1185,16 +1238,10 @@ class ViewFeature(PictureSize, Screenshots, Feature):
         # Size and position and Text style are the window's subtitle_style and subtitle_text (player_subtitles), which
         # mpv starts with here (arguments)
         # per file (extras.view, extras.secondary_sid: the window's secondary_sid); the A-B loop is session only
-        self.path = ''
-        self.opened_key = None  # that file's size and time as it was opened (file_key): written since, it is another
         self.variant = None  # the disc title or edition of that path (local_disc.variant_of)
         self._init_size()
         self.loop_a = self.loop_b = None
         self._init_shots()
-
-    # ------------------------------------------------------------ settings
-    def restore(self, settings):
-        self.read_shot_settings(settings)
 
     def arguments(self):
         self.end_shots()
@@ -1217,19 +1264,16 @@ class ViewFeature(PictureSize, Screenshots, Feature):
         changed while this file plays is undone by mpv when it ends."""
         window = self.window
         previous, self.variant = self.variant, variant_of(window)
-        # A local file, or a stream's address (design 11.15): the next one starts at Fit.
-        opened = window.local_path or getattr(window, 'stream_url', '')
-        key = getattr(window, 'local_key', None) if window.local_path else None    # read as it was opened
-        if opened != self.path or key != self.opened_key:
+        # A local file (written since, it is another), or a stream's address (design 11.15): the next one starts at
+        # Fit. The window's open decided what it is (opened_video).
+        video = window.opened_video
+        if video != self.video:
             self.leave_video('another video opened')
-            # one setting for both players: what the other chose meanwhile
-            self.read_shot_settings(self.settings)
-            self.auto_default = self.auto_crop_chosen()
-            self.path, self.opened_key = opened, key
+            self.video = video
             extras = (entry.extras if entry is not None else None) or {}
             view = extras.get('view') if isinstance(extras.get('view'), dict) else {}
-            mode, aspect = view.get('mode'), view.get('aspect')
-            self.mode = mode if mode in MODES else 'auto' if self.auto_default else 'fit'
+            self.auto_cannot = video.auto_cannot if video is not None else ''
+            self.mode, aspect = self.opening_mode(view.get('mode')), view.get('aspect')
             self.aspect = aspect if aspect in ASPECTS else 'no'
             self.zoom = clamp(_number(view.get('zoom'), 0.0), ZOOM_MIN, ZOOM_MAX)
             # The crop of the same (size-checked) file, shown from the first frame; a shape's is
@@ -1239,7 +1283,7 @@ class ViewFeature(PictureSize, Screenshots, Feature):
             crop = crop if isinstance(crop, str) and CROP_SHAPE.fullmatch(crop) else ''
             self._auto_forget()
             if self.mode == 'auto':
-                self.auto_stored = stored_crop(crop, view.get('auto'), key, self._edition())
+                self.auto_stored = stored_crop(crop, view.get('auto'), video.key, self._edition())
             self.crop = (crop if self.mode in ('crop-2.39', 'crop-1.85')
                          else self.auto_stored.crop if self.auto_stored is not None else '')
             secondary = _int_id(extras.get('secondary_sid'))
@@ -1297,7 +1341,7 @@ class ViewFeature(PictureSize, Screenshots, Feature):
 
     def file_closed(self):
         self.leave_video('the video was closed')
-        self.path, self.opened_key, self.variant = '', None, None
+        self.video, self.variant = None, None
         self.mode, self.zoom, self.aspect, self.crop = 'fit', 0.0, 'no', ''
         self.window.secondary_sid = 'no'
         self._auto_forget()
@@ -1437,62 +1481,61 @@ class ViewFeature(PictureSize, Screenshots, Feature):
 
 class WindowViewFeature(PictureSize, Screenshots, Feature):
     """The YouTube window's Picture size and Screenshots (in its own window, the detached one and its picture in the
-    page), the local player's for one stream at a time. Nothing of a video is kept: its picture size is the video's
-    while it plays (a reload of it, another quality or a renderer restart, keeps it), and each video starts at Fit,
-    or at Auto crop where it was chosen last. The window opens a video without loadfile options of the view (mpv
-    opens the entries of a page's playlist itself), so mpv is put back to Fit as a video ends, as the local
-    player's file-local options put it back, and sent the view again when the same video loads. A shot of a web
-    video is named after its title as Windows' media controls show it (Private video for a private window's
-    video), a local file opened in the window after its file."""
+    page), the local player's for one video at a time: a session per video playing (video: the window's
+    playing_video, which its open or the page's playlist decides), which starts as mpv starts a file and ends as mpv
+    starts another. Nothing of a video is kept past it: each video starts
+    at Fit, or at Auto crop where it was chosen last and can look at it; a reload of the same video (another quality,
+    a renderer restart) keeps its picture size, its crop found again from its picture. Its shots still out end with
+    it: no answer of the video left goes on with a pair. The window opens a video without the view's loadfile options
+    (mpv opens the entries of a page's playlist itself), so it sets them as the file's own options (VIEW_OPTIONS):
+    mpv puts them back when the file ends, as the local player's. A shot of a web video is named after its title as
+    Windows' media controls show it (Private video for a video from a private window, or one not known not to be), a
+    local file opened in the window after its file."""
     PAGES = {**PictureSize.PAGES, **Screenshots.PAGES}
     PARENTS = {**PictureSize.PARENTS, **Screenshots.PARENTS}
+    VIEW_OPTIONS = 'file-local-options/'
 
     def __init__(self, window):
         super().__init__(window)
-        self.path = None        # the video the view is of (PlayerWindow.playing_source), None while none is
         self._init_size()
         self._init_shots()
-
-    def restore(self, settings):
-        self.read_shot_settings(settings)
 
     def arguments(self):
         self.end_shots()
         return []
 
-    def file_loaded(self):
-        source = self.window.playing_source()
-        if source != self.path:
-            self.leave_video('another video opened')
-            # one setting for both players: what the other chose meanwhile
-            self.read_shot_settings(self.settings)
-            self.auto_default = self.auto_crop_chosen()
-            self.path = source
-            self.mode, self.zoom, self.aspect, self.crop = 'auto' if self.auto_default else 'fit', 0.0, 'no', ''
+    def event(self, message):
+        super().event(message)          # a shot's answer
+        if message.get('event') == 'start-file':
+            self.start_video()
+
+    def start_video(self):
+        """mpv starts a file: the session of the video before ends (its shots waiting dropped, a pair's second shot
+        not taken). The same video opened again keeps its picture size, its crop found from its new picture
+        (_apply_crop: mpv put the file's own options back); another video opens at opening_mode."""
+        video = self.window.playing_video()
+        self.leave_video('the video was opened again' if video == self.video else 'another video opened')
+        self.crop = ''
+        if video != self.video:
+            self.video = video
             self._auto_forget()
+            self.auto_cannot = video.auto_cannot if video is not None else ''
+            self.mode, self.zoom, self.aspect = self.opening_mode(), 0.0, 'no'
+
+    def file_loaded(self):
         self._send_view()
         self._check_bars()          # Auto crop: where the picture came before the file was loaded
         self._apply_crop()
         self._say_auto()
-        self._next()                # shots asked before the same video loaded again (_next waits for it)
+        self._next()                # shots asked while it opened (_next waits for it)
 
     def file_closed(self):
         self.leave_video('the video was closed')
-        self.path = None
-        self.mode, self.zoom, self.aspect, self.crop = 'fit', 0.0, 'no', ''
+        self.video = None
         self._auto_forget()
-        self._mpv_at_fit()
 
-    def event(self, message):
-        super().event(message)          # a shot's answer
-        if message.get('event') == 'end-file':
-            self._mpv_at_fit()
-
-    def _mpv_at_fit(self):
-        """mpv's picture size back to Fit: the next video starts there."""
-        if self.backend.connected:
-            for key, value in view_properties().items():
-                self.backend.set(key, value)
+    def unready(self):
+        self.window.show_text('Screenshot: open a video first')
 
     def shot_source(self):
         window = self.window

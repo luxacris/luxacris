@@ -3347,7 +3347,7 @@
   "rows": [
    {
     "kind": "note",
-    "text": "W cycles these. Crop removes black bars encoded in the picture (a 2.39:1 or 1.85:1 film in a 16:9 frame); image subtitles (PGS) are drawn smaller while cropped. Auto crop finds the bars in the file itself and stays for the next videos until Fit is chosen."
+    "text": "W cycles these. Crop removes black bars encoded in the picture (a 2.39:1 or 1.85:1 film in a 16:9 frame); image subtitles (PGS) are drawn smaller while cropped. Auto crop finds the bars in the file itself, so only in a file on this PC (W passes it elsewhere); once chosen, the next files start at it until Fit is chosen on one."
    },
    {
     "kind": "choice",
@@ -3465,6 +3465,35 @@
      "aspect": "2.39:1"
     },
     "next": "view"
+   }
+  ]
+ },
+ "shots": {
+  "title": "Screenshots",
+  "parent": "main",
+  "action": "key",
+  "value": "JPEG",
+  "rows": [
+   {
+    "kind": "choice",
+    "title": "Screenshot",
+    "value": "Ctrl+S",
+    "change": "screenshot",
+    "next": "shots"
+   },
+   {
+    "kind": "choice",
+    "title": "Screenshot without subtitles",
+    "value": "Ctrl+Shift+S",
+    "change": "screenshot_plain",
+    "next": "shots"
+   },
+   {
+    "kind": "choice",
+    "title": "Screenshots original and processed",
+    "value": "Alt+S",
+    "change": "screenshot_pair",
+    "next": "shots"
    }
   ]
  }

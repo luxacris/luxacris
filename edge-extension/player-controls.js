@@ -251,7 +251,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   const originals=new WeakMap();
   const glyphs = {post:'auto-fix',speed:'play-speed',quality:'tune',subtitle:'closed-caption-outline',
     size:'format-size',delay:'timer-outline',display:'hdr',audio:'music-note-outline',second:'format-vertical-align-top',
-    text:'format-color-text',mode:'translate',view:'aspect-ratio'};
+    text:'format-color-text',mode:'translate',view:'aspect-ratio',shots:'camera-outline'};
   function asset(name, className='') {
     const img=document.createElement('img');img.src=chrome.runtime.getURL(`icons/${name}.png`);
     img.alt='';img.className=className;return img;
@@ -265,7 +265,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   const subtitleState=state=>JSON.stringify([state?.subtitleMenu,state?.subtitle,
     ...subtitleRows.map(([id])=>menuRow(id)?.value),state?.menuRows?.sub_hdr]);
   const labels = {chapters:'Chapters',post:'Post-processing',speed:'Playback speed',quality:'Quality',subtitle:'Subtitles/CC',
-    subtitleMore:'More languages',mode:'Playback location',display:'HDR output',audio:'Audio',view:'Picture size'};
+    subtitleMore:'More languages',mode:'Playback location',display:'HDR output',audio:'Audio',view:'Picture size',
+    shots:'Screenshots'};
   const parents = {subtitleMore:'subtitle'};
   function row(name, value, callback, key, selected=false, arrow=false) {
     const button = document.createElement('button');
@@ -377,7 +378,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       return tracks.find(t=>t.id===state.subtitle)?.name || 'Off';
     }
     if (key === 'post') return state?.compare ? 'Original · comparison' : state?.pictureSummary || '';
-    if (key === 'display' || key === 'audio' || key === 'view') return menuRow(key)?.value || '';
+    if (['display','audio','view','shots'].includes(key)) return menuRow(key)?.value || '';
     return '';
   }
   // The player's pages as its own gear menu has them (player_ui.menu_page): the same rows, order, values,
@@ -565,6 +566,9 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     wrap.append(range,labels);
     return wrap;
   }
+  // Keys the browser keeps for itself and never gives the page (Edge's web capture, Ctrl+Shift+S): a row that runs a
+  // key's action ('key') names only a key the page receives.
+  const browserKeeps=/\bEdg\//.test(navigator.userAgent) ? ['Ctrl+Shift+S'] : [];
   function renderModel(id,model) {
     const state=getState().state;
     pageSignature=JSON.stringify(model);
@@ -588,7 +592,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
         // A row without a change only shows a value (a custom peak); a disabled one says why in its tip. Its next page
         // may be this menu's own (the Subtitles/CC page's: pageIds).
         const next=pageIds[item.next] || item.next || (item.stay ? id : 'post');
-        element=row(item.title,item.value,item.change==null ? ()=>{} : apply(type,item.change,next),null,item.checked);
+        const value=type==='key' && browserKeeps.includes(item.value) ? '' : item.value;
+        element=row(item.title,value,item.change==null ? ()=>{} : apply(type,item.change,next),null,item.checked);
         setGlyph(element,item.glyph);
         element.disabled=item.enabled===false;
         element.setAttribute('role','menuitemradio');element.setAttribute('aria-checked',String(!!item.checked));
@@ -623,10 +628,10 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     if(phase==='switching') {
       menu.appendChild(pageNote(switchingNote));
     } else if (page === 'main') {
-      // Audio, Picture size (while a video plays) and HDR output: hosts that send their pages (youtube_audio,
-      // local_view, display_menu); older ones have none.
+      // Audio, Picture size and Screenshots (while a video plays) and HDR output: hosts that send their pages
+      // (youtube_audio, local_view, display_menu); older ones have none.
       for (const key of [...(menuRow('audio') ? ['audio'] : []),'subtitle','speed','quality',
-        ...(menuRow('view') ? ['view'] : []),...(menuRow('display') ? ['display'] : []),'post','mode']) {
+        ...['view','shots','display'].filter(menuRow),'post','mode']) {
         const setting=row(labels[key],value(key),()=>show(key),key,false,true);
         setting.dataset.setting=key;menu.appendChild(setting);
       }
@@ -978,10 +983,13 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     'subtitles_later','subtitles_larger','subtitles_smaller','subtitles_higher','subtitles_lower','compare','screenshot',
     'screenshot_plain','screenshot_pair','picture_size'];
   // The table's name of a key: modifiers first; Shift only before a letter or a named key
-  // (a shifted character such as < is its own key).
+  // (a shifted character such as < is its own key). A symbol typed with AltGr, which Windows reports with Ctrl and
+  // Alt ([ and ] on German, Swiss and Nordic layouts), is that symbol, as in the player's window
+  // (local_features.key_id); a letter or a digit with Ctrl+Alt stays a combination.
   function keyCombo(key, event) {
     const named=key.length>1 || /^[a-z]$/.test(key);
-    return `${event.ctrlKey ? 'Ctrl+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && named ? 'Shift+' : ''}${key}`;
+    const altgr=!named && !/^\d$/.test(key) && !!event.getModifierState?.('AltGraph');
+    return `${event.ctrlKey && !altgr ? 'Ctrl+' : ''}${event.altKey && !altgr ? 'Alt+' : ''}${event.shiftKey && named ? 'Shift+' : ''}${key}`;
   }
   // Which player action a key runs while native playback is current, or null (the key stays
   // the page's). `key` is keyName(event).

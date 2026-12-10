@@ -294,7 +294,7 @@ function currentHost() {
     if(!model) return reply;
     if(msg.type==='page' && !model[msg.value]) return {ok:false,error:'Unsupported menu page.'};
     answer.menuRows={...answer.menuRows};      // a reply's own (the Subtitles page's slider, 'sub_hdr')
-    for(const id of ['audio','view','display','sub_second','sub_style','sub_text','sub_delay','sub_mode'])
+    for(const id of ['audio','view','shots','display','sub_second','sub_style','sub_text','sub_delay','sub_mode'])
       if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
     answer.pageRevisions=Object.fromEntries(Object.entries(model).map(([id,entry])=>[id,revision(JSON.stringify(entry))]));
     if(typeof msg.page==='string' && model[msg.page] && msg.pageRevision!==answer.pageRevisions[msg.page])
@@ -306,6 +306,7 @@ function page(url=URL_A, options={}) {
   const host=options.older ? reply=>reply : currentHost();
   const dom=new JSDOM(`<html><body><div id="movie_player"><video class="html5-main-video"></video><div class="ytp-right-controls"><button class="ytp-settings-button">Settings</button></div><button class="ytp-play-button">Play</button><div class="ytp-mute-button"><button class="ytp-volume-icon ytp-button"><svg></svg></button></div><div class="ytp-chrome-bottom"><div class="ytp-left-controls"><span class="ytp-time-display"><span class="ytp-time-current">0:03</span> / <span class="ytp-time-duration">0:20</span></span></div><div class="ytp-progress-bar-container"><div class="ytp-progress-bar"><div class="ytp-play-progress"></div></div></div></div><div class="ytp-settings-menu"><div class="ytp-panel-menu">${['Subtitles','Playback speed','Quality'].map(t=>'<div aria-haspopup="true" class="ytp-menuitem">'+t+'</div>').join('')}</div></div></div><button id="like">Like</button></body></html>`,{url,runScripts:'outside-only'});
   const w=dom.window;
+  if(options.userAgent) Object.defineProperty(w.navigator,'userAgent',{value:options.userAgent});
   const calls=[];
   const slider=w.document.createElement('div');slider.className='ytp-volume-panel';
   slider.setAttribute('aria-valuenow','100');w.document.querySelector('#movie_player').append(slider);
@@ -4934,8 +4935,8 @@ test('the page note shows the settings the player cannot save once in view, besi
 // statuses and tooltips. tests/fixtures/menu_pages.json is what the player sends today
 // (tests/test_youtube_parity.py keeps it up to date).
 const MODEL=JSON.parse(fs.readFileSync('tests/fixtures/menu_pages.json','utf8'));
-function modelPage(menu={...MODEL}) {
-  const p=page();
+function modelPage(menu={...MODEL}, options={}) {
+  const p=page(URL_A,options);
   p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
     compare:false,picture:{artifacts:true,deband:true},pictureSummary:'Restore · Deband',menu});
   return p;
@@ -4960,7 +4961,7 @@ test('every Post-processing page renders exactly the rows the player sends',asyn
     if(entry.parent==='subtitles') continue;     // Subtitle delay: its own test below
     if(entry.action==='display') continue;       // HDR output: from the main page, below
     if(entry.action==='audio') continue;         // Audio: from the main page, below
-    if(['speed','view'].includes(entry.action)) continue;   // Playback speed and Picture size: from the main page, below
+    if(['speed','view','key'].includes(entry.action)) continue;   // Playback speed, Picture size, Screenshots: below
     if(id!=='post') {
       // Reached the way a user reaches it: from Post-processing, the row or chevron of each page on
       // the way (the Rescale pipeline's pages are one more step down).
@@ -5023,7 +5024,7 @@ test('Picture size is a main-page row while the player sends it, and its pages c
   const d=p.w.document;
   d.querySelector('.ytp-settings-button').click();
   const settings=[...d.querySelectorAll('.luxacris-menu [data-setting]')].map(e=>e.dataset.setting);
-  assert.deepEqual(settings.slice(settings.indexOf('quality'),settings.indexOf('quality')+3),['quality','view','display']);
+  assert.deepEqual(settings.slice(settings.indexOf('quality'),settings.indexOf('quality')+4),['quality','view','shots','display']);
   const row=d.querySelector('[data-setting="view"]');
   assert.equal(row.querySelector('.luxacris-name').textContent,'Picture size');
   assert.equal(row.querySelector('.luxacris-value').textContent,MODEL.view.value);
@@ -5040,6 +5041,36 @@ test('Picture size is a main-page row while the player sends it, and its pages c
   rowNamed(d,'4:3').click();await settle();
   assert.deepEqual([p.calls.at(-1).type,JSON.parse(JSON.stringify(p.calls.at(-1).value))],['view',{aspect:'4:3'}]);
   assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Picture size','back on Picture size');
+  p.dom.window.close();
+});
+
+test('Screenshots is a main-page row while the player sends it: its three shots, each with its key, take one',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();
+  const entry=d.querySelector('[data-setting="shots"]');
+  assert.equal(entry.querySelector('.luxacris-name').textContent,'Screenshots');
+  assert.equal(entry.querySelector('.luxacris-value').textContent,MODEL.shots.value);
+  assert.match(entry.querySelector('.luxacris-icon img').src,/icons\/camera-outline\.png$/);
+  entry.click();await settle();
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-row .luxacris-name').textContent,'Screenshots');
+  assert.deepEqual(shown(d),MODEL.shots.rows.map(modelRow));
+  rowNamed(d,'Screenshot without subtitles').click();await settle();
+  assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key','screenshot_plain']);
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Screenshots','the page stays');
+  p.dom.window.close();
+});
+
+test('in Edge the Screenshots page names no Ctrl+Shift+S, which Edge keeps; its row still takes the shot',async()=>{
+  const EDGE='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0';
+  const p=modelPage({...MODEL},{userAgent:EDGE});await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  d.querySelector('.ytp-settings-button').click();
+  d.querySelector('[data-setting="shots"]').click();await settle();
+  assert.deepEqual(shown(d),MODEL.shots.rows.map(modelRow).map(r=>({...r,value:r.value==='Ctrl+Shift+S' ? '' : r.value})));
+  assert.ok(MODEL.shots.rows.some(item=>item.value==='Ctrl+Shift+S'),'the player names it');
+  rowNamed(d,'Screenshot without subtitles').click();await settle();
+  assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key','screenshot_plain']);
   p.dom.window.close();
 });
 
@@ -5556,8 +5587,8 @@ test('every HDR output page renders exactly the rows the player sends',async()=>
   const d=p.w.document;
   d.querySelector('.ytp-settings-button').click();
   const main=[...d.querySelectorAll('.luxacris-menu [data-setting]')].map(e=>e.dataset.setting);
-  assert.deepEqual(main,['audio','subtitle','speed','quality','view','display','post','mode'],
-    'Audio first, as on the player\'s main page; Picture size after Quality; HDR output before Post-processing');
+  assert.deepEqual(main,['audio','subtitle','speed','quality','view','shots','display','post','mode'],
+    'Audio first, as on the player\'s main page; Picture size and Screenshots after Quality; HDR output before Post-processing');
   const hdr=d.querySelector('[data-setting="display"]');
   assert.equal(hdr.querySelector('.luxacris-name').textContent,'HDR output');
   assert.equal(hdr.querySelector('.luxacris-value').textContent,MODEL.display.value);
@@ -5796,6 +5827,21 @@ test('the page keys follow the player\'s key table, and the rest is forwarded wi
       assert.equal(key(k,options).defaultPrevented,true,k);await settle();
       assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
     }
+    // [ and ] typed with AltGr (Ctrl and Alt on Windows: German, Swiss, Nordic layouts) are [ and ], as in the window;
+    // the same symbol with Ctrl and Alt but no AltGr, and a letter with AltGr's Ctrl+Alt, stay combinations.
+    for(const [k,action] of [['[','speed_down'],[']','speed_up']]) {
+      assert.equal(key(k,{ctrlKey:true,altKey:true,modifierAltGraph:true}).defaultPrevented,true,k);await settle();
+      assert.deepEqual([p.calls.at(-1).type,p.calls.at(-1).value],['key',action],k);
+    }
+    const before=p.calls.length;
+    assert.equal(key('[',{ctrlKey:true,altKey:true}).defaultPrevented,false,'Ctrl+Alt+[ is not [');
+    assert.equal(key('w',{ctrlKey:true,altKey:true,modifierAltGraph:true}).defaultPrevented,false,'a letter keeps Ctrl+Alt');
+    assert.equal(key('1',{ctrlKey:true,altKey:true,modifierAltGraph:true}).defaultPrevented,false,'a digit keeps Ctrl+Alt');
+    // Typing in a field is the field's: Ctrl+S there is not a screenshot.
+    const field=doc.createElement('input');doc.body.appendChild(field);
+    const typed=new p.w.KeyboardEvent('keydown',{key:'s',ctrlKey:true,bubbles:true,cancelable:true});
+    field.dispatchEvent(typed);field.remove();await settle();
+    assert.equal(typed.defaultPrevented,false);assert.equal(p.calls.length,before,'nothing sent');
     // Size and position: YouTube's own caption-size keys (+ / -) size the player's subtitles while it plays.
     for(const [k,options,action] of [['=',{},'subtitles_larger'],['+',{shiftKey:true},'subtitles_larger'],
         ['-',{},'subtitles_smaller'],['ArrowUp',{shiftKey:true},'subtitles_higher'],['ArrowDown',{shiftKey:true},'subtitles_lower']]) {

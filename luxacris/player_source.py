@@ -14,7 +14,8 @@ from PySide6.QtCore import QLocale, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QFileDialog
 
 from . import local_library, signin
-from .page_playlist import page_playlist_of
+from .field_check import file_video
+from .page_playlist import address_video, page_playlist_of
 from .config import PREMIUM, format_selector, media_source, ytdl_raw_options
 from . import media_colour
 from . import release_check
@@ -206,6 +207,12 @@ class SourceMixin:
         page = page_playlist_of(self)
         return (page.playing_address() if page is not None else '') or self.source
 
+    def playing_video(self):
+        """The video that plays or opens (field_check.Video), as the view's session is of it: the entry of a page's
+        playlist that plays or opens (page_playlist owns it), else what the window opened."""
+        page = page_playlist_of(self)
+        return (page.playing_video() if page is not None else None) or self.opened_video
+
     def open_on_its_way(self):
         """An open that can still take over the window is on its way: a local file asked for being looked at, an entry
         of a page's playlist asked for and not started (the local player has more)."""
@@ -234,6 +241,7 @@ class SourceMixin:
         """What plays, on a new window (PlayerWindow.__init__): nothing yet. open_source() sets them for a
         source, mpv's events as it plays."""
         self.source = ""
+        self.opened_video = None       # what the source is (field_check.Video): open_source sets it before loadfile
         self.source_titles = {}
         self.position = 0.0
         self.duration = 0.0
@@ -307,7 +315,8 @@ class SourceMixin:
         """Open the source box's text; `resume` reopens the playing file where it is, `status` says why
         (the status line; by default "Opening video…", or "Reopening the video…" with `resume`).
         A local file is looked at off the GUI thread first (`_open_local`); `prepared` is what that
-        found: (the source, its header read or None), the wait for the header already spent. `audio`: the
+        found: (the source, its header read or None, its field_check.Video), the wait for the header already spent; an
+        address's Video is its own (page_playlist.address_video), a reopen of the same source keeps its. `audio`: the
         YouTube audio track asked for a new video (youtube_audio.KEY; None: YouTube's default); a reopen
         keeps the one asked for the video. A new video's subtitles start from the window's playback sequence (a
         hand-over's: captions_handed_over); the window's own open (no `viewing`) is a sequence of its own
@@ -320,7 +329,7 @@ class SourceMixin:
         # is the same play for Fit to this GPU's stepped entries (_tier_play); a file opened otherwise is a new one
         self._tier_reopen = bool(resume)
         if prepared is not None:
-            source, probe = prepared
+            source, probe, video = prepared
         else:
             try:
                 source = self.resolve_source(self.url.text())
@@ -365,6 +374,10 @@ class SourceMixin:
                 page.reset()                # the last page's playlist is not this address's
         self.restore_subtitle = resume and self.subtitle_preference is not None
         self.source_titles.clear()
+        if prepared is not None:
+            self.opened_video = video
+        elif not resume or source != self.source:
+            self.opened_video = address_video(source)
         self.source = source
         self.position = position
         self.set_load_pause(paused)
@@ -443,9 +456,10 @@ class SourceMixin:
     PROBE_LATE = 5.0        # s after which a late header read no longer counts (not a disc's)
 
     def _open_local(self, start_position, start_paused, status):
-        """The source box's text names a local file: it is looked at (media_source) and its header read
-        on the open's thread, the window meanwhile says it is opening, and the open goes on when both
-        are done (True). A web address or a disc's address opens at once (False)."""
+        """The source box's text names a local file: it is looked at (media_source), its header read
+        and what it is read (field_check.file_video) on the open's thread, the window meanwhile says it is
+        opening, and the open goes on when all are done (True). A web address or a disc's address opens at once
+        (False)."""
         text = self.url.text().strip().strip('"')
         if not text or "://" in text:
             return False
@@ -458,7 +472,7 @@ class SourceMixin:
                 return exc
             probe = SourceMixin._probe_colour(source)      # a file's own header (no window state)
             SourceMixin._colour_within(probe, budget)
-            return source, probe
+            return source, probe, file_video(source)
 
         def deliver(result):
             if isinstance(result, Exception):

@@ -43,7 +43,7 @@ import math
 import re
 
 from . import field_check
-from .field_check import HELPER_BASE, HelperCheck, unchecked
+from .field_check import HELPER_BASE, HelperCheck
 
 # Where the places start, as shares of the duration (before most end credits), and how many frames each decodes.
 SAMPLES = (0.06, 0.15, 0.24, 0.33, 0.42, 0.51, 0.60, 0.69, 0.78, 0.87)

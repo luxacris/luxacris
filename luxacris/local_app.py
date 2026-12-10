@@ -146,7 +146,6 @@ class LocalPlayerWindow(PlayerWindow):
         """Local state; runs from _build_extra, the first hook of the base __init__."""
         self.library = None
         self.local_path = ''
-        self.local_key = None   # local_path's (path, size, time) as its open read it (local_open.Found.key)
         # Preparing for this GPU (design 11.22): the screen, the warm-up host, the calibration clip
         self._calibration = None         # (Calibration, done, started) while a calibration clip plays
         self._calibration_ending = False
@@ -662,7 +661,6 @@ class LocalPlayerWindow(PlayerWindow):
         if queue is not None and not target.disc:
             queue.file_opening(path)      # a file not in the playlist brings its folder's videos
         self.local_path = str(path)
-        self.local_key = found.key
         self.stream_url = ''
         self.last_folder = str(path.parent)
         self.settings.setValue("library/folder", self.last_folder)
@@ -677,7 +675,7 @@ class LocalPlayerWindow(PlayerWindow):
         self.seek.marks = []
         self._show_video()
         source = self.url.text() if target.disc else str(path)
-        super().open_source(start_position=start, prepared=(source, found.probe))
+        super().open_source(start_position=start, prepared=(source, found.probe, found.video))
         # open_source clears external subtitles; restore this file's own.
         self._select_external = None
         if entry:

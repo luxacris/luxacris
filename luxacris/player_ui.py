@@ -30,7 +30,7 @@ from .audio_menu import delay_text
 from .local_media import SUBTITLE_MODES
 from .picture_status import switch_value
 from .step_slider import StepSlider
-from .view_math import SHOT_PAGES, SIZE_PAGES
+from .view_math import PAGE_SHOTS, SHOT_PAGES, SIZE_PAGES
 from .display_menu import DISPLAY_PAGES, DISPLAY_PARENTS, DISPLAY_TITLES, display_rows
 from .page_playlist import page_playlist_of
 from .subtitles import language, language_name
@@ -1498,9 +1498,10 @@ def picture_page(p, page, state):
 
 # The pages the browser's in-page menu gets from the player, each when it shows it (menu_page): the
 # Post-processing pages, the Subtitles page's (Second subtitles, Size and position, Text style, Subtitle delay,
-# Subtitle mode), the HDR output pages, the presets pages, the Audio pages, Playback speed and Picture size.
+# Subtitle mode), the HDR output pages, the presets pages, the Audio pages, Playback speed, Picture size and
+# Screenshots.
 MENU_PAGES = (*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_second', subtitle_size.PAGE, subtitle_text.PAGE, 'sub_delay',
-              'sub_mode', *DISPLAY_PAGES, *preset_menu.PAGES, *youtube_audio.PAGES, 'speed', *SIZE_PAGES)
+              'sub_mode', *DISPLAY_PAGES, *preset_menu.PAGES, *youtube_audio.PAGES, 'speed', *SIZE_PAGES, PAGE_SHOTS)
 # Pages no extension that takes the whole menu at once ('menu', BrowserBridge._older_menu) has a row for: left out
 # of it (the Second subtitles page of a video in many languages alone would not fit its message).
 LATER_PAGES = ('sub_second', subtitle_text.PAGE, 'sub_mode')
@@ -1533,6 +1534,8 @@ def menu_page(p, page, state=None):
         model = local_speed.page(p.speed.value())
     elif page in SIZE_PAGES:
         model = view_of(p).view_page(page)
+    elif page == PAGE_SHOTS:
+        model = view_of(p).shots_page()
     else:
         model = picture_page(p, page, p.picture_state() if state is None else state)
         if page == 'motion' and p.browser_refresh is not None and p._match_feature() is None:
@@ -1551,13 +1554,15 @@ def menu_pages(p, pages=MENU_PAGES):
 
 def menu_rows(p):
     """The rows that open a page of MENU_PAGES from the in-page menu's own pages, which the status
-    carries (key 'menuRows'): Audio, Picture size while a video plays and HDR output on the main page, and on the
-    Subtitles page Second subtitles (while a video is open), Size and position, Text style, Subtitle delay and Subtitle
-    mode, {page: {title, value}}; with them the Subtitles page's slider Brightness in HDR ('sub_hdr', a row of kind
-    'slider' whose steps' changes go with the 'display' action)."""
-    size = view_of(p).size_row()
+    carries (key 'menuRows'): Audio, Picture size and Screenshots while a video plays and HDR output on the main
+    page, and on the Subtitles page Second subtitles (while a video is open), Size and position, Text style, Subtitle
+    delay and Subtitle mode, {page: {title, value}}; with them the Subtitles page's slider Brightness in HDR
+    ('sub_hdr', a row of kind 'slider' whose steps' changes go with the 'display' action)."""
+    view = view_of(p)
+    size = view.size_row()
+    shots = [(SHOT_PAGES['screenshots'], view.screenshot_value(), None, PAGE_SHOTS)] if size else []
     rows = {page: {'title': title, 'value': value}
-            for title, value, _glyph, page in (youtube_audio.main_row(p), *([size] if size else []),
+            for title, value, _glyph, page in (youtube_audio.main_row(p), *([size] if size else []), *shots,
                                                 display_menu.main_row(p))}
     if p.loaded:
         rows['sub_second'] = {'title': PAGE_TITLES['sub_second'], 'value': second_subtitles_value(p)}

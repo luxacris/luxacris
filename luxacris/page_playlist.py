@@ -13,6 +13,7 @@ The list lives in mpv's playlist and in this feature while the address is open: 
 from dataclasses import dataclass
 import unicodedata
 
+from .field_check import Video, unchecked_address
 from .local_features import Feature
 from .local_media import stream_name
 
@@ -48,6 +49,17 @@ class PageEntry:
     @property
     def name(self):
         return stream_name(self.url, self.title)
+
+
+def address_video(address):
+    """A web address's Video (field_check.Video) from the address alone: a YouTube video by its id, another address as
+    it is, and why Auto crop cannot look at it (a stream: not a file on this PC)."""
+    from .browser_protocol import youtube_id
+    try:
+        key = youtube_id(address, direct=True)
+    except ValueError:
+        key = address
+    return Video(key, unchecked_address(address))
 
 
 def page_playlist_of(window):
@@ -92,6 +104,7 @@ class PagePlaylistFeature(Feature):
         self.reopened = None          # (entry id, the status line) of the entry opened again (play_again)
         self.page_title = ''          # the open page's title for its playlist (PAGE_TITLE), once an entry gives it
         self.failures = {}            # entry id -> why it could not open
+        self.unnamed = {}             # entry id -> its Video, started before mpv gave its address (playing_video)
 
     def _address(self):
         """The web address the window has open (its page, while its entries play), else ''."""
@@ -126,6 +139,30 @@ class PagePlaylistFeature(Feature):
         """The address of the entry of the page's playlist mpv plays or opens, '' while none does."""
         entry = getattr(self.backend, 'current_entry', None)
         return self.entry_address(entry) if self._entry(entry) else ''
+
+    def playing_video(self):
+        """The video of the entry of the page's playlist mpv plays or opens (field_check.Video), None while none does:
+        its address's. One started before mpv gives its address (the first of a page's playlist) is the video the
+        window's address names (mpv starts the playlist at it), else one of its own, the same as it opens again (by
+        its id), which its address names once mpv gives it (_name_unnamed): the view's session goes on with it."""
+        entry = getattr(self.backend, 'current_entry', None)
+        if not self._entry(entry):
+            return None
+        address = self.entry_address(entry)
+        if address:
+            return address_video(address)
+        opened = self.window.opened_video
+        if opened is not None and opened.key != self._address():
+            return opened
+        return self.unnamed.setdefault(entry, Video(('entry', entry), unchecked_address(self._address())))
+
+    def _name_unnamed(self):
+        """mpv gave the addresses of entries started before: each one's Video is its video's from now on."""
+        for entry, video in list(self.unnamed.items()):
+            address = self.entry_address(entry)
+            if address:
+                video.key = address_video(address).key
+                del self.unnamed[entry]
 
     def current_index(self, entries=None):
         """The entry playing (or opening: mpv started it), or the one asked for until mpv's playlist shows where mpv
@@ -272,6 +309,7 @@ class PagePlaylistFeature(Feature):
     # -- events
     def _set_playlist(self, rows):
         self.playlist = rows
+        self._name_unnamed()
         self._changed()
 
     def property(self, name, data):
