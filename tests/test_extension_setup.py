@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QRadioButton, QWidget
 
 from conftest import background_window
 from luxacris import component_updates, extension_setup, local_ytdlp, mpv_updates, ytdlp
@@ -174,17 +174,21 @@ def as_read(widgets, notes):
     return rows, sorted(notes)
 
 
-@pytest.mark.parametrize('state', ['checkout', 'installed', 'own copy gone', 'switches name no file'])
+DOWNLOADED_DENO = Copy('deno', r'C:\u\Updates\deno\2.9.7\deno.exe', 'downloaded', '2.9.7')
+
+
+@pytest.mark.parametrize('state', ['checkout', 'installed', 'Deno alone', 'own copy gone', 'switches name no file'])
 def test_browser_setup_shows_the_local_players_yt_dlp_page(guide, tmp_path, monkeypatch, copies, state):
     """One definition: for the same copies, Browser setup's yt-dlp card has the local player's yt-dlp page, row for
     row (title, value, chosen, greyed; each value shown beside its row) and note for note, a warning as a warning;
-    only the note naming the other player differs."""
-    if state == 'installed':
+    only the note naming the other player differs. Use updates is there wherever the player downloaded something
+    it updates: yt-dlp, or Deno alone."""
+    if state in ('installed', 'Deno alone'):
         monkeypatch.setattr(ytdlp, 'installed', lambda: True)
         record = Copy('downloaded', DOWNLOADED.format('2026.08.19'), 'downloaded', '2026.08.19', updated=1.78e9)
-        monkeypatch.setattr(ytdlp, '_downloaded', lambda source='downloaded': dataclasses.replace(record, source=source))
-        monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: Copy('deno', r'C:\u\Updates\deno\2.9.7\deno.exe',
-                                                                        'downloaded', '2.9.7'))
+        monkeypatch.setattr(ytdlp, '_downloaded', lambda source='downloaded': dataclasses.replace(record, source=source)
+                            if state == 'installed' else Copy(source, reason='the player has not downloaded it'))
+        monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: DOWNLOADED_DENO)
         (tmp_path / 'Updates').mkdir()
         component_updates.save_state(tmp_path / 'Updates', {'status': 'yt-dlp is up to date', 'last_check': 1.79e9})
     if state == 'own copy gone':
@@ -196,18 +200,24 @@ def test_browser_setup_shows_the_local_players_yt_dlp_page(guide, tmp_path, monk
     try:
         menu = window.settings_menu
         menu.options('ytdlp')
+        notes = [label.text() for label in menu.body.findChildren(QLabel) if label.parent() is menu.body]
+        assert local_ytdlp.AddressesFeature.SHARED_NOTE in notes and local_ytdlp.AddressesFeature.SHARED_NOTE == (
+            'One setting for both players: the browser player uses this copy too.')
         local = as_read(menu.body.findChildren(QPushButton),
-                        [label.text() for label in menu.body.findChildren(QLabel) if label.parent() is menu.body
-                         and label.text() != local_ytdlp.AddressesFeature.SHARED_NOTE])
+                        [note for note in notes if note != local_ytdlp.AddressesFeature.SHARED_NOTE])
         setup = guide()
         rows = setup.ytdlp_card.rows
-        shown = as_read(rows.findChildren(QWidget),
-                        [label.text() for label in rows.findChildren(QLabel) if rows.layout().indexOf(label) >= 0
-                         and not label.property('title') and label.text() != extension_setup.SetupPage.SHARED_NOTE])
+        notes = [label for label in rows.findChildren(QLabel) if rows.layout().indexOf(label) >= 0]
+        shared = [label for label in notes if label.text() == extension_setup.SetupPage.SHARED_NOTE]
+        assert len(shared) == 1 and shared[0].isVisibleTo(setup) and extension_setup.SetupPage.SHARED_NOTE.startswith(
+            'One setting for both players: the local player uses this copy too')
+        shown = as_read(rows.findChildren(QWidget), [label.text() for label in notes if label not in shared])
         assert shown == local
-        assert extension_setup.SetupPage.SHARED_NOTE in card_text(setup)
-        beside = [label.text() for label in rows.findChildren(QLabel) if rows.layout().indexOf(label) < 0]
-        assert beside == [value for title, value, *_ in shown[0] if value and title != 'Deno']
+        # each value shown beside its row, a text row's (Deno's) too
+        beside = [label for label in rows.findChildren(QLabel) if rows.layout().indexOf(label) < 0
+                  and not label.property('title')]
+        assert [label.text() for label in beside] == [value for _, value, *_ in shown[0] if value]
+        assert all(label.isVisibleTo(setup) for label in beside + notes)
         if state == 'switches name no file':
             assert [note for note in shown[1] if note.startswith('Warning: yt-dlp uses no JavaScript runtime: ')]
         titles = [title for title, *_ in shown[0]]
@@ -218,8 +228,13 @@ def test_browser_setup_shows_the_local_players_yt_dlp_page(guide, tmp_path, monk
             # the status line: the copy, when it came, the last check
             assert [note for note in shown[1] if note.startswith('yt-dlp 2026.08.19 · downloaded by the player on ')
                     and '\nLast checked ' in note]
+        elif state == 'Deno alone':
+            assert {'Download yt-dlp…', 'Use updates', 'Remove downloaded Deno…'} <= set(titles)
+            assert 'Update' not in titles and 'Remove downloaded yt-dlp…' not in titles
+            assert local_ytdlp.USE_UPDATES_NOTE in shown[1]
         else:
             assert ('Download yt-dlp…', 'only in the installed player', False, False) in shown[0]
+            assert 'Use updates' not in titles
     finally:
         window.close()
 
@@ -315,6 +330,7 @@ def test_yt_dlp_is_not_included_and_downloads_only_after_the_user_confirms(guide
     card(window)['Download yt-dlp…'].click()
     assert asked == [1, 2] and checks == [True]
     assert window.ytdlp_said.text() == 'yt-dlp 2026.09.29 installed · the next address uses it'
+    assert window.ytdlp_said.isVisibleTo(window)
     assert window._said_timer.isActive() and window._said_timer.interval() == 4000    # as long as the local player
     assert window.ytdlp_card.status_note.text().startswith('yt-dlp 2026.09.29 · downloaded by the player')
     assert 'Download yt-dlp…' not in card(window) and card(window)['Update'].isEnabled()
@@ -345,6 +361,38 @@ def test_download_activates_a_copy_another_process_downloaded(guide, monkeypatch
     assert card(window)['Downloaded by the player'].isChecked()
 
 
+def test_download_keeps_automatic_and_a_copy_picked_while_it_runs_wins(guide, tmp_path, monkeypatch, installed):
+    """Download yt-dlp makes the downloaded copy the choice only where the choice it was confirmed with would not run
+    it (On PATH here), and only while that choice stands: Automatic stays Automatic (it finds the downloaded copy
+    itself), and a copy picked while the download ran, here or in the other player, stays picked."""
+    own = tmp_path / 'mine' / 'yt-dlp.exe'
+    own.parent.mkdir()
+    own.write_bytes(b'mine')
+    picked = []
+
+    def check(folder, now=None, force=False):
+        if picked:
+            ytdlp.choose(*picked.pop())         # the viewer's pick while the download runs
+        return {'status': component_updates.UP_TO_DATE}
+
+    def activate():
+        installed['copy'] = Copy('downloaded', DOWNLOADED.format('2026.09.29'), 'downloaded', '2026.09.29')
+        return installed['copy'].path
+    monkeypatch.setattr(component_updates, 'check_for_update', check)
+    monkeypatch.setattr(component_updates, 'activate', activate)
+    monkeypatch.setattr(extension_setup.SetupPage, 'ask_download', lambda self: True)
+    window = guide()
+    for confirmed, pick, after in ((('auto', ''), None, ('auto', '')),
+                                   (('path', ''), None, ('downloaded', '')),
+                                   (('path', ''), ('own', str(own)), ('own', str(own)))):
+        installed['copy'] = None
+        ytdlp.choose(*confirmed)
+        picked[:] = [pick] if pick else []
+        window.ytdlp._refresh()
+        card(window)['Download yt-dlp…'].click()
+        assert ytdlp.choice() == after, (confirmed, pick)
+
+
 def test_a_copy_chosen_in_browser_setup_is_the_one_both_players_run(guide, tmp_path, monkeypatch, copies):
     """One setting for both players: a copy chosen on the card is the local player's choice (its page shows it
     chosen, its pages run it) and the YouTube player's next video runs it; Your own copy asks for its file first,
@@ -356,6 +404,9 @@ def test_a_copy_chosen_in_browser_setup_is_the_one_both_players_run(guide, tmp_p
     window = guide()
     assert card(window)['Automatic'].isChecked() and card(window)['Automatic'].accessibleName() == (
         'Automatic Next to the player')
+    # Picked by the viewer only, as a row of the menu: not Qt's group of radio buttons, whose arrow keys pick each
+    # copy (for both players) as they move.
+    assert not [b for b in window.ytdlp_card.rows.findChildren(QRadioButton) if b.autoExclusive()]
     card(window)['On PATH'].click()
     assert ytdlp.choice() == ('path', '') and card(window)['On PATH'].isChecked()
     assert not card(window)['Automatic'].isChecked()
@@ -371,12 +422,17 @@ def test_a_copy_chosen_in_browser_setup_is_the_one_both_players_run(guide, tmp_p
         assert chosen == ['On PATH']
     finally:
         local.close()
-    # The YouTube player's next video: mpv's hook gets the chosen copy (mpv started with Automatic's).
+    # The YouTube player's next video: mpv's hook gets the chosen copy (mpv started with Automatic's), once.
     from luxacris.app import PlayerWindow
     sent = []
-    backend = SimpleNamespace(ytdl_path=str(copies), connected=True, command=lambda *args: sent.append(args))
-    PlayerWindow._send_ytdlp_path(SimpleNamespace(backend=backend))
+    backend = SimpleNamespace(ytdl_path=str(on_path), connected=True, command=lambda *args: sent.append(args))
+    PlayerWindow._send_ytdlp_path(SimpleNamespace(backend=backend), ytdlp.chosen())
+    assert sent == []                                       # nothing changed
+    backend.ytdl_path = str(copies)
+    for _ in range(2):
+        PlayerWindow._send_ytdlp_path(SimpleNamespace(backend=backend), ytdlp.chosen())
     assert sent == [('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={on_path}')]
+    assert backend.ytdl_path == str(on_path)
     # Your own copy: asked for first; cancelled, the choice stays.
     own = tmp_path / 'mine' / 'yt-dlp.exe'
     own.parent.mkdir()
@@ -390,7 +446,7 @@ def test_a_copy_chosen_in_browser_setup_is_the_one_both_players_run(guide, tmp_p
     assert card(window)['Choose file…'].accessibleName() == 'Choose file… yt-dlp.exe'
     answers.append(str(own))
     card(window)['Choose file…'].click()
-    assert window.focusWidget() is card(window)['Choose file…']   # the row whose title starts so
+    assert window.focusWidget() is card(window)['Choose file…']
 
 
 def test_the_browser_players_mpv_runs_the_chosen_copy_and_a_gone_one_plays_nothing(monkeypatch, tmp_path, copies):
@@ -418,12 +474,12 @@ def test_the_browser_players_mpv_runs_the_chosen_copy_and_a_gone_one_plays_nothi
     sent = []
     window = SimpleNamespace(backend=SimpleNamespace(ytdl_path=backend.ytdl_path, connected=True,
                                                      command=lambda *args: sent.append(args)))
-    PlayerWindow._send_ytdlp_path(window)
+    PlayerWindow._send_ytdlp_path(window, ytdlp.chosen())
     assert sent == [('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={ytdlp.NO_COPY}')]
     log = '[ytdl_hook] youtube-dl failed: not found or not enough permissions'
-    assert playback_error(log, 'loading failed') == (
-        f'yt-dlp is not installed: {own} is not there, so this video cannot play here. Download it or choose another '
-        'copy in Browser setup.')
+    words = playback_error(log, 'loading failed', copy=ytdlp.chosen())
+    assert words == ('yt-dlp is not installed: your own copy is not there, so this video cannot play here. Download '
+                     'it or choose another copy in Browser setup.') and str(own.parent) not in words
 
 
 def test_the_browser_players_options_name_a_new_deno_only_to_the_chosen_downloaded_copy(monkeypatch, installed):
@@ -435,19 +491,25 @@ def test_the_browser_players_options_name_a_new_deno_only_to_the_chosen_download
     monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: deno)
     entries = []
     window = SimpleNamespace(backend=SimpleNamespace(deno_path='', opened_deno=None), signin_file=None,
-                             _send_ytdlp_path=lambda: None, _send_entry_options=entries.append)
+                             _send_ytdlp_path=lambda copy: None, _send_entry_options=entries.append)
     log = '[ytdl_hook] WARNING: [youtube] No supported JavaScript runtime could be found'
     named = f'js-runtimes=%{len("deno:" + deno.path)}%deno:{deno.path}'
+
+    def said():                                         # by what the open recorded (MpvBackend.failure_message)
+        b = window.backend
+        return playback_error(log, 'loading failed', b.deno_path, b.opened_deno, b.runtime_names, b.opened_copy)
     assert named in PlayerWindow._ytdl_ready(window)    # Automatic: the downloaded copy
-    assert playback_error(log, 'loading failed', '', '') == (
-        'yt-dlp needs a JavaScript runtime for this video: Deno is there now; play the video again.')
+    window.backend.opened_deno = ''                     # a Deno came while it opened
+    assert said() == 'yt-dlp needs a JavaScript runtime for this video: Deno is there now; play the video again.'
     ytdlp.RUNTIME.mkdir()
     (ytdlp.RUNTIME / 'yt-dlp.exe').write_bytes(b'beside')
     ytdlp.choose('beside', '')                           # the copy next to the player may be older: not named
     raw = PlayerWindow._ytdl_ready(window)
     assert 'js-runtimes' not in raw and entries[-1] == raw
-    assert playback_error(log, 'loading failed', '', '') == (
-        'yt-dlp needs a JavaScript runtime for this video: Deno is there now; restart the player.')
+    window.backend.opened_deno = ''
+    assert said() == 'yt-dlp needs a JavaScript runtime for this video: Deno is there now; restart the player.'
+    ytdlp.choose('auto', '')                            # chosen since: the failed video's words stay its own
+    assert said().endswith('restart the player.')
 
 
 def test_the_footer_opens_no_site_and_close_is_its_one_action(guide):
@@ -494,7 +556,7 @@ def test_download_deno_shows_only_without_a_runtime_and_asks_first(guide, monkey
     monkeypatch.setattr(extension_setup.SetupPage, 'ask_deno', lambda self: asked.append(2) or True)
     card(window)['Download Deno…'].click()
     assert asked == [1, 2] and downloads == [1]
-    assert window.ytdlp_said.text() == 'Deno 2.9.7 installed · the next page uses it'
+    assert window.ytdlp_said.text() == 'Deno 2.9.7 installed · the next page uses it' and window.ytdlp_said.isVisibleTo(window)
     assert card(window)['Deno'].accessibleName() == 'Deno Deno 2.9.7 · downloaded by the player'
     assert 'Download Deno…' not in card(window) and card(window)['Remove downloaded Deno…'].isEnabled()
     # Another yt-dlp is not told of it (it may not take the option): the player's next start uses it.
@@ -582,6 +644,84 @@ def test_check_update_and_remove_run_only_when_pressed_and_remove_asks_first(gui
     assert len(removed) == 1 and window.ytdlp_said.text() == (
         f'yt-dlp 2026.08.19 removed · {local_ytdlp.NO_COPY_LEFT}')
     assert 'Remove downloaded yt-dlp…' not in card(window) and card(window)['Download yt-dlp…'].isEnabled()
+
+
+def test_a_copy_an_earlier_version_chose_is_every_processs_from_its_first_start(guide, tmp_path, monkeypatch, copies):
+    """The copy is kept where the local player has always kept it (its store, HKCU\\Software\\LuxAcris\\LocalPlayer:
+    ytdlp/source, ytdlp/own), which Browser setup and the YouTube player open themselves: after an update, the copy
+    chosen before is shown and run from the first start of either, a file chosen while Automatic stayed chosen is
+    kept with it, and a change is saved there."""
+    from PySide6.QtCore import QSettings
+    from conftest import YTDLP_REAL
+    from luxacris import app_ids, settings_check
+    from luxacris.app import PlayerWindow
+    files = {}
+
+    def open_store(scope, **kwargs):            # each store a file of the test's, by its scope
+        return QSettings(str(files.setdefault(scope, tmp_path / f'{scope[1]}.ini')), QSettings.Format.IniFormat)
+    monkeypatch.setattr(settings_check, 'open_store', open_store)
+    monkeypatch.setattr(ytdlp, 'choice_store', YTDLP_REAL['choice_store'])
+    own = tmp_path / 'mine' / 'yt-dlp.exe'
+    own.parent.mkdir()
+    own.write_bytes(b'mine')
+    earlier = open_store(app_ids.LOCAL_SCOPE)
+    earlier.setValue('ytdlp/own', str(own))     # Choose file… while Automatic stayed chosen
+    earlier.sync()
+    window = guide()
+    assert card(window)['Automatic'].isChecked() and card(window)['Choose file…'].accessibleName() == (
+        'Choose file… yt-dlp.exe')
+    asked = []
+    monkeypatch.setattr(extension_setup.SetupPage, 'ask_file', lambda self: asked.append(1))
+    card(window)['Your own copy'].click()       # its file is there: chosen without a question
+    assert asked == [] and card(window)['Your own copy'].isChecked()
+    assert open_store(app_ids.LOCAL_SCOPE).value('ytdlp/source') == 'own'
+    # The YouTube player's next video runs it, as the local player's does.
+    sent = []
+    backend = SimpleNamespace(ytdl_path=str(copies), connected=True, command=lambda *args: sent.append(args))
+    PlayerWindow._send_ytdlp_path(SimpleNamespace(backend=backend), ytdlp.chosen())
+    assert sent == [('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={own}')]
+    assert card(guide())['Your own copy'].isChecked()       # a Browser setup opened afresh
+
+
+def test_use_updates_saves_the_state_asked_also_where_the_other_window_changed_it(guide, monkeypatch, installed):
+    """Use updates (the consent both players share) saves what the viewer asked: turned off in the local player
+    while Browser setup still shows it on, a click on that switch turns it off, never back on."""
+    held, saved = [True], []
+    monkeypatch.setattr(component_updates, 'enabled', lambda: held[-1])
+    monkeypatch.setattr(component_updates, 'set_enabled', lambda on, check=None: saved.append(on) or held.append(on))
+    window = guide()
+    assert card(window)['Use updates'].isChecked()
+    held.append(False)                          # Off in the local player meanwhile; the card is as drawn
+    card(window)['Use updates'].click()
+    assert saved == [False] and not card(window)['Use updates'].isChecked()
+
+
+def test_update_deno_on_the_card_replaces_the_downloaded_copy_without_a_question(guide, monkeypatch, installed):
+    """An older Deno the player downloaded: Update Deno (no question: the copy was asked for) fetches the one this
+    player names, and says so on the card. A redraw puts the focus back on the row of that whole title (Update, not
+    Update Deno above it)."""
+    from luxacris import deno_runtime
+    older = Copy('deno', r'C:\u\Updates\deno\2.9.6\deno.exe', 'downloaded', '2.9.6')
+    found = {'copy': older}
+    monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: found['copy'])
+    monkeypatch.setattr(deno_runtime, 'update_due', lambda: found['copy'] is older)
+    downloads, asked = [], []
+
+    def download():
+        downloads.append(1)
+        found['copy'] = DOWNLOADED_DENO
+        return {'status': 'Deno 2.9.7 is installed', 'deno': {'version': '2.9.7'}}
+    monkeypatch.setattr(deno_runtime, 'download', download)
+    monkeypatch.setattr(deno_runtime, 'activate', lambda: found['copy'].path)
+    monkeypatch.setattr(extension_setup.SetupPage, 'ask_deno', lambda self: asked.append(1) or True)
+    window = guide()
+    window.ytdlp_card.options('ytdlp', 'Update')
+    assert window.focusWidget() is card(window)['Update']
+    card(window)['Update Deno'].click()
+    assert downloads == [1] and asked == []
+    assert window.ytdlp_said.text() == 'Deno 2.9.7 installed · the next page uses it' and window.ytdlp_said.isVisibleTo(window)
+    assert 'Update Deno' not in card(window)
+    assert card(window)['Deno'].accessibleName() == 'Deno Deno 2.9.7 · downloaded by the player'
 
 
 @pytest.mark.parametrize('row', ['Use updates', 'On PATH'])

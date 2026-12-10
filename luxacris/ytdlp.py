@@ -109,18 +109,32 @@ NO_RUNTIME = {'no-js-runtimes': ''}
 class Copy:
     """The yt-dlp a choice of source runs: ``path`` ('' when there is none, then ``reason`` says
     why), ``origin`` (ORIGINS), ``version`` when known without running it, ``updated`` the time a
-    verified update or install was staged (0 for none)."""
+    verified update or install was staged (0 for none). ``reason_kind``: the reason by the copy's kind where
+    ``reason`` names its path ('' where it names none): what a web page may read (``unnamed_reason``)."""
     source: str
     path: str = ''
     origin: str = ''
     version: str = ''
     reason: str = ''
     updated: float = 0.0
+    reason_kind: str = ''
 
     @property
     def hook_path(self):
         """The path mpv's hook runs (``NO_COPY`` when there is none)."""
         return self.path or NO_COPY
+
+    @property
+    def unnamed_reason(self):
+        """Why there is none, without a path: the YouTube player's words, which YouTube's page shows (the path
+        stays in the player's own windows)."""
+        return self.reason_kind or self.reason
+
+
+def _switch_names_none(variable, name, what='a file'):
+    """A switch's reason (config.missing_override) without the path it names."""
+    return (f'{variable} names no {what.removeprefix("a ")}. Correct {variable} or unset it; no other {name} is '
+            'used in its place.')
 
 
 def installed():
@@ -136,7 +150,8 @@ def _override():
         return None
     if Path(override).is_file():
         return Copy('auto', str(Path(override).resolve()), 'override')
-    return Copy('auto', origin='override', reason=missing_override('LUXACRIS_YT_DLP', override, 'yt-dlp'))
+    return Copy('auto', origin='override', reason=missing_override('LUXACRIS_YT_DLP', override, 'yt-dlp'),
+                reason_kind=_switch_names_none('LUXACRIS_YT_DLP', 'yt-dlp'))
 
 
 def override_missing(copy):
@@ -182,8 +197,9 @@ def deno(downloaded=True):
         if path.is_absolute() and path.is_file():
             return Copy('deno', str(path), 'override')
         # Off means off: no other Deno, and yt-dlp is told to use none (raw_options' NO_RUNTIME).
-        return Copy('deno', origin='override', reason=missing_override(
-            'LUXACRIS_DENO', override, 'Deno', 'a full path to a file' if not path.is_absolute() else 'a file'))
+        what = 'a full path to a file' if not path.is_absolute() else 'a file'
+        return Copy('deno', origin='override', reason=missing_override('LUXACRIS_DENO', override, 'Deno', what),
+                    reason_kind=_switch_names_none('LUXACRIS_DENO', 'Deno', what))
     if installed():
         from . import deno_runtime
         found = deno_runtime.selected_deno() if downloaded else None
@@ -269,21 +285,24 @@ def resolve(source, own='', downloaded=True):
     """The Copy ``source`` (SOURCES) runs; ``own``: the
     user's own file, a full path to a program (.exe). ``LUXACRIS_YT_DLP`` (tests, development) takes
     Automatic's place; one that names no file leaves Automatic without a copy, with its reason
-    (``override_missing``), never with another one. ``downloaded`` False: Automatic as it would be
-    without the copy the player downloaded (Remove downloaded yt-dlp's question)."""
+    (``override_missing``), never with another one. ``downloaded`` False: as it would be without the copy the
+    player downloaded (Remove downloaded yt-dlp's question). Your own copy's reasons name its file; each has its
+    kind's form too (``Copy.reason_kind``)."""
     if source == 'own':
         own = str(own or '').strip()
         if not own:
-            return Copy('own', reason='no file chosen')
+            return Copy('own', reason='no file chosen', reason_kind='your own copy has no file chosen')
         if ';' in own:
-            return Copy('own', reason='its path has a ; which mpv cannot pass on')
+            return Copy('own', reason='its path has a ; which mpv cannot pass on',
+                        reason_kind="your own copy's path has a ; which mpv cannot pass on")
         if not Path(own).is_absolute():
             # A relative path would depend on the folder mpv starts in (and mpv's config folders).
-            return Copy('own', reason=f'{own} is not a full path')
+            return Copy('own', reason=f'{own} is not a full path', reason_kind='your own copy is not a full path')
         if Path(own).suffix.lower() != '.exe':
-            return Copy('own', reason=f'{own} is not a program (.exe)')
+            return Copy('own', reason=f'{own} is not a program (.exe)',
+                        reason_kind='your own copy is not a program (.exe)')
         if not Path(own).is_file():
-            return Copy('own', reason=f'{own} is not there')
+            return Copy('own', reason=f'{own} is not there', reason_kind='your own copy is not there')
         return Copy('own', str(Path(own).resolve()), 'own')
     if source == 'path':
         found = on_path()
@@ -293,7 +312,7 @@ def resolve(source, own='', downloaded=True):
         return _found('beside', found, 'beside') if found else Copy(
             'beside', reason='there is no yt-dlp.exe next to the player')
     if source == 'downloaded':
-        return _downloaded()
+        return _downloaded() if downloaded else Copy('downloaded', reason='the player has not downloaded it')
     override = _override()
     if override:
         return override
@@ -307,16 +326,17 @@ def resolve(source, own='', downloaded=True):
     return Copy('auto', reason=NOT_FOUND)
 
 
-# The copy both players run is one choice (a SOURCES key and Your own copy's file), kept with the update switches
-# in the store the local player, the YouTube player and Browser setup each open themselves.
+# The copy both players run is one choice (a SOURCES key and Your own copy's file), kept where the local player
+# has always kept it (HKCU\Software\LuxAcris\LocalPlayer): the local player, the YouTube player and Browser setup
+# each open that store themselves, so a choice saved by an earlier version is every process's from its first start.
 CHOICE = ('ytdlp/source', 'ytdlp/own')
 
 
 def choice_store():
-    """The store of the copy both players run (tests: a file of their own)."""
+    """The store of the copy both players run, the local player's (tests: a file of their own)."""
     from . import app_ids
     from .settings_check import open_store
-    return open_store(app_ids.MAINTENANCE_SCOPE)
+    return open_store(app_ids.LOCAL_SCOPE)
 
 
 def choice():
@@ -341,15 +361,6 @@ def choose(source, own, check=None):
     if check is not None:
         check.check(store)
 
-
-def adopt_choice(settings):
-    """The local player's own choice from before both players shared one (its ``settings``), taken once: while the
-    shared store holds no choice."""
-    store = choice_store()
-    if not store.contains(CHOICE[0]) and settings.contains(CHOICE[0]):
-        for key in CHOICE:
-            store.setValue(key, settings.value(key, ''))
-        store.sync()
 
 
 def probe_version(path, timeout=30):
@@ -857,7 +868,7 @@ def said(log):
     return f'yt-dlp could not open the page: {words[:200]}'
 
 
-def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, names=False):
+def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, names=False, unnamed=False):
     """(kind, text) of a page that failed, from mpv's ``log`` of the address (the backend's
     last_log), or None when yt-dlp said nothing the player knows. ``copy``: the Copy that ran
     (one that is not there is 'missing' whatever the log says); ``browser``: Browser sign-in's,
@@ -867,7 +878,8 @@ def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, nam
     For want of a runtime, with a Deno the player names found now: one that came while the page opened
     and that the next page has (named, or the one mpv started with) says try again ('runtime_later'); one
     the page's yt-dlp is not told of, mpv's next start ('runtime_restart'); the Deno the page opened with,
-    named and failing, the reason for none, so neither repeats."""
+    named and failing, the reason for none, so neither repeats. ``unnamed``: a copy's reason without its path
+    (Copy.unnamed_reason), for words a web page shows."""
     lines, hooked = _hooked(log)
     text = '\n'.join(lines).lower()
     name = browser_label(browser)
@@ -900,8 +912,9 @@ def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, nam
     if (kind == 'cookies' and browser.partition('::')[0].partition(':')[2] and 'could not find' in text
             and 'cookies database' in text):
         kind = 'profile'                # the chosen profile's folder is gone
+    reason = (copy.unnamed_reason if unnamed else copy.reason) if copy is not None else ''
     if kind in ('override', 'runtime_override'):
-        why = copy.reason
+        why = reason
     else:
-        why = f': {copy.reason}' if kind == 'missing' and copy is not None and copy.reason else ''
+        why = f': {reason}' if kind == 'missing' and reason else ''
     return kind, REASONS[kind].format(why=why, browser=name)

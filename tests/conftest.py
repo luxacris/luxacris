@@ -711,6 +711,7 @@ def no_url_dialog():
 
 
 YTDLP_REACHED = []     # what a test reached of yt-dlp's outside world: ('network', url), ('dialog', title)
+YTDLP_REAL = {}        # ytdlp.choice_store as it is, before the stand-in (for the tests of the store it opens)
 
 
 @pytest.fixture(autouse=True)
@@ -735,7 +736,8 @@ def keep_ytdlp_contained(request, monkeypatch, private_folder):
     YTDLP_REACHED.clear()
     folder = private_folder('ytdlp-updates')
     monkeypatch.setattr(component_updates, 'cache_root', lambda: folder)
-    choice = str(private_folder('ytdlp-choice') / 'maintenance.ini')
+    choice = str(private_folder('ytdlp-choice') / 'local.ini')
+    YTDLP_REAL['choice_store'] = ytdlp.choice_store
     monkeypatch.setattr(ytdlp, 'choice_store', lambda: QSettings(choice, QSettings.Format.IniFormat))
     if request.module.__name__ not in ('test_component_updates', 'test_mpv_updates'):     # their tests of fetch
         def no_network(url, *args, **kwargs):

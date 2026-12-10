@@ -88,6 +88,10 @@ UPDATES_NOTE = ("A download comes from yt-dlp's official releases on GitHub, and
                 'to your user folder, and the copy in use stays if an update fails. The player updates only '
                 'the copy it downloaded: your own copy, the one next to the player and the one on PATH are '
                 'never changed, so update them yourself.')
+# Use updates' note: the switch is for what the player downloaded (component_updates.start_optional_update).
+USE_UPDATES_NOTE = ('For the yt-dlp and Deno the player downloaded, one setting for both players: each player checks '
+                    'weekly for a newer yt-dlp while it runs, and downloads the newer Deno an update of the player '
+                    'names.')
 
 
 def feature_of(window):
@@ -276,8 +280,9 @@ class YtdlpPage:
 
     def _fill_ytdlp(self, menu):
         menu.status_note = menu.note(self.status_line())
+        source, own = ytdlp.choice()
         for key, name in SOURCES.items():
-            copy = ytdlp.resolve(key, self.own)
+            copy = ytdlp.resolve(key, own)
             if key == 'auto':
                 # What Automatic finds, in its order: downloaded, next to the player, on PATH.
                 found = ytdlp.ORIGINS.get(copy.origin, copy.origin)
@@ -286,12 +291,11 @@ class YtdlpPage:
             else:
                 value = '' if copy.path else 'Not there'
             # Your own copy with no file chosen (or the chosen one gone) asks for the file first (set_source).
-            menu.row(name, value, checked=self.source == key,
+            menu.row(name, value, checked=source == key,
                      callback=lambda _=False, key=key, name=name: (self.set_source(key, menu), menu.options('ytdlp', name)),
                      opens='dialog' if key == 'own' and not copy.path else None)
-        own = Path(self.own).name if self.own else ''
-        menu.row('Choose file…', own, callback=lambda: (self.choose_own(), menu.options('ytdlp', 'Choose file')),
-                 opens='dialog')
+        menu.row('Choose file…', Path(own).name if own else '',
+                 callback=lambda: (self.choose_own(), menu.options('ytdlp', 'Choose file…')), opens='dialog')
         menu.note(self.SHARED_NOTE, 'muted')
         copy = self.copy()
         download = self.downloadable()
@@ -308,13 +312,15 @@ class YtdlpPage:
         if download is None:
             menu.row('Update', self.update_text, callback=lambda: self.update_now(), opens='download',
                      reason=self._held({'update': 'Updating…'}, self.updatable(copy)))
-            # A change not saved: the player says it (settings_check), and the row shows the setting in use.
-            menu.toggle_row('Use updates', '', updates.enabled(),
-                            menu._stay('ytdlp', lambda: updates.set_enabled(not updates.enabled(),
-                                                                            self._check()),
-                                       'Use updates'))
-            menu.note('For the copy the player downloaded, one setting for both players. Each player checks '
-                      'weekly while it runs; Update here checks now.', 'muted')
+        if download is None or ytdlp.deno().origin == 'downloaded':
+            # Wherever the player downloaded something it updates (yt-dlp, Deno). A click saves the state asked, the
+            # one opposite to the switch as drawn (the other player may have changed it since); a change not saved:
+            # the player says it (settings_check), and the row shows the setting in use.
+            on = updates.enabled()
+            menu.toggle_row('Use updates', '', on,
+                            menu._stay('ytdlp', lambda: updates.set_enabled(not on, self._check()), 'Use updates'))
+            menu.note(USE_UPDATES_NOTE, 'muted')
+        if download is None:
             menu.row(REMOVE_TITLE + '…', self.remove_text, callback=lambda: self.remove(), opens='dialog',
                      reason=self._held({'remove': 'Removing…'}))
         menu.note(UPDATES_NOTE, 'muted')
@@ -497,14 +503,18 @@ class YtdlpPage:
         return answer == QMessageBox.StandardButton.Yes
 
     def ask_remove(self, version):
-        """Remove downloaded yt-dlp's confirmation, naming what pages run without it: Automatic's next copy (in
-        its order) or none, none for Downloaded by the player, the chosen copy otherwise. True only when the user
-        says yes (No is the default)."""
-        if self.source in NEXT_COPY:
-            then = f'Pages keep using {NEXT_COPY[self.source]}, which you chose.'
+        """Remove downloaded yt-dlp's confirmation, naming what pages run without it, as the choice would find it
+        then (ytdlp.resolve without the downloaded copy): Automatic's next copy (in its order), the chosen copy, or
+        none (Downloaded by the player, a chosen copy not there). True only when the user says yes (No is the
+        default)."""
+        source, own = ytdlp.choice()
+        found = ytdlp.resolve(source, own, downloaded=False)
+        if not found.path:
+            then = f'Then {NO_COPY_LEFT}.'
+        elif source in NEXT_COPY:
+            then = f'Pages keep using {NEXT_COPY[source]}, which you chose.'
         else:
-            found = ytdlp.resolve('auto', downloaded=False) if self.source == 'auto' else ytdlp.Copy(self.source)
-            then = f'Pages then open with {copy_words(found.origin)}.' if found.path else f'Then {NO_COPY_LEFT}.'
+            then = f'Pages then open with {copy_words(found.origin)}.'
         answer = QMessageBox.question(self.window, REMOVE_TITLE, REMOVE_QUESTION.format(version=version, then=then),
                                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                       QMessageBox.StandardButton.No)
@@ -560,7 +570,7 @@ class YtdlpPage:
     def download(self):
         """Download yt-dlp: only after the user confirms; then the latest release, verified as an
         update is. A chosen copy that is not Automatic's or the downloaded one becomes the downloaded
-        one: the user asked for it."""
+        one: the user asked for it, while that choice stands (_downloaded)."""
         why = self.downloadable()
         if why or why is None or self.busy:
             if why:
@@ -568,9 +578,10 @@ class YtdlpPage:
             return
         if not self.ask_download():
             return
+        confirmed = ytdlp.choice()      # what the viewer confirmed it with
         self.busy, self.update_text = 'update', ''
         self._refresh()
-        run_async(self._update, self._downloaded)
+        run_async(self._update, lambda result: self._downloaded(result, confirmed))
 
     def remove(self):
         """Remove downloaded yt-dlp: only after the user confirms. The copy choice stays (off means off):
@@ -611,10 +622,13 @@ class YtdlpPage:
         self.copy_changed()               # also after a failure: a removal can delete the copy, then fail to save
         self._refresh()
 
-    def _downloaded(self, result):
+    def _downloaded(self, result, confirmed):
+        """Download's end: the copy downloaded becomes the choice when the one it was ``confirmed`` with would not
+        run it (Next to the player, Your own copy, On PATH), while that choice stands: a copy chosen since, here or
+        in the other player, wins."""
         if (isinstance(result, dict) and ytdlp.resolve('downloaded').path
-                and self.source not in ('auto', 'downloaded')):
-            ytdlp.choose('downloaded', self.own, self._check())
+                and confirmed[0] not in ('auto', 'downloaded') and ytdlp.choice() == confirmed):
+            ytdlp.choose('downloaded', confirmed[1], self._check())
         self._updated(result)
 
     @staticmethod
@@ -696,7 +710,6 @@ class AddressesFeature(Feature, YtdlpPage):
 
     # -- settings
     def restore(self, settings):
-        ytdlp.adopt_choice(settings)        # the copy this player chose before both players shared one
         self.user_config = settings.value('ytdlp/user_config', False, type=bool)
         quality = str(settings.value('ytdlp/quality', 'best'))
         self.quality = quality if quality in QUALITIES else 'best'
@@ -815,8 +828,10 @@ class AddressesFeature(Feature, YtdlpPage):
         return path
 
     def _send_path(self):
-        """Give mpv's hook the copy in use now (a changed choice, an update or install): the next page
-        runs it, one opening keeps its own."""
+        """Give mpv's hook the copy in use now (a changed choice, here or in the other player, an update or
+        install): the next page runs it, one opening keeps its own. Before each address the player opens
+        (load_options), each entry of a page's playlist it opens (entry_opening) and at each end-file (mpv's own
+        advance)."""
         path = self.copy().hook_path
         if path == self.sent_path or not self.backend.connected:
             return
@@ -1159,7 +1174,13 @@ class AddressesFeature(Feature, YtdlpPage):
         line before this feature's) reads the same Deno and naming rule (MpvBackend.failure_message)."""
         deno = ytdlp.deno().path
         self.used = (url, copy, browser, deno)
-        self.backend.opened_deno, self.backend.runtime_names = deno, self.names_runtime()
+        backend = self.backend
+        backend.opened_copy, backend.opened_deno, backend.runtime_names = copy, deno, self.names_runtime()
+
+    def entry_opening(self):
+        """An entry of a page's playlist the player opens (Next, Previous, a row, Up next): mpv's hook gets the copy
+        chosen now first (the other player may have chosen another since the page opened)."""
+        self._send_path()
 
     def _opening_note(self, entry=False):
         url, copy, browser, _ = self.used
@@ -1218,6 +1239,7 @@ class AddressesFeature(Feature, YtdlpPage):
         elif event == 'end-file':
             used, self.used = self.used, None
             self._send_globals()
+            self._send_path()
             if used is not None and message.get('reason') == 'error':
                 url, copy, browser, opened_deno = used
                 found = ytdlp.failure(self.backend.failure_log(), copy, browser,

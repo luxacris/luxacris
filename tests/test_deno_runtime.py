@@ -215,15 +215,13 @@ def test_a_deno_found_after_a_page_started_says_try_again(release, monkeypatch):
     assert kind == 'runtime_later' and text.endswith('Deno is there now; try again.')
     assert ytdlp.failure(log, copy, started_deno='')[1].endswith('Deno is there now, and the player uses it from '
                                                                  'its next start.')
-    # The browser player: its yt-dlp, the one the player downloaded (named), or another (mpv's next start).
+    # The browser player, by what its open recorded: its yt-dlp the one the player downloaded (a Deno named), or
+    # another (mpv's next start).
     from luxacris.backend import playback_error
-    monkeypatch.setattr(ytdlp, 'resolve', lambda source, own='', downloaded=True: copy)
-    assert playback_error(log, started_deno='').endswith('Deno is there now; play the video again.')
+    assert playback_error(log, started_deno='', names=True).endswith('Deno is there now; play the video again.')
     now = ytdlp.deno().path
-    assert 'download Deno in Browser setup' in playback_error(log, started_deno='', opened_deno=now)
-    monkeypatch.setattr(ytdlp, 'resolve', lambda source, own='', downloaded=True: ytdlp.Copy(
-        'auto', 'C:/p/yt-dlp.exe', 'path'))
-    assert playback_error(log, started_deno='').endswith('Deno is there now; restart the player.')
+    assert 'download Deno in Browser setup' in playback_error(log, started_deno='', opened_deno=now, names=True)
+    assert playback_error(log, started_deno='', names=False).endswith('Deno is there now; restart the player.')
     # mpv started with this Deno and still found none: never "try again" (it would repeat forever), and
     # without what mpv started with, nothing is promised either.
     assert ytdlp.failure(log, copy, started_deno=now, names=True)[0] == 'runtime'
@@ -357,6 +355,26 @@ def recorded(root, tag='2.9.6', data=b'old deno'):
     record = {'version': tag, 'sha256': hashlib.sha256(data).hexdigest(), 'requested': True}
     updates.save_state(root, {**updates.read_state(root), 'deno': record})
     return root / 'deno' / tag / 'deno.exe'
+
+
+def test_a_deno_the_viewer_updates_elsewhere_reaches_this_players_next_page(release, tmp_path, monkeypatch):
+    """The Deno found stays this process's, a player's start update (unasked) waiting for the next start; the
+    viewer's Download or Update Deno in another process (activate: marked in the shared state) is this player's
+    from its next page on."""
+    root = tmp_path / 'Updates'
+    here = recorded(root, '2.9.6', b'old deno')
+    assert deno_runtime.selected_deno() == str(here)
+    ours = dict(deno_runtime._SELECTED)         # this player's selection
+    recorded(root, '2.9.7', b'started')         # another player's start updated it: not for this session
+    assert deno_runtime.selected_deno() == str(here)
+    deno_runtime._SELECTED.clear()              # Browser setup's process: Update Deno
+    newer = recorded(root, '2.9.8', b'new deno')
+    assert deno_runtime.activate() == str(newer)
+    deno_runtime._SELECTED.clear()
+    deno_runtime._SELECTED.update(ours)         # back in this player
+    assert deno_runtime.selected_deno() == str(newer)
+    monkeypatch.setattr(updates, 'read_state', lambda folder: {})     # the state being replaced: not readable now
+    assert deno_runtime.selected_deno() == str(newer)
 
 
 def test_remove_deletes_the_downloaded_deno_with_its_record_and_leaves_yt_dlp(release, tmp_path, monkeypatch):

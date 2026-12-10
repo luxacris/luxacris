@@ -94,19 +94,22 @@ def validated_path(root, record, hold=False):
 
 def selected_deno():
     """The Deno the player downloaded at the user's request, or None: in an installed build only.
-    A copy found stays this process's (held open); none found is looked for again when the state
-    file changed (another process may download it). A look with no Deno recorded also removes the
-    copies left behind that nothing runs any more (_tidy)."""
+    A copy found stays this process's (held open), until the viewer's Download or Update Deno in any player or
+    Browser setup (activate: component_updates.mark_chosen) makes the next look select again; none found is looked
+    for again when the state file changed (another process may download it). A look with no Deno recorded also
+    removes the copies left behind that nothing runs any more (_tidy)."""
     if not getattr(sys, 'frozen', False):
         return None
-    if _SELECTED.get('path'):
-        return _SELECTED['path']
     try:
         root = updates.cache_root()
     except (OSError, ValueError):
         return None
+    if _SELECTED.get('path'):
+        # the mark read each time (the file's time and size can be a later write's too)
+        if updates.chosen_mark(root, 'deno') in (None, _SELECTED.get('chosen')):
+            return _SELECTED['path']
     stamp = (root, updates._state_stamp(root))
-    if 'path' in _SELECTED and _SELECTED.get('stamp') == stamp:
+    if 'path' in _SELECTED and not _SELECTED.get('path') and _SELECTED.get('stamp') == stamp:
         return None
     path = None
     try:
@@ -118,7 +121,7 @@ def selected_deno():
                 _tidy(root)
     except (OSError, KeyError, TypeError, ValueError):
         path = None
-    _SELECTED.update(path=path, stamp=stamp)
+    _SELECTED.update(path=path, stamp=stamp, chosen=updates.chosen_mark(root, 'deno'))
     return path
 
 
@@ -316,6 +319,11 @@ def remove(root):
 
 def activate():
     """Choose the downloaded Deno again (after Download or Update Deno); the next page uses it where
-    ytdlp.names_runtime allows (ytdlp.runtime_options), else mpv's next start."""
+    ytdlp.names_runtime allows (ytdlp.runtime_options), else mpv's next start, in every player
+    (component_updates.mark_chosen)."""
     selected_deno.cache_clear()
-    return selected_deno()
+    path = selected_deno()
+    mark = updates.mark_chosen('deno') if path else None
+    if mark is not None:
+        _SELECTED['chosen'] = mark          # this process has it already
+    return path

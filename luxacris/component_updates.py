@@ -270,33 +270,59 @@ def _state_stamp(folder):
         return None
 
 
+def chosen_mark(folder, key):
+    """The count of the viewer's Updates and Downloads of ``key`` ('yt-dlp', 'deno') in `folder`'s state (mark_chosen),
+    or None (none yet, or a state that cannot be read now: a selection kept stays)."""
+    marks = read_state(folder).get('chosen')
+    return marks.get(key) if isinstance(marks, dict) else None
+
+
+def mark_chosen(key):
+    """A copy of ``key`` the viewer's Update or Download chose (activate): marked in the shared state, so every
+    player's next open selects it too (selected_extractor, deno_runtime.selected_deno); a weekly update, which
+    marks nothing, waits for the next start. The new mark, or None where the state could not be written (the
+    other players then take it at their next start)."""
+    try:
+        folder = cache_root()
+        with locked(folder, wait=2):
+            state = read_state(folder)
+            marks = state.get('chosen') if isinstance(state.get('chosen'), dict) else {}
+            mark = marks.get(key) + 1 if isinstance(marks.get(key), int) else 1
+            state['chosen'] = {**marks, key: mark}
+            save_state(folder, state)
+            return mark
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
 def selected_extractor():
     """The copy the player downloaded at the user's request (a staged update of it promoted
     first), or None: in an installed build only. Whatever the updates switch says, since that
     switch is about checks, not about the copy the user asked for."""
-    # A copy found stays this process's: updates never change an active session (the local player's
-    # own Update and Download choose again at once: activate()). None is not kept: another process
-    # (Browser setup, the other player) may download one, so the state file is read again when it
-    # changed.
+    # A copy found stays this process's: a weekly update never changes an active session. The viewer's Update or
+    # Download (activate, in any player or Browser setup) is marked in the state (mark_chosen): its copy is selected
+    # again at the next call, the one before staying held (an address playing keeps it). None is not kept: another
+    # process (Browser setup, the other player) may download one, so the state file is read again when it changed.
     if not getattr(sys, 'frozen', False):
         return None
-    if _SELECTED.get('path'):
-        return _SELECTED['path']
     try:
         folder = cache_root()
     except (OSError, KeyError, TypeError, ValueError):
         return None
-    stamp = _state_stamp(folder)
-    if 'path' in _SELECTED and _SELECTED.get('stamp') == (folder, stamp):
+    if _SELECTED.get('path'):
+        # the mark read each time (the file's time and size can be a later write's too)
+        if chosen_mark(folder, 'yt-dlp') in (None, _SELECTED.get('chosen')):
+            return _SELECTED['path']
+    elif 'path' in _SELECTED and _SELECTED.get('stamp') == (folder, _state_stamp(folder)):
         return None
     try:
         path = _select(folder)
     except OSError as error:
         # The folder busy (another player holds its lock) or a file error: not kept, so the next
-        # call reads it again; selected_why says why there is no copy meanwhile.
+        # call reads it again; selected_why says why there is no copy meanwhile (a copy in use stays).
         _SELECTED['why'] = reason(error, 'yt-dlp')
-        return None
-    _SELECTED.update(path=path, stamp=(folder, _state_stamp(folder)), why='')
+        return _SELECTED.get('path')
+    _SELECTED.update(path=path, stamp=(folder, _state_stamp(folder)), chosen=chosen_mark(folder, 'yt-dlp'), why='')
     return path
 
 
@@ -402,10 +428,15 @@ def downloaded_record():
 
 
 def activate():
-    """Use a staged copy now (the local player's Update and Download): the next address runs it,
-    an address playing keeps the copy it started with. The path selected, or None."""
+    """Use a staged copy now (the viewer's Update and Download, on the yt-dlp page of either player or Browser
+    setup): this process's next address runs it, and every other player's next one too (mark_chosen); an address
+    playing keeps the copy it started with. The path selected, or None."""
     selected_extractor.cache_clear()
-    return selected_extractor()
+    path = selected_extractor()
+    mark = mark_chosen('yt-dlp') if path else None
+    if mark is not None:
+        _SELECTED['chosen'] = mark          # this process has it already
+    return path
 
 def trusted_url(url):
     parts = urlsplit(url)
@@ -786,13 +817,15 @@ def start_optional_update(log=None, delay=START_DELAY):
 
     def work():
         time.sleep(delay)
-        if extractor:
+        # Read again before each network step: the viewer may have turned the switch off meanwhile, in either
+        # player or Browser setup.
+        if extractor and enabled():
             try:
                 check_for_update(cache_root())
             except Exception as error:      # a check must never stop the player: the log says why it ended
                 if not quiet(error):        # another player holding the lock is the one checking
                     say(log, unfinished('yt-dlp update', error))
-        if deno_due:
+        if deno_due and enabled():
             error = deno_runtime.download(update=True).get('error')    # none: installed, up to date or removed
             if error is not None and not quiet(error):
                 say(log, unfinished('Deno update', error))

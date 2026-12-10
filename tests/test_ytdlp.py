@@ -481,16 +481,30 @@ def test_a_profile_goes_to_yt_dlp_as_a_folder_name_and_the_messages_never_name_i
     assert 'Profile 9' not in text
 
 
-def test_the_browser_player_says_when_there_is_no_yt_dlp(monkeypatch, tmp_path):
-    """None found (Automatic): the reason, and where to download one or choose another."""
+def test_the_browser_player_says_why_there_is_no_yt_dlp_by_its_kind_never_its_path(monkeypatch, tmp_path):
+    """The YouTube player's words for a video whose yt-dlp is not there, which YouTube's page shows: the reason of
+    the copy the video ran with, Your own copy's by its kind and never its file's path (the Windows account's name
+    in it), and where to download one or choose another; the yt-dlp page keeps the path (Copy.reason)."""
     from luxacris.backend import playback_error
     monkeypatch.delenv('LUXACRIS_YT_DLP', raising=False)
     monkeypatch.setattr(ytdlp, 'ROOT', tmp_path)
     monkeypatch.setattr(ytdlp, 'RUNTIME', tmp_path)
     monkeypatch.setattr(ytdlp, 'on_path', lambda name='yt-dlp.exe', path=None: None)
-    assert playback_error('[ytdl_hook] youtube-dl failed: not found or not enough permissions', 'loading failed') == (
-        f'yt-dlp is not installed: {ytdlp.NOT_FOUND}, so this video cannot play here. Download it or choose another '
-        'copy in Browser setup.')
+    log = '[ytdl_hook] youtube-dl failed: not found or not enough permissions'
+    said = ('yt-dlp is not installed: {}, so this video cannot play here. Download it or choose another copy in '
+            'Browser setup.')
+    assert playback_error(log, 'loading failed', copy=resolve('auto')) == said.format(ytdlp.NOT_FOUND)
+    home = tmp_path / 'Users' / 'someone'
+    for own, kind in ((home / 'yt-dlp.exe', 'your own copy is not there'),
+                      (home / 'yt-dlp.txt', 'your own copy is not a program (.exe)'),
+                      ('someone\\yt-dlp.exe', 'your own copy is not a full path'),
+                      (home / 'a;b' / 'yt-dlp.exe', "your own copy's path has a ; which mpv cannot pass on"),
+                      ('', 'your own copy has no file chosen')):
+        copy = resolve('own', str(own))
+        assert playback_error(log, 'loading failed', copy=copy) == said.format(kind)
+        assert copy.unnamed_reason == kind and ('someone' in copy.reason) is (own != '' and ';' not in str(own))
+    # No open yet (an error before the first video went to mpv): no reason to give.
+    assert playback_error(log, 'loading failed') == said.replace(': {}', '')
 
 
 def test_extract_audio_and_download_options_change_nothing_on_disk():
@@ -733,7 +747,9 @@ def test_a_yt_dlp_switch_that_names_no_file_stops_with_its_name_and_no_other_cop
     reason = (f'LUXACRIS_YT_DLP names {gone}, which is not a file. Correct LUXACRIS_YT_DLP or unset it; '
               'no other yt-dlp is used in its place.')
     copy = resolve('auto')
-    assert copy == Copy('auto', origin='override', reason=reason) and ytdlp.override_missing(copy)
+    unnamed = 'LUXACRIS_YT_DLP names no file. Correct LUXACRIS_YT_DLP or unset it; no other yt-dlp is used in its place.'
+    assert copy == Copy('auto', origin='override', reason=reason, reason_kind=unnamed)
+    assert ytdlp.override_missing(copy)
     assert copy.hook_path == ytdlp.NO_COPY
     from luxacris.config import MissingOverride, executable
     with pytest.raises(MissingOverride, match='^LUXACRIS_YT_DLP names '):
@@ -741,7 +757,7 @@ def test_a_yt_dlp_switch_that_names_no_file_stops_with_its_name_and_no_other_cop
     log = '[ytdl_hook] youtube-dl failed: not found or not enough permissions'
     assert failure(log, copy) == ('override', reason)
     from luxacris.backend import playback_error
-    assert playback_error(log, 'loading failed') == f'This video cannot play here: {reason}'
+    assert playback_error(log, 'loading failed', copy=copy) == f'This video cannot play here: {unnamed}'
     # The user's own explicit choice is theirs: it is not the switch's.
     assert resolve('beside').path == str(beside) and resolve('path').origin == 'path'
     # Back: the switch's file runs.
@@ -769,7 +785,9 @@ def test_a_deno_switch_that_names_no_file_has_yt_dlp_use_no_runtime_and_says_so(
     reason = (f'LUXACRIS_DENO names {gone}, which is not a file. Correct LUXACRIS_DENO or unset it; '
               'no other Deno is used in its place.')
     runtime = ytdlp.deno()
-    assert runtime == Copy('deno', origin='override', reason=reason) and ytdlp.override_missing(runtime)
+    unnamed = 'LUXACRIS_DENO names no file. Correct LUXACRIS_DENO or unset it; no other Deno is used in its place.'
+    assert runtime == Copy('deno', origin='override', reason=reason, reason_kind=unnamed)
+    assert ytdlp.override_missing(runtime)
     assert ytdlp.deno_folder() is None
     assert options_of(raw_options())['no-js-runtimes'] == ''
     assert options_of(raw_options(user_config=True))['no-js-runtimes'] == ''
@@ -779,9 +797,11 @@ def test_a_deno_switch_that_names_no_file_has_yt_dlp_use_no_runtime_and_says_so(
     text = f'yt-dlp needs a JavaScript runtime for this page, and none is used: {reason}'
     assert failure(RUNTIME_LOG, copy, started_deno='') == ('runtime_override', text)
     from luxacris.backend import playback_error
-    assert playback_error(RUNTIME_LOG, started_deno='') == text
+    # The browser player's words, which YouTube's page shows: without the switch's path.
+    assert playback_error(RUNTIME_LOG, started_deno='') == text.replace(reason, unnamed)
     monkeypatch.setenv('LUXACRIS_DENO', 'deno.exe')
     assert ytdlp.deno().reason.startswith('LUXACRIS_DENO names deno.exe, which is not a full path to a file. ')
+    assert ytdlp.deno().unnamed_reason.startswith('LUXACRIS_DENO names no full path to a file. ')
     assert 'no-js-runtimes' in raw_options()
     # A switch that names a file: that Deno, and yt-dlp's runtimes as they are.
     monkeypatch.setenv('LUXACRIS_DENO', str(listed / 'deno.exe'))

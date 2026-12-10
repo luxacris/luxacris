@@ -151,8 +151,10 @@ class SetupPage(YtdlpPage):
 class YtdlpCard(QWidget):
     """Draws a page of the player's menu with the guide's widgets, from the same calls (``fill(card)``: note,
     section, row, toggle_row, options): a copy to choose is a radio button, a switch a check box, an action a
-    button with its value beside it, greyed with its reason as its tip; a row without an action is a line of text.
-    Each action draws the page again (options), so every widget shows the setting in use."""
+    button with its value beside it, greyed with its reason as its tip; a row without an action is its title as
+    text. A copy is picked as a row of the menu is: by a click or a key on it (Space), never by moving between the
+    copies (arrow keys move the focus only). Each action draws the page again (options), so every widget shows the
+    setting in use."""
 
     def __init__(self, fill):
         super().__init__()
@@ -164,7 +166,7 @@ class YtdlpCard(QWidget):
         self.options()
 
     def options(self, page=None, focus=None):
-        """Draw the page again; the focus goes to the row titled ``focus`` (or starting with it)."""
+        """Draw the page again; the focus goes to the row titled ``focus``."""
         old, self.rows = self.rows, QWidget(self)
         self._page = QVBoxLayout(self.rows)
         self._page.setContentsMargins(0, 0, 0, 0)
@@ -179,7 +181,7 @@ class YtdlpCard(QWidget):
         self.rows.show()
         if focus:
             found = [w for w in self.rows.findChildren(QWidget) if w.isEnabled()
-                     and w.focusPolicy() != Qt.FocusPolicy.NoFocus and str(w.property('title') or '').startswith(focus)]
+                     and w.focusPolicy() != Qt.FocusPolicy.NoFocus and w.property('title') == focus]
             if found:
                 found[0].setFocus()
 
@@ -217,13 +219,11 @@ class YtdlpCard(QWidget):
         (none here)."""
         value = reason.short if reason else value
         if callback is None:
-            label = self._label(' · '.join(part for part in (title, value) if part))
-            label.setProperty('title', title)
-            label.setAccessibleName(f'{title} {value}'.strip())
-            self._page.addWidget(label)
-            return label
+            return self._add(self._label(title), title, value, None)
         button = QPushButton(title) if checked is None else QRadioButton(title)
         if checked is not None:
+            # Not Qt's group of radio buttons, whose arrow keys pick the next copy (for both players) as they move.
+            button.setAutoExclusive(False)
             button.setChecked(checked)
         button.clicked.connect(callback)
         return self._add(button, title, value, reason)

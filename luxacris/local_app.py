@@ -442,8 +442,10 @@ class LocalPlayerWindow(PlayerWindow):
     def open_page_entry(self, entry):
         """An entry of the playing page's playlist (design 11.31) the viewer asks for (Next, Previous, a row of its
         list) or Up next opens: an open of its own, on its way until mpv starts it (the entry before plays until
-        then) or refuses it (PagePlaylistFeature.asked, entry_refused)."""
+        then) or refuses it (PagePlaylistFeature.asked, entry_refused); it runs the yt-dlp chosen now
+        (local_ytdlp, entry_opening)."""
         record = self._count_open()
+        local_ytdlp.feature_of(self).entry_opening()
         if page_playlist.page_playlist_of(self).play_entry(entry, record) is None:
             self._fail(record, '')      # mpv is away
 

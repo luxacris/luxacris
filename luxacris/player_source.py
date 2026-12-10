@@ -541,13 +541,16 @@ class SourceMixin:
                 "pause": "yes" if paused else "no"}
 
     def _ytdl_ready(self):
-        """Before mpv opens an address or an entry of a page's playlist: the yt-dlp its hook runs, the Deno found
-        now, and what the script gives the page's entries (_send_entry_options). The open's ytdl-raw-options."""
-        from .ytdlp import chosen, deno
-        self._send_ytdlp_path()
-        # the Deno found as this video opens (a failure's "play the video again": MpvBackend.failure_message)
-        self.backend.opened_deno = deno().path
-        raw = ytdl_raw_options(self.signin_file, getattr(self.backend, "deno_path", None), chosen())
+        """Before mpv opens an address or an entry of a page's playlist: the yt-dlp both players run now (its hook's
+        path), the Deno found now, and what the script gives the page's entries (_send_entry_options). What the open
+        runs with is kept for its failure's words (MpvBackend.failure_message: the copy, the Deno, whether a Deno
+        found since mpv started is named), never read again at the failure. The open's ytdl-raw-options."""
+        from .ytdlp import chosen, deno, names_runtime
+        copy = chosen()
+        self._send_ytdlp_path(copy)
+        backend = self.backend
+        backend.opened_copy, backend.opened_deno, backend.runtime_names = copy, deno().path, names_runtime(copy)
+        raw = ytdl_raw_options(self.signin_file, getattr(backend, "deno_path", None), copy)
         self._send_entry_options(raw)
         return raw
 
@@ -562,15 +565,14 @@ class SourceMixin:
                                                       'raw': raw, 'signed': '', 'sites': [], 'aid': 'auto',
                                                       'entries': True})
 
-    def _send_ytdlp_path(self):
-        """The yt-dlp both players run (luxacris.ytdlp.chosen) for the next video, when it changed since mpv
-        started: another copy chosen, or one downloaded or removed meanwhile (Browser setup, the local player), as
-        the local player does for its addresses."""
+    def _send_ytdlp_path(self, copy):
+        """``copy``, the yt-dlp the next video runs (the one both players run), to mpv's hook when it changed since
+        mpv started: another copy chosen, or one downloaded or removed meanwhile (Browser setup, the local player),
+        as the local player does for its addresses."""
         sent = getattr(self.backend, 'ytdl_path', None)
         if sent is None or not self.backend.connected:
             return
-        from .ytdlp import chosen
-        path = chosen().hook_path
+        path = copy.hook_path
         if path != sent:
             self.backend.ytdl_path = path
             self.backend.command('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={path}')

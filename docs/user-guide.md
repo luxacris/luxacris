@@ -1060,10 +1060,12 @@ plays the videos, or why none does, and chooses it (one
 setting for both players; a chosen copy that is not there is never replaced,
 and a video then says why). **Download yt-dlp…**, **Check for updates**,
 **Update**, **Remove downloaded yt-dlp…** and Deno's rows work as there: each
-runs only when you press it, and a download or a removal asks first. **Use updates**, shown once the player has downloaded
-a copy, checks weekly for a new yt-dlp release, and downloads the newer Deno an
-update of the player names, for the copies the player downloaded only; both
-players check while they run. Follow the terms of each site whose videos you
+runs only when you press it; **Download yt-dlp…**, **Download Deno…** and the
+removals ask first, while **Update** and **Update Deno** start at once, for a
+copy the player downloaded when you asked. **Use updates**, shown once the
+player has downloaded yt-dlp or Deno, checks weekly for a new yt-dlp release,
+and downloads the newer Deno an update of the player names, for the copies the
+player downloaded only; both players check while they run. Follow the terms of each site whose videos you
 open.
 
 ### Where the video plays

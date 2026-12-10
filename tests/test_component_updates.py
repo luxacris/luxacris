@@ -859,6 +859,53 @@ def test_a_copy_another_process_downloads_reaches_a_running_player(tmp_path, mon
         updates.selected_extractor.cache_clear()
 
 
+def test_an_update_the_viewer_asks_for_elsewhere_reaches_this_players_next_address(tmp_path, monkeypatch,
+                                                                                     release_handles):
+    """A copy found stays this process's, a weekly update waiting for the next start; the viewer's Update or
+    Download in another process (Browser setup, the other player: activate, marked in the shared state) is this
+    player's from its next address on, the copy it ran staying held."""
+    monkeypatch.setattr(updates.sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(updates, 'cache_root', lambda: tmp_path)
+    updates.selected_extractor.cache_clear()
+    try:
+        updates.save_state(tmp_path, {'active': stage(tmp_path, '2026.09.01', b'old')})
+        here = updates.selected_extractor()
+        ours = dict(updates._SELECTED)          # this player's selection
+        state = updates.read_state(tmp_path)
+        updates.save_state(tmp_path, {**state, 'pending': stage(tmp_path, '2026.09.15', b'weekly')})
+        assert updates.selected_extractor() == here             # a weekly update: from the next start
+        updates._SELECTED.clear()               # Browser setup's process: Update
+        state = updates.read_state(tmp_path)
+        updates.save_state(tmp_path, {**state, 'pending': stage(tmp_path, '2026.09.29', b'new')})
+        assert Path(updates.activate()).read_bytes() == b'new'
+        updates._SELECTED.clear()
+        updates._SELECTED.update(ours)          # back in this player
+        select = updates._select
+
+        def busy(folder):
+            raise updates.Busy('another player holds the update lock')
+        monkeypatch.setattr(updates, '_select', busy)
+        assert updates.selected_extractor() == here             # the folder busy: the copy in use stays
+        monkeypatch.setattr(updates, '_select', select)
+        new = updates.selected_extractor()
+        assert Path(new).read_bytes() == b'new'
+        assert Path(here) in [Path(stream.name) for stream in updates._IN_USE]   # what it ran stays held
+        read = updates.read_state
+        monkeypatch.setattr(updates, 'read_state', lambda folder: {})        # being replaced: not readable now
+        assert updates.selected_extractor() == new
+        monkeypatch.setattr(updates, 'read_state', read)
+        ours = dict(updates._SELECTED)
+        updates._SELECTED.clear()               # Browser setup again: another Update
+        state = updates.read_state(tmp_path)
+        updates.save_state(tmp_path, {**state, 'pending': stage(tmp_path, '2026.10.06', b'newer')})
+        updates.activate()
+        updates._SELECTED.clear()
+        updates._SELECTED.update(ours)
+        assert Path(updates.selected_extractor()).read_bytes() == b'newer'
+    finally:
+        updates.selected_extractor.cache_clear()
+
+
 def test_a_check_that_did_not_finish_is_one_line_without_a_path():
     denied = PermissionError(13, 'Access is denied', r'C:\Users\someone\AppData\Local\state.tmp')
     assert updates.unfinished('yt-dlp update', denied) == 'yt-dlp update: the check did not finish (Access is denied)'
@@ -951,6 +998,25 @@ def test_the_start_s_check_waits_until_the_player_has_started(monkeypatch):
     assert order == [] and len(started) == 1
     started[0]()
     assert updates.START_DELAY >= 10 and order == [updates.START_DELAY, 'check', 'deno']
+
+
+def test_the_starts_check_reads_the_switch_again_after_its_delay(monkeypatch):
+    """Use updates turned off while a player's start waits (in either player or Browser setup): its check and its
+    Deno update reach nothing."""
+    from luxacris import deno_runtime
+    started, order, on = [], [], [True]
+    monkeypatch.setattr(updates, 'threading', SimpleNamespace(
+        Thread=lambda target, **kw: SimpleNamespace(start=lambda: started.append(target))))
+    monkeypatch.setattr(updates.sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(updates, 'enabled', lambda: on[-1])
+    monkeypatch.setattr(updates, 'selected_extractor', lambda: 'yt-dlp.exe')
+    monkeypatch.setattr(deno_runtime, 'update_due', lambda: True)
+    monkeypatch.setattr(updates, 'check_for_update', lambda folder: order.append('check'))
+    monkeypatch.setattr(deno_runtime, 'download', lambda update=False: order.append('deno') or {})
+    monkeypatch.setattr(updates.time, 'sleep', lambda s: on.append(False))      # Off within the delay
+    updates.start_optional_update()
+    started[0]()
+    assert order == []
 
 
 def on_a_thread(call):

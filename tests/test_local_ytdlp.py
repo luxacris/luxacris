@@ -627,6 +627,32 @@ def test_a_pages_playlist_entries_get_the_players_options_and_sign_in_by_their_o
         window.close()
 
 
+def test_a_page_playlist_entry_runs_the_copy_chosen_since_the_page_opened(tmp_path, monkeypatch, copies):
+    """Another copy chosen while a page's playlist plays (in Browser setup, the other player): the next entry the
+    player opens (Next, Previous, a row, Up next) runs it, mpv's hook given it before the entry; an entry mpv opens
+    itself after an end-file too."""
+    from test_local_addresses import PAGE, expanded
+    on_path = tmp_path / 'bin' / 'yt-dlp.exe'
+    on_path.parent.mkdir()
+    on_path.write_bytes(b'path')
+    monkeypatch.setattr(ytdlp, 'on_path', lambda name='yt-dlp.exe', path=None: on_path if name == 'yt-dlp.exe' else None)
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        window.open_stream(PAGE)
+        expanded(window)
+        ytdlp.choose('path', '')
+        fake.clear()
+        window.play_neighbor(1)
+        hook = ('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={on_path}')
+        assert fake.calls.index(hook) < fake.calls.index(('playlist-play-index', 1))
+        ytdlp.choose('auto', '')
+        fake.clear()
+        window._event({'event': 'end-file', 'reason': 'eof', 'playlist_entry_id': 4})
+        assert ('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={copies}') in fake.calls
+    finally:
+        window.close()
+
+
 def test_a_local_file_gets_no_ytdl_options_of_its_own(tmp_path, monkeypatch, media):
     window, fake = make_window(tmp_path, monkeypatch)
     try:
@@ -786,9 +812,14 @@ def test_the_copy_choice_never_falls_back_and_reaches_mpvs_hook(tmp_path, monkey
         opened(window, fake)
         assert fake.named('change-list')[0][3] == f'ytdl_hook-ytdl_path={ytdlp.NO_COPY}'
         assert f'yt-dlp not installed ({own} is not there)' in window.log_window.text()
+        window.backend.last_log += '\n[ytdl_hook] youtube-dl failed: not found or not enough permissions'
+        ytdlp.choose('downloaded', '')          # another copy chosen before the failure comes: the open's own stays
         window._event({'event': 'end-file', 'reason': 'error', 'file_error': 'loading failed'})
         assert (f'Could not open the address: yt-dlp is not installed: {own} is not there, so pages cannot open. '
                 'Download it or choose another copy: Video ▸ Addresses ▸ yt-dlp.') in window.log_window.text()
+        # mpv's own failure line before it (MpvBackend.failure_message) reads the same open's copy
+        assert 'yt-dlp is not installed: your own copy is not there, so' in window.log_window.text()
+        ytdlp.choose('own', str(own))
         # PATH's copy, once there is one.
         monkeypatch.setattr(ytdlp, 'on_path', lambda name='yt-dlp.exe', path=None: copies if name == 'yt-dlp.exe' else None)
         menu.options('ytdlp')
@@ -923,7 +954,8 @@ def test_without_a_copy_pages_stay_off_and_download_asks_before_it_fetches_one(t
     """Off means off: no copy found, pages cannot open and every place says so; Download yt-dlp says what it
     fetches and from where, and downloads only after the user confirms."""
     installed['copy'] = None
-    window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/source': 'path'})
+    ytdlp.choose('path', '')
+    window, fake = make_window(tmp_path, monkeypatch)
     try:
         f = feature(window)
         assert f.copy().hook_path == ytdlp.NO_COPY
@@ -1025,7 +1057,8 @@ def test_remove_says_why_a_copy_stays_and_a_removed_choice_leaves_pages_off(tmp_
     """A copy another player runs, or another player updating, is not removed: the message and the row say so,
     and the copy stays in use. Once removed, Downloaded by the player stays chosen and has no copy: pages cannot
     open until the user downloads yt-dlp again or chooses another copy (off means off)."""
-    window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/source': 'downloaded'})
+    ytdlp.choose('downloaded', '')
+    window, fake = make_window(tmp_path, monkeypatch)
     try:
         f = feature(window)
         shown = []
@@ -1084,6 +1117,8 @@ def test_remove_says_why_a_copy_stays_and_a_removed_choice_leaves_pages_off(tmp_
     ('downloaded', 'path', 'Then pages cannot open until you download yt-dlp again or choose another copy.',
      'removed · pages cannot open until you download yt-dlp again or choose another copy'),
     ('own', 'path', 'Pages keep using your own copy, which you chose.', 'removed · the next address uses your own copy'),
+    ('own', 'own gone', 'Then pages cannot open until you download yt-dlp again or choose another copy.',
+     'removed · pages cannot open until you download yt-dlp again or choose another copy'),
     ('path', 'path', 'Pages keep using the copy on PATH, which you chose.',
      'removed · the next address uses the copy on PATH'),
     ('beside', 'beside', 'Pages keep using the copy next to the player, which you chose.',
@@ -1093,17 +1128,19 @@ def test_remove_names_what_pages_run_without_the_downloaded_copy(tmp_path, monke
                                                                  then, after):
     """The question and the message name what pages run once the downloaded copy is gone: Automatic's next copy
     (next to the player before PATH; a path mpv cannot pass on is none) or none, none for Downloaded by the
-    player, the chosen copy otherwise."""
+    player, the chosen copy otherwise, none for a chosen copy that is not there."""
     own = tmp_path / 'mine' / 'yt-dlp.exe'
     on_path = tmp_path / ('b;c' if place == 'semicolon' else 'bin') / 'yt-dlp.exe'
     for path in (own, on_path):
         path.parent.mkdir()
-        path.write_bytes(b'yt-dlp')
+        if path != own or place != 'own gone':
+            path.write_bytes(b'yt-dlp')
     monkeypatch.setattr(ytdlp, 'on_path', lambda name='yt-dlp.exe', path=None: str(on_path) if place in ('path', 'both', 'semicolon') and name == 'yt-dlp.exe' else None)
     if place in ('beside', 'both'):
         (tmp_path / 'runtime').mkdir()
         (tmp_path / 'runtime' / 'yt-dlp.exe').write_bytes(b'beside')
-    window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/source': source, 'ytdlp/own': str(own)})
+    ytdlp.choose(source, str(own))
+    window, fake = make_window(tmp_path, monkeypatch)
     try:
         f = feature(window)
         shown, asked = [], []
@@ -1175,7 +1212,8 @@ def test_a_removal_that_deleted_the_copy_but_failed_gives_mpv_the_copy_now_found
     """A removal that deleted the copy, then could not save its record, says the copy was removed (the Playback
     log adds why), and mpv's hook gets the copy now found (none for Downloaded by the player): the next page
     never runs the deleted file."""
-    window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/source': 'downloaded'})
+    ytdlp.choose('downloaded', '')
+    window, fake = make_window(tmp_path, monkeypatch)
     try:
         f = feature(window)
         shown = []
@@ -1218,7 +1256,8 @@ def test_switching_updates_off_is_the_shared_setting(tmp_path, monkeypatch, inst
 
 def test_an_unknown_saved_source_reads_as_automatic(tmp_path, monkeypatch, copies):
     # 'bundled' (Included with the player, of earlier builds) is no source today
-    window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/source': 'bundled'})
+    ytdlp.choice_store().setValue('ytdlp/source', 'bundled')
+    window, fake = make_window(tmp_path, monkeypatch)
     try:
         f = feature(window)
         assert f.source == 'auto'
@@ -1227,36 +1266,12 @@ def test_an_unknown_saved_source_reads_as_automatic(tmp_path, monkeypatch, copie
         window.close()
 
 
-def test_the_copy_this_player_chose_before_both_players_shared_one_is_kept_once(tmp_path, monkeypatch, copies):
-    """The copy is one setting for both players (ytdlp.choice): the one this player saved in its own settings before
-    is taken at its start while none is shared, with its file, and never over a shared one; a player that saved
-    none writes none."""
-    own = tmp_path / 'mine' / 'yt-dlp.exe'
-    own.parent.mkdir()
-    own.write_bytes(b'mine')
-    (tmp_path / 'none').mkdir()
-    window, fake = make_window(tmp_path / 'none', monkeypatch)
-    window.close()
-    assert not ytdlp.choice_store().contains('ytdlp/source') and ytdlp.choice() == ('auto', '')
-    window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/source': 'own', 'ytdlp/own': str(own)})
-    try:
-        assert ytdlp.choice() == ('own', str(own)) and feature(window).copy() == Copy('own', str(own), 'own')
-    finally:
-        window.close()
-    ytdlp.choose('beside', '')                              # changed since, here or in Browser setup
-    (tmp_path / 'again').mkdir()
-    window, fake = make_window(tmp_path / 'again', monkeypatch, settings={'ytdlp/source': 'own', 'ytdlp/own': str(own)})
-    try:
-        assert ytdlp.choice() == ('beside', '') and feature(window).copy().origin == 'beside'
-    finally:
-        window.close()
-
-
 def test_download_activates_a_copy_another_process_downloaded(tmp_path, monkeypatch, installed):
     """Up to date, since Browser setup downloaded it meanwhile: the copy is activated all the same,
     becomes the chosen one, and mpv's hook runs it."""
     installed['copy'] = None
-    window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/source': 'path'})
+    ytdlp.choose('path', '')
+    window, fake = make_window(tmp_path, monkeypatch)
     try:
         f = feature(window)
         monkeypatch.setattr(updates, 'check_for_update',

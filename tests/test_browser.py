@@ -1460,6 +1460,28 @@ def elapsed(window, seconds):
     window._event({'event': 'property-change', 'name': 'time-pos', 'data': seconds})
 
 
+def test_a_video_runs_the_copy_chosen_as_it_opens_and_its_error_is_that_copys_without_its_path(
+        bridge, viewing, tmp_path, monkeypatch):
+    """The copy both players run is read as each video opens (another chosen since mpv started): mpv's hook gets
+    it before the load. The video's error is that open's copy's reason, also after another copy is chosen, said by
+    its kind and never its path (the Windows account's name in it) in what the page receives."""
+    from luxacris import ytdlp
+    window, _, commands = viewing
+    window.backend.ytdl_path = str(tmp_path / 'started' / 'yt-dlp.exe')        # what mpv started with
+    gone = tmp_path / 'Users' / 'someone' / 'yt-dlp.exe'
+    ytdlp.choose('own', str(gone))
+    bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'history': 'auto'})
+    hook = ('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={ytdlp.NO_COPY}')
+    loads = [command for command in commands if command[0] == 'loadfile']
+    assert loads and commands.index(hook) < commands.index(loads[-1])
+    ytdlp.choose('auto', '')                    # another copy chosen before the failure comes
+    monkeypatch.setattr(window.backend, 'failure_log',
+                        lambda: '[ytdl_hook] youtube-dl failed: not found or not enough permissions')
+    window.backend.event.emit({'event': 'end-file', 'reason': 'error', 'file_error': 'loading failed'})
+    assert bridge.state()['error'] == ('yt-dlp is not installed: your own copy is not there, so this video cannot '
+                                       'play here. Download it or choose another copy in Browser setup.')
+
+
 @pytest.mark.parametrize('stop', ['checkpoint', 'release', 'replacement', 'close'])
 def test_browser_remembers_the_outgoing_video(bridge, viewing, stop):
     window, library, _ = viewing
