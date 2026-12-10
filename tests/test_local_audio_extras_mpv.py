@@ -101,6 +101,27 @@ def test_night_mode_filters_pcm_and_steps_aside_for_a_bitstream(app, media, tmp_
         player.close()
 
 
+def test_a_night_filter_mpv_refuses_is_said_and_the_sound_plays_on(app, media, tmp_path, monkeypatch):
+    """As in the YouTube player: a graph mpv cannot make, refused at the command; the row and the picture say it in
+    the player's words, no error banner; the chain stays as it was and the file plays on with its sound."""
+    from luxacris import local_audio
+    player = Player(app, tmp_path, media['movie'])
+    window = player.window
+    feature = window.audio_extras
+    try:
+        player.loaded()
+        player.wait(lambda: out_format(window) and not out_format(window).startswith('spdif'))
+        monkeypatch.setitem(local_audio.NIGHT_GRAPHS, 'light', 'nosuchfilter=x=1')
+        feature.set_receiver(night='light')
+        player.wait(lambda: feature.night_value() == 'Not used · not taken')
+        assert window.error_banner.isHidden() and [f.get('label') for f in player.query('af') or []] == []
+        start = player.query('time-pos')
+        player.wait(lambda: player.query('time-pos') > start + 0.5)
+        assert player.query('current-ao') == 'null' and player.query('audio-params')
+    finally:
+        player.close()
+
+
 def test_saved_night_mode_starts_in_the_filter_chain(app, media, tmp_path):
     saved = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
     for key, value in (('audio/night', 'light'), ('audio/silence', True), ('audio/wait_open', 0.5)):

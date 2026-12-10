@@ -9,18 +9,17 @@ switches mpv's audio track (`aid`), with no reload. The Audio pages are one defi
 YouTube window's gear menu and the browser's in-page menu both render: Audio, Track, and the sound choices it shares
 with the Local Player (audio_menu), Night mode, Maximum volume (local_volume.VolumeFeature), Output device and Audio
 delay, which its window's SoundFeature applies."""
-from collections.abc import Mapping
 import re
 
 from . import local_volume
-from .audio_menu import (DELAYS_KEY, DEVICE_KEY, NIGHT_KEY, PCM_NOTE, DefaultDevice, delay_row, delay_rows,
+from .audio_menu import (DELAYS_KEY, DEVICE_KEY, NIGHT_KEY, NIGHT_NOT_RUN, NIGHT_NOT_TAKEN, PCM_NOTE, DefaultDevice,
+                         delay_row, delay_rows,
                          device_row, device_rows, device_tip, device_value, keys_text, night_row, night_rows,
                          output_name, save_delay, stored)
 from .local_audio import (NIGHT_LABEL, NIGHT_MODES, ReceiverSetup, delay_for, delay_osd, device_choices,
                           night_filter, night_properties, receiver_arguments)
 from .local_features import Feature
 from .local_media import channel_label, codec_label
-from .picture_status import Reason
 from .subtitles import language_name
 
 PAGES = ('audio', 'audio_track', 'night', 'device', 'delay')
@@ -203,11 +202,8 @@ def change(p, change):
     return p.sound.change(key, value)
 
 
-# Why Night mode does nothing where mpv does not run its filter: mpv's filter chain, read back, lacks it (refused), or
-# mpv said it failed on the sound (NIGHT_FAILED, then it passes the sound through)
+# mpv's word that the night filter failed on the sound (it then passes the sound through)
 NIGHT_FAILED = f'Disabling filter {NIGHT_LABEL[1:]} because it has failed'
-NIGHT_NOT_RUN = Reason('The video renderer did not take the night filter, so the sound plays as it is. The Playback '
-                       'log says why.', 'Not used · not taken')
 
 
 class SoundFeature(Feature):
@@ -217,15 +213,16 @@ class SoundFeature(Feature):
     passthrough or encoding), so Night mode always filters it, and its delay is the output device's for PCM, which
     the Local Player's PCM delay on that device is too. A YouTube video has no file record: the delay keys move the
     output's delay."""
-    OBSERVE = ('audio-device-list', 'af')
+    OBSERVE = ('audio-device-list',)
     PATH = 'pcm'
 
     def __init__(self, window):
         super().__init__(window)
         self.night, self.device, self.delays = 'off', 'auto', {}
-        self.night_on = ''          # the filter entry mpv was given ('' none)
+        self.night_on = ''          # the filter entry in mpv's chain ('' none)
         self.night_failed = False   # mpv said it failed on this file's sound (NIGHT_FAILED)
-        self.readback = {}          # mpv's audio-device-list and af (its filter chain) as it reports them
+        self.night_refused = False  # mpv refused this mode's filter (filter_refused); a pick tries again
+        self.readback = {}          # mpv's audio-device-list as it reports it
         self.default = DefaultDevice()
 
     # -- settings
@@ -236,7 +233,7 @@ class SoundFeature(Feature):
         self.delays = values.get(DELAYS_KEY, self.delays)
 
     def arguments(self):
-        self.night_on = night_filter(self.night)
+        self.night_on = '' if self.night_refused else night_filter(self.night)
         return [f'--audio-device={self.device}', *receiver_arguments(ReceiverSetup(night=self.night)),
                 *([f'--af-pre={self.night_on}'] if self.night_on else [])]
 
@@ -297,24 +294,26 @@ class SoundFeature(Feature):
             self.backend.command('af', 'pre', wanted)     # a labelled entry replaces ours in place
         elif self.night_on:
             self.backend.command('af', 'remove', NIGHT_LABEL)
-        self.night_on, self.night_failed = wanted, False
-        # The chain mpv reported is the one before: asked again, the reply comes after the command's (refused, the
-        # chain stays as it was, and mpv reports no change)
-        self.readback.pop('af', None)
-        self.window.query('af', lambda chain: self.property('af', chain))
+        self.night_on, self.night_failed, self.night_refused = wanted, False, False
         if save:
             self.settings.setValue(NIGHT_KEY, mode)
             self.window.show_text(f'Night mode: {NIGHT_MODES[mode]}')
 
+    def filter_refused(self, label):
+        """mpv refused the night filter (PlayerWindow._error): it is not in mpv's chain; Night mode says why, on its
+        row and on the picture, and the sound plays as it is."""
+        if label != NIGHT_LABEL:
+            return False
+        self.night_on = ''
+        if self.night != 'off':
+            self.night_refused = True
+            self.window.show_text(NIGHT_NOT_TAKEN)
+            self._refresh_menu()
+        return True
+
     def night_reason(self):
-        """Why Night mode does nothing, or None: mpv said its filter failed on this file's sound, or mpv's filter
-        chain as it reports it holds no running filter of ours (until it reports, nothing is said)."""
-        chain = self.readback.get('af')
-        if self.night != 'off' and (self.night_failed or isinstance(chain, list) and not any(
-                isinstance(entry, Mapping) and entry.get('label') == NIGHT_LABEL[1:]
-                and entry.get('enabled', True) is not False for entry in chain)):
-            return NIGHT_NOT_RUN
-        return None
+        """Why Night mode does nothing, or None: mpv refused its filter, or said it failed on this file's sound."""
+        return NIGHT_NOT_RUN if self.night != 'off' and (self.night_refused or self.night_failed) else None
 
     def night_value(self):
         """The Night mode row: the mode, or why it does nothing (night_reason, its short form)."""

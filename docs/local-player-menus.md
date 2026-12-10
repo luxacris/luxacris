@@ -43,7 +43,7 @@ Five glyphs the player already had are reused (`dolby`, `skip-next`, `play`, `fi
 ### Audio (`audio`)
 A status line first: `Now: ` and the audio path in effect, live (the former Audio output page's). Then:
 - Track → `audio_track`: every audio track, the playing one checked; `No audio tracks` (disabled) without any. No Off. The row shows the playing track, or None. A pick returns to Audio.
-- Night mode → `night`: Off, Light, Strong.
+- Night mode → `night`: Off, Light, Strong. Where the video renderer refuses its filter (in both players, `PlayerWindow._error`: the refusal names the filter, `Feature.filter_refused`), the row reads `Not used · not taken` (the whole as its tip: `The video renderer did not take the night filter, so the sound plays as it is. The Playback log says why.`), the picture says `The video renderer did not take the night filter, so the sound plays as it is.` and mpv's own words go to the Playback log alone, no error banner; it is not asked for again, at the next file or a new mpv, until a mode is picked.
 - Maximum volume (a slider): 100 % (default, unity gain), 130 %, 150 %, 200 %. The top of the volume slider and mpv's `volume-max`; the row reads mpv's value back.
 - ReplayGain → `replaygain`: Off (default), Track, Album. The row names the playing track's gain (`Track · −6.5 dB`, `Album · −6.5 dB (track)` without an album gain, `Track · no tags in this file`), or `Not used · bitstreaming`.
 - Output device → `device`. The row: `Default · ` and the device Windows uses, the chosen device, or `Saved device (unavailable)` for one not connected now (the sound goes to no other device). A choice returns to Audio.
@@ -51,7 +51,7 @@ A status line first: `Now: ` and the audio path in effect, live (the former Audi
 - Speaker layout → `channels`. A choice returns to Audio.
 - Encode to Dolby Digital (switch).
 - Exclusive mode (switch; greyed when passthrough, encoding or a layout forces it, saying which: `Required for passthrough`, `Required for Dolby Digital`, `Required for the speaker layout`, the whole as its tip).
-- Audio delay → `delay`. The device delay for this output path (PCM, Dolby Digital encoding or each passthrough codec): ±10 ms, ±50 ms, Reset. Without a file, with no output and while the output opens it is the last path's ("Last output"); the next file starts with it. After another output device was chosen in this session, until a path plays on it, the section names that device (its delay for the last path). Then the file's own delay: ±10 ms, ±50 ms, Reset. While Motion runs, a last line names its share of the total (`Motion · +42 ms, keeps the sound with the picture`). On Vulkan, under display sync or with mpv's audio clock where the frames come at the display's rate, another line names the time each picture waits to be shown (`Display · +125 ms, keeps the sound with the picture`; design 10.5).
+- Audio delay → `delay`. The device delay for this output path (PCM, Dolby Digital encoding or each passthrough codec): ±10 ms, ±50 ms, Reset. Without a file, with no output and while the output opens it is the last path's ("Last output"); the next file starts with it. After another output device was chosen in this session, until a path plays on it, the section names that device (its delay for the last path). Then the file's own delay: ±10 ms, ±50 ms, Reset. The delay keys (Ctrl+= / Ctrl+-) are named on the section they move: the file's while a file is open, else the output's (`Last output · PCM · +40 ms · Ctrl+− / Ctrl+=`). While Motion runs, a last line names its share of the total (`Motion · +42 ms, keeps the sound with the picture`). On Vulkan, under display sync or with mpv's audio clock where the frames come at the display's rate, another line names the time each picture waits to be shown (`Display · +125 ms, keeps the sound with the picture`; design 10.5).
 - Keep receiver awake → `receiver` (titled Keep receiver awake): the switch, then the slider Wait for the receiver (Off, 0.5, 1, 2 s: the silence sent first after the device opens).
 - Release when paused → `release`: Keep, After 30 s, After 5 min.
 - Restart audio output. While the device is released on pause it waits for Play (`Audio output restarts at Play`).
@@ -74,7 +74,8 @@ the track asked for the video (the page's at a handoff, or one picked, at a relo
 is not offered for this video here: English (US) original plays.` (a described track: `English descriptive`).
 Then the Local Player's Night mode, Maximum volume, Output device and Audio delay (`audio_menu`: the same rows,
 values, steps and pages, one setting for both players). The YouTube player always plays PCM: Night mode always
-filters (a mode mpv's filter chain, read back, does not run reads `Not used · not taken`, the whole as its tip),
+filters (a mode whose filter the video renderer refuses, as in the Local Player, or says failed on the sound reads
+`Not used · not taken`),
 and Audio delay is the output device's PCM delay: its section names the device (`Default · HDMI TV · PCM · +40 ms
 · Ctrl+− / Ctrl+=`), with no This file section, and Ctrl+= / Ctrl+- move it in the player's window (not in the
 page, where they zoom the page). The browser's in-page menu, which YouTube's page can read, names no device: the

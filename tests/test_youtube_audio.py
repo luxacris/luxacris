@@ -369,14 +369,14 @@ def test_night_mode_filters_the_sound_from_the_start_and_when_picked(sound):
     assert [b.property('title') for b in menu.body.findChildren(QPushButton)][1:] == ['Off', 'Light', 'Strong']
     click(menu, 'Light')
     assert w.calls == [('set', 'ad-lavc-ac3drc', 1.0), ('set', 'audio-normalize-downmix', True),
-                       ('af', 'pre', NIGHT_FILTER), ('get_property', 'af')]
+                       ('af', 'pre', NIGHT_FILTER)]
     assert w.shown == ['Night mode: Light'] and w.settings.value('audio/night') == 'light' and menu.page == 'night'
     assert night.arguments() == ['--audio-device=auto', '--ad-lavc-ac3drc=1', '--audio-normalize-downmix=yes',
                                  f'--af-pre={NIGHT_FILTER}'], 'a new mpv starts with it'
     w.calls.clear()
     assert youtube_audio.change(w, {'night': 'off'})
     assert w.calls == [('set', 'ad-lavc-ac3drc', 0.0), ('set', 'audio-normalize-downmix', False),
-                       ('af', 'remove', '@luxacris-night'), ('get_property', 'af')]
+                       ('af', 'remove', '@luxacris-night')]
     assert w.shown == ['Night mode: Light', 'Night mode: Off'] and w.settings.value('audio/night') == 'off'
 
 
@@ -388,31 +388,42 @@ def test_night_mode_removes_only_a_filter_mpv_was_given(sound):
     w.calls.clear()
     w.sound.night_on = ''                   # an mpv started meanwhile without it
     w.sound.set_night('off', save=False)
-    assert w.calls == [('set', 'ad-lavc-ac3drc', 0.0), ('set', 'audio-normalize-downmix', False),
-                       ('get_property', 'af')]
+    assert w.calls == [('set', 'ad-lavc-ac3drc', 0.0), ('set', 'audio-normalize-downmix', False)]
 
 
-def test_night_mode_says_why_where_mpvs_filter_chain_does_not_run_it(sound):
+REFUSED = "mpv: error running command (('af', 'pre', '@luxacris-night'))"
+NOT_TAKEN = 'The video renderer did not take the night filter, so the sound plays as it is.'
+
+
+def test_night_mode_says_why_where_mpv_refuses_its_filter_and_changes_nothing_else(sound, monkeypatch):
+    """A filter mpv refuses: its row and the picture say why in the player's words, mpv's own go to the Playback log
+    alone; it is not asked for again, at the next video or a new mpv, until a pick. An error that is no filter of
+    this player's shows as before."""
     w = sound
+    logged = []
+    monkeypatch.setattr(w, '_diagnostic', logged.append)
     youtube_audio.change(w, {'night': 'strong'})
-    assert w.sound.night_value() == 'Strong', 'until mpv reports its chain'
-
-    def chain(*entries):
-        w._event({'event': 'property-change', 'name': 'af', 'data': list(entries)})
-    ours = {'name': 'lavfi', 'label': 'luxacris-night', 'enabled': True}
-    chain(ours)
-    assert rows_of(w, 'audio')['Night mode']['value'] == 'Strong'
-    chain()                                    # refused: not in mpv's chain
+    w.calls.clear()
+    w._error(REFUSED)
     row = rows_of(w, 'audio')['Night mode']
-    assert row['value'] == 'Not used · not taken' and row['tip'].startswith(
-        'The video renderer did not take the night filter, so the sound plays as it is.')
-    chain({**ours, 'enabled': False})          # disabled after it failed
+    assert (row['value'], row['tip']) == ('Not used · not taken', NOT_TAKEN + ' The Playback log says why.')
+    assert w.shown[-1] == NOT_TAKEN and w.error_banner.isHidden() and logged == [REFUSED]
+    w._event({'event': 'start-file'})
     assert w.sound.night_value() == 'Not used · not taken'
-    chain({'name': 'lavfi', 'label': 'other'})
+    youtube_audio.change(w, {'night': 'off'})          # nothing of it in mpv's chain: nothing to take out
+    assert [c for c in w.calls if c[0] == 'af'] == [] and w.sound.night_value() == 'Off'
+    youtube_audio.change(w, {'night': 'light'})        # a pick asks again
+    assert w.calls[-1] == ('af', 'pre', NIGHT_FILTER) and w.sound.night_value() == 'Light'
+    w._error(REFUSED)                                   # refused again: a new mpv starts without it
+    assert w.sound.arguments() == ['--audio-device=auto', '--ad-lavc-ac3drc=1', '--audio-normalize-downmix=yes']
     assert w.sound.night_value() == 'Not used · not taken'
+    w._error("mpv: error running command (('af', 'add', '@luxacris-ac3'))")    # no feature's here: as before
+    assert not w.error_banner.isHidden() and w.sound.night_value() == 'Not used · not taken'
+
+
+def test_night_mode_says_why_where_mpv_disables_its_filter_on_the_sound(sound):
+    w = sound
     youtube_audio.change(w, {'night': 'light'})
-    assert w.sound.night_value() == 'Light', 'a new pick: mpv has not reported its chain for it yet'
-    chain(ours)
     failed = {'event': 'log-message', 'prefix': 'af', 'level': 'error',
               'text': 'Disabling filter luxacris-night because it has failed.\n'}
     w._event(failed)                           # failed on the sound: mpv passes it through
@@ -422,22 +433,27 @@ def test_night_mode_says_why_where_mpvs_filter_chain_does_not_run_it(sound):
     w._event(failed)
     youtube_audio.change(w, {'night': 'strong'})
     assert w.sound.night_value() == 'Strong', 'a new filter'
-    youtube_audio.change(w, {'night': 'off'})
-    chain()
-    assert w.sound.night_value() == 'Off'
 
 
-def test_night_mode_asks_mpv_for_its_chain_after_a_pick(sound):
-    """A refused filter leaves mpv's chain as it was and mpv reports no change: the reply to the question asked after
-    the command says it."""
-    w = sound
-    replies = []
-    w.query = lambda prop, callback: (replies.append((prop, callback)), w.calls.append(('get_property', prop)))
-    youtube_audio.change(w, {'night': 'light'})
-    [(prop, callback)] = replies
-    assert prop == 'af' and w.sound.night_value() == 'Light'
-    callback([])
-    assert w.sound.night_value() == 'Not used · not taken'
+@pytest.mark.parametrize('private', [False, True], ids=['ordinary', 'private video'])
+def test_the_renderer_names_a_refused_filter_of_ours_by_its_label(private):
+    """mpv's refusal names the filter by its label, which holds no address (a private video's requests name only
+    their command)."""
+    from luxacris.backend import MpvBackend
+    backend = MpvBackend()
+    errors = []
+    backend.command_error.connect(errors.append)
+    sent = {1: ('af', 'pre', '@luxacris-night:lavfi=[x]'), 2: ('af', 'pre', 'lavfi=[x]'),
+            3: ('loadfile', 'https://example.com/v', 'replace')}
+    for request, args in sent.items():
+        backend.pending[request] = args
+        if private:
+            backend.private_requests.add(request)
+        backend.lines.append(json.dumps({'request_id': request, 'error': 'error running command'}).encode())
+    backend._dispatch()
+    named = [('af',), ('loadfile',)] if private else [('af', 'pre'), ('loadfile', 'https://example.com/v')]
+    assert errors == ["mpv: error running command (('af', 'pre', '@luxacris-night'))",
+                      *(f'mpv: error running command ({command})' for command in named)]
 
 
 def test_maximum_volume_is_the_top_of_the_windows_slider_and_says_why_not_in_the_page(sound, monkeypatch):

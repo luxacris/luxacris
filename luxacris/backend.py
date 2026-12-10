@@ -655,6 +655,10 @@ class MpvBackend(QObject):
             # is unavailable until frames are timed; the player asks again later.
             if message.get("error", "success") != "success" and args != ("get_property", "estimated-vf-fps"):
                 command = args[:1] if private_request else args[:2] if args else 'command'
+                if args and args[0] in ('af', 'vf') and len(args) > 2 and str(args[2]).startswith('@'):
+                    # a filter of ours, named by its label (no address in it): its owner takes a refusal
+                    # (PlayerWindow._error, Feature.filter_refused)
+                    command = (*args[:2], str(args[2]).split(':', 1)[0])
                 self.command_error.emit(f"mpv: {message['error']} ({command})")
             if message.get("event") == "property-change":
                 properties[message.get("name")] = message

@@ -25,7 +25,7 @@ import sys
 
 from PySide6.QtCore import QTimer
 
-from .audio_menu import BITSTREAM_ROW, NIGHT_KEY, stored
+from .audio_menu import BITSTREAM_ROW, NIGHT_KEY, NIGHT_NOT_RUN, NIGHT_NOT_TAKEN, stored
 from .local_audio import (NIGHT_LABEL, NIGHT_MODES, PASSTHROUGH_FOR, RELEASE_AFTER, WAIT_OPEN, ReceiverSetup,
                           clamp_delay,
                           dump_receiver, is_bitstreaming, load_receiver, night_filter, night_properties,
@@ -103,6 +103,7 @@ class AudioExtrasFeature(Feature):
         self.clock_deadline.setSingleShot(True)
         self.clock_deadline.timeout.connect(self._restore_deadline)
         self.night_on = ''        # the af entry in mpv's chain ('' = none)
+        self.night_refused = False  # mpv refused this mode's filter (filter_refused); a pick tries again
         # The night filter's own state of this file's output: True bitstream, False PCM, None not
         # known yet (it may bitstream: passthrough is set). The filter only goes in on False. The
         # rows read the output open now instead (receiver_decodes).
@@ -121,7 +122,7 @@ class AudioExtrasFeature(Feature):
         self.bitstreaming = None if self.window.audio_setup().passthrough else False
         if self.bitstreaming is False:
             # Nothing can bitstream: the first file starts filtered (no reinit).
-            self.night_on = night_filter(self.setup.night)
+            self.night_on = night_filter(self.setup.night, self.night_refused)
             if self.night_on:
                 # Prepended: the Dolby Digital encoder (--af-append) stays after it.
                 arguments.append(f'--af-pre={self.night_on}')
@@ -151,6 +152,7 @@ class AudioExtrasFeature(Feature):
                     self.backend.set(key, value)
             window._reload_output()
         if old.night != new.night:
+            self.night_refused = False
             for key, value in night_properties(new.night).items():
                 self.backend.set(key, value)
             self._apply_night()
@@ -414,8 +416,8 @@ class AudioExtrasFeature(Feature):
 
     # ------------------------------------------------------------ night mode
     def _apply_night(self):
-        # Only on known PCM: bitstreaming or not known yet (None) keeps it out.
-        wanted = night_filter(self.setup.night, self.bitstreaming is not False)
+        # Only on known PCM: bitstreaming or not known yet (None) keeps it out; so does mpv's refusal of it.
+        wanted = night_filter(self.setup.night, self.bitstreaming is not False or self.night_refused)
         if wanted and wanted != self.night_on:
             # A labelled `af pre` replaces our previous entry in place; a new one
             # goes first, before the Dolby Digital encoder (it must see PCM).
@@ -429,17 +431,34 @@ class AudioExtrasFeature(Feature):
             self.backend.command('af', 'remove', NIGHT_LABEL)
             self.night_on = ''
 
+    def filter_refused(self, label):
+        """mpv refused the night filter (PlayerWindow._error): it is not in mpv's chain; Night mode says why, on its
+        row and on the picture, and the sound plays as it is."""
+        if label != NIGHT_LABEL:
+            return False
+        self.night_on = ''
+        if self.setup.night != 'off':
+            self.night_refused = True
+            self.window.show_text(NIGHT_NOT_TAKEN)
+            self.window.settings_menu.refresh_status()
+        return True
+
     def receiver_decodes(self):
         """The output open now is a bitstream the receiver decodes (Night mode's and ReplayGain's rows): not
         with no output, while it opens, or for a track with no sound (window.current_output_path)."""
         return receiver_decodes(self.window.current_output_path())
+
+    def night_reason(self):
+        """Why Night mode does nothing on PCM, or None: mpv refused its filter."""
+        return NIGHT_NOT_RUN if self.night_refused and self.setup.night != 'off' else None
 
     def night_value(self):
         if self.window.track_has_no_sound() and self.setup.night != 'off':
             return not_used('no sound')
         if self.receiver_decodes():
             return BITSTREAM_ROW
-        return NIGHT_MODES[self.setup.night]
+        reason = self.night_reason()
+        return reason.short if reason else NIGHT_MODES[self.setup.night]
 
     def live_value(self):
         """What the menu re-renders on (LocalSettingsMenu.live_values)."""

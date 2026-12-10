@@ -1499,7 +1499,7 @@ class LocalSettingsMenu(SettingsMenu):
                      arrow=True)
             extras = p.audio_extras
             if extras is not None:
-                self.fill_rows(page, [night_row(extras.night_value())], None)
+                self.fill_rows(page, [night_row(extras.night_value(), extras.night_reason())], None)
             for feature in self.features:     # Maximum volume (local_volume), ReplayGain (local_replaygain)
                 feature.audio_rows(self)
             self.fill_rows(page, [device_row(self.device_value(), device_tip(setup.device, p.audio_devices(),
@@ -1570,8 +1570,10 @@ class LocalSettingsMenu(SettingsMenu):
                 title = 'Last output' if p.path_on_chosen_device() else self.device_value()
             # The rest of the total: Motion's own delay while it runs, and the time a picture waits to be shown
             # (Vulkan: display sync, or the display's rate)
+            # Ctrl+= / Ctrl+- are named on the section they move: the file's, else the output's (nudge_audio_delay)
+            keys = keys_text(p.key_text('audio_earlier'), p.key_text('audio_later'))
+            file = p.file_audio_offset() if p.local_path else None
             self.fill_rows(page, delay_rows(p.audio_delay(), PATHS_NOTE, title + (f' · {path}' if path else ''),
-                                            p.device_audio_delay(),
-                                            file=p.file_audio_offset() if p.local_path else None,
-                                            file_keys=keys_text(p.key_text('audio_earlier'), p.key_text('audio_later')),
-                                            motion=p.motion_lag(), screen=p.screen_lag()), self._delay_change)
+                                            p.device_audio_delay(), '' if file is not None else keys, file=file,
+                                            file_keys=keys, motion=p.motion_lag(), screen=p.screen_lag()),
+                           self._delay_change)

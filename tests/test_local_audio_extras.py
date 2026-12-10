@@ -361,7 +361,9 @@ def test_ctrl_keys_nudge_this_files_delay_remembered_with_the_file(tmp_path, mon
         window.set_file_audio_delay(0)
         window.close_file()
         assert library.entry(files['Ep 1.mkv']).extras == {}
-        assert window.file_audio_offset() == 0 and delay_sections(window) == ['Last output · PCM · +100 ms']
+        # no file: the keys move the output's delay, and its section names them
+        assert window.file_audio_offset() == 0 and delay_sections(window) == [
+            'Last output · PCM · +100 ms · Ctrl+− / Ctrl+=']
         # Without a file the keys (not reachable on the home page) would change the device.
         window.nudge_audio_delay(10)
         assert window.device_audio_delay() == 0.11
@@ -616,6 +618,34 @@ def test_cover_art_is_not_a_video_track(tmp_path, monkeypatch, media):
         pause(window)
         assert countdown_ran(window)
         assert not extras_of(window).released and (LOCAL_AID, 'no') not in fake.sets()
+    finally:
+        window.close()
+
+
+def test_night_mode_says_why_where_mpv_refuses_its_filter(tmp_path, monkeypatch, media):
+    """As in the YouTube player (one place: PlayerWindow._error): the row, its tip and the picture say why in the
+    player's words, no error banner; the filter is not asked for again at the next file or a new mpv, until a pick."""
+    folder, files = media
+    not_taken = 'The video renderer did not take the night filter, so the sound plays as it is.'
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/night': 'light'})
+    feature = extras_of(window)
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        prop(window, 'current-ao', 'wasapi')
+        prop(window, 'audio-out-params', PCM)
+        fake.clear()
+        window._error("mpv: error running command (('af', 'pre', '@luxacris-night'))")
+        assert feature.night_value() == 'Not used · not taken' and window.error_banner.isHidden()
+        assert ('show-text', not_taken, 2000) in fake.calls
+        menu = window.settings_menu
+        menu.options('audio')
+        row = next(b for b in menu.body.findChildren(QPushButton) if b.property('title') == 'Night mode')
+        assert row.toolTip() == not_taken + ' The Playback log says why.'
+        load(window, fake, files['Ep 2.mkv'])
+        prop(window, 'audio-out-params', PCM)
+        assert night_commands(fake) == [] and not any(a.startswith('--af-pre') for a in window.mpv_arguments())
+        feature.set_receiver(night='strong')        # a pick asks again
+        assert night_commands(fake) == [('af', 'pre', night_filter('strong'))] and feature.night_value() == 'Strong'
     finally:
         window.close()
 

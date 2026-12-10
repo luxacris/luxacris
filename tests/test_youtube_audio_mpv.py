@@ -165,7 +165,6 @@ def test_the_sound_choices_reach_mpv_and_its_answers_reach_the_rows(window):
     assert opened(w, audio='en') == 'en'
     assert youtube_audio.change(w, {'night': 'strong'})
     wait_until(styled_app(), lambda: night_in_chain(w) == [('luxacris-night', True)], 10)
-    wait_until(styled_app(), lambda: isinstance(w.sound.readback.get('af'), list), 10)
     assert w.sound.night_value() == 'Strong'
     assert ask(w, 'ad-lavc-ac3drc') == 2 and ask(w, 'audio-normalize-downmix') is True
     youtube_audio.change(w, {'night': 'off'})
@@ -179,18 +178,19 @@ def test_the_sound_choices_reach_mpv_and_its_answers_reach_the_rows(window):
 
 
 def test_a_night_filter_mpv_does_not_run_is_said_and_nothing_else_changes(window, monkeypatch):
-    """A graph mpv cannot make (the model of a filter it refuses): the row says it does not run; the sound goes
-    on."""
+    """A graph mpv cannot make (the model of a filter it refuses): mpv refuses it at the command and its chain stays
+    as it was; the row and the picture say it in the player's words, no error banner; the sound goes on."""
     from luxacris import local_audio
     w, _ = window
-    errors = []
-    w.backend.command_error.connect(errors.append)
+    shown = []
+    show_text = w.show_text
+    monkeypatch.setattr(w, 'show_text', lambda text, *args: (shown.append(text), show_text(text, *args)))
     assert opened(w, audio='en') == 'en'
     monkeypatch.setitem(local_audio.NIGHT_GRAPHS, 'light', 'nosuchfilter=x=1')
     youtube_audio.change(w, {'night': 'light'})
-    wait_until(styled_app(), lambda: isinstance(w.sound.readback.get('af'), list) or errors, 10)
-    # mpv refuses it at the command (its graph cannot be made): its chain stays as it was
     wait_until(styled_app(), lambda: w.sound.night_value() == 'Not used · not taken', 10)
+    assert shown[-1] == 'The video renderer did not take the night filter, so the sound plays as it is.'
+    assert w.error_banner.isHidden() and night_in_chain(w) == []
     start = w.position
     wait_until(styled_app(), lambda: w.position > start + 0.5, 20)     # it plays on
     assert ask(w, 'aid') is not False

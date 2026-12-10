@@ -1747,11 +1747,13 @@ def test_a_poll_from_another_video_sync_mode_cannot_restore_the_display_clock(wi
 
 
 def delay_sections(window):
-    """The delay page's output section ('This output', 'Last output', or the chosen device's name)."""
+    """The delay page's output section ('This output', 'Last output', or the chosen device's name), with the delay
+    keys where they move it (no file open)."""
     menu = window.settings_menu
     menu.options('delay')
     return [label.text() for label in menu.body.findChildren(QLabel)
-            if label.text().endswith(' ms') and ' · ' in label.text() and not label.text().startswith('This file')]
+            if label.text().endswith((' ms', ' ms · Ctrl+− / Ctrl+=')) and ' · ' in label.text()
+            and not label.text().startswith('This file')]
 
 
 def test_a_track_without_sound_at_the_switch_deadline_has_no_output_rows(window):

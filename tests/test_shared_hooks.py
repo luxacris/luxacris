@@ -262,7 +262,7 @@ def test_start_backend_calls_start_positionally(tmp_path, monkeypatch):
         arguments = ['--osd-font-size=28', '--display-arg', '--video-sync=display-resample', '--volume-max=100',
                      '--audio-device=auto', f'--script={local_ytdlp.SCRIPT}']
         observed = ('video-sync', 'video-params', 'playlist', page_playlist.PAGE_TITLE, 'volume-max',
-                    'audio-device-list', 'af')
+                    'audio-device-list')
         assert calls == [((int(window.video.winId()), arguments, True, observed), {})]
     finally:
         window.close()

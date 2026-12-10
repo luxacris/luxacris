@@ -726,7 +726,7 @@ def test_a_start_with_another_device_chosen_reads_last_output(tmp_path, monkeypa
                                                            'audio/output_path_device': 'auto'})
     try:
         prop(again, 'audio-device-list', OTHER_LIST)
-        assert delay_sections(again) == ['Last output · AC3 passthrough · 0 ms']
+        assert delay_sections(again) == ['Last output · AC3 passthrough · 0 ms · Ctrl+− / Ctrl+=']
     finally:
         again.settings_menu.hide()
         again.close()

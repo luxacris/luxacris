@@ -884,7 +884,9 @@ the video's subtitle languages under **Subtitles/CC**, and its audio tracks unde
 - **Audio ▸ Night mode** (Off by default, Light, Strong) evens out loud and quiet passages
   for listening at low volume. Sound that goes to a receiver as a bitstream is left to the
   receiver's own night mode: the row then reads "By your receiver (bitstreaming)", and so does the
-  message when you change the setting. Audio also sets the delays
+  message when you change the setting. If the video renderer does not take the night filter, the row
+  reads "Not used · not taken" and the picture says "The video renderer did not take the night filter,
+  so the sound plays as it is."; the Playback log has the renderer's own words. Audio also sets the delays
   (**Audio ▸ Audio delay**; Ctrl+= and Ctrl+- shift the audio by 10 ms). With
   **Video ▸ Refresh rate ▸ Sync video to the display** on (as it is by default), and while Motion runs, the player
   also delays the sound by the time each picture waits to be shown when it renders with

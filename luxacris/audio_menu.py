@@ -14,6 +14,7 @@ import json
 import time
 
 from .local_audio import NIGHT_MODES, OUTPUT_PATHS, UNAVAILABLE, load_receiver, load_setup, path_delays, with_delay
+from .picture_status import Reason
 
 # The settings both players share (one set: settings_check.PlayerSettings, joined from the Local Player's).
 NIGHT_KEY, VOLUME_KEY, DEVICE_KEY, DELAYS_KEY = 'audio/night', 'audio/volume_max', 'audio/device', 'audio/delays'
@@ -28,6 +29,10 @@ VOLUME_TIP = ('The top of the volume slider. 100 % plays the sound as it is; abo
 NIGHT_TITLE = 'Night mode'
 NIGHT_NOTE = 'Evens out loud effects and quiet dialogue for late-night listening.'
 BITSTREAM_ROW = 'By your receiver (bitstreaming)'
+# Why Night mode does nothing where the video renderer does not run its filter (it refused it, or said it failed on
+# the sound): the row's short form and tip, and the message on the picture
+NIGHT_NOT_TAKEN = 'The video renderer did not take the night filter, so the sound plays as it is.'
+NIGHT_NOT_RUN = Reason(f'{NIGHT_NOT_TAKEN} The Playback log says why.', 'Not used · not taken')
 BITSTREAM_NOTE = (f"{BITSTREAM_ROW}: the player sends the sound untouched, so use the receiver's own night mode "
                   '(dynamic range compression).')
 
