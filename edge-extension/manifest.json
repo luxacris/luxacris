@@ -14,7 +14,8 @@
     "storage",
     "scripting",
     "activeTab",
-    "alarms"
+    "alarms",
+    "offscreen"
   ],
   "optional_permissions": [
     "cookies"
@@ -30,6 +31,11 @@
   ],
   "background": {
     "service_worker": "background.js"
+  },
+  "sandbox": {
+    "pages": [
+      "processing/sandbox.html"
+    ]
   },
   "action": {
     "default_icon": {

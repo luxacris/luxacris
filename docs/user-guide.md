@@ -1462,9 +1462,30 @@ says why: protected (DRM) video, which covers the big streaming services; a
 video the site loads from another address without allowing it to be read;
 HDR video; a browser without WebGPU; a video with non-square pixels; and a
 site that puts the video element alone in full screen. Processing also stays
-off while it would cover the browser's own video controls or subtitles, while
-the site turns, skews or mirrors the video, and while the video plays in
+off while it would cover the browser's own video controls, while the site
+turns, skews or mirrors the video, and while the video plays in
 picture-in-picture.
+
+Subtitles Chrome or Edge shows for a video, such as a site's subtitle track you
+turned on, are drawn over the processed picture where the browser places them,
+in your caption style from Windows (Settings ▸ Accessibility ▸ Captions), which
+the extension reads through the browser connection. To know where and how the
+browser draws them, the extension reads the site's subtitle file again, and a
+style sheet from another site that the page cannot read, from the address the
+browser loaded it from, without cookies, once the browser has loaded it and only
+where it would draw the subtitles; it reads another site's sheet with nothing of
+the page or of the extension in its request (see [Privacy](../PRIVACY.md)). Where it cannot draw them as the browser
+does, processing stays off while the subtitles are on, and the popup says why:
+**Off · the browser's subtitles would be covered** when it has no reading of the
+caption style (without the desktop player's browser connection), **Off · reading
+the site's subtitles** while a subtitle shows before that file or sheet is read,
+**Off · the site's subtitle style cannot be matched** when the site or its
+subtitle file styles them, **Off · the site's subtitle style cannot be read**
+when a style sheet or the subtitle file cannot be read again (such as another
+site's sheet that only that site or the page may read, or a file behind a
+redirect), and **Off · the subtitles'
+placement cannot be matched** for subtitles in a region or a subtitle the
+site's file does not hold as the page shows it.
 
 A video inside an embedded player from another site follows that site: it is
 processed only where picture processing is on for the player's site, with that

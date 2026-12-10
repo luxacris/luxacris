@@ -19,7 +19,8 @@ globalThis.LuxAcrisPackages = {
   },
   "processing": {
     "permissions": [
-      "scripting"
+      "scripting",
+      "offscreen"
     ],
     "optional_hosts": [
       "http://*/*",
@@ -28,7 +29,14 @@ globalThis.LuxAcrisPackages = {
     "popup": ["processing/logic.js", "processing/sites.js", "processing/popup.js"],
     "worker": [
       "processing/sites.js",
+      "processing/read.js",
       "processing/worker.js"
+    ],
+    "pages": [
+      "processing/offscreen.html",
+      "processing/offscreen.js",
+      "processing/sandbox.html",
+      "processing/sandbox.js"
     ],
     "content": [
       "processing/logic.js",

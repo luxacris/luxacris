@@ -6868,6 +6868,267 @@ test('stored gate timings: failures and too-slow timings are timed again after a
   assert.equal(L.transformReason({transform: 'none', rotate: '0deg', scale: '2'}), null);
 });
 
+// A cue as Chrome gives it (VTTCue's defaults), for the rules of the browser's subtitles. `gives`: the settings its VTTCue
+// has (Chrome 159 and Edge 158 have neither lineAlign nor positionAlign; a later browser may).
+const vttCue = (settings, gives = []) => Object.assign(Object.create({id: '', startTime: 0, endTime: 10, text: '', align: 'center',
+  position: 'auto', size: 100, line: 'auto', snapToLines: true, vertical: '', region: null, getCueAsHTML() {},
+  ...Object.fromEntries(gives.map(s => [s, {lineAlign: 'start', positionAlign: 'auto'}[s]]))}), settings);
+
+test('a WebVTT file as the browser reads it: the alignments of its cues the browser gives the page no way to read, and its STYLE blocks', () => {
+  const L = processingLogic();
+  const read = text => { const f = L.vttFile(text); return f && {cues: Object.fromEntries([...f.cues].map(([k, v]) => [k, v && {...v}])), styles: [...f.styles]}; };
+  const one = settings => Object.values(read(`WEBVTT\n\n00:00:01.000 --> 00:00:02.000 ${settings}\nx\n`).cues)[0];
+  // No file without the signature (another type answered).
+  for (const text of ['', 'WEBVTTX\n', '<html>WEBVTT', ' WEBVTT\n']) assert.equal(L.vttFile(text), null, JSON.stringify(text));
+  // Its cues by key: times to the millisecond, identifier and text; CRLF and a BOM as the browser reads them; STYLE
+  // before the first cue only; REGION and NOTE blocks left out; a timings line right after a cue's text starts a new cue.
+  assert.deepEqual(read('\uFEFFWEBVTT - header\r\nKind: captions\r\n\r\nSTYLE\r\n::cue { color: lime }\r\n\r\nREGION\r\nid:r\r\n\r\n' +
+    'NOTE a note\r\n\r\nfirst\r\n00:00:01.000 --> 00:00:02.500 line:70%,end position:30%,line-left\r\nhello\r\nworld\r\n\r\n' +
+    '1:00:00.000 --> 1:00:01.000\r\nnext\r\n00:00:03.000 --> 00:00:04.000 position:90%,line-right\r\nthird\r\n\r\n' +
+    'STYLE\r\n::cue { color: red }\r\n'), {cues: {
+    '1000>2500 first\nhello\nworld': {lineAlign: 'end', positionAlign: 'line-left'},
+    '3600000>3601000 \nnext': {lineAlign: 'start', positionAlign: 'auto'},
+    '3000>4000 \nthird': {lineAlign: 'start', positionAlign: 'line-right'}}, styles: ['::cue { color: lime }']});
+  assert.equal(L.cueKey({startTime: 1, endTime: 2.5, id: 'first', text: 'hello\nworld'}), '1000>2500 first\nhello\nworld');
+  assert.equal(L.cueKey({startTime: 3600.0000001, endTime: 3601, id: '', text: 'next'}), '3600000>3601000 \nnext');
+  assert.equal(L.cueKey({startTime: 1.001, endTime: 2.002, id: '', text: 'x'}), '1001>2002 \nx', 'times to the nearest millisecond');
+  // A cue right after the signature's line, with no empty line between (the header ends at a line with "-->").
+  assert.deepEqual(Object.keys(read('WEBVTT\n00:00:01.000 --> 00:00:02.000 line:50%,end\nx\n').cues), ['1000>2000 \nx']);
+  // The line and position settings as Chrome's parser takes them: an alignment the setting gives, the whole setting
+  // left out for any other suffix or value, a later setting over an earlier one, one without an alignment keeping it.
+  for (const [settings, lineAlign, positionAlign] of [
+    ['line:70%,end', 'end', 'auto'], ['line:-2,center', 'center', 'auto'], ['line:0.5%,start', 'start', 'auto'],
+    ['line:70%,End', 'start', 'auto'], ['line:70%,end,x', 'start', 'auto'], ['line:101%,end', 'start', 'auto'],
+    ['line:x,end', 'start', 'auto'], ['line:1.,end', 'start', 'auto'], ['line:70%,end line:20%', 'end', 'auto'],
+    ['line:70%,end line:20%,bad', 'end', 'auto'], ['line:70%,end line:20%,center', 'center', 'auto'],
+    ['position:30%,line-left', 'start', 'line-left'], ['position:30%,center', 'start', 'center'],
+    ['position:30%,auto', 'start', 'auto'], ['position:30%,left', 'start', 'auto'], ['position:30,line-left', 'start', 'auto'], ['position:130%,line-right', 'start', 'auto'],
+    ['position:30%,line-right position:40%', 'start', 'line-right'], ['align:end size:50% vertical:rl', 'start', 'auto']])
+    assert.deepEqual({...one(settings)}, {lineAlign, positionAlign}, settings);
+  // Timestamps the browser takes (spaces around the arrow optional), and lines it does not take as a cue's timings.
+  assert.deepEqual(Object.keys(read('WEBVTT\n\n00:01.000 --> 00:02.000\na\n\n00:60.000 --> 00:61.000\nb\n\n' +
+    '1:00.000 --> 2:00.000\nc\n\n00:00:01.000-->00:00:02.000\nd\n\n123:00:00.000 --> 123:00:01.000\ne\n\n' +
+    '00:01.00 --> 00:02.000\nf\n').cues), ['1000>2000 \na', '1000>2000 \nd', '442800000>442801000 \ne']);
+  // Two cues that share a key but not their alignments: neither is known.
+  assert.deepEqual(read('WEBVTT\n\n00:00:01.000 --> 00:00:02.000 line:50%,end\nx\n\n00:00:01.000 --> 00:00:02.000 line:50%\nx\n').cues,
+    {'1000>2000 \nx': null});
+  assert.deepEqual(read('WEBVTT\n\n00:00:01.000 --> 00:00:02.000 line:50%,end\nx\n\n00:00:01.000 --> 00:00:02.000 line:60%,end\nx\n').cues,
+    {'1000>2000 \nx': {lineAlign: 'end', positionAlign: 'auto'}});
+});
+
+test('a style sheet\'s encoding as the browser decodes it: a BOM, else its type\'s charset, else its @charset, else its parent\'s or the page\'s', () => {
+  const L = processingLogic();
+  const bytes = text => Uint8Array.from(text, c => c.charCodeAt(0));
+  for (const [name, data, type, environment, encoding] of [
+    ['a UTF-8 BOM over the type\'s charset', [0xEF, 0xBB, 0xBF, 0x61], 'text/css; charset=windows-1252', 'windows-1252', 'utf-8'],
+    ['a UTF-16 BOM', [0xFF, 0xFE, 0x61, 0], 'text/css', null, 'utf-16le'], ['a UTF-16BE BOM', [0xFE, 0xFF, 0, 0x61], 'text/css', null, 'utf-16be'],
+    ['the type\'s charset', bytes('a{}'), 'text/css; charset="ISO-8859-1"', 'utf-8', 'windows-1252'],
+    ['the type\'s charset over @charset', bytes('@charset "utf-8"; a{}'), 'text/css;charset=windows-1251', null, 'windows-1251'],
+    ['@charset', bytes('@charset "iso-8859-1"; a{}'), 'text/css', 'utf-8', 'windows-1252'],
+    ['a UTF-16 @charset read as UTF-8', bytes('@charset "utf-16"; a{}'), 'text/css', 'windows-1252', 'utf-8'],
+    ['an unknown label: the next', bytes('a{}'), 'text/css; charset=none-such', 'windows-1252', 'windows-1252'],
+    ['the parent\'s or the page\'s', bytes('a{}'), 'text/css', 'windows-1252', 'windows-1252'],
+    ['nothing says', bytes('a{}'), 'text/css', null, 'utf-8'],
+    ['@charset not at the start', bytes(' @charset "iso-8859-1"; a{}'), 'text/css', null, 'utf-8']])
+    assert.equal(L.cssEncoding(new Uint8Array(data), type, environment), encoding, name);
+});
+
+test('a file cue\'s box takes the alignments its file gives where the browser gives the page none', () => {
+  const L = processingLogic();
+  const file = {lineAlign: 'end', positionAlign: 'line-left'};
+  const box = (cue, f) => { const b = L.cueBox(cue, 'ltr', 0, f); return [b.left, b.size, b.lineAlign]; };
+  assert.deepEqual(box(vttCue({snapToLines: false, line: 70, position: 30, size: 40})), [10, 40, 'start']);
+  assert.deepEqual(box(vttCue({snapToLines: false, line: 70, position: 30, size: 40}), file), [30, 40, 'end']);
+  // The browser's own, where it gives them, over the file's.
+  assert.deepEqual(box(vttCue({snapToLines: false, line: 70, position: 30, size: 40, lineAlign: 'center', positionAlign: 'center'},
+    ['lineAlign', 'positionAlign']), file), [10, 40, 'center']);
+});
+
+test('the browser draws the cues of subtitles and captions that show, and reads their text\'s direction', () => {
+  const L = processingLogic();
+  for (const [kind, mode, drawn] of [['subtitles', 'showing', true], ['captions', 'showing', true],
+    ['subtitles', 'hidden', false], ['captions', 'disabled', false], ['descriptions', 'showing', false],
+    ['chapters', 'showing', false], ['metadata', 'showing', false]])
+    assert.equal(L.drawnTrack({kind, mode}), drawn, `${kind} ${mode}`);
+  for (const [text, direction] of [['שלום hello', 'rtl'], ['hello שלום', 'ltr'], ['12. مرحبا', 'rtl'], ['— 漢字', 'ltr'],
+    ['\u200fhello', 'rtl'], ['\u200eשלום', 'ltr'], ['1, 2.', 'ltr'], ['', 'ltr']])
+    assert.equal(L.textDirection(text), direction, text);
+});
+
+test('a cue\'s box is the one Chrome and Edge lay out before moving it off others', () => {
+  const L = processingLogic();
+  const box = (settings, before = 0, direction = 'ltr', gives = []) => {
+    const b = L.cueBox(vttCue(settings, gives), direction, before);
+    return [b.writingMode, b.textAlign, b.left, b.top, b.size, b.line, b.vertical];
+  };
+  // Measured in Chrome 159 and Edge 158 (docs/dev/browser-processing.md, "The browser's subtitles").
+  assert.deepEqual(box({}), ['horizontal-tb', 'center', 0, 0, 100, -1, false], 'the bottom line');
+  assert.deepEqual(box({}, 2), ['horizontal-tb', 'center', 0, 0, 100, -3, false], 'under the tracks ahead of its own');
+  assert.deepEqual(box({line: 0, align: 'start', position: 10, size: 40}), ['horizontal-tb', 'start', 10, 0, 40, 0, false]);
+  assert.deepEqual(box({line: 50, snapToLines: false, align: 'end'}), ['horizontal-tb', 'end', 0, 50, 100, null, false]);
+  assert.deepEqual(box({line: 'auto', snapToLines: false}), ['horizontal-tb', 'center', 0, 100, 100, null, false]);
+  assert.deepEqual(box({line: -5, snapToLines: false}), ['horizontal-tb', 'center', 0, 100, 100, null, false]);
+  assert.deepEqual(box({line: 120, snapToLines: false}), ['horizontal-tb', 'center', 0, 100, 100, null, false]);
+  assert.deepEqual(box({line: 40, snapToLines: false, position: 50, size: 50}), ['horizontal-tb', 'center', 25, 40, 50, null, false]);
+  assert.deepEqual(box({position: 80, align: 'left'}), ['horizontal-tb', 'left', 80, 0, 20, -1, false]);
+  assert.deepEqual(box({position: 30, align: 'right'}), ['horizontal-tb', 'right', 0, 0, 30, -1, false]);
+  assert.deepEqual(box({align: 'end'}), ['horizontal-tb', 'end', 0, 0, 100, -1, false]);
+  assert.deepEqual(box({vertical: 'rl', line: 0, align: 'start'}), ['vertical-rl', 'start', 0, 0, 100, 0, true]);
+  assert.deepEqual(box({vertical: 'lr', position: 20, size: 30}), ['vertical-lr', 'center', 0, 5, 30, -1, true]);
+  assert.deepEqual(box({line: 40, snapToLines: false, vertical: 'lr'}), ['vertical-lr', 'center', 40, 0, 100, null, true]);
+  // Right-to-left text aligned at its start or end: the start is the line's right (reproduced in both browsers); a cue
+  // there with no room has no width, and the browser shows nothing.
+  assert.deepEqual(box({align: 'start', size: 40}, 0, 'rtl'), ['horizontal-tb', 'start', 0, 0, 0, -1, false]);
+  assert.deepEqual(box({align: 'end', position: 30, size: 40}, 0, 'rtl'), ['horizontal-tb', 'end', 30, 0, 40, -1, false]);
+  assert.deepEqual(box({align: 'start', position: 70, size: 40}, 0, 'rtl'), ['horizontal-tb', 'start', 30, 0, 40, -1, false]);
+  assert.deepEqual(box({align: 'end', size: 40}, 0, 'rtl'), ['horizontal-tb', 'end', 100, 0, 0, -1, false]);
+  assert.deepEqual(box({align: 'start', position: 20, size: 30}, 0, 'rtl'), ['horizontal-tb', 'start', 0, 0, 20, -1, false]);
+  // A position alignment the browser gives counts; one the page set on a VTTCue that has none is the page's own.
+  assert.deepEqual(box({position: 30, positionAlign: 'line-left', size: 40}, 0, 'ltr', ['positionAlign']),
+    ['horizontal-tb', 'center', 30, 0, 40, -1, false]);
+  assert.deepEqual(box({position: 30, positionAlign: 'line-left', size: 40}), ['horizontal-tb', 'center', 10, 0, 40, -1, false]);
+  assert.deepEqual(box({position: 70, positionAlign: 'line-right', size: 40}, 0, 'ltr', ['positionAlign']),
+    ['horizontal-tb', 'center', 30, 0, 40, -1, false]);
+  assert.equal(L.cueBox(vttCue({snapToLines: false, line: 70, lineAlign: 'end'}, ['lineAlign']), 'ltr', 0).lineAlign, 'end');
+  assert.equal(L.cueBox(vttCue({snapToLines: false, line: 70, lineAlign: 'end'}), 'ltr', 0).lineAlign, 'start');
+});
+
+test('a cue the layer cannot place as the browser does: one in a region, or no WebVTT cue', () => {
+  const L = processingLogic();
+  for (const [settings, placeable, what] of [[{}, true, 'the usual cue'], [{align: 'start', position: 10}, true, 'positioned'],
+    [{line: 85, snapToLines: false}, true, 'on a percentage line'], [{region: {id: 'r'}}, false, 'in a region'],
+    [{getCueAsHTML: undefined}, false, 'not a WebVTT cue']])
+    assert.equal(L.cuePlaceable(vttCue(settings)), placeable, what);
+});
+
+test('the browser moves a snap-to-lines cue off the cues shown and into the picture\'s box, else leaves it out', () => {
+  const L = processingLogic();
+  const area = {width: 640, height: 360}, line = (y, h = 22, x = 0, w = 640) => ({x, y, width: w, height: h});
+  const at = (box, step, n, others = [], vertical = false, flipped = false) => L.snapPosition(box, step, n, area, vertical, flipped, others);
+  // Chrome's own, with its step of 22: A at the bottom, a two-line cue above it, a third above both.
+  assert.equal(at(line(0), 22, -1), 338);
+  assert.equal(at(line(0, 44), 22, -1, [line(338)]), 294);
+  assert.equal(at(line(0), 22, -1, [line(338), line(294, 44)]), 272);
+  assert.equal(at(line(0, 66, 64, 256), 22, 0), 0, 'line 0: the top');
+  assert.equal(at(line(0), 22, 2.4), 44, 'its line rounded');
+  assert.equal(at(line(0), 22, 2.5), 66, 'a half rounded up');
+  assert.equal(at(line(0), 22, -2.6), 294, 'from the bottom, rounded');
+  assert.equal(at(line(0, 22, 0, 200), 22, -1, [line(338, 22, 300, 200)]), 338, 'beside another, it keeps its line');
+  // Downwards from line 13 into another cue, to the bottom edge, then upwards from line 13 past it.
+  assert.equal(at(line(0), 22, 13, [line(280, 80)]), 242);
+  assert.equal(at(line(0), 22, 0, [line(0, 100)]), 110, 'down off a cue at the top');
+  assert.equal(at(line(0), 22, -1, [line(0, 360, 600, 40)]), null, 'no free place: left out');
+  assert.equal(at(line(0, 400), 22, -1), null, 'taller than the box: left out');
+  // Vertical text: across the picture, from the right where its lines go right to left.
+  assert.equal(at(line(0, 360, 0, 29), 29, 0, [], true, true), 611, 'vertical-rl at line 0: the right edge');
+  assert.equal(at(line(0, 360, 0, 29), 29, 0, [], true, false), 0, 'vertical-lr at line 0: the left edge');
+  assert.equal(at(line(0, 360, 0, 29), 29, -1, [], true, false), 611, 'vertical-lr at the last line');
+  assert.equal(at(line(0, 360, 0, 29), 29, 0, [line(0, 360, 611, 29)], true, true), 582, 'beside the first');
+  assert.equal(at(line(0, 360, 0, 58), 29, 1, [], true, true), 553, 'two lines on line 1: from the second line in');
+  assert.equal(at(line(0), 0, -1), 0, 'no line: where it is');
+  assert.equal(at(line(0), NaN, -1), 0, 'no line size: where it is');
+  // A crafted line number far off: from the browser's limit of 2^25 px, back into the box on its grid of lines, at
+  // once.
+  assert.equal(at(line(0), 22, -1e9), 20);
+  assert.equal(at(line(0), 22, 1e9), 317.984375);
+  assert.equal(at(line(0), 22, -1e5), 338 - 22 * Math.floor(338 / 22), 'inside the limit: the line\'s own grid');
+  for (const n of [-1e9, 1e9]) {
+    // Each place the search tries is a copy of the box: counted by its reads.
+    let tried = 0;
+    const box = Object.defineProperty(line(0), 'x', {get: () => { tried++; return 0; }, enumerable: true});
+    assert.equal(at(box, 1, n), n < 0 ? 0 : 337.984375);
+    assert.equal(tried, 1, `a crafted line number (${n}): the first line in the box, at once`);
+  }
+});
+
+test('the browser moves a cue placed by percentage to the nearest free place, the topmost then leftmost of equals', () => {
+  const L = processingLogic();
+  const area = {width: 640, height: 360}, box = (x, y, width = 320, height = 22) => ({x, y, width, height});
+  const place = (...args) => ({...L.freePlace(...args)});
+  // Chrome's own: one at 40 %, one at 41 % below it.
+  assert.deepEqual(place(box(160, 147.6), 'start', area, false, [box(160, 144)]), box(160, 166));
+  assert.deepEqual(place(box(160, 180), 'start', area, false, []), box(160, 180), 'free: where it is');
+  assert.deepEqual(place(box(160, 180), 'center', area, false, []), box(160, 169), 'by its middle');
+  assert.deepEqual(place(box(160, 180), 'end', area, false, []), box(160, 158), 'by its end');
+  assert.deepEqual(place(box(100, 0, 29, 360), 'center', area, true, []), box(85.5, 0, 29, 360), 'vertical: across');
+  assert.deepEqual(place(box(160, 352), 'start', area, false, []), box(160, 338), 'into the box');
+  assert.deepEqual(place(box(160, 170), 'start', area, false, [box(0, 180, 640, 0)]), box(160, 170), 'an empty cue: no obstacle');
+  assert.deepEqual(place(box(160, 150), 'start', area, false, [box(160, 144)]), box(160, 166), 'the nearer side');
+  assert.deepEqual(place(box(160, 160), 'start', area, false, [box(160, 144)]), box(160, 166));
+  assert.deepEqual(place(box(160, 150), 'start', area, false, [box(0, 144, 640, 22), box(0, 166, 640, 22)]), box(160, 122),
+    'up where below is taken');
+  assert.deepEqual(place(box(100, 150, 100), 'start', area, false, [box(0, 140, 640, 40)]), box(100, 180, 100),
+    'the nearest: 30 down before 32 up');
+  assert.deepEqual(place(box(160, 100, 320, 160), 'start', area, false, [box(0, 0, 640, 360)]), box(160, 100, 320, 160),
+    'nowhere free: where it was');
+  // Equal distances, 30 down found first and 30 up: the topmost.
+  assert.deepEqual(place(box(100, 100, 40, 20), 'start', area, false, [box(0, 115, 640, 15), box(0, 90, 640, 10)]),
+    box(100, 70, 40, 20));
+});
+
+test('the rules\' small parts: the browser\'s kept percentage, a WebVTT timestamp, and the page\'s selectors', () => {
+  const L = processingLogic();
+  // The browser keeps a moved cue's place as a percentage in 1/64 %, rounded down: 338 px of 360 is 93.875 %.
+  assert.equal(L.layoutPercent(338, 360), 93.875);
+  assert.equal(L.layoutPercent(22, 360), 6.109375);
+  assert.equal(L.layoutPercent(180, 360), 50);
+  assert.equal(L.layoutPercent(337.9375, 360), 93.859375);
+  assert.equal(L.cueTime('00:00:00.500'), 0.5);
+  assert.equal(L.cueTime('01:02.250'), 62.25);
+  assert.equal(L.cueTime('01:00:01.000'), 3601);
+  assert.deepEqual([...L.cueSelectors('a, #v::cue, .x ::cue(b), :is(.a, .b) video::cue, ::cue, div > ::cue')],
+    ['#v', '.x *', ':is(.a, .b) video', '*', 'div > *']);
+  assert.deepEqual([...L.cueSelectors('video::-webkit-media-text-track-container, .p video::-webkit-media-text-track-display')],
+    ['video', '.p video']);
+  assert.deepEqual([...L.cueSelectors('video::cue(v[voice="a, b"]), [title="x::cue"] ~ video::cue')], ['video', '[title="x::cue"] ~ video']);
+  assert.deepEqual([...L.cueSelectors('video, video::before, .cue, .cue-x::after')], []);
+  // A nested rule's selectors: `&` is the parent's, written or implied.
+  assert.equal(L.nestedSelectors('& video::cue', '#box'), ':is(#box) video::cue');
+  assert.equal(L.nestedSelectors('video::cue, & > video::cue', '.p, .q'), ':is(.p, .q) video::cue, :is(.p, .q) > video::cue');
+});
+
+test('the subtitles\' style: Windows\' caption style as the browser maps it, where every source is known', () => {
+  const L = processingLogic();
+  const values = settings => ({fontColor: 0, fontOpacity: 0, fontSize: 0, fontStyle: 0, fontEffect: 0, backgroundColor: 0,
+    backgroundOpacity: 0, regionColor: 0, regionOpacity: 0, ...settings});
+  const style = (windows, page = 'none') => JSON.parse(JSON.stringify(L.cueStyle(windows, page)));
+  // Windows' default theme as it saves it: Tahoma, white, black at 75 %, at the box's size, no edge; the window clear.
+  assert.deepEqual(style(values({fontColor: 1, fontOpacity: 1, fontSize: 2, fontStyle: 4, fontEffect: 1, backgroundColor: 2,
+    backgroundOpacity: 2, regionColor: 2, regionOpacity: 4})), {style: {display: 'inline', unicodeBidi: 'isolate', lineHeight: 'normal',
+    backgroundColor: 'rgba(0,0,0,0.7490196078431373)', fontFamily: 'Tahoma', fontVariant: 'normal', fontSize: '100%',
+    textShadow: 'none', color: 'rgba(255,255,255,1)'}});
+  // Every value at Windows' default: the browser's own video::cue (its sans-serif, black at 80 %).
+  assert.deepEqual(style(values({})), {style: {display: 'inline', unicodeBidi: 'isolate', lineHeight: 'normal',
+    backgroundColor: 'rgba(0, 0, 0, 0.8)'}});
+  // Large yellow small capitals at 75 %, raised, on blue at 25 %.
+  assert.deepEqual(style(values({fontColor: 6, fontOpacity: 2, fontSize: 4, fontStyle: 7, fontEffect: 2, backgroundColor: 5,
+    backgroundOpacity: 3})), {style: {display: 'inline', unicodeBidi: 'isolate', lineHeight: 'normal',
+    backgroundColor: 'rgba(0,0,255,0.25098039215686274)',
+    fontFamily: 'Tahoma', fontVariant: 'small-caps', fontSize: '200%',
+    textShadow: '-1px 0px 0px silver, 0px -1px 0px silver, 1px 1px 0px black, 2px 2px 0px black, 3px 3px 0px black',
+    color: 'rgba(255,255,0,0.7490196078431373)'}});
+  // A window colour that is not see-through takes the background's place (the browser's rule); a clear one does not.
+  assert.equal(style(values({backgroundColor: 2, regionColor: 3, regionOpacity: 1})).style.backgroundColor, 'rgba(255,0,0,1)');
+  assert.equal(style(values({backgroundColor: 2, backgroundOpacity: 1, regionColor: 3, regionOpacity: 4})).style.backgroundColor,
+    'rgba(0,0,0,1)');
+  for (const [set, property, value] of [[{fontStyle: 1}, 'fontFamily', 'Courier New'], [{fontStyle: 2}, 'fontFamily', 'Times New Roman'],
+    [{fontStyle: 3}, 'fontFamily', 'Consolas'], [{fontStyle: 5}, 'fontFamily', 'Segoe Print'], [{fontStyle: 6}, 'fontFamily', 'Segoe Script'],
+    [{fontSize: 1}, 'fontSize', '50%'], [{fontSize: 3}, 'fontSize', '150%'],
+    [{fontEffect: 3}, 'textShadow', '1px 1px 0px silver, 0px 1px 0px silver, -1px -1px 0px black, -1px 0px 0px black'],
+    [{fontEffect: 4}, 'textShadow', '0px 0px 4px black, 0px 0px 4px black, 0px 0px 4px black, 0px 0px 4px black'],
+    [{fontEffect: 5}, 'textShadow', '0px 0px 2px rgba(0, 0, 0, 0.5), 2px 2px 2px black'],
+    [{fontColor: 3, fontOpacity: 4}, 'color', 'rgba(255,0,0,0)'], [{fontColor: 4}, 'color', 'rgba(0,255,0,1)'],
+    [{fontColor: 7}, 'color', 'rgba(255,0,255,1)'], [{fontColor: 8}, 'color', 'rgba(0,255,255,1)']])
+    assert.equal(style(values(set)).style[property], value, JSON.stringify(set));
+  // A source not known: no style, and the reason.
+  assert.deepEqual(style(null), {reason: 'captions'});
+  assert.deepEqual(style(values({}), 'styled'), {reason: 'captions-style'});
+  assert.deepEqual(style(values({}), 'unknown'), {reason: 'captions-unread'});
+});
+
+// Windows' default caption theme as Windows saves it (caption_style.py's values).
+const WINDOWS_THEME = {fontColor: 1, fontOpacity: 1, fontSize: 2, fontStyle: 4, fontEffect: 1, backgroundColor: 2,
+  backgroundOpacity: 2, regionColor: 2, regionOpacity: 4};
 // The content script on a page with one video, over fake WebGPU, VideoFrame and frame callbacks.
 // `oom`: stages whose chain the fake device has no memory for; `slowTime`: ticks each timing takes;
 // `runtime`: an extension runtime (the content script then loads stage scripts through it).
@@ -6957,7 +7218,7 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   mediaKeys = null, cost = {deband: 3, levels: 0.5, restore: 6, double: 9, sharpen: 2, denoise: 4}, square = true, gates = {},
   size = [1920, 1080], rect = [640, 360], double = false, oom = [], slowTime = 0, slowCreate = 0, runtime = null,
   stages = ['deband', 'restore'], canvasFormats = null, screen = null, textureMost = 8192, slowAbove = null,
-  bindingMost = undefined} = {}) {
+  bindingMost = undefined, windows = WINDOWS_THEME, fetch = null} = {}) {
   const dom = new JSDOM('<html><body><div id="box" style="position:relative"><video></video></div></body></html>',
     {url: `${origin}/watch`, runScripts: 'outside-only'});
   const w = dom.window, video = w.document.querySelector('video');
@@ -6966,7 +7227,7 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   const counts = {submits: 0, created: [], timed: [], destroyed: 0, inflight: 0, maxInflight: 0, creating: 0,
     maxCreating: 0, configured: [], formats: [], timeOptions: [], views: [], targets: [], sources: [], pictures: [],
     frames: [], shotScopes: []};
-  let frameCallback = null, ready = 4, tracks = [], rate = 1;
+  let frameCallback = null, ready = 4, tracks = [], rate = 1, time = 0, paused = true;
   // `drawError`: the chain's draw makes a validation error; `shotError`: the error a shot's canvas makes
   // ('out-of-memory', 'validation'); `onEncode`: called as a picture is made a PNG.
   const state = {frameError, transfer, space, rect, drawError: false, shotError: null, onEncode: null};
@@ -6974,8 +7235,17 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   Object.defineProperty(video, 'videoWidth', {get: () => size[0]});
   Object.defineProperty(video, 'videoHeight', {get: () => size[1]});
   Object.defineProperty(video, 'mediaKeys', {get: () => mediaKeys, configurable: true});
-  Object.defineProperty(video, 'textTracks', {get: () => tracks});
+  // The video's text tracks (`setTracks`); every video of the page has a list that takes listeners.
+  const noTracks = Object.assign([], {addEventListener() {}, removeEventListener() {}}), trackListeners = [];
+  const trackList = list => Object.assign(list, {addEventListener: (type, fn) => trackListeners.push([type, fn]),
+    removeEventListener: (type, fn) => trackListeners.splice(trackListeners.findIndex(l => l[0] === type && l[1] === fn) >>> 0, 1)});
+  Object.defineProperty(w.HTMLMediaElement.prototype, 'textTracks', {get() { return this === video ? trackList(tracks) : noTracks; }});
   Object.defineProperty(video, 'playbackRate', {get: () => rate, set: r => { rate = r; }});
+  Object.defineProperty(video, 'currentTime', {get: () => time, set: t => { time = t; }});
+  Object.defineProperty(video, 'paused', {get: () => paused, configurable: true});
+  // The subtitles' layer keeps its shadow root closed: the test reads it here.
+  const shadows = new Map(), attach = w.Element.prototype.attachShadow;
+  w.Element.prototype.attachShadow = function (init) { const root = attach.call(this, init); shadows.set(this, root); return root; };
   // `rect`: [width, height, left, top], CSS pixels (left and top 0 when left out).
   video.getBoundingClientRect = () => {
     const [width, height, left = 0, top = 0] = state.rect;
@@ -6991,6 +7261,20 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   }, unconfigure() {}, getCurrentTexture: () => ({createView: () => ({})})});
   Object.defineProperty(w.navigator, 'gpu', {value: {getPreferredCanvasFormat: () => 'bgra8unorm'}, configurable: true});
   w.requestAnimationFrame = fn => setImmediate(fn);
+  // `fetch`: the page's (pageFetch); none answers without it.
+  w.fetch = fetch || (async () => { throw new w.TypeError('Failed to fetch'); });
+  // The worker's read of another site's sheet from an opaque origin (processing-read, processing/read.js) stood in for by
+  // the page's fetch too, with {via: 'worker'}.
+  const readElsewhere = async url => {
+    try {
+      const answer = await w.fetch(url, {via: 'worker'}), bytes = new Uint8Array(await answer.arrayBuffer());
+      return {ok: answer.ok, status: answer.status, type: answer.headers.get('content-type'),
+        data: Buffer.from(bytes).toString('base64')};
+    } catch { return null; }
+  };
+  // Chrome makes a style element's sheet in a document of its own (tests/test_browser_processing_gpu.py, the sheets read
+  // again), JSDOM only in a window's: one stands in.
+  w.document.implementation.createHTMLDocument = () => new JSDOM('').window.document;
   w.IntersectionObserver = class { observe() {} disconnect() {} };
   const observers = [];
   w.ResizeObserver = class { constructor(fn) { this.fn = fn; observers.push(this); } observe() {} disconnect() { this.off = true; } };
@@ -7038,7 +7322,10 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
     for (const k of Array.isArray(keys) ? keys : [keys]) if (k in local) out[k] = JSON.parse(JSON.stringify(local[k]));
     return out;
   }, set: async obj => Object.assign(local, JSON.parse(JSON.stringify(obj)))}, onChanged: {addListener: fn => changed.push(fn)}}};
-  if (runtime) w.chrome.runtime = runtime;
+  // `windows`: the values of Windows' caption style the browser connection answers with (null: no answer).
+  w.chrome.runtime = runtime || {sendMessage: async message =>
+    message.type === 'processing-captions' && windows ? {ok: true, values: windows}
+      : message.type === 'processing-read' ? readElsewhere(message.url) : {ok: false}};
   // Error scopes as WebGPU keeps them: a stack; an error goes to the innermost scope of its kind,
   // else to the device's uncapturederror listeners.
   const scopes = [], uncaptured = [];
@@ -7135,6 +7422,15 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
     setMediaKeys: k => { mediaKeys = k; },
     setSize: s => { size = s; },
     setTracks: t => { tracks = t; },
+    setTime: t => { time = t; },
+    setPaused: value => { paused = value; },
+    // The page turns a track on or off: the list's change event.
+    // The page changes its tracks: the list's `type` event (change, addtrack, removetrack).
+    trackChange: async (type = 'change') => {
+      for (const [heard, fn] of [...trackListeners]) if (heard === type) fn(new w.Event(type));
+      await flush();
+    },
+    captions: () => shadows.get(w.document.querySelector('div.luxacris-captions')),
     event: async name => { video.dispatchEvent(new w.Event(name)); await flush(); },
     // One presented frame at media time `t`.
     frame: async t => {
@@ -7308,6 +7604,81 @@ test("under Compare original a shot is the page's own picture, and a pair still 
     assert.equal(p.canvas().style.visibility, 'hidden');
     p.w.LuxAcrisProcessing.toggleCompare();
     assert.equal(p.report().video.shown, 'processed');
+  } finally { p.dom.window.close(); }
+});
+
+test("with the browser's subtitles drawn over the processed picture, a shot and a pair hold the picture without them; while they keep processing off, the shots and Playback info say so",
+  async () => {
+  const p = processingPage({site: {on: true, deband: 'quality'}});
+  try {
+    await flush();
+    const track = textTrack([pageCue(p.w, 'a subtitle')]);
+    p.setTracks([track]);
+    await p.trackChange();
+    await p.frame(0.04);
+    const host = p.canvas().nextSibling, L = p.w.LuxAcrisLogic;
+    assert.deepEqual([host.className, host.style.visibility, captionBoxes(p).map(b => b.textContent)],
+      ['luxacris-captions', 'visible', ['a subtitle']]);
+    const lines = () => { const r = plain(p.report()); return [...L.infoLines(r, r.video)].map(l => l.split(':')[0]); };
+    assert.deepEqual(lines().filter(l => l === 'Output' || l === 'Renderer'), ['Output', 'Renderer']);
+    // The shots: the chain's picture alone (the layer is no part of the canvas) and the video's frame.
+    const pictures = p.counts.pictures.length;
+    const pair = await p.shot(true);
+    const [gpu, processed] = p.counts.pictures.slice(pictures);
+    assert.deepEqual(processed.calls, [['drawImage', {bitmap: gpu}, 0, 0]], 'nothing drawn into it but the chain\'s picture');
+    assert.deepEqual([record(pair.processed)[3], record(pair.original)[3]], [['canvas'], ['frame']]);
+    assert.deepEqual([host.style.visibility, captionBoxes(p).length, p.report().video.shown], ['visible', 1, 'processed']);
+    // A cue the layer cannot place: processing off while it shows, the shots refused with its reason, no Output or
+    // Renderer in Playback info, the layer gone with the picture.
+    track.cues = [...track.cues, pageCue(p.w, 'in a region', {region: {id: 'r'}})];
+    await track.cuechange();
+    await p.frame(0.08);
+    assert.deepEqual([p.report().video.status, p.report().video.shown], ["Off · the subtitles' placement cannot be matched", null]);
+    assert.deepEqual({...await p.shot(false)}, {error: "Screenshot failed · the subtitles' placement cannot be matched"});
+    assert.deepEqual({...await p.shot(true)},
+      {error: "Screenshot pair failed (both) · the subtitles' placement cannot be matched"});
+    assert.deepEqual(lines().filter(l => l === 'Output' || l === 'Renderer'), []);
+    assert.equal(host.style.visibility, 'hidden');
+  } finally { p.dom.window.close(); }
+});
+
+test("the browser's subtitles with Fit to this GPU, a resize, Compare original and a picture not drawn: the layer stays over the chain the steps leave, takes the new size, and goes with the processed picture",
+  async () => {
+  const p = processingPage({site: {on: true, restore: 'detail', deband: 'quality'},
+    cost: {restore: 30, 'restore-luma': 20, deband: 3}});
+  p.w.LuxAcrisRestore.create = async () => ({encode() {}, destroy() {}});
+  try {
+    await flush();
+    const track = textTrack([pageCue(p.w, 'a subtitle')]);
+    p.setTracks([track]);
+    await p.trackChange();
+    for (let i = 0; i < 5; i++) await p.frame(i / 30);
+    // Auto stepped Restore down to its luma net, timed while the subtitles showed.
+    assert.deepEqual([[...p.report().video.running], p.report().video.status], [['restore-luma', 'deband'], null]);
+    const host = p.canvas().nextSibling, frame = () => p.captions().firstChild;
+    assert.deepEqual([host.style.visibility, captionBoxes(p).map(b => b.textContent), frame().style.fontSize],
+      ['visible', ['a subtitle'], '18px']);
+    // A new size: laid out again at it, over the canvas at its new place.
+    p.state.rect = [960, 540];
+    await p.event('resize');
+    for (let i = 0; i < 3; i++) await p.frame(0.2 + i / 30);
+    await flush();
+    await p.frame(0.4);
+    assert.deepEqual([host.style.width, frame().style.fontSize, host.style.visibility], ['960px', '27px', 'visible']);
+    // Compare original: the page's own picture with the browser's own subtitles; the layer hidden, its cue followed.
+    p.w.LuxAcrisProcessing.toggleCompare();
+    await p.frame(0.5);
+    assert.deepEqual([p.report().video.shown, host.style.visibility, captionBoxes(p).length], ['original', 'hidden', 1]);
+    p.w.LuxAcrisProcessing.toggleCompare();
+    await p.frame(0.6);
+    assert.deepEqual([p.report().video.shown, host.style.visibility], ['processed', 'visible']);
+    // No picture drawn (the video at no opacity): the layer goes with the canvas, and comes back with it.
+    p.video.style.opacity = '0';
+    await p.frame(0.7);
+    assert.deepEqual([p.canvas().style.visibility, host.style.visibility], ['hidden', 'hidden']);
+    p.video.style.opacity = '';
+    await p.frame(0.8);
+    assert.deepEqual([p.canvas().style.visibility, host.style.visibility], ['visible', 'visible']);
   } finally { p.dom.window.close(); }
 });
 
@@ -8031,7 +8402,7 @@ test('a stage script is asked for only when the site uses it, into the frame tha
   const asked = [];
   let page;
   const runtime = {id: 'ext', sendMessage: async message => {
-    asked.push(message);
+    if (message.type === 'processing-stage') asked.push(message);
     if (message.stage === 'double') page.w.LuxAcrisDouble = {activate: 1.6, create: async () => ({doubles: true, encode() {}, destroy() {}}),
       available: () => null};
     return {ok: true};
@@ -8064,7 +8435,7 @@ test("Sharpen draws the visible canvas within its measured screen size", async (
   const asked = [];
   let q;
   const runtime = {id: 'ext', sendMessage: async message => {
-    asked.push(message.stage);
+    if (message.type === 'processing-stage') asked.push(message.stage);
     if (message.stage === 'sharpen') q.w.LuxAcrisSharpen = {create: async () => ({shown: true, encode() {}, destroy() {}}),
       available: () => null};
     return {ok: true};
@@ -8139,10 +8510,9 @@ test('non-square pixels and a video shown alone in full screen are not drawn ove
   } finally { q.dom.window.close(); }
 });
 
-test('nothing is drawn over the browser\'s own controls, its subtitles, a turned video or picture-in-picture', async () => {
+test('nothing is drawn over the browser\'s own controls, a turned video or picture-in-picture', async () => {
   for (const [name, setup, text] of [
     ['controls', p => { p.video.controls = true; }, "Off · the browser's own video controls would be covered"],
-    ['subtitles', p => p.setTracks([{mode: 'hidden'}, {mode: 'showing'}]), "Off · the browser's subtitles would be covered"],
     ['mirrored', p => { p.video.style.transform = 'scaleX(-1)'; }, 'Off · the site turns, skews or mirrors the video'],
     ['picture-in-picture', p => Object.defineProperty(p.w.document, 'pictureInPictureElement',
       {get: () => p.video, configurable: true}), 'Off · the video plays in picture-in-picture'],
@@ -8159,6 +8529,836 @@ test('nothing is drawn over the browser\'s own controls, its subtitles, a turned
       assert.equal(p.report().video.status, text);
     } finally { p.dom.window.close(); }
   }
+});
+
+// A WebVTT cue on the page, as Chrome gives it: VTTCue's settings and its markup from `parts` (a text, [tag, text,
+// class] an element, ['@', time] a timestamp).
+function pageCue(w, parts, settings = {}, gives = undefined) {
+  return vttCue({...settings, getCueAsHTML() {
+    const f = w.document.createDocumentFragment();
+    for (const part of [].concat(parts)) {
+      if (typeof part === 'string') f.append(part);
+      else if (part[0] === '@') f.append(w.document.createProcessingInstruction('timestamp', part[1]));
+      else {
+        const e = w.document.createElement(part[0]);
+        e.textContent = part[1];
+        if (part[2]) e.className = part[2];
+        f.append(e);
+      }
+    }
+    return f;
+  }}, gives);
+}
+// A text track: its cues, the active ones, its kind and mode; `cuechange()`: the browser's active cues changed.
+function textTrack(cues, active = cues, kind = 'subtitles', mode = 'showing') {
+  const heard = new Set();
+  return {kind, mode, cues, activeCues: active, addEventListener: (type, fn) => { if (type === 'cuechange') heard.add(fn); },
+    removeEventListener: (type, fn) => heard.delete(fn), cuechange: async () => { for (const fn of heard) fn(); await flush(); }};
+}
+const captionBoxes = p => Array.from(p.captions()?.firstChild.children || []);
+
+test('the browser\'s subtitles show over the processed picture, which stays on, as its cues come and go', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    const first = pageCue(p.w, ['Bottom ', ['b', 'line']]), top = pageCue(p.w, 'Top', {line: 0, align: 'start', position: 10, size: 40});
+    const track = textTrack([first, top], [first]);
+    p.setTracks([textTrack([], [], 'metadata'), track]);
+    await p.trackChange();
+    assert.equal(p.canvas().nextSibling?.className, 'luxacris-captions', 'over the canvas from the cue change on');
+    await p.frame(0.04);
+    const host = p.canvas().nextSibling;
+    assert.equal(host.className, 'luxacris-captions');
+    assert.equal(host.style.pointerEvents, 'none');
+    // The page sees the host, not the cues or their style: its root closed, hidden from assistive technology.
+    assert.equal(host.shadowRoot, null);
+    assert.equal(host.getAttribute('aria-hidden'), 'true');
+    assert.equal(p.canvas().style.visibility, 'visible');
+    assert.equal(host.style.visibility, 'visible');
+    assert.equal(p.report().video.status, null);
+    assert.equal(p.report().video.stages.deband, 'On');
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['Bottom line']);
+    const [box] = captionBoxes(p), text = box.firstChild;
+    assert.equal(text.querySelector('b').textContent, 'line');
+    // The browser's: 5 % of the box's smaller side; Windows' caption style as the browser connection read it (the
+    // default theme here); the cue's own box.
+    assert.equal(p.captions().firstChild.style.fontSize, '18px');
+    assert.equal(text.style.fontFamily, 'Tahoma');
+    assert.equal(text.style.backgroundColor, 'rgba(0, 0, 0, 0.749)');
+    assert.equal(text.style.color, 'rgb(255, 255, 255)');
+    assert.deepEqual([box.style.left, box.style.width, box.style.textAlign, box.style.whiteSpace, box.style.direction],
+      ['0%', '100%', 'center', 'pre-wrap', 'ltr']);
+    // A box taller than wide: 5 % of its width.
+    p.state.rect = [300, 600];
+    await p.frame(0.06);
+    assert.equal(p.captions().firstChild.style.fontSize, '15px');
+    p.state.rect = [640, 360];
+    // A cue that comes is added, and one that ends goes, at the track's cue change with no frame to come.
+    track.activeCues = [first, top];
+    await track.cuechange();
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['Bottom line', 'Top']);
+    track.activeCues = [top];
+    await track.cuechange();
+    assert.deepEqual(captionBoxes(p).map(b => [b.textContent, b.style.left, b.style.width, b.style.textAlign]),
+      [['Top', '10%', '40%', 'start']]);
+    assert.equal(host.style.visibility, 'visible');
+    // Compare original shows the browser's own: the layer goes with the canvas, and comes back with it.
+    p.w.LuxAcrisProcessing.toggleCompare();
+    assert.equal(host.style.visibility, 'hidden');
+    p.w.LuxAcrisProcessing.toggleCompare();
+    await p.frame(0.16);
+    assert.equal(host.style.visibility, 'visible');
+    // A picture the canvas must leave takes the layer with it; the layer still follows the cues meanwhile.
+    Object.defineProperty(p.w.document, 'pictureInPictureElement', {get: () => p.video, configurable: true});
+    await p.frame(0.2);
+    assert.equal(host.style.visibility, 'hidden');
+    track.activeCues = [first, top];
+    await track.cuechange();
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['Top', 'Bottom line']);
+    assert.equal(host.style.visibility, 'hidden');
+    Object.defineProperty(p.w.document, 'pictureInPictureElement', {get: () => null, configurable: true});
+    await p.frame(0.24);
+    assert.equal(host.style.visibility, 'visible');
+    // Turned off on the site, they go at once, also with no frame to come, and the picture stays processed; turned on,
+    // they come back.
+    track.mode = 'hidden';
+    await p.trackChange();
+    assert.deepEqual(captionBoxes(p), []);
+    assert.equal(p.canvas().style.visibility, 'visible');
+    track.mode = 'showing';
+    await p.trackChange();
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['Bottom line', 'Top'], 'laid out afresh, in the browser order');
+    // With no cue the layer is hidden and no longer placed.
+    track.activeCues = [];
+    await track.cuechange();
+    assert.equal(host.style.visibility, 'hidden');
+    let placed = 0;
+    host.getBoundingClientRect = () => { placed++; return {left: 0, top: 0, width: 0, height: 0}; };
+    for (const t of [0.28, 0.32]) await p.frame(t);
+    assert.equal(placed, 0);
+    // Processing turned off takes the layer away.
+    await p.change({on: false});
+    assert.equal(host.isConnected, false);
+  } finally { p.dom.window.close(); }
+});
+
+// A runtime whose caption style answers the test gives (`answers`, in the order asked).
+function captionAsks() {
+  const answers = [];
+  return {answers, runtime: {sendMessage: message => new Promise(resolve => {
+    if (message.type === 'processing-captions') answers.push(resolve); else resolve({ok: false});
+  })}};
+}
+
+test('Windows\' caption style is asked when processing starts, so the first subtitles do not wait for it', async () => {
+  const {answers, runtime} = captionAsks();
+  const p = processingPage({runtime});
+  try {
+    await flush();
+    assert.equal(answers.length, 1, 'asked ahead, with no subtitles yet');
+    answers[0]({ok: true, values: WINDOWS_THEME});
+    await flush();
+    p.setTracks([textTrack([pageCue(p.w, 'text')])]);
+    await p.trackChange();
+    assert.equal(p.report().video.status, null, 'the first subtitles find the reading there');
+    assert.equal(p.canvas().style.visibility, 'visible');
+    assert.equal(answers.length, 1, 'turning subtitles on asks nothing');
+  } finally { p.dom.window.close(); }
+});
+
+test('a missed caption style is asked again on the scan while subtitles show; an earlier ask\'s late answer counts no longer',
+  async () => {
+  const {answers, runtime} = captionAsks();
+  const p = processingPage({runtime});
+  try {
+    await flush();
+    p.setTracks([textTrack([pageCue(p.w, 'text')])]);
+    await p.trackChange();
+    answers[0]({ok: false});
+    await flush();
+    await p.frame(0.04);
+    assert.equal(p.report().video.status, "Off · the browser's subtitles would be covered");
+    await new Promise(resolve => setTimeout(resolve, 2100));    // two scans
+    assert.equal(answers.length, 3, 'asked again on each scan while subtitles show');
+    answers[2]({ok: true, values: WINDOWS_THEME});
+    await flush();
+    answers[1]({ok: false});
+    await flush();
+    await p.frame(0.08);
+    assert.equal(p.report().video.status, null, 'on again with no subtitles turned off and on; the late answer counts no longer');
+  } finally { p.dom.window.close(); }
+});
+
+test('a cue the page edits while it shows is laid out again after those shown, as the browser does; one unchanged keeps its box',
+  async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    const cues = ['first', 'second', 'third'].map(text => pageCue(p.w, text, {text}));
+    p.setTracks([textTrack(cues)]);
+    await p.trackChange();
+    await p.frame(0.04);
+    const kept = captionBoxes(p)[1];
+    // Its words: made again with them and laid out after the others (the browser shows the edit at once, with no
+    // event; the layer at its next frame).
+    cues[0].getCueAsHTML = () => { const f = p.w.document.createDocumentFragment(); f.append('corrected'); return f; };
+    cues[0].text = 'corrected';
+    await p.frame(0.08);
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['second', 'third', 'corrected']);
+    assert.equal(captionBoxes(p)[0], kept, 'the unchanged cue keeps its box');
+    // Each setting that places it, or makes the browser lay it out again: the cue goes after the others.
+    let t = 0.08;
+    for (const [setting, value] of [['line', 0], ['snapToLines', false], ['position', 30], ['size', 50], ['align', 'start'],
+      ['vertical', 'rl'], ['startTime', 0.01], ['endTime', 9], ['id', 'x'], ['pauseOnExit', true]]) {
+      const cue = cues.find(c => c.text === captionBoxes(p)[0].textContent);
+      cue[setting] = value;
+      await p.frame(t += 0.04);
+      assert.equal(captionBoxes(p).at(-1).textContent, cue.text, setting);
+    }
+  } finally { p.dom.window.close(); }
+});
+
+test('the layer follows the track list: a cue whose tracks ahead change keeps its box; a removed track\'s cues go at once',
+  async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    const one = textTrack([pageCue(p.w, 'one', {text: 'one'})]), two = textTrack([pageCue(p.w, 'two', {text: 'two'})]);
+    p.setTracks([one, two]);
+    await p.trackChange();
+    await p.frame(0.04);
+    const kept = captionBoxes(p).find(b => b.textContent === 'two');
+    // The first track hidden: the browser keeps the second's cue where it was, its line taken from the tracks ahead.
+    one.mode = 'hidden';
+    await p.trackChange();
+    assert.equal(captionBoxes(p).length, 1);
+    assert.equal(captionBoxes(p)[0], kept, 'the same box, where it was');
+    // A track taken out of the list (removetrack): its cues go with no frame to come.
+    p.setTracks([one]);
+    await p.trackChange('removetrack');
+    assert.deepEqual(captionBoxes(p), []);
+  } finally { p.dom.window.close(); }
+});
+
+test('the page\'s rules are read once for each sheet as it is: cue changes and frames read none again; a rule written into a sheet counts at the next frame',
+  async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    let reads = 0;
+    const counted = selector => ({get selectorText() { reads++; return selector; }});
+    const nested = [counted('.other ::cue')], rules = [counted('video'), {selectorText: '#box', cssRules: nested}];
+    Object.defineProperty(p.w.document, 'adoptedStyleSheets', {value: [{media: {mediaText: ''}, cssRules: rules}], configurable: true});
+    const track = textTrack([pageCue(p.w, 'a')]);
+    p.setTracks([track]);
+    await p.trackChange();
+    await p.frame(0.04);
+    const once = reads;
+    assert.ok(once > 0);
+    for (let i = 0; i < 3; i++) {
+      await track.cuechange();
+      await p.frame(0.08 + i * 0.04);
+    }
+    assert.equal(reads, once, 'nothing read again while the sheet is as it was');
+    assert.equal(p.report().video.status, null);
+    // The page's insertRule, into a nested rule and into the sheet: each counts at the next frame.
+    nested.push({selectorText: 'video::cue'});
+    await p.frame(0.24);
+    assert.equal(p.report().video.status, "Off · the site's subtitle style cannot be matched", 'nested, at the next frame');
+    nested.pop();
+    await p.frame(0.28);
+    assert.equal(p.report().video.status, null);
+    rules.push({selectorText: '#box video::cue'});
+    await p.frame(0.32);
+    assert.equal(p.report().video.status, "Off · the site's subtitle style cannot be matched", 'at the next frame');
+  } finally { p.dom.window.close(); }
+});
+
+test('cues that come together are laid out in the browser\'s order: the earlier start first, across tracks too', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    // Measured in Chrome 159 and Edge 158: one track's cues as the track orders them (the latest end first), and the
+    // page's own track's cue that starts earlier before the file's that starts later.
+    const long = pageCue(p.w, 'long', {startTime: 0, endTime: 9}), short = pageCue(p.w, 'short', {startTime: 0, endTime: 5});
+    const later = pageCue(p.w, 'later', {startTime: 6}), earlier = pageCue(p.w, 'earlier', {startTime: 5.5});
+    const first = textTrack([long, short, later], [long, short]), page = textTrack([earlier], []);
+    p.setTracks([first, page]);
+    await p.trackChange();
+    await p.frame(1);
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['long', 'short']);
+    first.activeCues = [long, later];
+    page.activeCues = [earlier];
+    await p.frame(6.5);
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['long', 'earlier', 'later']);
+  } finally { p.dom.window.close(); }
+});
+
+test('a cue\'s text gives its box the direction the browser reads, ruby text left out', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    // A ruby text before the first strong character of the base text does not count.
+    const d = p.w.document;
+    const ruby = vttCue({align: 'start', startTime: 0, getCueAsHTML() {
+      const base = d.createElement('ruby'), rt = d.createElement('rt'), f = d.createDocumentFragment();
+      rt.textContent = 'שלום';
+      base.append('12', rt);
+      f.append(base, ' hello');
+      return f;
+    }});
+    const hebrew = pageCue(p.w, 'שלום world', {startTime: 1});
+    p.setTracks([textTrack([ruby, hebrew])]);
+    await p.trackChange();
+    await p.frame(0.04);
+    assert.equal(p.canvas().style.visibility, 'visible');
+    assert.deepEqual(captionBoxes(p).map(b => [b.textContent, b.style.direction, b.style.width]),
+      [['12שלום hello', 'ltr', '100%'], ['שלום world', 'rtl', '100%']]);
+  } finally { p.dom.window.close(); }
+});
+
+test('cues of kinds the browser does not draw leave the picture on, with nothing drawn', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    const cue = () => pageCue(p.w, 'not shown');
+    p.setTracks(['metadata', 'chapters', 'descriptions'].map(kind => textTrack([cue()], undefined, kind)));
+    await p.trackChange();
+    await p.frame(0.04);
+    assert.equal(p.canvas().style.visibility, 'visible');
+    assert.equal(p.report().video.status, null);
+    assert.deepEqual(captionBoxes(p), []);
+  } finally { p.dom.window.close(); }
+});
+
+test('a cue\'s parts after a timestamp still to come are grey until their time, also between frames', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    const cue = pageCue(p.w, [['span', 'past', 'a'], ' ', ['@', '00:00:00.500'], ['span', 'now', 'b'], ' ',
+      ['@', '00:00:05.000'], ['span', 'later', 'c'], ' tail'], {startTime: 0});
+    p.setTracks([textTrack([cue])]);
+    await p.trackChange();
+    p.setTime(1);
+    await p.frame(1);
+    const colours = () => ['a', 'b', 'c'].map(c => captionBoxes(p)[0].querySelector('.' + c).style.color);
+    assert.deepEqual(colours(), ['', '', 'gray']);
+    p.setTime(0.2);
+    await p.frame(0.2);
+    assert.deepEqual(colours(), ['', 'gray', 'gray']);
+    p.setTime(6);
+    await p.frame(6);
+    assert.deepEqual(colours(), ['', '', '']);
+    // Playing with no frame to come (a slide show): a timer to the next timestamp turns the part white at its time.
+    p.setTime(4.95);
+    p.setPaused(false);
+    await p.frame(4.95);
+    assert.deepEqual(colours(), ['', '', 'gray']);
+    p.setTime(5.1);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await flush();
+    assert.deepEqual(colours(), ['', '', '']);
+  } finally { p.dom.window.close(); }
+});
+
+test('the browser\'s subtitles keep the picture off, with the reason, where the layer cannot draw them as the browser does',
+  async () => {
+  const plain = w => pageCue(w, 'text');
+  const sheet = rules => ({cssRules: rules, media: {mediaText: ''}});
+  const adopt = (p, sheets) => Object.defineProperty(p.w.document, 'adoptedStyleSheets', {value: sheets, configurable: true});
+  for (const [name, options, cues, setup, text] of [
+    ['no reading of Windows\' caption style (no browser connection, not Windows)', {windows: null}, plain, null,
+      "Off · the browser's subtitles would be covered"],
+    ['a region', {}, w => pageCue(w, 'text', {region: {id: 'r'}}), null, "Off · the subtitles' placement cannot be matched"],
+    ['a WebVTT file\'s track whose file cannot be read again', {}, plain,
+      (p, track) => p.video.append(trackElement(p.w, track, 'https://video.example/subs.vtt')),
+      "Off · the site's subtitle style cannot be read"],
+    ['the page styles the cues', {}, plain, 'video::cue { color: yellow }', "Off · the site's subtitle style cannot be matched"],
+    ['the page styles the browser\'s subtitle box', {}, plain, '#box > video::-webkit-media-text-track-container { transform: none }',
+      "Off · the site's subtitle style cannot be matched"],
+    ['in a media rule that applies', {}, plain, '@media screen { #box ::cue(b) { color: red } }',
+      "Off · the site's subtitle style cannot be matched"],
+    ['under @supports that holds', {}, plain, '@supports (display: grid) { video::cue { color: red } }',
+      "Off · the site's subtitle style cannot be matched"],
+    ['a nested rule', {}, plain, '#box { & video::cue { color: red } }', "Off · the site's subtitle style cannot be matched"],
+    ['an adopted sheet, through an import, nested in a media rule and a layer', {}, plain,
+      p => { adopt(p, [sheet([{styleSheet: sheet([{media: {mediaText: 'screen'}, cssRules: [
+        {cssRules: [{selectorText: '#box', cssRules: [{selectorText: '& > video::cue', cssRules: []}]}]}]}]), media: {mediaText: ''}}])]); },
+      "Off · the site's subtitle style cannot be matched"],
+    ['another site\'s sheet the extension cannot read, nor read again', {}, plain,
+      p => adopt(p, [{href: 'https://cdn.example/a.css', media: {mediaText: ''},
+        get cssRules() { throw new p.w.DOMException('x', 'SecurityError'); }}]),
+      "Off · the site's subtitle style cannot be read"],
+    ['the shadow root the video is in', {}, plain,
+      p => { p.video.getRootNode = () => ({styleSheets: [sheet([{selectorText: 'video::cue', cssRules: []}])]}); },
+      "Off · the site's subtitle style cannot be matched"],
+  ]) {
+    const p = processingPage(options);
+    try {
+      p.w.matchMedia = query => ({matches: query === 'screen'});
+      p.w.CSS.supports = condition => condition === '(display: grid)';
+      await flush();
+      assert.equal(p.canvas().style.visibility, 'visible', name);
+      const track = textTrack([pageCue(p.w, 'first'), cues(p.w)], []);
+      // A cue of the track the layer cannot place keeps the picture off while the track shows, shown or not.
+      p.setTracks([track]);
+      if (typeof setup === 'string') p.w.document.head.append(Object.assign(p.w.document.createElement('style'), {textContent: setup}));
+      else setup?.(p, track);
+      await p.trackChange();
+      await p.frame(0.04);
+      await flush();
+      await p.frame(0.06);
+      assert.equal(p.canvas().style.visibility, 'hidden', name);
+      assert.equal(p.report().video.status, text, name);
+      assert.deepEqual(captionBoxes(p), [], name);
+    } finally { p.dom.window.close(); }
+  }
+  // Rules for another video's cues, for another medium, under @supports that does not hold, disabled, of the document
+  // where the video is in a shadow root, or of another kind leave the picture on and the cues drawn.
+  const p = processingPage();
+  try {
+    p.w.matchMedia = query => ({matches: query === 'screen'});
+    p.w.CSS.supports = condition => condition === '(display: grid)';
+    await flush();
+    const cue = pageCue(p.w, 'text'), track = textTrack([cue]);
+    p.setTracks([track]);
+    for (const css of ['#other::cue { color: red }', '@media print { video::cue { color: red } }', 'video { color: red }',
+      '@supports (display: none-such) { video::cue { color: red } }', '.y { & video::cue { color: red } }'])
+      p.w.document.head.append(Object.assign(p.w.document.createElement('style'), {textContent: css}));
+    adopt(p, [{...sheet([{selectorText: 'video::cue', cssRules: []}]), disabled: true},
+      // Imports for another medium, or under @supports that does not hold.
+      sheet([{styleSheet: sheet([{selectorText: 'video::cue', cssRules: []}]), media: {mediaText: 'print'}},
+        {styleSheet: sheet([{selectorText: 'video::cue', cssRules: []}]), media: {mediaText: ''}, supportsText: '(display: none-such)'}])]);
+    await p.trackChange();
+    await p.frame(0.04);
+    assert.equal(p.canvas().style.visibility, 'visible');
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['text']);
+    const inShadow = processingPage();
+    try {
+      await flush();
+      inShadow.w.document.head.append(Object.assign(inShadow.w.document.createElement('style'), {textContent: 'video::cue { color: red }'}));
+      inShadow.video.getRootNode = () => ({styleSheets: []});
+      inShadow.setTracks([textTrack([pageCue(inShadow.w, 'text')])]);
+      await inShadow.trackChange();
+      await inShadow.frame(0.04);
+      assert.equal(inShadow.canvas().style.visibility, 'visible', 'the document\'s rules do not reach into a shadow root');
+    } finally { inShadow.dom.window.close(); }
+    // A rule the page writes into a sheet it has, or a cue it adds that the layer cannot place: off at the next frame.
+    p.w.document.styleSheets[0].insertRule('#box video::cue { color: red }');
+    await p.frame(0.08);
+    assert.equal(p.report().video.status, "Off · the site's subtitle style cannot be matched");
+    p.w.document.styleSheets[0].deleteRule(0);
+    await p.frame(0.12);
+    assert.equal(p.report().video.status, null);
+    track.cues = [cue, pageCue(p.w, 'in a region', {region: {id: 'r'}})];
+    await track.cuechange();
+    await p.frame(0.16);
+    assert.equal(p.report().video.status, "Off · the subtitles' placement cannot be matched");
+  } finally { p.dom.window.close(); }
+});
+
+// A page's fetch as the test answers it (`answers`: {url: [content type, text or bytes, ok, status]}, else no answer),
+// each call kept in `asked` as [url, options]; `held`: a promise each answer waits for.
+function pageFetch(answers, held = null) {
+  const asked = [];
+  const fetch = async (url, options) => {
+    asked.push([url, {...options}]);
+    await held;
+    const answer = answers[url];
+    if (!answer) throw new TypeError('Failed to fetch');
+    const bytes = typeof answer[1] === 'string' ? new TextEncoder().encode(answer[1]) : answer[1];
+    return {ok: answer[2] ?? true, status: answer[3] ?? (answer[2] === false ? 500 : 200),
+      headers: {get: name => name.toLowerCase() === 'content-type' ? answer[0] : null},
+      text: async () => new TextDecoder().decode(bytes), arrayBuffer: async () => bytes.slice().buffer};
+  };
+  return {asked, fetch, count: url => asked.filter(a => a[0] === url).length};
+}
+const READ_AGAIN = {credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'force-cache', redirect: 'error'};
+const READ_ELSEWHERE = {via: 'worker'};
+const READING = "Off · reading the site's subtitles", UNREAD = "Off · the site's subtitle style cannot be read";
+const STYLED = "Off · the site's subtitle style cannot be matched";
+// A <track> as the browser keeps it: its text track, address (`src`, or a function giving it) and load state (`state()`).
+const trackElement = (w, track, src, state = () => 2) => Object.defineProperties(w.document.createElement('track'),
+  {track: {value: track}, src: typeof src === 'function' ? {get: src} : {value: src}, readyState: {get: state}});
+
+test('another site\'s sheet the page cannot read is read again by the worker, from an opaque origin, once the layer would draw, once for the page; its rules count as the page\'s own, decoded as the browser decodes it',
+  async () => {
+  const CDN = 'https://cdn.example/';
+  const latin = text => Uint8Array.from(text, c => c.charCodeAt(0));
+  const net = pageFetch({[CDN + 'font.css']: ['text/css', '@font-face { font-family: X; src: url(x.woff2) }\n.title { color: red }'],
+    [CDN + 'cue.css']: ['text/css; charset=utf-8', '@import url(rule.css) screen;\n@import url(print.css) print;\n.a { color: red }'],
+    [CDN + 'rule.css']: ['text/css', 'video::cue { color: red }'], [CDN + 'print.css']: ['text/css', 'video::cue { color: blue }'],
+    [CDN + 'page.html']: ['text/html', '<html>sign in</html>'], [CDN + 'gone.css']: ['text/css', '', false],
+    [CDN + 'loop.css']: ['text/css', '@import url(round.css);\n.a { color: red }'],
+    [CDN + 'round.css']: ['text/css', '@import url(loop.css);\n.b { color: red }'],
+    [CDN + 'far.css']: ['text/css', '@import url(https://other.example/rule.css);\n.a { color: red }'],
+    'https://other.example/rule.css': ['text/css', 'video::cue { color: red }'],
+    // Each styles the cues of the box `.vidé` only where it is decoded as the browser decodes it.
+    [CDN + 'latin.css']: ['text/css; charset=windows-1252', latin('.vidé video::cue { color: red }')],
+    [CDN + 'marked.css']: ['text/css; charset=windows-1252', new Uint8Array([0xEF, 0xBB, 0xBF,
+      ...new TextEncoder().encode('.vidé video::cue { color: red }')])],
+    [CDN + 'declared.css']: ['text/css', latin('@charset "iso-8859-1";\n.vidé video::cue { color: red }')],
+    [CDN + 'labelled.css']: ['text/css; charset=ISO-8859-1', latin('.vidé video::cue { color: red }')],
+    [CDN + 'parent.css']: ['text/css; charset=windows-1252', '@import url(child.css);'],
+    [CDN + 'child.css']: ['text/css', latin('.vidé video::cue { color: red }')],
+    [CDN + 'plain.css']: ['text/css', '.vidé video::cue { color: red }'],
+    [CDN + 'page-latin.css']: ['text/css', latin('.vidé video::cue { color: red }')],
+    [CDN + 'dead.html']: ['text/html', '<html>Not Found</html>', false, 404], [CDN + 'gone410.css']: ['text/css', '', false, 410],
+    [CDN + 'forbidden.css']: ['text/css', '', false, 403],
+    [CDN + 'dead-import.css']: ['text/css', '@import url(nothing.css);\n.a { color: red }'],
+    [CDN + 'nothing.css']: ['text/html', 'Not Found', false, 404],
+    [CDN + 'half.css']: ['text/css', '@import url(nothing.css);\nvideo::cue { color: red }']});
+  const p = processingPage({fetch: net.fetch});
+  try {
+    p.w.matchMedia = query => ({matches: query === 'screen'});
+    await flush();
+    const closed = (href, ownerNode = null) => ({href, ownerNode, media: {mediaText: ''},
+      get cssRules() { throw new p.w.DOMException('x', 'SecurityError'); }});
+    const adopt = sheets => Object.defineProperty(p.w.document, 'adoptedStyleSheets', {value: sheets, configurable: true});
+    const settle = async () => {
+      for (let i = 0; i < 4; i++) {
+        await p.frame(0.5 + i * 0.02);
+        await flush();
+      }
+    };
+    const font = closed(CDN + 'font.css');
+    adopt([font]);
+    const track = textTrack([pageCue(p.w, 'text')]);
+    // Nothing read while no subtitles show.
+    await p.frame(0.02);
+    assert.deepEqual(net.asked, []);
+    p.setTracks([track]);
+    await p.trackChange();
+    await p.frame(0.04);
+    assert.deepEqual(net.asked, [[CDN + 'font.css', READ_ELSEWHERE]], 'asked of the worker');
+    await flush();
+    await p.frame(0.08);
+    assert.equal(p.report().video.status, null, 'a sheet that only loads a font');
+    for (let i = 0; i < 3; i++) {
+      await track.cuechange();
+      await p.frame(0.12 + i * 0.04);
+    }
+    // Once for the page's life: the page adding the sheet anew asks for nothing.
+    adopt([closed(CDN + 'font.css')]);
+    await p.frame(0.26);
+    assert.equal(net.asked.length, 1, 'once for the page');
+    // A rule for the subtitles through an import that applies, read again too; one for print never read; an import at
+    // another origin read as well (nothing of the page goes with it).
+    adopt([font, closed(CDN + 'cue.css')]);
+    await settle();
+    assert.equal(p.report().video.status, STYLED);
+    assert.deepEqual(net.asked.map(a => a[0]), [CDN + 'font.css', CDN + 'cue.css', CDN + 'rule.css']);
+    adopt([font, closed(CDN + 'far.css')]);
+    await settle();
+    assert.equal(p.report().video.status, STYLED, 'an import at another origin');
+    // Imports that come round to the sheet again, as the browser leaves them: nothing more.
+    adopt([font, closed(CDN + 'loop.css')]);
+    await settle();
+    assert.equal(p.report().video.status, null);
+    assert.deepEqual([net.count(CDN + 'loop.css'), net.count(CDN + 'round.css')], [1, 1]);
+    // Decoded as the browser decodes it: a BOM over its type's charset, its type's charset, its @charset, an import in
+    // its parent's encoding, the page's encoding where nothing says.
+    p.w.document.querySelector('#box').className = 'vidé';
+    for (const [name, url] of [['a BOM', CDN + 'marked.css'], ['windows-1252', CDN + 'latin.css'],
+      ['@charset', CDN + 'declared.css'], ['ISO-8859-1', CDN + 'labelled.css'], ['the parent\'s', CDN + 'parent.css'],
+      ['the page\'s', CDN + 'plain.css']]) {
+      adopt([font, closed(url)]);
+      await settle();
+      assert.equal(p.report().video.status, STYLED, name);
+      adopt([font]);
+      await settle();
+    }
+    Object.defineProperty(p.w.document, 'characterSet', {value: 'windows-1252', configurable: true});
+    adopt([font, closed(CDN + 'page-latin.css')]);
+    await settle();
+    assert.equal(p.report().video.status, STYLED, 'a page in windows-1252');
+    adopt([font]);
+    await settle();
+    // An address that has nothing (404, 410), a sheet's or an import's whose load the content script did not hear fail:
+    // nothing the browser applies, processing on, asked once.
+    for (const [name, url] of [['404', CDN + 'dead.html'], ['410', CDN + 'gone410.css'], ['an import at 404', CDN + 'dead-import.css']]) {
+      adopt([font, closed(url)]);
+      await settle();
+      assert.equal(p.report().video.status, null, name);
+      adopt([font, closed(url)]);
+      await settle();
+    }
+    assert.deepEqual([CDN + 'dead.html', CDN + 'gone410.css', CDN + 'nothing.css'].map(net.count), [1, 1, 1]);
+    // No answer, another type, a refusal (a server error, 403): off with the reason, asked once, also when the page adds the
+    // sheet anew.
+    for (const [name, url] of [['no answer', CDN + 'none.css'], ['another type', CDN + 'page.html'], ['refused', CDN + 'gone.css'],
+      ['forbidden', CDN + 'forbidden.css']]) {
+      adopt([font, closed(url)]);
+      await settle();
+      assert.equal(p.report().video.status, UNREAD, name);
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      adopt([font, closed(url)]);
+      await p.frame(0.7);
+      assert.equal(net.count(url), 1, name);
+    }
+    // A <link> whose `error` came (here an import of its sheet failed, the sheet itself loaded): its sheet read all the
+    // same, its own rules counted.
+    const link = p.w.document.head.appendChild(p.w.document.createElement('link'));
+    link.dispatchEvent(new p.w.Event('error'));
+    adopt([font, closed(CDN + 'half.css', link)]);
+    await settle();
+    assert.equal(p.report().video.status, STYLED, 'a sheet whose import failed');
+    assert.deepEqual([net.count(CDN + 'half.css'), net.count(CDN + 'nothing.css')], [1, 1], 'its import once for the page');
+  } finally { p.dom.window.close(); }
+});
+
+test('nothing is read where the layer would not draw; a reading still to come keeps the picture off only with a cue to show',
+  async () => {
+  const FILE = 'https://video.example/subs.vtt', SHEET = 'https://cdn.example/font.css';
+  const net = pageFetch({[FILE]: ['text/vtt', 'WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nplain\n'], [SHEET]: ['text/css', '.a {}']});
+  for (const [name, options, setup, status] of [
+    ['no reading of Windows\' caption style', {windows: null}, null, "Off · the browser's subtitles would be covered"],
+    ['a mirrored video', {}, p => { p.video.style.transform = 'scaleX(-1)'; }, 'Off · the site turns, skews or mirrors the video'],
+    ['a picture with no size', {}, p => { p.state.rect = [0, 360]; }, 'Off · the picture has no visible size'],
+    ['a video at no opacity', {}, p => { p.video.style.opacity = '0'; }, null],
+    ['a canvas the browser does not configure', {canvasFormats: []}, null, 'Off · this browser cannot show the processed picture'],
+    ['Compare original', {}, p => { p.w.LuxAcrisProcessing.setCompare(true); }, null]]) {
+    const p = processingPage({...options, fetch: net.fetch});
+    try {
+      await flush();
+      setup?.(p);
+      Object.defineProperty(p.w.document, 'adoptedStyleSheets', {value: [{href: SHEET, media: {mediaText: ''},
+        get cssRules() { throw new p.w.DOMException('x', 'SecurityError'); }}], configurable: true});
+      const track = textTrack([pageCue(p.w, 'plain', {startTime: 1, endTime: 5, text: 'plain'})]);
+      p.video.append(trackElement(p.w, track, FILE));
+      p.setTracks([track]);
+      await p.trackChange();
+      for (let i = 0; i < 3; i++) {
+        await p.frame(0.04 * (i + 1));
+        await flush();
+      }
+      assert.equal(p.report().video.status, status, name);
+      assert.deepEqual(net.asked, [], name);
+      // Back to the processed picture: read now.
+      if (name === 'Compare original') {
+        p.w.LuxAcrisProcessing.setCompare(false);
+        for (let i = 0; i < 3; i++) {
+          await p.frame(0.2 + 0.04 * i);
+          await flush();
+        }
+        assert.deepEqual(net.asked.map(a => a[0]).sort(), [SHEET, FILE].sort());
+        net.asked.length = 0;
+      }
+      // The sheet gone before the layer could draw: its address, wanted by an earlier draw, is never read.
+      if (name !== 'a mirrored video') continue;
+      Object.defineProperty(p.w.document, 'adoptedStyleSheets', {value: [], configurable: true});
+      p.video.style.transform = '';
+      for (let i = 0; i < 3; i++) {
+        await p.frame(0.2 + 0.04 * i);
+        await flush();
+      }
+      assert.equal(p.report().video.status, null);
+      assert.deepEqual(net.asked.map(a => a[0]), [FILE]);
+      net.asked.length = 0;
+    } finally { p.dom.window.close(); }
+  }
+  // With no cue to show, a reading still to come leaves the picture processed; a cue to show waits for it.
+  let answer = null;
+  const held = pageFetch({[FILE]: ['text/vtt', 'WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nplain\n']},
+    new Promise(resolve => { answer = resolve; }));
+  const p = processingPage({fetch: held.fetch});
+  try {
+    await flush();
+    const cue = pageCue(p.w, 'plain', {startTime: 1, endTime: 5, text: 'plain'}), track = textTrack([cue], []);
+    p.video.append(trackElement(p.w, track, FILE));
+    p.setTracks([track]);
+    await p.trackChange();
+    await p.frame(0.04);
+    assert.deepEqual(held.asked.map(a => a[0]), [FILE]);
+    assert.equal(p.report().video.status, null, 'no cue to show');
+    assert.equal(p.canvas().style.visibility, 'visible');
+    track.activeCues = [cue];
+    await track.cuechange();
+    await p.frame(1.04);
+    assert.equal(p.report().video.status, READING, 'a cue to show');
+    assert.deepEqual(captionBoxes(p), []);
+    answer();
+    await flush();
+    assert.equal(p.report().video.status, null);
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['plain']);
+  } finally { p.dom.window.close(); }
+});
+
+test('a subtitle file the browser shows is read again once the browser loaded it and the layer would draw: its cues where the browser places them, its STYLE blocks as the page\'s rules',
+  async () => {
+  const FILE = 'https://video.example/subs.vtt';
+  let answer = null;
+  const text = 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:05.000 line:70%,end position:30%,line-left\nfrom the file\n\n' +
+    '00:00:01.000 --> 00:00:05.000\nplain\n';
+  const net = pageFetch({[FILE]: ['text/vtt', text], 'https://video.example/styled.vtt':
+    ['text/plain', 'WEBVTT\n\nSTYLE\n::cue { color: lime }\n\n00:00:01.000 --> 00:00:05.000\nplain\n'],
+    'https://video.example/other.vtt': ['text/vtt', 'not a WebVTT file'],
+    'https://video.example/importing.vtt': ['text/vtt', 'WEBVTT\n\nSTYLE\n@import url(more.css);\n\n00:00:01.000 --> 00:00:05.000\nplain\n'],
+    'blob:https://video.example/0b1d': ['', 'WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nplain\n'],
+    'https://video.example/late.vtt': ['text/vtt', 'WEBVTT\n00:00:01.000 --> 00:00:05.000 line:70%,center\nplain\n'],
+    'https://video.example/old/subs.vtt': ['text/vtt', 'WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nplain\n'],
+    'https://video.example/missing.vtt': ['text/html', 'Not Found', false, 404],
+    'https://video.example/unheard.vtt': ['text/vtt', 'WEBVTT\n\n00:00:01.000 --> 00:00:05.000\nplain\n'],
+    'blob:https://video.example/5e1f': ['', 'WEBVTT\n\nSTYLE\n@import url(more.css);\n\n00:00:01.000 --> 00:00:05.000\nplain\n']},
+    new Promise(resolve => { answer = resolve; }));
+  const p = processingPage({fetch: net.fetch});
+  try {
+    await flush();
+    const boxes = [], cueBox = p.w.LuxAcrisLogic.cueBox;
+    p.w.LuxAcrisLogic.cueBox = (cue, direction, before, file) => {
+      boxes.push([cue.text, file && {...file}]);
+      return cueBox(cue, direction, before, file);
+    };
+    const fileCue = pageCue(p.w, 'from the file', {id: '1', startTime: 1, endTime: 5, text: 'from the file', line: 70,
+      snapToLines: false, position: 30});
+    const plain = pageCue(p.w, 'plain', {startTime: 1, endTime: 5, text: 'plain'});
+    const track = textTrack([fileCue, plain], [fileCue, plain], 'subtitles', 'hidden');
+    p.video.append(trackElement(p.w, track, FILE));
+    p.setTracks([track]);
+    await p.trackChange();
+    await p.frame(0.04);
+    assert.deepEqual(net.asked, [], 'nothing read while the track is hidden');
+    track.mode = 'showing';
+    await p.trackChange();
+    await p.frame(0.08);
+    assert.deepEqual(net.asked, [[FILE, READ_AGAIN]]);
+    assert.equal(p.report().video.status, READING, 'while it is read');
+    // The file's reading draws again as it comes, with no frame of the video's (a paused one has none).
+    answer();
+    await flush();
+    assert.equal(p.report().video.status, null);
+    await p.frame(0.12);
+    assert.deepEqual(boxes.filter(b => b[1] !== undefined || b[0] === 'plain'),
+      [['from the file', {lineAlign: 'end', positionAlign: 'line-left'}], ['plain', {lineAlign: 'start', positionAlign: 'auto'}]]);
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['from the file', 'plain']);
+    // The page edits a cue it read: the alignments its file gave it stay, as in the browser.
+    fileCue.text = 'edited';
+    fileCue.getCueAsHTML = () => { const f = p.w.document.createDocumentFragment(); f.append('edited'); return f; };
+    await p.frame(0.16);
+    assert.deepEqual(boxes.at(-1), ['edited', {lineAlign: 'end', positionAlign: 'line-left'}]);
+    assert.equal(net.asked.length, 1, 'once for the page');
+    // A cue its file does not have (the page added it): its alignments are not known.
+    track.cues = [fileCue, plain, pageCue(p.w, 'added', {startTime: 1, endTime: 5, text: 'added'})];
+    await track.cuechange();
+    await p.frame(0.2);
+    assert.equal(p.report().video.status, "Off · the subtitles' placement cannot be matched");
+    track.cues = [fileCue, plain];
+    await track.cuechange();
+    await p.frame(0.24);
+    assert.equal(p.report().video.status, null);
+    // A track loaded while hidden and then shown (a language switch): its cue, drawn at once from the layer's last
+    // style, is laid out again with its file's alignments when they come.
+    const late = pageCue(p.w, 'plain', {startTime: 1, endTime: 5, text: 'plain', line: 70, snapToLines: false});
+    const other = textTrack([late], [late], 'subtitles', 'hidden');
+    p.video.append(trackElement(p.w, other, 'https://video.example/late.vtt'));
+    p.setTracks([track, other]);
+    await p.trackChange();
+    await p.frame(0.26);
+    track.mode = 'hidden';
+    other.mode = 'showing';
+    await p.trackChange();
+    for (let i = 0; i < 3; i++) {
+      await p.frame(0.3 + i * 0.02);
+      await flush();
+    }
+    assert.equal(p.report().video.status, null);
+    assert.deepEqual(boxes.filter(b => b[0] === 'plain').at(-1), ['plain', {lineAlign: 'center', positionAlign: 'auto'}]);
+    // A file with a STYLE block, one whose STYLE imports (left out, as the browsers leave them), one that is no WebVTT
+    // file, one with no answer, one the browser loaded that answers the read 404, a blob: file; a track the browser could
+    // not load; an address naming no file.
+    for (const [src, status] of [['https://video.example/styled.vtt', "Off · the site's subtitle style cannot be matched"],
+      ['https://video.example/importing.vtt', null], ['https://video.example/other.vtt', UNREAD],
+      ['https://video.example/none.vtt', UNREAD], ['https://video.example/missing.vtt', UNREAD],
+      ['blob:https://video.example/0b1d', null], ['', UNREAD],
+      ['javascript:void 0', UNREAD]]) {
+      const own = textTrack([plain]);
+      p.video.replaceChildren(trackElement(p.w, own, src));
+      p.setTracks([own]);
+      await p.trackChange();
+      await p.frame(0.4);
+      await flush();
+      await p.frame(0.44);
+      await flush();
+      assert.equal(p.report().video.status, status, src);
+    }
+    assert.deepEqual([net.count('https://video.example/more.css'), net.count(''), net.count('javascript:void 0')], [0, 0, 0]);
+    // A track the browser could not load, with a cue the page gave it: a page's track, its file never read.
+    const failed = textTrack([plain]);
+    p.video.replaceChildren(trackElement(p.w, failed, 'https://video.example/failed.vtt', () => 3));
+    p.setTracks([failed]);
+    await p.trackChange();
+    await p.frame(0.5);
+    await flush();
+    assert.equal(p.report().video.status, null, 'a track the browser could not load');
+    assert.deepEqual(captionBoxes(p).map(b => b.textContent), ['plain']);
+    assert.equal(net.count('https://video.example/failed.vtt'), 0);
+    // A track the browser loaded at one address and whose address changed since (the page's <base>): read where it was
+    // loaded; one whose load the content script did not hear (before it started): read at its address.
+    let address = 'https://video.example/old/subs.vtt';
+    const moved = textTrack([plain]), movedElement = trackElement(p.w, moved, () => address);
+    p.video.replaceChildren(movedElement);
+    movedElement.dispatchEvent(new p.w.Event('load'));
+    address = 'https://video.example/new/subs.vtt';
+    p.setTracks([moved]);
+    await p.trackChange();
+    await p.frame(0.52);
+    await flush();
+    await p.frame(0.54);
+    assert.equal(p.report().video.status, null);
+    assert.deepEqual([net.count('https://video.example/old/subs.vtt'), net.count('https://video.example/new/subs.vtt')], [1, 0]);
+    const unheard = textTrack([plain]);
+    p.video.replaceChildren(trackElement(p.w, unheard, 'https://video.example/unheard.vtt'));
+    p.setTracks([unheard]);
+    await p.trackChange();
+    await p.frame(0.56);
+    await flush();
+    await p.frame(0.57);
+    assert.equal(p.report().video.status, null, 'a load not heard');
+    assert.equal(net.count('https://video.example/unheard.vtt'), 1);
+    // A blob: file whose STYLE block imports at an address relative to it: the import left out, as the browsers do.
+    const blob = textTrack([plain]);
+    p.video.replaceChildren(trackElement(p.w, blob, 'blob:https://video.example/5e1f'));
+    p.setTracks([blob]);
+    await p.trackChange();
+    await p.frame(0.58);
+    await flush();
+    await p.frame(0.59);
+    assert.equal(p.report().video.status, null, 'a blob: file\'s STYLE import');
+    // A track the browser is loading: read once its load ends well, at its load, with no frame.
+    let state = 1;
+    const loading = textTrack([], []);
+    const element = trackElement(p.w, loading, 'https://video.example/loading.vtt', () => state);
+    p.video.replaceChildren(element);
+    p.setTracks([loading]);
+    await p.trackChange();
+    await p.frame(0.6);
+    assert.equal(net.count('https://video.example/loading.vtt'), 0, 'before the browser loaded it');
+    state = 2;
+    element.dispatchEvent(new p.w.Event('load'));
+    await flush();
+    assert.equal(net.count('https://video.example/loading.vtt'), 1, 'at its load');
+  } finally { p.dom.window.close(); }
+});
+
+test('the subtitles take the canvas\'s place in the page: its stacking and its fixed position', async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    p.video.style.position = 'fixed';
+    p.video.style.zIndex = '5';
+    p.setTracks([textTrack([pageCue(p.w, 'text')])]);
+    await p.trackChange();
+    await p.frame(0.04);
+    const host = p.canvas().nextSibling;
+    assert.deepEqual([host.style.position, host.style.zIndex], ['fixed', '5']);
+    assert.deepEqual([host.style.position, host.style.zIndex], [p.canvas().style.position, p.canvas().style.zIndex]);
+    // A site that moves its video to another container (a theatre mode): the canvas goes with it, and the layer after it.
+    const theatre = p.w.document.body.appendChild(p.w.document.createElement('div'));
+    theatre.append(p.video);
+    await p.frame(0.08);
+    assert.equal(p.canvas().parentNode, theatre);
+    assert.equal(p.canvas().nextSibling, host);
+  } finally { p.dom.window.close(); }
 });
 
 test('a stage the GPU has no memory for is off with its reason, and an uncaught GPU error stops drawing', async () => {
@@ -8957,7 +10157,7 @@ function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.exa
     tabs: {query: async q => [{id: 5, url: tabUrl, title: tabTitle, incognito}]
       .filter(t => q.active || q.url?.includes(own(t.url)))},
   };
-  return {chrome, local, log, on, registered: () => registered};
+  return {chrome, local, session, log, on, registered: () => registered};
 }
 
 // A document of the tab: its site, its frames ([src, width, height]) and, where processing runs in
@@ -9011,9 +10211,15 @@ function processingWorker(options) {
   const c = processingChrome(options);
   const chrome = {...c.chrome,
     runtime: {...c.chrome.runtime, onInstalled: {addListener() {}}, onStartup: {addListener() {}},
+      // `native`: the browser connection's port (connectNative).
+      ...(options?.native ? {connectNative: options.native} : {}),
+      // `offscreenRead`: the offscreen document's answer to the worker's message (processing/offscreen.js).
+      ...(options?.offscreenRead ? {sendMessage: async message => options.offscreenRead(message)} : {}),
       ...(options?.firefox ? {getURL: path => 'moz-extension://uuid/' + path} : {})},
     tabs: {...c.chrome.tabs, onRemoved: {addListener() {}}},
-    alarms: {create: async () => {}, clear: async () => false, onAlarm: {addListener() {}}}};
+    alarms: {create: async () => {}, clear: async () => false, onAlarm: {addListener() {}}},
+    // `offscreen`: the offscreen documents API (processing/read.js).
+    ...(options?.offscreen ? {offscreen: options.offscreen} : {})};
   const context = vm.createContext({chrome, URL, setTimeout, clearTimeout, console, crypto: require('node:crypto')});
   runBackground(context, options?.firefox);
   const send = (message, sender) => new Promise(resolve => c.on.message[0](message, {id: 'ext', ...sender}, resolve));
@@ -9093,6 +10299,100 @@ test('the service worker injects a stage script into the asking frame of an allo
     [{type: 'processing-stage', stage: 'deband'}, {...frame, documentId: undefined}],
   ]) assert.equal((await c.send(message, sender)).ok, false, JSON.stringify([message, sender]));
   assert.equal(c.log.filter(e => e[0] === 'execute').length, 1);
+});
+
+test('a processed page asks the browser connection for Windows\' caption style, from an allowed site only', async () => {
+  const asked = [];
+  // The host answers the request itself (native_host, captionStyle).
+  let answer = null;
+  const native = () => ({onMessage: {addListener(fn) { answer = fn; }}, onDisconnect: {addListener() {}},
+    disconnect() { asked.push('closed'); },
+    postMessage(message) {
+      asked.push(message.action);
+      queueMicrotask(() => answer({ok: true, values: {fontStyle: 4}, requestId: message.requestId}));
+    }});
+  const c = processingWorker({sites: {'https://a.example': {on: true}, 'https://b.example': {on: false}},
+    granted: ['https://a.example/*', 'https://b.example/*'], native});
+  const frame = {tab: {id: 3}, frameId: 2, documentId: 'doc-2', url: 'https://a.example/watch'};
+  const reply = await c.send({type: 'processing-captions'}, frame);
+  assert.deepEqual([reply.ok, {...reply.values}], [true, {fontStyle: 4}]);
+  assert.deepEqual(asked, ['captionStyle', 'closed'], 'asked once; a connection opened for it alone closes after it');
+  for (const sender of [{...frame, url: 'https://b.example/'}, {...frame, url: 'https://c.example/'}, {...frame, tab: undefined}])
+    assert.deepEqual({...await c.send({type: 'processing-captions'}, sender)}, {ok: false}, JSON.stringify(sender));
+  assert.equal(asked.length, 2, 'nothing asked for a site that is off or for no tab');
+  // Kept for the browser session: another page's ask is answered from memory, with no request.
+  const again = await c.send({type: 'processing-captions'}, {...frame, tab: {id: 4}});
+  assert.deepEqual([again.ok, {...again.values}], [true, {fontStyle: 4}]);
+  assert.equal(asked.length, 2);
+  assert.deepEqual({...c.session.captionStyle.values}, {fontStyle: 4}, 'in the session\'s storage, in memory');
+});
+
+test('the worker reads another site\'s sheet for a processed page from its offscreen document, opened once, for an allowed site only',
+  async () => {
+  const log = [];
+  const offscreen = {hasDocument: async () => log.some(entry => entry[0] === 'open'),
+    createDocument: async options => { log.push(['open', options.url, [...options.reasons]]); }};
+  const c = processingWorker({sites: {'https://a.example': {on: true}, 'https://b.example': {on: false}},
+    granted: ['https://a.example/*', 'https://b.example/*'], offscreen, offscreenRead: async message => {
+      log.push(['read', message.type, message.url]);
+      return {ok: true, type: 'text/css', data: 'YQ=='};
+    }});
+  const frame = {tab: {id: 3}, frameId: 0, documentId: 'doc', url: 'https://a.example/watch'};
+  assert.deepEqual({...await c.send({type: 'processing-read', url: 'https://cdn.example/a.css'}, frame)},
+    {ok: true, type: 'text/css', data: 'YQ=='});
+  await c.send({type: 'processing-read', url: 'https://cdn.example/b.css'}, frame);
+  assert.deepEqual(log, [['open', 'processing/offscreen.html', ['IFRAME_SCRIPTING']],
+    ['read', 'processing-offscreen-read', 'https://cdn.example/a.css'], ['read', 'processing-offscreen-read', 'https://cdn.example/b.css']]);
+  // A site that is off, no tab, an address that is no site's: nothing read.
+  for (const [sender, url] of [[{...frame, url: 'https://b.example/'}, 'https://cdn.example/a.css'],
+    [{...frame, tab: undefined}, 'https://cdn.example/a.css'], [frame, 'file:///C:/a.css'], [frame, 'data:text/css,a{}']])
+    assert.equal(await c.send({type: 'processing-read', url}, sender), null, JSON.stringify([sender.url, url]));
+  assert.equal(log.length, 3);
+});
+
+test('the caption style\'s reading: one request at a time, asked again only after no answer, the host\'s own answer kept, renewed once a worker run',
+  async () => {
+  const frame = {tab: {id: 3}, frameId: 0, documentId: 'doc', url: 'https://a.example/watch'};
+  const site = {sites: {'https://a.example': {on: true}}, granted: ['https://a.example/*']};
+  // `answers`: what each request gets: a reading, the host's own "none on this PC", or no answer (the connection closes).
+  const host = answers => {
+    const asked = [];
+    let listen = null, closed = null;
+    const native = () => ({onMessage: {addListener(fn) { listen = fn; }}, onDisconnect: {addListener(fn) { closed = fn; }},
+      disconnect() {}, postMessage(message) {
+        const kind = answers[asked.push(message.action) - 1];
+        queueMicrotask(() => kind === 'gone' ? closed({error: {message: 'gone'}})
+          : listen(kind === 'none' ? {ok: false, requestId: message.requestId} : {ok: true, values: {fontStyle: 4}, requestId: message.requestId}));
+      }});
+    return {asked, native};
+  };
+  const ask = c => c.send({type: 'processing-captions'}, frame).then(r => r.ok);
+  // Two pages at once: one request.
+  let h = host(['read']), c = processingWorker({...site, native: h.native});
+  assert.deepEqual(await Promise.all([ask(c), ask(c)]), [true, true]);
+  assert.equal(h.asked.length, 1);
+  // No answer (no connection): nothing kept, asked again at the next ask, which reads it.
+  h = host(['gone', 'read']);
+  c = processingWorker({...site, native: h.native});
+  assert.equal(await ask(c), false);
+  assert.equal(c.session.captionStyle, undefined);
+  assert.equal(await ask(c), true);
+  assert.equal(h.asked.length, 2);
+  // The host's own "none on this PC" is kept: not asked again.
+  h = host(['none', 'read']);
+  c = processingWorker({...site, native: h.native});
+  assert.equal(await ask(c), false);
+  assert.equal(await ask(c), false);
+  assert.equal(h.asked.length, 1);
+  // A worker started again with a reading kept: answered from it at once, renewed in the background once.
+  h = host(['read', 'read']);
+  c = processingWorker({...site, native: h.native, session: {captionStyle: {values: {fontStyle: 1}}}});
+  assert.equal(await ask(c), true);
+  await flush();
+  assert.deepEqual({...c.session.captionStyle.values}, {fontStyle: 4});
+  assert.equal(await ask(c), true);
+  await flush();
+  assert.equal(h.asked.length, 1);
 });
 
 test('the switch turns a site on in the worker once its access is held, and starts only its documents, once', async () => {

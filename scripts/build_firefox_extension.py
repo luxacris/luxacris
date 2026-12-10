@@ -76,6 +76,7 @@ def firefox_manifest(manifest, source=SOURCE):
         optional = [p for p in out.pop('optional_host_permissions', []) if p not in picture['optional_hosts']]
         if optional:
             out['optional_host_permissions'] = optional
+        out.pop('sandbox', None)       # the read page of picture processing (processing/sandbox.html)
     out['background'] = {'scripts': background_scripts(source)}
     out['browser_specific_settings'] = {'gecko': {
         'id': FIREFOX_ADDON_ID, 'strict_min_version': MIN_VERSION,

@@ -31,6 +31,7 @@ This page describes version 1.0.1. The details follow.
 | **Download Deno…** | When you choose it, on the same page in either place, while no Deno is found | GitHub (Deno's official releases) | A request for the Deno release this version of the player names |
 | **Update Deno** | When you choose it, on the same page in either place, after an update of the player names a newer Deno | GitHub, as above | As above |
 | **Use updates** | Both installed players: once a week for the yt-dlp the player downloaded, and half a minute after a start once an update of the player names a newer Deno, for the Deno the player downloaded. On by default; the switch is on the yt-dlp page once the player has downloaded yt-dlp or Deno, in the local player and in **Browser setup** (one setting for both players) | GitHub, as above | As above |
+| Subtitles on other sites, with picture processing on | While a subtitle track the browser shows is selected on a site where you turned picture processing on, once the browser has loaded its file and the extension draws the processed picture, also before the first subtitle appears: the subtitle file, and a style sheet of the page's from another site that the page cannot read with the style sheets it imports, each once per address while the page is open. A style sheet whose own load failed may still get that one request. No redirect is followed | The site that served the file or sheet. Where the browser's cache holds a subtitle file, the cache answers and the site sees no new request | The file's address, with any query, and the IP address the request comes from. No cookies, no Referer and no sign-in. A style sheet from another site is asked for with the origin "null", naming neither the page nor the extension; the address the site already served may itself name the page |
 | **Tell me about new versions** | Both installed players: at most once a day, half a minute after one starts, or when you turn the switch on in the local player. On by default; the switch is in the local player under **Video ▸ New versions**, under **Browser setup ▸ More options** and in the extension's menu (one setting for both players) | GitHub (the API of the Lux Acris repository, `api.github.com`) | A request for the latest release, with your IP address and a user agent that names the player's version (`LuxAcris/1.0.1`). No identifier, no settings and nothing about your PC. **Download** on the notice opens the release page in your browser. The extension's menu and the note on YouTube read the last result and the player's version from the player on your PC; they ask nothing online. The note on YouTube shows no version number |
 
 In its own window, the player keeps YouTube thumbnails in memory for the current video. It does not log their addresses.
@@ -58,8 +59,8 @@ publishers sign or the player pins. Your own copies of yt-dlp and Deno are never
   send nothing.
 - The connection between the browser extension and the player. It is the browser's native
   messaging and a named pipe for your Windows user only, with no network port.
-- Picture processing on other sites. The extension processes the video in the page, on your
-  graphics card, and sends nothing.
+- Picture processing on other sites: the extension processes the video in the page, on your graphics
+  card.
 
 ## Sign-in and cookies
 
@@ -102,7 +103,8 @@ Both sign-ins are off by default.
 
 The extension asks for these permissions at install: native messaging (to talk to the player),
 storage (its settings), scripting (Edge and Chrome), the active tab, alarms (to ask the player again to stop
-using a browser sign-in, until it does) and access to YouTube's pages (`youtube.com`,
+using a browser sign-in, until it does), offscreen documents (Edge and Chrome: a page of its own with no address, to
+read another site's subtitle style sheet for picture processing) and access to YouTube's pages (`youtube.com`,
 `www.youtube.com`, `m.youtube.com`). Cookies is an optional permission, for
 **Use my browser sign-in** alone: the extension holds it only after you allow **Browser sign-in** in
 its toolbar menu, and gives it back when you turn that off, or turn the sign-in off in every kind of
@@ -110,7 +112,14 @@ window that had it on. It runs on YouTube pages. On any other page where picture
 does nothing until you open its toolbar menu. Opening the menu reads, in that page and in its frames
 from sites the extension already has access to: which site each comes from, the sites and sizes of
 the frames it shows, and how picture processing is running there. Turning picture processing on
-reads those sites once more, to start it only where it is on. None of this is kept or sent. Picture
+reads those sites once more, to start it only where it is on. None of this is kept or sent. When
+picture processing starts on a site, the extension asks the player's browser connection on this PC for your
+caption style from Windows (Settings ▸ Accessibility ▸ Captions), to draw the site's subtitles over the processed
+picture as the browser does. The browser connection reads it from Windows and passes it to the extension; the
+extension keeps it in memory, at most until the browser closes, and sends it nowhere. The page cannot read it; it can tell
+only whether picture processing runs while its subtitles show. To draw a site's subtitles as the browser does, the
+extension reads that page's subtitle file and style sheets again, as **When the network is used** says; it keeps what
+it reads in memory while the page is open, uses it for the subtitles alone, and sends it nowhere. Picture
 processing runs on a site only after you turn it on for that site, which asks the browser for access
 to that site alone. While the browser asks, the extension remembers that site and the tab, so that
 your yes turns it on even if the browser closes the menu meanwhile. You can take the access back at
@@ -125,7 +134,8 @@ authentication information and website content. Taking back any part turns sign-
 back the remaining permissions. Firefox contacts GitHub for the signed add-on’s update feed and file.
 GitHub receives the update request and your IP address.
 
-The extension makes no network requests of its own, apart from the seek-bar preview pictures above.
+The extension makes no network requests of its own, apart from the seek-bar preview pictures and the reads of other
+sites' subtitle files and style sheets above.
 What it keeps stays in the browser on this PC, in the extension's own storage; it is not synced to
 your browser account, and removing the extension deletes it:
 

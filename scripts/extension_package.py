@@ -20,5 +20,5 @@ def files_for(browser, files):
     if package['browsers'][browser]['processing']:
         return files
     picture = package['processing']
-    excluded = {*picture['popup'], *picture['worker'], *picture['content'], *picture['stages'].values()}
+    excluded = {*picture['popup'], *picture['worker'], *picture['content'], *picture['pages'], *picture['stages'].values()}
     return {name: value for name, value in files.items() if name not in excluded}

@@ -163,7 +163,11 @@ in the popup, as long as they hold:
 | Case | Detected by | Popup |
 |---|---|---|
 | The browser's own controls | `video.controls` | Off · the browser's own video controls would be covered |
-| The browser's own subtitles | a text track with `mode === 'showing'` | Off · the browser's subtitles would be covered |
+| The browser's subtitles where Windows' caption style is not read | a track of kind `subtitles` or `captions` showing, and no reading of Windows' caption style ("The browser's subtitles") | Off · the browser's subtitles would be covered |
+| The subtitles' style the page cannot match | a rule for `::cue` or `::-webkit-media-text-track-…` that applies to the video, in a sheet of the page's (read again where the page cannot read it) or in a STYLE block of the track's WebVTT file | Off · the site's subtitle style cannot be matched |
+| The subtitles' style that cannot be read | such a track while a sheet or its WebVTT file cannot be read again ("Files read again") | Off · the site's subtitle style cannot be read |
+| The subtitles' file or sheet being read | such a track with a cue to show while a sheet or its WebVTT file is read again (with no cue to show, the picture stays processed) | Off · reading the site's subtitles |
+| A subtitle placed in a way the page cannot match | a cue of such a track in a region, one that is no WebVTT cue, or a cue of a file's track its file does not have | Off · the subtitles' placement cannot be matched |
 | A turned, mirrored or skewed video | a transform of the video or a container that turns, skews or reflects the picture | Off · the site turns, skews or mirrors the video |
 | The video sits at its own depth in a 3D container | the video's depth differs from its sibling canvas | Off · the site moves the video in depth |
 | Picture-in-picture | `document.pictureInPictureElement === video` | Off · the video plays in picture-in-picture |
@@ -214,6 +218,155 @@ by the page), encodes the chain and submits it. The canvas is `rgba16float` with
 (`navigator.gpu.getPreferredCanvasFormat()`; Firefox 159 takes only that, `bgra8unorm`); the
 format is tried once per device on a scratch canvas (`canvasFormat` in `content.js`), the chain is
 built for it, and the report names it (`canvas`).
+
+## The browser's subtitles
+
+The browser draws the cues of a text track it shows (kind `subtitles` or `captions`, mode `showing`) inside the
+video, under the canvas. The content script draws them again over the canvas, as Chrome and Edge lay them out
+(Chromium's WebVTT rendering). On Chrome 159 and Edge 158 (2026-12-10, headless, 1 and 1.5 device pixels to the CSS
+pixel, cues the page made: `tests/test_browser_processing_gpu.py`) its boxes were the browser's to the layout unit and
+the pixels inside them the same.
+
+- A `<div class="luxacris-captions">` right after the canvas, `pointer-events: none` and `aria-hidden`, holds them in a
+  closed shadow root: the page reads neither the cues it shows nor their style. It is laid out in the video's content
+  box, in the video's own CSS pixels, scaled onto where the page shows that box, and clipped to the canvas: in the
+  picture's bars, which the canvas leaves, the browser's own cues show. It shows with the canvas while it has cues;
+  with none it is hidden and not placed.
+- The box's font is 5 % of its smaller side, times the video's CSS zoom (`currentCSSZoom`, which the browser then
+  applies again), set when the box's size changes (a zoom alone keeps it, as in the browser); sans-serif, white,
+  centred. Each cue gets a box from its settings (`logic.cueBox`: line, position, size, align, vertical; its place
+  along the line by its position alignment, which a `start` or `end` text alignment turns by the direction of its
+  text, `auto` where neither `VTTCue` nor the cue's WebVTT file gives one: a right-to-left cue at its start with no
+  room has no width and shows nothing, as in the browser; a cue on a percentage line back by its line alignment, the
+  file's for a file's cue), with its markup (`getCueAsHTML`) in an isolate in the caption style (below). The parts
+  after a timestamp still to come are grey.
+- A cue on a line starts on its line and moves by its first line box (the box held to one line, its ruby text left
+  out) off the cues shown and into the box, the other way once, else out of view (`logic.snapPosition`; a line
+  number beyond the browser's 2^25 px limit starts from it, and a start outside the box comes back to the nearest
+  line in it at once); a cue on a percentage line moves to the nearest free place (`logic.freePlace`). Places are
+  worked out in the browser's layout pixels (CSS pixels times `devicePixelRatio` and the CSS zoom) to its layout unit,
+  1/64 px, and kept as the browser keeps them, a percentage to 1/64 %, rounded down (`logic.layoutPercent`).
+- The layer follows what the browser shows now, whether the canvas shows or not: each drawn track's `cuechange`
+  (listened on every track the video has, `addtrack` too), a timer to the next timestamp to come in a cue shown while
+  the video plays, every draw, and the track list's changes (`change`, `addtrack`, `removetrack`). A cue that ends
+  goes; one unchanged keeps its box and place, also when the tracks ahead of its own change (in the browsers, a cue
+  stayed where it was when the track ahead was hidden); a new one is laid out against those shown, in the browser's
+  order (the earlier start first, across tracks); a cue the page edits while it shows (its text or a setting, which
+  fire no event) is made again at the next update and laid out after all those shown, as the browsers did (a cue made
+  two lines went above the one laid out after it); a new size or caption style makes them all again in their
+  order.
+
+The style the layer draws in has one owner (`logic.cueStyle`), from each source the extension can establish, in
+the browser's order: Windows' caption style over the page's cue rules over the browser's own `video::cue`.
+
+- **Windows' caption style** (Settings ▸ Accessibility ▸ Captions): Chrome and Edge on Windows read
+  `Windows.Media.ClosedCaptioning.ClosedCaptionProperties` and put a sheet of their own over `video::cue` (Chromium's
+  `caption_style_win.cc`). The browser connection reads the same values (`luxacris/caption_style.py`, the
+  `captionStyle` request, which the host answers itself with no player), each 0 where Windows gives its default, and
+  `logic.captionStyle` maps them as Chromium does: the font, small capitals, the size, the edge, the text and background colours with
+  their opacities, a window colour that is not see-through in the background's place. All at Windows' default is the
+  browser's own `video::cue` (sans-serif, black at 80 %); Windows' default theme as it saves it is Tahoma, white on
+  black at 75 %. The browser puts a theme other than Windows' default over the page's rules (`!important`); the
+  layer keeps a page's rules off all the same.
+
+  The worker holds one reading for the browser session (`processing/worker.js`, in `chrome.storage.session`, in
+  memory) and gives it to every processed page that asks (`processing-captions`, from a site where processing is on).
+  It makes one request at a time; no answer (no connection, none in time) is kept apart from the host's answer (a
+  reading, or none on this PC), which is kept: a page's ask after no answer asks the host again, an ask after the
+  host's answer does not. A worker that starts again renews a kept reading in the background once, the kept one
+  answering meanwhile. A page asks when processing starts on it, ahead of any subtitles, and on the 1 s scan while
+  its subtitles show; until a reading comes, they keep processing off with its reason. Nothing a page does makes the
+  extension ask again.
+- **The page's rules** (`pageCueRules`): a rule that styles the video's subtitles (`::cue`,
+  `::-webkit-media-text-track-…`, the part before them matching the video) in the sheets of the video's own tree
+  (the document, or the shadow root it is in) and its adopted sheets, imports followed, disabled sheets left out;
+  media queries and `@supports` as they hold now, a nested rule by its parent's selector, a condition the page cannot
+  test (a container query, a scope) as holding. Each sheet's rules are read once for the sheet as it is (its object
+  and the number of rules in each of its rule lists, nested ones too) and confirmed at each draw while a drawn track
+  shows, with their media queries and selectors tested as they hold then: a rule the page writes into a sheet
+  (`insertRule`, which fires no event) or a sheet it adds counts at the next draw, a changed sheet alone read again.
+  Cue changes and the timer read no sheet. A rule changed where it is (its selector set anew, a sheet replaced by as
+  many rules) keeps the sheet's last reading until its number of rules changes. A sheet the page cannot read is read
+  again ("Files read again") and its rules read the same way, its imports too.
+- **A WebVTT file's STYLE blocks**: the rules of a track from a file (a `<track>`), from the file read again, read as
+  the page's rules are.
+
+Processing stays off while such a track shows ("What never gets drawn over"):
+
+- with no reading of Windows' caption style (no browser connection, a player too old to answer, not Windows): Off ·
+  the browser's subtitles would be covered;
+- while a page's rule or a STYLE block of the track's file styles the subtitles: Off · the site's subtitle style cannot
+  be matched;
+- while a sheet the page cannot read, or the track's WebVTT file, cannot be read again: Off · the site's subtitle
+  style cannot be read;
+- while such a sheet or file is still to be read and a cue is to show: Off · reading the site's subtitles (with no cue
+  to show, the picture stays processed meanwhile);
+- while the track has a cue in a region (only behind a flag), one that is no WebVTT cue, or, for a file's track, a
+  cue its file does not have (the page added it, or changed its times or text before the layer saw it): Off · the
+  subtitles' placement cannot be matched.
+
+Subtitles a site draws in its own page are no text track: they are over the canvas or not as the page lays them out.
+
+### Files read again
+
+A drawn track's WebVTT file (a `<track>`) and a style sheet of the page's the page cannot read (another site's served
+without CORS: its `cssRules` throw) are read again (`readAgain`), so that the style and the file's alignments are
+known:
+
+- Only what the browser loaded, at the address it loaded it from: a `<track>` once the browser's own load of it ended
+  well (`readyState` 2), at the address of that load as the content script heard it (`load` and `error` of `<track>`,
+  heard from when it starts; a load draws again), else (a load before it started, as most are on a page the processing
+  scripts reach at `document_idle`) at its address now; never one it rejected (`readyState` 3, which shows nothing). A
+  sheet at the address of its load (`href`, fixed for the sheet), also one whose `<link>` fired `error`: that event
+  also comes where only an import of a sheet that loaded failed, whose own rules the browser applies.
+- A sheet or import at an address that has nothing (its read answers 404 or 410) holds nothing the browser applies:
+  processing stays on. That needs CORS on the answer, as a site serving its sheets to any origin sends it; a 404
+  without it, which the read from an opaque origin cannot see, and any other failed answer stay unknown. It covers
+  imports, whose loads the content script never hears, and sheets that failed before it started; such an address gets
+  the one read, with nothing of the page in it.
+- Only where the processed picture would show: the draw asks for what `captionsReason` found still to be read
+  (`wanted`) once every other reason holds (Windows' caption style read, no transform, a picture with a size, a chain
+  to draw, the canvas placed) and Compare original is off (the cues are followed meanwhile, the reads wait); a video
+  off for another reason gets nothing read. Once for each address for the page's life, whatever its outcome.
+- Until a reading comes, the subtitles' style is pending, not unknown: with no cue to show the picture stays
+  processed; with one, it waits with its own reason (Off · reading the site's subtitles). A file the site keeps
+  from caches and serves in 0.6 s, its cue showing from the start, kept the picture unprocessed for the read after the
+  browser's load (`tests/test_browser_processing_gpu.py` prints the time measured).
+- Another site's sheet, and each import of a sheet read again, is read from an opaque origin: the worker
+  (`processing-read`, `processing/read.js`) asks the extension's offscreen document (`processing/offscreen.html`, the
+  `offscreen` permission), whose sandboxed page (`processing/sandbox.html`, the manifest's `sandbox`) fetches it with
+  `credentials: 'omit'`, `referrerPolicy: 'no-referrer'` and `redirect: 'error'`. In Chrome 159 and Edge 158 its
+  request carries `Origin: null`, no Referer, no cookie and no header naming the extension; whatever referrer policy
+  the page used, also one its server sends in a header, the request names nothing of the page beyond the sheet's own
+  address, which the site already served and which may itself name the page. It reads a sheet whose
+  server lets any origin read it (`Access-Control-Allow-Origin: *`, as font and library sites serve theirs); one its
+  site lets only the page's origin read, or none, stays unread. Its answer does not come from the page's cache: each
+  such sheet is one more request to its site. Neither permission shows a warning at install or update in either
+  browser (`chrome.management.getPermissionWarningsByManifest`: the same warnings with them as without).
+- A track's file is read by the content script with `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, `cache:
+  'force-cache'` and `redirect: 'error'`: HTML loads a `<track>` from the page's origin, or from another with CORS,
+  whose request already told that site the page's origin. Its request is the page's for CORS in Chrome and Edge; the
+  page's cache answers where it holds the file (the stand-ins saw no request of the extension's for a file served with
+  `max-age`; one the server keeps from caches, `no-store`, is requested once more, with no cookie and no Referer).
+- What cannot be read is unknown, and keeps processing off with its reason: no answer (no CORS, no connection, a
+  redirect, which could reach an address the page never loaded), an answer that is not an `ok` one, a sheet that is
+  not `text/css`, a file without the WebVTT signature. Nothing is asked again for it.
+- A sheet is decoded as the browser decodes it (`logic.cssEncoding`, CSS Syntax): a byte order mark's encoding, else
+  its type's charset, else its `@charset` (a UTF-16 one read as UTF-8), else its parent sheet's encoding for an import
+  of a sheet read again, else the page's, in any encoding the browser knows. Its text is read in a `<style>` of a
+  document of its own (`document.implementation.createHTMLDocument`), which loads nothing (no import, no font:
+  measured), and its rules read as the page's own are (`cueRulesOf`); an import of it, by its address resolved against
+  the sheet's, is read again in turn where its `supports()` holds and its media applies now (Chrome and Edge load each
+  import whose `supports()` holds, whatever its media: measured; the page's resource timing lists no import of another
+  site's sheet); an import already followed, as in a cycle, adds nothing.
+- A file is read as the browser's WebVTT parser reads it (`logic.vttFile`): its STYLE blocks before the first cue
+  (their imports left out before anything resolves them, as the browsers leave them), and each cue's line and position
+  alignments (`line:70%,end`, `position:30%,line-left`), which the browser applies and gives the page no `lineAlign` or
+  `positionAlign` for in Chrome 159 and Edge 158. A cue of the track takes them by its times, identifier and text
+  (`logic.cueKey`) when the layer first sees it, and keeps them if the page edits it later, as the browser does; they
+  are part of the cue's box (its snapshot), so a cue drawn before its file's reading came is laid out again with them.
+- The text is kept in the content script's memory for the page's life, used for the subtitles alone and sent
+  nowhere.
 
 ## The chain (`processing/chain.js`)
 
@@ -498,9 +651,9 @@ against the players' own functions).
   It says it handed them to the browser's downloads; where they land, under which name (the browser numbers a name
   its folder holds, each file on its own) and whether the viewer cancelled, it cannot see. One that cannot be made
   says why (`Screenshot failed · …`, a pair `Screenshot pair failed (both) · …`, the players' words).
-- Not offered: Screenshot (with subtitles: subtitles and controls on a page are drawn over the picture, by the site
-  or the browser, and are not in the chain's picture; only a capture of the tab's screen would hold them, with the
-  site's controls), JPEG, HDR and the folder (the players' windows' choices; the browser decides where downloads
+- Not offered: Screenshot (with subtitles: subtitles and controls on a page are drawn over the picture, by the site,
+  the browser or the extension's subtitle layer ("The browser's subtitles"), and are not in the chain's picture or the
+  video's frame; only a capture of the tab's screen would hold them, with the site's controls), JPEG, HDR and the folder (the players' windows' choices; the browser decides where downloads
   go). In a private window the shots are off with the reason: in Edge and Chrome the popup runs in the normal
   profile, so its download would go into the normal windows' download list. A CSS filter the site puts on the video
   is in neither picture (the canvas is drawn without it too; Compare original shows it).
@@ -523,8 +676,37 @@ against the players' own functions).
   where its replacement was timed before), a step's chain timed at the size drawn, Compare original holding the
   decision),
   the content script over fake WebGPU (each guard case, the gate and its re-timing, error
-  scopes and GPU errors, one build at a time, Double's enlargement rule, the measured sizes of Sharpen and Rescale, the controls, subtitles, transform and
+  scopes and GPU errors, one build at a time, Double's enlargement rule, the measured sizes of Sharpen and Rescale, the controls, transform and
   picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off;
+  the browser's subtitles: the tracks drawn, a cue's box (right-to-left text at its start or end too), its direction,
+  the line steps (a crafted line number at once) and the free place against the browser's measured places, the
+  browser's kept percentage, Windows' caption style mapped as Chromium maps it, the layer over the canvas as cues come
+  and go at the tracks' cue changes with no frame, with Compare, picture-in-picture, a track turned off or taken
+  out, the tracks ahead changed (the cue's box kept), an edited cue (its text and each setting, laid out after the
+  others), no cue (hidden, not placed) and processing turned off, the grey parts still to come (a timer between
+  frames), the canvas's stacking and fixed position, the closed root, and each reason with its cases (the page's rules
+  under conditions, nested, imported, adopted, disabled, in a shadow root, unreadable, written later and counted at
+  the next frame, a sheet read once while it is unchanged); the files read again (only while a track shows and the
+  processed picture would show: nothing with no Windows reading, for a mirrored video, a picture with no size or no
+  opacity, a canvas the browser does not configure, while Compare original shows (read on its return), nor for a sheet
+  gone meanwhile; a file only once the browser loaded it, at the address of the load heard, also when its address
+  changed since, at its address where its load was not heard, one the browser loaded whose read answers 404 unknown;
+  once per address, also when the page adds the source anew; with no credentials or Referer; a pending read keeping
+  the picture on with no cue to show and waiting with one; another site's sheet asked of the worker, its rules and
+  imports, an import at another origin too, a sheet or an import at 404 or 410 holding nothing, a 403 unknown, a
+  sheet whose `<link>` fired `error` read with its own rules, each decoded as the browser decodes it (a BOM over its
+  type's charset, its type's charset, its @charset, an import in its parent's encoding, the page's); a file's
+  alignments in the cue's box, laid out again when they come, its STYLE blocks with their imports left out, also in a
+  `blob:` file; each refusal unknown and not asked again, a cue its file does not have, a track the browser could not
+  load), the WebVTT parser's rules for timings (a cue right after the signature's line), keys to the nearest
+  millisecond, alignments and STYLE blocks, a sheet's encoding (`logic.cssEncoding`); the worker's `processing-read`
+  from its offscreen document, opened once, for an allowed site and a site's address only;
+  with the subtitles drawn, a shot and a pair of the picture without them, and while they keep processing off the
+  shots refused with their reason and Playback info without Output and Renderer; Fit to this GPU stepping down, a
+  resize, Compare original and a picture not drawn with the layer shown (laid out again, hidden and back, gone with the
+  canvas); Windows' caption style asked when processing starts and
+  again on the scan after no answer, a late answer to an earlier ask not taken; the worker's `processing-captions` for
+  an allowed site only, one request at a time, no answer apart from the host's, kept and renewed once a worker run;
   Denoise's settings, its order and its grid and scales per size and bit depth; Restore's size check against the
   feature maps it makes and the device's limit, its bindings and passes per plane, Auto by the video's size
   and the Auto choice's label in the popup, a change between choices that run the same), the real chain over a fake
@@ -554,8 +736,12 @@ against the players' own functions).
   others, for unknown and reserved names and for a shadowed table of literals.
 - `tests/test_no_silent_fallbacks.py` (routine): a Restore or Sharpen pass that cannot be translated
   leaves no passes and the reason in the script.
-- `tests/test_browser_processing_gpu.py` (integration): headless Chrome on the real GPU with a
-  throw-away profile (`tests/headless_browser.py`), the test page
+- `tests/test_caption_style.py` (routine): the host answers `captionStyle` itself, the request carries nothing
+  else, a reading takes each value from its own getter of the interface (none of the Computed colours), and no reading
+  off Windows, where Windows refuses the class or a getter (the object released) (Windows' runtime stood in for; no
+  test reads the user's settings).
+- `tests/test_browser_processing_gpu.py` (integration): headless Chrome and Edge on the real GPU with
+  throw-away profiles (`tests/headless_browser.py`), the test page
   `tests/data/browser/processing.html` and synthetic clips from 127.0.0.1; the chain on, the
   letterbox kept, the focused document's B key and its Original or Processed message, Double with Deband on an enlarged video (and off at its own size), Sharpen after
   Deband and the levels (timed with a visible target) and alone (the plain picture within a few
@@ -571,8 +757,40 @@ against the players' own functions).
   the levels alone timed 40 times, never as no time, Denoise's two levels on noisy planes (through the device the chain opens) and first
   on a video before Restore, a plane stage that changes nothing leaving the picture as shown on an H.264 and a VP9
   clip, the levels on the page and the players' shader in our mpv against their
-  definition and each other on the same frame, on an SDR output and a PQ one, and the guard cases (Clear Key media keys, a second origin without
-  CORS, a PQ-tagged clip, no WebGPU). `scripts/test_impact.py` routes changes to the extension's
+  definition and each other on the same frame, on an SDR output and a PQ one, the guard cases (Clear Key media keys, a second origin without
+  CORS, a PQ-tagged clip, no WebGPU), and the browser's subtitles: the page's cues on two tracks over the canvas against
+  the browser's own boxes (read over DevTools) at ten times, the same to the layout unit, in a 16:9 and a taller box,
+  with the browsers started with a caption style (`--force-caption-style`, yellow on blue, and none: the browser's
+  own) and the layer given the values of Windows' caption style that map to it, playing, in a container zoomed from
+  the start and later, a video scaled down, 1.5 device pixels to the CSS pixel and a new size; the capture of their
+  pixels with and without Compare original; a cue the page edits laid out after the others and a cue kept in place
+  when the track ahead is hidden, as the browsers do; a rule the page writes turning processing off within three video
+  frames; Windows' caption style read ahead (subtitles turned on later never off) and asked again after no answer
+  (on again with no track turned off and on); processing off with its reason with no reading of Windows' caption
+  style; and the files read again from stand-ins on the page's origin and another site's that keep each request's
+  headers: a file's cues with each line and position alignment where the browser draws them and another site's
+  font-only sheet, processing on, the cache answering both; another site's sheet styling the subtitles through its
+  import and a file's STYLE block, off with the style reason, the sheet's own parse loading nothing; a sheet without
+  CORS, one answered with another type and a file refused without the page's cookie, off with the reason, each asked
+  once, with no cookie or Referer; a track the browser rejects never read, a file read once the browser's load of it
+  ended (the track's state when the read is asked) and while it is read a cue to show waiting with its own words (a
+  file the site keeps from caches and serves in 0.6 s: about 0.6 s after the browser's load, printed), nothing read
+  with no Windows reading or for a mirrored video; a file changed under a showing track and a track loaded while
+  hidden then shown, drawn with the new file's alignment; another site's sheet the page loaded with no referrer read
+  from an opaque origin (`Origin: null`, no Referer, no cookie: the test page stands in for the offscreen document with
+  the sandboxed page's script in a frame of its own, sandboxed), sheets in windows-1252, with a BOM over a
+  windows-1252 label, ASCII labelled ISO-8859-1 and an unlabelled import of a windows-1252 sheet decoded and their rules
+  counted, a sheet and an import at 404 with CORS on the answer holding nothing (read once), one at 404 without it
+  unknown, one that cannot be read not asked for again when the page adds it anew, a
+  file's STYLE import left out; a track loaded under one `<base>` and shown after the page changed it read at the
+  address of its load and drawn where the browser draws it; a track shown while Compare original shows read only once
+  the processed picture shows again; and in a real
+  extension's isolated world (the processing scripts loaded as an extension's content scripts, with its offscreen
+  document and sandboxed page): the same reads of files, and on a page whose server sends `Referrer-Policy:
+  no-referrer` another site's sheet read with `Origin: null`, no Referer, no cookie and nothing naming the extension,
+  one its site lets only the page's origin read off with the reason, one at 404 holding nothing; on a page whose
+  resource timing records nothing, a default track and another site's sheet at 404 that loaded before the content
+  script started: the track's file read at its address and drawn, the sheet holding nothing, processing on. `scripts/test_impact.py` routes changes to the extension's
   processing, its generators and the player's Restore, Double, Sharpen and Denoise to it.
 - `tests/test_firefox_extension.py` (hidden desktop): a windowed Firefox with a throw-away profile on a
   hidden Win32 desktop (headless Firefox has no GPU process, so no WebGPU); on the same test page an

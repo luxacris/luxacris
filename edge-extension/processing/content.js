@@ -226,7 +226,9 @@
     return readingAt(list, info, ms)?.time;
   }
 
-  function fittedPicture(v, style, r = v.getBoundingClientRect()) {
+  // The video's content box in its own CSS pixels, and `project`, which maps a rectangle in them to where the page
+  // shows it; null where it has no size.
+  function contentArea(v, style, r = v.getBoundingClientRect()) {
     const box = L.contentBox({left: 0, top: 0, width: r.width, height: r.height}, style);
     // Computed width and height are local CSS lengths. The viewport rectangle includes zoom and scale.
     const borderBox = style.boxSizing === 'border-box';
@@ -234,12 +236,365 @@
       ? parseFloat(css) + (borderBox ? 0 : shown - content) : shown;
     const w = local(style.width, r.width, box.width), h = local(style.height, r.height, box.height);
     if (!(w > 0 && h > 0)) return null;
-    const fit = L.fit(L.contentBox({left: 0, top: 0, width: w, height: h}, style),
-      v.videoWidth, v.videoHeight, style.objectFit, style.objectPosition);
-    if (!fit) return null;
     const project = p => ({x: r.left + p.x * r.width / w, y: r.top + p.y * r.height / h,
       width: p.width * r.width / w, height: p.height * r.height / h});
-    return {dest: project(fit.dest), visible: project(fit.visible)};
+    return {content: L.contentBox({left: 0, top: 0, width: w, height: h}, style), project};
+  }
+  function fittedPicture(v, style, r) {
+    const area = contentArea(v, style, r);
+    const fit = area && L.fit(area.content, v.videoWidth, v.videoHeight, style.objectFit, style.objectPosition);
+    if (!fit) return null;
+    return {dest: area.project(fit.dest), visible: area.project(fit.visible)};
+  }
+
+  // The browser's subtitles over the processed picture (docs/dev/browser-processing.md, "The browser's subtitles"). The
+  // browser draws a showing track's cues inside the video, under the canvas; the layer draws them over it as the
+  // browser lays them out, in a closed shadow root: the page reads neither the cues it shows nor their style.
+
+  // The active cues of the tracks the browser draws, in its order: [{cue, before: the drawn tracks ahead of its own,
+  // file: the alignments its WebVTT file gives a file's cue (fileAligns)}].
+  function drawnCues(video) {
+    const out = [];
+    Array.from(video.textTracks).filter(L.drawnTrack).forEach((track, before) => {
+      for (const cue of Array.from(track.activeCues)) out.push({cue, before, file: fileAligns.get(cue) || undefined});
+    });
+    return out.sort((a, b) => a.cue.startTime - b.cue.startTime);
+  }
+  // A cue's text as the browser reads its direction: the text of its markup without ruby text.
+  function cueText(node) {
+    let out = '';
+    for (const child of node.childNodes)
+      out += child.nodeType === Node.TEXT_NODE ? child.data : child.nodeName === 'RT' ? '' : cueText(child);
+    return out;
+  }
+  // What makes a cue's box, and each setting whose change makes the browser lay the cue out again (after the cues
+  // shown): a cue the page edits while it shows is made again, and so is a file's cue when its file's alignments
+  // (`file`, fileAligns) come or change.
+  const cueSnapshot = (cue, file) => JSON.stringify([cue.text, cue.id, cue.startTime, cue.endTime, cue.pauseOnExit, cue.line,
+    cue.snapToLines, cue.position, cue.size, cue.align, cue.vertical, cue.lineAlign, cue.positionAlign, file?.lineAlign,
+    file?.positionAlign]);
+  // Whether every cue of a drawn track is one the layer places (L.cuePlaceable), and for a track from a WebVTT file
+  // (`file`: its file's reading, readAgain) found in its file; the verdict is worked out again when the track's cues
+  // change in number or its file's reading comes.
+  const placeable = new WeakMap();
+  function trackPlaceable(track, file) {
+    const kept = placeable.get(track);
+    if (kept?.count === track.cues.length && kept.file === file) return kept.ok;
+    const ok = Array.from(track.cues).every(cue => L.cuePlaceable(cue) && (!file || aligned(cue, file)));
+    placeable.set(track, {count: track.cues.length, file, ok});
+    return ok;
+  }
+  // A file cue's alignments as its file gives them (L.vttFile), found by its key (L.cueKey) when the layer first sees
+  // it: the page may edit it later, and the browser keeps them. null where the file has no such cue.
+  const fileAligns = new WeakMap();
+  function aligned(cue, file) {
+    if (!fileAligns.has(cue)) fileAligns.set(cue, file.cues.get(L.cueKey(cue)) || null);
+    return fileAligns.get(cue);
+  }
+  // Each style sheet's rules for the browser's subtitles (::cue, ::-webkit-media-text-track-…), read once for the sheet
+  // as it is (its object and the number of rules in each of its rule lists, nested ones too): each with the selectors
+  // the video must match (a nested rule by its parent's) and the conditions it sits under (media rules, imports), its
+  // imports (for a sheet read again, `base` and `encoding`: their addresses, resolved against its own, and its encoding,
+  // theirs to start from). A sheet the page cannot read (another site's without CORS) is taken from its reading again
+  // (readingOf): undefined until it is read, null where it cannot be (a <link>'s `error` is no sign of its own: it also
+  // fires where only an import of a sheet that loaded failed). @supports is read with the sheet; a condition the page
+  // cannot test (a container query, a scope) counts as holding.
+  const sheetRules = new WeakMap(), NO_RULES = {rules: [], imports: []};
+  function cueRulesOf(sheet, base, encoding) {
+    let list;
+    try { list = sheet.cssRules; } catch {
+      return sheet.href ? readingOf(sheet.href, 'sheet', document.characterSet) : null;
+    }
+    const kept = sheetRules.get(sheet);
+    if (kept?.lists.every(([rules, count]) => rules.length === count)) return kept;
+    const read = {lists: [], rules: [], imports: []};
+    const walk = (rules, parent, conditions) => {
+      read.lists.push([rules, rules.length]);
+      for (const rule of rules) {
+        if ('styleSheet' in rule) {
+          if (!rule.supportsText || CSS.supports(rule.supportsText))
+            read.imports.push(base ? {href: new URL(rule.href, base).href, conditions: [...conditions, rule], encoding}
+              : {sheet: rule.styleSheet, conditions: [...conditions, rule]});
+          continue;
+        }
+        const tested = !rule.media && typeof rule.conditionText === 'string' && !('containerName' in rule);
+        if (tested && !CSS.supports(rule.conditionText)) continue;
+        const under = rule.media ? [...conditions, rule] : conditions;
+        const own = rule.selectorText === undefined ? parent
+          : parent ? L.nestedSelectors(rule.selectorText, parent) : rule.selectorText;
+        if (rule.selectorText !== undefined) {
+          const selectors = L.cueSelectors(own);
+          if (selectors.length) read.rules.push({selectors, conditions: under});
+        }
+        if (rule.cssRules) walk(rule.cssRules, own, under);
+      }
+    };
+    walk(list, null, []);
+    sheetRules.set(sheet, read);
+    return read;
+  }
+  // The browser's own loads of the page's <track> files, as the content script hears them from when it starts (their
+  // `load` and `error` do not bubble: heard on their way down): {ok, url} by element. A load draws again: its file may
+  // be read now.
+  const loads = new WeakMap();
+  for (const type of ['load', 'error']) {
+    document.addEventListener(type, event => {
+      if (event.target?.localName !== 'track') return;
+      loads.set(event.target, {ok: type === 'load', url: event.target.src});
+      session?.schedule();
+    }, true);
+  }
+  // Where the browser loaded a <track>'s file from: the address of its load the content script heard, else (a load
+  // before it started) its address now.
+  function trackFile(element) {
+    const heard = loads.get(element);
+    return !heard ? element.src : heard.ok ? heard.url : null;
+  }
+  // The page's subtitle files and the style sheets it cannot read, read again (docs/dev/browser-processing.md, "Files
+  // read again"): each only once the browser's own load of it ended well and the processed picture would show, at the
+  // address the browser loaded it from, once for the page's life whatever its outcome, with no cookies or other
+  // credentials, no Referer and no redirect followed; kept here for the page's life, for the subtitles alone. A track's
+  // file from here, from the browser's cache where it answers (the browser's own load of a file at another origin was a
+  // CORS one, which told its site the page's origin); another site's sheet from an opaque origin (the worker's
+  // processing-read: processing/read.js), with `Origin: null`, nothing of the page or of the extension. By address:
+  // undefined while it is read, null where it cannot be (no answer, an answer not of the type the page loaded, a refusal
+  // of the read), else its reading: a sheet's rules (cueRulesOf), decoded as the browser decodes it (L.cssEncoding), none
+  // for a sheet at an address that has nothing (404, 410: the browser applied nothing from it, also where the content
+  // script did not hear its load fail: an import, a sheet before it started), a file's cues and the rules of its STYLE
+  // blocks (L.vttFile; their imports left out, as the browsers leave them).
+  const readings = new Map();
+  // Addresses a draw needs read: [kind, the encoding a sheet's starts from] by address, asked for by the draw that would
+  // show the processed picture (Session.draw).
+  const wanted = new Map();
+  let inert = null;
+  // A reading: its outcome, or undefined until it comes (an address not asked for yet is wanted).
+  function readingOf(url, kind, environment) {
+    if (readings.has(url)) return readings.get(url).read;
+    wanted.set(url, [kind, environment]);
+    return undefined;
+  }
+  function readAgain(url, kind, environment) {
+    if (readings.has(url)) return;
+    const entry = {read: undefined};
+    readings.set(url, entry);
+    const answer = kind === 'sheet'
+      ? Promise.resolve(globalThis.chrome?.runtime?.sendMessage?.({type: 'processing-read', url}))
+        .then(a => a && {ok: a.ok, status: a.status, type: a.type, bytes: Uint8Array.from(atob(a.data), c => c.charCodeAt(0))})
+      : /^(https?|data|blob):/.test(url) ? fetch(url, {credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'force-cache',
+        redirect: 'error'}).then(async a => ({ok: a.ok, status: a.status, type: a.headers.get('content-type'),
+          bytes: new Uint8Array(await a.arrayBuffer())}))
+      : null;
+    Promise.resolve(answer).then(a => {
+      if (kind === 'sheet' && (a?.status === 404 || a?.status === 410)) return NO_RULES;
+      if (!a?.ok) return null;
+      if (kind === 'track') {
+        const file = L.vttFile(new TextDecoder().decode(a.bytes));
+        return file && {cues: file.cues, ...sheetRead(file.styles.join('\n')), imports: []};
+      }
+      if ((a.type || '').split(';')[0].trim().toLowerCase() !== 'text/css') return null;
+      const encoding = L.cssEncoding(a.bytes, a.type, environment);
+      return sheetRead(new TextDecoder(encoding).decode(a.bytes), url, encoding);
+    }).catch(() => null).then(read => {
+      entry.read = read;
+      session?.schedule();
+    });
+  }
+  // CSS read again, as the page's own sheets are (cueRulesOf): in a style element of a document of its own, which loads
+  // nothing (no import, no font); for a sheet (`url`), its imports by their addresses, with its `encoding`; a STYLE
+  // block's imports, which the browsers leave out, resolved by nothing.
+  function sheetRead(text, url, encoding) {
+    inert ||= document.implementation.createHTMLDocument('');
+    const style = inert.createElement('style');
+    style.textContent = text;
+    inert.head.append(style);
+    return cueRulesOf(style.sheet, url, encoding);
+  }
+  // How the page's style sheets, and the STYLE blocks of its subtitle files (`files`: their readings, readingOf), style
+  // this video's subtitles in the browser, as far as the extension can read them: 'styled' where a rule that applies
+  // now styles them, else 'unknown' where a sheet or file cannot be read, else 'pending' while one is still to be read,
+  // else 'none'. The sheets of the video's own tree (the document, or the shadow root it is in), adopted ones too,
+  // imports followed (an import of a sheet read again is read again too: Chrome and Edge load each import whose
+  // supports() holds, and it is followed only where its media applies now; one already followed, as in an import cycle,
+  // adds nothing), disabled ones left out; each sheet's rules read again only when it changed (cueRulesOf), their media
+  // queries and selectors tested as they hold now.
+  function pageCueRules(video, files) {
+    const root = video.getRootNode(), followed = new Set();
+    let unknown = false, pending = false;
+    const applies = media => !media?.mediaText || matchMedia(media.mediaText).matches;
+    const matches = selector => { try { return video.matches(selector); } catch { return true; } };
+    const styles = read => {
+      if (read === undefined) pending = true;
+      if (!read) { unknown ||= read === null; return false; }
+      return read.rules.some(r => r.conditions.every(c => applies(c.media)) && r.selectors.some(matches)) ||
+        read.imports.some(i => i.conditions.every(c => applies(c.media)) && (i.href ? !followed.has(i.href) &&
+          followed.add(i.href) && styles(readingOf(i.href, 'sheet', i.encoding)) : styled(i.sheet)));
+    };
+    const styled = sheet => !!sheet && !sheet.disabled && applies(sheet.media) && styles(cueRulesOf(sheet));
+    return files.some(styles) || [...root.styleSheets, ...(root.adoptedStyleSheets || [])].some(styled) ? 'styled'
+      : unknown ? 'unknown' : pending ? 'pending' : 'none';
+  }
+
+  class Captions {
+    constructor() {
+      const host = this.host = document.createElement('div');
+      host.className = 'luxacris-captions';
+      host.setAttribute('aria-hidden', 'true');
+      Object.assign(host.style, {position: 'absolute', left: '0px', top: '0px', margin: '0', padding: '0', border: '0',
+        pointerEvents: 'none', display: 'block', visibility: 'hidden', transformOrigin: '0 0'});
+      // The browser's box for a video's subtitles (Chromium's mediaControls.css): the video's content box.
+      this.frame = document.createElement('div');
+      Object.assign(this.frame.style, {position: 'relative', width: '100%', height: '100%', overflow: 'hidden',
+        font: '22px sans-serif', textAlign: 'center', color: 'rgb(255, 255, 255)', letterSpacing: 'normal',
+        wordSpacing: 'normal', textTransform: 'none', textIndent: '0', textDecoration: 'none', userSelect: 'none',
+        wordBreak: 'break-word'});
+      host.attachShadow({mode: 'closed'}).append(this.frame);
+      this.shown = new Map();     // cue → its box, in the order the boxes were laid out
+      this.scale = [1, 1];
+      this.size = null;
+      this.style = null;
+      this.area = null;
+    }
+    // Follows what the browser shows now: `cues` (drawnCues) in the video's content box (`area`, contentArea), in
+    // `style` (L.cueStyle), in the browser's order of laying them out. A cue that ends goes; one unchanged keeps its box
+    // and place, also when the tracks ahead of its own change; a new one, and one whose snapshot changed (the page edited
+    // it), is laid out after all those shown; a new size or style makes them all again in their order.
+    // Returns the time of the next timestamp to come in a cue shown (Infinity: none).
+    update(video, cues, area, style) {
+      const {content} = this.area = area, s = this.host.style;
+      if (!this.host.isConnected) video.after(this.host);
+      s.width = `${content.width}px`;
+      s.height = `${content.height}px`;
+      const size = `${content.width}x${content.height}`, look = JSON.stringify(style), again = size !== this.size || look !== this.style;
+      // The browser's font: 5 % of the box's smaller side, times the video's CSS zoom (which it then zooms again), set
+      // when the box's size changes (a zoom alone changes no size, and the browser keeps its font).
+      if (size !== this.size) this.frame.style.fontSize = `${0.05 * Math.min(content.width, content.height) * (video.currentCSSZoom ?? 1)}px`;
+      this.size = size;
+      this.style = look;
+      for (const [cue, entry] of this.shown)
+        if (!cues.some(c => c.cue === cue)) { entry.box.remove(); this.shown.delete(cue); }
+      const made = new Set();
+      for (const {cue, before, file} of cues) {
+        const was = this.shown.get(cue), snapshot = cueSnapshot(cue, file);
+        if (!again && was?.snapshot === snapshot) continue;
+        const entry = this.make(cue, before, file, snapshot, style);
+        if (again && was) was.box.replaceWith(entry.box);
+        else {
+          was?.box.remove();
+          this.shown.delete(cue);
+          this.frame.append(entry.box);
+        }
+        this.shown.set(cue, entry);
+        made.add(entry);
+      }
+      const all = [...this.shown.values()];
+      // The browser lays them out in its layout pixels: the video's CSS pixels times its zoom and the device's pixels.
+      this.unit = devicePixelRatio * (video.currentCSSZoom ?? 1);
+      all.forEach((entry, i) => { if (made.has(entry)) this.layout(entry, all.slice(0, i), content); });
+      const now = video.currentTime;
+      let next = Infinity;
+      for (const {timed} of all) for (const [element, time] of timed) {
+        const colour = time > now ? 'gray' : '';
+        if (element.style.color !== colour) element.style.color = colour;
+        if (time > now) next = Math.min(next, time);
+      }
+      return next;
+    }
+    // A cue's box as the browser builds it: the cue's markup in the caption style, in a box with its settings. The
+    // elements after a timestamp still to come are grey (the browser's own rule), kept with their times.
+    make(cue, before, file, snapshot, style) {
+      const fragment = cue.getCueAsHTML();
+      const params = L.cueBox(cue, L.textDirection(cueText(fragment)), before, file);
+      const box = document.createElement('div');
+      Object.assign(box.style, {position: 'absolute', unicodeBidi: 'plaintext', direction: params.direction,
+        writingMode: params.writingMode, top: `${params.top}%`, left: `${params.left}%`,
+        width: params.vertical ? 'auto' : `${params.size}%`, height: params.vertical ? `${params.size}%` : 'auto',
+        textAlign: params.textAlign, lineHeight: '0', whiteSpace: params.line === null ? 'pre' : 'pre-wrap',
+        overflow: 'hidden', boxSizing: 'border-box'});
+      const text = document.createElement('span');
+      Object.assign(text.style, style);
+      const timed = [];
+      let time = cue.startTime;
+      const walk = node => {
+        for (const child of node.childNodes) {
+          if (child.nodeType === Node.PROCESSING_INSTRUCTION_NODE && child.target === 'timestamp')
+            time = Math.max(time, L.cueTime(child.data));
+          else if (child.nodeType === Node.ELEMENT_NODE) {
+            timed.push([child, time]);
+            walk(child);
+          }
+        }
+      };
+      walk(fragment);
+      text.append(fragment);
+      box.append(text);
+      return {box, params, timed, snapshot};
+    }
+    // A rectangle of the page's (getBoundingClientRect) in the browser's layout pixels of the frame, to its layout unit
+    // (1/64 px), in which steps add up exactly.
+    local(b, content) {
+      const a = this.frame.getBoundingClientRect(), kx = a.width / content.width, ky = a.height / content.height;
+      const unit = n => Math.round(n * this.unit * 64) / 64;
+      return {x: unit((b.left - a.left) / kx), y: unit((b.top - a.top) / ky), width: unit(b.width / kx),
+        height: unit(b.height / ky)};
+    }
+    // Moves a box off `before` (the boxes laid out ahead of it) as the browser does, from its first place, keeps its
+    // place as the browser keeps it (L.layoutPercent) and the place it computed (the browser's adjusted position) for
+    // the boxes after it.
+    layout(entry, before, content) {
+      const {box, params} = entry, s = box.style;
+      s.top = `${params.top}%`;
+      s.left = `${params.left}%`;
+      const pixels = n => Math.round(n * this.unit * 64) / 64;
+      const area = {width: pixels(content.width), height: pixels(content.height)}, others = before.map(e => e.rect);
+      const r = this.local(box.getBoundingClientRect(), content);
+      if (params.line === null) {
+        const at = entry.rect = L.freePlace(r, params.lineAlign, area, params.vertical, others);
+        s.left = `${L.layoutPercent(at.x, area.width)}%`;
+        s.top = `${L.layoutPercent(at.y, area.height)}%`;
+      } else {
+        // The step is the box's first line box, measured on a copy held to that one line, without the ruby text, which
+        // the browser sets above its line box.
+        const first = box.cloneNode(true);
+        first.querySelectorAll('rt').forEach(element => element.remove());
+        Object.assign(first.style, {display: '-webkit-box', webkitBoxOrient: 'vertical', webkitLineClamp: '1',
+          visibility: 'hidden'});
+        this.frame.append(first);
+        const line = this.local(first.getBoundingClientRect(), content);
+        first.remove();
+        const full = params.vertical ? area.width : area.height, side = params.vertical ? 'x' : 'y';
+        const at = L.snapPosition(r, params.vertical ? line.width : line.height, params.line, area, params.vertical,
+          params.writingMode === 'vertical-rl', others) ?? full + 1;
+        s[params.vertical ? 'left' : 'top'] = `${L.layoutPercent(at, full)}%`;
+        entry.rect = {...r, [side]: at};
+      }
+    }
+    // Over the canvas while the layer has cues, scaled onto where the page shows the video's content box and clipped
+    // to the canvas (in the picture's bars the browser's own cues show); with none, hidden and not placed.
+    show(canvas) {
+      if (!this.shown.size) return this.hide();
+      const s = this.host.style, {content} = this.area, shown = this.area.project(content);
+      if (canvas.nextSibling !== this.host) canvas.after(this.host);
+      s.position = canvas.style.position;
+      s.zIndex = canvas.style.zIndex;
+      const now = this.host.getBoundingClientRect(), [sx, sy] = this.scale;
+      // The page's pixels per pixel of the layer's parent.
+      const kx = now.width / (content.width * sx), ky = now.height / (content.height * sy);
+      this.scale = [shown.width / (content.width * kx), shown.height / (content.height * ky)];
+      s.left = `${Number.parseFloat(s.left) + (shown.x - now.left) / kx}px`;
+      s.top = `${Number.parseFloat(s.top) + (shown.y - now.top) / ky}px`;
+      s.transform = `scale(${this.scale[0]}, ${this.scale[1]})`;
+      const c = canvas.getBoundingClientRect(), x = this.scale[0] * kx, y = this.scale[1] * ky;
+      s.clipPath = `inset(${(c.top - shown.y) / y}px ${(shown.x + shown.width - c.right) / x}px ` +
+        `${(shown.y + shown.height - c.bottom) / y}px ${(c.left - shown.x) / x}px)`;
+      s.visibility = 'visible';
+    }
+    hide() { this.host.style.visibility = 'hidden'; }
+    // No cue to show (none, or a style not known): hidden, and nothing kept to lay others out against.
+    clear() {
+      for (const entry of this.shown.values()) entry.box.remove();
+      this.shown.clear();
+      this.hide();
+    }
   }
 
   class Session {
@@ -265,10 +620,20 @@
       this.late = false;
       this.onEvent = () => this.schedule();
       this.onSource = () => { this.times = []; this.seen = 0; this.info = null; this.start(); };
-      this.onRate = () => { this.times = []; this.seen = 0; };
+      this.onRate = () => { this.times = []; this.seen = 0; this.onCues(); };
+      // The browser's subtitles: each track's cue changes (the browser's cue timeline), the track list's changes.
+      this.tracksSeen = new Set();
+      this.onCues = () => {
+        if (this.updateCaptions() && this.showing) this.captions.show(this.canvas);
+        this.schedule();
+      };
+      this.onTracks = () => { this.listenTracks(); this.onCues(); };
       for (const e of EVENTS) video.addEventListener(e, this.onEvent);
       for (const e of SOURCE) video.addEventListener(e, this.onSource);
       video.addEventListener('ratechange', this.onRate);
+      for (const e of ['change', 'addtrack', 'removetrack']) video.textTracks.addEventListener(e, this.onTracks);
+      this.listenTracks();
+      this.askCaptionStyle();
       // A paused video's picture moves with the layout too (a sidebar, a theatre mode).
       if (globalThis.ResizeObserver) {
         this.observer = new ResizeObserver(() => this.schedule());
@@ -284,6 +649,7 @@
     hide() {
       if (this.canvas) this.canvas.style.visibility = 'hidden';
       this.shown = null;
+      this.captions?.hide();
     }
     get showing() { return this.canvas?.style.visibility === 'visible'; }
     get canCompare() { return compare || this.showing; }
@@ -504,13 +870,73 @@
       if (document.fullscreenElement === v) return 'video-fullscreen';
       if (document.pictureInPictureElement === v) return 'pip';
       if (v.controls) return 'controls';
-      if (Array.from(v.textTracks || []).some(t => t.mode === 'showing')) return 'captions';
+      const captions = this.captionsReason();
+      if (captions) return captions;
       for (let el = v; el; el = el.parentElement) {
         const separate = el === v && v.parentElement && getComputedStyle(v.parentElement).transformStyle === 'preserve-3d';
         const reason = L.transformReason(el === v ? style : getComputedStyle(el), separate);
         if (reason) return reason;
       }
       return null;
+    }
+    listenTracks() {
+      for (const track of this.video.textTracks) {
+        if (this.tracksSeen.has(track)) continue;
+        this.tracksSeen.add(track);
+        track.addEventListener('cuechange', this.onCues);
+      }
+    }
+    // Why the layer cannot draw the browser's subtitles now, or null, and their style (L.cueStyle), from each source as it
+    // is at this draw: the drawn tracks, the WebVTT file of a track from one (a <track>, its file's reading: readingOf,
+    // wanted only once the browser loaded it), their cues' placeability, Windows' caption style (the worker's reading)
+    // and the page's rules (pageCueRules, a sheet read again only when it changed). Nothing is read from here: what is
+    // still to be read is asked for by a draw that would show the subtitles (draw), and keeps the subtitles' style
+    // pending. Cue changes and the grey parts' timer read none of it.
+    captionsReason() {
+      wanted.clear();
+      const v = this.video, tracks = Array.from(v.textTracks).filter(L.drawnTrack);
+      this.captionsOn = tracks.length > 0;
+      if (!tracks.length) {
+        this.cueStyle = null;
+        return null;
+      }
+      // A <track> the browser could not load (readyState 3) shows nothing: nothing to read; one it is loading
+      // (readyState 0 or 1) is read once it has loaded it (2), at the address it loaded it from (trackFile).
+      const elements = new Map(Array.from(v.querySelectorAll('track'), element => [element.track, element])
+        .filter(([, element]) => element.readyState !== 3));
+      const fileOf = element => element.readyState !== 2 ? undefined
+        : (at => at === null ? null : readingOf(at, 'track'))(trackFile(element));
+      const files = new Map(tracks.filter(t => elements.has(t)).map(t => [t, fileOf(elements.get(t))]));
+      this.cueStyle = L.cueStyle(this.windows, pageCueRules(v, [...files.values()]));
+      return tracks.every(t => trackPlaceable(t, files.get(t))) ? this.cueStyle.reason || null : 'captions-layout';
+    }
+    // Windows' caption style, the worker's reading for the browser session (worker.js): asked when processing starts here,
+    // ahead of any subtitles, and on the 1 s scan while subtitles show, so that a reading made or renewed meanwhile
+    // reaches this page. Until there is one, the subtitles keep processing off.
+    askCaptionStyle() {
+      const asked = this.asked = Promise.resolve(globalThis.chrome?.runtime?.sendMessage?.({type: 'processing-captions'}))
+        .then(answer => answer?.ok && answer.values && typeof answer.values === 'object' ? answer.values : null, () => null)
+        .then(values => {
+          if (asked !== this.asked || this !== session) return;
+          this.windows = values;
+          this.schedule();
+        });
+    }
+    // The layer follows the browser's cues whether the canvas shows or not (the browser keeps laying them out), with a
+    // timer to the next timestamp to come in a cue shown while the video plays. Returns whether it has cues.
+    updateCaptions() {
+      const v = this.video, style = this.cueStyle?.style, cues = style && !this.reason ? drawnCues(v) : [];
+      clearTimeout(this.captionTimer);
+      if (!cues.length) {
+        this.captions?.clear();
+        return false;
+      }
+      const area = contentArea(v, getComputedStyle(v));
+      if (!area) return false;
+      const next = (this.captions ||= new Captions()).update(v, cues, area, style);
+      if (next < Infinity && !v.paused && v.playbackRate > 0)
+        this.captionTimer = setTimeout(this.onCues, (next - v.currentTime) * 1000 / v.playbackRate);
+      return cues.length > 0;
     }
     place(geometry, style) {
       const v = this.video;
@@ -581,6 +1007,19 @@
       }
       if (this.video.mediaKeys) return this.off('protected');
       if (!this.place(at.geometry, at.style)) return null;
+      // The layer would draw: what its subtitles still need from the page's files and sheets is read now (readAgain), once
+      // the processed picture shows (not while Compare original does: the cues are followed meanwhile, the reads wait).
+      // While it is read, a cue to show keeps the picture off (captions-reading); with none, the picture stays processed.
+      if (!compare) for (const [url, [kind, environment]] of wanted) readAgain(url, kind, environment);
+      wanted.clear();
+      if (!compare && this.cueStyle?.pending && drawnCues(this.video).length) {
+        this.reasonShown = 'captions-reading';
+        this.hide();
+        return null;
+      }
+      // The subtitles follow the cues also while Compare original shows the browser's own, so as to keep their places;
+      // a cue the page edits shows its change at the next frame.
+      this.updateCaptions();
       if (compare) return this.shown = {picture: 'original', at};
       // The draw has its own error scopes, so an error it makes is never counted against a build
       // whose scopes are open at the same time; it stops drawing like an uncaught one.
@@ -603,6 +1042,7 @@
       }
       if (this.reason) return null;
       this.canvas.style.visibility = 'visible';
+      this.captions?.show(this.canvas);
       this.drawn = (this.drawn || 0) + 1;
       return this.shown = {picture: 'processed', at};
     }
@@ -663,11 +1103,15 @@
       for (const e of EVENTS) this.video.removeEventListener(e, this.onEvent);
       for (const e of SOURCE) this.video.removeEventListener(e, this.onSource);
       this.video.removeEventListener('ratechange', this.onRate);
+      for (const e of ['change', 'addtrack', 'removetrack']) this.video.textTracks.removeEventListener(e, this.onTracks);
+      for (const track of this.tracksSeen) track.removeEventListener('cuechange', this.onCues);
+      clearTimeout(this.captionTimer);
       this.observer?.disconnect();
       this.viewport.disconnect();
       this.chain?.destroy();
       this.chain = null;
       this.canvas?.remove();
+      this.captions?.host.remove();
     }
     report() {
       const reason = this.reason || this.reasonShown;
@@ -744,7 +1188,10 @@
     const v = settings.on ? mainVideo() : null;
     if (session && session.video !== v) { session.stop(); session = null; }
     if (v && !session) { session = new Session(v); session.start(); }
-    else session?.schedule();
+    else {
+      if (session?.captionsOn) session.askCaptionStyle();
+      session?.schedule();
+    }
     report();
   }
   function shutdown() {

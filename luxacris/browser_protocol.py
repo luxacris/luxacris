@@ -94,6 +94,10 @@ def validate(message):
         if 'value' in message and type(message['value']) is not bool:
             raise ValueError('Expected true or false.')
         return {'action': action, **({'value': message['value']} if 'value' in message else {})}
+    # Windows' caption style, which the host reads itself (native_host, caption_style): for a site's subtitles drawn
+    # over the processed picture.
+    if action == 'captionStyle':
+        return {'action': action}
     if action == 'dismiss':
         from .release_check import STABLE
         if not isinstance(message.get('value'), str) or not STABLE.fullmatch(message['value']):
