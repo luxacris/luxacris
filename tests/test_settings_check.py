@@ -342,7 +342,7 @@ def test_a_registry_store_is_logged_by_its_key_with_what_windows_answers(monkeyp
 
 @pytest.mark.parametrize('first', ['LocalPlayer', 'BrowserPlayer'])
 def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypatch, first):
-    from luxacris import app_ids
+    from luxacris import app_ids, audio_menu
     monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
     local = settings_check.open_store(app_ids.LOCAL_SCOPE)
     browser = settings_check.open_store(app_ids.BROWSER_SCOPE)
@@ -357,7 +357,8 @@ def test_first_player_imports_only_saved_picture_choices_once(tmp_path, monkeypa
     settings = settings_check.PlayerSettings(scopes.pop(first), lambda _: None)
     imported = {'deband': False, 'motion': 'auto', 'motionRate': 60, 'display/peak': '600'}
     assert {k: settings.picture.value(k) for k in settings.picture.allKeys()} == {
-        **imported, 'imported': True, 'joined/display/hdr_switch': True}
+        **imported, 'imported': True, 'joined/display/hdr_switch': True,
+        **{f'joined/{key}': True for key in audio_menu.SHARED}}
     assert settings.value('deband', True, bool) is False
     assert settings.value('motionRate', 0, int) == 60
     assert settings.value('denoise', False, bool) is False and not settings.contains('denoise')
@@ -690,6 +691,7 @@ def test_the_two_window_stores_route_each_kind_of_choice(windows):
     picture_keys.update('display/' + k for k in """mode tone_mapper peak input_range output_range dolby_vision
         enhancement_layer tone_curve tone_peak_detect tone_contrast scene_ahead dv_offsets dv_trims dv_levels
         sdr_mode sdr_white sdr_peak sdr_wide sub_white icc_mode icc_file room hdr_switch""".split())
+    picture_keys.update('audio/' + k for k in 'night volume_max device delays'.split())     # the sound's too
     assert picture_keys == local.picture_keys
     picture_keys.update("pipeline/" + k for k in ("double_from", "shrink", "enlarge", "chroma", "double"))
     picture_keys.update("fine/balanced/" + k for k in ("strength", "grain"))
@@ -699,9 +701,9 @@ def test_the_two_window_stores_route_each_kind_of_choice(windows):
         assert youtube.value(key) == 'saved picture' and not local.private.contains(key), key
     private_keys = """windowGeometry window/on_top height speed volume userShaderTrial keys/play previews/mode
         home/tour_done display/refresh_match display/refresh_every_frame display/refresh_hold display/refresh_sync
-        audio/device audio/passthrough audio/channels audio/exclusive audio/encode_ac3
-        audio/delays audio/output_path audio/silence audio/wait_open audio/release_paused audio/night
-        audio/volume_max audio/replaygain languages/audio languages/subtitles subtitles/mode subtitles/scale
+        audio/passthrough audio/channels audio/exclusive audio/encode_ac3
+        audio/output_path audio/silence audio/wait_open audio/release_paused
+        audio/replaygain languages/audio languages/subtitles subtitles/mode subtitles/scale
         subtitles/position subtitles/position_bars subtitles/text_colour subtitles/text_edge subtitles/text_outline
         subtitles/text_ass screenshot/format screenshot/hdr screenshot/hdr_output screenshot/folder queue/items
         queue/repeat queue/shuffle library/seasons library/folder library/autoplay shell/removed addresses/headers
@@ -998,3 +1000,30 @@ def test_fine_controls_belong_to_their_strength_and_preset(windows):
     assert windows().grain.value() == 12
     local.presets.command({'op': 'choose', 'id': DEFAULTS})
     assert local.deband_fine('Balanced') == (70, 11)
+
+
+def test_the_sound_choices_are_one_set_for_both_players(tmp_path, monkeypatch):
+    """Night mode, Maximum volume, Output device and Audio delay (audio_menu.SHARED) joined the shared choices after
+    the shared store was made: the local player's saved ones are taken into it once; then either player's change is
+    the other's. The rest of the local player's sound setup stays its own."""
+    from luxacris import app_ids, audio_menu
+    monkeypatch.setattr(settings_check, '_TEST_DIRECTORY', tmp_path)
+    local = settings_check.open_store(app_ids.LOCAL_SCOPE)
+    saved = {'audio/night': 'light', 'audio/volume_max': '150', 'audio/device': 'wasapi/{tv}',
+             'audio/delays': '{"wasapi/{tv}|pcm": 0.1}'}
+    for key, value in {**saved, 'audio/passthrough': 'ac3'}.items():
+        local.setValue(key, value)
+    local.sync()
+    shared = settings_check.open_store(app_ids.PICTURE_SCOPE)
+    shared.setValue('imported', True)
+    shared.sync()
+    youtube = settings_check.PlayerSettings(app_ids.BROWSER_SCOPE, lambda _: None)
+    assert set(audio_menu.SHARED) == set(saved)
+    assert {key: youtube.value(key) for key in saved} == saved and youtube.value('audio/passthrough') is None
+    youtube.setValue('audio/night', 'strong')
+    youtube.sync()
+    again = settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None)
+    assert again.value('audio/night') == 'strong' and again.value('audio/passthrough') == 'ac3'
+    local.setValue('audio/night', 'off')            # the player's own store is not read for it again
+    local.sync()
+    assert settings_check.PlayerSettings(app_ids.LOCAL_SCOPE, lambda _: None).value('audio/night') == 'strong'

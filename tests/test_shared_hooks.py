@@ -76,12 +76,15 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
                     key, modifiers = parse(text)
                     bound[(key, modifiers)] = action
                     assert callable(window.key_action(key, M(modifiers))), text
-        assert len(bound) == 44 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
+        assert len(bound) == 47 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
         assert bound[parse('Shift+Up')] == 'subtitles_higher'
         # a page's playlist in the window (player_next): Up next, Next and Previous
         assert (bound[parse('N')], bound[parse('Shift+N')], bound[parse('Shift+P')]) == (
             'up_next_now', 'next_file', 'previous_file')
-        for text in ('F11', 'Esc', 'Ctrl+O', 'Ctrl+L', 'Ctrl+W', 'Ctrl+=', 'Ctrl+-'):
+        # the audio delay: the output's (youtube_audio.SoundFeature)
+        assert (bound[parse('Ctrl+=')], bound[parse('Ctrl++')], bound[parse('Ctrl+-')]) == (
+            'audio_later', 'audio_later', 'audio_earlier')
+        for text in ('F11', 'Esc', 'Ctrl+O', 'Ctrl+L', 'Ctrl+W'):
             key, modifiers = parse(text)
             assert window.key_action(key, M(modifiers)) is None, text
         for modifier in (M.ShiftModifier, M.AltModifier):
@@ -210,7 +213,7 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
                                             'dither', 'deinterlace', 'gpufit', 'shaders', *DISPLAY_PAGES,
                                             *PIPELINE_PAGES,     # the browser's; the gear menus open its window
                                             *preset_menu.PAGES,  # the presets
-                                            'audio', 'audio_track'}
+                                            'audio', 'audio_track', 'night', 'device', 'delay'}
         menu.open_page('speed')
         assert menu.isVisible() and menu.page == 'speed'
         names = [b.accessibleName() for b in menu.body.findChildren(QPushButton)]
@@ -253,10 +256,14 @@ def test_start_backend_calls_start_positionally(tmp_path, monkeypatch):
     monkeypatch.setattr(window.display, 'arguments', lambda: ['--display-arg'])   # not this machine's display
     try:
         window._start_backend()
+        # the YouTube window's features' arguments and the properties they read (local_refresh, local_hdr,
+        # page_playlist, local_volume, youtube_audio)
         from luxacris import local_ytdlp, page_playlist
-        assert calls == [((int(window.video.winId()), ['--osd-font-size=28', '--display-arg', '--video-sync=display-resample',
-                                                       f'--script={local_ytdlp.SCRIPT}'],
-                           True, ('video-sync', 'video-params', 'playlist', page_playlist.PAGE_TITLE)), {})]
+        arguments = ['--osd-font-size=28', '--display-arg', '--video-sync=display-resample', '--volume-max=100',
+                     '--audio-device=auto', f'--script={local_ytdlp.SCRIPT}']
+        observed = ('video-sync', 'video-params', 'playlist', page_playlist.PAGE_TITLE, 'volume-max',
+                    'audio-device-list', 'af')
+        assert calls == [((int(window.video.winId()), arguments, True, observed), {})]
     finally:
         window.close()
 

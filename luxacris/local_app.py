@@ -8,7 +8,6 @@ sharpening, custom shaders, Compare) is inherited unchanged.
 """
 import argparse
 from dataclasses import replace
-import json
 import logging
 import os
 from pathlib import Path
@@ -23,16 +22,17 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLineEdit
 from . import app_ids
 from . import (display_probe, local_addresses, local_audio_extras, local_disc, local_film, local_hdr, local_keys,
                local_library, local_previews, local_queue, local_refresh, local_release, local_shell, local_speed,
-               local_view, local_volume, local_ytdlp, page_playlist)
+               local_view, local_volume, local_replaygain, local_ytdlp, page_playlist)
 from . import about
 from . import gpu_prepare, media_colour, prepare_screen, quality_tiers, shader_warmup
 from . import app_identity, player_log, release_check, shader_names
 from .brand import BRAND, LOCAL_PLAYER_NAME, app_icon
 from .app import PlayerWindow
 from .config import clock_text
+from .audio_menu import DELAYS_KEY, DEVICE_KEY, delay_text, read_delays, save_delay, stored
 from .local_audio import (PASSTHROUGH, SETUP_KEYS, audio_arguments, audio_properties, audio_status,
                           can_bitstream, delay_for, device_choices, dump_setup, encode_value, encoder_command,
-                          is_bitstreaming, load_setup, output_path, path_delays, reload_plan, with_delay)
+                          is_bitstreaming, load_setup, output_path, reload_plan)
 from .local_audio import ENCODE_NAME, OUTPUT_PATHS, RELEASED, delay_osd
 from .local_audio_extras import AudioExtrasFeature
 from .local_features import key_id
@@ -46,15 +46,16 @@ from .local_media import (DISC_IMAGE_EXTENSIONS, SUBTITLE_EXTENSIONS, SUBTITLE_M
 from . import diagnostics
 from .display_output import OVERLAY_PROPERTIES
 from .local_shell import OPEN_DIALOG
-from .local_ui import BLOCK_LIST, OVERFLOW_NAME, HomePage, LocalSettingsMenu, delay_text
+from .local_ui import BLOCK_LIST, OVERFLOW_NAME, HomePage, LocalSettingsMenu
 from .player_ui import KEY_TABLE, STYLE, icon_button, osd_literal
 from .subtitles import language, language_name
 
 APP_ID = app_identity.LOCAL_APP_ID
 log = logging.getLogger(__name__)
 # Feature modules (design 9.1 F1), in the order their hooks run and rows appear.
-FEATURE_MODULES = (local_refresh, local_hdr, local_audio_extras, local_volume, local_disc, local_queue, local_shell,
-                   local_view, local_previews, local_film, local_ytdlp, page_playlist, local_addresses, local_release)
+FEATURE_MODULES = (local_refresh, local_hdr, local_audio_extras, local_volume, local_replaygain, local_disc, local_queue,
+                   local_shell, local_view, local_previews, local_film, local_ytdlp, page_playlist, local_addresses,
+                   local_release)
 # Discs open from their image, index.bdmv or VIDEO_TS.IFO (or a folder: Open folder…).
 DISC_PATTERNS = " ".join(["*" + e for e in sorted(DISC_IMAGE_EXTENSIONS)] + ["index.bdmv", "VIDEO_TS.IFO"])
 PLAYLIST_PATTERNS = " ".join("*" + e for e in local_queue.PLAYLIST_EXTENSIONS)
@@ -306,11 +307,7 @@ class LocalPlayerWindow(PlayerWindow):
         super()._restore()
         values = self.settings
         self.audio = load_setup({key: values.value(f"audio/{key}") for key in SETUP_KEYS})
-        try:
-            delays = json.loads(values.value("audio/delays", "{}") or "{}")
-        except (TypeError, ValueError):
-            delays = {}
-        self.audio_delays = path_delays(delays)
+        self.audio_delays = read_delays(values.value(DELAYS_KEY))
         path = values.value("audio/output_path", "pcm")
         self.output_path = path if path in OUTPUT_PATHS else "pcm"
         self._path_device = self.audio.device
@@ -1544,8 +1541,10 @@ class LocalPlayerWindow(PlayerWindow):
         old, self.audio = self.audio, new
         if new == old:
             return
+        before = dump_setup(old)
         for key, value in dump_setup(new).items():
-            self.settings.setValue(f"audio/{key}", value)
+            if before[key] != value:        # only what changed: the YouTube player may have changed the device
+                self.settings.setValue(f"audio/{key}", value)
         props, action = reload_plan(old, new)
         if (old.encode_ac3, old.passthrough) != (new.encode_ac3, new.passthrough):
             # mpv's output state still describes the old setup until it reports
@@ -1728,15 +1727,9 @@ class LocalPlayerWindow(PlayerWindow):
         """The viewer's delay: the device's plus this file's."""
         return round(self.device_audio_delay() + self.file_audio_offset(), 3)
 
-    def audio_delay(self):
-        """The effective delay mpv plays with: the viewer's plus Motion's lag while it runs and the screen's
-        (screen_lag)."""
-        return round(self.user_audio_delay() + self.motion_lag() + self.screen_lag(), 3)
-
     def set_audio_delay(self, seconds, osd=True):
         """This output's delay (the device's for its current path; the delay page)."""
-        self.audio_delays = with_delay(self.audio_delays, self.audio.device, seconds, self.output_path)
-        self.settings.setValue("audio/delays", json.dumps(self.audio_delays))
+        self.audio_delays = save_delay(self.settings, self.audio.device, seconds, self.output_path)
         self.backend.set("audio-delay", self.audio_delay())
         if osd:
             self.show_text(delay_osd(self.device_audio_delay(), self.file_audio_offset(), path=self.output_path))
@@ -1783,6 +1776,14 @@ class LocalPlayerWindow(PlayerWindow):
 
     def nudge_device_delay(self, ms):
         self.set_audio_delay(self.device_audio_delay() + ms / 1000)
+
+    def _take_shared_sound(self):
+        """A file starts: the output device and delays as stored, one setting for both players (audio_menu.SHARED),
+        the YouTube player's changes since; Maximum volume and Night mode take theirs in their features."""
+        values = stored(self.settings)
+        if values.get(DEVICE_KEY, self.audio.device) != self.audio.device:
+            self.set_audio_setup(device=values[DEVICE_KEY])
+        self.audio_delays = values.get(DELAYS_KEY, self.audio_delays)
 
     def _update_audio_status(self):
         self._follow_output_path()
@@ -2526,6 +2527,7 @@ class LocalPlayerWindow(PlayerWindow):
         if event == "start-file":
             self._frame_back = False
             self.unpause_waiting = False  # a new file drops any deferred unpause
+            self._take_shared_sound()
         elif event == "file-loaded":
             self._file_loaded()
         elif event in ("seek", "playback-restart") and self.loaded and self.current_audio_track():

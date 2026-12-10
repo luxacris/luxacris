@@ -46,7 +46,7 @@ A status line first: `Now: ` and the audio path in effect, live (the former Audi
 - Night mode → `night`: Off, Light, Strong.
 - Maximum volume (a slider): 100 % (default, unity gain), 130 %, 150 %, 200 %. The top of the volume slider and mpv's `volume-max`; the row reads mpv's value back.
 - ReplayGain → `replaygain`: Off (default), Track, Album. The row names the playing track's gain (`Track · −6.5 dB`, `Album · −6.5 dB (track)` without an album gain, `Track · no tags in this file`), or `Not used · bitstreaming`.
-- Output device → `device`. A choice returns to Audio.
+- Output device → `device`. The row: `Default · ` and the device Windows uses, the chosen device, or `Saved device (unavailable)` for one not connected now (the sound goes to no other device). A choice returns to Audio.
 - Passthrough (HDMI) → `passthrough`: a switch each for Dolby Digital (AC3), Dolby Digital Plus (E-AC3), DTS, DTS-HD MA / DTS:X, Dolby TrueHD / Atmos.
 - Speaker layout → `channels`. A choice returns to Audio.
 - Encode to Dolby Digital (switch).
@@ -58,9 +58,11 @@ A status line first: `Now: ` and the audio path in effect, live (the former Audi
 
 The Audio output page (`output`) is retired: its rows moved here unchanged, in the same order.
 
-The YouTube player's Audio page (the first row of its main page) has two rows, with one definition,
+Night mode, Maximum volume, Output device and Audio delay have one definition, `audio_menu` (rows and pages as data), which the YouTube player's Audio page uses too, and one setting each for both players (`audio_menu.SHARED`: the Audio delay's output delays per device and path; This file's delay stays the file's). Each player takes the other's change when its next video starts.
+
+The YouTube player's Audio page (the first row of its main page) has one definition,
 `youtube_audio.rows`: its gear menu renders it and the browser's in-page menu receives it (a pick through the
-`audio` action). A status line first: `Now: ` and what plays, as the I overlay's Audio line (`German · Opus 2.0 ·
+`audio` action: a track's key, or one sound choice). A status line first: `Now: ` and what plays, as the I overlay's Audio line (`German · Opus 2.0 ·
 48 kHz`), or `No audio track`. Then Track → `audio_track`: the video's audio tracks as YouTube names them
 (`English (US) original`, `German`, `English descriptive`), sorted by name, each with its
 codec, channels and bitrate (`Opus 2.0 · 128 kb/s`), the playing one checked; the row shows the playing track, or
@@ -70,6 +72,16 @@ format choice asks for), and a pick returns to Audio. A video with one unnamed t
 lists the stream playing alone; with no sound, `No audio tracks` (disabled). An info note follows the Track row when
 the track asked for the video (the page's at a handoff, or one picked, at a reload) is not offered: `Portuguese
 is not offered for this video here: English (US) original plays.` (a described track: `English descriptive`).
+Then the Local Player's Night mode, Maximum volume, Output device and Audio delay (`audio_menu`: the same rows,
+values, steps and pages, one setting for both players). The YouTube player always plays PCM: Night mode always
+filters (a mode mpv's filter chain, read back, does not run reads `Not used · not taken`, the whole as its tip),
+and Audio delay is the output device's PCM delay: its section names the device (`Default · HDMI TV · PCM · +40 ms
+· Ctrl+− / Ctrl+=`), with no This file section, and Ctrl+= / Ctrl+- move it in the player's window (not in the
+page, where they zoom the page). The browser's in-page menu, which YouTube's page can read, names no device: the
+Output device row reads `Default`, `Chosen device` or `Saved device (unavailable)`, and its page has a note (choose
+a device in the player's own window or the Local Player), System default and the chosen device; the delay page
+names no keys. While the picture is in the page, Maximum volume reads `Not used · in the page`: YouTube's slider
+sets the volume there, up to 100 %.
 
 ### Subtitles (`subtitles`)
 - Track → `sub_track`: Off, then every subtitle track, the shown one checked. The row shows the track, or Off. A pick returns to Subtitles.

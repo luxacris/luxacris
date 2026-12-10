@@ -293,10 +293,13 @@ def is_wasapi_device(name):
     return isinstance(name, str) and name.startswith('wasapi/') and len(name) > len('wasapi/')
 
 
+UNAVAILABLE = 'Saved device (unavailable)'
+
+
 def device_choices(device_list, saved):
     """[(name, label)]: 'auto' first, then mpv's WASAPI devices (passthrough and exclusive
     mode only work there; e.g. 'openal/…' is left out); a saved WASAPI device that is not
-    connected right now stays selectable as "Saved device (unavailable)"."""
+    connected right now stays selectable as UNAVAILABLE."""
     choices = [('auto', 'System default')]
     for device in device_list if isinstance(device_list, list) else []:
         if not isinstance(device, Mapping):
@@ -307,7 +310,7 @@ def device_choices(device_list, saved):
         description = device.get('description')
         choices.append((name, description if isinstance(description, str) and description else name))
     if is_wasapi_device(saved) and all(saved != n for n, _ in choices):
-        choices.append((saved, 'Saved device (unavailable)'))
+        choices.append((saved, UNAVAILABLE))
     return choices
 
 

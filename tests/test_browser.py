@@ -635,6 +635,22 @@ def test_the_page_picks_an_audio_track_and_takes_the_one_playing_back(bridge, mo
     assert bridge.state()['audio'] is None
 
 
+def test_the_page_changes_a_sound_choice_and_one_no_longer_offered_is_refused(bridge, monkeypatch):
+    """The Audio pages' sound choices (audio_menu) from the in-page menu, as the window's gear menu takes them."""
+    w = bridge.window
+    sent = []
+    monkeypatch.setattr(w.backend, 'set', lambda name, value: sent.append((name, value)))
+    monkeypatch.setattr(w.backend, 'command', lambda *args: sent.append(args))
+    monkeypatch.setattr(w, 'show_text', lambda *_: None)
+    w.loaded, w.loading = True, False
+    control = {'action': 'audio', 'video': 'aqz-KE-bpKQ'}
+    assert bridge.handle({**control, 'value': {'delay': 10}})['ok'] is not False
+    assert sent == [('audio-delay', 0.01)] and w.sound.device_delay() == 0.01
+    with pytest.raises(ValueError, match='no longer available'):
+        bridge.handle({**control, 'value': {'device': 'wasapi/{gone}'}})
+    assert sent == [('audio-delay', 0.01)] and w.sound.device == 'auto'
+
+
 @pytest.mark.parametrize('connected', [True, False], ids=['running', 'starting'])
 def test_a_handoff_takes_the_pages_volume_and_mute(bridge, monkeypatch, connected):
     w = bridge.window

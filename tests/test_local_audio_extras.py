@@ -668,3 +668,59 @@ def test_night_filter_leaves_before_switching_to_a_passthrough_track(tmp_path, m
         assert night_commands(fake) == [('af', 'pre', night_filter('light'))]
     finally:
         window.close()
+
+# ---------------------------------------------------------------- one set with the YouTube player (audio_menu.SHARED)
+def test_a_change_writes_only_its_own_setting(tmp_path, monkeypatch, media):
+    """The YouTube player may have changed the device, Night mode or its delay meanwhile: a change of another
+    choice here does not write this window's older value of them back."""
+    import json
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/device': 'wasapi/{tv}', 'audio/night': 'light',
+                                                       'audio/delays': json.dumps({'wasapi/{tv}|pcm': 0.1})})
+    try:
+        settings = window.settings
+        settings.setValue('audio/device', 'wasapi/{phones}')            # the YouTube player's, since
+        settings.setValue('audio/night', 'strong')
+        settings.setValue('audio/delays', json.dumps({'wasapi/{tv}|pcm': 0.1, 'wasapi/{phones}|pcm': 0.04}))
+        window.set_audio_setup(channels='stereo')
+        extras_of(window).set_receiver(release_after=30)
+        window.set_audio_delay(0.2)
+        assert settings.value('audio/device') == 'wasapi/{phones}' and settings.value('audio/night') == 'strong'
+        assert settings.value('audio/channels') == 'stereo' and int(settings.value('audio/release_paused')) == 30
+        assert json.loads(settings.value('audio/delays')) == {'wasapi/{tv}|pcm': 0.2, 'wasapi/{phones}|pcm': 0.04}
+    finally:
+        window.close()
+
+
+def test_a_file_takes_the_youtube_players_changes_since(tmp_path, monkeypatch, media):
+    """One set for both players: what the YouTube player saved meanwhile plays from the next file, without a
+    message."""
+    import json
+    from luxacris.local_volume import VolumeFeature
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        settings = window.settings
+        settings.setValue('audio/device', 'wasapi/{tv}')
+        settings.setValue('audio/night', 'light')
+        settings.setValue('audio/delays', json.dumps({'wasapi/{tv}|pcm': 0.1}))
+        settings.setValue('audio/volume_max', 150)
+        fake.clear()
+        load(window, fake, files['Ep 1.mkv'])
+        assert window.audio.device == 'wasapi/{tv}' and ('audio-device', 'wasapi/{tv}') in fake.sets()
+        assert extras_of(window).setup.night == 'light'
+        assert night_commands(fake) == [('af', 'pre', night_filter('light'))]
+        assert window.device_audio_delay() == 0.1
+        volume = next(f for f in window.features if isinstance(f, VolumeFeature))
+        assert volume.volume_max == 150 and ('volume-max', 150) in fake.sets()
+        assert not fake.named('show-text')
+    finally:
+        window.close()
+
+
+def test_a_saved_device_unplugged_says_so_on_the_output_device_row(tmp_path, monkeypatch, media):
+    window, fake = make_window(tmp_path, monkeypatch, {'audio/device': 'wasapi/{gone}'})
+    try:
+        prop(window, 'audio-device-list', [{'name': 'auto', 'description': 'Autoselect device'}])
+        assert window.settings_menu.device_value() == 'Saved device (unavailable)'
+    finally:
+        window.close()

@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtWidgets import QLabel, QPushButton
 
 from luxacris.local_audio import night_filter
-from luxacris.local_volume import VolumeFeature
+from luxacris.local_replaygain import ReplayGainFeature
 from test_local_display_options import (bitstream_on_receiver, delay_sections, expired_audio_switch, feature,  # noqa: F401
                                         prop, window)
 from test_local_player import load, make_window, media, qapp  # noqa: F401
@@ -80,7 +80,7 @@ def receiver_notes(window):
 
 
 def rows(window):
-    extras, volume = window.audio_extras, feature(window, VolumeFeature)
+    extras, volume = window.audio_extras, feature(window, ReplayGainFeature)
     return {'status': window.audio_status(), 'night': extras.night_value(), 'gain': volume.replaygain_value(),
             'layout': window.settings_menu.channels_value(), 'encode': window.encode_status(),
             'volume': (window.volume.isEnabled(), window.volume.toolTip()), 'delay': delay_sections(window),
@@ -112,7 +112,7 @@ def playing(window, kind):
     window.fake.reply(window, 'audio-out-params', AC3_OUT if kind == 'passthrough' else ENCODED)
     window.set_audio_delay(0.12)
     window.audio_extras.set_receiver(night='light', release_after=30)
-    feature(window, VolumeFeature).set_replaygain('track')
+    feature(window, ReplayGainFeature).set_replaygain('track')
     prop(window, 'replaygain', 'track')
     prop(window, 'pause', False)
     window.fake.clear()

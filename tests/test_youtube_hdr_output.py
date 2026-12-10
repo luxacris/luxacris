@@ -227,16 +227,16 @@ def test_the_browser_changes_hdr_output_and_the_reply_shows_it(bridge):
 
 def test_the_status_keys_are_the_window_key_table(bridge):
     """The page's keys come from the table the window binds (player_ui.KEY_TABLE): every
-    window key is there under the browser's name but the window's own, Always on top and what plays next in it
-    (Up next, Next and Previous of a page's playlist: YouTube's own N, Shift+N and Shift+P in the page), and nothing
-    else."""
+    window key is there under the browser's name but the window's own, Always on top, what plays next in it
+    (Up next, Next and Previous of a page's playlist: YouTube's own N, Shift+N and Shift+P in the page) and the audio
+    delay's Ctrl+=, Ctrl++ and Ctrl+- (the browser's zoom in the page), and nothing else."""
     w = bridge.window
     keys = bridge.state()['keys']
     assert keys == key_bindings(PAGE_ACTIONS, w.SHORTCUT_KEYS)
     assert sorted(set(keys.values())) == sorted(a for a in YOUTUBE_ACTIONS if a not in WINDOW_ACTIONS and any(
         k not in w.SHORTCUT_KEYS for k in KEY_TABLE[a][2]))
-    assert len(keys) == len(w.key_map()) - 4 and {'on_top', 'up_next_now', 'next_file', 'previous_file'} <= set(
-        w.key_map().values())
+    assert len(keys) == len(w.key_map()) - 7 and {'on_top', 'up_next_now', 'next_file', 'previous_file', 'audio_later',
+                                                  'audio_earlier'} <= set(w.key_map().values())
     assert 'Shift+t' not in keys and keys['t'] == 'theater'
     assert not {'n', 'N', 'Shift+n', 'Shift+N', 'Shift+p', 'Shift+P'} & set(keys)
     assert keys['Ctrl+ArrowLeft'] == 'back_60' and keys['PageDown'] == 'next_chapter' and keys[','] == 'previous_frame'

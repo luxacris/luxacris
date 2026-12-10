@@ -24,6 +24,7 @@ from . import subtitle_size
 from . import youtube_audio
 from .config import (DEBAND_STRENGTHS, DENOISERS, DITHERS, GPU_FIT, LEVELS, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES,
                      SHARPENERS, level_text)
+from .audio_menu import delay_text
 from .picture_status import switch_value
 from .step_slider import StepSlider
 from .display_menu import DISPLAY_PAGES, DISPLAY_PARENTS, DISPLAY_TITLES, display_rows
@@ -1046,17 +1047,20 @@ KEY_TABLE = {
     'size_fit': ('Window size: fit the screen', 'Window', ()),
     'escape': ('Cancel Up next · exit full screen', 'Window', ('Esc',)),
 }
-# What the YouTube window has of them: one stream (no audio delay, no files); Up next, Next and Previous through a
-# page's playlist (player_next); Ctrl+O / Ctrl+L open a file / a URL there, and F11 and Esc stay its QShortcuts.
+# What the YouTube window has of them: one stream (no files; the audio delay keys move the output's delay); Up next,
+# Next and Previous through a page's playlist (player_next); Ctrl+O / Ctrl+L open a file / a URL there, and F11 and
+# Esc stay its QShortcuts.
 YOUTUBE_ACTIONS = ('pause', 'back_5', 'forward_5', 'back_10', 'forward_10', 'back_60', 'forward_60', 'start_over',
                    'previous_chapter', 'next_chapter', 'previous_frame', 'next_frame', 'up_next_now', 'seek_percent',
-                   'volume_up', 'volume_down', 'mute', 'next_audio', 'captions', 'next_subtitles', 'subtitles_earlier',
-                   'subtitles_later', 'subtitles_larger', 'subtitles_smaller', 'subtitles_higher', 'subtitles_lower',
-                   'compare', 'previous_file', 'next_file', 'fullscreen', 'theater', 'info', 'on_top', 'escape')
-# ... and the page's (the status 'keys'): all but the window's own, Always on top and what plays next in the window
-# (a page's playlist there; in the page YouTube's own keys go to the page). In the page the picture keeps the
-# browser's place among the windows (attached_overlay).
-WINDOW_ACTIONS = ('on_top', 'up_next_now', 'previous_file', 'next_file', 'escape')
+                   'volume_up', 'volume_down', 'mute', 'next_audio', 'audio_later', 'audio_earlier', 'captions',
+                   'next_subtitles', 'subtitles_earlier', 'subtitles_later', 'subtitles_larger', 'subtitles_smaller',
+                   'subtitles_higher', 'subtitles_lower', 'compare', 'previous_file', 'next_file', 'fullscreen',
+                   'theater', 'info', 'on_top', 'escape')
+# ... and the page's (the status 'keys'): all but the window's own, Always on top, what plays next in the window
+# (a page's playlist there; in the page YouTube's own keys go to the page) and the audio delay's Ctrl+= and Ctrl+-
+# (the browser's zoom in the page). In the page the picture keeps the browser's place among the windows
+# (attached_overlay).
+WINDOW_ACTIONS = ('on_top', 'up_next_now', 'previous_file', 'next_file', 'escape', 'audio_later', 'audio_earlier')
 PAGE_ACTIONS = tuple(action for action in YOUTUBE_ACTIONS if action not in WINDOW_ACTIONS)
 
 
@@ -1077,12 +1081,6 @@ def precise_clock(seconds):
     if millis == 1000:
         whole, millis = whole + 1, 0
     return f"{whole // 3600}:{whole // 60 % 60:02d}:{whole % 60:02d}.{millis:03d}"
-
-
-def delay_text(seconds):
-    """'+200 ms', '0 ms': a subtitle or audio delay as the menus and the OSD say it."""
-    ms = round(seconds * 1000)
-    return f'{ms:+d} ms' if ms else '0 ms'
 
 
 SUBTITLE_DELAY_NOTE = ('Positive values show subtitles later: use it when they come before the speech. '
@@ -2151,7 +2149,8 @@ class SettingsMenu(QWidget):
         elif page in DISPLAY_PAGES:
             self.fill_display(page)
         elif page in youtube_audio.PAGES:
-            self.fill_youtube_audio(page)
+            self.fill_rows(page, youtube_audio.rows(p, page, fresh=True),
+                           lambda change: youtube_audio.change(p, change))
         elif page == 'queue':
             self.fill_queue()
         elif page == 'repeat':
@@ -2178,25 +2177,40 @@ class SettingsMenu(QWidget):
         if row is not None:
             self.scroll.reveal(row)
 
-    def fill_youtube_audio(self, page):
-        """An Audio page from its one definition (youtube_audio.rows), as the browser's in-page menu renders
-        it. A track's pick returns to Audio, on its Track row."""
-        p = self.player
-        for item in youtube_audio.rows(p, page):
-            kind = item['kind']
+    def fill_rows(self, page, rows, run):
+        """Rows of `page` given as data, as the browser's in-page menu renders them: the Audio pages
+        (youtube_audio.rows, audio_menu). A row's change goes to ``run``; then the page its row names ('next') shows,
+        on that row where it is this page, else on the row that opens this one (a track's pick returns to Audio, on
+        its Track row)."""
+        for item in rows:
+            kind, title = item['kind'], item.get('title')
             if kind == 'status':
                 self.status_note = self.note(item['text'])
-            elif kind == 'note':
-                self.note(item['text'], item['tone'])
-            elif kind == 'link':
-                self.row(item['title'], item['value'], item['glyph'],
-                         lambda _=False, to=item['page']: self.options(to), arrow=True)
+                continue
+            if kind == 'note':
+                self.note(item['text'], item.get('tone'))
+                continue
+            if kind == 'section':
+                self.section(item['text'])
+                continue
+            if kind == 'slider':        # a short list of steps, inline (step_slider): a pick stays on the page
+                self.step_slider(item, lambda step, title=title: (run(step['change']), self.options(page, title)))
+                continue
+            if kind == 'link':
+                button = self.row(title, item['value'], item.get('glyph'),
+                                  lambda _=False, to=item['page']: self.options(to), arrow=True)
             else:
-                change = item['change']
-                pick = (lambda _=False, key=change: (p.select_audio_track(key), self.options('audio', 'Track'))
+                change, target = item['change'], item.get('next', page)
+                focus = item.get('name', title) if target == page else self.TITLES.get(page)
+                pick = ((lambda _=False, change=change, target=target, focus=focus: (run(change),
+                                                                                   self.options(target, focus)))
                         if change is not None else None)
-                self.row(item['title'], item['value'], checked=item['checked'],
-                         callback=pick).setEnabled(item['enabled'])
+                button = self.row(title, item.get('value', ''), item.get('glyph'), pick, checked=item['checked'])
+                button.setEnabled(item.get('enabled', True))
+                if item.get('name'):
+                    button.setAccessibleName(item['name'])
+            if item.get('tip'):
+                button.setToolTip(item['tip'])
 
     def fill_picture(self, page):
         """A Post-processing page from its one definition (picture_rows)."""

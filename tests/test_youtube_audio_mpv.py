@@ -141,3 +141,56 @@ def test_each_video_starts_on_the_track_asked_for_it_after_a_pick(window):
     assert w.select_audio_track('de')
     wait_until(styled_app(), lambda: playing(w) == 'de', 20)
     assert opened(w, 'https://www.youtube.com/watch?v=dubbedTrac2', resume=True) == 'de', 'a reload keeps the pick'
+
+
+def ask(w, prop):
+    """mpv's `prop` now (its reply to the window's query)."""
+    replies = []
+    w.query(prop, replies.append)
+    wait_until(styled_app(), lambda: replies, 10)
+    return replies[0]
+
+
+def night_in_chain(w):
+    return [(entry.get('label'), entry.get('enabled', True)) for entry in ask(w, 'af') or []]
+
+
+def test_the_sound_choices_reach_mpv_and_its_answers_reach_the_rows(window):
+    """Night mode's filter in mpv's chain while a video plays, read back by its row; Maximum volume and the audio
+    delay as mpv holds them. mpv runs with --ao=null: nothing is heard, no device opens."""
+    from luxacris import local_volume
+    w, _ = window
+    errors = []
+    w.backend.command_error.connect(errors.append)
+    assert opened(w, audio='en') == 'en'
+    assert youtube_audio.change(w, {'night': 'strong'})
+    wait_until(styled_app(), lambda: night_in_chain(w) == [('luxacris-night', True)], 10)
+    wait_until(styled_app(), lambda: isinstance(w.sound.readback.get('af'), list), 10)
+    assert w.sound.night_value() == 'Strong'
+    assert ask(w, 'ad-lavc-ac3drc') == 2 and ask(w, 'audio-normalize-downmix') is True
+    youtube_audio.change(w, {'night': 'off'})
+    wait_until(styled_app(), lambda: night_in_chain(w) == [], 10)
+    local_volume.feature_of(w).change({'volumeMax': 150})
+    assert ask(w, 'volume-max') == 150
+    wait_until(styled_app(), lambda: local_volume.feature_of(w).volume_max_value() == '150 %', 10)
+    youtube_audio.change(w, {'delay': 50})
+    assert ask(w, 'audio-delay') == pytest.approx(w.audio_delay()) and w.sound.device_delay() == 0.05
+    assert not [e for e in errors if "'get_property'" not in e], errors      # the player's own questions aside
+
+
+def test_a_night_filter_mpv_does_not_run_is_said_and_nothing_else_changes(window, monkeypatch):
+    """A graph mpv cannot make (the model of a filter it refuses): the row says it does not run; the sound goes
+    on."""
+    from luxacris import local_audio
+    w, _ = window
+    errors = []
+    w.backend.command_error.connect(errors.append)
+    assert opened(w, audio='en') == 'en'
+    monkeypatch.setitem(local_audio.NIGHT_GRAPHS, 'light', 'nosuchfilter=x=1')
+    youtube_audio.change(w, {'night': 'light'})
+    wait_until(styled_app(), lambda: isinstance(w.sound.readback.get('af'), list) or errors, 10)
+    # mpv refuses it at the command (its graph cannot be made): its chain stays as it was
+    wait_until(styled_app(), lambda: w.sound.night_value() == 'Not used · not taken', 10)
+    start = w.position
+    wait_until(styled_app(), lambda: w.position > start + 0.5, 20)     # it plays on
+    assert ask(w, 'aid') is not False

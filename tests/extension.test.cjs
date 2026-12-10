@@ -4831,6 +4831,53 @@ test('the Audio pages render the rows the player sends, and a track pick sends t
   o.dom.window.close();
 });
 
+test('the Audio page\'s sound choices send one audio change each and show the page the row names',async()=>{
+  const p=modelPage();await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  const title=()=>d.querySelector('.luxacris-menu .luxacris-name').textContent;
+  const sent=()=>p.calls.findLast(m=>m.type==='audio').value;
+  const back=async()=>{d.querySelector('.luxacris-menu .luxacris-row').click();await settle();};
+  d.querySelector('.ytp-settings-button').click();
+  d.querySelector('[data-setting="audio"]').click();await settle();
+  assert.deepEqual(shown(d),MODEL.audio.rows.map(modelRow));
+  for(const [row,glyph] of [['Night mode','weather-night'],['Maximum volume','volume-high'],['Output device','speaker'],
+                            ['Audio delay','timer-outline']])
+    assert.match(rowNamed(d,row).querySelector('.luxacris-icon img').src,new RegExp(`icons/${glyph}\\.png$`),row);
+  // Maximum volume: a slider whose pick stays on Audio
+  const volume=MODEL.audio.rows.find(r=>r.title==='Maximum volume');
+  const range=rowNamed(d,'Maximum volume').querySelector('.luxacris-step-range');
+  range.value=String(volume.steps.findIndex(s=>s.title==='150 %'));
+  range.dispatchEvent(new p.w.Event('change',{bubbles:true}));await settle();await settle();
+  assert.deepEqual(sent(),{volumeMax:150});
+  assert.equal(title(),'Audio');
+  // Night mode: a mode stays on its page
+  rowNamed(d,'Night mode').click();await settle();
+  assert.equal(title(),'Night mode');
+  assert.deepEqual(shown(d),MODEL.night.rows.map(modelRow));
+  rowNamed(d,'Light').click();await settle();await settle();
+  assert.deepEqual(sent(),{night:'light'});
+  assert.equal(title(),'Night mode');
+  await back();
+  // Audio delay: each step and Reset stay on the page; no key is named there (the browser's zoom keys)
+  rowNamed(d,'Audio delay').click();await settle();
+  assert.deepEqual(shown(d),MODEL.delay.rows.map(modelRow));
+  assert.doesNotMatch(d.querySelector('.luxacris-menu').textContent,/Ctrl/);
+  rowNamed(d,'+10 ms').click();await settle();await settle();
+  assert.deepEqual(sent(),{delay:10});
+  rowNamed(d,'Reset').click();await settle();await settle();
+  assert.deepEqual(sent(),{delay:'reset'});
+  assert.equal(title(),'Audio delay');
+  await forwardsToHost('audio',{delay:10});      // and the worker takes it to the player
+  await back();
+  // Output device: no device named; System default returns to Audio
+  rowNamed(d,'Output device').click();await settle();
+  assert.deepEqual(shown(d),MODEL.device.rows.map(modelRow));
+  rowNamed(d,'System default').click();await settle();await settle();
+  assert.deepEqual(sent(),{device:'auto'});
+  assert.equal(title(),'Audio');
+  p.dom.window.close();
+});
+
 test('a settings slider released during navigation cannot change the previous video',async t=>{
   const display={...MODEL.display,rows:MODEL.display.rows.map(row=>row.kind==='slider' ? {...row,repick:true} : row)};
   const p=modelPage({...MODEL,display});t.after(()=>p.w.close());await settle();

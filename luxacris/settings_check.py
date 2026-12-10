@@ -146,10 +146,12 @@ def legacy_fields(old, library, defaults, omitted):
 
 
 class PlayerSettings:
-    """The settings a window uses, with picture choices shared across the two window scopes."""
+    """The settings a window uses, with the choices both players share (the picture's and the sound's:
+    audio_menu.SHARED) kept across the two window scopes."""
 
     def __init__(self, scope, watch, store=None):
         from . import app_ids, presets
+        from .audio_menu import SHARED as SOUND
         from .config import MOTION_MODE_SETTING, MOTION_RATE_SETTING
         from .display_output import DisplaySetup, dump_display
         from .local_hdr import SETTING as HDR_SWITCH
@@ -159,6 +161,7 @@ class PlayerSettings:
             *('display/' + k for k in dump_display(DisplaySetup())), HDR_SWITCH,
             MOTION_MODE_SETTING, MOTION_RATE_SETTING, 'view/auto_crop', 'presets/defaults', 'presets/chosen',
             'rescalePolicy',  # read-only input for a pipeline this build cannot decode
+            *SOUND,
         }
         self.private = store if store is not None else open_store(scope)
         watch(self.private)
@@ -197,7 +200,7 @@ class PlayerSettings:
             self.picture.sync()
         # Shared keys that joined the set after a store's first import, which took the keys of its time: a key added
         # to picture_keys later is listed here too.
-        for key in (HDR_SWITCH,):
+        for key in (HDR_SWITCH, *SOUND):
             self._join(scope, key)
 
     def _join(self, scope, key):

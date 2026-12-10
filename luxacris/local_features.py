@@ -267,7 +267,7 @@ class Feature:
 
     def audio_rows(self, menu):
         """Add rows to the Audio page (after the tracks and Night mode) with
-        menu.row(); local_volume's Maximum volume and ReplayGain."""
+        menu.row(); local_volume's Maximum volume, local_replaygain's ReplayGain."""
 
     def display_rows(self):
         """Rows for the end of the HDR output page, as display_menu's row dicts (both players' gear menus and the

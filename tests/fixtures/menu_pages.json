@@ -2823,6 +2823,77 @@
     "value": "None",
     "page": "audio_track",
     "glyph": "music-note-outline"
+   },
+   {
+    "kind": "link",
+    "title": "Night mode",
+    "value": "Off",
+    "page": "night",
+    "glyph": "weather-night",
+    "tip": "Off"
+   },
+   {
+    "kind": "slider",
+    "title": "Maximum volume",
+    "value": "Not used · in the page",
+    "glyph": "volume-high",
+    "tip": "In the page YouTube's volume slider sets the volume, up to 100 %. Maximum volume is the top of the desktop player's own volume slider: Playback location → Detached window.",
+    "steps": [
+     {
+      "label": "100",
+      "title": "100 %",
+      "checked": true,
+      "enabled": true,
+      "tip": "Default",
+      "change": {
+       "volumeMax": 100
+      }
+     },
+     {
+      "label": "130",
+      "title": "130 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "volumeMax": 130
+      }
+     },
+     {
+      "label": "150",
+      "title": "150 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "volumeMax": 150
+      }
+     },
+     {
+      "label": "200",
+      "title": "200 %",
+      "checked": false,
+      "enabled": true,
+      "tip": "",
+      "change": {
+       "volumeMax": 200
+      }
+     }
+    ]
+   },
+   {
+    "kind": "link",
+    "title": "Output device",
+    "value": "Default",
+    "page": "device",
+    "glyph": "speaker"
+   },
+   {
+    "kind": "link",
+    "title": "Audio delay",
+    "value": "+46 ms",
+    "page": "delay",
+    "glyph": "timer-outline"
    }
   ],
   "value": "None",
@@ -2839,6 +2910,130 @@
     "change": null,
     "next": "audio",
     "enabled": false
+   }
+  ]
+ },
+ "night": {
+  "title": "Night mode",
+  "parent": "audio",
+  "action": "audio",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "Evens out loud effects and quiet dialogue for late-night listening."
+   },
+   {
+    "kind": "choice",
+    "title": "Off",
+    "checked": true,
+    "change": {
+     "night": "off"
+    },
+    "next": "night",
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "Light",
+    "change": {
+     "night": "light"
+    },
+    "next": "night",
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "Strong",
+    "change": {
+     "night": "strong"
+    },
+    "next": "night",
+    "enabled": true
+   }
+  ]
+ },
+ "device": {
+  "title": "Output device",
+  "parent": "audio",
+  "action": "audio",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "Device names stay out of the web page. Choose a device in the player's own window (Playback location → Detached window) or in the local player: one setting for both players."
+   },
+   {
+    "kind": "choice",
+    "title": "System default",
+    "checked": true,
+    "change": {
+     "device": "auto"
+    },
+    "next": "audio",
+    "enabled": true
+   }
+  ]
+ },
+ "delay": {
+  "title": "Audio delay",
+  "parent": "audio",
+  "action": "audio",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "+46 ms in total. Positive values play the sound later (use when the picture lags behind, for example on a TV with processing). The output delay is kept for each device and sound format, one setting for both players; this player always plays PCM."
+   },
+   {
+    "kind": "section",
+    "text": "Default · PCM · 0 ms"
+   },
+   {
+    "kind": "choice",
+    "title": "−50 ms",
+    "change": {
+     "delay": -50
+    },
+    "next": "delay",
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "−10 ms",
+    "change": {
+     "delay": -10
+    },
+    "next": "delay",
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "+10 ms",
+    "change": {
+     "delay": 10
+    },
+    "next": "delay",
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "+50 ms",
+    "change": {
+     "delay": 50
+    },
+    "next": "delay",
+    "enabled": true
+   },
+   {
+    "kind": "choice",
+    "title": "Reset",
+    "change": {
+     "delay": "reset"
+    },
+    "next": "delay",
+    "enabled": true
+   },
+   {
+    "kind": "section",
+    "text": "Motion · +46 ms, keeps the sound with the picture"
    }
   ]
  }

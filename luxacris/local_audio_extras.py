@@ -25,6 +25,7 @@ import sys
 
 from PySide6.QtCore import QTimer
 
+from .audio_menu import BITSTREAM_ROW, NIGHT_KEY, stored
 from .local_audio import (NIGHT_LABEL, NIGHT_MODES, PASSTHROUGH_FOR, RELEASE_AFTER, WAIT_OPEN, ReceiverSetup,
                           clamp_delay,
                           dump_receiver, is_bitstreaming, load_receiver, night_filter, night_properties,
@@ -79,12 +80,12 @@ def _seconds(value):
 
 
 class AudioExtrasFeature(Feature):
-    PAGES = {'receiver': 'Keep receiver awake', 'release': 'Release when paused', 'night': 'Night mode'}
-    PARENTS = {'receiver': 'audio', 'release': 'audio', 'night': 'audio'}
+    # Night mode's page is the menus' own, one definition with the YouTube player's (audio_menu)
+    PAGES = {'receiver': 'Keep receiver awake', 'release': 'Release when paused'}
+    PARENTS = {'receiver': 'audio', 'release': 'audio'}
     RESTORE_MS = 1500        # longest wait for the device before playing anyway
     RELEASE_UNIT_MS = 1000   # RELEASE_AFTER is in seconds (tests shorten this)
     SETTINGS = ('silence', 'wait_open', 'release_paused', 'night')
-    BITSTREAM_ROW = 'By your receiver (bitstreaming)'
 
     def __init__(self, window):
         super().__init__(window)
@@ -129,8 +130,8 @@ class AudioExtrasFeature(Feature):
     def restore(self, settings):
         self.setup = load_receiver({key: settings.value(f'audio/{key}') for key in self.SETTINGS})
 
-    def set_receiver(self, **changes):
-        """Change keep-awake, wait, release or night mode and apply it live."""
+    def set_receiver(self, osd=True, **changes):
+        """Change keep-awake, wait, release or night mode and apply it live; `osd`: say Night mode's change."""
         old = self.setup
         wanted = replace(old, **changes)
         valid = load_receiver(dump_receiver(wanted))  # a value that is not offered keeps the old one
@@ -138,8 +139,10 @@ class AudioExtrasFeature(Feature):
         if new == old:
             return
         self.setup = new
+        before = dump_receiver(old)
         for key, value in dump_receiver(new).items():
-            self.settings.setValue(f'audio/{key}', value)
+            if before[key] != value:        # only what changed: the YouTube player may have changed Night mode
+                self.settings.setValue(f'audio/{key}', value)
         window = self.window
         before, after = receiver_properties(old), receiver_properties(new)
         if before != after:
@@ -152,8 +155,9 @@ class AudioExtrasFeature(Feature):
                 self.backend.set(key, value)
             self._apply_night()
             text = f'Night mode: {NIGHT_MODES[new.night]}'
-            window.show_text(text + (' · by your receiver (bitstreaming)'
-                                     if self.receiver_decodes() and new.night != 'off' else ''))
+            if osd:
+                window.show_text(text + (' · by your receiver (bitstreaming)'
+                                         if self.receiver_decodes() and new.night != 'off' else ''))
         if old.release_after != new.release_after:
             if not new.release_after and self.released:
                 self._restore_track()  # "Keep": take the device back, still paused
@@ -224,6 +228,8 @@ class AudioExtrasFeature(Feature):
         if message.get('event') == 'start-file':
             self.output_fresh = True
             self._reset_release()
+            # Night mode as stored, one setting for both players: the YouTube player's change since
+            self.set_receiver(osd=False, night=stored(self.settings).get(NIGHT_KEY, self.setup.night))
 
     def before_track(self, track):
         """The window is about to switch to (or reselect) ``track``: the night filter leaves where it may bitstream
@@ -432,7 +438,7 @@ class AudioExtrasFeature(Feature):
         if self.window.track_has_no_sound() and self.setup.night != 'off':
             return not_used('no sound')
         if self.receiver_decodes():
-            return self.BITSTREAM_ROW
+            return BITSTREAM_ROW
         return NIGHT_MODES[self.setup.night]
 
     def live_value(self):
@@ -468,20 +474,13 @@ class AudioExtrasFeature(Feature):
                                          'checked': setup.wait_open == seconds, 'enabled': True, 'tip': '',
                                          'change': seconds} for seconds, label in WAIT_OPEN.items()]},
                              lambda step: pick(wait_title, wait_open=step['change'])())
-        elif page == 'release':
+        else:
             menu.note('Exclusive mode (passthrough) holds the output device, so other apps are silent while '
                       'the player is paused. Releasing it lets them play; Play brings the sound back.')
             for seconds, label in RELEASE_AFTER.items():
                 menu.row(label, checked=setup.release_after == seconds, callback=pick(label, release_after=seconds))
             if not self.window.audio_setup().exclusive_mode:
                 menu.note('The device is shared now (exclusive mode is off), so nothing needs releasing.')
-        else:
-            menu.note('Evens out loud effects and quiet dialogue for late-night listening.')
-            for mode, label in NIGHT_MODES.items():
-                menu.row(label, checked=setup.night == mode, callback=pick(label, night=mode))
-            if self.receiver_decodes():
-                menu.note(f'{self.BITSTREAM_ROW}: the player sends the sound untouched, so use the receiver\'s '
-                          'own night mode (dynamic range compression).')
         menu.status_note = menu.note(menu.status_text())
         return True
 

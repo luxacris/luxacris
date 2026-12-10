@@ -43,7 +43,9 @@ class ControlsMixin:
                 'previous_file': lambda: self.play_neighbor(-1), 'next_file': lambda: self.play_neighbor(1),
                 'seek_percent': lambda: self.seek_percent((key - Qt.Key.Key_0) * 10),
                 'volume_up': lambda: self.change_volume(5), 'volume_down': lambda: self.change_volume(-5),
-                'mute': self.toggle_mute, 'next_audio': self.cycle_audio_tracks, 'captions': self.toggle_captions,
+                'mute': self.toggle_mute, 'next_audio': self.cycle_audio_tracks,
+                'audio_later': lambda: self.nudge_audio_delay(10), 'audio_earlier': lambda: self.nudge_audio_delay(-10),
+                'captions': self.toggle_captions,
                 'next_subtitles': self.cycle_subtitles,
                 'subtitles_earlier': lambda: self.nudge_subtitle_delay(-0.1),
                 'subtitles_later': lambda: self.nudge_subtitle_delay(0.1),
@@ -56,6 +58,10 @@ class ControlsMixin:
         """The callable a player key runs, or None to let Qt handle the key."""
         action = self.key_map().get(key_id(key, modifiers))
         return self.key_callback(action, key) if action else None
+
+    def nudge_audio_delay(self, ms):
+        """Ctrl+= / Ctrl+-: the output's delay (a YouTube video has no file of its own to keep one with)."""
+        self.sound.nudge_delay(ms)
 
     def key_text(self, action):
         """The key of a player action as menus name it ('B', a QShortcut's: Esc); '' when it has none."""

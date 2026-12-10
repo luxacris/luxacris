@@ -204,7 +204,7 @@ def validate(message):
                                  or not (value == 0 or 100 <= value <= 4320)):
             raise ValueError("Unsupported quality.")
     elif action == "audio":
-        value = audio_track(value)
+        value = audio_track(value) if isinstance(value, str) else validate_sound(value)
     elif action == "subtitleStyle":
         if value not in subtitle_size.CHANGES:
             raise ValueError("Unsupported subtitle size or position.")
@@ -241,6 +241,28 @@ def audio_track(value, blank=True):
     if not isinstance(value, str) or not (KEY.fullmatch(value) or blank and value == ""):
         raise ValueError("Expected an audio track.")
     return value
+
+
+def validate_sound(change):
+    """One sound choice of the YouTube player's Audio pages (audio_menu): a Night mode, a Maximum volume step, an
+    output device ('auto' or mpv's WASAPI name; the player takes only one it offers) or an audio delay step or
+    Reset."""
+    from .audio_menu import DELAY_STEPS, VOLUME_MAX
+    from .local_audio import NIGHT_MODES, is_wasapi_device
+    checks = {"night": lambda v: v in NIGHT_MODES,
+              "volumeMax": lambda v: v in VOLUME_MAX,
+              "device": lambda v: v == "auto" or is_wasapi_device(v) and len(v) <= 512,
+              "delay": lambda v: v == "reset" or v in DELAY_STEPS}
+    if not isinstance(change, dict) or len(change) != 1:
+        raise ValueError("Expected a sound choice.")
+    key, value = next(iter(change.items()))
+    try:
+        valid = key in checks and not isinstance(value, float) and checks[key](value)     # 10.0 is no step
+    except TypeError:       # an unhashable value
+        valid = False
+    if not valid:
+        raise ValueError("Unsupported sound choice.")
+    return {key: value}
 
 
 def shown_page(page):

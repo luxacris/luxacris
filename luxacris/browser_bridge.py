@@ -872,8 +872,8 @@ class BrowserBridge(QObject):
                 if index < 0:
                     raise ValueError("That setting is no longer available.")
                 combo.setCurrentIndex(index)
-            elif action == "audio":
-                if not self.window.select_audio_track(message["value"]):
+            elif action == "audio":         # a track, or a sound choice (youtube_audio.change)
+                if not youtube_audio.change(self.window, message["value"]):
                     raise ValueError("That setting is no longer available.")
             elif action == "volume":
                 self.window.volume.setValue(round(message["value"]))

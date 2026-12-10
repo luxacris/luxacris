@@ -900,6 +900,10 @@ the video's subtitle languages under **Subtitles/CC**, and its audio tracks unde
   awake is on), for one that misses the start; **Audio ▸ Release when paused** lets other apps play while the
   player holds the device in exclusive mode and is paused. The Audio line of the I overlay shows what actually
   happens.
+- **Night mode**, **Maximum volume**, **Output device** and the output's **Audio delay** (kept for each device
+  and sound format; a file's own delay stays with the file) are one setting for the local player and the browser
+  player: a change in one is used by the other from its next video. An output device that is not connected
+  reads **Saved device (unavailable)**: the sound is not sent to another device in its place.
 
 ## The browser player window
 
@@ -973,6 +977,14 @@ The player sends no channel name or video artwork.
   for a video (the page's, or one you picked, at a reload) is not offered to the
   player, **Audio** says so and names the track that plays. A video with one track shows that track; a live
   video's sound comes with its picture, and **Track** shows what plays.
+  Below Track, **Night mode**, **Maximum volume**, **Output device** and **Audio delay** are the local
+  player's, with the same choices and one setting for both players ([Audio](#audio)). This player always
+  plays the sound as PCM, so Night mode always works on it, and Audio delay is the output device's delay
+  for PCM: Ctrl+= (or Ctrl++) and Ctrl+- shift it by 10 ms in this window; a YouTube video has no
+  delay of its own. In YouTube's page its gear menu names no output device, since the page can read
+  that menu: it offers System default, and you choose another device in this window (Playback
+  location → Detached window) or in the local player. While the video plays in the page, YouTube's
+  volume slider sets the volume, up to 100 %, so Maximum volume does nothing there and says so.
 - **Subtitles/CC** lists the video's caption tracks, manual and automatic, and
   Off. **Load subtitles…** adds an SRT, ASS or VTT file. **Size and position** makes
   the captions larger or smaller (= or + / -) and higher or lower (Shift+Up / Shift+Down),
@@ -1081,8 +1093,9 @@ player and keep the pause state and speed. Full screen (its button,
 double-click or F) is YouTube's own while the video sits in the page, and the
 player's own when detached; YouTube's theater control still changes the page
 layout. Audio and Post-processing have the same rows, values and tooltips as the
-player's own gear menu, the Preset pages included (Rename… and Import presets from a file… only in the player).
-The Rescale pipeline, a window in the player, opens as pages of this menu. Compare, or turning effects off, does not reproduce YouTube's own
+player's own gear menu, the Preset pages included (Rename… and Import presets from a file… only in the player),
+but for the output device's name, which stays out of the page ([the player's window](#the-browser-player-window),
+Audio). The Rescale pipeline, a window in the player, opens as pages of this menu. Compare, or turning effects off, does not reproduce YouTube's own
 renderer pixel for pixel. With the switch off, YouTube's own settings menu is
 unchanged.
 
@@ -1438,6 +1451,7 @@ messages on the picture. These keys cannot be changed here.
 | Up / Down | Volume up / down |
 | M | Mute |
 | A | Next audio track |
+| Ctrl+= (or Ctrl++) / Ctrl+- | Audio delay +10 ms / −10 ms |
 | **Subtitles** | |
 | C | Subtitles on / off |
 | S | Next subtitle track |
@@ -1457,8 +1471,8 @@ messages on the picture. These keys cannot be changed here.
 
 ### In the browser, with the Lux Acris switch on
 
-The browser player's keys above, except Always on top, which is the window's own, and where
-YouTube's own keys stay in charge.
+The browser player's keys above, except Always on top, which is the window's own, Ctrl+= and Ctrl+-,
+which zoom the page, and where YouTube's own keys stay in charge.
 PgUp / PgDown, the frame steps (, and .), Home, M, A, S, Z, X, B, = (or +), - and
 Shift+Up / Shift+Down show the same messages on the picture as in the player's window. The other keys show their
 change in the controls under the video, without a message on the picture:

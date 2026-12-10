@@ -18,7 +18,8 @@ from luxacris.display_probe import DisplayInfo, icc_file_problem, icc_header_pro
 from luxacris.backend import MpvBackend
 from luxacris.display_integration import DisplayIntegration
 from luxacris.local_refresh import SYNC_POLLED, SYNC_SETTLE_MS, RefreshRateFeature
-from luxacris.local_volume import VolumeFeature, gain_text, track_gain
+from luxacris.local_replaygain import ReplayGainFeature, gain_text, track_gain
+from luxacris.local_volume import VolumeFeature
 from step_sliders import pick, slider, slider_names, step_titles
 from test_local_player import AUDIO, load, make_window, media, no_display_probe, qapp  # noqa: F401
 
@@ -512,7 +513,8 @@ def test_sync_to_the_display_is_restored(tmp_path, monkeypatch):
 def test_maximum_volume_sets_the_slider_and_mpv(window):
     menu = window.settings_menu
     volume = feature(window, VolumeFeature)
-    assert volume.arguments() == ['--volume-max=100', '--replaygain=no']
+    assert volume.arguments() == ['--volume-max=100'] and feature(window, ReplayGainFeature).arguments() == [
+        '--replaygain=no']
     assert window.volume.maximum() == 100
     menu.open_page('audio')
     assert 'Maximum volume 100 %' in slider_names(menu) and 'volume_max' not in menu.TITLES   # a slider
@@ -537,8 +539,8 @@ def test_a_saved_volume_above_100_survives_a_restart(tmp_path, monkeypatch):
                                                                 'audio/replaygain': 'album'})
     try:
         assert window.volume.maximum() == 200 and window.volume.value() == 180
-        volume = feature(window, VolumeFeature)
-        assert volume.arguments() == ['--volume-max=200', '--replaygain=album']
+        assert feature(window, VolumeFeature).arguments() == ['--volume-max=200']
+        assert feature(window, ReplayGainFeature).arguments() == ['--replaygain=album']
         assert {'volume-max', 'replaygain'} <= set(window.observed_properties())
     finally:
         window.close()
@@ -551,7 +553,7 @@ def test_a_saved_volume_above_100_survives_a_restart(tmp_path, monkeypatch):
 
 def test_replaygain_names_the_tracks_gain(window):
     menu = window.settings_menu
-    volume = feature(window, VolumeFeature)
+    volume = feature(window, ReplayGainFeature)
     assert gain_text(-6.5) == '−6.5 dB' and gain_text(1.25) == '+1.2 dB'
     tagged = {**AUDIO[1], 'replaygain-track-gain': -6.5, 'replaygain-track-peak': 0.9}
     assert track_gain(tagged, 'track') == (-6.5, 'track')
@@ -1815,7 +1817,7 @@ def test_a_track_without_sound_has_no_bitstream_encoding_or_night_mode_rows(wind
     answered, no sound after the deadline (its reply left aside), and once the decoder reports the output is
     asked again."""
     bitstream_on_receiver(window)
-    extras, volume = window.audio_extras, feature(window, VolumeFeature)
+    extras, volume = window.audio_extras, feature(window, ReplayGainFeature)
     extras.set_receiver(night='light')
     volume.set_replaygain('track')
     prop(window, 'replaygain', 'track')
