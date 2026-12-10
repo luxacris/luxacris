@@ -260,6 +260,9 @@ NOTICES = {
     SHADERS: 'The list in Your shaders is not being saved: {why}. Shaders you add or remove are not kept.',
     SWITCHES: 'A change to the update and new-version checks was not saved, so it is not kept: {why}.',
 }
+# Under a switch both players share whose change Windows did not save, where it is changed outside a player (Browser
+# setup, the extension's menu): the switch shows the setting in use.
+SWITCH_NOT_SAVED = 'Windows could not save this change, so it is not kept. The switch shows the setting in use.'
 
 
 def registry_key(settings):

@@ -285,19 +285,34 @@ function closeNative() {
   try { connection?.disconnect(); } catch {}
 }
 
-// The menu's Output device (popup.js): the player's Output device page by name, for this extension's own page
-// alone (YouTube's page never gets it), and a pick of one there (the player's setting, one for both players).
+// A request of the extension's menu (popup.js), for this extension's own page alone (YouTube's page never sends one).
 // Nothing of it is kept; a connection opened for it alone closes after it.
-async function outputDevice(message) {
+async function fromMenu(request) {
   const {ownerTab=null}=await chrome.storage.session.get('ownerTab');
-  const response=await native('value' in message ? {action:'device',value:message.value} : {action:'devices'});
+  const response=await native(request);
   if(ownerTab===null) closeNative();
   return response;
 }
+// The menu's Output device: the player's Output device page by name, and a pick of one there (the player's setting,
+// one for both players).
+const outputDevice=message=>fromMenu('value' in message ? {action:'device',value:message.value} : {action:'devices'});
+// The menu's New versions, which the host answers itself (native_host.versions: the player need not run, nothing is
+// asked online): read, or its switch set (one setting for both players).
+const menuVersions=message=>fromMenu({action:'versions',...(typeof message.value==='boolean' ? {value:message.value} : {})});
+// The page's line where this extension is older (shared.js, older), from its manifest as loaded,
+// the one in its folder now and the player's version (a status's); none once closed for this loaded version in the
+// browser session.
+async function olderLine(player) {
+  const loaded=chrome.runtime.getManifest().version;
+  if((await chrome.storage.session.get('olderClosed')).olderClosed===loaded) return '';
+  const folder=await fetch(chrome.runtime.getURL('manifest.json')).then(r=>r.json()).then(m=>m.version,()=>null);
+  const older=LuxAcris.older(loaded,folder,player);
+  return older ? LuxAcris.olderLine(older) : '';
+}
 
 async function handle(message, sender) {
-  if(message.type==='outputDevice' && !sender.tab && sender.url===chrome.runtime.getURL('popup.html'))
-    return outputDevice(message);
+  if(['outputDevice','versions'].includes(message.type) && !sender.tab && sender.url===chrome.runtime.getURL('popup.html'))
+    return message.type==='versions' ? menuVersions(message) : outputDevice(message);
   if (!trustedTab(sender)) return {ok: false, error: "Only a YouTube tab can control the desktop player."};
   if(message.type==='audibility') return {audible:tabAudibleFor(sender.tab,message.video)};
   const tabId = sender.tab.id;
@@ -374,7 +389,8 @@ async function handle(message, sender) {
         chrome.tabs.sendMessage(ownerTab, {type: "released"}).catch(() => {});
       }
     }
-    return response.ok ? {...await signinView(mediaView(response,sender.tab),wanted,sender.tab),inPageOff:off} : response;
+    return response.ok ? {...await signinView(mediaView(response,sender.tab),wanted,sender.tab),inPageOff:off,
+      older:await olderLine(running.version)} : response;
   }
   // Show log on the page's error note: the player's Playback log. The playback it was about has ended, so no tab
   // need own one; a connection made for it alone closes again.
@@ -382,6 +398,13 @@ async function handle(message, sender) {
     const reply=await native({action:'log'});
     if(ownerTab===null) closeNative();
     return reply;
+  }
+  // Close on the page's notice: of a new version, the players' Close for it (the host keeps it, one for all players);
+  // of this extension older than the player, kept for this loaded version in the browser session.
+  if (message.type === 'dismiss') return native({action:'dismiss',value:message.value});
+  if (message.type === 'olderClosed') {
+    await chrome.storage.session.set({olderClosed:chrome.runtime.getManifest().version});
+    return {ok:true};
   }
   if (ownerTab !== tabId) return {ok: false, released: true, error: "Another tab is playing in the desktop player. Turn on the switch to play this video there."};
   if(message.type==='transport') {

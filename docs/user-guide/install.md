@@ -43,6 +43,9 @@ File…**. Select the XPI and confirm. Refresh YouTube and turn on the switch ne
 play in the page, as in Edge and Chrome, with the differences
 [COMPATIBILITY.md](../../COMPATIBILITY.md#firefox-on-windows) lists. In-page picture processing is off in Firefox.
 
+In private windows the switch shows only once you allow the add-on there: open it in `about:addons` and set
+**Run in Private Windows** to **Allow**. The extension's menu says so while it is not allowed.
+
 ### Edge and Chrome
 
 Add the extension once through the browser's Developer mode. **Browser setup** shows
@@ -54,6 +57,11 @@ the folder to choose and has buttons to copy it.
 4. Refresh YouTube and turn on the switch next to the gear in the player controls.
 
 Keep that folder where it is. Reopen the guide at any time from **Start ▸ Lux Acris ▸ Browser setup**.
+
+In InPrivate and incognito windows the switch shows only once you allow the extension there: **Details** on
+its card, then **Allow in InPrivate** (Edge) or **Allow in Incognito** (Chrome). The extension's menu says
+so while it is not allowed.
+
 How the extension works on YouTube and on other sites: the
 [user guide](../user-guide.md#videos-from-the-browser).
 
@@ -89,7 +97,16 @@ viewing history and files of your own in the folder stay.
 Firefox can update the signed extension when the release publishes its update file. You can also add
 the newer signed XPI using **Install Add-on From File…**. In Edge and Chrome, open
 `edge://extensions` or `chrome://extensions`, click **Reload** on its
-card and refresh YouTube. An extension added through Developer mode does not update by itself.
+card and refresh YouTube. An extension added through Developer mode does not update by itself: until
+you reload it (or restart the browser), the browser runs its old code. The extension's menu says so:
+`This extension (<its version>) is older than the desktop player (<version>): click Reload on its card
+in the browser's extensions page, then refresh YouTube.` The menu runs the files in the folder, so for
+the folder Browser setup shows it says this from the first update on; over an extension of 1.0.1, which
+cannot give it the player's version, it says `older than the version in its folder (<version>)`. For a
+folder of your own, from the release's extension zip, it says the same where you replaced the folder
+first, and to replace the folder with the new version's where the player is newer; an extension of
+1.0.1 does not say the latter. An extension of a later version than 1.0.1 also says it on the note over
+a video from YouTube while that video is not playing, until you close it.
 
 ## Uninstall
 

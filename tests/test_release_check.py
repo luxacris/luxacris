@@ -387,6 +387,180 @@ def test_browser_setup_switch_and_download(guide, monkeypatch):
     assert window.release_status.text() == 'Off: nothing is checked.'
 
 
+def host(monkeypatch, message, browser='chromium', player=None):
+    """The host's answer to `message` (native_host.dispatch) with `player` the player's answer to what the host relays
+    (None: no player runs); its own answers reach no player."""
+    from luxacris import browser_bridge, native_host
+
+    def request(*_, **__):
+        if player is None:
+            raise ConnectionError('no player')
+        return dict(player)
+    monkeypatch.setattr(browser_bridge, 'request', request)
+    return native_host.dispatch(message, browser)
+
+
+def test_the_host_answers_the_extensions_menu_as_the_local_players_page(monkeypatch, github):
+    """The extension's menu reads the local player's New versions page from the host, with no player and from this
+    PC: nothing is asked online, and a read writes nothing. A Close in a player quiets the notices, not the menu."""
+    installed(monkeypatch)
+    out = 'Version 1.0.0 is out. You have 0.11.0.'
+    record = (rc.folder() / 'state.json').read_bytes()
+    monkeypatch.setattr(rc, 'set_enabled', lambda *_, **__: pytest.fail('a read wrote the switch'))
+    assert host(monkeypatch, {'action': 'versions'}) == {
+        'ok': True, 'title': 'New versions', 'status': out, 'switch': 'Tell me about new versions', 'on': True,
+        'reason': '', 'warning': '', 'note': rc.NOTE, 'download': PAGE, 'tip': 'Open the release page in your browser',
+        'version': CURRENT}
+    assert github.calls == [] and (rc.folder() / 'state.json').read_bytes() == record
+    rc.dismiss('v1.0.0')
+    assert [host(monkeypatch, {'action': 'versions'})[key] for key in ('status', 'download')] == [out, PAGE]
+    updates.save_state(rc.folder(), {**rc.read_state(), 'latest': 'v0.11.0'})
+    reply = host(monkeypatch, {'action': 'versions'})
+    assert reply['status'].startswith('Version 0.11.0 is up to date') and reply['download'] is None
+
+
+def test_the_extensions_switch_is_the_shared_setting_and_off_says_nothing(monkeypatch, github):
+    installed(monkeypatch)
+    reply = host(monkeypatch, {'action': 'versions', 'value': False})
+    assert rc.enabled() is False
+    assert [reply[key] for key in ('on', 'status', 'download', 'warning')] == [False, 'Off: nothing is checked.', None, '']
+    assert rc.check(CURRENT, now=2e9) is None and github.calls == []
+    reply = host(monkeypatch, {'action': 'versions', 'value': True})
+    assert rc.enabled() is True and reply['on'] is True and reply['download'] == PAGE
+    # A change Windows did not keep: the setting in use, and why.
+    monkeypatch.setattr(rc, 'set_enabled', lambda on, check=None: False)
+    reply = host(monkeypatch, {'action': 'versions', 'value': False})
+    assert reply['on'] is True and reply['warning'] == (
+        'Windows could not save this change, so it is not kept. The switch shows the setting in use.')
+
+
+def test_the_extensions_switch_stays_off_and_unchanged_where_the_build_cannot_check(monkeypatch, github):
+    monkeypatch.setattr(rc, 'running_version', lambda: CURRENT)
+    rc.folder().mkdir(parents=True, exist_ok=True)
+    updates.save_state(rc.folder(), {'latest': 'v1.0.0', 'error': '', 'last_check': 1.79e9})
+    reply = host(monkeypatch, {'action': 'versions', 'value': False})
+    assert rc.enabled() is True, 'a greyed switch changes nothing'
+    assert [reply[key] for key in ('on', 'reason', 'status', 'download')] == [
+        False, 'only in the installed player', 'Off: only in the installed player.', None]
+    assert host(monkeypatch, {'action': 'status'})['release'] is None, 'no notice either'
+
+
+@pytest.mark.parametrize('player', [{'ok': True, 'protocol': 7}, None])
+def test_each_status_carries_the_notice_due_by_the_players_rule(monkeypatch, github, player):
+    """Each status the host relays (or answers itself, no player running yet) carries the player's version and the
+    notice due now, read fresh: the players' rule (offer), in words without a version number, with the release page
+    it was built from. Off, a Close in a player, nothing newer, a checkout: none."""
+    status = {'action': 'status'}
+    due = {'tag': 'v1.0.0', 'page': PAGE, 'text': 'A new version is out.', 'tip': 'Open the release page in your browser'}
+    assert [host(monkeypatch, status, player=player)[key] for key in ('version', 'release')] == [rc.running_version(), None]
+    installed(monkeypatch)
+    record = (rc.folder() / 'state.json').read_bytes()
+    reads = []
+    monkeypatch.setattr(rc, 'running_version', lambda: reads.append(1) or CURRENT)
+    reply = host(monkeypatch, status, player=player)
+    assert len(reads) == 1, 'one version read for a status'
+    assert (reply['version'], reply['release']) == (CURRENT, due) and reply['ok'] is (player is not None)
+    rc.set_enabled(False)
+    assert host(monkeypatch, status, player=player)['release'] is None, 'off'
+    assert (rc.folder() / 'state.json').read_bytes() == record, 'a status writes nothing to the record'
+    rc.set_enabled(True)
+    assert host(monkeypatch, status, player=player)['release'] == due, 'an Off is no Close'
+    rc.dismiss('v1.0.0')
+    assert host(monkeypatch, status, player=player)['release'] is None, 'closed in a player'
+    updates.save_state(rc.folder(), {**rc.read_state(), 'latest': 'v1.1.0'})
+    assert host(monkeypatch, status, player=player)['release']['tag'] == 'v1.1.0', 'a newer one is due again'
+    updates.save_state(rc.folder(), {**rc.read_state(), 'latest': 'v0.11.0'})
+    assert host(monkeypatch, status, player=player)['release'] is None, 'up to date'
+    assert github.calls == []
+
+
+def test_the_record_keeps_the_newest_release_closed(monkeypatch, github):
+    """A Close raises `dismissed` only to a newer release and never lowers it, keeping the rest of the record (the
+    next check's time); a release is due only above it. A Close the record could not keep says so."""
+    installed(monkeypatch, latest='v1.1.0')
+    updates.save_state(rc.folder(), {**rc.read_state(), 'next_check': 1.8e9})
+    before = rc.read_state()
+    assert rc.dismiss('v1.1.0') is True and rc.read_state() == {**before, 'dismissed': 'v1.1.0'}
+    assert rc.notice_due() is None
+    assert rc.dismiss('v1.0.0') is True and rc.read_state()['dismissed'] == 'v1.1.0', 'a stale Close lowers nothing'
+    updates.save_state(rc.folder(), {**rc.read_state(), 'latest': 'v1.0.0'})
+    assert rc.notice_due() is None, 'an older release under the newest closed'
+    updates.save_state(rc.folder(), {**rc.read_state(), 'latest': 'v1.2.0'})
+    assert rc.notice_due()[0] == 'v1.2.0'
+
+    def refused(*_):
+        raise PermissionError(5, 'Access is denied')
+    monkeypatch.setattr(updates, 'save_state', refused)
+    assert rc.dismiss('v1.2.0') is False and rc.notice_due()[0] == 'v1.2.0'
+    assert host(monkeypatch, {'action': 'dismiss', 'value': 'v1.2.0'}) == {'ok': False}, 'the page keeps it shown'
+    assert github.calls == []
+
+
+def test_close_on_the_pages_notice_is_the_players_close(tmp_path, monkeypatch, github):
+    """The page's Close keeps the release quiet as a player's Close does (one `dismissed` for all players): a local
+    player's notice showing follows it when its window is activated, as it follows an Off made elsewhere."""
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+    installed(monkeypatch)
+    window, fake = make_window(tmp_path, monkeypatch)
+    window.isActiveWindow = lambda: True         # activated (a test never takes the real foreground)
+    activate = lambda: QApplication.sendEvent(window, QEvent(QEvent.Type.ActivationChange))  # noqa: E731
+    try:
+        window._show_home()
+        assert not window.notice_banner.isHidden()
+        assert host(monkeypatch, {'action': 'dismiss', 'value': 'v1.0.0'}) == {'ok': True}
+        assert rc.read_state()['dismissed'] == 'v1.0.0' and rc.notice_due() is None
+        activate()
+        assert window.notice_banner.isHidden()
+        updates.save_state(rc.folder(), {**rc.read_state(), 'latest': 'v1.1.0'})
+        activate()
+        assert window.notice_banner.text() == 'Note: Version 1.1.0 is out. You have 0.11.0.'
+        rc.set_enabled(False)
+        activate()
+        assert window.notice_banner.isHidden(), 'an Off made elsewhere'
+    finally:
+        window.close()
+    assert github.calls == []
+
+
+def test_a_players_close_closes_the_release_due_then_and_stays_where_not_kept(tmp_path, monkeypatch, github):
+    """A notice drawn for one release, the record moved on since (a newer one seen, closed elsewhere): its Close
+    closes the release due at that moment, never an older one over a newer Close; where the record could not keep
+    it, the notice stays for another Close."""
+    installed(monkeypatch)
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        banner = window.notice_banner
+        window._show_home()
+        assert banner.text() == 'Note: Version 1.0.0 is out. You have 0.11.0.'
+        updates.save_state(rc.folder(), {**rc.read_state(), 'latest': 'v1.1.0'})
+        banner.close_button.click()
+        assert banner.isHidden() and rc.read_state()['dismissed'] == 'v1.1.0', 'the release due then'
+        updates.save_state(rc.folder(), {**rc.read_state(), 'latest': 'v1.2.0'})
+        window._show_home()
+        save = updates.save_state
+
+        def refused(*_):
+            raise PermissionError(5, 'Access is denied')
+        monkeypatch.setattr(updates, 'save_state', refused)
+        banner.close_button.click()
+        assert not banner.isHidden(), 'not kept: it stays'
+        monkeypatch.setattr(updates, 'save_state', save)
+        banner.close_button.click()
+        assert banner.isHidden() and rc.read_state()['dismissed'] == 'v1.2.0'
+        updates.save_state(rc.folder(), {**rc.read_state(), 'latest': 'v1.3.0'})
+        window._show_home()
+        assert host(monkeypatch, {'action': 'dismiss', 'value': 'v1.3.0'}) == {'ok': True}   # closed in the page
+        banner.close_button.click()
+        assert banner.isHidden() and rc.read_state()['dismissed'] == 'v1.3.0', 'nothing due: it goes'
+        updates.save_state(rc.folder(), {**rc.read_state(), 'latest': 'v1.1.0', 'dismissed': 'v1.2.0'})
+        window._show_home()
+        assert banner.isHidden(), 'nothing due under the newest closed'
+    finally:
+        window.close()
+    assert github.calls == []
+
+
 def test_start_checks_in_the_background_and_the_result_reaches_the_window(tmp_path, monkeypatch, github):
     import time
     from PySide6.QtWidgets import QApplication
@@ -406,6 +580,16 @@ def test_start_checks_in_the_background_and_the_result_reaches_the_window(tmp_pa
         assert len(github.calls) == 1 and rc.read_state()['latest'] == 'v1.0.0'
     finally:
         window.close()
+
+
+def test_a_players_notice_waits_while_a_video_plays(monkeypatch):
+    """offer: a release due is said only while nothing plays (a check that ends during a video hides it)."""
+    installed(monkeypatch)
+    calls = []
+    banner = SimpleNamespace(hide=lambda: calls.append('hide'), show_notice=lambda *args: calls.append('show'))
+    playing = SimpleNamespace(notice_banner=banner, source='https://www.youtube.com/watch?v=aqz-KE-bpKQ', loading=False)
+    assert rc.offer(playing) is False and calls == ['hide']
+    assert rc.offer(SimpleNamespace(notice_banner=banner, source='', loading=False)) is True and calls == ['hide', 'show']
 
 
 def test_the_browser_player_is_idle_without_a_video():

@@ -85,6 +85,35 @@ globalThis.LuxAcris = {
   // frames carry no colour information at all ('colours-unknown', processing/logic.js) in any browser.
   get processing() { return this.capabilities.processing; },
   PROCESSING_OFF: 'Picture processing needs Edge or Chrome: Firefox does not say whether a video is HDR.',
+  // Edge and Chrome run the extension they loaded until it is reloaded, while the installer replaces the player's copy
+  // of its files in place; Firefox's add-on is a signed release of its own, which Firefox updates (nothing is said
+  // there). What this extension is behind and the step that brings it up to date, or null: its folder newer than what
+  // runs (`loaded`: its manifest as loaded, `folder`: the manifest in its folder now; the desktop player's own copy
+  // where the player's version is the folder's), or its folder what runs but older than the player's (a folder of
+  // the viewer's own, from the release's zip). A version that does not read counts as none.
+  older(loaded, folder, player) {
+    if (this.browser === 'firefox') return null;
+    const parts = v => /^\d{1,9}(\.\d{1,9}){0,3}$/.test(v ?? '') ? [...v.split('.').map(Number), 0, 0, 0].slice(0, 4) : null;
+    const below = (a, b) => {
+      const [x, y] = [parts(a), parts(b)];
+      const i = x && y ? x.findIndex((n, k) => n !== y[k]) : -1;
+      return i >= 0 && x[i] < y[i];
+    };
+    if (below(loaded, folder))
+      return {behind: player === folder ? 'player' : 'folder', version: folder, step: this.OLDER_RELOAD};
+    return folder === loaded && below(loaded, player) ? {behind: 'player', version: player, step: this.OLDER_REPLACE} : null;
+  },
+  OLDER_THAN: {player: 'the desktop player', folder: 'the version in its folder'},
+  OLDER_RELOAD: "click Reload on its card in the browser's extensions page, then refresh YouTube.",
+  OLDER_REPLACE: "replace its folder with the new version's, then click Reload on its card in the browser's extensions " +
+    'page and refresh YouTube.',
+  // The line: the menu's with the versions (`loaded` given), the page's (its notice form, content.js) without, as the
+  // site's scripts read its document.
+  olderLine(older, loaded) {
+    const than = this.OLDER_THAN[older.behind];
+    return loaded ? `This extension (${loaded}) is older than ${than} (${older.version}): ${older.step}`
+      : `This extension is older than ${than}: ${older.step}`;
+  },
   // Whether a reply to a status ends the playback's session (the worker's ownership, the page's switch): an error
   // the player gave, or no answer from it (closed, refused, the connection lost, the extension gone). A busy one, the
   // player there and its answer late (the host's `busy`), keeps it: the next status asks again.

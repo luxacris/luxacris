@@ -269,7 +269,7 @@ class NoticeBanner(_Banner):
 
     def show_notice(self, text, action_text, action_tip, action, closed=None):
         """Show `text` with the button `action_text` (`action()` when pressed; the notice stays) and
-        Close (`closed()`, then hidden)."""
+        Close (`closed()`, then hidden where it answers that the Close was kept)."""
         self.label.setText(text)
         self.action_button.setText(action_text)
         self.action_button.setToolTip(action_tip)
@@ -288,10 +288,9 @@ class NoticeBanner(_Banner):
             self._action()
 
     def dismiss(self):
-        closed, self._closed = self._closed, None
-        self.hide()
-        if closed is not None:
-            closed()
+        if self._closed is None or self._closed():
+            self._closed = None
+            self.hide()
 
 
 class MessageBanner(_Banner):

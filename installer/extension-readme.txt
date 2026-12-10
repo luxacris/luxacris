@@ -19,10 +19,16 @@ Add it once:
 
 Keep the folder where it is: the browser loads the extension from it.
 
+In InPrivate and incognito windows the switch shows only once you allow
+the extension there: Details on its card, then Allow in InPrivate (Edge)
+or Allow in Incognito (Chrome).
+
 To update, replace the extension folder with the newer version's, then
 click Reload on the extension's card in edge://extensions or
 chrome://extensions and refresh YouTube. An extension added through
-Developer mode does not update by itself.
+Developer mode does not update by itself. Once the player is newer
+than this extension, the extension's menu (its button in the toolbar)
+says so and what to do.
 
 Licences: the extension's scripts and its page say theirs in their first
 lines, and the extension folder holds the texts (its LICENSES folder and

@@ -15,13 +15,20 @@ from .config import ROOT
 from . import firefox_release
 from .local_ytdlp import YtdlpPage
 from .player_ui import MessageLabel
-from .settings_check import SettingsCheck
+from .settings_check import SWITCH_NOT_SAVED, SettingsCheck
 from .ytdlp import TERMS_NOTE
 
 # The footer's note: Browser setup opens no site.
 NEXT_NOTE = "Then open a video in the browser and turn on the switch next to the player's gear, as in step 4."
-# Under a switch whose change Windows did not save (settings_check): the switch shows the setting in use.
-SWITCH_NOT_SAVED = 'Windows could not save this change, so it is not kept. The switch shows the setting in use.'
+# Under step 4, by browser: the switch shows in a private window only once the browser allows the extension there.
+PRIVATE_WINDOWS = {
+    'edge': 'In InPrivate windows the switch shows once you allow the extension there: Details on its card, '
+            'then Allow in InPrivate.',
+    'chrome': 'In incognito windows the switch shows once you allow the extension there: Details on its card, '
+              'then Allow in Incognito.',
+    'firefox': 'In private windows the switch shows once you allow the add-on there: open it in about:addons and '
+               'set Run in Private Windows to Allow.',
+}
 
 # The approved palette (design_tokens): ink surfaces, a yellow primary button and tab
 # underline, a white focus ring that never touches yellow.
@@ -349,6 +356,10 @@ class ExtensionSetup(QDialog):
         label.setObjectName('step')
         label.setWordWrap(True)
         steps.addWidget(label)
+        self.private_note = QLabel()        # the tab's browser (refresh_browser)
+        self.private_note.setObjectName('muted')
+        self.private_note.setWordWrap(True)
+        steps.addWidget(self.private_note)
         outer.addWidget(card)
         self.chromium_steps = card
         info = self.root / 'build-info.json'
@@ -356,7 +367,8 @@ class ExtensionSetup(QDialog):
         steps = firefox_release.notice(firefox)
         if firefox.get('compatible'):
             steps += ("\n\nIn Firefox, open about:addons. In the gear menu, choose Install Add-on From File…, "
-                      "select the downloaded .xpi and confirm. Refresh YouTube and turn on the switch next to the gear.")
+                      "select the downloaded .xpi and confirm. Refresh YouTube and turn on the switch next to the gear."
+                      "\n\n" + PRIVATE_WINDOWS['firefox'])
         self.firefox_instructions = steps
         self.firefox_steps = QLabel(steps)
         self.firefox_steps.setWordWrap(True)
@@ -567,6 +579,7 @@ class ExtensionSetup(QDialog):
             self.address.setText(f'{browser}://extensions')
             self.step_one.setText(f'1   Paste this address into {name} and press Enter.')
             self.step_two.setText(f'2   Turn on Developer mode ({BROWSERS[browser][3]}).')
+            self.private_note.setText(PRIVATE_WINDOWS[browser])
         self.next_note.setVisible(not firefox)
         configured = connection_configured(self.root, browser)
         if firefox:

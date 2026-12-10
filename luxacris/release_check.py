@@ -49,6 +49,9 @@ NOTE = ('Once a day the player asks GitHub for the latest release and tells you 
         'is downloaded or installed: Download opens the release page in your browser. Shared by both '
         'players.')
 DOWNLOAD_TIP = 'Open the release page in your browser'
+# The YouTube page's notice: no version number in a document the site's scripts read (the numbers are in the
+# extension's menu).
+PAGE_NOTICE = 'A new version is out.'
 NO_RELEASE = 'no release is published yet'
 
 
@@ -269,13 +272,28 @@ def open_page(url):
 
 
 def dismiss(tag):
-    """Close on the notice: quiet for this version (the settings pages still say it is out)."""
+    """Close on a notice of release `tag` (the settings pages still say it is out): the record keeps the newest
+    release closed (``dismissed``), raised to `tag` only where it is newer, never lowered, so a Close of an older one
+    changes nothing. True when the record keeps `tag` quiet; False where it could not be written (the notice stays,
+    for another Close)."""
     where = folder()
-    with suppress(OSError):
+    try:
         with updates.locked(where, wait=2):
             state = updates.read_state(where)
-            state['dismissed'] = str(tag)
-            updates.save_state(where, state)
+            closed = version(state.get('dismissed'))
+            if closed is None or version(tag) > closed:
+                state['dismissed'] = str(tag)
+                updates.save_state(where, state)
+    except OSError:
+        return False
+    return True
+
+
+def close_due(current=None):
+    """Close on a player's notice: the release due now (the record's, which may be newer than the one the notice was
+    drawn with) kept quiet. True when the notice can go: kept, or nothing due any more."""
+    found = notice_due(current=current)
+    return True if found is None else dismiss(found[0])
 
 
 # ------------------------------------------------------------------ the players' notice
@@ -289,24 +307,34 @@ def idle(window):
     return not getattr(window, 'source', '') and not getattr(window, 'loading', False)
 
 
-def offer(window, state=None, current=None):
-    """Show the notice of a newer release on ``window`` while nothing plays, unless the switch is off
-    or the user closed it for that version."""
-    banner = getattr(window, 'notice_banner', None)
-    if banner is None:
-        return False
-    if off_reason(current=current) or not enabled() or not idle(window):
-        banner.hide()
-        return False
+def notice_due(state=None, current=None):
+    """(tag, url) of the newer release a notice says now, or None: the switch on, this build able to check, a newer
+    release seen and newer than the newest one closed (Close in any player: ``dismissed``). The players' notice
+    (offer) and the YouTube page's (native_host.status_extras) both ask it."""
+    if off_reason(current=current) or not enabled():
+        return None
     current = running_version() if current is None else current
     state = read_state() if state is None else state
     found = newer(state, current)
-    if not found or state.get('dismissed') == found[0]:
+    closed = version(state.get('dismissed'))
+    return None if not found or closed is not None and closed >= version(found[0]) else found
+
+
+def offer(window, state=None, current=None):
+    """Show the notice of a newer release on ``window`` while nothing plays, unless the switch is off
+    or the user closed it for that version (asked again when the window is activated or the home page shows, so a
+    notice showing follows a Close or an Off made elsewhere). Its Close closes the release due then (close_due)."""
+    banner = getattr(window, 'notice_banner', None)
+    if banner is None:
+        return False
+    found = notice_due(state, current) if idle(window) else None
+    if found is None:
         banner.hide()
         return False
+    current = running_version() if current is None else current
     tag, url = found
     banner.show_notice(notice_text(tag, current), 'Download', DOWNLOAD_TIP,
-                       lambda: open_page(url), lambda: dismiss(tag))
+                       lambda: open_page(url), lambda: close_due(current))
     return True
 
 

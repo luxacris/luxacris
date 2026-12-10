@@ -25,6 +25,7 @@ input[type=range]{accent-color:#ffd60a;width:120px}
 #status{color:#a3a3ad}
 </style>
 <h2>Lux Acris for the browser</h2>
+<p id="older" hidden></p>
 <section id="site" hidden>
   <div class="row"><span><b>Picture processing</b><br><span id="host" class="secondary"></span><select id="sites" aria-label="Site" hidden></select></span>
     <button id="power" class="switch" role="switch" aria-checked="false" aria-label="Picture processing on this site"></button></div>
@@ -54,7 +55,17 @@ input[type=range]{accent-color:#ffd60a;width:120px}
 <p id="device-state" class="secondary" hidden></p>
 <div class="row"><span><b>Browser sign-in</b><br><span id="signin-state" class="secondary"></span></span>
   <button id="signin" class="switch" role="switch" aria-checked="false" aria-label="Allow the browser sign-in"></button></div>
+<section id="versions" hidden>
+  <h3 id="versions-title"></h3>
+  <p id="versions-status" class="secondary"></p>
+  <div class="row"><span id="versions-label"></span>
+    <button id="versions-switch" class="switch" role="switch" aria-checked="false" aria-labelledby="versions-label"></button></div>
+  <p id="versions-warning" hidden></p>
+  <p><button id="download" class="button" hidden>Download</button></p>
+  <p id="versions-note" class="secondary"></p>
+</section>
 <p>Open a YouTube video and turn on its switch in the player controls, next to the gear.</p>
+<p id="private" class="secondary" hidden></p>
 <p>Use the gear menu for <b>Post-processing</b>, Rescale and its pipeline included.</p>
 <p><b>Playback location → In the page</b> attaches video to the page. Choose <b>Detached window</b> for a TV or second monitor.</p>
 <p>Videos opened in that tab follow automatically. Likes, comments and suggestions stay on YouTube.</p>

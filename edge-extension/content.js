@@ -160,6 +160,9 @@
 function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,mediaSound) {
   document.documentElement.dataset.luxacrisInstalled = 'true';
   let active=false, busy=false, switching=false, lastVideo=null, playbackVisit=null, lastNotice, lastUnplaced, settingsShown, state=null, lastPoll=0;
+  // The notices of New versions in the note's notice form (notice): this extension older than the player, as the
+  // worker found at the switch-on (`older`), and the release its Close named until the status no longer has it.
+  let olderNotice='', closedRelease=null;
   let restored=false, suppress=false, navigating=false, lastSeen=LuxAcris.videoId(location.href);
   let pendingReturn=null;
   // The page's own player may not come back after a long hold: its video never loads, or it stalls
@@ -295,7 +298,24 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       if(!reply?.ok && lastTransport===key && active && reply?.error) ui.render(reply.error);
     });
   }
-  const ui=LuxAcrisControls({getState:pageView,connect,disconnect,control,notify:render,showLog});
+  // The notice due now, where nothing plays in the page, as the local player says its notice only on its home page:
+  // while the desktop player holds the page (not YouTube's own ad or its next video) and its video opens, is paused or
+  // has ended. This extension older first, then a new version (the status's `release`, the players' rule:
+  // native_host.status_extras). Its words carry no version number; the release page stays in this script, out of
+  // YouTube's document. A Close of the release hides it once the player's record kept it.
+  function notice() {
+    const {phase,state:current,siteAd}=pageView();
+    if(!['opening','loaded'].includes(phase) || siteAd || phase==='loaded' && !current.paused && !current.end)
+      return null;
+    if(olderNotice)
+      return {key:olderNotice,text:olderNotice,close:()=>{olderNotice='';send({type:'olderClosed'});render();}};
+    const release=current.release;
+    if(!release || release.tag===closedRelease) return null;
+    return {key:release.tag,text:release.text,
+      download:{tip:release.tip,open:()=>window.open(release.page,'_blank','noopener,noreferrer')},
+      close:async()=>{if((await send({type:'dismiss',value:release.tag}))?.ok) {closedRelease=release.tag;render();}}};
+  }
+  const ui=LuxAcrisControls({getState:pageView,connect,disconnect,control,notify:render,showLog,notice});
   // The note's owner: who wrote it last (a return writes its later lines, say, only while the note is still its
   // own: any other note, its Close, the page navigating or leaving ends that), and whether it is the desktop
   // player's own report that it cannot play the video (`failed`, a reply's `cannotPlay`): an error, kept until it is
@@ -777,6 +797,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       inPageOff = response.inPageOff || null;
       syncOverlay();
       showSound(response);
+      olderNotice=response.older || '';
       if(inPageOff) render(inPageOff.tip);        // the video plays in a detached window: why
       else if(loaded(response)) render('Connected to the desktop player.');
       else render('Opening video in the desktop player…','opening');

@@ -31,7 +31,7 @@ This page describes version 1.0.1. The details follow.
 | **Download Deno…** | When you choose it, on the same page in either place, while no Deno is found | GitHub (Deno's official releases) | A request for the Deno release this version of the player names |
 | **Update Deno** | When you choose it, on the same page in either place, after an update of the player names a newer Deno | GitHub, as above | As above |
 | **Use updates** | Both installed players: once a week for the yt-dlp the player downloaded, and half a minute after a start once an update of the player names a newer Deno, for the Deno the player downloaded. On by default; the switch is on the yt-dlp page once the player has downloaded yt-dlp or Deno, in the local player and in **Browser setup** (one setting for both players) | GitHub, as above | As above |
-| **Tell me about new versions** | Both installed players: at most once a day, half a minute after one starts, or when you turn the switch on in the local player. On by default; the switch is in the local player under **Video ▸ New versions** and under **Browser setup ▸ More options** (one setting for both players) | GitHub (the API of the Lux Acris repository, `api.github.com`) | A request for the latest release, with your IP address and a user agent that names the player's version (`LuxAcris/1.0.1`). No identifier, no settings and nothing about your PC. **Download** on the notice opens the release page in your browser |
+| **Tell me about new versions** | Both installed players: at most once a day, half a minute after one starts, or when you turn the switch on in the local player. On by default; the switch is in the local player under **Video ▸ New versions**, under **Browser setup ▸ More options** and in the extension's menu (one setting for both players) | GitHub (the API of the Lux Acris repository, `api.github.com`) | A request for the latest release, with your IP address and a user agent that names the player's version (`LuxAcris/1.0.1`). No identifier, no settings and nothing about your PC. **Download** on the notice opens the release page in your browser. The extension's menu and the note on YouTube read the last result and the player's version from the player on your PC; they ask nothing online. The note on YouTube shows no version number |
 
 In its own window, the player keeps YouTube thumbnails in memory for the current video. It does not log their addresses.
 
@@ -121,7 +121,8 @@ What it keeps stays in the browser on this PC, in the extension's own storage; i
 your browser account, and removing the extension deletes it:
 
 - whether **Use my browser sign-in** is on (for ordinary windows and, in Edge and Chrome, for private windows), and,
-  until the browser closes, the playback location and which tab plays in the player;
+  until the browser closes, the playback location, which tab plays in the player and, once you close the note that
+  says the extension is older than the player, the extension's version, so the note stays closed for it;
 - for **Use my browser sign-in**, a random identifier for each kind of window, which tells the player whose sign-in
   it holds, and the kinds of window whose sign-in the player has not yet confirmed it stopped using;
 - the caption size it last read from YouTube's caption options, or YouTube's Reset with the time YouTube saved it,
