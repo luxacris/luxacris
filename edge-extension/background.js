@@ -278,6 +278,8 @@ async function handle(message, sender) {
       const state=await native({action:'status',page:null});
       if(state.ok && !state.error && state.video===video && state.playId) response=state;
     }
+    // The player ended this tab's playback (its own window opened something): the tab's session ends, as at a status.
+    if (response.released) {await chrome.storage.session.remove(['ownerTab','ownerVideo','playId']);closeNative();}
     if (response.ok) {
       await (off ? chrome.storage.session.set({inPageOff:off}) : chrome.storage.session.remove('inPageOff'));
       await (read ? captions.set({[readKey]:read}) : captions.remove(readKey));

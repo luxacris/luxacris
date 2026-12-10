@@ -932,8 +932,9 @@ The player sends no channel name or video artwork.
   turns off and the page no longer controls the window. At the end of a
   video an **Up next** card counts down 5 seconds to the next one: **Play now**
   (N) plays it at once, **Cancel** (Esc) stays on this one; the last video stops
-  at its end, unless **Repeat** plays it again (This video) or goes back to the
-  first (The whole playlist). **Playlist ▸ Shuffle**, **Repeat**
+  at its end, unless **Repeat** plays it again (This video) or goes round the
+  playlist again in play order (The whole playlist; with Shuffle, its shuffled
+  order). **Playlist ▸ Shuffle**, **Repeat**
   and **Play the next file automatically** work as in Lux Acris and are
   remembered for this window, apart from the local player's. Shift+N / Shift+P,
   the ⏮ ⏭ buttons on the bar (shown while a playlist plays) and the media keys

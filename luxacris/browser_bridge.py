@@ -678,6 +678,9 @@ class BrowserBridge(QObject):
         # action or a 'preset' command's, and gets the other pages in 'menu'.
         older = "page" not in message
         page = message.get("page")
+        if self.ended_play is not None and self.ended_play in (message.get('watchPlay'), message.get('follow'),
+                                                               message.get('playId')):
+            return dict(OPENED_HERE)        # the hand-over the window's own open ended: its page's session ends with it
         if action == "open":
             if 'follow' in message and (message['follow'] != self.play_id or self.page_video != self._source_video()):
                 raise ValueError('This playback is no longer connected.')
@@ -766,8 +769,6 @@ class BrowserBridge(QObject):
             self._sync_transport()
             return {'ok': True}
         elif action == 'status':
-            if message.get('watchPlay') is not None and message['watchPlay'] == self.ended_play:
-                return dict(OPENED_HERE)    # its page's session ends with it
             said = message.get('upNext')
             if said is not None and said['playId'] == self.play_id and said['value'] != self.up_next:
                 self.up_next = said['value']

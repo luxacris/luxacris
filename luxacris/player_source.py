@@ -71,11 +71,19 @@ class YoutubeResume:
 
     def file_loaded(self):
         """The open's first file loaded: where it resumed is said, if it is the video resumed (a playlist's address
-        may start another)."""
+        may start another): an entry of the playlist mpv expanded the address into by its own address, not said while
+        mpv has not named it."""
         if self.resumed:
+            from .browser_protocol import youtube_id
             from .config import clock_text
             key = self.window.key_text('start_over')
-            if self.window.youtube_source() == self.video:
+            page = page_playlist_of(self.window)
+            playing = page.playing_address() if page is not None and page.ids else self.window.source
+            try:
+                started = youtube_id(playing, direct=True)
+            except ValueError:
+                started = None
+            if started == self.video:
                 self.window.show_text(f'Resumed at {clock_text(self.resumed)}' + (f' · {key}: start over' if key else ''))
             self.resumed = 0
 
@@ -157,19 +165,21 @@ class SourceMixin:
         """A YouTube address that names a video of its playlist (watch?v=…&list=…, youtu.be/…?list=…; YouTube plays
         the video, then the playlist on from it): (the address mpv opens, watch?v=…&list=… with the address's other
         parameters, whose v= its ytdl hook starts the listed playlist at; that video's ID), else None. ``video``: the playlist's video to start at instead
-        (the one playing when it is opened again), also for a playlist's own address. (The local player opens an
-        address as it is: its own options decide a playlist, local_ytdlp.)"""
+        (the one playing when it is opened again: its start is the open's own, so not the address's t= or start=),
+        also for a playlist's own address. (The local player opens an address as it is: its own options decide a
+        playlist, local_ytdlp.)"""
         from .browser_protocol import youtube_address, youtube_id
         parts = urlsplit(source)
         playlist = parse_qs(parts.query).get('list')
         if not playlist or not youtube_address(parts):
             return None
+        dropped = ('v=',) if video is None else ('v=', 't=', 'start=')
         if video is None:
             try:
                 video = youtube_id(source, direct=True)
             except ValueError:
                 return None             # the playlist's own address: from its first video
-        rest = '&'.join(part for part in parts.query.split('&') if not part.startswith('v='))
+        rest = '&'.join(part for part in parts.query.split('&') if not part.startswith(dropped))
         return f'https://www.youtube.com/watch?v={video}&{rest}', video
 
     def reopened_source(self):

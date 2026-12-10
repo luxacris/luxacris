@@ -236,7 +236,7 @@ def test_a_video_of_a_youtube_playlist_plays_on_through_it_on_the_keys(window, m
     w._restart_mpv(w.DRIVER_RESET, 'a test of the restart')
     wait_until(app, lambda: not w.restart_pending and playing(w, 'Entry 1') and w.position > 0, 90)
     assert 3.5 <= w.position < 8        # the video that played, at its time
-    assert asked(record)[-2][-1] == 'https://www.youtube.com/watch?v=ytEntryOne1&pp=a b&t=3&list=yt'
+    assert asked(record)[-2][-1] == 'https://www.youtube.com/watch?v=ytEntryOne1&pp=a b&list=yt'     # (no t=)
     w.url.setText(f'http://127.0.0.1:{served.rsplit(":", 1)[1]}/watch?list=pl')
     w.open_source()
     wait_until(app, lambda: w.loaded and not w.loading and page.playlist_label(), 60)
@@ -262,10 +262,10 @@ def test_the_tab_has_no_say_over_a_playlist_the_viewer_opens(window, monkeypatch
     wait_until(app, lambda: playing(w, 'Entry 1'), 60)
     told = tab.written
     assert not bridge.handle({'action': 'status', 'watchPlay': play})['ok']        # the tab's session ends
-    for command in ({'action': 'release', 'video': video}, {'action': 'pause', 'video': video, 'value': True},
-                    {'action': 'transport', 'video': video, 'playId': play, 'value': ['next']}):
+    for command in ({'action': 'release', 'video': video}, {'action': 'pause', 'video': video, 'value': True}):
         with pytest.raises(ValueError):
             bridge.handle(command)
+    assert not bridge.handle({'action': 'transport', 'video': video, 'playId': play, 'value': ['next']})['ok']
     w.backend.command('seek', 7.5, 'absolute')
     wait_until(app, lambda: w.up_next_active(), 20)
     assert not w._parked and w.up_next_target.name == 'Entry 2' and tab.written == told

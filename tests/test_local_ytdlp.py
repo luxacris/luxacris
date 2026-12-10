@@ -558,6 +558,18 @@ def test_mpvs_own_options_are_the_players_from_the_start_and_after_each_change(t
         window.close()
 
 
+def test_a_youtube_video_of_a_playlist_opens_as_given(tmp_path, monkeypatch):
+    """The local player opens a YouTube address that names a video of a playlist as the viewer gave it (its options
+    decide whether yt-dlp lists the playlist, and Browser sign-in chooses cookies by the address's host)."""
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        for url in ('https://youtu.be/aqz-KE-bpKQ?list=PLx&t=30', 'https://m.youtube.com/watch?v=aqz-KE-bpKQ&list=PLx'):
+            window.open_stream(url)
+            assert loadfile(fake)[1] == url
+    finally:
+        window.close()
+
+
 def test_a_pages_playlist_entries_get_the_players_options_and_sign_in_by_their_own_host(tmp_path, monkeypatch):
     from luxacris.config import format_selector
     window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/quality': '720', 'ytdlp/signin': True,

@@ -432,9 +432,10 @@ OWN = [{**ENTRIES[0], 'filename': f'https://www.youtube.com/watch?v={V}'}, *ENTR
 
 def test_a_playlist_the_viewer_opens_is_not_the_tabs(bridged):
     """A video handed over from a tab, then the tab's own address of it in its playlist (watch?v=…&list=…) opened
-    in the window: the window's own open ends the hand-over, so the tab's next status ends its session (its page's
-    sentence; nothing of the window's playback is its to take back), its commands (its release, its controls, a
-    hand-over of what comes next there) reach none of the playlist, and the status and the flyout say what plays."""
+    in the window: the window's own open ends the hand-over, so whatever the tab sends next of that playback (its
+    status, its follow-up hand-over of what YouTube plays next there, its buttons) ends its session (its page's
+    sentence; nothing of the window's playback is its to take back), also after another own open; its release and
+    controls reach none of the playlist; and the status and the flyout say what plays."""
     from test_browser import FakeClient
     w, bridge = bridged.window, bridged
     reply = bridge.handle({'action': 'open', 'url': f'https://youtu.be/{V}'})
@@ -447,12 +448,12 @@ def test_a_playlist_the_viewer_opens_is_not_the_tabs(bridged):
     assert 'playId' not in bridge.state() and bridge.watcher is None
     ended = {'ok': False, 'released': True,
              'error': 'Another video was opened in the desktop player. Turn on the switch to play this one there.'}
-    assert bridge.handle({'action': 'status', 'watchPlay': play}) == ended
+    for command in ({'action': 'status', 'watchPlay': play}, {'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'follow': play},
+                    {'action': 'transport', 'video': V, 'playId': play, 'value': ['previous', 'next']}):
+        assert bridge.handle(command) == ended
+    assert not loads(w)[-1][1].endswith('Ab3_dE5-gH7')      # the follow-up opened nothing
     assert bridge.handle({'action': 'status'})['ok'] and bridge.handle({'action': 'status', 'watchPlay': 'c' * 32})['ok']
-    commands = [{'action': 'release', 'video': V}, {'action': 'pause', 'video': V, 'value': True},
-                {'action': 'transport', 'video': V, 'playId': play, 'value': ['previous', 'next']},
-                {'action': 'open', 'url': f'https://youtu.be/{V}', 'follow': play}]
-    for command in commands:
+    for command in ({'action': 'release', 'video': V}, {'action': 'pause', 'video': V, 'value': True}):
         with pytest.raises(ValueError):
             bridge.handle(command)
     assert not w._parked and w.isVisible() is not False and playlist_row(w)
@@ -464,6 +465,8 @@ def test_a_playlist_the_viewer_opens_is_not_the_tabs(bridged):
     with pytest.raises(ValueError):
         bridge.handle({'action': 'release', 'video': V})
     assert not w._parked and playlist_row(w)
+    opened(w, 'https://www.youtube.com/watch?v=singleVideo')       # another own open before the tab asks
+    assert bridge.handle({'action': 'status', 'watchPlay': play}) == ended
 
 
 def test_a_hand_over_waiting_for_the_renderer_gives_way_to_the_viewers_own_open(bridged):
@@ -555,11 +558,14 @@ def test_a_video_of_a_playlist_starts_where_its_address_says_and_keeps_its_posit
     assert saved == [('entryTwo002', 95.0), ('entryTwo002', 125.0)]
 
 
-def test_a_renderer_restart_resumes_the_playlists_video_that_played(window):
+@pytest.mark.parametrize('address', ['https://youtu.be/entryOne001?list=PLpage&t=30', PAGE],
+                         ids=['a video of it', 'the playlist'])
+def test_a_renderer_restart_resumes_the_playlists_video_that_played(window, address):
     """A renderer restart while another video of the playlist plays opens the playlist again from that video, at
-    its own time, not the address's video at that time."""
+    its own time, not the address's video (or the playlist's first) at that time; the address's own time is not
+    that video's."""
     w = window
-    opened(w, 'https://www.youtube.com/watch?v=entryOne001&list=PLpage')
+    opened(w, address)
     expanded(w, 2)
     mpv(w, {'event': 'property-change', 'name': 'time-pos', 'data': 120.0})
     w._restart_mpv(w.DRIVER_RESET, 'the device was lost')
@@ -570,15 +576,21 @@ def test_a_renderer_restart_resumes_the_playlists_video_that_played(window):
     assert ('set', 'user-data/luxacris/ytdlp-resume', {'video': 'entryThre03', 'start': 120.0}) in w.calls
 
 
-@pytest.mark.parametrize('started', [1, 0], ids=['the video named', 'another'])
-def test_resumed_at_is_said_only_for_the_video_that_starts(window, monkeypatch, started):
+@pytest.mark.parametrize('started,named', [(1, True), (0, True), (0, False)],
+                         ids=['the video named', 'another', 'another, its address not named yet'])
+def test_resumed_at_is_said_only_for_the_video_that_starts(window, monkeypatch, started, named):
     """The video a playlist's address names, kept at 5:00, starts there: said; a playlist that starts at another
-    video (the one named is not in it) says nothing of it."""
+    video (the one named is not in it) says nothing of it, also when it loads before mpv names its address."""
     w = window
     monkeypatch.setattr(w.youtube_resume.library, 'youtube_position', lambda video: 300.0)
     opened(w, 'https://www.youtube.com/watch?v=entryTwo002&list=PLpage')
     assert ('set', 'user-data/luxacris/ytdlp-resume', {'video': 'entryTwo002', 'start': 300.0}) in w.calls
-    expanded(w, started)
+    if named:
+        expanded(w, started)
+    else:
+        redirected(w)
+        mpv(w, {'event': 'start-file', 'playlist_entry_id': 3}, {'event': 'file-loaded', 'playlist_entry_id': 3})
+        listed(w, 0)
     said = [text.split(' · ')[0] for text in w.shown if text.startswith('Resumed at')]
     assert said == (['Resumed at 5:00'] if started else [])
 

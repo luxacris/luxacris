@@ -2592,11 +2592,39 @@ test('a status for a hand-over the player\'s own open ended ends the tab\'s sess
   assert.equal(b.storage.playId,playId);
   b.setResponse(msg=>msg.action==='status' && msg.watchPlay===playId ? OPENED_HERE : {ok:true});
   const sent=b.messages.length,disconnects=b.disconnects();
-  const {requestId,...reply}=await b.send({type:'status'});
-  assert.deepEqual(reply,{...OPENED_HERE,protocol:7});
+  const reply=await b.send({type:'status'});
+  assert.deepEqual([reply.ok,reply.released,reply.error],[false,true,OPENED_HERE.error]);
   assert.deepEqual(b.messages.slice(sent).map(m=>[m.action,m.watchPlay]),[['status',playId]]);     // no release
   assert.equal((await b.send({type:'session'})).active,false);
   assert.equal(b.disconnects(),disconnects+1);
+});
+
+test('a follow-up hand-over of a playback the player\'s own open ended ends the tab\'s session as its status does',async()=>{
+  const b=background(),playId='b'.repeat(32),video='aqz-KE-bpKQ';
+  b.setResponse({ok:true,loaded:true,video,position:42,speed:1,playId});
+  await b.send({type:'connect',url:URL_A});
+  b.setResponse(msg=>msg.action==='open' && msg.follow===playId ? OPENED_HERE : {ok:true,video:'Ab3_dE5-gH7'});
+  const disconnects=b.disconnects();
+  const reply=await b.send({type:'connect',url:URL_B,fromVideo:video,follow:playId},1,URL_B);
+  assert.deepEqual([reply.ok,reply.released,reply.error],[false,true,OPENED_HERE.error]);
+  assert.deepEqual([b.storage.ownerTab,b.storage.ownerVideo,b.storage.playId],[undefined,undefined,undefined]);
+  assert.equal(b.disconnects(),disconnects+1);
+});
+
+test('the page whose follow-up the player answers as ended keeps YouTube\'s next video paused and says why',async()=>{
+  const p=page();await settle();
+  const playId='a'.repeat(32);
+  p.setResponse({ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1.5,playId});
+  p.el('connect').click();await settle();
+  assert.equal(p.playing(),false);
+  // The player's own window opened something; YouTube moves this tab to its next video before its next status.
+  p.w.history.pushState({},'',URL_B);
+  p.setHook(msg=>msg.type==='connect' ? OPENED_HERE : msg.type==='session' ? {ok:true,active:true} : OPENED_HERE);
+  await p.tick();await settle();await settle();
+  assert.equal(p.calls.filter(m=>m.type==='connect').at(-1).follow,playId);
+  assert.deepEqual([p.playing(),p.el('connect').getAttribute('aria-checked'),p.el('note').textContent],
+    [false,'false',OPENED_HERE.error]);
+  p.dom.window.close();
 });
 
 test('failed native status clears stale session ownership',async()=>{
