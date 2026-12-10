@@ -618,7 +618,7 @@ def test_subtitle_text_style_and_the_ass_override(app, tmp_path):  # noqa: F811
         player.wait(lambda: player.query('sid') == text['id'])
         white = colours(shot('white.png'))
         assert white['white'] > 20 and white['yellow'] == 0, white
-        view.set_text_style(colour='yellow', osd=False)
+        window.change_subtitle_text('yellow')
         player.wait(lambda: player.query('sub-color') is not None)
         yellow = colours(shot('yellow.png'))
         assert yellow['yellow'] > 20 and yellow['white'] < white['white'] / 4, yellow
@@ -629,7 +629,7 @@ def test_subtitle_text_style_and_the_ass_override(app, tmp_path):  # noqa: F811
         player.wait(lambda: player.query('sid') == track['id'])
         kept = colours(shot('ass-kept.png'))
         assert kept['red'] > 20 and kept['yellow'] == 0, kept                      # its own style
-        view.set_text_style(ass=True, osd=False)
+        window.change_subtitle_text('ass')
         player.wait(lambda: player.query('sub-ass-override') == 'force')
         forced = colours(shot('ass-forced.png'))
         assert forced['yellow'] > 20 and forced['red'] == 0, forced
@@ -663,7 +663,7 @@ def test_ab_loop_and_second_subtitles(app, tmp_path, media):  # noqa: F811
         player.press(K.Key_S, M.ShiftModifier)
         secondary = player.query('secondary-sid')
         subs = [t for t in window.media_tracks if t['type'] == 'sub']
-        assert secondary not in (False, primary) and secondary == view.secondary
+        assert secondary not in (False, primary) and secondary == window.secondary_sid
         assert next(t for t in subs if t['id'] == secondary).get('codec') in ('subrip', 'ass')
         # Choosing the second track as the main one swaps them (mpv refuses one track twice).
         window.select_subtitle(secondary)

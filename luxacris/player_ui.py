@@ -21,14 +21,17 @@ from . import display_menu
 from . import preset_menu
 from . import rescale_pipeline
 from . import subtitle_size
+from . import subtitle_text
 from . import youtube_audio
 from .config import (DEBAND_STRENGTHS, DENOISERS, DITHERS, GPU_FIT, LEVELS, MOTION_AUTO, MOTION_LEVELS, MOTION_MODES,
                      SHARPENERS, level_text)
 from .audio_menu import delay_text
+from .local_media import SUBTITLE_MODES
 from .picture_status import switch_value
 from .step_slider import StepSlider
 from .display_menu import DISPLAY_PAGES, DISPLAY_PARENTS, DISPLAY_TITLES, display_rows
 from .page_playlist import page_playlist_of
+from .subtitles import language, language_name
 
 # The approved palette and type (luxacris/design_tokens.py, docs/brand/design-code.md): ink
 # surfaces, beam-yellow accent, the orange-to-yellow beam on the seek bar only.
@@ -929,13 +932,15 @@ class FoldCue(QWidget):
 
 
 PARENT_PAGES = {'subtitle_more': 'subtitles', 'sub_delay': 'subtitles', subtitle_size.PAGE: subtitle_size.PARENT,
+                'sub_second': 'subtitles', subtitle_text.PAGE: subtitle_text.PARENT, 'sub_mode': 'subtitles',
                 'denoise': 'post', 'deband': 'post',
                 'artifacts': 'post', 'levels': 'post',
                 'motion': 'post', 'sharpen': 'post', 'dither': 'post', 'deinterlace': 'post',
                 'gpufit': 'post', 'shaders': 'post',
                 **rescale_pipeline.PAGE_PARENTS, **youtube_audio.PARENTS}
 PAGE_TITLES = {'subtitles': 'Subtitles/CC', 'subtitle_more': 'More languages', 'sub_delay': 'Subtitle delay',
-               subtitle_size.PAGE: subtitle_size.TITLE,
+               subtitle_size.PAGE: subtitle_size.TITLE, 'sub_second': 'Second subtitles',
+               subtitle_text.PAGE: subtitle_text.TITLE, 'sub_mode': 'Subtitle mode',
                'speed': 'Playback speed',
                'quality': 'Quality', 'post': 'Post-processing', 'deband': 'Debanding',
                'denoise': 'Noise reduction', 'artifacts': 'Artifact removal', 'motion': 'Motion',
@@ -1009,6 +1014,7 @@ KEY_TABLE = {
     'audio_earlier': ('Audio delay −10 ms', 'Audio', ('Ctrl+-',)),
     'captions': ('Subtitles on/off', 'Subtitles', ('C',)),
     'next_subtitles': ('Next subtitle track', 'Subtitles', ('S',)),
+    'second_subtitles': ('Next second subtitles', 'Subtitles', ('Shift+S',)),
     'subtitles_earlier': ('Subtitle delay −100 ms', 'Subtitles', ('Z',)),
     'subtitles_later': ('Subtitle delay +100 ms', 'Subtitles', ('X',)),
     # Subtitles ▸ Size and position (subtitle_size.steps); '+' also matches Shift++ (local_features.key_id).
@@ -1053,9 +1059,9 @@ KEY_TABLE = {
 YOUTUBE_ACTIONS = ('pause', 'back_5', 'forward_5', 'back_10', 'forward_10', 'back_60', 'forward_60', 'start_over',
                    'previous_chapter', 'next_chapter', 'previous_frame', 'next_frame', 'up_next_now', 'seek_percent',
                    'volume_up', 'volume_down', 'mute', 'next_audio', 'audio_later', 'audio_earlier', 'captions',
-                   'next_subtitles', 'subtitles_earlier', 'subtitles_later', 'subtitles_larger', 'subtitles_smaller',
-                   'subtitles_higher', 'subtitles_lower', 'compare', 'previous_file', 'next_file', 'fullscreen',
-                   'theater', 'info', 'on_top', 'escape')
+                   'next_subtitles', 'second_subtitles', 'subtitles_earlier', 'subtitles_later', 'subtitles_larger',
+                   'subtitles_smaller', 'subtitles_higher', 'subtitles_lower', 'compare', 'previous_file', 'next_file',
+                   'fullscreen', 'theater', 'info', 'on_top', 'escape')
 # ... and the page's (the status 'keys'): all but the window's own, Always on top, what plays next in the window
 # (a page's playlist there; in the page YouTube's own keys go to the page) and the audio delay's Ctrl+= and Ctrl+-
 # (the browser's zoom in the page). In the page the picture keeps the browser's place among the windows
@@ -1099,6 +1105,82 @@ def subtitle_delay_rows(p):
         rows.append({'kind': 'delay', 'title': label, 'step': ms / 1000})
     rows.append({'kind': 'delay', 'title': 'Reset', 'step': None})
     return rows
+
+
+# Subtitles ▸ Second subtitles and Subtitle mode, each one definition for both players' gear menus and the browser's
+# in-page menu: (title, glyph, the browser action of its rows' changes). A pick returns to the Subtitles page.
+SECOND_SUBTITLES = ('Second subtitles', 'format-vertical-align-top', 'secondSubtitles')
+SUBTITLE_MODE = ('Subtitle mode', 'translate', 'subtitleMode')
+
+
+def second_subtitles_value(p):
+    """The Subtitles page's Second subtitles row: the track shown at the top (its short name), or Off."""
+    track = p.second_track()
+    return p.second_name(track, short=True) if track is not None else 'Off'
+
+
+def second_subtitle_rows(p):
+    """The Second subtitles page below its back row, as data: a note with the key, Off, then the tracks the second
+    subtitles can show (PlayerWindow.secondary_tracks), the one shown checked; each row's change is the track."""
+    key = p.key_text('second_subtitles')
+    rows = [{'kind': 'note', 'text': 'Shown at the top, alongside the main subtitles' + (f' ({key})' if key else '')
+             + ". Image subtitles sit at the picture's top edge."}]
+    for track_id, name in (('no', 'Off'), *((t['id'], p.second_name(t)) for t in p.secondary_tracks())):
+        rows.append({'kind': 'choice', 'title': name, 'value': '', 'checked': p.secondary_sid == track_id,
+                     'change': track_id, 'next': 'subtitles'})
+    return rows
+
+
+def subtitle_outcome(p):
+    """What the subtitle mode did for the open video (PlayerWindow.subtitle_outcome, recorded when it ran): 'English',
+    'English · Forced', 'off for this video', 'no subtitles', 'resumed', 'kept your choice', 'your choice', 'as on
+    YouTube', 'German not offered here'; 'next file' ('next video') when the mode was changed since; '' before it
+    ran."""
+    mode, outcome = p.subtitle_outcome or (None, None)
+    if not p.loaded or outcome is None:
+        return ''
+    if mode != p.subtitle_mode:
+        return f'next {p.ITEM_NAME}'
+    if isinstance(outcome, str):
+        return outcome
+    track = next((t for t in p.media_tracks if t.get('type') == 'sub' and t.get('id') == outcome), {})
+    code = str(track.get('lang') or '')
+    name = language_name(code) if code and language(code) not in ('', 'und', 'mis', 'zxx', 'mul') else ''
+    name = name or f'Track {outcome}'
+    return f'{name} · Forced' if track.get('forced') else name
+
+
+def subtitle_mode_value(p):
+    """'Auto · English', 'Auto · kept your choice', 'Always · next file' (design 10 R1)."""
+    name = SUBTITLE_MODES.get(p.subtitle_mode, 'Auto')
+    outcome = subtitle_outcome(p) if p.subtitle_mode != 'off' else ''
+    return f'{name} · {outcome}' if outcome else name
+
+
+def subtitle_mode_rows(p):
+    """The Subtitle mode page below its back row, as data: the note (the player's own words after the rule's,
+    PlayerWindow.MODE_NOTE), then Auto, Always, Forced only and Off, the chosen one checked with what it did for the
+    open video; each row's change is the mode."""
+    note = ('Which subtitles start automatically. Auto: forced subtitles, or full subtitles when the audio is not in '
+            'your language.' + (f' A new mode applies from the next {p.ITEM_NAME}; Off also turns them off now.'
+                                if p.loaded else ''))
+    rows = [{'kind': 'note', 'text': ' '.join(text for text in (note, p.MODE_NOTE) if text)}]
+    outcome = subtitle_outcome(p)
+    for mode, name in SUBTITLE_MODES.items():
+        rows.append({'kind': 'choice', 'title': name, 'value': outcome if p.subtitle_mode == mode and mode != 'off' else '',
+                     'checked': p.subtitle_mode == mode, 'change': mode, 'next': 'subtitles'})
+    return rows
+
+
+def subtitle_page(p, page):
+    """Second subtitles, Text style or Subtitle mode for the browser's in-page menu: {title, parent, action, value,
+    glyph, rows}, 'value' and 'glyph' its row on the Subtitles page."""
+    if page == subtitle_text.PAGE:
+        return subtitle_text.page(p.subtitle_text)
+    (title, glyph, action), value, rows = ((SECOND_SUBTITLES, second_subtitles_value(p), second_subtitle_rows(p))
+                                           if page == 'sub_second' else
+                                           (SUBTITLE_MODE, subtitle_mode_value(p), subtitle_mode_rows(p)))
+    return {'title': title, 'parent': 'subtitles', 'action': action, 'value': value, 'glyph': glyph, 'rows': rows}
 
 # Motion's levels (docs/plugins/motion.md): what each shows, by its effect. Each player adds its own default
 # (the Motion row's and page's tip: motion_menu()['tip'], PlayerWindow.motion_tip).
@@ -1379,16 +1461,20 @@ def picture_page(p, page, state):
 
 
 # The pages the browser's in-page menu gets from the player, each when it shows it (menu_page): the
-# Post-processing pages, Size and position, Subtitle delay, the HDR output pages, the presets pages and the
-# Audio pages.
-MENU_PAGES = (*PICTURE_PAGES, *PIPELINE_PAGES, subtitle_size.PAGE, 'sub_delay', *DISPLAY_PAGES, *preset_menu.PAGES,
-              *youtube_audio.PAGES)
+# Post-processing pages, the Subtitles page's (Second subtitles, Size and position, Text style, Subtitle delay,
+# Subtitle mode), the HDR output pages, the presets pages and the Audio pages.
+MENU_PAGES = (*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_second', subtitle_size.PAGE, subtitle_text.PAGE, 'sub_delay',
+              'sub_mode', *DISPLAY_PAGES, *preset_menu.PAGES, *youtube_audio.PAGES)
+# Pages no extension that takes the whole menu at once ('menu', BrowserBridge._older_menu) has a row for: left out
+# of it (the Second subtitles page of a video in many languages alone would not fit its message).
+LATER_PAGES = ('sub_second', subtitle_text.PAGE, 'sub_mode')
 
 
 def menu_page(p, page, state=None):
     """Page `page` of MENU_PAGES as the browser's in-page menu renders it: picture_page (`state`:
-    p.picture_state(), given where several pages are made), Size and position (subtitle_size.page) and Subtitle
-    delay, whose 'value' is each one's row on the Subtitles page, an HDR output page (display_menu.display_page),
+    p.picture_state(), given where several pages are made), Size and position (subtitle_size.page), Subtitle
+    delay and the other pages of the Subtitles page (subtitle_page), whose 'value' is each one's row there, an HDR
+    output page (display_menu.display_page),
     a presets page (preset_menu.page_model) or an Audio page (youtube_audio.page). A page id is the gear menu's;
     'subtitles' is the extension's own Subtitles/CC page. A row's fields that hold nothing (an empty
     tip or value, no page, not checked, not staying) are left out: the extension reads a missing one
@@ -1400,6 +1486,8 @@ def menu_page(p, page, state=None):
                  'rows': subtitle_delay_rows(p)}
     elif page == subtitle_size.PAGE:
         model = subtitle_size.page(p.subtitle_style, p.lowest_position())
+    elif page in ('sub_second', subtitle_text.PAGE, 'sub_mode'):
+        model = subtitle_page(p, page)
     elif page in DISPLAY_PAGES:
         model = display_menu.display_page(p, page)
     elif page in youtube_audio.PAGES:
@@ -1422,12 +1510,19 @@ def menu_pages(p, pages=MENU_PAGES):
 
 def menu_rows(p):
     """The rows that open a page of MENU_PAGES from the in-page menu's own pages, which the status
-    carries (key 'menuRows'): Audio and HDR output on the main page, Size and position and Subtitle delay on
-    the Subtitles page, {page: {title, value}}."""
+    carries (key 'menuRows'): Audio and HDR output on the main page, and on the Subtitles page Second subtitles
+    (while a video is open), Size and position, Text style, Subtitle delay and Subtitle mode, {page: {title, value}};
+    with them the Subtitles page's slider Brightness in HDR ('sub_hdr', a row of kind 'slider' whose steps' changes
+    go with the 'display' action)."""
     rows = {page: {'title': title, 'value': value}
             for title, value, _glyph, page in (youtube_audio.main_row(p), display_menu.main_row(p))}
+    if p.loaded:
+        rows['sub_second'] = {'title': PAGE_TITLES['sub_second'], 'value': second_subtitles_value(p)}
     return {**rows, subtitle_size.PAGE: {'title': subtitle_size.TITLE, 'value': subtitle_size.value(p.subtitle_style)},
-            'sub_delay': {'title': PAGE_TITLES['sub_delay'], 'value': delay_text(p.subtitle_delay())}}
+            subtitle_text.PAGE: {'title': subtitle_text.TITLE, 'value': subtitle_text.value(p.subtitle_text)},
+            'sub_delay': {'title': PAGE_TITLES['sub_delay'], 'value': delay_text(p.subtitle_delay())},
+            'sub_mode': {'title': PAGE_TITLES['sub_mode'], 'value': subtitle_mode_value(p)},
+            'sub_hdr': display_menu.sub_white_slider(p)}
 
 
 EMPTY_FIELDS = {'tip': '', 'value': '', 'page': None, 'checked': False, 'stay': False}
@@ -1906,30 +2001,21 @@ class SettingsMenu(QWidget):
             self.options(page, focus)
         return run
 
-    def subtitle_size_row(self):
-        """The Subtitles page's Size and position row (both players; = / -, Shift+Up / Shift+Down)."""
+    def subtitle_rows(self):
+        """The Subtitles page's rows below its tracks (both players, in the local player's order): Second subtitles
+        (Shift+S) while a video is open, Size and position (= / -, Shift+Up / Shift+Down), Text style, Subtitle delay
+        (Z / X), Subtitle mode and the slider Brightness in HDR."""
         p = self.player
-        self.row(subtitle_size.TITLE, subtitle_size.value(p.subtitle_style), subtitle_size.GLYPH,
-                 lambda: self.options(subtitle_size.PAGE), arrow=True)
-
-    def fill_sub_style(self, page=subtitle_size.PAGE):
-        """Size and position (both players) from its one definition (subtitle_size.rows). A pick stays on the
-        page."""
-        p = self.player
-        for item in subtitle_size.rows(p.subtitle_style, p.lowest_position()):
-            if item['kind'] == 'note':
-                self.note(item['text'])
-                continue
-            pick = self._stay(page, lambda name=item['change']: p.change_subtitle_style(name), item['title'])
-            if item['kind'] == 'toggle':
-                self.toggle_row(item['title'], item['value'], item['checked'], pick, glyph=item['glyph'])
-            else:
-                self.row(item['title'], item['value'], item['glyph'], pick)
-
-    def subtitle_delay_row(self):
-        """The Subtitles page's Subtitle delay row (both players; Z / X)."""
-        self.row('Subtitle delay', delay_text(self.player.subtitle_delay()), 'timer-outline',
-                 lambda: self.options('sub_delay'), arrow=True)
+        rows = [(*SECOND_SUBTITLES[:2], second_subtitles_value(p), 'sub_second')] if p.loaded else []
+        rows += [(subtitle_size.TITLE, subtitle_size.GLYPH, subtitle_size.value(p.subtitle_style), subtitle_size.PAGE),
+                 (subtitle_text.TITLE, subtitle_text.GLYPH, subtitle_text.value(p.subtitle_text), subtitle_text.PAGE),
+                 ('Subtitle delay', 'timer-outline', delay_text(p.subtitle_delay()), 'sub_delay'),
+                 (*SUBTITLE_MODE[:2], subtitle_mode_value(p), 'sub_mode')]
+        for title, glyph, value, page in rows:
+            self.row(title, value, glyph, lambda _=False, page=page: self.options(page), arrow=True)
+        item = display_menu.sub_white_slider(p)
+        self.step_slider(item, lambda step: (p.set_display_setup(**step['change']),
+                                             self.options('subtitles', item['title'])))
 
     def fill_sub_delay(self, page='sub_delay'):
         """The Subtitle delay page from its one definition (subtitle_delay_rows)."""
@@ -2118,12 +2204,17 @@ class SettingsMenu(QWidget):
             if page == 'subtitles' and groups['more']:
                 self.row('More languages', str(len(groups['more'])), callback=lambda: self.options('subtitle_more'), arrow=True)
             if page == 'subtitles':
-                self.subtitle_size_row()
-                self.subtitle_delay_row()
+                self.subtitle_rows()
         elif page == 'sub_delay':
             self.fill_sub_delay()
         elif page == subtitle_size.PAGE:
-            self.fill_sub_style()
+            self.fill_rows(page, subtitle_size.rows(p.subtitle_style, p.lowest_position()), p.change_subtitle_style)
+        elif page == subtitle_text.PAGE:
+            self.fill_rows(page, subtitle_text.rows(p.subtitle_text), p.change_subtitle_text)
+        elif page == 'sub_second':
+            self.fill_rows(page, second_subtitle_rows(p), lambda track: p.set_secondary(track, osd=False))
+        elif page == 'sub_mode':
+            self.fill_rows(page, subtitle_mode_rows(p), p.set_subtitle_mode)
         elif page == 'video':
             for _, row in p.browser_refresh.main_rows():
                 self.main_row(*row)
@@ -2179,9 +2270,10 @@ class SettingsMenu(QWidget):
 
     def fill_rows(self, page, rows, run):
         """Rows of `page` given as data, as the browser's in-page menu renders them: the Audio pages
-        (youtube_audio.rows, audio_menu). A row's change goes to ``run``; then the page its row names ('next') shows,
-        on that row where it is this page, else on the row that opens this one (a track's pick returns to Audio, on
-        its Track row)."""
+        (youtube_audio.rows, audio_menu) and the Subtitles page's (subtitle_size.rows, subtitle_text.rows,
+        second_subtitle_rows, subtitle_mode_rows). A row's change goes to ``run``; then the page its row names ('next')
+        shows, on that row where it is this page, else on the row that opens this one (a track's pick returns to Audio,
+        on its Track row); a switch ('toggle') shows as one."""
         for item in rows:
             kind, title = item['kind'], item.get('title')
             if kind == 'status':
@@ -2205,7 +2297,9 @@ class SettingsMenu(QWidget):
                 pick = ((lambda _=False, change=change, target=target, focus=focus: (run(change),
                                                                                    self.options(target, focus)))
                         if change is not None else None)
-                button = self.row(title, item.get('value', ''), item.get('glyph'), pick, checked=item['checked'])
+                button = (self.toggle_row(title, item['value'], item['checked'], pick, glyph=item.get('glyph'))
+                          if kind == 'toggle' else
+                          self.row(title, item.get('value', ''), item.get('glyph'), pick, checked=item.get('checked', False)))
                 button.setEnabled(item.get('enabled', True))
                 if item.get('name'):
                     button.setAccessibleName(item['name'])

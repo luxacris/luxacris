@@ -46,7 +46,7 @@ class ControlsMixin:
                 'mute': self.toggle_mute, 'next_audio': self.cycle_audio_tracks,
                 'audio_later': lambda: self.nudge_audio_delay(10), 'audio_earlier': lambda: self.nudge_audio_delay(-10),
                 'captions': self.toggle_captions,
-                'next_subtitles': self.cycle_subtitles,
+                'next_subtitles': self.cycle_subtitles, 'second_subtitles': self.cycle_secondary,
                 'subtitles_earlier': lambda: self.nudge_subtitle_delay(-0.1),
                 'subtitles_later': lambda: self.nudge_subtitle_delay(0.1),
                 **{f'subtitles_{step}': lambda step=step: self.change_subtitle_style(step)

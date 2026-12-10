@@ -22,8 +22,8 @@ WINDOW_METHODS = ('toggle_pause', '_set_pause', 'play_neighbor', 'seek_relative'
                   'toggle_fullscreen', 'toggle_theater', 'step_chapter', 'frame_step', 'start_over', 'cycle_audio',
                   'cycle_subtitles', 'toggle_captions', 'nudge_subtitle_delay', 'toggle_compare', 'toggle_info',
                   'seek_percent', 'close_file', 'nudge_audio_delay', 'play_up_next', 'open_file', 'show_source',
-                  'open_url', 'change_subtitle_style')
-FEATURE_METHODS = {ViewFeature: ('screenshot', 'ab_loop', 'cycle_secondary', 'cycle_mode'),
+                  'open_url', 'change_subtitle_style', 'cycle_secondary')
+FEATURE_METHODS = {ViewFeature: ('screenshot', 'ab_loop', 'cycle_mode'),
                    DiscsFeature: ('next_edition',), QueueFeature: ('add_dialog',)}
 
 
@@ -48,10 +48,11 @@ def old_key_action(w, view, disc, queue, key, modifiers, home):
                 (K.Key_L, CTRL): w.open_url}.get((key, modifiers))
     if shortcut is not None:
         return shortcut
-    # Size and position is the window's since both players have it (PlayerWindow.change_subtitle_style).
+    # Size and position and the second subtitles are the window's since both players have them
+    # (PlayerWindow.change_subtitle_style, cycle_secondary).
     bigger, smaller = (lambda: w.change_subtitle_style('larger')), (lambda: w.change_subtitle_style('smaller'))
     features = {(K.Key_S, CTRL): lambda: view.screenshot(True), (K.Key_S, CTRL | SHIFT): lambda: view.screenshot(False),
-                (K.Key_L, SHIFT): view.ab_loop, (K.Key_S, SHIFT): view.cycle_secondary,
+                (K.Key_L, SHIFT): view.ab_loop, (K.Key_S, SHIFT): w.cycle_secondary,
                 (K.Key_Minus, M.NoModifier): smaller, (K.Key_Equal, M.NoModifier): bigger,
                 (K.Key_Plus, M.NoModifier): bigger, (K.Key_Plus, SHIFT): bigger,
                 (K.Key_Up, SHIFT): lambda: w.change_subtitle_style('higher'),

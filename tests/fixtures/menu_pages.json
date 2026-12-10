@@ -1873,6 +1873,26 @@
    }
   ]
  },
+ "sub_second": {
+  "title": "Second subtitles",
+  "parent": "subtitles",
+  "action": "secondSubtitles",
+  "value": "Off",
+  "glyph": "format-vertical-align-top",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "Shown at the top, alongside the main subtitles (Shift+S). Image subtitles sit at the picture's top edge."
+   },
+   {
+    "kind": "choice",
+    "title": "Off",
+    "checked": true,
+    "change": "no",
+    "next": "subtitles"
+   }
+  ]
+ },
  "sub_style": {
   "title": "Size and position",
   "parent": "subtitles",
@@ -1922,6 +1942,98 @@
    }
   ]
  },
+ "sub_text": {
+  "title": "Text style",
+  "parent": "subtitles",
+  "action": "subtitleText",
+  "value": "White · outline",
+  "glyph": "format-color-text",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "For text subtitles (SRT, WebVTT and other plain text). Styled subtitles (ASS) keep their own look unless Apply to styled subtitles (ASS) is on; image subtitles (PGS) are pictures and keep theirs."
+   },
+   {
+    "kind": "section",
+    "text": "Colour"
+   },
+   {
+    "kind": "choice",
+    "title": "White",
+    "checked": true,
+    "change": "white",
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Yellow",
+    "change": "yellow",
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Light grey",
+    "change": "grey",
+    "stay": true
+   },
+   {
+    "kind": "section",
+    "text": "Edge"
+   },
+   {
+    "kind": "choice",
+    "title": "Outline",
+    "checked": true,
+    "change": "outline",
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Outline and shadow",
+    "change": "shadow",
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Box",
+    "change": "box",
+    "stay": true
+   },
+   {
+    "kind": "section",
+    "text": "Outline"
+   },
+   {
+    "kind": "choice",
+    "title": "Thin",
+    "change": "thin",
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Normal",
+    "checked": true,
+    "change": "normal",
+    "stay": true
+   },
+   {
+    "kind": "choice",
+    "title": "Thick",
+    "change": "thick",
+    "stay": true
+   },
+   {
+    "kind": "toggle",
+    "title": "Apply to styled subtitles (ASS)",
+    "change": "ass"
+   },
+   {
+    "kind": "note",
+    "text": "On, styled subtitles take this colour, edge and outline too; signs and karaoke may look wrong.",
+    "tone": "muted"
+   }
+  ]
+ },
  "sub_delay": {
   "title": "Subtitle delay",
   "parent": "subtitles",
@@ -1959,6 +2071,44 @@
     "kind": "delay",
     "title": "Reset",
     "step": null
+   }
+  ]
+ },
+ "sub_mode": {
+  "title": "Subtitle mode",
+  "parent": "subtitles",
+  "action": "subtitleMode",
+  "value": "Auto",
+  "glyph": "translate",
+  "rows": [
+   {
+    "kind": "note",
+    "text": "Which subtitles start automatically. Auto: forced subtitles, or full subtitles when the audio is not in your language. A video moved here from YouTube's page starts with the captions YouTube showed for it, and the next videos with the captions you last chose, until you pick a mode here."
+   },
+   {
+    "kind": "choice",
+    "title": "Auto",
+    "checked": true,
+    "change": "auto",
+    "next": "subtitles"
+   },
+   {
+    "kind": "choice",
+    "title": "Always",
+    "change": "always",
+    "next": "subtitles"
+   },
+   {
+    "kind": "choice",
+    "title": "Forced only",
+    "change": "forced",
+    "next": "subtitles"
+   },
+   {
+    "kind": "choice",
+    "title": "Off",
+    "change": "off",
+    "next": "subtitles"
    }
   ]
  },

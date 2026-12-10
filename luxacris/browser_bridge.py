@@ -13,7 +13,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
 from . import local_pipes, local_shell, local_volume, preset_menu, subtitle_size, youtube_audio
 from .local_instance import allow_foreground
-from .player_ui import PAGE_ACTIONS, key_bindings, menu_pages, menu_rows
+from .player_ui import LATER_PAGES, PAGE_ACTIONS, key_bindings, menu_pages, menu_rows
 
 # New capabilities are additive keys (an extension tests for them), never a new number: an
 # extension refuses a host whose protocol differs (background.js), so a bump would lock out every
@@ -668,9 +668,10 @@ class BrowserBridge(QObject):
         return {page: self._built[page][1] for page in models}
 
     def _older_menu(self, state, models, keys, known_menu):
-        """An older extension's menu: every page but the presets' and the keys, under their own
-        revision; {} (and that revision in `state`) while it holds them."""
-        menu = {"menu": {page: model for page, model in models.items() if page not in preset_menu.PAGES},
+        """An older extension's menu: every page but the presets' and those it has no row for (LATER_PAGES), and
+        the keys, under their own revision; {} (and that revision in `state`) while it holds them."""
+        menu = {"menu": {page: model for page, model in models.items()
+                          if page not in (*preset_menu.PAGES, *LATER_PAGES)},
                 "keys": keys}
         text = json.dumps(menu, allow_nan=False)
         if text != self._menu:
@@ -888,6 +889,13 @@ class BrowserBridge(QObject):
                 self.window.set_subtitle_delay(message["value"])
             elif action == "subtitleStyle":
                 self.window.change_subtitle_style(message["value"])
+            elif action == "subtitleText":
+                self.window.change_subtitle_text(message["value"])
+            elif action == "subtitleMode":
+                self.window.set_subtitle_mode(message["value"])
+            elif action == "secondSubtitles":
+                if not self.window.set_secondary(message["value"], osd=False):
+                    raise ValueError("That setting is no longer available.")
             elif action == "info":
                 self.window.set_info(message["value"])
             elif action == "mute":
@@ -931,7 +939,7 @@ class BrowserBridge(QObject):
         w.url.setText(message["url"])
         w.speed.setValue(message["speed"])
         w.open_source(start_position=message["position"], start_paused=message["paused"], viewing=message["viewing"],
-                      audio=message.get("audio"))
+                      audio=message.get("audio"), captions=message.get("captions"))
 
     def watch_browser(self, pid):
         """Wait (without polling) for the owning browser process to exit."""

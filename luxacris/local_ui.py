@@ -27,7 +27,7 @@ from .config import clock_text
 from . import home_tour
 from . import display_menu
 from .display_menu import DISPLAY_PAGES
-from .display_output import DEFAULT_SUB_WHITE, SUB_WHITES, same_path, sub_white
+from .display_output import same_path
 from .audio_menu import (PATHS_NOTE, DefaultDevice, chosen_device, delay_row, delay_rows, device_row, device_rows,
                          device_tip,
                          device_value, keys_text, night_row, night_rows)
@@ -35,13 +35,11 @@ from .local_audio import CHANNELS, OUTPUT_PATHS, PASSTHROUGH
 from .local_audio import ENCODE_NAME, RECEIVER_DECODES, RELEASE_AFTER, encoded_layout, is_bitstreaming, output_layout
 from .local_features import ANCHORS
 from .local_library import Entry
-from .local_media import DISC_KINDS, SUBTITLE_MODES, episode_text, media_name
-from .subtitles import language, language_name
-from .local_view import ViewFeature
+from .local_media import DISC_KINDS, episode_text, media_name
 from .local_queue import group_recent, key as queue_key, next_episode
 from .local_speed import SpeedControl
 from .step_slider import StepSlider
-from .player_ui import ON_STYLE, SettingsMenu, icon, row_named
+from .player_ui import ON_STYLE, SettingsMenu, icon, row_named, subtitle_mode_rows, subtitle_mode_value
 
 
 # ---------------------------------------------------------------- home page
@@ -945,13 +943,13 @@ class LocalSettingsMenu(SettingsMenu):
     TITLES = {**SettingsMenu.TITLES, **{page: name for page, name, _ in BLOCKS if page != 'queue'},
               BLOCK_LIST: OVERFLOW_NAME, 'audio_track': 'Track', 'sub_track': 'Track',
               'device': 'Output device', 'passthrough': 'Passthrough (HDMI)', 'channels': 'Speaker layout',
-              'delay': 'Audio delay', 'chapters': 'Chapters', 'sub_mode': 'Subtitle mode',
+              'delay': 'Audio delay', 'chapters': 'Chapters',
               'sub_delay': 'Subtitle delay', 'icc': 'Colour profile'}
     # A block's top page has no parent: Back closes it (go_back). The ranges and the colour
     # profile are on the Video page (LocalPlayerWindow.RANGES_PARENT). Playback speed has no
     # page: its inline control is on Video (options() turns the YouTube player's 'speed' into it).
     PARENTS = {**SettingsMenu.PARENTS, 'audio_track': 'audio', 'device': 'audio', 'passthrough': 'audio',
-               'channels': 'audio', 'delay': 'audio', 'sub_track': 'subtitles', 'sub_mode': 'subtitles',
+               'channels': 'audio', 'delay': 'audio', 'sub_track': 'subtitles',
                'sub_delay': 'subtitles', 'chapters': 'video',
                'input_range': 'video', 'output_range': 'video', 'icc': 'video'}
     WIDTH = 430
@@ -1165,9 +1163,9 @@ class LocalSettingsMenu(SettingsMenu):
                   # Only on the pages that show it: on Vulkan the delay follows the speed, set on the Video page.
                   (p.audio_delay(), p.device_audio_delay(), getattr(p, 'output_path', ''))
                   if self.page in ('audio', 'delay') else (),
-                  p.audio_status(), display_menu.live_values(p), self.icc_value(), self.sub_white_value(),
+                  p.audio_status(), display_menu.live_values(p), self.icc_value(), display_menu.sub_white_value(p),
                   self.device_value(), self.default_device_name(), self.channels_value(), self.release_value(),
-                  self.subtitle_mode_value(), p.encode_status()]
+                  subtitle_mode_value(p), p.encode_status()]
         values += [feature.live_value() for feature in self.features if hasattr(feature, 'live_value')]
         return tuple(values)
 
@@ -1222,33 +1220,6 @@ class LocalSettingsMenu(SettingsMenu):
         from .local_tone import not_used
         shared = extras.setup.release_after and not p.audio_setup().exclusive_mode
         return not_used('shared mode') if shared else RELEASE_AFTER[extras.setup.release_after]
-
-    def subtitle_outcome(self):
-        """What the subtitle mode did for the open file (PlayerWindow.subtitle_outcome,
-        recorded when it ran): 'English', 'English · Forced', 'off for this
-        video', 'no subtitles', 'resumed', 'kept your choice', 'your choice';
-        'next file' when the mode was changed since; '' before it ran."""
-        p = self.player
-        mode, outcome = getattr(p, 'subtitle_outcome', None) or (None, None)
-        if not p.loaded or outcome is None:
-            return ''
-        if mode != p.subtitle_mode:
-            return 'next file'
-        if isinstance(outcome, str):
-            return outcome
-        track = next((t for t in getattr(p, 'media_tracks', []) if t.get('type') == 'sub' and t.get('id') == outcome),
-                     {})
-        code = str(track.get('lang') or '')
-        name = language_name(code) if code and language(code) not in ('', 'und', 'mis', 'zxx', 'mul') else ''
-        name = name or f'Track {outcome}'
-        return f'{name} · Forced' if track.get('forced') else name
-
-    def subtitle_mode_value(self):
-        """'Auto · English', 'Auto · kept your choice', 'Always · next file' (design 10 R1)."""
-        p = self.player
-        name = SUBTITLE_MODES.get(p.subtitle_mode, 'Auto')
-        outcome = self.subtitle_outcome() if p.subtitle_mode != 'off' else ''
-        return f'{name} · {outcome}' if outcome else name
 
     # -- the block list
     def anchored_rows(self):
@@ -1358,10 +1329,9 @@ class LocalSettingsMenu(SettingsMenu):
         return run
 
     def fill_subtitles(self, page):
-        """Subtitle tracks, second subtitles, size and position (local_view), Load
-        subtitles… and the subtitle mode."""
+        """Subtitle tracks, the rows both players have (SettingsMenu.subtitle_rows), Load subtitles… and the
+        subtitle mode's page."""
         p = self.player
-        view = next((f for f in self.features if isinstance(f, ViewFeature)), None)
         if page == 'sub_track':
             for track in p.subtitle_menu_tracks():
                 # select_subtitle lets local_view swap a track that is the second subtitles.
@@ -1372,49 +1342,13 @@ class LocalSettingsMenu(SettingsMenu):
             # The block's own glyph, as Audio's Track row has Audio's: closed-caption is the captions button's.
             self.row('Track', p.subtitle_value(), 'subtitles-outline', lambda: self.options('sub_track'),
                      arrow=True)
-            if view is not None:
-                view.subtitle_rows(self)
-            self.subtitle_delay_row()     # Z / X; the YouTube player's Subtitles page has it too
-            self.row('Subtitle mode', self.subtitle_mode_value(), 'translate',
-                     lambda: self.options('sub_mode'), arrow=True)
-            self.sub_hdr_slider()
+            self.subtitle_rows()
             self.row('Load subtitles…', glyph='folder-open-outline', callback=lambda: (self.hide(), p.open_subtitle()),
                      opens='dialog')
         elif page == 'sub_delay':
             self.fill_sub_delay(page)
         elif page == 'sub_mode':
-            self.note('Which subtitles start automatically. Auto: forced subtitles, or full subtitles '
-                      'when the audio is not in your language.'
-                      + (' A new mode applies from the next file; Off also turns them off now.'
-                         if p.loaded else ''))
-            outcome = self.subtitle_outcome()
-            for mode, name in SUBTITLE_MODES.items():
-                # The chosen mode says what it did for the open file (recorded when it ran).
-                self.row(name, outcome if p.subtitle_mode == mode and mode != 'off' else '',
-                         checked=p.subtitle_mode == mode,
-                         callback=lambda _=False, mode=mode: (p.set_subtitle_mode(mode), self.options('subtitles')))
-
-    def sub_hdr_slider(self):
-        """Brightness in HDR on the Subtitles page: how bright text subtitles are on an HDR output
-        (display_output.sub_white), a slider from the Windows SDR white up; a pick stays on the page."""
-        p = self.player
-        setup, info = p.display_setup(), p.display_info()
-        windows = info.sdr_white_nits if info is not None else None
-        windows = f'{windows:.0f} nits' if isinstance(windows, (int, float)) and windows > 0 else ''
-        kept = setup.sub_white if setup.sub_white and setup.sub_white not in SUB_WHITES else None
-        steps = [{'label': 'Windows', 'title': 'Windows SDR white', 'checked': not setup.sub_white, 'enabled': True,
-                  'tip': windows, 'change': 0}]
-        steps += [{'label': str(nits), 'title': f'{nits} nits', 'checked': setup.sub_white == nits, 'enabled': True,
-                   'tip': 'Default' if nits == DEFAULT_SUB_WHITE else 'Custom' if nits == kept else '', 'change': nits}
-                  for nits in sorted({*SUB_WHITES, *((kept,) if kept else ())})]
-        tip = ('How bright the white of text subtitles is in HDR video on an HDR output. 203 nits is the reference '
-               "white of HDR video; Windows uses the SDR content brightness from Windows' HDR settings. In SDR video "
-               "subtitles follow the video's own white. Image subtitles (PGS on a disc) keep the brightness they "
-               'were made with.')
-        self.step_slider({'title': 'Brightness in HDR', 'value': self.sub_white_value(), 'glyph': 'brightness-5',
-                          'tip': tip, 'steps': steps},
-                         lambda step: (p.set_display_setup(sub_white=step['change']),
-                                       self.options('subtitles', 'Brightness in HDR')))
+            self.fill_rows(page, subtitle_mode_rows(p), p.set_subtitle_mode)
 
     def fill_icc(self, page):
         """Colour profile: Auto (the Windows SDR display profile), Off, or a chosen
@@ -1459,28 +1393,6 @@ class LocalSettingsMenu(SettingsMenu):
             return f'Auto · {name}' if display.readback.get('icc-profile-auto') is True else 'Auto · …'
         name = Path(plan.path).name
         return name if same_path(display.readback.get('icc-profile'), plan.path) else f'{name} · …'
-
-    def sub_white_value(self):
-        """The subtitles' white on an HDR output (sub-hdr-peak as mpv reads it back):
-        '203 nits', 'Windows · 160 nits'; 'Not used · SDR output'; over SDR video
-        they follow the video's white: 'Not used · SDR video'."""
-        from .local_tone import not_used
-        p = self.player
-        setup, info = p.display_setup(), p.display_info()
-        if self.output_hdr() is False:
-            return not_used('SDR output')
-        display = p.display
-        if p.loaded and display.source() == 'sdr':
-            return not_used('SDR video')
-        # mpv names 203 'sdr', and 'auto' takes hdr-reference-white: the Windows white.
-        back = display.readback.get('sub-hdr-peak')
-        back = DEFAULT_SUB_WHITE if back == 'sdr' else back
-        if back == 'auto':
-            return 'Windows'
-        nits = back if isinstance(back, (int, float)) and not isinstance(back, bool) else sub_white(setup, info)
-        if not setup.sub_white:
-            return f'Windows · {nits:g} nits' if nits else 'Windows'
-        return f'{nits:g} nits' if nits else f'{setup.sub_white} nits'
 
     def fill_audio(self, page):
         """Audio tracks and the audio output pages (device, passthrough, speakers, delay)."""

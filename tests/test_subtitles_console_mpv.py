@@ -182,7 +182,7 @@ def check_second_image(app, player, tmp_path):
     window.backend.command('sub-add', str(low), 'auto')     # never the main track: decoded fresh
     player.wait(lambda: any(t.get('type') == 'sub' for t in window.media_tracks))
     second = next(t['id'] for t in window.media_tracks if t.get('type') == 'sub')
-    view.set_secondary(second, osd=False)
+    window.set_secondary(second, osd=False)
     player.wait(lambda: player.query('secondary-sid') == second)
     controls = window.controls
     controls.hide()
@@ -194,7 +194,7 @@ def check_second_image(app, player, tmp_path):
     top = window.video.height() - controls.bar_height()
     assert shown == hidden and shown[3] < top, (hidden, shown, top)
     controls.hide()
-    view.set_secondary('no', osd=False)
+    window.set_secondary('no', osd=False)
 
 
 def clips_flat(tmp_path):

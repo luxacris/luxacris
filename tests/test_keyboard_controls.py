@@ -102,12 +102,10 @@ def test_settings_menu_keys_navigate_instead_of_seeking(tmp_path, monkeypatch):
         # "No subtitles for this video" is a disabled row; navigation skips
         # it instead of getting stuck on a row that cannot take focus.
         assert any(not b.isEnabled() for b in menu.body.findChildren(QPushButton))
-        key(Qt.Key.Key_Down)
-        assert focused() == 'Size and position 100 %'
-        key(Qt.Key.Key_Down)
-        assert focused() == 'Subtitle delay 0 ms'
-        key(Qt.Key.Key_Down)
-        assert focused() == 'Load subtitles…'
+        for name in ('Second subtitles Off', 'Size and position 100 %', 'Text style White · outline',
+                     'Subtitle delay 0 ms', 'Subtitle mode Auto', 'Brightness in HDR', 'Load subtitles…'):
+            key(Qt.Key.Key_Down)
+            assert focused() == name
         key(Qt.Key.Key_Left)  # back, not seek -5 s
         assert menu.page == 'main' and menu.isVisible()
         key(Qt.Key.Key_Down)

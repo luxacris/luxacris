@@ -403,7 +403,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
         '_sent_deinterlace': None, '_drag': None, 'output_built': None, 'levels_status': '',
         'levels_failed': False, 'levels_shader': None,
         '_shader_opts': {}, '_shader_opts_sent': None}
-    from luxacris import subtitle_size
+    from luxacris import subtitle_size, subtitle_text
     from luxacris.player_subtitles import SubtitlesMixin
     subs = stored(SubtitlesMixin._init_subtitles)
     assert not init & subs, sorted(init & subs)
@@ -412,7 +412,9 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert started(SubtitlesMixin._init_subtitles) == {
         'console_lift': 0, '_subtitles_sent': {}, 'subtitle_preference': None, 'external_subtitles': [],
         'restore_subtitle': False, 'last_sid': None, 'audio_tracks': None, 'audio_language': None,
-        'subtitle_style': subtitle_size.DEFAULT}
+        'subtitle_style': subtitle_size.DEFAULT, 'subtitle_text': subtitle_text.DEFAULT, 'subtitle_mode': 'auto',
+        'subtitle_outcome': None, '_auto_subtitle': False, 'caption_carry': None, 'secondary_sid': 'no',
+        'secondary_preference': None}
     from PySide6.QtCore import QLocale
     from luxacris.player_source import Opener, SourceMixin
     source = stored(SourceMixin._init_source)

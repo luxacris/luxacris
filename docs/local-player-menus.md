@@ -109,13 +109,30 @@ volume, with the unmute YouTube makes with it; each is written into YouTube's ow
 - Load subtitles…
 
 The YouTube player's Subtitles/CC page has the video's tracks (`No subtitles for this video`, a line
-that cannot be picked, when a loaded video has none), More languages, Size and position, Subtitle delay and
-Load subtitles… (the window only). The Size and position page has one definition, `subtitle_size.rows`, and so
-has the Subtitle delay page, `player_ui.subtitle_delay_rows`: both players' menus render them and the browser's
-in-page menu receives them; each row names its change (`subtitle_size.CHANGES`), which the player applies to the
-size and position it holds. Each player keeps its own size and position (its settings' `subtitles/scale`,
-`subtitles/position`, `subtitles/position_bars`), for every video; the YouTube player's keys = (or +) / - and
-Shift+Up / Shift+Down are the local player's, also in the page while the switch is on. A handoff brings the
+that cannot be picked, when a loaded video has none), More languages, then the local player's rows in its order
+(`SettingsMenu.subtitle_rows`): Second subtitles (while a video is open), Size and position, Text style, Subtitle
+delay, Subtitle mode, the slider Brightness in HDR, and Load subtitles… (the window only). Each page has one
+definition that both players' menus render and the browser's in-page menu receives: Size and position
+`subtitle_size.rows`, Subtitle delay `player_ui.subtitle_delay_rows`, Second subtitles
+`player_ui.second_subtitle_rows`, Text style `subtitle_text.rows`, Subtitle mode `player_ui.subtitle_mode_rows`,
+Brightness in HDR `display_menu.sub_white_slider`; each row names its change (`subtitle_size.CHANGES`,
+`subtitle_text.CHANGES`, a track, a mode, a `display` change), which the player applies to what it holds. A pick
+on Second subtitles or Subtitle mode returns to the Subtitles page, one on the others stays. Each player keeps its
+own size and position (its settings' `subtitles/scale`, `subtitles/position`, `subtitles/position_bars`), its own
+text style (`subtitles/text_colour`, `text_edge`, `text_outline`, `text_ass`) and its own subtitle mode
+(`subtitles/mode`), for every video; Brightness in HDR is one setting for both (`display/sub_white`, an HDR output
+setting). The YouTube player's keys = (or +) / -, Shift+Up / Shift+Down and Shift+S are the local player's, also in
+the page while the switch is on. Its Second subtitles page lists the tracks in its Subtitles/CC page's order (its
+languages, then More languages), by their names there; a reload of the video (another quality, a restart) shows them
+again by name, another video starts without them. What starts a YouTube video's captions in the YouTube player:
+as YouTube's own player showed them when the viewer turned the switch on (the language YouTube showed them in, its
+automatic captions where it showed those, or off), then, for every next video (YouTube's next one, a page's
+playlist, an open in the window), the captions as the viewer last chose them (in that language where the video
+has it); a Subtitle mode picked in the player decides from the next video, as where nothing was chosen yet (its
+first video opened in the window), with the local player's rules for the account's language, then English. A
+language with no track here (YouTube's automatic translations are not offered) stays off: the OSD says `German
+subtitles are not offered for this video here.` and the mode's row `Auto · German not offered here`. The mode's
+row reads `Auto · as on YouTube`, `Auto · kept your choice`, `Auto · English`, `Always · next video`. A handoff brings the
 caption size set in YouTube's caption options where it differs from what the extension last read on that site in
 that browser profile, a first reading too (its step, `subtitle_size.YOUTUBE_SIZES`, or an empty record, which
 YouTube's Reset writes, a reading of its own sent as 100 %; the extension keeps its last reading per site and

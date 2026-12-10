@@ -12,7 +12,10 @@ saved its caption options. 150 % chosen opens the player at 150 %; the page load
 pressed again after 110 % set in the player, 100 % again; the same Reset handed off once more leaves 110 % set
 since. 200 % chosen in profile A, then 120 % set in the player from profile B, which keeps no size: A's older 200 %
 leaves the 120 %. 150 % chosen in B is taken; 160 % set in the player stays over a colour changed in A since. 300 % chosen in
-A gives the player's largest, 200 %; another video's page keeps A's record as it was."""
+A gives the player's largest, 200 %; another video's page keeps A's record as it was.
+
+Then the captions YouTube shows go with the switch (page-audio.js): turned on with YouTube's captions button, the
+player shows a track in the language YouTube shows them in; turned off there, none."""
 
 import json
 from pathlib import Path
@@ -24,7 +27,7 @@ from hidden_desktop import off_the_input_desktop
 from youtube_audio_handoff import VIDEO as VIDEO_ELEMENT, opened
 
 sys.path.insert(0, str(hb.ROOT))        # this tree's player, not one installed elsewhere
-from luxacris import subtitle_size  # noqa: E402
+from luxacris import subtitle_size, subtitles  # noqa: E402
 from youtube_handoff import CHECKED, TOGGLE, switch_ready
 
 VIDEO = 'aqz-KE-bpKQ'
@@ -32,6 +35,9 @@ OTHER = '0e3GPea1Tyg'
 TIMEOUT = 400    # the run's own limit (test_extension_youtube)
 NOTE = "document.querySelector('.luxacris-note')?.textContent || ''"
 KEPT = "localStorage.getItem('yt-player-caption-display-settings')"
+# The captions YouTube's player shows: its track's language ('' while it shows none), as page-audio.js reads it.
+SHOWN = ("(() => { const t = document.getElementById('movie_player')?.getOption?.('captions', 'track');"
+         " return t?.translationLanguage?.languageCode || t?.languageCode || ''; })()")
 # YouTube's settings menu opened on Subtitles/CC, Options, then `option` (Font size, Font colour; Reset acts at
 # once): the items there as [label, checked], or why they could not be reached. `pick`: the item clicked there,
 # after which the menu closes.
@@ -90,6 +96,18 @@ def handed_off(page, status):
     page.wait("document.querySelector('.luxacris-toggle')?.getAttribute('aria-busy') === 'false'", 60)
     assert page.evaluate(CHECKED) == 'true', page.evaluate(NOTE)
     return until(status, lambda s: s.get('loaded') and not s.get('loading'), 120)
+
+
+def captions_turned(page, on):
+    """YouTube's captions button pressed, as the viewer presses it, until its player shows captions (`on`) or none;
+    the language it shows them in."""
+    if bool(page.evaluate(SHOWN)) != on:
+        box = page.evaluate("(() => { const r = document.querySelector('#movie_player').getBoundingClientRect();"
+                            " return [r.x + r.width / 2, r.y + r.height / 2]; })()")
+        page.call('Input.dispatchMouseEvent', type='mouseMoved', x=box[0], y=box[1])     # its controls show
+        page.click('.ytp-subtitles-button')
+        page.wait(f'!!{SHOWN} === {json.dumps(on)}', 20)
+    return page.evaluate(SHOWN)
 
 
 def returned(page):
@@ -237,6 +255,24 @@ def run(name, extension, scratch):
             page.wait('document.readyState === "complete" && !!document.getElementById("movie_player")', 45)
             assert kept(page) == third, (kept(page), third)
             print('records:', first, colour, third, flush=True)
+            unavailable = opened(page, VIDEO)
+            if unavailable:
+                return unavailable
+            for on in (True, False):
+                language = captions_turned(page, on)
+                handed_off(page, a.status)
+                # the player's pick follows its track list
+                state = until(a.status, lambda s: len(s['subtitleMenu']['primary'] + s['subtitleMenu']['more']) > 2,
+                              60)
+                if on:
+                    state = until(a.status, lambda s: s.get('subtitle') not in (None, 'no'), 30)
+                    names = {t['id']: t['name'] for t in state['subtitleMenu']['primary'] + state['subtitleMenu']['more']}
+                    print('YouTube shows', language, '; the player', names[state['subtitle']], flush=True)
+                    assert subtitles.language_name(language) in names[state['subtitle']], \
+                        (language, names[state['subtitle']])
+                else:
+                    assert state.get('subtitle') == 'no', state.get('subtitle')
+                returned(page)
     return None
 
 

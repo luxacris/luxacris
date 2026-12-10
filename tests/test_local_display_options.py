@@ -16,6 +16,7 @@ from luxacris.display_output import (DEFAULT_SUB_WHITE, MPV_DEFAULTS, DisplaySet
                                   display_properties, dump_display, icc_plan, load_display, sub_white)
 from luxacris.display_probe import DisplayInfo, icc_file_problem, icc_header_problem
 from luxacris.backend import MpvBackend
+from luxacris.display_menu import sub_white_value
 from luxacris.display_integration import DisplayIntegration
 from luxacris.local_refresh import SYNC_POLLED, SYNC_SETTLE_MS, RefreshRateFeature
 from luxacris.local_replaygain import ReplayGainFeature, gain_text, track_gain
@@ -315,18 +316,18 @@ def test_the_subtitle_brightness_page(window):
     assert slider(menu, 'Brightness in HDR').steps[3]['tip'] == 'Custom'
     # mpv names 203 'sdr'; its 'auto' takes the Windows white (hdr-reference-white).
     prop(window, 'sub-hdr-peak', 'sdr')
-    assert menu.sub_white_value() == '203 nits'
+    assert sub_white_value(window) == '203 nits'
     prop(window, 'sub-hdr-peak', 'auto')
-    assert menu.sub_white_value() == 'Windows'
+    assert sub_white_value(window) == 'Windows'
     window.set_display_setup(sub_white=0)
     prop(window, 'sub-hdr-peak', 160)
-    assert menu.sub_white_value() == 'Windows · 160 nits'
+    assert sub_white_value(window) == 'Windows · 160 nits'
     # Over SDR video subtitles follow the video's white; on an SDR output, the SDR white.
     prop(window, 'video-params', SDR_VIDEO)
-    assert menu.sub_white_value() == 'Not used · SDR video'
+    assert sub_white_value(window) == 'Not used · SDR video'
     window.set_display_setup(mode='sdr')
     prop(window, 'video-target-params', {**PQ_TARGET, 'gamma': 'gamma2.2'})
-    assert menu.sub_white_value() == 'Not used · SDR output'
+    assert sub_white_value(window) == 'Not used · SDR output'
 
 
 def test_a_restart_restores_the_subtitles_white_and_the_profile(tmp_path, monkeypatch):
@@ -341,8 +342,7 @@ def test_a_restart_restores_the_subtitles_white_and_the_profile(tmp_path, monkey
     try:
         window._start_backend()
         assert '--sub-hdr-peak=250' in started[0]['extra']
-        assert 'sub-hdr-peak' in started[0]['observe']              # the Local Player's own
-        assert {'icc-profile', 'icc-profile-auto'} <= set(backend.OBSERVED)   # both players read it back
+        assert {'icc-profile', 'icc-profile-auto', 'sub-hdr-peak'} <= set(backend.OBSERVED)   # both players read them back
         assert window.display.setup.icc_mode == 'off'
     finally:
         window.close()

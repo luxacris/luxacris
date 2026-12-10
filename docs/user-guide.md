@@ -1023,7 +1023,21 @@ The player sends no channel name or video artwork.
   YouTube's 300 % and 400 % give the player's largest, 200 %.
   **Subtitle delay** (Z / X)
   moves the captions in 100 ms or 1 s steps, as in Lux Acris: a positive delay shows
-  them later. It lasts until the player closes.
+  them later. It lasts until the player closes. **Second subtitles** (Shift+S) shows a
+  second language at the top, as in Lux Acris; another video starts without it. **Text
+  style** sets the captions' colour, edge and outline, and **Brightness in HDR** how
+  bright white captions are in HDR video, both as in Lux Acris ([Subtitles](#subtitles)); the text style is this
+  player's own, Brightness in HDR one setting for both players. YouTube's own caption
+  colours and fonts are not carried over.
+  When you turn the switch on, the video starts with the captions YouTube showed: on, in
+  the language you chose there (its automatic captions if YouTube showed those), or off.
+  The next videos keep the captions you last chose, there or here, in that language
+  where the video has it; where it has none in that language here (captions YouTube
+  translates for you are not offered), they stay off and the player says so. **Subtitle mode** (Auto, Always, Forced only,
+  Off, as in Lux Acris) decides from the next video once you pick one, and for the first
+  video you open in this window: with Auto, a video whose sound is in neither your
+  language (that of your YouTube interface) nor English starts with subtitles in your
+  language, else in English.
 - **Playback info** (I, the ⓘ button left of the captions button, or right-click)
   shows the overlay described in [The I overlay](#the-i-overlay-what-is-playing-and-how):
   the video's title, then Input (YouTube for a stream), Processing, Output,
@@ -1130,8 +1144,9 @@ unchanged.
 YouTube interface or account language, without duplicates; a language the
 video has no subtitles in is left out, and a video with none says, once it
 has loaded, "No subtitles for this video". **More languages** has the rest. Below
-them, **Size and position** and **Subtitle delay** open the player's own pages (the
-same rows as in the window). When you turn the switch on, the player takes the caption size
+them, **Second subtitles**, **Size and position**, **Text style**, **Subtitle delay**
+and **Subtitle mode** open the player's own pages, and **Brightness in HDR** is a slider
+(the same rows as in the window); Shift+S steps through the second subtitles. When you turn the switch on, the player takes the caption size
 set in YouTube's own caption options as [the player's window](#the-browser-player-window)
 says under Subtitles/CC; YouTube's other caption options, such as colour and font, stay
 YouTube's. C turns subtitles on or off, closing this menu; it opens this menu only when there is nothing to
@@ -1480,6 +1495,7 @@ messages on the picture. These keys cannot be changed here.
 | **Subtitles** | |
 | C | Subtitles on / off |
 | S | Next subtitle track |
+| Shift+S | Next second subtitles |
 | Z / X | Subtitle delay −100 ms / +100 ms |
 | = (or +) / - | Subtitles larger / smaller |
 | Shift+Up / Shift+Down | Subtitles higher / lower |
@@ -1498,7 +1514,7 @@ messages on the picture. These keys cannot be changed here.
 
 The browser player's keys above, except Always on top, which is the window's own, Ctrl+= and Ctrl+-,
 which zoom the page, and where YouTube's own keys stay in charge.
-PgUp / PgDown, the frame steps (, and .), Home, M, A, S, Z, X, B, = (or +), - and
+PgUp / PgDown, the frame steps (, and .), Home, M, A, S, Shift+S, Z, X, B, = (or +), - and
 Shift+Up / Shift+Down show the same messages on the picture as in the player's window. The other keys show their
 change in the controls under the video, without a message on the picture:
 
@@ -1518,6 +1534,7 @@ change in the controls under the video, without a message on the picture:
 | A | Next audio track |
 | C | Subtitles on / off (opens the Subtitles/CC menu when there is nothing to turn on) |
 | S | Next subtitle track |
+| Shift+S | Next second subtitles |
 | Z / X | Subtitle delay −100 ms / +100 ms |
 | = (or +) / - | Subtitles larger / smaller |
 | Shift+Up / Shift+Down | Subtitles higher / lower |

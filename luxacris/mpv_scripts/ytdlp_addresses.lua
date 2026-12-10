@@ -15,7 +15,8 @@
 -- host is a listed site or under one, the rule of luxacris.ytdlp.site_of. Without
 -- that state (no address opened yet) mpv's own options apply, which are the
 -- player's too. The YouTube player's window (luxacris.player_source) sends the same
--- before each open, with entries and aid (its audio track: the format's).
+-- before each open, with entries, aid (its audio track: the format's) and subtitles
+-- (sid and secondary-sid: none, until the window starts them).
 --
 -- An entry of a web page's playlist is kept open at its end (keep-open=always): the player's Up next decides
 -- what plays next (luxacris.page_playlist, player_next), whichever player and whatever state.
@@ -93,6 +94,13 @@ mp.add_hook('on_load', 5, function()
     mp.set_property('file-local-options/ytdl-raw-options', raw)
     if type(state.aid) == 'string' then
         mp.set_property('file-local-options/aid', state.aid)
+    end
+    if type(state.subtitles) == 'table' then
+        for _, key in ipairs({'sid', 'secondary-sid'}) do
+            if type(state.subtitles[key]) == 'string' then
+                mp.set_property('file-local-options/' .. key, state.subtitles[key])
+            end
+        end
     end
     local resume = mp.get_property_native('user-data/luxacris/ytdlp-resume')
     if type(resume) == 'table' then

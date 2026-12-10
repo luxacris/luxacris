@@ -243,7 +243,7 @@ class PrepareMixin:
         # The HDR output's target, then its first frames' (mpv renders them with the monitor's black of
         # Windows HDR off: display_output.hdr_ahead, first_frames)
         plans = [plan for plan in (hdr_ahead(display.effective(), display.info, source=display.kind(),
-                                             icc_problem=display.icc_problem, subtitles=display.subtitles(),
+                                             icc_problem=display.icc_problem,
                                              transfer=(self.video_params or {}).get("gamma"), first_frames=first)
                                    for first in (False, True)) if plan is not None]
         if not plans:
@@ -317,7 +317,7 @@ class PrepareMixin:
         display = self.display
         source = "hdr" if kind in ("hdr10", "hlg") else "sdr"
         args = [arg for arg in display_arguments(display.effective(), display.info, source=source,
-                                                 icc_problem=display.icc_problem, subtitles=display.subtitles())
+                                                 icc_problem=display.icc_problem)
                 if not arg.startswith("--vf")]
         builtin = self.deband.isChecked() and DEBANDERS[self.debander.currentText()] == "builtin"
         props = picture_properties(builtin, self.deband_strength.currentText(),

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 The Lux Acris authors
-// YouTube's world: the audio track YouTube's player plays, read for a handoff and set at a return, for the
-// isolated scripts (content.js), which ask by an event and get the answer at once: {url, key, name} as JSON, the
-// address of the video the player has, the track's name in the desktop player and YouTube's ('' where it names
-// none), or null without YouTube's player; and the desktop player's sound set on YouTube's controls.
+// YouTube's world: the audio track YouTube's player plays, read for a handoff and set at a return, and the captions
+// it shows, read for a handoff, for the isolated scripts (content.js), which ask by an event and get the answer at
+// once: {url, key, name, captions} as JSON, the address of the video the player has, the track's name in the
+// desktop player and YouTube's ('' where it names none), the captions (shown), or null without YouTube's player;
+// and the desktop player's sound set on YouTube's controls.
 (() => {
   const TRACK=/^([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3})\.\d+$/;
   // A tag of a track's stream, in its id: the format, ';', then the stream's tags as base64 key-value pairs (as a
@@ -28,11 +29,21 @@
     return {key:key && content==='descriptive' ? `${key}-desc` : key,name};
   }
   const player=()=>document.getElementById('movie_player');
+  // The captions YouTube's player shows: {language, generated} (the language it shows them in, a translation's where
+  // it translates them; generated: its automatic captions, untranslated), 'off', or null where its player has no
+  // caption options to read.
+  function shown(site) {
+    if(typeof site.getOption!=='function') return null;
+    const track=site.getOption('captions','track');
+    const language=track?.translationLanguage?.languageCode || track?.languageCode;
+    return typeof language==='string' && language
+      ? {language,generated:track.kind==='asr' && !track.translationLanguage} : 'off';
+  }
   function answer() {
     let reading=null;
     try {
       const site=player();
-      if(site?.getAudioTrack) reading={url:String(site.getVideoUrl?.() || ''),...read(site.getAudioTrack())};
+      if(site?.getAudioTrack) reading={url:String(site.getVideoUrl?.() || ''),...read(site.getAudioTrack()),captions:shown(site)};
     } catch {}
     document.dispatchEvent(new CustomEvent('luxacris-audio',{detail:JSON.stringify(reading)}));
   }

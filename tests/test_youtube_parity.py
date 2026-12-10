@@ -15,7 +15,7 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
-from luxacris import preset_menu, subtitle_size
+from luxacris import display_menu, preset_menu, subtitle_size, subtitle_text
 from step_sliders import slider_names
 from luxacris.browser_protocol import validate, validate_picture
 from luxacris.display_menu import DISPLAY_PAGES
@@ -235,10 +235,13 @@ def test_the_browser_status_carries_no_page_and_keeps_every_old_field(tmp_path, 
             assert key in state
         assert state['subtitleDelay'] == 0
         assert not {'menu', 'menuRevision', 'pages'} & set(state) and set(state['pageRevisions']) == set(MENU_PAGES)
-        # Each row as its page says it (its title and value): the main page and Subtitles show it before it opens.
+        # Each row as its page says it (its title and value): the main page and Subtitles show it before it opens,
+        # Second subtitles only while a video is open; with them the Subtitles page's slider, Brightness in HDR.
         pages = menu_pages(window)
-        assert state['menuRows'] == {page: {'title': pages[page]['title'], 'value': pages[page]['value']}
-                                     for page in ('audio', 'display', 'sub_style', 'sub_delay')}
+        assert state['menuRows'] == {**{page: {'title': pages[page]['title'], 'value': pages[page]['value']}
+                                        for page in ('audio', 'display', 'sub_style', 'sub_text', 'sub_delay',
+                                                     'sub_mode')},
+                                     'sub_hdr': json.loads(json.dumps(display_menu.sub_white_slider(window)))}
         assert state['menuRows']['display']['value'] == window.display_status()[0]
         # A page that grows (a later row) does not reach the status: only its revision moves.
         real = browser_bridge.menu_pages
@@ -272,8 +275,8 @@ def test_every_page_of_the_in_page_menu_comes_alone(tmp_path, monkeypatch):
     window = make_youtube(tmp_path, monkeypatch)
     try:
         pages = menu_pages(window)
-        assert set(MENU_PAGES) == set(pages) == {*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_style', 'sub_delay',
-                                                 *DISPLAY_PAGES,
+        assert set(MENU_PAGES) == set(pages) == {*PICTURE_PAGES, *PIPELINE_PAGES, 'sub_second', 'sub_style', 'sub_text',
+                                                 'sub_delay', 'sub_mode', *DISPLAY_PAGES,
                                                  *preset_menu.PAGES, 'audio', 'audio_track', 'night', 'device',
                                                  'delay'}
         for page in MENU_PAGES:
@@ -508,7 +511,8 @@ def test_the_youtube_window_keeps_its_size_and_position_and_sends_it_to_a_new_mp
         monkeypatch.setattr(MpvBackend, 'connected', property(lambda self: True))
         monkeypatch.setattr(window.backend, 'set', lambda key, value: sent.append((key, value)))
         window.place_subtitles(fresh=True)
-        assert dict(sent) == {'sub-scale': 1.3, 'sub-pos': 96, 'sub-margin-y': 34, 'sub-ass-force-margins': True}
+        assert dict(sent) == {'sub-scale': 1.3, 'secondary-sub-scale': 1.3, 'sub-pos': 96, 'sub-margin-y': 34,
+                              'sub-ass-force-margins': True}
     finally:
         window.close()
 

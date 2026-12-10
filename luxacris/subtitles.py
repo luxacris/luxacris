@@ -72,3 +72,34 @@ def subtitle_menu(tracks, account_language, source_language=''):
              'lang': str(t.get('lang', ''))[:35]} for t in subs if t['id'] not in used]
     more.sort(key=lambda t: (t['name'].casefold(), t['lang']))
     return {'primary': primary, 'more': more}
+
+
+def _generated(track):
+    """A track of YouTube's automatic captions (yt-dlp's '<lang>-orig', or so titled)."""
+    return (str(track.get('lang') or '').lower().endswith('-orig')
+            or 'auto-generated' in str(track.get('title') or '').lower())
+
+
+def caption_choice(track):
+    """How the YouTube player carries a subtitle choice to the next videos: 'off' for no track, (its language
+    code, whether it is automatic captions) for a track in a language, None for one without (a file's)."""
+    if track is None:
+        return 'off'
+    code = str(track.get('lang') or '')
+    if not code:
+        return None
+    return code.removesuffix('-orig'), _generated(track)
+
+
+def caption_track(tracks, choice):
+    """The subtitle track of `tracks` that shows `choice` (caption_choice; a hand-over's, as YouTube showed its
+    captions): 'no' for 'off'; else the id of a track in its language, of the same kind first (automatic captions or
+    not), then with the same code ('en-GB'), then in mpv's order; None where none is in that language."""
+    if choice == 'off':
+        return 'no'
+    code, generated = choice
+    subs = [t for t in tracks if t.get('type') == 'sub' and t.get('lang') and language(t['lang']) == language(code)]
+    if not subs:
+        return None
+    return min(subs, key=lambda t: (_generated(t) != generated,
+                                    str(t['lang']).lower().removesuffix('-orig') != code.lower()))['id']

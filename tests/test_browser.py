@@ -234,7 +234,8 @@ def test_signin_reply_and_status_follow_the_cookie_file(bridge, monkeypatch, tmp
         assert reply["ok"] and not reply["error"] and reply["signedIn"] is expected
         assert bridge.handle({"action": "status"})["signedIn"] is expected
         assert bool(list(tmp_path.glob(f"{signin.PREFIX}*"))) is expected
-    assert reloads == [{"start_position": 0, "start_paused": False, "viewing": ("aqz-KE-bpKQ", 0), "audio": None},
+    assert reloads == [{"start_position": 0, "start_paused": False, "viewing": ("aqz-KE-bpKQ", 0), "audio": None,
+                        "captions": None},
                        {"resume": True, "status": "Reloading with your sign-in…"},
                        {"resume": True, "status": "Reloading without your sign-in…"}]
     assert bridge.window.signin_file is None
@@ -1148,7 +1149,8 @@ def test_only_an_explicit_open_restores_a_minimized_window(bridge, monkeypatch, 
     source = {'follow': bridge.play_id} if follow else {}
     bridge.handle({'action': 'open', 'url': 'https://youtu.be/Ab3_dE5-gH7', 'mode': 'detached', **source})
     assert shown == ([] if follow else ['showNormal']) + [('open', {'start_position': 0, 'start_paused': False,
-                                                                    'viewing': (None, 0), 'audio': None})]
+                                                                    'viewing': (None, 0), 'audio': None,
+                                                                    'captions': None})]
 
 
 def test_page_clock_holds_a_seek_target_and_stops_while_buffering(bridge, monkeypatch):
@@ -1269,15 +1271,15 @@ def test_the_menu_takes_no_room_from_the_metadata(bridge):
 
 
 def test_an_older_extension_gets_every_page_but_the_presets_once_per_change(bridge):
-    """A request that names no page (an older extension's): every page but the presets' and the keys
-    (about 25 KB), under their own revision: a status or a control reply leaves them out while the
-    extension holds the current ones."""
+    """A request that names no page (an older extension's): every page but the presets' and those it has no row for
+    (LATER_PAGES), and the keys (about 25 KB), under their own revision: a status or a control reply leaves them out
+    while the extension holds the current ones."""
     from luxacris import preset_menu
-    from luxacris.player_ui import MENU_PAGES, menu_pages
+    from luxacris.player_ui import LATER_PAGES, MENU_PAGES, menu_pages
     w = bridge.window
     w.loaded = True
     first = bridge.handle({'action': 'status'})
-    older = [page for page in MENU_PAGES if page not in preset_menu.PAGES]
+    older = [page for page in MENU_PAGES if page not in (*preset_menu.PAGES, *LATER_PAGES)]
     assert first['menu'] == json.loads(json.dumps(menu_pages(w, older))) and first['keys']['PageDown'] == 'next_chapter'
     assert not {'menuRows', 'pageRevisions', 'pages'} & set(first)
     revision = first['menuRevision']
@@ -1334,7 +1336,7 @@ def test_metadata_keeps_its_room_and_the_page_follows(bridge, whole):
     the page alone, the rows part comes and the page with the next status, which leaves out the
     metadata now held. An older extension's menu the same, in the first reply or the next."""
     from luxacris import preset_menu
-    from luxacris.player_ui import menu_page, menu_pages
+    from luxacris.player_ui import LATER_PAGES, menu_page, menu_pages
     w = bridge.window
     w.loaded = True
     w._tracks([{'type': 'sub', 'id': i, 'lang': f'l{i}', 'title': f'Language {i} (auto-translated from English)'}
@@ -1358,7 +1360,8 @@ def test_metadata_keeps_its_room_and_the_page_follows(bridge, whole):
     assert {k: v for k, v in sent.items() if k != 'revision'} == json.loads(json.dumps(menu_page(w, 'post')))
     first = bridge.handle({'action': 'status'})
     later = first if 'menu' in first else bridge.handle({'action': 'status', 'metaRevision': first['metaRevision']})
-    assert later['menu'].keys() == menu_pages(w).keys() - set(preset_menu.PAGES) and isinstance(later['menuRevision'], int)
+    assert later['menu'].keys() == menu_pages(w).keys() - {*preset_menu.PAGES, *LATER_PAGES}
+    assert isinstance(later['menuRevision'], int)
     assert len(json.dumps(later, allow_nan=False).encode()) < MAX_MESSAGE - 256
 
 

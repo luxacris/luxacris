@@ -351,6 +351,8 @@ async function handle(message, sender) {
       upNext:true,
       // The audio track the page's player played, with the page's own video.
       ...(message.follow ? {follow:message.follow} : {}), ...(message.audio ? {audio:message.audio} : {}),
+      // and the captions it showed, at the viewer's own switch
+      ...(message.captions ? {captions:message.captions} : {}),
       ...(changed ? {captionSize:read.size==='reset' ? 0 : read.size,captionWritten:caption.written} : {}), ...sound},wanted);
     // An answer that came late (the player there: LuxAcris.sessionEnds) may hide an open the player took: its status
     // says, as the open's reply would have, with this open's hand-over (another browser's of the same video is not it).
@@ -471,7 +473,8 @@ async function handle(message, sender) {
     return signinView(response,false);
   }
   if (["pause", "seek", "speed", "picture", "preview", "quality", "subtitle", "audio", "volume", "mute", "compare", "fullscreen", "mode",
-       "subtitleDelay", "subtitleStyle", "info", "display", "key", "preset", "page"].includes(message.type)) {
+       "subtitleDelay", "subtitleStyle", "subtitleText", "secondSubtitles", "subtitleMode", "info", "display", "key",
+       "preset", "page"].includes(message.type)) {
     if (message.video !== LuxAcris.videoId(pageUrl(sender))) return {ok: false, error: "Video does not match this tab."};
     const response=await native({action: message.type, video: message.video, value: message.value, ...revisions(message)});
     if(response.ok && message.type==='mode') await chrome.storage.session.set({preferredMode:message.value});

@@ -286,8 +286,9 @@ function currentHost() {
     if(given) model={...model,...given};
     if(!model) return reply;
     if(msg.type==='page' && !model[msg.value]) return {ok:false,error:'Unsupported menu page.'};
-    answer.menuRows={};
-    for(const id of ['audio','display','sub_style','sub_delay']) if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
+    answer.menuRows={...answer.menuRows};      // a reply's own (the Subtitles page's slider, 'sub_hdr')
+    for(const id of ['audio','display','sub_second','sub_style','sub_text','sub_delay','sub_mode'])
+      if(model[id]) answer.menuRows[id]={title:model[id].title,value:model[id].value};
     answer.pageRevisions=Object.fromEntries(Object.entries(model).map(([id,entry])=>[id,revision(JSON.stringify(entry))]));
     if(typeof msg.page==='string' && model[msg.page] && msg.pageRevision!==answer.pageRevisions[msg.page])
       answer.pages={[msg.page]:{...model[msg.page],revision:answer.pageRevisions[msg.page]}};
@@ -1478,6 +1479,17 @@ test('the worker passes the page\'s audio track to the host only when sent',asyn
   assert.equal('audio' in b.messages.filter(m=>m.action==='open').at(-1),false);
 });
 
+test('the worker passes the captions YouTube showed to the host only when sent',async()=>{
+  const b=background();
+  b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ'});
+  for(const captions of ['off',{language:'de',generated:false}]) {
+    await b.send({type:'connect',url:URL_A,position:0,speed:1,captions});
+    assert.deepEqual(b.messages.filter(m=>m.action==='open').at(-1).captions,captions);
+  }
+  await b.send({type:'connect',url:URL_A,position:0,speed:1});
+  assert.equal('captions' in b.messages.filter(m=>m.action==='open').at(-1),false);
+});
+
 test('the worker sends the caption size chosen on YouTube only where it differs from what it last read on that site in that profile, once the player has it',async()=>{
   const b=background();
   b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',playId:'play-1'});
@@ -1578,8 +1590,9 @@ test('page-audio names the track YouTube plays as the desktop player does and se
     const p=page(URL_A,{});
     t.after(()=>p.w.close());await settle();
     const player=youtubePlayer(p.w,tracks[shape]);
-    assert.deepEqual(asked(p),{url:URL_A,key:'en-US',name:tracks[shape][0].Vb?.name || 'English'});
-    assert.deepEqual(asked(p,'luxacris-audio-set','de'),{url:URL_A,key:'de',name:'German'},'set, it answers what plays');
+    assert.deepEqual(asked(p),{url:URL_A,key:'en-US',name:tracks[shape][0].Vb?.name || 'English',captions:null});
+    assert.deepEqual(asked(p,'luxacris-audio-set','de'),{url:URL_A,key:'de',name:'German',captions:null},
+      'set, it answers what plays');
     assert.deepEqual(player.set,[tracks[shape][1]]);
     // The descriptive track by its stream's tag (the id names the language only); the name is the page's language's.
     const desc=shape==='held' ? 'en-desc' : 'en';
@@ -1588,10 +1601,30 @@ test('page-audio names the track YouTube plays as the desktop player does and se
     for(const value of ['fr','',7]) asked(p,'luxacris-audio-set',value);     // one the page lacks, none
     assert.equal(player.set.length,2);
     for(const id of ['unknown','x.1','251;abc'])
-      assert.deepEqual((player.current={id},asked(p)),{url:URL_A,key:'',name:''},`${id} names no track`);
+      assert.deepEqual((player.current={id},asked(p)),{url:URL_A,key:'',name:'',captions:null},`${id} names no track`);
     delete player.getAudioTrack;
     assert.equal(asked(p),null,'a player without the API');
   });
+});
+
+test('page-audio reads the captions YouTube shows: their language, a translation\'s, automatic or not, or off',async()=>{
+  const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+  try {
+    await settle();
+    const player=youtubePlayer(p.w,[ytTrack('de.3','German')]);
+    let track;
+    player.getOption=(module,option)=>module==='captions' && option==='track' ? track : undefined;
+    for(const [shown,read,what] of [[{languageCode:'en',kind:'asr',vss_id:'a.en'},{language:'en',generated:true},'automatic'],
+      [{languageCode:'de-DE',kind:'',vss_id:'.de-DE'},{language:'de-DE',generated:false},'a caption track'],
+      [{languageCode:'en',kind:'asr',translationLanguage:{languageCode:'fr',languageName:'French'}},{language:'fr',generated:false},
+        'translated: its language'],
+      [{},'off','off'],[undefined,'off','no captions module'],[{languageCode:''},'off','no language']]) {
+      track=shown;
+      assert.deepEqual(asked(p).captions,read,what);
+    }
+    delete player.getOption;
+    assert.equal(asked(p).captions,null,'a player without caption options to read');
+  } finally {p.w.close();}
 });
 
 // YouTube's stored caption choice, as the real page keeps it once the viewer picks an option (signed out, Chrome
@@ -1668,6 +1701,39 @@ test('a handoff carries the last track the page\'s own video played: during an a
     assert.equal(opens.length,2);
     assert.equal(opens[1].audio,loaded ? 'fr' : undefined);
   });
+});
+
+test('the viewer\'s switch carries the captions YouTube showed; a video that follows, and a page without them, leave the player\'s own',async t=>{
+  for(const [shown,sent] of [[{languageCode:'en',kind:'asr'},{language:'en',generated:true}],[{},'off'],[null,undefined]])
+  await t.test(JSON.stringify(shown),async()=>{
+    const p=page(URL_A,{before:w=>w.eval(read('page-audio.js'))});
+    t.after(()=>p.w.close());await settle();
+    const player=youtubePlayer(p.w,[ytTrack('de.3','German')]);
+    if(shown) player.getOption=()=>shown;
+    p.el('connect').click();await settle();
+    const captions=p.calls.find(m=>m.type==='connect').captions;
+    assert.deepEqual(captions && typeof captions==='object' ? {...captions} : captions,sent);
+    if(!shown) return;
+    p.w.history.pushState({},'',URL_B);
+    player.url=URL_B;
+    p.setResponse({ok:true,loaded:true,video:'Ab3_dE5-gH7',position:0,duration:100,speed:1,paused:false});
+    await p.tick();await settle();
+    const opens=p.calls.filter(m=>m.type==='connect');
+    assert.equal(opens.length,2);
+    assert.equal('captions' in opens[1],false,'a follow: the player keeps the viewer\'s last choice');
+  });
+});
+
+test('an answer from YouTube\'s world that is not captions as YouTube shows them sends none',async()=>{
+  for(const captions of [{language:5,generated:true},{language:'en'},{generated:false},'on',['en',true],null]) {
+    const answer=w=>w.document.addEventListener('luxacris-audio-read',()=>w.document.dispatchEvent(
+      new w.CustomEvent('luxacris-audio',{detail:JSON.stringify({url:URL_A,key:'',name:'',captions})})));
+    const p=page(URL_A,{before:answer});
+    try {
+      await settle();p.el('connect').click();await settle();
+      assert.equal('captions' in p.calls.find(m=>m.type==='connect'),false,JSON.stringify(captions));
+    } finally {p.w.close();}
+  }
 });
 
 test('a return sets the page\'s track first and its time, speed and pause once the page plays that track again',async t=>{
@@ -5559,7 +5625,8 @@ test('Size and position: the Subtitles/CC row opens the player page, a pick send
   const d=p.w.document,entry=MODEL.sub_style;
   d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();
   const names=[...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent);
-  assert.deepEqual(names.slice(-2),['Size and position','Subtitle delay'],'as the player\'s Subtitles page');
+  assert.deepEqual(names.slice(-5),['Second subtitles','Size and position','Text style','Subtitle delay','Subtitle mode'],
+    'as the player\'s Subtitles page');
   const opener=rowNamed(d,'Size and position');
   assert.equal(opener.querySelector('.luxacris-value').textContent,entry.value);
   assert.match(opener.querySelector('.luxacris-icon img').src,/icons\/format-size\.png$/);
@@ -5590,6 +5657,67 @@ test('Size and position: the Subtitles/CC row opens the player page, a pick send
   assert.ok(rowNamed(o.w.document,'Subtitle delay'));
   o.dom.window.close();
   await forwardsToHost('subtitleStyle','larger');
+});
+
+test('Subtitles/CC: the player\'s rows in its order with the slider Brightness in HDR; each page\'s pick sends its change and goes where the row says',async()=>{
+  const slider={kind:'slider',title:'Brightness in HDR',value:'203 nits',glyph:'brightness-5',tip:'How bright the white is.',
+    steps:[{label:'Windows',title:'Windows SDR white',checked:false,enabled:true,tip:'',change:{sub_white:0}},
+      {label:'203',title:'203 nits',checked:true,enabled:true,tip:'Default',change:{sub_white:203}},
+      {label:'250',title:'250 nits',checked:false,enabled:true,tip:'',change:{sub_white:250}}]};
+  const reply={ok:true,loaded:true,loading:false,video:'aqz-KE-bpKQ',position:42,duration:100,paused:false,speed:1,
+    compare:false,picture:{},pictureSummary:'',subtitle:'no',subtitleMenu:{primary:[{id:'no',name:'Off'}],more:[]},
+    subtitleDelay:0,menu:MODEL,menuRows:{sub_hdr:slider}};
+  const p=modelPage();p.setResponse(reply);
+  await settle();p.el('connect').click();await settle();
+  const d=p.w.document;
+  const subtitles=()=>{d.querySelector('.ytp-settings-button').click();d.querySelector('[data-setting="subtitle"]').click();};
+  subtitles();
+  const names=[...d.querySelectorAll('.luxacris-menu .luxacris-name')].map(e=>e.textContent);
+  assert.deepEqual(names.slice(-6),['Second subtitles','Size and position','Text style','Subtitle delay','Subtitle mode',
+    'Brightness in HDR'],'as the player\'s Subtitles page');
+  for(const [title,glyph] of [['Second subtitles','format-vertical-align-top'],['Text style','format-color-text'],
+    ['Subtitle mode','translate']]) {
+    assert.equal(rowNamed(d,title).querySelector('.luxacris-value').textContent,MODEL[{'Second subtitles':'sub_second',
+      'Text style':'sub_text','Subtitle mode':'sub_mode'}[title]].value);
+    assert.match(rowNamed(d,title).querySelector('.luxacris-icon img').src,new RegExp(`icons/${glyph}\\.png$`),title);
+  }
+  // The slider: a step picked goes as an HDR output change, and the page stays
+  p.setHook(msg=>msg.type==='display' ? {...reply,menuRows:{sub_hdr:{...slider,value:'250 nits'}}} : null);
+  const range=rowNamed(d,'Brightness in HDR').querySelector('.luxacris-step-range');
+  assert.equal(range.value,'1');
+  range.focus();range.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));await settle();await settle();
+  assert.deepEqual(p.calls.findLast(m=>m.type==='display').value,{sub_white:250});
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Subtitles/CC','the page stays');
+  assert.equal(rowNamed(d,'Brightness in HDR').querySelector('.luxacris-value').textContent,'250 nits');
+  p.setHook(null);
+  // Text style: a pick stays on its page; Second subtitles and Subtitle mode: a pick returns to Subtitles/CC
+  rowNamed(d,'Text style').click();await settle();
+  assert.deepEqual(shown(d),MODEL.sub_text.rows.map(modelRow));
+  rowNamed(d,'Yellow').click();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='subtitleText').value,'yellow');
+  assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Text style');
+  rowNamed(d,'Apply to styled subtitles (ASS)').querySelector('button').click();await settle();
+  assert.equal(p.calls.findLast(m=>m.type==='subtitleText').value,'ass');
+  for(const [page,title,type,value] of [['Second subtitles','Off','secondSubtitles','no'],
+    ['Subtitle mode','Always','subtitleMode','always']]) {
+    d.querySelector('.ytp-settings-button').click();subtitles();
+    rowNamed(d,page).click();await settle();
+    assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,page);
+    rowNamed(d,title).click();await settle();
+    assert.equal(p.calls.findLast(m=>m.type===type).value,value);
+    assert.equal(d.querySelector('.luxacris-menu .luxacris-name').textContent,'Subtitles/CC',`${page}: back`);
+  }
+  p.dom.window.close();
+  // A host without them (an older player): no rows, no slider
+  const {sub_second:_s,sub_text:_t,sub_mode:_m,...older}=MODEL;
+  const o=modelPage(older);await settle();o.el('connect').click();await settle();
+  o.w.document.querySelector('.ytp-settings-button').click();o.w.document.querySelector('[data-setting="subtitle"]').click();
+  for(const title of ['Second subtitles','Text style','Subtitle mode','Brightness in HDR']) assert.equal(rowNamed(o.w.document,title),null,title);
+  assert.ok(rowNamed(o.w.document,'Size and position'));
+  o.dom.window.close();
+  await forwardsToHost('subtitleText','yellow');
+  await forwardsToHost('secondSubtitles',3);
+  await forwardsToHost('subtitleMode','off');
 });
 
 test('Size and position: quick picks before the player answers each send their step, so they add up',async()=>{

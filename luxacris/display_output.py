@@ -555,15 +555,13 @@ def _gamut(primaries):
     return ','.join(f'{value:.6g}' for value in primaries)
 
 
-def display_properties(setup, display=None, source=None, icc_problem=None, subtitles=True,
+def display_properties(setup, display=None, source=None, icc_problem=None,
                        ass_matrix=None, ass_srgb=False, options=(), metadata=None) -> dict:
     """Runtime set_property map. Every key of MPV_DEFAULTS is always present,
     so applying it after any earlier setup leaves no stale option behind.
     `source`: 'sdr' / 'hdr' for the open video (None: none or not known yet);
     the SDR-in-HDR choice (sdr_plan) only changes SDR video. `icc_problem`: as in
-    icc_plan (None: a chosen profile file is taken as usable). `subtitles`: the
-    player offers the subtitles' white (setup.sub_white); without it sub-hdr-peak
-    stays mpv's auto (DisplayIntegration passes PlayerWindow.SUBTITLE_WHITE). `ass_matrix`: whether
+    icc_plan (None: a chosen profile file is taken as usable). `ass_matrix`: whether
     the main subtitle track's ASS header names a colour matrix (ass_matrix_named; None: not ASS).
     `ass_srgb`: the mpv has ASS_COLOUR_SPACE (the player's own build); without it the key stays
     mpv's default, never sent. `options`: the BUILD_OPTIONS this mpv has (build_options); only they are set.
@@ -633,7 +631,7 @@ def display_properties(setup, display=None, source=None, icc_problem=None, subti
             props['hdr-reference-white'] = int(min(max(white, PEAK_RANGE[0]), PEAK_RANGE[1]))
         # Text subtitles over HDR video: their own white (mpv's auto would take
         # hdr-reference-white, the Windows SDR white). On an SDR output it stays auto.
-        subs = sub_white(setup, display) if subtitles else None
+        subs = sub_white(setup, display)
         if subs:
             props['sub-hdr-peak'] = subs
         if source == 'sdr' and ass_srgb:
@@ -681,13 +679,12 @@ def filter_commands(setup, dolby_vision_profile=None) -> list[list[str]]:
     return [['vf', 'add', entry]] if entry else [['vf', 'remove', '@' + FILTER_LABEL]]
 
 
-def display_arguments(setup, display=None, dolby_vision_profile=None, source=None, icc_problem=None,
-                      subtitles=True) -> list[str]:
+def display_arguments(setup, display=None, dolby_vision_profile=None, source=None, icc_problem=None) -> list[str]:
     """mpv start arguments: only values that differ from mpv's defaults, plus
     the filter. target-gamut is left at mpv's default outside HDR modes.
-    `source`, `subtitles` as in display_properties (the RCA warm-up passes the open
+    `source` as in display_properties (the RCA warm-up passes the open
     video's kind, so it compiles for the target that video gets)."""
-    props = display_properties(setup, display, source, icc_problem, subtitles)
+    props = display_properties(setup, display, source, icc_problem)
     args = []
     for key, value in props.items():
         if key == 'target-gamut' and _mode(setup) not in HDR_MODES:
@@ -700,7 +697,7 @@ def display_arguments(setup, display=None, dolby_vision_profile=None, source=Non
     return args
 
 
-def hdr_ahead(setup, display=None, source=None, icc_problem=None, subtitles=True, transfer=None, first_frames=False):
+def hdr_ahead(setup, display=None, source=None, icc_problem=None, transfer=None, first_frames=False):
     """The HDR output a display that supports HDR gets once Windows HDR is turned on, while it is off,
     for a warm-up that compiles the video's programs for it ahead (shader_warmup.AheadClass): (the
     warm-up mpv's output options, the target mpv then reports, as video-target-params' fields), or None.
@@ -756,7 +753,7 @@ def hdr_ahead(setup, display=None, source=None, icc_problem=None, subtitles=True
         return None
     peak = int(round(min(max(setup.peak or peak, PEAK_RANGE[0]), PEAK_RANGE[1])))
     on = replace(display, hdr_enabled=True, advanced_color=True, sdr_white_nits=windows or display.sdr_white_nits)
-    args = [arg for arg in display_arguments(setup, on, source=source, icc_problem=icc_problem, subtitles=subtitles)
+    args = [arg for arg in display_arguments(setup, on, source=source, icc_problem=icc_problem)
             if not arg.startswith('--vf')]
     contrast, floor = 'inf', 1e-06
     if first_frames:

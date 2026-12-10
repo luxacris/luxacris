@@ -76,8 +76,8 @@ def test_base_key_action_map_and_modifiers(tmp_path, monkeypatch):
                     key, modifiers = parse(text)
                     bound[(key, modifiers)] = action
                     assert callable(window.key_action(key, M(modifiers))), text
-        assert len(bound) == 47 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
-        assert bound[parse('Shift+Up')] == 'subtitles_higher'
+        assert len(bound) == 48 and bound[parse('A')] == 'next_audio' and bound[parse('Shift+T')] == 'on_top'
+        assert bound[parse('Shift+Up')] == 'subtitles_higher' and bound[parse('Shift+S')] == 'second_subtitles'
         # a page's playlist in the window (player_next): Up next, Next and Previous
         assert (bound[parse('N')], bound[parse('Shift+N')], bound[parse('Shift+P')]) == (
             'up_next_now', 'next_file', 'previous_file')
@@ -166,7 +166,9 @@ def test_load_options_and_track_label(tmp_path, monkeypatch):
     window, _ = make_window(tmp_path, monkeypatch)
     try:
         options = window.load_options(12.5, True)
-        assert set(options) == {"ytdl-format", "ytdl-raw-options", "aid", "start", "pause", "loop-file"}
+        assert set(options) == {"ytdl-format", "ytdl-raw-options", "aid", "sid", "secondary-sid", "start", "pause",
+                                "loop-file"}
+        assert (options["sid"], options["secondary-sid"]) == ("no", "no")   # the window starts them (_tracks)
         assert options["start"] == "12.5" and options["pause"] == "yes" and options["aid"] == "auto"
         assert options["loop-file"] == "no"         # a video alone plays once (Repeat is a page's playlist's)
         assert window.load_options(0, False)["pause"] == "no"
@@ -207,7 +209,8 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
             ('Subtitles/CC', 'closed-caption-outline', 'subtitles'), ('Playback speed', 'play-speed', 'speed'),
             ('Quality', 'tune', 'quality'), ('Video', 'video-outline', 'video'), ('HDR output', 'hdr', 'display'), ('Post-processing', 'auto-fix', 'post')]
         assert SettingsMenu.PARENTS == {**PARENT_PAGES, **DISPLAY_PARENTS, **preset_menu.PARENTS}
-        assert set(SettingsMenu.TITLES) == {'subtitles', 'subtitle_more', 'sub_style', 'sub_delay', 'speed',
+        assert set(SettingsMenu.TITLES) == {'subtitles', 'subtitle_more', 'sub_second', 'sub_style', 'sub_text',
+                                            'sub_delay', 'sub_mode', 'speed',
                                             'quality', 'post',
                                             'denoise', 'deband', 'artifacts', 'levels', 'motion', 'sharpen',
                                             'dither', 'deinterlace', 'gpufit', 'shaders', *DISPLAY_PAGES,
@@ -220,7 +223,8 @@ def test_settings_menu_rows_pages_and_context_menu(tmp_path, monkeypatch):
         assert names[0] == 'Playback speed' and 'Normal' in names
         menu.options('subtitles')
         names = [b.accessibleName() for b in menu.body.findChildren(QPushButton)]
-        assert names[-3:] == ['Size and position 100 %', 'Subtitle delay 0 ms', 'Load subtitles…']
+        assert names[-5:] == ['Size and position 100 %', 'Text style White · outline', 'Subtitle delay 0 ms',
+                              'Subtitle mode Auto', 'Load subtitles…']     # Brightness in HDR: a slider
         menu.hide()
 
         context = QMenu(window)
@@ -721,8 +725,8 @@ def test_a_reopen_of_the_playing_video_says_why(tmp_path, monkeypatch):
 
 def test_one_key_table_for_both_players():
     """player_ui.KEY_TABLE owns every action's label, group and default keys:
-    the local player's actions are its rows (Size and position's bound by its view feature, which owns those
-    keys there), and the YouTube window's are a subset of them."""
+    the local player's actions are its rows (Second subtitles' and Size and position's bound by its view feature,
+    which owns those keys there), and the YouTube window's are a subset of them."""
     from luxacris import local_keys, subtitle_size
     from luxacris.local_view import ViewFeature
     from luxacris.player_ui import KEY_TABLE, YOUTUBE_ACTIONS
@@ -732,7 +736,7 @@ def test_one_key_table_for_both_players():
             return lambda *a, **k: None
     actions = local_keys.window_actions(Window())
     view = [a for a in ViewFeature.actions(Window()) if a.id in KEY_TABLE]
-    assert [a.id for a in view] == [f'subtitles_{step}' for step in subtitle_size.STEPS]
+    assert [a.id for a in view] == ['second_subtitles', *(f'subtitles_{step}' for step in subtitle_size.STEPS)]
     assert [a.id for a in actions] == [key for key in KEY_TABLE if key not in {a.id for a in view}]
     assert all((a.label, a.group, tuple(a.keys)) == KEY_TABLE[a.id] for a in actions + view)
     assert set(YOUTUBE_ACTIONS) <= set(KEY_TABLE)

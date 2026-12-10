@@ -5,13 +5,14 @@ import math
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from . import local_pipes, signin, subtitle_size
+from . import local_pipes, signin, subtitle_size, subtitle_text
+from .local_media import SUBTITLE_MODES
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DEINTERLACERS, DENOISERS, DITHERS,
                      DOUBLERS, GPU_FIT, LEVELS, MOTION_CHOICES, PREMIUM, RESCALE_GATE_RANGE, RESTORERS,
                      ROOT, SHARPENERS)
 from .rescale_pipeline import ENLARGE, SHRINK
 from .display_output import (CONTRAST_RECOVERY, OUTPUT_MODES, PEAK_RANGE, RANGES, SDR_MODES, SDR_WHITE_RANGE,
-                             ROOMS, TONE_CURVES, TONE_MAPPERS)
+                             SUB_WHITE_RANGE, ROOMS, TONE_CURVES, TONE_MAPPERS)
 
 HOST_NAME = "com.luxacris.player"
 MAX_MESSAGE = 64 * 1024
@@ -103,7 +104,7 @@ def validate(message):
         if mode not in ('attached', 'detached'):
             raise ValueError('Unsupported playback location.')
         language = message.get('language', 'en')
-        if not isinstance(language, str) or not re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}', language):
+        if not isinstance(language, str) or not LANGUAGE.fullmatch(language):
             raise ValueError('Expected a language code.')
         opened = {"action": action, "url": f"https://www.youtube.com/watch?v={video}", "mode": mode,
                   "video": video, "position": number(message.get("position", 0), 0, 604800),
@@ -112,6 +113,11 @@ def validate(message):
         # The audio track the page's player played (youtube_audio.KEY), at a handoff of the page's own video.
         if "audio" in message:
             opened["audio"] = audio_track(message["audio"], blank=False)
+        # How YouTube's own player showed the captions as the viewer moved its video here (the switch): 'off', or
+        # {language, generated: its automatic captions}, which the player keeps as (language, generated)
+        # (subtitles.caption_choice).
+        if "captions" in message:
+            opened["captions"] = captions_shown(message["captions"])
         # The caption size chosen in YouTube's caption options, where it changed in the browser profile (YouTube's
         # Reset as step 0): its step and when YouTube saved it (ms), both or neither; a step the player does not
         # know counts as none (subtitle_size.YOUTUBE_SIZES).
@@ -141,7 +147,8 @@ def validate(message):
         return {**opened, **identity(message, 'signer'), **identity(message, 'playId')}
     if action not in ("pause", "seek", "speed", "picture", "preview", "quality", "signin", "subtitle", "audio", "volume",
                       "mute", "compare",
-                      "fullscreen", "release", "mode", "overlay", "subtitleDelay", "subtitleStyle", "info", "display",
+                      "fullscreen", "release", "mode", "overlay", "subtitleDelay", "subtitleStyle", "subtitleText",
+                      "secondSubtitles", "subtitleMode", "info", "display",
                       "key", "preset",
                       "page", "followNote", "transport"):
         raise ValueError("Unsupported browser action.")
@@ -205,7 +212,13 @@ def validate(message):
     elif action == "subtitleStyle":
         if value not in subtitle_size.CHANGES:
             raise ValueError("Unsupported subtitle size or position.")
-    elif action == "subtitle":
+    elif action == "subtitleText":
+        if value not in subtitle_text.CHANGES:
+            raise ValueError("Unsupported subtitle text style.")
+    elif action == "subtitleMode":
+        if value not in SUBTITLE_MODES:
+            raise ValueError("Unsupported subtitle mode.")
+    elif action in ("subtitle", "secondSubtitles"):
         if value != "no":
             value = number(value, 1, 10000)
             if not value.is_integer():
@@ -216,6 +229,19 @@ def validate(message):
         value = number(value, *bounds[action])
     # A control's reply is the status too: the revisions the extension holds keep it light.
     return {"action": action, "video": video, "value": value, **revisions(message), **ids}
+
+
+LANGUAGE = re.compile(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}')
+
+
+def captions_shown(value):
+    """A hand-over's captions as YouTube showed them: 'off', or (language, generated) from {language, generated}."""
+    if value == 'off':
+        return value
+    if (not isinstance(value, dict) or set(value) != {'language', 'generated'} or not isinstance(value['language'], str)
+            or not LANGUAGE.fullmatch(value['language']) or not isinstance(value['generated'], bool)):
+        raise ValueError('Expected the captions YouTube showed.')
+    return value['language'], value['generated']
 
 
 def identity(message, key):
@@ -403,20 +429,21 @@ def validate_picture(changes):
 
 # The display settings the browser's in-page menu may change (display_menu rows' `change`):
 # The Sync switch, Turn on Windows HDR for HDR video (local_hdr) and DisplaySetup fields with their allowed values.
-# A tuple lists the values; a range is (low, high) whole nits, with None also allowed where the field has an Auto.
+# A tuple lists the values; a range is (low, high) whole nits, with the values that stand for the field's Auto.
 DISPLAY = {"sync": bool, "hdr_switch": bool, "mode": tuple(key for key in OUTPUT_MODES if key != "dolby-vision"),   # no app can output Dolby Vision
            "tone_mapper": tuple(TONE_MAPPERS), "input_range": tuple(RANGES), "output_range": tuple(RANGES),
            "tone_curve": tuple(TONE_CURVES), "tone_contrast": tuple(CONTRAST_RECOVERY),
            "sdr_mode": tuple(SDR_MODES), "room": tuple(ROOMS),
            "dolby_vision": bool, "enhancement_layer": bool, "tone_peak_detect": bool, "sdr_wide": bool,
            "scene_ahead": bool, "dv_offsets": bool, "dv_trims": bool, "dv_levels": bool,
-           "peak": ("nits", PEAK_RANGE, True), "sdr_white": ("nits", SDR_WHITE_RANGE, False),
-           "sdr_peak": ("nits", PEAK_RANGE, True)}
+           "peak": ("nits", PEAK_RANGE, (None,)), "sdr_white": ("nits", SDR_WHITE_RANGE, ()),
+           "sdr_peak": ("nits", PEAK_RANGE, (None,)), "sub_white": ("nits", SUB_WHITE_RANGE, (0,))}
 # Keys the in-page menu forwards to the player (status 'keys'; the window's own callback runs, with its
 # OSD text). The page runs the others itself (play/pause, seeks, captions, info, full screen) or
 # leaves them to YouTube (volume, theater).
 PAGE_KEY_ACTIONS = ("start_over", "previous_chapter", "next_chapter", "previous_frame", "next_frame", "mute",
-                    "next_audio", "next_subtitles", "subtitles_earlier", "subtitles_later", "subtitles_larger",
+                    "next_audio", "next_subtitles", "second_subtitles", "subtitles_earlier", "subtitles_later",
+                    "subtitles_larger",
                     "subtitles_smaller", "subtitles_higher", "subtitles_lower", "compare")
 
 
@@ -434,7 +461,7 @@ def validate_display(changes):
                 raise ValueError("Unsupported HDR output setting.")
         elif rule[0] == "nits":
             _, (low, high), auto = rule
-            if value is None and auto:
+            if value in auto and not isinstance(value, bool):
                 pass
             else:
                 value = number(value, low, high)

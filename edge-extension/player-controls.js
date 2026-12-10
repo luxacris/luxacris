@@ -232,7 +232,8 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   // Original YouTube attributes, restored as soon as the player no longer owns a control.
   const originals=new WeakMap();
   const glyphs = {post:'auto-fix',speed:'play-speed',quality:'tune',subtitle:'closed-caption-outline',
-    size:'format-size',delay:'timer-outline',display:'hdr',audio:'music-note-outline'};
+    size:'format-size',delay:'timer-outline',display:'hdr',audio:'music-note-outline',second:'format-vertical-align-top',
+    text:'format-color-text',mode:'translate'};
   function asset(name, className='') {
     const img=document.createElement('img');img.src=chrome.runtime.getURL(`icons/${name}.png`);
     img.alt='';img.className=className;return img;
@@ -240,9 +241,11 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   let subtitleSignature='',chapterSignature='',menuChapterSignature='',qualitySignature='',pageSignature='';
   const qualityState=state=>JSON.stringify([state?.qualities,state?.signedIn,state?.signinIssue,
     getState().error,getState().signinPending]);
-  // The player's pages the Subtitles/CC page leads to, with their rows' glyphs, and what that page shows.
-  const subtitleRows=[['sub_style','size'],['sub_delay','delay']];
-  const subtitleState=state=>JSON.stringify([state?.subtitleMenu,...subtitleRows.map(([id])=>menuRow(id)?.value)]);
+  // The player's pages the Subtitles/CC page leads to, with their rows' glyphs, then its slider Brightness in HDR
+  // ('sub_hdr'), and what that page shows.
+  const subtitleRows=[['sub_second','second'],['sub_style','size'],['sub_text','text'],['sub_delay','delay'],['sub_mode','mode']];
+  const subtitleState=state=>JSON.stringify([state?.subtitleMenu,...subtitleRows.map(([id])=>menuRow(id)?.value),
+    state?.menuRows?.sub_hdr]);
   const labels = {chapters:'Chapters',post:'Post-processing',speed:'Playback speed',quality:'Quality',subtitle:'Subtitles/CC',
     subtitleMore:'More languages',mode:'Playback location',display:'HDR output',audio:'Audio'};
   const parents = {subtitleMore:'subtitle'};
@@ -562,8 +565,9 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       } else if(item.kind==='link') {
         element=setGlyph(row(item.title,item.value,()=>open(item.page,item.title),null,false,true),item.glyph);
       } else if(item.kind==='choice') {
-        // A row without a change only shows a value (a custom peak); a disabled one says why in its tip.
-        const next=item.next || (item.stay ? id : 'post');
+        // A row without a change only shows a value (a custom peak); a disabled one says why in its tip. Its next page
+        // may be this menu's own (the Subtitles/CC page's: pageIds).
+        const next=pageIds[item.next] || item.next || (item.stay ? id : 'post');
         element=row(item.title,item.value,item.change==null ? ()=>{} : apply(type,item.change,next),null,item.checked);
         setGlyph(element,item.glyph);
         element.disabled=item.enabled===false;
@@ -667,13 +671,16 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
         }
         if(page==='subtitle' && state.subtitleMenu?.more?.length)
           menu.appendChild(row('More languages',String(state.subtitleMenu.more.length),()=>show('subtitleMore'),null,false,true));
-        // As the player's Subtitles page: Size and position, then Subtitle delay (where the host sends them).
+        // As the player's Subtitles page: Second subtitles, Size and position, Text style, Subtitle delay, Subtitle
+        // mode and the slider Brightness in HDR (each where the host sends it).
         for(const [id,glyph] of page==='subtitle' ? subtitleRows : []) {
           const entry=menuRow(id);
           if(!entry) continue;
           const line=row(entry.title,entry.value,()=>open(id,entry.title),glyph,false,true);
           line.dataset.row=entry.title;menu.appendChild(line);
         }
+        const white=page==='subtitle' ? state.menuRows?.sub_hdr : null;
+        if(white?.kind==='slider') menu.appendChild(stepSlider(white,'display','subtitle')).dataset.row=white.title;
       }
       if(page==='quality' && state) {
         const pending=getState().signinPending,issue=state?.signinIssue;
@@ -945,7 +952,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   for(let n=0;n<10;n++) pageKeys[n]='seek_percent';
   // What the host runs with the window's own callback and OSD text (browser_protocol.PAGE_KEY_ACTIONS).
   const forwardedKeys=['start_over','previous_chapter','next_chapter','previous_frame','next_frame','mute',
-    'next_audio','next_subtitles','subtitles_earlier','subtitles_later','subtitles_larger','subtitles_smaller',
+    'next_audio','next_subtitles','second_subtitles','subtitles_earlier','subtitles_later','subtitles_larger','subtitles_smaller',
     'subtitles_higher','subtitles_lower','compare'];
   // The table's name of a key: modifiers first; Shift only before a letter or a named key
   // (a shifted character such as < is its own key).

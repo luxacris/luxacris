@@ -583,14 +583,18 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   function say(ending,text,action='') {
     if(noteOwner===ending) render([ending.reason || text,action].filter(Boolean).join(' '),ending,ending.failed);
   }
-  // The audio track YouTube's player plays, {video, key, name}, null where it cannot be read: page-audio.js answers
-  // at once, in YouTube's world, also after setting the track `key` asked for.
+  // The audio track YouTube's player plays, {video, key, name, captions}, null where it cannot be read, with the
+  // captions it shows ('off', {language, generated}, or null): page-audio.js answers at once, in YouTube's world, also
+  // after setting the track `key` asked for.
   function pageAudio(key) {
     let reading=null;
     const take=event=>{
       try {
         const got=JSON.parse(event.detail);
-        reading=got && {video:LuxAcris.videoId(String(got.url)),key:String(got.key || ''),name:String(got.name || '')};
+        const captions=got?.captions;
+        reading=got && {video:LuxAcris.videoId(String(got.url)),key:String(got.key || ''),name:String(got.name || ''),
+          captions:captions==='off' ? 'off' : typeof captions?.language==='string' && typeof captions.generated==='boolean'
+            ? {language:captions.language,generated:captions.generated} : null};
       } catch {}
     };
     document.addEventListener('luxacris-audio',take);
@@ -743,6 +747,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       : typeof adMute==='boolean' ? {muted:adMute} : {};
     seeTrack();
     const audio = pageTrack?.video===videoId ? pageTrack.key : '';
+    // The captions as YouTube showed them, at the viewer's own switch only: the player keeps its own for a video
+    // that follows or another one opened while it plays (the page's player is held then).
+    const captions = manual && pageTrack?.video===videoId ? pageTrack.captions : null;
     const caption = captionChoice();
     hold();
     render("Connecting to the desktop player…");
@@ -750,7 +757,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const sent=Date.now();
     const pageStart=!!(ended || waited || watched || visit.picked || visit.arrival);
     const response = await send({type: "connect", url: location.href, position, speed, paused, language, pageStart, ...predecessor,
-      ...sound, ...(audio ? {audio} : {}), ...(caption ? {caption} : {}), placeHidden: overlay.hidesPlace()});
+      ...sound, ...(audio ? {audio} : {}), ...(captions ? {captions} : {}), ...(caption ? {caption} : {}),
+      placeHidden: overlay.hidesPlace()});
     if(response) response.receivedAt=(sent+Date.now())/2;
     if(operation!==revision || suspended) return;
     busy = false;
