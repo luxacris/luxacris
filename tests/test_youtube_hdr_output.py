@@ -119,8 +119,8 @@ def test_youtube_sends_the_local_players_display_properties(tmp_path, monkeypatc
                 local.local_path = str(tmp_path / 'hdr.mkv')    # a file is open: its video-params count
             change(w, 'video-params', PQ)
             w.display.apply()
-        # The local player's subtitle white has its own setting. Both windows sync to the display.
-        assert sent[id(local)].pop('sub-hdr-peak') == 203 and sent[id(youtube)].pop('sub-hdr-peak') == 'auto'
+        # The subtitles' white (Subtitles ▸ Brightness in HDR) too. Both windows sync to the display.
+        assert sent[id(youtube)]['sub-hdr-peak'] == 203
         assert sent[id(youtube)]['video-sync'] == 'display-resample'
         assert sent[id(youtube)] and sent[id(youtube)] == sent[id(local)]
         assert sent[id(youtube)]['hdr-reference-white'] == 240     # Windows' SDR white, as in the Local Player
@@ -168,7 +168,13 @@ def test_the_display_action_accepts_only_allowlisted_settings():
           'dolby_vision': False, 'enhancement_layer': False, 'tone_curve': 'st2094-40', 'tone_peak_detect': False,
           'tone_contrast': 0.3, 'sdr_mode': 'expand', 'sdr_white': 300, 'sdr_peak': None, 'sdr_wide': True,
           'scene_ahead': True, 'dv_offsets': True, 'dv_trims': False, 'dv_levels': True, 'room': 'bright'}
-    assert set(ok) == set(DISPLAY) - {'sync', 'hdr_switch'} <= set(DisplaySetup.__dataclass_fields__)
+    assert set(ok) | {'sub_white'} == set(DISPLAY) - {'sync', 'hdr_switch'} <= set(DisplaySetup.__dataclass_fields__)
+    # Brightness in HDR: the Windows SDR white (0) or whole nits within its range
+    assert [validate_display({'sub_white': value}) for value in (0, 10, 203, 1000)] == [
+        {'sub_white': value} for value in (0, 10, 203, 1000)]
+    for bad in (None, False, 5, 1001, 202.5, 'windows'):
+        with pytest.raises(ValueError):
+            validate_display({'sub_white': bad})
     assert validate_display({'sync': False}) == {'sync': False}
     assert validate_display({'hdr_switch': True}) == {'hdr_switch': True}
     assert validate({'action': 'display', 'video': VIDEO, 'value': ok})['value'] == ok
@@ -355,24 +361,22 @@ def test_a_transfer_change_mid_video_reprobes_the_display(tmp_path, monkeypatch)
 
 
 def test_the_local_players_display_options_stay_local(tmp_path, monkeypatch):
-    """The Local Player's own display options: only it sends the
-    subtitles' white and has the ranges on its Video page; the YouTube player keeps mpv's
-    auto and the ranges on HDR output. The colour profile's read-back is shared."""
+    """The Local Player's own display option: the ranges on its Video page; the YouTube player has them on HDR
+    output. Both send the subtitles' white (Subtitles ▸ Brightness in HDR), at their start too. The colour
+    profile's read-back is shared."""
     youtube, local = make_youtube(tmp_path, monkeypatch, 'yt'), make_local(tmp_path, monkeypatch)
     try:
         for w in (youtube, local):
             w.display.info = HDR_DESKTOP
-        assert youtube.display.properties()['sub-hdr-peak'] == 'auto'          # mpv's default
-        assert local.display.properties()['sub-hdr-peak'] == 203
-        assert not any(a.startswith('--sub-hdr-peak') for a in youtube.warmup_arguments())
-        assert '--sub-hdr-peak=203' in local.warmup_arguments()
+            assert w.display.properties()['sub-hdr-peak'] == 203
+            assert '--sub-hdr-peak=203' in w.warmup_arguments()
         links = {w: [r['page'] for r in display_rows(w, 'display') if r['kind'] == 'link'] for w in (youtube, local)}
         assert {'input_range', 'output_range'} <= set(links[youtube])
         assert not {'input_range', 'output_range'} & set(links[local])
         for w, back in ((youtube, 'display'), (local, 'video')):
             assert {r['next'] for r in display_rows(w, 'input_range') if r['kind'] == 'choice'} == {back}
             assert w.settings_menu.PARENTS['output_range'] == back
-        assert {'icc-profile', 'icc-profile-auto'} <= set(backend.OBSERVED)
+        assert {'icc-profile', 'icc-profile-auto', 'sub-hdr-peak'} <= set(backend.OBSERVED)
         # The YouTube player's status names the Windows profile only once mpv applies it.
         sdr = DisplayInfo(device=r'\\.\DISPLAY1', hdr_enabled=False, advanced_color=False,
                           sdr_profile_name='Monitor calibrated.icm')

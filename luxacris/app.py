@@ -13,8 +13,9 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, Q
                                QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea, QSlider,
                                QSpinBox, QSplitter, QPlainTextEdit, QVBoxLayout, QWidget)
 
-from . import app_ids, config, local_hdr, local_refresh, local_volume, subtitle_size, youtube_audio
+from . import app_ids, config, local_hdr, local_refresh, local_volume, subtitle_size, subtitle_text, youtube_audio
 from .page_playlist import PagePlaylistFeature, page_playlist_of
+from .local_media import SUBTITLE_MODES
 from .playback_log import PlaybackLog
 from . import (matrix_check, matrix_cores, picture_status, player_log, preset_player,
                quality_tiers, settings_check, shader_names, signin, user_shader_player)
@@ -129,6 +130,12 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
     WINDOW_TITLE = PLAYER_NAME
     SUBTITLE_FILTER = "Subtitles (*.srt *.ass *.ssa *.vtt);;All files (*)"
     CAPTIONS_NAME = "Subtitles/closed captions"   # the captions button's tooltip and accessible name
+    ITEM_NAME = "video"     # what a Subtitle mode applies from the next of ("from the next video")
+    # The Subtitle mode page's own words for the YouTube player's videos (player_ui.subtitle_mode_rows)
+    MODE_NOTE = ("A video moved here from YouTube's page with the switch starts with the captions YouTube showed for "
+                 "it, whatever the mode, or off with the reason where they are not offered here; where the switch read "
+                 "none, the mode starts it. The videos that follow it keep the captions you last chose, until you pick "
+                 "a mode here.")
     settings_menu_class = None  # install() falls back to player_ui.SettingsMenu
     # A missing doubler shader is generated (25-50 ms of Python) on a worker thread, off the
     # GUI thread; Upscale enlarges meanwhile, and the Rescale row says so.
@@ -816,6 +823,9 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
         self.display.restore(self.settings)
         self._restore_next(self.settings)
         self.subtitle_style = subtitle_size.restored(self.settings)
+        self.subtitle_text = subtitle_text.restored(self.settings)
+        mode = self.settings.value("subtitles/mode", "auto")
+        self.subtitle_mode = mode if mode in SUBTITLE_MODES else "auto"
         self.your_shaders.restore()
         self.presets.restore()      # after the saved choices: the first start makes them the Defaults preset
         self.on_top = self.settings.value("window/on_top", False, bool)

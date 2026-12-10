@@ -6831,7 +6831,6 @@ def test_a_measured_restore_step_reports_that_the_lighter_picture_still_drops_fr
 @pytest.mark.parametrize('slow_count', [1, 2], ids=['one slow frame', 'frames drop'])
 def test_subtitles_keep_the_video_reading_and_its_drop_warning(display_picture, monkeypatch, mode, setting, slow_count):
     player = display_picture(restore=True)
-    monkeypatch.setattr(player, 'SUBTITLE_WHITE', True)
     player.set_display_setup(osd=False, sub_white=203)
     player.display.apply()
     only_ladder_steps(player)

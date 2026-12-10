@@ -41,10 +41,8 @@ class DisplayChangeFilter(QAbstractNativeEventFilter):
 class DisplayMixin:
     """The display and the HDR output. A part of PlayerWindow (app.py)."""
 
-    # The Local Player's own display options: a white for text subtitles
-    # on an HDR output (sub-hdr-peak; off here: mpv's auto), and the Page Back of the Input and
-    # Output range pages ('display': on HDR output; the Local Player has them on Video).
-    SUBTITLE_WHITE = False
+    # The Page Back of the Input and Output range pages ('display': on HDR output; the Local Player has them on
+    # Video).
     RANGES_PARENT = "display"
 
     def _target_changed(self, params, replay=False):

@@ -12,6 +12,7 @@ from luxacris.display_probe import DisplayInfo
 from luxacris.local_tone import AUTO_CURVE, curve_value, peak_detect_value
 from luxacris.display_output import DisplaySetup
 from luxacris.local_view import aspect_label
+from luxacris.player_ui import subtitle_mode_value
 from test_local_player import AUDIO, load, make_window, media, no_display_probe, qapp  # noqa: F401
 from test_refresh_rate import FakeModes, feature_of, pictures
 from step_sliders import slider, slider_names
@@ -233,12 +234,12 @@ def test_release_and_previews_say_when_they_do_nothing(window, monkeypatch):
 
 def test_subtitle_mode_and_aspect(window):
     menu = window.settings_menu
-    assert menu.subtitle_mode_value() == 'Auto'                       # no file
+    assert subtitle_mode_value(window) == 'Auto'                       # no file
     german = [*AUDIO[:4], {'type': 'sub', 'id': 2, 'lang': 'ger', 'codec': 'subrip'}]
     load(window, window.fake, window.files['Ep 1.mkv'], tracks=german)
-    assert menu.subtitle_mode_value() == 'Auto · off for this video'   # English audio, no forced track
+    assert subtitle_mode_value(window) == 'Auto · off for this video'   # English audio, no forced track
     load(window, window.fake, window.files['Ep 2.mkv'], tracks=AUDIO[:4])
-    assert menu.subtitle_mode_value() == 'Auto · no subtitles'
+    assert subtitle_mode_value(window) == 'Auto · no subtitles'
     view = next(f for f in window.features if hasattr(f, 'aspect_value'))
     assert view.aspect_value() == 'Auto · …'
     prop(window, 'video-params', {**PQ_VIDEO, 'h': 1606, 'dh': 1606})
@@ -325,26 +326,26 @@ def test_block_list_keeps_focus_on_live_change(window):
 def test_subtitle_mode_shows_what_happened(window):
     menu = window.settings_menu
     load(window, window.fake, window.files['Ep 1.mkv'])
-    assert menu.subtitle_mode_value() == 'Auto · English · Forced'    # the mode's pick (English audio)
+    assert subtitle_mode_value(window) == 'Auto · English · Forced'    # the mode's pick (English audio)
     window.select_audio(2)                                            # Japanese audio: no new pick
-    assert menu.subtitle_mode_value() == 'Auto · English · Forced'
+    assert subtitle_mode_value(window) == 'Auto · English · Forced'
     window.select_subtitle(2)
-    assert menu.subtitle_mode_value() == 'Auto · your choice'
+    assert subtitle_mode_value(window) == 'Auto · your choice'
     window.set_subtitle_mode('always')
-    assert menu.subtitle_mode_value() == 'Always · next file'
+    assert subtitle_mode_value(window) == 'Always · next file'
     menu.open_page('sub_mode')
     assert 'Always next file' in names(menu) and 'Auto' in names(menu)
     window.set_subtitle_mode('auto')
     # A choice stored for the file is resumed; one made before the tracks arrive is kept.
     window.close_file()
-    assert menu.subtitle_mode_value() == 'Auto'
+    assert subtitle_mode_value(window) == 'Auto'
     window.library.record(window.files['Ep 2.mkv'], 300.0, 1000.0, sid=2)
     load(window, window.fake, window.files['Ep 2.mkv'])
-    assert menu.subtitle_mode_value() == 'Auto · resumed'
+    assert subtitle_mode_value(window) == 'Auto · resumed'
     window.open_path(window.files['Ep 10.mkv'])
     window.select_subtitle('no')
     load(window, window.fake, window.files['Ep 10.mkv'], open=False)
-    assert menu.subtitle_mode_value() == 'Auto · kept your choice'
+    assert subtitle_mode_value(window) == 'Auto · kept your choice'
 
 
 def test_default_device_is_read_again_when_the_output_changes(window, monkeypatch):

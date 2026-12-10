@@ -15,6 +15,7 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signa
 from PySide6.QtNetwork import QLocalSocket
 
 from .config import GPU_SHADER_CACHE, MissingOverride, executable, renderer_arguments, ytdl_raw_options
+from .display_output import OVERLAY_PROPERTIES
 
 
 BOT_CHECK = ("YouTube blocked the player's video request with a sign-in/bot check. "
@@ -126,7 +127,9 @@ OBSERVED = ("video-sync", "time-pos", "duration", "pause", "sid", "media-title",
             # (display_output.SDR_PROPERTIES, which the status reads back), and the colour
             # profile it applies on SDR output (ICC_PROPERTIES: the status names it once read back).
             "display-fps", "hdr-reference-white", "inverse-tone-mapping", "gamut-mapping-mode",
-            "icc-profile", "icc-profile-auto")
+            "icc-profile", "icc-profile-auto",
+            # and the subtitles' white and colours it sends (Subtitles ▸ Brightness in HDR), read back
+            *OVERLAY_PROPERTIES)
 
 
 # Commands that move playback: a player keeps mpv's core free around them (vo-passes reads).
@@ -639,7 +642,10 @@ class MpvBackend(QObject):
                         source_language = original_audio_language(info)
                         preview.update(storyboard=storyboard(info), chapters=chapters(info),
                                        qualities=qualities(info), bitrate=declared_video_bitrate(info),
-                                       audio=youtube_audio.tracks(info))
+                                       audio=youtube_audio.tracks(info),
+                                       # its own caption tracks' codes (the rest are its automatic captions)
+                                       own_captions=list(info['subtitles']) if isinstance(info.get('subtitles'), dict)
+                                       else [])
                     except (ValueError, TypeError, AttributeError):
                         pass
                 if self.first_track_request is not None and request >= self.first_track_request:

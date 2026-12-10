@@ -182,7 +182,7 @@ def check_second_image(app, player, tmp_path):
     window.backend.command('sub-add', str(low), 'auto')     # never the main track: decoded fresh
     player.wait(lambda: any(t.get('type') == 'sub' for t in window.media_tracks))
     second = next(t['id'] for t in window.media_tracks if t.get('type') == 'sub')
-    view.set_secondary(second, osd=False)
+    window.set_secondary(second, osd=False)
     player.wait(lambda: player.query('secondary-sid') == second)
     controls = window.controls
     controls.hide()
@@ -194,7 +194,7 @@ def check_second_image(app, player, tmp_path):
     top = window.video.height() - controls.bar_height()
     assert shown == hidden and shown[3] < top, (hidden, shown, top)
     controls.hide()
-    view.set_secondary('no', osd=False)
+    window.set_secondary('no', osd=False)
 
 
 def clips_flat(tmp_path):
@@ -355,5 +355,78 @@ def test_the_youtube_player_puts_its_captions_in_the_black_bars(tmp_path, clips)
             box = stable_box(player.app, window)
             assert box[3] < window.video.height() - 2, (name, box)      # inside the window, not cut at its edge
         assert not player.errors, player.errors
+    finally:
+        player.close()
+
+
+def two_tracks(tmp_path):
+    a, b = tmp_path / 'a.en.srt', tmp_path / 'b.de.srt'
+    a.write_text('1\n00:00:00,000 --> 00:01:00,000\nAAAA\n', encoding='utf-8')
+    b.write_text('1\n00:00:00,000 --> 00:01:00,000\nBBBB\n', encoding='utf-8')
+    return a, b
+
+
+def test_c_brings_back_the_file_load_subtitles_showed_in_mpv(tmp_path, monkeypatch):
+    """The YouTube window: English shown, then a file loaded with Load subtitles... (mpv adds it and shows it); C turns
+    the subtitles off, and C again brings back that file's track, the one mpv showed last, not English."""
+    from luxacris import player_subtitles
+    movie = write_y4m(tmp_path / 'flat.y4m', 640, 360, frames=24, level=40)
+    a, b = two_tracks(tmp_path)
+    player = YoutubeWindow(tmp_path, movie)
+    window = player.window
+    try:
+        window.backend.command('sub-add', str(a), 'auto')
+        player.wait(lambda: any(t.get('type') == 'sub' for t in window.media_tracks))
+        english = next(t['id'] for t in window.media_tracks if t.get('type') == 'sub')
+        window.select_subtitle(english)
+        player.wait(lambda: player.query('sid') == english)
+        monkeypatch.setattr(player_subtitles, 'QFileDialog',
+                            type('Dialog', (), {'getOpenFileName': staticmethod(lambda *args: (str(b), ''))}))
+        window.open_subtitle()                                          # Load subtitles...
+        player.wait(lambda: len([t for t in window.media_tracks if t.get('type') == 'sub']) == 2
+                    and player.query('sid') not in (english, False))
+        loaded = player.query('sid')
+        window.toggle_captions()
+        player.wait(lambda: player.query('sid') is False)
+        window.toggle_captions()
+        player.wait(lambda: player.query('sid') == loaded)
+        assert window.subtitles.currentData() == loaded
+    finally:
+        player.close()
+
+
+@pytest.mark.parametrize('player_kind', ['youtube', 'local'])
+def test_the_second_subtitles_track_picked_as_the_main_one_swaps_in_mpv(app, tmp_path, player_kind):  # noqa: F811
+    """Two tracks shown, A main and B second; B picked as the main one: mpv shows B main and A second (it refuses a
+    track in two slots, so the player frees the second slot first), the menu names mpv's main, also after mpv's
+    track list (both marked selected) is read again; then A picked back: the swap the other way."""
+    movie = write_y4m(tmp_path / 'flat.y4m', 640, 360, frames=24, level=40)
+    a, b = two_tracks(tmp_path)
+    if player_kind == 'youtube':
+        player = YoutubeWindow(tmp_path, movie)
+        query, wait = player.query, player.wait
+    else:
+        player = Player(app, tmp_path)
+        player.window.open_path(movie)
+        player.loaded(movie)
+        player.window.backend.set('pause', True)
+        query, wait = player.query, player.wait
+    window = player.window
+    try:
+        for path in (a, b):
+            window.backend.command('sub-add', str(path), 'auto')
+        wait(lambda: len([t for t in window.media_tracks if t.get('type') == 'sub']) == 2)
+        first, second = [t['id'] for t in window.media_tracks if t.get('type') == 'sub']
+        window.select_subtitle(first)
+        wait(lambda: query('sid') == first)
+        assert window.set_secondary(second, osd=False)
+        wait(lambda: query('secondary-sid') == second)
+        window.backend.command('get_property', 'track-list')          # both marked selected now
+        wait(lambda: sum(1 for t in window.media_tracks if t.get('type') == 'sub' and t.get('selected')) == 2)
+        assert window.subtitles.currentData() == first                 # the menu: mpv's main, not the last selected
+        for main, other in ((second, first), (first, second)):
+            window.select_subtitle(main)
+            wait(lambda: (query('sid'), query('secondary-sid')) == (main, other))
+            assert (window.subtitles.currentData(), window.secondary_sid) == (main, other)
     finally:
         player.close()

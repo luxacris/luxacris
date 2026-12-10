@@ -23,6 +23,10 @@ from .player_ui import osd_literal
 log = logging.getLogger(__name__)
 
 OPENING_MS = 300        # "Opening <name>…" only when finding the file takes longer than this
+# A YouTube player's video starts with no subtitles, the second ones too: the window starts them once it has read
+# their tracks (SubtitlesMixin._apply_subtitle_mode), so mpv's own pick never shows first. Its file-local options,
+# loadfile's (load_options) and those of the entries of a page's playlist (mpv_scripts/ytdlp_addresses.lua).
+SUBTITLES_START = {'sid': 'no', 'secondary-sid': 'no'}
 
 
 class YoutubeResume:
@@ -305,7 +309,9 @@ class SourceMixin:
         A local file is looked at off the GUI thread first (`_open_local`); `prepared` is what that
         found: (the source, its header read or None), the wait for the header already spent. `audio`: the
         YouTube audio track asked for a new video (youtube_audio.KEY; None: YouTube's default); a reopen
-        keeps the one asked for the video."""
+        keeps the one asked for the video. A new video's subtitles start from the window's playback sequence (a
+        hand-over's: captions_handed_over); the window's own open (no `viewing`) is a sequence of its own
+        (end_caption_sequence)."""
         if prepared is None and not resume:
             self._opener.cancel()       # a newer open: one still being looked at is dropped
             if self._open_local(start_position, start_paused, status):
@@ -328,8 +334,10 @@ class SourceMixin:
         if not resume:
             self._withdraw_up_next()    # this open takes the window
         bridge = getattr(self, 'browser_bridge', None)
-        if bridge and not resume and viewing is None:
-            bridge.window_opens()       # the window's own open: no hand-off's, nor its sign-in
+        if not resume and viewing is None:
+            self.end_caption_sequence()     # the window's own open: none of a hand-over's captions
+            if bridge:
+                bridge.window_opens()       # nor its hand-off, nor its sign-in
         if self.restart_pending:
             # The old mpv is still connected but about to be replaced: open in the new one.
             if not resume:            # (a reload of the playing file is what the restart does anyway)
@@ -418,6 +426,7 @@ class SourceMixin:
         mpv opens): its subtitle choice and files, tracks, storyboard, chapters, qualities, audio tracks and
         duration; ``audio``: the YouTube audio track asked for it (youtube_audio.KEY; None: YouTube's default)."""
         self.subtitle_preference = None
+        self.new_video_subtitles()
         self.external_subtitles.clear()
         self.media_tracks = []
         self.original_language = ''
@@ -522,8 +531,13 @@ class SourceMixin:
 
     def load_options(self, position, paused):
         """Per-file loadfile options. The file's audio track is the format choice's (audio_language): mpv takes
-        the track the format choice marks default (aid auto), never the number a pick in another file left."""
+        the track the format choice marks default (aid auto), never the number a pick in another file left. Its
+        subtitles start off (SUBTITLES_START); a reload's second subtitles come back by their name (_tracks)."""
         from .youtube_audio import selector
+        second = self.second_track()
+        if second is not None:
+            self.secondary_preference = self.second_name(second)
+        self.secondary_sid = 'no'
         raw = self._ytdl_ready()
         named = self.playlist_video(self.source)
         if named is not None:
@@ -534,11 +548,12 @@ class SourceMixin:
             # starts it there, once).
             raw += ',yes-playlist='
             self.backend.set('user-data/luxacris/ytdlp-resume', {'video': named[1], 'start': position})
-        # a video opened here plays once: Repeat is its page playlist's (the entries, NextMixin.set_repeat)
+        # a video opened here plays once: Repeat is its page playlist's (the entries, NextMixin.set_repeat). Its
+        # subtitles start off: the window starts them once their tracks are read (_apply_subtitle_mode, _tracks).
         return {"ytdl-format": format_selector(self.quality_preference, self.quality_limits,
                                                selector(self.audio_language)),
-                "ytdl-raw-options": raw, "aid": "auto", "loop-file": "no", "start": str(position),
-                "pause": "yes" if paused else "no"}
+                "ytdl-raw-options": raw, "aid": "auto", **SUBTITLES_START, "loop-file": "no",
+                "start": str(position), "pause": "yes" if paused else "no"}
 
     def _ytdl_ready(self):
         """Before mpv opens an address or an entry of a page's playlist: the yt-dlp both players run now (its hook's
@@ -563,7 +578,7 @@ class SourceMixin:
         self.backend.set('user-data/luxacris/ytdlp', {'format': format_selector(self.quality_preference, None,
                                                                                 selector(None)),
                                                       'raw': raw, 'signed': '', 'sites': [], 'aid': 'auto',
-                                                      'entries': True})
+                                                      'subtitles': SUBTITLES_START, 'entries': True})
 
     def _send_ytdlp_path(self, copy):
         """``copy``, the yt-dlp the next video runs (the one both players run), to mpv's hook when it changed since

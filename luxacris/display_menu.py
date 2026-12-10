@@ -29,8 +29,8 @@ the row keeps the focus when that is its own page.
 from dataclasses import replace
 
 from .picture_status import switch_value
-from .display_output import (CONTRAST_RECOVERY, INVERSE_CURVES, RANGES, ROOMS, SDR_MODES, SDR_PEAKS, SDR_WHITES,
-                             TONE_CURVES, TONE_MAPPERS, hdr_output)
+from .display_output import (CONTRAST_RECOVERY, DEFAULT_SUB_WHITE, INVERSE_CURVES, RANGES, ROOMS, SDR_MODES, SDR_PEAKS,
+                             SDR_WHITES, SUB_WHITES, TONE_CURVES, TONE_MAPPERS, hdr_output, sub_white)
 from .local_sdr import (INVERSE_NAMES, MODE_TIPS, NOTE as SDR_NOTE, SDR_OUTPUT_NOTE, UNKNOWN_NOTE, WIDE_TIP,
                         expand_peak, row_value as sdr_row_value)
 from .local_tone import (CURVE_NOTES, PEAK_DETECT_TIPS, auto_name, contrast_label, curve_in_use, curve_value,
@@ -321,6 +321,52 @@ def live_values(p):
 def main_row(p):
     """The main page's HDR output row as (name, value, glyph, page)."""
     return MAIN_ROW, p.display_status()[0], MAIN_GLYPH, 'display'
+
+
+# -- Subtitles ▸ Brightness in HDR (both players' Subtitles pages and the browser's in-page menu)
+SUB_WHITE_TITLE = 'Brightness in HDR'
+SUB_WHITE_TIP = ('How bright the white of text subtitles is in HDR video on an HDR output. 203 nits is the reference '
+                 "white of HDR video; Windows uses the SDR content brightness from Windows' HDR settings. In SDR video "
+                 "subtitles follow the video's own white. Image subtitles (PGS on a disc) keep the brightness they "
+                 'were made with.')
+
+
+def sub_white_value(p):
+    """The subtitles' white on an HDR output (sub-hdr-peak as mpv reads it back):
+    '203 nits', 'Windows · 160 nits'; 'Not used · SDR output'; over SDR video
+    they follow the video's white: 'Not used · SDR video'."""
+    setup, info = p.display_setup(), p.display_info()
+    if output_hdr(p) is False:
+        return not_used('SDR output')
+    display = p.display
+    if p.loaded and display.source() == 'sdr':
+        return not_used('SDR video')
+    # mpv names 203 'sdr', and 'auto' takes hdr-reference-white: the Windows white.
+    back = display.readback.get('sub-hdr-peak')
+    back = DEFAULT_SUB_WHITE if back == 'sdr' else back
+    if back == 'auto':
+        return 'Windows'
+    nits = back if isinstance(back, (int, float)) and not isinstance(back, bool) else sub_white(setup, info)
+    if not setup.sub_white:
+        return f'Windows · {nits:g} nits' if nits else 'Windows'
+    return f'{nits:g} nits' if nits else f'{setup.sub_white} nits'
+
+
+def sub_white_slider(p):
+    """Brightness in HDR as a row of kind 'slider' (step_slider): how bright text subtitles are on an HDR output
+    (display_output.sub_white), from the Windows SDR white up; each step's change is the display setting's."""
+    setup, info = p.display_setup(), p.display_info()
+    windows = info.sdr_white_nits if info is not None else None
+    windows = f'{windows:.0f} nits' if isinstance(windows, (int, float)) and windows > 0 else ''
+    kept = setup.sub_white if setup.sub_white and setup.sub_white not in SUB_WHITES else None
+    steps = [{'label': 'Windows', 'title': 'Windows SDR white', 'checked': not setup.sub_white, 'enabled': True,
+              'tip': windows, 'change': {'sub_white': 0}}]
+    steps += [{'label': str(nits), 'title': f'{nits} nits', 'checked': setup.sub_white == nits, 'enabled': True,
+               'tip': 'Default' if nits == DEFAULT_SUB_WHITE else 'Custom' if nits == kept else '',
+               'change': {'sub_white': nits}}
+              for nits in sorted({*SUB_WHITES, *((kept,) if kept else ())})]
+    return {'kind': 'slider', 'title': SUB_WHITE_TITLE, 'value': sub_white_value(p), 'glyph': 'brightness-5',
+            'tip': SUB_WHITE_TIP, 'steps': steps}
 
 
 # -- the pages

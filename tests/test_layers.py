@@ -51,7 +51,7 @@ LAYERS = {
              'display_probe', 'enhancement_layer', 'gpu_api', 'local_library', 'local_sdr', 'local_tone',
              'manifests', 'matrix_cores', 'media_colour', 'motion_rate', 'mpv_build', 'mpv_probe', 'openpgp',
              'picture_rate',
-             'picture_status', 'preset_menu', 'presets', 'quality_tiers', 'signin', 'storyboards', 'subtitle_size',
+             'picture_status', 'preset_menu', 'presets', 'quality_tiers', 'signin', 'storyboards', 'subtitle_size', 'subtitle_text',
              'udf',
              'user_shaders', 'view_math', 'vulkan_loader', 'win_com', 'win_jumplist', 'win_window', 'ytdlp_options'},
     # Both players (Qt and mpv), with the browser player's side of the native messaging, config,

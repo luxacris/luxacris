@@ -814,7 +814,8 @@ def test_the_youtube_player_raises_its_captions_while_the_console_shows(tmp_path
         window.media_tracks = [{'type': 'sub', 'id': 1, 'selected': True, 'codec': 'subrip'}]
         window.osd_dimensions = {'w': 3200, 'h': 1800, 'mt': 0, 'mb': 0}
         window.place_subtitles(fresh=True)
-        assert dict(sent) == {'sub-scale': 1.0, 'sub-pos': 100, 'sub-margin-y': 34, 'sub-ass-force-margins': False}
+        assert dict(sent) == {'sub-scale': 1.0, 'secondary-sub-scale': 1.0, 'sub-pos': 100, 'sub-margin-y': 34,
+                              'sub-ass-force-margins': False}
         sent.clear()
         window.console_covers(Controls.HEIGHT)
         assert sent == [('sub-margin-y', 34 + Controls.HEIGHT)]

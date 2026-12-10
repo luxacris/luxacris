@@ -109,13 +109,47 @@ volume, with the unmute YouTube makes with it; each is written into YouTube's ow
 - Load subtitles…
 
 The YouTube player's Subtitles/CC page has the video's tracks (`No subtitles for this video`, a line
-that cannot be picked, when a loaded video has none), More languages, Size and position, Subtitle delay and
-Load subtitles… (the window only). The Size and position page has one definition, `subtitle_size.rows`, and so
-has the Subtitle delay page, `player_ui.subtitle_delay_rows`: both players' menus render them and the browser's
-in-page menu receives them; each row names its change (`subtitle_size.CHANGES`), which the player applies to the
-size and position it holds. Each player keeps its own size and position (its settings' `subtitles/scale`,
-`subtitles/position`, `subtitles/position_bars`), for every video; the YouTube player's keys = (or +) / - and
-Shift+Up / Shift+Down are the local player's, also in the page while the switch is on. A handoff brings the
+that cannot be picked, when a loaded video has none), More languages, then the local player's rows in its order
+(`SettingsMenu.subtitle_rows`): Second subtitles (while a video is open), Size and position, Text style, Subtitle
+delay, Subtitle mode, the slider Brightness in HDR, and Load subtitles… (the window only). Each page has one
+definition that both players' menus render and the browser's in-page menu receives: Size and position
+`subtitle_size.rows`, Subtitle delay `player_ui.subtitle_delay_rows`, Second subtitles
+`player_ui.second_subtitle_rows`, Text style `subtitle_text.rows`, Subtitle mode `player_ui.subtitle_mode_rows`,
+Brightness in HDR `display_menu.sub_white_slider`; each row names its change (`subtitle_size.CHANGES`,
+`subtitle_text.CHANGES`, a track, a mode, a `display` change), which the player applies to what it holds. A pick
+on Second subtitles or Subtitle mode returns to the Subtitles page, one on the others stays. Each player keeps its
+own size and position (its settings' `subtitles/scale`, `subtitles/position`, `subtitles/position_bars`), its own
+text style (`subtitles/text_colour`, `text_edge`, `text_outline`, `text_ass`) and its own subtitle mode
+(`subtitles/mode`), for every video; Brightness in HDR is one setting for both (`display/sub_white`, an HDR output
+setting). The YouTube player's keys = (or +) / -, Shift+Up / Shift+Down and Shift+S are the local player's, also in
+the page while the switch is on. Its Second subtitles page lists the tracks in its Subtitles/CC page's order (its
+languages, then More languages), by their names there; a reload of the video (another quality, a restart) shows them
+again by name, another video starts without them. What starts a YouTube video's captions in the YouTube player
+(`SubtitlesMixin._apply_subtitle_mode`), all of it in mpv off until the window has read the video's tracks (the
+mode's row reads `Auto · waiting for its tracks` meanwhile; a web video's also until yt-dlp's answer, which lists
+a video's own captions apart from its automatic ones, is read): the video moved at the viewer's switch, as YouTube's
+own player showed them then (the language and kind YouTube showed, by its code exactly: the language, a region or
+script such as `en-US` or `zh-Hant`, automatic captions or not; or off), whatever the Subtitle mode; the videos of
+that playback after it (YouTube's next one, a page's playlist), the playback's choice: that reading, then every
+pick in the player (either menu's rows, the page's, its captions button, C, S, also of the track shown, also while
+the handed-over video still opens), in its language and script (a region read as the script it implies: `zh-TW` is
+`zh-Hant`), a video's own track before automatic captions; with no choice (a first open in the window, a switch
+with no reading, after a Subtitle mode is picked), the Subtitle mode, with the local player's rules for the
+account's language (the tab's for the videos of a switch, else Windows'), then English. The choice and the tab's
+language end with their playback: the switch turned off, the window's own open, the next switch, a private
+window's browser or the extension's connection to it gone. Where the video has no track for it, the subtitles stay
+off: the OSD says `German subtitles are not offered for this video here.` and the mode's row
+`Auto · German not offered here`, the script named where the video has the language in another one
+(`Chinese (Traditional Han) not offered here`); YouTube's translations of its automatic captions are offered,
+translations of a video's own tracks are not. The mode's row says what started the open video: `Auto · as on
+YouTube` (the switch's video alone), `Auto · kept your choice`, `Auto · English`, `Always · next video`; under Off
+only `Off · as on YouTube`, else `Off` (the mode's own off, a pick). C, and the page's captions button (sent to the
+player as C), turns on the video's last shown main track (mpv's report, by its language, title and file: a pick,
+Load subtitles…, a reload's restore), else the playback's choice, else the first language the Subtitles/CC page
+offers. A reload of the video shows its main track again by the same identity; where the new list lacks it, off,
+said, the mode's row `German not offered here`. Both players change the
+main subtitles in the order mpv takes (`set_main`): where the new main is the second subtitles' track, the second
+slot is freed first, then the old main shown second. A handoff brings the
 caption size set in YouTube's caption options where it differs from what the extension last read on that site in
 that browser profile, a first reading too (its step, `subtitle_size.YOUTUBE_SIZES`, or an empty record, which
 YouTube's Reset writes, a reading of its own sent as 100 %; the extension keeps its last reading per site and
@@ -174,7 +208,7 @@ The block the YouTube player calls HDR output (its row and page title stay `disp
 - Dolby Vision → `dolby_vision`: Apply Dolby Vision metadata, Enhancement layer (switches); then, under More of the metadata, three switches, on by default (`On · the display tone-maps` while it does, as Measure scenes ahead, which then is not sent to mpv): Scene offsets (`hdr-offsets`), Trims for this display (`hdr-trims`), Scene black, gamut and light levels (`hdr-scene-black`, `hdr-source-gamut`, `hdr-static-levels`), each `On · none in video` or `On · metadata not applied` where it does nothing. The row reads `Metadata · profile 8` or `Base layer · profile 8`, `Not used · none in video` without Dolby Vision, and, for a Dolby Vision track whose decoded frames carry no RPU (it plays as its base layer, design 11.21), `Not used · no RPU in the stream (profile 8)` when its first frame has none, `Not used · RPU not supported for H.264 (profile 9)`, or else `Not used · RPU not applied (profile 8)`; the I overlay's Input line ends in the same reason with `(base layer)`.
 - Last, under Windows HDR, the switch Turn on Windows HDR for HDR video (on by default, one setting for both players; `local_hdr`, design 11.26): when an HDR video plays and Windows HDR is off on the window's display, the player turns it on, and off again when the video ends with nothing next (Up next keeps it from the end while its file is found, through its countdown and while the file it opens is looked at, until that video's own frames decide, and so does a file you open or Next at the end; it goes off when nothing comes of them: no next file, a file not found, Up next cancelled or turned off, the file closed; in the YouTube player the video YouTube plays next, its countdown or its move to another video, kept from the end until the page says; an end only keeps HDR on, never turns it on: once off, the next video's own frames or a seek back into the video decide; while a video opens nothing changes but the output format set to SDR), an SDR video loads, the output format is set to SDR, the file closes or the YouTube player gives the video back to the page, the window moves to another display, the switch is turned off (in either player: the other takes it at its next video) or the player closes. Its value: `Turned on for this video`, or why it does nothing: `Waits for an HDR video`, `Output format is SDR`, `Windows HDR is already on`, `This display has no HDR mode`, `Windows does not report this display`, `Windows does not say whether this display has HDR` (before Windows 11 24H2), `Windows refused it on this display`, `Another player window switched it`, `Turned off in Windows: not turned on again for this video` (you turned it off while the video played); `Windows only` (disabled) elsewhere.
 
-The YouTube player has the same pages under its HDR output row (main page, before Post-processing), in its own gear menu and in the browser's in-page menu, with the shared picture choices. The pages have one definition, `display_menu.display_rows`: both players' menus render it and the browser's in-page menu receives each page as it shows it (`player_ui.menu_page`, changes through the `display` action). Differences: the YouTube player keeps Input range and Output range on its HDR output page (the Local Player has them on Video, `RANGES_PARENT`), and has no Subtitles ▸ Brightness in HDR (it sends no `sub-hdr-peak`) and no Colour profile page. The YouTube player uses the Colour profile chosen in the local player.
+The YouTube player has the same pages under its HDR output row (main page, before Post-processing), in its own gear menu and in the browser's in-page menu, with the shared picture choices. The pages have one definition, `display_menu.display_rows`: both players' menus render it and the browser's in-page menu receives each page as it shows it (`player_ui.menu_page`, changes through the `display` action). Differences: the YouTube player keeps Input range and Output range on its HDR output page (the Local Player has them on Video, `RANGES_PARENT`), and has no Colour profile page (Subtitles ▸ Brightness in HDR, `sub-hdr-peak`, is both players', above). The YouTube player uses the Colour profile chosen in the local player.
 
 ### Post-processing (`post`)
 The rows follow the order the steps run in. A switch with a choice behind it (Noise reduction, Artifact removal, Debanding, Motion, Sharpening) keeps the choice while it is off: its page still ticks the choice, and its status line says `Off: nothing runs. Turned on, it uses <choice>.` (not "again": it may never have run; Noise reduction's choice includes ` · temporal` while Temporal is on; Motion's kept mode ends `, not needed for this video` where it cannot help for this video, and the switch turns it on all the same); nothing of that step is loaded (Motion's exception: Even motion at faster speeds, below). Off, the row has no value (design R2); turning it on, or picking the ticked choice, brings the choice back; the switch and the choice are both saved.

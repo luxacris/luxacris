@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""Subtitle size/position, second subtitles, crop/zoom, screenshots, A-B loop (design 9.2 WP-E).
+"""The start options of the subtitles' size, position and text style, the second subtitles kept per file, crop/zoom,
+screenshots, A-B loop (design 9.2 WP-E).
 
 Behaviour of the bundled mpv 0.41 (gpu-next) this relies on, checked with
 off-screen probes (design 9.2 WP-E "As built"):
@@ -27,10 +28,7 @@ off-screen probes (design 9.2 WP-E "As built"):
   tagged PNG (PQ kept, cICP), else in sRGB, on either output: the SDR copy (shot_plan;
   128 for that grey, a PQ clip's middle 67 as on the SDR output). Compare original switched on and
   off around a shot (one IPC burst, paused) gives exactly the plain render and back.
-- Text subtitles take the text style (sub-color, sub-outline-size, sub-border-style,
-  sub-shadow-offset, sub-back-color); styled (ASS) subtitles keep their own unless the
-  user forces it (sub-ass-override=force; mpv's default scale otherwise), image
-  subtitles never take it.
+- Text subtitles take the text style (subtitle_text), which the window sends with the size.
 """
 from collections import deque
 from dataclasses import dataclass
@@ -46,7 +44,7 @@ from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QColorSpace, QDesktopServices, QImage, QImageWriter
 from PySide6.QtWidgets import QFileDialog
 
-from . import crop_check, subtitle_size
+from . import crop_check, subtitle_size, subtitle_text
 from . import design_tokens as T
 from .display_output import HDR_MODES
 from .local_disc import is_disc_url, playing_edition, variant_of
@@ -55,8 +53,7 @@ from .local_media import stream_name
 from .player_ui import KEY_TABLE, osd_literal
 from .view_math import (ASPECTS, MODES, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clamp, crop_for_mode, crop_ratio,
                         display_aspect, is_hdr,
-                        loop_range, next_choice, precise, PAIR_KINDS, screenshot_pair_paths, screenshot_path,
-                        secondary_choices,
+                        loop_range, precise, PAIR_KINDS, screenshot_pair_paths, screenshot_path,
                         view_properties, view_text, zoom_percent)
 
 LOOP_COLOR = QColor(T.LOOP_MARKER)
@@ -81,36 +78,6 @@ SHOWN = {True: 'scaled+subtitles', False: 'scaled'}
 NATIVE = {True: 'subtitles', False: 'video'}
 # PNG cICP transfer codes (ITU-T H.273) a saved shot is described by.
 TRANSFERS = {16: 'PQ', 18: 'HLG'}
-
-# The text style of text subtitles (Subtitles ▸ Text style; QSettings subtitles/text_*).
-TEXT_COLOURS = {'white': ('White', T.WHITE), 'yellow': ('Yellow', T.SUBTITLE_YELLOW),
-                'grey': ('Light grey', T.SUBTITLE_GREY)}
-TEXT_EDGES = {'outline': 'Outline', 'shadow': 'Outline and shadow', 'box': 'Box'}
-EDGE_SHORT = {'outline': 'outline', 'shadow': 'shadow', 'box': 'box'}
-# Outline sizes in mpv's scaled pixels (at a 720-line window); 1.65 is mpv's own.
-TEXT_OUTLINES = {'thin': ('Thin', 1.0), 'normal': ('Normal', 1.65), 'thick': ('Thick', 3.0)}
-TEXT_DEFAULT = ('white', 'outline', 'normal', False)
-
-
-def mpv_colour(colour, alpha=0xFF):
-    """mpv's '#AARRGGBB' from a token's '#rrggbb'."""
-    return f'#{alpha:02X}{colour[1:].upper()}'
-
-
-SHADOW = (2.0, mpv_colour(T.SUBTITLE_EDGE, T.SUBTITLE_SHADOW_ALPHA))   # offset (scaled px), colour: a soft shadow
-BOX = (6.0, mpv_colour(T.SUBTITLE_EDGE, T.SUBTITLE_BOX_ALPHA))         # the box's margin (mpv uses the shadow offset)
-NO_EDGE = (0.0, mpv_colour(T.SUBTITLE_EDGE, 0))
-
-
-def text_style_properties(colour, edge, outline, ass):
-    """mpv's properties for the text style (always every key, so a change back resets)."""
-    offset, back = SHADOW if edge == 'shadow' else BOX if edge == 'box' else NO_EDGE
-    return {'sub-color': TEXT_COLOURS.get(colour, TEXT_COLOURS['white'])[1].upper(),
-            'sub-outline-size': TEXT_OUTLINES.get(outline, TEXT_OUTLINES['normal'])[1],
-            'sub-border-style': 'background-box' if edge == 'box' else 'outline-and-shadow',
-            'sub-shadow-offset': offset, 'sub-back-color': back,
-            'sub-ass-override': 'force' if ass else 'scale'}
-
 
 def png_transfer(path):
     """'PQ' or 'HLG' when the PNG at ``path`` is tagged so (cICP, before the image data),
@@ -302,23 +269,19 @@ def stored_crop(crop, record, key, edition):
 
 
 class ViewFeature(Feature):
-    PAGES = {'view': 'Picture size', 'aspect': 'Aspect ratio', 'sub_text': 'Text style',
-             'sub_second': 'Second subtitles', 'screenshots': 'Screenshots'}
-    PARENTS = {'view': 'video', 'screenshots': 'video', 'aspect': 'view', 'sub_text': 'subtitles',
-               'sub_second': 'subtitles'}
+    PAGES = {'view': 'Picture size', 'aspect': 'Aspect ratio', 'screenshots': 'Screenshots'}
+    PARENTS = {'view': 'video', 'screenshots': 'video', 'aspect': 'view'}
 
     def __init__(self, window):
         super().__init__(window)
-        # global (QSettings subtitles/text_*, screenshot/*); Size and position (subtitles/scale, subtitles/position*)
-        # is the window's subtitle_style (PlayerWindow.set_subtitle_style), sent here with the text style
-        self.text_colour, self.text_edge, self.text_outline, self.text_ass = TEXT_DEFAULT
+        # global (QSettings screenshot/*); Size and position and Text style are the window's subtitle_style and
+        # subtitle_text (player_subtitles), which mpv starts with here (arguments)
         self.shot_format, self.shot_hdr, self.shot_hdr_out, self.folder = 'jpg', 'sdr', 'png', ''
-        # per file (extras.view, extras.secondary_sid); the A-B loop is session only
+        # per file (extras.view, extras.secondary_sid: the window's secondary_sid); the A-B loop is session only
         self.path = ''
         self.opened_key = None  # that file's size and time as it was opened (file_key): written since, it is another
         self.variant = None  # the disc title or edition of that path (local_disc.variant_of)
         self.mode, self.zoom, self.aspect, self.crop = 'fit', 0.0, 'no', ''
-        self.secondary = 'no'
         # Auto crop (crop_check): where it was chosen last, every next video starts at it until Fit is chosen
         # (QSettings view/auto_crop); its check's Verdict for the open file, video track and edition (None before
         # it) and the check's key (auto_of: path, size, time, track, edition), why the open file is not checked
@@ -336,7 +299,6 @@ class ViewFeature(Feature):
         self.crop_check = crop_check.CropCheck(window)
         self.crop_check.finished.connect(self._crop_checked)
         self.loop_a = self.loop_b = None
-        self.sent = {}       # subtitle properties last sent
         self.shots = {}      # screenshot request id -> Shot: asked of mpv, not answered yet (one at a time: _busy)
         self.target_set = set()         # the target options set for the shot (_shot_target), put back after it
         self.queued = []                # shots and pairs asked while one is out (_busy), taken in order (_next)
@@ -352,12 +314,6 @@ class ViewFeature(Feature):
 
     # ------------------------------------------------------------ settings
     def restore(self, settings):
-        colour, edge = settings.value('subtitles/text_colour', 'white'), settings.value('subtitles/text_edge', 'outline')
-        outline = settings.value('subtitles/text_outline', 'normal')
-        self.text_colour = colour if colour in TEXT_COLOURS else 'white'
-        self.text_edge = edge if edge in TEXT_EDGES else 'outline'
-        self.text_outline = outline if outline in TEXT_OUTLINES else 'normal'
-        self.text_ass = _flag(settings.value('subtitles/text_ass', False))
         fmt, hdr = settings.value('screenshot/format', 'jpg'), settings.value('screenshot/hdr', 'sdr')
         self.shot_format = fmt if fmt in FORMATS else 'jpg'
         self.shot_hdr = hdr if hdr in HDR_SHOTS else 'sdr'
@@ -365,7 +321,6 @@ class ViewFeature(Feature):
         self.shot_hdr_out = hdr_out if hdr_out in HDR_OUTPUT_SHOTS else 'png'
         self.folder = str(settings.value('screenshot/folder', '') or '')
         self.auto_default = _flag(settings.value('view/auto_crop', False))
-        self.sent = {}
 
     def arguments(self):
         # A new mpv starts from the output plan's own options: a shot asked of the one before never answers,
@@ -385,14 +340,10 @@ class ViewFeature(Feature):
             args.append(f'--sub-pos={position}')
         if in_bars:
             args.append('--sub-ass-force-margins=yes')
-        style = self.text_style()
-        if style != TEXT_DEFAULT:
+        if self.window.subtitle_text != subtitle_text.DEFAULT:
             args += [f'--{key}={value:g}' if isinstance(value, float) else f'--{key}={value}'
-                     for key, value in text_style_properties(*style).items()]
+                     for key, value in subtitle_text.properties(self.window.subtitle_text).items()]
         return args
-
-    def text_style(self):
-        return self.text_colour, self.text_edge, self.text_outline, self.text_ass
 
     def screenshot_folder(self):
         return Path(self.folder) if self.folder else pictures_folder()
@@ -429,13 +380,13 @@ class ViewFeature(Feature):
                          else self.auto_stored.crop if self.auto_stored is not None else '')
             secondary = _int_id(extras.get('secondary_sid'))
             # Never the resumed main track (mpv would refuse one of them).
-            self.secondary = secondary if secondary is not None and secondary != entry.sid else 'no'
+            window.secondary_sid = secondary if secondary is not None and secondary != entry.sid else 'no'
             self._clear_loop()
         elif self.variant != previous:
             # Another disc title or edition of this path: another timeline and
             # other tracks. The picture size stays (re-sent below; a crop is
             # recomputed from the new video-params; Auto crop's checked again).
-            self.secondary = 'no'
+            window.secondary_sid = 'no'
             self._clear_loop()
             self._auto_forget()
             if self.mode == 'auto':
@@ -447,7 +398,7 @@ class ViewFeature(Feature):
         # Reopening at the same position after a renderer restart keeps the view and loop.
         options = view_properties(self.mode, self.zoom, self.aspect, self.crop)
         loop = (self.loop_a, self.loop_b) if self.loop_b is not None else (None, None)
-        options.update({'secondary-sid': str(self.secondary),
+        options.update({'secondary-sid': str(window.secondary_sid),
                         'ab-loop-a': 'no' if loop[0] is None else f'{loop[0]:.3f}',
                         'ab-loop-b': 'no' if loop[1] is None else f'{loop[1]:.3f}'})
         return options
@@ -466,17 +417,17 @@ class ViewFeature(Feature):
             if self.crop and record is not None:
                 view['auto'] = record
             state['view'] = view
-        track = self._sub_track(self.secondary)
+        track = self._sub_track(self.window.secondary_sid)
         # External subtitles get new ids on every load: only embedded tracks are kept.
         if track is not None and not track.get('external'):
-            state['secondary_sid'] = self.secondary
+            state['secondary_sid'] = track['id']
         return state
 
     def file_loaded(self):
         self._check_bars()          # Auto crop: where video-params came before the file was loaded
         self._apply_crop()
         self._say_auto()            # a result found before the same file loaded again (a reload)
-        self._apply_subtitles()
+        self.window.place_subtitles()
         self._show_loop()
         self._next()        # shots asked before the same file loaded again (_next waits for it)
 
@@ -485,7 +436,8 @@ class ViewFeature(Feature):
         if self.pair_wait is not None:
             self.pair_wait.cancel('the video was closed', compare=False, pause=False)
         self.path, self.opened_key, self.variant = '', None, None
-        self.mode, self.zoom, self.aspect, self.crop, self.secondary = 'fit', 0.0, 'no', '', 'no'
+        self.mode, self.zoom, self.aspect, self.crop = 'fit', 0.0, 'no', ''
+        self.window.secondary_sid = 'no'
         self._auto_forget()
         self._clear_loop()
 
@@ -503,7 +455,7 @@ class ViewFeature(Feature):
             self._apply_crop()
             self._say_auto()
         if name in ('sid', 'track-list'):
-            self._apply_subtitles()
+            self.window.place_subtitles()
         elif name == 'duration':
             self._show_loop()
 
@@ -825,85 +777,6 @@ class ViewFeature(Feature):
         if _int_id(track_id) is None:
             return None
         return next((t for t in self.window.media_tracks if t.get('type') == 'sub' and t.get('id') == track_id), None)
-
-    def _primary_track(self):
-        return self._sub_track(self.window.subtitles.currentData())
-
-    def before_select_subtitle(self, sid):
-        """The main subtitles are moving to the second track: swap (the old main
-        track becomes the second), or turn the second off."""
-        if _int_id(sid) is None or sid != self.secondary:
-            return
-        previous = self.window.subtitles.currentData()
-        self.set_secondary(previous if _int_id(previous) is not None and previous != sid else 'no', osd=False)
-
-    def _apply_subtitles(self):
-        """Global size/position; the black-bar offset depends on the current track, and the
-        main subtitles rise clear of the console while it shows (PlayerWindow.subtitle_placement)."""
-        if not self.backend.connected:
-            return   # the start arguments carry them
-        scale, position, in_bars = self.window.subtitle_style
-        props = {'sub-scale': scale, 'secondary-sub-scale': scale, **self.window.subtitle_placement(position, in_bars),
-                 'sub-ass-force-margins': in_bars}
-        # mpv's own style until one is chosen; once sent, always sent (a change back resets it).
-        style = text_style_properties(*self.text_style())
-        if self.text_style() != TEXT_DEFAULT or any(key in self.sent for key in style):
-            props.update(style)
-        for key, value in props.items():
-            if self.sent.get(key) != value:
-                self.backend.set(key, value)
-        self.sent = props
-
-    def set_text_style(self, colour=None, edge=None, outline=None, ass=None, osd=True):
-        """Subtitles ▸ Text style: saved, sent live (text subtitles; ASS only when forced)."""
-        if colour in TEXT_COLOURS:
-            self.text_colour = colour
-        if edge in TEXT_EDGES:
-            self.text_edge = edge
-        if outline in TEXT_OUTLINES:
-            self.text_outline = outline
-        if ass is not None:
-            self.text_ass = bool(ass)
-        for key, value in (('colour', self.text_colour), ('edge', self.text_edge), ('outline', self.text_outline),
-                           ('ass', self.text_ass)):
-            self.settings.setValue(f'subtitles/text_{key}', value)
-        self._apply_subtitles()
-        if osd:
-            self.window.show_text(f'Subtitle text: {self.text_value()}', 1500)
-
-    def text_value(self):
-        """The Text style row: 'White · outline', 'White · thin outline', 'Yellow · box · styled too'."""
-        thickness = '' if self.text_outline == 'normal' else TEXT_OUTLINES[self.text_outline][0].lower()
-        if self.text_edge == 'outline':
-            edge = f'{thickness} outline' if thickness else 'outline'
-        else:
-            edge = EDGE_SHORT[self.text_edge] + (f' · {thickness} outline' if thickness else '')
-        return f'{TEXT_COLOURS[self.text_colour][0]} · {edge}' + (' · styled too' if self.text_ass else '')
-
-    def secondary_tracks(self):
-        primary = self.window.subtitles.currentData()
-        tracks = {t['id']: t for t in self.window.media_tracks if t.get('type') == 'sub'}
-        return [tracks[i] for i in secondary_choices(self.window.media_tracks, primary)]
-
-    def set_secondary(self, track_id, osd=True):
-        if not self.window.loaded:
-            return
-        self.secondary = track_id if _int_id(track_id) is not None else 'no'
-        self.backend.set('secondary-sid', self.secondary)
-        if osd:
-            track = next((t for t in self.window.media_tracks
-                          if t.get('type') == 'sub' and t.get('id') == self.secondary), None)
-            self.window.show_text(f'Second subtitles: {osd_literal(self.window.track_label(track))}' if track
-                                  else 'Second subtitles off')
-
-    def cycle_secondary(self):
-        if not self.window.loaded:
-            return
-        choices = [t['id'] for t in self.secondary_tracks()]
-        if not choices and self.secondary == 'no':
-            self.window.show_text('No other subtitle track')
-            return
-        self.set_secondary(next_choice(choices, self.secondary))
 
     # ------------------------------------------------------------ screenshots
     def _shot_folder(self):
@@ -1329,8 +1202,8 @@ class ViewFeature(Feature):
                        lambda: self.screenshot_pair()),
                 Action('picture_size', 'Next picture size', 'Picture', ('W',), lambda: self.cycle_mode()),
                 Action('ab_loop', 'A-B loop', 'Playback', ('Shift+L',), lambda: self.ab_loop()),
-                Action('second_subtitles', 'Next second subtitles', 'Subtitles', ('Shift+S',),
-                       lambda: self.cycle_secondary()),
+                # both players' key (player_ui.KEY_TABLE)
+                Action('second_subtitles', *KEY_TABLE['second_subtitles'], lambda: self.window.cycle_secondary()),
                 # Size and position's keys, in the table both players bind (player_ui.KEY_TABLE)
                 *(Action(f'subtitles_{step}', *KEY_TABLE[f'subtitles_{step}'],
                          lambda step=step: self.window.change_subtitle_style(step))
@@ -1356,16 +1229,6 @@ class ViewFeature(Feature):
         """HDR video on an SDR output is saved at its own size, as a 16-bit HDR PNG."""
         return (self.shot_hdr == 'png' and self.hdr_video()
                 and self.window.dv_profile != 5)   # profile 5 needs the renderer's RPU reshaping
-
-    def subtitle_rows(self, menu):
-        """Rows the window's Subtitles page shows (local_ui.fill_subtitles); the
-        size and position also without a file (they are global)."""
-        if self.window.loaded:
-            second = next((t for t in self.secondary_tracks() if t['id'] == self.secondary), None)
-            menu.row('Second subtitles', menu.player.short_track_name(second) if second else 'Off',
-                     'format-vertical-align-top', lambda: menu.options('sub_second'), arrow=True)
-        menu.subtitle_size_row()
-        menu.row('Text style', self.text_value(), 'format-color-text', lambda: menu.options('sub_text'), arrow=True)
 
     def fill(self, menu, page):
         if page not in self.PAGES:
@@ -1397,39 +1260,6 @@ class ViewFeature(Feature):
             for aspect, name in ASPECTS.items():
                 menu.row(name, self.stream_aspect() if aspect == 'no' else '', checked=self.aspect == aspect,
                          callback=lambda _=False, a=aspect: (self.set_aspect(a), menu.options('view')))
-        elif page == 'sub_text':
-            menu.note('For text subtitles (SRT, WebVTT and other plain text). Styled subtitles (ASS) keep their '
-                      'own look unless Apply to styled subtitles (ASS) is on; image subtitles (PGS) are pictures and keep '
-                      'theirs.')
-            menu.section('Colour')
-            for key, (name, _) in TEXT_COLOURS.items():
-                menu.row(name, checked=self.text_colour == key,
-                         callback=stay(lambda k=key: self.set_text_style(colour=k, osd=False), name))
-            menu.section('Edge')
-            for key, name in TEXT_EDGES.items():
-                menu.row(name, checked=self.text_edge == key,
-                         callback=stay(lambda k=key: self.set_text_style(edge=k, osd=False), name))
-            menu.section('Outline')
-            for key, (name, _) in TEXT_OUTLINES.items():
-                menu.row(name, checked=self.text_outline == key,
-                         callback=stay(lambda k=key: self.set_text_style(outline=k, osd=False), name))
-            menu.toggle_row('Apply to styled subtitles (ASS)', '', self.text_ass,
-                            stay(lambda: self.set_text_style(ass=not self.text_ass, osd=False),
-                                 'Apply to styled subtitles (ASS)'))
-            menu.note('On, styled subtitles take this colour, edge and outline too; signs and karaoke may '
-                      'look wrong.', 'muted')
-            if self.text_style() != TEXT_DEFAULT:
-                menu.row('Reset', callback=stay(lambda: self.set_text_style(*TEXT_DEFAULT, osd=False), 'Reset'))
-        elif page == 'sub_second':
-            key = self.window.key_text('second_subtitles')
-            menu.note('Shown at the top, alongside the main subtitles' + (f' ({key})' if key else '') +
-                      '. Image subtitles sit at the picture\'s top edge.')
-            menu.row('Off', checked=self.secondary == 'no',
-                     callback=lambda _=False: (self.set_secondary('no', False), menu.options('subtitles')))
-            for track in self.secondary_tracks():
-                menu.row(self.window.track_label(track), checked=self.secondary == track['id'],
-                         callback=lambda _=False, t=track['id']: (self.set_secondary(t, False),
-                                                                  menu.options('subtitles')))
         elif page == 'screenshots':
             window = self.window
             with_subs, without = window.key_text('screenshot'), window.key_text('screenshot_plain')

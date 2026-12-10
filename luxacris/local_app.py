@@ -39,16 +39,16 @@ from .local_features import key_id
 from . import local_control, local_instance, local_open, local_pipes
 from .local_instance import LocalInstance
 from .local_library import SUBS_OFF, Library, should_resume
-from .local_media import (DISC_IMAGE_EXTENSIONS, SUBTITLE_EXTENSIONS, SUBTITLE_MODES, VIDEO_EXTENSIONS,
+from .local_media import (DISC_IMAGE_EXTENSIONS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS,
                           chapter_marks, media_name, stream_name, stream_url,
                           choose_subtitle, codec_label, mpv_language_list, remember_language,
                           subtitle_options, track_label)
 from . import diagnostics
-from .display_output import OVERLAY_PROPERTIES
 from .local_shell import OPEN_DIALOG
 from .local_ui import BLOCK_LIST, OVERFLOW_NAME, HomePage, LocalSettingsMenu
 from .player_ui import KEY_TABLE, STYLE, icon_button, osd_literal
 from .subtitles import language, language_name
+from .view_math import secondary_choices
 
 APP_ID = app_identity.LOCAL_APP_ID
 log = logging.getLogger(__name__)
@@ -109,6 +109,8 @@ class LocalPlayerWindow(PlayerWindow):
     # The captions button (C) is named by what it does, as its key is (Subtitles on/off): never like the
     # Subtitles block button, which opens the menu (CC apart from the Subtitles button).
     CAPTIONS_NAME = KEY_TABLE['captions'][0]
+    ITEM_NAME = "file"
+    MODE_NOTE = ""
     _neighbors_found = Signal(int, object)      # Next and Previous found off the GUI thread (_find_neighbors)
     SETTINGS_SCOPE = app_ids.LOCAL_SCOPE
     LOG_NAME = "local"            # %LOCALAPPDATA%\LuxAcris\Logs\local.log
@@ -116,15 +118,11 @@ class LocalPlayerWindow(PlayerWindow):
     SIGNAL_LINES = False          # the Output and Tone mapping lines: its HDR output page and I overlay
     SUBTITLE_FILTER = "Subtitles (*.srt *.ass *.ssa *.vtt *.sup *.sub *.idx);;All files (*)"
     settings_menu_class = LocalSettingsMenu
-    # Local Player only: the text subtitles' white on an HDR output
-    # (Subtitles ▸ Brightness in HDR), and the ranges on the Video page.
-    SUBTITLE_WHITE = True
     SPEED_DECIMALS = local_speed.DECIMALS   # a typed speed keeps its decimals (design 11.24)
-    RANGES_PARENT = "video"
+    RANGES_PARENT = "video"               # the ranges on the Video page
     OBSERVE = ("aid", "audio-params", "audio-out-params", "audio-codec-name", "current-ao",
                "audio-device-list", "chapter", "chapter-list",
-               "file-format",   # a stream's HLS / DASH for the I overlay (design 11.15)
-               *OVERLAY_PROPERTIES)   # the subtitles' white, read back (display_integration.DisplayIntegration.readback)
+               "file-format")   # a stream's HLS / DASH for the I overlay (design 11.15)
     AUDIO_STATE = ("aid", "audio-params", "audio-out-params", "audio-codec-name", "current-ao",
                    "audio-device-list")
     feature_classes = tuple(cls for module in FEATURE_MODULES for cls in module.FEATURES)
@@ -173,7 +171,6 @@ class LocalPlayerWindow(PlayerWindow):
         self._path_hold = None   # the output state mpv reported before a setup change (_follow_output_path)
         self.audio_langs = []
         self.sub_langs = default_subtitle_languages()
-        self.subtitle_mode = 'auto'
         self.audio_state = {}
         self._unlisted_tracks = []    # mpv replaces this list on receipt, even when it reports no tracks
         self._clock_output_current = False  # output reported since the current file or track started
@@ -213,12 +210,7 @@ class LocalPlayerWindow(PlayerWindow):
         self._saver = None             # the saves of the file playing (local_open.Saver), made at the first
         self._neighbor_token = 0
         self._neighbors_found.connect(self._neighbors_done)
-        self._auto_subtitle = False  # the subtitle mode still has to pick for this file
         self._subtitle_chosen = None   # (sid, external path) requested for this file, or None to follow the mode
-        # (mode, outcome) of the subtitle mode for the open file, for the menus:
-        # a sid it picked, 'no subtitles', 'off for this video', 'resumed',
-        # 'kept your choice' or 'your choice'; None before it ran.
-        self.subtitle_outcome = None
         self._announce_chapter = False
         self._local_closed = False
         self.save_timer = QTimer(self)
@@ -312,8 +304,6 @@ class LocalPlayerWindow(PlayerWindow):
         self.audio_langs = _split(values.value("languages/audio", ""))
         saved_subs = values.value("languages/subtitles")
         self.sub_langs = _split(saved_subs) if saved_subs is not None else default_subtitle_languages()
-        mode = values.value("subtitles/mode", "auto")
-        self.subtitle_mode = mode if mode in SUBTITLE_MODES else "auto"
         self.last_folder = str(values.value("library/folder", "") or "")
         for feature in self.features:
             feature.restore(values)
@@ -457,6 +447,10 @@ class LocalPlayerWindow(PlayerWindow):
         """What an entry of a page's playlist that could not open says: yt-dlp's reason, as the local player's
         addresses say it (local_ytdlp)."""
         return local_ytdlp.feature_of(self).entry_failure_words()
+
+    def new_video_subtitles(self):
+        """A file's subtitles start from its open's record (open_path: its library entry, or the mode) and its second
+        subtitles from the view feature's (local_view.load_options), each per file."""
 
     def entry_opens(self):
         """An entry of a page's playlist starts as another video: the local player's per-file state follows mpv's
@@ -1006,18 +1000,6 @@ class LocalPlayerWindow(PlayerWindow):
         # The home page's Settings: the video page is not laid out while hidden.
         return self.stack.currentWidget()
 
-    def place_subtitles(self, fresh=False):
-        """The view feature sends the size and position (subtitle_style) with its text style and the
-        second subtitles' size, and the console's lift with them (local_view)."""
-        from .local_view import ViewFeature
-        view = next((f for f in getattr(self, 'features', ()) if isinstance(f, ViewFeature)), None)
-        if view is None:
-            super().place_subtitles(fresh)
-            return
-        if fresh:
-            view.sent = {}
-        view._apply_subtitles()
-
     def _record_current(self):
         """Save the position and track choices of the open file, and wait for it (the saves before it
         too): closing the file or the window. The saved Entry, or None."""
@@ -1108,7 +1090,6 @@ class LocalPlayerWindow(PlayerWindow):
         sid = self._subtitle_chosen and self._subtitle_chosen[0]
         if sid and self._track("sub", sid) is None:   # the file no longer has the saved embedded track
             self._subtitle_chosen = self._subtitle_entry(self.subtitles.currentData())
-        self._apply_subtitle_mode()
         self._update_audio_status()
 
     def _apply_subtitle_mode(self):
@@ -1129,9 +1110,7 @@ class LocalPlayerWindow(PlayerWindow):
         current = self.subtitles.currentData()
         current = current if isinstance(current, int) and not isinstance(current, bool) else "no"
         if choice != current:
-            self._before_sid(choice)
-            self.backend.set("sid", choice)
-            self._set_subtitle_combo(choice)
+            self.set_main(choice)
         if choice != "no":
             self.last_sid = choice
 
@@ -1222,43 +1201,31 @@ class LocalPlayerWindow(PlayerWindow):
         self._subtitle_chosen = choice
 
     def select_subtitle(self, track_id, remember=True):
-        self._before_sid(track_id)
+        """A pick of the main subtitles (set_main: a swap with the second subtitles in the order mpv takes), this
+        file's choice."""
         if track_id in (None, False, "no"):
             self._choose_subtitle((SUBS_OFF, None))
-            self.backend.set("sid", "no")
-            self._set_subtitle_combo("no")
+            self.set_main("no")
             self.show_text("Subtitles off")
             return
         track = self._track("sub", track_id)
         if track is None:
             return
         self._choose_subtitle(self._subtitle_entry(track_id))
-        self.backend.set("sid", track_id)
-        self._set_subtitle_combo(track_id)
+        self.set_main(track_id)
         self.last_sid = track_id
         if remember:
             self._remember_subtitle(track_id)
         self.show_text("Subtitles: " + osd_literal(track_label(track)))
 
-    def _before_sid(self, track_id):
-        """Every main-subtitle change asks the features first (mpv refuses a
-        track that is already the second subtitles)."""
-        for feature in self.features:
-            feature.before_select_subtitle(track_id if track_id not in (None, False) else "no")
+    def second_name(self, track, short=False):
+        """A second subtitle track by its language and title (track_label), on its row by language and codec."""
+        return self.short_track_name(track) if short else self.track_label(track)
 
-    def _subtitle_changed(self):
-        # The base's subtitles model changed without select_subtitle (never shown
-        # here; kept so no path can skip the features).
-        sid = self.subtitles.currentData()
-        self._before_sid(sid)
-        self._choose_subtitle(self._subtitle_entry(sid))
-        super()._subtitle_changed()
-
-    def _set_subtitle_combo(self, track_id):
-        self.subtitles.blockSignals(True)
-        self.subtitles.setCurrentIndex(max(0, self.subtitles.findData(track_id)))
-        self.subtitles.blockSignals(False)
-        self.controls.sync()
+    def secondary_tracks(self):
+        """The second subtitles' choices in the file's order, text first (view_math.secondary_choices)."""
+        tracks = {t['id']: t for t in self.media_tracks if t.get('type') == 'sub'}
+        return [tracks[i] for i in secondary_choices(self.media_tracks, self.subtitles.currentData())]
 
     def _remember_subtitle(self, track_id):
         track = self._track("sub", track_id)
@@ -1304,15 +1271,6 @@ class LocalPlayerWindow(PlayerWindow):
         choice = choose_subtitle(self.media_tracks, "always", self.sub_langs, track.get("lang") if track else None)
         subs = [t["id"] for t in self.media_tracks if t.get("type") == "sub"]
         return choice if choice in subs else subs[0]
-
-    def set_subtitle_mode(self, mode):
-        mode = mode if mode in SUBTITLE_MODES else "auto"
-        self.subtitle_mode = mode
-        self.settings.setValue("subtitles/mode", mode)
-        if mode == "off" and self.loaded:
-            self.select_subtitle("no")
-        else:
-            self.show_text(f"Subtitle mode: {SUBTITLE_MODES[mode]}" + (" · from the next file" if self.loaded else ""))
 
     def add_subtitle(self, path):
         if not self.loaded:

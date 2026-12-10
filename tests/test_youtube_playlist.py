@@ -949,7 +949,8 @@ def test_the_entries_get_the_windows_yt_dlp_options(window, monkeypatch):
     state = entry_options(w)
     assert w.calls.index(('set', 'user-data/luxacris/ytdlp', state)) < w.calls.index(load)
     assert state == {'format': load[4]['ytdl-format'], 'raw': load[4]['ytdl-raw-options'],
-                     'signed': '', 'sites': [], 'aid': 'auto', 'entries': True}
+                     'signed': '', 'sites': [], 'aid': 'auto', 'subtitles': {'sid': 'no', 'secondary-sid': 'no'},
+                     'entries': True}
     expanded(w)
     w.audio_language = 'de'                 # a track picked in this entry
     monkeypatch.setattr(w, 'signin_file', 'C:\\cookies.txt')

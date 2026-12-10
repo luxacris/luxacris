@@ -146,13 +146,13 @@ def test_multi_path_opens_keep_discs(tmp_path, monkeypatch, bluray):
 
 def loop_and_second(window):
     view = view_of(window)
-    view.set_secondary(2, osd=False)
+    window.set_secondary(2, osd=False)
     at(window, 100.0)
     view.ab_loop()
     at(window, 200.0)
     view.ab_loop()
     view.set_mode('fill', osd=False)
-    assert (view.loop_a, view.loop_b, view.secondary) == (100.0, 200.0, 2)
+    assert (view.loop_a, view.loop_b, window.secondary_sid) == (100.0, 200.0, 2)
 
 
 def test_a_title_or_edition_switch_clears_the_loop_and_second_subtitles(tmp_path, monkeypatch, bluray, media):

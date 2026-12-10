@@ -1409,7 +1409,7 @@ class ShadersMixin:
         format filter: the warm-up converts its clip to hooked_params() itself."""
         display = self.display
         return [arg for arg in display_arguments(display.effective(), display.info, source=display.kind(),
-                                                 icc_problem=display.icc_problem, subtitles=display.subtitles())
+                                                 icc_problem=display.icc_problem)
                 if not arg.startswith("--vf")]
 
     def hooked_params(self):

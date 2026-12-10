@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QColorSpace, QImage, QImageWriter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel, QMenu, QPushButton
 
-from luxacris import crop_check, local_view, view_math
+from luxacris import crop_check, local_view, subtitle_text, view_math
 from luxacris.field_check import file_key
 from luxacris.local_features import RESERVED_KEYS, RESERVED_SETTINGS
 from luxacris.local_keys import parse
@@ -1041,7 +1041,7 @@ def test_second_subtitles_cycle_text_first_and_are_remembered(tmp_path, monkeypa
         press(window, K.Key_S, M.ShiftModifier)
         assert ('secondary-sid', 2) in fake.sets() and texts(fake)[-1] == 'Second subtitles: German · SRT'
         press(window, K.Key_S, M.ShiftModifier)
-        assert view.secondary == 3
+        assert window.secondary_sid == 3
         press(window, K.Key_S, M.ShiftModifier)
         assert ('secondary-sid', 'no') in fake.sets() and texts(fake)[-1] == 'Second subtitles off'
         press(window, K.Key_S, M.ShiftModifier)
@@ -1063,8 +1063,8 @@ def test_second_subtitles_cycle_text_first_and_are_remembered(tmp_path, monkeypa
         fake.clear()
         menu.options('sub_track')
         next(b for b in menu.body.findChildren(QPushButton) if b.accessibleName() == 'German · SRT').click()
-        assert fake.sets()[:2] == [('secondary-sid', 1), ('sid', 2)] and view.secondary == 1
-        assert menu.page == 'subtitles'
+        assert fake.sets()[:3] == [('secondary-sid', 'no'), ('sid', 2), ('secondary-sid', 1)]   # the order mpv takes
+        assert window.secondary_sid == 1 and menu.page == 'subtitles'
         menu.options('sub_second')
         names = [b.accessibleName() for b in menu.body.findChildren(QPushButton)]
         assert names == ['Second subtitles', 'Off', 'French · ASS', 'English · PGS · Forced']
@@ -2087,7 +2087,7 @@ def test_subtitle_text_style_page_and_override_policy(tmp_path, monkeypatch, med
     def click(name):
         next(b for b in menu.body.findChildren(QPushButton) if b.accessibleName() == name).click()
     try:
-        assert view.arguments() == [] and view.text_value() == 'White · outline'
+        assert view.arguments() == [] and subtitle_text.value(window.subtitle_text) == 'White · outline'
         load(window, fake, files['Ep 1.mkv'])
         fake.clear()
         menu.open_block('subtitles')
@@ -2103,21 +2103,21 @@ def test_subtitle_text_style_page_and_override_policy(tmp_path, monkeypatch, med
         click('Box')
         assert ('sub-border-style', 'background-box') in fake.sets() and ('sub-back-color', '#B0000000') in fake.sets()
         click('Thick')
-        assert ('sub-outline-size', 3.0) in fake.sets() and view.text_value() == 'Yellow · box · thick outline'
+        assert ('sub-outline-size', 3.0) in fake.sets() and subtitle_text.value(window.subtitle_text) == 'Yellow · box · thick outline'
         # Styled (ASS) subtitles keep their own look unless forced.
         click('Apply to styled subtitles (ASS) off')
-        assert ('sub-ass-override', 'force') in fake.sets() and view.text_value().endswith('· styled too')
+        assert ('sub-ass-override', 'force') in fake.sets() and subtitle_text.value(window.subtitle_text).endswith('· styled too')
         assert window.settings.value('subtitles/text_colour') == 'yellow'
         assert window.settings.value('subtitles/text_ass') in (True, 'true')
         args = view.arguments()
         assert '--sub-color=#FFE600' in args and '--sub-ass-override=force' in args and '--sub-outline-size=3' in args
         fake.clear()
         click('Reset')
-        assert view.text_style() == local_view.TEXT_DEFAULT and 'Reset' not in names()
+        assert window.subtitle_text == subtitle_text.DEFAULT and 'Reset' not in names()
         assert ('sub-color', '#FFFFFF') in fake.sets() and ('sub-ass-override', 'scale') in fake.sets()
         assert ('sub-border-style', 'outline-and-shadow') in fake.sets() and ('sub-shadow-offset', 0.0) in fake.sets()
         click('Outline and shadow')
-        assert ('sub-shadow-offset', 2.0) in fake.sets() and view.text_value() == 'White · shadow'
+        assert ('sub-shadow-offset', 2.0) in fake.sets() and subtitle_text.value(window.subtitle_text) == 'White · shadow'
         menu.hide()
     finally:
         window.close()
@@ -2125,8 +2125,8 @@ def test_subtitle_text_style_page_and_override_policy(tmp_path, monkeypatch, med
         'subtitles/text_colour': 'pink', 'subtitles/text_edge': 'shadow', 'subtitles/text_outline': 'huge',
         'subtitles/text_ass': 'true'})
     try:
-        assert view2.text_style() == ('white', 'shadow', 'normal', True)
-        assert local_view.text_style_properties('white', 'outline', 'normal', False) == {
+        assert restored.subtitle_text == ('white', 'shadow', 'normal', True)
+        assert subtitle_text.properties(subtitle_text.DEFAULT) == {
             'sub-color': '#FFFFFF', 'sub-outline-size': 1.65, 'sub-border-style': 'outline-and-shadow',
             'sub-shadow-offset': 0.0, 'sub-back-color': '#00000000', 'sub-ass-override': 'scale'}
     finally:
@@ -2152,25 +2152,25 @@ def test_main_subtitles_never_take_the_second_track(tmp_path, monkeypatch, media
     try:
         load(window, fake, files['Ep 1.mkv'], tracks=TEXT_TRACKS)
         assert window.subtitles.currentData() == 1
-        view.set_secondary(2)
+        window.set_secondary(2)
         fake.clear()
         press(window, K.Key_S)                          # S: PGS → German, the second track: swapped
-        assert fake.sets()[:2] == [('secondary-sid', 1), ('sid', 2)]
-        assert window.subtitles.currentData() == 2 and view.secondary == 1
+        assert fake.sets()[:3] == [('secondary-sid', 'no'), ('sid', 2), ('secondary-sid', 1)]   # the order mpv takes
+        assert window.subtitles.currentData() == 2 and window.secondary_sid == 1
         press(window, K.Key_C)                          # off, then C brings German back
         press(window, K.Key_C)
-        assert window.subtitles.currentData() == 2 and view.secondary == 1
-        view.set_secondary(3)
+        assert window.subtitles.currentData() == 2 and window.secondary_sid == 1
+        window.set_secondary(3)
         press(window, K.Key_C)
         window.last_sid = 3                             # C restores a track that is now the second
         fake.clear()
         press(window, K.Key_C)                          # main was off: the second is turned off
-        assert fake.sets()[:2] == [('secondary-sid', 'no'), ('sid', 3)] and view.secondary == 'no'
-        view.set_secondary(1)
+        assert fake.sets()[:2] == [('secondary-sid', 'no'), ('sid', 3)] and window.secondary_sid == 'no'
+        window.set_secondary(1)
         fake.clear()
         window.subtitles.setCurrentIndex(window.subtitles.findData(1))   # the base's (hidden) model combo
         assert fake.sets()[:2] == [('secondary-sid', 'no'), ('sid', 1)]   # the old main is unknown here
-        view.set_secondary(3)
+        window.set_secondary(3)
         window._event({'event': 'property-change', 'name': 'time-pos', 'data': 120.0})
         window._record_current()
         entry = window.library.entry(files['Ep 1.mkv'])
@@ -2182,11 +2182,11 @@ def test_main_subtitles_never_take_the_second_track(tmp_path, monkeypatch, media
         assert loadfile(fake)[4]['secondary-sid'] == 'no'
         # ...and the subtitle mode's own pick frees it too.
         window.open_path(files['Ep 10.mkv'])
-        view.secondary = 1
+        window.secondary_sid = 1
         fake.clear()
         load(window, fake, files['Ep 10.mkv'], tracks=TEXT_TRACKS, open=False)
         sets = fake.sets()
-        assert ('sid', 1) in sets and view.secondary == 'no'
+        assert ('sid', 1) in sets and window.secondary_sid == 'no'
         assert sets.index(('secondary-sid', 'no')) < sets.index(('sid', 1))
     finally:
         window.close()
@@ -2199,9 +2199,9 @@ def test_external_second_subtitles_are_not_remembered(tmp_path, monkeypatch, med
         tracks = [*TEXT_TRACKS, {'type': 'sub', 'id': 4, 'lang': 'eng', 'codec': 'subrip', 'external': True,
                                  'external-filename': str(folder / 'Ep 1.en.srt')}]
         load(window, fake, files['Ep 1.mkv'], tracks=tracks)
-        view.set_secondary(4)
+        window.set_secondary(4)
         assert view.entry_state() == {}     # external ids are reassigned on every load
-        view.set_secondary(3)
+        window.set_secondary(3)
         assert view.entry_state() == {'secondary_sid': 3}
     finally:
         window.close()

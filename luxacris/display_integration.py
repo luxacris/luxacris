@@ -201,11 +201,6 @@ class DisplayIntegration:
             return track
         return dict(track, **{"dolby-vision-profile": profile})
 
-    def subtitles(self):
-        """The player offers the text subtitles' white (PlayerWindow.SUBTITLE_WHITE: the
-        Local Player); else sub-hdr-peak stays mpv's auto."""
-        return bool(getattr(self.window, "SUBTITLE_WHITE", False))
-
     def check_icc(self):
         """Read the chosen profile's header again (start, apply, choose): the only
         file I/O of the Colour profile setting, never done on a menu refresh."""
@@ -229,14 +224,12 @@ class DisplayIntegration:
         self.ass_srgb = False       # and is asked for its option once it is ready (read_ass_colour_space)
         self.options = frozenset()  # and for its build's options, never started with them (read_build_marks)
         self.ahead_state = None
-        self.sent = display_properties(self.setup, self.info, icc_problem=self.icc_problem,
-                                       subtitles=self.subtitles())
+        self.sent = display_properties(self.setup, self.info, icc_problem=self.icc_problem)
         self.sent_white = None      # a new mpv: rca_target reads its start's white from `sent`
         self.sent_kind = None       # its start knows no video yet
         self.filter = video_filter(self.setup, None)
         self.icc_follow(new_mpv=True)
-        return display_arguments(self.setup, self.info, None, icc_problem=self.icc_problem,
-                                 subtitles=self.subtitles())
+        return display_arguments(self.setup, self.info, None, icc_problem=self.icc_problem)
 
     @contextmanager
     def collect_fit_changes(self):
@@ -931,8 +924,7 @@ class DisplayIntegration:
     def properties(self, setup=None):
         """What apply() sends now (or would, for `setup`)."""
         return display_properties(self.effective(setup), self.info, self.kind(), self.icc_problem,
-                                  self.subtitles(), self.ass_matrix, self.ass_srgb, self.options,
-                                  self.tone_source())
+                                  self.ass_matrix, self.ass_srgb, self.options, self.tone_source())
 
     def subtitle_header(self, header):
         """The main subtitle track's ASS header (mpv's sub-ass-extradata; None: not ASS, or none
@@ -1026,7 +1018,7 @@ class DisplayIntegration:
         decides them before apply() sends the white again, so the warm-up must know their white
         throughout (shader_warmup.with_white)."""
         white = display_properties(self.setup if setup is None else setup, self.info, self.kind(),
-                                   self.icc_problem, self.subtitles()).get('hdr-reference-white')
+                                   self.icc_problem).get('hdr-reference-white')
         return float(white) if isinstance(white, (int, float)) and not isinstance(white, bool) else None
 
     def source_changed(self):

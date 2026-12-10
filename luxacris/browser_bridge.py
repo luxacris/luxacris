@@ -13,7 +13,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from .browser_protocol import MAX_MESSAGE, SERVER_NAME, validate, youtube_id
 from . import local_pipes, local_shell, local_volume, preset_menu, subtitle_size, youtube_audio
 from .local_instance import allow_foreground
-from .player_ui import PAGE_ACTIONS, key_bindings, menu_pages, menu_rows
+from .player_ui import LATER_PAGES, PAGE_ACTIONS, key_bindings, menu_pages, menu_rows
 
 # New capabilities are additive keys (an extension tests for them), never a new number: an
 # extension refuses a host whose protocol differs (background.js), so a bump would lock out every
@@ -363,6 +363,12 @@ class BrowserBridge(QObject):
         starting) opens without it, as the browser asked."""
         self._sign(None, reload=not self.pending_open)
 
+    def _private_ends(self):
+        """A private window's hand-over ends with the extension's connection or the browser that made it: its sign-in,
+        and the captions chosen in its playback."""
+        self._end_signin()
+        self.window.end_caption_sequence()
+
     def _play(self):
         if self.window.page_end() == 'finished':
             self.window.backend.command("seek", 0, "absolute+exact")
@@ -668,9 +674,10 @@ class BrowserBridge(QObject):
         return {page: self._built[page][1] for page in models}
 
     def _older_menu(self, state, models, keys, known_menu):
-        """An older extension's menu: every page but the presets' and the keys, under their own
-        revision; {} (and that revision in `state`) while it holds them."""
-        menu = {"menu": {page: model for page, model in models.items() if page not in preset_menu.PAGES},
+        """An older extension's menu: every page but the presets' and those it has no row for (LATER_PAGES), and
+        the keys, under their own revision; {} (and that revision in `state`) while it holds them."""
+        menu = {"menu": {page: model for page, model in models.items()
+                          if page not in (*preset_menu.PAGES, *LATER_PAGES)},
                 "keys": keys}
         text = json.dumps(menu, allow_nan=False)
         if text != self._menu:
@@ -717,6 +724,10 @@ class BrowserBridge(QObject):
             self.window.source_titles.clear()
             # The hand-over's id: the extension's for this open (a late answer is known as its own by it), else new.
             self.play_id, self.page_video = message.get('playId') or uuid.uuid4().hex, message['video']
+            shown = message.pop('captions', None)      # the window holds them from here, a pick made meanwhile too
+            if 'follow' not in message:     # a new hand-over: its own captions, as YouTube showed them, or the mode
+                self.window.captions_handed_over(
+                    shown if shown in (None, 'off') else (shown['language'], shown['generated']))
             self.tells_next = message.get('upNext', False)
             # From here the page's video opens (the window may show, or its surface attach, before it loads)
             self.opening = message
@@ -765,6 +776,7 @@ class BrowserBridge(QObject):
             self._handed_over(message)
             state = self.state()
             self._end_watch()
+            self.window.end_caption_sequence()
             self.window.journal.event(f"browser release at {state['position']:.1f} s")
             self.pending_open = None
             self.opening = None
@@ -878,7 +890,10 @@ class BrowserBridge(QObject):
                 index = combo.findData(message["value"])
                 if index < 0:
                     raise ValueError("That setting is no longer available.")
-                combo.setCurrentIndex(index)
+                if action == "subtitle":
+                    w.select_subtitle(message["value"], osd=False)     # a pick, also of the track shown
+                else:
+                    combo.setCurrentIndex(index)
             elif action == "audio":         # a track, or a sound choice (youtube_audio.change)
                 if not youtube_audio.change(self.window, message["value"]):
                     raise ValueError("That setting is no longer available.")
@@ -888,6 +903,13 @@ class BrowserBridge(QObject):
                 self.window.set_subtitle_delay(message["value"])
             elif action == "subtitleStyle":
                 self.window.change_subtitle_style(message["value"])
+            elif action == "subtitleText":
+                self.window.change_subtitle_text(message["value"])
+            elif action == "subtitleMode":
+                self.window.set_subtitle_mode(message["value"])
+            elif action == "secondSubtitles":
+                if not self.window.set_secondary(message["value"], osd=False):
+                    raise ValueError("That setting is no longer available.")
             elif action == "info":
                 self.window.set_info(message["value"])
             elif action == "mute":
@@ -955,10 +977,10 @@ class BrowserBridge(QObject):
             w.set_playback_pause(True, for_switch=True)
         self.track_buttons = []
         self._sync_transport()
-        # A private window's sign-in ends with the extension's connection that handed it over (the extension turned
-        # off or removed, the browser gone): every other end of its hand-over has asked its Off before.
+        # A private window's hand-over ends with the extension's connection that made it (the extension turned off or
+        # removed, the browser gone): every other end of it has asked the sign-in's Off before.
         if self.window.journal.private_video:
-            self._end_signin()
+            self._private_ends()
 
     def _continue_host_playback(self):
         if self.host_hold:
@@ -986,8 +1008,8 @@ class BrowserBridge(QObject):
         if self.overlay.mode == "attached" or not self.window.isVisible():
             self.window.close()
         else:
-            if self.window.journal.private_video:   # a private window's sign-in ends with its browser
-                self._end_signin()
+            if self.window.journal.private_video:   # a private window's hand-over ends with its browser
+                self._private_ends()
             self._sync_transport()
 
     def closing(self):
