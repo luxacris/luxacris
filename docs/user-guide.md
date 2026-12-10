@@ -1208,17 +1208,18 @@ shows the streams your account may play.
   the browser while the player's own window plays on, and until then the videos you open in the player's
   own window use it too. For a video from a private
   window, it also does so when its tab closes or leaves YouTube, when the switch takes the video back,
-  when you open something in the player's own window and when the browser closes. A video that used the
+  when you open something in the player's own window, when the extension is updated, turned off or
+  removed, and when the browser closes. A video that used the
   sign-in and is still playing reloads without it. Turning the sign-in off in one browser (or browser
   profile, or kind of window) ends only that one's. Cookies are never logged.
-- Removing or turning off the extension does not reach the desktop player: it keeps a sign-in it uses
-  until another video is handed to it or it closes. Turn the sign-in off first.
+- Removing or turning off the extension does not end an ordinary window's sign-in: the desktop player
+  keeps it until another video is handed to it or it closes. Turn the sign-in off first.
 - The switch shows whether the desktop player last reported using this browser's sign-in. While the
   page waits for an answer to your click, the row says **Waiting…**. If sign-in fails, the row shows the reason. Hover over the
   row for the full message. For **No account cookies received**, sign in on youtube.com and
   check that the extension has access to youtube.com. **Still in use** means the desktop player has
-  not yet confirmed that it stopped using your sign-in: the extension asks it again until it does, and
-  closing the desktop player ends it too.
+  not stopped using your sign-in yet: turn the switch off again or close the desktop player. While the
+  player is too busy to answer, the extension also asks it again by itself.
 
 ### Limits
 

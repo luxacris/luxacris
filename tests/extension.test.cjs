@@ -102,7 +102,7 @@ function runBackground(context, firefox) {
 }
 
 function background(options={}) {
-  const storage = {}, local = {};
+  const storage = {}, local = {}, writes = [];
   const messages = [];
   let jar = [];
   const released = [];
@@ -113,18 +113,25 @@ function background(options={}) {
   const cookieQueries=[];
   // The optional cookies permission, given unless a test takes it back.
   const apis=new Set(['cookies', ...(options.firefox ? ['websiteContent','authenticationInfo'] : [])]), removed=[];
-  let onRemoved=null,onInstalled=null,tabRemoved,tabUpdated,onAlarm,onRead=null;
+  let onRemoved=null,onInstalled=null,tabRemoved,tabUpdated,onAlarm,onRead=null,onLocalGet=null;
+  const grants=[];
   // The browser's alarms: the one the worker keeps while an Off is owed, and its period.
   const alarms=new Map();
   const chrome = {
     alarms:{create:async(name,info)=>{alarms.set(name,info);},clear:async name=>alarms.delete(name),
       onAlarm:{addListener(fn){onAlarm=fn;}}},
     permissions:{contains:async q=>[...(q.permissions||[]), ...(q.data_collection||[])].every(p=>apis.has(p)),
-      remove:async q=>{const parts=[...q.permissions,...(q.data_collection||[])];removed.push(...parts);parts.forEach(p=>apis.delete(p));return true;},
+      // As the browser does, giving back what it holds fires onRemoved.
+      remove:async q=>{const parts=[...q.permissions,...(q.data_collection||[])],held=parts.filter(p=>apis.has(p));
+        removed.push(...parts);parts.forEach(p=>apis.delete(p));
+        if(held.length) onRemoved?.({permissions:q.permissions.filter(p=>held.includes(p)),origins:[],
+          ...(q.data_collection ? {data_collection:q.data_collection.filter(p=>held.includes(p))} : {})});
+        return true;},
       onAdded:{addListener(){}},onRemoved:{addListener(fn){onRemoved=fn;}}},
     storage:{session:{get:async()=>({...storage}),set:async obj=>Object.assign(storage,obj),remove:async keys=>{
       for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];
-    }},local:{get:async()=>({...local}),set:async obj=>Object.assign(local,obj),remove:async key=>{delete local[key];}}},
+    }},local:{get:async keys=>{onLocalGet?.(keys);return {...local};},set:async obj=>{writes.push(JSON.parse(JSON.stringify(obj)));Object.assign(local,obj);},
+      remove:async key=>{delete local[key];}}},
     cookies:{getAllCookieStores:async()=>[{id:'0',tabIds:[2]},{id:'1',tabIds:[1]}],
       // Like Chrome: only cookies whose domain the manifest grants host permission for.
       getAll:async query=>{
@@ -141,13 +148,13 @@ function background(options={}) {
       onMessage:{addListener(fn){listener=fn}},onInstalled:{addListener(fn){onInstalled=fn;}},connectNative(){return {
       onMessage:{addListener(fn){nativeListener=fn}},onDisconnect:{addListener(fn){disconnectListener=fn}},
       disconnect(){disconnects++;},
-      postMessage(msg){messages.push(msg);if(!silent) queueMicrotask(()=>nativeListener({...(typeof response==='function' ? response(msg) : response),requestId:msg.requestId}))}
+      postMessage(msg){messages.push(msg);grants.push(apis.has('cookies'));if(!silent) queueMicrotask(()=>nativeListener({...(typeof response==='function' ? response(msg) : response),requestId:msg.requestId}))}
     }}}
   };
   const context = vm.createContext({chrome,URL,setTimeout,clearTimeout,console,crypto:require('node:crypto')});
   runBackground(context, options.firefox);
-  return {storage,local,tabRemoved,tabUpdated,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
-    alarms,alarm:name=>onAlarm({name}),onCookieRead:fn=>onRead=fn,restart:()=>runBackground(vm.createContext({chrome,URL,setTimeout,clearTimeout,console,
+  return {storage,local,writes,tabRemoved,tabUpdated,setJar:j=>jar=j,messages,cookieQueries,apis,removed,permissionRemoved:change=>onRemoved(change),
+    alarms,alarm:name=>onAlarm({name}),onCookieRead:fn=>onRead=fn,onLocalGet:fn=>onLocalGet=fn,grants,restart:()=>runBackground(vm.createContext({chrome,URL,setTimeout,clearTimeout,console,
       crypto:require('node:crypto')}),options.firefox),
     push:msg=>nativeListener(msg),runtime:chrome.runtime,silence:(s=true)=>silent=s,closePort:p=>disconnectListener(p),installed:(reason='update')=>onInstalled({reason}),released,disconnects:()=>disconnects,setResponse:r=>response=typeof r==='function' ? msg=>({protocol:7,inPage:true,...r(msg)}) : {protocol:7,inPage:true,...r},setFocus:(f,a=true)=>{focused=f;tabActive=a;},
     send:(msg,id=1,url=URL_A,frameId=0,tab={})=>new Promise(resolve=>listener(msg,{tab:{id,...tab},url,frameId},resolve))};
@@ -2574,15 +2581,19 @@ test('a busy native status keeps the tab\'s session and its connection, and a cl
   assert.equal((await b.send({type:'session'})).active,false);
 });
 
-test('a late answer to an open is read from the player\'s status: an open it took is the tab\'s, one it did not is refused',async()=>{
-  const playId='b'.repeat(32), refused={ok:false,error:'This video is unavailable.'};
-  // The video shown with no playback id: not a page's open (the player's own window plays it).
-  for(const [opened,shown,id,taken,asked] of [[BUSY,'aqz-KE-bpKQ',playId,true,['status','open','status']],
-      [BUSY,'Ab3_dE5-gH7',playId,false,['status','open','status']],[BUSY,'aqz-KE-bpKQ',undefined,false,['status','open','status']],
-      [refused,'aqz-KE-bpKQ',playId,false,['status','open']]]) {
-    const b=background();
-    b.setResponse(msg=>msg.action==='open' ? opened : {ok:true,loaded:false,loading:true,video:shown,playId:id});
+test('a late answer to an open is read from the player\'s status: an open it took is the tab\'s; another hand-over, of the same video too, is refused',async()=>{
+  const other='b'.repeat(32), refused={ok:false,error:'This video is unavailable.'};
+  // 'own': the hand-over the open named (its playId). Another browser's of the same video has its own; the video shown
+  // with no playback id is not a page's open (the player's own window plays it).
+  for(const [opened,shown,id,taken,asked] of [[BUSY,'aqz-KE-bpKQ','own',true,['status','open','status']],
+      [BUSY,'aqz-KE-bpKQ',other,false,['status','open','status']],[BUSY,'Ab3_dE5-gH7',other,false,['status','open','status']],
+      [BUSY,'aqz-KE-bpKQ',undefined,false,['status','open','status']],[refused,'aqz-KE-bpKQ','own',false,['status','open']]]) {
+    const b=background(),opening=()=>b.messages.find(m=>m.action==='open');
+    b.setResponse(msg=>msg.action==='open' ? opened :
+      {ok:true,loaded:false,loading:true,video:shown,playId:id==='own' ? opening()?.playId : id});
     const reply=await b.send({type:'connect',url:URL_A});
+    const playId=opening().playId;
+    assert.match(playId,/^[0-9a-f]{32}$/);
     assert.equal(reply.ok,taken,shown);assert.equal(reply.error,taken ? undefined : opened.error,shown);
     assert.deepEqual([b.storage.ownerTab,b.storage.ownerVideo,b.storage.playId],taken ? [1,'aqz-KE-bpKQ',playId] : [undefined,undefined,undefined]);
     assert.deepEqual(b.messages.map(m=>m.action),asked);
@@ -3448,14 +3459,24 @@ for(const fails of [false,true]) test(`Quality waits for the next video until th
   assert.doesNotMatch(menu.textContent,/Switching playback|720p|No account cookies/);
 });
 
+// The Offs the extension owes the player (background.js, owe and settle): each names this browser's own sign-in, its
+// signer, and stays owed until the player answers it.
+const STILL_IN_USE='The desktop player is still using a browser sign-in. Turn the switch off again or close the desktop player.';
+const offs=(b,from=0)=>b.messages.slice(from).filter(m=>m.action==='signin' && m.value===null);
+const owed=b=>[...(b.local.signinOwed||[])];
+async function signedInTab(b,tab={}) {
+  b.setJar(signinJar);b.setResponse({...signinStatus,signedIn:true,playId:'a'.repeat(32)});
+  await b.send({type:'connect',url:URL_A},1,URL_A,0,tab);
+}
+
 for(const missing of [false,true]) test(`Quality reports a sign-in still in use with ${missing?'access withdrawn':'the choice off'}`,async t=>{
   const b=background(),p=page();t.after(()=>p.dom.window.close());
   b.local.signIn=true;b.setJar(signinJar);b.setResponse({...signinStatus,signedIn:true});
   const q=await signinQuality(b,p);
   if(missing) b.apis.delete('cookies');
   else {
-    // An Off the player did not answer: owed, and asked again.
-    b.setResponse({ok:false,error:'Player busy.'});q.row().click();await settle();
+    // An Off the player was too busy to answer: owed, and asked again.
+    b.setResponse({ok:false,busy:true,error:'Player busy.'});q.row().click();await settle();
     assert.equal(q.row().getAttribute('aria-checked'),'true');assert.equal(q.row().disabled,false);
     assert.match(q.row().textContent,/Still in use/);assert.equal(q.row().title,STILL_IN_USE);
     b.apis.add('cookies');
@@ -3466,50 +3487,67 @@ for(const missing of [false,true]) test(`Quality reports a sign-in still in use 
   assert.equal(q.row().title,STILL_IN_USE);
 });
 
-// The Offs the extension owes the player (background.js, owe and settle): each names this browser's own sign-in, its
-// signer, and stays owed until the player confirms it.
-const STILL_IN_USE='The desktop player has not yet stopped using your browser sign-in. '+
-  'The extension asks it again until it does. Closing the desktop player ends it too.';
-const offs=(b,from=0)=>b.messages.slice(from).filter(m=>m.action==='signin' && m.value===null);
-async function signedInTab(b,tab={}) {
-  b.setJar(signinJar);b.setResponse({...signinStatus,signedIn:true,playId:'a'.repeat(32)});
-  await b.send({type:'connect',url:URL_A},1,URL_A,0,tab);
-}
-
-test('the switch\'s Off names this browser\'s sign-in, and is owed until the player confirms it',async()=>{
+test('the switch\'s Off names this browser\'s sign-in and is asked once: the access it gives back asks nothing more',async()=>{
   const b=background();b.local.signIn=true;await signedInTab(b);
-  b.setResponse({...signinStatus,signedIn:false});
-  const off=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:false,metaRevision:5});
-  const [sent]=offs(b);
-  assert.deepEqual([sent.video,sent.signer,sent.metaRevision],['aqz-KE-bpKQ',b.local.signinIds.signIn,5]);
+  b.setResponse({...signinStatus,signedIn:false,signers:true});
+  const before=b.writes.length;
+  const off=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:false,metaRevision:5});await settle();
+  assert.deepEqual(offs(b).map(m=>[m.video,m.signer,m.metaRevision]),[['aqz-KE-bpKQ',b.local.signinIds.signIn,5]]);
   assert.equal(off.signedIn,false);assert.notEqual(off.signinIssue?.value,'Still in use');
-  assert.equal(b.local.signIn,false);assert.deepEqual({...b.local.signinOwed},{});assert.equal(b.alarms.size,0);
+  // The choice and the Off owed in one write, before the Off goes; then nothing owed.
+  assert.deepEqual(b.writes.slice(before).find(w=>'signinOwed' in w),{signIn:false,signinOwed:['signIn']});
+  assert.equal(b.local.signIn,false);assert.deepEqual(owed(b),[]);assert.equal(b.alarms.size,0);
   assert.deepEqual(b.removed,['cookies'],'the last kind on gives the access back at the click');
 });
 
+test('the alarm is armed with the Off owed, before the player answers',async()=>{
+  const b=background();b.local.signIn=true;await signedInTab(b);
+  b.silence();b.send({type:'signin',video:'aqz-KE-bpKQ',value:false});await settle();
+  assert.deepEqual(owed(b),['signIn']);assert.deepEqual({...b.alarms.get('signinOwed')},{periodInMinutes:0.5});
+  b.closePort();await settle();
+});
+
 for(const [why,reply] of [['it is busy',{ok:false,busy:true,error:'The desktop player is busy.'}],
-  ['its answer is lost',{ok:false,error:'The desktop player did not respond.'}],
-  ['it still holds its name while it starts',{ok:false,error:'The desktop player is closed. Turn on the switch to start it again.'}],
-  ['it still uses the sign-in',{...signinStatus,signedIn:true}]])
+  ['it still uses the sign-in',{...signinStatus,signedIn:true,signers:true}]])
 test(`an Off the player does not confirm (${why}) is asked again at the alarm, with no tab, until it does`,async()=>{
   const b=background();b.local.signIn=true;await signedInTab(b);
   b.setResponse(reply);
   const off=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:false});
   assert.equal(off.signinIssue.value,'Still in use');assert.equal(off.signinIssue.tip,STILL_IN_USE);
-  assert.deepEqual({...b.local.signinOwed},{signIn:'aqz-KE-bpKQ'});
+  assert.deepEqual(owed(b),['signIn']);
   assert.deepEqual({...b.alarms.get('signinOwed')},{periodInMinutes:0.5});
   b.setResponse({ok:true,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),mode:'detached'});
   b.tabRemoved(1);await settle();
   assert.equal(b.storage.ownerTab,undefined);
   const before=b.messages.length,closed=b.disconnects();
   b.setResponse(reply);b.alarm('signinOwed');await settle();
-  assert.deepEqual(offs(b,before).map(m=>[m.video,m.signer]),[['aqz-KE-bpKQ',b.local.signinIds.signIn]]);
-  assert.deepEqual({...b.local.signinOwed},{signIn:'aqz-KE-bpKQ'});assert.equal(b.alarms.size,1);
+  // Asked again with no video: a player from before is not asked what it was not asked before.
+  assert.deepEqual(offs(b,before).map(m=>[m.video,m.signer]),[[undefined,b.local.signinIds.signIn]]);
+  assert.deepEqual(owed(b),['signIn']);assert.equal(b.alarms.size,1);
   assert.equal(b.disconnects(),closed+1,'a connection made only to ask closes again');
-  b.setResponse({...signinStatus,signedIn:false});b.alarm('signinOwed');await settle();
-  assert.deepEqual({...b.local.signinOwed},{});assert.equal(b.alarms.size,0);
+  b.setResponse({...signinStatus,signedIn:false,signers:true});b.alarm('signinOwed');await settle();
+  assert.deepEqual(owed(b),[]);assert.equal(b.alarms.size,0);
   const asked=b.messages.length;b.alarm('signinOwed');await settle();
   assert.equal(b.messages.length,asked,'nothing more is asked');
+});
+
+for(const [why,reply] of [['the player closed',{ok:false,error:'The desktop player is closed. Turn on the switch to start it again.'}],
+  ['no host, in Chrome',{ok:false,error:'Specified native messaging host not found.'}],
+  ['no host, in Firefox',{ok:false,error:'No such native application com.luxacris.player'}],
+  ['a player from before, which reads no Off without a video',{ok:false,error:'A video identity is required for playback controls.'}],
+  ['no answer at all',{ok:false,error:'The desktop player did not respond. Try opening it, then reconnect.'}]])
+test(`an Off where no player of this version answers (${why}) is over: nothing is asked again`,async()=>{
+  const b=background();b.local.signIn=true;await signedInTab(b);
+  b.setResponse(reply);
+  const off=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:false});
+  assert.deepEqual({...off.signinIssue},{value:'Request failed',tip:reply.error});
+  assert.deepEqual(owed(b),[]);assert.equal(b.alarms.size,0);
+});
+
+test('an alarm that finds nothing owed is cleared',async()=>{
+  const b=background();await settle();
+  b.alarms.set('signinOwed',{periodInMinutes:0.5});b.alarm('signinOwed');await settle();
+  assert.equal(b.alarms.size,0);assert.deepEqual(offs(b),[]);
 });
 
 test('an Off clears the reason the browser gave for the video',async()=>{
@@ -3521,89 +3559,121 @@ test('an Off clears the reason the browser gave for the video',async()=>{
   assert.equal((await b.send({type:'status'})).signinIssue,null);
 });
 
-test('a closed player ends what was owed: nothing uses the sign-in',async()=>{
-  const b=background();b.local.signIn=true;await signedInTab(b);
-  b.setResponse({ok:false,closed:true,error:'The desktop player is closed. Turn on the switch to start it again.'});
-  const off=await b.send({type:'signin',video:'aqz-KE-bpKQ',value:false});
-  assert.deepEqual({...b.local.signinOwed},{});assert.equal(b.alarms.size,0);
-  assert.notEqual(off.signinIssue?.value,'Still in use');
-});
-
-test('an Off owed is asked again as the worker starts',async()=>{
+test('an Off owed is asked again as the worker starts, the alarm kept while it stays owed',async()=>{
   const b=background();await settle();
-  b.local.signinOwed={signIn:null};b.local.signinIds={signIn:'c'.repeat(32)};
-  b.setResponse({...signinStatus,signedIn:false});
+  b.local.signinOwed=['signIn'];b.local.signinIds={signIn:'c'.repeat(32)};
+  // The browser's start dropped the alarm; the player is busy.
+  b.setResponse({ok:false,busy:true,error:'The desktop player is busy.'});
   b.restart();await settle();
-  assert.deepEqual(offs(b).map(m=>[m.video,m.signer]),[[undefined,'c'.repeat(32)]]);
-  assert.deepEqual({...b.local.signinOwed},{});
+  assert.deepEqual(owed(b),['signIn']);assert.deepEqual({...b.alarms.get('signinOwed')},{periodInMinutes:0.5});
+  b.setResponse({...signinStatus,signedIn:false,signers:true});
+  b.restart();await settle();
+  assert.deepEqual(offs(b).map(m=>[m.video,m.signer]),[[undefined,'c'.repeat(32)],[undefined,'c'.repeat(32)]]);
+  assert.deepEqual(owed(b),[]);assert.equal(b.alarms.size,0);
 });
 
-for(const choices of ['on','already off']) test(`taking the access back with no tab asks an Off of each kind (choices ${choices})`,
+test('a private hand-over\'s end asks nothing while the private windows\' sign-in is off',async()=>{
+  const b=background();await signedInTab(b,{incognito:true});
+  const before=b.messages.length;b.tabRemoved(1);await settle();
+  assert.deepEqual(offs(b,before),[]);
+});
+
+test('nothing waits between the last consent check and the cookies\' send',async()=>{
+  const b=background();await settle();
+  b.local.signIn=true;b.setJar(signinJar);b.setResponse({...signinStatus,playId:'a'.repeat(32)});
+  // The access taken back at the first storage read after the cookies were read.
+  let read=false;b.onCookieRead(()=>{read=true;});
+  b.onLocalGet(()=>{if(read) b.apis.delete('cookies');});
+  await b.send({type:'connect',url:URL_A});
+  const sent=b.messages.findIndex(m=>m.action==='open');
+  assert.ok(b.messages[sent].cookies===null || b.grants[sent],'cookies sent after the access was taken back');
+});
+
+for(const on of [true,false]) test(`taking the access back with no tab ${on?'asks an Off of each kind, naming no video':'asks nothing with the sign-in already off'}`,
 async()=>{
   const b=background();await settle();
-  if(choices==='on') {b.local.signIn=true;b.local.signInIncognito=true;}
-  b.setResponse({...signinStatus,signedIn:false});
+  if(on) {b.local.signIn=true;b.local.signInIncognito=true;}
+  b.setResponse({...signinStatus,signedIn:false,signers:true});
   b.apis.delete('cookies');b.permissionRemoved({permissions:['cookies'],origins:[]});await settle();
-  assert.equal(b.local.signIn,false);assert.equal(b.local.signInIncognito,false);
-  const sent=offs(b);
-  assert.deepEqual(sent.map(m=>[m.video,m.signer]),
-    [[undefined,b.local.signinIds.signIn],[undefined,b.local.signinIds.signInIncognito]]);
-  assert.notEqual(b.local.signinIds.signIn,b.local.signinIds.signInIncognito);
-  assert.deepEqual({...b.local.signinOwed},{});
+  assert.deepEqual(offs(b).map(m=>[m.video,m.signer]),
+    on ? [[undefined,b.local.signinIds.signIn],[undefined,b.local.signinIds.signInIncognito]] : []);
+  if(on) {
+    assert.equal(b.local.signIn,false);assert.equal(b.local.signInIncognito,false);
+    assert.notEqual(b.local.signinIds.signIn,b.local.signinIds.signInIncognito);
+  }
+  assert.deepEqual(owed(b),[]);
 });
 
 for(const end of ['tab closed','left YouTube','switch off','a status that ends it','the player opened its own'])
 for(const kind of ['private','ordinary']) test(`${kind==='private'?'a private':'an ordinary'} window's sign-in ${kind==='private'?'ends':'stays'} at its hand-over's end: ${end}`,
 async()=>{
   const b=background(),tab=kind==='private' ? {incognito:true} : {incognito:false};
+  // Both choices on: the hand-over's own kind decides.
   b.local.signIn=true;b.local.signInIncognito=true;await signedInTab(b,tab);
   const before=b.messages.length;
-  b.setResponse({...signinStatus,signedIn:false,playId:'a'.repeat(32),mode:'attached'});
+  b.setResponse({...signinStatus,signedIn:false,signers:true,playId:'a'.repeat(32),mode:'attached'});
   if(end==='tab closed') b.tabRemoved(1);
   else if(end==='left YouTube') b.tabUpdated(1,{url:'https://example.com/'},{id:1,url:'https://example.com/'});
   else if(end==='switch off') await b.send({type:'disconnect'},1,URL_A,0,tab);
   else if(end==='a status that ends it') {
-    b.setResponse({ok:false,closed:true,error:'The desktop player is closed. Turn on the switch to start it again.'});
+    b.setResponse({ok:false,error:'The desktop player is closed. Turn on the switch to start it again.'});
     await b.send({type:'status'},1,URL_A,0,tab);
   }
   else {
-    b.setResponse(m=>m.action==='signin' ? {...signinStatus,signedIn:false} :
+    b.setResponse(m=>m.action==='signin' ? {...signinStatus,signedIn:false,signers:true} :
       {ok:false,released:true,error:'Playing in the desktop player.'});
     await b.send({type:'connect',url:URL_A,fromVideo:'aqz-KE-bpKQ',follow:'a'.repeat(32)},1,URL_A,0,tab);
   }
   await settle();
-  assert.equal(b.storage.ownerTab,undefined);
-  // Ended or not, only the private kind's Off: the ordinary window's sign-in lasts until Off or the player's close.
-  assert.deepEqual(offs(b,before).map(m=>[m.video,m.signer]),[['aqz-KE-bpKQ',b.local.signinIds.signInIncognito]]);
-  assert.deepEqual({...b.local.signinOwed},{});
+  assert.equal(b.storage.ownerTab,undefined);assert.equal(b.storage.ownerKey,undefined);
+  // A private hand-over's end asks its kind's Off, naming no video; an ordinary window's sign-in lasts until Off or the
+  // player's close.
+  assert.deepEqual(offs(b,before).map(m=>[m.video,m.signer]),
+    kind==='private' ? [[undefined,b.local.signinIds.signInIncognito]] : []);
+  assert.deepEqual(owed(b),[]);
 });
 
-test('no private Off at a hand-over\'s end while the private windows\' sign-in is off',async()=>{
-  const b=background();b.local.signIn=true;await signedInTab(b);
-  b.local.signInIncognito=false;const before=b.messages.length;
-  b.tabRemoved(1);await settle();
-  assert.deepEqual(offs(b,before),[]);
-});
-
-test('sending a kind\'s cookies again ends the Off owed for it: the new file is wanted',async()=>{
+test('an Off owed ends only when the player takes the open that replaces its file',async()=>{
   const b=background();await settle();
-  b.local.signIn=true;b.local.signInIncognito=true;b.local.signinOwed={signIn:null,signInIncognito:null};
-  await signedInTab(b);
-  assert.deepEqual({...b.local.signinOwed},{signInIncognito:null});
-  assert.equal(b.messages.find(m=>m.action==='open').cookies.length,1);
-  b.setResponse({...signinStatus,signedIn:false});const before=b.messages.length;
-  b.alarm('signinOwed');await settle();
-  assert.deepEqual(offs(b,before).map(m=>m.signer),[b.local.signinIds.signInIncognito]);
+  b.local.signIn=true;b.local.signinOwed=['signIn','signInIncognito'];b.setJar(signinJar);
+  for(const refused of [{ok:false,busy:true,error:'The desktop player is busy.'},{ok:false,error:'This video is unavailable.'}]) {
+    b.setResponse(refused);await b.send({type:'connect',url:URL_A});
+    assert.deepEqual(owed(b),['signIn','signInIncognito'],refused.error);
+  }
+  b.setResponse({...signinStatus,signedIn:true,signers:true,playId:'a'.repeat(32)});
+  await b.send({type:'connect',url:URL_A});
+  assert.equal(b.messages.filter(m=>m.action==='open').at(-1).cookies.length,1);
+  assert.deepEqual(owed(b),[]);assert.equal(b.alarms.size,0);
 });
 
-for(const missing of ['the choice off','the access withdrawn']) test(`a status that finds this browser's sign-in in use with ${missing} asks the Off`,
+test('an On ends the Off owed only once the player took it, in the write that saves the choice',async()=>{
+  const b=background();b.local.signIn=true;await signedInTab(b);
+  b.setResponse({ok:false,busy:true,error:'The desktop player is busy.'});
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:false});
+  assert.deepEqual(owed(b),['signIn']);
+  b.apis.add('cookies');    // given back by the Off, and allowed again
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  assert.equal(b.local.signIn,false);assert.deepEqual(owed(b),['signIn'],'an On the player did not answer');
+  b.setJar([]);b.setResponse({...signinStatus,signedIn:true,signers:true});
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  assert.deepEqual(owed(b),['signIn'],'an On with no account cookies sends nothing');
+  b.setJar(signinJar);const before=b.writes.length;
+  await b.send({type:'signin',video:'aqz-KE-bpKQ',value:true});
+  assert.deepEqual(b.writes.slice(before).filter(w=>'signinOwed' in w),[{signIn:true,signinOwed:[]}]);
+});
+
+for(const missing of ['the choice off','the access withdrawn']) test(`a status that finds this browser's sign-in in use with ${missing} asks the Off, of a player that says whose it is`,
 async()=>{
   const b=background();b.local.signIn=true;await signedInTab(b);
   if(missing==='the choice off') b.local.signIn=false;else b.apis.delete('cookies');
-  const before=b.messages.length;
+  // A player from before says whether any sign-in is in use: it is not asked (an Off there ends whichever it holds).
+  b.setResponse({...signinStatus,signedIn:true});let before=b.messages.length;
+  await b.send({type:'status'});
+  assert.deepEqual(offs(b,before),[]);
+  b.setResponse({...signinStatus,signedIn:true,signers:true});before=b.messages.length;
   await b.send({type:'status'});
   assert.equal(b.messages[before].signer,b.local.signinIds.signIn,'the status names this browser\'s sign-in');
-  assert.deepEqual(offs(b,before).map(m=>[m.video,m.signer]),[['aqz-KE-bpKQ',b.local.signinIds.signIn]]);
+  assert.deepEqual(offs(b,before).map(m=>[m.video,m.signer]),[[undefined,b.local.signinIds.signIn]]);
   b.local.signIn=true;b.apis.add('cookies');const consented=b.messages.length;
   await b.send({type:'status'});
   assert.deepEqual(offs(b,consented),[],'with consent, nothing is asked');
@@ -3645,22 +3715,24 @@ test('a release and an On name the tab\'s own hand-over; another browser\'s of t
   assert.deepEqual([b.messages.at(-1).action,b.messages.at(-1).playId],['release',mine]);
 });
 
-for(const action of ['open','On']) test(`the access taken back while the cookies are read: the ${action} sends none`,async()=>{
+for(const action of ['open','next video\'s open','On']) test(`the access taken back while the cookies are read: the ${action} sends none`,async()=>{
   const b=background();b.local.signIn=true;b.setJar(signinJar);b.setResponse({...signinStatus,playId:'a'.repeat(32)});
-  if(action==='On') await b.send({type:'connect',url:URL_A});
+  if(action!=='open') await b.send({type:'connect',url:URL_A});
   b.onCookieRead(()=>b.apis.delete('cookies'));
-  const reply=await b.send(action==='open' ? {type:'connect',url:URL_A} : {type:'signin',video:'aqz-KE-bpKQ',value:true});
+  const reply=await b.send(action==='open' ? {type:'connect',url:URL_A} : action==='On'
+    ? {type:'signin',video:'aqz-KE-bpKQ',value:true}
+    : {type:'connect',url:URL_B,fromVideo:'aqz-KE-bpKQ',follow:'a'.repeat(32)},1,action==='On' || action==='open' ? URL_A : URL_B);
   assert.equal(reply.signinIssue.value,'Permission needed');
-  if(action==='open') assert.equal(b.messages.at(-1).cookies,null);
-  else assert.equal(b.messages.some(m=>m.action==='signin'),false);
+  if(action==='On') assert.equal(b.messages.some(m=>m.action==='signin'),false);
+  else assert.equal(b.messages.at(-1).cookies,null);
 });
 
 for(const privateOn of [true,false]) test(`an install or update ${privateOn?'ends':'leaves'} the private windows' sign-in (${privateOn?'on':'off'})`,
 async()=>{
   const b=background();await settle();
-  b.local.signInIncognito=privateOn;b.setResponse({...signinStatus,signedIn:false});
+  b.local.signInIncognito=privateOn;b.setResponse({...signinStatus,signedIn:false,signers:true});
   b.installed('update');await settle();
-  assert.deepEqual(offs(b).map(m=>m.signer),privateOn ? [b.local.signinIds.signInIncognito] : []);
+  assert.deepEqual(offs(b).map(m=>[m.video,m.signer]),privateOn ? [[undefined,b.local.signinIds.signInIncognito]] : []);
 });
 
 test('a hand-off position past the 7 days the player takes is sent as their end',async()=>{
@@ -7632,7 +7704,8 @@ test('where In the page cannot run, an open answered late is read from the next 
   const b = background({firefox: true});
   let opened = false;
   b.setResponse(msg => msg.action === 'open' ? (opened = true, {ok: false, busy: true, error: 'busy', inPage: false})
-    : opened ? {ok: true, loaded: true, video: 'aqz-KE-bpKQ', playId: 'p'.repeat(32), inPage: false}
+    : opened ? {ok: true, loaded: true, video: 'aqz-KE-bpKQ', playId: b.messages.find(m => m.action === 'open').playId,
+      inPage: false}
     : {ok: true, loaded: false, inPage: false});
   const reply = await b.send({type: 'connect', url: URL_A, position: 3, speed: 1, paused: false});
   assert.equal(reply.ok, true);

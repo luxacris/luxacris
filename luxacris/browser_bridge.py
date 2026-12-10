@@ -48,9 +48,8 @@ FAILED = 'The desktop player could not do that (see its Playback log).'
 # What the extension shows when the host reached a pipe that is not this user's player.
 REFUSED = ("Another program holds the desktop player's connection, so nothing was sent to it. "
            "Restart the PC if this stays.")
-# The reply once the player is closed (the host's, with no pipe of its name) or closing (closing()): `closed`, so the
-# extension takes it as no sign-in in use.
-CLOSED = {"ok": False, "closed": True, "error": "The desktop player is closed. Turn on the switch to start it again."}
+# The reply once the player is closed (the host's, with nothing listening) or closing (closing()).
+CLOSED = {"ok": False, "error": "The desktop player is closed. Turn on the switch to start it again."}
 # The reply to a page whose hand-over the window's own open ended: its session ends (LuxAcris.sessionEnds) and its
 # video stays as it is in the page (released: nothing of the window's playback is its to take back).
 OPENED_HERE = {"ok": False, "released": True,
@@ -359,6 +358,11 @@ class BrowserBridge(QObject):
         """Whether the sign-in held is `signer`'s: an older extension's (None) and an unsigned one are anyone's."""
         return signer is None or self.signer in (None, signer)
 
+    def _end_signin(self):
+        """End the sign-in held: a video fetched with it that plays reloads without it; one still to open (a renderer
+        starting) opens without it, as the browser asked."""
+        self._sign(None, reload=not self.pending_open)
+
     def _play(self):
         if self.window.page_end() == 'finished':
             self.window.backend.command("seek", 0, "absolute+exact")
@@ -543,6 +547,8 @@ class BrowserBridge(QObject):
                 "compare": w.compare.isChecked(), "fullscreen": w.isFullScreen(),
                 "quality": w.quality.currentData(), "qualities": w.quality_choices(),
                 "videoHeight": w.playing_height(), "signedIn": w.signin_file is not None,
+                # This player keeps whose sign-in it holds: a request's `signer` reads its own (_handle).
+                "signers": True,
                 "signinError": self.signin_error,
                 "subtitle": w.subtitles.currentData(),
                 # The audio track playing (youtube_audio.KEY, '' for a video's one unnamed track): the page's
@@ -709,7 +715,8 @@ class BrowserBridge(QObject):
             self._end_watch()
             self._drop_transport()
             self.window.source_titles.clear()
-            self.play_id, self.page_video = uuid.uuid4().hex, message['video']
+            # The hand-over's id: the extension's for this open (a late answer is known as its own by it), else new.
+            self.play_id, self.page_video = message.get('playId') or uuid.uuid4().hex, message['video']
             self.tells_next = message.get('upNext', False)
             # From here the page's video opens (the window may show, or its surface attach, before it loads)
             self.opening = message
@@ -812,7 +819,7 @@ class BrowserBridge(QObject):
                 self._handed_over(message)
                 self._sign(message["value"], message.get("signer"), reload=not self.pending_open)
             elif self._signs(message.get("signer")):     # Off: its browser's sign-in, whatever plays and from any tab
-                self._sign(None, reload=not self.pending_open)
+                self._end_signin()
         elif action != "status":
             self._handed_over(message)
             if self.pending_open or not self.window.loaded:
@@ -881,8 +888,8 @@ class BrowserBridge(QObject):
                 self.window.backend.set("mute", message["value"])
         reply = self.state(message.get("metaRevision"), message.get("menuRevision"), page,
                            message.get("pageRevision"), older)
-        if "signer" in message:        # the asking browser's own sign-in
-            reply["signedIn"] = reply["signedIn"] and self._signs(message["signer"])
+        if "signer" in message and not self._signs(message["signer"]):     # another browser's sign-in: not its own
+            reply.update(signedIn=False, signinError=None)
         return reply
 
     def _sound(self, message):
@@ -941,6 +948,10 @@ class BrowserBridge(QObject):
             w.set_playback_pause(True, for_switch=True)
         self.track_buttons = []
         self._sync_transport()
+        # A private window's sign-in ends with the extension's connection that handed it over (the extension turned
+        # off or removed, the browser gone): every other end of its hand-over has asked its Off before.
+        if self.window.journal.private_video:
+            self._end_signin()
 
     def _continue_host_playback(self):
         if self.host_hold:
@@ -969,7 +980,7 @@ class BrowserBridge(QObject):
             self.window.close()
         else:
             if self.window.journal.private_video:   # a private window's sign-in ends with its browser
-                self._sign(None, reload=True)
+                self._end_signin()
             self._sync_transport()
 
     def closing(self):
@@ -1031,10 +1042,6 @@ class CannotPlay(ValueError):
     'cannotPlay', and the page keeps it as an error, with Show log."""
 
 
-class NotRunning(ConnectionError):
-    """No pipe of the player's name: no player runs (one starting, or busy, holds it)."""
-
-
 class NoResponse(ConnectionError):
     """The player accepted the request but did not answer in time. It may still
     act on it, so the caller must neither resend it blindly nor start another player."""
@@ -1088,8 +1095,6 @@ def _send_request(message, name, timeout):
     socket = QLocalSocket()
     socket.connectToServer(name)
     if not socket.waitForConnected(timeout):
-        if socket.error() == QLocalSocket.LocalSocketError.ServerNotFoundError:
-            raise NotRunning("The desktop player is not running.")
         raise ConnectionError("The desktop player is not running.")
     local_pipes.check_server(socket)
     if message.get('action') == 'log':

@@ -364,13 +364,33 @@ def test_taking_the_sign_in_access_back_asks_the_player_with_no_tab(stand_in, br
     ids = signers(worker)
     assert [(m.get('video'), m['signer']) for m in sent] == [(None, ids['signIn']), (None, ids['signInIncognito'])]
     assert worker.evaluate('chrome.storage.local.get(["signIn", "signinOwed"]).then(r => [r.signIn, r.signinOwed])') == [
-        False, {}]
+        False, []]
+
+
+def test_the_switchs_last_off_asks_the_player_once(stand_in, browser, site):
+    """The last kind's Off gives the access back, which fires the browser's own event: that asks nothing more."""
+    import time
+    worker = settled(browser)
+    switch = "document.querySelector('#signin').getAttribute('aria-checked')"
+    with browser.page(site.url('/index.html')) as page, popup_for(browser, page) as popup:
+        popup.wait("document.querySelector('#signin-state').textContent !== ''")
+        popup.click('#signin')
+        popup.wait(f'{switch} === "true"')
+    url = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+    worker.evaluate(f'chrome.storage.local.set({{signIn: true}}).then(() => chrome.storage.session.set({{ownerTab: 7, '
+                    f'ownerVideo: "aqz-KE-bpKQ", playId: "{"a" * 32}", ownerKey: "signIn"}})).then(() => true)')
+    sender = json.dumps({'tab': {'id': 7, 'url': url, 'incognito': False}, 'frameId': 0, 'url': url})
+    worker.evaluate(f'handle({{type: "signin", video: "aqz-KE-bpKQ", value: false}}, {sender}).then(() => true)')
+    assert worker.evaluate('chrome.permissions.contains({permissions: ["cookies"]})') is False
+    time.sleep(2)       # the browser's event for the access given back reaches the worker meanwhile
+    worker.evaluate('chain.then(() => true)')
+    assert [(m.get('video'), m['signer']) for m in offs(stand_in)] == [('aqz-KE-bpKQ', signers(worker)['signIn'])]
 
 
 def test_an_owed_off_is_asked_again_by_the_alarm_after_the_worker_stops(stand_in, browser):
     stand_in.reply({'ok': False, 'busy': True, 'error': 'The desktop player is busy.'})
     worker = settled(browser)
-    worker.evaluate('chrome.storage.local.set({signinOwed: {signIn: null}}).then(() => settle()).then(() => true)')
+    worker.evaluate('chrome.storage.local.set({signinOwed: ["signIn"]}).then(() => settle()).then(() => true)')
     assert len(offs(stand_in)) == 1
     assert worker.evaluate('chrome.alarms.get("signinOwed").then(a => a && a.periodInMinutes)') == 0.5
     stand_in.reply({'ok': True, 'signedIn': False})
@@ -382,7 +402,7 @@ def test_an_owed_off_is_asked_again_by_the_alarm_after_the_worker_stops(stand_in
     # Nothing else wakes the worker: the alarm does, within its period, and the Off it asks is confirmed.
     until(lambda: offs(stand_in), lambda found: len(found) >= 2, seconds=90)
     worker = browser.worker()
-    until(lambda: worker.evaluate('chrome.storage.local.get("signinOwed").then(r => r.signinOwed)'), lambda o: o == {})
+    until(lambda: worker.evaluate('chrome.storage.local.get("signinOwed").then(r => r.signinOwed)'), lambda o: o == [])
     assert worker.evaluate('chrome.alarms.get("signinOwed").then(a => a || null)') is None
 
 
@@ -392,14 +412,16 @@ def test_closing_a_private_window_ends_its_sign_in(stand_in, browser_name, brows
         worker = settled(browser)
         if not worker.evaluate('chrome.extension.isAllowedIncognitoAccess()'):
             pytest.skip('this browser does not load an unpacked extension for private windows over DevTools')
-        # A private window's hand-over, its sign-in on; the player since plays another hand-over of that video.
+        # A private window's hand-over, its sign-in on; the player since plays another hand-over of that video, so
+        # the tab's close releases nothing and asks the private Off alone.
         window, tab = worker.evaluate('chrome.windows.create({incognito: true, url: "about:blank"})'
                                       '.then(w => [w.id, w.tabs[0].id])')
         worker.evaluate(f'chrome.storage.local.set({{signInIncognito: true}}).then(() => chrome.storage.session.set('
-                        f'{{ownerTab: {tab}, ownerVideo: "aqz-KE-bpKQ", playId: "{"a" * 32}"}})).then(() => true)')
+                        f'{{ownerTab: {tab}, ownerVideo: "aqz-KE-bpKQ", playId: "{"a" * 32}", ownerKey: "signInIncognito"}}))'
+                        '.then(() => true)')
         stand_in.reply({'ok': True, 'signedIn': False, 'playId': 'b' * 32})
         worker.evaluate(f'chrome.windows.remove({window}).then(() => true)')
         sent = until(lambda: offs(stand_in), bool)
-        assert [(m['video'], m['signer']) for m in sent] == [('aqz-KE-bpKQ', signers(worker)['signInIncognito'])]
+        assert [(m.get('video'), m['signer']) for m in sent] == [(None, signers(worker)['signInIncognito'])]
         assert [m['action'] for m in stand_in.messages()] == ['status', 'signin'], 'its tab\'s close, then the Off'
         assert worker.evaluate('chrome.storage.session.get("ownerTab").then(r => r.ownerTab ?? null)') is None

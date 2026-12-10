@@ -182,7 +182,7 @@ def dispatch(raw, browser="chromium", owner=None):
 
 def relay(message, browser):
     """A checked request to the player, which an open starts where none runs."""
-    from .browser_bridge import CLOSED, REFUSED, NoResponse, NotRunning, request
+    from .browser_bridge import CLOSED, REFUSED, NoResponse, request
     from .local_pipes import PipeRefused
     try:
         answer = request(message)
@@ -193,10 +193,9 @@ def relay(message, browser):
         # A running but momentarily busy player: starting a second instance
         # would only leave an orphan window that cannot own the bridge.
         return BUSY
-    except ConnectionError as exc:
+    except ConnectionError:
         if message["action"] != "open" or "follow" in message:
-            # Closed only where no player has the name: one that holds it and does not answer (starting) is not.
-            return dict(CLOSED) if isinstance(exc, NotRunning) else {"ok": False, "error": CLOSED["error"]}
+            return dict(CLOSED)
     else:
         # An open the player took as it closed: it starts again, as for a player that is gone.
         if message["action"] != "open" or "follow" in message or answer != CLOSED:
@@ -212,7 +211,8 @@ def relay(message, browser):
                 # in the open's form: one that names the page its menu shows gets that form's reply
                 state = request({"action": "status", **({"page": message["page"]} if "page" in message else {})},
                                 timeout=200)
-                if state.get("video") == message["video"]:
+                # (an open that names its hand-over: that hand-over alone, never another browser's of the video)
+                if state.get("video") == message["video"] and message.get("playId") in (None, state.get("playId")):
                     return state
             return request(message, timeout=200)
         except PipeRefused:

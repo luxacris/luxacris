@@ -75,18 +75,19 @@ Both sign-ins are off by default.
   video a browser handed to it, in a file in your Windows temporary folder for yt-dlp. An address you open
   in the player's own window (and a playlist's videos opened there) uses it too.
   The player stops using the file and tries to delete it when you turn the sign-in off (the switch, or
-  **Browser sign-in** in the extension's toolbar menu), when the next video a browser hands to it brings
-  that browser's sign-in or none, and when it closes. A video that used the sign-in and is still playing
+  **Browser sign-in** in the extension's toolbar menu), when the next video handed to it brings the sign-in
+  of the browser that hands it over, or none, and when it closes. A video that used the sign-in and is still playing
   reloads without it. Closing the tab does not end the sign-in of an ordinary window, nor does closing the
-  browser while the player's own window plays on. If the player does not answer, the extension asks it again until it does, while the browser runs and when it
-  next starts; closing the player ends the sign-in too. Turning the sign-in off in one browser, browser
+  browser while the player's own window plays on. If the player is too busy to answer, the extension asks it
+  again until it does, while the browser runs and when it next starts; closing the player ends the sign-in too. Turning the sign-in off in one browser, browser
   profile or kind of window ends only the sign-in that one gave. Removing or turning off the extension does
-  not reach the player: turn the sign-in off first, or close the player. If yt-dlp still holds the file or
+  not end an ordinary window's sign-in: turn the sign-in off first, or close the player. If yt-dlp still holds the file or
   writes it back, the player tries again when the video loads and at close. At its next start the player
   tries to remove files left by a crash.
   In Edge InPrivate and Chrome incognito windows, turning sign-in on uses the same temporary-file
   mechanism. That sign-in also ends when its tab closes or leaves YouTube, when the switch takes the video
-  back, when you open something in the player's own window, and when the browser closes. Sign-in stays off
+  back, when you open something in the player's own window, when the extension is updated, turned off or
+  removed, and when the browser closes. Sign-in stays off
   in private Firefox windows so their cookies never go to the player. Cookies are never logged.
 
 ## The browser extension
@@ -120,7 +121,7 @@ your browser account, and removing the extension deletes it:
 - whether **Use my browser sign-in** is on (for ordinary windows and, in Edge and Chrome, for private windows), and,
   until the browser closes, the playback location and which tab plays in the player;
 - for **Use my browser sign-in**, a random identifier for each kind of window, which tells the player whose sign-in
-  it holds, and the sign-ins the player has not yet confirmed it stopped using;
+  it holds, and the kinds of window whose sign-in the player has not yet confirmed it stopped using;
 - the caption size it last read from YouTube's caption options, or YouTube's Reset with the time YouTube saved it,
   so that it sends the player a size only where you changed it on YouTube since: one for each of YouTube's sites
   (www.youtube.com, m.youtube.com) in the browser profile and, in Firefox, in each container; a private window's

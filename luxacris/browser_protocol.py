@@ -141,7 +141,7 @@ def validate(message):
             if isinstance(browser, bool) or not isinstance(browser, int) or not 0 < browser < 2 ** 32:
                 raise ValueError("Expected a browser process id.")
             opened["browser"] = browser
-        return {**opened, **identity(message, 'signer')}
+        return {**opened, **identity(message, 'signer'), **identity(message, 'playId')}
     if action not in ("pause", "seek", "speed", "picture", "preview", "quality", "signin", "subtitle", "audio", "volume",
                       "mute", "compare",
                       "fullscreen", "release", "mode", "overlay", "subtitleDelay", "subtitleStyle", "info", "display",
@@ -223,8 +223,8 @@ def validate(message):
 
 def identity(message, key):
     """An id the extension adds, 32 hex digits, as {key: id} ({} where it sends none: an older extension): 'playId',
-    the hand-over a release or a sign-in names; 'signer', whose browser sign-in an open, a sign-in or a status
-    means (BrowserBridge.signer)."""
+    the hand-over an open makes or a release or a sign-in names; 'signer', whose browser sign-in an open, a sign-in or
+    a status means (BrowserBridge.signer)."""
     if key not in message:
         return {}
     if not isinstance(message[key], str) or not re.fullmatch(r'[0-9a-f]{32}', message[key]):
