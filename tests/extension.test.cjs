@@ -1260,6 +1260,116 @@ test('a click on YouTube\'s slider in the page takes the level clicked, with the
   } finally {p.dom.window.close();}
 });
 
+// The page with YouTube's sound at `level` and `muted`, playing in the player (`reply`: its status). press: a key as the
+// browser gives it (cancelable); applied: YouTube has applied a key (the page reads it in the task after the key's at
+// the latest); sent: the volume, mute and speed requests, each with whether a key made it (byKey). arrows(takes): YouTube's
+// own Up and Down where it takes them, the level 5 up or down within 0-100 and the key kept from the page (its default
+// prevented) at an end too; where `takes()` is false it leaves the key to the page (a scroll), as outside its player.
+async function soundKeys(t,level=50,muted=false,reply={}) {
+  const p=page();t.after(()=>p.w.close());await settle();
+  youtubeSound(p,level,muted);
+  p.setResponse({ok:true,mode:'attached',loaded:true,video:'aqz-KE-bpKQ',paused:false,
+    volume:p.w.LuxAcris.playerVolume(level/100),muted,speed:1,...reply});
+  p.el('connect').click();await settle();
+  const site=p.w.document.getElementById('movie_player'), body=p.w.document.body;
+  const press=(name,target=body,options={})=>
+    target.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...options}));
+  const applied=()=>new Promise(resolve=>p.w.setTimeout(resolve,0));
+  const sent=()=>p.calls.filter(m=>['volume','mute','speed'].includes(m.type)).map(m=>[m.type,m.value,m.byKey===true]);
+  const arrows=(takes=()=>true)=>p.w.document.addEventListener('keydown',event=>{
+    const step={ArrowUp:5,ArrowDown:-5}[event.key];
+    if(!step || !takes()) return;
+    event.preventDefault();site.drag(Math.min(100,Math.max(0,site.getVolume()+step)));
+  });
+  return {p,site,body,press,applied,sent,arrows};
+}
+
+test('a change YouTube\'s own keys make reaches the player as a key\'s, one made with the mouse does not',async t=>{
+  // The player says a key's volume, mute or speed on the picture, as its own key's (BrowserBridge); the mouse on
+  // YouTube's controls shows the change there, as on the player's own controls.
+  const {p,site,body,sent}=await soundKeys(t);
+  const key=(target,name)=>target.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:name,bubbles:true}));
+  site.click(59);await settle();                       // the mouse on YouTube's slider, then its mute button
+  site.press();await settle();
+  key(body,'m');await settle();                         // M: YouTube's own unmute
+  key(body,'ArrowDown');site.drag(40);await settle();   // Down: YouTube steps its level down
+  site.press();await settle();                          // the mouse after a key: no key's
+  key(body,'>');await settle();                         // the page's own step of YouTube's speeds
+  p.w.document.querySelector('.ytp-settings-button').click();
+  const choose=text=>[...p.w.document.querySelectorAll('.luxacris-menu button')].find(b=>b.textContent.includes(text)).click();
+  choose('Playback speed');choose('1.5');await settle();    // a speed picked in the gear menu
+  assert.deepEqual(sent(),[['volume',84,false],['mute',true,false],['mute',false,true],['volume',74,true],
+    ['mute',true,false],['speed',1.25,true],['speed',1.5,false]]);
+});
+
+test('a YouTube key YouTube takes says what it ends at: at an end of the range, and where the player has it already',
+  async t=>{
+  // As the player's own Up at its top says the volume again; a key YouTube leaves to the page (a scroll) says nothing.
+  const {press,applied,sent,arrows}=await soundKeys(t,100,false,{speed:4});
+  let takes=true;arrows(()=>takes);
+  press('ArrowUp');await applied();press('>');await settle();
+  takes=false;press('ArrowDown');await applied();     // a key YouTube leaves to the page
+  assert.deepEqual(sent(),[['volume',100,true],['speed',4,true]]);
+  // In the detached window the player's volume and mute set in its window (79 %, muted) are where YouTube's 55 to 50
+  // and its M lead.
+  const low=await soundKeys(t,55,false,{mode:'detached',speed:.25});
+  low.arrows();
+  low.p.setResponse({ok:true,mode:'detached',loaded:true,video:'aqz-KE-bpKQ',paused:false,volume:79,muted:true,speed:.25});
+  await low.p.tick();await settle();
+  low.press('ArrowDown');await low.applied();low.press('<');await settle();
+  low.press('m');await low.applied();
+  low.site.drag(0);await settle();                     // YouTube's own change, then Down at 0
+  low.press('ArrowDown');await low.applied();
+  assert.deepEqual(low.sent(),[['volume',79,true],['speed',.25,true],['mute',true,true],['volume',0,false],
+    ['volume',0,true]]);
+});
+
+test('a YouTube key owns only the change YouTube makes with it',async t=>{
+  // Not a change after a press YouTube left to the page, another key, Tab, typing in a field or Enter on YouTube's mute
+  // button (a button's own key, as the player's buttons say nothing).
+  const {p,site,body,press,applied,sent,arrows}=await soundKeys(t,100);
+  const field=body.appendChild(p.w.document.createElement('input')), mute=p.w.document.querySelector('.ytp-mute-button button');
+  let takes=true;arrows(()=>takes);
+  press('ArrowUp');await applied();                    // YouTube takes Up at 100: said
+  takes=false;press('ArrowUp');await applied();        // a press it leaves to the page ends with its task
+  site.click(70);await settle();                       // then the mouse
+  press('t');site.drag(90);await applied();
+  press('Tab');await applied();site.drag(85);await settle();
+  press('ArrowDown',field);site.drag(80);await applied();
+  mute.focus();press('Enter',mute);site.mute();await applied();
+  assert.deepEqual(sent(),[['volume',100,true],['volume',89,false],['volume',97,false],['volume',95,false],
+    ['volume',93,false],['mute',true,false]]);
+});
+
+test('Up that unmutes steps the volume; M is a mute press and Up a key also on YouTube\'s focused slider',async t=>{
+  const {p,site,press,applied,sent}=await soundKeys(t,50,true);
+  press('ArrowUp');site.unMute();site.drag(55);await applied();   // YouTube unmutes and steps the level: both, Up's said
+  assert.deepEqual([sent(),youtubeNow(p)],[[['mute',false,false],['volume',82,true]],[55,false]]);
+  const low=await soundKeys(t,3,true);                 // 31 %, muted
+  low.p.slider.setAttribute('role','slider');low.p.slider.tabIndex=0;low.p.slider.focus();
+  low.press('m',low.p.slider);low.site.unMute();await low.applied();   // its unmute raises the level to 5: written back
+  assert.deepEqual(youtubeNow(low.p),[3,false]);
+  low.press('ArrowUp',low.p.slider);low.site.drag(8);await low.applied();
+  assert.deepEqual([low.sent(),youtubeNow(low.p)],[[['mute',false,true],['volume',43,true]],[8,false]]);
+});
+
+test('a queued sound value goes with its own key\'s flag, and a held key\'s repeats are each the key\'s',async t=>{
+  const {p,site,press,applied,sent}=await soundKeys(t);
+  let release;
+  p.setHook(m=>m.type==='volume' && !release ? new Promise(resolve=>{release=()=>resolve({ok:true,loaded:true,
+    video:'aqz-KE-bpKQ',mode:'attached',volume:m.value});}) : {ok:true,loaded:true,video:'aqz-KE-bpKQ',mode:'attached'});
+  press('ArrowDown');site.drag(45);await applied();
+  press('ArrowDown',undefined,{repeat:true});site.drag(40);await applied();
+  site.click(30);await settle();                       // the mouse, while the first is on its way
+  release();await settle();
+  press('ArrowDown');site.drag(25);await applied();
+  press('ArrowDown',undefined,{repeat:true});site.drag(20);await applied();
+  press('ArrowDown');p.w.setTimeout(()=>site.drag(15));  // YouTube applying a press in a later task, the next one first
+  press('ArrowDown',undefined,{repeat:true});await applied();await applied();
+  assert.deepEqual(sent(),[['volume',77,true],['volume',67,false],['volume',63,true],['volume',58,true],
+    ['volume',53,true]]);
+});
+
 test('while YouTube plays its own ad its controls are its own: no write back, the next take reads them afresh',
   async t=>{
   const p=await endSession(t,'detached');
@@ -3435,6 +3545,13 @@ test('a reported native playback error silences native audio before browser reco
   assert.equal(result.error,'Renderer error');
   assert.equal(b.messages.at(-1).action,'release');
   assert.equal(b.storage.ownerTab,undefined);
+});
+
+test('the background passes on that a key made a change, and nothing else in its place',async()=>{
+  const b=background();
+  await b.send({type:'connect',url:URL_A});
+  for(const byKey of [true,false,'yes',undefined]) await b.send({type:'volume',video:'aqz-KE-bpKQ',value:40,byKey});
+  assert.deepEqual(b.messages.filter(m=>m.action==='volume').map(m=>'byKey' in m ? m.byKey : null),[true,null,null,null]);
 });
 
 test('the background forwards the page a request names with the revision held; its check and its open name none',async()=>{

@@ -1560,12 +1560,17 @@ messages on the picture. These keys cannot be changed here.
 
 The browser player's keys above, except Always on top and the window sizes, which are the window's own,
 Ctrl+= and Ctrl+-, which zoom the page, and where YouTube's own keys stay in charge.
-PgUp / PgDown, the frame steps (, and .), [ / ], Backspace, Home, M, A, S, Shift+S, Z, X, B, W, = (or +), -,
-Shift+Up / Shift+Down and the screenshot keys show the same messages on the picture as in the player's window.
+PgUp / PgDown, the frame steps (, and .), [ / ], Backspace, Home, A, C, S, Shift+S, Z, X, B, W, = (or +), -,
+Shift+Up / Shift+Down and the screenshot keys show the same messages on the picture as in the player's window, and so
+do YouTube's own Up / Down, M and < / > for the volume, the mute and the speed they leave, also at the end of a range
+(`Volume 79 %`, `Sound on`, `Speed 1.25×`; the volume on the player's own scale, where YouTube's half volume is 79 %).
+A volume, mute or speed set with a click or a drag on YouTube's controls shows no message, as a click or a drag on the
+player's own slider and buttons shows none.
 While the switch is on, Ctrl+S and Ctrl+Shift+S take a screenshot in the page instead of the browser's own use
 of them; Edge keeps Ctrl+Shift+S for its own web capture, so there the shot without subtitles is in the gear's
 Screenshots. The keys typed with AltGr ([ and ] on German and other layouts) work as typed. The other keys show their
-change in the controls under the video, without a message on the picture:
+change in the controls under the video, without a message on the picture; play / pause, the seeks and the jumps show
+none in the player's window either:
 
 | Key | Action |
 |---|---|
@@ -1583,7 +1588,7 @@ change in the controls under the video, without a message on the picture:
 | Up / Down | Volume (YouTube's own keys; the desktop player follows the YouTube volume) |
 | M | Mute |
 | A | Next audio track |
-| C | Subtitles on / off (opens the Subtitles/CC menu when there is nothing to turn on) |
+| C | Subtitles on / off (`No subtitles` when the video has none) |
 | S | Next subtitle track |
 | Shift+S | Next second subtitles |
 | Z / X | Subtitle delay −100 ms / +100 ms |

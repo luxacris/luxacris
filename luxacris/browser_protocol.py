@@ -240,8 +240,15 @@ def validate(message):
     else:
         bounds = {"seek": (0, 604800), "speed": (0.25, 4), "volume": (0, 100), "subtitleDelay": (-60, 60)}
         value = number(value, *bounds[action])
+    # The volume, mute or speed a key left in the page, changed or not (YouTube's own Up, Down and M, the page's < and
+    # >): the player says it on the picture as its own key's (BrowserBridge); one set with the mouse it does not.
+    by_key = {}
+    if action in ("volume", "mute", "speed") and "byKey" in message:
+        if type(message["byKey"]) is not bool:
+            raise ValueError("Expected true or false.")
+        by_key = {"byKey": True} if message["byKey"] else {}
     # A control's reply is the status too: the revisions the extension holds keep it light.
-    return {"action": action, "video": video, "value": value, **revisions(message), **ids}
+    return {"action": action, "video": video, "value": value, **revisions(message), **ids, **by_key}
 
 
 LANGUAGE = re.compile(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}')
@@ -453,8 +460,8 @@ DISPLAY = {"sync": bool, "hdr_switch": bool, "mode": tuple(key for key in OUTPUT
            "sdr_peak": ("nits", PEAK_RANGE, (None,)), "sub_white": ("nits", SUB_WHITE_RANGE, (0,))}
 # Keys the in-page menu forwards to the player (status 'keys'; the window's own callback runs, with its
 # OSD text); captions, also its captions button, where the player has the Subtitle mode row. The page runs the
-# others itself (play/pause, seeks, info, full screen) or leaves them to YouTube (volume, theater, its < > speed
-# steps).
+# others itself (play/pause, seeks, info, full screen, YouTube's < > speed steps) or leaves them to YouTube (Up, Down,
+# M, theater); the volume, mute or speed Up, Down, M, < and > leave goes with byKey (validate).
 PAGE_KEY_ACTIONS = ("start_over", "previous_chapter", "next_chapter", "previous_frame", "next_frame", "speed_down",
                     "speed_up", "speed_reset", "mute", "next_audio", "captions", "next_subtitles", "second_subtitles",
                     "subtitles_earlier", "subtitles_later", "subtitles_larger", "subtitles_smaller", "subtitles_higher",
