@@ -223,7 +223,9 @@ With a plane stage chosen:
    size and Cb/Cr at half size (a 2×2 mean), in code units (8-bit limited range codes, scaled by
    2^(bits − 8) for deeper video), with the matrix and range the frame reports
    (`logic.colours`).
-2. **Plane stages**, in the player's order (`config.PIPELINE`): Denoise, Restore, Deband, Double.
+2. **Plane stages**, in the player's order (`config.PIPELINE`): Denoise, Restore, Deband, Double. Each reads
+   the planes the stage before it wrote; Restore luma only (the gate's step, below) writes the luma alone, and
+   the stage after it and Pack read the chroma it read (`lumaOnly`).
 3. **Pack**: the planes' change in RGB (final minus unpacked, chroma upsampled bilinearly) at each
    pixel of the chain's picture; after Double the change of the doubled luma against the same
    enlargement of the unpacked luma, on a grid of twice the size. The browser's own picture has one
@@ -276,7 +278,7 @@ Each plugin's browser script is generated from the player's own generator, found
 |---|---|---|---|
 | `processing/denoise.js` | `luxacris/web_denoise.py` | GPL-3.0-only | Denoise, both levels without Temporal, 8/10/12-bit; from 16×16 (else Off · picture too small) |
 | `processing/deband.js` | `luxacris/web_deband.py` | GPL-3.0-only | Deband, both presets, 8/10/12-bit |
-| `processing/restore.js` | `luxacris/web_restore.py` | Apache-2.0 | Restore, plain path, luma and chroma, translated pass by pass from the player's GLSL; its own size limit: its feature maps must fit one storage buffer binding of the device (else Off · this video is too large for Restore on this GPU) |
+| `processing/restore.js` | `luxacris/web_restore.py` | Apache-2.0 | Restore, plain path, luma and chroma, translated pass by pass from the player's GLSL, or its luma passes alone (Restore luma only, the gate's step); its own size limit: its feature maps must fit one storage buffer binding of the device (else Off · this video is too large for Restore on this GPU) |
 | `processing/double.js` | `luxacris/web_double.py` | Apache-2.0 | Double, the clean model's plain path, translated pass by pass from the player's GLSL |
 | `processing/upscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Upscale for enlargement |
 | `processing/downscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Downscale for reduction |
@@ -378,37 +380,96 @@ The browser’s compositor handles pinch zoom and any remaining fractional CSS p
 usual sampling. At layout 1:1 during a pinch the Rescale row reads “On · Browser scaling (pinch zoom)”. A turned, skewed or mirrored video or ancestor shows the original video with
 the transform reason. A collapsed box reports “Off · the picture has no visible size” until selection drops it. An unresolved picture position reports “Off · the picture position cannot be matched”.
 
-Before a stage runs, the content script times the chain on a synthetic frame at the video's
+Before a chain runs, the content script times it on a synthetic frame at the video's
 size (`LuxAcrisChain.time`: 4 warm-up frames, then the median of 24, by timestamp queries
-when the device has them, else submit-to-done wall time). The gate times each stage with the earlier stages that fit,
-in chain order: Denoise, first, is timed alone and kept first, as Fit to this GPU keeps it in the players. Rescale times the complete
-Double chain before trying Upscale from the source. The key records the adapter, browser version,
-source dimensions, stages and presets. Double, Sharpen and either scaler include the visible
-target dimensions. Scalers also include the whole fitted dimensions. Chains containing Downscale
+when the device has them, else submit-to-done wall time). A browser rounds that clock (Chrome
+and Edge without their developer features: to steps of 0.065536 ms, measured on the test GPU),
+so a frame shorter than a step can read 0: a run in which no frame reads longer reads as the
+smallest step between the run's own timestamps (at least the nanosecond they count in), never
+as no time. Only an error the GPU reports is a failure. The whole chain the site's settings ask
+for is timed first. **Fit to this GPU**, a choice of the site's like the stages (`gpuFit`, the
+players' two choices and words, Auto by default as in the players; the popup's last row),
+decides what runs:
+
+- **Auto** runs the whole chain where it fits the frame interval. Where it does not, it steps
+  down as Fit to this GPU does in the players (`luxacris/quality_tiers.py`,
+  [local-player-design.md](../local-player-design.md) 11.20), with the players' steps the page's
+  stages have, in the players' order (`STEPS` in `logic.js`, which `tests/test_browser_shaders.py`
+  checks against `quality_tiers.LADDER`): Restore luma only (its luma net alone; the chroma stays
+  as read), Restore off, Upscale from the source in place of Double's chain, Bilinear in place of
+  Downscale (the players' step puts Mitchell there), Sharpen off, Deband off (the players' step
+  puts mpv's built-in debanding there; the page has none). As shipped, the players do not give up
+  Denoise, the levels or Upscale (Denoise off is an optional step, off as shipped): frames drop
+  there instead. Auto on the page turns them off after every step, the later in the chain first:
+  the levels, then Upscale, then Denoise. The gate adds the steps one by one in that order (the
+  players' first combinations: Restore luma only, then Restore off, and so on) until the chain
+  fits; then each step before the last one added is left out again, from the last back, where the
+  chain still fits without it. So the steps taken are the first combination in the players' order
+  whose chain fits, where no step adds time. The whole chain is timed at the screen's size first
+  (and again at the size drawn where that reading does not fit); a step's chain only at the size
+  drawn, which decides; each step that changes the chain costs at most two timings, and a shortfall
+  Restore luma only covers costs one timing after the whole chain's. A step that changes nothing on
+  this chain is passed over. Not on the page: the players' steps for
+  Dither and Chroma (no such stages), for Denoise's Temporal (it does not run here), Double Max's
+  (the page runs Double Movie alone) and Double Stream's (another model, which would take Restore's
+  luma net's place; not in the extension), and the step up (Double Max).
+- **Keep my choices** runs the chain as chosen and gives nothing up for time, drawing it at each
+  presented frame however late the GPU makes it; where its reading is over the interval, the row
+  says frames drop, and Rescale's row adds `(frames drop)` while Double runs, as in the players.
+
+In both, a stage that cannot run here is off with its reason, and the gate decides again without it:
+it is never a step for time, nor a reason to give up another stage. The row says the players' Fit to this
+GPU value (`quality_tiers.value`): `Auto`, `Auto · measuring…`, `Auto · N steps down` (the steps
+taken for time), `Keep my choices`, `Keep my choices · frames drop`, and `Auto · held while
+Compare original is on` or `Keep my choices · held while Compare original is on`.
+
+The key records the adapter, browser version, source dimensions, stages and presets, and the
+dimensions the timing covers: the visible target (the canvas drawn), for plane stages and the
+levels alone too; scalers also the whole fitted dimensions. Chains containing Downscale
 are timed at the drawn dimensions and reuse a reading only for those dimensions. For the other
 chains the gate can time a larger target up to the screen dimensions. A passing reading covers sizes no larger on any axis,
 and a slow reading covers sizes no smaller on any axis, at the current frame interval. A larger
-target that fails or is too slow cannot disable a smaller picture. An uncovered layout gets
-its own reading, and a failure applies only to its measured size. An entry is `{ms, at}` or, for a chain that could not be made
-or timed, `{fail, at}` with its reason (`at`: when, in ms since 1970). A failure or a timing too
-slow for the video is timed again after a day, any timing after 30 days; older entries are
-dropped and at most 200 are kept. **Time again** in the popup clears them all and the open
-pages time again at once.
+target that fails or is too slow cannot disable a smaller picture: the chain is then timed at the
+size drawn. An uncovered layout gets its own reading. An entry is `{ms, at}` (`at`: when, in ms
+since 1970). What cannot be made here is kept apart from the timings, `{fail, at}`, for a day,
+with what failed. A stage that cannot be made (its own throw, or an out-of-memory or validation
+error the device reports while it is made, read in error scopes of its own) is kept under a key of
+its own (its stage and preset, `|failed@` and the size its chain was drawn at): it is off with its
+reason in every chain drawn at that size. A chain whose own buffers cannot be made (an error no
+stage's scopes read) is kept beside its timing (its key and `|failed`): in that chain only its last
+stage is off with the reason (a scaler after Double: Double's chain), and every other chain, that
+stage alone among them, is still tried. The chain that failed is destroyed. A chain the gate chose
+that cannot be made when it is to run is kept so too, and the gate decides again without it: one
+stage fewer each time, so the search ends. A timing too
+slow for the video is timed again after a day, any timing after 30 days; an older store's
+failure among the timings is timed again; entries past 30 days are dropped and at most 200 are
+kept. **Time again** in the popup clears them all and the open pages time again at once.
 
 One candidate is prepared at a time. A layout change during preparation requests the latest
 layout. Only a current decision can replace the chain. Source and settings changes recheck
 the video before drawing resumes.
 
-A stage runs only if its chain fits the video's frame interval: the median `mediaTime` step
-of the presented frames, divided by the playback rate. Until three steps are known (a paused
-video) nothing counts as too slow. A stage that does not fit is off with "Off · too slow on
-this GPU (x ms per frame)". There is no fixed budget: each machine's own measurement decides.
+The frame interval is the median `mediaTime` step of the presented frames, divided by the
+playback rate. Until three steps are known (a paused video) nothing counts as too slow. With
+Auto, a stage given up is off with "Off · too slow on this GPU (x ms per frame)", x the time of
+the chain that did not fit with it; Restore luma only reads "On · luma only for this GPU" (the
+players' words). Where a decision finds the chain drawn over the interval (with Auto), that chain
+stops drawing at once, before its replacement is timed or made: the page's own picture shows until
+the new chain is made. Otherwise the chain drawn goes on while the next one is timed or made. Under
+Compare original a new interval decides nothing, and when it ends the gate decides again; a resize,
+a settings change or Time again under it still time and rebuild. There is no fixed budget: each
+machine's own measurement decides.
 The interval is checked again after 4 and 13 frames and every 240 frames after, and measured
 again from scratch after a change of playback rate.
 
 ## Tests
 
-- `node --test tests/extension.test.cjs`: the decisions (settings, fit, colours, the gate),
+- `node --test tests/extension.test.cjs`: the decisions (settings, fit, colours, the gate and its steps in the
+  players' order and their timings, Keep my choices, the Fit to this GPU row, Restore luma only and its row, the
+  chroma after a stage that writes the luma alone, a timing of the rounded clock, a stage that cannot be made named
+  and kept apart, a chain whose own buffers cannot be made kept with that chain, a late chain stopped at once (also
+  where its replacement was timed before), a step's chain timed at the size drawn, Compare original holding the
+  decision),
   the content script over fake WebGPU (each guard case, the gate and its re-timing, error
   scopes and GPU errors, one build at a time, Double's enlargement rule, the measured sizes of Sharpen and Rescale, the controls, subtitles, transform and
   picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off;
@@ -426,7 +487,8 @@ again from scratch after a change of playback rate.
   pass the player writes for an SDR output, translated, one per strength; a change to its pass,
   parameters or thresholds makes it stale; glue or directives it was not written for keep it off
   with the reason. Denoise's names are neutral, its levels are the players', and its script is pinned with the
-  player's passes.
+  player's passes. The gate's steps are the players' in their order, Restore luma only's row is the players' words,
+  and Fit to this GPU's choices are the players'.
 - `tests/test_web_glsl.py` (routine): each construct of the translation, and a refusal for the
   others, for unknown and reserved names and for a shadowed table of literals.
 - `tests/test_no_silent_fallbacks.py` (routine): a Restore or Sharpen pass that cannot be translated
@@ -438,7 +500,14 @@ again from scratch after a change of playback rate.
   Deband and the levels (timed with a visible target) and alone (the plain picture within a few
   codes, its edges steeper by more than 5 %), Sharpen's pass of each strength on a 203×117 picture against the player's pass computed on
   the CPU (`_sharpen_model`), Restore on 3840×2160 planes tiled from its golden input and on a
-  3840×2160 video, Denoise's two levels on noisy planes (through the device the chain opens) and first
+  3840×2160 video, Restore luma only at 8, 10 and 12 bits (the luma Restore's own bit for bit, no chroma
+  written; in a chain before Deband, Double and the scalers, the picture a reference stage's that copies the chroma
+  it read), the gate stepping Restore down to its luma net and giving it up before Deband, Keep my choices drawing
+  the chain whole with frames drop said, the late chain not drawn while Restore luma only is timed or made (chains
+  held over the measured time, so the gate steps down as on a slower GPU), a step's chain timed at the size drawn
+  only, a Restore that the GPU cannot make named and off with its reason, a chain of Restore and Deband that cannot
+  be made giving up Deband in that chain only (Deband alone still runs), and, in Chrome and Edge without their developer features (the clock rounded),
+  the levels alone timed 40 times, never as no time, Denoise's two levels on noisy planes (through the device the chain opens) and first
   on a video before Restore, a plane stage that changes nothing leaving the picture as shown on an H.264 and a VP9
   clip, the levels on the page and the players' shader in our mpv against their
   definition and each other on the same frame, on an SDR output and a PQ one, and the guard cases (Clear Key media keys, a second origin without

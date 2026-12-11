@@ -289,6 +289,34 @@ def test_page_auto_presets_and_labels_match_the_players_stream_choices():
     assert table['sharpen'] == [strength, picture_status.sharpening(True, True, strength, auto=True).value]
 
 
+def test_the_pages_steps_down_are_the_players_in_their_order():
+    """The page's Fit to this GPU (logic.js STEPS) takes the players' steps as shipped (quality_tiers.LADDER, on as
+    shipped) that its stages have, in the players' order, and says Restore luma only in the players' words."""
+    from luxacris import player_shaders, quality_tiers
+
+    logic = (ROOT / 'edge-extension' / 'processing' / 'logic.js').read_text(encoding='utf-8')
+    steps = json.loads(re.search(r'const STEPS = (\[.*?\]);', logic, re.S).group(1))
+    page = {'denoise', 'restore', 'deband', 'double', 'downscale', 'sharpen'}
+    # Steps of those stages the page has no form for: Denoise's Temporal does not run there; Double Max and Double
+    # Stream are not there (it runs Double Movie alone).
+    absent = {'denoise_temporal', 'max', 'stream'}
+    assert steps == [s for s in quality_tiers.LADDER if s in quality_tiers.ON_AS_SHIPPED and s not in absent
+                     and set(quality_tiers.STEP_STAGES[s]) <= page]
+    assert f"'On · {player_shaders.RESTORE_LUMA_ONLY}'" in logic
+
+
+def test_the_pages_fit_to_this_gpu_choices_are_the_players():
+    """The page's Fit to this GPU choices (logic.js GPU_FIT) are the players' (config.GPU_FIT), Auto first and the
+    default as in the players."""
+    from luxacris import config
+
+    logic = (ROOT / 'edge-extension' / 'processing' / 'logic.js').read_text(encoding='utf-8')
+    choices = json.loads(re.search(r'const GPU_FIT = (\{.*?\});', logic, re.S).group(1))
+    assert choices == {value: name for name, value in config.GPU_FIT.items()}
+    assert list(choices.values())[0] == config.DEFAULT_GPU_FIT
+    assert "gpuFit: 'auto'}" in logic
+
+
 def test_restore_runs_each_preset_at_the_players_sdr_strength():
     gen = plugin_shaders.module('restore')
     assert _presets('restore') == {p: v['sdr'] for p, v in gen.shader.PRESETS.items()}

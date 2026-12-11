@@ -28,9 +28,12 @@ globalThis.LuxAcrisLogic = (() => {
   // leaves these stages off on a video that holds this frame, the smallest usual stream the players leave off
   // (test_browser_shaders checks it), and runs them on a smaller one.
   const AUTO_OFF = {"restore": [2560, 1440]};
+  // Fit to this GPU (the players' choice, config.GPU_FIT; test_browser_shaders checks it): Auto steps down where the
+  // chain does not fit the frame interval; Keep my choices runs it as chosen, and frames may drop.
+  const GPU_FIT = {"auto": "Auto", "keep": "Keep my choices"};
   // Missing fields in a saved site keep their original meaning, including every stage off.
   const DEFAULTS = {on: false, denoise: 'off', deband: 'off', restore: 'off', double: 'off', sharpen: 'off',
-    brightness: 0, contrast: 100, saturation: 100, expand: false};
+    brightness: 0, contrast: 100, saturation: 100, expand: false, gpuFit: 'auto'};
   const LIMITS = {brightness: [-20, 20], contrast: [50, 150], saturation: [0, 200]};
   const OFF = {
     protected: 'Off · protected video',
@@ -54,7 +57,6 @@ globalThis.LuxAcrisLogic = (() => {
     'not-loaded': 'Off · could not be loaded; reload the page to try again',
     'gpu-memory': 'Off · not enough GPU memory',
     'gpu-error': 'Off · the GPU could not run it',
-    untimed: 'Off · could not be timed on this GPU',
     controls: "Off · the browser's own video controls would be covered",
     captions: "Off · the browser's subtitles would be covered",
     depth: 'Off · the site moves the video in depth',
@@ -73,6 +75,7 @@ globalThis.LuxAcrisLogic = (() => {
     for (const [key, [lo, hi]] of Object.entries(LIMITS))
       if (Number.isFinite(own[key])) out[key] = Math.min(hi, Math.max(lo, Math.round(own[key])));
     out.expand = own.expand === true;
+    if (Object.hasOwn(GPU_FIT, own.gpuFit)) out.gpuFit = own.gpuFit;
     return out;
   }
   // The preset a stage runs at on a video of this size: the site's choice, or Auto's answer; null where
@@ -219,46 +222,136 @@ globalThis.LuxAcrisLogic = (() => {
     d.sort((a, b) => a - b);
     return d[Math.floor(d.length / 2)] * 1000 / (rate > 0 ? rate : 1);
   }
-  // The per-machine gate. `wanted`: stages in chain order; `timing(list)`: the measured ms per
-  // frame of the chain with those stages (undefined while not measured, null when it failed, a
-  // reason key when the last stage cannot run here); `ms`: the frame interval
-  // (null: unknown, as while paused before playback: nothing is too slow yet). A stage runs only
-  // when the chain with it and the earlier stages that run fits the interval.
-  function gate(wanted, timing, ms, rescale) {
-    const running = [], verdicts = {};
+  // Fit to this GPU on the page. STEPS: the players' steps the page's stages have, in the order the players take
+  // them (luxacris/quality_tiers.py LADDER, as shipped; test_browser_shaders checks it): Restore luma only, Restore
+  // off, Upscale in place of Double, Bilinear in place of Downscale (the players' Mitchell), Sharpen off, Deband
+  // off (the players' mpv built-in; the page has none). LAST: the stages the players never give up (frames drop
+  // there); the page, which never runs a chain late, turns them off only after every step, the later in the chain first.
+  const STEPS = ["restore_chroma", "restore", "double", "downscale", "sharpen", "deband"];
+  const LAST = ['levels', 'upscale', 'denoise'];
+  const LADDER = [...STEPS, ...LAST];
+  // A lighter form's name in a chain: its stage and the form (Restore luma only: its luma net alone).
+  const FORMS = {'restore-luma': ['restore', 'luma']};
+  function form(name) {
+    return FORMS[name] || [name, null];
+  }
+  // The chain of `wanted` with the steps in `taken`. `rescale`: Rescale's chains, which stand for its stages
+  // (content.js: Double's with the scaler after it first, then the scaler from the source; none where the
+  // picture is not scaled). Upscale in place of Double gives the scaler from the source, which its own step
+  // leaves out.
+  function stepped(wanted, rescale, taken) {
+    const list = [];
     for (const stage of wanted) {
       if (rescale && (stage === 'upscale' || stage === 'downscale')) continue;
-      const choices = stage === 'double' && rescale ? rescale : [[stage]];
-      for (const steps of choices) {
-        const list = [...running, ...steps], t = timing(list);
-        const first = steps[0];
-        if (t === undefined) {
-          verdicts[first] = {state: 'measuring'};
-          return {running, verdicts, pending: list};
+      if (rescale && stage === 'double') {
+        const chain = (taken.has('double') ? rescale.at(-1) : rescale[0]) || [];
+        list.push(...(chain.includes('double') ? chain : chain.filter(s => !taken.has(s))));
+      } else if (stage === 'restore' && taken.has('restore_chroma') && !taken.has('restore')) list.push('restore-luma');
+      else if (!taken.has(stage)) list.push(stage);
+    }
+    return list;
+  }
+  // Whether a chain's reading lets it run: a time (not a reason it cannot run) that fits the frame
+  // interval `ms`; any time with Keep my choices, and while the interval is not known.
+  function allowed(t, ms, keep = false) {
+    return typeof t === 'number' && (keep || ms === null || t <= ms);
+  }
+  // The per-machine gate. `wanted`: stages in chain order; `timing(list)`: the measured ms per
+  // frame of the chain with those stages, undefined while not measured, or {reason, stage}: that
+  // stage cannot run in this chain; `ms`: the frame interval (null: unknown, as while paused before
+  // playback: nothing is too slow yet); `keep`: Keep my choices, where nothing is given up for time.
+  // A stage that cannot run is off with its reason (its own step taken), and the gate decides again
+  // without it: never a step for time. Then the whole chain runs where it is allowed. Else the
+  // ladder's steps are added one by one, in its order (the players' first combinations), until the
+  // chain is allowed; then each step before the last one added is left out again, from the last back,
+  // where the chain stays allowed without it. Where no step adds time, the steps taken are the first in
+  // the players' order that make the chain fit. A step that changes nothing here is passed over.
+  // `pending`: the chain to time next, `stepping` where it is a step's (the whole chain known over the
+  // interval); `steps`: those taken for time; `late`: the chain that runs is over the interval (only
+  // with Keep my choices).
+  function gate(wanted, timing, ms, rescale, keep = false) {
+    const off = {};
+    let taken, why, t;
+    const chain = () => stepped(wanted, rescale, taken);
+    const time = list => list.length ? timing(list) : 0;
+    const measuring = (list, stepping) => ({running: [], pending: list, stepping, steps: 0, late: false,
+      verdicts: Object.fromEntries(wanted.map(stage => [stage, {state: 'measuring'}]))});
+    // A reading of `list`: undefined (to be timed), a time, or a stage that cannot run: its step is
+    // taken, off with the reason (a scaler after Double: Double's, whose chain is given up whole).
+    const cannot = (t, list) => {
+      if (!t || typeof t !== 'object') return false;
+      const after = ['upscale', 'downscale'].includes(t.stage) && list.indexOf('double') >= 0 &&
+        list.indexOf('double') < list.indexOf(t.stage);
+      off[after ? 'double' : form(t.stage)[0]] = {reason: t.reason};
+      return true;
+    };
+    decide: for (;;) {
+      taken = new Set(Object.keys(off));
+      why = {...off};
+      t = time(chain());
+      if (t === undefined) return measuring(chain(), false);
+      if (cannot(t, chain())) continue;
+      if (!allowed(t, ms, keep)) {
+        let last = -1;
+        for (let k = 0; k < LADDER.length && last < 0; k++) {
+          const before = chain().join();
+          taken.add(LADDER[k]);
+          const list = chain();
+          if (list.join() === before) continue;
+          why[LADDER[k]] = {reason: 'slow', ms: t};
+          t = time(list);
+          if (t === undefined) return measuring(list, true);
+          if (cannot(t, list)) continue decide;
+          if (allowed(t, ms, keep)) last = k;
         }
-        if (t === null || typeof t === 'string') verdicts[first] = {state: 'off', reason: t || 'unsupported'};
-        else if (ms !== null && t > ms) verdicts[first] = {state: 'off', reason: 'slow', ms: t};
-        else {
-          running.push(...steps);
-          for (const name of steps) verdicts[name] = {state: 'on', ms: t};
-          break;
+        for (let k = last - 1; k >= 0; k--) {
+          const step = LADDER[k];
+          if (off[step]) continue;
+          taken.delete(step);
+          const list = chain();
+          taken.add(step);
+          if (list.join() !== chain().join()) {
+            const tried = time(list);
+            if (tried === undefined) return measuring(list, true);
+            if (cannot(tried, list)) continue decide;
+            if (!allowed(tried, ms, keep)) { why[step] = {reason: 'slow', ms: tried}; continue; }
+            t = tried;
+          }
+          taken.delete(step);
+          delete why[step];
         }
       }
+      break;
     }
-    return {running, verdicts};
+    const running = chain(), verdicts = {};
+    const verdict = name => running.includes(name) ? {state: 'on'} : {state: 'off', ...why[name]};
+    for (const stage of wanted) {
+      if (rescale && (stage === 'upscale' || stage === 'downscale')) continue;
+      if (rescale && stage === 'double') {
+        if (rescale[0]?.includes('double')) verdicts.double = verdict('double');
+        const chain = running.includes('double') ? rescale[0] : rescale.at(-1);
+        for (const name of chain || []) if (name !== 'double') verdicts[name] = verdict(name);
+      } else if (stage === 'restore' && running.includes('restore-luma')) verdicts.restore = {state: 'on', form: 'luma'};
+      else verdicts[stage] = verdict(stage);
+    }
+    return {running, verdicts, steps: Object.values(why).filter(w => w.reason === 'slow').length,
+      late: typeof t === 'number' && !allowed(t, ms)};
   }
-  // A stored gate timing, as `gate`'s timing function returns it: the ms of a chain that ran,
-  // a failure's reason, or undefined when it must be timed again. A failure, and a timing too
-  // slow for the current interval `frameMs`, are timed again after a day (the GPU may have been
-  // busy or clocked down); any timing after 30 days. Older stores held bare numbers: timed again.
+  // A stored gate timing, as `gate`'s timing function returns it: the ms of a chain that ran, or
+  // undefined when it must be timed again. A timing too slow for the current interval `frameMs` is
+  // timed again after a day (the GPU may have been busy or clocked down); any timing after 30 days.
+  // Older stores held bare numbers, and failures with the timings: timed again.
   const DAY = 864e5;
   function gateEntry(entry, now, frameMs) {
     if (!entry || typeof entry !== 'object') return undefined;
     const age = now - (Number(entry.at) || 0);
-    if (typeof entry.fail === 'string') return age < DAY ? entry.fail : undefined;
     if (!(entry.ms > 0) || age > 30 * DAY) return undefined;
     if (frameMs !== null && entry.ms > frameMs && age > DAY) return undefined;
     return entry.ms;
+  }
+  // A stored failure of a stage to be made here (its own key, apart from the timings): the reason, for a day.
+  function failure(entry, now) {
+    return typeof entry?.fail === 'string' && now - (Number(entry.at) || 0) < DAY ? entry.fail : null;
   }
   // The stored timings without those past 30 days, at most `max` (the newest).
   function pruneGates(gates, now, max = 200) {
@@ -295,9 +388,19 @@ globalThis.LuxAcrisLogic = (() => {
   function slowText(ms) {
     return `Off · too slow on this GPU (${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms per frame)`;
   }
+  // The Fit to this GPU row, in the players' words (quality_tiers.value): `steps` taken for time, `late` (Keep my
+  // choices over the interval), `measuring` (a chain being timed).
+  function fitText(gpuFit, steps, late, measuring, compare = false) {
+    if (compare) return `${GPU_FIT[gpuFit]} · held while Compare original is on`;
+    if (gpuFit === 'keep') return 'Keep my choices' + (late ? ' · frames drop' : '');
+    if (steps) return `Auto · ${steps} step${steps > 1 ? 's' : ''} down`;
+    return measuring ? 'Auto · measuring…' : 'Auto';
+  }
+  // A lighter form's row (the players' words, player_shaders.RESTORE_LUMA_ONLY).
+  const FORM_TEXT = {luma: 'On · luma only for this GPU'};
   function verdictText(v, compare = false) {
     if (!v) return 'Off';
-    if (v.state === 'on') return compare ? 'Held while Compare original is on' : 'On';
+    if (v.state === 'on') return compare ? 'Held while Compare original is on' : FORM_TEXT[v.form] || 'On';
     if (v.state === 'measuring') return 'Timing this GPU…';
     if (v.reason === 'slow') return slowText(v.ms);
     return OFF[v.reason] || 'Off';
@@ -309,8 +412,9 @@ globalThis.LuxAcrisLogic = (() => {
       .map(v => String(v ?? '')).join('|');
   }
 
-  return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, DEFAULTS, LIMITS, OFF, settings, preset, resolved, autoPicks, autoLabel,
-    levelsChosen, wanted,
-    colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, gate, gateEntry, pruneGates, gpuFailure,
-    transformReason, slowText, verdictText, gateKey};
+  return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, GPU_FIT, DEFAULTS, LIMITS, OFF, settings, preset, resolved, autoPicks,
+    autoLabel, levelsChosen, wanted,
+    colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, LADDER, form, allowed, gate,
+    gateEntry, failure, pruneGates, gpuFailure,
+    transformReason, slowText, fitText, verdictText, gateKey};
 })();

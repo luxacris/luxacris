@@ -6648,7 +6648,7 @@ test('processing colours, depth and the guard reasons', () => {
   assert.equal(L.coloursUnknown({primaries: null, transfer: null, matrix: null, fullRange: false}), false);
 });
 
-test('the per-machine gate runs a stage only when the chain fits the frame interval', () => {
+test('the per-machine gate runs the whole chain where it fits the frame interval, else steps Restore down first', () => {
   const L = processingLogic();
   const step = 1 / 30;
   assert.equal(L.interval([0, step, 2 * step]), null);
@@ -6656,28 +6656,180 @@ test('the per-machine gate runs a stage only when the chain fits the frame inter
   assert.ok(Math.abs(L.interval([0, step, 2 * step, 3 * step], 2) - 1000 / 60) < 1e-6);
   // A seek (a long jump) does not count as a frame interval.
   assert.ok(Math.abs(L.interval([0, step, 2 * step, 30, 30 + step, 30 + 2 * step]) - 1000 / 30) < 1e-6);
-  const times = {restore: 9, 'restore+deband': 20, 'restore+deband+levels': 21, deband: 11, 'deband+levels': 12,
-    'restore+levels': 10, levels: 1};
-  const timing = list => times[list.join('+')];
-  let g = L.gate(['restore', 'deband', 'levels'], timing, 1000 / 60);
-  assert.deepEqual([...g.running], ['restore', 'levels']);
-  assert.equal(g.verdicts.deband.reason, 'slow');
-  assert.equal(g.verdicts.deband.ms, 20);
-  assert.equal(L.verdictText(g.verdicts.deband), 'Off · too slow on this GPU (20 ms per frame)');
-  assert.equal(L.verdictText(g.verdicts.restore), 'On');
-  g = L.gate(['restore', 'deband', 'levels'], timing, 1000 / 24);
+  const times = {'restore+deband+levels': 21, 'restore-luma+deband+levels': 15, 'deband+levels': 12, levels: 1,
+    'restore-luma+levels': 6, 'restore+levels': 10};
+  const timed = [];
+  const timing = list => { timed.push(list.join('+')); return times[list.join('+')]; };
+  const wanted = ['restore', 'deband', 'levels'];
+  // At 24 fps the whole chain fits: it alone is timed.
+  let g = L.gate(wanted, timing, 1000 / 24);
   assert.deepEqual([...g.running], ['restore', 'deband', 'levels']);
+  assert.deepEqual(timed, ['restore+deband+levels']);
+  assert.equal(L.verdictText(g.verdicts.restore), 'On');
+  // At 60 fps it does not: Restore runs its luma net alone, and Deband and the levels keep running.
+  g = L.gate(wanted, timing, 1000 / 60);
+  assert.deepEqual([...g.running], ['restore-luma', 'deband', 'levels']);
+  assert.equal(L.verdictText(g.verdicts.restore), 'On · luma only for this GPU');
+  assert.equal(L.verdictText(g.verdicts.restore, true), 'Held while Compare original is on');
+  assert.equal(L.verdictText(g.verdicts.deband), 'On');
+  // At 100 fps Deband does not fit even with Restore off: it is off with its chain's time, and Restore runs whole.
+  g = L.gate(wanted, timing, 10);
+  assert.deepEqual([...g.running], ['restore', 'levels']);
+  assert.deepEqual({...g.verdicts.deband}, {state: 'off', reason: 'slow', ms: 12});
+  assert.equal(L.verdictText(g.verdicts.deband), 'Off · too slow on this GPU (12 ms per frame)');
   // Paused before playback: the interval is unknown and nothing is too slow yet.
-  assert.deepEqual([...L.gate(['restore', 'deband'], timing, null).running], ['restore', 'deband']);
+  assert.deepEqual([...L.gate(wanted, timing, null).running], ['restore', 'deband', 'levels']);
+  // A chain not timed yet is the one to time; meanwhile every stage is being timed.
+  const measuring = L.gate(['restore', 'deband'], () => undefined, 1000 / 60);
+  assert.deepEqual([...measuring.pending], ['restore', 'deband']);
+  assert.deepEqual(Object.values(measuring.verdicts).map(v => v.state), ['measuring', 'measuring']);
+  // The whole chain timed and too slow: the players' first combination, Restore luma only, is timed next.
+  const next = L.gate(['restore', 'deband'], list => list.join('+') === 'restore+deband' ? 99 : undefined, 33);
+  assert.deepEqual([...next.pending], ['restore-luma', 'deband']);
   assert.equal(L.gate(['double'], () => undefined, null).verdicts.double.state, 'measuring');
-  assert.equal(L.verdictText(L.gate(['double'], () => 'not-loaded', null).verdicts.double),
+  assert.equal(L.verdictText(L.gate(['double'], () => ({reason: 'not-loaded', stage: 'double'}), null).verdicts.double),
     'Off · could not be loaded; reload the page to try again');
-  assert.equal(L.gate(['deband'], () => null, null).verdicts.deband.reason, 'unsupported');
   assert.equal(L.slowText(4.25), 'Off · too slow on this GPU (4.3 ms per frame)');
   assert.notEqual(L.gateKey({vendor: 'amd'}, 'Chrome 154', 1920, 1080, ['deband:quality']),
     L.gateKey({vendor: 'amd'}, 'Chrome 155', 1920, 1080, ['deband:quality']));
   assert.notEqual(L.gateKey({vendor: 'amd'}, 'Chrome 154', 1920, 1080, ['deband:quality']),
     L.gateKey({vendor: 'nvidia'}, 'Chrome 154', 1920, 1080, ['deband:quality']));
+});
+
+test("the gate gives stages up in the order of the players' Fit to this GPU, Noise reduction last", () => {
+  const L = processingLogic();
+  const cost = {denoise: 10, restore: 6, 'restore-luma': 4, deband: 3, double: 9, upscale: 1, downscale: 5, levels: 0.5,
+    sharpen: 2};
+  const timed = [];
+  const timing = list => { timed.push(list.join('+')); return list.reduce((t, n) => t + cost[n], 0); };
+  const wanted = ['denoise', 'restore', 'deband', 'double', 'upscale', 'downscale', 'levels', 'sharpen'];
+  const enlarged = [['double', 'upscale'], ['upscale']];
+  for (const [ms, running] of [
+    [31.5, ['denoise', 'restore', 'deband', 'double', 'upscale', 'levels', 'sharpen']],
+    // Restore luma only first.
+    [30, ['denoise', 'restore-luma', 'deband', 'double', 'upscale', 'levels', 'sharpen']],
+    // Upscale in place of Double next, where it is enough: Restore runs whole again beside it.
+    [25, ['denoise', 'restore', 'deband', 'upscale', 'levels', 'sharpen']],
+    // Restore off with it.
+    [20, ['denoise', 'deband', 'upscale', 'levels', 'sharpen']],
+    // Sharpen off, then Deband off.
+    [15, ['denoise', 'deband', 'upscale', 'levels']],
+    [12, ['denoise', 'upscale', 'levels']],
+    // What the players never give up goes last: the levels, then Upscale, then Noise reduction.
+    [11, ['denoise', 'upscale']],
+    [10.2, ['denoise']],
+    // Noise reduction alone does not fit: off, and the others run as they fit without it.
+    [9, ['deband', 'upscale', 'levels', 'sharpen']],
+  ]) assert.deepEqual([...L.gate(wanted, timing, ms, enlarged).running], running, String(ms));
+  // A small shortfall: the whole chain, then the players' first combination, which fits.
+  timed.length = 0;
+  let g = L.gate(wanted, timing, 30, enlarged);
+  assert.deepEqual(timed, ['denoise+restore+deband+double+upscale+levels+sharpen',
+    'denoise+restore-luma+deband+double+upscale+levels+sharpen']);
+  assert.equal(g.steps, 1);
+  // A larger one: the ladder's steps added one by one until the chain fits (Upscale in place of Double), then each
+  // step before it left out again, from the last back, where the chain still fits (Restore whole again); a step
+  // that changes nothing here (Downscale's, with Upscale from the source) is passed over.
+  timed.length = 0;
+  g = L.gate(wanted, timing, 25, enlarged);
+  assert.deepEqual(timed, ['denoise+restore+deband+double+upscale+levels+sharpen',
+    'denoise+restore-luma+deband+double+upscale+levels+sharpen', 'denoise+deband+double+upscale+levels+sharpen',
+    'denoise+deband+upscale+levels+sharpen', 'denoise+restore-luma+deband+upscale+levels+sharpen',
+    'denoise+restore+deband+upscale+levels+sharpen']);
+  assert.equal(g.steps, 1);
+  // Where a lighter chain reads slower than a heavier one (timings held), the players' first combination that
+  // fits is taken: Restore luma only, not Sharpen off.
+  const held = {'restore+deband+sharpen': 19, 'deband+sharpen': 18, 'restore-luma+deband+sharpen': 16};
+  assert.deepEqual([...L.gate(['restore', 'deband', 'sharpen'], list => held[list.join('+')], 1000 / 60).running],
+    ['restore-luma', 'deband', 'sharpen']);
+  assert.deepEqual({...g.verdicts.double}, {state: 'off', reason: 'slow', ms: 25.5});
+  assert.deepEqual({...g.verdicts.upscale}, {state: 'on'});
+  assert.equal(g.verdicts.downscale, undefined);
+  g = L.gate(wanted, timing, 9, enlarged);
+  assert.deepEqual({...g.verdicts.denoise}, {state: 'off', reason: 'slow', ms: 10});
+  assert.equal(g.steps, 3, 'Upscale in place of Double, Restore off and Noise reduction off');
+  assert.equal(g.late, false);
+  // Shrinking: Downscale goes (Bilinear shrinks in its place) before Sharpen and Deband.
+  g = L.gate(['deband', 'double', 'upscale', 'downscale', 'sharpen'], timing, 8, [['downscale']]);
+  assert.deepEqual([...g.running], ['deband', 'sharpen']);
+  assert.deepEqual({...g.verdicts.downscale}, {state: 'off', reason: 'slow', ms: 10});
+  // A stage that cannot run here is off with its reason, the others as they fit.
+  g = L.gate(['restore', 'deband'], list => list.some(n => n.startsWith('restore'))
+    ? {reason: 'too-large', stage: list.find(n => n.startsWith('restore'))} : 3, 40);
+  assert.deepEqual([...g.running], ['deband']);
+  assert.equal(L.verdictText(g.verdicts.restore), 'Off · this video is too large for Restore on this GPU');
+  // A stage that cannot run in one chain is given up itself, never stepped around for time: Deband here, though the
+  // players' order would give up Restore's chroma first; and a scaler after Double gives up Double's chain.
+  timed.length = 0;
+  g = L.gate(['restore', 'deband'], list => list.join('+') === 'restore+deband' ? {reason: 'gpu-memory', stage: 'deband'}
+    : timing(list), 1000 / 60);
+  assert.deepEqual([...g.running], ['restore']);
+  assert.equal(L.verdictText(g.verdicts.deband), 'Off · not enough GPU memory');
+  assert.equal(L.verdictText(g.verdicts.restore), 'On');
+  assert.deepEqual([g.steps, timed], [0, ['restore']]);
+  g = L.gate(['double', 'upscale', 'downscale'], list => list.includes('double') ? {reason: 'gpu-memory', stage: 'upscale'}
+    : timing(list), 1000 / 60, enlarged);
+  assert.deepEqual([...g.running], ['upscale']);
+  assert.equal(L.verdictText(g.verdicts.double), 'Off · not enough GPU memory');
+  // Found while stepping down: the stage is given up and the gate decides again from the whole chain without it.
+  const readings = {'restore+deband': 20, restore: 6, 'restore-luma': 4, deband: 3};
+  g = L.gate(['restore', 'deband'], list => list.join('+') === 'restore-luma+deband'
+    ? {reason: 'gpu-memory', stage: 'deband'} : readings[list.join('+')], 1000 / 60);
+  assert.deepEqual([[...g.running], g.steps], [['restore'], 0]);
+  assert.equal(L.verdictText(g.verdicts.deband), 'Off · not enough GPU memory');
+  // Found while taking steps back: the same.
+  const back = {'restore+deband+sharpen': 20, 'restore-luma+deband+sharpen': 19, 'deband+sharpen': 18, deband: 10,
+    'restore+sharpen': 9};
+  g = L.gate(['restore', 'deband', 'sharpen'], list => list.join('+') === 'restore-luma+deband'
+    ? {reason: 'gpu-memory', stage: 'deband'} : back[list.join('+')], 1000 / 60);
+  assert.deepEqual([[...g.running], g.steps], [['restore', 'sharpen'], 0]);
+  assert.equal(L.verdictText(g.verdicts.deband), 'Off · not enough GPU memory');
+  // A stage that cannot run stays off through the steps for time: here Restore, while Deband goes for time.
+  g = L.gate(['restore', 'deband', 'sharpen'], list => list.some(n => n.startsWith('restore'))
+    ? {reason: 'too-large', stage: list.find(n => n.startsWith('restore'))} : {'deband+sharpen': 20, deband: 18, sharpen: 2}[list.join('+')],
+  1000 / 60);
+  assert.deepEqual([[...g.running], g.steps], [['sharpen'], 1]);
+  assert.equal(L.verdictText(g.verdicts.restore), 'Off · this video is too large for Restore on this GPU');
+});
+
+test("Keep my choices runs the chain as chosen and says when frames drop; a stage that cannot run is off in it too", () => {
+  const L = processingLogic();
+  const costs = {denoise: 24, 'denoise+restore': 30, restore: 6, 'restore-luma': 4};
+  const timing = list => costs[list.join('+')];
+  // Strong Noise reduction at 24 ms of a 60 fps video: Auto turns it off, Keep my choices keeps it, frames drop.
+  let g = L.gate(['denoise'], timing, 1000 / 60);
+  assert.deepEqual([...g.running], []);
+  assert.equal(L.verdictText(g.verdicts.denoise), 'Off · too slow on this GPU (24 ms per frame)');
+  g = L.gate(['denoise'], timing, 1000 / 60, undefined, true);
+  assert.deepEqual([...g.running], ['denoise']);
+  assert.equal(L.verdictText(g.verdicts.denoise), 'On');
+  assert.deepEqual([g.steps, g.late], [0, true]);
+  assert.equal(L.gate(['denoise'], timing, 1000 / 24, undefined, true).late, false);
+  // Restore stays whole, never luma only; a stage that cannot be made is off with its reason, the others run.
+  assert.deepEqual([...L.gate(['denoise', 'restore'], timing, 1000 / 60, undefined, true).running], ['denoise', 'restore']);
+  g = L.gate(['denoise', 'restore'], list => list.includes('denoise') ? {reason: 'gpu-memory', stage: 'denoise'} : timing(list),
+    1000 / 60, undefined, true);
+  assert.deepEqual([...g.running], ['restore']);
+  assert.equal(L.verdictText(g.verdicts.denoise), 'Off · not enough GPU memory');
+  assert.equal(L.verdictText(g.verdicts.restore), 'On');
+  assert.equal(g.steps, 0);
+  // What runs is late where its own time is over the interval.
+  g = L.gate(['denoise', 'restore'], list => list.includes('denoise') ? {reason: 'gpu-memory', stage: 'denoise'} : 30,
+    1000 / 60, undefined, true);
+  assert.deepEqual([[...g.running], g.late], [['restore'], true]);
+  // The row, in the players' words; the setting with the site's others, Auto by default.
+  assert.deepEqual([['auto', 0, false, false], ['auto', 0, false, true], ['auto', 1, false, false], ['auto', 2, false, false],
+    ['keep', 0, false, true], ['keep', 0, true, false], ['keep', 0, true, false, true], ['auto', 1, false, false, true],
+    ['auto', 1, false, true]].map(args => L.fitText(...args)), ['Auto', 'Auto · measuring…', 'Auto · 1 step down',
+    'Auto · 2 steps down', 'Keep my choices', 'Keep my choices · frames drop',
+    'Keep my choices · held while Compare original is on', 'Auto · held while Compare original is on', 'Auto · 1 step down']);
+  const origin = 'https://video.example';
+  assert.equal(L.settings({}, origin).gpuFit, 'auto');
+  assert.equal(L.settings({[origin]: {on: true, gpuFit: 'keep'}}, origin).gpuFit, 'keep');
+  assert.equal(L.settings({[origin]: {on: true, gpuFit: 'toString'}}, origin).gpuFit, 'auto');
+  assert.equal(L.allowed(20, 16.7), false);
+  assert.equal(L.allowed(20, 16.7, true), true);
+  assert.equal(L.allowed('gpu-memory', 16.7, true), false);
 });
 
 test('stored gate timings: failures and too-slow timings are timed again after a day, all after 30 days', () => {
@@ -6692,8 +6844,11 @@ test('stored gate timings: failures and too-slow timings are timed again after a
   assert.equal(L.gateEntry({ms: 20, at: now - day / 2}, now, 16.7), 20);
   assert.equal(L.gateEntry({ms: 20, at: now - 2 * day}, now, 16.7), undefined);
   assert.equal(L.gateEntry({ms: 20, at: now - 2 * day}, now, null), 20, 'unknown interval: nothing is too slow');
-  assert.equal(L.gateEntry({fail: 'gpu-memory', at: now - day / 2}, now, 40), 'gpu-memory');
-  assert.equal(L.gateEntry({fail: 'gpu-memory', at: now - 2 * day}, now, 40), undefined);
+  // A failure is kept apart from the timings: an older store's failure among them is timed again.
+  assert.equal(L.gateEntry({fail: 'untimed', at: now - day / 2}, now, 40), undefined);
+  assert.equal(L.failure({fail: 'gpu-memory', at: now - day / 2}, now), 'gpu-memory');
+  assert.equal(L.failure({fail: 'gpu-memory', at: now - 2 * day}, now), null);
+  assert.equal(L.failure({ms: 3, at: now}, now), null);
   const many = {};
   for (let i = 0; i < 250; i++) many[`k${i}`] = {ms: 1, at: now - i * 1000};
   many.old = {ms: 1, at: now - 40 * day};
@@ -6812,9 +6967,10 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
       counts.maxInflight = Math.max(counts.maxInflight, counts.inflight);
       for (let i = 0; i < slowTime; i++) await settle();
       counts.inflight--;
-      // `slowAbove`: a chain drawn wider than this many pixels takes 100 ms more.
+      // `slowAbove`: a chain drawn wider than this many pixels takes 100 ms more. Restore luma only costs what
+      // the test gives it, else as much as Restore (it then saves nothing).
       const slow = slowAbove && options?.size && options.size[0] > slowAbove ? 100 : 0;
-      return chain.names.reduce((t, n) => t + cost[n], 0.5 + slow);
+      return chain.names.reduce((t, n) => t + (cost[n] ?? cost[n === 'restore-luma' ? 'restore' : n]), 0.5 + slow);
     },
   };
   // A stage's creation (its pipelines compiled) takes `slowCreate` ticks.
@@ -6902,11 +7058,11 @@ test('processing draws over the main video only after the gate measured the chai
   const p = processingPage({site: {on: true, deband: 'quality', contrast: 110}});
   try {
     await flush();
-    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['deband', 'deband']);
+    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['deband']);
     const keys = Object.keys(p.local.gates);
-    assert.equal(keys.length, 2);
+    assert.equal(keys.length, 1);
     assert.ok(keys.every(k => k.includes('1920x1080')));
-    assert.ok(keys.some(k => k.endsWith('deband:quality+levels')));
+    assert.ok(keys.some(k => k.endsWith('deband:quality+levels@640x360')), 'the size drawn, plane stages too');
     const c = p.canvas();
     assert.ok(c, 'a canvas over the video');
     assert.equal(p.video.nextSibling, c);
@@ -7193,6 +7349,31 @@ test('a stage too slow for the frame interval turns off with its measured time',
   } finally { p.dom.window.close(); }
 });
 
+test('Restore runs its luma net alone before it goes off, and its row says so', async () => {
+  const p = processingPage({site: {on: true, restore: 'detail', deband: 'quality'},
+    cost: {restore: 30, 'restore-luma': 20, deband: 3}});
+  const made = [];
+  p.w.LuxAcrisRestore.create = async (...args) => { made.push([args[2], args[5]]); return {encode() {}, destroy() {}}; };
+  try {
+    await flush();
+    for (let i = 0; i < 5; i++) await p.frame(i / 30);
+    let r = p.report();
+    assert.deepEqual([...r.video.running], ['restore-luma', 'deband']);
+    assert.equal(r.video.stages.restore, 'On · luma only for this GPU');
+    assert.equal(r.video.stages.deband, 'On');
+    assert.deepEqual(made.at(-1), ['detail', 'luma'], 'the chain that runs makes Restore luma only, at its preset');
+    assert.ok(Object.keys(p.local.gates).some(k => k.endsWith('|restore-luma:detail+deband:quality@640x360')));
+    // At twice the speed the luma net does not fit either: Restore is off, Deband runs.
+    p.video.playbackRate = 2;
+    await p.event('ratechange');
+    for (let i = 0; i < 14; i++) await p.frame(1 + i / 30);
+    await flush();
+    r = p.report();
+    assert.deepEqual([...r.video.running], ['deband']);
+    assert.equal(r.video.stages.restore, 'Off · too slow on this GPU (24 ms per frame)');
+  } finally { p.dom.window.close(); }
+});
+
 // processing/restore.js is generated (luxacris/web_restore.py): the player's passes translated, or, when a
 // pass cannot be translated, no passes and the reason (UNTRANSLATED), so Restore stays off and says so.
 function restoreScript(text = read('processing/restore.js'), globals = {}) {
@@ -7292,6 +7473,24 @@ test('Restore binds each plane in its place and runs each pass over its own plan
     ...passes.map(([name, plane]) => [name, plane === 'Y' ? [241, 136] : [121, 68]])]);
 });
 
+test('Restore luma only runs the luma net alone and says so to the chain', async () => {
+  const log = [];
+  let pipe = null;
+  const device = {createBindGroupLayout: d => d, createPipelineLayout: d => d, createShaderModule: d => d,
+    createComputePipelineAsync: async d => ({name: d.compute.module.label}),
+    createBuffer: d => ({...d, destroy() {}}), createBindGroup: d => d, queue: {writeBuffer() {}}};
+  const passes = JSON.parse(/const PASSES = (\[.*?\]);\r?\n/s.exec(read('processing/restore.js'))[1]);
+  for (const form of [null, 'luma']) {
+    const stage = await restoreScript(undefined, GPU_GLOBALS).create(device, chainPlanes(640, 360), 'detail', 8, null, form);
+    log.length = 0;
+    stage.encode({setBindGroup() {}, setPipeline: p => { pipe = p; }, dispatchWorkgroups: () => log.push(pipe.name)},
+      [{label: 'y0'}, {label: 'c0'}], [{label: 'y1'}, {label: 'c1'}]);
+    assert.equal(stage.lumaOnly, form === 'luma');
+    assert.deepEqual(log, passes.filter(([, plane]) => form !== 'luma' || plane === 'Y').map(([name]) => name));
+  }
+  assert.ok(passes.some(([, plane]) => plane === 'C'));
+});
+
 test('Restore on Auto runs as the players answer the usual web stream of the video\'s size; Detail by hand runs at 4K', async () => {
   const auto = 'Auto · off · web video of this size is usually a high quality source';
   for (const [size, restore, state] of [[[1920, 1080], 'auto', 'On'], [[1080, 1920], 'auto', 'On'],
@@ -7309,7 +7508,7 @@ test('Restore on Auto runs as the players answer the usual web stream of the vid
       assert.deepEqual([...r.video.running], runs ? ['restore', 'deband'] : ['deband']);
       // Left off by Auto, Restore is never timed; where it runs, it is timed at the preset it draws with.
       assert.equal(p.counts.timed.some(n => n.includes('restore')), runs);
-      assert.equal(Object.keys(p.local.gates).some(k => k.endsWith(`|${size.join('x')}|restore:detail+deband:quality`)), runs);
+      assert.equal(Object.keys(p.local.gates).some(k => k.includes(`|${size.join('x')}|restore:detail+deband:quality@`)), runs);
     } finally { p.dom.window.close(); }
   }
 });
@@ -7394,12 +7593,12 @@ test('Restore\'s size reason reaches the row, read against the device the page o
   }
 });
 
-test('Denoise is timed and runs first of the plane stages, and says why it is off below 16x16', async () => {
+test('Denoise runs first of the plane stages, and says why it is off below 16x16', async () => {
   let p = processingPage({site: {on: true, restore: 'detail', denoise: 'strong'}, stages: ['denoise', 'restore']});
   try {
     await flush();
-    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['denoise', 'denoise+restore']);
-    assert.ok(Object.keys(p.local.gates).some(k => k.endsWith('|1920x1080|denoise:strong+restore:detail')));
+    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['denoise+restore']);
+    assert.ok(Object.keys(p.local.gates).some(k => k.endsWith('|1920x1080|denoise:strong+restore:detail@640x360')));
     const r = p.report();
     assert.equal(r.video.stages.denoise, 'On');
     assert.deepEqual([...r.video.running], ['denoise', 'restore']);
@@ -7426,7 +7625,7 @@ test('a stage the GPU cannot make is off with the GPU\'s reason, and kept as the
     const r = p.report();
     assert.equal(r.video.stages.denoise, 'Off · the GPU could not run it');
     assert.deepEqual([...r.video.running], ['restore']);
-    const stored = Object.entries(p.local.gates).filter(([k]) => k.endsWith('|denoise:strong')).map(([, e]) => e.fail);
+    const stored = Object.entries(p.local.gates).filter(([k]) => k.includes('|denoise:strong|failed@')).map(([, e]) => e.fail);
     assert.deepEqual(stored, ['gpu-error']);
   } finally { p.dom.window.close(); }
 });
@@ -7445,7 +7644,7 @@ test('Denoise gets the planes of an odd picture, and is made again for a new siz
     await p.frame(3 / 25);
     await flush();
     assert.deepEqual(made.filter((m, i) => made.indexOf(m) === i), ['641x361 321x181', '1280x720 640x360']);
-    assert.ok(Object.keys(p.local.gates).some(k => k.endsWith('|1280x720|denoise:medium')));
+    assert.ok(Object.keys(p.local.gates).some(k => k.endsWith('|1280x720|denoise:medium@640x360')));
     assert.deepEqual([...p.report().video.running], ['denoise']);
     assert.equal(p.report().video.width, 1280);
   } finally { p.dom.window.close(); }
@@ -7484,8 +7683,8 @@ test("Sharpen draws the visible canvas within its measured screen size", async (
     screen: [2560, 1440, 1.5]});
   try {
     await flush();
-    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['deband', 'deband+sharpen']);
-    assert.deepEqual(p.counts.timeOptions.map(o => o.size && [...o.size]), [null, [3840, 2160]]);
+    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['deband+sharpen']);
+    assert.deepEqual(p.counts.timeOptions.map(o => o.size && [...o.size]), [[3840, 2160]]);
     const keys = Object.keys(p.local.gates);
     assert.ok(keys.some(k => k.endsWith('deband:quality+sharpen:medium@3840x2160')), keys.join());
     const r = p.report();
@@ -7606,7 +7805,7 @@ test('a stage the GPU has no memory for is off with its reason, and an uncaught 
     assert.equal(r.video.stages.double, 'On · Bilinear (Upscale off · could not be loaded; reload the page to try again; Double off · not enough GPU memory)');
     assert.deepEqual([...r.video.running], ['deband']);
     assert.equal(p.scopes.length, 0, 'every error scope pushed was popped');
-    const stored = Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on@3840x2160'))[1];
+    const stored = Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on@3840x2160|failed'))[1];
     assert.equal(stored.fail, 'gpu-memory');
     assert.equal(p.canvas().style.visibility, 'visible');
     p.raise('validation', 'Invalid CommandBuffer');
@@ -7621,18 +7820,21 @@ test('a stage whose final chain cannot be made is off with its reason, and the o
   const first = processingPage({site, double: true, rect: [3840, 2160]});
   let gates;
   try { await flush(); gates = JSON.parse(JSON.stringify(first.local.gates)); } finally { first.dom.window.close(); }
-  // Timed before, so only the chain that runs is made: Double's has no memory now.
+  // Timed before, so the chain that runs is made untimed: Double's has no memory now. The chain without it is
+  // timed then.
   const p = processingPage({site, double: true, rect: [3840, 2160], gates, oom: ['double']});
   try {
     await flush();
-    assert.equal(p.counts.timed.length, 0);
+    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['deband']);
     const r = p.report();
     assert.equal(r.video.status, null);
     assert.equal(r.video.stages.deband, 'On');
     assert.equal(r.video.stages.double, 'On · Bilinear (Upscale off · could not be loaded; reload the page to try again; Double off · not enough GPU memory)');
     assert.deepEqual([...r.video.running], ['deband']);
-    const stored = Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on@3840x2160'))[1];
+    const stored = Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on@3840x2160|failed'))[1];
     assert.equal(stored.fail, 'gpu-memory');
+    assert.ok(Object.entries(p.local.gates).find(([k]) => k.endsWith('deband:quality+double:on@3840x2160'))[1].ms > 0,
+      'the reading that passed is kept');
     assert.equal(p.canvas().style.visibility, 'visible');
     assert.equal(p.scopes.length, 0);
   } finally { p.dom.window.close(); }
@@ -7664,13 +7866,18 @@ test('an error a draw makes during a build is the draw\'s, not the build\'s', as
   const p = processingPage({site, cost, gates, slowCreate: 400});
   try {
     await flush(3000);
-    for (let i = 0; i < 14; i++) await p.frame(i / 30);
-    assert.deepEqual([...p.report().video.running], ['restore', 'deband']);
-    // Twice the speed: Restore no longer fits and the chain is made again while the old one draws.
     p.video.playbackRate = 2;
     await p.event('ratechange');
+    for (let i = 0; i < 14; i++) await p.frame(i / 30);
+    await flush(3000);
+    for (let i = 14; i < 16; i++) await p.frame(i / 30);
+    assert.deepEqual([...p.report().video.running], ['deband']);
+    // Normal speed: Restore fits again, and its chain is made while the chain that fits draws.
+    p.video.playbackRate = 1;
+    await p.event('ratechange');
     for (let i = 0; i < 4; i++) await p.frame(1 + i / 30);
-    assert.ok(p.counts.creating > 0 && p.scopes.length === 2, `a build is making its chain (${p.scopes.length})`);
+    // The chain's scopes and the stage's own.
+    assert.ok(p.counts.creating > 0 && p.scopes.length === 4, `a build is making its chain (${p.scopes.length})`);
     p.state.drawError = true;
     await p.frame(1.2);
     assert.equal(p.report().video.status, 'Off · the GPU could not run it');
@@ -7729,8 +7936,7 @@ test('one build runs at a time, and a rate change measures the frame interval ag
     }
     await flush(3000);
     assert.equal(p.counts.maxCreating, 1, 'stages made by one build at a time');
-    assert.deepEqual(p.counts.timed.map(n => n.join('+')).slice(0, 3), ['restore', 'restore+deband', 'deband'],
-      'each chain timed once');
+    assert.equal(p.counts.timed.length, Object.keys(p.local.gates).length, 'each chain timed once');
     assert.equal(p.scopes.length, 0);
     assert.equal(p.report().video.stages.restore, 'On', 'back at normal speed');
     assert.deepEqual([...p.report().video.running], ['restore', 'deband', 'levels']);
@@ -7973,6 +8179,301 @@ test('the chain runs an output stage on the picture as shown, then copies it to 
   assert.equal(passes[0].desc.colorAttachments[0].view, target);
   assert.deepEqual({...passes[0].desc.timestampWrites},
     {querySet: 'q', beginningOfPassWriteIndex: 4, endOfPassWriteIndex: 5});
+});
+
+test('after a stage that writes the luma alone, the next stage and the picture read the chroma it read', () => {
+  const {C, device, passes} = recordedChain();
+  const stage = (name, lumaOnly = false) => ({lumaOnly, destroy() {}, encode: (p, inputs, outputs) =>
+    p.dispatchWorkgroups(name, Array.from(inputs, b => b.label), Array.from(outputs, b => b.label))});
+  const video = {width: 64, height: 36, colour: BT709};
+  const planes = chain => {
+    passes.length = 0;
+    chain.encode(device.createCommandEncoder(), {frame: true}, 'external', {target: true}, {});
+    const pass = passes[0].calls;
+    const pack = pass.filter(c => c[0] === 'bind').at(-1)[2].entries;
+    return {stages: pass.filter(c => c[0] === 'dispatch' && typeof c[1] === 'string').map(c => c.slice(1)),
+      picture: [4, 5].map(b => pack.find(e => e.binding === b).resource.buffer.label)};
+  };
+  let got = planes(C.create(device, video, [{name: 'deband', stage: stage('deband')},
+    {name: 'restore-luma', stage: stage('luma', true)}, {name: 'denoise', stage: stage('other')}], 'bgra8unorm'));
+  assert.deepEqual(got.stages, [['deband', ['y0', 'c0'], ['y1', 'c1']], ['luma', ['y1', 'c1'], ['y2', 'c2']],
+    ['other', ['y2', 'c1'], ['y1', 'c2']]]);
+  assert.deepEqual(got.picture, ['y1', 'c2']);
+  got = planes(C.create(device, video, [{name: 'deband', stage: stage('deband')},
+    {name: 'restore-luma', stage: stage('luma', true)}], 'bgra8unorm'));
+  assert.deepEqual(got.picture, ['y2', 'c1']);
+  // Double after it reads that luma, and the doubled picture takes the chroma the luma-only stage read.
+  const doubled = {label: 'doubled'};
+  got = planes(C.create(device, video, [{name: 'deband', stage: stage('deband')},
+    {name: 'restore-luma', stage: stage('luma', true)}, {name: 'double', stage: {doubles: true, output: doubled, destroy() {},
+      encode: (p, inputs) => p.dispatchWorkgroups('double', Array.from(inputs, b => b.label))}}], 'bgra8unorm'));
+  assert.deepEqual(got.stages.at(-1), ['double', ['y2', 'c1']]);
+  assert.deepEqual(got.picture, ['doubled', 'c1']);
+});
+
+test('a chain over the frame interval is not drawn while lighter chains are timed', async () => {
+  const p = processingPage({site: {on: true, restore: 'detail', deband: 'quality'},
+    cost: {restore: 30, 'restore-luma': 20, deband: 3}, slowTime: 100});
+  try {
+    await flush(400);
+    assert.deepEqual([...p.report().video.running], ['restore', 'deband'], 'paused: the interval is unknown');
+    for (let i = 0; i < 4; i++) await p.frame(i / 30);
+    // The fourth frame gives the interval: the whole chain (33.5 ms) is over it, and Restore luma only is timed.
+    assert.equal(p.report().video.stages.restore, 'Timing this GPU…');
+    assert.equal(p.report().video.fit, 'Auto · measuring…');
+    const before = p.counts.submits;
+    for (let i = 4; i < 6; i++) await p.frame(i / 30);
+    assert.equal(p.counts.submits, before, 'nothing drawn with the late chain');
+    assert.equal(p.canvas().style.visibility, 'hidden');
+    await flush(400);
+    await p.frame(6 / 30);
+    assert.deepEqual([...p.report().video.running], ['restore-luma', 'deband']);
+    assert.equal(p.canvas().style.visibility, 'visible');
+    assert.equal(p.report().video.fit, 'Auto · 1 step down');
+  } finally { p.dom.window.close(); }
+});
+
+test('a chain over the interval stops drawing at once, also where its replacement was timed before', async () => {
+  const site = {on: true, restore: 'detail', deband: 'quality'}, cost = {restore: 20, 'restore-luma': 10, deband: 3};
+  const first = processingPage({site, cost});
+  let gates;
+  try {
+    await flush();
+    for (let i = 0; i < 14; i++) await first.frame(i / 30);
+    first.video.playbackRate = 2;
+    await first.event('ratechange');
+    for (let i = 0; i < 14; i++) await first.frame(1 + i / 30);
+    await flush();
+    gates = JSON.parse(JSON.stringify(first.local.gates));
+  } finally { first.dom.window.close(); }
+  const p = processingPage({site, cost, gates, slowCreate: 200});
+  try {
+    await flush(1000);
+    for (let i = 0; i < 6; i++) await p.frame(i / 30);
+    await flush(1000);
+    assert.deepEqual([...p.report().video.running], ['restore', 'deband']);
+    p.video.playbackRate = 2;
+    await p.event('ratechange');
+    for (let i = 0; i < 4; i++) await p.frame(1 + i / 30);
+    // The fourth frame: the whole chain is over the interval; Restore luma only, timed before, is being made.
+    assert.ok(p.counts.creating > 0, 'its replacement is being made');
+    const before = p.counts.submits;
+    for (let i = 4; i < 8; i++) await p.frame(1 + i / 30);
+    assert.equal(p.counts.timed.length, 0, 'nothing to time');
+    assert.equal(p.counts.submits, before, 'nothing drawn with the late chain');
+    assert.equal(p.canvas().style.visibility, 'hidden');
+    await flush(2000);
+    await p.frame(2);
+    assert.deepEqual([...p.report().video.running], ['restore-luma', 'deband']);
+  } finally { p.dom.window.close(); }
+});
+
+test("a chain whose own buffers cannot be made is off on its last stage for that chain only", async () => {
+  const site = {on: true, restore: 'detail', deband: 'quality'}, cost = {restore: 10, deband: 3};
+  const first = processingPage({site, cost});
+  let gates;
+  try { await flush(); gates = JSON.parse(JSON.stringify(first.local.gates)); } finally { first.dom.window.close(); }
+  // Timed before: the chain that runs is made untimed, and the device has no memory for its own buffers once.
+  const p = processingPage({site, cost, gates});
+  const create = p.w.LuxAcrisChain.create;
+  let failed = null;
+  p.w.LuxAcrisChain.create = (...args) => {
+    const chain = create(...args);
+    if (!failed) {
+      failed = chain;
+      p.raise('out-of-memory', 'out of memory');
+      const destroy = chain.destroy;
+      chain.destroy = () => { chain.destroyed = true; destroy(); };
+    }
+    return chain;
+  };
+  try {
+    await flush();
+    const r = p.report().video;
+    assert.equal(failed.destroyed, true, 'the chain that failed is destroyed');
+    assert.equal(r.stages.deband, 'Off · not enough GPU memory');
+    assert.equal(r.stages.restore, 'On', 'never stepped down for it');
+    assert.deepEqual([...r.running], ['restore']);
+    const entries = Object.entries(p.local.gates);
+    assert.ok(entries.some(([k, e]) => k.endsWith('|restore:detail+deband:quality@640x360') && e.ms > 0));
+    assert.deepEqual(entries.filter(([k]) => k.includes('failed')).map(([k, e]) => [k.split('|').slice(-2).join('|'), e.fail]),
+      [['restore:detail+deband:quality@640x360|failed', 'gpu-memory']]);
+    gates = JSON.parse(JSON.stringify(p.local.gates));
+  } finally { p.dom.window.close(); }
+  // Another chain with Deband, Deband alone, is tried and runs.
+  const q = processingPage({site: {on: true, deband: 'quality'}, cost, gates});
+  try {
+    await flush();
+    assert.deepEqual([...q.report().video.running], ['deband']);
+    assert.equal(q.report().video.stages.deband, 'On');
+  } finally { q.dom.window.close(); }
+});
+
+test("Keep my choices' late chain draws on through a new size", async () => {
+  const p = processingPage({site: {on: true, restore: 'detail', gpuFit: 'keep'}, stages: ['restore'], cost: {restore: 40},
+    slowCreate: 200});
+  try {
+    await flush(1000);
+    for (let i = 0; i < 6; i++) await p.frame(i / 30);
+    assert.equal(p.report().video.fit, 'Keep my choices · frames drop');
+    const made = p.counts.created.length, before = p.counts.submits;
+    p.state.rect = [800, 450];
+    await p.event('resize');
+    for (let i = 6; i < 10; i++) await p.frame(i / 30);
+    assert.equal(p.counts.created.length, made, 'nothing made again');
+    assert.ok(p.counts.submits >= before + 4, 'drawn at each frame');
+    assert.equal(p.canvas().style.visibility, 'visible');
+  } finally { p.dom.window.close(); }
+});
+
+test('Rescale says frames drop only while Double runs, as the players', async () => {
+  const p = processingPage({site: {on: true, denoise: 'strong', double: 'on', gpuFit: 'keep'},
+    stages: ['denoise', 'upscale', 'downscale'], double: true, size: [640, 360], rect: [960, 540],
+    cost: {denoise: 24, double: 3, upscale: 1, downscale: 1}});
+  try {
+    await flush();
+    for (let i = 0; i < 5; i++) await p.frame(i / 60);
+    const r = p.report().video;
+    assert.deepEqual([...r.running], ['denoise', 'upscale']);
+    assert.equal(r.fit, 'Keep my choices · frames drop');
+    assert.equal(r.stages.double, 'On · Upscale');
+  } finally { p.dom.window.close(); }
+});
+
+test("a step's chain is timed at the size drawn, the whole chain at the screen's first", async () => {
+  const p = processingPage({site: {on: true, restore: 'detail', deband: 'quality', sharpen: 'medium'},
+    stages: ['deband', 'restore', 'sharpen'], screen: [1920, 1080, 1], cost: {restore: 30, 'restore-luma': 20, deband: 3, sharpen: 2}});
+  try {
+    await flush();
+    for (let i = 0; i < 5; i++) await p.frame(i / 30);
+    await flush();
+    assert.deepEqual([...p.report().video.running], ['restore-luma', 'deband', 'sharpen']);
+    assert.deepEqual(p.counts.timed.map((n, i) => n.join('+') + '@' + p.counts.timeOptions[i].size.join('x')),
+      ['restore+deband+sharpen@1920x1080', 'restore+deband+sharpen@640x360', 'restore-luma+deband+sharpen@640x360']);
+  } finally { p.dom.window.close(); }
+});
+
+test('Compare original holds the processed decision until it ends', async () => {
+  const p = processingPage({site: {on: true, restore: 'detail', deband: 'quality'},
+    cost: {restore: 30, 'restore-luma': 20, deband: 3}});
+  try {
+    await flush();
+    p.w.LuxAcrisProcessing.toggleCompare();
+    for (let i = 0; i < 14; i++) await p.frame(i / 30);
+    await flush();
+    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['restore+deband'], 'nothing timed or decided meanwhile');
+    assert.equal(p.report().video.fit, 'Auto · held while Compare original is on');
+    p.w.LuxAcrisProcessing.toggleCompare();
+    await flush();
+    assert.deepEqual([...p.report().video.running], ['restore-luma', 'deband']);
+  } finally { p.dom.window.close(); }
+});
+
+test('a stage that cannot be made once is off with its own reason, and the others run as timed', async () => {
+  const site = {on: true, restore: 'detail', deband: 'quality'}, cost = {restore: 10, deband: 3};
+  const first = processingPage({site, cost});
+  let gates;
+  try { await flush(); gates = JSON.parse(JSON.stringify(first.local.gates)); } finally { first.dom.window.close(); }
+  // Timed before, so the chain that runs is made untimed: Restore's own buffers run out of memory once.
+  const p = processingPage({site, cost, gates});
+  const create = p.w.LuxAcrisRestore.create;
+  let once = true, failed = null;
+  p.w.LuxAcrisRestore.create = async (...args) => {
+    if (!once) return create(...args);
+    once = false;
+    p.raise('out-of-memory', 'out of memory');
+    failed = await create(...args);
+    failed.destroy = () => { failed.destroyed = true; };
+    return failed;
+  };
+  try {
+    await flush();
+    for (let i = 0; i < 5; i++) await p.frame(i / 30);
+    const r = p.report().video;
+    assert.equal(failed.destroyed, true, 'the stage made in the scope that reported it is destroyed');
+    assert.equal(r.stages.restore, 'Off · not enough GPU memory');
+    assert.equal(r.stages.deband, 'On');
+    assert.deepEqual([...r.running], ['deband']);
+    assert.equal(r.fit, 'Auto', 'nothing given up for time');
+    const entries = Object.entries(p.local.gates);
+    assert.ok(entries.some(([k, e]) => k.endsWith('|restore:detail+deband:quality@640x360') && e.ms > 0),
+      'the reading that passed is kept');
+    assert.deepEqual(entries.filter(([k]) => k.includes('|failed@')).map(([k, e]) => [k.split('|').slice(-2).join('|'), e.fail]),
+      [['restore:detail|failed@640x360', 'gpu-memory']]);
+    assert.equal(p.scopes.length, 0);
+  } finally { p.dom.window.close(); }
+});
+
+test('Keep my choices draws the chain as chosen and the rows say frames drop, as in the players', async () => {
+  const site = {on: true, denoise: 'strong', double: 'on', gpuFit: 'keep'};
+  const p = processingPage({site, stages: ['denoise', 'upscale', 'downscale'], double: true, size: [640, 360],
+    rect: [1280, 720], cost: {denoise: 24, double: 3, upscale: 1, downscale: 1}});
+  try {
+    await flush();
+    for (let i = 0; i < 5; i++) await p.frame(i / 60);
+    let r = p.report().video;
+    assert.deepEqual([...r.running], ['denoise', 'double']);
+    assert.equal(r.stages.denoise, 'On');
+    assert.equal(r.stages.double, 'On · Double (frames drop)');
+    assert.equal(r.fit, 'Keep my choices · frames drop');
+    // A choice changed with the interval known: the new chain is timed whole, and nothing lighter.
+    await p.change({...site, brightness: 5});
+    for (let i = 0; i < 5; i++) await p.frame(0.5 + i / 60);
+    assert.deepEqual(p.counts.timed.map(n => n.join('+')), ['denoise+double', 'denoise+double']);
+    assert.deepEqual([...p.report().video.running], ['denoise', 'double', 'levels']);
+    assert.equal(p.report().video.fit, 'Keep my choices · frames drop');
+    // Auto gives up Double first, then Noise reduction, which alone does not fit.
+    await p.change({...site, gpuFit: 'auto'});
+    for (let i = 0; i < 5; i++) await p.frame(1 + i / 60);
+    r = p.report().video;
+    assert.deepEqual([...r.running], ['double']);
+    assert.equal(r.stages.denoise, 'Off · too slow on this GPU (25 ms per frame)');
+    assert.equal(r.stages.double, 'On · Double');
+    assert.equal(r.fit, 'Auto · 1 step down');
+  } finally { p.dom.window.close(); }
+});
+
+test("a stage that cannot be made at the screen's size runs at the size drawn", async () => {
+  const p = processingPage({site: {on: true, deband: 'quality', sharpen: 'medium'}, stages: ['deband', 'sharpen'],
+    screen: [2560, 1440, 1.5]});
+  const time = p.w.LuxAcrisChain.time;
+  p.w.LuxAcrisChain.time = async (device, chain, format, options) => {
+    if (options.size[0] === 3840) throw Object.assign(new Error('gpu-memory'), {reason: 'gpu-memory'});
+    return time(device, chain, format, options);
+  };
+  try {
+    await flush();
+    assert.deepEqual(p.counts.timeOptions.map(o => [...o.size]), [[960, 540]], 'timed at the size drawn');
+    assert.deepEqual([...p.report().video.running], ['deband', 'sharpen']);
+    assert.deepEqual(Object.keys(p.local.gates).filter(k => k.includes('failed')).map(k => k.split('|').slice(-2).join('|')),
+      ['deband:quality+sharpen:medium@3840x2160|failed']);
+  } finally { p.dom.window.close(); }
+});
+
+test('a timing the clock cannot tell from no time reads as one step of the clock, never as none', async () => {
+  const {C, device} = recordedChain();
+  let stamps;
+  const create = device.createBuffer;
+  device.createQuerySet = () => ({destroy() {}});
+  device.createBuffer = d => d.usage & 32 ? {mapAsync: async () => {}, getMappedRange: () => stamps.buffer, unmap() {},
+    destroy() {}} : create(d);
+  const chain = {width: 64, height: 36, encode() {}};
+  const time = () => C.time(device, chain, 'bgra8unorm', {runs: 2, warm: 0, features: ['timestamp-query']});
+  const q = 65536n;
+  // A clock rounded to 65536 ns: each frame begins and ends within one of its steps.
+  stamps = new BigInt64Array([1000n * q, 1000n * q, 1001n * q, 1001n * q]);
+  assert.equal(await time(), 0.065536);
+  // A frame the clock saw take a step: its time.
+  stamps = new BigInt64Array([1000n * q, 1001n * q, 1002n * q, 1002n * q]);
+  assert.equal(await time(), 0.065536);
+  stamps = new BigInt64Array([1000n * q, 1003n * q, 1004n * q, 1004n * q]);
+  assert.equal(await time(), 0.196608);
+  // No step at all in the run: within the nanosecond the clock counts in.
+  // Of the gaps between the readings (3 steps and 1 here), the smallest.
+  stamps = new BigInt64Array([1000n * q, 1000n * q, 1003n * q, 1003n * q, 1004n * q, 1004n * q]);
+  assert.equal(await C.time(device, chain, 'bgra8unorm', {runs: 3, warm: 0, features: ['timestamp-query']}), 0.065536);
+  stamps = new BigInt64Array([q, q, q, q]);
+  assert.equal(await time(), 1e-6);
 });
 
 test('the gate times a chain at the size asked for, the picture drawn at it', async () => {
@@ -8314,6 +8815,32 @@ function processingPopup(options, c = options?.worker ? processingWorker(options
 // The popup on a page whose video may play in a frame of another site (an embedded player).
 const pick = (p, site) => { p.$('sites').value = site; p.$('sites').dispatchEvent(new p.dom.window.Event('change')); };
 const playing = (width, height) => ({video: {width, height, fps: 24, status: null, stages: {}}});
+
+test("the Fit to this GPU row offers the players' Auto and Keep my choices for the site and says what the page does", async () => {
+  const top = 'https://video.example';
+  const report = {video: {...playing(1920, 1080).video, stages: {denoise: 'On'}, fit: 'Keep my choices · frames drop'}};
+  const p = processingPopup({tabUrl: top, sites: {[top]: {on: true, denoise: 'strong'}}, granted: [top + '/*'],
+    frames: [tabDocument('page', top, {report})]});
+  try {
+    await flush();
+    assert.equal(p.$('gpuFit').labels[0].textContent, 'Fit to this GPU');
+    assert.deepEqual([...p.$('gpuFit').options].map(o => [o.value, o.textContent]), [['auto', 'Auto'], ['keep', 'Keep my choices']]);
+    assert.equal(p.$('gpuFit').value, 'auto', "the players' default");
+    assert.equal(p.$('gpuFit-state').textContent, 'Keep my choices · frames drop');
+    p.$('gpuFit').value = 'keep';
+    p.$('gpuFit').dispatchEvent(new p.dom.window.Event('change'));
+    await flush();
+    assert.deepEqual(p.local.sites[top], {on: true, denoise: 'strong', gpuFit: 'keep'});
+    assert.equal(p.$('gpuFit').value, 'keep');
+  } finally { p.dom.window.close(); }
+  // A site kept at Keep my choices shows it.
+  const q = processingPopup({tabUrl: top, sites: {[top]: {on: true, gpuFit: 'keep'}}, granted: [top + '/*'],
+    frames: [tabDocument('page', top, {report})]});
+  try {
+    await flush();
+    assert.equal(q.$('gpuFit').value, 'keep');
+  } finally { q.dom.window.close(); }
+});
 
 test('the Compare original popup offers a processed frame and keeps the return click with its picture', async () => {
   const live = processingPage(), larger = processingPage();
@@ -8707,7 +9234,7 @@ test('the popup asks for the site permission in the click, then starts processin
     assert.equal(p.$('denoise').labels[0].textContent, 'Noise reduction');
     // The rows in the players' order: Noise reduction first.
     assert.deepEqual([...p.dom.window.document.querySelectorAll('.stage select')].map(s => s.id),
-      ['denoise', 'restore', 'deband', 'double', 'sharpen']);
+      ['denoise', 'restore', 'deband', 'double', 'sharpen', 'gpuFit']);
     assert.deepEqual([...p.$('denoise').options].map(o => [o.value, o.textContent]),
       [['off', 'Off'], ['medium', 'Denoise · keeps grain'], ['strong', 'Denoise · removes grain']]);
     const before = p.log.length;
@@ -9494,6 +10021,7 @@ test('a video whose first frame is unreadable waits for presentation, including 
         Object.defineProperty(p.video, 'paused', {value:paused, configurable:true});
         await p.change({on:true,double:'on',brightness:1});
         assert.deepEqual({...p.report().video.stages}, {double:'Waiting for the video…', levels:'Waiting for the video…'});
+        assert.equal(p.report().video.fit, null);
         assert.deepEqual([...p.report().video.running], []);
         Object.defineProperty(p.video, 'paused', {value:false});
         await p.event('play');
@@ -9771,7 +10299,8 @@ test('a failed screen estimate leaves the drawn size to be measured', async () =
   try {
     await flush();
     const [key] = Object.keys(first.local.gates);
-    const p = processingPage({...opts, gates:{[key]:{fail:'gpu-memory', at:Date.now()}}});
+    // Upscale could not be made at the screen's size: timed at the size drawn, where it may fit.
+    const p = processingPage({...opts, gates:{[key.replace('@', '|failed@')]:{fail:'gpu-memory', at:Date.now()}}});
     try {
       await flush();
       assert.deepEqual([...p.counts.timeOptions[0].fullSize], [800,450]);

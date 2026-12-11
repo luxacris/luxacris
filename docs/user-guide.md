@@ -1395,6 +1395,7 @@ You can change each setting for the site.
   desktop players' (Post-processing ▸ Brightness and colour): the same value gives the same picture as the
   players show on an SDR or an HDR display, except that the browser cuts off colours below black and above
   white before the extension sees them. Where the players send the display HLG, their three are off and say so.
+- **Fit to this GPU**: **Auto** or **Keep my choices**, as in the desktop players (below).
 
 To see what the processing changes, turn on **Compare original**. You see the
 page's own video. Turn Compare off to bring back the processed picture, even
@@ -1415,12 +1416,21 @@ the extension cannot identify keep the key. If focus is on a control below the
 video or elsewhere on the page, or the video is out of view, use **Compare
 original** in the popup. For a player from another site, select its site there.
 
-Under each row the popup says whether it is on. The extension times each stage on your
+Under each row the popup says whether it is on. The extension times what you chose on your
 graphics card. When you resize the player, the processed picture keeps playing while the
-extension checks whether the new size needs another timing. A stage
-that does not keep up with the video's frame rate stays off and says
-"too slow on this GPU" with the time it took; a stage the card has not enough
-memory for says so. A new graphics card or browser version is timed again, a
+extension checks whether the new size needs another timing. **Fit to this GPU** decides what
+happens when the card cannot keep up with the video's frame rate, as in the desktop players.
+**Auto** gives up what the players' Fit to this GPU gives up first, until the rest keeps up:
+Restore's colour cleanup (Artifact removal then reads **On · luma only for this GPU**), then all of
+Restore, then Double (Upscale enlarges instead), then Downscale (the browser shrinks the picture
+instead), then Sharpening, then Debanding; where giving up Double is enough, Restore keeps running.
+Brightness, Contrast, Saturation and Expand limited range, then Upscale, then Noise reduction go
+only after all of those. A stage given up says "too slow on this GPU" with the time it took, and
+the Fit to this GPU row says how many steps were taken, such as **Auto · 2 steps down**. While
+the extension changes to a lighter choice, the page shows its own picture. **Keep my choices** runs what
+you chose and gives nothing up: where the card cannot keep up, frames drop, and the row says
+**Keep my choices · frames drop**. In both, a stage the card cannot run says why, such as not
+enough GPU memory. A new graphics card or browser version is timed again, a
 stage that was too slow or failed is timed again the next day, and **Time
 again** in the popup times everything again at once.
 

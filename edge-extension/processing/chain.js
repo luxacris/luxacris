@@ -279,7 +279,8 @@ ${change ? '@group(0) @binding(3) var dv: texture_2d<f32>;\n' : ''}@fragment fn 
 
   /* One chain for a video's planes. video: {width, height, bits, colour (LuxAcrisLogic.colours)};
      stages: [{name, stage}] made for these planes (stage.encode(pass, inputs, outputs)). A stage
-     with `doubles` (Double) comes last of the plane stages: it reads the luma and writes its own 2x
+     with `lumaOnly` (Restore luma only) writes the luma alone: the chroma after it is the one it
+     read. A stage with `doubles` (Double) comes last of the plane stages: it reads the luma and writes its own 2x
      luma plane (stage.output), and the chain's picture is then twice the video's size. A stage with
      `shown: true` (Sharpen) works on the picture as shown (stage.encode(pass, input view, output
      view, width, height)), after the levels, in the order given. */
@@ -364,20 +365,23 @@ ${change ? '@group(0) @binding(3) var dv: texture_2d<f32>;\n' : ''}@fragment fn 
           {binding: 0, resource: source}, {binding: 1, resource: {buffer: colour}},
           {binding: 2, resource: {buffer: planes[0][0]}}, {binding: 3, resource: {buffer: planes[0][1]}}]}));
         pass.dispatchWorkgroups(Math.ceil(cw / 8), Math.ceil(ch / 8));
-        let from = 0;
+        // Each plane's set (0: the unpacked picture; 1 and 2 in turn) as the next stage reads it.
+        let y = 0, c = 0;
+        const next = n => n === 1 ? 2 : 1;
         for (const s of stages) {
-          if (s.stage.doubles) { s.stage.encode(pass, planes[from]); continue; }
-          const to = from === 1 ? 2 : 1;
-          s.stage.encode(pass, planes[from], planes[to]);
-          from = to;
+          const inputs = [planes[y][0], planes[c][1]];
+          if (s.stage.doubles) { s.stage.encode(pass, inputs); continue; }
+          s.stage.encode(pass, inputs, [planes[next(y)][0], planes[next(c)][1]]);
+          y = next(y);
+          if (!s.stage.lumaOnly) c = next(c);
         }
         // A scaler next reads the whole picture (the browser's plus the change); else Present adds the
         // change to the browser's picture where it samples it for the canvas.
         const pk = prog[`${scale === 2 ? 'pack2' : 'pack'}-${scaler ? kind : 'change'}`];
-        const luma = scale === 2 ? stages[doubling].stage.output : planes[from][0];
+        const luma = scale === 2 ? stages[doubling].stage.output : planes[y][0];
         const entries = [{binding: 1, resource: {buffer: colour}},
           {binding: 2, resource: {buffer: planes[0][0]}}, {binding: 3, resource: {buffer: planes[0][1]}},
-          {binding: 4, resource: {buffer: luma}}, {binding: 5, resource: {buffer: planes[from][1]}},
+          {binding: 4, resource: {buffer: luma}}, {binding: 5, resource: {buffer: planes[c][1]}},
           {binding: 6, resource: resultView}];
         if (scaler) entries.push({binding: 0, resource: source}, {binding: 7, resource: prog.sampler});
         pass.setPipeline(pk.pipeline);
@@ -470,14 +474,20 @@ ${change ? '@group(0) @binding(3) var dv: texture_2d<f32>;\n' : ''}@fragment fn 
      of the canvas format: the median of `runs` frames after `warm` untimed ones. Timestamp
      queries when the device has them, else the wall time of each frame's submission until the
      GPU is done (an upper bound). `size`: the target's size, [width, height] (by default the
-     chain's picture); the picture is drawn at it, and the output stages run at it. */
+     chain's picture); the picture is drawn at it, and the output stages run at it. A browser rounds
+     its clock: a frame shorter than one step of it can read 0, and a run with no longer frame reads
+     as that step (the smallest between two of the run's readings, at least the nanosecond they count
+     in): within one step of the clock, never no time. A submission the device refuses is an error its
+     scope reports (`guarded`), not a reading. */
   async function time(device, chain, format, {runs = 24, warm = 4, features = [], size = null, fullSize = null} = {}) {
     const frame = syntheticFrame(device, chain.width, chain.height);
     const [tw, th] = size || [chain.outWidth || chain.width, chain.outHeight || chain.height];
     const target = device.createTexture({size: [tw, th], format, usage: GPUTextureUsage.RENDER_ATTACHMENT});
     const view = target.createView(), source = frame.createView(), shownAt = {size: [tw, th], fullSize};
     const stamps = features.includes('timestamp-query');
-    const out = [];
+    // The clock's readings, in its own unit: `perMs` of them a millisecond.
+    const out = [], marks = [];
+    let perMs = 1;
     try {
       for (let i = 0; i < warm; i++) {
         const e = device.createCommandEncoder();
@@ -501,6 +511,8 @@ ${change ? '@group(0) @binding(3) var dv: texture_2d<f32>;\n' : ''}@fragment fn 
         await read.mapAsync(GPUMapMode.READ);
         const t = new BigInt64Array(read.getMappedRange());
         for (let i = 0; i < runs; i++) out.push(Number(t[2 * i + 1] - t[2 * i]) / 1e6);
+        for (const v of t) marks.push(Number(v - t[0]));
+        perMs = 1e6;
         read.unmap();
         [querySet, resolve, read].forEach(o => o.destroy());
       } else {
@@ -510,16 +522,20 @@ ${change ? '@group(0) @binding(3) var dv: texture_2d<f32>;\n' : ''}@fragment fn 
           const t0 = performance.now();
           device.queue.submit([e.finish()]);
           await device.queue.onSubmittedWorkDone();
-          out.push(performance.now() - t0);
+          const t1 = performance.now();
+          out.push(t1 - t0);
+          marks.push(t0, t1);
         }
       }
     } finally {
       frame.destroy();
       target.destroy();
     }
-    // A submission the device refused leaves its timestamps at 0: never a time that passes.
     const valid = out.filter(v => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
-    return valid.length ? valid[Math.floor(valid.length / 2)] : null;
+    if (valid.length) return valid[Math.floor(valid.length / 2)];
+    marks.sort((a, b) => a - b);
+    const steps = marks.map((v, i) => v - marks[i - 1]).filter(d => d > 0);
+    return steps.length ? Math.min(...steps) / perMs : 1e-6;
   }
 
   return {open, create, time, programs, guarded, stagePlanes};
