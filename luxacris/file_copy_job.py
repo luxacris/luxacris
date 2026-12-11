@@ -431,25 +431,33 @@ def write(mpv, job, plan, size, picture, mpv_log, track=None, edition=None, stop
         raise Failed(f'the picture was drawn at {drawn}, not at {tuple(picture)} as planned')
 
 
-def run(job_path):
-    """Plan and write the job at `job_path`; returns the exit code."""
+def application():
+    """The copy's process made its own, for good: Windows' error boxes off, the application with the player's
+    look and Qt's own dialogs, and every window and mpv of it off the user's desktop
+    (package_check.keep_off_desktop). -> the application."""
     from .package_check import keep_off_desktop, quiet_system_errors
     quiet_system_errors()               # before Qt and the player load, before mpv starts
     from PySide6.QtCore import QCoreApplication, Qt
     from PySide6.QtWidgets import QApplication
-    from . import player_log
     from .app import STYLE
+    QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
+    app = QApplication(sys.argv[:1])
+    app.setStyle('Fusion')
+    app.setStyleSheet(STYLE)
+    keep_off_desktop(app)
+    return app
+
+
+def run(job_path):
+    """Plan and write the job at `job_path`; returns the exit code."""
+    from . import player_log
     journal = player_log.get(LOG)
     job_path = Path(job_path)
     job = json.loads(job_path.read_text(encoding='utf-8'))
     part = part_file(job['target'])
     stop = Stop(sys.stdin)
     try:
-        QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
-        app = QApplication.instance() or QApplication(sys.argv[:1])
-        app.setStyle('Fusion')
-        app.setStyleSheet(STYLE)
-        keep_off_desktop(app)
+        app = application()
         say('preparing')
         planner = Planner(app, job, job_path.parent, stop)
         try:

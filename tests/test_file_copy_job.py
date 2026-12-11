@@ -44,6 +44,46 @@ def no_job(monkeypatch):
     monkeypatch.setattr(child_jobs, 'contain_mpv', lambda pid: True)
     monkeypatch.setattr(J, 'cache_arguments', lambda: ['--gpu-shader-cache=yes'])
     monkeypatch.setattr(J, 'PROGRESS_S', 0.0)
+    # run() in a test is not a process of its own: the real setup would keep this process's later windows and mpv
+    # off the desktop, for every test after it
+    monkeypatch.setattr(J, 'application', lambda: 'the application')
+
+
+APPLICATION = J.application
+
+
+def test_the_copys_process_is_made_its_own_before_its_player(monkeypatch):
+    """On stand-ins: the real setup changes its process for good. It runs for real in the real-player tests'
+    processes (test_file_copy_mpv.py)."""
+    import sys
+    import PySide6.QtCore
+    import PySide6.QtWidgets
+    from luxacris import app as player, package_check
+    did = []
+
+    class Core:
+        @staticmethod
+        def setAttribute(which):
+            did.append(('dialogs', which))
+
+    class Application:
+        def __init__(self, arguments):
+            did.append(('application', arguments))
+
+        def setStyle(self, name):
+            did.append(('style', name))
+
+        def setStyleSheet(self, sheet):
+            did.append(('sheet', sheet))
+    monkeypatch.setattr(PySide6.QtCore, 'QCoreApplication', Core)
+    monkeypatch.setattr(PySide6.QtWidgets, 'QApplication', Application)
+    monkeypatch.setattr(package_check, 'quiet_system_errors', lambda: did.append('no error boxes'))
+    monkeypatch.setattr(package_check, 'keep_off_desktop', lambda app: did.append(('off the desktop', app)))
+    made = APPLICATION()
+    assert did == ['no error boxes',                                # before anything of Qt
+                   ('dialogs', PySide6.QtCore.Qt.ApplicationAttribute.AA_DontUseNativeDialogs),   # the keeper sees Qt's
+                   ('application', sys.argv[:1]), ('style', 'Fusion'), ('sheet', player.STYLE),
+                   ('off the desktop', made)]
 
 
 def said(capsys):
@@ -385,7 +425,7 @@ class Planned:
     window = types.SimpleNamespace(backend=types.SimpleNamespace(mpv_path='mpv.exe'))
 
     def __init__(self, app, job, folder, stop):
-        pass
+        assert app == 'the application'         # its process's own, made first (no_job's stand-in)
 
     def open(self):
         pass
