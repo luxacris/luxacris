@@ -303,10 +303,11 @@ next) appear at the top left of the picture, where no control covers them.
 While the console shows, the subtitles move up above it, and they go back down
 when it hides. In full screen the console and the settings menu are drawn
 larger, so they read from across the room. In a window narrower than about
-990 pixels the Playback info button leaves the console (I and the right-click
-menu still show the overlay); a window filling half of a 1920-pixel screen keeps
-all six menu buttons. Below about 910 pixels they fold into one **Settings**
-button (three dots) that lists the menus. A wider window brings the buttons back.
+1070 pixels the Playback info button leaves the console (I and the right-click
+menu still show the overlay), then, below about 990 pixels, the Processed copy
+button (Ctrl+7 and the right-click menu still open it); a window filling half of
+a 1920-pixel screen keeps the six playback menu buttons. Below about 910 pixels
+they fold into one **Settings** button (three dots) that lists the menus. A wider window brings the buttons back.
 
 **The mouse wheel** over the picture or the volume slider changes the volume, in
 steps of 5 % as Up and Down do; tilting the wheel (or a horizontal wheel) seeks
@@ -316,7 +317,7 @@ browser player does the same.
 ### The right-click menu
 
 Right-click the video for Open file, Open folder, Open URL, Close file, Settings
-(a submenu with the six menus), Window size, Always on top, Playback info, Playback log, Save diagnostics, Keyboard
+(a submenu with the seven menus), Window size, Always on top, Playback info, Playback log, Save diagnostics, Keyboard
 shortcuts, Add to playlist, Screenshot (with or without subtitles), Screenshots original
 and processed, Open screenshot folder, A-B loop, Go to live (on a live stream), User guide and About.
 
@@ -348,14 +349,14 @@ popup takes its shots of the picture the page shows ([Picture processing on othe
 
 ### Processed copy
 
-**Video ▸ Processed copy** writes the open video to a new file with the picture the player makes of it,
-every plugin you have on, so a TV or another player can show that picture without Lux Acris. An HDR
-video becomes an HDR10 file, an SDR video an SDR file. The file is Matroska (`.mkv`) with HEVC video and
-the sound track playing now with all its channels, without loss (FLAC). The whole picture is in it
-(Picture size does not apply), without subtitles, Room or Dither; other sound tracks and subtitle tracks
-are not copied. The picture is the one on your screen now: the preset in effect, also one you chose by hand
-for this video, with the choices you changed for this video (the processed picture also while Compare shows
-the original). Its edition and its sound offset are the copy's too.
+**Processed copy**, a menu of its own (the console's save button, Ctrl+7, or right-click → Settings), writes the
+open video to a new file with the picture the player makes of it, every plugin you have on, so a TV or another
+player can show that picture without Lux Acris. An HDR video becomes an HDR10 file, an SDR video an SDR file.
+The file is Matroska (`.mkv`) with HEVC video and the sound and subtitle tracks you choose. The whole picture is
+in it (Picture size does not apply), without Room or Dither. The picture is the one on your screen now: the
+preset in effect, also one you chose by hand for this video, with the choices you changed for this video (the
+processed picture also while Compare shows the original). Its edition, its sound offset and the subtitle delay
+are the copy's too.
 
 - **Size**: the video's own, or the largest picture of its shape that fits 1920 × 1080 or 3840 × 2160
   (the default).
@@ -363,13 +364,32 @@ the original). Its edition and its sound offset are the copy's too.
   that rate, with your Motion choice and its frame-rate limit; at the video's own rate it has nothing to add.
 - **HDR peak**: the brightness the HDR10 file is made for, 1000 nits by default. Choose your TV's peak if
   you know it. Not used for an SDR video.
-- **Encoder**: your GPU's (fast), or x265 on the processor (slower, smaller files).
+- **Encoder**: the encoder of a graphics card in your PC (fast; at first the one of the card the player runs
+  on), or x265 on the processor (slower, smaller files). A graphics card's encoder that does not take a picture (some do not below a certain size)
+  stops the copy and says which one, for which picture, and what to try; an AMD graphics card's says the sizes it
+  takes.
+- **Sound**: every sound track of the video, each **kept as it is**, written as **FLAC** (no loss),
+  **Dolby Digital**, **Dolby Digital Plus**, **AAC** or **Opus**, or **left out**. Each format writes a track
+  with each sound in its own speaker; where a format cannot hold the track's speakers as they are (Dolby Digital
+  and Dolby Digital Plus hold 5.1 at most, Opus holds mono, 2.0, 3.0, quad, 5.1 and 7.1), it is written in the
+  nearest layout the format holds, with silent speakers added where that is enough (2.1 as 5.1 in Opus audio) or mixed
+  down where not, and its row says which (`5.1 from 2.1`). Every track
+  is kept as it is unless you choose; a track that cannot be (a video whose edition joins parts of it, a format
+  the file cannot hold) is FLAC, and says why. The track playing now is the file's default sound track; each
+  track keeps its own marks (commentary, for the hard of hearing). A sound file added to the video is left out.
+- **Subtitles**: every subtitle track, each kept as it is, made **SRT** (text subtitles) or left out, and
+  **In the picture**: one track drawn into the picture as you see it, with your size, position and text style
+  (it can be kept as a track as well). While one is drawn, no subtitle track of the file is marked to show by
+  itself, so another player does not show the drawn lines twice.
 
-**Save a copy…** asks where to write the file and starts. The copy first works out the picture as the
-player would show it (some seconds), then writes; the page and the Video row show the progress, and **Cancel** stops it and removes the part written. You can go on watching meanwhile; a
-copy takes as long as your GPU needs for every frame, which can be longer than the video. The file gets
-its name only when it is whole. A copy can be made of a video file on a drive, with the player's own mpv
-on Vulkan; where it cannot, the row says why.
+Your choices of tracks are for this video only. **Save a copy…** asks where to write the file and starts. The
+copy first works out the picture as the player would show it (some seconds), then writes the picture, then each
+sound track you chose in another format, then puts the file together; the page and its row in the menus show
+which step and how far, and **Cancel** stops it and removes what it wrote. You can go on watching meanwhile; a
+copy takes as long as your graphics card needs for every frame, which can be longer than the video. Until the
+file is put together a copy needs about twice its size on that drive. The file gets its name only when it is
+whole. A copy can be made of a video file on a drive, with the player's own mpv on Vulkan; where it cannot, the
+row says why.
 
 ### The window
 
@@ -440,8 +460,8 @@ position, overlay placement, renderer events and known failure category. See [Pr
 
 ![The Subtitles menu](user-guide/settings-menu.png)
 
-Six buttons on the console open the player's menus directly: Audio, Subtitles,
-Playlist, Video, HDR and Post-processing. A menu opens as a sheet along the
+Seven buttons on the console open the player's menus directly: Audio, Subtitles,
+Playlist, Video, HDR, Post-processing and Processed copy. A menu opens as a sheet along the
 right edge of the picture, from below the player's messages down to the
 console; a long page scrolls inside it. While more rows lie below its edge, the
 last rows fade out above a small arrow; at the end of the page the arrow goes.
@@ -460,9 +480,10 @@ Settings opens any of them too, also on the home page.
 | Audio | Track (the audio tracks), Night mode (Off, Light, Strong), Maximum volume (100 % to 200 %), ReplayGain (Off, Track, Album), Output device, Passthrough (HDMI) (a switch each for Dolby Digital (AC3), Dolby Digital Plus (E-AC3), DTS, DTS-HD MA / DTS:X and Dolby TrueHD / Atmos), Speaker layout, Encode to Dolby Digital, Exclusive mode, Audio delay, Keep receiver awake, Release when paused, Restart audio output |
 | Subtitles | Track (Off and the subtitle tracks), Second subtitles, Size and position (with In black bars), Text style, Subtitle delay, Subtitle mode, Brightness in HDR, Load subtitles… |
 | Playlist | The folder or playlist being played (see [Playlists and folders](#playlists-and-folders)) |
-| Video | Playback speed (first, see below), Chapters, Edition (discs), Title (discs), Picture size (with Aspect ratio), Refresh rate (with Sync video to the display), Input range, Output range, Colour profile (ICC), Seek-bar thumbnails, Screenshots (format, HDR and folder), Processed copy (Size, Frame rate, HDR peak, Encoder, Save a copy…), Addresses (Quality, Request headers, Recent addresses, yt-dlp, Browser sign-in, Use my yt-dlp config and plugins, Extra arguments), New versions |
+| Video | Playback speed (first, see below), Chapters, Edition (discs), Title (discs), Picture size (with Aspect ratio), Refresh rate (with Sync video to the display), Input range, Output range, Colour profile (ICC), Seek-bar thumbnails, Screenshots (format, HDR and folder), Addresses (Quality, Request headers, Recent addresses, yt-dlp, Browser sign-in, Use my yt-dlp config and plugins, Extra arguments), New versions |
 | HDR | Output format, Tone mapping by, Tone curve, Peak brightness, Room, SDR video, Dolby Vision, Turn on Windows HDR for HDR video |
 | Post-processing | The picture settings below |
+| Processed copy | Size, Frame rate, HDR peak, Encoder, Sound (each sound track), Subtitles (each subtitle track, In the picture), Save a copy… (see [Processed copy](#processed-copy)) |
 
 Audio's first line says what plays now, HDR's what the display gets. A track
 you pick brings you back to its menu. The captions button, CC (C), only turns
@@ -1587,7 +1608,7 @@ Space, Esc and Tab for itself.
 | F, F11 | Full screen |
 | T | Theater (maximise / restore) |
 | I | Playback info |
-| Ctrl+1 … Ctrl+6 | Open or close the Audio, Subtitles, Playlist, Video, HDR or Post-processing menu |
+| Ctrl+1 … Ctrl+7 | Open or close the Audio, Subtitles, Playlist, Video, HDR, Post-processing or Processed copy menu |
 | Shift+T | Always on top |
 | Alt+0 / Alt+1 / Alt+2 | Window size 50 % / 100 % / 200 % |
 | F1 | User guide |

@@ -213,8 +213,9 @@ Windows 11's variable system font.
   the playlist, Size and position), or no row has one (Post-processing, whose switches say the state;
   the switch and step pages), or only the choices have a mark, the tick of the one in effect (every
   other page). The back row's chevron is navigation, not an icon. Rows reuse the player's glyphs where
-  one fits (`dolby`, `skip-next`, `play`, `file-video-outline`, `subtitles-outline`); six are new, from the same bundled mdi6 set
-  (`monitor-shimmer`, `shuffle-variant`, `folder-arrow-right-outline`, `lock-outline`, `format-vertical-align-top`, `arrow-collapse-down`); `closed-caption` is the captions button's alone, and a block's Track row has its
+  one fits (`dolby`, `skip-next`, `play`, `file-video-outline`, `subtitles-outline`); eight are new, from the same bundled mdi6 set
+  (`monitor-shimmer`, `shuffle-variant`, `folder-arrow-right-outline`, `lock-outline`, `format-vertical-align-top`, `arrow-collapse-down`,
+  and Processed copy's `chip` and `close`); `closed-caption` is the captions button's alone, and a block's Track row has its
   block button's glyph. Which page has which rule: [local-player-menus.md](../local-player-menus.md#icons).
 - **Colour:**
   - Default is `TEXT_PRIMARY`.
@@ -325,8 +326,9 @@ The desktop players' own layout. Both players share it (`player_ui.Controls` and
   (on/off) show `closed-caption`; the local player's Subtitles menu button shows `subtitles-outline`.
 - **Narrow windows:** play/pause stays on the centre line. When the bar is too narrow for both side
   clusters, the lowest-priority button, Playback info, gives way first (the local player below
-  992 px; I and the right-click menu still open it), then the local player's six menu buttons fold
-  into one overflow button (below 912 px). A half-screen 960 px window keeps all six.
+  1072 px; I and the right-click menu still open it), then the local player's Processed copy button
+  (below 992 px), then its six playback menu buttons fold into one overflow button (below 912 px). A
+  half-screen 960 px window keeps those six.
 
 **The settings sheet** (`SettingsMenu`): the menu (the YouTube player's gear menu, the local player's
 blocks) is a sheet docked flush to the picture's right edge. It is square, `SURFACE_RAISED`, with a 1 px `SEPARATOR` on its inner edge. It reaches from the

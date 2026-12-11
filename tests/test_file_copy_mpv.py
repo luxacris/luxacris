@@ -327,6 +327,11 @@ def test_amds_encoder_names_the_sizes_it_takes_where_it_refuses_a_picture(clip, 
         pytest.skip("this GPU's encoder takes a picture of 128x72")
     assert made.returncode == 2, made.returncode
     assert re.search(r'takes pictures of \d+x\d+ to \d+x\d+ on this GPU, not 128x72', J.reason(log)), J.reason(log)
+    # the copy says them in the player's words, from that line
+    said = J.picture_failed({'encoder': 'amf', 'rate': 60.0}, (128, 72), J.Ran(2, None, '', None), log)
+    assert re.fullmatch(r'the encoder AMD GPU takes pictures of \d+ × \d+ to \d+ × \d+ on this GPU, not 128 × 72: '
+                        r"choose a size inside them, or the encoder x265 \(its own words are in the copy's Playback "
+                        r'log\)', said), said
 
 
 def encoder_help(name):
@@ -400,7 +405,8 @@ def test_the_copys_process_writes_the_players_picture_of_the_video(clip, tmp_pat
     folder.mkdir()
     target = tmp_path / 'copy.mkv'
     job = {'source': str(clip), 'target': str(target), 'kind': 'sdr', 'peak': 1000, 'rate': None, 'size': '1080p',
-           'encoder': 'x265'}
+           'encoder': 'x265', 'sound': [{'id': 1, 'how': 'keep', 'codec': 'flac', 'file': '', 'src': None}],
+           'subtitles': [], 'drawn': None, 'sub_delay': 0.0}
     # the viewer is a second into it; of the picture's choices, which the player sends whole, one stands for all
     record = ((str(clip), 1.0, float(SECONDS)),
               {'aid': 1, 'sid': None, 'external_subs': [], 'sid_external': None,
@@ -414,13 +420,16 @@ def test_the_copys_process_writes_the_players_picture_of_the_video(clip, tmp_pat
     assert made.returncode == 0 and said[-1] == {'stage': 'done'}, (said[-3:], made.stderr[-2000:])
     stages = [m['stage'] for m in said]
     assert stages[0] == 'preparing' and 'writing' in stages and 'failed' not in stages
-    writing = [m for m in said if m['stage'] == 'writing']
-    assert writing[-1]['size'] == [1920, 1080] and writing[-1]['duration'] == pytest.approx(SECONDS, abs=0.1)
+    # the picture, then the file put together (its sound kept as it is: no sound track to write)
+    steps = [m['step'] for m in said if m['stage'] == 'writing']
+    assert steps[0] == 'picture' and steps[-1] == 'join' and 'sound' not in steps
+    picture = [m for m in said if m.get('step') == 'picture']
+    assert picture[-1]['size'] == [1920, 1080] and picture[-1]['duration'] == pytest.approx(SECONDS, abs=0.1)
     # the planning player asks its mpv for no option that is gone: the copy's log has no such line
     from luxacris import player_log
     log = (Path(player_log.folder()) / 'copy.log').read_text(encoding='utf-8', errors='replace')
     assert 'mpv started' in log and 'deprecated' not in log and 'was removed' not in log
-    assert target.is_file() and not J.part_file(target).exists()
+    assert target.is_file() and not J.part_file(target).exists() and not J.pieces_folder(target).exists()
     file = read(target)
     assert file['size'] == (1920, 1080) and file['video'] == 'hevc' and file['sound'] == 'flac'
     assert file['duration'] == pytest.approx(SECONDS, abs=0.1) and pictures(target, tmp_path) == SECONDS * 24
@@ -514,19 +523,19 @@ def test_cancel_in_the_player_ends_the_copy_and_removes_its_part(app, long_clip,
         feature.choose('size', '4k')
         feature.choose('encoder', 'x265')
         target = tmp_path / 'saved.mkv'
-        part = J.part_file(target)
+        part, pieces = J.part_file(target), J.pieces_folder(target)
         feature.ask_path = lambda: str(target)
         for stage in ('preparing', 'writing'):
             feature.save()
             folder = Path(feature.folder.name)
             if stage == 'writing':
                 player.wait(lambda: (feature.message or {}).get('stage') == 'writing' or not feature.writing(), 300)
-                assert feature.writing() and part.is_file(), feature.ended
+                assert feature.writing() and (pieces / 'picture.mkv').is_file(), feature.ended
             asked = time.monotonic()
             feature.cancel()
             assert time.monotonic() - asked < L.STOP_MS / 1000 - 2, stage
             assert not feature.writing() and feature.ended == 'Cancelled: nothing was saved.', (stage, feature.ended)
-            assert not part.exists() and not target.exists() and not folder.exists(), stage
+            assert not part.exists() and not pieces.exists() and not target.exists() and not folder.exists(), stage
         assert window.loaded and window.backend.connected
     finally:
         player.close()

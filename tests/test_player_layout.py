@@ -90,12 +90,13 @@ def make_window(kind, tmp_path, monkeypatch):
 
 
 def menu_buttons(window):
-    """The menu buttons the bar shows: the YouTube player's gear; the local player's six
-    block buttons, or in a narrow bar the overflow button they fold into."""
+    """The menu buttons the bar shows: the YouTube player's gear; the local player's seven
+    block buttons (six in a bar too narrow for Processed copy's), or in a narrow bar the overflow
+    button the six fold into."""
     if not isinstance(window, LocalPlayerWindow):
         return [window.gear]
     blocks = list(window.menu_block_buttons.values())
-    return [window.menu_overflow] if blocks[0].isHidden() else blocks
+    return [window.menu_overflow] if blocks[0].isHidden() else [b for b in blocks if not b.isHidden()]
 
 
 def bar_buttons(window):
@@ -253,7 +254,7 @@ def test_every_console_button_has_a_name_and_names_its_key(kind, tmp_path, monke
         for button, key in keys.items():
             assert key and f'({key})' in button.toolTip(), (button.toolTip(), key)
         if kind == 'local':     # the block name is each block button's tooltip and accessible name
-            names = ['Audio', 'Subtitles', 'Playlist', 'Video', 'HDR', 'Post-processing']
+            names = ['Audio', 'Subtitles', 'Playlist', 'Video', 'HDR', 'Post-processing', 'Processed copy']
             assert [b.accessibleName() for b in window.menu_block_buttons.values()] == names
             assert [b.toolTip() for b in window.menu_block_buttons.values()] == names
             assert window.menu_overflow.accessibleName() == window.menu_overflow.toolTip() == 'Settings'
@@ -690,22 +691,27 @@ def test_the_smallest_window_keeps_play_centred(kind, tmp_path, monkeypatch):
 
 
 def test_the_block_buttons_fold_at_the_measured_widths(tmp_path, monkeypatch):
-    """The local player's full bar needs 992 px to keep play/pause centred (1×, 40 px wide
-    right-hand buttons); narrower, Playback info gives way first, so a half-screen 960 px window
-    keeps all six block buttons, and below 912 px they fold into the overflow button. Play/pause
-    stays on the centre line at each step, and the row comes back."""
+    """The local player's full bar needs 1072 px to keep play/pause centred (1×, 40 px wide
+    right-hand buttons); narrower, Playback info gives way first, then Processed copy's button, so a
+    half-screen 960 px window keeps the six playback blocks, and below 912 px they fold into the overflow
+    button. Play/pause stays on the centre line at each step, and the row comes back."""
     window = make_window('local', tmp_path, monkeypatch)
     try:
         place(window, 1280, 720)
         controls = window.controls
-        assert [controls.fold_threshold(n) for n in range(3)] == [992, 912, 512]
+        assert [controls.fold_threshold(n) for n in range(4)] == [1072, 992, 912, 512]
         assert {b.width() for b in bar_buttons(window) if controls.right.indexOf(b) >= 0} == {40}
-        blocks = list(window.menu_block_buttons.values())
-        for width, full, info in ((1280, True, True), (992, True, True), (991, True, False), (960, True, False),
-                                  (912, True, False), (911, False, False), (640, False, False), (1200, True, True)):
+        blocks = [b for page, b in window.menu_block_buttons.items() if page != 'copy']
+        copy = window.menu_block_buttons['copy']
+        for width, full, copied, info in (
+                (1280, True, True, True), (1072, True, True, True), (1071, True, True, False),
+                (992, True, True, False), (991, True, False, False), (960, True, False, False),
+                (912, True, False, False), (911, False, False, False), (640, False, False, False),
+                (1200, True, True, True)):
             place(window, width, 600)
             assert window.video.width() == width
             assert all(b.isVisible() == full for b in blocks), width
+            assert copy.isVisible() == copied, width
             assert window.menu_overflow.isVisible() != full and window.info_button.isVisible() == info, width
             bar, shown = rect(controls), [b for b in bar_buttons(window) if b.isVisible()]
             assert abs(rect(window.play).center().x() - bar.center().x()) <= 1, width

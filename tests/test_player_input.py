@@ -200,7 +200,7 @@ def test_space_pauses_with_a_clicked_control_bar_button_focused(kind, tmp_path, 
     window, pauses = make_window(kind, tmp_path, monkeypatch)
     try:
         bar_buttons = [window.play, window.mute, window.cc, window.theater_button, window.fullscreen_button]
-        if kind == 'local':     # the six block buttons and their overflow button in place of the gear
+        if kind == 'local':     # the seven block buttons and their overflow button in place of the gear
             bar_buttons += [window.info_button, window.previous_button, window.next_button,
                             *window.menu_block_buttons.values(), window.menu_overflow]
         else:

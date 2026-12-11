@@ -15,7 +15,8 @@ STEPS = (
      'Open file…, Open folder… or Open URL… above, or drop a file, a folder or a playlist on the window. '
      'A file brings the other videos of its folder as the playlist.'),
     ('The menus',
-     'Six buttons on the console open the menus: Audio, Subtitles, Playlist, Video, HDR and Post-processing. '
+     'Seven buttons on the console open the menus: Audio, Subtitles, Playlist, Video, HDR, Post-processing and '
+     'Processed copy. '
      'Right-click → Settings opens them too, here as well.'),
     ('The picture',
      'Post-processing lists the picture steps in the order they run. For your own files the defaults keep the '

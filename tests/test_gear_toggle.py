@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
 """The settings gear toggles the settings menu: a press on it while the menu is
-open closes the menu, every time. The local player's six block buttons do the same
+open closes the menu, every time. The local player's seven block buttons do the same
 for their own block, and switch the menu to theirs while another block is open
 (local-player-menus.md, Control bar).
 
@@ -249,11 +249,11 @@ def test_another_block_button_switches_the_open_block(capture, tmp_path, monkeyp
     from luxacris.player_ui import ON_STYLE
     window = make_window('local', tmp_path, monkeypatch)
     menu, blocks = window.settings_menu, window.menu_block_buttons
-    assert list(blocks) == ['audio', 'subtitles', 'queue', 'video', 'display', 'post']
+    assert list(blocks) == ['audio', 'subtitles', 'queue', 'video', 'display', 'post', 'copy']
     try:
         QTest.mouseClick(blocks['audio'], LEFT)
         assert menu.isVisible() and menu.page == 'audio'
-        for page in ('subtitles', 'queue', 'video', 'display', 'post', 'audio'):
+        for page in ('subtitles', 'queue', 'video', 'display', 'post', 'copy', 'audio'):
             assert click_like_windows(window, blocks[page], capture) == 0, page   # the menu never sees it
             assert menu.isVisible() and menu.page == page, page
             assert [b.styleSheet() == ON_STYLE for b in blocks.values()] == [p == page for p in blocks], page
@@ -325,7 +325,8 @@ def test_block_navigation_back_escape_and_the_overflow_list(tmp_path, monkeypatc
         QTest.mouseClick(window.menu_overflow, LEFT)
         assert menu.isVisible() and menu.page == 'blocks'
         rows = [b.property('title') for b in menu.body.findChildren(QPushButton) if b.property('title')]
-        assert rows == ['Settings', 'Audio', 'Subtitles', 'Playlist', 'Video', 'HDR', 'Post-processing']
+        assert rows == ['Settings', 'Audio', 'Subtitles', 'Playlist', 'Video', 'HDR', 'Post-processing',
+                        'Processed copy']
         row = next(b for b in menu.body.findChildren(QPushButton) if b.property('title') == 'HDR')
         QTest.mouseClick(row, LEFT)
         assert menu.page == 'display'
@@ -342,7 +343,8 @@ def test_block_navigation_back_escape_and_the_overflow_list(tmp_path, monkeypatc
         window.context_actions(context)
         settings = next(a for a in context.actions() if a.text() == 'Settings').menu()
         assert [a.text() for a in settings.actions()] == ['Audio\tCtrl+1', 'Subtitles\tCtrl+2', 'Playlist\tCtrl+3',
-                                                         'Video\tCtrl+4', 'HDR\tCtrl+5', 'Post-processing\tCtrl+6']
+                                                         'Video\tCtrl+4', 'HDR\tCtrl+5', 'Post-processing\tCtrl+6',
+                                                         'Processed copy\tCtrl+7']
         next(a for a in settings.actions() if a.text().startswith('Video')).trigger()
         assert menu.isVisible() and menu.page == 'video'
         QTest.keyClick(menu.focusWidget(), Qt.Key.Key_Escape)

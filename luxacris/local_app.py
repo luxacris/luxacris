@@ -249,7 +249,7 @@ class LocalPlayerWindow(PlayerWindow):
         return self.stack
 
     def menu_buttons(self):
-        """The six block buttons in place of the gear, each opening its block, and the overflow
+        """The seven block buttons in place of the gear, each opening its block, and the overflow
         button they fold into in a narrow bar (local-player-menus.md)."""
         menu = self.settings_menu
         self.menu_block_buttons = {}
@@ -262,9 +262,13 @@ class LocalPlayerWindow(PlayerWindow):
         return [*self.menu_block_buttons.values(), self.menu_overflow]
 
     def folded_controls(self):
-        """Playback info gives way first (it stays on I and in the right-click menu), then the
-        block buttons fold into the overflow button."""
-        return [([self.info_button], []), (list(self.menu_block_buttons.values()), [self.menu_overflow])]
+        """Playback info gives way first (it stays on I and in the right-click menu), then Processed
+        copy's button (its block stays in the block list, the right-click menu and on its key), then the
+        six playback blocks fold into the overflow button."""
+        blocks = dict(self.menu_block_buttons)
+        copy = [button for button in (blocks.pop('copy', None),) if button is not None]
+        return [([self.info_button], []), *([(copy, [])] if copy else []),
+                (list(blocks.values()), [self.menu_overflow])]
 
     def mpv_arguments(self):
         arguments = [*super().mpv_arguments(), "--resume-playback=no", "--cache=yes", "--demuxer-max-bytes=256MiB",
@@ -1030,10 +1034,13 @@ class LocalPlayerWindow(PlayerWindow):
             self._saver = local_open.Saver(inline=not self.OPEN_WORKER)
         return self._saver
 
-    def _record_args(self):
+    def _record_args(self, saved=True):
         """library.record's (args, kwargs) for the open file's position and track choices, None when
-        nothing is to be saved."""
-        if not self.local_path or not self.loaded or self.duration <= 0 or self.library is None:
+        nothing is to be saved; `saved` False: also for a video the library does not keep (one of no
+        known length; a processed copy's own library, local_copy)."""
+        if not self.local_path or not self.loaded:
+            return None
+        if saved and (self.duration <= 0 or self.library is None):
             return None
         aid = self.intended_aid
         sid, sid_external = self._subtitle_chosen or (None, None)
@@ -2071,14 +2078,14 @@ class LocalPlayerWindow(PlayerWindow):
         about.show_about(self, "Lux Acris")
 
     def hint_blocks(self, sub):
-        """The Settings submenu's blocks name their keys (Ctrl+1 … Ctrl+6)."""
+        """The Settings submenu's blocks name their keys (Ctrl+1 … Ctrl+7)."""
         for entry, (page, name, _) in zip(sub.actions(), self.settings_menu.blocks()):
             entry.setText(self.key_hint(name, f"menu_{page}"))
         return sub
 
     # ------------------------------------------------------------ keys and the window
     def toggle_block(self, page):
-        """Ctrl+1 … Ctrl+6: open a block's menu, or close it when that block is open."""
+        """Ctrl+1 … Ctrl+7: open a block's menu, or close it when that block is open."""
         menu = self.settings_menu
         if page not in {block for block, _, _ in menu.blocks()}:
             return

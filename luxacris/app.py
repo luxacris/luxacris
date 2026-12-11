@@ -788,7 +788,7 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
 
     def menu_buttons(self):
         """Control-bar buttons that open the settings menu, after the captions button: the gear
-        (the Local Player's six block buttons and their overflow button, local-player-menus.md)."""
+        (the Local Player's seven block buttons and their overflow button, local-player-menus.md)."""
         self.gear = icon_button('cog', 'Settings', self.settings_menu.toggle)
         return [self.gear]
 

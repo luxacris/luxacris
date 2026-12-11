@@ -19,18 +19,22 @@ picture_option) and the chain the player set (`chain`, each shader at its stage)
 - The picture is the chain's right before Dither: Dither's shader and Room's are not loaded (DROPPED), mpv's own
   dither is off and the picture is not quantized to a window's depth; the step to the encoder's bits is the
   output's conversion.
-- No subtitles in the picture, no hint (there is no display to tell: the output writes the file's form), no
-  display clock: a set rate times the pictures to its refreshes and leaves the sound's and the video's speed alone
-  (SET).
+- No hint (there is no display to tell: the output writes the file's form), no display clock: a set rate times
+  the pictures to its refreshes and leaves the sound's and the video's speed alone (SET). No subtitles in the
+  picture but the track the viewer has it draw: the planning player shows that one, and its mpv's subtitle options
+  (SUBTITLE: the viewer's size, position and text style as the player sets them for a display that is the file)
+  and the track's id are the file's; a track of a subtitle file comes with the subtitle files in the order mpv
+  numbered them (file_options' `drawn`, `subtitle_files`). Their delay is the file's own (`sub_delay` and
+  Motion's lag in the file): the planning player's holds its own Motion's lag, for the monitor it is parked by.
 - Motion is the player's Motion for a display at the file's rate (the set rate, else the video's): its own plan
   (FileMotion: the player's MotionMixin), then its shader for the rectangle the picture has in the file and its
   options for the level, the file's rate and the video's, under the viewer's Pictures per second cap. Nothing of
   Motion's is taken from the window. Where the plan has no picture of Motion's (at the video's own rate: the
   display is not faster than the video; under a cap below the rate's lowest step), the file has no Motion shader
   and the plan says why in the player's words. Motion's picture trails the clock by the player's motion_lag.
-- The sound is the track's own, every channel of it (command); its delay is the film's own offset and Motion's
-  lag where Motion runs, as the player delays the sound; the screen's lag and the sound device's delay are not a
-  file's.
+- The sound's delay is the film's own offset and Motion's lag where Motion runs, as the player delays the
+  sound (DELAY, which file_tracks gives every track of the file); the screen's lag and the sound device's delay
+  are not a file's. Which tracks the file holds and how: luxacris.file_tracks.
 - The view (VIEW): what corrects the source stays (an aspect override); what fits the picture to the viewer's
   screen does not (Fill, Zoom, pan, alignment, a crop). A file holds the whole picture.
 
@@ -70,7 +74,7 @@ SETUP_FIELDS = {
     'room': 'dark',                           # the viewer's room
     'icc_mode': 'off', 'icc_file': '',        # the display's colour profile
     'sdr_mode': 'as-sdr', 'sdr_white': D.DEFAULT_SDR_WHITE, 'sdr_peak': None, 'sdr_wide': False,   # SDR on HDR
-    'sub_white': D.DEFAULT_SUB_WHITE,         # text subtitles' white on an HDR display (no subtitles in a file)
+    'sub_white': D.DEFAULT_SUB_WHITE,         # text subtitles' white on an HDR display: a file's, at its reference
 }
 SOURCE_KEYS = ('tone-mapping',)          # the rule's values that follow the video, not the display: the window's
 DROPPED = ('room', 'dither')             # config.PIPELINE's stages a file's chain ends before
@@ -105,9 +109,14 @@ PICTURE = ('glsl-', 'scale', 'cscale', 'dscale', 'tscale', 'sigmoid', 'deband', 
            'deinterlace', 'treat-srgb', 'sdr-adjust-gamma', 'vf', 'video-sync', 'blend-subtitles', 'temporal-dither',
            'error-diffusion', 'scaler-', 'sub-hdr-peak', 'video-aspect-override', 'video-unscaled', 'keepaspect',
            'video-zoom', 'video-pan', 'video-align', 'video-crop', 'panscan', 'fbo-format', 'hwdec')
+# mpv's options that style the subtitles drawn into the picture (the drawn track's: file_options), but those that
+# say which subtitles are loaded or shown, which the file's set says itself
+SUBTITLE = ('sub-', 'image-subs-')
+NOT_SUBTITLE = ('sub-files', 'sub-file-paths', 'sub-auto', 'sub-visibility', 'sub-create-cc-track')
 # Names our mpv keeps only to say that their option is deprecated or gone: asking for one writes that to the log
 GONE = ('gamma-auto', 'gamut-warning', 'gamut-clipping', 'tone-mapping-desaturate',
-        'tone-mapping-desaturate-exponent')
+        'tone-mapping-desaturate-exponent', 'sub-ass-line-spacing', 'sub-ass-vsfilter-aspect-compat',
+        'sub-ass-vsfilter-blur-compat', 'sub-ass-hinting', 'sub-ass-shaper', 'sub-ass-force-style')
 RATE = 'display-fps-override'            # the set rate: display sync at that rate, a picture a refresh
 DELAY = 'audio-delay'
 
@@ -149,6 +158,11 @@ def file_extras(extras):
 def picture_option(name):
     """Whether mpv's option `name` makes the picture (PICTURE) and is still an option (GONE)."""
     return name.startswith(PICTURE) and name not in GONE
+
+
+def subtitle_option(name):
+    """Whether mpv's option `name` styles the subtitles drawn into the picture (SUBTITLE, NOT_SUBTITLE)."""
+    return name.startswith(SUBTITLE) and name not in NOT_SUBTITLE and name not in GONE
 
 
 def same(a, b):
@@ -256,7 +270,7 @@ def _stages(chain, wanted):
 
 
 def file_options(window, chain, video, setup, level, picture, peak=PEAK, rate=None, audio_offset=0.0, build=(),
-                 shaders=None, cap=None):
+                 shaders=None, cap=None, drawn=None, subtitle_files=(), sub_delay=0.0):
     """The file's set (Plan) from the planning player's: `window`, its mpv's options that differ from mpv's default
     {name: value} (the picture's are taken, picture_option); `chain`, the config.ShaderChain it set (each shader at
     its stage); `video` (Video); `setup`, the viewer's DisplaySetup; `level`, the viewer's Motion choice ('off',
@@ -264,13 +278,18 @@ def file_options(window, chain, video, setup, level, picture, peak=PEAK, rate=No
     window's own, at the file's size and view), which Motion is made for; `peak`, an HDR10 file's peak, nits;
     `rate`, the file's set rate, Hz (None: a picture a frame of the video); `audio_offset`, the film's own sound
     offset, s; `build` as in rule; `shaders`, the folder Motion's shader is written to (config.SHADER_CACHE);
-    `cap`, the viewer's Pictures per second cap (player_motion's motion_cap: fps, None for none)."""
+    `cap`, the viewer's Pictures per second cap (player_motion's motion_cap: fps, None for none); `drawn`, mpv's
+    id of the subtitle track drawn into the picture (None: none), with its style from `window` (SUBTITLE) and the
+    subtitle files the planning player loaded (`subtitle_files`, in the order mpv numbered their tracks), moved
+    by `sub_delay` (s: the viewer's subtitle delay) and Motion's lag."""
     unknown = set(view_math.view_properties()) - set(VIEW)
     if unknown:
         raise Undecided(f"the view settings {sorted(unknown)} are not decided for a file")
     out = {name: value for name, value in window.items()
-           if picture_option(name) and VIEW.get(name, KEEP) is KEEP}
-    for name, value in {**rule(video.kind, setup, peak, build), **SET}.items():
+           if (picture_option(name) or (drawn is not None and subtitle_option(name))) and VIEW.get(name, KEEP) is KEEP}
+    shown = {} if drawn is None else {'sid': drawn, 'sub-auto': 'no',
+                                      **({'sub-files': list(subtitle_files)} if subtitle_files else {})}
+    for name, value in {**rule(video.kind, setup, peak, build), **SET, **shown}.items():
         default = D.MPV_DEFAULTS.get(name)
         if default is not None and same(value, default):
             out.pop(name, None)                  # mpv's default: the option left out
@@ -297,6 +316,8 @@ def file_options(window, chain, video, setup, level, picture, peak=PEAK, rate=No
     delay = round(audio_offset + lag, 3)
     if delay:
         out[DELAY] = delay
+    if drawn is not None:
+        out['sub-delay'] = round(sub_delay + lag, 6)
     return Plan(out, lag, why)
 
 

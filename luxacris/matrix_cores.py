@@ -193,6 +193,16 @@ def answered():
     return _device() if _device.cache_info().currsize else None     # a cache hit only: nothing clears _device here
 
 
+@functools.lru_cache(maxsize=1)
+def makers():
+    """The makers (PCI vendor ids) of the PC's graphics adapters as DXGI lists them, software adapters left out:
+    read once a session, at once (no Vulkan probe); empty where they cannot be read."""
+    try:
+        return frozenset(device.vendor for device in _dxgi_adapters())
+    except Exception:       # noqa: BLE001 - no DXGI: none known
+        return frozenset()
+
+
 def probe_wanted():
     """The probe answers only for Vulkan: not when the player is told to use another API."""
     return sys.platform == 'win32' and os.environ.get('LUXACRIS_GPU_API', 'auto').lower() not in ('d3d11', 'opengl')

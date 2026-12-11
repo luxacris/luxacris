@@ -101,7 +101,7 @@ def window_actions(w):
         A('shortcuts', 'show_shortcuts', home=True),
         A('user_guide', 'show_guide', home=True),
         *(A(f'menu_{page}', lambda page=page: w.toggle_block(page), home=True)
-          for page in ('audio', 'subtitles', 'queue', 'video', 'display', 'post')),
+          for page in ('audio', 'subtitles', 'queue', 'video', 'display', 'post', 'copy')),
         A('on_top', 'toggle_on_top', home=True),
         A('size_50', lambda: w.size_window(0.5)),
         A('size_100', lambda: w.size_window(1.0)),
