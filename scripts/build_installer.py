@@ -53,7 +53,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # installer/mpv-patches/build-mpv.sh into .tools/mpv-patched (INSTALLER.md, "The player's mpv build"). It
 # ships as .tools/mpv. Its files are pinned by installer/mpv-patches/SHA256SUMS (every file of the folder),
 # whose own SHA-256 is the digest its luxacris-install.json records.
-MPV_RELEASE, MPV_COMMIT = '20261114', 'e470f8986e'
+MPV_RELEASE, MPV_COMMIT = '20261211', 'e470f8986e'
 MPV_PATCHES = ROOT / 'installer/mpv-patches'
 # The Python, Qt and QtAwesome the licence texts below are pinned for: a build with others stops
 # (check_licensed_versions). Update these, LICENSES and QTAWESOME_FONTS together.

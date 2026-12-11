@@ -158,7 +158,7 @@ with that SHA-256 and no other, and its `luxacris-install.json` for that `SHA256
 `checkout_mpv`: a whole build checked once per process, on a worker thread from the launch; a missing or
 broken one looked at again at the next mpv start, so one built meanwhile is found). Without it, or with a broken one,
 no mpv starts: the player says why and to build it (or set `LUXACRIS_MPV`), as for a `LUXACRIS_MPV` that names no
-file. The Playback log names the build at mpv's start ("Player: mpv build 20261114 (this checkout's own build)"),
+file. The Playback log names the build at mpv's start ("Player: mpv build 20261211 (this checkout's own build)"),
 and so do the I overlay's mpv line and the diagnostics. `LUXACRIS_MPV` overrides it; an installed player runs its
 own `.tools\mpv` (or its security update). The tests run it too (`tests/conftest.py` pins `LUXACRIS_MPV` to it
 where the caller sets none; docs/dev/testing.md). A fresh checkout gets this build with `scripts/bootstrap.py` (`setup.ps1`
@@ -195,7 +195,7 @@ outputs, 223 audio decoders, 128 video and 82 audio encoders (NVENC, QSV and AMF
 | the PDF manual, `libmpv-2.dll` | the player runs `mpv.exe` and ships no manual |
 
 Nothing is added (`--vo=caca` and the like are off). The version reads clean,
-`mpv v0.41.0-1105-g34284a993`: `build-mpv.sh` commits each patch in its tree (`NNNN-*.patch` in mpv's,
+`mpv v0.41.0-1106-g228016f6f`: `build-mpv.sh` commits each patch in its tree (`NNNN-*.patch` in mpv's,
 `libplacebo-NNNN-*.patch` in libplacebo's, `ffmpeg-NNNN-*.patch` in FFmpeg's) with a fixed author and date, so the same sources give the same
 version (libplacebo's `v7.360.0-159-g…` beside v7.372.0), and the build stops on `-dirty`.
 
@@ -214,7 +214,7 @@ Once, the toolchain (nothing is installed in Windows: MSYS2 is a folder, no inst
 Each build, the same shell, under `scripts/io_guard.py` (below-normal priority; it pauses while a video player is in front):
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\io_guard.py mpv-build -- powershell -NoProfile -Command "`$env:MSYSTEM='UCRT64'; `$env:CHERE_INVOKING='1'; `$env:RELEASE='20261114'; .tools\msys64\usr\bin\bash.exe -lc 'bash installer/mpv-patches/build-mpv.sh'"
+.\.venv\Scripts\python.exe scripts\io_guard.py mpv-build -- powershell -NoProfile -Command "`$env:MSYSTEM='UCRT64'; `$env:CHERE_INVOKING='1'; `$env:RELEASE='20261211'; .tools\msys64\usr\bin\bash.exe -lc 'bash installer/mpv-patches/build-mpv.sh'"
 ```
 
 `build-mpv.sh` uses the `.tools` of the clone's first checkout (every worktree of a clone shares it), or the
