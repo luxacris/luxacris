@@ -412,9 +412,106 @@ globalThis.LuxAcrisLogic = (() => {
       .map(v => String(v ?? '')).join('|');
   }
 
+  // The source's frame rate from the media times of presented frames: the frames from the first to the last over
+  // that time, each step counted in frames of the median step (one the page missed is two); null until three steps
+  // were seen. Media time: the playback speed does not change it.
+  function sourceRate(times) {
+    const steps = [];
+    for (let i = 1; i < times.length; i++) {
+      const step = times[i] - times[i - 1];
+      if (step > 0 && step < 1) steps.push(step);
+    }
+    if (steps.length < 3) return null;
+    const median = [...steps].sort((a, b) => a - b)[Math.floor(steps.length / 2)];
+    return steps.reduce((n, s) => n + Math.round(s / median), 0) / steps.reduce((t, s) => t + s, 0);
+  }
+
+  // Playback info (the players' I overlay, player_info.info_rows) as far as the page has it, in the players' words and
+  // order: the source's size, rate and pixel format; Compare original, else Fit to this GPU with the gate's time for
+  // the chain drawn against the playback's frame interval (quality_tiers.timing), and the size it was timed at where
+  // that is not the size drawn; then, while the processed picture is drawn or held, the canvas's depth and the
+  // graphics card. `page`: a document's report, `video` its video's. test_browser_words checks the words against the
+  // players'.
+  const DEPTHS = {rgba16float: '16-bit float', bgra8unorm: '8-bit', rgba8unorm: '8-bit'};
+  const COMPARE_LINE = 'Compare: original picture, effects off';
+  function pixelLayout(format) {
+    const chroma = /^(I420|NV12)/.test(format) ? '4:2:0' : /^I422/.test(format) ? '4:2:2' : /^I444/.test(format) ? '4:4:4'
+      : /^(RGB|BGR)/.test(format) ? 'RGB' : null;
+    return chroma && `${bits(format)}-bit ${chroma}`;
+  }
+  function timingText(ms, frameMs, fps) {
+    return `${oneDecimal(ms)} of ${oneDecimal(frameMs)} ms per frame at ${Math.round(fps * 1000) / 1000} fps`;
+  }
+  // A rate as the players' Input line writes it: three decimals, trailing zeros dropped.
+  const rateText = rate => rate.toFixed(3).replace(/\.?0+$/, '');
+  // One decimal as the players write it (Python's '.1f'): a value halfway, which only a quarter (x.25) is, goes to the
+  // even digit.
+  const oneDecimal = x => (Number.isInteger(x * 4) && x * 4 % 4 === 1 ? x - 0.05 : x).toFixed(1);
+  function infoLines(page, video) {
+    const lines = [], [dw, dh] = video.display || [video.width, video.height];
+    const size = `${video.width}×${video.height}` + (dw !== video.width || dh !== video.height ? ` (shown ${dw}×${dh})` : '');
+    if (video.width) lines.push('Input: ' + [size, video.rate && `${rateText(video.rate)} fps`, pixelLayout(video.format)]
+      .filter(Boolean).join(' · '));
+    if (video.compare) lines.push(COMPARE_LINE);
+    else if (video.fit) lines.push('Fit to this GPU: ' + video.fit + (video.gpuMs != null && video.frameMs
+      ? ' · ' + timingText(video.gpuMs, video.frameMs, video.rate * video.speed) +
+        (video.gpuAt ? ` · timed at ${video.gpuAt[0]}×${video.gpuAt[1]}` : '') : ''));
+    if (video.shown) lines.push(`Output: SDR · ${DEPTHS[page.canvas]}`, 'Renderer: WebGPU' + (page.adapter ? ` · ${page.adapter}` : ''));
+    return lines;
+  }
+
+  // Screenshots (the players' Video ▸ Screenshots): a shot's file name as the players name a web video's
+  // (local_media.stream_name, view_math.screenshot_path; test_browser_words checks it): the page's title, else its
+  // host and the last part of its address, made safe as a Windows file name and cut to 70 characters, then the time in
+  // the video (h-mm-ss.mmm) and the kind of shot (' original', ' processed').
+  const SPACE = '[\\x1c-\\x1f\\x85]|[^\\S\\ufeff]';
+  const UNSAFE_NAME = new RegExp(`(?:[<>:"/\\\\|?*\\x00-\\x1f]|${SPACE})+`, 'gu');
+  const TRIM = new RegExp(`^(?:${SPACE})+|(?:${SPACE})+$`, 'gu');
+  function shotName(title, url, seconds, kind = '') {
+    let name = String(title || '').replace(TRIM, '');
+    if (!name || name === url) {
+      let host = '', stem = '', address = null;
+      try { address = new URL(url); } catch {}
+      if (address) {
+        const path = address.pathname.replace(/\/+$/, '');
+        // The address's path is ASCII, its other characters written as %XX: their bytes, read as UTF-8.
+        const decoded = new TextDecoder().decode(Uint8Array.from(path.replace(/%([0-9a-f]{2})/gi,
+          (text, hex) => String.fromCharCode(parseInt(hex, 16))), c => c.charCodeAt(0)));
+        const last = decoded.split(/[\\/]/).pop(), dot = last.lastIndexOf('.');
+        host = address.hostname.replace(/^\[|\]$/g, '');
+        stem = dot > 0 ? last.slice(0, dot) : last;
+      }
+      name = [host, stem].filter(Boolean).join(' · ');
+    }
+    name = [...name.replace(UNSAFE_NAME, ' ').replace(/^[ .]+|[ .]+$/g, '')].slice(0, 70).join('').replace(/ +$/, '') || 'Stream';
+    const millis = Math.max(0, roundHalfEven((seconds || 0) * 1000));
+    const pad = (n, width) => String(n).padStart(width, '0');
+    const time = `${Math.floor(millis / 3600000)}-${pad(Math.floor(millis / 60000) % 60, 2)}-` +
+      `${pad(Math.floor(millis / 1000) % 60, 2)}.${pad(millis % 1000, 3)}`;
+    return `${name} ${time}${kind}.png`;
+  }
+  // Python's round(): a value halfway between two whole numbers goes to the even one.
+  function roundHalfEven(x) {
+    const r = Math.round(x);
+    return r - x === 0.5 && r % 2 ? r - 1 : r;
+  }
+  // A shot or a pair (`pair`, which fails whole) that could not be made, in the players' words: `reason` an OFF key, or
+  // none where no processed picture is drawn now.
+  function shotFailed(reason, pair = false) {
+    return (pair ? 'Screenshot pair failed (both) · ' : 'Screenshot failed · ') +
+      (OFF[reason]?.replace(/^Off · /, '') || 'no processed picture now');
+  }
+  // Why the shots are off in a private window (`edge`: Edge's name for it): the toolbar menu's download would go into
+  // the download list of the browser's normal windows.
+  function shotsPrivate(edge) {
+    return `Off in ${edge ? 'InPrivate' : 'incognito'} windows: the browser would list the files among the downloads ` +
+      'of its normal windows.';
+  }
+
   return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, GPU_FIT, DEFAULTS, LIMITS, OFF, settings, preset, resolved, autoPicks,
     autoLabel, levelsChosen, wanted,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, LADDER, form, allowed, gate,
     gateEntry, failure, pruneGates, gpuFailure,
-    transformReason, slowText, fitText, verdictText, gateKey};
+    transformReason, slowText, fitText, verdictText, gateKey, sourceRate, pixelLayout, timingText, infoLines, shotName,
+    shotFailed, shotsPrivate};
 })();

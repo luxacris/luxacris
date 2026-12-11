@@ -114,7 +114,10 @@ reads those sites once more, to start it only where it is on. None of this is ke
 processing runs on a site only after you turn it on for that site, which asks the browser for access
 to that site alone. While the browser asks, the extension remembers that site and the tab, so that
 your yes turns it on even if the browser closes the menu meanwhile. You can take the access back at
-any time.
+any time. The screenshots its menu takes there are made in the page and handed to the browser's downloads,
+named after the video's title as the site gives it to the media controls, else the page's title, and the time in
+the video; the extension keeps and sends none of them. In private
+windows they are off: the browser would list them among the downloads of its normal windows.
 
 Firefox’s install prompt lists browsing activity and website activity for the video address and
 playback actions sent to the player on your PC. Optional browser sign-in also asks for cookies,

@@ -205,10 +205,12 @@
     const fail = {fail: error?.reason || 'gpu-error'};
     return saveGate(list.includes(error?.stage) ? failKey(error.stage, info, size) : chainFailKey(list, info, size), fail);
   }
-  function reading(list, info, ms) {
+  // The stored timing of `list` drawn at its size now, and the size it was timed at: {time, at}, or undefined.
+  function readingAt(list, info, ms) {
     const size = targetSize(list, info), key = timingKey(list, info, size), now = Date.now();
     const exact = L.gateEntry(gates[key], now, ms);
-    if (exact !== undefined || list.includes('downscale')) return exact;
+    if (exact !== undefined) return {time: exact, at: size};
+    if (list.includes('downscale')) return undefined;
     const prefix = timingKey(list, info, []) + '@';
     for (const [other, entry] of Object.entries(gates)) {
       if (!other.startsWith(prefix)) continue;
@@ -217,8 +219,11 @@
       const time = L.gateEntry(entry, now, ms);
       if (typeof time !== 'number') continue;
       const fits = ms === null || time <= ms;
-      if (size.every((n, i) => fits ? n <= at[i] : n >= at[i])) return time;
+      if (size.every((n, i) => fits ? n <= at[i] : n >= at[i])) return {time, at};
     }
+  }
+  function reading(list, info, ms) {
+    return readingAt(list, info, ms)?.time;
   }
 
   function fittedPicture(v, style, r = v.getBoundingClientRect()) {
@@ -259,7 +264,7 @@
       this.steps = 0;
       this.late = false;
       this.onEvent = () => this.schedule();
-      this.onSource = () => { this.times = []; this.seen = 0; this.start(); };
+      this.onSource = () => { this.times = []; this.seen = 0; this.info = null; this.start(); };
       this.onRate = () => { this.times = []; this.seen = 0; };
       for (const e of EVENTS) video.addEventListener(e, this.onEvent);
       for (const e of SOURCE) video.addEventListener(e, this.onSource);
@@ -276,7 +281,10 @@
       this.dropChain();
       report();
     }
-    hide() { if (this.canvas) this.canvas.style.visibility = 'hidden'; }
+    hide() {
+      if (this.canvas) this.canvas.style.visibility = 'hidden';
+      this.shown = null;
+    }
     get showing() { return this.canvas?.style.visibility === 'visible'; }
     get canCompare() { return compare || this.showing; }
     announcePicture(picture) {
@@ -331,6 +339,7 @@
         return this.off(L.readFailure(error, v));
       }
       const space = frame.colorSpace, format = frame.format, rect = frame.visibleRect;
+      const display = [frame.displayWidth, frame.displayHeight];
       const square = frame.displayWidth === rect.width && frame.displayHeight === rect.height;
       frame.close();
       if (L.hdr(space)) return this.off('hdr');
@@ -340,8 +349,8 @@
       if (version !== this.version) return;
       const bits = L.bits(format);
       const geometry = this.geometry(getComputedStyle(v));
-      this.info = {width: rect.width, height: rect.height, bits, colour: L.colours(space, bits), square,
-        planes: Chain.stagePlanes(rect.width, rect.height), shown: geometry?.fullSize, visible: geometry?.size};
+      this.info = {width: rect.width, height: rect.height, bits, colour: L.colours(space, bits), square, format,
+        display, planes: Chain.stagePlanes(rect.width, rect.height), shown: geometry?.fullSize, visible: geometry?.size};
       this.reason = null;
       return this.request();
     }
@@ -540,8 +549,9 @@
       if (c.height !== ph) c.height = ph;
       return true;
     }
-    draw() {
-      if (this.reason || !this.ready || !gpu?.device || this.video.readyState < 2) return;
+    // Where and how the chain draws the picture now: {geometry, style, view} (the view encode() takes), or null where
+    // it draws none (reasonShown says why where there is a reason). A new size asks for a build.
+    layout() {
       const style = getComputedStyle(this.video);
       this.reasonShown = this.covered(style);
       const bounds = this.video.getBoundingClientRect();
@@ -552,18 +562,26 @@
         this.request();
       }
       if (!this.chain || this.reasonShown || !geometry || style.display === 'none' ||
-          ['hidden', 'collapse'].includes(style.visibility) || style.opacity === '0') {
-        this.hide();
-        return;
-      }
-      if (this.video.mediaKeys) return this.off('protected');
+          ['hidden', 'collapse'].includes(style.visibility) || style.opacity === '0') return null;
       // A replacement may still be timing when a resize crosses a stage's supported range.
       // Keep presenting fresh frames at its last supported raster until the new chain is ready.
       const scaler = this.running.find(scales), doubled = this.running.includes('double');
       const previous = this.applied !== this.info && scaler && (direction(this.info, doubled) !== scaler || scaleReason(this.info, doubled));
       const view = previous ? {...geometry, rasterSize: this.applied.shown} : geometry;
-      if (!this.place(geometry, style)) return;
-      if (compare) return;
+      return {geometry, style, view: {...view, levels: this.running.includes('levels') ? settings : undefined}};
+    }
+    // Draws the frame shown now and says what the page shows (this.shown, which a shot takes): {picture: 'processed'
+    // or, under Compare original, 'original', at: the layout}; null where it draws nothing now.
+    draw() {
+      if (this.reason || !this.ready || !gpu?.device || this.video.readyState < 2) return null;
+      const at = this.layout();
+      if (!at) {
+        this.hide();
+        return null;
+      }
+      if (this.video.mediaKeys) return this.off('protected');
+      if (!this.place(at.geometry, at.style)) return null;
+      if (compare) return this.shown = {picture: 'original', at};
       // The draw has its own error scopes, so an error it makes is never counted against a build
       // whose scopes are open at the same time; it stops drawing like an uncaught one.
       const device = gpu.device, scoped = !!device.pushErrorScope;
@@ -573,8 +591,7 @@
         try { source = device.importExternalTexture({source: this.video}); }
         catch (error) { return this.off(L.readFailure(error, this.video)); }
         const encoder = device.createCommandEncoder();
-        this.chain.encode(encoder, source, 'external', this.context.getCurrentTexture().createView(),
-          {...view, levels: this.running.includes('levels') ? settings : undefined});
+        this.chain.encode(encoder, source, 'external', this.context.getCurrentTexture().createView(), at.view);
         device.queue.submit([encoder.finish()]);
       } finally {
         if (scoped) {
@@ -584,9 +601,59 @@
           }, () => {});
         }
       }
-      if (this.reason) return;
+      if (this.reason) return null;
       this.canvas.style.visibility = 'visible';
       this.drawn = (this.drawn || 0) + 1;
+      return this.shown = {picture: 'processed', at};
+    }
+    // The players' screenshots that the page can make (docs/dev/browser-processing.md, "Playback info and
+    // screenshots"), of the picture the page shows now, which a draw decides first (this.shown): the processed one,
+    // or under Compare original the page's own; with `pair` both, from one frame and one layout. PNG files with the
+    // frame's time and the document's title and address: {time, title, url, processed, original}, or {error}.
+    async shot(pair) {
+      const now = this.draw();
+      if (!now) return {error: L.shotFailed(this.reason || this.reasonShown, pair)};
+      let frame;
+      try { frame = new VideoFrame(this.video); } catch (error) {
+        return {error: L.shotFailed(L.readFailure(error, this.video), pair)};
+      }
+      const out = {time: this.video.currentTime, title: navigator.mediaSession?.metadata?.title || document.title,
+        url: location.href};
+      try {
+        if (frame.visibleRect.width !== this.info.width || frame.visibleRect.height !== this.info.height)
+          return {error: L.shotFailed(null, pair)};
+        const {geometry, view} = now.at, [width, height] = geometry.size;
+        // The chain just drawn makes its picture first, in this task.
+        const processed = pair || now.picture === 'processed' ? await this.render(frame, view, width, height) : null;
+        if (pair || now.picture === 'original') out.original = await png(original(frame, geometry.rect, width, height));
+        if (processed) out.processed = await png(processed);
+        return out;
+      } catch (error) {
+        return {error: L.shotFailed(error?.reason, pair)};
+      } finally { frame.close(); }
+    }
+    // The chain's picture of `frame` with `view` at `width`×`height`, made as the page's canvas is (a canvas of its
+    // format on the GPU), then drawn by the browser into an 8-bit picture: no pixel is touched on the page's thread.
+    // The GPU's calls are made in one task between their own error scopes, as a draw's: a build's scopes stay paired.
+    async render(frame, view, width, height) {
+      const device = gpu.device, scoped = !!device.pushErrorScope;
+      const canvas = new OffscreenCanvas(width, height), picture = new OffscreenCanvas(width, height);
+      let popped = null;
+      if (scoped) { device.pushErrorScope('out-of-memory'); device.pushErrorScope('validation'); }
+      try {
+        const context = canvas.getContext('webgpu');
+        context.configure({device, format: gpu.format, alphaMode: 'opaque'});
+        const encoder = device.createCommandEncoder();
+        this.chain.encode(encoder, device.importExternalTexture({source: frame}), 'external',
+          context.getCurrentTexture().createView(), view);
+        device.queue.submit([encoder.finish()]);
+        picture.getContext('2d').drawImage(canvas.transferToImageBitmap(), 0, 0);
+      } finally {
+        popped = scoped ? Promise.all([device.popErrorScope(), device.popErrorScope()]) : null;
+      }
+      const [invalid, memory] = (await popped) || [];
+      if (memory || invalid) throw {reason: L.gpuFailure(memory || invalid)};
+      return picture;
     }
     stop() {
       this.notice?.remove();
@@ -637,10 +704,27 @@
       const measuring = !!this.building && Object.values(this.verdicts).some(v => v?.state === 'measuring');
       const fit = reason || this.waiting || !Object.keys(stages).length ? null
         : L.fitText(settings.gpuFit, this.steps, this.late, measuring, compare);
+      // The gate's time per frame for the chain drawn (or held), and the size it was timed at where that is not
+      // the size drawn.
+      const read = this.chain && this.info?.visible ? readingAt(this.running, this.info, ms) : undefined;
+      const drawnAt = read && targetSize(this.running, this.info);
       return {width, height, fps: ms ? Math.round(10000 / ms) / 10 : null, status: status || null, stages, fit,
-        auto: L.autoPicks(width, height),
+        auto: L.autoPicks(width, height), format: this.info?.format || null, display: this.info?.display || null,
+        rate: L.sourceRate(this.times), speed: this.video.playbackRate, frameMs: ms, gpuMs: read ? read.time : null,
+        gpuAt: read && String(read.at) !== String(drawnAt) ? read.at.slice(0, 2) : null, shown: this.shown?.picture || null,
         compare, canCompare: this.canCompare, running: this.showing ? this.running : [], frames: this.drawn || 0};
     }
+  }
+
+  // The page's own picture of `frame` as the browser draws it: its part `rect` (L.pictureGrid's, in fractions of the
+  // whole picture) at `width`×`height`.
+  function original(frame, rect, width, height) {
+    const canvas = new OffscreenCanvas(width, height), w = frame.displayWidth, h = frame.displayHeight;
+    canvas.getContext('2d').drawImage(frame, rect.x * w, rect.y * h, rect.width * w, rect.height * h, 0, 0, width, height);
+    return canvas;
+  }
+  async function png(canvas) {
+    return (await canvas.convertToBlob({type: 'image/png'})).arrayBuffer();
   }
 
   // The largest eligible video element by box area, including elements outside the viewport.
@@ -672,7 +756,8 @@
   }
   function report() {
     const out = {host: location.host, on: settings.on, videos: document.querySelectorAll('video').length,
-      video: session ? session.report() : null, adapter: gpu?.info?.description || gpu?.info?.architecture || null,
+      video: session ? session.report() : null,
+      adapter: gpu?.info?.description || [gpu?.info?.vendor, gpu?.info?.architecture].filter(Boolean).join(' ') || null,
       canvas: gpu?.format || null};
     globalThis.LuxAcrisProcessing.last = out;
     return out;
@@ -682,10 +767,12 @@
     compare = original;
     session?.notice?.remove();
     if (original) session.hide();
-    else { session?.regate(); session?.draw(); }
+    else session?.regate();
+    session?.draw();
     return report();
   }
-  globalThis.LuxAcrisProcessing = {report, last: null, setCompare, toggleCompare: () => setCompare(!compare)};
+  globalThis.LuxAcrisProcessing = {report, last: null, setCompare, toggleCompare: () => setCompare(!compare),
+    shot: pair => session?.shot(pair)};
 
   globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
     if (area !== 'local' || stopped) return;

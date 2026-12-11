@@ -23,6 +23,7 @@ input[type=range]{accent-color:#ffd60a;width:120px}
 .stage{margin-top:8px}
 .stage .state{display:block;color:#a3a3ad;font-size:12px;line-height:16px}
 #status{color:#a3a3ad}
+#info{white-space:pre-line}
 </style>
 <h2>Lux Acris for the browser</h2>
 <p id="older" hidden></p>
@@ -46,6 +47,12 @@ input[type=range]{accent-color:#ffd60a;width:120px}
     <span class="state" id="levels-state"></span>
     <div class="stage"><div class="row"><label for="gpuFit">Fit to this GPU</label><select id="gpuFit"></select></div><span class="state" id="gpuFit-state"></span></div>
     <div class="row"><span class="secondary">Speed check on this GPU</span><button id="retime" class="button">Time again</button></div>
+    <h3>Screenshots</h3>
+    <p><button id="shot" class="button" disabled>Screenshot without subtitles</button></p>
+    <p><button id="pair" class="button" disabled>Screenshots original and processed</button></p>
+    <p id="shot-state" class="secondary" hidden></p>
+    <h3 id="info-title" hidden>Playback info</h3>
+    <p id="info" class="secondary" hidden></p>
   </div>
 </section>
 <p id="elsewhere" class="secondary" hidden></p>
