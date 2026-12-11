@@ -75,6 +75,10 @@ def test_only_the_pictures_options_reach_a_file(tmp_path):
     assert not {'volume', 'wid', 'mute', 'input-ipc-server', 'force-render', 'pause', 'audio-delay'} & set(out)
     assert out['glsl-shader-opts'] == {'levels_gain': '1.1'}         # the chain's own; nothing of the window's Motion
     assert all(F.picture_option(name) or name in F.SET for name in out)
+    # a name mpv keeps only to say that its option is gone is not read: asking writes that warning to the copy's log
+    assert F.picture_option('gamut-mapping-mode') and F.picture_option('tone-mapping-max-boost')
+    assert not any(F.picture_option(name) for name in ('gamut-warning', 'gamut-clipping', 'gamma-auto',
+                                                       'tone-mapping-desaturate', 'tone-mapping-desaturate-exponent'))
 
 
 def test_motion_at_the_videos_rate_has_no_picture_and_says_why(tmp_path):

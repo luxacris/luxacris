@@ -4,6 +4,7 @@
 writing reads mpv and decides that a file is whole. The planning player and real writing:
 tests/test_file_copy_mpv.py."""
 import json
+import types
 
 import pytest
 
@@ -72,6 +73,18 @@ def test_the_job_holds_the_viewers_settings_with_the_files_display(tmp_path):
     assert ini_store(folder / 'presets.ini').value('presets/mine') == 'a'
     # nothing of the viewer's is written
     assert viewer.value('display/refresh_match') == 'on' and viewer.value('queue/items') == 'x.mkv'
+
+
+def test_a_planning_player_that_gave_up_or_holds_back_a_part_of_the_picture_ends_the_copy():
+    # read()'s first questions, before anything is asked of mpv: the player's own record of what it left out
+    whole = {'tier_steps': [], 'motion_slow': None, 'motion_fit': None, 'preparing': lambda: []}
+    for left_out, why in (({'tier_steps': ['restore']}, 'gave up a step'), ({'motion_slow': 2}, 'gave up a step'),
+                          ({'motion_fit': 1}, 'gave up a step'),
+                          ({'preparing': lambda: ['Restore', 'Deband']}, 'left out Restore, Deband until prepared')):
+        planner = J.Planner.__new__(J.Planner)
+        planner.window, planner.job = types.SimpleNamespace(**{**whole, **left_out}), JOB
+        with pytest.raises(J.Failed, match=why):
+            planner.read((1920, 1080))
 
 
 def write(tmp_path, mpv, text='', **more):
