@@ -27,6 +27,7 @@ MOVES = {
     ('luxacris/atomic_file.py', '_write'): 'the routine itself',
     ('luxacris/local_library.py', '_set_aside'): 'a corrupt store set aside (library.json.bad)',
     ('luxacris/previews.py', '_event'): "mpv's screenshot, written by mpv to a temporary name",
+    ('luxacris/file_copy_job.py', 'run'): "a processed copy, written by mpv's encoder to a temporary name",
     ('luxacris/user_shader_check.py', 'write'): 'a check clip, streamed by shader_warmup.write_clip to a '
                                                 'temporary name (25 MB at 2160p)',
     ('luxacris/component_updates.py', '_check_for_update'): 'a downloaded, checked yt-dlp moved into its folder',
