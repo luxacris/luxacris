@@ -17,6 +17,7 @@ from luxacris import file_copy as F, file_copy_job as J, mpv_build
 from luxacris.config import executable
 from luxacris.settings_check import ini_store
 from local_fixtures import write_wav, write_y4m
+from test_local_integration import Player, app  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != 'nt', reason='Requires Windows GPU desktop and mpv')]
 
@@ -136,3 +137,30 @@ def test_the_copys_process_writes_the_players_picture_of_the_video(clip, tmp_pat
     assert file['size'] == (1920, 1080) and file['video'] == 'hevc' and file['sound'] == 'flac'
     assert file['duration'] == pytest.approx(SECONDS, abs=0.1) and pictures(target, tmp_path) == SECONDS * 24
     assert file['gamma'] == 'bt.1886' and file['primaries'] == 'bt.709'
+
+
+def test_save_a_copy_in_the_player_writes_the_open_video(app, clip, tmp_path):
+    """The menu's own way, in a real player: Save a copy… starts the copy's process with this player's settings,
+    the row follows it, and the player still has its video when the file is there."""
+    mpv()
+    from luxacris import local_copy as L
+    player = Player(app, tmp_path, clip)
+    try:
+        window = player.loaded(clip)
+        feature = next(f for f in window.features if isinstance(f, L.CopyFeature))
+        player.wait(lambda: feature.unavailable() is None, 30)
+        feature.choose('size', 'video')
+        feature.choose('encoder', 'x265')
+        target = tmp_path / 'saved.mkv'
+        feature.ask_path = lambda: str(target)
+        feature.save()
+        assert feature.writing() and feature.row_value() == 'Preparing…'
+        player.wait(lambda: not feature.writing(), 900)
+        assert feature.ended == 'Saved · saved.mkv', feature.ended
+        assert target.is_file() and not J.part_file(target).exists()
+        assert window.loaded and os.path.samefile(window.local_path, clip) and window.backend.connected
+        file = read(target)
+        assert file['size'] == (320, 180) and file['video'] == 'hevc' and file['sound'] == 'flac'
+        assert file['duration'] == pytest.approx(SECONDS, abs=0.1) and pictures(target, tmp_path) == SECONDS * 24
+    finally:
+        player.close()
