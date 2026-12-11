@@ -206,11 +206,15 @@ def test_the_names_and_the_page():
 
 
 def test_the_versions_and_the_changelog_agree():
-    """The checkout's version is one, and the CHANGELOG has its entry (dated by the release's commit; a
-    draft build takes it before). What the release leaves out, while it does (LEFT_OUT), the entry says."""
+    """The checkout's version is one, its CHANGELOG entry is the first (dated by the release's commit; a draft
+    build takes it before), and PRIVACY.md describes it. What the release leaves out, while it does (LEFT_OUT),
+    the entry says."""
     version = br.app_version()
-    heading, body = br.changelog_entry((ROOT / 'CHANGELOG.md').read_text(encoding='utf-8'), version, draft=True)
+    changelog = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+    heading, body = br.changelog_entry(changelog, version, draft=True)
     assert heading.startswith(f'## {version}') and body
+    assert re.search(r'^## .*', changelog, re.MULTILINE).group(0) == heading
+    assert f'This page describes version {version}.' in (ROOT / 'PRIVACY.md').read_text(encoding='utf-8')
     for name in br.LEFT_OUT:
         assert name in body, name
     assert not any('reshade' in name.lower() or 'deband' in name.lower() for name in br.asset_names(version).values())

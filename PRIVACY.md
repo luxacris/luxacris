@@ -4,7 +4,7 @@ Lux Acris has no account, no server and no telemetry. It sends nothing about you
 you watch to the Lux Acris authors. Others receive only what the table below lists. There are no analytics, no
 crash reports and no advertising.
 
-The players use the network only for four things:
+The players use the network only for five things:
 
 1. **What you play.** When you open a web address, the player fetches it from that site.
 2. **Downloads you ask for.** yt-dlp and Deno are not included. The player downloads them from
@@ -16,8 +16,10 @@ The players use the network only for four things:
 4. **New versions.** Once a day the installed players ask GitHub for the latest release of Lux
    Acris and tell you when a newer one is out. They download and install nothing. A switch turns it
    off.
+5. **YouTube's seek-bar previews.** In its own window, the browser player loads YouTube's thumbnails of
+   the video playing when you point at the seek bar.
 
-This page describes version 1.0.1. The details follow.
+This page describes version 1.1.0. The details follow.
 
 ## When the network is used
 
@@ -32,7 +34,7 @@ This page describes version 1.0.1. The details follow.
 | **Update Deno** | When you choose it, on the same page in either place, after an update of the player names a newer Deno | GitHub, as above | As above |
 | **Use updates** | Both installed players: once a week for the yt-dlp the player downloaded, and half a minute after a start once an update of the player names a newer Deno, for the Deno the player downloaded. On by default; the switch is on the yt-dlp page once the player has downloaded yt-dlp or Deno, in the local player and in **Browser setup** (one setting for both players) | GitHub, as above | As above |
 | Subtitles on other sites, with picture processing on | While a subtitle track the browser shows is selected on a site where you turned picture processing on, once the browser has loaded its file and the extension draws the processed picture, also before the first subtitle appears: the subtitle file, and a style sheet of the page's from another site that the page cannot read with the style sheets it imports, each once per address while the page is open. A style sheet whose own load failed may still get that one request. No redirect is followed | The site that served the file or sheet. Where the browser's cache holds a subtitle file, the cache answers and the site sees no new request | The file's address, with any query, and the IP address the request comes from. No cookies, no Referer and no sign-in. A style sheet from another site is asked for with the origin "null", naming neither the page nor the extension; the address the site already served may itself name the page |
-| **Tell me about new versions** | Both installed players: at most once a day, half a minute after one starts, or when you turn the switch on in the local player. On by default; the switch is in the local player under **Video ▸ New versions**, under **Browser setup ▸ More options** and in the extension's menu (one setting for both players) | GitHub (the API of the Lux Acris repository, `api.github.com`) | A request for the latest release, with your IP address and a user agent that names the player's version (`LuxAcris/1.0.1`). No identifier, no settings and nothing about your PC. **Download** on the notice opens the release page in your browser. The extension's menu and the note on YouTube read the last result and the player's version from the player on your PC; they ask nothing online. The note on YouTube shows no version number |
+| **Tell me about new versions** | Both installed players: at most once a day, half a minute after one starts, or when you turn the switch on in the local player. On by default; the switch is in the local player under **Video ▸ New versions**, under **Browser setup ▸ More options** and in the extension's menu (one setting for both players) | GitHub (the API of the Lux Acris repository, `api.github.com`) | A request for the latest release, with your IP address and a user agent that names the player's version (`LuxAcris/<version>`). No identifier, no settings and nothing about your PC. **Download** on the notice opens the release page in your browser. The extension's menu and the note on YouTube read the last result and the player's version from the player on your PC; they ask nothing online. The note on YouTube shows no version number |
 
 In its own window, the player keeps YouTube thumbnails in memory for the current video. It does not log their addresses.
 
@@ -55,8 +57,8 @@ publishers sign or the player pins. Your own copies of yt-dlp and Deno are never
 - Your own files, folders, discs, playlists and subtitle files, and their seek-bar previews.
 - All picture processing: the plugins run on your graphics card.
 - **Preparing for this GPU** and **Fit to this GPU**: they measure your graphics card on your PC.
-- **Save diagnostics…**, the **Playback log** and the test pack: they write files on your PC and
-  send nothing.
+- **Save diagnostics…**, the **Playback log**, the test pack and **Save a copy…** (the local player's
+  **Processed copy**): they write files on your PC and send nothing.
 - The connection between the browser extension and the player. It is the browser's native
   messaging and a named pipe for your Windows user only, with no network port.
 - Picture processing on other sites: the extension processes the video in the page, on your graphics
@@ -140,8 +142,9 @@ What it keeps stays in the browser on this PC, in the extension's own storage; i
 your browser account, and removing the extension deletes it:
 
 - whether **Use my browser sign-in** is on (for ordinary windows and, in Edge and Chrome, for private windows), and,
-  until the browser closes, the playback location, which tab plays in the player and, once you close the note that
-  says the extension is older than the player, the extension's version, so the note stays closed for it;
+  until the browser closes, the playback location, which tab plays in the player with its video's ID and, once you
+  close the note that says the extension is older than the player, the extension's version, so the note stays
+  closed for it;
 - for **Use my browser sign-in**, a random identifier for each kind of window, which tells the player whose sign-in
   it holds, and the kinds of window whose sign-in the player has not yet confirmed it stopped using;
 - the caption size it last read from YouTube's caption options, or YouTube's Reset with the time YouTube saved it,
@@ -154,10 +157,12 @@ your browser account, and removing the extension deletes it:
 - the sites where **Picture processing** is on now, each with its choices. Turning it off for a site,
   or taking the site's access back in the browser, removes the site and its choices from the list,
   so the list is no record of the sites you have visited;
-- how long each processing step took on your graphics card, so a step that is too slow stays off:
-  the graphics card's name, the browser, the video's size, the steps and the time, without the site.
-  At most 200 such timings, each for 30 days; **Time again** in the extension's window (its button in
-  the browser's toolbar) deletes them.
+- how long each processing step took on your graphics card, for **Fit to this GPU**: the graphics card's name, the
+  browser, the video's size and the size it was drawn at, the steps, the time they took or why a step could not be
+  made, and when that was stored, without the site. At most 200 such records, the newest. A record counts for 30
+  days (a time too slow for the video, or a failure, for a day) and stays stored until the extension stores
+  another, which drops those past 30 days, or until **Time again** in the extension's window (its button in the
+  browser's toolbar) deletes them all.
 
 While its toolbar menu is open, the extension asks the desktop player, if it runs, for the names of your audio
 output devices, to list them under **Output device**. It keeps none of them, and they never reach YouTube's page:
@@ -190,7 +195,7 @@ settings from the extension: it cannot open your files or run other commands.
 | What | Where |
 |---|---|
 | Settings of both players | The registry, `HKCU\Software\LuxAcris` |
-| The local player's viewing history and resume positions, its seek-bar preview cache, and the notes it uses to put Windows HDR and the display's refresh rate back after a crash | `%LOCALAPPDATA%\LuxAcris\Local` |
+| The local player's viewing history and resume positions and its seek-bar preview cache, and the notes both players use to put Windows HDR and the display's refresh rate back after a crash | `%LOCALAPPDATA%\LuxAcris\Local` |
 | YouTube videos stopped at least 30 seconds in and before the final stretch: only the video ID and playback position | `%LOCALAPPDATA%\LuxAcris\Local\library.youtube.sqlite` |
 | Recent addresses (off by default) | The local player's settings, without sign-in names and passwords and without what follows `?` or `#`, except that a YouTube address (`youtube.com`, `www.youtube.com`, `m.youtube.com`, `music.youtube.com`, `youtu.be`) keeps its first `v`, `list` and `index`: a video alone is kept as `https://youtu.be/ID`, a video in a playlist as `https://<host>/watch?v=ID&list=LIST&index=N`, a playlist as `https://<host>/playlist?list=LIST` |
 | Logs | `%LOCALAPPDATA%\LuxAcris\Logs`: at most three files of 2 MB each per player (`local.log`, `youtube.log`), and the same for the browser player's log of its picture in the YouTube page (`overlay.log`: when it was shown, moved or hidden, where on the screen, and why). Web addresses in them are left out (a YouTube address can keep its video ID as described below), and so is a yt-dlp search with what it looked for; your user folder is written as `%USERPROFILE%`; file names stay, and a line for dropped frames can hold the file name of a program whose window came to the front just before them (`example.exe`). When a player cannot start or closes unexpectedly, its last error output goes to `startup-error.txt` (the browser player) or `startup-error-local.txt`, without file and folder names, web addresses, searches or your user name, as in Save diagnostics |

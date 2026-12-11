@@ -34,7 +34,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: As Windows Settings ▸ Apps lists it, for example 1.0.1.
+      description: As Windows Settings ▸ Apps lists it, for example 1.1.0.
     validations:
       required: true
   - type: textarea
