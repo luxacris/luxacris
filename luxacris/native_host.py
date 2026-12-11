@@ -171,6 +171,10 @@ def dispatch(raw, browser="chromium", owner=None):
         raise ValueError('Unsupported browser action.')
     if message['action'] == 'versions':
         return versions(message)        # the host's own answers: the player need not run
+    if message['action'] == 'captionStyle':
+        from .caption_style import reading
+        values = reading()
+        return {'ok': True, 'values': values} if values else {'ok': False}
     if message['action'] == 'dismiss':
         from .release_check import dismiss
         return {'ok': dismiss(message['value'])}    # Close on the page's notice: a player's Close, where it was kept

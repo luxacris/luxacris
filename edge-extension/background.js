@@ -285,8 +285,9 @@ function closeNative() {
   try { connection?.disconnect(); } catch {}
 }
 
-// A request of the extension's menu (popup.js), for this extension's own page alone (YouTube's page never sends one).
-// Nothing of it is kept; a connection opened for it alone closes after it.
+// A request of the extension's menu (popup.js), for this extension's own page alone (YouTube's page never sends one), or
+// a processed page's Windows caption style (captionStyle). Nothing of it is kept; a connection opened for it alone
+// closes after it.
 async function fromMenu(request) {
   const {ownerTab=null}=await chrome.storage.session.get('ownerTab');
   const response=await native(request);
@@ -299,6 +300,9 @@ const outputDevice=message=>fromMenu('value' in message ? {action:'device',value
 // The menu's New versions, which the host answers itself (native_host.versions: the player need not run, nothing is
 // asked online): read, or its switch set (one setting for both players).
 const menuVersions=message=>fromMenu({action:'versions',...(typeof message.value==='boolean' ? {value:message.value} : {})});
+// Windows' caption style for a site's subtitles drawn over the processed picture (processing/worker.js), which the host
+// reads itself (native_host, caption_style); no answer where there is no browser connection or the player is older.
+const captionStyle=()=>fromMenu({action:'captionStyle'});
 // The page's line where this extension is older (shared.js, older), from its manifest as loaded,
 // the one in its folder now and the player's version (a status's); none once closed for this loaded version in the
 // browser session.

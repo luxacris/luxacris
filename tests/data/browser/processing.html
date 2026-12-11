@@ -7,12 +7,14 @@ video { width: 100%; height: 100%; display: block; object-fit: contain; }</style
 <script>
 // A page like any site's, with the extension's storage stubbed: ?site=<settings JSON>&src=<video>
 // &box=<w>x<h> (the video element's size) &adapter=fallback (WebGPU on SwiftShader) &nogpu=1 (no
-// WebGPU) &eme=1 (Clear Key media keys on the video). Used by tests/test_browser_processing_gpu.py.
+// WebGPU) &eme=1 (Clear Key media keys on the video) &track=<WebVTT> (subtitles the browser shows). Used by
+// tests/test_browser_processing_gpu.py. &boxstyle=<CSS> adds to the box's style from the start.
 const query = new URLSearchParams(location.search);
 if (query.get('box')) {
   const [w, h] = query.get('box').split('x');
   document.getElementById('box').style.cssText = `width: ${w}px; height: ${h}px`;
 }
+if (query.get('boxstyle')) document.getElementById('box').style.cssText += ';' + query.get('boxstyle');
 if (query.get('nogpu')) Object.defineProperty(navigator, 'gpu', {value: undefined});
 const store = {sites: {[location.origin]: JSON.parse(query.get('site') || '{"on": true}')}, gates: {}};
 const listeners = [];
@@ -50,6 +52,16 @@ window.until = async (test, ms = 30000) => {
 <script>
 chrome.runtime = {id: 'local', sendMessage: m => processingMessage(m,
   {id: 'local', tab: {id: 1}, documentId: 'page', url: location.href})};
+// The browser connection's answer to the caption style (worker.js): &windows=<JSON> caption_style.py's values, none
+// without; &windowsDelay=<ms> after that long; &windowsFail=<n> the first n requests get no answer (no connection).
+chrome.storage.session = {store: {}, async get(key) { return key in this.store ? {[key]: this.store[key]} : {}; },
+  async set(values) { Object.assign(this.store, values); }};
+window.captionAsked = 0;
+const captionStyle = async () => {
+  await new Promise(r => setTimeout(r, Number(query.get('windowsDelay') || 0)));
+  if (++window.captionAsked <= Number(query.get('windowsFail') || 0)) return {ok: false, error: 'no connection'};
+  return query.get('windows') ? {ok: true, values: JSON.parse(query.get('windows')), requestId: 1} : {ok: false, requestId: 1};
+};
 chrome.permissions = {contains: async () => true};
 chrome.scripting = {executeScript: ({files}) => Promise.all(files.map(loadFile))};
 function loadFile(file) {
@@ -57,6 +69,30 @@ function loadFile(file) {
     const tag = document.createElement('script');
     tag.onload = ok; tag.onerror = fail; tag.src = '/ext/' + file; document.head.append(tag);
   });
+}
+</script>
+<script src="/ext/processing/read.js"></script>
+<script>
+// The offscreen document's read of another site's sheet (processing/read.js) stood in for: the extension's sandboxed
+// page's script (processing/sandbox.js) in a frame whose origin is opaque, as that page's is.
+{
+  const frame = document.createElement('iframe'), waiting = new Map();
+  frame.sandbox = 'allow-scripts';
+  frame.style.display = 'none';
+  frame.srcdoc = `<script src="${location.origin}/ext/processing/sandbox.js"><\/script>`;
+  const loaded = new Promise(resolve => frame.addEventListener('load', resolve, {once: true}));
+  document.documentElement.append(frame);
+  let next = 0;
+  addEventListener('message', event => {
+    if (event.source !== frame.contentWindow) return;
+    waiting.get(event.data.id)?.(event.data.answer);
+    waiting.delete(event.data.id);
+  });
+  LuxAcrisRead.elsewhere = url => loaded.then(() => new Promise(resolve => {
+    const id = ++next;
+    waiting.set(id, resolve);
+    frame.contentWindow.postMessage({id, url}, '*');
+  }));
 }
 </script>
 <script src="/ext/processing/worker.js"></script>
@@ -69,6 +105,8 @@ const v = document.getElementById('v');
       videoCapabilities: [{contentType: 'video/mp4; codecs="avc1.64001f"'}]}]);
     await v.setMediaKeys(await access.createMediaKeys());
   }
+  if (query.get('track'))
+    v.append(Object.assign(document.createElement('track'), {kind: 'subtitles', srclang: 'en', src: query.get('track'), default: true}));
   if (query.get('src')) { v.src = query.get('src'); v.play().catch(() => {}); }
 })();
 </script>

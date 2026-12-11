@@ -6,6 +6,7 @@ synthetic clips served from 127.0.0.1 (docs/dev/browser-processing.md).
 
 The browser never shows a window and is muted; nothing is downloaded.
 """
+import http.server
 import json
 import subprocess
 import time
@@ -1365,6 +1366,543 @@ def test_a_video_that_cannot_be_processed_stays_off_and_is_never_drawn_over(brow
                              ' return !c || c.style.visibility === "hidden"; })()')
 
 
+# The browser's subtitles (docs/dev/browser-processing.md, "The browser's subtitles"), drawn by the page on two tracks:
+# markup, settings and a second track's line at 0-3 s; vertical text, ruby and the second track alone at 3-5 s; cues that
+# come and go at 5-10 s; right-to-left text at its start or end at 10-13 s; ruby in cues of several lines at 13-16 s.
+# [start, end, text, settings, track]
+PAGE_CUES = [
+    [0, 3, 'Bottom line one', {}, 0],
+    [0, 3, 'Second cue <b>bold</b>\nwith <i>two</i> lines', {}, 0],
+    [0, 3, 'Top left <c.yellow>class</c> text that is long enough to wrap in forty per cent',
+     {'line': 0, 'align': 'start', 'position': 10, 'size': 40}, 0],
+    [0, 3, '<c.a>past</c> <00:00:01.000><c.b>now</c> <00:00:02.500><c.c>later</c> tail', {'line': 3, 'position': 20, 'size': 30}, 0],
+    [0, 3, 'Middle percent', {'line': 50, 'snapToLines': False, 'align': 'end'}, 0],
+    [0, 3, 'percent one', {'line': 40, 'snapToLines': False, 'position': 50, 'size': 50}, 0],
+    [0, 3, 'percent two', {'line': 41, 'snapToLines': False, 'position': 50, 'size': 50}, 0],
+    [0, 3, 'second track', {}, 1],
+    [3, 5, '縦書きの\n字幕', {'vertical': 'rl', 'line': 0, 'align': 'start'}, 0],
+    [3, 5, '<ruby>漢<rt>かん</rt></ruby> <v Bob>voice</v> <u>under</u> &lrm;שלום', {'line': 0, 'size': 50, 'position': 30}, 0],
+    [3, 5, 'second track alone', {'size': 50}, 1],
+    [5, 7, 'first A', {}, 0],
+    [6, 9, 'second B', {}, 0],
+    [8, 10, 'third C', {}, 0],
+    [10, 13, 'שלום start', {'align': 'start', 'size': 40, 'line': 0}, 0],
+    [10, 13, 'שלום end at 30', {'align': 'end', 'position': 30, 'size': 40, 'line': 2}, 0],
+    [10, 13, 'שלום start at 70', {'align': 'start', 'position': 70, 'size': 40, 'line': 4}, 0],
+    [10, 13, 'שלום end', {'align': 'end', 'size': 40, 'line': 6}, 0],
+    [10, 13, 'שלום start at 20', {'align': 'start', 'position': 20, 'size': 30, 'line': 8}, 0],
+    [13, 14, '<ruby>漢<rt>かん</rt></ruby>\nBottom', {}, 0],
+    [14, 15, '<ruby>漢<rt>かん</rt></ruby>\nMiddle\nBottom', {}, 0],
+    [15, 16, 'Top\n<ruby>漢<rt>かん</rt></ruby>\nBottom', {}, 0],
+]
+ADD_CUES = """(cues => {
+  const tracks = [v.addTextTrack('subtitles', 'page', 'en'), v.addTextTrack('subtitles', 'page 2', 'en')];
+  for (const [start, end, text, settings, track] of cues) tracks[track].addCue(Object.assign(new VTTCue(start, end, text), settings));
+  for (const track of tracks) track.mode = 'showing';
+})(%s)"""
+# Chrome and Edge started with this caption style (--force-caption-style, which sets these two colours over the
+# browser's own style), and the values of Windows' ClosedCaptionProperties that map to it (caption_style.py): yellow
+# text, blue at 25 % behind it, the rest at Windows' default.
+FORCED = {'text-color': 'rgba(255,255,0,1)', 'background-color': 'rgba(0,0,255,0.25098039215686274)'}
+WINDOWS = {'fontColor': 6, 'fontOpacity': 1, 'fontSize': 0, 'fontStyle': 0, 'fontEffect': 0, 'backgroundColor': 5,
+           'backgroundOpacity': 3, 'regionColor': 0, 'regionOpacity': 0}
+DEFAULTS = dict.fromkeys(WINDOWS, 0)
+SEEK = """(async t => {
+  v.pause();
+  await new Promise(r => { v.addEventListener('seeked', r, {once: true}); v.currentTime = t; });
+  await new Promise(r => setTimeout(r, 300));
+})(%s)"""
+# A cue box as the page shows it: its text, its box's and its cue's rectangles, their style and the cue's parts.
+READ_CUE = """function () {
+  const r = this.getBoundingClientRect(), cue = this.firstElementChild, c = cue.getBoundingClientRect();
+  const s = getComputedStyle(cue), b = getComputedStyle(this);
+  return {text: this.textContent, box: [r.x, r.y, r.width, r.height], cue: [c.x, c.y, c.width, c.height],
+    style: [s.fontFamily, s.fontSize, s.lineHeight, s.color, s.backgroundColor, s.fontVariant, s.textShadow, s.unicodeBidi,
+      b.textAlign, b.writingMode, b.direction],
+    parts: Array.from(cue.querySelectorAll('*')).map(e => {
+      const p = getComputedStyle(e);
+      return [e.textContent, p.color, p.fontWeight, p.fontStyle, p.fontSize, p.textDecorationLine];
+    })};
+}"""
+
+
+def captioned_browser(name, style, tmp_path_factory, clips):
+    """A headless `name` started with the caption style `style` (--force-caption-style), and its local sites."""
+    folder = clips[0]
+    routes = {'/': hb.ROOT / 'tests' / 'data' / 'browser', '/ext/': hb.ROOT / 'edge-extension', '/media/': folder}
+    flags = (*hb.GPU_FLAGS, '--force-caption-style=' + json.dumps(style, separators=(',', ':')))
+    return hb.Server(routes), hb.Server({'/media/': folder}), hb.Browser(name, flags=flags,
+                                                                          scratch=tmp_path_factory.mktemp(name))
+
+
+@pytest.fixture(scope='module', params=['chrome', 'edge'])
+def captioned(clips, request, tmp_path_factory):
+    """Chrome or Edge with the yellow on blue caption style (FORCED)."""
+    if not hb.executable(request.param):
+        pytest.skip(f'{request.param} is not installed')
+    site, other, browser = captioned_browser(request.param, FORCED, tmp_path_factory, clips)
+    with site, other, browser:
+        yield browser, site, other
+
+
+@pytest.fixture(scope='module')
+def subtitled(clips):
+    """A flat 20 s clip, served beside the other clips."""
+    folder = clips[0]
+    clip = folder / 'flat.mp4'
+    if not clip.exists():
+        subprocess.run([hb.ffmpeg(), '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
+                        f'color=c=0x406080:s={W}x{H}:r=30:d=20', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+                        '-color_range', 'tv', '-x264-params', hb.BT709, '-g', '15', '-movflags', '+faststart', str(clip)],
+                       check=True, stdin=subprocess.DEVNULL, capture_output=True, creationflags=hb.NO_WINDOW, timeout=300)
+    return '/media/flat.mp4'
+
+
+def drawn_cues(page):
+    """{'browser': the cue boxes the browser draws inside the video, 'layer': those drawn over the canvas}, each by
+    its text (READ_CUE), read over DevTools: both shadow trees are closed to the page's scripts."""
+    page.call('DOM.enable')
+    root = page.call('DOM.getDocument', depth=-1, pierce=True)['root']
+    nodes = {'browser': [], 'layer': []}
+
+    def walk(node):
+        attrs = dict(zip(node.get('attributes', [])[::2], node.get('attributes', [])[1::2]))
+        if attrs.get('pseudo') == '-webkit-media-text-track-container':
+            nodes['browser'] += node.get('children', [])
+        if 'luxacris-captions' in attrs.get('class', '').split():
+            nodes['layer'] += node['shadowRoots'][0]['children'][0].get('children', [])
+        for child in node.get('children', []) + node.get('shadowRoots', []):
+            walk(child)
+    walk(root)
+    read = {}
+    for side, found in nodes.items():
+        boxes = []
+        for node in found:
+            target = page.call('DOM.resolveNode', nodeId=node['nodeId'])['object']['objectId']
+            boxes.append(page.call('Runtime.callFunctionOn', objectId=target, functionDeclaration=READ_CUE,
+                                   returnByValue=True)['result']['value'])
+        read[side] = sorted(boxes, key=lambda c: c['text'])
+    return read
+
+
+def same_cues(page, where, apart=0):
+    """The layer's cue boxes are the browser's: the same texts, styles and parts, and rectangles `apart` px at most.
+    Returns the browser's."""
+    drawn = drawn_cues(page)
+    browser, layer = drawn['browser'], drawn['layer']
+    assert [c['text'] for c in layer] == [c['text'] for c in browser], where
+    for ours, theirs in zip(layer, browser):
+        assert ours['style'] == theirs['style'], (where, theirs['text'], ours['style'], theirs['style'])
+        assert ours['parts'] == theirs['parts'], (where, theirs['text'], ours['parts'], theirs['parts'])
+        for key in ('box', 'cue'):
+            off = max(abs(a - b) for a, b in zip(ours[key], theirs[key]))
+            assert off <= apart, (where, theirs['text'], key, ours[key], theirs[key])
+    return browser
+
+
+def subtitle_pixels(page, cues):
+    """The largest difference (0-255) between the page's capture with Compare original (the browser's own subtitles
+    over the video) and without (the layer's over the canvas) within the cues' rectangles, and the pixels compared."""
+    from PySide6.QtGui import QImage
+    shots = []
+    for original in (True, False):
+        page.evaluate(f'LuxAcrisProcessing.setCompare({str(original).lower()});'
+                      'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))')
+        shots.append(QImage.fromData(page.screenshot()))
+    largest, count = 0, 0
+    for cue in cues:
+        x, y, w, h = cue['cue']
+        for py in range(max(0, int(y)), min(shots[0].height(), int(y + h) + 1)):
+            for px in range(max(0, int(x)), min(shots[0].width(), int(x + w) + 1)):
+                a, b = (s.pixelColor(px, py).getRgb()[:3] for s in shots)
+                largest = max(largest, *(abs(i - j) for i, j in zip(a, b)))
+                count += 1
+    return largest, count
+
+
+def opened(browser, clip, box='640x360', **params):
+    """The test page with Sharpen on, `clip` playing and the page's cues (PAGE_CUES), Windows' caption style answered
+    as WINDOWS unless `params` say otherwise; once processing draws."""
+    page = open_page(browser, {'on': True, 'sharpen': 'low'}, src=clip, box=box,
+                     **{'windows': json.dumps(WINDOWS), **params})
+    wait(page, lambda r: r['video'] and r['video']['running'] == ['sharpen'] and r['video']['frames'] > 0)
+    page.evaluate(ADD_CUES % json.dumps(PAGE_CUES, ensure_ascii=False))
+    return page
+
+
+@pytest.mark.parametrize('box', ['640x360', '640x480'])
+def test_the_browsers_subtitles_show_over_the_picture_as_the_browser_draws_them(captioned, subtitled, box):
+    """A text track the browser shows is drawn over the processed picture, which stays on: each cue at its time, in the
+    box, place and style the browser gives it (its own boxes read from the page, the same to the pixel), in the caption
+    style the browser has (here forced yellow on blue), with its markup and its parts still to come grey; a cue that
+    comes laid out against those shown, a second track's below the first's, right-to-left text at its start or end,
+    ruby in cues of several lines; a capture of the headless page shows the same subtitles with Compare original and
+    without. In a taller box the browser's own show in the picture's bars."""
+    with opened(captioned, subtitled, box) as page:
+        seen = {}
+        for t in (1.5, 2.7, 4, 5.5, 6.5, 8.5, 11, 13.5, 14.5, 15.5):
+            page.evaluate(SEEK % t)
+            cues = same_cues(page, (box, t))
+            assert report(page)['video']['status'] is None, (box, t)
+            seen[t] = [c['text'] for c in cues if c['box'][1] < int(box.split('x')[1])]
+            largest, count = subtitle_pixels(page, cues)
+            assert count > 0 and largest == 0, (box, t, largest, count)
+        assert len(seen[1.5]) == 8 and len(seen[4]) == 3 and {'first A', 'second B'} <= set(seen[6.5]), seen
+        assert seen[8.5] == ['second B', 'third C'], seen
+        # Cues that come and go while Compare original shows the browser's own keep the browser's places: A, then B
+        # above it, then A gone and B still above.
+        page.evaluate(SEEK % 5.5)
+        page.evaluate('LuxAcrisProcessing.setCompare(true)')
+        for t in (6.5, 7.5):
+            page.evaluate(SEEK % t)
+        page.evaluate('LuxAcrisProcessing.setCompare(false); new Promise(r => setTimeout(r, 300))')
+        assert [c['text'] for c in same_cues(page, (box, 'after Compare'))] == ['second B']
+        # Turned off on the site, they go and the picture stays processed; on again, they come back.
+        page.evaluate("v.textTracks[0].mode = 'hidden'; new Promise(r => setTimeout(r, 300))")
+        assert drawn_cues(page)['layer'] == []
+        assert report(page)['video']['status'] is None and report(page)['video']['running'] == ['sharpen']
+        page.evaluate("v.textTracks[0].mode = 'showing'; new Promise(r => setTimeout(r, 300))")
+        assert [c['text'] for c in same_cues(page, (box, 'on again'))] == ['second B']
+
+
+def test_the_browsers_subtitles_follow_the_video_as_it_plays_and_a_zoomed_page(captioned, subtitled):
+    """Playing, the layer shows a cue from the browser's cue change; in a container zoomed 1.25 times from the start its
+    boxes are the browser's (whose font the zoom enlarges twice), in a video scaled down they are scaled with it, and in a
+    container zoomed later the browser keeps its font, as the layer does; a new size lays them out again."""
+    with opened(captioned, subtitled, boxstyle='zoom:1.25') as page:
+        page.evaluate(SEEK % 1.5)
+        cues = same_cues(page, 'zoomed from the start')
+        assert cues[0]['style'][1] == '22.5px', cues[0]
+        page.evaluate("v.style.transform = 'scale(0.8)'; v.style.transformOrigin = '0 0'; v.dispatchEvent(new Event('resize'))")
+        page.evaluate(SEEK % 1.6)
+        wait(page, lambda r: r['video']['running'] == ['sharpen'])
+        cues = same_cues(page, 'scaled', apart=1 / 64)
+        assert cues[0]['box'][2] == 640, cues[0]
+        # On a screen of 1.5 device pixels to the CSS pixel.
+        page.call('Emulation.setDeviceMetricsOverride', width=1000, height=800, deviceScaleFactor=1.5, mobile=False)
+        page.evaluate("v.style.transform = ''; v.dispatchEvent(new Event('resize'))")
+        page.evaluate(SEEK % 13.5)
+        wait(page, lambda r: r['video']['running'] == ['sharpen'])
+        same_cues(page, 'device pixels 1.5')
+    with opened(captioned, subtitled) as page:
+        page.evaluate(SEEK % 4.8)
+        page.evaluate("v.play(); new Promise(r => v.requestVideoFrameCallback(function next(now, m) {"
+                      " if (m.mediaTime > 5.2) r(); else v.requestVideoFrameCallback(next); }))")
+        assert 'first A' in [c['text'] for c in drawn_cues(page)['layer']]
+        page.evaluate("box.style.zoom = '1.25'; v.dispatchEvent(new Event('resize'))")
+        page.evaluate(SEEK % 1.5)
+        wait(page, lambda r: r['video']['running'] == ['sharpen'])
+        cues = same_cues(page, 'zoom')
+        assert cues[0]['box'][2] == 800 and cues[0]['style'][1] == '18px', cues[0]
+        page.evaluate("box.style.zoom = ''; box.style.width = '480px'; box.style.height = '480px'; v.dispatchEvent(new Event('resize'))")
+        page.evaluate('new Promise(r => setTimeout(r, 500))')
+        wait(page, lambda r: r['video']['running'] == ['sharpen'])
+        cues = same_cues(page, 'resized')
+        assert cues[0]['box'][2] == 480 and cues[0]['style'][1] == '24px', cues[0]
+
+
+def test_the_browsers_own_caption_style_when_windows_gives_its_defaults(clips, subtitled, tmp_path_factory):
+    """Where every value of Windows' caption style is its default, the browser draws its own (sans-serif, black at
+    80 %), and so does the layer."""
+    for name in ('chrome', 'edge'):
+        if not hb.executable(name):
+            continue
+        site, other, browser = captioned_browser(name, {}, tmp_path_factory, clips)
+        with site, other, browser, opened((browser, site, other), subtitled, windows=json.dumps(DEFAULTS)) as page:
+            page.evaluate(SEEK % 1.5)
+            cues = same_cues(page, name)
+            assert cues[0]['style'][4] == 'rgba(0, 0, 0, 0.8)', cues[0]
+            assert subtitle_pixels(page, cues)[0] == 0
+
+
+def test_the_browsers_subtitles_keep_the_picture_off_where_their_style_is_not_known(captioned, subtitled):
+    """No reading of Windows' caption style (no browser connection): processing off with the reason while the track
+    shows, on again when it goes."""
+    with opened(captioned, subtitled, windows='') as page:
+        page.evaluate(SEEK % 1.5)
+        wait(page, lambda r: r['video']['status'] == "Off · the browser's subtitles would be covered")
+        assert report(page)['video']['running'] == [] and drawn_cues(page)['layer'] == []
+        page.evaluate("for (const t of v.textTracks) t.mode = 'hidden'; new Promise(r => setTimeout(r, 300))")
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+
+
+# The page's subtitle files and the style sheets it cannot read, read again (docs/dev/browser-processing.md, "Files read
+# again"), from stand-ins on the page's origin and another site's (127.0.0.1 on two ports) that keep each request's
+# headers. The page's cookie, which the browser sends to 127.0.0.1 on any port, tells the page's own requests from the
+# extension's. [start, end, settings, text]: a file's cues with each line and position alignment.
+SUBS = """WEBVTT
+
+1
+00:00:00.000 --> 00:00:20.000 line:70%,end
+the end of its box at 70 %
+
+00:00:00.000 --> 00:00:20.000 line:20%,center position:30%,line-left size:40%
+centred on 20 %, from 30 %
+
+00:00:00.000 --> 00:00:20.000 line:85%
+at 85 %
+
+00:00:00.000 --> 00:00:20.000 position:90%,line-right size:30%
+its right at 90 %
+
+00:00:00.000 --> 00:00:20.000 line:-2 align:start
+on the second line from the bottom
+"""
+STYLED_SUBS = 'WEBVTT\n\nSTYLE\n::cue { color: lime }\n\n00:00:00.000 --> 00:00:20.000\nstyled by its file\n'
+
+
+def slowly(seconds, answer):
+    """A server that answers after `seconds`, as a slow site may."""
+    return lambda headers: (time.sleep(seconds), answer)[1]
+
+
+ENDING = 'WEBVTT\n\n00:00:00.000 --> 00:00:20.000 line:85%,end\nthe end of its box at 85 %\n'
+LATIN = '.vidéo video::cue { color: red }\n'
+
+
+class Latin(str):
+    """CSS text the stand-in sends in windows-1252."""
+    def encode(self, *args):
+        return super().encode('windows-1252')
+CSS, VTT = {'Content-Type': 'text/css'}, {'Content-Type': 'text/vtt'}
+ANYONE = {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'max-age=600'}
+# Never from the cache: each request, the extension's too, reaches the stand-in.
+UNCACHED = {'Cache-Control': 'no-store'}
+
+
+def refused_without_cookie(body, kind, given):
+    """A server that answers the page (with its cookie) and refuses a request without it, as a signed-in site may;
+    `given`: what it answers without the cookie."""
+    return lambda headers: (200, body, kind) if 'cookie' in headers else given
+
+
+THE_PAGE = {'/subs.vtt': (200, SUBS, {**VTT, 'Cache-Control': 'max-age=600'}), '/styled.vtt': (200, STYLED_SUBS, VTT),
+            '/signed.vtt': refused_without_cookie(SUBS, {**VTT, **UNCACHED}, (403, 'no', {'Content-Type': 'text/plain'})),
+            '/rejected.vtt': (200, '<html>no subtitles</html>', {**VTT, **UNCACHED}),
+            '/slow.vtt': slowly(0.6, (200, SUBS, {**VTT, **UNCACHED})), '/never.vtt': (200, SUBS, {**VTT, **UNCACHED}),
+            '/ending.vtt': (200, ENDING, {**VTT, **UNCACHED}),
+            '/ending-2.vtt': (200, ENDING.replace('the end of its box at 85 %', 'the second file'), {**VTT, **UNCACHED}),
+            '/style-import.vtt': (200, 'WEBVTT\n\nSTYLE\n@import url("/cue-import.css");\n\n'
+                                       '00:00:00.000 --> 00:00:20.000 line:85%,end\nstyle imported\n', {**VTT, **UNCACHED}),
+            '/cue-import.css': (200, '::cue { color: red }', {**CSS, **UNCACHED}),
+            # The same cue with another line alignment at each address: a read at the wrong one draws it elsewhere.
+            '/old-base/track.vtt': (200, ENDING, {**VTT, **UNCACHED}),
+            '/new-base/track.vtt': (200, ENDING.replace('85%,end', '85%'), {**VTT, **UNCACHED}),
+            '/compare.vtt': (200, SUBS, {**VTT, **UNCACHED})}
+ANOTHER_SITE = {
+    '/font.css': (200, '@font-face { font-family: "Page Font"; src: url(/page-font.woff2); }\n'
+                       '.title { font-family: "Page Font"; }\n', {**CSS, **ANYONE}),
+    # Its import at its full address: a parse of the sheet that loaded it would show as a request of its own.
+    '/cue.css': lambda headers: (200, f'@import url(http://{headers["host"]}/cue-rule.css) screen;\n.title {{ color: red }}\n',
+                                 {**CSS, **ANYONE}),
+    '/cue-rule.css': (200, 'video::cue { color: red }\n', {**CSS, 'Access-Control-Allow-Origin': '*', **UNCACHED}),
+    '/closed.css': (200, '.title { color: red }\n', {**CSS, **UNCACHED}),
+    '/closed-read.css': (200, '.title { color: red }\n', {**CSS, 'Access-Control-Allow-Origin': '*', **UNCACHED}),
+    '/hidden.css': (200, '.title { color: red }\n', {**CSS, 'Access-Control-Allow-Origin': '*', **UNCACHED}),
+    '/latin.css': (200, Latin(LATIN), {'Content-Type': 'text/css; charset=windows-1252', 'Access-Control-Allow-Origin': '*',
+                                       **UNCACHED}),
+    '/typed.css': refused_without_cookie('.title { color: red }\n', {**CSS, **UNCACHED},
+                                         (200, '<html>sign in</html>', {'Content-Type': 'text/html', **ANYONE})),
+    # Decoded as the browser decodes them: a UTF-8 BOM over a windows-1252 label, an ASCII sheet labelled ISO-8859-1.
+    '/bom.css': (200, b'\xef\xbb\xbf' + LATIN.encode('utf-8'), {'Content-Type': 'text/css; charset=windows-1252',
+                                                                 'Access-Control-Allow-Origin': '*', **UNCACHED}),
+    '/iso.css': (200, 'video::cue { color: red }\n', {'Content-Type': 'text/css; charset=ISO-8859-1',
+                                                       'Access-Control-Allow-Origin': '*', **UNCACHED}),
+    # Addresses that have nothing (404): one with CORS on its answer, as a site serving its sheets to any origin sends it,
+    # and one without, whose answer the read from an opaque origin cannot see.
+    '/missing.css': (404, 'gone', {**CSS, 'Access-Control-Allow-Origin': '*', **UNCACHED}),
+    '/missing-closed.css': (404, 'gone', {**CSS, **UNCACHED}),
+    '/missing-early.css': (404, 'gone', {**CSS, 'Access-Control-Allow-Origin': '*', **UNCACHED}),
+    '/import-404.css': (200, '@import url(missing.css);\n.title { color: red }\n', {**CSS, **ANYONE, **UNCACHED}),
+    # An import with no label in its parent's windows-1252.
+    '/parent-latin.css': (200, '@import url(child-latin.css);\n', {'Content-Type': 'text/css; charset=windows-1252',
+                                                                   'Access-Control-Allow-Origin': '*', **UNCACHED}),
+    '/child-latin.css': (200, Latin(LATIN), {**CSS, 'Access-Control-Allow-Origin': '*', **UNCACHED}),
+    # A site that lets only the page's origin read it: an opaque read's `Origin: null` is not allowed.
+    '/page-only.css': lambda headers: (200, '.title { color: red }\n', {**CSS, **UNCACHED, 'Access-Control-Allow-Origin':
+                                       headers['origin'] if headers.get('origin', 'null') != 'null' else 'http://127.0.0.1:1'})}
+
+
+class _Recording(hb._Handler):
+    """hb.Server's handler, with files of its own ({path: (status, text, headers), or a function of the request's
+    headers giving them}) served as given, and each request's path and headers kept in `log`."""
+    files, log = {}, []
+
+    def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        headers = {k.lower(): v for k, v in self.headers.items()}
+        self.log.append((path, headers))
+        own = self.files.get(path)
+        if own is None:
+            return super().do_GET()
+        status, text, given = own(headers) if callable(own) else own
+        body = text if isinstance(text, bytes) else text.encode()
+        self.send_response(status)
+        for name, value in {**given, 'Content-Length': str(len(body))}.items():
+            self.send_header(name, value)
+        http.server.SimpleHTTPRequestHandler.end_headers(self)
+        self.wfile.write(body)
+
+
+class Recorded(hb.Server):
+    """A stand-in site on 127.0.0.1: `routes` as hb.Server serves them, `files` (_Recording) and the request log."""
+
+    def __init__(self, routes, files):
+        self.log = []
+        handler = type('Handler', (_Recording,), {'routes': dict(routes), 'files': dict(files), 'log': self.log})
+        self.http = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+
+    def requests(self, path):
+        """[(the page's own: its cookie sent, the extension's)] for `path`: the extension's are its fetches (Sec-Fetch-Dest
+        empty)."""
+        found = [h for p, h in self.log if p == path]
+        return ([h for h in found if h.get('sec-fetch-dest') != 'empty'], [h for h in found if h.get('sec-fetch-dest') == 'empty'])
+
+
+@pytest.fixture
+def stand_ins(captioned, clips):
+    """The captioned browser with the page on one stand-in and another site on a second."""
+    routes = {'/': hb.ROOT / 'tests' / 'data' / 'browser', '/ext/': hb.ROOT / 'edge-extension', '/media/': clips[0]}
+    with Recorded(routes, THE_PAGE) as page, Recorded({}, ANOTHER_SITE) as other:
+        yield captioned[0], page, other
+
+
+LINK = """new Promise(r => { const l = Object.assign(document.createElement('link'), {rel: 'stylesheet', href: %s});
+  l.onload = l.onerror = r; document.head.append(l); })"""
+TRACK = """new Promise(r => { for (const t of v.textTracks) t.mode = 'hidden';
+  const t = v.appendChild(Object.assign(document.createElement('track'), {kind: 'subtitles', src: %s}));
+  t.addEventListener('load', r, {once: true}); t.addEventListener('error', r, {once: true}); t.track.mode = 'showing'; })"""
+
+
+def read_page(stand_ins, subtitled, **params):
+    """The test page on the page's stand-in with Sharpen on, its cookie set, once processing draws."""
+    b, site, other = stand_ins
+    page = open_page((b, site, other), {'on': True, 'sharpen': 'low'}, src=subtitled, box='640x360',
+                     **{'windows': json.dumps(WINDOWS), **params})
+    wait(page, lambda r: r['video'] and r['video']['running'] == ['sharpen'] and r['video']['frames'] > 0)
+    page.evaluate("document.cookie = 'viewer=signed-in; path=/'")
+    return page
+
+
+def test_a_sites_subtitle_file_and_sheets_from_another_site_read_again_keep_processing_on(stand_ins, subtitled):
+    """A subtitle file the page loads and another site's sheet it cannot read (here one that only loads a font, served
+    to any origin) are read again from the addresses the page used, and processing stays on with the file's cues where
+    the browser draws them, each line and position alignment the file gives them included; the font the sheet names is
+    never loaded. The file is answered by the browser's cache (the stand-in sees no request of the extension's); the
+    sheet is read by the worker from an opaque origin, once, with `Origin: null` and no cookie or Referer."""
+    b, site, other = stand_ins
+    with read_page(stand_ins, subtitled) as page:
+        page.evaluate(LINK % json.dumps(other.url('/font.css')))
+        page.evaluate(TRACK % json.dumps('/subs.vtt'))
+        page.evaluate(SEEK % 1.5)
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        wait(page, lambda r: len(drawn_cues(page)['layer']) == 5, timeout=10)
+        cues = same_cues(page, 'a file read again')
+        assert subtitle_pixels(page, cues)[0] == 0
+        page.evaluate('new Promise(r => setTimeout(r, 2200))')         # two scans: nothing read again
+        own, ours = site.requests('/subs.vtt')
+        assert len(own) == 1 and 'cookie' in own[0] and ours == [], (own, ours)
+        own, ours = other.requests('/font.css')
+        assert len(own) == 1 and len(ours) == 1 and ours[0].get('origin') == 'null', (own, ours)
+        assert not {'cookie', 'referer'} & set(ours[0]), ours
+        assert other.requests('/page-font.woff2') == ([], [])
+
+
+def test_a_sheet_or_file_read_again_that_styles_the_subtitles_keeps_processing_off(stand_ins, subtitled):
+    """A rule for the subtitles in another site's sheet read again (here through its import, which the browser loaded
+    and which is read again too, once, with no cookie) or in a subtitle file's STYLE block keeps processing off with the
+    style reason; the sheet read again loads nothing itself."""
+    b, site, other = stand_ins
+    with read_page(stand_ins, subtitled) as page:
+        page.evaluate(TRACK % json.dumps('/subs.vtt'))
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        page.evaluate(LINK % json.dumps(other.url('/cue.css')))
+        wait(page, lambda r: r['video']['status'] == "Off · the site's subtitle style cannot be matched")
+        own, ours = other.requests('/cue-rule.css')
+        assert len(own) == 1 and len(ours) == 1 and 'cookie' not in ours[0], (own, ours)
+        page.evaluate("document.querySelector('link').remove()")
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        page.evaluate(TRACK % json.dumps('/styled.vtt'))
+        wait(page, lambda r: r['video']['status'] == "Off · the site's subtitle style cannot be matched")
+
+
+def test_a_sheet_or_file_that_cannot_be_read_again_keeps_processing_off(stand_ins, subtitled):
+    """Another site's sheet served without CORS, one answered with another type without the page's cookie, and a file
+    refused without it keep processing off with the reason, each asked for once: no read again on the scans."""
+    b, site, other = stand_ins
+    with read_page(stand_ins, subtitled) as page:
+        page.evaluate(TRACK % json.dumps('/subs.vtt'))
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        for server, path, add in ((other, '/closed.css', LINK), (other, '/typed.css', LINK), (site, '/signed.vtt', TRACK)):
+            page.evaluate(add % json.dumps(server.url(path) if add == LINK else path))
+            wait(page, lambda r: r['video']['status'] == "Off · the site's subtitle style cannot be read")
+            page.evaluate('new Promise(r => setTimeout(r, 2200))')
+            assert report(page)['video']['status'] == "Off · the site's subtitle style cannot be read", path
+            own, ours = server.requests(path)
+            assert len(own) == 1 and len(ours) == 1 and not {'cookie', 'referer'} & set(ours[0]), (path, own, ours)
+            assert add == TRACK or ours[0].get('origin') == 'null', ours
+            page.evaluate("document.querySelector('link')?.remove(); v.querySelector('track[src$=\"signed.vtt\"]')?.remove()")
+            if add == LINK:
+                wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+
+
+def test_the_browsers_subtitles_keep_the_browsers_order_and_follow_the_page_at_once(captioned, subtitled):
+    """A cue the page edits while it shows goes after those shown, as the browser lays it out (here A, made two lines,
+    above B); a cue whose tracks ahead change keeps its place, as the browser keeps it; a rule the page writes into a
+    sheet turns processing off within the video's next frames, not at the next scan, and its removal on again."""
+    with opened(captioned, subtitled) as page:
+        page.evaluate(SEEK % 6.5)
+        same_cues(page, 'A and B')
+        page.evaluate("Array.from(v.textTracks[0].cues).find(c => c.text === 'first A').text = 'first A\\nedited'")
+        deadline = time.monotonic() + 5
+        while 'first A\nedited' not in [c['text'] for c in drawn_cues(page)['layer']] and time.monotonic() < deadline:
+            time.sleep(0.1)
+        browser = same_cues(page, 'A edited')
+        a, b = (next(c for c in browser if c['text'].startswith(t)) for t in ('first A', 'second B'))
+        assert a['box'][1] < b['box'][1], (a, b)
+        page.evaluate(SEEK % 1.5)
+        before = next(c for c in same_cues(page, 'two tracks') if c['text'] == 'second track')
+        page.evaluate("v.textTracks[0].mode = 'hidden'; new Promise(r => setTimeout(r, 300))")
+        assert same_cues(page, 'the track ahead hidden') == [before]
+        page.evaluate("v.textTracks[0].mode = 'showing'; window.sheet = document.head.appendChild("
+                      "document.createElement('style')).sheet; v.play()")
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        frames = """(rule => new Promise(r => { rule(); let n = 0;
+          v.requestVideoFrameCallback(function next() { if (++n >= 3) r(); else v.requestVideoFrameCallback(next); }); }))"""
+        page.evaluate(frames + "(() => sheet.insertRule('#box video::cue { color: red }'))")
+        assert report(page)['video']['status'] == "Off · the site's subtitle style cannot be matched"
+        page.evaluate('sheet.deleteRule(0)')
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+
+
+# Every animation frame's status from the page's turning its subtitles on, for 1.5 s.
+STATUSES = """new Promise(r => { %s; const seen = [], started = performance.now();
+  requestAnimationFrame(function next() { seen.push(LuxAcrisProcessing.report().video.status);
+    if (performance.now() - started < 1500) requestAnimationFrame(next); else r(seen); }); })"""
+
+
+def test_windows_caption_style_is_read_ahead_and_again_until_it_comes(captioned, subtitled):
+    """Windows' caption style is asked when processing starts: subtitles turned on later (its answer 1 s late) never
+    turn processing off, and one reading serves the page. An ask with no answer (no browser connection) keeps processing
+    off while subtitles show, and the next scan asks again: on with no subtitles turned off and on."""
+    with open_page(captioned, {'on': True, 'sharpen': 'low'}, src=subtitled, box='640x360', windows=json.dumps(WINDOWS),
+                   windowsDelay='1000') as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['sharpen'] and r['video']['frames'] > 0)
+        page.evaluate('new Promise(r => setTimeout(r, 1200))')
+        seen = page.evaluate(STATUSES % (ADD_CUES % json.dumps(PAGE_CUES, ensure_ascii=False)))
+        assert len(seen) > 10 and set(seen) == {None}, seen
+        page.evaluate('new Promise(r => setTimeout(r, 2200))')      # two scans with subtitles shown
+        assert page.evaluate('window.captionAsked') == 1
+        same_cues(page, 'read ahead')
+    with open_page(captioned, {'on': True, 'sharpen': 'low'}, src=subtitled, box='640x360', windows=json.dumps(WINDOWS),
+                   windowsFail='1') as page:
+        wait(page, lambda r: r['video'] and r['video']['running'] == ['sharpen'] and r['video']['frames'] > 0)
+        seen = page.evaluate(STATUSES % (ADD_CUES % json.dumps(PAGE_CUES, ensure_ascii=False)))
+        assert "Off · the browser's subtitles would be covered" in seen, seen
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'], timeout=5)
+        assert page.evaluate('window.captionAsked') == 2
+
+
 @pytest.mark.parametrize(('box', 'expected'), [('960x540', ['upscale']), ('320x180', ['downscale']),
                                                ('1120x630', ['double', 'downscale']),
                                                ('1440x810', ['double', 'upscale'])])
@@ -1566,3 +2104,276 @@ def test_resize_presents_a_smooth_picture_while_the_new_scaler_is_timed(browser,
         assert errors[0] < errors[1], errors
         page.evaluate('GPUDevice.prototype.createBindGroup=bind;LuxAcrisChain.time=time;releaseTiming()')
         wait(page, lambda r: r['video']['running'] == [new])
+
+
+
+READING, UNREAD = "Off · reading the site's subtitles", "Off · the site's subtitle style cannot be read"
+# The page's fetch, as the content script calls it, notes the load state of the <track> it asks for
+# (document.documentElement.dataset.trackStateAtRead).
+TRACK_STATE = """const read = globalThis.fetch;
+  globalThis.fetch = (url, ...rest) => {
+    const track = Array.from(document.querySelectorAll('track')).find(t => t.src === url);
+    if (track) document.documentElement.dataset.trackStateAtRead = track.readyState;
+    return read(url, ...rest);
+  };"""
+# Every animation frame's status for `seconds` from `start` (an expression), with its time in ms: [[ms, status]].
+TIMELINE = """new Promise(r => { %s; const seen = [], started = performance.now();
+  requestAnimationFrame(function next() { seen.push([performance.now() - started, LuxAcrisProcessing.report().video.status]);
+    if (performance.now() - started < %d) requestAnimationFrame(next); else r(seen); }); })"""
+
+
+def test_files_are_read_only_after_the_browsers_load_and_where_the_layer_would_draw(stand_ins, subtitled):
+    """A track the browser rejects is never read; a file is read after the browser's own load of it, and while it is read
+    a cue to show keeps the picture off with its own words, never "cannot be read" (here a file the site keeps from
+    caches and serves in 0.6 s, its cue from the start: the time it stays off is printed); with no reading of Windows'
+    caption style, or a video off for another reason, nothing is read."""
+    b, site, other = stand_ins
+    with read_page(stand_ins, subtitled) as page:
+        page.evaluate(TRACK % json.dumps('/rejected.vtt'))
+        page.evaluate('new Promise(r => setTimeout(r, 1500))')
+        assert page.evaluate("v.querySelector('track').readyState") == 3
+        assert site.requests('/rejected.vtt')[1] == [] and report(page)['video']['status'] is None
+        page.evaluate(TRACK_STATE)
+        seen = page.evaluate(TIMELINE % ("""for (const t of v.textTracks) t.mode = 'hidden';
+          const t = v.appendChild(Object.assign(document.createElement('track'), {kind: 'subtitles', src: '/slow.vtt'}));
+          t.track.mode = 'showing'""", 3000))
+        off = [ms for ms, status in seen if status is not None]
+        assert UNREAD not in {status for _, status in seen} and {s for _, s in seen if s} <= {READING}, seen
+        assert seen[-1][1] is None and off, seen
+        print(b.path, 'unprocessed while the file is read: %.0f ms (from %.0f ms to %.0f ms)' % (
+            off[-1] - off[0], off[0], off[-1]))
+        own, ours = site.requests('/slow.vtt')
+        assert len(own) == 1 and len(ours) == 1, (own, ours)
+        assert [h.get('sec-fetch-dest') for p, h in site.log if p == '/slow.vtt'] == ['track', 'empty']
+        assert page.evaluate("document.documentElement.dataset.trackStateAtRead") == '2', 'after the browser\'s load'
+        page.evaluate(SEEK % 1.5)
+        same_cues(page, 'read after the load')
+    for params, setup, status in (({'windows': ''}, '', "Off · the browser's subtitles would be covered"),
+                                  ({}, "v.style.transform = 'scaleX(-1)'", 'Off · the site turns, skews or mirrors the video')):
+        with read_page(stand_ins, subtitled, **params) as page:
+            page.evaluate(setup)
+            page.evaluate(LINK % json.dumps(other.url('/closed-read.css')))
+            page.evaluate(TRACK % json.dumps('/never.vtt'))
+            page.evaluate(SEEK % 1.5)
+            wait(page, lambda r: r['video']['status'] == status)
+            page.evaluate('new Promise(r => setTimeout(r, 1500))')
+            assert site.requests('/never.vtt')[1] == [] and other.requests('/closed-read.css')[1] == [], status
+
+
+def test_a_cue_is_laid_out_again_as_its_files_alignments_come(stand_ins, subtitled):
+    """A showing track whose file the page changes, and a track loaded while hidden then shown (a language switch): its
+    cue where the browser draws it, with the new file's line alignment."""
+    b, site, other = stand_ins
+    with read_page(stand_ins, subtitled) as page:
+        page.evaluate(TRACK % json.dumps('/subs.vtt'))
+        page.evaluate(SEEK % 1.5)
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        page.evaluate("""new Promise(r => { const t = v.querySelector('track'); t.addEventListener('load', r, {once: true});
+          t.src = '/ending.vtt'; })""")
+        page.evaluate(SEEK % 1.6)
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        wait(page, lambda r: [c['text'] for c in drawn_cues(page)['layer']] == ['the end of its box at 85 %'], timeout=10)
+        same_cues(page, 'the file changed')
+        page.evaluate("""new Promise(r => { const t = v.appendChild(Object.assign(document.createElement('track'),
+          {kind: 'subtitles', src: '/ending-2.vtt'})); t.track.mode = 'hidden'; t.addEventListener('load', r, {once: true}); })""")
+        page.evaluate("v.textTracks[0].mode = 'hidden'; v.textTracks[1].mode = 'showing'")
+        page.evaluate(SEEK % 1.7)
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        wait(page, lambda r: [c['text'] for c in drawn_cues(page)['layer']] == ['the second file'], timeout=10)
+        same_cues(page, 'a language switch')
+
+
+def test_a_sheet_read_again_is_read_from_an_opaque_origin_and_decoded_as_the_browser_decodes_it(stand_ins, subtitled):
+    """Another site's sheet the page loaded with its referrer hidden is read again with nothing of the page: `Origin:
+    null`, no Referer, no cookie; sheets decoded as the browser decodes them (windows-1252, a BOM over its label, an
+    ASCII sheet labelled ISO-8859-1) count with their rules; a sheet or an import at an address that has nothing (404)
+    holds nothing and leaves processing on, one whose 404 the read cannot see keeps it off with the reason; one that
+    cannot be read, added again by the page, is not asked for again; a file's STYLE import is left out, as the browsers
+    leave it."""
+    b, site, other = stand_ins
+    styled = "Off · the site's subtitle style cannot be matched"
+    with read_page(stand_ins, subtitled) as page:
+        page.evaluate(TRACK % json.dumps('/subs.vtt'))
+        page.evaluate(SEEK % 1.5)
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        page.evaluate("""new Promise(r => { const l = Object.assign(document.createElement('link'),
+          {rel: 'stylesheet', href: %s, referrerPolicy: 'no-referrer'}); l.onload = l.onerror = r; document.head.append(l); })"""
+                      % json.dumps(other.url('/hidden.css')))
+        page.evaluate('new Promise(r => setTimeout(r, 1200))')
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        own, ours = other.requests('/hidden.css')
+        assert len(own) == 1 and not {'referer', 'origin'} & set(own[0]), own
+        assert len(ours) == 1 and ours[0].get('origin') == 'null' and not {'cookie', 'referer'} & set(ours[0]), ours
+        page.evaluate("document.querySelector('link').remove(); box.className = 'vidéo'")
+        for path in ('/latin.css', '/bom.css', '/iso.css', '/parent-latin.css'):
+            page.evaluate(LINK % json.dumps(other.url(path)))
+            wait(page, lambda r: r['video']['status'] == styled)
+            page.evaluate("document.querySelector('link').remove()")
+            wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        # A sheet at an address that has nothing (404), and an import at it: read once, nothing the browser applies; a 404
+        # whose answer the read cannot see (no CORS on it): not known.
+        for path in ('/missing.css', '/import-404.css'):
+            page.evaluate(LINK % json.dumps(other.url(path)))
+            page.evaluate('new Promise(r => setTimeout(r, 1200))')
+            assert report(page)['video']['status'] is None, path
+            page.evaluate("document.querySelector('link').remove()")
+        assert len(other.requests('/missing.css')[1]) == 1 and len(other.requests('/import-404.css')[1]) == 1
+        page.evaluate(LINK % json.dumps(other.url('/missing-closed.css')))
+        wait(page, lambda r: r['video']['status'] == UNREAD)
+        page.evaluate("document.querySelector('link').remove()")
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        for _ in range(2):
+            page.evaluate(LINK % json.dumps(other.url('/closed.css')))
+            wait(page, lambda r: r['video']['status'] == UNREAD)
+            page.evaluate("document.querySelector('link').remove()")
+            wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        assert len(other.requests('/closed.css')[0]) == 2 and len(other.requests('/closed.css')[1]) == 1
+        page.evaluate(TRACK % json.dumps('/style-import.vtt'))
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        assert site.requests('/cue-import.css') == ([], [])
+
+
+def test_a_file_is_read_where_the_browser_loaded_it_and_once_the_processed_picture_shows(stand_ins, subtitled):
+    """A track the browser loaded under one <base> and shown after the page changed it is read at the address the browser
+    loaded it from, its cue drawn where the browser draws it; a track shown while Compare original shows is read only
+    when the processed picture shows again."""
+    b, site, other = stand_ins
+    with read_page(stand_ins, subtitled) as page:
+        page.evaluate("""new Promise(r => { document.head.prepend(Object.assign(document.createElement('base'), {href: '/old-base/'}));
+          for (const t of v.textTracks) t.mode = 'hidden';
+          const t = v.appendChild(Object.assign(document.createElement('track'), {kind: 'subtitles', src: 'track.vtt'}));
+          t.addEventListener('load', r, {once: true}); t.track.mode = 'hidden'; })""")
+        page.evaluate("document.querySelector('base').href = '/new-base/'; v.textTracks[0].mode = 'showing'")
+        page.evaluate(SEEK % 1.5)
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        wait(page, lambda r: len(drawn_cues(page)['layer']) == 1, timeout=10)
+        same_cues(page, 'the address of the load')
+        assert len(site.requests('/old-base/track.vtt')[1]) == 1 and site.requests('/new-base/track.vtt') == ([], [])
+        page.evaluate("document.querySelector('base').remove(); LuxAcrisProcessing.setCompare(true)")
+        page.evaluate(TRACK % json.dumps('/compare.vtt'))
+        page.evaluate('new Promise(r => setTimeout(r, 1500))')
+        assert site.requests('/compare.vtt')[1] == [], 'nothing read while Compare original shows'
+        page.evaluate('LuxAcrisProcessing.setCompare(false)')
+        wait(page, lambda r: r['video']['status'] is None and r['video']['running'] == ['sharpen'])
+        page.evaluate('new Promise(r => setTimeout(r, 500))')
+        assert len(site.requests('/compare.vtt')[1]) == 1
+
+
+PLAY = ('<!doctype html><meta charset="utf-8"><style>body { margin: 0 } #box { width: 640px; height: 360px } video { display: '
+        'block; width: 100%; height: 100% }</style><div id="box"><video id="v" src="/media/flat.mp4" autoplay loop muted '
+        'playsinline></video></div><script>const v = document.querySelector("video");</script>')
+# A page whose resource timing records nothing, with another site's sheet (%s) and a default track (%s) the browser
+# loads before the content script starts (at document_idle).
+EARLY = ('<!doctype html><meta charset="utf-8"><script>performance.setResourceTimingBufferSize(0)</script>'
+         '<link rel="stylesheet" href="%s"><style>body { margin: 0 } #box { width: 640px; height: 360px } video { display: '
+         'block; width: 100%%; height: 100%% }</style><div id="box"><video id="v" src="/media/flat.mp4" autoplay loop muted '
+         'playsinline><track default kind="subtitles" src="%s"></video></div>'
+         '<script>const v = document.querySelector("video");</script>')
+# The page's report in the isolated world, given to the page through its DOM.
+ISOLATED_STATE = """(() => { document.dispatchEvent(new Event('report-captions'));
+  return JSON.parse(document.documentElement.getAttribute('data-report') || 'null')?.video; })()"""
+
+
+@pytest.fixture(scope='module', params=['chrome', 'edge'])
+def isolated(request, clips, subtitled, tmp_path_factory):
+    """The processing scripts as a real extension's content scripts (their own isolated world) on the page's stand-in,
+    with its offscreen document and sandboxed page for the read of another site's sheet (processing/read.js, as the
+    extension's worker runs it); Windows' caption style answered as WINDOWS and the page's report given to the page
+    through its DOM. Another site on a second stand-in."""
+    if not hb.executable(request.param):
+        pytest.skip(f'{request.param} is not installed')
+    scratch = tmp_path_factory.mktemp('isolated')
+    (scratch / 'play.html').write_text(PLAY, encoding='utf-8')
+    ext = scratch / 'ext'
+    (ext / 'processing').mkdir(parents=True)
+    files = ['logic.js', 'chain.js', 'sharpen.js', 'content.js']
+    for file in [*files, 'read.js', 'offscreen.html', 'offscreen.js', 'sandbox.html', 'sandbox.js']:
+        (ext / 'processing' / file).write_bytes((hb.ROOT / 'edge-extension' / 'processing' / file).read_bytes())
+    (ext / 'report.js').write_text("document.addEventListener('report-captions', () => document.documentElement.setAttribute("
+                                   "'data-report', JSON.stringify(LuxAcrisProcessing.report())));\n" + TRACK_STATE,
+                                   encoding='utf-8')
+    (ext / 'manifest.json').write_text(json.dumps({
+        'name': 'Captions test', 'version': '1.0', 'manifest_version': 3, 'permissions': ['storage', 'offscreen'],
+        'background': {'service_worker': 'background.js'}, 'sandbox': {'pages': ['processing/sandbox.html']},
+        'content_scripts': [{'matches': ['http://127.0.0.1/*'], 'js': [*(f'processing/{f}' for f in files), 'report.js']}]}),
+        encoding='utf-8')
+    hidden = {'/hidden-page.html': (200, PLAY, {'Content-Type': 'text/html', 'Referrer-Policy': 'no-referrer'})}
+    with Recorded({}, ANOTHER_SITE) as other, Recorded({'/play.html': scratch / 'play.html', '/media/': clips[0]}, {
+            **THE_PAGE, **hidden, '/early-page.html': (200, EARLY % (other.url('/missing-early.css'), '/early.vtt'),
+                                                       {'Content-Type': 'text/html'}),
+            '/early.vtt': (200, SUBS, {**VTT, **UNCACHED})}) as site:
+        (ext / 'background.js').write_text(
+            "importScripts('processing/read.js');\n"
+            f"chrome.storage.local.set({{sites: {{[{site.url('')!r}]: {{on: true, sharpen: 'low'}}}}}});\n"
+            "chrome.runtime.onMessage.addListener((message, sender, reply) => {\n"
+            f"  if (message.type === 'processing-captions') reply({{ok: true, values: {json.dumps(WINDOWS)}}});\n"
+            "  if (message.type !== 'processing-read') return;\n"
+            "  LuxAcrisRead.elsewhere(message.url).then(reply, () => reply(null));\n"
+            "  return true;\n});",
+            encoding='utf-8')
+        flags = (*hb.GPU_FLAGS, '--force-caption-style=' + json.dumps(FORCED, separators=(',', ':')))
+        with hb.Browser(request.param, flags=flags, extension=ext, scratch=scratch) as browser:
+            yield browser, site, other
+
+
+def test_in_an_extensions_own_world_files_are_read_only_after_the_browsers_load_and_where_the_layer_would_draw(isolated):
+    """The same, the content script in a real extension's isolated world: a track the browser rejects never read; a file
+    read after the browser's own load, with no cookie or Referer; nothing read for a mirrored video."""
+    browser, site, other = isolated
+    state = ISOLATED_STATE
+    with browser.page(site.url('/play.html')) as page:
+        page.wait(f"{state}?.running.includes('sharpen')", timeout=20)
+        page.evaluate("document.cookie = 'viewer=signed-in; path=/'")
+        page.evaluate(TRACK % json.dumps('/rejected.vtt'))
+        page.evaluate(TRACK % json.dumps('/slow.vtt'), timeout=10)
+        page.wait(f"{state}?.status === null && document.querySelector('.luxacris-captions') !== null", timeout=10)
+        assert site.requests('/rejected.vtt')[1] == []
+        own, ours = site.requests('/slow.vtt')
+        assert len(own) == 1 and 'cookie' in own[0] and len(ours) == 1 and not {'cookie', 'referer'} & set(ours[0])
+        assert [h.get('sec-fetch-dest') for p, h in site.log if p == '/slow.vtt'] == ['track', 'empty']
+        assert page.evaluate("document.documentElement.dataset.trackStateAtRead") == '2', 'after the browser\'s load'
+    with browser.page(site.url('/play.html')) as page:
+        page.wait(f"{state}?.running.includes('sharpen')", timeout=20)
+        page.evaluate("v.style.transform = 'scaleX(-1)'")
+        page.evaluate(TRACK % json.dumps('/never.vtt'), timeout=10)
+        page.wait(f"{state}?.status === 'Off · the site turns, skews or mirrors the video'", timeout=10)
+        page.evaluate('new Promise(r => setTimeout(r, 1500))')
+        assert site.requests('/never.vtt')[1] == []
+
+
+def test_in_an_extensions_own_world_another_sites_sheet_is_read_with_nothing_of_the_page_or_the_extension(isolated):
+    """On a page whose server hides its address from other sites (`Referrer-Policy: no-referrer`, which the content
+    script cannot see), another site's sheet is read again by the extension's offscreen document from its sandboxed page:
+    `Origin: null`, no Referer, no cookie, nothing of the extension in any header; its rule counts. A sheet its site lets
+    only the page's origin read cannot be read (off with the reason); one at an address that has nothing (404) holds
+    nothing (on)."""
+    browser, site, other = isolated
+    styled = "Off · the site's subtitle style cannot be matched"
+    with browser.page(site.url('/hidden-page.html')) as page:
+        page.wait(f"{ISOLATED_STATE}?.running.includes('sharpen')", timeout=20)
+        page.evaluate("document.cookie = 'viewer=signed-in; path=/'")
+        page.evaluate(TRACK % json.dumps('/subs.vtt'), timeout=10)
+        page.wait(f"{ISOLATED_STATE}?.status === null", timeout=10)
+        for path, status in (('/cue-rule.css', styled), ('/page-only.css', UNREAD), ('/missing.css', None)):
+            page.evaluate(LINK % json.dumps(other.url(path)), timeout=10)
+            page.evaluate('new Promise(r => setTimeout(r, 1500))')
+            page.wait(f"{ISOLATED_STATE}?.status === {json.dumps(status)}", timeout=10)
+            page.evaluate("document.querySelector('link').remove()")
+            page.wait(f"{ISOLATED_STATE}?.status === null", timeout=10)
+        own, ours = other.requests('/cue-rule.css')
+        assert len(own) == 1 and not {'origin', 'referer'} & set(own[0]), own
+        assert len(ours) == 1 and ours[0].get('origin') == 'null' and not {'cookie', 'referer'} & set(ours[0]), ours
+        assert not any(browser.extension_id in str(v) or 'extension' in str(v).lower() for v in ours[0].values()), ours
+        assert len(other.requests('/page-only.css')[1]) == 1 and len(other.requests('/missing.css')[1]) == 1
+
+
+def test_in_an_extensions_own_world_loads_before_the_content_script_started_are_read(isolated):
+    """A default track and another site's sheet the page loaded before the content script started, on a page whose
+    resource timing records nothing: the track's file is read at its address, its cues drawn, processing on; the sheet,
+    whose load failed (404), is read once, answers 404 again and holds nothing: processing stays on."""
+    browser, site, other = isolated
+    with browser.page(site.url('/early-page.html')) as page:
+        page.wait(f"{ISOLATED_STATE}?.running.includes('sharpen')", timeout=20)
+        page.wait(f"{ISOLATED_STATE}?.status === null && document.querySelector('.luxacris-captions') !== null", timeout=10)
+        assert page.evaluate("performance.getEntriesByType('resource').length") == 0
+        assert len(site.requests('/early.vtt')[1]) == 1 and len(other.requests('/missing-early.css')[1]) == 1

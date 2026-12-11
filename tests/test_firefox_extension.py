@@ -59,9 +59,11 @@ def test_the_firefox_manifest_differs_only_where_firefox_needs_it():
     assert edge['description'].startswith('Play YouTube videos in the desktop player.')
     assert firefox['description'] == 'Play YouTube videos in the desktop player. For Firefox.'
     assert 'optional_host_permissions' not in firefox
+    # Nor its offscreen document and sandboxed page (the read of another site's subtitle style sheet).
+    assert 'sandbox' not in firefox
     changed = {'key', 'background', 'browser_specific_settings', 'web_accessible_resources', 'description',
-               'optional_host_permissions', 'permissions'}
-    assert set(edge['permissions']) - set(firefox['permissions']) == {'scripting'}
+               'optional_host_permissions', 'permissions', 'sandbox'}
+    assert set(edge['permissions']) - set(firefox['permissions']) == {'scripting', 'offscreen'}
     assert {k: v for k, v in firefox.items() if k not in changed} == {k: v for k, v in edge.items() if k not in changed}
     assert [{k: v for k, v in e.items() if k != 'use_dynamic_url'} for e in edge['web_accessible_resources']] \
         == firefox['web_accessible_resources']

@@ -59,6 +59,10 @@ globalThis.LuxAcrisLogic = (() => {
     'gpu-error': 'Off · the GPU could not run it',
     controls: "Off · the browser's own video controls would be covered",
     captions: "Off · the browser's subtitles would be covered",
+    'captions-style': "Off · the site's subtitle style cannot be matched",
+    'captions-unread': "Off · the site's subtitle style cannot be read",
+    'captions-reading': "Off · reading the site's subtitles",
+    'captions-layout': "Off · the subtitles' placement cannot be matched",
     depth: 'Off · the site moves the video in depth',
     transformed: 'Off · the site turns, skews or mirrors the video',
     pip: 'Off · the video plays in picture-in-picture',
@@ -508,10 +512,286 @@ globalThis.LuxAcrisLogic = (() => {
       'of its normal windows.';
   }
 
+  // The browser's subtitles, drawn over the processed picture as the browser lays them out (Chromium's WebVTT
+  // rendering: docs/dev/browser-processing.md, "The browser's subtitles"). The browser draws the cues of a track of
+  // these kinds while it shows.
+  function drawnTrack(track) {
+    return track.mode === 'showing' && (track.kind === 'subtitles' || track.kind === 'captions');
+  }
+  // The direction of a cue's text: that of its first strongly directional character (the caller leaves ruby text out).
+  const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u200f\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+  function textDirection(text) {
+    const first = /[\p{L}\u200e\u200f]/u.exec(text);
+    return first && RTL.test(first[0]) ? 'rtl' : 'ltr';
+  }
+  // Whether the browser's VTTCue gives pages this setting (Chrome 159 and Edge 158 give neither lineAlign nor
+  // positionAlign); a page's own property of that name is not the browser's.
+  const gives = (cue, setting) => Reflect.has(Object.getPrototypeOf(cue), setting);
+  // A cue's place along its lines, in percent of the video's box: [start, size], by its computed position alignment as
+  // Chrome 159 and Edge 158 place it: VTTCue's own where the browser gives it, else its file's (`file`, vttFile), else
+  // auto, which a start or end text alignment turns to the line's left or right by the direction of the cue's text. A
+  // size of 0 shows nothing.
+  function cueInline(cue, direction, file) {
+    const align = cue.align;
+    const position = cue.position === 'auto' ? ({start: 0, left: 0, end: 100, right: 100}[align] ?? 50) : cue.position;
+    const given = gives(cue, 'positionAlign') ? cue.positionAlign : file?.positionAlign ?? 'auto', rtl = direction === 'rtl';
+    const anchor = given !== 'auto' ? given : {left: 'line-left', right: 'line-right', start: rtl ? 'line-right' : 'line-left',
+      end: rtl ? 'line-left' : 'line-right'}[align] ?? 'center';
+    const most = anchor === 'line-left' ? 100 - position : anchor === 'line-right' ? position
+      : Math.min(position, 100 - position) * 2;
+    const size = Math.min(cue.size, most);
+    return [position - (anchor === 'line-left' ? 0 : anchor === 'line-right' ? size : size / 2), size];
+  }
+  // Whether the layer places a cue as the browser does: not one in a region (the browser lays regions out on its own,
+  // behind a flag), nor a cue that is no WebVTT cue.
+  function cuePlaceable(cue) {
+    return !cue.region && typeof cue.getCueAsHTML === 'function';
+  }
+  // A cue's box before the browser moves it off others (Chromium's VTTCue display parameters), in percent of the video's
+  // box. `before`: the drawn tracks ahead of the cue's own; `file`: the alignments its WebVTT file gives (vttFile), for a
+  // file's cue. `line`: the line a snap-to-lines cue starts from, else null; `lineAlign`: VTTCue's where the browser gives
+  // it, else the file's, else the default.
+  function cueBox(cue, direction, before, file) {
+    const vertical = cue.vertical === 'rl' || cue.vertical === 'lr';
+    const [inline, size] = cueInline(cue, direction, file);
+    let line = cue.line === 'auto' ? (cue.snapToLines ? -(before + 1) : 100) : cue.line;
+    if (!cue.snapToLines && (line < 0 || line > 100)) line = 100;
+    const block = cue.snapToLines ? 0 : line;
+    return {writingMode: vertical ? `vertical-${cue.vertical}` : 'horizontal-tb', direction, textAlign: cue.align,
+      left: vertical ? block : inline, top: vertical ? inline : block, size, vertical,
+      line: cue.snapToLines ? line : null, lineAlign: gives(cue, 'lineAlign') ? cue.lineAlign : file?.lineAlign ?? 'start'};
+  }
+  // A WebVTT file as the browser reads it (the WebVTT parser), for what the browser gives the page no way to read: each
+  // cue's line and position alignments as the file sets them (`line:70%,end`, `position:30%,line-left`), by its key
+  // (cueKey; null where cues sharing a key differ in them), and the CSS of its STYLE blocks. null where it is no WebVTT
+  // file (no signature).
+  function vttFile(text) {
+    const lines = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+    if (!/^WEBVTT(?:[ \t]|$)/.test(lines[0])) return null;
+    const cues = new Map(), styles = [];
+    let i = 1, cueSeen = false;
+    while (i < lines.length && lines[i] !== '' && !lines[i].includes('-->')) i++;      // the header
+    while (i < lines.length) {
+      if (lines[i] === '') { i++; continue; }
+      // A block: up to an empty line, or a line with "-->" that cannot be its timings (the next block's).
+      let count = 0, arrow = false, cue = null, style = false;
+      const buffer = [];
+      for (; i < lines.length && lines[i] !== ''; i++) {
+        const line = lines[i];
+        count++;
+        if (line.includes('-->')) {
+          if (count > 2 || count === 2 && arrow) break;
+          arrow = true;
+          cue = cueTimings(line, count === 2 ? buffer[0] : '');
+          if (cue) cueSeen = true;
+          buffer.length = 0;
+          continue;
+        }
+        if (count === 2 && !cueSeen && /^(STYLE|REGION)[ \t]*$/.test(buffer[0] ?? '')) {
+          style = buffer[0].startsWith('STYLE');
+          buffer.length = 0;
+        }
+        buffer.push(line);
+      }
+      if (cue) {
+        const key = `${cue.start}>${cue.end} ${cue.id}\n${buffer.join('\n')}`, aligns = cue.aligns;
+        const kept = cues.get(key);
+        cues.set(key, kept === undefined || kept && kept.lineAlign === aligns.lineAlign &&
+          kept.positionAlign === aligns.positionAlign ? aligns : null);
+      } else if (style) styles.push(buffer.join('\n'));
+    }
+    return {cues, styles};
+  }
+  // A cue's timings line (its times in whole milliseconds; spaces around the arrow optional) and the alignments its
+  // settings give, or null.
+  function cueTimings(line, id) {
+    const m = /^[ \t\f]*((?:\d+:)?\d+:\d+\.\d+)[ \t\f]*-->[ \t\f]*((?:\d+:)?\d+:\d+\.\d+)(.*)$/.exec(line);
+    const start = m && vttTime(m[1]), end = m && vttTime(m[2]);
+    if (start === null || end === null) return null;
+    const aligns = {lineAlign: 'start', positionAlign: 'auto'};
+    for (const setting of m[3].split(/[ \t\f]+/)) {
+      const at = setting.indexOf(':');
+      const name = setting.slice(0, at), [value, align, ...more] = setting.slice(at + 1).split(',');
+      if (at < 1 || more.length) continue;
+      if (name === 'line' && (/^\d+(\.\d+)?%$/.test(value) && parseFloat(value) <= 100 || /^-?\d+(\.\d+)?$/.test(value))) {
+        if (align === undefined) continue;
+        if (['start', 'center', 'end'].includes(align)) aligns.lineAlign = align;
+      } else if (name === 'position' && /^\d+(\.\d+)?%$/.test(value) && parseFloat(value) <= 100) {
+        if (align !== undefined && ['line-left', 'center', 'line-right'].includes(align)) aligns.positionAlign = align;
+      }
+    }
+    return {start, end, id, aligns};
+  }
+  // A WebVTT timestamp in whole milliseconds, or null.
+  function vttTime(text) {
+    const m = /^(?:(\d+):(?=\d{2}:))?(\d+):(\d{2})\.(\d{3})$/.exec(text);
+    if (!m || +m[3] > 59 || (m[1] === undefined ? m[2].length !== 2 || +m[2] > 59 : m[2].length !== 2 || +m[2] > 59))
+      return null;
+    return ((+(m[1] ?? 0) * 60 + +m[2]) * 60 + +m[3]) * 1000 + +m[4];
+  }
+  // The encoding the browser decodes a style sheet's `bytes` in (CSS Syntax, "determine the fallback encoding", under
+  // the Encoding Standard's byte order mark): a BOM's, else its `type`'s charset, else its @charset (a UTF-16 one read as
+  // UTF-8), else `environment` (an import's parent sheet's, else the page's), else UTF-8; each a label TextDecoder takes.
+  function cssEncoding(bytes, type, environment) {
+    const known = label => { try { return label && new TextDecoder(label).encoding; } catch { return null; } };
+    const bom = bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF ? 'utf-8'
+      : bytes[0] === 0xFE && bytes[1] === 0xFF ? 'utf-16be' : bytes[0] === 0xFF && bytes[1] === 0xFE ? 'utf-16le' : null;
+    const rule = known(/^@charset "([^"]*)";/.exec(String.fromCharCode(...bytes.subarray(0, 1024)))?.[1]);
+    return bom || known(/charset=\s*"?([^";\s]+)/i.exec(type || '')?.[1]) || (rule?.startsWith('utf-16') ? 'utf-8' : rule) ||
+      known(environment) || 'utf-8';
+  }
+  // A cue's key in its file (vttFile): its times to the millisecond, its identifier and its text.
+  const cueKey = cue => `${Math.round(cue.startTime * 1000)}>${Math.round(cue.endTime * 1000)} ${cue.id}\n${cue.text}`;
+  const inside = (r, area) => r.x >= 0 && r.y >= 0 && r.x + r.width <= area.width && r.y + r.height <= area.height;
+  const overlaps = (a, b) => a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0 &&
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  // Where the browser moves a snap-to-lines cue box (Chromium's VttCueLayoutAlgorithm): from its line, in steps of its
+  // first line, off the earlier boxes `others` and into the video's box `area`, the other way once (past the places
+  // found taken); null where no place is free (the browser leaves the cue out). Boxes are {x, y, width, height} in the
+  // area's pixels; `box` is laid out at the top (at the left for vertical text, `flipped` where its lines go right to
+  // left). Returns its top (left).
+  function snapPosition(box, step, line, area, vertical, flipped, others) {
+    const full = vertical ? area.width : area.height, size = vertical ? box.width : box.height;
+    if (!(step > 0)) return 0;          // no line box: the browser leaves it where it is
+    const s = step;
+    line = Math.floor(line + 0.5);
+    if (flipped) line = -(line + 1);
+    // The browser's layout unit holds at most 2^25 px either way.
+    let position = Math.min(Math.max(step * line, -(2 ** 25)), 2 ** 25 - 1 / 64);
+    if (flipped) position += step - size;
+    if (line < 0) { position += full; step = -step; }
+    // A start outside the area moves, whole lines at a time, to the nearest line in it: the places between are never
+    // free (the browser passes them one by one, which a crafted line number makes long).
+    if (position < 0) position += Math.ceil(-position / s) * s;
+    else if (position > full - size) position -= Math.ceil((position - full + size) / s) * s;
+    const at = p => vertical ? {...box, x: p} : {...box, y: p};
+    let switched = false;
+    while (!inside(at(position), area) || others.some(o => overlaps(at(position), o))) {
+      if (!(step < 0 && position < 0 || step > 0 && position + size > full)) { position += step; continue; }
+      if (switched) return null;
+      step = -step;
+      switched = true;
+    }
+    return position;
+  }
+  // Where the browser moves a cue placed by percentage (Chromium's VttCueLayoutAlgorithm): `box` at its line, back by
+  // its line alignment; where it leaves `area` or covers an earlier box, the nearest free place among its clamped start
+  // and the earlier boxes' edges (the topmost, then the leftmost of equals); where none is free, where it was.
+  function freePlace(box, lineAlign, area, vertical, others) {
+    const back = {center: 0.5, end: 1}[lineAlign] || 0;
+    const start = vertical ? {...box, x: box.x - box.width * back} : {...box, y: box.y - box.height * back};
+    const fits = r => inside(r, area) && !others.some(o => overlaps(r, o));
+    if (fits(start)) return start;
+    const xs = [Math.min(Math.max(start.x, 0), area.width - box.width),
+      ...others.flatMap(o => [o.x - box.width, o.x + o.width])];
+    const ys = [Math.min(Math.max(start.y, 0), area.height - box.height),
+      ...others.flatMap(o => [o.y - box.height, o.y + o.height])];
+    let best = null, distance = 0;
+    for (const x of xs) for (const y of ys) {
+      const r = {...box, x, y}, d = (x - start.x) ** 2 + (y - start.y) ** 2;
+      if (fits(r) && (!best || d < distance || d === distance && (y < best.y || y === best.y && x < best.x))) {
+        best = r;
+        distance = d;
+      }
+    }
+    return best || start;
+  }
+  // A moved cue's place as the browser keeps it: a percentage of the video's box in its layout unit (1/64 px places, a
+  // 1/64 % percentage, rounded down: Chromium's LayoutUnit), so that the layer's cue lands where the browser's does.
+  function layoutPercent(px, full) {
+    return Math.floor(6400 * Math.round(px * 64) / Math.round(full * 64)) / 64;
+  }
+  // A WebVTT timestamp (hh:mm:ss.ttt or mm:ss.ttt) in seconds.
+  function cueTime(stamp) {
+    return String(stamp).split(':').reduce((t, part) => t * 60 + Number(part), 0);
+  }
+  // A selector list's selectors, split at its own commas (not those inside brackets).
+  function selectorList(text) {
+    const out = [];
+    let depth = 0, from = 0;
+    for (let i = 0; i <= text.length; i++) {
+      const c = text[i];
+      if (c === '(' || c === '[') depth++;
+      else if (c === ')' || c === ']') depth--;
+      else if (i === text.length || c === ',' && !depth) {
+        out.push(text.slice(from, i).trim());
+        from = i + 1;
+      }
+    }
+    return out;
+  }
+  // A nested style rule's selectors on their own: `&`, written or implied, is the parent rule's.
+  function nestedSelectors(text, parent) {
+    return selectorList(text).map(s => s.includes('&') ? s.replaceAll('&', `:is(${parent})`) : `:is(${parent}) ${s}`)
+      .join(', ');
+  }
+  // The selectors of a list that style the browser's subtitles (::cue, ::-webkit-media-text-track-…), each cut before
+  // that pseudo-element: what the video must match for the rule to apply to its subtitles.
+  function cueSelectors(text) {
+    const out = [];
+    for (const selector of selectorList(text)) {
+      let depth = 0;
+      for (let i = 0; i < selector.length; i++) {
+        const c = selector[i];
+        if (c === '(' || c === '[') depth++;
+        else if (c === ')' || c === ']') depth--;
+        else if (!depth && /^::(cue\b|-webkit-media-text-track-)/i.test(selector.slice(i, i + 32))) {
+          const before = selector.slice(0, i);
+          out.push(!before.trim() || /[\s>+~]$/.test(before) ? `${before.trim()} *`.trim() : before.trim());
+          break;
+        }
+      }
+    }
+    return out;
+  }
+  // The caption style Chrome and Edge give a video's subtitles on Windows (Chromium's caption_style_win.cc: a sheet of
+  // the browser's own over its video::cue of mediaControls.css), from the values of Windows' ClosedCaptionProperties the
+  // browser connection reads (luxacris/caption_style.py; 0 where Windows gives its default): the cue's CSS.
+  const CAPTION_FONTS = [null, ['Courier New'], ['Times New Roman'], ['Consolas'], ['Tahoma'], ['Segoe Print'],
+    ['Segoe Script'], ['Tahoma', 'small-caps']];
+  const CAPTION_SIZES = [null, '50%', '100%', '150%', '200%'];
+  const CAPTION_EDGES = [null, 'none',
+    '-1px 0px 0px silver, 0px -1px 0px silver, 1px 1px 0px black, 2px 2px 0px black, 3px 3px 0px black',
+    '1px 1px 0px silver, 0px 1px 0px silver, -1px -1px 0px black, -1px 0px 0px black',
+    '0px 0px 4px black, 0px 0px 4px black, 0px 0px 4px black, 0px 0px 4px black',
+    '0px 0px 2px rgba(0, 0, 0, 0.5), 2px 2px 2px black'];
+  const CAPTION_COLOURS = [null, '255,255,255', '0,0,0', '255,0,0', '0,255,0', '0,0,255', '255,255,0', '255,0,255',
+    '0,255,255'];
+  const CAPTION_ALPHAS = [255, 255, 191, 64, 0];     // its default, 100 %, 75 %, 25 %, 0 %: 255 times the opacity, rounded
+  function captionStyle(windows) {
+    const alpha = opacity => CAPTION_ALPHAS[opacity];
+    const colour = (c, opacity) => CAPTION_COLOURS[c] && `rgba(${CAPTION_COLOURS[c]},${alpha(opacity) / 255})`;
+    const [family, variant = 'normal'] = CAPTION_FONTS[windows.fontStyle] || [];
+    // The window's colour where it is not see-through, else the background's (the browser's rule).
+    const window = alpha(windows.regionOpacity) > 0 && colour(windows.regionColor, windows.regionOpacity);
+    const chosen = {fontFamily: family, fontVariant: family && variant, fontSize: CAPTION_SIZES[windows.fontSize],
+      textShadow: CAPTION_EDGES[windows.fontEffect], color: colour(windows.fontColor, windows.fontOpacity),
+      backgroundColor: window || colour(windows.backgroundColor, windows.backgroundOpacity)};
+    // The browser's cue box: an isolate in its line (a right-to-left cue's line is laid out left to right around it).
+    const style = {display: 'inline', unicodeBidi: 'isolate', lineHeight: 'normal', backgroundColor: 'rgba(0, 0, 0, 0.8)'};
+    for (const [property, value] of Object.entries(chosen)) if (value) style[property] = value;
+    return style;
+  }
+  // The style the layer draws the browser's subtitles in, decided from each source the page can establish, in the
+  // browser's order (Windows' caption style over the page's cue rules over the browser's own video::cue): {style} where
+  // every source is known, else {reason}: 'captions' where Windows' caption style was not read (no browser connection,
+  // not Windows), 'captions-style' where the page's rules or a subtitle file's STYLE blocks style the subtitles
+  // (`page`: 'styled'), 'captions-unread' where a sheet or file cannot be read (`page`: 'unknown'); {pending} while one
+  // is still to be read (`page`: 'pending'). The browser puts a theme other than Windows' default over the page's rules
+  // (!important); the layer keeps a page's rules off all the same.
+  function cueStyle(windows, page) {
+    if (!windows) return {reason: 'captions'};
+    if (page === 'styled') return {reason: 'captions-style'};
+    if (page === 'unknown') return {reason: 'captions-unread'};
+    if (page === 'pending') return {pending: true};
+    return {style: captionStyle(windows)};
+  }
+
   return {STAGES, OUTPUT, rescale, pictureGrid, CHOICES, GPU_FIT, DEFAULTS, LIMITS, OFF, settings, preset, resolved, autoPicks,
     autoLabel, levelsChosen, wanted,
     colours, bits, precheck, readFailure, hdr, coloursUnknown, fit, contentBox, interval, LADDER, form, allowed, gate,
     gateEntry, failure, pruneGates, gpuFailure,
     transformReason, slowText, fitText, verdictText, gateKey, sourceRate, pixelLayout, timingText, infoLines, shotName,
-    shotFailed, shotsPrivate};
+    shotFailed, shotsPrivate, drawnTrack, textDirection, cuePlaceable, cueBox, snapPosition, freePlace, layoutPercent,
+    cueTime, nestedSelectors, cueSelectors, cueStyle, vttFile, cueKey, cssEncoding};
 })();
