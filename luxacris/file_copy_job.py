@@ -1,24 +1,31 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
 """A processed copy's own process: `--copy <job.json>`, started by the player (local_copy), which reads its
-messages and may end it at any time (its mpv ends with it: child_jobs).
+messages and may ask it to stop (its mpv ends with it: child_jobs).
 
 It plans the copy with a player of its own, then writes it:
 
-1. The planning player (PlanningWindow) is the local player with the settings in the job's folder: the viewer's,
-   copied there by the player that started it (prepare), so nothing of the viewer's is written; its own empty
-   library; no media session, no jump list; its window off the desktop (luxacris.offscreen: never on a screen,
-   never activated), its mpv rendering there, muted and paused. Its display is the file (PlanningDisplay), its
-   display setup the file's (file_copy.file_setup), the two switches that act on the real display off.
-2. It opens the video, takes the sound track and the aspect ratio the job names, keeps the viewer's choices
-   whatever they cost (Fit to this GPU: Keep my choices; a file is not played in real time) and gives its picture
-   the file's size (file_copy.file_size). It runs without the player's background preparation, so no plugin waits
-   for one: each is in the picture at once (the writing mpv compiles its programs before its first picture).
-3. It reads what its mpv holds and the chain it set, makes the file's set of them (file_copy.file_options) and
-   closes the player.
+1. The planning player (PlanningWindow) is the local player with the settings and the library in the job's
+   folder, both made by the player that started it (prepare), so nothing of the viewer's is written: the
+   viewer's settings, and the open video's own state as the viewer's player would save it now (its picture
+   choices, its edition, its sound track and offset: the library entry a video opens with). No media session, no
+   jump list, no handle on the desktop's HDR switch or display modes; its window off the desktop
+   (luxacris.offscreen: never on a screen, never activated), its mpv rendering there, muted and paused. Its
+   display is the file (PlanningDisplay), its display setup the file's (file_copy.file_setup).
+2. It opens the video at its start, as the player opens a video it knows, keeps the viewer's choices whatever
+   they cost (Fit to this GPU: Keep my choices; a file is not played in real time) and gives its picture the
+   file's size (file_copy.file_size). It runs without the player's background preparation, so no plugin waits
+   for one (the writing mpv compiles its programs before its first picture).
+3. Once the player itself has nothing of the picture pending (Planner.pending: the video's picture rate settled,
+   Deinterlacing's check with it; no doubler's shader being written, when another picture stands in) and its
+   picture has held still, it reads what its mpv holds and the chain it set, makes the file's set of them
+   (file_copy.file_options) and closes the player.
 4. It runs mpv to write the file (file_copy.command) and reads its progress. The file is whole when mpv ends
    with 0 (the output's own check of its end), drew the picture in the rectangle the set was made for, and
    libplacebo disabled none of its shaders; anything else removes the file and says why.
+
+The file being written (part_file) is this process's own: it gives it the name when whole and removes it at
+every other end, the player's "stop" among them (Stop), once its mpv has ended and let go of it.
 
 Messages: one JSON object a line on stdout (say). {"stage": "preparing"},
 {"stage": "writing", "position": s, "duration": s, "size": [w, h], "motion": why Motion has no picture or ''},
@@ -45,11 +52,46 @@ MESSAGES = f'all=warn,statusline=status,vo/{F.OUTPUT}=info'
 PROGRESS_S = 0.5          # the least time between two "writing" messages
 LOG = 'copy'              # its own Playback log, beside the players'
 MPV_LOG = 'mpv.log'       # the writing mpv's own log, in the job's folder: its lines with their levels
+LIBRARY = 'library.json'  # the planning player's library, in the job's folder: the open video's own state
 LOG_LINE = re.compile(r'^\[\s*[\d.]+\]\[(?P<level>\w)\]\[(?P<module>[^\]]*)\] (?P<text>.*)$')
+STOP = 'stop'             # the player's word on stdin: end the copy
 
 
 class Failed(Exception):
     """The copy is not made: the reason, in words for the viewer."""
+
+
+class Stop:
+    """The player's word to end the copy: the line STOP on `source` (stdin; local_copy.cancel writes it). The
+    writing mpv is ended at once; the copy's process then finds it ended (write), or finds the word while it plans
+    (Planner.wait), and ends as a copy that failed: its part removed after its mpv let go of it."""
+
+    def __init__(self, source):
+        self.asked = threading.Event()
+        self.process = None
+        if source is not None:
+            threading.Thread(target=self.listen, args=(source,), daemon=True).start()
+
+    def listen(self, source):
+        try:
+            for line in source:
+                if line.strip() == STOP:
+                    self.asked.set()
+                    if self.process is not None:
+                        self.process.kill()
+                    return
+        except (OSError, ValueError):
+            pass                        # no stdin to read (closed with the player): nothing asks
+
+    def watch(self, process):
+        """`process`, the writing mpv, ends when the word comes (or came already)."""
+        self.process = process
+        if self.asked.is_set():
+            process.kill()
+
+    def check(self):
+        if self.asked.is_set():
+            raise Failed('it was cancelled')
 
 
 def say(stage, **more):
@@ -57,15 +99,21 @@ def say(stage, **more):
 
 
 # ------------------------------------------------------------------ the job, made by the player that starts it
-def prepare(folder, settings, shared, job):
+def prepare(folder, settings, shared, job, record):
     """Write the job to `folder` (made, empty): the planning player's settings (`settings`: the window's own, every
     key copied to local.ini; `shared`: {file name: QSettings} of the stores both players share, copied beside it,
-    as a player with injected settings reads them) and job.json (`job`: source, target, kind, peak, rate, size,
-    encoder, track, audio_offset, aspect). Returns the job file's path. The planning player's own differences are
-    set on the copy: its display setup the file's, the display's switches off, no Auto crop, no thumbnails."""
+    as a player with injected settings reads them), its library (`record`: the open video's state as the player
+    would save it now, LocalPlayerWindow's _record_args; kept with the video at its start and the view a file's,
+    file_copy.file_extras) and job.json (`job`: source, target, kind, peak, rate, size, encoder). Returns the job
+    file's path. The planning player's own differences are set on the copy: its display setup the file's, the
+    display's switches off, no Auto crop, no thumbnails."""
     from . import display_output as D
+    from .local_library import Library
     from .settings_check import ini_store
     folder = Path(folder)
+    (path, _position, duration), kept = record
+    Library(folder / LIBRARY).record(path, 0.0, duration, aid=kept.get('aid'),
+                                     extras=F.file_extras(kept.get('extras')))
     copies = {'local.ini': settings, **shared}
     for name, source in copies.items():
         store = ini_store(folder / name)
@@ -114,17 +162,20 @@ def planning_classes():
 class Planner:
     """The planning player for one job, and what is read from it."""
 
-    def __init__(self, app, job, folder):
-        from . import local_shell
+    def __init__(self, app, job, folder, stop):
+        from . import local_hdr, local_refresh, local_shell
         from .local_library import Library
         from .offscreen import park_all
         from .settings_check import ini_store
-        self.app, self.job = app, job
+        self.app, self.job, self.stop = app, job, stop
+        # this process serves no desktop: no media session or jump list, and no handle on Windows HDR or the
+        # display's modes (a player's start otherwise restores what a crashed one left switched)
         local_shell.SMTC_ENABLED = local_shell.JUMPLIST_ENABLED = False
+        local_hdr.SYSTEM = local_refresh.SYSTEM = None
         window_class, display_class = planning_classes()
         display_class.file_kind = job['kind']
         self.window = window_class(settings=ini_store(Path(folder) / 'local.ini'),
-                                   library=Library(Path(folder) / 'library.json'))
+                                   library=Library(Path(folder) / LIBRARY))
         self.errors, self.replies = [], {}
         backend = self.window.backend
         backend.error.connect(self.errors.append)
@@ -139,6 +190,7 @@ class Planner:
             self.app.processEvents()
             if condition():
                 return
+            self.stop.check()
             if self.window.backend.failed:
                 raise Failed(f'the video renderer stopped: {(self.errors or ["no reason given"])[-1]}')
             time.sleep(0.02)
@@ -170,17 +222,14 @@ class Planner:
         self.wait(lambda: window.backend.connected, 60, 'the video renderer did not start')
         if window.render_api() not in (None, 'vulkan'):
             raise Failed('a copy is written with Vulkan, which the video renderer does not run on here')
-        window.set_picture({'gpuFit': 'Keep my choices'})
         window.open_path(job['source'], start=0)
         self.wait(lambda: window.loaded and bool(window.video_params), LOAD_S, 'the video did not open')
         window.backend.set('pause', True)
         self.wait(lambda: window.paused, 20, 'the video did not pause')
-        if job.get('track') is not None:
-            window.backend.set('aid', job['track'])
+        # after the video's own choices (set as it opened), of which Fit to this GPU is one
+        window.set_picture({'gpuFit': 'Keep my choices'})
         from . import local_view
         view = local_view.feature_of(window)
-        if job.get('aspect', 'no') != 'no':
-            view.set_aspect(job['aspect'])
         if (view.mode, view.zoom, view.crop) != ('fit', 0.0, ''):
             raise Failed('the picture size of the copy is not Fit')
         self.wait(lambda: window.display.kind() is not None, 30, "the video's kind (SDR or HDR) was not read")
@@ -208,24 +257,40 @@ class Planner:
         self.sized = sized
         return size
 
+    def pending(self):
+        """What the planning player's picture still waits for, in the player's own record ('' when nothing): the
+        video's picture rate (the first frame through mpv's filters, Deinterlacing Auto's check and mpv's taking
+        of its verdict), and a doubler's shader being written, when another picture stands in."""
+        window = self.window
+        if not window.picture_rate().settled:
+            return "the video's picture rate was not settled (Deinterlacing's check)"
+        return window.double_awaited()
+
     def settled(self):
-        """Wait until the player's picture for this output holds still: the output's signal the file's, the
-        picture sent and unchanged for SETTLE_S at the file's size."""
+        """Wait until the player's picture for this output is whole and holds still: nothing of it pending, the
+        output's signal the file's, the picture sent and unchanged for SETTLE_S at the file's size."""
         window, kind = self.window, self.job['kind']
         seen = {'at': time.monotonic(), 'sent': None}
 
         def whole():
             sent = window.picture_sent()
-            if sent is None or window.output_trc() != ('sdr' if kind == 'sdr' else 'pq'):
+            if self.pending() or sent is None or window.output_trc() != ('sdr' if kind == 'sdr' else 'pq'):
                 seen['sent'] = None
                 return False
             if seen['sent'] is not sent:
                 seen['sent'], seen['at'] = sent, time.monotonic()
             return time.monotonic() - seen['at'] >= SETTLE_S
-        self.wait(whole, SETTLE_LIMIT_S, "the planning player's picture did not hold still")
+        try:
+            self.wait(whole, SETTLE_LIMIT_S, "the planning player's picture did not hold still")
+        except Failed:
+            self.stop.check()
+            if self.pending():
+                raise Failed(f'the planning player still waited: {self.pending()}') from None
+            raise
 
     def read(self, size):
-        """The file's set (file_copy.Plan) from the settled player."""
+        """(the file's set, file_copy.Plan; the picture's rectangle in the file; the sound track's id or None; the
+        edition of a video with several, or None) from the settled player."""
         from . import local_view, picture_status
         window, job = self.window, self.job
         if window.tier_steps or window.motion_slow is not None or window.motion_fit is not None:
@@ -233,6 +298,8 @@ class Planner:
         if window.preparing():
             raise Failed('the planning player left out ' + ', '.join(window.preparing())
                          + ' until prepared, which a copy never does')
+        if self.pending():
+            raise Failed(f'the planning player still waited: {self.pending()}')
         for _ in range(5):
             if not self.sized():
                 raise Failed("the picture lost the file's size")
@@ -259,9 +326,13 @@ class Planner:
         if not video.fps:
             raise Failed("the video's frame rate was not read")
         level = F.motion_level(window.motion_auto, window._motion_level(), video, job.get('rate'))
-        return F.file_options(held, chain, video, window.display_setup(), level, picture, peak=job['peak'],
-                              rate=job.get('rate'), audio_offset=float(job.get('audio_offset') or 0.0),
-                              build=tuple(window.display.options)), picture
+        plan = F.file_options(held, chain, video, window.display_setup(), level, picture, peak=job['peak'],
+                              rate=job.get('rate'), audio_offset=window.file_audio_offset(),
+                              build=tuple(window.display.options), cap=window.motion_cap())
+        track = window.current_audio_track()
+        editions = self.ask_all(['edition-list', 'current-edition'])
+        several = len(editions.get('edition-list') or ()) > 1 and isinstance(editions.get('current-edition'), int)
+        return plan, picture, track.get('id') if track else None, editions['current-edition'] if several else None
 
     def close(self):
         self.window.close()
@@ -299,17 +370,23 @@ def reason(mpv_log):
     return ''
 
 
-def write(mpv, job, plan, size, picture, mpv_log, run=subprocess.Popen, log=lambda line: None):
-    """Run mpv to the file's end; Failed unless the file is whole. `mpv_log`: the file mpv logs to, read for its
-    reason where it fails; `log` takes what mpv prints besides its progress. What is written to mpv's stderr is not
-    mpv's (an encoder's own lines, as x265's statistics): it is read apart, so it never runs into a progress line."""
+def write(mpv, job, plan, size, picture, mpv_log, track=None, edition=None, stop=None, run=subprocess.Popen,
+          log=lambda line: None):
+    """Run mpv to the file's end; Failed unless the file is whole. `track`, `edition`: the sound track and the
+    edition the planning player plays (file_copy.command); `stop`: the player's word to end (Stop), which ends
+    mpv; `mpv_log`: the file mpv logs to, read for its reason where it fails; `log` takes what mpv prints besides
+    its progress. What is written to mpv's stderr is not mpv's (an encoder's own lines, as x265's statistics): it
+    is read apart, so it never runs into a progress line. mpv has ended, and let go of the file, when this
+    returns or raises."""
     from . import child_jobs
-    arguments = [*F.command(mpv, job['source'], part_file(job['target']), plan, size, job['encoder'], job.get('track'),
+    arguments = [*F.command(mpv, job['source'], part_file(job['target']), plan, size, job['encoder'], track, edition,
                             cache_arguments()),
                  f'--msg-level={MESSAGES}', f'--term-status-msg={STATUS}', f'--log-file={mpv_log}']
     process = run(arguments, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0))
     child_jobs.contain_mpv(process.pid)
+    if stop is not None:
+        stop.watch(process)
     beside = threading.Thread(target=lambda: [log(raw.decode('utf-8', 'replace').rstrip()) for raw in process.stderr],
                               daemon=True)
     beside.start()
@@ -334,6 +411,8 @@ def write(mpv, job, plan, size, picture, mpv_log, run=subprocess.Popen, log=lamb
             drawn = (int(found['w']), int(found['h']))
     code = process.wait()
     beside.join(5)
+    if stop is not None:
+        stop.check()
     if disabled and disabled != '(unavailable)':
         raise Failed(f'a shader stopped while the copy was written: {disabled}')
     if code != 0:
@@ -354,6 +433,7 @@ def run(job_path):
     job_path = Path(job_path)
     job = json.loads(job_path.read_text(encoding='utf-8'))
     part = part_file(job['target'])
+    stop = Stop(sys.stdin)
     try:
         QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
         app = QApplication.instance() or QApplication(sys.argv[:1])
@@ -361,24 +441,25 @@ def run(job_path):
         app.setStyleSheet(STYLE)
         keep_off_desktop(app)
         say('preparing')
-        planner = Planner(app, job, job_path.parent)
+        planner = Planner(app, job, job_path.parent, stop)
         try:
             planner.open()
             size = planner.size()
             planner.settled()
-            plan, picture = planner.read(size)
+            plan, picture, track, edition = planner.read(size)
             mpv = planner.window.backend.mpv_path
         finally:
             planner.close()
         journal.info(described(job, plan, size))
-        write(mpv, job, plan, size, picture, job_path.with_name(MPV_LOG), log=journal.info)
+        write(mpv, job, plan, size, picture, job_path.with_name(MPV_LOG), track, edition, stop, log=journal.info)
         os.replace(part, job['target'])
     except Failed as failure:
         why = str(failure)
     except OSError as error:
         why = f'the copy could not be given its name: {error.strerror}'
     except Exception as error:      # noqa: BLE001 - anything else is said too: nothing waits for an answer
-        why = f'the copy stopped: {error!r}'
+        journal.exception('Copy: stopped')
+        why = f'the copy stopped: {type(error).__name__}: {error}'
     else:
         journal.info('Copy: saved')
         say('done')

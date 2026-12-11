@@ -3,9 +3,9 @@
 """A processed copy: what the mpv that writes the open video to a file is told, so the file holds the picture the
 player makes of it. The one owner of what a file's picture is.
 
-The copy is planned by a player of its own (file_copy_job): the viewer's settings, the file as its display
-(file_setup), a window of the file's size with the file's view (FILE_VIEW), the video paused at its start, every
-plugin prepared. What its mpv then holds (`window`: every picture option that differs from mpv's default,
+The copy is planned by a player of its own (file_copy_job): the viewer's settings, the video's own state as the
+player keeps it (file_extras), the file as its display (file_setup), a window of the file's size, the video paused
+at its start. What its mpv then holds (`window`: every picture option that differs from mpv's default,
 picture_option) and the chain the player set (`chain`, each shader at its stage) become the file's set
 (file_options):
 
@@ -24,17 +24,22 @@ picture_option) and the chain the player set (`chain`, each shader at its stage)
   (SET).
 - Motion is the player's Motion for a display at the file's rate (the set rate, else the video's): its own plan
   (FileMotion: the player's MotionMixin), then its shader for the rectangle the picture has in the file and its
-  options for the level, the file's rate and the video's. Nothing of Motion's is taken from the window. Where the
-  plan has no picture of Motion's (at the video's own rate: the display is not faster than the video), the file
-  has no Motion shader and the plan says why in the player's words. Motion's picture trails the clock by the
-  player's motion_lag.
-- The sound's delay is the film's own offset and Motion's lag where Motion runs, as the player delays the sound;
-  the screen's lag and the sound device's delay are not a file's.
+  options for the level, the file's rate and the video's, under the viewer's Pictures per second cap. Nothing of
+  Motion's is taken from the window. Where the plan has no picture of Motion's (at the video's own rate: the
+  display is not faster than the video; under a cap below the rate's lowest step), the file has no Motion shader
+  and the plan says why in the player's words. Motion's picture trails the clock by the player's motion_lag.
+- The sound is the track's own, every channel of it (command); its delay is the film's own offset and Motion's
+  lag where Motion runs, as the player delays the sound; the screen's lag and the sound device's delay are not a
+  file's.
 - The view (VIEW): what corrects the source stays (an aspect override); what fits the picture to the viewer's
   screen does not (Fill, Zoom, pan, alignment, a crop). A file holds the whole picture.
 
 A file is not played in real time, so nothing in it is too slow: no step down applies (Fit to this GPU's steps,
 Motion's too-slow rule); the planning player takes none (file_copy_job) and FileMotion knows none.
+
+The video's own state (the choices the player keeps with a video: its library entry's extras) is the file's too,
+but the view: a file holds the whole picture with the viewer's aspect correction, and no second subtitles
+(file_extras).
 
 Every field of the player's DisplaySetup (SETUP_FIELDS) and every view setting (VIEW) is decided here once; one
 this module does not name stops the copy (Undecided), so a new setting of the player's is decided when it comes.
@@ -128,6 +133,19 @@ class Plan(NamedTuple):
     motion_off: str
 
 
+def file_extras(extras):
+    """A video's own state for its copy: `extras`, what the player's features keep with a video (a library
+    entry's extras: this video's picture choices, its edition, its sound offset), with the view a file's (Fit,
+    the viewer's aspect correction kept) and no second subtitle track."""
+    extras = dict(extras or {})
+    view = extras.pop('view', None)
+    extras.pop('secondary_sid', None)
+    aspect = view.get('aspect') if isinstance(view, dict) else None
+    if aspect:
+        extras['view'] = {'mode': 'fit', 'aspect': aspect}
+    return extras
+
+
 def picture_option(name):
     """Whether mpv's option `name` makes the picture (PICTURE) and is still an option (GONE)."""
     return name.startswith(PICTURE) and name not in GONE
@@ -171,15 +189,16 @@ def rule(kind, setup, peak=PEAK, build=()):
 class FileMotion(PM.MotionMixin):
     """The player's Motion (its MotionMixin's rules) for a file: a display at the file's rate, the video at the rate
     of the frames mpv hands the renderer, at 1x. A file is not played in real time, so nothing is too slow: no
-    Motion step down, no Fit to this GPU cap (motion_slow, motion_fit none); no Pictures-per-second cap (the
-    viewer's, for the display a film is watched on: a file's Motion takes its highest step, a new picture every
-    refresh of the file). The video's parameters (its turn) and the chain before Motion answer the player's own
-    refusals of its faster forms (faster_off, _motion_faster_blocked)."""
+    Motion step down, no Fit to this GPU cap (motion_slow, motion_fit none). The viewer's Pictures per second cap
+    is their Motion choice and holds for the file's rate as for a display's (`cap`: fps, None for none). The
+    video's parameters (its turn) and the chain before Motion answer the player's own refusals of its faster forms
+    (faster_off, _motion_faster_blocked)."""
     motion_slow = motion_fit = None
     motion_running = True
 
-    def __init__(self, level, hz, fps, video_params, chain):
+    def __init__(self, level, hz, fps, video_params, chain, cap=None):
         self._level = level
+        self._cap = cap
         self._rates = (hz, fps, 1.0)
         self._motion_forms = {}
         self.motion_runs = None
@@ -194,7 +213,7 @@ class FileMotion(PM.MotionMixin):
         return False
 
     def motion_cap(self):
-        return None
+        return self._cap
 
     def gpu_fit_auto(self):
         return False
@@ -209,14 +228,16 @@ class FileMotion(PM.MotionMixin):
         return self._rates[1]
 
 
-def file_motion(level, size, trc, hz, fps, shaders, rotate=0, chain=()):
+def file_motion(level, size, trc, hz, fps, shaders, rotate=0, chain=(), cap=None):
     """(shader path or None, Motion's glsl-shader-opts, the seconds its picture trails, why it has no picture or
     ''): the player's Motion at `level` ('off', or motion.LEVEL_IDS') for a picture of `size` (its rectangle in the
     file) and an output of `trc` ('sdr', 'pq') at `hz` (the file's rate), the video at `fps`, turned by `rotate`,
-    behind `chain` (a ShaderChain: the stages before it); the shader written to `shaders`."""
+    behind `chain` (a ShaderChain: the stages before it), under the viewer's Pictures per second `cap`; the shader
+    written to `shaders`."""
     if level == 'off':
         return None, {}, 0.0, 'Off'
-    m = FileMotion(level, hz, fps, {'rotate': rotate}, chain if isinstance(chain, C.ShaderChain) else C.ShaderChain(chain))
+    m = FileMotion(level, hz, fps, {'rotate': rotate},
+                   chain if isinstance(chain, C.ShaderChain) else C.ShaderChain(chain), cap)
     plan = m.motion_plan(level, tuple(size), hz, fps, 1.0)
     if plan.off or plan.not_needed:
         return None, {}, 0.0, f'Off · {plan.off}' if plan.off else f'Not needed · {plan.not_needed}'
@@ -235,14 +256,15 @@ def _stages(chain, wanted):
 
 
 def file_options(window, chain, video, setup, level, picture, peak=PEAK, rate=None, audio_offset=0.0, build=(),
-                 shaders=None):
+                 shaders=None, cap=None):
     """The file's set (Plan) from the planning player's: `window`, its mpv's options that differ from mpv's default
     {name: value} (the picture's are taken, picture_option); `chain`, the config.ShaderChain it set (each shader at
     its stage); `video` (Video); `setup`, the viewer's DisplaySetup; `level`, the viewer's Motion choice ('off',
     'even', 'partial', 'smooth'); `picture`, (w, h) of the rectangle the picture has in the file (the planning
     window's own, at the file's size and view), which Motion is made for; `peak`, an HDR10 file's peak, nits;
     `rate`, the file's set rate, Hz (None: a picture a frame of the video); `audio_offset`, the film's own sound
-    offset, s; `build` as in rule; `shaders`, the folder Motion's shader is written to (config.SHADER_CACHE)."""
+    offset, s; `build` as in rule; `shaders`, the folder Motion's shader is written to (config.SHADER_CACHE);
+    `cap`, the viewer's Pictures per second cap (player_motion's motion_cap: fps, None for none)."""
     unknown = set(view_math.view_properties()) - set(VIEW)
     if unknown:
         raise Undecided(f"the view settings {sorted(unknown)} are not decided for a file")
@@ -263,7 +285,7 @@ def file_options(window, chain, video, setup, level, picture, peak=PEAK, rate=No
     before = _stages(kept, lambda stage: C.PIPELINE.index(stage) < C.PIPELINE.index('motion'))
     shader, motion_opts, lag, why = file_motion(
         level, picture, 'sdr' if video.kind == 'sdr' else 'pq', rate or video.fps, video.fps,
-        shaders if shaders is not None else C.SHADER_CACHE, rotate=video.rotate, chain=before)
+        shaders if shaders is not None else C.SHADER_CACHE, rotate=video.rotate, chain=before, cap=cap)
     if shader:
         kept = kept.add('motion', str(shader))       # Motion at its stage, as the player places it
     out.pop('glsl-shaders', None)
@@ -362,16 +384,19 @@ def file_size(shape, size):
     return tuple(max(2, 2 * round(side * scale / 2)) for side in (w, h))
 
 
-def command(mpv, source, target, plan, size, encoder, track=None, cache=()):
+def command(mpv, source, target, plan, size, encoder, track=None, edition=None, cache=()):
     """mpv's arguments that write `plan` (file_options' Plan) of `source` to `target`: the output at `size`, the
-    encoder (ENCODERS' key), the sound track `track` (mpv's id; None: no sound), `cache` the renderer's own
-    arguments for its compiled programs. The output holds the last frame for Motion's lag at the video's end
-    (Motion lags only where the file has a set rate)."""
+    encoder (ENCODERS' key), the sound track `track` (mpv's id; None: no sound) with every channel it has (mpv's
+    own default for an output it does not know writes two), the edition `edition` of a video that has several
+    (mpv's number; None: the video's own first), `cache` the renderer's own arguments for its compiled programs.
+    The output holds the last frame for Motion's lag at the video's end (Motion lags only where the file has a
+    set rate)."""
     chosen = ENCODERS[encoder]
     hold = [f'--{OUTPUT}-drain={plan.lag:.6f}'] if plan.lag else []
-    sound = ['--audio=no'] if track is None else [f'--aid={track}', f'--oac={SOUND}']
+    sound = ['--audio=no'] if track is None else [f'--aid={track}', f'--oac={SOUND}', '--audio-channels=auto']
+    played = [] if edition is None else [f'--edition={edition}']
     return [str(mpv), str(source), '--no-config', '--load-scripts=no', '--input-terminal=no', '--terminal=yes',
-            *cache, *arguments(plan.options), f'--vo={OUTPUT}', f'--{OUTPUT}-w={size[0]}', f'--{OUTPUT}-h={size[1]}',
+            *played, *cache, *arguments(plan.options), f'--vo={OUTPUT}', f'--{OUTPUT}-w={size[0]}', f'--{OUTPUT}-h={size[1]}',
             f'--{OUTPUT}-format={chosen.form}', *hold, '--untimed', f'--o={target}', f'--of={CONTAINER}',
             f'--ovc={chosen.codec}', f'--ovcopts={chosen.options}', *sound]
 

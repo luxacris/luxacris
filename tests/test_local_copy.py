@@ -15,7 +15,8 @@ import pytest
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton
 
-from luxacris import file_copy as F, file_copy_job, local_copy as L, mpv_build
+from luxacris import file_copy as F, file_copy_job, local_copy as L, local_view, mpv_build
+from luxacris.local_library import Library
 from test_local_player import load, make_window
 
 SPEAKER = '''
@@ -29,7 +30,15 @@ say(stage='preparing')
 part.write_bytes(b'half')
 say(stage='writing', position=30.0, duration=120.0, size=[3840, 2160], motion='')
 how = Path(sys.argv[1]).with_name('how.txt').read_text()
-if how == 'wait':
+if how == 'wait':               # until the player's word, as the copy's process: its part removed, then its end
+    for line in sys.stdin:
+        if line.strip() == 'stop':
+            part.unlink()
+            Path(__file__).with_name('asked.txt').write_text('stop')
+            say(stage='failed', why='it was cancelled')
+            sys.exit(1)
+    time.sleep(60)              # its input closed without the word: it goes on
+if how == 'deaf':
     time.sleep(60)
 if how == 'fail':
     part.unlink()
@@ -166,19 +175,26 @@ def test_a_copy_is_started_with_the_open_video_and_says_how_it_goes(tmp_path, mo
     os.mkdir(tmp_path / 'out')
     jobs = []
     prepare = file_copy_job.prepare
-    monkeypatch.setattr(file_copy_job, 'prepare', lambda folder, settings, shared, job: (
-        jobs.append((folder, sorted(shared), job)), prepare(folder, settings, shared, job))[1])
+    monkeypatch.setattr(file_copy_job, 'prepare', lambda folder, settings, shared, job, record: (
+        jobs.append((folder, sorted(shared), job, record)), prepare(folder, settings, shared, job, record))[1])
     try:
         load(window, fake, source, aid=2)
+        window.select_audio(2)
+        local_view.feature_of(window).set_aspect('16:9')
         feature.choose('rate', 60.0)
         monkeypatch.setattr(feature, 'ask_path', lambda: target[:-4])       # typed without the extension
         menu.options('copy')
         button(menu, 'Save a copy…').click()
         assert feature.writing() and feature.target == target
-        folder, shared, job = jobs[0]
+        folder, shared, job, record = jobs[0]
         assert shared == ['presets.ini', 'your-shaders.ini']
         assert job == {'source': source, 'target': target, 'kind': 'hdr', 'peak': 1000, 'rate': 60.0, 'size': '4k',
-                       'encoder': 'amf', 'track': 2, 'audio_offset': window.file_audio_offset(), 'aspect': 'no'}
+                       'encoder': 'amf'}
+        # the open video's own state goes with the job, as the player would save it now: the planning player's
+        # library holds it for the video at its start, with the view a file's
+        assert record == window._record_args()
+        entry = Library(Path(folder) / file_copy_job.LIBRARY).entry(source)
+        assert entry.aid == 2 and entry.position == 0 and entry.extras['view'] == {'mode': 'fit', 'aspect': '16:9'}
         assert window.settings.value('copy/folder') == str(tmp_path / 'out')
         until(lambda: (feature.message or {}).get('stage') == 'writing')
         assert feature.row_value() == 'Writing · 25 %'
@@ -191,9 +207,34 @@ def test_a_copy_is_started_with_the_open_video_and_says_how_it_goes(tmp_path, mo
         assert len(jobs) == 1
         part = Path(target + '.part')
         assert part.is_file()
-        button(menu, 'Cancel').click()
+        button(menu, 'Cancel').click()         # the copy's process is asked, and removes its own part
         assert not feature.writing() and feature.ended == 'Cancelled: nothing was saved.'
+        assert texts(fake)[-1] == 'Copy cancelled' and (tmp_path / 'asked.txt').is_file()
         assert not part.exists() and not os.path.exists(target) and not os.path.isdir(folder)
+    finally:
+        window.close()
+
+
+def test_a_copy_that_does_not_answer_is_ended_and_its_part_removed_where_it_can_be(tmp_path, monkeypatch):
+    window, fake, feature = copy_window(tmp_path, monkeypatch, how='deaf')
+    monkeypatch.setattr(L, 'STOP_MS', 300)
+    target = str(tmp_path / 'Film (copy).mkv')
+    try:
+        load(window, fake, film(tmp_path))
+        monkeypatch.setattr(feature, 'ask_path', lambda: target)
+        feature.save()
+        until(lambda: os.path.isfile(target + '.part'))
+        process = feature.process
+        feature.cancel()
+        assert process.state() == process.ProcessState.NotRunning
+        assert feature.ended == 'Cancelled: nothing was saved.' and not os.path.exists(target + '.part')
+        # a part that cannot be removed (still held) is named, not passed over
+        feature.save()
+        until(lambda: os.path.isfile(target + '.part'))
+        monkeypatch.setattr(file_copy_job, 'remove', lambda path: None)
+        feature.cancel()
+        assert feature.ended == ('Cancelled: nothing was saved. Its unfinished file is still there: '
+                                 'Film (copy).mkv.part')
     finally:
         window.close()
 
@@ -202,6 +243,7 @@ def test_a_copy_is_started_with_the_open_video_and_says_how_it_goes(tmp_path, mo
     ('done', 'Saved · Film (copy).mkv', 'Copy saved · Film (copy).mkv'),
     ('fail', 'Not saved: the video renderer ended with 3: no reason given.',
      'Copy not saved · the video renderer ended with 3: no reason given'),
+    # a process that ended without a word left its part: the player removes it
     ('die', 'Not saved: the copy stopped before it was whole.', 'Copy not saved · the copy stopped before it was whole'),
 ])
 def test_the_end_of_a_copy_is_said_on_the_page_and_on_the_video(tmp_path, monkeypatch, how, ended, osd):
@@ -214,7 +256,13 @@ def test_the_end_of_a_copy_is_said_on_the_page_and_on_the_video(tmp_path, monkey
         until(lambda: not feature.writing())
         assert feature.ended == ended and feature.status_line() == ended and texts(fake)[-1] == osd
         assert os.path.isfile(target) == (how == 'done') and feature.folder is None
+        assert not os.path.exists(target + '.part')
         assert feature.main_rows()[0][1][1] == ''
+        # a process that cannot start at all is an end too, not a copy that prepares for ever
+        monkeypatch.setattr(L, 'job_command', lambda job: (str(tmp_path / 'no-such.exe'), [str(job)], str(tmp_path)))
+        feature.save()
+        until(lambda: not feature.writing())
+        assert feature.ended == 'Not saved: the copy stopped before it was whole.' and feature.folder is None
     finally:
         window.close()
 
@@ -231,6 +279,19 @@ def test_a_copy_never_replaces_its_video_and_a_cancelled_dialog_starts_nothing(t
         feature.save()
         assert not feature.writing() and feature.ended == 'Not saved: a copy cannot replace the video it is made of.'
         assert Path(source).read_bytes() == b'0'
+        # the same file by another path to it (a hard link here; a junction, a mapped drive and its share)
+        other = tmp_path / 'other' / 'Same.mkv'
+        other.parent.mkdir()
+        os.link(source, other)
+        feature.ended = ''
+        monkeypatch.setattr(feature, 'ask_path', lambda: str(other))
+        feature.save()
+        assert not feature.writing() and feature.ended == 'Not saved: a copy cannot replace the video it is made of.'
+        # a video the player has nothing to save of yet (its length not read) has no state for a copy to take
+        monkeypatch.setattr(feature, 'ask_path', lambda: str(tmp_path / 'New.mkv'))
+        monkeypatch.setattr(window, '_record_args', lambda: None)
+        feature.save()
+        assert not feature.writing() and feature.ended == 'Not saved: the video is not ready yet.'
     finally:
         window.close()
 

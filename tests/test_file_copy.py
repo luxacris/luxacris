@@ -106,6 +106,30 @@ def test_motion_at_a_set_rate_is_the_players_for_that_rate(tmp_path):
     assert even.options['glsl-shaders'] == [DENOISE]
 
 
+def test_the_viewers_pictures_per_second_cap_holds_for_the_files_rate(tmp_path):
+    # a cap at or above the file's rate changes nothing; one below the rate's lowest step leaves Motion out, as
+    # on a display of that rate, and says so in the player's words
+    free = plan('sdr', tmp_path, level='smooth', rate=60.0)
+    assert plan('sdr', tmp_path, level='smooth', rate=60.0, cap=60) == free and free.motion_off == ''
+    capped = plan('sdr', tmp_path, level='smooth', rate=60.0, cap=40)
+    assert capped.options['glsl-shaders'] == [DENOISE] and capped.lag == 0.0 and F.DELAY not in capped.options
+    assert capped.motion_off.startswith('Off · capped at 40 fps')
+    # the cap is Partial's and Smooth's: Remove judder runs under it
+    even = plan('sdr', tmp_path, level='even', rate=60.0)
+    assert plan('sdr', tmp_path, level='even', rate=60.0, cap=40) == even and even.motion_off == ''
+
+
+def test_a_videos_own_state_is_the_files_but_the_view():
+    extras = {'picture': {'post': {'sharpen': True}}, 'edition': 1, 'audio_offset': 0.12, 'secondary_sid': 3,
+              'view': {'mode': 'crop-2.39', 'zoom': 0.4, 'aspect': '16:9', 'crop': '3840x1608+0+276'}}
+    assert F.file_extras(extras) == {'picture': {'post': {'sharpen': True}}, 'edition': 1, 'audio_offset': 0.12,
+                                     'view': {'mode': 'fit', 'aspect': '16:9'}}
+    assert extras['view']['mode'] == 'crop-2.39'                        # the player's own record is not changed
+    # no aspect correction: no view of its own (Fit); nothing kept: nothing
+    assert F.file_extras({'view': {'mode': 'fill'}, 'edition': 2}) == {'edition': 2}
+    assert F.file_extras(None) == {} and F.file_extras({'view': 'broken'}) == {}
+
+
 def test_shaders_are_taken_by_the_stage_the_player_set_them_at(tmp_path):
     """A viewer's own shader named like one of the player's is theirs: kept where a stage's is left out, and Motion
     lands at its stage (config.PIPELINE: before Sharpen)."""
@@ -222,10 +246,14 @@ def test_the_command_writes_the_plan_with_the_encoder_and_the_track(tmp_path):
     assert line[line.index('--vo=gpu-next-lavc'):] == [
         '--vo=gpu-next-lavc', '--gpu-next-lavc-w=3840', '--gpu-next-lavc-h=2160', '--gpu-next-lavc-format=p010',
         f'--gpu-next-lavc-drain={M.lag(FPS):.6f}', '--untimed', '--o=D:\out\a b.mkv.part', '--of=matroska',
-        '--ovc=hevc_amf', f'--ovcopts={F.ENCODERS["amf"].options}', '--aid=2', '--oac=flac']
+        '--ovc=hevc_amf', f'--ovcopts={F.ENCODERS["amf"].options}', '--aid=2', '--oac=flac',
+        '--audio-channels=auto']               # every channel of the track: mpv's own default writes two
+    assert not [a for a in line if a.startswith('--edition')]
+    assert '--edition=1' in F.command('mpv.exe', 'a.mkv', 'b.part', made, (3840, 2160), 'amf', edition=1)
     # at the video's own rate nothing is held past the end; without a track the file has no sound; x265's form
     own = F.command('mpv.exe', 'a.mkv', 'b.part', plan('sdr', tmp_path, level='smooth'), (1920, 1080), 'x265')
     assert not [a for a in own if 'drain' in a] and own[-1] == '--audio=no' and '--oac=flac' not in own
+    assert '--audio-channels=auto' not in own
     assert '--gpu-next-lavc-format=yuv420p10' in own and '--ovc=libx265' in own
     # every encoder is HEVC at 10 bits in a form the output has
     for encoder in F.ENCODERS.values():

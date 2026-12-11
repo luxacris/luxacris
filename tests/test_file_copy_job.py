@@ -9,11 +9,12 @@ import types
 import pytest
 
 from luxacris import display_output as D, file_copy as F, file_copy_job as J
+from luxacris.local_library import Library
 from luxacris.settings_check import ini_store
 
 PLAN = F.Plan({'glsl-shaders': ['C:\\s\\one.glsl'], 'target-trc': 'bt.1886'}, 0.0, '')
 JOB = {'source': 'C:\\films\\a.mkv', 'target': 'C:\\out\\a.mkv', 'kind': 'sdr', 'peak': 1000, 'rate': None,
-       'size': '1080p', 'encoder': 'x265', 'track': 1, 'audio_offset': 0.0, 'aspect': 'no'}
+       'size': '1080p', 'encoder': 'x265'}
 
 
 class Mpv:
@@ -52,6 +53,13 @@ DREW = '[vo/gpu-next-lavc] The picture 1920x1080 at 0,0 of the 1920x1080 file'
 
 
 def test_the_job_holds_the_viewers_settings_with_the_files_display(tmp_path):
+    film = tmp_path / 'a.mkv'
+    film.write_bytes(b'film')
+    # the open video as the player would save it now: 431 s in, its track, subtitles and its own choices
+    own = {'picture': {'post': {'debandStrength': 'Off'}}, 'edition': 1, 'audio_offset': 0.12,
+           'view': {'mode': 'crop-2.39', 'aspect': '16:9', 'crop': '3840x1608+0+276'}, 'secondary_sid': 3}
+    record = ((str(film), 431.0, 6000.0),
+              {'aid': 2, 'sid': 4, 'external_subs': ['C:\\films\\a.srt'], 'sid_external': None, 'extras': own})
     viewer = ini_store(tmp_path / 'viewer.ini')
     for key, value in (('picture/sharpen', 'on'), ('display/refresh_match', 'on'), ('display/hdr_switch', 'on'),
                        ('display/mode', 'auto'), ('view/auto_crop', True), ('previews/mode', 'on'),
@@ -61,8 +69,14 @@ def test_the_job_holds_the_viewers_settings_with_the_files_display(tmp_path):
     presets.setValue('presets/mine', 'a')
     folder = tmp_path / 'job'
     folder.mkdir()
-    path = J.prepare(folder, viewer, {'presets.ini': presets}, dict(JOB, kind='hdr', peak=1500))
+    path = J.prepare(folder, viewer, {'presets.ini': presets}, dict(JOB, kind='hdr', peak=1500), record)
     assert json.loads(path.read_text(encoding='utf-8')) == dict(JOB, kind='hdr', peak=1500)
+    # the planning player's library: the video opens there as the viewer's player would open it, from its start,
+    # with its own choices, track and edition, the view a file's, and no subtitles
+    entry = Library(folder / J.LIBRARY).entry(film)
+    assert (entry.position, entry.aid, entry.sid, entry.external_subs) == (0.0, 2, None, [])
+    assert entry.extras == F.file_extras(own) and entry.extras['picture'] == own['picture']
+    assert entry.extras['view'] == {'mode': 'fit', 'aspect': '16:9'}
     local = ini_store(folder / 'local.ini')
     assert local.value('picture/sharpen') == 'on'                           # the viewer's choices
     assert local.value('display/refresh_match') == 'off' and local.value('display/hdr_switch') == 'off'
@@ -75,21 +89,139 @@ def test_the_job_holds_the_viewers_settings_with_the_files_display(tmp_path):
     assert viewer.value('display/refresh_match') == 'on' and viewer.value('queue/items') == 'x.mkv'
 
 
+WHOLE = {'tier_steps': [], 'motion_slow': None, 'motion_fit': None, 'preparing': lambda: [],
+         'picture_rate': lambda: types.SimpleNamespace(settled=True), 'double_awaited': lambda: ''}
+UNSETTLED = {'picture_rate': lambda: types.SimpleNamespace(settled=False)}
+DOUBLE = {'double_awaited': lambda: "Double's shader being written"}
+
+
+def planner(**window):
+    """A Planner on a stand-in for its player: only what read()'s and settled()'s first questions ask."""
+    made = J.Planner.__new__(J.Planner)
+    made.window, made.job, made.stop = types.SimpleNamespace(**{**WHOLE, **window}), JOB, J.Stop(None)
+    made.app = types.SimpleNamespace(processEvents=lambda: None)
+    return made
+
+
 def test_a_planning_player_that_gave_up_or_holds_back_a_part_of_the_picture_ends_the_copy():
     # read()'s first questions, before anything is asked of mpv: the player's own record of what it left out
-    whole = {'tier_steps': [], 'motion_slow': None, 'motion_fit': None, 'preparing': lambda: []}
     for left_out, why in (({'tier_steps': ['restore']}, 'gave up a step'), ({'motion_slow': 2}, 'gave up a step'),
                           ({'motion_fit': 1}, 'gave up a step'),
-                          ({'preparing': lambda: ['Restore', 'Deband']}, 'left out Restore, Deband until prepared')):
-        planner = J.Planner.__new__(J.Planner)
-        planner.window, planner.job = types.SimpleNamespace(**{**whole, **left_out}), JOB
+                          ({'preparing': lambda: ['Restore', 'Deband']}, 'left out Restore, Deband until prepared'),
+                          (UNSETTLED, r"still waited: the video's picture rate was not settled \(Deinterlacing"),
+                          (DOUBLE, "still waited: Double's shader being written")):
         with pytest.raises(J.Failed, match=why):
-            planner.read((1920, 1080))
+            planner(**left_out).read((1920, 1080))
+
+
+def test_the_plan_is_read_only_once_the_player_has_nothing_of_the_picture_pending(monkeypatch):
+    # Deinterlacing's check still runs, or a doubler's shader is being written (another picture stands in): the
+    # picture sent holds still meanwhile, and is not the one the video gets
+    monkeypatch.setattr(J, 'SETTLE_S', 0.0)
+    sent, asked = (['a.glsl'], {}), []
+
+    def rate():
+        asked.append(len(asked))
+        return types.SimpleNamespace(settled=len(asked) > 40)
+    waiting = planner(picture_rate=rate, picture_sent=lambda: sent, output_trc=lambda: 'sdr',
+                      backend=types.SimpleNamespace(failed=False))
+    waiting.settled()
+    assert len(asked) > 40                              # not at the first still picture: when the rate settled
+    monkeypatch.setattr(J, 'SETTLE_LIMIT_S', 0.2)
+    for never, why in ((UNSETTLED, "still waited: the video's picture rate"), (DOUBLE, "still waited: Double's")):
+        stuck = planner(picture_sent=lambda: sent, output_trc=lambda: 'sdr',
+                        backend=types.SimpleNamespace(failed=False), **never)
+        with pytest.raises(J.Failed, match=why):
+            stuck.settled()
+    still = planner(picture_sent=lambda: None, output_trc=lambda: 'sdr', backend=types.SimpleNamespace(failed=False))
+    with pytest.raises(J.Failed, match='did not hold still'):
+        still.settled()
+
+
+def test_the_players_word_ends_mpv_and_the_copy_while_it_plans_or_writes(capsys, tmp_path):
+    # the word on stdin: the writing mpv ended at once, the copy ends as one that failed (its part removed by run)
+    stop, mpv = J.Stop(None), Mpv(out=[DREW, 'copy 1.000000 20.000000 '])
+    stop.watch(mpv)
+    assert not mpv.killed and not stop.asked.is_set()
+    stop.listen(['', 'something else\n'])              # the player closed, or said another thing: nothing asked
+    assert not mpv.killed and not stop.asked.is_set()
+    stop.listen(['stop\n', 'never read\n'])
+    assert mpv.killed and stop.asked.is_set()
+    started = Mpv(out=[DREW, 'copy 1.000000 20.000000 '])
+    with pytest.raises(J.Failed, match='^it was cancelled$'):
+        write(tmp_path, started, stop=stop)             # asked before mpv started: ended as soon as it has
+    assert started.killed
+    late = Mpv(out=[DREW])
+    stop.watch(late)
+    assert late.killed
+    # while it plans: the planning player's next wait finds the word
+    waiting = planner(backend=types.SimpleNamespace(failed=False))
+    waiting.stop = stop
+    with pytest.raises(J.Failed, match='^it was cancelled$'):
+        waiting.wait(lambda: False, 5, 'never')
+    # a copy nobody stopped is not one that was
+    write(tmp_path, Mpv(out=[DREW]), stop=J.Stop(None))
 
 
 def write(tmp_path, mpv, text='', **more):
     (tmp_path / 'mpv.log').write_text(text, encoding='utf-8')
     return J.write('mpv.exe', JOB, PLAN, (1920, 1080), (1920, 1080), tmp_path / 'mpv.log', run=mpv, **more)
+
+
+class Planned:
+    """The planning player as run() uses it, with its plan ready."""
+    window = types.SimpleNamespace(backend=types.SimpleNamespace(mpv_path='mpv.exe'))
+
+    def __init__(self, app, job, folder, stop):
+        pass
+
+    def open(self):
+        pass
+
+    def size(self):
+        return 1920, 1080
+
+    def settled(self):
+        pass
+
+    def read(self, size):
+        return PLAN, (1920, 1080), 2, 1
+
+    def close(self):
+        pass
+
+
+def test_the_file_takes_its_name_only_when_whole_and_its_part_goes_at_every_other_end(capsys, monkeypatch, tmp_path):
+    target = tmp_path / 'film.mkv'
+    target.write_bytes(b'an older file of that name')
+    job = tmp_path / 'job.json'
+    job.write_text(json.dumps(dict(JOB, target=str(target))), encoding='utf-8')
+    monkeypatch.setattr(J, 'Planner', Planned)
+    calls = []
+
+    def fails(mpv, job, plan, size, picture, mpv_log, track, edition, stop, log):
+        calls.append((track, edition, plan, size, picture))
+        J.part_file(job['target']).write_bytes(b'half')
+        raise J.Failed('the video renderer ended with 3: no reason given')
+    monkeypatch.setattr(J, 'write', fails)
+    assert J.run(job) == 1
+    assert said(capsys) == [{'stage': 'preparing'},
+                            {'stage': 'failed', 'why': 'the video renderer ended with 3: no reason given'}]
+    assert not J.part_file(target).exists() and target.read_bytes() == b'an older file of that name'
+    assert calls == [(2, 1, PLAN, (1920, 1080), (1920, 1080))]       # the track and edition the planning player plays
+    monkeypatch.setattr(J, 'write', lambda mpv, job, *rest, **more: J.part_file(job['target']).write_bytes(b'whole'))
+    assert J.run(job) == 0
+    assert said(capsys) == [{'stage': 'preparing'}, {'stage': 'done'}]
+    assert not J.part_file(target).exists() and target.read_bytes() == b'whole'
+    # anything else that stops it is said in words, and the part goes too
+
+    def breaks(mpv, job, *rest, **more):
+        J.part_file(job['target']).write_bytes(b'half')
+        raise RuntimeError('no such thing')
+    monkeypatch.setattr(J, 'write', breaks)
+    assert J.run(job) == 1
+    assert said(capsys)[-1] == {'stage': 'failed', 'why': 'the copy stopped: RuntimeError: no such thing'}
+    assert not J.part_file(target).exists() and target.read_bytes() == b'whole'
 
 
 def test_a_whole_file_is_mpvs_0_the_planned_rectangle_and_no_shader_off(capsys, tmp_path):
@@ -101,6 +233,10 @@ def test_a_whole_file_is_mpvs_0_the_planned_rectangle_and_no_shader_off(capsys, 
     assert sorted(said_too) == sorted([DREW, 'x265 [info]: frame I:      1, Avg QP:27.17  kb/s: 1944.96'])
     assert f"--log-file={tmp_path / 'mpv.log'}" in mpv.arguments
     assert mpv.arguments[:2] == ['mpv.exe', JOB['source']] and '--o=C:\\out\\a.mkv.part' in mpv.arguments
+    assert '--audio=no' in mpv.arguments and not [a for a in mpv.arguments if a.startswith('--edition')]
+    other = Mpv(out=[DREW])
+    write(tmp_path, other, track=3, edition=1)          # the sound track and edition the planning player plays
+    assert '--aid=3' in other.arguments and '--edition=1' in other.arguments
     assert '--gpu-shader-cache=yes' in mpv.arguments and f'--term-status-msg={J.STATUS}' in mpv.arguments
     assert f'--msg-level={J.MESSAGES}' in mpv.arguments and 'statusline=status' in J.MESSAGES
     assert said(capsys) == [{'stage': 'writing', 'position': p, 'duration': 20.0, 'size': [1920, 1080], 'motion': ''}

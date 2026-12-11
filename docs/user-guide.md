@@ -350,13 +350,15 @@ name. The player saves each shot in the folder chosen and uploads none of them.
 **Video ▸ Processed copy** writes the open video to a new file with the picture the player makes of it,
 every plugin you have on, so a TV or another player can show that picture without Lux Acris. An HDR
 video becomes an HDR10 file, an SDR video an SDR file. The file is Matroska (`.mkv`) with HEVC video and
-the sound track playing now, without loss (FLAC). The whole picture is in it (Picture size does not
-apply), without subtitles, Room or Dither; other sound tracks and subtitle tracks are not copied.
+the sound track playing now with all its channels, without loss (FLAC). The whole picture is in it
+(Picture size does not apply), without subtitles, Room or Dither; other sound tracks and subtitle tracks
+are not copied. The picture choices you changed for this video, its edition and its sound offset are the
+copy's too.
 
 - **Size**: the video's own, or the largest picture of its shape that fits 1920 × 1080 or 3840 × 2160
   (the default).
 - **Frame rate**: the video's own, or 50, 59.94 or 60 fps. At a set rate Motion works as on a display of
-  that rate, with your Motion choice; at the video's own rate it has nothing to add.
+  that rate, with your Motion choice and its frame-rate limit; at the video's own rate it has nothing to add.
 - **HDR peak**: the brightness the HDR10 file is made for, 1000 nits by default. Choose your TV's peak if
   you know it. Not used for an SDR video.
 - **Encoder**: your GPU's (fast), or x265 on the processor (slower, smaller files).

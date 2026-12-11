@@ -4,9 +4,9 @@
 and encoder, Save a copy…, the progress and Cancel).
 
 The copy is planned and written by a process of its own (luxacris.file_copy_job), which this feature starts with a
-job (file_copy_job.prepare: the viewer's settings copied to the job's folder, the open video, the track and the
-choices here), reads (its messages, one JSON object a line) and can end. What a file's picture is belongs to
-luxacris.file_copy. A choice that cannot be taken says why on its own row (design 10 R6); nothing stands in for
+job (file_copy_job.prepare: the viewer's settings and the open video's own state copied to the job's folder, the
+video and the choices here), reads (its messages, one JSON object a line) and can ask to stop. The file being
+written is that process's own. What a file's picture is belongs to luxacris.file_copy. A choice that cannot be taken says why on its own row (design 10 R6); nothing stands in for
 it.
 """
 import json
@@ -39,6 +39,7 @@ NOT_IN_BUILD = Reason("This video renderer cannot write a copy: the player's own
 NO_VULKAN = Reason('A copy is written with Vulkan, and the video renderer does not run on Vulkan here.',
                    'Needs Vulkan')
 FILTER = 'Matroska video (*.mkv)'
+STOP_MS = 15000         # the longest a copy asked to stop may take to end its mpv and remove its part
 
 
 def job_command(job):
@@ -50,6 +51,15 @@ def job_command(job):
     if exe.name.lower() == 'pythonw.exe' and exe.with_name('python.exe').is_file():
         exe = exe.with_name('python.exe')
     return str(exe), ['-m', 'luxacris', '--local', '--copy', str(job)], str(Path(__file__).resolve().parent.parent)
+
+
+def same_file(one, other):
+    """Whether two paths name one file (another spelling, a junction, a mapped drive and its share); a path that
+    does not exist names none."""
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
 
 
 def rate_name(rate):
@@ -219,13 +229,8 @@ class CopyFeature(Feature):
 
     def job(self, target):
         w = self.window
-        from . import local_view
-        view = local_view.feature_of(w)
-        track = w.current_audio_track()
         return {'source': w.local_path, 'target': target, 'kind': w.display.kind(), 'peak': self.peak,
-                'rate': self.rate, 'size': self.size, 'encoder': self.chosen_encoder(),
-                'track': track.get('id') if track else None, 'audio_offset': w.file_audio_offset(),
-                'aspect': view.aspect if view is not None else 'no'}
+                'rate': self.rate, 'size': self.size, 'encoder': self.chosen_encoder()}
 
     def shared_stores(self):
         """{file name: store} of the settings both players share that a player with injected settings reads beside
@@ -247,7 +252,7 @@ class CopyFeature(Feature):
             return
         if not target.lower().endswith(F.EXTENSION):
             target += F.EXTENSION
-        if os.path.normcase(os.path.abspath(target)) == os.path.normcase(os.path.abspath(self.window.local_path)):
+        if same_file(target, self.window.local_path):
             self.finish('Not saved: a copy cannot replace the video it is made of.')
             return
         self.settings.setValue('copy/folder', os.path.dirname(target))
@@ -256,9 +261,14 @@ class CopyFeature(Feature):
     def start(self, target):
         from . import child_jobs, file_copy_job
         self.window.settings.sync()
+        record = self.window._record_args()         # the open video's state, as the player would save it now
+        if record is None:
+            self.finish('Not saved: the video is not ready yet.')
+            return
         self.folder = tempfile.TemporaryDirectory(prefix='luxacris-copy-', ignore_cleanup_errors=True)
         try:
-            job = file_copy_job.prepare(self.folder.name, self.window.settings, self.shared_stores(), self.job(target))
+            job = file_copy_job.prepare(self.folder.name, self.window.settings, self.shared_stores(),
+                                        self.job(target), record)
         except (OSError, F.Undecided) as error:
             self.finish(f'Not saved: {error}')
             return
@@ -303,9 +313,12 @@ class CopyFeature(Feature):
         name = osd_literal(os.path.basename(target))
         if message.get('stage') == 'done':         # said once the file has its name: nothing after it can undo that
             self.finish(f'Saved · {os.path.basename(target)}', f'Copy saved · {name}')
-        else:
-            why = message.get('why') if message.get('stage') == 'failed' else 'the copy stopped before it was whole'
+        elif message.get('stage') == 'failed':     # said once its part is removed
+            why = message.get('why')
             self.finish(f'Not saved: {why}.', f'Copy not saved · {osd_literal(str(why))}')
+        else:                                      # the copy's process ended without a word: its part is left to us
+            why = 'the copy stopped before it was whole'
+            self.finish(f'Not saved: {why}.{self.part_left(target)}', f'Copy not saved · {why}')
 
     def finish(self, ended, osd=''):
         self.ended = ended
@@ -314,18 +327,30 @@ class CopyFeature(Feature):
             self.window.show_text(osd, 5000)
         self._changed()
 
+    def part_left(self, target):
+        """Remove the part a copy's process left behind when it ended without removing it; what to tell the viewer
+        where it cannot be removed ('' where it is gone)."""
+        from . import file_copy_job
+        part = file_copy_job.part_file(target)
+        file_copy_job.remove(part)
+        return f' Its unfinished file is still there: {part.name}' if part.exists() else ''
+
     def cancel(self):
-        """End the copy being made: its process and its mpv, and the part written so far."""
+        """End the copy being made. Its process is asked to stop: it ends its mpv, waits until that has let go of
+        the part, removes it and exits. One that does not answer in STOP_MS is ended, and its part removed here
+        where it can be."""
         process, target = self.process, self.target
         if process is None:
             return
         from . import file_copy_job
-        self.process = None
-        process.kill()
-        process.waitForFinished(5000)
+        self.process = None             # its end is not a copy's end (_finished)
+        process.write((file_copy_job.STOP + '\n').encode())
+        process.closeWriteChannel()
+        if not process.waitForFinished(STOP_MS):
+            process.kill()
+            process.waitForFinished(5000)
         process.deleteLater()
-        file_copy_job.remove(file_copy_job.part_file(target))
-        self.finish('Cancelled: nothing was saved.')
+        self.finish(f'Cancelled: nothing was saved.{self.part_left(target)}', 'Copy cancelled')
 
     def close(self):
         self.cancel()

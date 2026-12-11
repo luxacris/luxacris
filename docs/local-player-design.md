@@ -1341,7 +1341,9 @@ runs), **Dim** or **Bright**.
 **Video ▸ Processed copy** writes the open video to a new file with the picture the player makes of it: every
 plugin that is on, the HDR choices, the player's own scaling. An HDR video becomes an HDR10 file at the peak
 chosen, an SDR video an SDR file (BT.709): a file's kind is its video's, never converted. The file is Matroska
-with HEVC at 10 bits and the playing sound track as FLAC.
+with HEVC at 10 bits and the playing sound track as FLAC, every channel of it. An HDR10 file says what it was
+made for, nothing read from the content: BT.2020's primaries as the mastering display, black 0, the peak chosen
+as the mastering peak and as MaxCLL, MaxFALL 0.
 
 - **One owner of a file's picture** (`luxacris/file_copy.py`). A file's picture is the player's picture for a
   display that is the file: `file_setup` makes the display setup (every `DisplaySetup` field is decided there:
@@ -1354,15 +1356,23 @@ with HEVC at 10 bits and the playing sound track as FLAC.
 - **Motion** is the player's, by its own rules (`player_motion.MotionMixin` through `FileMotion`): at a set
   frame rate the file is a display of that rate, with the viewer's Motion choice (Auto answers for that rate),
   its shader made for the picture's rectangle in the file, and the sound delayed by Motion's lag as in the
-  player. At the video's own rate Motion has no picture to add, and the page says so in the player's words.
+  player. The viewer's cap on Motion's frame rate (`Up to 60 fps`) holds for a file's rate as for a display's.
+  At the video's own rate Motion has no picture to add, and the page says so in the player's words.
 - **A process of its own** (`luxacris/file_copy_job.py`, `--local --copy <job>`). The player that plays goes on
   playing. The copy's process starts a planning player: the local player itself with a copy of the viewer's
   settings in the job's folder (nothing of the viewer's is written), its display the file, its window never on
-  a screen (`luxacris/offscreen.py`), paused and muted. It opens the video, takes the sound track and aspect
-  ratio of the job, keeps the viewer's choices whatever they cost (a file is not played in real time) and gives
-  its picture the file's size. It runs without the player's background preparation, so no plugin waits for one:
-  each is in the picture at once, and the writing mpv compiles its programs before its first picture. Then it
-  reads what its mpv holds and closes.
+  a screen (`luxacris/offscreen.py`), paused and muted. It takes no part of the desktop either: no Windows HDR
+  or refresh-rate switch and no recovery of one, no media keys, no jump list. The job's folder also holds a
+  library with one entry, the open video as the viewer's player would save it at that moment
+  (`file_copy.file_extras`): this video's own picture choices (11.29), its sound track, edition and sound
+  offset; from its start, without subtitles, the view Fit with the viewer's aspect ratio. So the planning player
+  opens the video as the viewer's would, by the player's own code for each of these. It keeps the viewer's
+  choices whatever they cost (a file is not played in real time) and gives its picture the file's size. It runs
+  without the player's background preparation, so no plugin waits for one: each is in the picture at once, and
+  the writing mpv compiles its programs before its first picture. Once the player has nothing of the picture
+  pending (`Planner.pending`: the picture rate settled, which is Deinterlacing Auto's check of the fields, and
+  no doubler's shader still being written) and the picture it sent holds still, the process reads what its mpv
+  holds, the sound track and the edition it plays, and closes it.
 - **The writing**: the player's mpv in encode mode with the output `gpu-next-lavc` (the build's patch `0019-*`;
   INSTALLER.md), which renders without a window on Vulkan and hands the picture to the encoder. The file is
   written beside its name as `<name>.part` and takes the name only when it is whole: mpv ended with 0 (the output
@@ -1371,11 +1381,16 @@ with HEVC at 10 bits and the playing sound track as FLAC.
   reason of a failed mpv is its first error, read from its own log in the job's folder (what mpv prints carries
   no level). The copy's Playback log (`copy.log`, beside the players') holds the copy in a line (size, rate,
   encoder, the shaders in its picture), what mpv and the encoder printed, and how it ended.
+- **The part is the process's own.** Cancel, and closing the player, is the word `stop` on the process's input
+  (`file_copy_job.Stop`): the writing mpv is ended at once, and the process removes the part once mpv has let go
+  of it, then ends. A process that does not answer in 15 s is ended, and one that ended without a word left its
+  part: the player then removes it, and names it on the page where it cannot. A copy never replaces the file it
+  is made of, by whatever path the two are named (`local_copy.same_file`).
 - **Off means off**: a copy that cannot be made as asked is not made another way. The page's Save a copy… row is
   greyed with the reason (no video, a web video, a disc, an mpv without the output, a renderer that is not
-  Vulkan, sound from another file), and a planning player that gave up a step of the picture or left a plugin
-  out until prepared, a picture size other than Fit, or a video that reads as another kind ends the copy with
-  that reason.
+  Vulkan, sound from another file), and a planning player that gave up a step of the picture, left a plugin
+  out until prepared or still waited for a part of the picture (its rate, a doubler's shader), a picture size
+  other than Fit, or a video that reads as another kind ends the copy with that reason.
 - **Encoders**: the GPU makers' HEVC encoders (`hevc_amf`, `hevc_nvenc`, `hevc_qsv`) at a constant quality, and
   x265 on the processor. None is tried ahead: one that cannot write on this PC ends the copy with mpv's reason.
 - Tests: `tests/test_file_copy.py` (the file's set), `tests/test_file_copy_job.py` (the job, a whole file's
