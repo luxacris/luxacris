@@ -606,6 +606,11 @@ class PictureMixin:
         if self.display.source_kind is not None:
             self.display.source_changed()
 
+    def picture_sent(self):
+        """(the chain, the properties) of the picture last sent to mpv: the config.ShaderChain, each shader at its
+        stage, and every property set with it; None before the first, and while Compare shows the original."""
+        return self._tier_applied
+
     def level_values(self):
         """Brightness, Contrast and Saturation in effect: the chosen ones, a dragged slider's step over them."""
         step = self._drag[1] if self._drag else {}

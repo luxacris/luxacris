@@ -332,6 +332,7 @@ class DisplayMixin:
     # (DisplayChangeFilter); the monitor is read again once the burst of them has settled
     # (Windows takes about a second to finish an HDR switch, local_refresh.HDR_CHECK_MS).
     DISPLAY_CHANGE_MS = 2000
+    display_class = DisplayIntegration      # a player whose display is not the monitor names its own (file_copy_job)
 
     def _init_display(self):
         """The display's state on a new window (PlayerWindow.__init__): the output target (target_params),
@@ -339,7 +340,7 @@ class DisplayMixin:
         status and the I overlay's Input, tone, gamut and Output lines), and the WM_DISPLAYCHANGE filter with
         its settle timer."""
         self.target_params = None   # mpv's video-target-params: the output target
-        self.display = DisplayIntegration(self)
+        self.display = self.display_class(self)
         self._display_timer = QTimer(self)
         self._display_timer.setSingleShot(True)
         self._display_timer.setInterval(self.DISPLAY_CHANGE_MS)

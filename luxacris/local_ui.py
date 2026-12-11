@@ -909,7 +909,7 @@ SUBTITLE_PAGES = ('subtitles', 'sub_track', 'sub_mode', 'sub_delay')
 # any other 'video' row of a feature (local_features.ANCHORS) in feature order.
 # Playback speed is no row: its inline control comes first (local_speed, design 11.24).
 VIDEO_ORDER = ('chapters', 'editions', 'titles', 'view', 'refresh', 'input_range', 'output_range', 'icc',
-               'previews', 'screenshots', 'addresses', 'versions')
+               'previews', 'screenshots', 'copy', 'addresses', 'versions')
 # Where the colour profile file picker starts (Windows' own profiles).
 COLOR_FOLDER = Path(os.environ.get('SystemRoot') or r'C:\Windows') / 'System32' / 'spool' / 'drivers' / 'color'
 # One icon rule per menu page (design-code 5, local-player-menus.md "Icons"):
@@ -935,7 +935,7 @@ def icon_rule(page):
 # re-rendered when one of them changed (LocalSettingsMenu.refresh_values).
 LIVE_PAGES = frozenset({BLOCK_LIST, *DISPLAY_PAGES, *AUDIO_PAGES, *SUBTITLE_PAGES,
                         'video', 'refresh', 'view', 'aspect', 'release', 'night', 'previews', 'icc',
-                        'replaygain'})
+                        'replaygain', 'copy'})
 class LocalSettingsMenu(SettingsMenu):
     TITLES = {**SettingsMenu.TITLES, **{page: name for page, name, _ in BLOCKS if page != 'queue'},
               BLOCK_LIST: OVERFLOW_NAME, 'audio_track': 'Track', 'sub_track': 'Track',
