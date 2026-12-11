@@ -639,7 +639,7 @@ def running_text(path):
 
 def checkout_text(path):
     """A source checkout's mpv at `path` (config.executable: LUXACRIS_MPV, else checkout_mpv's own build): "mpv
-    build 20261114 (this checkout's own build)" or "mpv build 20261114 (LUXACRIS_MPV)"; "mpv" alone for an mpv
+    build 20261211 (this checkout's own build)" or "mpv build 20261211 (LUXACRIS_MPV)"; "mpv" alone for an mpv
     without a recorded build. Said once, at mpv's start (MpvBackend.mpv_text)."""
     from .config import CHECKOUT_MPV, ROOT
     path = Path(path)

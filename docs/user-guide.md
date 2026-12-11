@@ -20,7 +20,7 @@ When something goes wrong: [Diagnostics and troubleshooting](user-guide/troubles
   [Web addresses and streams](#web-addresses-and-streams) · [The browser player](#the-browser-player) ·
   [From the browser (Edge, Chrome or Firefox)](#from-the-browser-edge-chrome-or-firefox)
 - [The main screen](#the-main-screen): [The right-click menu](#the-right-click-menu) ·
-  [Screenshots](#screenshots) · [The window](#the-window) · [Save diagnostics](#save-diagnostics) ·
+  [Screenshots](#screenshots) · [Processed copy](#processed-copy) · [The window](#the-window) · [Save diagnostics](#save-diagnostics) ·
   [This guide and About](#this-guide-and-about) · [Messages and errors](#messages-and-errors) ·
   [The Playback log](#the-playback-log)
 - [The menus](#the-menus)
@@ -64,6 +64,7 @@ When something goes wrong: [Diagnostics and troubleshooting](user-guide/troubles
 | Set up subtitles | [Subtitles](#subtitles), [Subtitles/CC](#subtitlescc) in the browser |
 | Send the sound to a receiver or TV | [Audio](#audio) |
 | Take a screenshot | [Screenshots](#screenshots) |
+| Save a video with the player's picture as a file | [Processed copy](#processed-copy) |
 | Change a key | [Keyboard controls](#keyboard-controls) |
 | Report a problem | [Save diagnostics](#save-diagnostics), [Diagnostics and troubleshooting](user-guide/troubleshooting.md) |
 | Install, update or remove the players | [Installing Lux Acris](user-guide/install.md) |
@@ -344,6 +345,31 @@ one is the other's next shot. A shot is named after its video and the time in it
 a video from a private window (or one the player cannot tell is not private) as `Private video`, a file by its
 name. The player saves each shot in the folder chosen and uploads none of them.
 
+### Processed copy
+
+**Video ▸ Processed copy** writes the open video to a new file with the picture the player makes of it,
+every plugin you have on, so a TV or another player can show that picture without Lux Acris. An HDR
+video becomes an HDR10 file, an SDR video an SDR file. The file is Matroska (`.mkv`) with HEVC video and
+the sound track playing now with all its channels, without loss (FLAC). The whole picture is in it
+(Picture size does not apply), without subtitles, Room or Dither; other sound tracks and subtitle tracks
+are not copied. The picture is the one on your screen now: the preset in effect, also one you chose by hand
+for this video, with the choices you changed for this video (the processed picture also while Compare shows
+the original). Its edition and its sound offset are the copy's too.
+
+- **Size**: the video's own, or the largest picture of its shape that fits 1920 × 1080 or 3840 × 2160
+  (the default).
+- **Frame rate**: the video's own, or 50, 59.94 or 60 fps. At a set rate Motion works as on a display of
+  that rate, with your Motion choice and its frame-rate limit; at the video's own rate it has nothing to add.
+- **HDR peak**: the brightness the HDR10 file is made for, 1000 nits by default. Choose your TV's peak if
+  you know it. Not used for an SDR video.
+- **Encoder**: your GPU's (fast), or x265 on the processor (slower, smaller files).
+
+**Save a copy…** asks where to write the file and starts. The copy first works out the picture as the
+player would show it (some seconds), then writes; the page and the Video row show the progress, and **Cancel** stops it and removes the part written. You can go on watching meanwhile; a
+copy takes as long as your GPU needs for every frame, which can be longer than the video. The file gets
+its name only when it is whole. A copy can be made of a video file on a drive, with the player's own mpv
+on Vulkan; where it cannot, the row says why.
+
 ### The window
 
 **Always on top** (Shift+T) keeps the player above other
@@ -433,7 +459,7 @@ Settings opens any of them too, also on the home page.
 | Audio | Track (the audio tracks), Night mode (Off, Light, Strong), Maximum volume (100 % to 200 %), ReplayGain (Off, Track, Album), Output device, Passthrough (HDMI) (a switch each for Dolby Digital (AC3), Dolby Digital Plus (E-AC3), DTS, DTS-HD MA / DTS:X and Dolby TrueHD / Atmos), Speaker layout, Encode to Dolby Digital, Exclusive mode, Audio delay, Keep receiver awake, Release when paused, Restart audio output |
 | Subtitles | Track (Off and the subtitle tracks), Second subtitles, Size and position (with In black bars), Text style, Subtitle delay, Subtitle mode, Brightness in HDR, Load subtitles… |
 | Playlist | The folder or playlist being played (see [Playlists and folders](#playlists-and-folders)) |
-| Video | Playback speed (first, see below), Chapters, Edition (discs), Title (discs), Picture size (with Aspect ratio), Refresh rate (with Sync video to the display), Input range, Output range, Colour profile (ICC), Seek-bar thumbnails, Screenshots (format, HDR and folder), Addresses (Quality, Request headers, Recent addresses, yt-dlp, Browser sign-in, Use my yt-dlp config and plugins, Extra arguments), New versions |
+| Video | Playback speed (first, see below), Chapters, Edition (discs), Title (discs), Picture size (with Aspect ratio), Refresh rate (with Sync video to the display), Input range, Output range, Colour profile (ICC), Seek-bar thumbnails, Screenshots (format, HDR and folder), Processed copy (Size, Frame rate, HDR peak, Encoder, Save a copy…), Addresses (Quality, Request headers, Recent addresses, yt-dlp, Browser sign-in, Use my yt-dlp config and plugins, Extra arguments), New versions |
 | HDR | Output format, Tone mapping by, Tone curve, Peak brightness, Room, SDR video, Dolby Vision, Turn on Windows HDR for HDR video |
 | Post-processing | The picture settings below |
 

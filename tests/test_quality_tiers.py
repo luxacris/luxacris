@@ -8652,13 +8652,28 @@ def test_double_movie_doubles_while_double_maxs_shader_is_written(player, monkey
     assert player.doubler_up and player.doubler_model == 'max' and not player._max_up_wait
 
 
-def _missing_max(real, folder):
+def _missing_max(real, folder, missing='max'):
     """doubler.shader_path as where Double Max's file is not written yet: in `folder`, the test's own (a name in
     the shared shader folder could be written by another run)."""
     def path(fmt, model, *args, **kwargs):
         found = real(fmt, model, *args, **kwargs)
-        return folder / found.name if model == 'max' else found
+        return folder / found.name if model == missing else found
     return path
+
+
+@needs_double
+def test_no_reading_counts_while_the_doublers_own_shader_is_written(player, monkeypatch, tmp_path):
+    """The doubler's file not written yet: another picture runs meanwhile, and the player says which shader it
+    waits for (double_awaited: Fit to this GPU takes no reading, and a copy of the picture waits too)."""
+    play_vulkan(player)
+    assert player.double_awaited() == ''
+    monkeypatch.setattr(type(player), 'SHADER_WORKER', True)
+    monkeypatch.setattr(player, '_write_shader_later', lambda key, make: None)
+    monkeypatch.setattr(doubler, 'shader_path', _missing_max(doubler.shader_path, tmp_path, 'clean'))
+    player._shader_files.clear()
+    player.apply_picture()
+    assert player.doubler_off == 'shader being written' and 'double' not in player.active_shaders
+    assert player.double_awaited() == "Double Movie's shader being written" == player._tier_held()
 
 
 @needs_double

@@ -498,10 +498,10 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
         def removeNativeEventFilter(self, f):
             removed.append(f)
     monkeypatch.setattr(player_display, 'QCoreApplication', types.SimpleNamespace(instance=Application))
-    monkeypatch.setattr(player_display, 'DisplayIntegration', lambda window: ('display', window))
 
     class Screen(QObject):
         DISPLAY_CHANGE_MS = player_display.DisplayMixin.DISPLAY_CHANGE_MS
+        display_class = staticmethod(lambda window: ('display', window))    # the class a window names is the one made
 
         def display_message(self):
             called.append('display_message')

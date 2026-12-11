@@ -1268,17 +1268,26 @@ class FitMixin:
         preparing = self.preparing()
         if preparing:
             return f"{', '.join(preparing)} being prepared for this GPU"
-        if self.doubler_off == "shader being written":       # the model written: Fit to this GPU's steps taken
-            model = picture_status.DOUBLER_NAMES.get(getattr(self, "_doubler_wanted", None), "Double")
-            return f"{model}'s shader being written"
-        if getattr(self, "_max_up_wait", False):
-            return "Double Max's shader being written"      # the step up: Double Movie doubles meanwhile
+        doubling = self.double_awaited()
+        if doubling:
+            return doubling
         if self.motion_status == MOTION_WAITING:
             return "Motion's shader being written"      # Motion joins the chain once its shader for this size is written
         if getattr(self.rca_warmup, "busy", False):
             return "the warm-up rendering"
         if getattr(self.preparation, "busy", False):
             return "the preparation for this GPU"
+        return ""
+
+    def double_awaited(self):
+        """The doubler whose shader is being written, as "<name>'s shader being written" ('' when none). Another
+        picture runs meanwhile (Upscale for Double, Double Movie for Double Max), so a reading of the chain waits,
+        and so does a copy of it (file_copy_job)."""
+        if self.doubler_off == "shader being written":       # the model written: Fit to this GPU's steps taken
+            model = picture_status.DOUBLER_NAMES.get(getattr(self, "_doubler_wanted", None), "Double")
+            return f"{model}'s shader being written"
+        if getattr(self, "_max_up_wait", False):
+            return "Double Max's shader being written"      # the step up: Double Movie doubles meanwhile
         return ""
 
     def _tier_cache_parts(self, chain, props, display=None):

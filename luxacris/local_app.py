@@ -20,7 +20,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLineEdit, QStackedWidget
 
 from . import app_ids
-from . import (display_probe, local_addresses, local_audio_extras, local_disc, local_film, local_hdr, local_keys,
+from . import (display_probe, local_addresses, local_audio_extras, local_copy, local_disc, local_film, local_hdr, local_keys,
                local_library, local_previews, local_queue, local_refresh, local_release, local_shell,
                local_view, local_volume, local_replaygain, local_ytdlp, page_playlist)
 from . import about
@@ -55,7 +55,7 @@ log = logging.getLogger(__name__)
 # Feature modules (design 9.1 F1), in the order their hooks run and rows appear.
 FEATURE_MODULES = (local_refresh, local_hdr, local_audio_extras, local_volume, local_replaygain, local_disc, local_queue,
                    local_shell, local_view, local_previews, local_film, local_ytdlp, page_playlist, local_addresses,
-                   local_release)
+                   local_release, local_copy)
 # Discs open from their image, index.bdmv or VIDEO_TS.IFO (or a folder: Open folder…).
 DISC_PATTERNS = " ".join(["*" + e for e in sorted(DISC_IMAGE_EXTENSIONS)] + ["index.bdmv", "VIDEO_TS.IFO"])
 PLAYLIST_PATTERNS = " ".join("*" + e for e in local_queue.PLAYLIST_EXTENSIONS)
@@ -2700,6 +2700,8 @@ def parse_arguments(argv=None):
     parser.add_argument(local_control.ARGUMENT, action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--tour", metavar="FILE", help=argparse.SUPPRESS)
     parser.add_argument("--tour-results", metavar="FILE", help=argparse.SUPPRESS)
+    # Hidden: a processed copy's own process, started by the player (file_copy_job).
+    parser.add_argument("--copy", metavar="FILE", help=argparse.SUPPRESS)
     return parser.parse_args(sys.argv[1:] if argv is None else argv)
 
 
@@ -2753,6 +2755,10 @@ def control_refusal(instance):
 
 def main(argv=None):
     args = parse_arguments(argv)
+    if args.copy:
+        # No window of the player's, no hand-off, no update check: the job's own process.
+        from . import file_copy_job
+        return file_copy_job.run(args.copy)
     set_app_id()
     shader_names.install()      # shader names kept across launches (as app.main)
     app = QApplication.instance() or QApplication(sys.argv[:1])

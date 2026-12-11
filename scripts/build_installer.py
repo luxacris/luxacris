@@ -53,7 +53,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # installer/mpv-patches/build-mpv.sh into .tools/mpv-patched (INSTALLER.md, "The player's mpv build"). It
 # ships as .tools/mpv. Its files are pinned by installer/mpv-patches/SHA256SUMS (every file of the folder),
 # whose own SHA-256 is the digest its luxacris-install.json records.
-MPV_RELEASE, MPV_COMMIT = '20261114', 'e470f8986e'
+MPV_RELEASE, MPV_COMMIT = '20261211', 'e470f8986e'
 MPV_PATCHES = ROOT / 'installer/mpv-patches'
 # The Python, Qt and QtAwesome the licence texts below are pinned for: a build with others stops
 # (check_licensed_versions). Update these, LICENSES and QTAWESOME_FONTS together.
@@ -250,6 +250,9 @@ MPV_SOURCE = {
     '0018-player-hdr-scene-ahead.patch': (
         'installer/mpv-patches/0018-player-hdr-scene-ahead.patch',
         '4fd5faa346c836700197f6cc6f676f20f35ccfae7f959ecde080165aae4187a2'),
+    '0019-vo_gpu_next-encoding-output.patch': (
+        'installer/mpv-patches/0019-vo_gpu_next-encoding-output.patch',
+        '89732a4655ec9415d728a31f6f2335c97a5eb0ac3e218081e358f85703fa43ec'),
     'libplacebo-c42968d8616a1d1c8ad5f4f1a8d6f5a9cb396e56.tar.gz': (
         str(MPV_SOURCE_ARCHIVE / 'libplacebo-c42968d8616a1d1c8ad5f4f1a8d6f5a9cb396e56.tar.gz'),
         '0b4bb07babd488eff24ec07c7e3714134fbc125c6212a38e4400e4a6aa9ed671'),
