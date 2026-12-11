@@ -15,7 +15,8 @@ import pytest
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton
 
-from luxacris import file_copy as F, file_copy_job, local_copy as L, local_view, mpv_build
+from luxacris import config, file_copy as F, file_copy_job, local_copy as L, local_film, local_view, mpv_build
+from luxacris import preset_player
 from luxacris.local_library import Library
 from test_local_player import load, make_window
 
@@ -40,6 +41,8 @@ if how == 'wait':               # until the player's word, as the copy's process
     time.sleep(60)              # its input closed without the word: it goes on
 if how == 'deaf':
     time.sleep(60)
+if how == 'late':               # the word comes when the file already has its name: said as it is
+    sys.stdin.readline()
 if how == 'fail':
     part.unlink()
     say(stage='failed', why='the video renderer ended with 3: no reason given')
@@ -116,6 +119,9 @@ def test_the_row_and_the_page_say_what_a_copy_is_and_why_none_can_start(tmp_path
         monkeypatch.setattr(type(window.display), 'kind', lambda self: None)
         assert feature.unavailable().short == 'Not ready yet'
         monkeypatch.setattr(type(window.display), 'kind', lambda self: 'sdr')
+        length, window.duration = window.duration, 0.0              # a raw stream: mpv reports no length
+        assert feature.unavailable().short == 'Length not known'
+        window.duration = length
         monkeypatch.setattr(type(window), 'current_audio_track', lambda self: {'id': 2, 'external': True})
         assert feature.unavailable().short == 'Not with sound from another file'
         monkeypatch.setattr(type(window), 'current_audio_track', lambda self: {'id': 2})
@@ -192,9 +198,16 @@ def test_a_copy_is_started_with_the_open_video_and_says_how_it_goes(tmp_path, mo
                        'encoder': 'amf'}
         # the open video's own state goes with the job, as the player would save it now: the planning player's
         # library holds it for the video at its start, with the view a file's
-        assert record == window._record_args()
+        (args, kept), (saved, own) = record, window._record_args()
+        assert args == saved and {**kept, 'extras': None} == {**own, 'extras': None}
+        # and every picture choice in effect now as the video's own, not only what differs from its preset
+        whole = local_film.feature_of(window).whole()
+        assert kept['extras'] == {**own['extras'], **whole} and 'picture' not in own['extras']
+        assert whole['picture']['post'] == config.stored_post(preset_player.picture_values(window))
+        assert set(whole['picture']) == {'post', 'pipeline', 'fine', 'hdr'}
         entry = Library(Path(folder) / file_copy_job.LIBRARY).entry(source)
         assert entry.aid == 2 and entry.position == 0 and entry.extras['view'] == {'mode': 'fit', 'aspect': '16:9'}
+        assert entry.extras['picture'] == json.loads(json.dumps(whole['picture']))
         assert window.settings.value('copy/folder') == str(tmp_path / 'out')
         until(lambda: (feature.message or {}).get('stage') == 'writing')
         assert feature.row_value() == 'Writing · 25 %'
@@ -294,6 +307,70 @@ def test_a_copy_never_replaces_its_video_and_a_cancelled_dialog_starts_nothing(t
         assert not feature.writing() and feature.ended == 'Not saved: the video is not ready yet.'
     finally:
         window.close()
+
+
+def test_a_copy_whole_when_cancel_came_is_saved_and_said_so(tmp_path, monkeypatch):
+    window, fake, feature = copy_window(tmp_path, monkeypatch, how='late')
+    target = str(tmp_path / 'Film (copy).mkv')
+    try:
+        load(window, fake, film(tmp_path))
+        monkeypatch.setattr(feature, 'ask_path', lambda: target)
+        feature.save()
+        until(lambda: os.path.isfile(target + '.part'))
+        feature.cancel()                # its process gave the file its name and said done before it read the word
+        assert not feature.writing() and os.path.isfile(target) and not os.path.exists(target + '.part')
+        assert feature.ended == 'Saved · Film (copy).mkv' and texts(fake)[-1] == 'Copy saved · Film (copy).mkv'
+    finally:
+        window.close()
+
+
+def test_the_copys_player_shows_the_viewers_picture_whatever_preset_its_rules_choose(tmp_path, monkeypatch):
+    """A preset chosen by hand holds for the playing video only (it is in no video's saved state), and the copy's
+    player lets its selection rules choose again: the picture it plans is still the viewer's, every choice of it."""
+    from luxacris import presets as ps
+    from luxacris.picture_status import Scaling
+    monkeypatch.setattr(preset_player, 'RECHECK_S', 0.0)
+    viewer = tmp_path / 'viewer'
+    viewer.mkdir()
+    window, fake, feature = copy_window(viewer, monkeypatch)
+    source = film(tmp_path)
+    presets = window.presets
+    window.set_picture({'sharpen': False, 'brightness': 20})
+    presets.command({'op': 'new'})
+    by_rule = presets.effect
+    window.set_picture({'deband': False, 'brightness': -10})
+    presets.command({'op': 'new'})
+    by_hand = presets.effect
+    presets.command({'op': 'choose', 'id': ps.DEFAULTS})
+    presets.command({'op': 'rule', 'condition': 'sdr', 'preset': by_rule})
+
+    def known(player):
+        player.video_params = {'w': 1920, 'h': 1080, 'pixelformat': 'yuv420p', 'gamma': 'bt.1886'}
+        player.scale_state = Scaling((1920, 1080), (1920, 1080))
+        player.presets.video_known()
+
+    load(window, fake, source)
+    known(window)
+    assert presets.effect == by_rule                    # the rule chose for this video
+    presets.command({'op': 'choose', 'id': by_hand})    # then another preset by hand, for this video
+    window.set_picture({'contrast': 110})               # and a choice of the video's own on top
+    assert presets.effect == by_hand and presets.manual
+    shown = local_film.snapshot(window)
+    assert (shown['post']['brightness'], shown['post']['deband'], shown['post']['contrast']) == (-10, False, 110)
+    window.settings.sync()
+    job = tmp_path / 'job'
+    job.mkdir()
+    file_copy_job.prepare(job, window.settings, feature.shared_stores(),
+                          {**feature.job('x.mkv'), 'source': source}, feature.record())
+    window.close()
+    planning, planned = make_window(job, monkeypatch, library=Library(job / file_copy_job.LIBRARY))
+    try:
+        load(planning, planned, source)
+        known(planning)
+        assert planning.presets.effect == by_rule and not planning.presets.manual   # its rules chose again
+        assert local_film.snapshot(planning) == shown
+    finally:
+        planning.close()
 
 
 def test_closing_the_player_ends_the_copy_and_removes_its_part(tmp_path, monkeypatch):

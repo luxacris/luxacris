@@ -267,6 +267,16 @@ class FilmChoicesFeature(Feature):
             own = {**own, 'post': config.stored_post(own['post'])}     # text choices by their stored keys
         return {EXTRAS_KEY: own} if own else {}
 
+    def whole(self):
+        """Every picture choice in effect now, in the form entry_state keeps this video's own ({} without a local
+        video): for a player that must show this video as it shows here whatever preset is in effect there (a
+        processed copy's: its rules choose for the file's display, and a preset chosen by hand holds for this
+        session's video only)."""
+        if self.defaults is None or not self.window.local_path:
+            return {}
+        now = snapshot(self.window)
+        return {EXTRAS_KEY: {**now, 'post': config.stored_post(now['post'])}}
+
     def file_closed(self):
         if self.defaults is not None:
             self._apply(self.defaults)

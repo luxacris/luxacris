@@ -4,11 +4,12 @@
 writing reads mpv and decides that a file is whole. The planning player and real writing:
 tests/test_file_copy_mpv.py."""
 import json
+from pathlib import Path
 import types
 
 import pytest
 
-from luxacris import display_output as D, file_copy as F, file_copy_job as J
+from luxacris import config as C, display_output as D, file_copy as F, file_copy_job as J
 from luxacris.local_library import Library
 from luxacris.settings_check import ini_store
 
@@ -136,6 +137,190 @@ def test_the_plan_is_read_only_once_the_player_has_nothing_of_the_picture_pendin
     still = planner(picture_sent=lambda: None, output_trc=lambda: 'sdr', backend=types.SimpleNamespace(failed=False))
     with pytest.raises(J.Failed, match='did not hold still'):
         still.settled()
+    # nor while the output's signal is not the file's (an SDR file's is not PQ)
+    other = planner(picture_sent=lambda: sent, output_trc=lambda: 'pq', backend=types.SimpleNamespace(failed=False))
+    with pytest.raises(J.Failed, match='did not hold still'):
+        other.settled()
+
+
+# ------------------------------------------------------------------ the planning player's steps, on stand-ins
+def test_the_copys_process_has_no_hand_on_the_desktop(monkeypatch, tmp_path):
+    from luxacris import local_hdr, local_refresh, local_shell, offscreen
+    for module, name in ((local_hdr, 'SYSTEM'), (local_refresh, 'SYSTEM'), (local_shell, 'SMTC_ENABLED'),
+                         (local_shell, 'JUMPLIST_ENABLED')):
+        monkeypatch.setattr(module, name, object())         # a player's own: put back after this test
+    seen = {}
+    signal = types.SimpleNamespace(connect=lambda slot: None)
+
+    class Window:
+        def __init__(self, settings, library):
+            # what the player finds when it starts: no handle on Windows HDR or the display's modes to restore
+            seen.update(hdr=local_hdr.SYSTEM, modes=local_refresh.SYSTEM, library=Path(library.path).name,
+                        shell=(local_shell.SMTC_ENABLED, local_shell.JUMPLIST_ENABLED))
+            self.backend = types.SimpleNamespace(error=signal, event=signal)
+
+        def show(self):
+            seen['shown'] = seen.get('parked')
+
+    class Display:
+        file_kind = None
+    monkeypatch.setattr(J, 'planning_classes', lambda: (Window, Display))
+    monkeypatch.setattr(offscreen, 'park_all', lambda window: seen.update(parked=True))
+    J.Planner(None, dict(JOB, kind='hdr'), tmp_path, J.Stop(None))
+    assert seen == {'hdr': None, 'modes': None, 'shell': (False, False), 'library': J.LIBRARY, 'parked': True,
+                    'shown': True}                          # and its window off the screen before it is shown
+    assert Display.file_kind == 'hdr'
+
+
+class Opened:
+    """The planning player as open() uses it; `told` is what it was told, in order."""
+
+    def __init__(self, api='vulkan', entry=True, kind='sdr'):
+        self.told, self.loaded, self.video_params, self.paused = [], False, {}, False
+        self.backend = types.SimpleNamespace(connected=True, failed=False, set=self.set)
+        self.library = types.SimpleNamespace(entry=lambda path: path if entry else None)
+        self.display = types.SimpleNamespace(kind=lambda: kind)
+        self.render_api = lambda: api
+
+    def set(self, name, value):
+        self.told.append((name, value))
+        self.paused = value
+
+    def open_path(self, path, start):
+        self.told.append(('open', path, start))
+        self.loaded, self.video_params = True, {'w': 1920}
+
+    def set_picture(self, values):
+        self.told.append(('picture', values))
+
+
+def view_is(monkeypatch, mode='fit', zoom=0.0, crop=''):
+    from luxacris import local_view
+    monkeypatch.setattr(local_view, 'feature_of', lambda window: types.SimpleNamespace(mode=mode, zoom=zoom, crop=crop))
+
+
+def opening(**window):
+    made = planner()
+    made.window = Opened(**window)
+    return made
+
+
+def test_the_planning_player_opens_the_jobs_video_and_then_keeps_every_choice(monkeypatch):
+    view_is(monkeypatch)
+    made = opening()
+    made.open()
+    # Fit to this GPU is Keep my choices only after the video's own choices were set as it opened (it is one)
+    assert made.window.told == [('open', JOB['source'], 0), ('pause', True),
+                                ('picture', {'gpuFit': 'Keep my choices'})]
+    # not opened at all: another renderer, or a job's library without the video's entry (the file changed since
+    # the player wrote it: the video would open without its own state)
+    for window, why in (({'api': 'd3d11'}, 'written with Vulkan'),
+                        ({'entry': False}, '^the video file changed while its copy was prepared$')):
+        refused = opening(**window)
+        with pytest.raises(J.Failed, match=why):
+            refused.open()
+        assert refused.window.told == []
+    other = opening(kind='hdr')
+    with pytest.raises(J.Failed, match='^the video reads as HDR here, not as SDR$'):
+        other.open()
+    view_is(monkeypatch, mode='crop-2.39')
+    with pytest.raises(J.Failed, match='the picture size of the copy is not Fit'):
+        opening().open()
+
+
+SHADERS = ['C:\\s\\one.glsl', 'C:\\s\\two.glsl']
+MPV_DEFAULTS = {'glsl-shaders': [], 'brightness': 0, 'contrast': 0}
+
+
+def reading(monkeypatch, held=(SHADERS,), editions=None, **window):
+    """A Planner on a settled player that set SHADERS, with mpv holding `held` as its shaders at each asking (the
+    last one from then on) and `editions` as its edition properties; file_copy.file_options is replaced: `asked`
+    holds what read() handed it."""
+    held = list(held)
+    sent = (C.ShaderChain(SHADERS, ['denoise', 'sharpen']), {})
+    made = planner(picture_sent=lambda: sent, filtered_fps=lambda: 24.0, video_params={'rotate': 90},
+                   motion_auto=False, _motion_level=lambda: 'smooth', display_setup=lambda: D.DisplaySetup(),
+                   file_audio_offset=lambda: 0.25, motion_cap=lambda: 30.0,
+                   display=types.SimpleNamespace(options=('target-colorspace-hint-mode',)),
+                   **{'current_audio_track': lambda: {'id': 2}, **window})
+    made.pauses, made.asked, made.sized = [], [], lambda: True
+    made.pause = made.pauses.append
+
+    def ask_all(names):
+        out = {}
+        for name in names:
+            if name == 'options':
+                out[name] = ['glsl-shaders', 'brightness', 'contrast', 'volume']
+            elif name.startswith('option-info/'):
+                out[name] = {'default-value': MPV_DEFAULTS[name.partition('/')[2]]}     # only the picture's are asked
+            elif name == 'options/glsl-shaders':
+                out[name] = held.pop(0) if len(held) > 1 else held[0]
+            elif name.startswith('options/'):
+                out[name] = {'brightness': 5, 'contrast': 0}[name.partition('/')[2]]
+            elif name == 'osd-dimensions':
+                out[name] = {'w': 1920, 'h': 1080, 'ml': 240, 'mr': 240, 'mt': 0, 'mb': 0}
+            elif name in (editions or {}):
+                out[name] = editions[name]
+        return out
+    made.ask_all = ask_all
+
+    def file_options(*args, **more):
+        made.asked.append((args, more))
+        return PLAN
+    monkeypatch.setattr(F, 'file_options', file_options)
+    return made
+
+
+def test_the_plan_is_read_from_the_settled_player_with_the_viewers_offset_cap_and_track(monkeypatch):
+    view_is(monkeypatch)
+    made = reading(monkeypatch)
+    assert made.read((1920, 1080)) == (PLAN, (1440, 1080), 2, None)
+    (held, chain, video, setup, level, picture), more = made.asked[0]
+    assert held == {'glsl-shaders': SHADERS, 'brightness': 5}       # mpv's options away from its defaults
+    assert list(chain) == SHADERS and video == F.Video(24.0, 'sdr', 90) and setup == D.DisplaySetup()
+    assert (level, picture) == ('smooth', (1440, 1080))
+    # the film's own sound offset and the viewer's Pictures per second cap are the player's own answers
+    assert more == {'peak': 1000, 'rate': None, 'audio_offset': 0.25, 'build': ('target-colorspace-hint-mode',),
+                    'cap': 30.0}
+    assert made.pauses == []
+    # a video without sound; one edition is no choice of editions, one of several is this video's
+    silent = reading(monkeypatch, current_audio_track=lambda: None,
+                     editions={'edition-list': [{'id': 0}], 'current-edition': 0})
+    assert silent.read((1920, 1080))[2:] == (None, None)
+    several = reading(monkeypatch, editions={'edition-list': [{'id': 0}, {'id': 1}], 'current-edition': 1})
+    assert several.read((1920, 1080))[3] == 1
+
+
+def test_options_from_a_chain_the_player_has_replaced_are_not_the_files(monkeypatch):
+    view_is(monkeypatch)
+    # mpv still holds the shaders of the picture before: read again once the player's picture held still
+    made = reading(monkeypatch, held=(['C:\\s\\before.glsl'], SHADERS))
+    made.read((1920, 1080))
+    assert made.pauses == [J.SETTLE_S] and made.asked[0][0][0]['glsl-shaders'] == SHADERS
+    never = reading(monkeypatch, held=(['C:\\s\\before.glsl'],))
+    with pytest.raises(J.Failed, match="the planning player's picture did not hold still"):
+        never.read((1920, 1080))
+    assert len(never.pauses) == 5 and never.asked == []
+    # the picture's size and the view are asked again at the reading
+    lost = reading(monkeypatch)
+    lost.sized = lambda: False
+    with pytest.raises(J.Failed, match="the picture lost the file's size"):
+        lost.read((1920, 1080))
+    view_is(monkeypatch, zoom=0.5)
+    with pytest.raises(J.Failed, match='the picture size of the copy is not Fit'):
+        reading(monkeypatch).read((1920, 1080))
+
+
+def test_the_files_size_is_of_the_picture_as_it_is_shown_turned(monkeypatch):
+    out = {'dw': 1920, 'dh': 1080, 'rotate': 90}
+    made = planner(video=types.SimpleNamespace(winId=lambda: 0))
+    made.job = dict(JOB, size='1080p')
+    made.ask = lambda name: out if name == 'video-out-params' else {'w': 608, 'h': 1080}
+    made.wait = lambda condition, seconds, what: condition() or pytest.fail(what)
+    assert made.size() == F.file_size((1080, 1920), '1080p') == (608, 1080)
+    out['rotate'] = 0
+    made.ask = lambda name: out if name == 'video-out-params' else {'w': 1920, 'h': 1080}
+    assert made.size() == (1920, 1080)
 
 
 def test_the_players_word_ends_mpv_and_the_copy_while_it_plans_or_writes(capsys, tmp_path):
@@ -144,6 +329,12 @@ def test_the_players_word_ends_mpv_and_the_copy_while_it_plans_or_writes(capsys,
     stop.watch(mpv)
     assert not mpv.killed and not stop.asked.is_set()
     stop.listen(['', 'something else\n'])              # the player closed, or said another thing: nothing asked
+    assert not mpv.killed and not stop.asked.is_set()
+
+    class Closed:
+        def __iter__(self):
+            raise ValueError('I/O operation on closed file')
+    stop.listen(Closed())                               # no input to read at all: nothing asked, and no error
     assert not mpv.killed and not stop.asked.is_set()
     stop.listen(['stop\n', 'never read\n'])
     assert mpv.killed and stop.asked.is_set()

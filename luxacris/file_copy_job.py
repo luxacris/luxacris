@@ -102,8 +102,8 @@ def say(stage, **more):
 def prepare(folder, settings, shared, job, record):
     """Write the job to `folder` (made, empty): the planning player's settings (`settings`: the window's own, every
     key copied to local.ini; `shared`: {file name: QSettings} of the stores both players share, copied beside it,
-    as a player with injected settings reads them), its library (`record`: the open video's state as the player
-    would save it now, LocalPlayerWindow's _record_args; kept with the video at its start and the view a file's,
+    as a player with injected settings reads them), its library (`record`: the open video's state for its copy,
+    local_copy's record, in the form the player saves one; kept with the video at its start and the view a file's,
     file_copy.file_extras) and job.json (`job`: source, target, kind, peak, rate, size, encoder). Returns the job
     file's path. The planning player's own differences are set on the copy: its display setup the file's, the
     display's switches off, no Auto crop, no thumbnails."""
@@ -222,6 +222,8 @@ class Planner:
         self.wait(lambda: window.backend.connected, 60, 'the video renderer did not start')
         if window.render_api() not in (None, 'vulkan'):
             raise Failed('a copy is written with Vulkan, which the video renderer does not run on here')
+        if window.library.entry(job['source']) is None:     # the job's library: the video's own state (prepare)
+            raise Failed('the video file changed while its copy was prepared')
         window.open_path(job['source'], start=0)
         self.wait(lambda: window.loaded and bool(window.video_params), LOAD_S, 'the video did not open')
         window.backend.set('pause', True)

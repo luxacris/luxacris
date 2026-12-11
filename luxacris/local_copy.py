@@ -137,6 +137,8 @@ class CopyFeature(Feature):
             return NO_VULKAN
         if w.display.kind() is None:
             return Reason("The video's kind (SDR or HDR) is not known yet.", 'Not ready yet')
+        if w.duration <= 0:
+            return Reason("A copy needs the video's length, which is not known.", 'Length not known')
         track = w.current_audio_track()
         if track and (track.get('external') or track.get('external-filename')):
             return Reason('A copy takes its sound from the video file itself; not from another file yet.',
@@ -258,10 +260,21 @@ class CopyFeature(Feature):
         self.settings.setValue('copy/folder', os.path.dirname(target))
         self.start(target)
 
+    def record(self):
+        """The open video's state for its copy, in the form the player saves it (LocalPlayerWindow._record_args;
+        None while it saves none), with every picture choice in effect now as the video's own: the copy's player
+        shows this picture whatever preset its own rules choose."""
+        from . import local_film
+        record = self.window._record_args()
+        if record is None:
+            return None
+        args, kept = record
+        return args, {**kept, 'extras': {**kept['extras'], **local_film.feature_of(self.window).whole()}}
+
     def start(self, target):
         from . import child_jobs, file_copy_job
         self.window.settings.sync()
-        record = self.window._record_args()         # the open video's state, as the player would save it now
+        record = self.record()
         if record is None:
             self.finish('Not saved: the video is not ready yet.')
             return
@@ -303,7 +316,7 @@ class CopyFeature(Feature):
         if error == QProcess.ProcessError.FailedToStart and self.process is not None:
             self._finished(1, QProcess.ExitStatus.CrashExit)
 
-    def _finished(self, _code=0, _status=None):
+    def _finished(self, _code=0, _status=None, cancelled=False):
         if self.process is None:
             return
         self._read()
@@ -313,6 +326,8 @@ class CopyFeature(Feature):
         name = osd_literal(os.path.basename(target))
         if message.get('stage') == 'done':         # said once the file has its name: nothing after it can undo that
             self.finish(f'Saved · {os.path.basename(target)}', f'Copy saved · {name}')
+        elif cancelled:                            # asked to stop (cancel): whatever it said or left
+            self.finish(f'Cancelled: nothing was saved.{self.part_left(target)}', 'Copy cancelled')
         elif message.get('stage') == 'failed':     # said once its part is removed
             why = message.get('why')
             self.finish(f'Not saved: {why}.', f'Copy not saved · {osd_literal(str(why))}')
@@ -337,20 +352,20 @@ class CopyFeature(Feature):
 
     def cancel(self):
         """End the copy being made. Its process is asked to stop: it ends its mpv, waits until that has let go of
-        the part, removes it and exits. One that does not answer in STOP_MS is ended, and its part removed here
-        where it can be."""
-        process, target = self.process, self.target
+        the part, removes it and exits. One that does not answer in STOP_MS is ended. Its end is said here, by the
+        process's last message as every end is (_finished): a file that had its name before the word arrived is
+        saved, and a part left behind is removed where it can be."""
+        process = self.process
         if process is None:
             return
         from . import file_copy_job
-        self.process = None             # its end is not a copy's end (_finished)
+        process.finished.disconnect(self._finished)
         process.write((file_copy_job.STOP + '\n').encode())
         process.closeWriteChannel()
         if not process.waitForFinished(STOP_MS):
             process.kill()
             process.waitForFinished(5000)
-        process.deleteLater()
-        self.finish(f'Cancelled: nothing was saved.{self.part_left(target)}', 'Copy cancelled')
+        self._finished(cancelled=True)
 
     def close(self):
         self.cancel()

@@ -27,7 +27,7 @@ SECONDS = 2
 READ = ('file ${=duration} ${video-params/w} ${video-params/h} ${video-format} ${audio-codec-name} '
         '${video-params/primaries} ${video-params/gamma} ${audio-params/channel-count}')
 SMALL = (64, 36)        # the size a written file's pictures are counted at
-BRIGHTER = 30           # a picture choice of the video's own (Brightness), and what it adds to a picture's mean luma
+BRIGHTER = 20           # a picture choice of the video's own (Brightness), and what it adds to a picture's mean luma
 ADDS = 12
 
 
@@ -209,6 +209,47 @@ def test_save_a_copy_in_the_player_writes_the_open_video(app, surround, tmp_path
         assert file['channels'] == 6
         assert file['duration'] == pytest.approx(SECONDS, abs=0.1) and pictures(target, tmp_path) == SECONDS * 24
         assert luma(target, tmp_path) > luma(clip, tmp_path) + ADDS
+    finally:
+        player.close()
+
+
+def test_a_preset_chosen_by_hand_and_the_edition_playing_are_the_copys(app, tmp_path):
+    """A preset chosen by hand holds for the playing video only, and the copy's player lets its selection rules
+    choose again: the file still has the picture on the screen. With it, the edition playing of a video with
+    several, and every channel of a 7.1 track."""
+    mpv()
+    from disc_fixtures import with_editions
+    from luxacris import local_copy as L, local_disc, presets as ps
+    raw = make_clip(tmp_path, 8, channels=8)
+    source = with_editions(raw, tmp_path / 'editions.mkv')
+    player = Player(app, tmp_path, source)
+    try:
+        window = player.loaded(source)
+        model = window.presets
+        values = model.saved_working(model.effect)
+        model.new_preset({**values, 'post': {**values['post'], 'brightness': BRIGHTER}}, 'Brighter by rule')
+        by_rule = model.effect
+        model.command({'op': 'rule', 'condition': 'sd', 'preset': by_rule})
+        disc = local_disc.feature_of(window)
+        player.wait(lambda: len(disc.editions) == 3, 10)
+        disc.select_edition(1)
+        player.wait(lambda: window.loaded and local_disc.playing_edition(window) == 1, 25)
+        player.wait(lambda: window.duration > 0 and not window.waiting_for_tracks, 15)
+        window.backend.set('pause', True)
+        player.wait(lambda: model.effect == by_rule and window.brightness.value() == BRIGHTER, 10)
+        model.command({'op': 'choose', 'id': ps.DEFAULTS})      # by hand, for this video: the rule's no longer
+        assert model.manual and window.brightness.value() == 0
+        feature = next(f for f in window.features if isinstance(f, L.CopyFeature))
+        player.wait(lambda: feature.unavailable() is None, 30)
+        feature.choose('size', 'video')
+        feature.choose('encoder', 'x265')
+        target = tmp_path / 'saved.mkv'
+        feature.ask_path = lambda: str(target)
+        feature.save()
+        player.wait(lambda: not feature.writing(), 900)
+        assert feature.ended == 'Saved · saved.mkv', feature.ended
+        assert pictures(target, tmp_path) == 3 * 24 and read(target)['channels'] == 8      # the edition, 3 s of 8
+        assert luma(target, tmp_path) == pytest.approx(luma(raw, tmp_path), abs=ADDS / 3)
     finally:
         player.close()
 

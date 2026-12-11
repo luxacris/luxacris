@@ -82,6 +82,9 @@ def test_only_the_pictures_options_reach_a_file(tmp_path):
 
 
 def test_motion_at_the_videos_rate_has_no_picture_and_says_why(tmp_path):
+    # the planning player's own rate for its window is not the file's: a picture a frame of the video
+    assert F.RATE not in plan('sdr', tmp_path, window={**WINDOW, F.RATE: 60.0}).options
+    assert plan('sdr', tmp_path, window={**WINDOW, F.RATE: 60.0}, rate=50.0).options[F.RATE] == 50.0
     out, lag, motion_off = plan('sdr', tmp_path, level='smooth')
     assert out['glsl-shaders'] == [DENOISE] and out['glsl-shader-opts'] == {'levels_gain': '1.1'}
     assert lag == 0.0 and F.DELAY not in out
@@ -210,6 +213,13 @@ def test_file_motion_answers_the_players_refusals_for_faster_forms(tmp_path):
     video = F.Video(59.94, 'sdr')
     late = F.file_options({}, after, video, D.DisplaySetup(), 'smooth', (1920, 1080), rate=50.0, shaders=tmp_path)
     assert late.motion_off == '' and len(late.options['glsl-shaders']) == 2
+    # and it hands Motion the stages before it and the video's turn
+    before = F.file_options({}, C.ShaderChain([str(ahead)], ['denoise']), video, D.DisplaySetup(), 'smooth',
+                            (1920, 1080), rate=50.0, shaders=tmp_path)
+    assert before.motion_off == blocked[3] and before.options['glsl-shaders'] == [str(ahead)]
+    turned = F.file_options({}, C.ShaderChain([], []), F.Video(59.94, 'sdr', 90), D.DisplaySetup(), 'smooth',
+                            (1920, 1080), rate=50.0, shaders=tmp_path)
+    assert turned.motion_off == 'Off · frames skipped: not for a video turned by 90° yet'
 
 
 def test_the_set_as_mpvs_arguments():
@@ -238,14 +248,14 @@ def test_the_files_size_keeps_the_pictures_shape_inside_the_frame_chosen():
 
 def test_the_command_writes_the_plan_with_the_encoder_and_the_track(tmp_path):
     made = plan('hdr', tmp_path, level='smooth', rate=60.0)
-    line = F.command('mpv.exe', 'C:\films\a b.mkv', 'D:\out\a b.mkv.part', made, (3840, 2160), 'amf', track=2,
+    line = F.command('mpv.exe', r'C:\films\a b.mkv', r'D:\out\a b.mkv.part', made, (3840, 2160), 'amf', track=2,
                      cache=('--gpu-shader-cache=yes',))
-    assert line[:2] == ['mpv.exe', 'C:\films\a b.mkv'] and '--no-config' in line and '--gpu-shader-cache=yes' in line
+    assert line[:2] == ['mpv.exe', r'C:\films\a b.mkv'] and '--no-config' in line and '--gpu-shader-cache=yes' in line
     for argument in F.arguments(made.options):
         assert argument in line
     assert line[line.index('--vo=gpu-next-lavc'):] == [
         '--vo=gpu-next-lavc', '--gpu-next-lavc-w=3840', '--gpu-next-lavc-h=2160', '--gpu-next-lavc-format=p010',
-        f'--gpu-next-lavc-drain={M.lag(FPS):.6f}', '--untimed', '--o=D:\out\a b.mkv.part', '--of=matroska',
+        f'--gpu-next-lavc-drain={M.lag(FPS):.6f}', '--untimed', r'--o=D:\out\a b.mkv.part', '--of=matroska',
         '--ovc=hevc_amf', f'--ovcopts={F.ENCODERS["amf"].options}', '--aid=2', '--oac=flac',
         '--audio-channels=auto']               # every channel of the track: mpv's own default writes two
     assert not [a for a in line if a.startswith('--edition')]

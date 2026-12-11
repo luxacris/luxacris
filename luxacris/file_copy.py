@@ -277,9 +277,7 @@ def file_options(window, chain, video, setup, level, picture, peak=PEAK, rate=No
         else:
             out[name] = value
     if rate:
-        out[RATE] = rate
-    else:
-        out.pop(RATE, None)
+        out[RATE] = rate        # (the planning player's own, for its window, is no option of the picture)
 
     kept = _stages(chain, lambda stage: stage not in (*DROPPED, 'motion'))
     before = _stages(kept, lambda stage: C.PIPELINE.index(stage) < C.PIPELINE.index('motion'))

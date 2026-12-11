@@ -1341,7 +1341,7 @@ runs), **Dim** or **Bright**.
 **Video ▸ Processed copy** writes the open video to a new file with the picture the player makes of it: every
 plugin that is on, the HDR choices, the player's own scaling. An HDR video becomes an HDR10 file at the peak
 chosen, an SDR video an SDR file (BT.709): a file's kind is its video's, never converted. The file is Matroska
-with HEVC at 10 bits and the playing sound track as FLAC, every channel of it. An HDR10 file says what it was
+with HEVC at 10 bits and the playing sound track as FLAC with all its channels (FLAC holds up to eight). An HDR10 file says what it was
 made for, nothing read from the content: BT.2020's primaries as the mastering display, black 0, the peak chosen
 as the mastering peak and as MaxCLL, MaxFALL 0.
 
@@ -1364,9 +1364,14 @@ as the mastering peak and as MaxCLL, MaxFALL 0.
   a screen (`luxacris/offscreen.py`), paused and muted. It takes no part of the desktop either: no Windows HDR
   or refresh-rate switch and no recovery of one, no media keys, no jump list. The job's folder also holds a
   library with one entry, the open video as the viewer's player would save it at that moment
-  (`file_copy.file_extras`): this video's own picture choices (11.29), its sound track, edition and sound
-  offset; from its start, without subtitles, the view Fit with the viewer's aspect ratio. So the planning player
-  opens the video as the viewer's would, by the player's own code for each of these. It keeps the viewer's
+  (`local_copy.CopyFeature.record`, `file_copy.file_extras`): its sound track, edition and sound offset, and
+  as this video's own picture choices (11.29) every picture choice in effect at that moment
+  (`local_film.FilmChoicesFeature.whole`), not only what differs from a preset; from its start, without
+  subtitles, the view Fit with the viewer's aspect ratio. So the planning player opens the video as the
+  viewer's would, by the player's own code for each of these, and its picture is the one on the viewer's screen
+  whatever preset is in effect there: its selection rules choose again, for a display that is the file, and a
+  preset chosen by hand holds for the viewer's playing video only (no saved state has it). A job whose library
+  does not give the video's entry back (the file changed since) ends the copy. It keeps the viewer's
   choices whatever they cost (a file is not played in real time) and gives its picture the file's size. It runs
   without the player's background preparation, so no plugin waits for one: each is in the picture at once, and
   the writing mpv compiles its programs before its first picture. Once the player has nothing of the picture
@@ -1384,11 +1389,14 @@ as the mastering peak and as MaxCLL, MaxFALL 0.
 - **The part is the process's own.** Cancel, and closing the player, is the word `stop` on the process's input
   (`file_copy_job.Stop`): the writing mpv is ended at once, and the process removes the part once mpv has let go
   of it, then ends. A process that does not answer in 15 s is ended, and one that ended without a word left its
-  part: the player then removes it, and names it on the page where it cannot. A copy never replaces the file it
+  part: the player then removes it, and names it on the page where it cannot. Cancel waits for that end and
+  says it by the process's last message, as every end is said (`CopyFeature._finished`): a file that had its
+  name when the word came is saved. A copy never replaces the file it
   is made of, by whatever path the two are named (`local_copy.same_file`).
 - **Off means off**: a copy that cannot be made as asked is not made another way. The page's Save a copy… row is
   greyed with the reason (no video, a web video, a disc, an mpv without the output, a renderer that is not
-  Vulkan, sound from another file), and a planning player that gave up a step of the picture, left a plugin
+  Vulkan, a video whose length mpv does not report, sound from another file), and a planning player that gave
+  up a step of the picture, left a plugin
   out until prepared or still waited for a part of the picture (its rate, a doubler's shader), a picture size
   other than Fit, or a video that reads as another kind ends the copy with that reason.
 - **Encoders**: the GPU makers' HEVC encoders (`hevc_amf`, `hevc_nvenc`, `hevc_qsv`) at a constant quality, and
