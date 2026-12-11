@@ -1384,7 +1384,16 @@ as the mastering peak and as MaxCLL, MaxFALL 0.
   INSTALLER.md), which renders without a window on Vulkan and hands the picture to the encoder. The file is
   written beside its name as `<name>.part` and takes the name only when it is whole: mpv ended with 0 (the output
   checks the file's end itself), the picture was drawn in the rectangle the set was made for, and libplacebo
-  disabled no shader. Anything else removes the part and says why; a file of that name stays as it was. The
+  disabled no shader. The output fails the file itself, with mpv's error code and its words in the log, where
+  the encoder does not start (at the video's rate and at a set one), where a picture could not be drawn, and
+  where the size shown, the pixels' shape, the rotation or the kind of video (SDR or HDR) changes after the
+  first picture (a file is written of one video; its pixel format, matrix, range, primaries and transfer may
+  change within a kind: the renderer converts them into the file's colour space, which the copy sets. The
+  processing is planned once, for the video as it starts: a later part tagged otherwise is written with
+  that plan, Levels' weights for the first part's colours too). A file asked with sound whose encoder does
+  not open is not written without it: mpv ends with its error. A
+  video whose container gives no frame rate has its last frame for as long as the one before it.
+  Anything else removes the part and says why; a file of that name stays as it was. The
   reason of a failed mpv is its first error, read from its own log in the job's folder (what mpv prints carries
   no level). The copy's Playback log (`copy.log`, beside the players') holds the copy in a line (size, rate,
   encoder, the shaders in its picture), what mpv and the encoder printed, and how it ended.
@@ -1401,8 +1410,10 @@ as the mastering peak and as MaxCLL, MaxFALL 0.
   up a step of the picture, left a plugin
   out until prepared or still waited for a part of the picture (its rate, a doubler's shader), a picture size
   other than Fit, or a video that reads as another kind ends the copy with that reason.
-- **Encoders**: the GPU makers' HEVC encoders (`hevc_amf`, `hevc_nvenc`, `hevc_qsv`) at a constant quality, and
-  x265 on the processor. None is tried ahead: one that cannot write on this PC ends the copy with mpv's reason.
+- **Encoders**: the GPU makers' HEVC encoders (`hevc_amf`, `hevc_nvenc`, `hevc_qsv`) at a constant quantizer (20 for
+  P pictures), and x265 on the processor. None is tried ahead: one that cannot write on this PC ends the copy
+  with mpv's reason; AMD's, refused a picture outside the sizes it takes on the GPU, names them (the build's
+  `ffmpeg-0004-*`).
 - Tests: `tests/test_file_copy.py` (the file's set), `tests/test_file_copy_job.py` (the job, a whole file's
   conditions), `tests/test_local_copy.py` (the page, the process's messages, cancelling), and with a real mpv
   `tests/test_file_copy_mpv.py`.

@@ -1,0 +1,97 @@
+diff --git a/libavcodec/amfenc.c b/libavcodec/amfenc.c
+index 3ffca750d..9c85bd753 100644
+--- a/libavcodec/amfenc.c
++++ b/libavcodec/amfenc.c
+@@ -137,6 +137,37 @@ static int amf_init_encoder(AVCodecContext *avctx)
+     return 0;
+ }
+ 
++// Init() refuses a picture the encoder does not take with AMF_OUT_OF_RANGE,
++// as it does any other property: the sizes the encoder reports say whether
++// it was the picture
++void ff_amf_encode_say_sizes(AVCodecContext *avctx)
++{
++    AMFEncoderContext *ctx = avctx->priv_data;
++    AMFCaps           *caps = NULL;
++    AMFIOCaps         *input = NULL;
++    amf_int32          min_w = 0, max_w = 0, min_h = 0, max_h = 0;
++
++    if (ctx->encoder->pVtbl->GetCaps(ctx->encoder, &caps) != AMF_OK || !caps)
++        return;
++    if (caps->pVtbl->GetInputCaps(caps, &input) == AMF_OK && input) {
++        input->pVtbl->GetWidthRange(input, &min_w, &max_w);
++        input->pVtbl->GetHeightRange(input, &min_h, &max_h);
++        input->pVtbl->Release(input);
++    }
++    caps->pVtbl->Release(caps);
++    if (max_w <= 0 || max_h <= 0)
++        return;
++    if (avctx->width < min_w || avctx->width > max_w ||
++        avctx->height < min_h || avctx->height > max_h)
++        av_log(avctx, AV_LOG_ERROR, "The encoder takes pictures of %dx%d to "
++               "%dx%d on this GPU, not %dx%d\n", min_w, min_h, max_w, max_h,
++               avctx->width, avctx->height);
++    else
++        av_log(avctx, AV_LOG_VERBOSE, "The encoder takes pictures of %dx%d to "
++               "%dx%d on this GPU: %dx%d is one\n", min_w, min_h, max_w, max_h,
++               avctx->width, avctx->height);
++}
++
+ int av_cold ff_amf_encode_close(AVCodecContext *avctx)
+ {
+     AMFEncoderContext *ctx = avctx->priv_data;
+diff --git a/libavcodec/amfenc.h b/libavcodec/amfenc.h
+index 1571541b9..61a2ad777 100644
+--- a/libavcodec/amfenc.h
++++ b/libavcodec/amfenc.h
+@@ -149,6 +149,11 @@ extern const AVCodecHWConfigInternal *const ff_amfenc_hw_configs[];
+ */
+ int ff_amf_encode_init(AVCodecContext *avctx);
+ /**
++* After a refused Init(): say the picture sizes the encoder takes, where this
++* one is outside them
++*/
++void ff_amf_encode_say_sizes(AVCodecContext *avctx);
++/**
+ * Common encoder termination function
+ */
+ int ff_amf_encode_close(AVCodecContext *avctx);
+diff --git a/libavcodec/amfenc_av1.c b/libavcodec/amfenc_av1.c
+index af20b5d04..fd4354b4e 100644
+--- a/libavcodec/amfenc_av1.c
++++ b/libavcodec/amfenc_av1.c
+@@ -575,6 +575,8 @@ static av_cold int amf_encode_init_av1(AVCodecContext* avctx)
+ 
+     // init encoder
+     res = ctx->encoder->pVtbl->Init(ctx->encoder, ctx->format, avctx->width, avctx->height);
++    if (res != AMF_OK)
++        ff_amf_encode_say_sizes(avctx);
+     AMF_RETURN_IF_FALSE(ctx, res == AMF_OK, AVERROR_BUG, "encoder->Init() failed with error %d\n", res);
+ 
+     // init dynamic picture control params
+diff --git a/libavcodec/amfenc_h264.c b/libavcodec/amfenc_h264.c
+index 650a9bc7e..24820eeef 100644
+--- a/libavcodec/amfenc_h264.c
++++ b/libavcodec/amfenc_h264.c
+@@ -553,6 +553,8 @@ static av_cold int amf_encode_init_h264(AVCodecContext *avctx)
+ 
+     // Initialize Encoder
+     res = ctx->encoder->pVtbl->Init(ctx->encoder, ctx->format, avctx->width, avctx->height);
++    if (res != AMF_OK)
++        ff_amf_encode_say_sizes(avctx);
+     AMF_RETURN_IF_FALSE(ctx, res == AMF_OK, AVERROR_BUG, "encoder->Init() failed with error %d\n", res);
+ 
+     // Enforce HRD, Filler Data, VBAQ, Frame Skipping, Deblocking Filter
+diff --git a/libavcodec/amfenc_hevc.c b/libavcodec/amfenc_hevc.c
+index 6fa20d172..9f8e2dba9 100644
+--- a/libavcodec/amfenc_hevc.c
++++ b/libavcodec/amfenc_hevc.c
+@@ -485,6 +485,8 @@ static av_cold int amf_encode_init_hevc(AVCodecContext *avctx)
+ 
+     // init encoder
+     res = ctx->encoder->pVtbl->Init(ctx->encoder, ctx->format, avctx->width, avctx->height);
++    if (res != AMF_OK)
++        ff_amf_encode_say_sizes(avctx);
+     AMF_RETURN_IF_FALSE(ctx, res == AMF_OK, AVERROR_BUG, "encoder->Init() failed with error %d\n", res);
+ 
+     // init dynamic picture control params

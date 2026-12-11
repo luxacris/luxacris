@@ -360,12 +360,18 @@ class Encoder(NamedTuple):
 
 
 # The GPU makers' encoders and x265 on the CPU. None is tried ahead: one that cannot write on this PC ends the
-# copy with mpv's own reason (file_copy_job.write)
+# copy with mpv's own reason (file_copy_job.write). Each GPU maker's at a constant quantizer, the one mode
+# every GPU of the three has: 20 for P pictures, and for AMD's I pictures (set here); NVIDIA's and Intel's I
+# and B pictures by FFmpeg's default factors (16 and 26). Intel's takes it with FFmpeg's qscale flag, the
+# quantizer as
+# global_quality in FFmpeg's lambda units (QP_UNITS a step; without the flag the same option asks for
+# Intel's ICQ mode, which not every GPU has for HEVC)
+QP_UNITS = 118      # FFmpeg's FF_QP2LAMBDA
 ENCODERS = {
     'amf': Encoder('AMD GPU', 'hevc_amf', 'p010',
                    'usage=transcoding,quality=quality,profile=main10,rc=cqp,qp_i=20,qp_p=20'),
     'nvenc': Encoder('NVIDIA GPU', 'hevc_nvenc', 'p010', 'profile=main10,rc=constqp,qp=20'),
-    'qsv': Encoder('Intel GPU', 'hevc_qsv', 'p010', 'profile=main10,global_quality=20'),
+    'qsv': Encoder('Intel GPU', 'hevc_qsv', 'p010', f'profile=main10,flags=+qscale,global_quality={20 * QP_UNITS}'),
     'x265': Encoder('x265 · CPU, slower', 'libx265', 'yuv420p10', 'profile=main10,crf=18'),
 }
 

@@ -139,11 +139,14 @@ MARKS = (
          "Dolby Vision's scene black, source gamut and static light levels, as options", None),
     Mark('mpv.exe', 'hdr-scene-ahead-state', '0018-player-hdr-scene-ahead.patch',
          "each HDR10 scene's peak and average measured ahead of playback, as an option", None),
-    Mark('mpv.exe', 'gpu-next-lavc', '0019-vo_gpu_next-encoding-output.patch',
+    Mark('mpv.exe', 'The sound cannot be encoded as asked',
+         '0019-vo_gpu_next-encoding-output.patch',
          "the renderer's picture written to a file, as a video output", None),
     Mark('avcodec', "D3D11VA decode submitted at the frame's end",
          'ffmpeg-0003-d3d11va-submit-each-frame-s-decode-at-its-end.patch',
          "Direct3D 11 decoding submitted with each frame, so drawing it does not wait for the decoder", None),
+    Mark('avcodec', 'The encoder takes pictures of %dx%d to', 'ffmpeg-0004-amfenc-the-sizes-the-encoder-takes.patch',
+         "the picture sizes AMD's encoder takes, named where it refuses one", None),
 )
 PATCHES = Path(__file__).resolve().parents[1] / 'installer' / 'mpv-patches'    # in a checkout, not an install
 

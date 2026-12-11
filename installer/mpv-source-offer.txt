@@ -3,7 +3,8 @@ Source code offer
 This archive holds the mpv build that Lux Acris $version ships, the Lux Acris
 build $mpv_release: mpv at commit $mpv_commit with changes made for this
 player, made in MSYS2 by the scripts in installer\mpv-patches of the source
-of Lux Acris $version, and the libraries beside it (among them FFmpeg, x264,
+of Lux Acris $version, FFmpeg's program ffmpeg.exe of the same build, and
+the libraries beside them (among them FFmpeg, x264,
 x265, libplacebo, libass, FreeType, HarfBuzz and LuaJIT;
 corresponding-source.txt in this archive lists every source file of the
 build). As built it is licensed under the GNU General Public License, version

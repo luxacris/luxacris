@@ -131,7 +131,8 @@ def test_the_build_layout_and_its_reasons(tmp_path):
     assert str(refused.value) == f"its FFmpeg lacks the player's change for {changes['avcodec']}"
     assert changes['avcodec'] == ('H.264 hardware decoding without repeated pictures after a seek and Blu-ray '
                                  "image subtitles' palettes converted with the video's colour matrix and Direct3D 11 "
-                                 "decoding submitted with each frame, so drawing it does not wait for the decoder")
+                                 "decoding submitted with each frame, so drawing it does not wait for the decoder "
+                                 "and the picture sizes AMD's encoder takes, named where it refuses one")
     assert changes['mpv.exe'].startswith("styled subtitles' colour space on an HDR output and ")
     assert changes['mpv.exe'].endswith(" and libplacebo's messages at the level mpv's log asks for now, not only at "
                                        "the video output's start and the next frame rendered ahead, as an option and "

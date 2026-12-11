@@ -53,7 +53,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # installer/mpv-patches/build-mpv.sh into .tools/mpv-patched (INSTALLER.md, "The player's mpv build"). It
 # ships as .tools/mpv. Its files are pinned by installer/mpv-patches/SHA256SUMS (every file of the folder),
 # whose own SHA-256 is the digest its luxacris-install.json records.
-MPV_RELEASE, MPV_COMMIT = '20261211', 'e470f8986e'
+MPV_RELEASE, MPV_COMMIT = '20261215', 'e470f8986e'
 MPV_PATCHES = ROOT / 'installer/mpv-patches'
 # The Python, Qt and QtAwesome the licence texts below are pinned for: a build with others stops
 # (check_licensed_versions). Update these, LICENSES and QTAWESOME_FONTS together.
@@ -252,7 +252,7 @@ MPV_SOURCE = {
         '4fd5faa346c836700197f6cc6f676f20f35ccfae7f959ecde080165aae4187a2'),
     '0019-vo_gpu_next-encoding-output.patch': (
         'installer/mpv-patches/0019-vo_gpu_next-encoding-output.patch',
-        '89732a4655ec9415d728a31f6f2335c97a5eb0ac3e218081e358f85703fa43ec'),
+        '7f47d5ba703c185b9af59ebd03a0c1de864ceccdb6b4e4b837db3dbdbe530c90'),
     'libplacebo-c42968d8616a1d1c8ad5f4f1a8d6f5a9cb396e56.tar.gz': (
         str(MPV_SOURCE_ARCHIVE / 'libplacebo-c42968d8616a1d1c8ad5f4f1a8d6f5a9cb396e56.tar.gz'),
         '0b4bb07babd488eff24ec07c7e3714134fbc125c6212a38e4400e4a6aa9ed671'),
@@ -349,6 +349,9 @@ MPV_SOURCE = {
     'ffmpeg-0003-d3d11va-submit-each-frame-s-decode-at-its-end.patch': (
         'installer/mpv-patches/ffmpeg-0003-d3d11va-submit-each-frame-s-decode-at-its-end.patch',
         '2fc15b9023f9223e7434664e416fc650decdfaba30acdbf7ed82727f71886ce5'),
+    'ffmpeg-0004-amfenc-the-sizes-the-encoder-takes.patch': (
+        'installer/mpv-patches/ffmpeg-0004-amfenc-the-sizes-the-encoder-takes.patch',
+        '5379f16aa97943748945aec21bfb2f3cb74e474f8e775757f4678417cfd9d070'),
 }
 # Every file the installer copies, listed in the bundle, so the next upgrade removes exactly these
 # and never a user's own files in the same folder. installer/payload.iss reads it: the same name
@@ -959,7 +962,7 @@ mpv (.tools/mpv): the Lux Acris build {MPV_RELEASE} of mpv {MPV_COMMIT} (https:/
   that end before they start skipped; Dolby Vision enhancement-layer codes on their NLQ offset's scale; MaxCLL
   below the mastering peak as the static peak; an option for hook outputs at their declared components), built
   with installer/mpv-patches/build-mpv.sh in MSYS2 (https://www.msys2.org/)
-  As built, mpv.exe and its FFmpeg DLLs are under the GNU GPL version 3 or later (GPL-3.0-or-later:
+  As built, mpv.exe, FFmpeg's program ffmpeg.exe beside it and the FFmpeg DLLs are under the GNU GPL version 3 or later (GPL-3.0-or-later:
   FFmpeg is configured with --enable-gpl --enable-version3); the GNU GPL version 3: LuxAcris-LICENSE.txt
   mpv's own texts: mpv-Copyright.txt, mpv-GPLv2.txt, mpv-LGPLv2.1.txt
   libplacebo (https://github.com/haasn/libplacebo), FFmpeg (https://ffmpeg.org/) and libbluray, with
