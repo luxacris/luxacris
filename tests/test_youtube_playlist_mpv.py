@@ -245,6 +245,100 @@ def test_a_video_of_a_youtube_playlist_plays_on_through_it_on_the_keys(window, m
     assert page.playlist_label() == '1/2' and playing(w, 'Entry 1')
 
 
+def test_a_listed_sites_playlist_runs_with_browser_sign_in_by_each_entrys_host(window, monkeypatch):
+    """Browser sign-in in the window, with mpv's script for real: the listed site's page and its entry run yt-dlp
+    with --cookies-from-browser, the entry on another host without it, and no run has a cookie file (no hand-over
+    here). The stand-in never reads a browser: the option is only recorded."""
+    from luxacris import local_ytdlp
+    w, address, record = window
+    app = styled_app()
+    port = address.rsplit(':', 1)[1]
+    # localhost is listed (the Sites box takes only names with a dot; the rule is the same)
+    monkeypatch.setattr(local_ytdlp, 'check_sites', lambda text: ['localhost'])
+    for key, value in {'ytdlp/signin': True, 'ytdlp/browser': 'firefox', 'ytdlp/sites': 'localhost'}.items():
+        w.settings.setValue(key, value)
+    w.url.setText(f'http://localhost:{port}/watch?list=pl')
+    w.open_source()
+    wait_until(app, lambda: playing(w, 'Entry 1'), 60)
+    w.play_neighbor(1)
+    wait_until(app, lambda: playing(w, 'Entry 2'), 60)
+    listing, first, second = asked(record)[:3]
+    assert [args[-1].rsplit('/', 1)[1] for args in (listing, first, second)] == ['watch?list=pl', 'watch?v=e1',
+                                                                                'watch?v=e2']
+    assert [browser_of(args) for args in (listing, first, second)] == ['firefox', 'firefox', None]
+    assert not any('--cookies' in args for args in (listing, first, second))
+    # and none reads the viewer's yt-dlp configuration or plugins (Use my yt-dlp config and plugins off)
+    assert all('--ignore-config' in args and '--no-plugin-dirs' in args for args in (listing, first, second))
+
+
+def browser_of(args):
+    """The browser a yt-dlp run was told to take its sign-in from (None: none)."""
+    return args[args.index('--cookies-from-browser') + 1] if '--cookies-from-browser' in args else None
+
+
+def signed_in(w, sites, monkeypatch):
+    """Browser sign-in on in the window, Firefox for ``sites`` (the Sites box takes only names with a dot; the
+    rule is the same for these hosts). The stand-in never reads a browser: the option is only recorded."""
+    from luxacris import local_ytdlp
+    monkeypatch.setattr(local_ytdlp, 'check_sites', lambda text: list(sites))
+    for key, value in {'ytdlp/signin': True, 'ytdlp/browser': 'firefox', 'ytdlp/sites': ', '.join(sites)}.items():
+        w.settings.setValue(key, value)
+
+
+def test_an_entry_mpv_opens_after_a_failed_one_runs_with_the_sign_in_of_its_start(window, monkeypatch):
+    """mpv opens the entry after a failed one itself; its script waits for the window, which decides that entry's
+    sign-in as it starts: Browser sign-in turned off (by the other player) while the first entry opened, the second
+    runs without it."""
+    w, address, record = window
+    app = styled_app()
+    port = address.rsplit(':', 1)[1]
+    signed_in(w, ['localhost', '127.0.0.1'], monkeypatch)
+    decide = w.entry_options
+
+    def first_then_off(url):
+        given = decide(url)
+        w.settings.setValue('ytdlp/signin', False)          # the other player's Off, as this entry opens
+        return given
+    monkeypatch.setattr(w, 'entry_options', first_then_off)
+    w.url.setText(f'http://localhost:{port}/watch?list=pf')
+    w.open_source()
+    wait_until(app, lambda: playing(w, 'Entry 2'), 60)
+    listing, failed, second = asked(record)[:3]
+    assert [args[-1].rsplit('/', 1)[1] for args in (listing, failed, second)] == ['watch?list=pf', 'watch?v=private',
+                                                                                 'watch?v=e2']
+    assert [browser_of(args) for args in (listing, failed, second)] == ['firefox', 'firefox', None]
+
+
+@pytest.mark.parametrize('history', ['off', 'auto'], ids=['private', 'ordinary'])
+def test_a_handed_over_video_keeps_the_pages_sign_in_after_its_browser_closed(window, tmp_path, monkeypatch, history):
+    """A video moved here from YouTube's page runs with that page's sign-in, Browser sign-in on for its site or not,
+    and so does a reload of it after the browser closed: a private window's sign-in ends then and the video opens
+    again without any, an ordinary window's stays."""
+    from luxacris import signin
+    from luxacris.browser_bridge import BrowserBridge
+    from test_signin import ACCOUNT
+    w, address, record = window
+    app = styled_app()
+    write = signin.write
+    monkeypatch.setattr(signin, 'write', lambda cookies: write(cookies, tmp_path / 'cookies'))
+    monkeypatch.setattr(w, 'show', lambda: None)
+    monkeypatch.setattr(w, 'isVisible', lambda: True)      # the separate window, which plays on without its browser
+    signed_in(w, ['youtu.be'], monkeypatch)
+    bridge = w.browser_bridge = BrowserBridge(w, name=f'luxacris-unit-{os.getpid()}-{id(w)}')
+    assert bridge.handle({'action': 'open', 'url': 'https://youtu.be/aqz-KE-bpKQ', 'history': history,
+                          'mode': 'detached', 'cookies': ACCOUNT})['signedIn']
+    wait_until(app, lambda: w.loaded and not w.loading and len(asked(record)) == 1, 60)
+    bridge.browser_pid = 4242
+    bridge.browser_exited(4242)
+    if history == 'auto':
+        w.url.setText(w.source)
+        w.open_source(resume=True)                      # another quality, say
+    wait_until(app, lambda: len(asked(record)) == 2 and w.loaded and not w.loading, 60)
+    first, again = asked(record)
+    assert browser_of(first) is None and browser_of(again) is None
+    assert '--cookies' in first and ('--cookies' in again) is (history == 'auto')
+
+
 def test_the_tab_has_no_say_over_a_playlist_the_viewer_opens(window, monkeypatch):
     """A video handed over from a tab, then the tab's own address of it in a playlist opened in the window: the
     window's own open ends the hand-over, so the tab's release and controls reach nothing of the playlist, and it is
@@ -292,3 +386,111 @@ def test_each_entry_starts_on_youtubes_track_after_a_pick(dubbed):
     w.play_neighbor(1)
     wait_until(app, lambda: playing(w, 'Dub 2') and w.audio_tracks and track(w), 60)
     assert track(w) == 'en' and w.youtube_source() == 'dubbedEntr2' and w.audio_language is None
+
+
+ANSWER = page_playlist.PagePlaylistFeature._answer
+
+
+def held(w, address, monkeypatch):
+    """The window opens a page's playlist, reading no entry's question, until the first entry asks: the questions as
+    they came, (feature, args)."""
+    questions = []
+    monkeypatch.setattr(page_playlist.PagePlaylistFeature, '_answer',
+                        lambda feature, *args: questions.append((feature, args)))
+    w.url.setText(f'http://127.0.0.1:{address.rsplit(":", 1)[1]}/watch?list=pl')
+    w.open_source()
+    wait_until(styled_app(), lambda: questions, 60)
+    return questions
+
+
+def marked(w, request):
+    """An answer to another question than ``request`` (the next one's), with a marker in its options."""
+    marker = {'options': {'ytdl-raw-options': 'cookies-from-browser=%6%marker'}, 'path': None}
+    w.backend.command_now('script-message', 'luxacris-entry-options', str(int(request) + 1), json.dumps(marker))
+
+
+def ran(record):
+    """The last part of each address the stand-in was asked for, and whether a run had the marker (marked)."""
+    runs_made = asked(record)
+    return [args[-1].rsplit('/', 1)[1] for args in runs_made], any('marker' in ' '.join(args) for args in runs_made)
+
+
+@pytest.mark.parametrize('answer', ['read late', 'never'])
+def test_an_entry_whose_load_another_open_replaces_while_it_waits_gives_way(window, monkeypatch, answer):
+    """An entry of a page's playlist waits for the window's answer as it starts: another open replacing its load while
+    it waits plays, the entry released, never run (its question read only after that open: an empty answer; never
+    read: the script's own time)."""
+    w, address, record = window
+    [(feature, question)] = held(w, address, monkeypatch)
+    monkeypatch.setattr(page_playlist.PagePlaylistFeature, '_answer', ANSWER)
+    marked(w, question[0])
+    w.url.setText(f'http://127.0.0.1:{address.rsplit(":", 1)[1]}/watch?v=solo')
+    w.open_source()
+    if answer == 'read late':
+        feature._answer(*question)
+    wait_until(styled_app(), lambda: w.loaded and not w.loading and w.source.endswith('v=solo'), 60)
+    assert ran(record) == (['watch?list=pl', 'watch?v=solo'], False)
+
+
+def test_an_entry_takes_only_the_answer_to_its_own_question(window, monkeypatch):
+    """An answer to another question, which comes first, is not the waiting entry's: it runs with its own."""
+    w, address, record = window
+    [(feature, question)] = held(w, address, monkeypatch)
+    monkeypatch.setattr(page_playlist.PagePlaylistFeature, '_answer', ANSWER)
+    marked(w, question[0])
+    feature._answer(*question)
+    wait_until(styled_app(), lambda: len(asked(record)) == 2, 60)
+    assert ran(record) == (['watch?list=pl', question[2].rsplit('/', 1)[1]], False)
+
+
+def test_an_entry_its_player_does_not_answer_fails_and_says_why(window, monkeypatch):
+    """An entry whose question the player never reads does not wait for ever, nor run with mpv's own options: after
+    the script's time it fails, and the window says why."""
+    w, address, record = window
+    held(w, address, monkeypatch)
+    page = page_playlist.page_playlist_of(w)
+    wait_until(styled_app(), lambda: page.failures, 60)
+    assert list(page.failures.values())[:1] == [
+        'The player did not give this entry its options in time: try it again.']
+    assert ran(record) == (['watch?list=pl'], False)
+
+
+def test_with_the_users_config_on_the_players_sign_in_is_the_only_one_yt_dlp_takes(window, tmp_path, monkeypatch):
+    """The window's own open on a listed site with Use my yt-dlp config and plugins on, and a cookie file and
+    --update in the viewer's yt-dlp configuration (a scratch one): yt-dlp, given what mpv's hook passed it, takes
+    Browser sign-in's browser alone, no cookie file, and does not update itself. yt-dlp's own parser reads the
+    options; nothing is fetched or read from a browser."""
+    import subprocess
+    yt_dlp = pytest.importorskip('yt_dlp')
+    w, address, record = window
+    app = styled_app()
+    port = address.rsplit(':', 1)[1]
+    signed_in(w, ['127.0.0.1'], monkeypatch)
+    w.settings.setValue('ytdlp/user_config', True)
+    w.url.setText(f'http://127.0.0.1:{port}/watch?v=own')
+    w.open_source()
+    wait_until(app, lambda: w.loaded and not w.loading, 60)
+    [args] = asked(record)
+    home = tmp_path / 'home'
+    (home / 'yt-dlp').mkdir(parents=True)
+    (home / 'yt-dlp' / 'config.txt').write_text(f'--cookies "{home / "viewer-cookies.txt"}"\n--update\n',
+                                                 encoding='utf-8')
+    env = {**os.environ, **{name: str(home) for name in ('APPDATA', 'LOCALAPPDATA', 'HOME', 'USERPROFILE',
+                                                         'XDG_CONFIG_HOME')}}
+    script = ('import json, sys, yt_dlp\n'            # (its configuration files are read for its command line)
+              "sys.argv = ['yt-dlp', *json.loads(sys.argv[1])]\n"
+              'parsed = yt_dlp.parse_options()\n'
+              'opts = parsed.ydl_opts\n'
+              "print(json.dumps([opts.get('cookiefile'), (opts.get('cookiesfrombrowser') or [None])[0],"
+              ' bool(parsed.options.update_self)]))\n')
+
+    def taken(argv):
+        run = subprocess.run([sys.executable, '-I', '-c', script, json.dumps(argv)], env=env, capture_output=True,
+                             text=True, timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        assert run.returncode == 0, run.stderr
+        return json.loads(run.stdout.strip().splitlines()[-1])
+    assert taken(args) == [None, 'firefox', False]
+    # (the control: without the player's last word, the configuration's file and update are taken)
+    assert taken([a for a in args if a not in ('--no-cookies', '--no-update')]) == [
+        str(home / 'viewer-cookies.txt'), 'firefox', True]
+    assert yt_dlp.version.__version__

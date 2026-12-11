@@ -53,34 +53,34 @@ def all_text(menu):
     return ' '.join(label.text() for label in menu.body.findChildren(QLabel))
 
 
-def sent_state(fake):
-    """The last user-data/luxacris/ytdlp the feature gave mpv's script (None: none yet)."""
-    states = [a[2] for a in fake.calls if a[:2] == ('set_property', 'user-data/luxacris/ytdlp')]
-    return states[-1] if states else None
+def answered(fake):
+    """The player's last answer to mpv's script for an entry: its options and yt-dlp's path."""
+    return json.loads([a[3] for a in fake.calls if a[:2] == ('script-message', 'luxacris-entry-options')][-1])
 
 
-def by_script(state, url):
-    """What mpv_scripts/ytdlp_addresses.lua makes ``url``'s own options from ``state`` (its rule; the
-    script itself runs against a real mpv in test_local_ytdlp_mpv)."""
-    signed = state['signed'] and ytdlp.site_of(url, state['sites'])
-    return {'ytdl-format': state['format'], 'ytdl-raw-options': state['signed'] if signed else state['raw']}
+def entry_answer(window, fake, url=PAGE, entry=7, request='r1'):
+    """What the player answers mpv's script for ``url``, an entry of the page's playlist starting (an entry of the
+    load in force: the backend's expansion), once the script took it (mpv_scripts/ytdlp_addresses.lua, which runs
+    against a real mpv in test_local_ytdlp_mpv): the entry's options."""
+    window.backend.expanded.add(entry)
+    window._event({'event': 'client-message', 'args': ['luxacris-entry', request, str(entry), url]})
+    answer = [a[3] for a in fake.calls if a[:3] == ('script-message', 'luxacris-entry-options', request)][-1]
+    window._event({'event': 'client-message', 'args': ['luxacris-entry-applied', request]})
+    return json.loads(answer)['options']
 
 
 def opened(window, fake, url=PAGE):
-    """The ytdl options ``url`` runs with: the script's, from the state sent before its loadfile
-    (loadfile's own, for a listed site's Browser sign-in, are the same)."""
+    """The ytdl options ``url`` runs with: mpv's own, given before its loadfile, and loadfile's own (a listed site's
+    Browser sign-in)."""
     start = len(fake.calls)
     window.open_stream(url)
     calls = fake.calls[start:]
     command = loadfile(fake)
-    sets = [i for i, a in enumerate(calls) if a[:2] == ('set_property', 'user-data/luxacris/ytdlp')]
-    assert sets and sets[-1] < calls.index(command), calls
+    own = {a[1]: a[2] for a in calls[:calls.index(command)]
+           if a[0] == 'set_property' and a[1] in ('ytdl-format', 'ytdl-raw-options')}
     window._event({'event': 'start-file'})
-    options = by_script(calls[sets[-1]][2], url)
     assert set(command[4]) & {'ytdl-format', 'ytdl-raw-options'} <= {'ytdl-raw-options'}
-    if 'ytdl-raw-options' in command[4]:
-        assert command[4]['ytdl-raw-options'] == options['ytdl-raw-options']
-    return options
+    return {**own, **{name: value for name, value in command[4].items() if name == 'ytdl-raw-options'}}
 
 
 def mpvs_own(window, fake):
@@ -259,14 +259,14 @@ def test_browser_sign_in_uses_the_chosen_profile_and_never_names_it_in_the_log(t
         fake.clear()
         rows(menu)['Work'].click()
         assert f.profile == 'Profile 1' and window.settings.value('ytdlp/profile') == 'Profile 1'
-        # At once also for the next entry of a page's playlist that is playing.
-        assert 'cookies-from-browser=%16%chrome:Profile 1' in sent_state(fake)['signed']
+        # And for the next entry of a page's playlist, as it starts.
+        assert 'cookies-from-browser=%16%chrome:Profile 1' in entry_answer(window, fake)['ytdl-raw-options']
         assert menu.page == 'ytdlp_signin' and 'Work' in marked(menu) and 'Most recently used' not in marked(menu)
         assert not any('Not there' in value for value in values(menu))
         assert f.signin_value() == 'On · Chrome · Work · 1 site'
         fake.clear()
         assert options_of(opened(window, fake)['ytdl-raw-options'])['cookies-from-browser'] == 'chrome:Profile 1'
-        assert 'cookies-from-browser=%16%chrome:Profile 1' in sent_state(fake)['signed']
+        assert 'cookies-from-browser=%16%chrome:Profile 1' in entry_answer(window, fake)['ytdl-raw-options']
         log = window.log_window.text()
         assert 'Browser sign-in: the chosen Chrome profile for youtube.com' in log
         assert 'Work' not in log and 'Profile 1' not in log
@@ -357,7 +357,7 @@ def test_browser_sign_in_chooses_a_firefox_container_and_never_names_it_in_the_l
         rows(menu)['Ann news'].click()
         assert f.container == 'Ann news' and window.settings.value('ytdlp/container') == 'Ann news'
         assert menu.focusWidget().accessibleName() == 'Ann news'                 # the chosen row keeps the focus
-        assert 'cookies-from-browser=%17%firefox::Ann news' in sent_state(fake)['signed']     # at once
+        assert 'cookies-from-browser=%17%firefox::Ann news' in entry_answer(window, fake)['ytdl-raw-options']
         assert menu.page == 'ytdlp_signin' and 'Ann news' in marked(menu) and 'All containers' not in marked(menu)
         assert f.signin_value() == 'On · Firefox · Ann news · 1 site'
         fake.clear()
@@ -496,6 +496,49 @@ def test_a_saved_container_is_used_as_saved_and_one_no_longer_there_says_so(tmp_
             window.close()
 
 
+def test_a_container_chosen_where_the_saved_profile_is_not_taken_goes_with_the_profile_in_use(tmp_path, monkeypatch):
+    """A saved profile this version does not take reads as Most recently used: a container chosen then is that
+    profile's, and is used."""
+    firefox_containers(tmp_path, monkeypatch)
+    window, fake = make_window(tmp_path, monkeypatch, settings={**SIGNED_FIREFOX, 'ytdlp/profile': ' bad'})
+    try:
+        f = feature(window)
+        assert (f.profile, f.container) == ('', '')
+        f.set_container('Ann news')
+        assert f.container == 'Ann news' and window.settings.value('ytdlp/profile') == ''
+    finally:
+        window.close()
+
+
+def test_browser_sign_in_is_one_setting_for_both_players_read_as_each_address_opens(tmp_path, monkeypatch):
+    """Browser sign-in and Use my yt-dlp config and plugins are one setting for both players, read where used: a
+    choice the other player saved (in the store both read) is the next address's, Off too, and a switch saves the
+    state opposite to the one drawn; the page says it is shared and where the other player has it."""
+    window, fake = make_window(tmp_path, monkeypatch, settings=SIGNED_CHROME)
+    try:
+        assert options_of(opened(window, fake)['ytdl-raw-options'])['cookies-from-browser'] == 'chrome'
+        window.settings.setValue('ytdlp/browser', 'firefox')        # the YouTube player's choice
+        fake.clear()
+        assert options_of(opened(window, fake)['ytdl-raw-options'])['cookies-from-browser'] == 'firefox'
+        window.settings.setValue('ytdlp/signin', False)
+        fake.clear()
+        assert 'cookies-from-browser' not in options_of(opened(window, fake)['ytdl-raw-options'])
+        # and the entry of a page's playlist that starts next, which mpv opens itself
+        assert 'cookies-from-browser' not in options_of(entry_answer(window, fake)['ytdl-raw-options'])
+        menu = window.settings_menu
+        menu.options('ytdlp_signin')
+        assert local_ytdlp.AddressesFeature.SIGNIN_SHARED_NOTE in all_text(menu)
+        assert 'its own window (Video ▸ Browser sign-in)' in all_text(menu)
+        menu.options('addresses')
+        window.settings.setValue('ytdlp/user_config', True)        # the YouTube player's, after the page was drawn
+        fake.clear()
+        assert 'ignore-config' not in options_of(opened(window, fake)['ytdl-raw-options'])
+        rows(menu)[local_ytdlp.CONFIG_TITLE].click()                # drawn off: on asked
+        assert window.settings.value('ytdlp/user_config', False, type=bool) is True
+    finally:
+        window.close()
+
+
 def test_a_firefox_profiles_folder_is_hidden_in_what_the_playback_log_copies_and_keeps(tmp_path, monkeypatch):
     """A Firefox profile's folder holds its name (<salt>.<name>): yt-dlp's own lines that name it reach the
     Playback log's Copy and Save, the log the player keeps and diagnostics without it (player_log.scrub). A
@@ -541,10 +584,11 @@ def test_mpvs_own_options_are_the_players_from_the_start_and_after_each_change(t
         raw = options_of(own['ytdl-raw-options'])
         assert own['ytdl-format'] == format_selector(1080)
         assert 'ignore-config' not in raw and raw['geo-bypass'] == '' and 'no-update' in raw
-        # The script's state (what each address and playlist entry gets as its own) follows too.
-        assert sent_state(fake)['format'] == own['ytdl-format'] and sent_state(fake)['raw'] == own['ytdl-raw-options']
-        assert options_of(sent_state(fake)['signed'])['cookies-from-browser'] == 'firefox'
-        assert sent_state(fake)['sites'] == ['youtube.com']
+        # Each entry of a page's playlist gets the same as it starts, with Browser sign-in for a listed site's.
+        answer = entry_answer(window, fake)
+        assert answer['ytdl-format'] == own['ytdl-format']
+        assert options_of(answer['ytdl-raw-options']) == {**options_of(own['ytdl-raw-options']), 'no-cookies': '',
+                                                          'cookies-from-browser': 'firefox'}
         # A change while a playlist entry plays with its own options (the script's): when it ends, mpv
         # puts back the options it replaced, so mpv's own are sent again at every end-file and idle,
         # after it, and hold the new choice once the file has closed.
@@ -591,28 +635,22 @@ def test_a_pages_playlist_entries_get_the_players_options_and_sign_in_by_their_o
         assert f'--script={local_ytdlp.SCRIPT}' in window.mpv_arguments() and local_ytdlp.SCRIPT.is_file()
         options = opened(window, fake, 'https://www.youtube.com/playlist?list=pl')
         assert options_of(options['ytdl-raw-options'])['cookies-from-browser'] == 'firefox'
-        # mpv opens the entries itself (no loadfile of the player's): the script gives each the
-        # player's options, and Browser sign-in only when its own host is listed.
-        state = sent_state(fake)
-        listed = by_script(state, 'https://www.youtube.com/watch?v=e1')
+        # mpv opens the entries itself (no loadfile of the player's): each asks as it starts and gets the player's
+        # options, Browser sign-in only when its own host is listed; once mpv took them it is said in the Playback
+        # log, with Browser sign-in by its own host, and its failure explained, as a page's.
+        window._event({'event': 'end-file', 'reason': 'redirect'})
+        window._event({'event': 'start-file', 'playlist_entry_id': 2})
+        window._event({'event': 'client-message', 'args': ['other', 'https://x.example/v']})    # another script's
+        listed = entry_answer(window, fake, 'https://www.youtube.com/watch?v=e1', 2, 'r1')
         raw = options_of(listed['ytdl-raw-options'])
         assert listed['ytdl-format'] == format_selector(720)
         assert {'ignore-config', 'no-plugin-dirs', 'no-update', 'geo-bypass'} <= set(raw)
         assert raw['cookies-from-browser'] == 'firefox'
-        other = options_of(by_script(state, 'https://cdn.example/watch?v=e2')['ytdl-raw-options'])
-        assert {'ignore-config', 'no-plugin-dirs', 'no-update', 'geo-bypass'} <= set(other)
-        assert 'cookies-from-browser' not in other
-        # An entry is said in the Playback log as the script tells it opening (between its start-file and its
-        # end-file), with Browser sign-in by its own host, and its failure explained, as a page's. The page's own
-        # address, told too, was said as the player opened it.
-        window._event({'event': 'client-message', 'args': ['luxacris-opening', 'https://www.youtube.com/playlist?list=pl']})
-        window._event({'event': 'end-file', 'reason': 'redirect'})
-        window._event({'event': 'start-file', 'playlist_entry_id': 2})
-        window._event({'event': 'client-message', 'args': ['other', 'https://x.example/v']})    # another script's
-        window._event({'event': 'client-message', 'args': ['luxacris-opening', 'https://www.youtube.com/watch?v=e1']})
         window._event({'event': 'end-file', 'reason': 'eof', 'playlist_entry_id': 2})
         window._event({'event': 'start-file', 'playlist_entry_id': 3})
-        window._event({'event': 'client-message', 'args': ['luxacris-opening', 'https://cdn.example/watch?v=e2']})
+        other = options_of(entry_answer(window, fake, 'https://cdn.example/watch?v=e2', 3, 'r2')['ytdl-raw-options'])
+        assert {'ignore-config', 'no-plugin-dirs', 'no-update', 'geo-bypass'} <= set(other)
+        assert 'cookies-from-browser' not in other
         said = [line for line in window.log_window.text().splitlines() if 'Player: playlist entry: ' in line]
         entry = 'Player: playlist entry: yt-dlp 2026.08.19 · next to the player · config and plugins off · quality 720p'
         assert said == [f'{entry} · Browser sign-in: Firefox for youtube.com · extra arguments --geo-bypass',
@@ -620,18 +658,20 @@ def test_a_pages_playlist_entries_get_the_players_options_and_sign_in_by_their_o
         window.backend.last_log = '[ytdl_hook] ERROR: [Site] e2: Private video'
         window._event({'event': 'end-file', 'reason': 'error', 'playlist_entry_id': 3})
         assert window.error_banner.label.text() == 'Error: Could not open the address: The video is private.'
-        # Browser sign-in turned off: the script's state has no signed form left.
+        # Browser sign-in turned off: the next entry names no browser.
         f.set_signin(False)
-        assert sent_state(fake)['signed'] == '' and sent_state(fake)['sites'] == []
+        assert 'cookies-from-browser' not in entry_answer(window, fake, 'https://www.youtube.com/watch?v=e1', 4,
+                                                          'r3')['ytdl-raw-options']
     finally:
         window.close()
 
 
 def test_a_page_playlist_entry_runs_the_copy_chosen_since_the_page_opened(tmp_path, monkeypatch, copies):
     """Another copy chosen while a page's playlist plays (in Browser setup, the other player): the next entry the
-    player opens (Next, Previous, a row, Up next) runs it, mpv's hook given it before the entry; an entry mpv opens
-    itself after an end-file too."""
-    from test_local_addresses import PAGE, expanded
+    player opens (Next, Previous, a row, Up next) runs it, mpv's hook given it with the entry's options; an entry mpv
+    opens itself after an end-file too. The path an entry took is mpv's hook's: the copy chosen back after it is given
+    to the next address."""
+    from test_local_addresses import ENTRIES, PAGE, expanded
     on_path = tmp_path / 'bin' / 'yt-dlp.exe'
     on_path.parent.mkdir()
     on_path.write_bytes(b'path')
@@ -643,12 +683,17 @@ def test_a_page_playlist_entry_runs_the_copy_chosen_since_the_page_opened(tmp_pa
         ytdlp.choose('path', '')
         fake.clear()
         window.play_neighbor(1)
-        hook = ('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={on_path}')
-        assert fake.calls.index(hook) < fake.calls.index(('playlist-play-index', 1))
+        assert ('playlist-play-index', 1) in fake.calls
+        entry_answer(window, fake, ENTRIES[1]['filename'], ENTRIES[1]['id'], 'r1')
+        assert answered(fake)['path'] == str(on_path)
         ytdlp.choose('auto', '')
         fake.clear()
-        window._event({'event': 'end-file', 'reason': 'eof', 'playlist_entry_id': 4})
+        window.open_stream(PAGE)
         assert ('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={copies}') in fake.calls
+        expanded(window)
+        window._event({'event': 'end-file', 'reason': 'eof', 'playlist_entry_id': 4})
+        entry_answer(window, fake, ENTRIES[2]['filename'], ENTRIES[2]['id'], 'r2')
+        assert answered(fake)['path'] == str(copies)
     finally:
         window.close()
 
@@ -659,9 +704,9 @@ DENO_COPY = Copy('deno', r'C:\u\Updates\deno\2.9.7\deno.exe', 'downloaded', '2.9
 def test_each_attempt_gets_its_copys_path_and_options_in_one_step(tmp_path, monkeypatch, installed):
     """One preparation per attempt: another copy chosen while a page's playlist plays (Your own copy, which may be
     older than the one the player downloaded and refuse the option that names a Deno found since mpv started): the
-    next entry the player asks for gets its path and its options together, before the entry (mpv's hook path, mpv's
-    own options and the script's state, none naming that Deno); the entry's record is the copy prepared for it, not
-    one chosen since; a Quality reopen of the entry playing gets the copy chosen then, with its options."""
+    next entry the player asks for gets its path and its options together in its answer as it starts, neither naming
+    that Deno; the entry's record is the copy given to it, not one chosen since; a Quality reopen of the entry playing
+    gets the copy chosen then, with its options."""
     from test_local_addresses import ENTRIES, PAGE, expanded
     own = tmp_path / 'mine' / 'yt-dlp.exe'
     own.parent.mkdir()
@@ -674,30 +719,23 @@ def test_each_attempt_gets_its_copys_path_and_options_in_one_step(tmp_path, monk
         window.backend.deno_path = ''               # mpv started with no Deno: the downloaded one is named
         window.open_stream(PAGE)
         expanded(window)
-        assert 'js-runtimes' in sent_state(fake)['raw']
-
-        def prepared(calls, before):
-            """The hook path, mpv's own raw options and the script's state sent last before ``before``."""
-            end = calls.index(before)
-            hook = [a[3] for a in calls[:end] if a[:3] == ('change-list', 'script-opts', 'append')]
-            raw = [a[2] for a in calls[:end] if a[:2] == ('set_property', 'ytdl-raw-options')]
-            state = [a[2] for a in calls[:end] if a[:2] == ('set_property', 'user-data/luxacris/ytdlp')]
-            return hook[-1:], raw[-1:], state[-1:]
+        assert 'js-runtimes' in entry_answer(window, fake, ENTRIES[0]['filename'], ENTRIES[0]['id'])['ytdl-raw-options']
         ytdlp.choose('own', str(own))               # in Browser setup
-        fake.clear()
         window.play_neighbor(1)
-        hook, raw, state = prepared(fake.calls, ('playlist-play-index', 1))
-        assert hook == [f'ytdl_hook-ytdl_path={own}'] and raw and state
-        assert 'js-runtimes' not in raw[0] and 'js-runtimes' not in state[0]['raw'] and state[0]['raw'] == raw[0]
         window._event({'event': 'end-file', 'reason': 'stop', 'playlist_entry_id': ENTRIES[0]['id']})
-        ytdlp.choose('auto', '')                    # chosen again as the entry opens: its record is what it got
-        window._event({'event': 'client-message', 'args': ['luxacris-opening', ENTRIES[1]['filename']]})
+        window._event({'event': 'client-message', 'args': ['luxacris-entry', 'r2', str(ENTRIES[1]['id']),
+                                                           ENTRIES[1]['filename']]})
+        answer = answered(fake)
+        assert answer['path'] == str(own) and 'js-runtimes' not in answer['options']['ytdl-raw-options']
+        ytdlp.choose('auto', '')                    # chosen again before mpv took it: its record is what it got
+        window._event({'event': 'client-message', 'args': ['luxacris-entry-applied', 'r2']})
         assert window.backend.opened_copy == Copy('own', str(own), 'own') and window.backend.runtime_names is False
         expanded(window, 1)
-        fake.clear()
         f.set_quality('720')                        # a Quality reopen: the copy chosen now, with its options
-        hook, raw, state = prepared(fake.calls, ('playlist-play-index', 'current'))
-        assert hook == [f'ytdl_hook-ytdl_path={downloaded}'] and 'js-runtimes' in raw[0] and state[0]['raw'] == raw[0]
+        assert ('playlist-play-index', 'current') in fake.calls
+        entry_answer(window, fake, ENTRIES[1]['filename'], ENTRIES[1]['id'], 'r3')
+        answer = answered(fake)
+        assert answer['path'] == downloaded and 'js-runtimes' in answer['options']['ytdl-raw-options']
     finally:
         window.close()
 
@@ -738,8 +776,8 @@ def test_an_attempts_deno_is_read_once(tmp_path, monkeypatch, installed):
         window.backend.deno_path = ''
         monkeypatch.setattr(ytdlp, 'deno', lambda downloaded=True: next(found))
         copy, deno = f._prepare()
-        assert deno == DENO_COPY and 'js-runtimes' in sent_state(fake)['raw']
-        f._opening(PAGE, '')
+        assert deno == DENO_COPY and 'js-runtimes' in mpvs_own(window, fake)['ytdl-raw-options']
+        f._opening(PAGE, '', copy, deno)
         assert window.backend.opened_deno == DENO_COPY.path
     finally:
         window.close()
@@ -750,11 +788,11 @@ def test_a_local_file_gets_no_ytdl_options_of_its_own(tmp_path, monkeypatch, med
     try:
         folder, files = media
         window.open_path(files['Ep 1.mkv'])
-        assert sent_state(fake) is None
         assert not {'ytdl-format', 'ytdl-raw-options'} & set(loadfile(fake)[4])
-        # Nor is an address a local file lists said as a page's entry.
+        # An address a local file lists (mpv's expansion of it) gets the player's options as it starts, and is not
+        # said as a page's entry.
         window._event({'event': 'start-file', 'playlist_entry_id': 2})
-        window._event({'event': 'client-message', 'args': ['luxacris-opening', 'https://www.youtube.com/watch?v=e1']})
+        assert entry_answer(window, fake, 'https://www.youtube.com/watch?v=e1', 2)['ytdl-format']
         assert 'Player: playlist entry: ' not in window.log_window.text()
     finally:
         window.close()
@@ -846,14 +884,14 @@ def test_a_page_that_wanted_a_runtime_says_try_again_only_for_a_deno_that_came_w
         window._event({'event': 'end-file', 'reason': 'redirect'})
         window.backend.opened_deno = window.backend.runtime_names = None      # the entry records its own
         window._event({'event': 'start-file', 'playlist_entry_id': 2})
-        window._event({'event': 'client-message', 'args': ['luxacris-opening', 'https://www.youtube.com/watch?v=e1']})
+        entry_answer(window, fake, 'https://www.youtube.com/watch?v=e1', 2)
         assert window.backend.opened_deno == DOWNLOADED_DENO and window.backend.runtime_names is True
         window.backend.last_log += log
         window._event({'event': 'end-file', 'reason': 'error', 'file_error': 'loading failed'})
         said = ' '.join(notes) + ' ' + window.error_banner.label.text()
         assert 'and found none' in said and 'Deno is there now' not in said, said
         f = feature(window)
-        f.user_config = True
+        window.settings.setValue('ytdlp/user_config', True)
         found['copy'] = Copy('deno', reason=ytdlp.DENO_NOT_FOUND)
         assert 'js-runtimes' not in opened(window, fake)['ytdl-raw-options']
         found['copy'] = Copy('deno', DOWNLOADED_DENO, 'downloaded', '2.9.7')
@@ -863,7 +901,7 @@ def test_a_page_that_wanted_a_runtime_says_try_again_only_for_a_deno_that_came_w
                                                          'start.')
         assert window.backend.runtime_names is False
         assert window.backend.failure_message('loading failed').endswith('Deno is there now; restart the player.')
-        f.user_config = False
+        window.settings.setValue('ytdlp/user_config', False)
     finally:
         window.close()
 
@@ -1427,17 +1465,19 @@ def test_without_a_runtime_download_deno_asks_first_and_a_runtime_on_path_is_lef
         # The next page, and an entry mpv opens itself, get it named (mpv keeps its PATH until its next start).
         value = r'deno:C:\u\Updates\deno\2.9.7\deno.exe'
         named = f'js-runtimes=%{len(value)}%{value}'
-        assert named in mpvs_own(window, fake)['ytdl-raw-options'] and named in sent_state(fake)['raw']
+        assert named in mpvs_own(window, fake)['ytdl-raw-options']
+        assert named in entry_answer(window, fake)['ytdl-raw-options']
         assert named in opened(window, fake)['ytdl-raw-options']
         window.backend.deno_path = found['copy'].path        # a new mpv started with it: on its PATH, not named
         assert 'js-runtimes' not in opened(window, fake)['ytdl-raw-options']
         # With the user's yt-dlp config (it may choose runtimes itself): nothing named; mpv's next start uses it.
         window.backend.deno_path = ''
-        f.user_config = True
+        window.settings.setValue('ytdlp/user_config', True)
         f._deno_downloaded({'status': 'Deno 2.9.7 is installed', 'deno': {'version': '2.9.7'}})
         assert shown[-1] == 'Deno 2.9.7 installed · used from the next start of the player'
-        assert 'js-runtimes' not in sent_state(fake)['raw'] + mpvs_own(window, fake)['ytdl-raw-options']
-        f.user_config = False
+        assert 'js-runtimes' not in entry_answer(window, fake)['ytdl-raw-options']
+        assert 'js-runtimes' not in mpvs_own(window, fake)['ytdl-raw-options']
+        window.settings.setValue('ytdlp/user_config', False)
         menu.options('ytdlp')
         assert rows(menu)['Deno'].accessibleName() == 'Deno Deno 2.9.7 · downloaded by the player'
         assert 'Download Deno…' not in rows(menu) and 'Update Deno' not in rows(menu)
@@ -1551,9 +1591,9 @@ def test_a_switch_that_names_no_file_is_said_everywhere_and_nothing_stands_in(tm
 def test_an_idle_read_after_a_pages_loadfile_keeps_the_pages_own_options(tmp_path, monkeypatch):
     """A new mpv's idle, read after the first page's loadfile, does not put mpv's own options over the page's
     (Browser sign-in for a listed site); once the page ends, idle sends them again."""
-    window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/signin': True, 'ytdlp/browser': 'firefox'})
+    window, fake = make_window(tmp_path, monkeypatch, settings={'ytdlp/signin': True, 'ytdlp/browser': 'firefox',
+                                                                'ytdlp/sites': 'youtube.com'})
     try:
-        feature(window).sites = ['youtube.com']
         opened(window, fake)
         assert feature(window).used is not None
         fake.clear()
@@ -1602,7 +1642,7 @@ def test_remove_deno_asks_first_and_names_the_deno_pages_use_then(tmp_path, monk
         menu = window.settings_menu
         window.backend.deno_path = ''       # mpv started with none: pages name the downloaded copy (downloaded since)
         f._send_options()
-        assert 'js-runtimes' in sent_state(fake)['raw']
+        assert 'js-runtimes' in mpvs_own(window, fake)['ytdl-raw-options']
         menu.options('ytdlp')
         assert rows(menu)['Remove downloaded Deno…'].isEnabled()
         rows(menu)['Remove downloaded Deno…'].click()
@@ -1613,7 +1653,8 @@ def test_remove_deno_asks_first_and_names_the_deno_pages_use_then(tmp_path, monk
         assert removed == [(tmp_path / 'Updates', True, False, False)]
         assert shown == ['Deno 2.9.7 removed · the next page uses the Deno on PATH']
         # The removed copy is named no more, in mpv's own options or the script's: yt-dlp finds the one on PATH.
-        assert 'js-runtimes' not in mpvs_own(window, fake)['ytdl-raw-options'] + sent_state(fake)['raw']
+        assert 'js-runtimes' not in mpvs_own(window, fake)['ytdl-raw-options']
+        assert 'js-runtimes' not in entry_answer(window, fake)['ytdl-raw-options']
         assert 'Player: Deno 2.9.7 removed; the next page uses the Deno on PATH' in window.log_window.text()
         menu.options('ytdlp')
         assert 'Remove downloaded Deno…' not in rows(menu) and rows(menu)['Deno'].accessibleName() == 'Deno Deno · on PATH'

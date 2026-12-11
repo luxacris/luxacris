@@ -65,11 +65,15 @@ def test_browser_protocol_carries_sign_in_only_through_validation():
 
 
 def test_ytdl_options_quote_the_cookie_path():
-    assert ytdl_raw_options(None) == YTDL_RAW_OPTIONS
+    from types import SimpleNamespace
+    clean = f"{YTDL_RAW_OPTIONS},ignore-config=,no-plugin-dirs=,no-update="
+    assert ytdl_raw_options(None) == clean
     path = r"C:\Users\A, B\Temp\LuxAcris\youtube-signin-1.txt"
-    assert ytdl_raw_options(path) == f"{YTDL_RAW_OPTIONS},cookies=%{len(path)}%{path}"
+    handed = SimpleNamespace(origin='page', file=path, browser='')       # player_source.OpenSignin's fields
+    assert ytdl_raw_options(handed) == f"{clean},no-cookies-from-browser=,cookies=%{len(path)}%{path}"
     unicode = r"C:\Users\Иван\x.txt"
-    assert f"cookies=%{len(unicode.encode('utf-8'))}%" in ytdl_raw_options(unicode)
+    assert f"cookies=%{len(unicode.encode('utf-8'))}%" in ytdl_raw_options(SimpleNamespace(origin='page',
+                                                                                           file=unicode, browser=''))
 
 
 def test_each_write_is_a_new_file_and_prune_knows_its_player(tmp_path, monkeypatch):

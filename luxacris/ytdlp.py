@@ -573,15 +573,16 @@ def raw_options(user_config=False, extra=(), browser='', started=None, copy=None
     """mpv's ytdl-raw-options for a page: BASE_OPTIONS, CLEAN_OPTIONS unless ``user_config``,
     runtime_options (NO_RUNTIME while LUXACRIS_DENO names no file; a Deno mpv did not start with, ``started``,
     when names_runtime allows it for ``copy``, the page's yt-dlp; ``found``: the Deno the attempt found),
-    ``--cookies-from-browser <browser>`` when ``browser`` (cookie_source's), then ``extra`` [(option, value)]
-    (check_extra's), which replace an own option of the same name. Values keep their commas
+    ``--cookies-from-browser <browser>`` when ``browser`` (cookie_source's) with ``--no-cookies`` (the last word on
+    yt-dlp's command line, after the user's configuration: no cookie file of theirs beside it), then ``extra``
+    [(option, value)] (check_extra's), which replace an own option of the same name. Values keep their commas
     (mpv's %bytes% quoting)."""
     pairs = dict(BASE_OPTIONS)
     if not user_config:
         pairs.update(CLEAN_OPTIONS)
     pairs.update(runtime_options(started if names_runtime(copy, user_config, extra) else None, found))
     if browser:
-        pairs['cookies-from-browser'] = browser
+        pairs.update({'no-cookies': '', 'cookies-from-browser': browser})
     for name, value in extra:
         pairs[name] = value or ''
     return ','.join(f'{name}={_quote(value)}' for name, value in pairs.items())
@@ -783,6 +784,8 @@ def site_of(url, sites):
 # (kind, what yt-dlp or mpv says, lower case), in the order they are tried: the first that matches
 # names the reason. Only mpv's own lines count, never the player's ("Player: ...").
 FAILURES = (
+    # an entry of a page's playlist its player gave no options (mpv_scripts/ytdlp_addresses.lua says it)
+    ('unanswered', ('gave this playlist entry no options',)),
     ('missing', ('youtube-dl failed: not found or not enough permissions',)),
     ('old', ('no such option', 'unsupported option', 'is no longer supported; please update',
              'yt-dlp is out of date', 'nsig extraction failed', 'signature extraction failed')),
@@ -814,6 +817,8 @@ JS_RUNTIME = ('no supported javascript runtime', 'supported javascript runtime')
 JS_RUNTIME_ERRORS = ('requested format is not available', 'only images are available',
                   'no video formats found', 'n challenge', 'challenge solving failed')
 PLACE = 'Video ▸ Addresses'
+# Where Browser sign-in's page is, which its failures name: the local player's, and the YouTube player's own window's.
+SIGNIN_PLACE, WINDOW_SIGNIN_PLACE = f'{PLACE} ▸ Browser sign-in', 'Video ▸ Browser sign-in'
 REASONS = {
     'missing': "yt-dlp is not installed{why}, so pages cannot open. Download it or choose another copy: "
                f"{PLACE} ▸ yt-dlp.",
@@ -825,17 +830,18 @@ REASONS = {
                         'uses it from its next start.'),
     'runtime_override': 'yt-dlp needs a JavaScript runtime for this page, and none is used: {why}',
     'override': '{why}',
+    'unanswered': 'The player did not give this entry its options in time: try it again.',
     'drm': 'The video is protected by DRM and cannot play here.',
     'cookies': "Browser sign-in could not read {browser}'s cookies: close the browser and try again, "
-               f"or choose another one ({PLACE} ▸ Browser sign-in).",
+               'or choose another one ({place}).',
     'container': ('Browser sign-in did not find the chosen Firefox container (removed or renamed): choose another '
-                  f'container ({PLACE} ▸ Browser sign-in).'),
-    'profile': f"Browser sign-in found no cookies for {{browser}} on this PC (removed, or never opened): choose "
-               f'another profile ({PLACE} ▸ Browser sign-in).',
+                  'container ({place}).'),
+    'profile': "Browser sign-in found no cookies for {browser} on this PC (removed, or never opened): choose "
+               'another profile ({place}).',
     'private': 'The video is private.',
     'geo': 'The video is not available in your country.',
     'signin': 'The site wants you to sign in. Browser sign-in can use your browser\'s sign-in for the '
-              f'sites you list ({PLACE} ▸ Browser sign-in).',
+              'sites you list ({place}).',
     'signin_used': "The site wants you to sign in, and {browser}'s sign-in did not give access: sign in "
                    'there, or choose the browser or profile you are signed in with.',
     'removed': 'The video was removed or does not exist.',
@@ -849,11 +855,12 @@ _MODULE = re.compile(r'\[[\w/.-]+\] ')     # the start of an mpv module's line: 
 def _hooked(log):
     """mpv's lines of ``log`` that count for a page: once the hook ran, only what it said (its lines, and the lines
     that continue one; mpv's own first try at a page can fail in its own words: an HTTP 404 of a page that is not
-    one), and those lines of the hook."""
+    one), and those lines of the hook. The hook's lines are mpv's ytdl hook's and those of the player's script that
+    runs before it for each entry of a page's playlist (mpv_scripts/ytdlp_addresses.lua)."""
     lines = [line for line in str(log or '').splitlines() if not line.startswith('Player:')]
     hooked, inside = [], False
     for line in lines:
-        inside = line.startswith('[ytdl_hook]') or (inside and not _MODULE.match(line))
+        inside = line.startswith(('[ytdl_hook]', '[ytdlp_addresses]')) or (inside and not _MODULE.match(line))
         if inside:
             hooked.append(line)
     return hooked or lines, hooked
@@ -869,7 +876,8 @@ def said(log):
     return f'yt-dlp could not open the page: {words[:200]}'
 
 
-def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, names=False, unnamed=False):
+def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, names=False, unnamed=False,
+            place=SIGNIN_PLACE):
     """(kind, text) of a page that failed, from mpv's ``log`` of the address (the backend's
     last_log), or None when yt-dlp said nothing the player knows. ``copy``: the Copy that ran
     (one that is not there is 'missing' whatever the log says); ``browser``: Browser sign-in's,
@@ -880,7 +888,7 @@ def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, nam
     and that the next page has (named, or the one mpv started with) says try again ('runtime_later'); one
     the page's yt-dlp is not told of, mpv's next start ('runtime_restart'); the Deno the page opened with,
     named and failing, the reason for none, so neither repeats. ``unnamed``: a copy's reason without its path
-    (Copy.unnamed_reason), for words a web page shows."""
+    (Copy.unnamed_reason), for words a web page shows. ``place``: where the player's Browser sign-in page is."""
     lines, hooked = _hooked(log)
     text = '\n'.join(lines).lower()
     name = browser_label(browser)
@@ -918,4 +926,4 @@ def failure(log, copy=None, browser='', started_deno=None, opened_deno=None, nam
         why = reason
     else:
         why = f': {reason}' if kind == 'missing' and reason else ''
-    return kind, REASONS[kind].format(why=why, browser=name)
+    return kind, REASONS[kind].format(why=why, browser=name, place=place)

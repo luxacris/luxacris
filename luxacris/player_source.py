@@ -6,6 +6,7 @@ import logging
 import os
 import re
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 import threading
 import time
@@ -28,6 +29,16 @@ OPENING_MS = 300        # "Opening <name>…" only when finding the file takes l
 # their tracks (SubtitlesMixin._apply_subtitle_mode), so mpv's own pick never shows first. Its file-local options,
 # loadfile's (load_options) and those of the entries of a page's playlist (mpv_scripts/ytdlp_addresses.lua).
 SUBTITLES_START = {'sid': 'no', 'secondary-sid': 'no'}
+
+
+class OpenSignin(NamedTuple):
+    """The sign-in a web address of the YouTube window runs with, as its load decided it (SourceMixin._signin_for):
+    where the video came from (``origin``: 'own', the window's own open, or 'page', handed over by a page) and at most
+    one of the cookie file a page handed over (``file``, its path) and Browser sign-in's browser (``browser``,
+    local_ytdlp.SigninPage.cookie_source)."""
+    origin: str
+    file: object = None
+    browser: str = ''
 
 
 class YoutubeResume:
@@ -277,6 +288,9 @@ class SourceMixin:
         are removed."""
         self.signin_file = None  # opt-in YouTube sign-in cookies for yt-dlp (signin.py)
         self.signin_leftovers = []
+        # Where the video playing or opening came from: 'own' (the window's own open) or 'page' (a page handed it over).
+        # Each open sets it (open_source); its reloads and the entries of its page's playlist keep it.
+        self.opened_from = 'own'
         signin.prune()
         self.media_tracks = []
         # the browser's (browser_bridge, with each open); subtitle_menu reads it
@@ -342,6 +356,7 @@ class SourceMixin:
             return
         if not resume:
             self._withdraw_up_next()    # this open takes the window
+            self.opened_from = 'own' if viewing is None else 'page'
         bridge = getattr(self, 'browser_bridge', None)
         if not resume and viewing is None:
             self.end_caption_sequence()     # the window's own open: none of a hand-over's captions
@@ -553,7 +568,7 @@ class SourceMixin:
         if second is not None:
             self.secondary_preference = self.second_name(second)
         self.secondary_sid = 'no'
-        raw = self._ytdl_ready()
+        raw = self._ytdl_ready(self.source)
         named = self.playlist_video(self.source)
         if named is not None:
             # A YouTube address the viewer gave that names a video of a playlist: the video, then the playlist on from
@@ -570,30 +585,61 @@ class SourceMixin:
                 "ytdl-raw-options": raw, "aid": "auto", **SUBTITLES_START, "loop-file": "no",
                 "start": str(position), "pause": "yes" if paused else "no"}
 
-    def _ytdl_ready(self):
-        """Before mpv opens an address or an entry of a page's playlist: the yt-dlp both players run now (its hook's
-        path), the Deno found now, and what the script gives the page's entries (_send_entry_options). What the open
-        runs with is kept for its failure's words (MpvBackend.failure_message: the copy, the Deno, whether a Deno
-        found since mpv started is named), never read again at the failure. The open's ytdl-raw-options."""
-        from .ytdlp import chosen, deno, names_runtime
-        copy, found = chosen(), deno()
-        self._send_ytdlp_path(copy)
-        backend = self.backend
-        backend.opened_copy, backend.opened_deno, backend.runtime_names = copy, found.path, names_runtime(copy)
-        raw = ytdl_raw_options(self.signin_file, getattr(backend, "deno_path", None), copy, found)
-        self._send_entry_options(raw)
+    def _ytdl_ready(self, address):
+        """Before mpv opens ``address``, a video the window opens or opens again: its yt-dlp options as decided now
+        (_yt_dlp_for), yt-dlp's path to mpv's hook, and what it runs with kept at once (_ran_with)."""
+        raw, record = self._yt_dlp_for(address)
+        self._send_ytdlp_path(record[0])
+        self._ran_with(record)
         return raw
 
-    def _send_entry_options(self, raw):
-        """What mpv_scripts/ytdlp_addresses.lua gives each entry of a page's playlist as its own options (mpv opens
-        the entries itself: loadfile's options never reach them), sent before each open: a new video's (Quality's
-        choice, YouTube's default audio track) and ``raw``, the yt-dlp options of the open (the sign-in among them).
-        Only entries (``entries``): an address the window opens has its own loadfile options."""
+    def _yt_dlp_for(self, address):
+        """(ytdl-raw-options, record) of ``address``, decided now: the yt-dlp both players run, the Deno found, Use my
+        yt-dlp config and plugins and the sign-in (_signin_for). The record (the Copy, the Deno found, whether a Deno
+        found since mpv started is named, the sign-in), once kept (_ran_with), is what its failure's words read
+        (MpvBackend.failure_message) and a page's sign-in that ends (set_signin), never the choices of then."""
+        from .local_ytdlp import config_chosen
+        from .ytdlp import chosen, deno, names_runtime
+        copy, found = chosen(), deno()
+        user_config, used = config_chosen(self.settings), self._signin_for(address)
+        raw = ytdl_raw_options(used, getattr(self.backend, "deno_path", None), copy, found, user_config)
+        return raw, (copy, found.path, names_runtime(copy, user_config), used)
+
+    def _ran_with(self, record):
+        backend = self.backend
+        backend.opened_copy, backend.opened_deno, backend.runtime_names, backend.opened_signin = record
+
+    def _signin_for(self, address):
+        """The sign-in a web ``address`` opened here runs with (OpenSignin; None for a file: yt-dlp does not run),
+        decided as it loads, from where the video came from (opened_from) and the choices of now. A page's video runs
+        with the sign-in that page handed over, if the player holds it. The window's own open runs with Browser
+        sign-in where it is on and lists the address's site, else with an ordinary window's handed-over sign-in, if
+        held (a private window's ended as the open began: BrowserBridge.window_opens). Never both: yt-dlp would write
+        the browser's cookies, every site's, into the handed-over file."""
+        if not address.startswith(("https://", "http://")):
+            return None
+        from .local_ytdlp import signin_of
+        signin = signin_of(self)
+        browser = signin.browser_for(address) if self.opened_from == 'own' and signin is not None else ''
+        return OpenSignin(self.opened_from, None if browser else self.signin_file, browser)
+
+    def entry_options(self, address):
+        """The options of ``address``, an entry of the page's playlist of the load in force, as mpv starts it
+        (page_playlist.PagePlaylistFeature: loadfile's options never reach it): decided now as an open's
+        (_yt_dlp_for), with a new video's format (Quality's choice, YouTube's default audio track) and no subtitles
+        until the window starts them, and yt-dlp's path for mpv's hook; with the record entry_applied keeps."""
         from .youtube_audio import selector
-        self.backend.set('user-data/luxacris/ytdlp', {'format': format_selector(self.quality_preference, None,
-                                                                                selector(None)),
-                                                      'raw': raw, 'signed': '', 'sites': [], 'aid': 'auto',
-                                                      'subtitles': SUBTITLES_START, 'entries': True})
+        raw, record = self._yt_dlp_for(address)
+        options = {'ytdl-format': format_selector(self.quality_preference, None, selector(None)),
+                   'ytdl-raw-options': raw, 'aid': 'auto', **SUBTITLES_START}
+        managed = getattr(self.backend, 'ytdl_path', None) is not None
+        return {'options': options, 'path': record[0].hook_path if managed else None}, record
+
+    def entry_applied(self, address, record):
+        """mpv took the options entry_options gave ``address``: what it runs with is kept, its path mpv's hook's."""
+        if getattr(self.backend, 'ytdl_path', None) is not None:
+            self.backend.ytdl_path = record[0].hook_path
+        self._ran_with(record)
 
     def _send_ytdlp_path(self, copy):
         """``copy``, the yt-dlp the next video runs (the one both players run), to mpv's hook when it changed since
@@ -617,7 +663,7 @@ class SourceMixin:
         """Use (or stop using) the browser's YouTube sign-in. `reload` reopens the
         current video so its quality list reflects the account. Return the write failure, if any."""
         reason = None
-        had_file = self.signin_file is not None
+        had_file = self.signin_file
         if had_file:
             # Removed now and kept listed: a yt-dlp run still going writes its file back when it ends
             # (removed again once the next video has loaded, and when the player closes).
@@ -631,10 +677,12 @@ class SourceMixin:
                 reason = ("Your sign-in is not used: its file could not be written "
                           f"({error.strerror or 'an unexpected error'})")
                 self.message_banner.show_message(reason)
-        # (a parked video, the browser's again, stays as it is)
+        # (a parked video, the browser's again, stays as it is; a sign-in that ends reloads only what ran with it)
+        used = getattr(self.backend, 'opened_signin', None)
         if (reload and (self.loaded or self.loading) and not self._parked
                 and self.source.startswith(("https://", "http://"))
-                and (self.signin_file or (had_file and (self.loading or self.backend.ytdl_extracted is not False)))):
+                and (self.signin_file or (had_file and used is not None and used.file == had_file
+                                          and (self.loading or self.backend.ytdl_extracted is not False)))):
             self.url.setText(self.source)
             self.open_source(resume=True, status="Reloading with your sign-in…" if self.signin_file
                              else "Reloading without your sign-in…")

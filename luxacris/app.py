@@ -572,11 +572,14 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
     def _build_extra(self, controls):
         """The YouTube window's features: the refresh controls, the Windows HDR switch (local_hdr), Maximum volume
         (local_volume), the other sound choices (youtube_audio.SoundFeature), and Picture size and Screenshots
-        (local_view.WindowViewFeature). The local window builds its feature list here."""
+        (local_view.WindowViewFeature) and Browser sign-in (local_ytdlp.WindowSigninFeature). The local window builds
+        its feature list here."""
+        from .local_ytdlp import WindowSigninFeature
         self.browser_refresh = local_refresh.BrowserRefreshRate(self)
         self.sound = youtube_audio.SoundFeature(self)
         self.features = (self.browser_refresh, local_hdr.HdrSwitchFeature(self), PagePlaylistFeature(self),
-                         local_volume.VolumeFeature(self), self.sound, local_view.WindowViewFeature(self))
+                         local_volume.VolumeFeature(self), self.sound, local_view.WindowViewFeature(self),
+                         WindowSigninFeature(self))
         for feature in self.features:
             feature.restore(self.settings)
         QApplication.instance().aboutToQuit.connect(self._close_browser_features)

@@ -115,6 +115,7 @@ def make_window(tmp_path, monkeypatch, settings=None, library=None, connect=True
     library = library or Library(tmp_path / 'library.json')
     window = LocalPlayerWindow(settings=values, library=library)
     monkeypatch.setattr(window.backend, 'command', fake.command)
+    monkeypatch.setattr(window.backend, 'command_now', fake.command)
     monkeypatch.setattr(local_app.LocalPlayerWindow, '_bring_to_front', lambda self: None)
     if connect:
         monkeypatch.setattr(MpvBackend, 'connected', property(lambda self: True))
@@ -1217,6 +1218,7 @@ def test_display_output_arguments_runtime_changes_and_pages(tmp_path, monkeypatc
     window = LocalPlayerWindow(settings=settings, library=Library(tmp_path / 'lib.json'))
     fake = Fake()
     monkeypatch.setattr(window.backend, 'command', fake.command)
+    monkeypatch.setattr(window.backend, 'command_now', fake.command)
     try:
         window._start_backend()
         args = started[-1]['extra']

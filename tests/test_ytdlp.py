@@ -7,6 +7,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -533,6 +534,16 @@ def test_once_the_hook_ran_only_what_it_said_counts():
     assert failure('[ffmpeg] http: HTTP error 404 Not Found', Copy('b', 'x'))[0] == 'removed'
 
 
+def test_an_entry_its_player_gave_no_options_says_so():
+    """An entry of a page's playlist its player did not answer in time: mpv_scripts/ytdlp_addresses.lua releases it,
+    saying so in mpv's log, and that is its reason, beside what mpv's ytdl hook says of it (its lines count for a
+    page as the hook's) and mpv's own failure to open it (mpv's log of such an entry)."""
+    log = ('[ytdlp_addresses] The player gave this playlist entry no options, so it did not open.\n'
+           '[ytdl_hook] playlist hook\n'
+           '[stream] No protocol handler found to open URL luxacris-unanswered://')
+    assert failure(log) == ('unanswered', 'The player did not give this entry its options in time: try it again.')
+
+
 def test_unknown_failures_quote_yt_dlp_without_addresses_and_nothing_known_is_none():
     kind, text = failure('[ytdl_hook] ERROR: [Site] 5: Something odd at https://site.example/v?token=1', Copy('b', 'x'))
     assert kind == 'other' and text == 'yt-dlp could not open the page: [Site] 5: Something odd at <address>'
@@ -779,7 +790,7 @@ def test_a_deno_switch_that_names_no_file_has_yt_dlp_use_no_runtime_and_says_so(
     from luxacris.config import YTDL_RAW_OPTIONS, ytdl_raw_options
     monkeypatch.delenv('LUXACRIS_DENO', raising=False)
     assert ytdlp.deno().origin == 'path' and 'no-js-runtimes' not in raw_options()
-    assert ytdl_raw_options() == YTDL_RAW_OPTIONS
+    assert ytdl_raw_options() == YTDL_RAW_OPTIONS + WINDOW_CLEAN
     gone = tmp_path / 'gone' / 'deno.exe'
     monkeypatch.setenv('LUXACRIS_DENO', str(gone))
     reason = (f'LUXACRIS_DENO names {gone}, which is not a file. Correct LUXACRIS_DENO or unset it; '
@@ -791,8 +802,9 @@ def test_a_deno_switch_that_names_no_file_has_yt_dlp_use_no_runtime_and_says_so(
     assert ytdlp.deno_folder() is None
     assert options_of(raw_options())['no-js-runtimes'] == ''
     assert options_of(raw_options(user_config=True))['no-js-runtimes'] == ''
-    assert ytdl_raw_options() == YTDL_RAW_OPTIONS + ',no-js-runtimes='
-    assert ytdl_raw_options('C:/c.txt').startswith(YTDL_RAW_OPTIONS + ',no-js-runtimes=,cookies=')
+    assert ytdl_raw_options() == YTDL_RAW_OPTIONS + WINDOW_CLEAN + ',no-js-runtimes='
+    assert ytdl_raw_options(HANDED_OVER).startswith(YTDL_RAW_OPTIONS + WINDOW_CLEAN + ',no-js-runtimes=,'
+                                                    'no-cookies-from-browser=,cookies=')
     copy = Copy('auto', 'C:/yt-dlp.exe', 'path', '2026.08.19')
     text = f'yt-dlp needs a JavaScript runtime for this page, and none is used: {reason}'
     assert failure(RUNTIME_LOG, copy, started_deno='') == ('runtime_override', text)
@@ -809,6 +821,10 @@ def test_a_deno_switch_that_names_no_file_has_yt_dlp_use_no_runtime_and_says_so(
 
 
 DOWNLOADED_YTDLP = Copy('auto', r'C:\u\Updates\2026.10.26\yt-dlp.exe', 'downloaded', '2026.10.26')
+# The YouTube window's runs read no yt-dlp configuration or plugins (Use my yt-dlp config and plugins off).
+WINDOW_CLEAN = ',ignore-config=,no-plugin-dirs=,no-update='
+# A page's video with its handed-over sign-in (player_source.OpenSignin's fields).
+HANDED_OVER = SimpleNamespace(origin='page', file='C:/c.txt', browser='')
 
 
 def test_a_deno_mpv_did_not_start_with_is_named_to_yt_dlp_for_the_next_page(monkeypatch):
@@ -829,9 +845,10 @@ def test_a_deno_mpv_did_not_start_with_is_named_to_yt_dlp_for_the_next_page(monk
     assert 'js-runtimes' not in options_of(raw_options(started=path, copy=dl))
     named = f"js-runtimes=%{len(value.encode('utf-8'))}%{value}"
     assert len(value.encode('utf-8')) == len(value) + 1                                 # ö: two bytes
-    assert ytdl_raw_options(started=path, copy=dl) == ytdl_raw_options() == YTDL_RAW_OPTIONS
-    assert ytdl_raw_options(started='', copy=dl) == f'{YTDL_RAW_OPTIONS},{named}'
-    assert ytdl_raw_options('C:/c.txt', started='', copy=dl) == f'{YTDL_RAW_OPTIONS},{named},cookies=%8%C:/c.txt'
+    assert ytdl_raw_options(started=path, copy=dl) == ytdl_raw_options() == YTDL_RAW_OPTIONS + WINDOW_CLEAN
+    assert ytdl_raw_options(started='', copy=dl) == f'{YTDL_RAW_OPTIONS}{WINDOW_CLEAN},{named}'
+    assert ytdl_raw_options(HANDED_OVER, started='', copy=dl) == (
+        f'{YTDL_RAW_OPTIONS}{WINDOW_CLEAN},{named},no-cookies-from-browser=,cookies=%8%C:/c.txt')
     for origin in ('beside', 'override'):
         found['now'] = Copy('deno', r'C:\x\deno.exe', origin)
         assert ytdlp.runtime_options('') == {'js-runtimes': r'deno:C:\x\deno.exe'}
@@ -856,8 +873,9 @@ def test_a_deno_is_named_only_to_the_downloaded_yt_dlp_without_the_users_own_run
                  Copy('auto', reason=ytdlp.NOT_FOUND), None):
         assert not ytdlp.names_runtime(copy)
         assert 'js-runtimes' not in options_of(raw_options(started='', copy=copy))
-        assert ytdl_raw_options(started='', copy=copy) == YTDL_RAW_OPTIONS
+        assert ytdl_raw_options(started='', copy=copy) == YTDL_RAW_OPTIONS + WINDOW_CLEAN
     assert not ytdlp.names_runtime(dl, user_config=True)
+    assert ytdl_raw_options(started='', copy=dl, user_config=True) == YTDL_RAW_OPTIONS + ',no-update='   # window's
     assert 'js-runtimes' not in options_of(raw_options(user_config=True, started='', copy=dl))
     extra = check_extra('--no-js-runtimes')
     assert not ytdlp.names_runtime(dl, extra=extra)

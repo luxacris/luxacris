@@ -18,6 +18,9 @@ contact GitHub when pressed, nothing else here does.
 
 The yt-dlp page is one definition for both players (YtdlpPage): this player's, and Browser setup's yt-dlp card
 (luxacris.extension_setup), which draws the same rows; the copy chosen on either is the one both players run.
+Browser sign-in is one definition for both players too (SigninPage): this player's, and Video ▸ Browser sign-in in
+the YouTube player's own window (WindowSigninFeature), one setting for both (settings_check.YTDLP_KEYS), as Use
+my yt-dlp config and plugins is (config_chosen).
 """
 from datetime import datetime
 from pathlib import Path
@@ -40,14 +43,15 @@ DENO_FOUND_NONE = 'needs a JavaScript runtime for some sites, and none was found
 # Gives each address mpv opens (a page's playlist entries too) the player's options as its own.
 SCRIPT = Path(__file__).resolve().parent / 'mpv_scripts' / 'ytdlp_addresses.lua'
 CONFIG_TITLE = 'Use my yt-dlp config and plugins'
-SIGNIN_TITLE = 'Browser sign-in'
+SIGNIN_TITLE, SIGNIN_PAGE = 'Browser sign-in', 'ytdlp_signin'
 RECENT_PROFILE = 'Most recently used'
 ALL_CONTAINERS, NO_CONTAINER = 'All containers', 'No container'
 FIREFOX_OWN = "Firefox's own"          # beside a built-in container named as one of the user's
 CONFIG_NOTE = ("Off: yt-dlp runs with --ignore-config and --no-plugin-dirs, so only the player's options "
                'apply. On: your yt-dlp configuration files and yt-dlp plugins also run for every page; they '
-               'can change what plays, or make a page fail. A yt-dlp too old to know --no-plugin-dirs fails '
-               'pages while this is off, and says so.')
+               "can change what plays, or make a page fail, but not the player's sign-in: a cookie option of "
+               'yours applies only where the player uses none, and yt-dlp never updates itself. A yt-dlp too old '
+               'to know --no-plugin-dirs fails pages while this is off, and says so.')
 EXTRA_NOTE = ('Given to yt-dlp for every page, as on its command line: --option value. Options that run '
               'programs, write or read files, turn off verified connections, change what yt-dlp tells the '
               'player, hold a password or a cookie, or that this page sets are refused, with the reason.')
@@ -96,6 +100,19 @@ USE_UPDATES_NOTE = ('For the yt-dlp and Deno the player downloaded, one setting 
 
 def feature_of(window):
     return next((f for f in getattr(window, 'features', ()) if isinstance(f, AddressesFeature)), None)
+
+
+def config_chosen(settings):
+    """Use my yt-dlp config and plugins, one setting for both players (settings_check.YTDLP_KEYS), read where used."""
+    return settings.value('ytdlp/user_config', False, type=bool)
+
+
+def fill_config(menu, page, on, change, shared):
+    """Use my yt-dlp config and plugins on ``page``, one definition for both players' pages: the switch, ``on`` as
+    drawn (a click saves the state opposite to it: the other player may have changed it since) and ``change`` saving
+    one, and its note, after the other player's place (``shared``)."""
+    menu.toggle_row(CONFIG_TITLE, '', on, menu._stay(page, lambda: change(not on), CONFIG_TITLE))
+    menu.note(f'{shared} {CONFIG_NOTE}', 'muted')
 
 
 def hook_path():
@@ -676,20 +693,229 @@ class YtdlpPage:
         self._refresh()
 
 
-class AddressesFeature(Feature, YtdlpPage):
-    PAGES = {'addresses': TITLE, 'address_quality': 'Quality', 'ytdlp': 'yt-dlp', 'ytdlp_signin': SIGNIN_TITLE}
+class SigninPage:
+    """Browser sign-in, one definition for both players: the local player's Video ▸ Addresses ▸ Browser sign-in
+    (AddressesFeature) and Video ▸ Browser sign-in in the YouTube player's own window (WindowSigninFeature), with the
+    same rows, notes, values and rules. Its choices are one setting for both players (settings_check.YTDLP_KEYS,
+    the store both share), which owns them: each is read where used, as restore read it once (a value this version
+    cannot use reads as unset), so a change made in either player is the other's from its next open and its page, and
+    Off in one is Off in both. What its host provides: ``window`` (the dialog's parent, where a refusal is said),
+    ``settings``, ``refused`` (the last list typed and refused, which the page says), the note naming the other player
+    (SIGNIN_SHARED_NOTE) and what a change does in its player (``_prepare``)."""
+    SIGNIN_SHARED_NOTE = ''
+
+    # -- the choice (the store's)
+    @property
+    def signin(self):
+        return self.settings.value('ytdlp/signin', False, type=bool)
+
+    @property
+    def browser(self):
+        browser = str(self.settings.value('ytdlp/browser', '') or '')
+        return browser if browser in BROWSERS else ''
+
+    @property
+    def profile(self):
+        """The profile folder ('': the one yt-dlp finds used last)."""
+        profile = str(self.settings.value('ytdlp/profile', '') or '')
+        return profile if ytdlp.has_profiles(self.browser) and ytdlp.plain_profile(profile) else ''
+
+    @property
+    def container(self):
+        """Firefox's container ('': all; 'none': the cookies outside every one). A container is its profile's: one
+        saved with a profile no longer taken is not used with another."""
+        container = str(self.settings.value('ytdlp/container', '') or '')
+        saved = str(self.settings.value('ytdlp/profile', '') or '')
+        return container if self.browser == 'firefox' and self.profile == saved and (
+            container == 'none' or ytdlp.plain_container(container)) else ''
+
+    @property
+    def sites(self):
+        try:
+            return check_sites(self.settings.value('ytdlp/sites', '') or '')
+        except ExtraError:
+            return []
+
+    def _save(self, key, value):
+        self.settings.setValue(f'ytdlp/{key}', value)
+
+    def cookie_source(self):
+        """Browser sign-in's browser, with its chosen profile and Firefox's container (ytdlp.cookie_source). A
+        Firefox profile's folder holds the profile's name (`<salt>.<name>`): what the Playback log copies, saves and
+        keeps, and diagnostics, hide it where yt-dlp's lines name it (the window shows the lines as they come, as it
+        shows the files' folders). A short folder made by hand (Firefox's own have 8 characters before the dot) may
+        hide that word elsewhere in those lines too, which only hides more. A container's name can be the user's
+        own words, of any length: hidden in the two forms the lines name it in, each longer than the shortest value
+        player_log.hide keeps (4 characters): the whole value (`firefox::<name>`, in mpv's and yt-dlp's lines) and
+        yt-dlp's `container "<name>"`, so a name of one character is hidden too and one that is a word of an
+        address (`youtube`) leaves the address to be scrubbed whole. yt-dlp's `--verbose` (an Extra argument) lists
+        its arguments as Python quotes them, which escapes a backslash, or a quote when the name holds both: those
+        forms are hidden too. mpv's option echo keeps its length prefix (`%14%<hidden>`): a length, not a word."""
+        browser, profile = self.browser, self.profile
+        container = self.container if browser == 'firefox' else ''
+        source = ytdlp.cookie_source(browser, profile, container)
+        if browser == 'firefox':
+            named = [source, f'container "{container}"'] if container and container != 'none' else []
+            values = [profile, *named]
+            player_log.hide([*values, *(repr(value)[1:-1] for value in values if value)])
+        return source
+
+    def browser_for(self, url):
+        """Browser sign-in's browser (and profile) for ``url`` (its own host listed), else ''."""
+        return self.cookie_source() if (self.signin and self.browser and ytdlp.site_of(url, self.sites)) else ''
+
+    # -- rows
+    def signin_value(self):
+        if not self.signin:
+            return 'Off'
+        browser, sites = self.browser, self.sites
+        if not browser:
+            return 'On · choose a browser'
+        if not sites:
+            return 'On · no sites listed'
+        count = len(sites)
+        profile = f' · {self.profile_name()}' if self.profile else ''
+        container = f' · {self.container_name()}' if browser == 'firefox' and self.container else ''
+        return f"On · {BROWSERS[browser]}{profile}{container} · {count} site{'s' if count != 1 else ''}"
+
+    def profile_name(self):
+        """The chosen profile as its browser names it (its folder when it is not on this PC)."""
+        return dict(ytdlp.browser_profiles(self.browser)).get(self.profile, self.profile)
+
+    def container_name(self):
+        """The chosen container as Firefox names it (No container for 'none')."""
+        container = self.container
+        if container == 'none':
+            return NO_CONTAINER
+        found = dict(ytdlp.firefox_containers(self.profile))
+        return found.get(container, ytdlp.container_name(container))
+
+    def _fill_signin(self, menu):
+        """The page. A click on the switch saves the state asked, the one opposite to the switch as drawn (the other
+        player may have changed it since)."""
+        menu.note(SIGNIN_NOTE, 'warning')
+        on, browser = self.signin, self.browser
+        menu.toggle_row(SIGNIN_TITLE, self.signin_value() if on else '', on,
+                        menu._stay(SIGNIN_PAGE, lambda: self.set_signin(not on), SIGNIN_TITLE))
+        menu.note(self.SIGNIN_SHARED_NOTE, 'muted')
+        menu.section('Browser')
+        for name, label in BROWSERS.items():
+            menu.row(label, checked=browser == name,
+                     callback=lambda _=False, name=name, label=label: (self.set_browser(name),
+                                                                        menu.options(SIGNIN_PAGE, label)))
+        menu.row('Sites…', ', '.join(self.sites) or 'None listed',
+                 callback=lambda: (self.edit_sites(), menu.options(SIGNIN_PAGE, 'Sites')), opens='dialog')
+        if self.refused:
+            menu.note(f'Not saved: {self.refused}.', 'warning')
+        if browser and ytdlp.has_profiles(browser):
+            self._fill_profiles(menu)
+        if browser == 'firefox':
+            self._fill_containers(menu)
+
+    def _fill_profiles(self, menu):
+        """The browser's profiles on this PC (ytdlp.browser_profiles), by the names it shows: Most recently used
+        (yt-dlp's choice when none is named) or one of them. A chosen one no longer there stays chosen and says
+        so: sign-in fails for it, and no other profile is used in its place. Two rows of one name (two profiles
+        named alike, a profile named as a browser) are told apart by the folder beside them; after a choice the
+        focus goes to the first of that name, and the check mark to the chosen one."""
+        browser, profile = self.browser, self.profile
+        found = ytdlp.browser_profiles(browser)
+        menu.section('Profile')
+        menu.row(RECENT_PROFILE, checked=not profile,
+                 callback=lambda _=False: (self.set_profile(''), menu.options(SIGNIN_PAGE, RECENT_PROFILE)))
+        for folder, name in found:
+            menu.row(name, folder if name != folder else '', checked=profile == folder,
+                     callback=lambda _=False, folder=folder, name=name: (self.set_profile(folder),
+                                                                         menu.options(SIGNIN_PAGE, name)))
+        if profile and profile not in dict(found):
+            menu.row(profile, 'Not there', checked=True)
+        if not found:
+            menu.note(f'No {BROWSERS[browser]} profile found on this PC.', 'muted')
+
+    def _fill_containers(self, menu):
+        """Firefox's containers in the chosen profile, or the one used last (ytdlp.firefox_containers), by the
+        names Firefox shows: All containers (yt-dlp's own: every cookie of the profile), No container (the
+        cookies outside every container) or one of them. A chosen one no longer there stays chosen and says so:
+        sign-in fails for it, and no other is used in its place. A built-in container named as one of the user's
+        (Firefox's Work and a Work of one's own) says "Firefox's own" beside it. A container named as a row above
+        it gets the check mark, and the focus after a choice goes to the first row of that name."""
+        chosen = self.container
+        found = ytdlp.firefox_containers(self.profile)
+        names = [label for _, label in found]
+        menu.section('Container')
+        for value, label in (('', ALL_CONTAINERS), ('none', NO_CONTAINER), *found):
+            own = value not in ('', 'none') and value != label and names.count(label) > 1
+            menu.row(label, FIREFOX_OWN if own else '', checked=chosen == value,
+                     callback=lambda _=False, value=value, label=label: (self.set_container(value),
+                                                                         menu.options(SIGNIN_PAGE, label)))
+        if chosen not in ('', 'none') and chosen not in dict(found):
+            menu.row(self.container_name(), 'Not there', checked=True)
+
+    # -- changes
+    def set_signin(self, on):
+        self._save('signin', bool(on))
+        self._prepare()
+
+    def set_browser(self, name):
+        if name in BROWSERS:
+            if name != self.browser:
+                self._save('profile', '')       # a profile is its browser's, a container Firefox's
+                self._save('container', '')
+            self._save('browser', name)
+            self._prepare()
+
+    def set_profile(self, folder):
+        """Browser sign-in's profile: a folder of the browser's (ytdlp.browser_profiles), or '' for the one
+        yt-dlp finds used last."""
+        if folder == '' or (ytdlp.has_profiles(self.browser) and ytdlp.plain_profile(folder)):
+            if folder != self.profile:
+                self._save('container', '')     # a container is its profile's
+            self._save('profile', folder)
+            self._prepare()
+
+    def set_container(self, value):
+        """Browser sign-in's Firefox container: '' (all), 'none' (the cookies outside every container) or a
+        value of ytdlp.firefox_containers; saved with the profile in use, whose container it is."""
+        if self.browser == 'firefox' and (value in ('', 'none') or ytdlp.plain_container(value)):
+            self._save('profile', self.profile)
+            self._save('container', value)
+            self._prepare()
+
+    def edit_sites(self):
+        text = self.ask_text(SIGNIN_TITLE, 'Sites that use your browser\'s sign-in, such as youtube.com, vimeo.com:',
+                             ', '.join(self.sites))
+        if text is None:
+            return
+        try:
+            sites = check_sites(text)
+        except ExtraError as error:
+            self.refused = str(error)
+            self.window.show_text(f'Sites not saved: {error}', 4000)
+            return
+        self.refused = ''
+        self._save('sites', ', '.join(sites))
+        self._prepare()
+
+    # -- dialogs (tests replace them)
+    def ask_text(self, title, label, text):
+        value, ok = QInputDialog.getText(self.window, title, label, QLineEdit.EchoMode.Normal, text)
+        return value if ok else None
+
+
+class AddressesFeature(Feature, YtdlpPage, SigninPage):
+    PAGES = {'addresses': TITLE, 'address_quality': 'Quality', 'ytdlp': 'yt-dlp', SIGNIN_PAGE: SIGNIN_TITLE}
     PARENTS = {'addresses': 'video', 'address_quality': 'addresses', 'ytdlp': 'addresses',
-               'ytdlp_signin': 'addresses'}
+               SIGNIN_PAGE: 'addresses'}
     SHARED_NOTE = 'One setting for both players: the browser player uses this copy too.'
+    CONFIG_SHARED_NOTE = 'One setting for both players: the browser player uses it too.'
+    SIGNIN_SHARED_NOTE = ('One setting for both players: the browser player uses it too, for the addresses you open '
+                          f'in its own window ({ytdlp.WINDOW_SIGNIN_PLACE}).')
 
     def __init__(self, window):
         super().__init__(window)
         YtdlpPage.__init__(self)
-        self.user_config, self.quality = False, 'best'
+        self.quality = 'best'
         self.extra_text, self.extra, self.extra_error = '', [], ''
-        self.signin, self.browser, self.sites = False, '', []
-        self.profile = ''           # Browser sign-in's profile folder ('': the one yt-dlp finds used last)
-        self.container = ''         # Firefox's container ('': all; 'none': the cookies outside every one)
         self.refused = ''           # the last Extra arguments or Sites typed and refused (the page says why)
         self.sent_path = None       # the path mpv's hook was last given
         self.prepared = None        # (Copy, the Deno found) the next open runs with (_prepare)
@@ -713,27 +939,14 @@ class AddressesFeature(Feature, YtdlpPage):
         self._send_options()
 
     # -- settings
+    @property
+    def user_config(self):
+        return config_chosen(self.settings)
+
     def restore(self, settings):
-        self.user_config = settings.value('ytdlp/user_config', False, type=bool)
         quality = str(settings.value('ytdlp/quality', 'best'))
         self.quality = quality if quality in QUALITIES else 'best'
-        self.signin = settings.value('ytdlp/signin', False, type=bool)
-        browser = str(settings.value('ytdlp/browser', '') or '')
-        self.browser = browser if browser in BROWSERS else ''
-        profile = str(settings.value('ytdlp/profile', '') or '')
-        self.profile = profile if ytdlp.has_profiles(self.browser) and ytdlp.plain_profile(profile) else ''
-        container = str(settings.value('ytdlp/container', '') or '')
-        # a container is its profile's: one saved with a profile no longer taken is not used with another
-        self.container = container if self.browser == 'firefox' and self.profile == profile and (
-            container == 'none' or ytdlp.plain_container(container)) else ''
-        try:
-            self.sites = check_sites(settings.value('ytdlp/sites', '') or '')
-        except ExtraError:
-            self.sites = []
         self._set_extra(str(settings.value('ytdlp/extra', '') or ''), save=False)
-
-    def _save(self, key, value):
-        self.settings.setValue(f'ytdlp/{key}', value)
 
     def _set_extra(self, text, save=True):
         """Store Extra arguments ``text`` (check_extra must accept it); a stored text the current
@@ -767,30 +980,6 @@ class AddressesFeature(Feature, YtdlpPage):
         (ytdlp.names_runtime)."""
         return ytdlp.names_runtime(self.copy() if copy is None else copy, self.user_config, self.extra)
 
-    def cookie_source(self):
-        """Browser sign-in's browser, with its chosen profile and Firefox's container (ytdlp.cookie_source). A
-        Firefox profile's folder holds the profile's name (`<salt>.<name>`): what the Playback log copies, saves and
-        keeps, and diagnostics, hide it where yt-dlp's lines name it (the window shows the lines as they come, as it
-        shows the files' folders). A short folder made by hand (Firefox's own have 8 characters before the dot) may
-        hide that word elsewhere in those lines too, which only hides more. A container's name can be the user's
-        own words, of any length: hidden in the two forms the lines name it in, each longer than the shortest value
-        player_log.hide keeps (4 characters): the whole value (`firefox::<name>`, in mpv's and yt-dlp's lines) and
-        yt-dlp's `container "<name>"`, so a name of one character is hidden too and one that is a word of an
-        address (`youtube`) leaves the address to be scrubbed whole. yt-dlp's `--verbose` (an Extra argument) lists
-        its arguments as Python quotes them, which escapes a backslash, or a quote when the name holds both: those
-        forms are hidden too. mpv's option echo keeps its length prefix (`%14%<hidden>`): a length, not a word."""
-        container = self.container if self.browser == 'firefox' else ''
-        source = ytdlp.cookie_source(self.browser, self.profile, container)
-        if self.browser == 'firefox':
-            named = [source, f'container "{container}"'] if container and container != 'none' else []
-            values = [self.profile, *named]
-            player_log.hide([*values, *(repr(value)[1:-1] for value in values if value)])
-        return source
-
-    def browser_for(self, url):
-        """Browser sign-in's browser (and profile) for ``url`` (its own host listed), else ''."""
-        return self.cookie_source() if (self.signin and self.browser and ytdlp.site_of(url, self.sites)) else ''
-
     def _send_options(self):
         """After a change (a choice of these pages, the copy, Deno): what every page, and every entry mpv opens from
         a playlist, runs with (_prepare), and DASH's height (stream_quality.lua)."""
@@ -801,27 +990,21 @@ class AddressesFeature(Feature, YtdlpPage):
             streams._send_state()
 
     def _prepare(self):
-        """What the next open runs with, resolved once and given to mpv in one step before it: the copy in use (its
-        path to mpv's hook), the Deno found, mpv's own ytdl-format and ytdl-raw-options for them, and the script's
-        state, which gives each address and entry those as its own (Browser sign-in's form only for a listed site's
-        host). Never the path without the options, or the options without the path. Before each address the player
-        opens (load_options), each entry of a page's playlist it asks for (entry_opening), after a change (a Quality
+        """What the next address runs with, resolved once and given to mpv in one step before it: the copy in use (its
+        path to mpv's hook), the Deno found, and mpv's own ytdl-format and ytdl-raw-options for them (Browser sign-in,
+        for a listed site's host, is the address's own: load_options). Never the path without the options, or the
+        options without the path. Before each address the player opens (load_options), after a change (a Quality
         reopen among them: _send_options), and at each end-file and at idle while no address is open: a file (or
         playlist entry) with options of its own gets mpv's previous ones put back when it ends, which would undo a
-        change made while it played, and mpv opens the next entry of a playlist itself. The attempt's record
-        (_opening) is the same values. Returns them, (Copy, the Deno found)."""
+        change made while it played. Each entry of a page's playlist gets its own as it starts (entry_options).
+        Returns them, (Copy, the Deno found)."""
         copy, found = self.prepared = (self.copy(), ytdlp.deno())
         if self.backend.connected:
             if copy.hook_path != self.sent_path:
                 self.sent_path = copy.hook_path
                 self.backend.command('change-list', 'script-opts', 'append', f'ytdl_hook-ytdl_path={copy.hook_path}')
-            on = self.signin and self.browser and self.sites
-            raw = self.raw(copy=copy, found=found)
             self.backend.set('ytdl-format', self.format())
-            self.backend.set('ytdl-raw-options', raw)
-            self.backend.set('user-data/luxacris/ytdlp', {
-                'format': self.format(), 'raw': raw, 'signed': self.raw(self.cookie_source(), copy, found) if on else '',
-                'sites': list(self.sites) if on else []})
+            self.backend.set('ytdl-raw-options', self.raw(copy=copy, found=found))
         return self.prepared
 
     def _send_resume(self, entry, start):
@@ -848,29 +1031,6 @@ class AddressesFeature(Feature, YtdlpPage):
         if short:
             return f'yt-dlp {version}' if version else f'yt-dlp · {origin}'
         return f'{version} · {origin}' if version else origin[:1].upper() + origin[1:]
-
-    def signin_value(self):
-        if not self.signin:
-            return 'Off'
-        if not self.browser:
-            return 'On · choose a browser'
-        if not self.sites:
-            return 'On · no sites listed'
-        count = len(self.sites)
-        profile = f' · {self.profile_name()}' if self.profile else ''
-        container = f' · {self.container_name()}' if self.browser == 'firefox' and self.container else ''
-        return f"On · {BROWSERS[self.browser]}{profile}{container} · {count} site{'s' if count != 1 else ''}"
-
-    def profile_name(self):
-        """The chosen profile as its browser names it (its folder when it is not on this PC)."""
-        return dict(ytdlp.browser_profiles(self.browser)).get(self.profile, self.profile)
-
-    def container_name(self):
-        """The chosen container as Firefox names it (No container for 'none')."""
-        if self.container == 'none':
-            return NO_CONTAINER
-        found = dict(ytdlp.firefox_containers(self.profile))
-        return found.get(self.container, ytdlp.container_name(self.container))
 
     def extra_value(self):
         if self.extra_error:
@@ -901,10 +1061,8 @@ class AddressesFeature(Feature, YtdlpPage):
             if streams is not None:
                 streams.address_rows(menu)      # Request headers, Recent addresses (design 11.31)
             menu.row('yt-dlp', self.copy_value(), callback=lambda: menu.options('ytdlp'), arrow=True)
-            menu.row(SIGNIN_TITLE, self.signin_value(), callback=lambda: menu.options('ytdlp_signin'), arrow=True)
-            menu.toggle_row(CONFIG_TITLE, '', self.user_config,
-                            stay('addresses', lambda: self.set_user_config(not self.user_config), CONFIG_TITLE))
-            menu.note(CONFIG_NOTE, 'muted')
+            menu.row(SIGNIN_TITLE, self.signin_value(), callback=lambda: menu.options(SIGNIN_PAGE), arrow=True)
+            fill_config(menu, 'addresses', self.user_config, self.set_user_config, self.CONFIG_SHARED_NOTE)
             menu.row('Extra arguments', self.extra_value(), callback=lambda: self.edit_extra(menu), opens='dialog')
             if self.extra_error:
                 menu.note(f'Saved Extra arguments not used: {self.extra_error}.', 'warning')
@@ -927,61 +1085,6 @@ class AddressesFeature(Feature, YtdlpPage):
         else:
             self._fill_signin(menu)
         return True
-
-    def _fill_signin(self, menu):
-        menu.note(SIGNIN_NOTE, 'warning')
-        menu.toggle_row(SIGNIN_TITLE, self.signin_value() if self.signin else '', self.signin,
-                        menu._stay('ytdlp_signin', lambda: self.set_signin(not self.signin), SIGNIN_TITLE))
-        menu.section('Browser')
-        for name, label in BROWSERS.items():
-            menu.row(label, checked=self.browser == name,
-                     callback=lambda _=False, name=name, label=label: (self.set_browser(name),
-                                                                        menu.options('ytdlp_signin', label)))
-        menu.row('Sites…', ', '.join(self.sites) or 'None listed',
-                 callback=lambda: (self.edit_sites(), menu.options('ytdlp_signin', 'Sites')), opens='dialog')
-        if self.refused:
-            menu.note(f'Not saved: {self.refused}.', 'warning')
-        if self.browser and ytdlp.has_profiles(self.browser):
-            self._fill_profiles(menu)
-        if self.browser == 'firefox':
-            self._fill_containers(menu)
-
-    def _fill_profiles(self, menu):
-        """The browser's profiles on this PC (ytdlp.browser_profiles), by the names it shows: Most recently used
-        (yt-dlp's choice when none is named) or one of them. A chosen one no longer there stays chosen and says
-        so: sign-in fails for it, and no other profile is used in its place. Two rows of one name (two profiles
-        named alike, a profile named as a browser) are told apart by the folder beside them; after a choice the
-        focus goes to the first of that name, and the check mark to the chosen one."""
-        found = ytdlp.browser_profiles(self.browser)
-        menu.section('Profile')
-        menu.row(RECENT_PROFILE, checked=not self.profile,
-                 callback=lambda _=False: (self.set_profile(''), menu.options('ytdlp_signin', RECENT_PROFILE)))
-        for folder, name in found:
-            menu.row(name, folder if name != folder else '', checked=self.profile == folder,
-                     callback=lambda _=False, folder=folder, name=name: (self.set_profile(folder),
-                                                                         menu.options('ytdlp_signin', name)))
-        if self.profile and self.profile not in dict(found):
-            menu.row(self.profile, 'Not there', checked=True)
-        if not found:
-            menu.note(f'No {BROWSERS[self.browser]} profile found on this PC.', 'muted')
-
-    def _fill_containers(self, menu):
-        """Firefox's containers in the chosen profile, or the one used last (ytdlp.firefox_containers), by the
-        names Firefox shows: All containers (yt-dlp's own: every cookie of the profile), No container (the
-        cookies outside every container) or one of them. A chosen one no longer there stays chosen and says so:
-        sign-in fails for it, and no other is used in its place. A built-in container named as one of the user's
-        (Firefox's Work and a Work of one's own) says "Firefox's own" beside it. A container named as a row above
-        it gets the check mark, and the focus after a choice goes to the first row of that name."""
-        found = ytdlp.firefox_containers(self.profile)
-        names = [label for _, label in found]
-        menu.section('Container')
-        for value, label in (('', ALL_CONTAINERS), ('none', NO_CONTAINER), *found):
-            own = value not in ('', 'none') and value != label and names.count(label) > 1
-            menu.row(label, FIREFOX_OWN if own else '', checked=self.container == value,
-                     callback=lambda _=False, value=value, label=label: (self.set_container(value),
-                                                                         menu.options('ytdlp_signin', label)))
-        if self.container not in ('', 'none') and self.container not in dict(found):
-            menu.row(self.container_name(), 'Not there', checked=True)
 
     # -- changes
     def set_quality(self, key):
@@ -1068,58 +1171,8 @@ class AddressesFeature(Feature, YtdlpPage):
         return False
 
     def set_user_config(self, on):
-        self.user_config = bool(on)
-        self._save('user_config', self.user_config)
+        self._save('user_config', bool(on))
         self._send_options()
-
-    def set_signin(self, on):
-        self.signin = bool(on)
-        self._save('signin', self.signin)
-        self._prepare()
-
-    def set_browser(self, name):
-        if name in BROWSERS:
-            if name != self.browser:
-                self.profile = self.container = ''       # a profile is its browser's, a container Firefox's
-                self._save('profile', '')
-                self._save('container', '')
-            self.browser = name
-            self._save('browser', name)
-            self._prepare()
-
-    def set_profile(self, folder):
-        """Browser sign-in's profile: a folder of the browser's (ytdlp.browser_profiles), or '' for the one
-        yt-dlp finds used last."""
-        if folder == '' or (ytdlp.has_profiles(self.browser) and ytdlp.plain_profile(folder)):
-            if folder != self.profile:
-                self.container = ''         # a container is its profile's
-                self._save('container', '')
-            self.profile = folder
-            self._save('profile', folder)
-            self._prepare()
-
-    def set_container(self, value):
-        """Browser sign-in's Firefox container: '' (all), 'none' (the cookies outside every container) or a
-        value of ytdlp.firefox_containers."""
-        if self.browser == 'firefox' and (value in ('', 'none') or ytdlp.plain_container(value)):
-            self.container = value
-            self._save('container', value)
-            self._prepare()
-
-    def edit_sites(self):
-        text = self.ask_text(SIGNIN_TITLE, 'Sites that use your browser\'s sign-in, such as youtube.com, vimeo.com:',
-                             ', '.join(self.sites))
-        if text is None:
-            return
-        try:
-            self.sites = check_sites(text)
-        except ExtraError as error:
-            self.refused = str(error)
-            self.window.show_text(f'Sites not saved: {error}', 4000)
-            return
-        self.refused = ''
-        self._save('sites', ', '.join(self.sites))
-        self._prepare()
 
     def edit_extra(self, menu=None):
         text = self.ask_text('Extra arguments', 'yt-dlp options for every page, such as '
@@ -1135,11 +1188,6 @@ class AddressesFeature(Feature, YtdlpPage):
                 self._set_extra(text)
         if menu is not None:
             menu.options('addresses', 'Extra arguments')
-
-    # -- dialogs (tests replace them)
-    def ask_text(self, title, label, text):
-        value, ok = QInputDialog.getText(self.window, title, label, QLineEdit.EchoMode.Normal, text)
-        return value if ok else None
 
     # -- the page drawn again
     def _refresh(self):
@@ -1158,27 +1206,41 @@ class AddressesFeature(Feature, YtdlpPage):
         if not url:
             self.used = None
             return {}
-        copy, found = self._prepare()   # before the loadfile: the script reads its state at the address's on_load
+        copy, found = self._prepare()   # before the loadfile: mpv's own options, the path
         browser = self.browser_for(url)
-        self._opening(url, browser)
+        self._opening(url, browser, copy, found)
         # mpv's own options are the player's; a listed site's address adds Browser sign-in as its own.
         return {'ytdl-raw-options': self.raw(browser, copy, found)} if browser else {}
 
-    def _opening(self, url, browser):
-        """The page or entry now opening: its address and Browser sign-in, with the copy and the Deno its preparation
-        gave mpv (_prepare) and whether that Deno is named to it, kept for its failure (a failure's try again:
+    def entry_options(self, address):
+        """The options of ``address``, an entry of a page's playlist of the load in force, as mpv starts it
+        (page_playlist.PagePlaylistFeature: the player never loads it): decided now, its Browser sign-in by its own
+        host and the choice of now, the copy in use and its path for mpv's hook, the Deno found; with the record
+        entry_applied keeps."""
+        copy, found = self.copy(), ytdlp.deno()
+        browser = self.browser_for(address)
+        options = {'ytdl-format': self.format(), 'ytdl-raw-options': self.raw(browser, copy, found)}
+        return {'options': options, 'path': copy.hook_path}, (browser, copy, found)
+
+    def entry_applied(self, address, record):
+        """mpv took the options entry_options gave ``address``: its path is mpv's hook's, and an entry of the page
+        open (not of a file's list) is said in the Playback log, and its failure explained, as a page's (_opening)."""
+        browser, copy, found = record
+        self.sent_path = copy.hook_path
+        if not self.window.stream_url:
+            return
+        self._opening(address, browser, copy, found)
+        self.backend.note(self._opening_note(entry=True))
+
+    def _opening(self, url, browser, copy, found):
+        """The page or entry now opening: its address and Browser sign-in, with the copy and the Deno it was given
+        (_prepare, entry_options) and whether that Deno is named to it, kept for its failure (a failure's try again:
         ytdlp.failure). The backend's own message for its failure (the Playback log's line before this feature's)
         reads the same record (MpvBackend.failure_message)."""
-        copy, found = self.prepared or self._prepare()
         names = self.names_runtime(copy)
         self.used = (url, copy, browser, found.path, names)
         backend = self.backend
         backend.opened_copy, backend.opened_deno, backend.runtime_names = copy, found.path, names
-
-    def entry_opening(self):
-        """An entry of a page's playlist the player opens (Next, Previous, a row, Up next): it runs what is chosen
-        now (the other player may have chosen another copy since the page opened), prepared before it (_prepare)."""
-        self._prepare()
 
     def _opening_note(self, entry=False):
         url, copy, browser, _, _ = self.used
@@ -1222,13 +1284,6 @@ class AddressesFeature(Feature, YtdlpPage):
             self.reopened = None     # another entry opens, or this one failed: its place is not kept
         if event == 'start-file' and self.used is not None:
             self.backend.note(self._opening_note())
-        elif (event == 'client-message' and message.get('args', [])[:1] == ['luxacris-opening'] and self.used is None
-              and self.window.stream_url):
-            # An entry mpv opens from the page's playlist (the player loaded none since), told by the script as it
-            # opens: said, and its failure explained, as a page's; the script gave it the options by the same rule.
-            url = message['args'][1]
-            self._opening(url, self.browser_for(url))
-            self.backend.note(self._opening_note(entry=True))
         elif event == 'idle' and self.used is None:
             # Only while no address is open: an idle read after a page's loadfile (a new mpv's first, from
             # before it) would put mpv's own options over the page's file-local ones while yt-dlp is still
@@ -1249,3 +1304,41 @@ class AddressesFeature(Feature, YtdlpPage):
 
 
 FEATURES = (AddressesFeature,)
+
+
+class WindowSigninFeature(Feature, SigninPage):
+    """Video ▸ Browser sign-in in the YouTube player's own window: the local player's page and choice (SigninPage),
+    for the addresses the window opens itself and the entries of their playlists, each by its own host as there; never
+    for a video a page hands over, which runs with that page's sign-in alone (player_source.SourceMixin._signin_for,
+    which reads the choice as each video and entry loads)."""
+    PAGES = {SIGNIN_PAGE: SIGNIN_TITLE}
+    PARENTS = {SIGNIN_PAGE: 'video'}
+    SIGNIN_SHARED_NOTE = (f'One setting for both players: the local player uses it too ({ytdlp.SIGNIN_PLACE}). Here '
+                          'it is for the addresses you open in this window. A video moved here from YouTube\'s page '
+                          "uses that page's own sign-in instead (Quality ▸ Use my browser sign-in), which an address "
+                          'you open here on a site not listed uses too, while the player keeps it.')
+    CONFIG_SHARED_NOTE = f'One setting for both players: the local player uses it too ({ytdlp.PLACE}).'
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.refused = ''           # the last Sites typed and refused (the page says why)
+
+    def main_rows(self):
+        return [('video', (SIGNIN_TITLE, self.signin_value(), 'web', SIGNIN_PAGE))]
+
+    def fill(self, menu, page):
+        """Its page, Browser sign-in (the window's menu asks it for no other), and under yt-dlp the local player's Use
+        my yt-dlp config and plugins, which this player's videos follow too (fill_config)."""
+        self._fill_signin(menu)
+        menu.section('yt-dlp')
+        fill_config(menu, SIGNIN_PAGE, config_chosen(self.settings), lambda on: self._save('user_config', on),
+                    self.CONFIG_SHARED_NOTE)
+        return True
+
+    def _prepare(self):
+        """A change here: nothing to send, each video and entry reads the choice as it loads (entry_options)."""
+
+
+def signin_of(window):
+    """The YouTube window's Browser sign-in (WindowSigninFeature), or None."""
+    return next((f for f in getattr(window, 'features', ()) if isinstance(f, WindowSigninFeature)), None)

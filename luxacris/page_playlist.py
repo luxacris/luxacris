@@ -8,9 +8,15 @@ give; an entry that fails says why in the window's words while the next one play
 the end of the address. Both windows' rules for an entry (asked for, starting, failing) are this feature's; each
 window gives its words and what it forgets at a new video (PlayerWindow.entry_failure_words, entry_opens).
 
+Each entry gets its yt-dlp options as it starts, whichever player: mpv_scripts/ytdlp_addresses.lua holds its load and
+asks, this feature answers with the options its window decides then (PlayerWindow.entry_options: its sign-in by the
+choice of then, within the load the entry belongs to) and keeps what it runs with once mpv took them
+(entry_applied).
+
 The list lives in mpv's playlist and in this feature while the address is open: nothing of it is kept.
 """
 from dataclasses import dataclass
+import json
 import unicodedata
 
 from .field_check import Video, unchecked_address
@@ -105,6 +111,7 @@ class PagePlaylistFeature(Feature):
         self.page_title = ''          # the open page's title for its playlist (PAGE_TITLE), once an entry gives it
         self.failures = {}            # entry id -> why it could not open
         self.unnamed = {}             # entry id -> its Video, started before mpv gave its address (playing_video)
+        self.answered = None          # (request, entry id, address, record) of the last answer, until mpv took it
 
     def _address(self):
         """The web address the window has open (its page, while its entries play), else ''."""
@@ -342,6 +349,32 @@ class PagePlaylistFeature(Feature):
                 self._entry_starts(entry, asked is not None and asked.entry.id == entry)
         elif event == 'end-file' and message.get('reason') == 'redirect':
             self._expanded(message)
+        elif event == 'client-message':
+            args = message.get('args') or []
+            if args[:1] == ['luxacris-entry'] and len(args) == 4:
+                self._answer(*args[1:])
+            elif args[:1] == ['luxacris-entry-applied'] and len(args) == 2:
+                self._applied(args[1])
+
+    def _answer(self, request, entry, address):
+        """mpv starts ``address``, an entry of a page's playlist (mpv's ``entry``), and waits for its options (the
+        script's question ``request``). An entry of the load in force (the backend's expansion of the last address
+        mpv was told to load: each loadfile starts another) gets what its window decides for it now (entry_options);
+        one whose load another has replaced gets an empty answer, which releases it. Written at once
+        (MpvBackend.command_now): mpv waits for it."""
+        answer, self.answered = '', None
+        if entry.lstrip('-').isdigit() and int(entry) in self.backend.expanded:
+            given, record = self.window.entry_options(address)
+            answer, self.answered = json.dumps(given), (request, int(entry), address, record)
+        self.backend.command_now('script-message', 'luxacris-entry-options', request, answer)
+
+    def _applied(self, request):
+        """mpv took the answer to ``request``: what the entry runs with is its window's record (entry_applied), while
+        its load is still the one in force."""
+        if self.answered is not None and self.answered[0] == request and self.answered[1] in self.backend.expanded:
+            _, _, address, record = self.answered
+            self.answered = None
+            self.window.entry_applied(address, record)
 
     def _entry_starts(self, entry, was_asked):
         """mpv opens an entry of the page's playlist itself: the window shows it opening (mpv keeps it at its end,

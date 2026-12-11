@@ -430,10 +430,9 @@ class LocalPlayerWindow(PlayerWindow):
     def open_page_entry(self, entry):
         """An entry of the playing page's playlist (design 11.31) the viewer asks for (Next, Previous, a row of its
         list) or Up next opens: an open of its own, on its way until mpv starts it (the entry before plays until
-        then) or refuses it (PagePlaylistFeature.asked, entry_refused); it runs the yt-dlp chosen now
-        (local_ytdlp, entry_opening)."""
+        then) or refuses it (PagePlaylistFeature.asked, entry_refused); its options are decided as it starts
+        (entry_options)."""
         record = self._count_open()
-        local_ytdlp.feature_of(self).entry_opening()
         if page_playlist.page_playlist_of(self).play_entry(entry, record) is None:
             self._fail(record, '')      # mpv is away
 
@@ -445,6 +444,14 @@ class LocalPlayerWindow(PlayerWindow):
         """What an entry of a page's playlist that could not open says: yt-dlp's reason, as the local player's
         addresses say it (local_ytdlp)."""
         return local_ytdlp.feature_of(self).entry_failure_words()
+
+    def entry_options(self, address):
+        """An entry of a page's playlist starting: its options, as the Addresses pages decide them now
+        (local_ytdlp.AddressesFeature.entry_options)."""
+        return local_ytdlp.feature_of(self).entry_options(address)
+
+    def entry_applied(self, address, record):
+        local_ytdlp.feature_of(self).entry_applied(address, record)
 
     def new_video_subtitles(self):
         """A file's subtitles start from its open's record (open_path: its library entry, or the mode) and its second
