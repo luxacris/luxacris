@@ -124,10 +124,10 @@ def recording_window(tmp_path, monkeypatch, settings=None):
 
 
 # Newer default keys: the speed ([ ] Backspace), Open
-# folder (Ctrl+F), the six menus (Ctrl+1 … Ctrl+6), Always on top (Shift+T) and the window sizes
+# folder (Ctrl+F), the seven menus (Ctrl+1 … Ctrl+7), Always on top (Shift+T) and the window sizes
 # (Alt+0 / Alt+1 / Alt+2). test_window_controls.py checks them.
 NEW_KEYS = {key_id(K.Key_BracketLeft), key_id(K.Key_BracketRight), key_id(K.Key_Backspace), key_id(K.Key_F, CTRL),
-            *(key_id(K.Key_1.value + n, CTRL) for n in range(6)), key_id(K.Key_T, SHIFT),
+            *(key_id(K.Key_1.value + n, CTRL) for n in range(7)), key_id(K.Key_T, SHIFT),
             *(key_id(K.Key_0.value + n, ALT) for n in range(3)),
             key_id(K.Key_S, ALT),   # screenshots original and processed
             key_id(K.Key_F1)}       # the User guide
@@ -315,7 +315,8 @@ def test_registry_ids_labels_groups_and_fixed_keys(tmp_path, monkeypatch):
                                                      'fullscreen', 'audio_later', 'audio_earlier',
                                                      'shortcuts', 'user_guide', 'escape', 'add_to_queue', 'on_top',
                                                      *(f'menu_{page}' for page in ('audio', 'subtitles', 'queue',
-                                                                                  'video', 'display', 'post'))}
+                                                                                  'video', 'display', 'post',
+                                                                                  'copy'))}
         with pytest.raises(ValueError):
             Keymap([*window_actions(window), window_actions(window)[0]])
         with pytest.raises(ValueError):

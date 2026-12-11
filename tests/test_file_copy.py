@@ -81,6 +81,27 @@ def test_only_the_pictures_options_reach_a_file(tmp_path):
                                                        'tone-mapping-desaturate', 'tone-mapping-desaturate-exponent'))
 
 
+def test_a_subtitle_track_drawn_is_the_files_with_the_players_look_and_none_otherwise(tmp_path):
+    """No subtitles in a file's picture but the track drawn: its id, the planning player's subtitle options (the
+    viewer's look as the player sets it) but those that load or hide subtitles and its delay, and the subtitle
+    files in mpv's order, none found by mpv itself. Its delay is the one asked and the file's Motion lag, once
+    (the planning mpv's holds its own lag)."""
+    window = {**WINDOW, 'sub-scale': 1.2, 'sub-delay': 0.5, 'sub-color': '#FFFF00', 'image-subs-scale': 'spline36',
+              'sub-files': ['C:\\x.srt'], 'sub-visibility': False, 'sub-auto': 'fuzzy', 'sub-ass-shaper': 'simple'}
+    plain = plan('sdr', tmp_path, window=window).options
+    assert plain['sid'] == 'no' and not [name for name in plain if name.startswith(('sub-', 'image-subs-'))]
+    drawn = plan('sdr', tmp_path, window=window, drawn=3, subtitle_files=['C:\\a.srt', 'C:\\b.ass'],
+                 sub_delay=0.2).options
+    assert drawn['sid'] == 3 and drawn['sub-auto'] == 'no' and drawn['sub-files'] == ['C:\\a.srt', 'C:\\b.ass']
+    assert {name: drawn[name] for name in ('sub-scale', 'sub-delay', 'sub-color', 'image-subs-scale')} == {
+        'sub-scale': 1.2, 'sub-delay': 0.2, 'sub-color': '#FFFF00', 'image-subs-scale': 'spline36'}
+    moving = plan('sdr', tmp_path, window=window, level='smooth', rate=60.0, drawn=3, sub_delay=0.2)
+    assert moving.lag > 0 and moving.options['sub-delay'] == pytest.approx(0.2 + moving.lag, abs=1e-6)
+    assert 'sub-visibility' not in drawn and 'sub-ass-shaper' not in drawn       # shown; a replaced name not read
+    assert 'sub-files' not in plan('sdr', tmp_path, window=window, drawn=2).options    # a track of the video's own
+    assert '--sid=3' in F.arguments(drawn) and '--sub-files-append=C:\\b.ass' in F.arguments(drawn)
+
+
 def test_motion_at_the_videos_rate_has_no_picture_and_says_why(tmp_path):
     # the planning player's own rate for its window is not the file's: a picture a frame of the video
     assert F.RATE not in plan('sdr', tmp_path, window={**WINDOW, F.RATE: 60.0}).options

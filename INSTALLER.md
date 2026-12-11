@@ -227,7 +227,8 @@ GitLab, the file MSYS2's source package holds), and
 `collect-sources.py` downloads only what `.tools\mpv-build\sources` lacks, so a rebuild of the same sources
 needs no network), commits the patches there (mpv's, libplacebo's and FFmpeg's), builds into
 `.tools\mpv-build\prefix`, and writes `.tools\mpv-patched`: `mpv.exe`, `mpv.com`, FFmpeg's program
-`ffmpeg.exe` (the only one of FFmpeg's programs built; it runs on the build's own DLLs), the DLLs the two load
+`ffmpeg.exe` (the only one of FFmpeg's programs built; it runs on the build's own DLLs, and a processed copy
+puts its picture and tracks together with it), the DLLs the two load
 that are not Windows' own (found with `ntldd`, this build's in place of MSYS2's of the same name, as Windows
 loads the one beside `mpv.exe`, and none that nothing in the folder loads: the build drops only libdvdcss
 there and stops on any other; the Vulkan loader in

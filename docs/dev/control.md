@@ -61,7 +61,7 @@ has `ok`; a refusal has `error`, in the player's words.
 
 | `cmd` | Fields | Answer |
 |---|---|---|
-| `pages` | | `pages`: each page's `page` id, `title` and `parent`; `blocks`: the control bar's six blocks |
+| `pages` | | `pages`: each page's `page` id, `title` and `parent`; `blocks`: the control bar's seven blocks |
 | `menu` | `page` | one page: `page`, `title`, `parent`, `rows`, `status` (its status lines and notes in order), and `unreachable` (why the user cannot open it now) for a page off the user's way. One page at a time: a page takes up to about 0.1 s to draw, all of them seconds |
 | `set` | `page`, `row` (a title), `value` | a switch: `value` true or false; a choice: omitted or true; a link: `value` the title of a row on the page it opens; a slider: `value` the title of one of its steps, or its label (`"120"`: it holds when the titles change with the playback speed). Answer: `page`, `clicked` (false when it was already so), `row`, `status` |
 | `open` | `path` (a full path on this PC), `time` (optional) | `opening`: the path (the disk is not looked at on the GUI thread: a file that is not there gets the player's own error, `state`'s `error`) |

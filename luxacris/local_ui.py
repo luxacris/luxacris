@@ -895,25 +895,27 @@ def passthrough_value(codes):
     return ', '.join(SPDIF_SHORT[c] for c in codes)
 
 
-# The menus: six blocks, each opened directly by its control-bar button, as (page, name,
-# glyph); no main page (local-player-menus.md). The block list
-# (BLOCK_LIST) is the overflow button's page in a narrow bar.
+# The menus: seven blocks, each opened directly by its control-bar button, as (page, name,
+# glyph): six for playback and Processed copy (local_copy); no main page (local-player-menus.md).
+# The block list (BLOCK_LIST) is the overflow button's page in a narrow bar.
 BLOCKS = (('audio', 'Audio', 'music-note-outline'), ('subtitles', 'Subtitles', 'subtitles-outline'),
           ('queue', 'Playlist', 'playlist-play'), ('video', 'Video', 'video-outline'),
-          ('display', 'HDR', display_menu.MAIN_GLYPH), ('post', 'Post-processing', 'auto-fix'))
+          ('display', 'HDR', display_menu.MAIN_GLYPH), ('post', 'Post-processing', 'auto-fix'),
+          ('copy', 'Processed copy', 'content-save-outline'))
 BLOCK_LIST = 'blocks'
 OVERFLOW_NAME = 'Settings'    # the overflow button's tooltip, its page's title, the right-click submenu
+FEATURE_BLOCKS = ('queue', 'copy')   # blocks there with their feature only (local_queue, local_copy)
 AUDIO_PAGES = ('audio', 'audio_track', 'night', 'device', 'passthrough', 'channels', 'delay')
 SUBTITLE_PAGES = ('subtitles', 'sub_track', 'sub_mode', 'sub_delay')
 # The Video page (design 11.1): its rows, known pages first in this order, then
 # any other 'video' row of a feature (local_features.ANCHORS) in feature order.
 # Playback speed is no row: its inline control comes first (local_speed, design 11.24).
 VIDEO_ORDER = ('chapters', 'editions', 'titles', 'view', 'refresh', 'input_range', 'output_range', 'icc',
-               'previews', 'screenshots', 'copy', 'addresses', 'versions')
+               'previews', 'screenshots', 'addresses', 'versions')
 # Where the colour profile file picker starts (Windows' own profiles).
 COLOR_FOLDER = Path(os.environ.get('SystemRoot') or r'C:\Windows') / 'System32' / 'spool' / 'drivers' / 'color'
 # One icon rule per menu page (design-code 5, local-player-menus.md "Icons"):
-# - 'all': every row has a glyph: the six blocks' pages but Post-processing, the block list, the
+# - 'all': every row has a glyph: the seven blocks' pages but Post-processing, the block list, the
 #   playlist's folder pages and Size and position (the rows are places to go and things to do);
 # - 'none': no row has a glyph or a tick: Post-processing (its rows run in the pipeline's order and
 #   their switches say the state), the switch pages and the step pages;
@@ -921,7 +923,7 @@ COLOR_FOLDER = Path(os.environ.get('SystemRoot') or r'C:\Windows') / 'System32' 
 #   a link, a switch or a command on such a page has none.
 # The back row's chevron is navigation, not an icon. The glyphs are the rows' own (reused);
 # closed-caption is the captions button's alone (CC apart from the Subtitles button).
-ICON_ALL = frozenset({BLOCK_LIST, 'audio', 'subtitles', 'queue', 'video', 'display', 'sub_style'})
+ICON_ALL = frozenset({BLOCK_LIST, 'audio', 'subtitles', 'queue', 'video', 'display', 'copy', 'sub_style'})
 ICON_NONE = frozenset({'post', 'passthrough', 'dolby_vision', 'delay', 'sub_delay'})
 BACK_GLYPH = 'chevron-left'
 
@@ -935,9 +937,9 @@ def icon_rule(page):
 # re-rendered when one of them changed (LocalSettingsMenu.refresh_values).
 LIVE_PAGES = frozenset({BLOCK_LIST, *DISPLAY_PAGES, *AUDIO_PAGES, *SUBTITLE_PAGES,
                         'video', 'refresh', 'view', 'aspect', 'release', 'night', 'previews', 'icc',
-                        'replaygain', 'copy'})
+                        'replaygain', 'copy', 'copy_sound', 'copy_subtitles', 'copy_drawn'})
 class LocalSettingsMenu(SettingsMenu):
-    TITLES = {**SettingsMenu.TITLES, **{page: name for page, name, _ in BLOCKS if page != 'queue'},
+    TITLES = {**SettingsMenu.TITLES, **{page: name for page, name, _ in BLOCKS if page not in FEATURE_BLOCKS},
               BLOCK_LIST: OVERFLOW_NAME, 'audio_track': 'Track', 'sub_track': 'Track',
               'device': 'Output device', 'passthrough': 'Passthrough (HDMI)', 'channels': 'Speaker layout',
               'delay': 'Audio delay', 'chapters': 'Chapters',
@@ -976,7 +978,7 @@ class LocalSettingsMenu(SettingsMenu):
 
     # -- the blocks: each opened directly, no main page
     def blocks(self):
-        """BLOCKS this window has (Playlist with its feature)."""
+        """BLOCKS this window has (Playlist and Processed copy with their features)."""
         return [block for block in BLOCKS if block[0] in self.TITLES]
 
     def block_of(self, page):
@@ -1252,6 +1254,7 @@ class LocalSettingsMenu(SettingsMenu):
         rows += anchored.get('after:display', [])
         rows += anchored.get('before:post', [])
         rows.append(('Post-processing', p.picture_summary(), 'auto-fix', 'post'))
+        rows += anchored.get('after:post', [])        # Processed copy (local_copy)
         return rows
 
     def audio_track_value(self):

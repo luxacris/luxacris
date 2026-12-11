@@ -1246,14 +1246,16 @@ class FitMixin:
     def _tier_measurable(self):
         """The readings are of the chain that will play: frames render (playing, the window shown
         and not minimised), nothing is waiting for its one-time preparation, no shader is being
-        written, Compare is off, and the background warm-up is not rendering in a second mpv (it
-        shares the GPU)."""
+        written, Compare is off, and neither the background warm-up nor a processed copy renders in a
+        second mpv (it shares the GPU)."""
         return not self._tier_held()
 
     def _tier_held(self):
         """Why Fit to this GPU takes no reading now (_tier_measurable), for the Playback log; '' when it can."""
         if self.compare.isChecked():
             return "Compare on"
+        if getattr(getattr(self, "copy_job", None), "busy", False):
+            return "a processed copy being written"     # its mpv shares the GPU (local_copy)
         if not self.video_params or self.scale_state is None:
             return "no picture yet"
         if self.paused:

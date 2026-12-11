@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
-"""Processed copy in the local player (luxacris.local_copy): the Video page's row, its page and choices, when a
-copy cannot be started and why, the job it hands the copy's own process, and what it says of that process's
-messages, end and cancelling. The process here is a script that speaks its messages; the real one:
+"""Processed copy in the local player (luxacris.local_copy): its block, its pages and choices (the tracks'
+among them), when a copy cannot be started and why, the job it hands the copy's own process, and what it says of
+that process's messages, end and cancelling. The process here is a script that speaks its messages; the real one:
 tests/test_file_copy_mpv.py."""
 import dataclasses
 import json
@@ -15,7 +15,8 @@ import pytest
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton
 
-from luxacris import config, file_copy as F, file_copy_job, local_copy as L, local_film, local_view, mpv_build
+from luxacris import config, file_copy as F, file_copy_job, file_tracks as T, local_copy as L, local_film
+from luxacris import local_view, mpv_build
 from luxacris import preset_player
 from luxacris.local_library import Library
 from test_local_player import load, make_window
@@ -28,7 +29,8 @@ part = Path(job['target'] + '.part')
 def say(**m):
     print(json.dumps(m), flush=True)
 say(stage='preparing')
-part.write_bytes(b'half')
+part.write_bytes(b'half')                   # made, and said so in the job's folder, as the copy's process does
+Path(sys.argv[1]).with_name('made.json').write_text(json.dumps([str(part)]))
 say(stage='writing', position=30.0, duration=120.0, size=[3840, 2160], motion='')
 how = Path(sys.argv[1]).with_name('how.txt').read_text()
 if how == 'wait':               # until the player's word, as the copy's process: its part removed, then its end
@@ -49,6 +51,14 @@ if how == 'fail':
     sys.exit(1)
 if how == 'die':
     sys.exit(7)
+if how == 'named':              # the file has its name, and the process ends before its last word
+    part.replace(job['target'])
+    sys.exit(9)
+if how == 'foreign':            # a file of that name written meanwhile by another than the copy, which made none
+    part.unlink()
+    Path(sys.argv[1]).with_name('made.json').unlink()
+    Path(job['target']).write_bytes(b'not the copy')
+    sys.exit(9)
 part.replace(job['target'])
 say(stage='done')
 '''
@@ -58,9 +68,12 @@ def copy_window(tmp_path, monkeypatch, how='done', kind='sdr', **settings):
     window, fake = make_window(tmp_path, monkeypatch, settings=settings)
     feature = next(f for f in window.features if isinstance(f, L.CopyFeature))
     monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix == F.PATCH)
+    monkeypatch.setattr(T, 'ffmpeg_path', lambda mpv: Path(__file__))     # the build's ffmpeg program is there
     monkeypatch.setattr(type(window), 'render_api', lambda self: 'vulkan')
     monkeypatch.setattr(type(window.display), 'kind', lambda self: kind)
     monkeypatch.setattr(feature, 'gpu_encoder', lambda: 'amf')
+    from luxacris import matrix_cores
+    monkeypatch.setattr(matrix_cores, 'makers', lambda: frozenset({matrix_cores.AMD}))
     monkeypatch.setattr(feature, 'ask_path', lambda: pytest.fail('the Save dialog would open'))
     script = tmp_path / 'speaker.py'
     script.write_text(SPEAKER, encoding='utf-8')
@@ -104,7 +117,7 @@ def test_the_row_and_the_page_say_what_a_copy_is_and_why_none_can_start(tmp_path
     menu = window.settings_menu
     try:
         assert feature.unavailable().short == 'No video open'
-        assert feature.main_rows() == [('video', ('Processed copy', 'No video open', L.GLYPH, 'copy'))]
+        assert feature.main_rows() == [('after:post', ('Processed copy', 'No video open', L.GLYPH, 'copy'))]
         menu.options('copy')
         assert rows(menu)[-1] == 'Save a copy… No video open' and not button(menu, 'Save a copy…').isEnabled()
         load(window, fake, film(tmp_path))
@@ -113,6 +126,9 @@ def test_the_row_and_the_page_say_what_a_copy_is_and_why_none_can_start(tmp_path
         monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: False)
         assert feature.unavailable() is L.NOT_IN_BUILD
         monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: True)
+        monkeypatch.setattr(T, 'ffmpeg_path', lambda mpv: tmp_path / 'no-ffmpeg.exe')   # a build without it
+        assert feature.unavailable() is L.NO_FFMPEG
+        monkeypatch.setattr(T, 'ffmpeg_path', lambda mpv: Path(__file__))
         monkeypatch.setattr(type(window), 'render_api', lambda self: 'd3d11')
         assert feature.unavailable() is L.NO_VULKAN and feature.main_rows()[0][1][1] == 'Needs Vulkan'
         monkeypatch.setattr(type(window), 'render_api', lambda self: 'vulkan')
@@ -120,11 +136,20 @@ def test_the_row_and_the_page_say_what_a_copy_is_and_why_none_can_start(tmp_path
         assert feature.unavailable().short == 'Not ready yet'
         monkeypatch.setattr(type(window.display), 'kind', lambda self: 'sdr')
         length, window.duration = window.duration, 0.0              # a raw stream: mpv reports no length
-        assert feature.unavailable().short == 'Length not known'
+        assert feature.unavailable() is None                        # the copy says the time written instead
+        # its state for the copy's player all the same: the player saves no such video, the copy takes it
+        assert window._record_args() is None and feature.record()[0] == (window.local_path, 0.0, 0.0)
         window.duration = length
-        monkeypatch.setattr(type(window), 'current_audio_track', lambda self: {'id': 2, 'external': True})
-        assert feature.unavailable().short == 'Not with sound from another file'
-        monkeypatch.setattr(type(window), 'current_audio_track', lambda self: {'id': 2})
+        # a sound file added to the video blocks nothing: it is left out, its own row says why it cannot go in
+        tracks = window.media_tracks
+        window.media_tracks = [*tracks, {'id': 9, 'type': 'audio', 'codec': 'aac', 'external': True}]
+        assert feature.unavailable() is None and feature.how(window.media_tracks[-1]) == 'out'
+        assert [t['id'] for t in feature.job('x.mkv')['sound']] == [1, 2, 3]
+        window.media_tracks = tracks
+        # an encoder chosen whose GPU the PC does not have: Save a copy… says so, nothing else writes
+        feature.choose('encoder', 'nvenc')
+        assert feature.unavailable().short == 'No NVIDIA GPU here' and feature.chosen_encoder() == 'nvenc'
+        feature.choose('encoder', None)
         assert feature.unavailable() is None
         media = window.media
         window.media = dataclasses.replace(media, kind='bluray')
@@ -186,16 +211,24 @@ def test_a_copy_is_started_with_the_open_video_and_says_how_it_goes(tmp_path, mo
     try:
         load(window, fake, source, aid=2)
         window.select_audio(2)
+        window.set_subtitle_delay(0.3, osd=False)
         local_view.feature_of(window).set_aspect('16:9')
         feature.choose('rate', 60.0)
         monkeypatch.setattr(feature, 'ask_path', lambda: target[:-4])       # typed without the extension
         menu.options('copy')
         button(menu, 'Save a copy…').click()
         assert feature.writing() and feature.target == target
+        assert window._tier_held() == 'a processed copy being written'      # Fit takes no reading meanwhile
         folder, shared, job, record = jobs[0]
         assert shared == ['presets.ini', 'your-shaders.ini']
+        # every track kept as it is, the picture subtitles too; none drawn; the player's subtitle delay
         assert job == {'source': source, 'target': target, 'kind': 'hdr', 'peak': 1000, 'rate': 60.0, 'size': '4k',
-                       'encoder': 'amf'}
+                       'encoder': 'amf',
+                       'sound': [{'id': n, 'how': 'keep', 'codec': codec, 'file': '', 'src': None}
+                                 for n, codec in ((1, 'truehd'), (2, 'ac3'), (3, 'ac3'))],
+                       'subtitles': [{'id': 1, 'how': 'keep', 'codec': 'hdmv_pgs_subtitle', 'file': '', 'src': None},
+                                     {'id': 2, 'how': 'keep', 'codec': 'subrip', 'file': '', 'src': None}],
+                       'drawn': None, 'sub_delay': 0.3}
         # the open video's own state goes with the job, as the player would save it now: the planning player's
         # library holds it for the video at its start, with the view a file's
         (args, kept), (saved, own) = record, window._record_args()
@@ -211,17 +244,38 @@ def test_a_copy_is_started_with_the_open_video_and_says_how_it_goes(tmp_path, mo
         assert window.settings.value('copy/folder') == str(tmp_path / 'out')
         until(lambda: (feature.message or {}).get('stage') == 'writing')
         assert feature.row_value() == 'Writing · 25 %'
-        assert feature.status_line() == 'Writing Film (copy).mkv · 25 % · 0:30 of 2:00 · 3840 × 2160'
+        assert feature.status_line() == 'Writing Film (copy).mkv · the picture · 25 % · 0:30 of 2:00 · 3840 × 2160'
         assert feature.main_rows()[0][1][1] == 'Writing · 25 %'
+        # each step says itself on the row and the status line, a video of no known length its time written
+        for message, row, line in (
+                ({'step': 'sound', 'track': 2, 'of': 3, 'position': 45.0, 'duration': 120.0}, 'Sound 2 of 3 · 37 %',
+                 'Writing Film (copy).mkv · sound track 2 of 3 · 37 % · 0:45 of 2:00'),
+                ({'step': 'join', 'position': 90.0, 'duration': 120.0}, 'Putting together · 75 %',
+                 'Writing Film (copy).mkv · putting the file together · 75 %'),
+                ({'step': 'picture', 'position': 42.0, 'duration': None, 'size': [3840, 2160], 'motion': ''},
+                 'Writing · 0:42', 'Writing Film (copy).mkv · the picture · 0:42 written · 3840 × 2160')):
+            feature.message = {'stage': 'writing', **message}
+            assert (feature.row_value(), feature.status_line()) == (row, line), message
         menu.options('copy')
+        # while it writes, each choice is greyed and says why on its row (the HDR peak too: an HDR video's)
+        assert rows(menu)[1:7] == [f'{name} While a copy writes' for name in (
+            'Size', 'Frame rate', 'HDR peak', 'Encoder', 'Sound', 'Subtitles')]
         assert rows(menu)[-1] == 'Cancel' and not button(menu, 'Size').isEnabled()
-        assert 'HDR peak 1000 nits' in rows(menu)                   # an HDR video: the peak is used
+        menu.options(L.SOUND_PAGE)
+        button(menu, rows(menu)[1]).click()                         # a track's page: every choice greyed, why
+        assert menu.page.startswith(L.TRACK_PAGE)
+        assert {name.endswith(' While a copy writes') for name in rows(menu)[1:]} == {True}
+        assert not any(b.isEnabled() for b in menu.body.findChildren(QPushButton) if not b.property('back'))
         feature.save()                                              # a second copy does not start beside it
         assert len(jobs) == 1
         part = Path(target + '.part')
         assert part.is_file()
+        again = []
+        monkeypatch.setattr(window, '_tier_rendering_again', lambda: again.append(feature.writing()))
+        menu.options('copy')
         button(menu, 'Cancel').click()         # the copy's process is asked, and removes its own part
         assert not feature.writing() and feature.ended == 'Cancelled: nothing was saved.'
+        assert again == [False] and window._tier_held() != 'a processed copy being written'   # counted from now
         assert texts(fake)[-1] == 'Copy cancelled' and (tmp_path / 'asked.txt').is_file()
         assert not part.exists() and not os.path.exists(target) and not os.path.isdir(folder)
     finally:
@@ -426,6 +480,8 @@ def test_the_encoder_is_the_rendering_gpus_makers_where_it_has_one(tmp_path, mon
     api = ['vulkan']
     monkeypatch.setattr(type(window), 'render_api', lambda self: api[0])
     monkeypatch.setattr(matrix_cores, 'device', lambda: pytest.fail('the page never starts or waits for the probe'))
+    makers = {matrix_cores.AMD, matrix_cores.NVIDIA, matrix_cores.INTEL}
+    monkeypatch.setattr(matrix_cores, 'makers', lambda: frozenset(makers))
     try:
         for vendor, encoder in ((matrix_cores.AMD, 'amf'), (matrix_cores.NVIDIA, 'nvenc'), (matrix_cores.INTEL, 'qsv'),
                                 (0x5143, 'x265')):
@@ -439,8 +495,24 @@ def test_the_encoder_is_the_rendering_gpus_makers_where_it_has_one(tmp_path, mon
                             lambda: matrix_cores.Device('GPU', matrix_cores.AMD, 1, True, None, (), 'dxgi'))
         api[0] = 'd3d11'                                            # the picture is not rendered on Vulkan
         assert feature.chosen_encoder() == 'x265'
-        feature.choose('encoder', 'nvenc')                          # the viewer's choice stands
+        # x265 is offered on every PC; a GPU maker's encoder wherever the PC has a GPU of that maker, whichever GPU
+        # the picture is rendered on (the encoder is handed the picture in the system's memory)
+        api[0] = 'vulkan'
+        assert [feature.encoder_reason(key) for key in ('amf', 'nvenc', 'qsv', 'x265')] == [None] * 4
+        makers.discard(matrix_cores.NVIDIA)                 # a PC with AMD's and Intel's GPUs
+        assert str(feature.encoder_reason('nvenc')) == 'This PC has no NVIDIA GPU, which this encoder runs on.'
+        assert feature.encoder_reason('nvenc').short == 'No NVIDIA GPU here' and feature.encoder_reason('qsv') is None
+        menu = window.settings_menu
+        menu.options('copy_encoder')
+        assert [(b.accessibleName(), b.isEnabled()) for b in menu.body.findChildren(QPushButton)
+                if b.accessibleName() and not b.property('back')] == [
+            ('AMD GPU', True), ('NVIDIA GPU No NVIDIA GPU here', False), ('Intel GPU', True),
+            ('x265 · CPU, slower', True)]
+        # the viewer's choice stays the one that writes, also where it cannot here (Save a copy… then says why)
+        feature.choose('encoder', 'nvenc')
         assert feature.chosen_encoder() == 'nvenc'
+        feature.choose('encoder', 'qsv')
+        assert feature.chosen_encoder() == 'qsv'
     finally:
         window.close()
 
@@ -454,9 +526,218 @@ def test_the_copys_process_is_this_package_under_the_running_python(monkeypatch,
     assert L.job_command('j') == ('C:\\Lux Acris\\LuxAcris.exe', ['--local', '--copy', 'j'], 'C:\\Lux Acris')
 
 
-def test_the_page_is_on_the_video_block_after_screenshots():
+def test_processed_copy_is_a_block_of_its_own_after_post_processing(tmp_path, monkeypatch):
     from luxacris import local_app, local_ui
     assert L.CopyFeature in [cls for module in local_app.FEATURE_MODULES for cls in module.FEATURES]
-    order = list(local_ui.VIDEO_ORDER)
-    assert order.index('copy') == order.index('screenshots') + 1 and 'copy' in local_ui.LIVE_PAGES
-    assert json.dumps(sorted(L.CopyFeature.PAGES)) and L.CopyFeature.PARENTS['copy'] == 'video'
+    assert local_ui.BLOCKS[-1] == ('copy', 'Processed copy', L.GLYPH) and 'copy' not in local_ui.VIDEO_ORDER
+    assert 'copy' not in L.CopyFeature.PARENTS and local_ui.icon_rule('copy') == 'all'
+    assert {'copy', L.SOUND_PAGE, L.SUBTITLES_PAGE, L.DRAWN_PAGE} <= local_ui.LIVE_PAGES
+    window, fake, feature = copy_window(tmp_path, monkeypatch)
+    menu = window.settings_menu
+    try:
+        load(window, fake, film(tmp_path))
+        assert [row[0] for row in menu.main_rows()][-2:] == ['Post-processing', 'Processed copy']
+        assert 'Processed copy' not in [row[0] for row in menu.video_rows()]
+        menu.options('copy')
+        assert rows(menu)[1:7] == ['Size 4K · fits 3840 × 2160', "Frame rate The video's",
+                                  'HDR peak Not used · SDR video', 'Encoder AMD GPU', 'Sound All kept',
+                                  'Subtitles All kept']
+        assert rows(menu)[-1] == 'Save a copy…'
+    finally:
+        window.close()
+
+
+def page_rows(menu):
+    return [(b.accessibleName(), b.isEnabled(), bool(b.property('marked'))) for b in menu.body.findChildren(QPushButton)
+            if b.accessibleName() and not b.property('back')]
+
+
+def test_each_track_says_what_the_copy_makes_of_it_and_why_a_choice_cannot_be_taken(tmp_path, monkeypatch):
+    window, fake, feature = copy_window(tmp_path, monkeypatch)
+    menu = window.settings_menu
+    try:
+        load(window, fake, film(tmp_path))
+        menu.options(L.SOUND_PAGE)
+        names = [window.track_label(t) for t in window.media_tracks if t['type'] == 'audio']
+        assert [row[0] for row in page_rows(menu)] == [f'{name} Kept as it is' for name in names]
+        # a 7.1 track: each format with its bit rate, and those that hold 5.1 at most say so
+        button(menu, names[0]).click()
+        assert menu.page == f'copy_track:{feature.video}:audio:1' and menu.TITLES[menu.page] == names[0]
+        shown = page_rows(menu)
+        assert [name for name, _, _ in shown] == [
+            'Keep as it is TrueHD Atmos 7.1', 'FLAC No loss', 'Dolby Digital 5.1 from 7.1 · 640 kbit/s',
+            'Dolby Digital Plus 5.1 from 7.1 · 768 kbit/s', 'AAC 640 kbit/s', 'Opus 512 kbit/s', 'Leave out']
+        assert [(enabled, marked) for _, enabled, marked in shown] == [(True, True)] + [(True, False)] * 6
+        button(menu, 'Dolby Digital Plus').click()              # back on its list, on its row
+        assert menu.page == L.SOUND_PAGE
+        assert rows(menu)[1] == f'{names[0]} Dolby Digital Plus · 5.1 from 7.1'
+        button(menu, names[2]).click()                          # two channels: the lower rates
+        assert [row[0] for row in page_rows(menu)][2:6] == ['Dolby Digital 256 kbit/s', 'Dolby Digital Plus 256 kbit/s',
+                                                            'AAC 256 kbit/s', 'Opus 192 kbit/s']
+        button(menu, 'Leave out').click()
+        menu.options('copy')
+        assert 'Sound 2 of 3 tracks' in rows(menu)
+        # subtitles: picture subtitles are not made SRT, text ones can be
+        menu.options(L.SUBTITLES_PAGE)
+        subs = [window.track_label(t) for t in window.media_tracks if t['type'] == 'sub']
+        assert [row[0] for row in page_rows(menu)] == [f'{subs[0]} Kept as it is', f'{subs[1]} Kept as it is',
+                                                      'In the picture Off']
+        button(menu, subs[0]).click()
+        assert page_rows(menu) == [('Keep as it is PGS', True, True), ('SRT Picture subtitles', False, False),
+                                   ('Leave out', True, False)]
+        menu.options(L.SUBTITLES_PAGE)
+        button(menu, subs[1]).click()
+        button(menu, 'SRT').click()
+        button(menu, 'In the picture').click()
+        assert [row[0] for row in page_rows(menu)] == ['Off', *subs]
+        button(menu, subs[1]).click()                           # drawn, and kept as SRT as well
+        assert menu.page == L.SUBTITLES_PAGE and rows(menu)[-1] == 'In the picture German · SRT'
+        assert feature.job('x.mkv')['subtitles'][1]['how'] == 'srt'
+        assert feature.job('x.mkv')['drawn'] == {'id': 2, 'file': '', 'src': None, 'codec': 'subrip'}
+        menu.options('copy')
+        assert 'Subtitles All kept · in the picture' not in rows(menu)
+        assert 'Subtitles 2 of 2 tracks · in the picture' in rows(menu)
+        # a video played as parts joined together (mpv's timeline): nothing of it is kept as it is, and what
+        # cannot be kept becomes FLAC; subtitles of the video are left out
+        window._event({'event': 'property-change', 'name': 'current-demuxer', 'data': 'timeline'})
+        menu.options(f'copy_track:{feature.video}:audio:2')
+        assert page_rows(menu)[0] == ('Keep as it is Not for joined parts', False, False) and page_rows(menu)[1][2]
+        assert feature.how(window.media_tracks[2]) == 'flac'
+        assert [feature.how(t) for t in window.media_tracks if t['type'] == 'sub'] == ['out', 'out']
+        # the choices are this video's: the next one starts with every track kept as it is
+        window._event({'event': 'property-change', 'name': 'current-demuxer', 'data': 'mkv'})
+        load(window, fake, film(tmp_path, 'Next.mkv'))
+        assert [feature.how(t) for t in window.media_tracks if t['type'] != 'video'] == ['keep'] * 5
+        assert feature.drawn_track() is None
+        # a track's page of the video before is no page of this one's track of the same id
+        stale = f'copy_track:{feature.video - 1}:audio:2'
+        menu.options(stale)
+        assert rows(menu)[1:] == [] and feature.track_of(stale) is None
+        feature.choose_track(stale, 'out')
+        assert feature.how(window.media_tracks[2]) == 'keep'
+    finally:
+        window.close()
+
+
+def test_a_window_sweeps_the_records_of_its_own_local_data_folder(tmp_path, monkeypatch):
+    """The records are read where the player keeps its local data as it starts (a test's: the fixture's private
+    folder, never the user's)."""
+    from luxacris import display_mode, local_features
+    folder = L.records()
+    assert folder == local_features.LOCAL_DATA / 'copies'
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'dead.json').write_text(json.dumps({'pid': 4, 'started': 1, 'target': str(tmp_path / 'x.mkv'),
+                                                  'folder': ''}))
+    monkeypatch.setattr(display_mode, 'process_started', lambda pid: None)
+    window, _fake = make_window(tmp_path, monkeypatch)
+    try:
+        assert not (folder / 'dead.json').exists()          # swept as the window started
+    finally:
+        window.close()
+
+
+def dead_copy(tmp_path, name, pid, started, made=True):
+    """A copy's record, its job's folder in the temporary folder and, where it `made` them, its part file and
+    pieces beside its file (said in the job's folder as the copy's process says them)."""
+    import tempfile
+    own = Path(tempfile.gettempdir()) / f'{L.JOB_PREFIX}{name}'
+    own.mkdir()
+    aim = tmp_path / f'{name}.mkv'
+    file_copy_job.part_file(aim).write_bytes(b'half')
+    file_copy_job.pieces_folder(aim).mkdir()
+    (file_copy_job.pieces_folder(aim) / 'picture.mkv').write_bytes(b'half')
+    if made:
+        (own / file_copy_job.MADE).write_text(json.dumps([str(file_copy_job.pieces_folder(aim)),
+                                                          str(file_copy_job.part_file(aim))]))
+    L.records().mkdir(parents=True, exist_ok=True)
+    (L.records() / f'{name}.json').write_text(json.dumps({'pid': pid, 'started': started, 'target': str(aim),
+                                                          'folder': str(own)}))
+    return own, aim
+
+
+def test_a_copy_whose_process_died_leaves_nothing_once_the_player_looks_again(tmp_path, monkeypatch):
+    """What a dead copy made is removed, by what its job says it made; nothing of a copy whose process runs
+    (another player's too); nothing a copy did not make (a part of that name another copy wrote), nor a folder a
+    record names that is no job's folder of the player's."""
+    import tempfile
+    from luxacris import display_mode
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'temp'))
+    (tmp_path / 'temp').mkdir()
+    monkeypatch.setattr(display_mode, 'process_started', {1234: 99}.get)
+    living = dead_copy(tmp_path, 'living', 1234, 99)        # the process with that pid is the copy's
+    dead = [dead_copy(tmp_path, name, pid, 98) for name, pid in (('gone', 4321), ('reused', 1234))]
+    others = dead_copy(tmp_path, 'others', 4321, 98, made=False)    # died before it made anything
+    (L.records() / 'broken.json').write_text('not json')
+    elsewhere = tmp_path / 'notes'
+    elsewhere.mkdir()
+    (L.records() / 'odd.json').write_text(json.dumps({'pid': 4321, 'started': 1, 'target': str(tmp_path / 'x.mkv'),
+                                                      'folder': str(elsewhere)}))
+    L.sweep()
+    assert sorted(p.name for p in L.records().iterdir()) == ['living.json']
+    own, aim = living
+    assert own.is_dir() and file_copy_job.part_file(aim).exists() and file_copy_job.pieces_folder(aim).exists()
+    for own, aim in dead:
+        assert not own.exists() and not file_copy_job.part_file(aim).exists()
+        assert not file_copy_job.pieces_folder(aim).exists()
+    own, aim = others
+    assert not own.exists() and file_copy_job.part_file(aim).exists() and file_copy_job.pieces_folder(aim).exists()
+    assert elsewhere.is_dir()
+
+
+def test_a_dead_copys_leftovers_go_at_the_next_copy_and_a_second_copy_to_a_file_being_written_is_refused(
+        tmp_path, monkeypatch):
+    import tempfile
+    from luxacris import display_mode
+    window, fake, feature = copy_window(tmp_path, monkeypatch, how='wait')
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'temp'))
+    (tmp_path / 'temp').mkdir()
+    alive = {}
+    monkeypatch.setattr(display_mode, 'process_started', lambda pid: alive.get(pid))
+    try:
+        load(window, fake, film(tmp_path))
+        own, aim = dead_copy(tmp_path, 'gone', 4321, 98)   # left by a copy whose player was ended
+        target = str(tmp_path / 'Film (copy).mkv')
+        monkeypatch.setattr(feature, 'ask_path', lambda: target)
+        feature.save()
+        assert not own.exists() and not file_copy_job.part_file(aim).exists()
+        assert not (L.records() / 'gone.json').exists() and feature.writing()
+        record = json.loads(next(L.records().glob('*.json')).read_text())
+        alive[record['pid']] = record['started']
+        # another player saving to the file this one's copy writes: refused before it starts, said why
+        other = L.CopyFeature(window)
+        monkeypatch.setattr(other, 'ask_path', lambda: target)
+        monkeypatch.setattr(other, 'unavailable', lambda: None)
+        other.save()
+        assert not other.writing()
+        assert other.ended == 'Not saved: another copy is being written to Film (copy).mkv now.'
+        feature.cancel()
+    finally:
+        window.close()
+
+
+def test_a_copy_kept_on_record_while_it_is_made_and_one_named_before_its_last_word_is_saved(tmp_path, monkeypatch):
+    window, fake, feature = copy_window(tmp_path, monkeypatch, how='named')
+    target = str(tmp_path / 'Film (copy).mkv')
+    Path(target).write_bytes(b'an older file')
+    try:
+        load(window, fake, film(tmp_path))
+        monkeypatch.setattr(feature, 'ask_path', lambda: target)
+        feature.save()
+        records = list(L.records().glob('*.json'))
+        assert len(records) == 1
+        record = json.loads(records[0].read_text())
+        assert record['target'] == target and record['folder'] == feature.folder.name and record['pid']
+        until(lambda: not feature.writing())
+        # its process gave the file its name and ended before it said so: the file there is the copy
+        assert feature.ended == 'Saved · Film (copy).mkv' and Path(target).read_bytes() == b'half'
+        assert not list(L.records().glob('*.json'))
+        # but a file there that the copy did not make (it made no part) is no copy of it
+        Path(target).unlink()
+        prepare = file_copy_job.prepare
+        monkeypatch.setattr(file_copy_job, 'prepare', lambda folder, *rest: (
+            prepare(folder, *rest), Path(folder, 'how.txt').write_text('foreign'))[0])
+        feature.save()
+        until(lambda: not feature.writing())
+        assert feature.ended == 'Not saved: the copy stopped before it was whole.'
+    finally:
+        window.close()

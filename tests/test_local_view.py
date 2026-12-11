@@ -2091,8 +2091,7 @@ def test_picture_and_subtitle_pages(tmp_path, monkeypatch, media):
         menu.open_page('video')
         titles = [b.property('title') for b in menu.body.findChildren(QPushButton) if b.property('title')]
         assert titles == ['Video', 'Picture size', 'Refresh rate', 'Input range', 'Output range',
-                          'Colour profile', 'Seek-bar thumbnails', 'Screenshots', 'Processed copy', 'Addresses',
-                          'New versions']
+                          'Colour profile', 'Seek-bar thumbnails', 'Screenshots', 'Addresses', 'New versions']
         assert 'Picture size Fit' in names() and 'Screenshots JPEG' in names()
         click('Picture size Fit')
         assert menu.page == 'view' and menu.PARENTS['view'] == 'video'

@@ -38,7 +38,7 @@ Transient feedback uses mpv's OSD (`show-text`): Qt widgets cannot composite ove
 - `track_label(track)`, `key_action(key, modifiers) -> Callable | None`, `key_tip(text, action, key)`.
 - Keys and what they do (the base is the YouTube player's fixed keys): `key_map()` (key_id → action of `player_ui.YOUTUBE_ACTIONS`, from `KEY_TABLE`, without `SHORTCUT_KEYS` F11 / Esc / Ctrl+O / Ctrl+L, which stay QShortcuts), `key_callback(action, key)`, `key_text(action)`; `query(prop, callback)` (get_property, the reply to `callback`; `_error` sends a failed get_property, and a failure of Playback info's own `expand-text` and OSD style requests, to the log, not the banner), `start_over`, `seek_percent`, `change_volume`, `toggle_mute`, `toggle_compare`, `step_chapter` (YouTube's chapters, mpv's 5 s back threshold), `frame_step` / `_show_frame`, `toggle_captions` / `cycle_subtitles` (with `subtitle_name`), `set_subtitle_delay` / `nudge_subtitle_delay`, `show_text` (callers pass outside text through `player_ui.osd_literal`; `show_text` sends the text as given). The local player overrides `key_action` / `key_text` (its registry), `step_chapter` (mpv's chapter list), `toggle_captions` / `cycle_subtitles` (its subtitle choice and modes) and `_show_frame` (nothing after a close); it uses the rest as they are.
 - `load_options(position, paused) -> dict` (loadfile options), `resolve_source(text)` (`open_source` calls it instead of `config.media_source`, so `bd://` / `dvd://` pass through reloads).
-- `context_actions(menu)` (base: `player_ui.default_context_actions`), `central_content()` (base: `self.video`), `leading_controls()` / `trailing_controls()` (base: `[]`), `menu_buttons()` (the control-bar buttons that open the menu, after the subtitles button; base: the gear, `self.gear`; the local player: its six block buttons and the overflow button, 11.23) and `folded_controls()` (`[(full, folded)]` folded in order in a narrow bar; base: `[]`).
+- `context_actions(menu)` (base: `player_ui.default_context_actions`), `central_content()` (base: `self.video`), `leading_controls()` / `trailing_controls()` (base: `[]`), `menu_buttons()` (the control-bar buttons that open the menu, after the subtitles button; base: the gear, `self.gear`; the local player: its seven block buttons and the overflow button, 11.23) and `folded_controls()` (`[(full, folded)]` folded in order in a narrow bar; base: `[]`).
 
 **`luxacris/player_ui.py`:**
 - `SettingsMenu`: class dicts `TITLES` / `PARENTS` (with `display_menu.DISPLAY_TITLES` / `DISPLAY_PARENTS`), `main_rows() -> [(name, value, glyph, page)]` (HDR output before Post-processing), `options(page, focus)`, `fill(page)`, `fill_display(page)` (an HDR output page from `display_menu.display_rows`), `status_text()`, `refresh_status()`, `open_page(page)`, `refresh_picture()`. Navigation hooks (base: the YouTube player's): `go_back()` (Back, Escape, Left: the parent, else the main page), `picked(page)` (where a track, quality or speed pick returns: the main page), `menu_toggles()` (the player's `menu_toggles`, set by `Controls`: the buttons whose press closes the menu instead of reopening it), `pressed_toggle(button, kind)` (such a press while the menu is open: the gear closes it) and `closed_by(button)` (whether a press just after the menu closed is the press that closed it: the gear always). `ADVANCED = True`; `install()` builds the Advanced window only when `menu_class.ADVANCED` (else `window.advanced` is None), and puts only `window.advanced_panel` in it (mpv deband threshold and grain, a pointer to Post-processing ▸ Your shaders, stats, Playback log); the rest of the sidebar stays hidden models, as in the Local Player.
@@ -319,16 +319,16 @@ Superseded by 11.1 and 11.4; the current layout is in `docs/local-player-menus.m
 
 ## 11. Right-click menu, preferences, folder playlist, shortcuts
 
-The local player has no Advanced window: its settings are in the console's six menus; Open folder builds a playlist of the folder and its subfolders that resumes; keys are the user's to change. The YouTube player keeps its Advanced window. **What belongs to which menu** is documented in `docs/local-player-menus.md`; any change that moves a control updates that file.
+The local player has no Advanced window: its settings are in the console's seven menus; Open folder builds a playlist of the folder and its subfolders that resumes; keys are the user's to change. The YouTube player keeps its Advanced window. **What belongs to which menu** is documented in `docs/local-player-menus.md`; any change that moves a control updates that file.
 
 ### 11.1 M1: remove Advanced, add Preferences
 
 The current menu model (no Preferences page was built; the Video page took its place):
 - **No Advanced window.** `LocalSettingsMenu.ADVANCED = False`; `player_ui.install()` builds the Advanced dialog only for a menu class with `ADVANCED`, so `window.advanced` is None. No right-click menu offers Advanced. State lives in plain attributes, never in a widget; the base window's hidden model widgets (speed, compare, subtitles combo, sub_delay, quality, post-processing) stay because shared code reads them, and are never shown.
-- **Main page:** retired by 11.23 (six block buttons). `LocalSettingsMenu.main_rows` is now the block list (the overflow button's page): Audio, Subtitles, Playlist (`local_queue`, anchor `after:speed`), Video, HDR, Post-processing, plus feature rows at their anchors. Every row shows its value (R1).
+- **Main page:** retired by 11.23 (seven block buttons). `LocalSettingsMenu.main_rows` is now the block list (the overflow button's page): Audio, Subtitles, Playlist (`local_queue`, anchor `after:speed`), Video, HDR, Post-processing, Processed copy (`local_copy`, anchor `after:post`), plus feature rows at their anchors. Every row shows its value (R1).
 - **Video page** (page `video`): Playback speed (until 11.24), Chapters, a disc's or file's Edition / Title, Picture size, Refresh rate, Input range, Output range, Colour profile, Seek-bar thumbnails, Screenshots, ordered by `local_ui.VIDEO_ORDER`, then other features' rows anchored `video` in feature order. Its value is the Picture size value; Back from these pages returns to Video.
 - **Subtitles page** has Subtitle delay (Z / X; −1 s, −100 ms, +100 ms, +1 s, Reset; not saved across sessions). The Playlist page holds Play the next file automatically and Continue into the next season folder.
-- **Home page right-click:** Clear viewing history… (only while `Library.has_entries()`; asks first through `HomePage.confirm_clear`; it empties the library including YouTube positions, removes `library.json.bad` and, through `Feature.history_cleared`, the seek-bar thumbnail cache on a worker thread) and Settings, a submenu of the six blocks (11.23; the home page hides the control bar).
+- **Home page right-click:** Clear viewing history… (only while `Library.has_entries()`; asks first through `HomePage.confirm_clear`; it empties the library including YouTube positions, removes `library.json.bad` and, through `Feature.history_cleared`, the seek-bar thumbnail cache on a worker thread) and Settings, a submenu of the seven blocks (11.23; the home page hides the control bar).
 - **Not carried over from Advanced:** a custom peak in nits cannot be typed (presets; a restored custom value still shows); the strength presets also use the fine adjustment saved in the YouTube player's Advanced window; Add shaders… / Clear shaders (session-only) had no home until Your shaders (11.32), which replaced them in both players; the stats label's job is done by the I overlay.
 
 ### 11.2 M2: Open folder builds a playlist
@@ -558,7 +558,7 @@ Both desktop players have their own layout instead of YouTube's. What it looks l
 - **Shared:** all of it is `player_ui` (`Controls`, `PlayButton`, `SettingsMenu.sheet_rect`, `status_band`, `time_font`), used as is by both players. The local player adds only its hooks (2.1): previous and next file either side of play/pause, Playback info before the subtitles button.
 - **Kept:** every key, tooltip key and accessible name; autohide with the pointer (1); the console never takes activation; the overlay's DPI handling; the gear's press-to-close (10.3; in the local player each block button's, 11.23); the menu's content and order. The browser's in-page menu is the extension's own code and keeps its layout.
 - **The status band:** neither the console nor the sheet ever covers the top `status_band(height)` of the picture, where mpv draws the status lines, Compare and the I overlay. The I overlay at its longest (about 22 lines) can still reach the console in a 720 px window, as it reached the old bar.
-- **Small windows:** the console keeps `HEIGHT` in both players' smallest windows and leaves the status band clear. Play/pause stays on the centre line: when the bar is too narrow for both side clusters, Playback info gives way first (the local player's first fold in `Controls.folds`, below 992 px, 11.23; the YouTube player's `Controls.optional`), and I and the right-click menu still open it; then the local player's six block buttons fold into its overflow button (`Controls.folds`, below 912 px). The sheet is at least `SettingsMenu.MIN_HEIGHT` (160 px) tall and scrolls a longer page; it is placed only when its place changes (the console refits it every 100 ms).
+- **Small windows:** the console keeps `HEIGHT` in both players' smallest windows and leaves the status band clear. Play/pause stays on the centre line: when the bar is too narrow for both side clusters, Playback info gives way first (the local player's first fold in `Controls.folds`, below 1072 px, 11.23; the YouTube player's `Controls.optional`), and I and the right-click menu still open it; then the local player's Processed copy button (below 992 px), then its six playback block buttons fold into its overflow button (`Controls.folds`, below 912 px). The sheet is at least `SettingsMenu.MIN_HEIGHT` (160 px) tall and scrolls a longer page; it is placed only when its place changes (the console refits it every 100 ms).
 - **Subtitles clear of the console:** while the console shows, the main subtitles rise above it, as YouTube raises its captions, and come back when it hides (`PlayerWindow.console_covers`, `view_math.lifted_subtitles`, both players). The kind of track decides how (measured on the bundled mpv): plain text by `sub-margin-y` (its default 34 plus the console's height, in mpv's 720 px units); styled (ASS) subtitles by `sub-pos`, by the console's part over their frame (the picture, or the window with In black bars); bitmaps (PGS, VobSub) by `sub-pos`, which mpv keeps inside the picture, so they move only when the console reaches over the picture (with In black bars they rise from 100, without the +10). On a 2.39:1 film in a 16:9 window from 1280×720 up the console fits the bottom bar, so styled subtitles in the picture and bitmaps stay put. The second subtitles never move and are never under the console: mpv draws a text track at the top, and an image track at the picture's top edge whatever its authored place (`secondary-sub-pos` 0 moves a bitmap up; measured), so both kinds stay clear. The track is the one the subtitle menu names, else the one mpv's `track-list` shows (the menu reads Off for a moment while a track mpv already shows is being added).
 - **Full screen:** the console and the sheet are drawn larger, at `player_ui.ui_scale` (the screen's logical height / 720 or width / 1280, whichever is less, from 1 to 3, so a portrait or 4:3 screen holds them too; [design-code 9](brand/design-code.md#9-player-layout)); in a window they follow Windows' scaling alone. Theater stays Theater mode there (`window-maximize`): T or the button leaves full screen for the maximised window, and only the full-screen button says "Exit full screen" (F goes back to the window as it was). Measured off-screen at 4K and 250 % (`ui_scale` 1.2): the sheet is 652 px tall, and the rows above Compare original are 580 px (638 px in the YouTube player) for 578 px of room, more with a playing video's status lines, so the page scrolls; Compare original is pinned under the rows (`SettingsMenu.footer`, `toggle_row(pinned=True)`) and stays in view. A scrolling sheet of 439 px (YouTube) or 523 px (local) would be 1097.5 or 1307.5 device px, and Qt rounds a window's left edge and width up apart, so it would end at 3841 on a 3840 px screen; `player_ui.device_width` widens it to 440 or 524 px (the added px go into the right margin, so the rows keep their width). A row's title keeps `SettingsMenu.TITLE_KEEP` (128 px, 154 at 1.2; "Artifact removal" needs 120), and a long value ends in … first.
 - **Who owns what:** where each control sits is [local-player-menus.md](local-player-menus.md#control-bar) ("Control bar"); sizes, colours and the scaling rule are design-code 9; this section owns the behaviour.
@@ -825,17 +825,18 @@ Per item: Vulkan 0.4-3.4 s (mpv's start is about 0.45 s of it); Direct3D 11 Rest
 - Tests: `tests/test_gpu_prepare.py` (routine: the fingerprint and each reason, the record, the lock per cache, the plan's coverage and what goes on screen, keys and signatures with their shader builds, the progress and time left; the state machine with fake lanes: lanes, measuring, skipping while compiling (all lanes but one retired, their items first in line) and while measuring, a timeout, a failure turned off, a warm-up that could not run (not recorded, tried once more), the background lane waiting while a video plays, stopping, each lane's own clips, lanes retired without waiting and stopped together; the screen and the warm host; the local player: the screen at once, an unsupported renderer or no Vulkan device, a second window, the output options per kind, Esc, a video opened during the screen, a video at launch, the next launch, an interrupted preparation's failures, an updated shader, a new driver, a calibration clip, missing clips), `tests/test_no_silent_fallbacks.py` (a shader the preparation found failing is off and says so), `tests/test_prepare_mpv.py` (`LUXACRIS_INTEGRATION=1`, Vulkan and Direct3D 11: a short plan compiles for real and is recorded, the next launch prepares nothing, a new mpv build shows the screen again, skipping keeps one lane), `tests/test_prepare_desktop.py` (`LUXACRIS_HIDDEN_DESKTOP_TESTS=1`: in a real window the screen covers the video surface, advances to the end, measures a calibration clip and stores it, and the window's pixels while it plays are the screen's; a real click on Continue in the background hides it within a second, a video opened meanwhile, and the background lane finishing after it).
 - Tests of the matrix cores' check: `tests/test_matrix_check.py` (routine, mpv faked: the rule for another picture, each verdict, a failed and a slower run measured once more, a slower plugin beside one that is not, cancelling, what is kept per GPU, driver and build, a check that could not tell beside a kept verdict, `matrix_cores.decide` for the GPU and per plugin, with a verdict and while only DXGI's names are known, the runner's thread), `tests/test_gpu_prepare.py` (the local player: the check before the plan, the plain variants planned after a failed check, one plugin's after a slower one, no check on Direct3D 11 or with a video open, a video opened or the player closed meanwhile, a player's start with a kept verdict), `tests/test_mpv_probe.py` (a cancelled run), and `tests/test_matrix_check_mpv.py` (`LUXACRIS_INTEGRATION=1`, real mpv on Vulkan: this GPU passes, each of three faults put into the matrix shader is found, a cancelled check ends within 3 s, the runner on its own thread), `tests/test_prepare_mpv.py` (the same tier: a real first launch checks under the screen, keeps the verdict and plans the matrix variants; the next launch checks nothing). The tests' players run no check and read no kept verdict (`tests/conftest.py`, `no_matrix_check`).
 
-### 11.23 Six block buttons in place of the gear
+### 11.23 Seven block buttons in place of the gear
 
-In the local player six block buttons take the gear's place, each opening its own block; there is no main page. Local player only: the YouTube player keeps its gear, its main page and its HDR output name, and the browser's in-page menu is unchanged. Where each row sits: [local-player-menus.md](local-player-menus.md#menus).
-- **The buttons** (`LocalPlayerWindow.menu_buttons`, `local_ui.BLOCKS`): Audio, Subtitles, Playlist, Video, HDR, Post-processing, with the menu rows' own glyphs (music-note-outline, subtitles-outline, playlist-play, video-outline, hdr, auto-fix; the Subtitles button's glyph differs from the captions button's `closed-caption`); the block's name is the tooltip and the accessible name; each carries its page as the `block` property (`window.menu_block_buttons`). Playlist exists with its feature (`local_queue`). The captions button (C) stays as it was: it turns the subtitles on or off, the Subtitles button opens the menu. The open block's button is underlined (`ON_STYLE`, `LocalSettingsMenu.mark_block`).
+In the local player seven block buttons take the gear's place, six for playback and Processed copy (11.38), each
+opening its own block; there is no main page. Local player only: the YouTube player keeps its gear, its main page and its HDR output name, and the browser's in-page menu is unchanged. Where each row sits: [local-player-menus.md](local-player-menus.md#menus).
+- **The buttons** (`LocalPlayerWindow.menu_buttons`, `local_ui.BLOCKS`): Audio, Subtitles, Playlist, Video, HDR, Post-processing, Processed copy, with the menu rows' own glyphs (music-note-outline, subtitles-outline, playlist-play, video-outline, hdr, auto-fix, content-save-outline; the Subtitles button's glyph differs from the captions button's `closed-caption`); the block's name is the tooltip and the accessible name; each carries its page as the `block` property (`window.menu_block_buttons`). Playlist and Processed copy exist with their features (`local_queue`, `local_copy`; `local_ui.FEATURE_BLOCKS`). The captions button (C) stays as it was: it turns the subtitles on or off, the Subtitles button opens the menu. The open block's button is underlined (`ON_STYLE`, `LocalSettingsMenu.mark_block`).
 - **Press logic:** the gear's (10.3) generalised. While the menu is open, the application filter sees a press on any of `menu_toggles` before the popup does and swallows it (`SettingsMenu.toggle_at`, `pressed_toggle`): the open block's button closes the menu (`block_of(page)`, the top of the page's PARENTS chain), another block's button switches to its block, the overflow button closes. Just after the menu closed (`CLOSING_PRESS`), a press is swallowed only on the button of the block that was open or on the overflow button (`closed_by`, `_closed_block`); another block's button opens its block. A double-click opens a block once: a press on the open block's button within the double-click interval (`QApplication.doubleClickInterval`) of the click or press that opened or switched to it does nothing. Measured on the hidden desktop: Qt delivers that second press to the popup as a plain press, without a double-click event (the first press went to the control bar), so only the time tells it apart. The YouTube player's gear keeps its behaviour.
 - **Navigation:** `open_block(page, origin)` opens a block with its back row focused. `go_back()`: a page with a parent returns to it; a block's top page closes the menu, or returns to the block list when that opened it (`origin`). Track picks return to their block on the Track row (`_back_to`); `picked()` sends a pick on a shared page back to its owner. Tracks, Output device and Speaker layout return to Audio on their row, Playback speed to Video, Back from a top page closes; `main()` renders the block list.
-- **The former "open settings" paths:** the right-click menu's Settings (video and home page) is a submenu of the six blocks (`add_settings_menu`); each opens its block directly. `toggle()` (the overflow button) opens the block list.
-- **Narrow windows** (`Controls.folds`, measured at 1× from the 40 px wide right-hand buttons (`LocalPlayerWindow.BAR_RIGHT_BUTTON`, `ICON_TOUCH_TARGET`; 48 px tall), the 48 px left and centre buttons, 52 px play/pause, 8 px centre spacing and 14 px margins; a half-screen 960 px window keeps all six blocks): play/pause stays centred while each side gets half of what the centre leaves. The full right cluster (Playback info, captions, six blocks, Theater, Full screen: 400 px) needs a 992 px bar; below that Playback info gives way first (360 px: 912 px), and below 912 px the blocks fold into the overflow button (Settings, `dots-horizontal`, 160 px; the left cluster's 144 px then sets 512 px, under the 640 px minimum window). Widening brings them back. `ui_scale` keeps full screen at the full row (its logical width / scale is at least 1280).
+- **The former "open settings" paths:** the right-click menu's Settings (video and home page) is a submenu of the seven blocks (`add_settings_menu`); each opens its block directly. `toggle()` (the overflow button) opens the block list.
+- **Narrow windows** (`Controls.folds`, measured at 1× from the 40 px wide right-hand buttons (`LocalPlayerWindow.BAR_RIGHT_BUTTON`, `ICON_TOUCH_TARGET`; 48 px tall), the 48 px left and centre buttons, 52 px play/pause, 8 px centre spacing and 14 px margins; a half-screen 960 px window keeps the six playback blocks): play/pause stays centred while each side gets half of what the centre leaves. The full right cluster (Playback info, captions, seven blocks, Theater, Full screen: 440 px) needs a 1072 px bar; below that Playback info gives way first (400 px: 992 px), then Processed copy's button (360 px: 912 px; its block stays in the block list, the right-click menu and on Ctrl+7), and below 912 px the six blocks fold into the overflow button (Settings, `dots-horizontal`, 160 px; the left cluster's 144 px then sets 512 px, under the 640 px minimum window). Widening brings them back. `ui_scale` keeps full screen at the full row (its logical width / scale is at least 1280).
 - **Audio** merges the Audio output page: Track (`audio_track`) first, then Night mode, Maximum volume, ReplayGain, then the nine output rows unchanged (their pages' parent is now `audio`: `device`, `passthrough`, `channels`, `delay`, `receiver`, `release`) with the live `Now: …` note at the top. **Subtitles** has Track (`sub_track`: Off and the tracks) first; Second subtitles, Size and position, Subtitle delay, Subtitle mode, Brightness in HDR and Load subtitles… keep their places. **HDR** is the local title of `display` (`LocalSettingsMenu.TITLES`, its block-list row); `display_menu.MAIN_ROW` and `DISPLAY_TITLES` stay the YouTube player's.
 - **Values:** the former main page's summaries are the block list's values and the blocks' own rows: Audio ▸ Track (the track or None), Subtitles ▸ Track (the track or Off), the `Now:` note (the former Audio output value), Video ▸ Picture size, HDR ▸ Output format.
-- Tests: `tests/test_gear_toggle.py` (switching, closing, the closing press per block, double-clicks, the underline, Back and Escape, the block list, the right-click submenu; the hidden-desktop round switches through all six blocks with real popups), `tests/test_player_layout.py` (the fold widths and thresholds, names and tooltips), `tests/test_local_player.py`, `tests/test_local_audio_extras.py`, `tests/test_local_view.py` (the Track pages and returns).
+- Tests: `tests/test_gear_toggle.py` (switching, closing, the closing press per block, double-clicks, the underline, Back and Escape, the block list, the right-click submenu; the hidden-desktop round switches through the blocks with real popups), `tests/test_player_layout.py` (the fold widths and thresholds, names and tooltips), `tests/test_local_player.py`, `tests/test_local_audio_extras.py`, `tests/test_local_view.py` (the Track pages and returns).
 
 ### 11.24 Inline Playback speed
 
@@ -868,7 +869,7 @@ Local player unless said. Rows, keys and menus: [local-player-menus.md](local-pl
 - **Shuffle** (`queue/shuffle`; with Repeat and Play the next file automatically the window's, `player_next.NextMixin`, both players): Next, Previous and Up next follow a shuffled order (`play_order`, the file playing first), made again whenever the playlist changes or Shuffle is turned on again; the list keeps its order. A shuffled playlist that has played through stops, unless Repeat is The whole playlist.
 - **Repeat** (`queue/repeat`): Off; This video (mpv's `loop-file=inf`, set live and in each file's `load_options`, so mpv never reaches the end and Up next never starts); The whole playlist (after the last video the first, `neighbor(wrap=True)`; one video repeats itself).
 - **.m3u8** (`read_playlist`, `write_playlist`): Open file… and a drop take `.m3u8` and `.m3u`; `#` lines are skipped, quotes stripped, `file://` entries (`localhost` too) become paths, web addresses are skipped and counted, as are network paths on another computer than the list's own (opening one would sign in to that computer), relative entries resolve against the list's folder; folders and discs in it count as when opened, and a playlist in it is read too (`expand` with a visited set): one already read, or the list itself, is skipped and counted, as is one that cannot be read. Only entries that do not exist count as not found. The list is read and checked on the worker thread (`run_playlist`). A local `.m3u8` or `.m3u` with HLS tags (`#EXT-X-` in its first 16 KiB, `is_stream_playlist`) is one video that mpv plays as a stream, opened and listed like any file. `.m3u8` is UTF-8 (a BOM is allowed; another encoding is refused with an error banner), `.m3u` falls back to the ANSI code page. The playlist starts where a folder's would (`start_index`); OSD `Playlist · 12 videos · 1 not found · 1 playlist listed again · 1 playlist not readable · 2 web addresses skipped` (only the parts that apply); a list cut at 500 reads `Playlist · 500 of <n> videos`. Save playlist… writes `#EXTM3U` and one entry per line, relative under the list's folder and absolute elsewhere (a name that starts with `#` or a space behind `.\`), UTF-8 without a BOM (default name `Playlist.m3u8`; OSD `Playlist saved · <name>` or `Playlist not saved: <why>`).
-- **Keys** (`player_ui.KEY_TABLE`, `local_keys.window_actions`): mpv's where it has one. `[` / `]` Slower / Faster along the inline speed's steps (`local_speed.step_down` / `step_up`; OSD `Speed 1.1×`), Backspace Normal speed; Shift+T Always on top; Alt+0 / Alt+1 / Alt+2 window size 50 / 100 / 200 % (Fit the screen unbound). Ctrl+F Open folder (VLC's; mpv has none). Ctrl+1 … Ctrl+6 open or close the six blocks (`toggle_block`), also on the home page. Shuffle and Repeat are actions without a key. None of these was taken: `[`, `]` and Backspace were unbound, Shift+T differs from T (letters keep Shift), and mpv's own bindings are off (`--input-default-bindings=no`). `[` and `]` are AltGr+8 / AltGr+9 on German and Swiss layouts, which Qt on Windows reports as Ctrl+Alt: `key_id` drops Ctrl+Alt together from a symbol the active layout types with AltGr (`local_features.altgr`: `VkKeyScanExW` shift state 6), as it drops Shift. Never from a digit (Ctrl+Alt+1 stays its own key; a layout that types the digits only with AltGr has the digit row's keys alone, `local_features.digit_row`), nor where the layout types the symbol without AltGr (Ctrl+Alt+[ on a US layout); Ctrl or Alt alone stays a different key.
+- **Keys** (`player_ui.KEY_TABLE`, `local_keys.window_actions`): mpv's where it has one. `[` / `]` Slower / Faster along the inline speed's steps (`local_speed.step_down` / `step_up`; OSD `Speed 1.1×`), Backspace Normal speed; Shift+T Always on top; Alt+0 / Alt+1 / Alt+2 window size 50 / 100 / 200 % (Fit the screen unbound). Ctrl+F Open folder (VLC's; mpv has none). Ctrl+1 … Ctrl+7 open or close the seven blocks (`toggle_block`), also on the home page. Shuffle and Repeat are actions without a key. None of these was taken: `[`, `]` and Backspace were unbound, Shift+T differs from T (letters keep Shift), and mpv's own bindings are off (`--input-default-bindings=no`). `[` and `]` are AltGr+8 / AltGr+9 on German and Swiss layouts, which Qt on Windows reports as Ctrl+Alt: `key_id` drops Ctrl+Alt together from a symbol the active layout types with AltGr (`local_features.altgr`: `VkKeyScanExW` shift state 6), as it drops Shift. Never from a digit (Ctrl+Alt+1 stays its own key; a layout that types the digits only with AltGr has the digit row's keys alone, `local_features.digit_row`), nor where the layout types the symbol without AltGr (Ctrl+Alt+[ on a US layout); Ctrl or Alt alone stays a different key.
 - **The wheel** (`PlayerWindow.wheel_turned`, both players): over the picture and the volume slider, a notch (`WHEEL_NOTCH` 120, smooth wheels add up to it) changes the volume by `WHEEL_VOLUME` 5 % (Up / Down's step); a horizontal wheel or tilt seeks `WHEEL_SEEK` 10 s (right is forward). Over the seek bar up and down seek 10 s too (up forward, mpv's `WHEEL_UP`; `seek=True`). mpv's defaults are the same pairing. The sliders pass the wheel on (`SeekBar.wheeled`, `VolumeSlider.wheeled`). The seek bar keeps its own part-notch of a smooth wheel (`_seek_wheel_rest`): half a notch over the picture and half over the bar make nothing.
 - **Seeks land on the time asked** (`PlayerWindow.seek_relative`, both players): Left / Right, J / L, Ctrl+Left / Right, the horizontal wheel, the wheel over the seek bar and the −10 s / +10 s buttons seek `relative+exact`, as the seek bar, the number keys and the chapters seek exactly (`absolute+exact`, `absolute-percent+exact`). mpv's relative seeks go to a key frame unless asked to be exact, up to a key-frame interval from the time asked (+8 s for Right on a file with sparse key frames); an exact seek decodes from the key frame before the time asked, so it takes longer on a file whose key frames are far apart, about the same for any jump length. Seek-bar thumbnails keep `absolute+keyframes` (a picture near the time, quickly).
 - **Always on top** (both players' own windows, `PlayerWindow.toggle_on_top`, `window/on_top` in each window's own store, remembered): `SetWindowPos(HWND_TOPMOST / HWND_NOTOPMOST, SWP_NOACTIVATE …)` through `win_window`, never Qt's window flag, which would recreate the native window and the `--wid` surface under mpv. The Controls and menu windows are owned by the player and follow it. Applied again after a change of window state; `Always on top is not available: Windows refused it` when the call fails. The YouTube player's picture in the page (attached) is never on top: its surface takes the browser's place among the windows, and a topmost one would cover them all (`WindowsSurface.enter` keeps the style's topmost bit). So the one writer of it, `_apply_on_top` (on while chosen and the picture is in the window), takes it off when the picture goes to the page, before the page's styles are taken, and puts back the viewer's choice in the window (`location_changed`, which `AttachedOverlay` calls both ways, through `_keep_on_top`); a choice made meanwhile is kept for the window; the page's keys leave Shift+T out (`player_ui.PAGE_ACTIONS`). Tests: `tests/test_window_controls.py`, `tests/test_shared_hooks.py`, `tests/test_overlay.py`, and `tests/test_window_controls_desktop.py` (`LUXACRIS_HIDDEN_DESKTOP_TESTS=1`: read back from Windows on a hidden desktop).
@@ -1338,12 +1339,13 @@ runs), **Dim** or **Bright**.
 
 ### 11.38 Processed copy
 
-**Video ▸ Processed copy** writes the open video to a new file with the picture the player makes of it: every
-plugin that is on, the HDR choices, the player's own scaling. An HDR video becomes an HDR10 file at the peak
-chosen, an SDR video an SDR file (BT.709): a file's kind is its video's, never converted. The file is Matroska
-with HEVC at 10 bits and the playing sound track as FLAC with all its channels (FLAC holds up to eight). An HDR10 file says what it was
-made for, nothing read from the content: BT.2020's primaries as the mastering display, black 0, the peak chosen
-as the mastering peak and as MaxCLL, MaxFALL 0.
+**Processed copy**, a block of its own (11.23; local-player-menus.md, Processed copy), writes the open video to
+a new file with the picture the player makes of it: every plugin that is on, the HDR choices, the player's own
+scaling. An HDR video becomes an HDR10 file at the peak chosen, an SDR video an SDR file (BT.709): a file's kind
+is its video's, never converted. The file is Matroska with HEVC at 10 bits and the sound and subtitle tracks the
+viewer chooses, each kept as it is, written in another format or left out (Tracks, below). An HDR10 file says what
+it was made for, nothing read from the content: BT.2020's primaries as the mastering display, black 0, the peak
+chosen as the mastering peak and as MaxCLL, MaxFALL 0.
 
 - **One owner of a file's picture** (`luxacris/file_copy.py`). A file's picture is the player's picture for a
   display that is the file: `file_setup` makes the display setup (every `DisplaySetup` field is decided there:
@@ -1351,7 +1353,8 @@ as the mastering peak and as MaxCLL, MaxFALL 0.
   (`display_output.display_properties`) on it, and `file_options` makes the file's set from what the player's mpv
   holds, only the options that make the picture (`PICTURE`); every view setting is decided too (`VIEW`: the
   aspect ratio is kept; crop, zoom and the rest are the window's and are not copied). Room and Dither are left
-  out (a room is where a display stands; the encoder takes 10 bits as they are), subtitles are not burnt in.
+  out (a room is where a display stands; the encoder takes 10 bits as they are); subtitles are drawn in only
+  where the viewer asks (Tracks).
   The player's shaders are taken by the stage each was set at (`config.ShaderChain.stages`), never by file name.
 - **Motion** is the player's, by its own rules (`player_motion.MotionMixin` through `FileMotion`): at a set
   frame rate the file is a display of that rate, with the viewer's Motion choice (Auto answers for that rate),
@@ -1379,41 +1382,131 @@ as the mastering peak and as MaxCLL, MaxFALL 0.
   the writing mpv compiles its programs before its first picture. Once the player has nothing of the picture
   pending (`Planner.pending`: the picture rate settled, which is Deinterlacing Auto's check of the fields, none
   of Your shaders still read or checked, and no doubler's shader still being written) and the picture it sent holds still, the process reads what its mpv
-  holds, the sound track and the edition it plays, and closes it.
-- **The writing**: the player's mpv in encode mode with the output `gpu-next-lavc` (the build's patch `0019-*`;
-  INSTALLER.md), which renders without a window on Vulkan and hands the picture to the encoder. The file is
-  written beside its name as `<name>.part` and takes the name only when it is whole: mpv ended with 0 (the output
-  checks the file's end itself), the picture was drawn in the rectangle the set was made for, and libplacebo
-  disabled no shader. The output fails the file itself, with mpv's error code and its words in the log, where
-  the encoder does not start (at the video's rate and at a set one), where a picture could not be drawn, and
-  where the size shown, the pixels' shape, the rotation or the kind of video (SDR or HDR) changes after the
-  first picture (a file is written of one video; its pixel format, matrix, range, primaries and transfer may
-  change within a kind: the renderer converts them into the file's colour space, which the copy sets. The
-  processing is planned once, for the video as it starts: a later part tagged otherwise is written with
-  that plan, Levels' weights for the first part's colours too). A file asked with sound whose encoder does
-  not open is not written without it: mpv ends with its error. A
-  video whose container gives no frame rate has its last frame for as long as the one before it.
-  Anything else removes the part and says why; a file of that name stays as it was. The
-  reason of a failed mpv is its first error, read from its own log in the job's folder (what mpv prints carries
-  no level). The copy's Playback log (`copy.log`, beside the players') holds the copy in a line (size, rate,
-  encoder, the shaders in its picture), what mpv and the encoder printed, and how it ended.
-- **The part is the process's own.** Cancel, and closing the player, is the word `stop` on the process's input
-  (`file_copy_job.Stop`): the writing mpv is ended at once, and the process removes the part once mpv has let go
-  of it, then ends. A process that does not answer in 15 s is ended, and one that ended without a word left its
-  part: the player then removes it, and names it on the page where it cannot. Cancel waits for that end and
-  says it by the process's last message, as every end is said (`CopyFeature._finished`): a file that had its
-  name when the word came is saved. A copy never replaces the file it
-  is made of, by whatever path the two are named (`local_copy.same_file`).
-- **Off means off**: a copy that cannot be made as asked is not made another way. The page's Save a copy… row is
-  greyed with the reason (no video, a web video, a disc, an mpv without the output, a renderer that is not
-  Vulkan, a video whose length mpv does not report, sound from another file), and a planning player that gave
-  up a step of the picture, left a plugin
-  out until prepared or still waited for a part of the picture (its rate, a doubler's shader), a picture size
-  other than Fit, or a video that reads as another kind ends the copy with that reason.
+  holds, the video's tracks, the sound track and the edition it plays, and closes it.
+- **Tracks** (`luxacris/file_tracks.py`, the page `local_copy.CopyFeature`). Every sound and subtitle track of the
+  video has a row, named as Audio ▸ Track names it. A sound track is kept as it is (its own packets), written as
+  FLAC (without loss, up to 8 channels), Dolby Digital or Dolby Digital Plus (5.1 at most), AAC or Opus, or left
+  out. Each format writes the layouts listed for it (`file_tracks.SOUND`'s `layouts`: each measured on the build,
+  written by mpv and read back by FFmpeg's decoder speaker for speaker; the Opus audio codec's encoder writes
+  5.0 and 6.1 with their speakers moved and refuses most others, the Dolby formats' refuse 6.0 and hexagonal); a
+  track is written in its own layout where its format writes it, else in the format's layout that keeps most of
+  its speakers in their places, the closest to its channels first: silent channels added where that holds each
+  of them (2.1 as 5.1 in Opus audio), the others mixed in by mpv where not (6.1 as 5.1), and the row says the layout
+  before the copy starts (`5.1 from 2.1`, `file_tracks.layout`, `layout_note`). A layout's one pair of surround
+  speakers is the same pair named side or back (a Dolby Digital, DTS or TrueHD decoder's 5.1(side) is Opus'
+  5.1: mpv's mixer moves one pair to the other where a layout has only the other). A subtitle track is
+  kept as it is, made SRT (text tracks; FFmpeg's conversion) or left out; one subtitle track may be drawn into
+  the picture as well (In the picture), with the viewer's Size and position, Text style and subtitle delay, the
+  planning player showing it as the player shows subtitles (its mpv's subtitle options and the track's id are the
+  file's: `file_copy.file_options`' `drawn`; Brightness in HDR is the file's own, 203 nits, as the peak is). The
+  bit rates are ours, fixed per format and channels (kbit/s; up to two channels, up to 5.1, more): Dolby Digital
+  256, 640, 640; Dolby Digital Plus 256, 768, 768; AAC 256, 512, 640; Opus 192, 384, 512 (`file_tracks.SOUND`).
+  The choices are the video's, never remembered for the next: every track is kept as it is, and where it cannot
+  be, a sound track is FLAC, a subtitle track SRT, else left out. A track is not kept as it is (its row greyed
+  with why) where the program that copies it would not read it as the player plays it: a video mpv plays as parts
+  joined together (an edition of parts, a list of files: mpv's `current-demuxer` is `timeline`; its subtitle
+  tracks cannot be made SRT either, a subtitle file added to it can), a subtitle file timed by frames (MicroDVD),
+  and a format a Matroska file cannot hold as it is (MP4's timed text: SRT by default). A sound file added to the
+  video is left out, its row greyed `Not from a sound file` (mpv plays it on the video's start, which a copy
+  cannot read for that file); it blocks no copy. Each track keeps its own flags (commentary, hearing impaired, a
+  subtitle track's default, forced) but the default sound track, which is the one playing; a sound track mpv
+  writes gets the source track's title and the flags mpv knows of it; the language is mpv's. The file has no
+  chapters (mpv writes none with the picture; a source's own would be on its timeline, not the file's: tracker);
+  a kept styled (ASS) track of the video takes the fonts the video carries. Where a subtitle track is drawn into
+  the picture, no subtitle track of the file is the default one and the drawn one's copy is not forced
+  (`Track.drawn`): another player would show it over the drawn lines.
+- **The writing**, in pieces in a folder beside the file (`<name>.pieces`: a copy needs about twice its size on
+  that drive until it is put together, never in the system's temporary folder). mpv's encode mode writes one
+  video and one sound track and copies nothing, so: the picture alone, by the player's mpv in encode mode with the
+  output `gpu-next-lavc` (the build's patch `0019-*`; INSTALLER.md), which renders without a window on Vulkan and
+  hands the picture to the encoder (`file_copy.command`); each sound track in another format by a sound-only run
+  of mpv from the sound that plays with the picture's first one: the picture's first time less the track's
+  offset, never before the source's start (`file_tracks.sound_command`: mpv plays the edition, so its times are
+  the player's; playback with the picture plays no sound before it); then the build's
+  own `ffmpeg.exe` beside `mpv.exe` (no other ffmpeg is used; a build without it greys Save a copy…) puts the
+  picture, the sound pieces and the tracks kept as they are together, every one copied as it is but SRT
+  (`file_tracks.join_command`), into `<name>.part`, and a helper mpv reads it back. Every piece is on one
+  timeline, the player's: mpv's playback time, which starts at the source's own start (mpv's
+  `demuxer-start-time`: a recording's .ts or .m2ts starts anywhere on its clock, before 0 too, as one recorded
+  just before its clock wraps). Every mpv run writes each frame at the time it plays it there (`--orawts`),
+  where no picture is before 0, so no muxer moves a piece's picture and its first time is the timeline's; a
+  subtitle file is on it as it is (mpv plays one on the playback's time); a track taken from the video's own file
+  (ffmpeg reads the file's own times) is moved onto it by the source's start. Every track is moved as the player
+  moves it (`file_tracks.Track.offset`; sound: the film's sound offset and Motion's lag; subtitles: the viewer's
+  subtitle delay and the file's Motion lag, once, kept or drawn alike), as an offset on its input at the join
+  (mpv's own run would write a negative sound delay as none; a drawn track's in its `sub-delay`), and the whole
+  file is moved back once by its picture's first time there (`file_tracks.first_time`), so its picture starts at
+  0 as the copy written in one run did. Every time a command takes is written to the microsecond
+  (`file_tracks.seconds`: a recording's run to tens of thousands of seconds). Where a track starts before the picture
+  (an offset that plays the sound earlier)
+  the file keeps what comes before the first picture and starts with it, every track moved on alike. The
+  part takes the name only when it is whole: each mpv ended with 0 (the output checks the file's end itself), the
+  picture was drawn in the rectangle the set was made for, libplacebo disabled no shader, ffmpeg ended with 0,
+  and the file read back holds the tracks planned, in order, each one's kind, format, language and channels, and
+  is not shorter than its picture (`file_tracks.check`). The output fails the file itself, with mpv's error code
+  and its words in the log, where the encoder does not start (at the video's rate and at a set one), where a
+  picture could not be drawn, and where the size shown, the pixels' shape, the rotation or the kind of video
+  (SDR or HDR) changes after the first picture (a file is written of one video; its pixel format, matrix, range,
+  primaries and transfer may change within a kind: the renderer converts them into the file's colour space, which
+  the copy sets. The processing is planned once, for the video as it starts: a later part tagged otherwise is
+  written with that plan, Levels' weights for the first part's colours too): `The video changes after … s`,
+  `The picture at … s could not be drawn`, said as `the video renderer ended with 2: <its words>`. A sound run
+  whose encoder does not open ends at once with its error (a file asked with sound is not written without it),
+  said in the viewer's words: which format, for which track and layout, and to choose another
+  (`file_copy_job.sound_failed`). An encoder that does not start is said in the
+  viewer's words (`file_copy_job.picture_failed`): which encoder, for which picture (its size and rate), and what
+  can be tried (another size, x265), its own words in the log; where its words give the sizes it takes on this
+  GPU (AMD's, the build's `ffmpeg-0004-*`), the copy says them with the picture's size (no size of a GPU is in
+  the player: they come from the encoder's line). A video
+  whose container gives no frame rate has its last frame for as long as the one before it; one of no known length
+  is copied too, its progress the time written. Anything else removes the part and the pieces and says why
+  (on a drive left with no room, that it is full and that a copy needs about twice its size there); a file of
+  that name stays as it was. The reason of a failed mpv is its first error, read from its own log in the job's
+  folder (what mpv prints carries no level), else what it said last on either stream (`Ran.said`: a run that ends
+  at once leaves its log short; the build prints its refusal on stdout). The copy's Playback log (`copy.log`, beside
+  the players') holds the
+  copy in a line (size, rate, encoder, the shaders in its picture, its tracks), what mpv, the encoder and ffmpeg
+  printed, and how it ended. The page names the step: the picture, sound track 2 of 3, putting the file together.
+- **The part and the pieces are the process's own, where it made them.** Before it writes, the process makes the
+  pieces folder and the part file, each only where none is there, and says each in the job's folder as it makes
+  it (`file_copy_job.claim`, `made.json`); a part or a pieces folder of that name it did not make ends the copy
+  (`<name>.part is in the way beside it: …`) and is never removed or written in, and a copy whose planning fails
+  made nothing to remove. Cancel, and closing the player, is the word `stop` on the process's input
+  (`file_copy_job.Stop`): the program writing (mpv or ffmpeg) is ended at once, and the process removes what it
+  made once the program has let go of it, then ends. The part takes the file's name at one point the word also
+  takes (`Stop.commit`): a word before it keeps the file of that name as it was, the read-back's time included;
+  a word after it finds the copy saved. A process that does not answer in 15 s is ended, and one that ended
+  without a word left what it made: the player then removes that, and names the part on the page where it cannot.
+  Cancel waits for that end and says it by the process's last message, as every end is said
+  (`CopyFeature._finished`): a file that had its name when the word came is saved, and so is a file that has its
+  name where the process ended before its last word (the part it made gone and the file there another than
+  before the copy). While a copy is made the player keeps a record of it in its local data folder
+  (`local_copy.records()`: its process's id and start, its file, its job's folder); the next start of a player
+  and the next copy remove what a copy whose process is gone made (by its job's `made.json`) and its job's folder
+  (only a `luxacris-copy-*` folder in the system's temporary folder), and leave a living copy's, another
+  player's too (`local_copy.sweep`). A second copy to a file a living copy writes is not started:
+  `Not saved: another copy is being written to <name> now.` (`local_copy.writing_to`). A copy never replaces the
+  file it is made of, by whatever path the two are named (`local_copy.same_file`).
+- **Fit to this GPU** takes no reading in the player that writes a copy while it does (`PlayerWindow._tier_held`:
+  its mpv shares the GPU), and counts no frame drawn meanwhile once it ends, so a copy never steps that player's
+  picture down or leaves a slower verdict in the cache; another player on the PC is not told (tracker).
+- **Off means off**: a copy that cannot be made as asked is not made another way. Save a copy… is greyed with the
+  reason (no video, a web video, a disc, an mpv without the output or its ffmpeg program, a renderer that is not
+  Vulkan, an encoder chosen whose maker's GPU the PC does not have), a track's choice that cannot be taken is
+  greyed on its own row with why (while a copy is written, every choice says `While a copy writes`), and
+  a planning player that gave up a step of the picture, left a plugin out until prepared or still waited for a
+  part of the picture (its rate, a doubler's shader), a picture size other than Fit, a video that reads as
+  another kind, or a track chosen that it does not have or cannot take ends the copy with that reason.
 - **Encoders**: the GPU makers' HEVC encoders (`hevc_amf`, `hevc_nvenc`, `hevc_qsv`) at a constant quantizer (20 for
-  P pictures), and x265 on the processor. None is tried ahead: one that cannot write on this PC ends the copy
-  with mpv's reason; AMD's, refused a picture outside the sizes it takes on the GPU, names them (the build's
-  `ffmpeg-0004-*`).
-- Tests: `tests/test_file_copy.py` (the file's set), `tests/test_file_copy_job.py` (the job, a whole file's
-  conditions), `tests/test_local_copy.py` (the page, the process's messages, cancelling), and with a real mpv
-  `tests/test_file_copy_mpv.py`.
+  P pictures), and x265 on the processor. A GPU maker's is offered wherever the PC has a GPU of that maker
+  (`CopyFeature.encoder_reason`, `matrix_cores.makers`: DXGI's adapters), whichever GPU the picture is rendered
+  on: the output hands the encoder the picture in the system's memory, and each opens a GPU of its own maker
+  (NVIDIA's the first NVIDIA GPU, Intel's a session of its own, AMD's Windows' default adapter); greyed `No NVIDIA
+  GPU here` (`AMD`, `Intel`) where there is none. The viewer's choice stays theirs; for a viewer who chose none,
+  the maker's of the GPU the picture is rendered on (x265 where it has none or is not known yet). None is tried
+  ahead: one that cannot write on this PC ends the copy with the viewer's words and mpv's reason in the log.
+- Tests: `tests/test_file_copy.py` (the file's set), `tests/test_file_tracks.py` (the tracks' rules, the commands,
+  the file read back), `tests/test_file_copy_job.py` (the job, the pieces, a whole file's conditions),
+  `tests/test_local_copy.py` (the block, the pages, the process's messages, cancelling, the records), and with a
+  real mpv `tests/test_file_copy_mpv.py` and `tests/test_file_tracks_mpv.py` (every format, the times against
+  the copy written in one run, kept packets, subtitles, an edition of parts, a failed or cancelled copy).

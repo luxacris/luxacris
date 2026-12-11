@@ -1058,13 +1058,14 @@ KEY_TABLE = {
     'info': ('Playback info', 'Window', ('I',)),
     'shortcuts': ('Keyboard shortcuts…', 'Window', ()),
     'user_guide': ('User guide', 'Window', ('F1',)),
-    # The six menus (local player), in the control bar's order.
+    # The seven menus (local player), in the control bar's order.
     'menu_audio': ('Audio menu', 'Window', ('Ctrl+1',)),
     'menu_subtitles': ('Subtitles menu', 'Window', ('Ctrl+2',)),
     'menu_queue': ('Playlist menu', 'Window', ('Ctrl+3',)),
     'menu_video': ('Video menu', 'Window', ('Ctrl+4',)),
     'menu_display': ('HDR menu', 'Window', ('Ctrl+5',)),
     'menu_post': ('Post-processing menu', 'Window', ('Ctrl+6',)),
+    'menu_copy': ('Processed copy menu', 'Window', ('Ctrl+7',)),
     # mpv's Shift+T (its T, ontop: T is Theater here) and Alt+0 / Alt+1 / Alt+2 (window-scale).
     'on_top': ('Always on top', 'Window', ('Shift+T',)),
     'size_50': ('Window size 50 %', 'Window', ('Alt+0',)),
@@ -2882,7 +2883,7 @@ class Controls(QWidget):
     SEEK_ROW = 28     # the seek bar's row: its whole height is the hit area
     BUTTON = 48       # every bar button: a 24 px glyph in a 48 px target (>= ICON_TOUCH_TARGET)
     # The right cluster's buttons may be narrower, never under ICON_TOUCH_TARGET: the local
-    # player's (PlayerWindow.BAR_RIGHT_BUTTON) are 40 wide, so a 960 px window keeps its six blocks.
+    # player's (PlayerWindow.BAR_RIGHT_BUTTON) are 40 wide, so a 960 px window keeps its six playback blocks.
     PLAY = 52         # play/pause, round
     VOLUME = 96       # the volume slider's width
     MARGIN = 14       # left and right; even, so play/pause sits on the centre line
@@ -2979,8 +2980,9 @@ class Controls(QWidget):
         self.right.addWidget(p.fullscreen_button)
         # Given up first when the console is too narrow to keep play/pause centred (the
         # local player's smallest windows): Playback info stays on I and in the right-click menu.
-        # Folded before that, in order: [(full, folded)]: the local player's Playback info, then
-        # its six menu buttons into one (PlayerWindow.folded_controls; the YouTube player has none).
+        # Folded before that, in order: [(full, folded)]: the local player's Playback info, its Processed
+        # copy button, then its six playback blocks into one (PlayerWindow.folded_controls; the YouTube player
+        # has none).
         self.folds = [(list(full), list(folded)) for full, folded in p.folded_controls()]
         staged = {id(w) for full, folded in self.folds for w in (*full, *folded)}
         self.optional = [w for w in (getattr(p, 'info_button', None),)

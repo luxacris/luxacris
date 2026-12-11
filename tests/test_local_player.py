@@ -984,7 +984,8 @@ def test_home_page_lists_recent_files(tmp_path, monkeypatch, media):
         # Settings: a submenu with the blocks, each opened directly (the bar is hidden here).
         settings = next(a for a in home.context_menu().actions() if a.text() == 'Settings').menu()
         assert [a.text() for a in settings.actions()] == ['Audio\tCtrl+1', 'Subtitles\tCtrl+2', 'Playlist\tCtrl+3',
-                                                         'Video\tCtrl+4', 'HDR\tCtrl+5', 'Post-processing\tCtrl+6']
+                                                         'Video\tCtrl+4', 'HDR\tCtrl+5', 'Post-processing\tCtrl+6',
+                                                         'Processed copy\tCtrl+7']
         next(a for a in settings.actions() if a.text().startswith('HDR')).trigger()
         assert window.settings_menu.isVisible() and window.settings_menu.page == 'display'
         window.settings_menu.hide()

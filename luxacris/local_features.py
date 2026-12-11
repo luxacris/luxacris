@@ -39,7 +39,7 @@ LOCAL_DATA = app_ids.local_data() / 'Local'
 # 'video' puts the row on the Video page instead (design 11.1), in local_ui.VIDEO_ORDER
 # for the known pages, else in feature order.
 ANCHORS = ('after:subtitles', 'after:chapters', 'after:speed', 'after:output', 'before:display',
-           'after:display', 'before:post', 'video')
+           'after:display', 'before:post', 'after:post', 'video')
 
 K, M = Qt.Key, Qt.KeyboardModifier
 CTRL, SHIFT, ALT = M.ControlModifier, M.ShiftModifier, M.AltModifier
