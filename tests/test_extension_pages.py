@@ -3,6 +3,7 @@
 """The installed extension's toolbar popup, site permissions and picture in headless Chrome and Edge."""
 import json
 from pathlib import Path
+import re
 import sys
 from urllib.parse import urlsplit
 
@@ -15,7 +16,7 @@ from scripts.register_browser import extension_id
 
 pytestmark = [pytest.mark.integration, pytest.mark.serial]
 W, H = 640, 360
-VIDEO = """<!doctype html><style>*{margin:0}video{display:block;width:640px;height:360px}</style>
+VIDEO = """<!doctype html><title>Colour test</title><style>*{margin:0}video{display:block;width:640px;height:360px}</style>
 <video src="/colour.mp4" autoplay muted loop playsinline></video>
 <script>setInterval(() => parent.postMessage([performance.timeOrigin, document.querySelector('video').currentTime],
 '*'), 100)</script>"""
@@ -204,7 +205,7 @@ def test_site_permission_and_picture(browser, video_site, embedded):
               sample.remove();
               return [select.value, select.offsetWidth, needed];
             })""")
-            assert [value for value, _, _ in rows] == ['off', 'auto', 'auto', 'on', 'auto']
+            assert [value for value, _, _ in rows] == ['off', 'auto', 'auto', 'on', 'auto', 'auto']
             assert all(width >= needed for _, width, needed in rows), rows
             popup.press('#saturation', 'End')
             popup.wait("document.querySelector('#levels-state').textContent === 'On'")
@@ -234,12 +235,15 @@ def test_site_permission_and_picture(browser, video_site, embedded):
                           (v['stages'].get('deband') == 'On' or
                            v['stages'].get('deband', '').startswith('Off · too slow')), 30)
             stages = video['stages']
-            gates = worker.evaluate('chrome.storage.local.get("gates").then(r => r.gates)')
-            prefix = 'restore:detail+' if stages['restore'] == 'On' else ''
-            measured, = [v['ms'] for k, v in gates.items() if k.endswith(f'|{W}x{H}|{prefix}deband:compressed')]
-            fits = video['fps'] is None or measured <= 1000 / video['fps']
-            assert measured > 0 and (stages['deband'] == 'On') == fits, (video, measured)
+            # Debanding is on exactly where the gate's time for the chain with it fits the frame's interval: on, the
+            # gate's reading of the chain drawn fits; off as too slow, the time it says is over the interval.
+            fits = stages['deband'] == 'On'
             assert ('deband' in video['running']) == fits, video
+            if fits:
+                assert 0 < video['gpuMs'] and (video['frameMs'] is None or video['gpuMs'] <= video['frameMs']), video
+            else:
+                slow = float(re.search(r'\(([\d.]+) ms per frame\)', stages['deband']).group(1))
+                assert video['frameMs'] is not None and slow + 0.5 > video['frameMs'], video
 
             def same_stages(popup):
                 for stage in ('deband', 'levels'):
@@ -247,6 +251,89 @@ def test_site_permission_and_picture(browser, video_site, embedded):
 
             use_controls(browser, page, same_stages)
         assert page.evaluate(documents) == before
+
+
+def rgb(png):
+    """The pixels of a PNG (bytes or a path) as one 32-bit RGB image."""
+    from PySide6.QtGui import QImage
+    image = QImage.fromData(png) if isinstance(png, bytes) else QImage(str(png))
+    return image.convertToFormat(QImage.Format.Format_RGB32)
+
+
+def at_half_a_second(page):
+    """The page's video paused on its frame at 0.5 s, drawn."""
+    page.evaluate('(async () => { const v = document.querySelector("video"); v.pause(); v.currentTime = 0.5;'
+                  ' await new Promise(r => v.onseeked = r); await new Promise(r => setTimeout(r, 500)); })()')
+
+
+def test_the_popup_shows_playback_info_and_downloads_the_players_shots(browser, video_site, tmp_path):
+    """On a processed page the popup's Playback info says what the page plays and runs, kept current while it is open;
+    its shots are PNG files the browser downloads into its download folder (here the test's), named as the players
+    name theirs: the processed picture exactly as the page shows it, and the page's own picture of the same frame."""
+    site, _ = video_site
+    url = site.url('/video.html')
+    pattern = f'http://{urlsplit(url).hostname}/*'
+    downloads = tmp_path / 'downloads'
+    downloads.mkdir()
+    browser.pipe_call('Browser.setDownloadBehavior', behavior='allow', downloadPath=str(downloads))
+    worker = browser.worker()
+    with browser.page(url, 'document.querySelector("video")?.currentTime > 0') as page:
+        if not page.evaluate('navigator.gpu?.requestAdapter().then(a => !!a)'):
+            pytest.skip('no WebGPU adapter on the loopback video page')
+        request_site(browser, popup_for(browser, page), pattern)
+        grant(browser, pattern)
+        until(lambda: worker.evaluate(REGISTERED), lambda matches: matches == [[pattern]])
+        lines = "document.querySelector('#info').textContent.split('\\n')"
+
+        def saturate_and_read(popup):
+            popup.press('#saturation', 'End')
+            popup.wait("document.querySelector('#levels-state').textContent === 'On'")
+            # The open popup's lines follow the page: the time per frame once the page has seen the frame rate.
+            popup.wait(f"{lines}[1]?.includes(' ms per frame at ')")
+            assert popup.evaluate("document.querySelector('#info-title').textContent") == 'Playback info'
+            read.extend(popup.evaluate(lines))
+
+        read = []
+        use_controls(browser, page, saturate_and_read)
+        # The players' order; the clip's own 30 fps; the size the time was read at, where not the size drawn.
+        assert read[0] == 'Input: 640×360 · 30 fps · 8-bit 4:2:0', read
+        assert re.fullmatch(r'Fit to this GPU: Auto · \d+\.\d of 33\.3 ms per frame at 30 fps( · timed at \d+×\d+)?',
+                            read[1]), read
+        assert read[2] == 'Output: SDR · 16-bit float', read
+        assert read[3].startswith('Renderer: WebGPU · ') and 'swiftshader' not in read[3].lower(), read
+        at_half_a_second(page)
+        shown = rgb(page.screenshot({'x': 0, 'y': 0, 'width': W, 'height': H}))
+
+        def shoot(popup):
+            note = lambda: popup.evaluate("document.querySelector('#shot-state').textContent")
+            assert popup.evaluate("document.querySelector('#pair').disabled") is False
+            # Below the popup's first screen: scrolled to, as a person does.
+            popup.evaluate("document.querySelector('#pair').scrollIntoView({block: 'center'})")
+            popup.click('#pair')
+            until(note, lambda text: text ==
+                  "Screenshots handed to the browser's downloads · Colour test 0-00-00.500 original and processed")
+            # Under Compare original the page shows its own picture of the same frame: Screenshot without subtitles
+            # takes that, and the lines say Compare in Fit's place.
+            popup.evaluate("document.querySelector('#compare').scrollIntoView({block: 'center'})")
+            popup.click('#compare')
+            popup.wait("document.querySelector('#compare').getAttribute('aria-checked') === 'true'")
+            popup.wait(f"{lines}[1] === 'Compare: original picture, effects off'")
+            popup.evaluate("document.querySelector('#shot').scrollIntoView({block: 'center'})")
+            popup.click('#shot')
+            until(note, lambda text: text == "Screenshot handed to the browser's downloads · Colour test 0-00-00.500.png")
+
+        use_controls(browser, page, shoot)
+        page.wait('new Promise(r => setTimeout(() => r(true), 300))')
+        plain = rgb(page.screenshot({'x': 0, 'y': 0, 'width': W, 'height': H}))
+    names = ['Colour test 0-00-00.500 original.png', 'Colour test 0-00-00.500 processed.png',
+             'Colour test 0-00-00.500.png']
+    until(lambda: sorted(p.name for p in downloads.iterdir()), lambda found: found == names)
+    original, processed, compared = (rgb(downloads / name) for name in names)
+    assert (processed.width(), processed.height()) == (original.width(), original.height()) == (W, H)
+    assert processed == shown, 'the processed picture as the page shows it'
+    assert original == plain, "the page's own picture of that frame"
+    assert compared == plain, 'under Compare original, the picture the page shows'
+    assert processed != plain
 
 
 @pytest.mark.parametrize('refused', [True, False], ids=['refusal', 'closed-prompt'])

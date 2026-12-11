@@ -462,6 +462,58 @@ machine's own measurement decides.
 The interval is checked again after 4 and 13 frames and every 240 frames after, and measured
 again from scratch after a change of playback rate.
 
+## Playback info and screenshots
+
+The popup's Playback info and its two shots are the players' (Playback info, I; Video ▸ Screenshots) where the page
+has what they need, in the players' words (`logic.js` `infoLines`, `shotName`; `tests/test_browser_words.py` runs them
+against the players' own functions).
+
+- **Playback info**: one line each, refreshed with the popup's one-second poll, from the report of the document
+  shown (`content.js` `report`), in the players' order. Input: the frame's size, `(shown w×h)` where its display size
+  differs, and its pixel format as bit depth and chroma, all read with the frame and dropped when the source changes
+  (`onSource`), and the source's own rate (`L.sourceRate`: the frames over their media time, a frame the page missed
+  counted as the frames its step spans; media time, so the playback speed leaves it). Then Compare original's line
+  (`Compare: original picture, effects off`, the players'), else Fit to this GPU: the row's value, the gate's reading
+  of the chain drawn or held (`readingAt`, which the gate reads too, `reading`) against the playback's frame interval
+  (`frameMs`, the gate's budget) at the playback's rate (the source's times the speed), and the size it was timed at
+  where that is not the size drawn (`gpuAt`: the gate times a chain at the screen's size first and reads that for a
+  smaller picture). Output (SDR and the canvas format's depth) and Renderer (WebGPU and the adapter: its description,
+  else the vendor and architecture the browser gives, which is all a browser without its developer features gives)
+  only while the processed picture is drawn or held (the report's `shown`). The players' other lines are about what the
+  page does not have (the container, codec and decoder, the HDR signal and the display, dropped frames, mpv, audio).
+- **What the page shows** is the draw's to say: each draw records it (`Session.shown`: the processed picture, or under
+  Compare original the page's own with the chain held, `at` its layout; null where it draws nothing), and `hide`
+  clears it. A shot asks for a draw first, so the same decision (the layout, the covering cases, protected video)
+  says whether there is a picture to take and which; Compare original turned on records it at once, also while
+  paused.
+- **Screenshots**: Screenshot without subtitles takes the picture shown; Screenshots original and processed takes
+  both. `shot(pair)` reads one frame (`VideoFrame`) and the time in the video in the task of that draw, and the
+  document's title (its media session's, else `document.title`) and address. The processed picture: the chain drawn
+  encodes that frame with the draw's view on a WebGPU `OffscreenCanvas` of the page canvas's size and format, in one
+  task between its own error scopes (a build's scopes stay paired), and the browser draws its bitmap into an 8-bit 2D
+  canvas (`render`); no pixel is converted on the page's thread. The original: the browser's 2D canvas draws the
+  frame's visible part at that size. Both are PNG (`convertToBlob`), returned to the popup as ArrayBuffers through
+  `executeScript`. The popup names them (`shotName`: that title, else the host and the last part of the address; the
+  time; ` original`, ` processed`) and clicks a download link for each: no `downloads` permission, nothing uploaded.
+  It says it handed them to the browser's downloads; where they land, under which name (the browser numbers a name
+  its folder holds, each file on its own) and whether the viewer cancelled, it cannot see. One that cannot be made
+  says why (`Screenshot failed · …`, a pair `Screenshot pair failed (both) · …`, the players' words).
+- Not offered: Screenshot (with subtitles: subtitles and controls on a page are drawn over the picture, by the site
+  or the browser, and are not in the chain's picture; only a capture of the tab's screen would hold them, with the
+  site's controls), JPEG, HDR and the folder (the players' windows' choices; the browser decides where downloads
+  go). In a private window the shots are off with the reason: in Edge and Chrome the popup runs in the normal
+  profile, so its download would go into the normal windows' download list. A CSS filter the site puts on the video
+  is in neither picture (the canvas is drawn without it too; Compare original shows it).
+- Measured on the RX 9070 XT, Chrome and Edge, 2026-12-11: the processed shot equals the page's processed picture
+  bit for bit at 1:1, enlarged (Upscale, Double then Downscale) and reduced (Downscale with Sharpen), with the levels,
+  on a 16-bit float and an 8-bit canvas, but that in Chrome two draws of one frame with Deband and Sharpen differed in
+  one pixel by one level in 2 of 6 runs (Edge 0 of 6); the original equals the page's own picture at 1:1, and so does
+  the single shot under Compare original. Where the page scales the video, the 2D canvas's scaling is not the
+  compositor's: up to 40 levels apart at sharp edges, under 1 level on average (the browser's default smoothing, the
+  closest of its settings). A shot while playing (pair, levels at 30 fps) left the processed draws 33 ms apart as
+  before, at most 59 ms (before the shot, up to 51 ms); a pair took about 62 ms at 1920×1080 and 190 ms at
+  3840×2160.
+
 ## Tests
 
 - `node --test tests/extension.test.cjs`: the decisions (settings, fit, colours, the gate and its steps in the
@@ -478,7 +530,16 @@ again from scratch after a change of playback rate.
   and the Auto choice's label in the popup, a change between choices that run the same), the real chain over a fake
   WebGPU device that records its passes (an output stage's pictures, the copy to the canvas, where
   the timestamps go, the size the gate draws at), the registration, on-demand stage scripts, the
-  service worker and the popup.
+  service worker and the popup; Playback info's lines and the source's rate, and the shots (the picture shown and
+  the frame's time, the chain's picture on a canvas of the page canvas's size and format, the original's visible
+  part, the refusals and their reasons, a shot's own GPU error stopping nothing, the names, the downloads, off in a
+  private window).
+- `tests/test_browser_words.py` (routine): Playback info's Input, Compare, Output and timing words and a shot's
+  file name are the players' (`picture_status`, `player_passes`, `quality_tiers`, `local_media.stream_name`,
+  `view_math.screenshot_path` in a short folder), the page's functions run in Node.js.
+- `tests/test_extension_pages.py` (integration, Chrome and Edge): on a processed page the popup's Playback info
+  lines, and its shots downloaded into the test's folder, named as the players name theirs, the processed one
+  equal to the page's picture, the original and the single shot under Compare original to the page's own.
 - `tests/test_browser_shaders.py` (routine): the scripts are current and correctly licensed;
   Deband's names are neutral; Restore's script is the player's passes translated, in the player's
   order; a change to the player's Restore GLSL, weights or strengths makes it stale; the player's

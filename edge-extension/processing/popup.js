@@ -17,6 +17,8 @@ globalThis.showProcessing = async function (tab, page, host, $) {
   // list's pick, the switch and a row keep its site; until then the poll follows videoFor, else the page. A click, a row and the browser's answer act on the view they were
   // made in. The settings are storage's, kept current by its changes (the worker turns sites on and off).
   let stored = await S.all(), view, chosen = false, seen = [], here = [page], listed = '';
+  // What the last shot gave: its files, or why it failed.
+  let shotNote = '';
   const viewOf = (site, note = '') => ({site, s: L.settings(stored, site), note});
   function show(v) {
     view = v;
@@ -42,6 +44,16 @@ globalThis.showProcessing = async function (tab, page, host, $) {
     view.documentId = best?.documentId;
     $('compare').setAttribute('aria-checked', String(view.s.on && !!v?.compare));
     $('compare').disabled = !view.s.on || !v?.canCompare;
+    // The players' shots, while the page shows the processed picture or, under Compare original, its own with the
+    // processed one held (the report's `shown`); in a private window they are off and say why.
+    const privateOff = tab.incognito ? L.shotsPrivate(/ Edg\//.test(navigator.userAgent)) : '';
+    for (const id of ['shot', 'pair']) $(id).disabled = !!privateOff || !v?.shown;
+    $('shot-state').textContent = privateOff || shotNote;
+    $('shot-state').hidden = !$('shot-state').textContent;
+    // Playback info, refreshed with each poll.
+    const lines = best ? L.infoLines(best, v) : [];
+    $('info').textContent = lines.join('\n');
+    $('info').hidden = $('info-title').hidden = !lines.length;
     if (!view.s.on) { text.textContent = view.note || 'Off'; return; }
     if (!best) {
       text.textContent = own.length ? 'No video on this page yet.' : view.site === page ? 'Reload the page to start.'
@@ -102,6 +114,29 @@ globalThis.showProcessing = async function (tab, page, host, $) {
   $('expand').addEventListener('change', () => change({expand: $('expand').checked}));
   $('gpuFit').addEventListener('change', () => change({gpuFit: $('gpuFit').value}));
   $('sites').addEventListener('change', () => { chosen = true; show(viewOf($('sites').value)); });
+  // A shot of the view's video, each file named as the players name theirs (L.shotName: the title and address of the
+  // document shot) and handed to the browser's downloads from here: no permission is asked, and the browser puts the
+  // files where it puts downloads (or does not, which the popup cannot see).
+  async function shoot(pair) {
+    const [run] = await chrome.scripting.executeScript({target: {tabId: tab.id, documentIds: [view.documentId]},
+      args: [pair], func: pair => globalThis.LuxAcrisProcessing?.shot(pair)}).catch(() => []);
+    const r = run?.result;
+    if (r?.processed || r?.original) {
+      const files = pair ? [[r.original, ' original'], [r.processed, ' processed']] : [[r.processed || r.original, '']];
+      for (const [bytes, kind] of files) {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([bytes], {type: 'image/png'}));
+        link.download = L.shotName(r.title, r.url, r.time, kind);
+        link.click();
+      }
+      const base = L.shotName(r.title, r.url, r.time).slice(0, -'.png'.length);
+      shotNote = pair ? `Screenshots handed to the browser's downloads · ${base} original and processed`
+        : `Screenshot handed to the browser's downloads · ${base}.png`;
+    } else shotNote = r?.error || L.shotFailed(null, pair);
+    status();
+  }
+  $('shot').addEventListener('click', () => shoot(false));
+  $('pair').addEventListener('click', () => shoot(true));
   // Every site's GPU timings are made again (a timing taken while the GPU was busy).
   $('retime').addEventListener('click', async () => {
     await chrome.storage.local.set({gates: {}});

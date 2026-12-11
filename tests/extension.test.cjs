@@ -6457,7 +6457,7 @@ test('a held forwarded key runs one request at a time and stops with the key; se
 // ---- Picture processing on other sites (edge-extension/processing/) ----
 
 function processingLogic() {
-  const context = vm.createContext({URL});
+  const context = vm.createContext({URL, TextDecoder});
   vm.runInContext(read('processing/logic.js'), context);
   return context.LuxAcrisLogic;
 }
@@ -6871,6 +6871,87 @@ test('stored gate timings: failures and too-slow timings are timed again after a
 // The content script on a page with one video, over fake WebGPU, VideoFrame and frame callbacks.
 // `oom`: stages whose chain the fake device has no memory for; `slowTime`: ticks each timing takes;
 // `runtime`: an extension runtime (the content script then loads stage scripts through it).
+test("Playback info on other sites says what the page has, in the players' words and order", () => {
+  const L = processingLogic();
+  const page = {adapter: 'AMD Radeon RX 9070 XT', canvas: 'rgba16float'};
+  const video = {width: 1920, height: 1080, display: [1920, 1080], rate: 24000 / 1001, speed: 1, format: 'NV12',
+    fit: 'Auto · 1 step down', gpuMs: 4.21, frameMs: 41.708, gpuAt: null, shown: 'processed', compare: false};
+  assert.deepEqual([...L.infoLines(page, video)], ['Input: 1920×1080 · 23.976 fps · 8-bit 4:2:0',
+    'Fit to this GPU: Auto · 1 step down · 4.2 of 41.7 ms per frame at 23.976 fps', 'Output: SDR · 16-bit float',
+    'Renderer: WebGPU · AMD Radeon RX 9070 XT']);
+  // The source's own rate at any speed; Fit's budget and rate are the playback's; a time read at another size says so.
+  assert.deepEqual([...L.infoLines(page, {...video, speed: 2, frameMs: 20.854, gpuAt: [3840, 2160]})].slice(0, 2),
+    ['Input: 1920×1080 · 23.976 fps · 8-bit 4:2:0',
+      'Fit to this GPU: Auto · 1 step down · 4.2 of 20.9 ms per frame at 47.952 fps · timed at 3840×2160']);
+  // Pixels shown at another size than coded: the shown size, as the players say it.
+  assert.equal(L.infoLines(page, {...video, display: [2560, 1080]})[0],
+    'Input: 1920×1080 (shown 2560×1080) · 23.976 fps · 8-bit 4:2:0');
+  assert.equal(L.infoLines(page, {...video, display: [1920, 1440]})[0],
+    'Input: 1920×1080 (shown 1920×1440) · 23.976 fps · 8-bit 4:2:0');
+  // Under Compare original the players' line takes Fit's place; the output is still the held picture's.
+  assert.deepEqual([...L.infoLines(page, {...video, compare: true, shown: 'original'})],
+    ['Input: 1920×1080 · 23.976 fps · 8-bit 4:2:0', 'Compare: original picture, effects off',
+      'Output: SDR · 16-bit float', 'Renderer: WebGPU · AMD Radeon RX 9070 XT']);
+  // No processed picture shown or held (the browser's own, HDR, protected video): no Output, no Renderer.
+  assert.deepEqual([...L.infoLines(page, {...video, shown: null, fit: null})],
+    ['Input: 1920×1080 · 23.976 fps · 8-bit 4:2:0']);
+  // Only what is known: no size, rate or format read yet, no time, a browser that names no graphics card.
+  assert.deepEqual([...L.infoLines({adapter: null, canvas: 'bgra8unorm'}, {width: 640, height: 360, display: null,
+    rate: null, speed: 1, format: null, fit: 'Auto · measuring…', gpuMs: null, frameMs: null, shown: 'processed'})],
+    ['Input: 640×360', 'Fit to this GPU: Auto · measuring…', 'Output: SDR · 8-bit', 'Renderer: WebGPU']);
+  assert.deepEqual([...L.infoLines(page, {width: 0, height: 0, fit: null, shown: null})], []);
+  // A time with no interval yet is not said; a time of 0 is.
+  assert.equal(L.infoLines(page, {...video, frameMs: null})[1], 'Fit to this GPU: Auto · 1 step down');
+  assert.equal(L.infoLines(page, {...video, rate: 25, frameMs: 40, gpuMs: 0, fit: 'Keep my choices · frames drop'})[1],
+    'Fit to this GPU: Keep my choices · frames drop · 0.0 of 40.0 ms per frame at 25 fps');
+  // The frame's pixel format as the players' Input line names a layout.
+  assert.deepEqual(['I420', 'I420P10', 'I420AP12', 'NV12', 'I422', 'I422P12', 'I444P10', 'RGBA', 'BGRX', null, 'XYZ']
+    .map(L.pixelLayout), ['8-bit 4:2:0', '10-bit 4:2:0', '12-bit 4:2:0', '8-bit 4:2:0', '8-bit 4:2:2', '12-bit 4:2:2',
+    '10-bit 4:4:4', '8-bit RGB', '8-bit RGB', null, null]);
+});
+
+test("Playback info's rate is the source's own: its frames over their media time, whatever the playback speed", () => {
+  const L = processingLogic();
+  // Media times as the page reads them (whole microseconds), 13 frames at a rate.
+  const at = (rate, n = 13) => Array.from({length: n}, (_, i) => Math.round(i / rate * 1e6) / 1e6);
+  assert.equal(L.sourceRate(at(24000 / 1001)).toFixed(3), '23.976');
+  // 59.94 and 29.97, where one frame's step alone reads 59.941 and 29.970.
+  assert.equal(L.sourceRate(at(60000 / 1001)).toFixed(3), '59.940');
+  assert.equal(L.sourceRate(at(30000 / 1001)).toFixed(3), '29.970');
+  // A frame the page did not see: its step counts the frames it spans.
+  assert.equal(L.sourceRate(at(24000 / 1001).filter((_, i) => i !== 6)).toFixed(3), '23.976');
+  // A seek back and a step of a second or more are no frame steps; under three steps there is no rate.
+  assert.equal(L.sourceRate([...at(25, 6), 0.1, 0.14, 0.18]).toFixed(3), '25.000');
+  assert.equal(L.sourceRate([0, 0.04, 0.08]), null);
+  assert.equal(L.sourceRate([0, 1.5, 3, 4.5, 6]), null);
+});
+
+test('a shot or a pair that cannot be made says why, in the players\' words', () => {
+  const L = processingLogic();
+  assert.equal(L.shotFailed('gpu-memory'), 'Screenshot failed · not enough GPU memory');
+  assert.equal(L.shotFailed('controls', true),
+    "Screenshot pair failed (both) · the browser's own video controls would be covered");
+  assert.equal(L.shotFailed(null, true), 'Screenshot pair failed (both) · no processed picture now');
+});
+
+test("a shot's file is named as the players name a web video's: its title, else its address, then the time", () => {
+  const L = processingLogic();
+  assert.equal(L.shotName('Clip: one/two ', 'https://a.example/v', 83.4567), 'Clip one two 0-01-23.457.png');
+  assert.equal(L.shotName('Clip', 'https://a.example/v', 3723.5, ' original'), 'Clip 1-02-03.500 original.png');
+  // No title, or the address as the title: the host and the last part of the path, read as UTF-8, its extension off.
+  assert.equal(L.shotName('', 'https://A.example/films/caf%C3%A9.mp4/', 0), 'a.example · café 0-00-00.000.png');
+  assert.equal(L.shotName('https://a.example/', 'https://a.example/', 0), 'a.example 0-00-00.000.png');
+  assert.equal(L.shotName(' ', 'http://[::1]:8080/a.b.mp4', 0), '1 · a.b 0-00-00.000.png');
+  // At most 70 characters (one outside the BMP counts once), spaces and dots at the ends dropped; none left: Stream.
+  assert.equal(L.shotName('x'.repeat(69) + '😀tail', 'https://a.example/', 1), 'x'.repeat(69) + '😀 0-00-01.000.png');
+  assert.equal(L.shotName('.. a ..', 'https://a.example/', 1), 'a 0-00-01.000.png');
+  assert.equal(L.shotName('?*', 'https://a.example/', 1), 'Stream 0-00-01.000.png');
+  // A millisecond halfway goes to the even one, as Python's round(); before the start is the start.
+  assert.equal(L.shotName('a', 'u', 0.0625), 'a 0-00-00.062.png');
+  assert.equal(L.shotName('a', 'u', 0.1875), 'a 0-00-00.188.png');
+  assert.equal(L.shotName('a', 'u', -3), 'a 0-00-00.000.png');
+});
+
 function processingPage({origin = 'https://video.example', site = {on: true, deband: 'quality'}, gpu = true, frameError = null, transfer = 'bt709',
   space = null,
   mediaKeys = null, cost = {deband: 3, levels: 0.5, restore: 6, double: 9, sharpen: 2, denoise: 4}, square = true, gates = {},
@@ -6883,10 +6964,12 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   const local = {sites: {[origin]: site}, gates: {...gates}};
   const changed = [];
   const counts = {submits: 0, created: [], timed: [], destroyed: 0, inflight: 0, maxInflight: 0, creating: 0,
-    maxCreating: 0, configured: [], formats: [], timeOptions: [], views: []};
+    maxCreating: 0, configured: [], formats: [], timeOptions: [], views: [], targets: [], sources: [], pictures: [],
+    frames: [], shotScopes: []};
   let frameCallback = null, ready = 4, tracks = [], rate = 1;
-  // `drawError`: the chain's draw makes a validation error.
-  const state = {frameError, transfer, space, rect, drawError: false};
+  // `drawError`: the chain's draw makes a validation error; `shotError`: the error a shot's canvas makes
+  // ('out-of-memory', 'validation'); `onEncode`: called as a picture is made a PNG.
+  const state = {frameError, transfer, space, rect, drawError: false, shotError: null, onEncode: null};
   Object.defineProperty(video, 'readyState', {get: () => ready});
   Object.defineProperty(video, 'videoWidth', {get: () => size[0]});
   Object.defineProperty(video, 'videoHeight', {get: () => size[1]});
@@ -6914,13 +6997,41 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   w.VideoFrame = class {
     constructor() {
       if (state.frameError) { const e = new Error(state.frameError); e.name = state.frameError; throw e; }
+      if (ready < 2) { const e = new Error('no current frame'); e.name = 'InvalidStateError'; throw e; }
       this.colorSpace = state.space || {matrix: 'bt709', primaries: 'bt709', transfer: state.transfer, fullRange: false};
       this.format = 'NV12';
       this.visibleRect = {x: 0, y: 0, width: size[0], height: size[1]};
       this.displayWidth = square ? size[0] : size[0] * 0.75;
       this.displayHeight = size[1];
+      this.closed = false;
+      counts.frames.push(this);
     }
-    close() {}
+    // As the browser's: a closed frame has no size or format.
+    close() { Object.assign(this, {closed: true, format: null, displayWidth: 0, displayHeight: 0}); }
+  };
+  // What a shot makes: pictures in memory, a WebGPU one (its configuration, its picture as a bitmap) or a 2D one that
+  // records what was drawn into it; a picture's PNG is its record.
+  w.OffscreenCanvas = class {
+    constructor(width, height) {
+      Object.assign(this, {width, height, calls: [], configured: null});
+      counts.pictures.push(this);
+    }
+    getContext(kind) {
+      if (kind === 'webgpu') return {configure: c => {
+        // Whether the shot's own scopes were pushed in this run of the page's script (no await in between).
+        counts.shotScopes.push(scopes.slice(-2).every(s => s.fresh));
+        if (state.shotError) raise(state.shotError, state.shotError.replace(/-/g, ' '));
+        this.configured = c;
+      }, getCurrentTexture: () => ({createView: () => ({canvas: this})})};
+      return {drawImage: (...args) => this.calls.push(['drawImage', ...args])};
+    }
+    transferToImageBitmap() { return {bitmap: this}; }
+    async convertToBlob(options) {
+      state.onEncode?.();
+      const record = JSON.stringify([options.type, this.width, this.height,
+        this.calls.map(c => c[1]?.bitmap ? 'canvas' : 'frame')]);
+      return {arrayBuffer: async () => new TextEncoder().encode(record).buffer};
+    }
   };
   w.chrome = {storage: {local: {get: async keys => {
     const out = {};
@@ -6937,9 +7048,14 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
     for (const fn of uncaptured) fn({error: {message}, preventDefault() {}});
   };
   let lose = null;
-  const device = {lost: new Promise(r => { lose = r; }), importExternalTexture: () => ({}), queue: {submit: () => counts.submits++},
+  const device = {lost: new Promise(r => { lose = r; }), importExternalTexture: ({source}) => ({source}),
+    queue: {submit: () => counts.submits++},
     createCommandEncoder: () => ({finish: () => ({})}),
-    pushErrorScope: filter => scopes.push({filter, error: null}),
+    pushErrorScope: filter => {
+      const scope = {filter, error: null, fresh: true};
+      scopes.push(scope);
+      queueMicrotask(() => { scope.fresh = false; });
+    },
     popErrorScope: async () => scopes.pop().error,
     addEventListener: (type, fn) => { if (type === 'uncapturederror') uncaptured.push(fn); },
     limits: {maxTextureDimension2D: textureMost, maxStorageBufferBindingSize: bindingMost}};
@@ -6956,6 +7072,8 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
       if (names.some(n => oom.includes(n))) raise('out-of-memory', 'out of memory');
       return {names, output: stages.some(s => s.stage.shown === true), encode(encoder, source, kind, target, view) {
         counts.views.push(view);
+        counts.targets.push(target);
+        counts.sources.push([source, kind]);
         if (state.drawError) raise('validation', 'Invalid CommandBuffer');
       },
         destroy() { counts.destroyed++; }};
@@ -7012,6 +7130,7 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   return {dom, w, video, local, counts, origin, state, scopes, raise, observers, lose: () => lose({}),
     canvas: () => w.document.querySelector('canvas.luxacris-processing'),
     report: () => w.LuxAcrisProcessing.report(),
+    shot: pair => w.LuxAcrisProcessing.shot(pair),
     setReady: r => { ready = r; },
     setMediaKeys: k => { mediaKeys = k; },
     setSize: s => { size = s; },
@@ -7112,6 +7231,253 @@ test('Compare original reveals the video and resumes the same measured chain whi
     assert.deepEqual([...p.report().video.running], ['deband', 'levels']);
     assert.equal(p.report().video.compare, false);
     assert.deepEqual(resources(), built);
+  } finally { p.dom.window.close(); }
+});
+
+// A shot's PNG as the fake's pictures record it: [type, width, height, what was drawn into it ('canvas': the GPU's
+// picture, 'frame': the video's frame)].
+const record = bytes => JSON.parse(new TextDecoder().decode(bytes));
+// A value of the page's realm as plain data.
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test("a shot is the processed picture the page shows, drawn for it from one frame, and a pair adds the page's own",
+  async () => {
+  const p = processingPage({site: {on: true, deband: 'quality', contrast: 110}, rect: [592, 333, 20, 30]});
+  try {
+    await flush();
+    await p.frame(0.04);
+    p.video.currentTime = 12.5;
+    p.w.document.title = 'A film';
+    // The clock goes on while the files are made: the name keeps the frame's time.
+    p.state.onEncode = () => { p.video.currentTime += 1; };
+    const frames = p.counts.frames.length, pictures = p.counts.pictures.length, submits = p.counts.submits;
+    const shot = await p.shot(true);
+    assert.deepEqual([shot.time, shot.title, shot.url], [12.5, 'A film', 'https://video.example/watch']);
+    // One frame read for both pictures, closed after.
+    assert.equal(p.counts.frames.length, frames + 1);
+    const frame = p.counts.frames.at(-1);
+    assert.equal(frame.closed, true);
+    // The page's picture drawn for the shot, then the chain's picture of the frame read, with the draw's view, on a
+    // canvas of the page canvas's size and format, which the browser drew into an 8-bit picture.
+    assert.equal(p.counts.submits, submits + 2);
+    const [drawn, made] = p.counts.views.slice(-2);
+    assert.deepEqual(plain(made), plain(drawn));
+    assert.equal(made.levels.contrast, 110, 'the levels with the chain');
+    assert.deepEqual(p.counts.sources.at(-1), [{source: frame}, 'external']);
+    assert.equal(p.counts.pictures.length, pictures + 3);
+    const [gpu, processed, original] = p.counts.pictures.slice(pictures);
+    assert.equal(p.counts.targets.at(-1).canvas, gpu);
+    assert.deepEqual([gpu.width, gpu.height, gpu.configured.format, gpu.configured.alphaMode],
+      [592, 333, 'rgba16float', 'opaque']);
+    assert.deepEqual(processed.calls, [['drawImage', {bitmap: gpu}, 0, 0]]);
+    assert.deepEqual(record(shot.processed), ['image/png', 592, 333, ['canvas']]);
+    // The page's own picture: the browser draws the visible part of the same frame at that size.
+    assert.deepEqual(record(shot.original), ['image/png', 592, 333, ['frame']]);
+    const [, source, ...place] = original.calls[0];
+    assert.equal(source, frame);
+    assert.deepEqual(place.map(n => n + 0), [0, 0, 1920, 1080, 0, 0, 592, 333]);
+    // A single shot: the processed picture alone; processing goes on as before.
+    const single = await p.shot(false);
+    assert.deepEqual(record(single.processed), ['image/png', 592, 333, ['canvas']]);
+    assert.equal(single.original, undefined);
+    assert.equal(p.counts.pictures.length, pictures + 5);
+    assert.equal(p.canvas().style.visibility, 'visible');
+    assert.deepEqual([...p.report().video.running], ['deband', 'levels']);
+    // The media session's title before the document's (the players name a web video as the media controls show it).
+    Object.defineProperty(p.w.navigator, 'mediaSession', {value: {metadata: {title: 'Episode 2'}}, configurable: true});
+    assert.equal((await p.shot(false)).title, 'Episode 2');
+  } finally { p.dom.window.close(); }
+});
+
+test("under Compare original a shot is the page's own picture, and a pair still holds both", async () => {
+  const p = processingPage({site: {on: true, brightness: 5}});
+  try {
+    await flush();
+    // Turned on while paused: what the page shows is known at once, with no next frame.
+    p.w.LuxAcrisProcessing.toggleCompare();
+    assert.equal(p.report().video.shown, 'original');
+    const pictures = p.counts.pictures.length, submits = p.counts.submits;
+    const single = await p.shot(false);
+    assert.equal(single.processed, undefined);
+    assert.deepEqual(record(single.original), ['image/png', 640, 360, ['frame']]);
+    assert.equal(p.counts.pictures.length, pictures + 1);
+    assert.equal(p.counts.submits, submits, 'no picture of the chain made');
+    const pair = await p.shot(true);
+    assert.deepEqual([record(pair.original)[3], record(pair.processed)[3]], [['frame'], ['canvas']]);
+    assert.equal(p.counts.submits, submits + 1);
+    assert.equal(p.canvas().style.visibility, 'hidden');
+    p.w.LuxAcrisProcessing.toggleCompare();
+    assert.equal(p.report().video.shown, 'processed');
+  } finally { p.dom.window.close(); }
+});
+
+test('a shot of a cropped picture takes the part the page shows, at the size it is drawn', async () => {
+  // A 16:9 video covering a 4:3 box: the page shows its middle; at two device pixels per CSS pixel.
+  const p = processingPage({site: {on: true, brightness: 5}, rect: [480, 360], screen: [1920, 1080, 2]});
+  try {
+    p.video.style.objectFit = 'cover';
+    await p.event('resize');
+    await flush();
+    const pictures = p.counts.pictures.length;
+    const shot = await p.shot(true);
+    const [gpu, , original] = p.counts.pictures.slice(pictures);
+    assert.deepEqual([gpu.width, gpu.height], [960, 720]);
+    assert.deepEqual(record(shot.original).slice(1, 3), [960, 720]);
+    const [, , ...place] = original.calls[0];
+    assert.deepEqual(place.map(n => n + 0), [240, 0, 1440, 1080, 0, 0, 960, 720]);
+  } finally { p.dom.window.close(); }
+});
+
+test('a shot is refused with the reason while no processed picture is shown, and its own GPU error stops nothing',
+  async () => {
+  const p = processingPage();
+  try {
+    await flush();
+    assert.equal(p.report().video.shown, 'processed');
+    // The browser's controls over the video: the reason the picture is not drawn.
+    p.video.controls = true;
+    await p.frame(0.04);
+    assert.equal(p.report().video.shown, null);
+    assert.deepEqual({...await p.shot(false)}, {error: "Screenshot failed · the browser's own video controls would be covered"});
+    assert.deepEqual({...await p.shot(true)},
+      {error: "Screenshot pair failed (both) · the browser's own video controls would be covered"});
+    p.video.controls = false;
+    await p.frame(0.08);
+    // Held by Compare original, then covered: no shot offered.
+    p.w.LuxAcrisProcessing.toggleCompare();
+    p.video.controls = true;
+    await p.frame(0.09);
+    assert.equal(p.report().video.compare, true);
+    assert.equal(p.report().video.shown, null);
+    p.video.controls = false;
+    p.w.LuxAcrisProcessing.toggleCompare();
+    await p.frame(0.1);
+    // Out of GPU memory, or an error, for the shot's own picture: said, and the picture goes on being drawn.
+    let t = 0.1;
+    for (const [error, said] of [['out-of-memory', 'not enough GPU memory'], ['validation', 'the GPU could not run it']]) {
+      p.state.shotError = error;
+      const before = p.counts.frames.length;
+      assert.deepEqual({...await p.shot(true)}, {error: `Screenshot pair failed (both) · ${said}`});
+      assert.equal(p.counts.frames.length, before + 1);
+      assert.equal(p.counts.frames.at(-1).closed, true);
+      p.state.shotError = null;
+      await p.frame(t += 0.04);
+      assert.equal(p.report().video.status, null);
+      assert.equal(p.canvas().style.visibility, 'visible');
+      assert.equal(p.scopes.length, 0, 'the scopes stay paired');
+    }
+    assert.ok(p.counts.shotScopes.length >= 2 && p.counts.shotScopes.every(Boolean),
+      "the shot's GPU calls are made where its scopes are pushed");
+    // A frame the browser does not let the page read: its reason.
+    p.state.frameError = 'SecurityError';
+    assert.deepEqual({...await p.shot(false)}, {error: "Screenshot failed · this site's video cannot be read"});
+    p.state.frameError = null;
+    // No current frame (a seek): no shot.
+    p.setReady(1);
+    assert.deepEqual({...await p.shot(false)}, {error: 'Screenshot failed · no processed picture now'});
+    p.setReady(4);
+    // A frame of another size than the chain was made for (the next frame starts again): no shot of the old chain.
+    for (const size of [[1280, 1080], [1920, 800]]) {
+      p.setSize(size);
+      assert.deepEqual({...await p.shot(false)}, {error: 'Screenshot failed · no processed picture now'});
+    }
+    p.setSize([1920, 1080]);
+    // A video that became protected, asked before its next frame: the draw the shot asks for finds it.
+    p.setMediaKeys({});
+    assert.deepEqual({...await p.shot(false)}, {error: 'Screenshot failed · protected video'});
+    assert.equal(p.report().video.status, 'Off · protected video');
+    p.setMediaKeys(null);
+    // Nothing chosen: no chain, no shot.
+    await p.change({on: true});
+    assert.equal(p.report().video.shown, null);
+    assert.deepEqual({...await p.shot(false)}, {error: 'Screenshot failed · no processed picture now'});
+  } finally { p.dom.window.close(); }
+});
+
+test('no shot is offered of a chain being replaced, nor while Compare original holds none', async () => {
+  // Each stage takes a while to make: a change back to a chain timed before keeps the one drawn until the new one is
+  // made, under Compare original too.
+  const p = processingPage({site: {on: true, deband: 'quality'}, slowCreate: 60});
+  try {
+    await flush(400);
+    await p.change({on: true, deband: 'quality', brightness: 5});
+    await flush(400);
+    assert.deepEqual([...p.report().video.running], ['deband', 'levels']);
+    p.w.LuxAcrisProcessing.toggleCompare();
+    assert.equal(p.report().video.shown, 'original');
+    await p.change({on: true, deband: 'quality'});
+    assert.equal(p.report().video.compare, true);
+    assert.equal(p.report().video.shown, null);
+    assert.deepEqual({...await p.shot(false)}, {error: 'Screenshot failed · no processed picture now'});
+    await flush(400);
+    assert.equal(p.report().video.shown, 'original');
+    assert.ok((await p.shot(false)).original);
+  } finally { p.dom.window.close(); }
+  // A stage that cannot be made while Compare original is on: nothing runs, nothing is held, no shot.
+  const q = processingPage({site: {on: true, deband: 'quality'}, oom: ['restore']});
+  try {
+    await flush();
+    q.w.LuxAcrisProcessing.toggleCompare();
+    await q.change({on: true, restore: 'compressed'});
+    await flush();
+    const v = q.report().video;
+    assert.equal(v.compare, true);
+    assert.equal(v.stages.restore, 'Off · not enough GPU memory');
+    assert.equal(v.shown, null);
+  } finally { q.dom.window.close(); }
+});
+
+test("the report gives Playback info the source's size, rate and format, the drawn chain's time and the interval",
+  async () => {
+  const p = processingPage({site: {on: true, deband: 'quality', contrast: 110}, square: false});
+  try {
+    await flush();
+    for (let i = 0; i < 5; i++) await p.frame(i / 25);
+    const page = p.report(), v = page.video;
+    assert.equal(page.adapter, 'test fake');
+    assert.equal(page.canvas, 'rgba16float');
+    // Pixels not square: the size the frame is shown at beside its own.
+    assert.deepEqual([v.width, v.height, [...v.display], v.format], [1920, 1080, [1440, 1080], 'NV12']);
+    assert.deepEqual([v.rate.toFixed(3), v.speed, v.frameMs], ['25.000', 1, 40]);
+  } finally { p.dom.window.close(); }
+  const q = processingPage({site: {on: true, deband: 'quality', contrast: 110}});
+  try {
+    await flush();
+    for (let i = 0; i < 5; i++) await q.frame(i / 25);
+    // The gate's timing of the chain drawn, timed at the size drawn (the fake's deband, 3, after 0.5).
+    const v = q.report().video;
+    assert.deepEqual([v.gpuMs, v.gpuAt, v.shown, [...v.display]], [3.5, null, 'processed', [1920, 1080]]);
+    // At twice the speed: the source's rate stays, the interval halves.
+    q.video.playbackRate = 2;
+    q.video.dispatchEvent(new q.w.Event('ratechange'));
+    for (let i = 5; i < 10; i++) await q.frame(i / 25);
+    const fast = q.report().video;
+    assert.deepEqual([fast.rate.toFixed(3), fast.speed, fast.frameMs.toFixed(3)], ['25.000', 2, '20.000']);
+    // Held by Compare original: the time of the chain held.
+    q.w.LuxAcrisProcessing.toggleCompare();
+    await q.frame(0.44);
+    assert.deepEqual([q.report().video.gpuMs, q.report().video.shown], [3.5, 'original']);
+    q.w.LuxAcrisProcessing.toggleCompare();
+    // A new source: what was read of the last one goes with it until its first frame is read.
+    q.setSize([1280, 720]);
+    q.video.dispatchEvent(new q.w.Event('loadstart'));
+    const next = q.report().video;
+    assert.deepEqual([next.width, next.height, next.display, next.format, next.rate], [1280, 720, null, null, null]);
+    await flush();
+    assert.deepEqual([q.report().video.width, q.report().video.format], [1280, 'NV12']);
+    // Nothing chosen: no chain, no time.
+    await q.change({on: true});
+    assert.equal(q.report().video.gpuMs, null);
+  } finally { q.dom.window.close(); }
+});
+
+test("the Fit line's time names the size it was timed at where that is not the size drawn", async () => {
+  // A 640×360 picture on a 4K screen: the gate times the chain at the screen's size and reads that for the picture.
+  const p = processingPage({site: {on: true, deband: 'quality'}, screen: [3840, 2160, 1]});
+  try {
+    await flush();
+    const v = p.report().video;
+    assert.deepEqual([v.gpuMs, [...v.gpuAt]], [3.5, [3840, 2160]]);
   } finally { p.dom.window.close(); }
 });
 
@@ -8492,7 +8858,8 @@ test('the gate times a chain at the size asked for, the picture drawn at it', as
 
 // `allSites`: the user gave the extension access to every site in the browser (getAll then lists
 // https://*/* instead of each site). `frames`: the tab's documents (tabDocument), the page first.
-function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.example/watch', incognito = false, allow = true,
+function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.example/watch', tabTitle = '', incognito = false,
+  allow = true,
   allSites = false, apis = [], frames = [], session = {}, answer = () => undefined} = {}) {
   const local = {sites};
   const log = [];
@@ -8579,26 +8946,27 @@ function processingChrome({sites = {}, granted = [], tabUrl = 'https://video.exa
           for (const d of docs) d.LuxAcrisProcessing ??= {report: () => null};
           return [];
         }
-        return docs.map(d => {
+        return Promise.all(docs.map(async d => {
           const world = details.world === 'MAIN' ? {document: d.document, location: d.location, URL} : d;
           return {frameId: d.frameId ?? frames.indexOf(d), documentId: d.documentId,
-            result: vm.runInContext(`(${details.func})(...${JSON.stringify(details.args || [])})`, vm.createContext(world))};
-        });
+            result: await vm.runInContext(`(${details.func})(...${JSON.stringify(details.args || [])})`, vm.createContext(world))};
+        }));
       },
     },
     // The tab the popup is opened on (5); a query by address finds it where its site's pattern is asked.
-    tabs: {query: async q => [{id: 5, url: tabUrl, incognito}].filter(t => q.active || q.url?.includes(own(t.url)))},
+    tabs: {query: async q => [{id: 5, url: tabUrl, title: tabTitle, incognito}]
+      .filter(t => q.active || q.url?.includes(own(t.url)))},
   };
   return {chrome, local, log, on, registered: () => registered};
 }
 
 // A document of the tab: its site, its frames ([src, width, height]) and, where processing runs in
 // it, its report.
-function tabDocument(documentId, origin, {iframes = [], report = null} = {}) {
+function tabDocument(documentId, origin, {iframes = [], report = null, shot = undefined} = {}) {
   return {documentId, location: {origin}, URL,
     document: {querySelectorAll: selector => selector !== 'iframe' ? []
       : iframes.map(([src, width, height]) => ({src, getBoundingClientRect: () => ({width, height})}))},
-    ...(report ? {LuxAcrisProcessing: {report: () => report, setCompare() {}}} : {})};
+    ...(report ? {LuxAcrisProcessing: {report: () => report, setCompare() {}, shot}} : {})};
 }
 
 test('the content script is registered for the sites that are on and still allowed', async () => {
@@ -8839,6 +9207,138 @@ test("the Fit to this GPU row offers the players' Auto and Keep my choices for t
   try {
     await flush();
     assert.equal(q.$('gpuFit').value, 'keep');
+  } finally { q.dom.window.close(); }
+});
+
+test("the popup shows Playback info and hands the players' shots of the picture shown to the browser's downloads",
+  async () => {
+  const live = processingPage({site: {on: true, deband: 'quality'}, rect: [640, 360]});
+  const top = live.origin;
+  await flush();
+  for (let i = 0; i < 5; i++) await live.frame(i / 25);
+  live.video.currentTime = 83.4567;
+  live.w.document.title = 'A film: part 1';
+  const docs = [tabDocument('page', top)];
+  docs[0].LuxAcrisProcessing = live.w.LuxAcrisProcessing;
+  // The tab's title as the popup opened: the files are named after the document shot, as it is when shot.
+  const p = processingPopup({tabUrl: top + '/watch', tabTitle: 'Another film', sites: {[top]: {on: true, deband: 'quality'}},
+    granted: [top + '/*'], frames: docs});
+  const downloads = [];
+  const blobs = new Map();
+  p.dom.window.URL.createObjectURL = blob => { const url = `blob:${blobs.size}`; blobs.set(url, blob); return url; };
+  p.dom.window.HTMLAnchorElement.prototype.click = function () { downloads.push([this.download, this.href]); };
+  const files = from => Promise.all(downloads.slice(from).map(async ([, url]) =>
+    record(new Uint8Array(await blobs.get(url).arrayBuffer()))[3]));
+  const poll = async () => { await new Promise(r => setTimeout(r, 1100)); await flush(); };
+  try {
+    await flush();
+    assert.equal(p.$('info-title').hidden, false);
+    assert.equal(p.$('info').hidden, false);
+    assert.equal(p.dom.window.getComputedStyle(p.$('info')).whiteSpace, 'pre-line', 'a line each');
+    assert.equal(p.$('info').textContent, ['Input: 1920×1080 · 25 fps · 8-bit 4:2:0',
+      'Fit to this GPU: Auto · 3.5 of 40.0 ms per frame at 25 fps', 'Output: SDR · 16-bit float',
+      'Renderer: WebGPU · test fake'].join('\n'));
+    assert.equal(p.$('shot').textContent, 'Screenshot without subtitles');
+    assert.equal(p.$('pair').textContent, 'Screenshots original and processed');
+    assert.equal(p.$('shot').disabled, false);
+    assert.equal(p.$('shot-state').hidden, true);
+    p.$('pair').click();
+    await flush();
+    assert.deepEqual(downloads.map(d => d[0]), ['A film part 1 0-01-23.457 original.png',
+      'A film part 1 0-01-23.457 processed.png']);
+    assert.deepEqual(await files(0), [['frame'], ['canvas']]);
+    assert.ok(downloads.every(([, url]) => blobs.get(url).type === 'image/png'));
+    assert.equal(p.$('shot-state').textContent,
+      "Screenshots handed to the browser's downloads · A film part 1 0-01-23.457 original and processed");
+    assert.equal(p.$('shot-state').hidden, false);
+    const run = p.log.filter(e => e[0] === 'execute' && e[1] === 'func').at(-1);
+    assert.deepEqual([...run[2].documentIds], ['page']);
+    const pictures = live.counts.pictures.length;
+    p.$('shot').click();
+    await flush();
+    assert.deepEqual(downloads.slice(2).map(d => d[0]), ['A film part 1 0-01-23.457.png']);
+    assert.deepEqual(await files(2), [['canvas']]);
+    assert.equal(live.counts.pictures.length, pictures + 2, 'the processed picture alone');
+    assert.equal(p.$('shot-state').textContent,
+      "Screenshot handed to the browser's downloads · A film part 1 0-01-23.457.png");
+    // Under Compare original: the page's own picture, and the players' line in Fit's place.
+    live.w.LuxAcrisProcessing.setCompare(true);
+    await poll();
+    assert.equal(p.$('shot').disabled, false);
+    assert.equal(p.$('info').textContent, ['Input: 1920×1080 · 25 fps · 8-bit 4:2:0',
+      'Compare: original picture, effects off', 'Output: SDR · 16-bit float', 'Renderer: WebGPU · test fake'].join('\n'));
+    p.$('shot').click();
+    await flush();
+    assert.deepEqual(downloads.slice(3).map(d => d[0]), ['A film part 1 0-01-23.457.png']);
+    assert.deepEqual(await files(3), [['frame']]);
+    live.w.LuxAcrisProcessing.setCompare(false);
+    // A shot the page refuses: its reason, and nothing handed over.
+    live.video.controls = true;
+    await live.frame(0.4);
+    p.$('pair').click();
+    await flush();
+    assert.equal(downloads.length, 4);
+    assert.equal(p.$('shot-state').textContent,
+      "Screenshot pair failed (both) · the browser's own video controls would be covered");
+    // The next poll reads that no processed picture is shown: greyed, and no line of a processed output.
+    await poll();
+    assert.equal(p.$('shot').disabled, true);
+    assert.equal(p.$('pair').disabled, true);
+    assert.equal(p.$('info').textContent, 'Input: 1920×1080 · 25 fps · 8-bit 4:2:0');
+  } finally { p.dom.window.close(); live.dom.window.close(); }
+});
+
+test('a shot the page does not answer says it failed', async () => {
+  const top = 'https://video.example';
+  const report = {adapter: null, canvas: null, video: {...playing(1280, 720).video, stages: {deband: 'On'}, shown: 'processed'}};
+  const p = processingPopup({tabUrl: top, sites: {[top]: {on: true, deband: 'quality'}}, granted: [top + '/*'],
+    frames: [tabDocument('page', top, {report})]});
+  try {
+    await flush();
+    assert.equal(p.$('pair').disabled, false);
+    p.$('pair').click();
+    await flush();
+    assert.equal(p.$('shot-state').textContent, 'Screenshot pair failed (both) · no processed picture now');
+  } finally { p.dom.window.close(); }
+});
+
+test('the shots are off in a private window and say why, Playback info stays', async () => {
+  const top = 'https://video.example';
+  const report = {adapter: 'amd rdna-4', canvas: 'bgra8unorm',
+    video: {...playing(1280, 720).video, stages: {deband: 'On'}, fit: 'Auto', shown: 'processed', format: 'I420'}};
+  const options = {tabUrl: top, incognito: true, sites: {[top]: {on: true, deband: 'quality'}}, granted: [top + '/*'],
+    frames: [tabDocument('page', top, {report, shot: () => { throw new Error('no shot here'); }})]};
+  const p = processingPopup(options);
+  try {
+    await flush();
+    assert.equal(p.$('shot').disabled, true);
+    assert.equal(p.$('pair').disabled, true);
+    assert.equal(p.$('shot-state').textContent,
+      'Off in incognito windows: the browser would list the files among the downloads of its normal windows.');
+    assert.equal(p.$('shot-state').hidden, false);
+    assert.equal(p.$('info').textContent, ['Input: 1280×720 · 8-bit 4:2:0', 'Fit to this GPU: Auto',
+      'Output: SDR · 8-bit', 'Renderer: WebGPU · amd rdna-4'].join('\n'));
+  } finally { p.dom.window.close(); }
+  // Edge names its private windows.
+  const e = processingPopup(options);
+  Object.defineProperty(e.dom.window.navigator, 'userAgent', {configurable: true,
+    value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0 Safari/537.36 Edg/150.0'});
+  try {
+    await flush();
+    assert.equal(e.$('shot-state').textContent,
+      'Off in InPrivate windows: the browser would list the files among the downloads of its normal windows.');
+  } finally { e.dom.window.close(); }
+  // A site whose video is not processed: greyed, with no note of its own (the status says why), no info lines.
+  const q = processingPopup({tabUrl: top, sites: {[top]: {on: true, deband: 'quality'}}, granted: [top + '/*'],
+    frames: [tabDocument('page', top, {report: {adapter: null, canvas: null, video: {...playing(0, 0).video,
+      status: 'Off · protected video', stages: {deband: 'Off · protected video'}, fit: null, shown: null}}})]});
+  try {
+    await flush();
+    assert.equal(q.$('shot').disabled, true);
+    assert.equal(q.$('shot-state').hidden, true);
+    assert.equal(q.$('info').hidden, true);
+    assert.equal(q.$('info-title').hidden, true);
+    assert.equal(q.$('status').textContent, 'Off · protected video');
   } finally { q.dom.window.close(); }
 });
 

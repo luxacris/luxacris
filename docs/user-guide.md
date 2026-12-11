@@ -343,7 +343,8 @@ Lux Acris switch on in YouTube's page (there of the picture in the page's player
 no video plays says so. The format, HDR and folder choices are one setting for both players: a choice made in
 one is the other's next shot. A shot is named after its video and the time in it: a YouTube video by its title,
 a video from a private window (or one the player cannot tell is not private) as `Private video`, a file by its
-name. The player saves each shot in the folder chosen and uploads none of them.
+name. The player saves each shot in the folder chosen and uploads none of them. On other sites the extension's
+popup takes its shots of the picture the page shows ([Picture processing on other sites](#picture-processing-on-other-sites)).
 
 ### Processed copy
 
@@ -1433,6 +1434,28 @@ you chose and gives nothing up: where the card cannot keep up, frames drop, and 
 enough GPU memory. A new graphics card or browser version is timed again, a
 stage that was too slow or failed is timed again the next day, and **Time
 again** in the popup times everything again at once.
+
+**Playback info**, after the picture settings in the popup, says what the players' Playback info (I) says where the
+page knows it, in their order, and follows the page while the popup is open: the video's size, its own frame rate
+and its pixel format (Input); Fit to this GPU with the time the graphics card takes per frame for the picture drawn,
+against the time between frames at the playback speed, and the size it was timed at where that is another size
+(`timed at 3840×2160`), or under Compare original "Compare: original picture, effects off"; then, while the
+processed picture is shown or held, its depth (Output) and the graphics card (Renderer). A browser without its
+developer features names the card by its maker and family only, for example `amd rdna-4`. The players' other lines
+are about their window, the display, the decoder and the sound, which the page does not have.
+
+**Screenshot without subtitles** takes the picture the page shows: the processed one, or under Compare original the
+page's own. **Screenshots original and processed** takes both, from one frame. Each is a PNG file that the popup
+hands to the browser's downloads, named as the players name theirs: the video's title as the site gives it to the
+media controls, else the page's title, then the time in the video, and `… original.png` and `… processed.png` for
+the pair. The browser puts the files where it puts downloads, or asks where if it is set to. Where a file of that
+name is there already, the browser numbers the new one, each file of a pair on its own (`… original (1).png` beside
+`… processed.png`). The processed picture is the one the page shows. The original is the page's own picture of the
+same frame at the same size, as Compare original shows it; where the page scales the video, its sharp edges can
+differ slightly from what the browser shows. A filter the site puts on the video (one that greys it, say) is in
+neither picture. A shot holds the picture alone: subtitles and controls drawn over the video are not in it, so the
+players' Screenshot, with subtitles, is not here. The buttons are greyed while no processed picture is shown or held,
+and are off in private windows: the browser would list the files among the downloads of its normal windows.
 
 Some videos cannot be processed. Nothing is drawn over them, and the popup
 says why: protected (DRM) video, which covers the big streaming services; a
