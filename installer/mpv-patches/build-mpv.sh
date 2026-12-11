@@ -256,10 +256,12 @@ rm -rf "$ROOT/build/ffmpeg" && mkdir -p "$ROOT/build/ffmpeg" && cd "$ROOT/build/
 NO_SPIRV=$ROOT/no-spirv-compiler
 mkdir -p "$NO_SPIRV"
 for tool in glslc glslang glslangValidator; do printf '#!/bin/sh\nexit 1\n' > "$NO_SPIRV/$tool"; chmod +x "$NO_SPIRV/$tool"; done
+# Of FFmpeg's programs only ffmpeg, which runs on this build's DLLs: it says what the build's encoders take
+# (tests/test_file_copy_mpv.py).
 # GPL version 3, with the libraries of shinchiro's recipe (packages/ffmpeg.cmake at 20260928) that MSYS2
 # packages (the ones it does not: INSTALLER.md); the TLS of network streams through OpenSSL as there.
 PATH="$NO_SPIRV:$PATH" "$ROOT/src/ffmpeg/configure" --prefix="$PREFIX" --enable-shared --disable-static \
-    --enable-gpl --enable-version3 --enable-runtime-cpudetect --disable-doc --disable-programs \
+    --enable-gpl --enable-version3 --enable-runtime-cpudetect --disable-doc --disable-ffplay --disable-ffprobe \
     --enable-libass --enable-libbluray --enable-libdvdnav --enable-libdvdread --enable-libfreetype \
     --enable-libfribidi --enable-libfontconfig --enable-libharfbuzz --enable-lcms2 --enable-libmodplug \
     --enable-libopenmpt --enable-libmp3lame --enable-libopus --enable-libsoxr --enable-libspeex \
@@ -303,24 +305,24 @@ fi   # REPACKAGE
 
 step package
 rm -rf "$OUT" && mkdir -p "$OUT"
-cp "$ROOT/build/mpv/mpv.exe" "$ROOT/build/mpv/mpv.com" "$OUT/"
+cp "$ROOT/build/mpv/mpv.exe" "$ROOT/build/mpv/mpv.com" "$PREFIX/bin/ffmpeg.exe" "$OUT/"
 # No d3dcompiler_43.dll (shinchiro's build has one): mpv and libplacebo load Windows' d3dcompiler_47.dll, which
 # Windows 10 and later have in System32, before any other
-# Every DLL mpv.exe loads that is not Windows' own: this build's prefix, else MSYS2's UCRT64.
+# Every DLL mpv.exe and ffmpeg.exe load that is not Windows' own: this build's prefix, else MSYS2's UCRT64.
 prefix_bin=$(cygpath -m "$PREFIX/bin" | sed 's/[][\.*^$()+?{}|]/\\&/g')     # this build's prefix, wherever ROOT is
-ntldd -R "$OUT/mpv.exe" | awk '{print $3}' | tr '\\' '/' | grep -iE "^$prefix_bin/|/ucrt64/bin/" \
+for exe in mpv.exe ffmpeg.exe; do ntldd -R "$OUT/$exe"; done | awk '{print $3}' | tr '\\' '/' | grep -iE "^$prefix_bin/|/ucrt64/bin/" \
     | sort -u | while read -r dll; do cp "$(cygpath -u "$dll")" "$OUT/"; done
 # ntldd looks for a DLL's imports beside that DLL first, so for MSYS2's libdvdnav it names MSYS2's libdvdread (and
 # its libdvdcss); Windows loads the one beside mpv.exe. So this build's DLLs replace MSYS2's of the same name, and
-# a DLL that nothing in the folder loads any more (from mpv.exe, through the folder's own files) goes: only the
+# a DLL that nothing in the folder loads any more (from mpv.exe or ffmpeg.exe, through the folder's own files) goes: only the
 # ones named here (DROPPED), which ntldd reached through MSYS2's copies alone. Any other stops the build, as a DLL
 # that is loaded only at run time would otherwise leave the package without a word.
 DROPPED=" libdvdcss-2.dll "
 for f in "$PREFIX"/bin/*.dll; do
     if [[ -f $OUT/$(basename "$f") ]]; then cp "$f" "$OUT/"; fi
 done
-loaded=" mpv.exe "
-queue=(mpv.exe)
+loaded=" mpv.exe ffmpeg.exe "
+queue=(mpv.exe ffmpeg.exe)
 while ((${#queue[@]})); do
     file=${queue[0]}
     queue=("${queue[@]:1}")
@@ -332,12 +334,12 @@ for f in "$OUT"/*.dll; do
     name=$(basename "$f")
     if [[ $loaded != *" ${name,,} "* ]]; then
         [[ $DROPPED == *" ${name,,} "* ]] \
-            || { echo "not loaded by mpv.exe, and not one to drop (DROPPED): $name" >&2; exit 1; }
-        echo "not loaded by mpv.exe: $name"; rm "$f"
+            || { echo "not loaded by mpv.exe or ffmpeg.exe, and not one to drop (DROPPED): $name" >&2; exit 1; }
+        echo "not loaded by mpv.exe or ffmpeg.exe: $name"; rm "$f"
     fi
 done
 # Without their debug information, as shinchiro's build strips its mpv.exe (MSYS2's DLLs are stripped)
-strip --strip-all "$OUT/mpv.exe" "$OUT/mpv.com"
+strip --strip-all "$OUT/mpv.exe" "$OUT/mpv.com" "$OUT/ffmpeg.exe"
 for f in "$PREFIX"/bin/*.dll; do
     if [[ -f $OUT/$(basename "$f") ]]; then strip --strip-all "$OUT/$(basename "$f")"; fi
 done
@@ -424,6 +426,12 @@ configured "$ROOT/build/mpv/config.h" HAVE_LIBBLURAY HAVE_DVDNAV HAVE_D3D_HWACCE
 # FFmpeg's side of those decoders, and QSV
 configured "$ROOT/build/ffmpeg/config.h" CONFIG_D3D11VA CONFIG_DXVA2 CONFIG_VULKAN CONFIG_NVDEC CONFIG_VAAPI \
     CONFIG_LIBVPL
+# A processed copy: FFmpeg's program, the HEVC encoders of the three GPU makers and x265, encoders of sound
+# and of subtitle text, and Matroska
+configured "$ROOT/build/ffmpeg/config.h" CONFIG_FFMPEG CONFIG_LIBOPUS
+configured "$ROOT/build/ffmpeg/config_components.h" CONFIG_HEVC_AMF_ENCODER CONFIG_HEVC_NVENC_ENCODER \
+    CONFIG_HEVC_QSV_ENCODER CONFIG_LIBX265_ENCODER CONFIG_FLAC_ENCODER CONFIG_AC3_ENCODER CONFIG_EAC3_ENCODER \
+    CONFIG_AAC_ENCODER CONFIG_SUBRIP_ENCODER CONFIG_MATROSKA_MUXER
 # srt://, sftp://, https://
 configured "$ROOT/build/ffmpeg/config_components.h" CONFIG_LIBSRT_PROTOCOL CONFIG_LIBSSH_PROTOCOL \
     CONFIG_HTTPS_PROTOCOL

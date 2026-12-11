@@ -113,7 +113,7 @@ def test_the_shipped_mpv_is_the_players_own_build_pinned_by_its_sums(tmp_path, m
     pin, kept = bi.RUNTIMES['mpv'], bi.MPV_PATCHES
     assert pin['folder'] == 'mpv-patched' and re.fullmatch(r'\d{8}', pin['release'])
     assert pin['digest'] == 'sha256:' + bi.sha256(kept / 'SHA256SUMS')
-    assert {'mpv.exe', 'mpv.com', 'msys2-packages.txt'} <= set(pin['files'])
+    assert {'mpv.exe', 'mpv.com', 'ffmpeg.exe', 'msys2-packages.txt'} <= set(pin['files'])
     # No Microsoft DLL: mpv and libplacebo load Windows' own d3dcompiler_47.dll (docs/dev/third-party.md)
     assert not [name for name in pin['files'] if name.lower().startswith('d3dcompiler')]
     assert pin['files']['msys2-packages.txt'] == bi.sha256(kept / 'msys2-packages.txt')
@@ -159,15 +159,20 @@ def test_the_shipped_mpv_is_the_players_own_build_pinned_by_its_sums(tmp_path, m
     # the build never runs mpv (the harness tests below ask it)
     assert not re.search(r'mpv\.(com|exe)"? +--', build)
     feature = build[build.index('step "what the build can do"'):build.index('step "licence texts')]
-    calls = {line.split()[1]: line.split()[2:] for line in feature.replace('\\\n', ' ').splitlines()
-             if line.startswith('configured "')}
+    calls = {}
+    for line in feature.replace('\\\n', ' ').splitlines():
+        if line.startswith('configured "'):
+            calls.setdefault(line.split()[1], []).extend(line.split()[2:])
     assert calls == {
         '"$ROOT/build/mpv/config.h"': ['HAVE_LIBBLURAY', 'HAVE_DVDNAV', 'HAVE_D3D_HWACCEL', 'HAVE_VULKAN',
                                        'HAVE_VAAPI_WIN32', 'HAVE_FFNVCODEC'],
         '"$ROOT/build/ffmpeg/config.h"': ['CONFIG_D3D11VA', 'CONFIG_DXVA2', 'CONFIG_VULKAN', 'CONFIG_NVDEC',
-                                          'CONFIG_VAAPI', 'CONFIG_LIBVPL'],
-        '"$ROOT/build/ffmpeg/config_components.h"': ['CONFIG_LIBSRT_PROTOCOL', 'CONFIG_LIBSSH_PROTOCOL',
-                                                     'CONFIG_HTTPS_PROTOCOL']}
+                                          'CONFIG_VAAPI', 'CONFIG_LIBVPL', 'CONFIG_FFMPEG', 'CONFIG_LIBOPUS'],
+        '"$ROOT/build/ffmpeg/config_components.h"': [
+            'CONFIG_HEVC_AMF_ENCODER', 'CONFIG_HEVC_NVENC_ENCODER', 'CONFIG_HEVC_QSV_ENCODER',
+            'CONFIG_LIBX265_ENCODER', 'CONFIG_FLAC_ENCODER', 'CONFIG_AC3_ENCODER', 'CONFIG_EAC3_ENCODER',
+            'CONFIG_AAC_ENCODER', 'CONFIG_SUBRIP_ENCODER', 'CONFIG_MATROSKA_MUXER',
+            'CONFIG_LIBSRT_PROTOCOL', 'CONFIG_LIBSSH_PROTOCOL', 'CONFIG_HTTPS_PROTOCOL']}
     assert 'grep -qxF "#define $macro 1" "$header"' in feature
     assert "describe --abbrev=9 --tags --dirty --match 'v0.*')" in feature and '!= *-dirty ]]' in feature
     assert r'grep -qxF "#define VERSION \"$described\"" "$ROOT/build/mpv/common/version.h"' in feature

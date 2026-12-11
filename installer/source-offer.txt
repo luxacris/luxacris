@@ -46,8 +46,9 @@ The programs:
 
   mpv.exe (in .tools\mpv): mpv at commit $mpv_commit$mpv_changed, the Lux Acris
     build $mpv_release, made in MSYS2 by the scripts in
-    installer\mpv-patches of Source\LuxAcris-source.zip, and the libraries
-    beside it in .tools\mpv (among them FFmpeg, x264, x265, libplacebo,
+    installer\mpv-patches of Source\LuxAcris-source.zip, FFmpeg's program
+    ffmpeg.exe of the same build, and the libraries beside them in
+    .tools\mpv (among them FFmpeg, x264, x265, libplacebo,
     libass, FreeType, HarfBuzz and LuaJIT; .tools\mpv\corresponding-source.txt
     lists every source file of the build), with the scripts used to build
     it. As built it is licensed under the GNU GPL version 3 or later.

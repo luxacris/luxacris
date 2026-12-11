@@ -1,8 +1,8 @@
 diff --git a/DOCS/man/vo.rst b/DOCS/man/vo.rst
-index d462acae0e..6892812fdf 100644
+index d462acae0e..c13516e104 100644
 --- a/DOCS/man/vo.rst
 +++ b/DOCS/man/vo.rst
-@@ -38,6 +38,45 @@ Available video output drivers are:
+@@ -38,6 +38,60 @@ Available video output drivers are:
  
      https://github.com/mpv-player/mpv/wiki/GPU-Next-vs-GPU
  
@@ -24,7 +24,22 @@ index d462acae0e..6892812fdf 100644
 +    that rate instead, as a display of that rate would show them, from the
 +    first frame to the last frame's end.
 +
-+    mpv ends with exit code 3 if the file could not be written whole.
++    The last frame of a file whose container gives no frame rate lasts as
++    the frame before it.
++
++    A file is written of one video: the output fails if the size shown, the
++    pixels' shape, the rotation or the kind of video (SDR or HDR) changes
++    while it writes, or if a picture could not be drawn. The pixel format,
++    the matrix, the range, the primaries and the transfer function may
++    change within a kind: they are converted into the target's color space,
++    which is the file's. With ``--target-prim`` and ``--target-trc`` set it
++    is one for every part of a video (but for an sRGB target with
++    ``--sdr-adjust-gamma=no``, which takes the video's own SDR transfer); a
++    target that follows the video and changes with it fails the file. mpv
++    then ends with an error's exit code: 2 where the error stops playback, 3
++    where the file's end could not be written. So does a file asked with
++    sound whose audio encoder does not open (``--oac``, with any video
++    output): it is not written without its sound.
 +
 +    The following global options are supported by this video output:
 +
@@ -49,7 +64,7 @@ index d462acae0e..6892812fdf 100644
      General purpose, customizable, GPU-accelerated video output driver. It
      supports extended scaling methods, dithering, color management, custom
 diff --git a/audio/out/ao_lavc.c b/audio/out/ao_lavc.c
-index 0771062d16..93db11e724 100644
+index 0771062d16..720b5fbbb4 100644
 --- a/audio/out/ao_lavc.c
 +++ b/audio/out/ao_lavc.c
 @@ -29,6 +29,7 @@
@@ -83,7 +98,22 @@ index 0771062d16..93db11e724 100644
      const int *samplerates;
      int ret = mp_avcodec_get_supported_config(NULL, codec,
                                                AV_CODEC_CONFIG_SAMPLE_RATE,
-@@ -289,7 +299,7 @@ static bool audio_write(struct ao *ao, void **data, int samples)
+@@ -170,7 +180,13 @@ static int init(struct ao *ao)
+     return 0;
+ 
+ fail:
+-    mp_mutex_unlock(&ao->encode_lavc_ctx->lock);
++    // The encode context's lock is not held here: releasing it (as this did)
++    // left it broken on Windows, and mpv waited for ever at its next lock.
++    // A file asked with sound whose encoder does not open is not written
++    // without it: the file fails, and mpv ends with an error.
++    MP_ERR(ao, "The sound cannot be encoded as asked: a file asked with sound "
++           "is not written without it\n");
++    mp_encoder_fail(ac->enc);
+     ac->shutdown = true;
+     return -1;
+ }
+@@ -289,7 +305,7 @@ static bool audio_write(struct ao *ao, void **data, int samples)
  
      mp_mutex_unlock(&ectx->lock);
  
@@ -273,7 +303,7 @@ index 15f3814ef0..cc769f114b 100644
      return rc;
  }
 diff --git a/player/video.c b/player/video.c
-index 0b5a0d6dee..39891f8cde 100644
+index 0b5a0d6dee..e41d371be5 100644
 --- a/player/video.c
 +++ b/player/video.c
 @@ -419,9 +419,14 @@ static void shift_frames(struct MPContext *mpctx)
@@ -294,7 +324,38 @@ index 0b5a0d6dee..39891f8cde 100644
             !mpctx->opts->video_latency_hacks;
  }
  
-@@ -1325,7 +1330,13 @@ void write_video(struct MPContext *mpctx)
+@@ -966,6 +971,14 @@ static void schedule_frame(struct MPContext *mpctx, struct vo_frame *frame)
+     }
+ }
+ 
++// An encoding output that draws each refresh (gpu-next-lavc): the file
++// holds every frame's whole time, and it takes no seek while it writes.
++static bool drawn_to_end(struct MPContext *mpctx)
++{
++    struct vo *vo = mpctx->video_out;
++    return vo && vo->driver->encode && !(vo->driver->caps & VO_CAP_UNTIMED);
++}
++
+ // Determine the mpctx->past_frames[0] frame duration.
+ static void calculate_frame_duration(struct MPContext *mpctx)
+ {
+@@ -983,6 +996,15 @@ static void calculate_frame_duration(struct MPContext *mpctx)
+             duration = pts1 - pts0;
+     }
+ 
++    // The last frame of a file whose container gives no frame rate has no
++    // known duration, and display sync shows it for no refresh. In a file
++    // drawn to its end it lasts as the frame before it.
++    if (duration < 0 && drawn_to_end(mpctx) && mpctx->num_past_frames >= 2 &&
++        mpctx->past_frames[1].duration > 0)
++    {
++        duration = mpctx->past_frames[1].duration;
++    }
++
+     // The following code tries to compensate for rounded Matroska timestamps
+     // by "unrounding" frame durations, or if not possible, approximating them.
+     // These formats usually round on 1ms. Some muxers do this incorrectly,
+@@ -1325,7 +1347,11 @@ void write_video(struct MPContext *mpctx)
      // hr-seek past EOF -> returns last frame, but terminates playback. The
      // early EOF is needed to trigger the exit before the next seek is executed.
      // Always using early EOF breaks other cases, like images.
@@ -302,10 +363,8 @@ index 0b5a0d6dee..39891f8cde 100644
 +    // An encoding output that draws each refresh (gpu-next-lavc) takes no
 +    // seek while it writes, and the last frame's refreshes are part of the
 +    // file: it ends as without sound, when the output has drawn them.
-+    bool drawn_to_end = vo->driver->encode &&
-+                        !(vo->driver->caps & VO_CAP_UNTIMED);
 +    if (logical_eof && !mpctx->num_next_frames && mpctx->ao_chain &&
-+        !drawn_to_end)
++        !drawn_to_end(mpctx))
          mpctx->video_status = STATUS_EOF;
  
      if (mpctx->video_status != STATUS_EOF) {
@@ -396,7 +455,7 @@ index e98bcd08c9..e78ff05fa4 100644
      mp_dispatch_set_wakeup_fn(vo->in->dispatch, dispatch_wakeup_cb, vo);
      mp_mutex_init(&vo->in->lock);
 diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
-index ddf13377ae..43e50fcb4c 100644
+index ddf13377ae..e324594c99 100644
 --- a/video/out/vo_gpu_next.c
 +++ b/video/out/vo_gpu_next.c
 @@ -30,7 +30,12 @@
@@ -422,7 +481,7 @@ index ddf13377ae..43e50fcb4c 100644
  struct priv {
      struct mp_log *log;
      struct mpv_global *global;
-@@ -212,6 +220,31 @@ struct priv {
+@@ -212,6 +220,34 @@ struct priv {
      struct frame_info perf_redraw;
  
      struct mp_image_params target_params;
@@ -435,6 +494,7 @@ index ddf13377ae..43e50fcb4c 100644
 +    double enc_t0;                  // the first picture's time: the file's own timeline at a set rate
 +    double enc_span;                // the drawn frames' durations as display sync took them: the file's end
 +    struct vo_frame *enc_last;      // the last frame drawn under display sync (enc_drain)
++    struct mp_image_params enc_video; // the video the file is written of (reconfig)
 +    int enc_out_w, enc_out_h;       // the output's size, fixed at the first video
 +    pl_tex enc_fbo;                 // the target each picture is rendered into
 +    struct pl_color_space enc_hint; // the colour space the last hint asked for
@@ -447,6 +507,8 @@ index ddf13377ae..43e50fcb4c 100644
 +    int64_t enc_unsynced;           // pictures not written: drawn outside display sync
 +    bool enc_failed;                // no target or no encoder: nothing written
 +    struct pl_hdr_metadata enc_hdr; // the HDR10 metadata it was opened with
++    enum pl_color_primaries enc_prim; // the file's colour space: the target's
++    enum pl_color_transfer enc_trc;   // at the first picture
 +    bool enc_hdr_said;              // a later change said once
 +    pl_renderer enc_rr;             // the conversion to the encoder's YCbCr
 +    pl_tex enc_planes[4];
@@ -454,7 +516,7 @@ index ddf13377ae..43e50fcb4c 100644
  };
  
  static void update_render_options(struct vo *vo);
-@@ -1712,10 +1745,75 @@ static bool set_colorspace_hint(struct priv *p, struct pl_color_space *hint)
+@@ -1712,10 +1748,136 @@ static bool set_colorspace_hint(struct priv *p, struct pl_color_space *hint)
              return true;
          }
      }
@@ -474,12 +536,73 @@ index ddf13377ae..43e50fcb4c 100644
 +    mp_encoder_fail(p->enc);
 +}
 +
++// gpu-next-lavc: whether the encoder is open (one that failed to open is
++// freed: enc->encoder is NULL from then on)
++static bool enc_opened(struct priv *p)
++{
++    return p->enc->encoder && avcodec_is_open(p->enc->encoder);
++}
++
 +// gpu-next-lavc writes a picture a refresh when the options ask for display
 +// sync at a set rate (there is no display to give one), else a picture a
 +// source frame
 +static bool enc_synced(struct vo *vo)
 +{
 +    return VS_IS_DISP(vo->opts->video_sync) && vo->opts->display_fps_override > 0;
++}
++
++// gpu-next-lavc: a picture of the file is each draw but a redraw, at its
++// time; under display sync each refresh's, and only those (mpv draws the
++// first frame before display sync starts: the file keeps the set cadence)
++static bool enc_written(struct vo *vo, struct vo_frame *frame)
++{
++    return frame->current && !frame->redraw &&
++           (!enc_synced(vo) || frame->display_synced);
++}
++
++// gpu-next-lavc: a picture of the file could not be drawn, so the file would
++// lack it
++static void enc_lost(struct vo *vo, struct vo_frame *frame)
++{
++    struct priv *p = vo->priv;
++    if (!p->enc || p->enc_failed || !enc_written(vo, frame))
++        return;
++    MP_ERR(vo, "The picture at %f s could not be drawn: the file is not "
++           "whole\n", frame->current->pts);
++    enc_fail(p);
++}
++
++// gpu-next-lavc: what of a video the file's picture is made for: the size
++// shown (the crop's, not the coded size around it or where the crop lies),
++// the pixels' shape, the turn, and whether it is HDR. Not the pixel format,
++// the matrix, the range, the primaries or the transfer of its kind: the
++// renderer converts those into the target's, and they differ between the
++// parts of one video (a hardware decoder that gives up, a part tagged
++// otherwise). The target's colour space is the file's: enc_submit holds it
++struct enc_shape {
++    int w, h, p_w, p_h, rotate;
++    bool hdr;
++};
++
++static struct enc_shape enc_shape(const struct mp_image_params *v)
++{
++    bool crop = mp_image_crop_valid(v);
++    bool square = v->p_w < 1 || v->p_h < 1 || v->p_w == v->p_h;
++    return (struct enc_shape){
++        .w = crop ? mp_rect_w(v->crop) : v->w,
++        .h = crop ? mp_rect_h(v->crop) : v->h,
++        .p_w = square ? 1 : v->p_w,
++        .p_h = square ? 1 : v->p_h,
++        .rotate = v->rotate,
++        .hdr = pl_color_transfer_is_hdr(v->color.transfer),
++    };
++}
++
++static bool enc_same_video(const struct enc_shape *a, const struct enc_shape *b)
++{
++    return a->w == b->w && a->h == b->h &&
++           (int64_t)a->p_w * b->p_h == (int64_t)b->p_w * a->p_h &&
++           a->rotate == b->rotate && a->hdr == b->hdr;
 +}
 +
 +// The frame draw_frame renders into: the swapchain's, or gpu-next-lavc's
@@ -530,7 +653,7 @@ index ddf13377ae..43e50fcb4c 100644
  static void update_tm_viz(struct pl_color_map_params *params,
                            const struct pl_frame *target)
  {
-@@ -1998,7 +2096,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+@@ -1998,7 +2160,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
  
      struct pl_swapchain_frame swframe;
      bool should_draw = sw->fns->start_frame(sw, NULL); // for wayland logic
@@ -539,7 +662,15 @@ index ddf13377ae..43e50fcb4c 100644
          if (frame->current) {
              // Advance the queue state to the current PTS to discard unused frames
              struct pl_queue_params qparams = *pl_queue_params(
-@@ -2081,8 +2179,10 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+@@ -2018,6 +2180,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+ #endif
+             pl_queue_update(p->queue, NULL, &qparams);
+         }
++        enc_lost(vo, frame);
+         return VO_FALSE;
+     }
+ 
+@@ -2081,8 +2244,10 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
  #endif
      }
      stats_time_start(p->stats, "osd-update");
@@ -552,23 +683,20 @@ index ddf13377ae..43e50fcb4c 100644
                      PL_OVERLAY_COORDS_DST_FRAME, &p->osd_state, &target, frame->current,
                      frame->current ? frame->current->params.stereo3d : 0, get_ref_luma(p));
      stats_time_end(p->stats, "osd-update");
-@@ -2231,6 +2331,41 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+@@ -2231,22 +2396,324 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
  
      p->is_interpolated = pts_offset != 0 && mix.num_frames > 1;
      valid = true;
 +
-+    // gpu-next-lavc: a picture of the file is each draw but a redraw, at its
-+    // time; under display sync each refresh's, and only those (mpv draws the
-+    // first frame before display sync starts: the file keeps the set cadence).
-+    // The encoder opens at the first picture drawn, written or not (the muxer
-+    // needs the video stream before the sound's first packet), at the rate the
-+    // options set
++    // gpu-next-lavc: the file's pictures (enc_written). The encoder opens at
++    // the first picture drawn, written or not (the muxer needs the video
++    // stream before the sound's first packet), at the rate the options set
 +    if (p->enc && frame->current && !frame->redraw) {
 +        if (!p->enc_fps) {
 +            p->enc_fps = enc_synced(vo) ? vo->opts->display_fps_override
 +                                        : frame->current->nominal_fps;
 +        }
-+        if (enc_synced(vo) && !frame->display_synced) {
++        if (!enc_written(vo, frame)) {
 +            p->enc_unsynced++;
 +        } else {
 +            p->enc_drawn = true;
@@ -594,7 +722,14 @@ index ddf13377ae..43e50fcb4c 100644
      // fall through
  
  done:
-@@ -2242,11 +2377,263 @@ done:
+-    if (!valid) // clear with purple to indicate error
++    if (!valid) { // clear with purple to indicate error
+         pl_tex_clear(gpu, swframe.fbo, (float[4]){ 0.5, 0.0, 1.0, 1.0 });
++        enc_lost(vo, frame);
++    }
+ 
+     pl_gpu_flush(gpu);
+     p->frame_pending = true;
      return VO_TRUE;
  }
  
@@ -770,6 +905,8 @@ index ddf13377ae..43e50fcb4c 100644
 +        return false;
 +    }
 +    p->enc_hdr = color->hdr;
++    p->enc_prim = color->primaries;
++    p->enc_trc = color->transfer;
 +    return true;
 +}
 +
@@ -784,10 +921,24 @@ index ddf13377ae..43e50fcb4c 100644
 +    struct pl_color_repr repr = p->target_params.repr;
 +    mp_mutex_unlock(&vo->params_mutex);
 +
-+    if (p->enc_failed || (!avcodec_is_open(p->enc->encoder) && !enc_open(vo, &color, &repr)))
++    if (p->enc_failed || (!enc_opened(p) && !enc_open(vo, &color, &repr)))
 +        return;
 +    if (!p->enc_drawn)
 +        return; // opened at a picture that is not the file's (before display sync)
++    // a file says its colour space once: a picture rendered for another
++    // target (one the options do not set follows the video) fails it
++    if (color.primaries != p->enc_prim || color.transfer != p->enc_trc) {
++        MP_ERR(vo, "The picture's colour space changes after %f s (%s %s to "
++               "%s %s): a file is written in one, so this one is not whole "
++               "(--target-prim and --target-trc set one for every part of a "
++               "video)\n", p->enc_pts,
++               m_opt_choice_str(pl_csp_prim_names, p->enc_prim),
++               m_opt_choice_str(pl_csp_trc_names, p->enc_trc),
++               m_opt_choice_str(pl_csp_prim_names, color.primaries),
++               m_opt_choice_str(pl_csp_trc_names, color.transfer));
++        enc_fail(p);
++        return;
++    }
 +    AVCodecContext *avc = p->enc->encoder;
 +    if (!p->enc_hdr_said && !pl_hdr_metadata_equal(&color.hdr, &p->enc_hdr)) {
 +        MP_WARN(vo, "The target's HDR10 metadata changed at %f s: the stream "
@@ -843,7 +994,7 @@ index ddf13377ae..43e50fcb4c 100644
      struct ra_swapchain *sw = p->ra_ctx->swapchain;
  
 +    if (p->enc) {
-+        if (p->enc_drawn || (p->enc_fps && !avcodec_is_open(p->enc->encoder)))
++        if (p->enc_drawn || (p->enc_fps && !enc_opened(p)))
 +            enc_submit(vo);
 +        p->enc_drawn = p->frame_pending = false;
 +        // the output's own clock: under display sync each flip is one refresh
@@ -858,7 +1009,7 @@ index ddf13377ae..43e50fcb4c 100644
      if (p->frame_pending) {
          if (!pl_swapchain_submit_frame(p->sw))
              MP_ERR(vo, "Failed presenting frame!\n");
-@@ -2259,6 +2646,17 @@ static void flip_page(struct vo *vo)
+@@ -2259,6 +2726,17 @@ static void flip_page(struct vo *vo)
  static void get_vsync(struct vo *vo, struct vo_vsync_info *info)
  {
      struct priv *p = vo->priv;
@@ -876,7 +1027,7 @@ index ddf13377ae..43e50fcb4c 100644
      struct ra_swapchain *sw = p->ra_ctx->swapchain;
      if (sw->fns->get_vsync)
          sw->fns->get_vsync(sw, info);
-@@ -2302,6 +2700,16 @@ static void resize(struct vo *vo)
+@@ -2302,6 +2780,31 @@ static void resize(struct vo *vo)
  static int reconfig(struct vo *vo, struct mp_image_params *params)
  {
      struct priv *p = vo->priv;
@@ -889,11 +1040,26 @@ index ddf13377ae..43e50fcb4c 100644
 +        }
 +        vo->dwidth = p->enc_out_w;
 +        vo->dheight = p->enc_out_h;
++        // a file holds one video: its picture is made for that size, shape
++        // and kind, so a change while it is written fails it
++        struct enc_shape was = enc_shape(&p->enc_video), now = enc_shape(params);
++        if (enc_opened(p) && !p->enc_failed && !enc_same_video(&was, &now)) {
++            MP_ERR(vo, "The video changes after %f s (%dx%d, pixels %d:%d, "
++                   "turned %d, %s to %dx%d, pixels %d:%d, turned %d, %s): "
++                   "a file is written of one size, shape and kind of video "
++                   "(SDR or HDR), so this one is not whole\n", p->enc_pts,
++                   was.w, was.h, was.p_w, was.p_h, was.rotate,
++                   was.hdr ? "HDR" : "SDR",
++                   now.w, now.h, now.p_w, now.p_h, now.rotate,
++                   now.hdr ? "HDR" : "SDR");
++            enc_fail(p);
++        }
++        p->enc_video = *params;
 +    }
      if (!p->ra_ctx->fns->reconfig(p->ra_ctx))
          return -1;
  
-@@ -2940,20 +3348,88 @@ done:
+@@ -2940,20 +3443,90 @@ done:
      pl_cache_destroy(&cache->cache);
  }
  
@@ -928,8 +1094,11 @@ index ddf13377ae..43e50fcb4c 100644
 +        .frame_id = last->frame_id + MPMAX(last->num_frames, 1),
 +    };
 +    int64_t n = 0;
-+    double end = p->enc_span + p->enc_drain;
-+    while (!p->enc_failed && p->enc_frames < end * rate - 1e-6) {
++    // A refresh that starts within a millisecond of the end is past it: frame
++    // times rounded to a millisecond (Matroska's, where the file gives no
++    // frame rate) add up to an end that far off
++    double end = p->enc_span + p->enc_drain - 0.001;
++    while (!p->enc_failed && p->enc_frames < end * rate) {
 +        f.ideal_frame_vsync = f.vsync_offset = p->enc_t0 + p->enc_frames / rate - held->pts;
 +        f.repeat = n++ > 0;
 +        draw_frame(vo, &f);
@@ -956,8 +1125,7 @@ index ddf13377ae..43e50fcb4c 100644
  #endif
  
 +    // gpu-next-lavc: the encoder's last packets, and what was not written
-+    if (p->enc && p->enc->encoder && avcodec_is_open(p->enc->encoder) &&
-+        !mp_encoder_encode(p->enc, NULL))
++    if (p->enc && enc_opened(p) && !mp_encoder_encode(p->enc, NULL))
 +    {
 +        MP_ERR(vo, "The encoder's last packets were not written: the file is "
 +               "not whole\n");
@@ -982,7 +1150,7 @@ index ddf13377ae..43e50fcb4c 100644
      pl_queue_destroy(&p->queue); // destroy this first
      for (int i = 0; i < MP_ARRAY_SIZE(p->osd_state.entries); i++) {
          pl_tex_destroy(p->gpu, &p->osd_state.entries[i].tex);
-@@ -3025,10 +3501,21 @@ static int preinit(struct vo *vo)
+@@ -3025,10 +3598,21 @@ static int preinit(struct vo *vo)
      struct gl_video_opts *gl_opts = p->opts_cache->opts;
      struct ra_ctx_opts *ctx_opts = mp_get_config_group(vo, vo->global, &ra_ctx_conf);
      update_ra_ctx_options(vo, ctx_opts);
@@ -1005,7 +1173,7 @@ index ddf13377ae..43e50fcb4c 100644
      // For the time being
      p->ra_ctx = p->context->ra_ctx;
      p->pllog = p->context->pllog;
-@@ -3601,3 +4088,40 @@ const struct vo_driver video_out_gpu_next = {
+@@ -3601,3 +4185,40 @@ const struct vo_driver video_out_gpu_next = {
      .uninit = uninit,
      .priv_size = sizeof(struct priv),
  };

@@ -271,6 +271,16 @@ def test_the_command_writes_the_plan_with_the_encoder_and_the_track(tmp_path):
             or encoder.codec == 'libx265'
 
 
+def test_each_gpu_encoder_is_asked_for_a_constant_quantizer():
+    """The one rate control every GPU of the three makers has, in each encoder's own words. Intel's needs the
+    flag: without it the same number asks for its ICQ mode, at the lowest quality."""
+    asked = {key: dict(pair.split('=', 1) for pair in F.ENCODERS[key].options.split(','))
+             for key in ('amf', 'nvenc', 'qsv')}
+    assert asked['amf']['rc'] == 'cqp' and asked['amf']['qp_i'] == asked['amf']['qp_p'] == '20'
+    assert asked['nvenc']['rc'] == 'constqp' and asked['nvenc']['qp'] == '20'
+    assert asked['qsv']['flags'] == '+qscale' and int(asked['qsv']['global_quality']) == 20 * 118
+
+
 def test_motions_auto_answers_for_the_files_rate():
     video = F.Video(FPS, 'sdr')
     assert F.motion_level(False, 'partial', video, 60.0) == 'partial'       # the viewer's own level, at any rate
