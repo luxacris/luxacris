@@ -19,8 +19,9 @@ It plans the copy with a player of its own, then writes it:
    preparation, so no plugin waits for one (the writing mpv compiles its programs before its first picture).
 3. Once the player itself has nothing of the picture pending (Planner.pending: the video's picture rate settled,
    Deinterlacing's check with it; no doubler's shader being written, when another picture stands in) and its
-   picture has held still, it reads what its mpv holds, the chain it set and the video's tracks, makes the
-   file's set and its tracks of them (file_copy.file_options, file_tracks.plan) and closes the player.
+   picture has held still, it reads what its mpv holds, the chain it set and the video's tracks (the speakers of
+   each sound track it writes in a format as mpv names them once it decodes it: hear), makes the file's set and its
+   tracks of them (file_copy.file_options, file_tracks.plan) and closes the player.
 4. It writes the file in pieces, in a folder beside it (pieces_folder): the picture alone (file_copy.command), each
    sound track in another format by a sound-only run of mpv (file_tracks.sound_command), then the build's ffmpeg
    program puts them and the tracks kept as they are together into the part file (file_tracks.join_command), and
@@ -424,16 +425,22 @@ class Planner:
                               subtitle_files=files if drawn is not None else (), sub_delay=sub_delay)
         playing = window.current_audio_track()
         several = len(state.get('edition-list') or ()) > 1 and isinstance(state.get('current-edition'), int)
-        chosen = {**{('audio', self.match('audio', t)['id']): t['how'] for t in job.get('sound') or ()},
+        edition = state['current-edition'] if several else None
+        sound = [(self.match('audio', t)['id'], t) for t in job.get('sound') or ()]
+        chosen = {**{('audio', id): t['how'] for id, t in sound},
                   **{('sub', self.match('sub', t)['id']): t['how'] for t in job.get('subtitles') or ()}}
+        written = {id for id, t in sound if t['how'] in T.SOUND}
+        tracks = [hear(window.backend.mpv_path, job['source'], t, edition)
+                  if t.get('type') == 'audio' and t.get('id') in written else t for t in tracks]
         try:
             planned = T.plan(tracks, chosen, job['source'], state.get('current-demuxer') == T.TIMELINE,
                              playing=playing.get('id') if playing else None,
                              delays={'audio': plan.options.get(F.DELAY, 0.0), 'sub': sub_delay + plan.lag},
-                             start=start, drawn=None if drawn is None else drawn.get('id'))
+                             start=start, drawn=None if drawn is None else drawn.get('id'),
+                             layouts={id: t['layout'] for id, t in sound if t.get('layout')})
         except ValueError as why:
             raise Failed(str(why)) from None
-        return Reading(plan, picture, state['current-edition'] if several else None, planned)
+        return Reading(plan, picture, edition, planned)
 
     def close(self):
         self.window.close()
@@ -646,6 +653,10 @@ def write(mpv, job, reading, size, mpv_log, stop=None, run=subprocess.Popen, log
             stop.check()
         if done.code != 0:
             raise Failed(sound_failed(track, place, len(sounds), done, mpv_log))
+        back = read_back(mpv, written[track.id], run)       # in the layout planned
+        differs = 'it could not be read back' if back is None else T.layout_read(track, back[0])
+        if differs:
+            raise Failed(f'sound track {place} of {len(sounds)} was not written as planned: {differs}')
     say('writing', step='join', position=0.0, duration=ran.duration)
     code, errors = run_ffmpeg(T.join_command(T.ffmpeg_path(mpv), picture, written, reading.tracks, start, part),
                               {'step': 'join'}, ran.duration, stop, run)
@@ -674,6 +685,19 @@ def first_time(mpv, picture, run=subprocess.Popen):
                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     out, _ = process.communicate(timeout=120)
     return T.first_time(out.decode('utf-8', 'replace'))
+
+
+def hear(mpv, source, track, edition=None, run=subprocess.Popen):
+    """Sound track `track` (mpv's track-list entry) with its speakers as mpv names them once it decodes it: read by
+    a helper mpv (file_tracks.hear_command) where the track list names them by its channels alone ('' where it names
+    none)."""
+    if T.named(str(track.get('demux-channels') or '')):
+        return track
+    process = run(T.hear_command(mpv, source, track['id'], edition), stdout=subprocess.PIPE,
+                  stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                  creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    out, _ = process.communicate(timeout=120)
+    return {**track, 'demux-channels': T.heard(out.decode('utf-8', 'replace'), track['id'])}
 
 
 def read_back(mpv, path, run=subprocess.Popen):

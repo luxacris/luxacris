@@ -1110,7 +1110,8 @@ class LocalSettingsMenu(SettingsMenu):
         """Re-render the open page when a value it shows has changed (a file
         loaded, mpv's target or the audio output changed). Compared first, so a
         repeated status call never re-renders: no flicker, no loop."""
-        live = self.page in LIVE_PAGES or self.page.startswith('queue')   # also the Playlist's folder pages
+        # also the Playlist's folder pages, and Processed copy's track pages (the video's, its speakers read)
+        live = self.page in LIVE_PAGES or self.page.startswith(('queue', 'copy_track:'))
         if not live or self.shown is None or self.body is None or self.editing():
             return
         values = self.live_values()

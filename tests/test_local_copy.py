@@ -13,13 +13,13 @@ import time
 
 import pytest
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QLabel, QPushButton
 
 from luxacris import config, file_copy as F, file_copy_job, file_tracks as T, local_copy as L, local_film
 from luxacris import local_view, mpv_build
 from luxacris import preset_player
 from luxacris.local_library import Library
-from test_local_player import load, make_window
+from test_local_player import AUDIO, load, make_window
 
 SPEAKER = '''
 import json, sys, time
@@ -64,9 +64,17 @@ say(stage='done')
 '''
 
 
-def copy_window(tmp_path, monkeypatch, how='done', kind='sdr', **settings):
+# The speakers mpv names of the fake film's sound tracks once it plays them (test_local_player.AUDIO names none)
+HEARD = {1: '7.1', 2: '5.1(side)', 3: 'stereo'}
+
+
+def copy_window(tmp_path, monkeypatch, how='done', kind='sdr', speakers=HEARD, **settings):
+    """The player with a copy's stand-ins; the speakers of its sound tracks read at once (`speakers`; None: by
+    CopyFeature.hear's own helper)."""
     window, fake = make_window(tmp_path, monkeypatch, settings=settings)
     feature = next(f for f in window.features if isinstance(f, L.CopyFeature))
+    if speakers is not None:
+        monkeypatch.setattr(feature, 'hear', lambda: feature.heard.update(speakers))
     monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix == F.PATCH)
     monkeypatch.setattr(T, 'ffmpeg_path', lambda mpv: Path(__file__))     # the build's ffmpeg program is there
     monkeypatch.setattr(type(window), 'render_api', lambda self: 'vulkan')
@@ -566,8 +574,10 @@ def test_each_track_says_what_the_copy_makes_of_it_and_why_a_choice_cannot_be_ta
         shown = page_rows(menu)
         assert [name for name, _, _ in shown] == [
             'Keep as it is TrueHD Atmos 7.1', 'FLAC No loss', 'Dolby Digital 5.1 from 7.1 · 640 kbit/s',
-            'Dolby Digital Plus 5.1 from 7.1 · 768 kbit/s', 'AAC 640 kbit/s', 'Opus 512 kbit/s', 'Leave out']
-        assert [(enabled, marked) for _, enabled, marked in shown] == [(True, True)] + [(True, False)] * 6
+            'Dolby Digital Plus 5.1 from 7.1 · 768 kbit/s', 'AAC 640 kbit/s', 'Opus 512 kbit/s', 'Leave out',
+            '7.1 surround Kept as it is']           # kept as it is: its own speakers, greyed with why
+        assert [(enabled, marked) for _, enabled, marked in shown] == [(True, True)] + [(True, False)] * 6 + [
+            (False, True)]
         button(menu, 'Dolby Digital Plus').click()              # back on its list, on its row
         assert menu.page == L.SOUND_PAGE
         assert rows(menu)[1] == f'{names[0]} Dolby Digital Plus · 5.1 from 7.1'
@@ -575,6 +585,9 @@ def test_each_track_says_what_the_copy_makes_of_it_and_why_a_choice_cannot_be_ta
         assert [row[0] for row in page_rows(menu)][2:6] == ['Dolby Digital 256 kbit/s', 'Dolby Digital Plus 256 kbit/s',
                                                             'AAC 256 kbit/s', 'Opus 192 kbit/s']
         button(menu, 'Leave out').click()
+        button(menu, names[2]).click()                          # left out: no layout to choose
+        assert [row[0] for row in page_rows(menu)][-1] == 'Leave out'
+        menu.options(L.SOUND_PAGE)
         menu.options('copy')
         assert 'Sound 2 of 3 tracks' in rows(menu)
         # subtitles: picture subtitles are not made SRT, text ones can be
@@ -615,6 +628,253 @@ def test_each_track_says_what_the_copy_makes_of_it_and_why_a_choice_cannot_be_ta
         assert rows(menu)[1:] == [] and feature.track_of(stale) is None
         feature.choose_track(stale, 'out')
         assert feature.how(window.media_tracks[2]) == 'keep'
+    finally:
+        window.close()
+
+
+def test_a_sound_track_written_in_a_format_is_written_in_the_speaker_layout_chosen_beside_it(tmp_path, monkeypatch):
+    """Under its formats, a sound track's page offers its own layout and 7.1, 5.1, stereo and mono with fewer
+    speakers, named as Speaker layout names them, the LFE's loss said; a pick is this video's, kept by each format
+    that writes it (the format's own pick, said, by another), and goes with the copy."""
+    window, fake, feature = copy_window(tmp_path, monkeypatch)
+    menu = window.settings_menu
+    try:
+        load(window, fake, film(tmp_path))
+        menu.options(L.SOUND_PAGE)
+        names = [window.track_label(t) for t in window.media_tracks if t['type'] == 'audio']
+        page = f'copy_track:{feature.video}:audio:1'
+        menu.options(page)
+        button(menu, 'AAC').click()
+        menu.options(page)
+        assert page_rows(menu)[7:] == [('7.1 surround Its own', True, True), ('5.1 surround', True, False),
+                                       ('Stereo Without the LFE', True, False), ('Mono Without the LFE', True, False)]
+        assert {L.LAYOUT, L.LAYOUT_NOTE} <= {label.text() for label in menu.body.findChildren(QLabel)}
+        button(menu, 'Stereo').click()                          # back on its list, on its row
+        assert menu.page == L.SOUND_PAGE and rows(menu)[1] == f'{names[0]} AAC · Stereo from 7.1'
+        menu.options(page)
+        # every format says what it would write with it: stereo, at the bit rate of two channels
+        assert [row[0] for row in page_rows(menu)][1:6] == [
+            'FLAC Stereo from 7.1 · No loss', 'Dolby Digital Stereo from 7.1 · 256 kbit/s',
+            'Dolby Digital Plus Stereo from 7.1 · 256 kbit/s', 'AAC Stereo from 7.1 · 256 kbit/s',
+            'Opus Stereo from 7.1 · 192 kbit/s']
+        assert [marked for _, _, marked in page_rows(menu)[7:]] == [False, False, True, False]
+        # while a copy is written, each layout says why it waits
+        with monkeypatch.context() as writing:
+            writing.setattr(feature, 'writing', lambda: True)
+            menu.options(page)
+            assert {name for name, _, _ in page_rows(menu)[7:]} == {
+                f'{layout} While a copy writes' for layout in ('7.1 surround', '5.1 surround', 'Stereo', 'Mono')}
+        menu.options(page)
+        # the job carries the viewer's choice, which the copy resolves on the track as it reads it
+        assert feature.job('x.mkv')['sound'][0] == {'id': 1, 'how': 'aac', 'codec': 'truehd', 'file': '', 'src': None,
+                                                    'layout': 'stereo'}
+        # its own 7.1, which Dolby Digital does not write: there the format's own pick, 5.1, said on its rows
+        button(menu, '7.1 surround').click()
+        menu.options(page)
+        button(menu, 'Dolby Digital').click()
+        assert rows(menu)[1] == f'{names[0]} Dolby Digital · 5.1 from 7.1'
+        menu.options(page)
+        assert page_rows(menu)[7:9] == [('7.1 surround Not in Dolby Digital', False, False),
+                                        ('5.1 surround', True, True)]
+        assert 'layout' not in feature.job('x.mkv')['sound'][0]        # its own: no choice
+        button(menu, 'FLAC').click()                            # a format that writes it takes it again
+        assert rows(menu)[1] == f'{names[0]} FLAC'
+        menu.options(page)
+        button(menu, '5.1 surround').click()
+        # a stereo track: mono below it; a track kept as it is goes with no layout
+        menu.options(f'copy_track:{feature.video}:audio:3')
+        button(menu, T.SOUND['opus'].label).click()  # the audio codec
+        menu.options(f'copy_track:{feature.video}:audio:3')
+        assert page_rows(menu)[7:] == [('Stereo Its own', True, True), ('Mono', True, False)]
+        button(menu, 'Mono').click()
+        assert rows(menu)[3] == f'{names[2]} Opus · Mono from stereo'
+        # two tracks, each with a pick of its own
+        assert rows(menu)[1] == f'{names[0]} FLAC · 5.1 from 7.1'
+        assert [t.get('layout') for t in feature.job('x.mkv')['sound']] == ['5.1', None, 'mono']
+        # the choices are this video's: the next one's tracks are written in the format's own pick
+        load(window, fake, film(tmp_path, 'Next.mkv'))
+        assert feature.layouts == {} and feature.chosen == {}
+        menu.options(L.SOUND_PAGE)
+        feature.choose_track(f'copy_track:{feature.video}:audio:1', 'aac')
+        assert 'layout' not in feature.job('x.mkv')['sound'][0]
+    finally:
+        window.close()
+
+
+HEARER = """
+import json, sys, time
+track = int(sys.argv[1])
+time.sleep(0.3)
+names = {1: '7.1', 2: '5.1(side)', 3: 'unknown2'}
+listed = [{'id': n, 'type': 'audio', 'demux-channels': names[n] if n == track else f'unknown{n}'} for n in names]
+print('COPYTRACKS ' + json.dumps(listed), flush=True)
+"""
+
+
+def test_a_tracks_speakers_are_read_in_the_background_and_its_rows_wait_for_them(tmp_path, monkeypatch):
+    """mpv names a sound track it has not played by its channels alone: a helper mpv plays each such track in the
+    background, one at a time (CopyFeature.hear); until its speakers are read the track's rows say none, then they
+    are drawn again with them. A track mpv names no speakers of, played, is written as mpv plays it."""
+    window, fake, feature = copy_window(tmp_path, monkeypatch, speakers=None)
+    script = tmp_path / 'hearer.py'
+    script.write_text(HEARER, encoding='utf-8')
+    asked = []
+
+    def hear_command(mpv, source, track, edition=None):
+        asked.append((mpv, source, track, edition))
+        return [sys.executable, str(script), str(track)]
+    monkeypatch.setattr(T, 'hear_command', hear_command)
+    monkeypatch.setattr(window.backend, 'mpv_path', 'mpv.exe', raising=False)
+    menu = window.settings_menu
+    # the first track mpv named as the video loaded: known at once, never read
+    tracks = [AUDIO[0], {**AUDIO[1], 'demux-channels': '7.1'}, *AUDIO[2:]]
+    try:
+        source = film(tmp_path)
+        load(window, fake, source, tracks=tracks)
+        feature.own()[('audio', 2)] = 'aac'
+        menu.open_page(L.SOUND_PAGE)                # the track pages' titles
+        page = f'copy_track:{feature.video}:audio:2'
+        menu.open_page(page)
+        # being read: no layout, no bit rate of it, said on the row and on its list's
+        assert feature.hearing is not None and asked == [('mpv.exe', source, 2, None)]
+        assert page_rows(menu)[1:6] == [('FLAC No loss', True, False), ('Dolby Digital …', True, False),
+                                        ('Dolby Digital Plus …', True, False), ('AAC …', True, True),
+                                        ('Opus …', True, False)]  # audio codec
+        assert page_rows(menu)[7:] == [('Its own Reading…', False, True)]
+        assert feature.how_name(window.media_tracks[2]) == 'AAC · …'
+        assert feature.how_name(window.media_tracks[1], 'aac') == 'AAC'             # the named one: its own
+        # read: the page is drawn again with them, and the next track is read
+        until(lambda: 2 in feature.heard)
+        assert page_rows(menu)[7] == ('5.1 surround Its own', True, True)
+        assert page_rows(menu)[4] == ('AAC 512 kbit/s', True, True)
+        until(lambda: feature.hearing is None and set(feature.heard) == {2, 3})
+        assert feature.heard == {2: '5.1(side)', 3: ''}
+        assert [track for _, _, track, _ in asked] == [2, 3]
+        # its speakers not named: the format's channels for its own count, no layout to choose
+        feature.own()[('audio', 3)] = 'aac'
+        menu.open_page(f'copy_track:{feature.video}:audio:3')
+        assert page_rows(menu)[7:] == [('Its own Not known', False, True)]
+        assert page_rows(menu)[4] == ('AAC 256 kbit/s', True, True)
+        # another video loads while a track is read: that reading's end is not this video's
+        load(window, fake, film(tmp_path, 'Next.mkv'), tracks=tracks)
+        menu.open_page(L.SOUND_PAGE)
+        reading = feature.hearing
+        assert reading is not None and asked[-1][2] == 2
+        menu.hide()                                 # no page asks for the next video's
+        load(window, fake, film(tmp_path, 'Third.mkv'), tracks=tracks)
+        assert feature.hearing is None and feature.heard == {}
+        reading.waitForFinished(5000)
+        QTest.qWait(50)
+        assert feature.heard == {}
+        # the edition playing, of a video with several (each may hold other tracks)
+        for name, data in (('edition-list', [{'id': 0}, {'id': 1}]), ('current-edition', 1)):
+            window._event({'event': 'property-change', 'name': name, 'data': data})
+        menu.open_page(L.SOUND_PAGE)
+        assert asked[-1] == ('mpv.exe', window.local_path, 2, 1)
+        # the player closing ends the reading under way, and starts no next one
+        reading = feature.hearing
+        feature.close()
+        reading.waitForFinished(5000)
+        QTest.qWait(50)
+        assert feature.hearing is None and feature.heard == {} and asked[-1][2] == 2
+        # a helper that does not start: the speakers are not known
+        monkeypatch.setattr(T, 'hear_command', lambda *args: [str(tmp_path / 'no-such-program.exe')])
+        menu.open_page(L.SOUND_PAGE)
+        until(lambda: feature.hearing is None and set(feature.heard) == {2, 3})
+        assert feature.heard == {2: '', 3: ''}
+    finally:
+        window.close()
+
+
+def test_the_speakers_are_read_only_of_a_video_a_copy_can_be_made_of(tmp_path, monkeypatch):
+    """A disc (a folder, a drive or an image) or a web video: no copy is made of it, so no helper reads its tracks'
+    speakers (mpv would play a disc's folder as a list of its files); the rows say none, a row that needs a reason
+    the copy's own. The encoder chosen is the viewer's to change: its want stops no reading."""
+    window, fake, feature = copy_window(tmp_path, monkeypatch, speakers=None)
+    asked = []
+    monkeypatch.setattr(T, 'hear_command', lambda mpv, source, track, edition=None: asked.append(track) or [
+        sys.executable, '-c', 'print()'])
+    monkeypatch.setattr(window.backend, 'mpv_path', 'mpv.exe', raising=False)
+    menu = window.settings_menu
+    formats = [(fmt.label if fmt.rates else f'{fmt.label} No loss', True, how == 'aac') for how, fmt in T.SOUND.items()]
+    try:
+        load(window, fake, film(tmp_path))
+        feature.own()[('audio', 2)] = 'aac'
+        media = window.media
+        for attribute, value, why in (('media', dataclasses.replace(media, kind='bluray'), 'Not for a disc'),
+                                      ('media', dataclasses.replace(media, kind='dvd'), 'Not for a disc'),
+                                      ('stream_url', 'https://example.com/a.m3u8', 'Not for a web video')):
+            with monkeypatch.context() as source:
+                source.setattr(window, attribute, value)
+                menu.open_page(L.SOUND_PAGE)
+                menu.open_page(f'copy_track:{feature.video}:audio:2')
+                assert asked == [] and feature.hearing is None, why
+                assert page_rows(menu)[1:6] == formats and page_rows(menu)[7:] == [(f'Its own {why}', False, True)]
+                assert feature.how_name(window.media_tracks[2]) == 'AAC', why
+        feature.choose('encoder', 'nvenc')                          # a GPU the PC does not have
+        assert feature.unavailable().short == 'No NVIDIA GPU here'
+        menu.open_page(L.SOUND_PAGE)
+        assert asked == [1]                                         # a copy can be made of it: read
+    finally:
+        window.close()
+
+
+def test_a_track_whose_speakers_mpv_does_not_name_is_kept_or_left_out_where_no_format_holds_its_channels(
+        tmp_path, monkeypatch):
+    """Twelve channels of PCM in Matroska: mpv names no speakers of them even played. Every format holds fewer, so
+    each is greyed with why; a format chosen before they were read gives way to the track kept as it is."""
+    window, fake, feature = copy_window(tmp_path, monkeypatch, speakers={1: ''})
+    pcm = {'type': 'audio', 'id': 1, 'codec': 'pcm_s24le', 'demux-channel-count': 12, 'demux-channels': 'unknown12',
+           'selected': True}
+    menu = window.settings_menu
+    try:
+        load(window, fake, film(tmp_path), tracks=[AUDIO[0], pcm])
+        feature.own()[('audio', 1)] = 'flac'
+        menu.open_page(L.SOUND_PAGE)
+        menu.open_page(f'copy_track:{feature.video}:audio:1')
+        shown = page_rows(menu)
+        assert [enabled for _, enabled, _ in shown[1:6]] == [False] * 5
+        assert all(name.endswith('12 channels, not named') for name, _, _ in shown[1:6]), shown
+        assert feature.how(pcm) == T.KEEP and shown[0][2] and shown[7:] == [('Its own Kept as it is', False, True)]
+        assert 'layout' not in feature.job('x.mkv')['sound'][0] and feature.job('x.mkv')['sound'][0]['how'] == T.KEEP
+    finally:
+        window.close()
+
+
+def test_the_choices_go_with_their_video_when_another_one_loads(tmp_path, monkeypatch):
+    """The tracks' choices and layouts are forgotten as another video loads, not when next asked: the first one
+    opened again starts with every track kept; a track's page of the video before is drawn again, its rows gone."""
+    window, fake, feature = copy_window(tmp_path, monkeypatch)
+    menu = window.settings_menu
+    try:
+        first = film(tmp_path)
+        load(window, fake, first)
+        menu.open_page(L.SOUND_PAGE)
+        page = f'copy_track:{feature.video}:audio:1'
+        feature.choose_track(page, 'flac')
+        feature.choose_layout(page, 'stereo')
+        menu.open_page(page)
+        load(window, fake, film(tmp_path, 'Next.mkv'))
+        assert (feature.chosen, feature.layouts, feature.heard) == ({}, {}, {})
+        assert menu.page == page and page_rows(menu) == []      # its rows gone with the video
+        menu.hide()
+        load(window, fake, first)
+        assert feature.how(window.media_tracks[1]) == T.KEEP and feature.layouts == {}
+        # closed and opened again: alike
+        feature.choose_track(f'copy_track:{feature.video}:audio:1', 'flac')
+        window.close_file()
+        load(window, fake, first)
+        assert feature.how(window.media_tracks[1]) == T.KEEP
+        # tracks mpv names as they load, none read: the page of the video before is drawn again all the same
+        named = [AUDIO[0], *({**track, 'demux-channels': HEARD[track['id']]} for track in AUDIO[1:4]), *AUDIO[4:]]
+        monkeypatch.setattr(feature, 'hear', lambda: None)      # none to read
+        load(window, fake, film(tmp_path, 'Named.mkv'), tracks=named)
+        menu.open_page(L.SOUND_PAGE)
+        page = f'copy_track:{feature.video}:audio:1'
+        menu.open_page(page)
+        assert page_rows(menu) and feature.heard == {}
+        load(window, fake, film(tmp_path, 'Named again.mkv'), tracks=named)
+        assert menu.page == page and page_rows(menu) == []
     finally:
         window.close()
 

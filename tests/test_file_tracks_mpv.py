@@ -184,6 +184,9 @@ def copy(source, target, chosen, delay=0.0, sub_delay=0.0, edition=None, joined=
     the video; its part given the name. -> the Reading written."""
     plan = F.Plan({**F.SET, **F.SDR_FORM, **({F.DELAY: delay} if delay else {}), **(drawn or {})}, 0.0, '')
     tracks = track_list(source, *(f'--sub-file={file}' for file in files))
+    # each sound track written in a format with its speakers as mpv plays it, as the copy's planning reads them
+    tracks = [J.hear(mpv(), source, track, edition) if chosen.get((track.get('type'), track.get('id'))) in T.SOUND
+              else track for track in tracks]
     planned = T.plan(tracks, chosen, str(source), joined, playing, {'audio': delay, 'sub': sub_delay},
                      start_of(source), (drawn or {}).get('sid'))
     planned = [t._replace(layout=(layouts or {}).get(t.id, t.layout)) if t.kind == 'audio' else t for t in planned]
@@ -379,7 +382,8 @@ def test_each_format_writes_a_dolby_digital_51_track_and_flac_holds_a_twelve_cha
         found = track_list(target)[1]
         assert (found['codec'], found['demux-channel-count']) == (T.SOUND[how].codec, 6), how
         close(bursts(target, '0:a:0'), wanted, how)
-    twelve = make_source(tmp_path, name='twelve', sounds=(12,), codec='pcm_s16le')
+    # (WavPack carries its speakers; PCM in Matroska its channels alone, which no format writes as they are)
+    twelve = make_source(tmp_path, name='twelve', sounds=(12,), codec='wavpack')
     target = tmp_path / 'twelve-flac.mkv'
     copy(twelve, target, {('audio', 1): 'flac'})
     assert (track_list(target)[1]['codec'], track_list(target)[1]['demux-channel-count']) == ('flac', 8)
@@ -505,6 +509,103 @@ def test_each_format_writes_each_layout_speaker_for_speaker_or_in_the_layout_its
                         failures.append((layout, how, speaker, 'holds', loud))
             assert bool(T.layout_note(track, how)) == (not held or len(asked) != len(names)), (layout, how)
     assert not failures, failures
+
+
+def players_mix(source, layout, target):
+    """The player's own mix of `source` on speakers of `layout`, written to the WAV `target`: its mpv with the
+    arguments the player plays with (its Speaker layout's, local_audio.audio_arguments; mono, which it offers none
+    of, as a device Windows sets up as mono; its resampler; Night mode off), the sound going to a file in place of
+    a device (no mix is made there)."""
+    from luxacris import backend, local_audio as A
+    setup = A.AudioSetup(channels=layout if layout in A.CHANNELS else 'auto-safe')
+    arguments = [f'--audio-channels={layout}' if argument.startswith('--audio-channels=') and layout not in A.CHANNELS
+                 else argument for argument in A.audio_arguments(setup)]
+    made = run([mpv(), str(source), '--no-config', '--load-scripts=no', '--vid=no', '--ao=pcm',
+                f'--ao-pcm-file={target}', *arguments, *backend.RESAMPLER, *A.night_arguments('off')])
+    assert made.returncode == 0, made.stdout[-500:]
+    return target
+
+
+MIXED = ('fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr', '7.1', '7.1(wide)', '7.0', '6.1', '5.1', '5.1(side)', '5.0', '2.1',
+         'stereo', 'mono')
+
+
+# The layouts the player's pick is measured for: each of mpv's names a WAVE file can carry, the speaker lists FLAC
+# writes, and those with top speakers a remux carries (5.1.2 and 5.1.4 with side or back surrounds, 7.1.2, 7.1.4)
+MEASURED = (*(name for name, spoken in T.SPEAKERS.items() if set(spoken.split('-')) <= set(WAVE)),
+            'fl-fr-lfe-sl-sr', 'fl-fr-lfe-bl-br', 'fl-fr-fc-lfe-bl-br-tfl-tfr', 'fl-fr-fc-lfe-sl-sr-tfl-tfr',
+            'fl-fr-fc-lfe-bl-br-tfl-tfr-tbl-tbr', 'fl-fr-fc-lfe-sl-sr-tfl-tfr-tbl-tbr', 'fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr',
+            'fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr')
+
+
+def test_the_player_plays_each_layout_measured_as_played_says(tmp_path):
+    """Which layouts a track is offered comes from the player's own pick at each of its Speaker layouts
+    (file_tracks.played, a table measured on the build): the table holds each layout measured (MEASURED), and a
+    track of each, played by the player's mpv with its arguments for 7.1 surround, 5.1 surround and Stereo, is
+    heard in the layout the table says."""
+    assert [layout for layout in MEASURED if T.played(layout, '7.1') is None] == []
+    failures = []
+    for layout in dict.fromkeys(MEASURED):
+        source = tmp_path / f"{layout.replace('(', '_').replace(')', '').replace('-', '').replace('.', '')}.wav"
+        write_speakers(source, layout)
+        for setup in ('7.1', '5.1', 'stereo'):
+            heard, _ = read_speakers(players_mix(source, setup, source.with_name(f'{source.stem}-{setup}.wav')))
+            if sorted(places(heard).values()) != sorted(places(T.speakers(T.played(layout, setup))).values()):
+                failures.append((layout, setup, heard, T.played(layout, setup)))
+    assert not failures, failures
+
+
+def test_each_layout_chosen_is_the_players_mix_on_speakers_of_that_layout(tmp_path):
+    """Each track a viewer meets, written in each format in each layout it can choose besides its own, one
+    burst a speaker at its own time, read back by FFmpeg's decoder channel by channel and by mpv as the copy's check
+    reads a file: each burst is in the speakers the player's own mix puts it in (players_mix: the reference), at
+    the level it puts it there (within 0.1 dB without loss, 1.5 dB with), and nowhere else; the speakers the mix
+    leaves out are those the menu names (file_tracks.left_out), and the layout read back is the one chosen."""
+    def gains(path, names, own):
+        written, samples = read_speakers(path)
+        return {place: [math.sqrt(e / o) if o else 0.0 for e, o in zip(energies(channel, len(names)), own)]
+                for place, channel in zip(places(written).values(), samples)}
+    failures, cases = [], 0
+    for source_layout in MIXED:
+        source = tmp_path / f"{source_layout.replace('(', '_').replace(')', '').replace('-', '')}.wav"
+        names = write_speakers(source, source_layout)
+        _, own = read_speakers(source)
+        own = [energies(channel, len(names))[n] for n, channel in enumerate(own)]
+        track = track_list(source)[0]
+        reference = {}
+        for how in T.SOUND:
+            for layout, choice, why in T.layouts(track, how):
+                if why is not None or layout not in T.offered(track)[1:]:      # a layout the viewer chose
+                    continue
+                cases += 1
+                if layout not in reference:
+                    mix = players_mix(source, layout, source.with_name(f'{source.stem}-player-{layout}.wav'))
+                    reference[layout] = gains(mix, names, own)
+                    assert sorted(reference[layout]) == sorted(places(T.speakers(layout)).values()), layout
+                    lost = [name for n, name in enumerate(names) if all(g[n] < 0.05 for g in reference[layout].values())]
+                    if lost != list(T.left_out(source_layout, layout)):
+                        failures.append((source_layout, layout, 'the player leaves out', lost))
+                planned = T.plan([track], {('audio', track['id']): how}, str(source), False, track['id'],
+                                 layouts={track['id']: layout})[0]
+                piece = tmp_path / f'{source.stem}-{how}-{layout}.mka'
+                made = run(T.sound_command(mpv(), source, piece, planned, 0.0))
+                if made.returncode:
+                    failures.append((source_layout, how, layout, 'not written', made.stdout[-300:]))
+                    continue
+                back = T.read_back(run(T.read_back_command(mpv(), piece)).stdout)
+                differs = T.layout_read(planned, back[0])          # the copy's own check of a piece
+                if differs:
+                    failures.append((source_layout, how, layout, differs))
+                heard, tolerance = gains(piece, names, own), 0.1 if how == 'flac' else 1.5
+                for place, wanted in reference[layout].items():
+                    for n, name in enumerate(names):
+                        got = heard.get(place, [0.0] * len(names))[n]
+                        if wanted[n] >= 0.05:
+                            if not got or abs(20 * math.log10(got / wanted[n])) > tolerance:
+                                failures.append((source_layout, how, layout, name, 'in', place, got, wanted[n]))
+                        elif got >= 0.1:
+                            failures.append((source_layout, how, layout, name, 'in', place, got, 'nothing'))
+    assert cases >= 140 and not failures, (cases, failures)
 
 
 def test_a_recording_whose_first_picture_is_before_zero_keeps_its_times(tmp_path):
@@ -648,6 +749,94 @@ def test_the_tracks_chosen_in_the_player_are_the_copys(app, tmp_path):
         assert 'mpv started' in log and 'was removed' not in log and 'was replaced' not in log
     finally:
         player.close()
+
+
+@pytest.mark.parametrize('how', ['aac', 'flac'])
+def test_the_track_switched_to_is_written_in_a_format_with_no_layout_chosen(app, tmp_path, how):
+    """A film of two Dolby Digital tracks, stereo and 5.1: the viewer switches to the second, which the player's
+    track list knows by its channels alone, and asks for it in `how` with no speaker layout chosen: the copy reads
+    its speakers as mpv plays them and writes it in its own, as before a layout could be chosen."""
+    mpv()
+    from luxacris import local_copy as L
+    source = make_source(tmp_path, sounds=(2, 6), codec='ac3')
+    player = Player(app, tmp_path, source)
+    try:
+        window = player.loaded(source)
+        feature = next(f for f in window.features if isinstance(f, L.CopyFeature))
+        player.wait(lambda: feature.unavailable() is None and len(feature.tracks('audio')) == 2, 30)
+        window.select_audio(2)
+        player.wait(lambda: (window.current_audio_track() or {}).get('id') == 2, 30)
+        player.wait(lambda: 'channels' in str(player.query('audio-params')), 30)
+        assert not T.named(str(feature.tracks('audio')[1].get('demux-channels') or ''))   # the menu's view
+        feature.choose('size', 'video')
+        feature.choose('encoder', 'x265')
+        feature.own()[('audio', 2)] = how
+        assert 'layout' not in feature.job('x.mkv')['sound'][1]
+        target = tmp_path / 'saved.mkv'
+        feature.ask_path = lambda: str(target)
+        feature.save()
+        player.wait(lambda: not feature.writing(), 900)
+        assert feature.ended == 'Saved · saved.mkv', feature.ended
+        found = track_list(target)
+        assert [(t['type'], t['codec'], t.get('demux-channel-count')) for t in found] == [
+            ('video', 'hevc', None), ('audio', 'ac3', 2), ('audio', how, 6)]
+    finally:
+        player.close()
+
+
+def test_the_menu_reads_the_speakers_of_a_track_mpv_has_not_played_and_the_copy_writes_them(app, tmp_path):
+    """A film of three Dolby Digital tracks, stereo, 5.1 and 2.1: the player's track list knows the second and
+    third by their channels alone. Processed copy's Sound page reads their speakers (a helper mpv plays each), the
+    2.1 track's rows say them (its stereo mix without the LFE), and the copy writes it whole in FLAC with no layout
+    chosen, the 5.1 one as the Stereo chosen."""
+    mpv()
+    from PySide6.QtWidgets import QPushButton
+    from luxacris import local_copy as L
+    two = make_source(tmp_path, sounds=(2, 6), codec='ac3')
+    wav = tmp_path / 'two-one.wav'
+    write_speakers(wav, '2.1')
+    source = tmp_path / 'three.mkv'
+    made = run([ffmpeg(), '-v', 'error', '-y', '-i', str(two), '-i', str(wav), '-map', '0', '-map', '1:a', '-c',
+                'copy', '-c:a:2', 'ac3', str(source)])
+    assert made.returncode == 0, made.stderr
+    player = Player(app, tmp_path, source)
+    try:
+        window = player.loaded(source)
+        feature = next(f for f in window.features if isinstance(f, L.CopyFeature))
+        player.wait(lambda: feature.unavailable() is None and len(feature.tracks('audio')) == 3, 30)
+        assert [T.named(str(t.get('demux-channels') or '')) for t in feature.tracks('audio')[1:]] == [False, False]
+        menu = window.settings_menu
+        menu.options(L.SOUND_PAGE)
+        player.wait(lambda: feature.hearing is None and {2, 3} <= set(feature.heard), 30)
+        assert (feature.heard[2], feature.heard[3]) == ('5.1(side)', '2.1')
+        feature.own()[('audio', 3)] = 'flac'
+        menu.options(f'copy_track:{feature.video}:audio:3')
+        shown = [b.accessibleName() for b in menu.body.findChildren(QPushButton) if b.accessibleName()]
+        assert {'2.1 Its own', 'Stereo Without the LFE', 'Mono Without the LFE'} <= set(shown), shown
+        feature.own()[('audio', 2)] = 'aac'
+        feature.layouts[2] = 'stereo'
+        feature.choose('size', 'video')
+        feature.choose('encoder', 'x265')
+        target = tmp_path / 'saved.mkv'
+        feature.ask_path = lambda: str(target)
+        feature.save()
+        player.wait(lambda: not feature.writing(), 900)
+        assert feature.ended == 'Saved · saved.mkv', feature.ended
+        found = track_list(target)
+        assert [(t['type'], t['codec'], t.get('demux-channel-count')) for t in found] == [
+            ('video', 'hevc', None), ('audio', 'ac3', 2), ('audio', 'aac', 2), ('audio', 'flac', 3)]
+        written, samples = read_speakers(_track(target, 3))
+        assert written == ['fl', 'fr', 'lfe'] and max(map(abs, samples[2])) > 1000     # the LFE kept
+    finally:
+        player.close()
+
+
+def _track(path, number):
+    """The sound track `number` (1: the first) of a file alone, in a file of its own (read_speakers reads one)."""
+    alone = Path(path).with_name(f'{Path(path).stem}-a{number}.mka')
+    made = run([ffmpeg(), '-v', 'error', '-y', '-i', str(path), '-map', f'0:a:{number - 1}', '-c', 'copy', str(alone)])
+    assert made.returncode == 0, made.stderr
+    return alone
 
 
 def test_a_join_that_fails_or_a_cancel_at_each_step_leaves_no_part_and_no_pieces(tmp_path, monkeypatch):

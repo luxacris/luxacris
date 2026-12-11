@@ -375,7 +375,21 @@ are the copy's too.
   nearest layout the format holds, with silent speakers added where that is enough (2.1 as 5.1 in Opus audio) or mixed
   down where not, and its row says which (`5.1 from 2.1`). Every track
   is kept as it is unless you choose; a track that cannot be (a video whose edition joins parts of it, a format
-  the file cannot hold) is FLAC, and says why. The track playing now is the file's default sound track; each
+  the file cannot hold) is FLAC, and says why. Under the formats, **Speaker layout** lets you write a track for
+  other speakers: 7.1, 5.1 or stereo where the player itself plays the track that way when Audio ▸ Speaker layout
+  is set to it (a 6.1 track as 7.1, a 2.1 track as 5.1), and mono. It is mixed as the player plays it on speakers
+  of that layout (with Night mode off): each speaker the layout has keeps its sound. In stereo the centre and the
+  surround speakers go into the left and right ones 3 dB quieter, a back centre 6 dB quieter; in 5.1 a track's
+  side and back speakers share the surround pair, the side ones 3 dB quieter; in mono the left and right go in
+  3 dB quieter, the centre as it is, the surround speakers 6 dB quieter. A layout with more speakers than the
+  track leaves the others silent (a 6.1 track's back centre goes into both back speakers of 7.1, 3 dB quieter).
+  The LFE, the low-frequency channel a subwoofer plays (the .1 of 5.1), is left out of stereo and mono, and the row
+  says so (**Without the LFE**). The player reads a track's speakers when you open Sound or the track's page (it
+  plays the track for a moment, in the background; until then Speaker layout shows **Reading…** and the formats
+  **…**). A track whose speakers cannot be known can be written only by a format that holds all its channels
+  (twelve channels of PCM: kept as they are, or left out). Your layout stays when you change the
+  format, where the new format writes it; where it does not (Dolby Digital holds no 7.1), the track is written in
+  that format's nearest layout and its row says which. A track kept as it is keeps its own speakers. The track playing now is the file's default sound track; each
   track keeps its own marks (commentary, for the hard of hearing). A sound file added to the video is left out.
 - **Subtitles**: every subtitle track, each kept as it is, made **SRT** (text subtitles) or left out, and
   **In the picture**: one track drawn into the picture as you see it, with your size, position and text style
