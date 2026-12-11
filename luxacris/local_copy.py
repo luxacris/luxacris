@@ -263,14 +263,11 @@ class CopyFeature(Feature):
         self.start({**job, 'target': target}, record)
 
     def record(self):
-        """The open video's state for its copy, in the form the player saves it (LocalPlayerWindow._record_args;
-        None while it saves none), with every picture choice in effect now as the video's own: the copy's player
-        shows this picture whatever preset its own rules choose."""
+        """The open video's state for its copy, in the form the player saves it (LocalPlayerWindow._record_args: a
+        video a copy can be made of, unavailable(), has one), with every picture choice in effect now as the
+        video's own: the copy's player shows this picture whatever preset its own rules choose."""
         from . import local_film
-        record = self.window._record_args()
-        if record is None:
-            return None
-        args, kept = record
+        args, kept = self.window._record_args()
         return args, {**kept, 'extras': {**kept['extras'], **local_film.feature_of(self.window).whole()}}
 
     def start(self, job, record):
@@ -278,9 +275,6 @@ class CopyFeature(Feature):
         from . import child_jobs, file_copy_job
         self.window.settings.sync()
         target = job['target']
-        if record is None:
-            self.finish('Not saved: the video is not ready yet.')
-            return
         self.folder = tempfile.TemporaryDirectory(prefix='luxacris-copy-', ignore_cleanup_errors=True)
         try:
             job = file_copy_job.prepare(self.folder.name, self.window.settings, self.shared_stores(), job, record)

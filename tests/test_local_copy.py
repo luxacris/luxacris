@@ -300,11 +300,6 @@ def test_a_copy_never_replaces_its_video_and_a_cancelled_dialog_starts_nothing(t
         monkeypatch.setattr(feature, 'ask_path', lambda: str(other))
         feature.save()
         assert not feature.writing() and feature.ended == 'Not saved: a copy cannot replace the video it is made of.'
-        # a video the player has nothing to save of yet (its length not read) has no state for a copy to take
-        monkeypatch.setattr(feature, 'ask_path', lambda: str(tmp_path / 'New.mkv'))
-        monkeypatch.setattr(window, '_record_args', lambda: None)
-        feature.save()
-        assert not feature.writing() and feature.ended == 'Not saved: the video is not ready yet.'
     finally:
         window.close()
 
