@@ -249,16 +249,18 @@ class CopyFeature(Feature):
     def save(self):
         if self.writing() or self.unavailable():
             return
+        # the video and its state as Save a copy… was chosen: the next one may play when the dialog closes
+        job, record = self.job(''), self.record()
         target = self.ask_path()
         if not target:
             return
         if not target.lower().endswith(F.EXTENSION):
             target += F.EXTENSION
-        if same_file(target, self.window.local_path):
+        if same_file(target, job['source']):
             self.finish('Not saved: a copy cannot replace the video it is made of.')
             return
         self.settings.setValue('copy/folder', os.path.dirname(target))
-        self.start(target)
+        self.start({**job, 'target': target}, record)
 
     def record(self):
         """The open video's state for its copy, in the form the player saves it (LocalPlayerWindow._record_args;
@@ -271,17 +273,17 @@ class CopyFeature(Feature):
         args, kept = record
         return args, {**kept, 'extras': {**kept['extras'], **local_film.feature_of(self.window).whole()}}
 
-    def start(self, target):
+    def start(self, job, record):
+        """Start the copy's process for `job` (job(), with its target) and `record` (record())."""
         from . import child_jobs, file_copy_job
         self.window.settings.sync()
-        record = self.record()
+        target = job['target']
         if record is None:
             self.finish('Not saved: the video is not ready yet.')
             return
         self.folder = tempfile.TemporaryDirectory(prefix='luxacris-copy-', ignore_cleanup_errors=True)
         try:
-            job = file_copy_job.prepare(self.folder.name, self.window.settings, self.shared_stores(),
-                                        self.job(target), record)
+            job = file_copy_job.prepare(self.folder.name, self.window.settings, self.shared_stores(), job, record)
         except (OSError, F.Undecided) as error:
             self.finish(f'Not saved: {error}')
             return

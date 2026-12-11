@@ -90,9 +90,18 @@ def test_the_job_holds_the_viewers_settings_with_the_files_display(tmp_path):
     assert viewer.value('display/refresh_match') == 'on' and viewer.value('queue/items') == 'x.mkv'
 
 
+def yours(*states):
+    """Your shaders as the player's model has them: (name, on, waiting) each."""
+    return types.SimpleNamespace(states=[types.SimpleNamespace(
+        entry=types.SimpleNamespace(name=name), wanted=on, waiting=waiting) for name, on, waiting in states])
+
+
+# one of Your shaders runs, and one the viewer switched off never will
 WHOLE = {'tier_steps': [], 'motion_slow': None, 'motion_fit': None, 'preparing': lambda: [],
-         'picture_rate': lambda: types.SimpleNamespace(settled=True), 'double_awaited': lambda: ''}
+         'picture_rate': lambda: types.SimpleNamespace(settled=True), 'double_awaited': lambda: '',
+         'your_shaders': yours(('Tint', True, False), ('Grain', False, True))}
 UNSETTLED = {'picture_rate': lambda: types.SimpleNamespace(settled=False)}
+READ = {'your_shaders': yours(('Tint', True, True), ('Grain', False, True), ('Glow', True, True))}
 DOUBLE = {'double_awaited': lambda: "Double's shader being written"}
 
 
@@ -110,6 +119,7 @@ def test_a_planning_player_that_gave_up_or_holds_back_a_part_of_the_picture_ends
                           ({'motion_fit': 1}, 'gave up a step'),
                           ({'preparing': lambda: ['Restore', 'Deband']}, 'left out Restore, Deband until prepared'),
                           (UNSETTLED, r"still waited: the video's picture rate was not settled \(Deinterlacing"),
+                          (READ, 'still waited: Your shaders: Tint, Glow not ready$'),
                           (DOUBLE, "still waited: Double's shader being written")):
         with pytest.raises(J.Failed, match=why):
             planner(**left_out).read((1920, 1080))
@@ -129,7 +139,8 @@ def test_the_plan_is_read_only_once_the_player_has_nothing_of_the_picture_pendin
     waiting.settled()
     assert len(asked) > 40                              # not at the first still picture: when the rate settled
     monkeypatch.setattr(J, 'SETTLE_LIMIT_S', 0.2)
-    for never, why in ((UNSETTLED, "still waited: the video's picture rate"), (DOUBLE, "still waited: Double's")):
+    for never, why in ((UNSETTLED, "still waited: the video's picture rate"), (DOUBLE, "still waited: Double's"),
+                       (READ, 'still waited: Your shaders: Tint, Glow not ready')):
         stuck = planner(picture_sent=lambda: sent, output_trc=lambda: 'sdr',
                         backend=types.SimpleNamespace(failed=False), **never)
         with pytest.raises(J.Failed, match=why):
@@ -175,10 +186,9 @@ def test_the_copys_process_has_no_hand_on_the_desktop(monkeypatch, tmp_path):
 class Opened:
     """The planning player as open() uses it; `told` is what it was told, in order."""
 
-    def __init__(self, api='vulkan', entry=True, kind='sdr'):
+    def __init__(self, api='vulkan', kind='sdr'):
         self.told, self.loaded, self.video_params, self.paused = [], False, {}, False
         self.backend = types.SimpleNamespace(connected=True, failed=False, set=self.set)
-        self.library = types.SimpleNamespace(entry=lambda path: path if entry else None)
         self.display = types.SimpleNamespace(kind=lambda: kind)
         self.render_api = lambda: api
 
@@ -199,6 +209,12 @@ def view_is(monkeypatch, mode='fit', zoom=0.0, crop=''):
     monkeypatch.setattr(local_view, 'feature_of', lambda window: types.SimpleNamespace(mode=mode, zoom=zoom, crop=crop))
 
 
+def restored_is(monkeypatch, choices):
+    """What the planning player's video got of its own picture choices as it opened (local_film)."""
+    from luxacris import local_film
+    monkeypatch.setattr(local_film, 'feature_of', lambda window: types.SimpleNamespace(restored=choices))
+
+
 def opening(**window):
     made = planner()
     made.window = Opened(**window)
@@ -207,19 +223,24 @@ def opening(**window):
 
 def test_the_planning_player_opens_the_jobs_video_and_then_keeps_every_choice(monkeypatch):
     view_is(monkeypatch)
+    restored_is(monkeypatch, {'post': {'brightness': 5}})
     made = opening()
     made.open()
     # Fit to this GPU is Keep my choices only after the video's own choices were set as it opened (it is one)
     assert made.window.told == [('open', JOB['source'], 0), ('pause', True),
                                 ('picture', {'gpuFit': 'Keep my choices'})]
-    # not opened at all: another renderer, or a job's library without the video's entry (the file changed since
-    # the player wrote it: the video would open without its own state)
-    for window, why in (({'api': 'd3d11'}, 'written with Vulkan'),
-                        ({'entry': False}, '^the video file changed while its copy was prepared$')):
-        refused = opening(**window)
-        with pytest.raises(J.Failed, match=why):
-            refused.open()
-        assert refused.window.told == []
+    refused = opening(api='d3d11')                  # another renderer: not opened at all
+    with pytest.raises(J.Failed, match='written with Vulkan'):
+        refused.open()
+    assert refused.window.told == []
+    # a video that opened without the picture choices the job holds for it (its file changed since the player
+    # wrote the job, so the library did not know it): the copy ends there
+    restored_is(monkeypatch, {})
+    changed = opening()
+    with pytest.raises(J.Failed, match='^the video file changed while its copy was prepared$'):
+        changed.open()
+    assert changed.window.told == [('open', JOB['source'], 0)]
+    restored_is(monkeypatch, {'post': {'brightness': 5}})
     other = opening(kind='hdr')
     with pytest.raises(J.Failed, match='^the video reads as HDR here, not as SDR$'):
         other.open()

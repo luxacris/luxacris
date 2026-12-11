@@ -1370,13 +1370,15 @@ as the mastering peak and as MaxCLL, MaxFALL 0.
   subtitles, the view Fit with the viewer's aspect ratio. So the planning player opens the video as the
   viewer's would, by the player's own code for each of these, and its picture is the one on the viewer's screen
   whatever preset is in effect there: its selection rules choose again, for a display that is the file, and a
-  preset chosen by hand holds for the viewer's playing video only (no saved state has it). A job whose library
-  does not give the video's entry back (the file changed since) ends the copy. It keeps the viewer's
+  preset chosen by hand holds for the viewer's playing video only (no saved state has it). The state is taken
+  when Save a copy… is chosen, before the dialog: the next video may play when it closes. A video the planning
+  player opened without these choices (its library knows a video by its file's size too, and the file changed
+  since) ends the copy. It keeps the viewer's
   choices whatever they cost (a file is not played in real time) and gives its picture the file's size. It runs
   without the player's background preparation, so no plugin waits for one: each is in the picture at once, and
   the writing mpv compiles its programs before its first picture. Once the player has nothing of the picture
-  pending (`Planner.pending`: the picture rate settled, which is Deinterlacing Auto's check of the fields, and
-  no doubler's shader still being written) and the picture it sent holds still, the process reads what its mpv
+  pending (`Planner.pending`: the picture rate settled, which is Deinterlacing Auto's check of the fields, none
+  of Your shaders still read or checked, and no doubler's shader still being written) and the picture it sent holds still, the process reads what its mpv
   holds, the sound track and the edition it plays, and closes it.
 - **The writing**: the player's mpv in encode mode with the output `gpu-next-lavc` (the build's patch `0019-*`;
   INSTALLER.md), which renders without a window on Vulkan and hands the picture to the encoder. The file is

@@ -156,8 +156,10 @@ def test_the_copys_process_writes_the_players_picture_of_the_video(clip, tmp_pat
     target = tmp_path / 'copy.mkv'
     job = {'source': str(clip), 'target': str(target), 'kind': 'sdr', 'peak': 1000, 'rate': None, 'size': '1080p',
            'encoder': 'x265'}
-    record = ((str(clip), 1.0, float(SECONDS)),         # the viewer is a second into it, with no choice of its own
-              {'aid': 1, 'sid': None, 'external_subs': [], 'sid_external': None, 'extras': {}})
+    # the viewer is a second into it; of the picture's choices, which the player sends whole, one stands for all
+    record = ((str(clip), 1.0, float(SECONDS)),
+              {'aid': 1, 'sid': None, 'external_subs': [], 'sid_external': None,
+               'extras': {'picture': {'post': {'brightness': 0}}}})
     path = J.prepare(folder, ini_store(tmp_path / 'viewer.ini'), {}, job, record)
     root = Path(F.__file__).resolve().parents[1]
     made = subprocess.run([sys.executable, '-m', 'luxacris', '--local', '--copy', str(path)], cwd=root,

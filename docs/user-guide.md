@@ -353,8 +353,8 @@ video becomes an HDR10 file, an SDR video an SDR file. The file is Matroska (`.m
 the sound track playing now with all its channels, without loss (FLAC). The whole picture is in it
 (Picture size does not apply), without subtitles, Room or Dither; other sound tracks and subtitle tracks
 are not copied. The picture is the one on your screen now: the preset in effect, also one you chose by hand
-for this video, with the choices you changed for this video. Its edition and its sound offset are the copy's
-too.
+for this video, with the choices you changed for this video (the processed picture also while Compare shows
+the original). Its edition and its sound offset are the copy's too.
 
 - **Size**: the video's own, or the largest picture of its shape that fits 1920 × 1080 or 3840 × 2160
   (the default).

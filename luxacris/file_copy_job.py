@@ -103,7 +103,8 @@ def prepare(folder, settings, shared, job, record):
     """Write the job to `folder` (made, empty): the planning player's settings (`settings`: the window's own, every
     key copied to local.ini; `shared`: {file name: QSettings} of the stores both players share, copied beside it,
     as a player with injected settings reads them), its library (`record`: the open video's state for its copy,
-    local_copy's record, in the form the player saves one; kept with the video at its start and the view a file's,
+    local_copy's record, in the form the player saves one, always with the picture's choices: Planner.open ends
+    a copy whose video opened without any; kept with the video at its start and the view a file's,
     file_copy.file_extras) and job.json (`job`: source, target, kind, peak, rate, size, encoder). Returns the job
     file's path. The planning player's own differences are set on the copy: its display setup the file's, the
     display's switches off, no Auto crop, no thumbnails."""
@@ -222,10 +223,13 @@ class Planner:
         self.wait(lambda: window.backend.connected, 60, 'the video renderer did not start')
         if window.render_api() not in (None, 'vulkan'):
             raise Failed('a copy is written with Vulkan, which the video renderer does not run on here')
-        if window.library.entry(job['source']) is None:     # the job's library: the video's own state (prepare)
-            raise Failed('the video file changed while its copy was prepared')
         window.open_path(job['source'], start=0)
         self.wait(lambda: window.loaded and bool(window.video_params), LOAD_S, 'the video did not open')
+        from . import local_film
+        if not local_film.feature_of(window).restored:
+            # the job's library gave the open no entry (it knows a video by its file's size too): the video has
+            # the settings' picture, not the one the copy was asked of
+            raise Failed('the video file changed while its copy was prepared')
         window.backend.set('pause', True)
         self.wait(lambda: window.paused, 20, 'the video did not pause')
         # after the video's own choices (set as it opened), of which Fit to this GPU is one
@@ -262,10 +266,14 @@ class Planner:
     def pending(self):
         """What the planning player's picture still waits for, in the player's own record ('' when nothing): the
         video's picture rate (the first frame through mpv's filters, Deinterlacing Auto's check and mpv's taking
-        of its verdict), and a doubler's shader being written, when another picture stands in."""
+        of its verdict), one of Your shaders whose file is still read or checked, and a doubler's shader being
+        written, when another picture stands in."""
         window = self.window
         if not window.picture_rate().settled:
             return "the video's picture rate was not settled (Deinterlacing's check)"
+        waiting = [state.entry.name for state in window.your_shaders.states if state.wanted and state.waiting]
+        if waiting:
+            return f"Your shaders: {', '.join(waiting)} not ready"
         return window.double_awaited()
 
     def settled(self):

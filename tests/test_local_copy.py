@@ -353,10 +353,16 @@ def test_the_copys_player_shows_the_viewers_picture_whatever_preset_its_rules_ch
     known(window)
     assert presets.effect == by_rule                    # the rule chose for this video
     presets.command({'op': 'choose', 'id': by_hand})    # then another preset by hand, for this video
-    window.set_picture({'contrast': 110})               # and a choice of the video's own on top
+    # and choices of the video's own on top, one in each part of the picture's choices
+    window.set_picture({'contrast': 110, 'chroma': 'spline36'})
+    window.set_display_setup(tone_curve='spline')
+    window.strength.setValue(77)
+    window.grain.setValue(9)
     assert presets.effect == by_hand and presets.manual
     shown = local_film.snapshot(window)
     assert (shown['post']['brightness'], shown['post']['deband'], shown['post']['contrast']) == (-10, False, 110)
+    assert (shown['pipeline']['chroma'], shown['fine'], shown['hdr']['tone_curve']) == (
+        'spline36', {'strength': 77, 'grain': 9}, 'spline')
     window.settings.sync()
     job = tmp_path / 'job'
     job.mkdir()
@@ -371,6 +377,38 @@ def test_the_copys_player_shows_the_viewers_picture_whatever_preset_its_rules_ch
         assert local_film.snapshot(planning) == shown
     finally:
         planning.close()
+
+
+def test_the_copy_is_of_the_video_that_played_when_save_a_copy_was_chosen(tmp_path, monkeypatch):
+    window, fake, feature = copy_window(tmp_path, monkeypatch, how='wait')
+    first, second = film(tmp_path), film(tmp_path, 'Next.mkv')
+    jobs = []
+    prepare = file_copy_job.prepare
+    monkeypatch.setattr(file_copy_job, 'prepare', lambda folder, settings, shared, job, record: (
+        jobs.append((job, record)), prepare(folder, settings, shared, job, record))[1])
+    try:
+        load(window, fake, first)
+        window.set_picture({'brightness': 5})
+
+        def dialog():               # open long enough for the playlist's next video to start
+            load(window, fake, second)
+            return str(tmp_path / 'Film (copy).mkv')
+        monkeypatch.setattr(feature, 'ask_path', dialog)
+        feature.save()
+        assert feature.writing() and window.local_path == second
+        job, ((path, _position, _length), kept) = jobs[0]
+        assert job['source'] == path == first and kept['extras']['picture']['post']['brightness'] == 5
+
+        def over():                 # nor can the next video be the one a copy would replace
+            load(window, fake, first)
+            return second
+        feature.cancel()
+        load(window, fake, second)
+        monkeypatch.setattr(feature, 'ask_path', over)
+        feature.save()
+        assert not feature.writing() and feature.ended == 'Not saved: a copy cannot replace the video it is made of.'
+    finally:
+        window.close()
 
 
 def test_closing_the_player_ends_the_copy_and_removes_its_part(tmp_path, monkeypatch):
