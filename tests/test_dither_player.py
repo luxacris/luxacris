@@ -19,12 +19,14 @@ from test_player import make_clip
 pytestmark = pytest.mark.integration
 
 
-def test_dithering_follows_the_swapchain_and_runs_on_the_gpu(tmp_path):
+@pytest.mark.parametrize("sync_off", [True, False], ids=["sync-off", "sync-on"])
+def test_dithering_follows_the_swapchain_and_runs_on_the_gpu(tmp_path, sync_off):
     app = QApplication.instance() or QApplication([])
     clip = tmp_path / "gradient.y4m"
     make_clip(clip)
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-    settings.setValue("display/refresh_sync", "audio")    # dither runs at the video rate
+    if sync_off:        # dither runs at the video rate; at the default (on) at the display's
+        settings.setValue("display/refresh_sync", "audio")
     window = PlayerWindow(str(clip), settings=settings)
     responses, errors = {}, []
     window.backend.error.connect(errors.append)
@@ -51,7 +53,10 @@ def test_dithering_follows_the_swapchain_and_runs_on_the_gpu(tmp_path):
         return [s for s in shaders if Path(s).name.startswith("dither")]
 
     def passes():
-        return {p["desc"] for p in (query("vo-passes") or {}).get("fresh", [])}
+        # a new frame's passes; under display sync the output stage runs at each refresh in libplacebo's frame
+        # mixing, which mpv lists as `redraw` (without it, that list is a past render's)
+        found = query("vo-passes") or {}
+        return [p["desc"] for kind in (("fresh",) if sync_off else ("fresh", "redraw")) for p in found.get(kind, [])]
 
     try:
         wait(lambda: window.loaded and window.position > 0.3 or bool(errors))
@@ -65,7 +70,12 @@ def test_dithering_follows_the_swapchain_and_runs_on_the_gpu(tmp_path):
         assert window.dither.currentText() == "Auto"
         wait(lambda: window.video_fps is not None, 5)
         assert abs(window.video_fps - 24) < 0.01          # film rate: Auto keeps error diffusion on 8-bit
-        if depth == 8:
+        if not sync_off:
+            # display sync: mpv renders at the display's rate, and the dither Auto chose for it runs
+            assert query("video-sync") == "display-resample" and window._display_synced()
+            wait(lambda: any(("luxacris dither (error diffusion" if window.dither_method == "ed" else "dithering")
+                             in d for d in passes()), 10)
+        elif depth == 8:
             assert Path(query("glsl-shaders")[-1]).name.startswith("dither-ed-8bit")
             assert query("dither") in ("no", False) and str(query("dither-depth")) == "8"
         elif depth == 10 and window._output_float32_carried():

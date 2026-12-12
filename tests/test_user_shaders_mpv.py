@@ -126,11 +126,13 @@ def _clip(path, w=640, h=360, frames=8):
 
 
 @pytest.mark.serial
+@pytest.mark.parametrize('sync_off', [True, False], ids=['sync-off', 'sync-on'])
 @pytest.mark.parametrize('api', ['vulkan', 'd3d11'])
-def test_in_the_player(api, tmp_path, monkeypatch):
-    """A real player: the four placements run in their order (a doubler in Double's place, gated where
-    Double would run), a new shader is checked on this GPU and then runs, and one that fails to compile
-    in the player is named, off with mpv's reason, while the others keep running."""
+def test_in_the_player(api, sync_off, tmp_path, monkeypatch):
+    """A real player, Sync video to the display off and at its default (on): the four placements run in their
+    order (a doubler in Double's place, gated where Double would run), a new shader is checked on this GPU and
+    then runs, and one that fails to compile in the player is named, off with mpv's reason, while the others keep
+    running."""
     from PySide6.QtCore import QSettings
     from luxacris import app as player
     from conftest import use_your_shaders
@@ -142,9 +144,8 @@ def test_in_the_player(api, tmp_path, monkeypatch):
     settings = QSettings(str(tmp_path / 's.ini'), QSettings.Format.IniFormat)
     for key in ('deband', 'artifacts', 'denoise'):      # Rescale and your shaders alone
         settings.setValue(key, False)
-    # one render per frame, all its passes in mpv's `fresh` list (under display sync the output stage is
-    # libplacebo's frame mixing, listed as `redraw`)
-    settings.setValue('display/refresh_sync', 'audio')
+    if sync_off:        # one render per new frame; at the default the output stage runs in libplacebo's frame mixing
+        settings.setValue('display/refresh_sync', 'audio')
     window = player.PlayerWindow(str(clip), settings=settings)
     model = window.your_shaders
     model.folder = tmp_path / 'yours'
@@ -164,7 +165,10 @@ def test_in_the_player(api, tmp_path, monkeypatch):
         return responses[req].get('data')
 
     def descs():
-        return [p['desc'] for p in (query('vo-passes') or {}).get('fresh', [])]
+        # a new frame's passes; under display sync the output stage runs at each refresh in libplacebo's frame
+        # mixing, which mpv lists as `redraw` (without it, that list is a past render's)
+        found = query('vo-passes') or {}
+        return [p['desc'] for kind in (('fresh',) if sync_off else ('fresh', 'redraw')) for p in found.get(kind, [])]
 
     def mine(names):
         return [d for d in names if d.startswith('test ')]
@@ -172,6 +176,7 @@ def test_in_the_player(api, tmp_path, monkeypatch):
     try:
         until(lambda: window.loaded and window.position > 0.3 or bool(errors))
         assert window.loaded, errors
+        assert query('video-sync') == ('audio' if sync_off else 'display-resample')
         window.backend.set('loop-file', 'inf')
         until(lambda: window.scale_state is not None, 10)
         assert min(s / c for s, c in zip(window.scale_state.shown, window.scale_state.source)) > 1.6, window.scale_state

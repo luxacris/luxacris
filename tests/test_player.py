@@ -193,9 +193,9 @@ def test_native_playback_controls_and_gpu_presets(tmp_path):
         field = window.settings_menu.speed_control.field      # the local player's speed control: a typed value
         field.setFocus()
         field.selectAll()
-        QTest.keyClicks(field, "1.75")
+        QTest.keyClicks(field, "1.625")
         QTest.keyClick(field, Qt.Key.Key_Return)
-        assert query("speed") == 1.75
+        assert query("speed") == 1.625
         window.settings_menu.grab().save(str(tmp_path / "settings-menu.png"))
         window.settings_menu.hide()
         window.show_source()
@@ -210,7 +210,7 @@ def test_native_playback_controls_and_gpu_presets(tmp_path):
         wait_until(app, lambda: window.loaded)
         wait_until(app, lambda: abs(window.position - 5) < 0.2)
         assert window.paused
-        assert query("speed") == 1.75
+        assert query("speed") == 1.625
         wait_until(app, lambda: window.subtitles.count() == 2)
         assert query("sid") == 1
         if FOREGROUND:
