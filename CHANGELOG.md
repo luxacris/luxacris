@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2026-12-12)
 
 The browser player gets the local player's menus, keys and settings, picture processing on other sites does much
 more, the desktop player connects to Firefox, and the local player can save a processed copy of a video.
@@ -30,7 +30,8 @@ more, the desktop player connects to Firefox, and the local player can save a pr
 
 - Processed copy, a seventh menu (Ctrl+7): Save a copy… writes the open video to a new `.mkv` file with the picture
   the player makes of it, in HDR10 or SDR, for a TV or another player. Each sound track is kept as it is, written
-  as FLAC, Dolby Digital, Dolby Digital Plus, AAC or Opus, or left out; each subtitle track is kept, made SRT or
+  as FLAC, Dolby Digital, Dolby Digital Plus, AAC or Opus in the speaker layout you choose (7.1, 5.1, stereo or mono),
+  or left out; each subtitle track is kept, made SRT or
   left out, and one can be drawn into the picture. The whole picture goes in, without Room or Dither. It needs a
   video file on a drive and the Vulkan renderer. A sound file added to the video is left out, and a video played
   as joined parts has its subtitles only drawn or left out.
