@@ -151,7 +151,23 @@ cannot run, no shader is loaded. That is mpv's own picture, bit for bit
 
 ## Cost
 
-The test PC (RX 9070 XT), 10-bit HDR desktop, 3840×2160 at 120 fps. Median Medium pass time:
+On 2026-12-12, on the RX 9070 XT, Medium at the HDR amount took less GPU time at both
+hooks. The same 3840×2160 10-bit PQ clip played at native size with a PQ target. Each row
+compares six visits to each version in one interleaved run. Times are medians in ms.
+Frame time here sums fresh render passes except upload, with other plugins off.
+
+| API | Hook | Sharpen before | Sharpen now | Less time | Frame before | Frame now |
+|---|---|---:|---:|---:|---:|---:|
+| Direct3D 11 | CONVERTED | 0.1547 | 0.1385 | 10.5% | 1.1824 | 1.1661 |
+| Direct3D 11 | OUTPUT | 0.1547 | 0.1387 | 10.4% | 1.1828 | 1.1666 |
+| Vulkan | CONVERTED | 0.1181 | 0.1127 | 4.6% | 0.8768 | 0.8698 |
+| Vulkan | OUTPUT | 0.1182 | 0.1130 | 4.4% | 0.8774 | 0.8726 |
+
+On one full frame of that clip at CONVERTED, the 16-bit RGB captures matched the previous
+version pixel for pixel at Low, Medium and High on each API. The timings cover Medium only.
+
+Earlier measurements before this change, on the same GPU with a 10-bit HDR desktop,
+3840×2160 at 120 fps. Median Medium pass time:
 
 | | Direct3D 11 | Vulkan |
 |---|---|---|
@@ -213,7 +229,7 @@ LumaSharpen 1.0 1.37.
 −0.04) against −1.18 to −2.33. The baselines ran at their own strengths on the same PQ frames and
 were not re-run at a lower one.
 
-**Cost**, SDR, at 4K by pass timers (±20 %, "Cost"): Medium 0.116 ms on Vulkan and 0.199 ms on
+**Cost** before the 2026-12-12 change, SDR, at 4K by pass timers (±20 %, "Cost"): Medium 0.116 ms on Vulkan and 0.199 ms on
 Direct3D 11, against CAS 0.129 / 0.235, RCAS 0.079 / 0.138, adaptive-sharpen 0.553 / 0.778 and
 LumaSharpen 0.126 / 0.229. RCAS is cheaper than Sharpen.
 

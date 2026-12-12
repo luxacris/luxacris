@@ -87,20 +87,30 @@ const vec3 LUMA = @LUMA@;
 const int B = @B@, H = @H@, TS = @B@ + 2 * @H@;
 shared float tile[TS * TS];
 
-vec3 fetch(ivec2 q) {
-    return texelFetch(HOOKED_raw, q, 0).rgb * HOOKED_mul;
+vec4 fetch(ivec2 q) {
+    return texelFetch(HOOKED_raw, q, 0);
 }
 
 void hook() {
     ivec2 size = ivec2(HOOKED_size);
-    ivec2 org = ivec2(gl_WorkGroupID.xy) * B - H;
-    for (int i = int(gl_LocalInvocationIndex); i < TS * TS; i += B * B)
-        tile[i] = dot(fetch(clamp(org + ivec2(i % TS, i / TS), ivec2(0), size - 1)), LUMA);
-    barrier();
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 t = ivec2(gl_LocalInvocationID.xy) + H;
+    int o = t.y * TS + t.x;
+    // Keep the centre colour for the store. Padded threads replicate the frame edge.
+    vec4 raw = fetch(min(p, size - 1));
+    vec3 rgb = raw.rgb * HOOKED_mul;
+    tile[o] = dot(rgb, LUMA);
+    // Two side columns, then two full rows including the corners.
+    int i = int(gl_LocalInvocationIndex);
+    if (i < 2 * B + 2 * TS) {
+        int j = i - 2 * B;
+        ivec2 q = i < 2 * B ? ivec2((i / B) * (TS - 1), i % B + H)
+                            : ivec2(j % TS, (j / TS) * (TS - 1));
+        tile[q.y * TS + q.x] = dot(fetch(clamp(p - t + q, ivec2(0), size - 1)).rgb * HOOKED_mul, LUMA);
+    }
+    barrier();
     if (p.x >= size.x || p.y >= size.y)
         return;
-    int o = (int(gl_LocalInvocationID.y) + H) * TS + int(gl_LocalInvocationID.x) + H;
 #define T(dx, dy) tile[o + (dy) * TS + (dx)]
     float c = T(0, 0);
     float n = T(0, -1), s = T(0, 1), w = T(-1, 0), e = T(1, 0);
@@ -130,8 +140,8 @@ void hook() {
         ext = max(max(min(n, s) - c, min(w, e) - c), max(min(nw, se) - c, min(ne, sw) - c));
     float lim = (d > 0.0 ? mx - c : c - mn) + OV * R * clamp(ext * coh / (KAPPA * R + 1e-6), 0.0, 1.0);
     d *= lim * inversesqrt(lim * lim + d * d + 1e-20);
-    vec3 px = fetch(p) + d;
-    imageStore(out_image, p, vec4(F16(px.r), F16(px.g), F16(px.b), texelFetch(HOOKED_raw, p, 0).a));
+    vec3 px = rgb + d;
+    imageStore(out_image, p, vec4(F16(px.r), F16(px.g), F16(px.b), raw.a));
 }
 '''
 
