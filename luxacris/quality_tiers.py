@@ -34,7 +34,7 @@ PlayerWindow (app.py); the browser keeps its own per-machine gate
 - **The decision** (decide) takes the first combination of steps in RANKED (combinations: in the ladder's order), the order of the
   fidelity each loses as measured (docs/local-player-design.md 11.20 has the numbers and their
   sources), that makes the measured frame fit, keeping every step already taken. Dither's error
-  diffusion at 10 bits goes first (about 2 ms a render at 2160p for about a hundredth of a just-noticeable
+  diffusion at 10 bits goes first (on fine HDR texture at 24 fps, about a hundredth of a just-noticeable
   difference on its own error measure, design 11.20). So a small overrun then costs Chroma's gain, then Denoise's
   Temporal gain, then Restore's chroma gain, then Double Max's lead, then Double
   Stream in Double Movie's place (where Restore runs), before Double, and a large one costs Double alone
@@ -297,6 +297,9 @@ class Costs(NamedTuple):
     output_budgeted: bool = False    # the chosen limit already reserves every output render
     redraw_sharpen: float = 0.0      # Sharpen and Dither in one whole output render, included in the stage totals
     redraw_dither: float = 0.0
+    # The redraw passes charged in frame, including fractional repeats. Unlike between,
+    # this remains available when the player does not budget a full render per refresh.
+    redraw_total: float = 0.0
 
     @property
     def built_in_redraw_sharpen(self):
@@ -446,14 +449,15 @@ def room(frame, budget_ms):
 BUILTIN_DEBAND_SHARE = 0.60            # Vulkan: 0.27-0.59 of Deband's passes
 BUILTIN_DEBAND_SHARE_D3D11 = 1.30      # 0.57-1.30; 1.30 the 2160p source's two-run mean (1.29 and 1.32): more
                                        # than Deband there, so it saves nothing
-BLUE_NOISE_SHARE = 0.11                # mpv's blue noise: 0.07-0.11 of error diffusion's passes
-# At 10 bits (on the 32-bit output stages; 3840x2160 output, 1080p SDR doubled and 2160p HDR10 with Restore,
-# Deband and Chroma, Vulkan and Direct3D 11, four runs each, display-resample, the output stages' render): the
-# 32-bit stages add 0.37-0.43 of Dither's passes beyond them (frame mixing into a 32-bit texture and the copy
-# back), the smallest; libplacebo's fused blue noise in their place, its whole output render, is 0.03-0.05 of
-# theirs with the stages, the largest. Together (1.37 x 0.95 = 1.30) below every difference measured (1.31-1.36; docs/plugins/dither.md).
-STAGES_SHARE_10 = 0.37
-BLUE_NOISE_SHARE_10 = 0.05
+# Switching to temporal blue noise also removes work around the two Dither passes.
+# Saving per ms of those passes on the RX 9070 XT, rounded down separately for
+# fresh frames and redraws (docs/plugins/dither.md, Cost). Fit reads the chain again
+# after taking the step. It cannot correct an underestimate when it skips the step.
+DITHER_FRESH_SAVING = {'dither': 1.15, 'dither10': 1.35}
+DITHER_REDRAW_SAVING = {'dither': 1.30, 'dither10': 1.85}
+# The blue-noise render still takes time. In particular, manual 10-bit diffusion
+# can already be using 16-bit stages, leaving less work to save.
+DITHER_REDRAW_LIMIT = 0.80
 # Temporal's part of Denoise's passes per renderer and level ('medium' keeps grain, 'strong' removes it), over
 # three runs at two window sizes, 720p to 2160p sources (the 2160p film over six runs on two days, and read as HLG
 # too): the smallest with any one reading left out, rounded down, as it is the saving
@@ -506,10 +510,11 @@ def costs(vo_passes, newest=None, refreshes=None, share=None, per_frame=None, di
     out = output_charges(fresh, redraw, newest, per_frame, direct) if charged else []
     if out is None:
         return None
+    redraw_total = sum(ms for _, ms in out)
     if charged and per_frame == 1 and not direct and between:
         # An untimed-window reading uses each pass's reported average. Use precisely the render
         # included in the total, even when that average differs from the samples still listed.
-        between = arrival = sum(ms for _, ms in out)
+        between = arrival = redraw_total
 
     def ms(prefixes):
         return sum(v for desc, v in times if desc.startswith(prefixes)) / 1e6
@@ -528,14 +533,14 @@ def costs(vo_passes, newest=None, refreshes=None, share=None, per_frame=None, di
             dithering = output_charges([], rows, refreshes) or []
     dither = sum(ms for _, ms in dithering)
     ten = any('10-bit' in desc for desc, _ in dithering)
-    return Costs(sum(v for _, v in times) / 1e6 + sum(v for _, v in out), ms(DOUBLE_PASSES), ms(RESTORE_PASSES),
+    return Costs(sum(v for _, v in times) / 1e6 + redraw_total, ms(DOUBLE_PASSES), ms(RESTORE_PASSES),
                  ms(RESTORE_CHROMA_PASSES), chroma=ms(CHROMA_PASSES), downscale=ms(DOWNSCALE_PASSES),
                  deband=ms(DEBAND_PASSES), dither=0.0 if ten else dither, denoise=ms(DENOISE_PASSES),
                  sharpen=ms(SHARPEN_PASSES) + ms_out(SHARPEN_PASSES), dither10=dither if ten else 0.0,
                  spline36=sum(v for desc, v in times if SPLINE36_CHROMA in desc) / 1e6, between=between,
                  arrival=arrival, passes=pass_shares(v for _, v in times),
                  renders=float(per_frame) if charged else 1.0,
-                 redraw_sharpen=ms_out(SHARPEN_PASSES), redraw_dither=ms_out(DITHER_PASSES))
+                 redraw_sharpen=ms_out(SHARPEN_PASSES), redraw_dither=ms_out(DITHER_PASSES), redraw_total=redraw_total)
 
 
 def _recent(p, newest):
@@ -865,6 +870,15 @@ def upscale_estimate(double_ms, scale):
 SAVING_READS = frozenset({'chroma', 'denoise_temporal', 'double', 'max', 'restore'})
 
 
+def _redraw_dither_saving(step, cost, redraw):
+    estimate = redraw * DITHER_REDRAW_SAVING[step]
+    charged = cost.redraw_total or cost.renders * cost.between  # earlier saved readings have only between
+    if charged:
+        available = max(0.0, charged - cost.built_in_redraw_sharpen)
+        estimate = min(estimate, available * DITHER_REDRAW_LIMIT)
+    return estimate
+
+
 def saving(step, cost, scale=None, steps=()):
     """The ms a step saves on the chain cost was measured on (0 where the chain has nothing it
     takes away: Double not doubling, Restore not running, a 4:2:2 Restore without a chroma net,
@@ -906,10 +920,10 @@ def saving(step, cost, scale=None, steps=()):
     # the candidate steps: what each stage's passes take less what runs in their place
     if step == 'deband':
         return max(0.0, cost.deband - (cost.builtin or cost.deband * BUILTIN_DEBAND_SHARE_D3D11))
-    if step == 'dither':
-        return max(0.0, cost.dither * (1 - BLUE_NOISE_SHARE))
-    if step == 'dither10':
-        return max(0.0, cost.dither10 * (1 + STAGES_SHARE_10) * (1 - BLUE_NOISE_SHARE_10))
+    if step in DITHER_FRESH_SAVING:
+        total = getattr(cost, step)
+        redraw = min(total, cost.redraw_dither)
+        return max(0.0, (total - redraw) * DITHER_FRESH_SAVING[step] + _redraw_dither_saving(step, cost, redraw))
     if step == 'denoise_temporal':
         return max(0.0, cost.temporal)
     if step == 'denoise':
@@ -939,6 +953,19 @@ class OutputGains(NamedTuple):
         return self.sharpen if 'sharpen' in steps else 0.0
 
 
+def with_repeated_output(cost, renders):
+    """Reprice a frame measured with one output render when undoing earlier Fit steps.
+    Charge every extra refresh even if some frames render whole. Keep both steps'
+    redraw savings on the same number of renders as the cost they can save."""
+    extra = renders - 1
+    depth = 'dither10' if cost.dither10 else 'dither'
+    return cost._replace(frame=cost.frame_with_output + extra * cost.between, renders=renders,
+                         redraw_total=cost.between * renders, redraw_dither=cost.redraw_dither * renders,
+                         redraw_sharpen=cost.redraw_sharpen * renders,
+                         sharpen=cost.sharpen + extra * cost.built_in_redraw_sharpen,
+                         **{depth: getattr(cost, depth) + extra * cost.redraw_dither})
+
+
 def output_projection(cost, rate, hz, api):
     """Separate what the steps remove from the fresh frame and what they free in its budget."""
     sharpen = cost.built_in_redraw_sharpen
@@ -946,8 +973,9 @@ def output_projection(cost, rate, hz, api):
     dither = min(getattr(cost, depth), cost.redraw_dither)
     if not (sharpen or dither):
         return cost, None
-    fresh = cost._replace(sharpen=cost.sharpen - sharpen, **{depth: getattr(cost, depth) - dither})
-    dither_saved = saving(depth, Costs(0, **{depth: dither}))
+    fresh = cost._replace(sharpen=cost.sharpen - sharpen, redraw_dither=0.0,
+                          **{depth: getattr(cost, depth) - dither})
+    dither_saved = _redraw_dither_saving(depth, cost, dither)
 
     def capacity(saved):
         redraw = max(0.0, cost.between - saved)

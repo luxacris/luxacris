@@ -57,7 +57,9 @@ LICENCE = f'{licence_line(APACHE)}\n// {COPYRIGHT}\n'
 MASK = Path(__file__).parent / 'shaders' / 'luxacris-bluenoise128.r16'   # void-and-cluster 128x128, r16 thresholds
 MASK_SIZE = 128
 BT709 = (0.2126, 0.7152, 0.0722)
-TILE = (28, 248)      # rows x columns per tile: 28 + 4 halo rows, stacked twice = one 64-lane workgroup
+# Each tile uses 32 threads (28 rows + 4 halo rows). The output writes one 8 x 4 block
+# with those threads. The width is a multiple of 8 and the last write fits in the right halo.
+TILE = (28, 248)      # rows x columns, stacked twice in one 64-thread workgroup
 HALO = 4
 STACK = 2
 AMPLITUDE = 0.5       # blue-noise threshold modulation: thresholds 0.5 +/- 0.25
@@ -184,24 +186,7 @@ vec4 hook() {
 
 '''
 
-_BODY = '''//!HOOK OUTPUT
-//!BIND HOOKED
-//!BIND LUXACRIS_DITHER_MASK
-//!BIND LUXACRIS_DITHER_CAL
-//!DESC luxacris dither (error diffusion, @BITS@-bit)
-//!COMPUTE @TW@ @BH@ @THREADS@ 1
-
-// One thread per row of a region (tile + HALO rows above, HALO columns left and
-// right; the halo carries the neighbours' error in, only the tile is written).
-// Rows advance as a wavefront, pixel (r, c) at step c + 2r, so each row needs
-// only the previous row's last errors: a 4-entry ring per row in shared memory
-// and one barrier per step. STACK tiles run side by side in one workgroup.
-const int TW = @TW@, TH = @TH@, HALO = @HALO@, ROWS = @ROWS@, COLS = @COLS@;
-const float TOP = @TOP@, AMP = @AMP@;
-const vec3 LUMA = @LUMA@;
-shared vec3 ring[@THREADS@ * 4];
-
-// Vertex of the red<->cyan Freudenthal simplex containing fractions f, chosen by
+_RC = '''// Vertex of the red<->cyan Freudenthal simplex containing fractions f, chosen by
 // t from the cumulative barycentric weights in ascending luminance. The simplex
 // is the chain R -> C that flips channels in descending order of the reflected
 // fractions (1-r, g, b); vertices are channel bitmasks, and each one's weight
@@ -229,7 +214,49 @@ vec3 rcvert(vec3 f, float t, vec3 w) {
     if (P.w <= t && t < P.w + b.w) v = 6;
     return vec3(ivec3(v, v >> 1, v >> 2) & 1);
 }
+'''
 
+_RC_BT709 = '''// BT.709 sorts the eight vertices by green, then red, then blue.
+// Along the red-to-cyan chain, coordinate u in [0,1) selects a
+// green bit on [0,g), red on [1-r,1) and blue on [0,b).
+// Move the green interval to the bright end. Each green slice is
+// already in red order. Its red boundary mid moves to split in the
+// reordered distribution. In the chosen red interval (between mid
+// and edge), blue must come last, so reflect its boundary b to
+// split + (edge - b). Test t directly throughout. Moving t instead
+// can lose a bit at the boundaries and change subsequent pixels.
+vec3 rcvert(vec3 f, float t, vec3 w) {
+    float g0 = 1.0 - f.g;
+    bool green = t >= g0;
+    float lo = green ? 0.0 : f.g, hi = green ? f.g : 1.0;
+    float mid = clamp(1.0 - f.r, lo, hi);
+    float split = mid + (green ? g0 : -f.g);
+    bool red = t >= split;
+    float edge = red ? hi : lo;
+    bool blue = t >= split + (edge - f.b);
+    return vec3(bvec3(red, green, blue));
+}
+'''
+
+_BODY = '''//!HOOK OUTPUT
+//!BIND HOOKED
+//!BIND LUXACRIS_DITHER_MASK
+//!BIND LUXACRIS_DITHER_CAL
+//!DESC luxacris dither (error diffusion, @BITS@-bit)
+//!COMPUTE @TW@ @BH@ @THREADS@ 1
+
+// One thread per row of a region (tile + HALO rows above, HALO columns left and
+// right; the halo carries the neighbours' error in, only the tile is written).
+// Rows advance as a wavefront, pixel (r, c) at step c + 2r. Each row
+// reads the last error from the row above and remembers the two before it.
+// Two slots per thread keep this step's writes apart from its reads.
+// STACK independent tiles share one workgroup and one barrier per step.
+const int TW = @TW@, TH = @TH@, HALO = @HALO@, ROWS = @ROWS@, COLS = @COLS@;
+const float TOP = @TOP@, AMP = @AMP@;
+const vec3 LUMA = @LUMA@;
+shared vec3 ring[@THREADS@ * 2];
+
+@RC@
 // Blue-noise threshold; the mask turns or mirrors with every render (8 orientations: `frame` counts
 // this file's passes, two a render).
 float threshold(ivec2 p) {
@@ -251,6 +278,47 @@ vec3 fetch(ivec2 p, ivec2 size, bool trunc) {
     return c;
 }
 
+// Each thread packs a finished pixel into one word for at most 14 steps.
+// Only the final integer codes are packed. The inputs and errors stay floats.
+shared uint codes[@THREADS@ * 16];
+
+// Advance one column. Keep the error arithmetic in the same order at
+// both pixels of a pair, including at the edges of a region.
+void diffuse(int s, int li, int r, vec4 incoming, inout vec3 eL, inout vec3 up, inout vec3 upLeft) {
+    int c = s - 2 * r;
+    vec3 cur = incoming.rgb;
+    float thc = incoming.a;
+    // The row above finished c + 1 at step s - 1. Read that error
+    // once, starting at c = -1 to get column zero for the next step.
+    vec3 upRight = vec3(0.0);
+    if (r > 0 && c >= -1 && c + 1 < COLS)
+        upRight = ring[(li - 1) + ((s + 1) & 1) * @THREADS@];
+    if (c >= 0 && c < COLS) {
+        // Round the left contribution first. The clamp cannot change it
+        // (neighbours diffuse at most one code), but keeps FXC from
+        // fusing that product instead of the input scale. Explicit fma
+        // keeps the second prefetched input from rounding early on Vulkan.
+        vec3 left = clamp(0.4375 * eL, -TOP, TOP);
+        vec3 v = fma(clamp(cur, 0.0, 1.0), vec3(TOP), left);
+        if (r > 0) {
+            // Match the fused error terms of the original shader.
+            // Separate products can tip a near-black value past a threshold.
+            v = fma(vec3(0.3125), up, v);
+            if (c > 0) v = fma(vec3(0.0625), upLeft, v);
+            if (c + 1 < COLS) v = fma(vec3(0.1875), upRight, v);
+        }
+        float thr = 0.5 + AMP * (thc - 0.5);
+        vec3 n = floor(v);
+        vec3 qv = clamp(n + rcvert(clamp(v - n, 0.0, 1.0), 1.0 - thr, LUMA), 0.0, TOP);
+        eL = v - qv;
+        ring[li + (s & 1) * @THREADS@] = eL;
+        uvec3 rgb = uvec3(qv);
+        codes[(s & 15) * @THREADS@ + li] = rgb.x | (rgb.y << 10) | (rgb.z << 20);
+    }
+    upLeft = up;
+    up = upRight;
+}
+
 void hook() {
     int li = int(gl_LocalInvocationID.x);
     int r = li % ROWS;
@@ -258,36 +326,39 @@ void hook() {
     ivec2 org = ivec2(gl_WorkGroupID.xy) * ivec2(TW, @BH@) + ivec2(0, (li / ROWS) * TH) - HALO;
     int y = org.y + r;
     bool trunc = texelFetch(LUXACRIS_DITHER_CAL_raw, ivec2(0), 0).x == 1.0;
-    bool rowout = r >= HALO && y < size.y;
-    int a = (li - 1) * 4, b = li * 4;
-    vec3 eL = vec3(0.0), cur = vec3(0.0), nxt = vec3(0.0);
-    float thc = 0.5, thn = 0.5;
-    if (r == 0) {
-        cur = fetch(ivec2(org.x, y), size, trunc); thc = threshold(ivec2(org.x, y));
-    }
-    for (int s = 0; s < COLS + 2 * ROWS - 2; s++) {
-        int c = s - 2 * r;
-        if (c + 1 >= 0 && c + 1 < COLS) {   // fetch the next step's pixel before this step's barrier
-            nxt = fetch(ivec2(org.x + c + 1, y), size, trunc); thn = threshold(ivec2(org.x + c + 1, y));
+    vec3 up = vec3(0.0), upLeft = vec3(0.0);
+    vec3 eL = vec3(0.0);
+    for (int step = 0; step < COLS + 2 * ROWS - 2; step += 2) {
+        // COLS and the first column are even. Both pixels are in the
+        // region or both are outside. Exchange errors after each pixel.
+        int col = step - 2 * r;
+        vec4 f0 = vec4(0.0), f1 = vec4(0.0);
+        if (col >= 0 && col < COLS) {
+            ivec2 p = ivec2(org.x + col, y);
+            f0 = vec4(fetch(p, size, trunc), threshold(p));
+            p.x += 1;
+            f1 = vec4(fetch(p, size, trunc), threshold(p));
         }
-        if (c >= 0 && c < COLS) {
-            int x = org.x + c;
-            vec3 v = clamp(cur, 0.0, 1.0) * TOP + 0.4375 * eL;
-            if (r > 0) {   // the row above finished c + 1 one step ago, c two and c - 1 three steps ago
-                v += 0.3125 * ring[a + (c & 3)];
-                if (c > 0) v += 0.0625 * ring[a + ((c - 1) & 3)];
-                if (c + 1 < COLS) v += 0.1875 * ring[a + ((c + 1) & 3)];
+        diffuse(step, li, r, f0, eL, up, upLeft);
+        // Write 8 x 4 rectangles. For each group of four rows j, the
+        // top left finished at step - 14, the bottom right at step - 1.
+        // Every word has crossed a barrier and is still in the ring.
+        if ((step & 7) == 2) {
+            for (int j = HALO; j < ROWS; j += 4) {
+                int ry = j + r / 8;
+                int cx = step - 2 * j - 14 + (r % 8);
+                ivec2 p = org + ivec2(cx, ry);
+                if (cx >= HALO && cx < HALO + TW && p.x < size.x && p.y < size.y) {
+                    int done = step - 14 + r % 8 + 2 * (r / 8);
+                    uint word = codes[(done & 15) * @THREADS@ + li - r + ry];
+                    vec3 q = vec3(uvec3(word, word >> 10, word >> 20) & 1023u);
+                    imageStore(out_image, p, vec4(q * (1.0 / TOP), 1.0));
+                }
             }
-            float thr = 0.5 + AMP * (thc - 0.5);
-            vec3 n = floor(v);
-            vec3 qv = clamp(n + rcvert(clamp(v - n, 0.0, 1.0), 1.0 - thr, LUMA), 0.0, TOP);
-            eL = v - qv;
-            ring[b + (c & 3)] = eL;
-            if (rowout && c >= HALO && c < HALO + TW && x < size.x)
-                imageStore(out_image, ivec2(x, y), vec4(qv * (1.0 / TOP), 1.0));
         }
         barrier();
-        cur = nxt; thc = thn;
+        diffuse(step + 1, li, r, f1, eL, up, upLeft);
+        barrier();
     }
 }
 
@@ -303,10 +374,12 @@ def generate(bits=8, luma=BT709, phase=None):
     if phase is not None and phase not in range(8):
         raise ValueError('a phase is one of the 8 orientations, 0-7')
     th, tw = TILE
-    tokens = {'@BITS@': str(bits), '@TW@': str(tw), '@TH@': str(th), '@BH@': str(STACK * th),
+    weights = tuple(float(v) for v in luma)
+    tokens = {'@RC@': _RC_BT709 if weights == BT709 else _RC,
+              '@BITS@': str(bits), '@TW@': str(tw), '@TH@': str(th), '@BH@': str(STACK * th),
               '@THREADS@': str(STACK * (th + HALO)), '@HALO@': str(HALO), '@ROWS@': str(th + HALO),
               '@COLS@': str(tw + 2 * HALO), '@TOP@': repr(float((1 << bits) - 1)), '@AMP@': repr(AMPLITUDE),
-              '@LUMA@': 'vec3(%r, %r, %r)' % tuple(float(v) for v in luma), '@N1@': str(MASK_SIZE - 1),
+              '@LUMA@': 'vec3(%r, %r, %r)' % weights, '@N1@': str(MASK_SIZE - 1),
               '@PHASE@': '(frame >> 1) & 7' if phase is None else str(phase)}
     body = _BODY
     for key, value in tokens.items():

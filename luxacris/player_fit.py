@@ -772,14 +772,8 @@ class FitMixin:
                     stages, output = self._tier_projection(current)
                     charge = 0.0 if current.output_budgeted else current.between
                 else:
-                    # Charge every extra refresh, also where some frames render whole. This bounds
-                    # their cost from above. Scale the earlier steps' redraw savings with the charge.
-                    extra = renders - 1
-                    depth = 'dither10' if measured.dither10 else 'dither'
-                    stages = measured._replace(frame=measured.frame_with_output + extra * measured.between,
-                                               sharpen=measured.sharpen + extra * measured.built_in_redraw_sharpen,
-                                               **{depth: getattr(measured, depth) + extra * measured.redraw_dither})
-                    charge, output = renders * measured.between, None
+                    stages = quality_tiers.with_repeated_output(measured, renders)
+                    charge, output = stages.redraw_total, None
                 frame = quality_tiers.predict(stages, taken, self.scale_state, output)
                 if not measured.output_budgeted:
                     at -= measured.between

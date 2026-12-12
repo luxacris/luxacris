@@ -43,8 +43,8 @@ diffusion is the `dither` stage of `config.PIPELINE`, always last
      60 pictures a second (`ED10_RENDERS`, with 1 % to spare, `RENDERS_MARGIN`:
      a 60.002 Hz display counts as 60). Under display sync that is the display's
      rate; with the audio clock the picture rate times the playback speed, at
-     most the display's rate. The error diffusion at 10 bits is paid at every
-     render (about 2 ms at 2160p, "Cost"); under display sync without Motion Fit
+     most the display's rate. Error diffusion runs at every output
+     render (see [Cost](#cost)). Under display sync without Motion, Fit
      to this GPU counts the output stages' whole render a new frame pays, at
      every refresh, but not whether one refresh's render fits a refresh
      ("Limits"); on a PQ
@@ -149,44 +149,92 @@ status says why.
 
 ## Cost
 
-RX 9070 XT, Direct3D 11, mpv `vo-passes`, a 3840×2160 window and a 120 fps
-source:
+Measured on 13 December 2026 on one Radeon RX 9070 XT at 3840 × 2160.
+Both tests used an `rgb10a2` swapchain. The depth below is the number of bits
+used to quantise each colour channel. There was no physical 8-bit panel test.
+The 8-bit test doubled 1080p SDR to 4K at 120 Hz. The 10-bit test used
+2160p PQ with Restore and 32-bit output stages at 60 Hz. Both used the
+player’s picture settings on tagged synthetic clips. The tests ran
+off-screen with display sync. They measure steady rendering time.
 
-| Method | GPU time per frame |
-|---|---|
-| libplacebo blue noise, static or temporal (fused into the output pass) | ≈ 0.01 ms |
-| error diffusion, 28×248 tiles | 0.62–0.69 ms, no drops at 4K120 |
-| libplacebo `--dither=error-diffusion` (sierra-lite), for comparison | 10.6 ms |
+The first two columns of times include calibration and error diffusion.
+The last two include every pass on a redraw. Each time is the median of
+six visits in alternating order, with a median over each visit.
 
-With the audio clock the error diffusion is paid once a video frame. Under
-display sync mpv renders the output stages at every refresh (the frame mixer
-caches the picture before them), so a 24 fps film at 120 Hz pays it 120 times a
-second. The storage write (≈ 0.15 ms) and the fp16 input read belong to any
-OUTPUT hook.
+| Output | API | Previous Dither | Dither now | Speedup | Previous redraw | Redraw now |
+|---|---|---:|---:|---:|---:|---:|
+| 8 bits | Direct3D 11 | 0.7807 ms | 0.2873 ms | 2.717× | 1.0769 ms | 0.5295 ms |
+| 8 bits | Vulkan | 0.7792 ms | 0.2224 ms | 3.503× | 1.0574 ms | 0.4480 ms |
+| 10 bits | Direct3D 11 | 1.4043 ms | 0.4391 ms | 3.198× | 1.9814 ms | 0.9388 ms |
+| 10 bits | Vulkan | 1.3923 ms | 0.3660 ms | 3.804× | 1.9369 ms | 0.8339 ms |
 
-**At 10 bits on the 32-bit output stages** (RX 9070 XT, a 3840×2160 output,
-display-resample; the player's chains, a 2160p HDR10 source with Restore, Deband
-and Chroma on a PQ output and a 1080p source doubled to 2160p on SDR; each
-render of the output stages against libplacebo's temporal blue noise on the
-16-bit stages):
+**Output check.** The previous and current shaders produced identical
+16-bit image readbacks in 32 pairs of 4K frames (265,420,800 pixel comparisons).
+These included film crops, gradients, random RGB and the code limits at
+both depths on both APIs, in all eight orientations. The separate moving
+film crops matched too. Each pair compares the two shaders on the same
+driver path, separately for Direct3D 11 and Vulkan on that GPU.
 
-| | Vulkan | Direct3D 11 |
-|---|---|---|
-| the 32-bit stages alone | +0.05-0.11 ms | +0.03-0.07 ms |
-| error diffusion at 10 bits on them | +1.97-2.05 ms (the diffusion 1.48-1.51) | +2.02-2.16 ms (1.54-1.59) |
-| error diffusion at 10 bits on the 16-bit stages, for comparison | +1.02-1.07 ms | +1.04-1.09 ms |
+With the audio clock the output runs once per video frame. Under display
+sync it also runs on redraws. For example, a 24 fps film at 120 Hz pays
+for Dither 120 times a second. Decoding and earlier filters have their
+own costs, so the speedup here applies to Dither alone.
 
-That is 118-132 ms of GPU time a second at 60 Hz and 236-261 ms at 120 Hz
-under display sync, and about 47-54 ms with the audio clock (estimated from the
-same renders, once a frame). Auto keeps blue noise above 60 renders a second
-("Rule"). Fit to this GPU takes the 10-bit error diffusion off first where the
-frame does not fit ("Limits").
+**Compared with temporal blue noise.** libplacebo can apply it in the
+output pass. At 8 bits in the SDR redraws above, the extra time over
+dithering off was 0.0364 ms for temporal blue noise and 0.4856 ms for error
+diffusion on Direct3D 11, and 0.0188 ms and 0.4113 ms on Vulkan. These
+differences include the extra work around the Dither passes.
 
-**First compile.** With an empty shader cache the error diffusion compiles in the player once
-per GPU, display and API. That takes 0.65 s on Direct3D 11 with a quiet CPU (1.7-2.1 s with a
-busy one), mostly in FXC, and about 0.25 s on Vulkan. The
-picture waits for it once. Unlike Restore, Deband and Double, it does not go through the
-background warm-up: a warm-up job would cost more than the compile.
+At 10 bits, switching to error diffusion also changes the
+output stages from 16 to 32 bits. Here is the extra GPU time per redraw
+at 120 Hz with the same two sources and a 10-bit output for both. These
+are means over four runs of each setting.
+
+| Source | API | Blue noise on 16-bit stages | Error diffusion on 32-bit stages | Extra time |
+|---|---|---:|---:|---:|
+| 1080p SDR | Direct3D 11 | 0.0931 ms | 1.0377 ms | +0.9446 ms |
+| 1080p SDR | Vulkan | 0.0673 ms | 0.8840 ms | +0.8167 ms |
+| 2160p PQ | Direct3D 11 | 0.0845 ms | 0.9356 ms | +0.8511 ms |
+| 2160p PQ | Vulkan | 0.0642 ms | 0.8265 ms | +0.7623 ms |
+
+Auto still uses blue noise above 60 renders a second at 10 bits. Fit to
+this GPU still gives up 10-bit error diffusion first if the frame
+doesn’t fit. See [Limits](#limits-and-known-gaps).
+
+**How Fit prices the step.** The player measures the two Dither passes on your
+GPU. Switching to temporal blue noise also changes the surrounding output
+passes. The table shows how much output time that switch saved per millisecond
+of Dither on the same RX 9070 XT on 13 December 2026. Both APIs rendered both
+clips at both depths. Fresh frames used the audio clock. Redraws used 120 Hz
+at 8 bits and 60 Hz at 10 bits. At 10 bits the switch also released the
+32-bit output stages.
+
+| Depth | Where Dither ran | Observed saving per ms | Initial estimate |
+|---|---|---:|---:|
+| 8 bits | Fresh frame | 1.152–1.527 ms | 1.15 ms |
+| 8 bits | Redraw | 1.323–1.752 ms | 1.30 ms |
+| 10 bits | Fresh frame | 1.394–1.860 ms | 1.35 ms |
+| 10 bits | Redraw | 1.871–2.076 ms | 1.85 ms |
+
+Each measurement used four pairs of runs in alternating order. For each
+row we left out one pair at a time and rounded the lowest remaining ratio
+down to a multiple of 0.05. The replacement still has to draw the picture.
+On redraws we also measured the fraction of total time saved, including
+manual 10-bit diffusion on 16-bit stages. The smallest fraction rounded
+down to 80%. When the charged redraw time is known, Fit sets aside built-in
+Sharpen and limits the predicted saving to 80% of the remaining time. Savings can differ on other
+hardware or with other output shaders. Fit remeasures the chain after taking
+a step. A step it skips gets no such check.
+
+An earlier Direct3D 11 test of libplacebo’s own error diffusion
+(`--dither=error-diffusion`, Sierra Lite) measured 10.6 ms per frame on the
+RX 9070 XT at 3840 × 2160 with a 120 fps source. That separate run is
+historical. All speedups above use the preceding Lux Acris shader as the reference.
+
+**First compile.** GPU preparation includes both depths as background
+jobs. If a matching shader has yet to compile, the first picture that
+uses it waits for the compiler. These timings exclude that wait.
 
 ## Measured against
 
@@ -261,14 +309,14 @@ every 10-bit output above 60 renders a second (for the cost too: "Rule").
 **Cost**, by displaced work (a steady compute load in another process; the throughput each renderer
 takes from it, paired against dither off; the same 640×360 → 3840×2160 120 fps clip): madVR ordered
 +0.70 ms per frame and ED2 +0.97 ms (ranges 0.4-1.7 ms: the method is noisy here); libplacebo's
-temporal blue noise about 0; the error diffusion +0.8-1.5 ms (measured on an earlier tile size, one clean cycle). The error diffusion costs about what ED2 does, within the method's noise. Under that
+temporal blue noise about 0; the error diffusion +0.8-1.5 ms (measured on an earlier tile size, one clean cycle). The earlier error diffusion cost about what ED2 did, within the method’s noise. Under that
 load madVR kept 92-107 fps with ordered and 57-72 fps with ED2 (of 120); mpv kept 120 fps with no
-drops in every mode. By pass timers the shipped error diffusion is 0.62-0.69 ms at 4K ("Cost").
+drops in every mode. See [Cost](#cost) for the current shader’s pass timings.
 
 madVR was not measured on real films.
 
 Not measured against: neural dithering; mpv's `ordered` dither and libplacebo's error diffusion for
-quality (the latter's cost is in "Cost"). HLG only on a 1000-nit display (its curve changes with the
+quality. HLG only on a 1000-nit display (its curve changes with the
 display's peak).
 
 ## Limits and known gaps
@@ -282,8 +330,9 @@ display's peak).
   video, so Auto's 10-bit rule applies to SDR video too.
 * **OpenGL** reports no depth. Error diffusion can be chosen explicitly there,
   and then assumes 8 bits.
-* **Cost** at 8 bits is measured only on Direct3D 11; at 10 bits on both. The
-  shader gives identical output on Direct3D 11, Vulkan and OpenGL.
+* **Cost and precision.** The timings cover Direct3D 11 and Vulkan on one GPU.
+  Floating-point evaluation at a rounding boundary can differ across drivers.
+  The error then affects later pixels in the same tile.
 * **Fit to this GPU** ([design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers))
   takes the error diffusion at 10 bits off first, before Chroma, where the frame
   does not fit (`dither10`). With the audio clock the new frame pays for Dither.
@@ -293,17 +342,13 @@ display's peak).
   output render. When the frame ahead sets the budget, every refresh already has
   its time reserved. A cheaper refresh helps only to the extent that it gives
   the new frame more time. Frames shown for a single refresh pay for one render.
-  The step saves Dither's passes there with the 32-bit stages
-  (`STAGES_SHARE_10`, 0.37 of the passes, the smallest measured), less blue
-  noise in their place (`BLUE_NOISE_SHARE_10`,
-  0.05, the largest measured): 1.30 times the passes, below every measured
-  difference (1.31-1.36). Both shares were measured under display sync only
-  (display-resample); with the audio clock they are assumed the same, and Fit
-  reads the chain again after the step. With Motion, Fit counts the output
-  stages' render at every refresh (the refreshes' pictures, `motion_budget`).
+  Fit uses the [measured savings](#cost) for the fresh and redraw portions
+  of Dither separately. With Motion, it uses the fresh estimate for the
+  single Dither charge. The Motion budget (`motion_budget`) already includes
+  the output stages at every refresh.
   Without Motion the same output render includes Dither at either depth, Room,
   Sharpen at Output, your Output shaders and libplacebo's own passes. Dither's
-  Auto setting limits it to 60 renders a second. The step keeps the chain's cache
+  Auto setting limits 10-bit error diffusion to 60 renders a second. The step keeps the chain's cache
   key (the key holds Dither as it runs without the step). At 8 bits the step
   `Blue noise in place of error diffusion` stays a candidate, off as shipped.
 * **After Sharpen or Motion.** Where the error diffusion runs at 10 bits, their
@@ -326,8 +371,18 @@ display's peak).
   player does, and not after the player found them refused.
 * `luxacris/shaders/luxacris-bluenoise128.r16`: the 128×128 void-and-cluster threshold
   mask (`MASK`). `package_check` requires it.
-* Tile size 28 × 248 with a 4-pixel halo, two tiles per 64-thread workgroup
-  (`TILE`, `HALO`, `STACK`).
+* Two 28 × 248 tiles with a 4-pixel halo share a 64-thread workgroup
+  (`TILE`, `HALO`, `STACK`). Each thread fetches two input pixels at a time
+  and diffuses the first pixel’s error before quantising the second. It
+  reads one new error from the preceding row at each step and retains the
+  previous two. The errors stay in floating point. Only finished integer
+  RGB codes are packed into a shared buffer for writes in 8 × 4 rectangles.
+  The write schedule depends on the 28 rows, 248 columns and four-pixel
+  halo. When `(step & 7) == 2`, the 16 slots hold the rectangle’s pixels
+  from steps `step − 14` through `step − 1`. Changing the tile or halo
+  requires checking the write positions and the lifetime of those slots.
+  The BT.709 vertex order is known, so the shader can test the threshold
+  directly against the three colour boundaries.
 * There is no command-line tool for other players.
 
 ## Tests
