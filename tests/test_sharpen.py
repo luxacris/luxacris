@@ -121,12 +121,12 @@ def test_at_converted_only_the_hook_line_and_the_name_change(tmp_path):
         S.shader_file('medium', 'sdr', tmp_path, stage='PREOUTPUT')
 
 
-# Today's passes, byte for byte (sha256 of shader_write.passes, what libplacebo reads; the same passes as
-# before the interface header came in): the HDR amount changes nothing for SDR outputs, SDR video
-# on a PQ output, or HLG. A deliberate change regenerates them.
-STANDARD = {('low', 'sdr'): 'a488cfbd7aa0', ('low', 'pq'): 'bee44e519a0c', ('low', 'hlg'): 'fc218baeecc5',
-            ('medium', 'sdr'): '50645843cb66', ('medium', 'pq'): '8d883c294f9e', ('medium', 'hlg'): '21411942c279',
-            ('high', 'sdr'): 'b27e020f0b70', ('high', 'pq'): '98ba94e6d26f', ('high', 'hlg'): 'adc1c3cab8e9'}
+# Digests of the passes libplacebo reads. Regenerate after checking a deliberate change
+# against the reference pictures, including PQ input with the HDR amount.
+STANDARD = {('low', 'sdr'): 'ecd45f196370', ('low', 'pq'): '2da743db2143', ('low', 'hlg'): '88e45610b655',
+            ('medium', 'sdr'): '7fdd80b489e7', ('medium', 'pq'): 'c72687242b1a', ('medium', 'hlg'): '25f08d5e36bb',
+            ('high', 'sdr'): '8c6f7ad5be5d', ('high', 'pq'): '98420d1733ba', ('high', 'hlg'): 'c83de6023719'}
+HDR = {'low': '5293a8b49054', 'medium': '0f427ff2f8b2', 'high': 'a6f59375d9b2'}
 
 
 def test_the_hdr_amount_is_for_a_pq_source_on_a_pq_output_only():
@@ -154,6 +154,7 @@ def test_the_hdr_amount_scales_every_strength_and_nothing_else(tmp_path):
         path = S.shader_file(strength, 'pq', tmp_path, hdr=True)
         assert path.name.startswith(f'sharpen-{strength}-pq-hdr-') and path != S.shader_file(strength, 'pq', tmp_path)
         text = path.read_text(encoding='utf-8')
+        assert hashlib.sha256(passes(text).encode()).hexdigest()[:12] == HDR[strength]
         assert f'//!DESC luxacris sharpen ({strength} hdr)' in text
         assert float(re.search(r'AMOUNT = ([0-9.e-]+)', text).group(1)) == pytest.approx(hdr['amount'])
         core2 = float(re.search(r'CORE2 = ([0-9.e-]+)', text).group(1))

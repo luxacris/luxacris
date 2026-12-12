@@ -1322,7 +1322,9 @@ def test_sharpen_on_a_picture_is_the_players_pass(browser, clips):
             g = noise.gauss(0.0, 0.01)
             row.append([f16(rings + g), f16(0.6 * rings + checker), f16(1.0 - rings + 0.5 * g)])
         rgb.append(row)
-    flat = [v for row in rgb for px in row for v in (*px, 1.0)]
+    # A different alpha across tile boundaries catches a store from a neighbour or a constant.
+    flat = [v for y, row in enumerate(rgb) for x, px in enumerate(row)
+            for v in (*px, ((x + 3 * y) % 256) / 256)]
     (clips[0] / 'sharpen-in.raw').write_bytes(struct.pack(f'<{len(flat)}f', *flat))
     with open_page(browser, {'on': False}) as page:
         page.evaluate("loadFile(LuxAcrisSites.STAGE_FILES.sharpen)")
@@ -1336,7 +1338,7 @@ def test_sharpen_on_a_picture_is_the_players_pass(browser, clips):
         for y in range(h):
             for x in range(w):
                 o = values[(y * w + x) * 4:(y * w + x) * 4 + 4]
-                assert o[3] == 1.0
+                assert o[3] == flat[(y * w + x) * 4 + 3]
                 errors += [abs(a - b) for a, b in zip(o[:3], model[y][x])]
                 moved += [abs(a - b) for a, b in zip(o[:3], rgb[y][x])]
         # Measured: at most 0.00049, 0.00008 on average; a 5 % larger amount gives 0.005-0.007 and 0.0015.
