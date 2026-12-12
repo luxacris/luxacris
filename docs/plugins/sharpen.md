@@ -152,8 +152,11 @@ cannot run, no shader is loaded. That is mpv's own picture, bit for bit
 ## Cost
 
 On 2026-12-12, on the RX 9070 XT, Medium at the HDR amount took less GPU time at both
-hooks. The same 3840×2160 10-bit PQ clip played at native size with a PQ target. Each row
-compares six visits to each version in one interleaved run. Times are medians in ms.
+hooks. The same 3840×2160 10-bit PQ clip played at native size. The test requested PQ
+output on both APIs. Direct3D 11 used PQ, but Vulkan selected an SDR surface. The test
+forced the HDR amount even there. The Vulkan rows measure that shader on SDR output.
+
+Each row compares six visits to each version in one interleaved run. Times are medians in ms.
 Frame time here sums fresh render passes except upload, with other plugins off.
 
 | API | Hook | Sharpen before | Sharpen now | Less time | Frame before | Frame now |
@@ -165,6 +168,22 @@ Frame time here sums fresh render passes except upload, with other plugins off.
 
 On one full frame of that clip at CONVERTED, the 16-bit RGB captures matched the previous
 version pixel for pixel at Low, Medium and High on each API. The timings cover Medium only.
+
+In a second comparison on the same GPU that day, these were the median reductions in
+Sharpen time at CONVERTED (Direct3D 11 / Vulkan). Medium was selected directly. The
+10-bit SDR control uses the 8-bit SDR samples stored at 10 bits. The PQ column uses
+the HDR amount on both APIs, with SDR output on Vulkan as above.
+
+| Source → display | 8-bit SDR | 10-bit SDR control | 10-bit PQ source |
+|---|---:|---:|---:|
+| 1080p → 1080p | 9.7%† / 4.6% | 10.0%† / 4.5% | 10.1% / 4.8% |
+| 1080p → 4K | 10.6% / 6.1% | 9.0% / 6.0% | 10.5% / 5.3% |
+| 4K → 4K | 10.3% / 6.2% | 10.6% / 6.3% | 10.6% / 4.4% |
+
+† Visit times overlapped, so these median savings are less certain. A repeat at 1080p
+with 8-bit SDR on Direct3D 11 gave 8.2% less time, also with overlap.
+The output size determines how many pixels Sharpen processes. With 1080p scaled to 4K
+it sharpens the full 4K picture. The savings apply to the pass alone.
 
 Earlier measurements before this change, on the same GPU with a 10-bit HDR desktop,
 3840×2160 at 120 fps. Median Medium pass time:
