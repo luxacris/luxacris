@@ -99,9 +99,9 @@ class Player:
         return window
 
     def close(self):
+        # The close ends once the warm-up's mpvs it stopped have exited (a warm-up mpv still quitting holds it)
         self.window.close()
-        self.app.processEvents()
-        assert self.window.backend.process.state().name == 'NotRunning'
+        self.wait(lambda: self.window.backend.process.state().name == 'NotRunning')
 
 
 def rows(menu):

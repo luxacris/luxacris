@@ -24,6 +24,7 @@ def test_dithering_follows_the_swapchain_and_runs_on_the_gpu(tmp_path):
     clip = tmp_path / "gradient.y4m"
     make_clip(clip)
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue("display/refresh_sync", "audio")    # dither runs at the video rate
     window = PlayerWindow(str(clip), settings=settings)
     responses, errors = {}, []
     window.backend.error.connect(errors.append)

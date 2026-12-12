@@ -142,6 +142,9 @@ def test_in_the_player(api, tmp_path, monkeypatch):
     settings = QSettings(str(tmp_path / 's.ini'), QSettings.Format.IniFormat)
     for key in ('deband', 'artifacts', 'denoise'):      # Rescale and your shaders alone
         settings.setValue(key, False)
+    # one render per frame, all its passes in mpv's `fresh` list (under display sync the output stage is
+    # libplacebo's frame mixing, listed as `redraw`)
+    settings.setValue('display/refresh_sync', 'audio')
     window = player.PlayerWindow(str(clip), settings=settings)
     model = window.your_shaders
     model.folder = tmp_path / 'yours'

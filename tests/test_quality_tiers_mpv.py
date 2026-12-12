@@ -106,8 +106,8 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
 
     try:
         wait(lambda: window.backend.connected, 20, 'mpv')
-        window.backend.set('loop-file', 'inf')      # before the short clip ends
         wait(lambda: window.loaded, 30, 'the clip')
+        window.backend.set('loop-file', 'inf')      # before the short clip ends; the open plays it once
         user32 = ctypes.windll.user32
         user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                         ctypes.c_int, wintypes.UINT]
@@ -158,7 +158,7 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
         for n in range(1, len(ladder)):
             step = ladder[n][-1]
             forced = (frames[n - 1] + frames[n]) / 2          # between this step's frame and the one before
-            monkeypatch.setattr(window, 'frame_budget', lambda forced=forced: forced)
+            monkeypatch.setattr(window, 'frame_budget', lambda *args, forced=forced, **kwargs: forced)
             window._tier_judged = None
             window.apply_picture()
             assert window.tier_steps == qt.ordered(ladder[n]) and window.tier_cached, (window.tier_steps, n)
@@ -191,7 +191,7 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
         alone = qt.predict(cost, ('double',), scale)
         if alone < frames[3]:
             forced = (alone + frames[3]) / 2
-            monkeypatch.setattr(window, 'frame_budget', lambda: forced)
+            monkeypatch.setattr(window, 'frame_budget', lambda *args, **kwargs: forced)
             window._tier_reset()
             window._tier_judged = None
             window.apply_picture()
@@ -220,7 +220,7 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
                              f'({lighter:.2f} ms) on this GPU, so its step was not checked')
         elif stream_off == '':
             forced = (stepped + lighter) / 2
-            monkeypatch.setattr(window, 'frame_budget', lambda: forced)
+            monkeypatch.setattr(window, 'frame_budget', lambda *args, **kwargs: forced)
             window._tier_reset()
             window._tier_judged = None
             window.apply_picture()
@@ -253,8 +253,10 @@ def ffmpeg():
     return None
 
 
-def player_on(tmp_path, monkeypatch, api, clip, extra=()):
-    """A real player on `api` playing `clip` in a loop, off-screen (as the test above), and a wait()."""
+def player_on(tmp_path, monkeypatch, api, clip, extra=(), saved=None, warm=False):
+    """A real player on `api` playing `clip` in a loop, off-screen (as the test above), and a wait(). `saved`:
+    settings saved before the window is made; `warm`: the background warm-up enabled before the window opens the
+    clip, as the player does at its start (the warm-up for a playing video waits for the open it sees)."""
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(luxacris.backend, 'GPU_SHADER_CACHE', tmp_path / 'gpu')
     monkeypatch.setattr(shader_warmup, 'PREWARM', ())
@@ -262,13 +264,18 @@ def player_on(tmp_path, monkeypatch, api, clip, extra=()):
     monkeypatch.setenv('LUXACRIS_GPU_API', api)
     if extra:
         monkeypatch.setattr(PlayerWindow, 'mpv_arguments', lambda self, own=PlayerWindow.mpv_arguments: [*own(self), *extra])
-    window = PlayerWindow(str(clip), settings=QSettings(str(tmp_path / 'p.ini'), QSettings.Format.IniFormat))
+    settings = QSettings(str(tmp_path / 'p.ini'), QSettings.Format.IniFormat)
+    for key, value in (saved or {}).items():
+        settings.setValue(key, value)
+    window = PlayerWindow(str(clip), settings=settings)
     responses, errors, window.mpv_lines = {}, [], []
     window.backend.diagnostic.connect(window.mpv_lines.append)      # all of mpv's output (last_log keeps 6000 chars)
     window.backend.error.connect(errors.append)
     window.backend.event.connect(lambda m: responses.update({m['request_id']: m}) if 'request_id' in m else None)
     window.resize(1280, 720)
     window.show()
+    if warm:
+        window.enable_rca_warmup(delay_ms=0)
 
     def wait(condition, seconds, what):
         end = time.monotonic() + seconds
@@ -287,8 +294,8 @@ def player_on(tmp_path, monkeypatch, api, clip, extra=()):
         return responses[request].get('data')
 
     wait(lambda: window.backend.connected, 20, 'mpv')
-    window.backend.set('loop-file', 'inf')
     wait(lambda: window.loaded, 30, 'the clip')
+    window.backend.set('loop-file', 'inf')     # once it is open: the open plays it once (its own loop-file)
     return app, window, wait, get, errors
 
 
@@ -457,15 +464,15 @@ WITH_SOUND = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
 
 
 def test_frames_faster_than_the_display_are_dropped_unrendered_under_audio_sync(tmp_path, monkeypatch):
-    """The budget is one refresh where the display is slower than the frames, under video-sync=audio (the
-    YouTube player's) as under display sync: mpv renders one frame per refresh and drops the rest before
+    """The budget is one refresh where the display is slower than the frames, under video-sync=audio (Sync
+    video to the display off) as under display sync: mpv renders one frame per refresh and drops the rest before
     rendering them (measured on a 120 Hz display at 3x and 4x of a 60 fps clip: 120 rendered
     a second on Vulkan, 113 on Direct3D 11, the rest in frame-drop-count)."""
     tool = ffmpeg()
     if tool is None:
         pytest.skip('no FFmpeg to make a clip with sound')
     clip = kept_clips.encoded('p60.mkv', tool, WITH_SOUND)
-    app, window, wait, get, errors = player_on(tmp_path, monkeypatch, 'vulkan', clip)
+    app, window, wait, get, errors = player_on(tmp_path, monkeypatch, 'vulkan', clip, saved={'display/refresh_sync': 'audio'})
     try:
         wait(lambda: (get('estimated-vf-fps') or 0) > 1 and window.display_fps, shader_warmup.TIMEOUT + 60,
              'the rates')
@@ -559,7 +566,9 @@ def test_a_slower_gpus_budget_takes_double_stream_in_double_movies_place(tmp_pat
     monkeypatch.setattr(shader_warmup, 'doubler_prewarm', lambda *_: ())
     monkeypatch.setenv('LUXACRIS_GPU_API', 'd3d11')
     clip = make_clip('hd60')
-    window = PlayerWindow(str(clip), settings=QSettings(str(tmp_path / 'p.ini'), QSettings.Format.IniFormat))
+    settings = QSettings(str(tmp_path / 'p.ini'), QSettings.Format.IniFormat)
+    settings.setValue('display/refresh_sync', 'audio')     # the frame's budget, not the display's refresh
+    window = PlayerWindow(str(clip), settings=settings)
     window.restorer.setCurrentText('Restore · compressed video')     # by hand: a lossless clip's Auto is off
     responses, errors = {}, []
     window.backend.error.connect(errors.append)
@@ -586,8 +595,8 @@ def test_a_slower_gpus_budget_takes_double_stream_in_double_movies_place(tmp_pat
 
     try:
         wait(lambda: window.backend.connected, 20, 'mpv')
-        window.backend.set('loop-file', 'inf')
         wait(lambda: window.loaded, 30, 'the clip')
+        window.backend.set('loop-file', 'inf')      # once it is open: the open plays it once
         user32 = ctypes.windll.user32
         user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                         ctypes.c_int, wintypes.UINT]
@@ -674,7 +683,8 @@ def test_a_gpu_with_room_takes_double_max_and_keeps_it_only_while_it_has_room(tm
     whose estimate has room. Skips where the step up may not be taken (no matrix cores, the battery) or no
     reading's estimate leaves room; on the reference GPU that is a failure."""
     clip = make_clip('hd24', frames=48, fps=24)
-    app, window, wait, get, errors = player_on(tmp_path, monkeypatch, 'vulkan', clip)
+    app, window, wait, get, errors = player_on(tmp_path, monkeypatch, 'vulkan', clip,
+                                               saved={'display/refresh_sync': 'audio'}, warm=True)
 
     def doubles():
         return [Path(s).name for s in get('glsl-shaders') or [] if Path(s).name.startswith('double-')]
@@ -682,7 +692,6 @@ def test_a_gpu_with_room_takes_double_max_and_keeps_it_only_while_it_has_room(tm
     try:
         window.restorer.setCurrentText('Restore · compressed video')     # by hand: a lossless clip's Auto is off
         window.set_picture({'rescale': True, 'artifacts': True})
-        window.enable_rca_warmup(delay_ms=0)
         user32 = ctypes.windll.user32
         user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                                         ctypes.c_int, wintypes.UINT]

@@ -118,7 +118,8 @@ def test_yt_dlps_error_becomes_a_short_reason_in_the_banner_and_the_log(app, ser
 def test_a_copy_that_is_not_there_is_never_replaced_by_another(app, served, tmp_path):
     address, _ = served
     gone = tmp_path / 'gone' / 'yt-dlp.exe'
-    player = player_with(app, tmp_path, source='own', own=str(gone))
+    ytdlp.choose('own', str(gone))      # the copy both players run
+    player = player_with(app, tmp_path)
     window = player.window
     try:
         assert window.open_stream(f'{address}/watch?v=ok')
