@@ -73,9 +73,8 @@ Dolby Vision, HDR10+ alike: all read as PQ) shown on a PQ output gets a quarter 
   On the evaluation set's PQ frames ("Measured against") it brings that loss from 0.98 to 0.12 dB
   for the GPU shader (0.95 to 0.04 dB for the reference model). The price is about two thirds of the
   gain on soft PQ masters ("Limits").
-* Every other case keeps the presets' amounts, with the same shader text (the same digest): SDR
-  output, SDR video on a PQ output, PQ video tone-mapped to an SDR output, and HLG (none of them has
-  measured truth).
+* The standard amounts apply to SDR output (including tone-mapped PQ video),
+  SDR video on a PQ output and HLG. None of these cases has measured truth.
 
 **Auto rule** (`sharpen.choose`, `sharpen.auto_local`, `luxacris/sharpen.py`):
 
@@ -154,12 +153,15 @@ cannot run, no shader is loaded. That is mpv's own picture, bit for bit
 On 2026-12-12, on the RX 9070 XT, Medium at the HDR amount took less GPU time at both
 hooks. The same 3840×2160 10-bit PQ clip played at native size. The test requested PQ
 output on both APIs. Direct3D 11 used PQ, but Vulkan selected an SDR surface. The test
-forced the HDR amount even there. The Vulkan rows measure that shader on SDR output.
+forced the PQ shader and HDR amount even there. Windows HDR was off during the
+follow-up. For PQ sources Vulkan reported gamma 2.2 and a forced 10,000-nit peak.
 
 Each row compares six visits to each version in one interleaved run. Times are medians in ms.
-Frame time here sums fresh render passes except upload, with other plugins off.
+These first readings use the timer history at the end of each visit. The lab frame
+totals include ewa_lanczossharp chroma scaling and exclude upload. Other plugins
+were off. The player's frame time depends on its own scaling and processing chain.
 
-| API | Hook | Sharpen before | Sharpen now | Less time | Frame before | Frame now |
+| API | Hook | Sharpen before | Sharpen now | Less time | Lab frame before | Lab frame now |
 |---|---|---:|---:|---:|---:|---:|
 | Direct3D 11 | CONVERTED | 0.1547 | 0.1385 | 10.5% | 1.1824 | 1.1661 |
 | Direct3D 11 | OUTPUT | 0.1547 | 0.1387 | 10.4% | 1.1828 | 1.1666 |
@@ -174,14 +176,17 @@ Sharpen time at CONVERTED (Direct3D 11 / Vulkan). Medium was selected directly. 
 10-bit SDR control uses the 8-bit SDR samples stored at 10 bits. The PQ column uses
 the HDR amount on both APIs, with SDR output on Vulkan as above.
 
+The earlier timer readings included samples from the settling period and sometimes
+from a previous visit. The comparison below uses only new samples between the first
+and last readings of each visit. Each result compares the medians of six visit means.
+
 | Source → display | 8-bit SDR | 10-bit SDR control | 10-bit PQ source |
 |---|---:|---:|---:|
-| 1080p → 1080p | 9.7%† / 4.6% | 10.0%† / 4.5% | 10.1% / 4.8% |
-| 1080p → 4K | 10.6% / 6.1% | 9.0% / 6.0% | 10.5% / 5.3% |
-| 4K → 4K | 10.3% / 6.2% | 10.6% / 6.3% | 10.6% / 4.4% |
+| 1080p → 1080p | 9.71%† / 4.94% | 10.04% / 3.40% | 9.71% / 4.27% |
+| 1080p → 4K | 10.52% / 6.06% | 9.74% / 5.85% | 10.25% / 5.69% |
+| 4K → 4K | 9.95% / 6.21% | 10.56% / 6.20% | 10.45% / 4.46% |
 
-† Visit times overlapped, so these median savings are less certain. A repeat at 1080p
-with 8-bit SDR on Direct3D 11 gave 8.2% less time, also with overlap.
+† Visit times overlapped. A repeat gave 7.73% less time, also with overlap.
 The output size determines how many pixels Sharpen processes. With 1080p scaled to 4K
 it sharpens the full 4K picture. The savings apply to the pass alone.
 
@@ -196,7 +201,7 @@ Earlier measurements before this change, on the same GPU with a 10-bit HDR deskt
 
 * Any OUTPUT or CONVERTED hook makes libplacebo render into an rgba16f intermediate. That adds
   a pass of about 0.06 ms on Vulkan and 0.10 ms on Direct3D 11. Turning Sharpen
-  on therefore costs about 0.18 ms on Vulkan and 0.29 ms on Direct3D 11.
+  on therefore cost about 0.18 ms on Vulkan and 0.29 ms on Direct3D 11.
 * Cost does not depend on strength.
 * Single numbers are ±20 %: the GPU was not idle during the runs. Medians within a
   run are comparable.
