@@ -183,6 +183,7 @@ def test_every_option_kind_and_size_is_planned_once():
                                                   'sharpen', 'levels', 'dither', 'downscale', 'upscale', 'motion'}
         assert {item.kind for item in items} == set(gpu_prepare.SOURCES)
         assert all(item.weight == gpu_prepare.WEIGHTS[context.api][item.group] for item in items)
+        assert {item.job[0].api for item in items if item.group == 'chroma'} == {context.api}
 
 
 def test_a_size_the_doubler_does_not_make_is_left_out_of_the_plan(monkeypatch):

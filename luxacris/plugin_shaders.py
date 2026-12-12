@@ -100,8 +100,8 @@ def shader_file(plugin, source, folder, preset=None, mma=False, api='', luma_onl
     the plugin's own preset (Denoise's strength, Restore 'detail' / 'compressed', Deband 'quality' / 'compressed',
     Double's model or 'streamed:<strength>' (double_preset), Downscale's transfer (by default the source's), Sharpen's strength or '<strength>-hdr' for its
     HDR amount on a PQ output, Dither's output depth); None: the player's default.
-    `mma`: Restore's and Double's matrix-core variant. `api`: the GPU API it runs on (Double's layout,
-    luxacris.doubler.layout). `luma_only`: Restore's luma-only form (Fit to this GPU's step: the 4:2:2 layout on
+    `mma`: Restore's and Double's matrix-core variant. `api`: the GPU API it runs on
+    (Double's layout and Chroma's rounding). `luma_only`: Restore's luma-only form (Fit to this GPU's step: the 4:2:2 layout on
     4:2:0 video). `after`: Denoise's form after the Dolby Vision enhancement layer, for that chroma siting
     (denoise.VideoFormat.after). `doubled`: Chroma's form where Double runs (Double at its default
     threshold on `source`). `output`: the output's transfer ('sdr' or 'pq'), which Sharpen's and Motion's shaders are made for.
@@ -120,7 +120,7 @@ def shader_file(plugin, source, folder, preset=None, mma=False, api='', luma_onl
         return gen.shader_file(gen.VideoFormat(w, h, bits, (2, 2)), preset or 'quality', folder)
     if plugin == 'chroma':
         from .doubler import ACTIVATE
-        return gen.shader_file(preset or 'left', folder, gen.Double(w, h, ACTIVATE) if doubled else None)
+        return gen.shader_file(preset or 'left', folder, gen.Double(w, h, ACTIVATE) if doubled else None, api=api)
     if plugin == 'double':
         model, strength = double_preset(preset)
         sigma = gen.SIGMA[strength]['hdr' if hdr else 'sdr'] if strength else None     # KeyError for another

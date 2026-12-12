@@ -29,7 +29,7 @@ GPU = (('Example GPU', 0x1234, 0x5678, '1.0.0.1'),)
 def passes(dbl=0.0, ry=0.0, rc=0.0, rest=1.0, mma='', best=0.0, down=0.0):
     """A vo-passes reply: Double's passes, Restore's luma net, its chroma net and guide copy,
     Chroma's passes, Downscale's (two of each here, as a plugin's passes add up), the rest."""
-    fresh = [{'desc': 'color decoding', 'avg': rest * 1e6}]
+    fresh = [{'desc': 'other passes', 'avg': rest * 1e6}]
     if down:
         fresh += [{'desc': f'luxacris downscale {n}', 'avg': down * 0.5e6} for n in (1, 2)]
     if best:
@@ -80,51 +80,40 @@ def test_chromas_loss_is_the_midpoint_of_the_range_its_page_states():
     assert f'about {float(low):.1f} to {float(high):.1f} dB on natural video' in preset_menu.STEP_NOTES['chroma']
 
 
-def test_chromas_note_gives_the_savings_its_page_measured():
-    """The step's note takes its figures from docs/plugins/chroma.md's Cost: what Spline36 in Chroma's place saves,
-    the whole frame's time over Spline36 at the picture's size and with Double (the table's rows, each API's
-    cell found by its column's header, both required, each one figure: a range's bounds are no saving), the
-    lowest and the highest of the two APIs. With Double, Chroma's own passes (the sentence under the table) take
-    no less on each API than its whole frame saved: Spline36 in its place takes a part back, and Fit's estimate
-    of mpv's chroma passes (SPLINE36_DOUBLED_SHARE of Chroma's) no less than they took back."""
-    import re
+def test_chromas_note_and_estimates_match_its_measured_cost():
+    """Rebuild the six player readings from Cost. Compare only the part above colour conversion.
+    Noise in Double changes the whole frame even if the chroma passes take the same time.
+    """
     from luxacris import preset_menu
     page = (Path(qt.__file__).resolve().parents[1] / 'docs' / 'plugins' / 'chroma.md').read_text(encoding='utf-8')
     cost = page.split('\n## Cost\n', 1)[1].split('\n## ', 1)[0].splitlines()
-    names = [c.strip() for c in next(ln for ln in cost if ln.startswith('| Case |')).strip().strip('|').split('|')]
-    apis = ('Vulkan', 'Direct3D 11')
-
-    def row(starts):
-        cells = dict(zip(names, (c.strip() for c in next(ln for ln in cost if ln.startswith(starts))
-                                 .strip().strip('|').split('|'))))
-        found = {api: re.fullmatch(r'about \+(\d+\.\d+) ms', cells.get(api, '')) for api in apis}
-        assert all(found.values()), (starts, cells)
-        return {api: [float(m.group(1))] for api, m in found.items()}
-
-    def span(found):
-        values = [v for api in apis for v in found[api]]
-        return f'{min(values):g}-{max(values):g} ms'
-
-    at_size, doubled = row("| at the picture's size, 1080p |"), row('| with Double, 1080p → 2160p (whole frame) |')
-    own = re.search(r"Chroma's own passes take ([\d.]+) ms on Vulkan and ([\d.]+) ms on Direct3D 11",
-                    ' '.join(cost)).groups()
-    back = re.search(r"take about ([\d.]+) ms of that back on Vulkan and ([\d.]+) ms on Direct3D 11",
-                     ' '.join(cost)).groups()
-    for api, passes, taken in zip(apis, own, back):
-        assert max(doubled[api]) <= float(passes), (api, doubled[api], passes)
-        assert float(taken) <= qt.SPLINE36_DOUBLED_SHARE * float(passes), (api, taken, passes)
-    # the paragraph's figures with Double, each within its renderer's cell to the cell's precision (0.05)
-    figures = re.search(r'the whole frame takes ([\d.]+) ms more with Double Movie on Vulkan matrix cores, '
-                        r'([\d.]+) ms on plain Vulkan, ([\d.]+) ms with Double Max and ([\d.]+) ms on Direct3D 11',
-                        ' '.join(cost)).groups()
-    measured = {'Vulkan': [float(v) for v in figures[:3]], 'Direct3D 11': [float(figures[3])]}
-    for api in apis:
-        assert min(doubled[api]) - 0.05 <= min(measured[api]), (api, doubled[api], measured[api])
-        assert max(measured[api]) <= max(doubled[api]) + 0.05, (api, doubled[api], measured[api])
-
+    header, _, *rows = [ln for ln in cost if ln.startswith('|')]
+    assert header == ('| Case | Renderer | Chroma, ms | Colour conversion, ms | Spline36 extra, ms | '
+                      'Frame over Spline36, ms |')
+    expected = {(case, api) for case in ('1080p', '2160p', '1080p → 2160p with Double')
+                for api in ('Vulkan', 'Direct3D 11')}
+    slower = set()
+    for line in rows:
+        case, api, *cells = [part.strip() for part in line.strip('|').split('|')]
+        expected.remove((case, api))
+        own, decoder, extra, frame_over = map(float, cells)
+        assert own > 0 and decoder > 0 and extra > 0
+        name = 'color decoding, reshaping' if case == '2160p' else 'color decoding'
+        passes = [('luxacris chroma 1', own), (name, decoder)]
+        if case.endswith('with Double'):
+            passes += [('DBL first', 3)]
+        reading = qt.costs({'fresh': [{'desc': d, 'avg': v * 1e6} for d, v in passes]})
+        assert reading.chroma_back + 0.00005 >= extra     # cells rounded to five places
+        assert qt.saving('chroma', reading) <= max(0, own - extra) + 0.00005
+        if extra > own:
+            assert qt.saving('chroma', reading) == 0
+            if frame_over < 0:
+                slower.add(api)
+    assert not expected and slower
     note = preset_menu.STEP_NOTES['chroma']
-    assert (f'Saves about {span(at_size)} for 1080p video shown at 1080p and about {span(doubled)} shown at 2160p '
-            f'with Double, on the reference GPU.') in note
+    assert 'Spline36 can take longer on the reference GPU.' in note
+    assert "Fit estimates the saving from this video's timings." in note
+    assert 'Saves about' not in note
 
 
 def test_costs_are_read_per_plugin_from_the_pass_names():
@@ -268,20 +257,25 @@ def _decide_reading_everything(cost, budget_ms, scale, taken, whole, plan, motio
     def held(step, combination):
         return any(step in qt.IMPLIES.get(other, ()) for other in combination if other in allowed)
 
+    def contributes(step, combination):
+        if step == 'chroma' and cost.chroma and not cost.spline36 and 'bilinear' in combination:
+            # Neither change can be made alone. Compare complete frames with and without the pair.
+            other = tuple(s for s in combination if s not in ('chroma', 'bilinear'))
+            return qt.predict(cost, combination, scale) < qt.predict(cost, other, scale)
+        return qt.saving(step, cost, scale, combination) > 0
+
     def usable(combination):
         if not set(taken) <= set(combination):
             return None
         if any(step not in allowed and not held(step, combination) for step in combination):
             return None
-        return tuple(s for s in combination if s not in taken and qt.saving(s, cost, scale, combination) > 0)
+        return tuple(s for s in combination if s not in taken and contributes(s, combination))
 
     def frame_of(steps):
         return qt.predict(cost, tuple(steps) + (taken if whole else ()), scale)
 
     if plan.mode in ('cumulative', 'prune'):
-        def saves(step, combination):
-            return qt.saving(step, cost, scale, combination) > 0
-        return qt._in_order(plan, taken, allowed, frame_of, saves, budget_ms, now)
+        return qt._in_order(plan, taken, allowed, frame_of, contributes, budget_ms, now)
     if plan.mode == 'least':
         free = [s for s in plan.order if s in allowed and s not in taken]
         best = None
@@ -307,7 +301,7 @@ def _decide_reading_everything(cost, budget_ms, scale, taken, whole, plan, motio
             if steps and frame_of(steps) <= budget_ms:
                 return qt.Decision(qt.ordered(steps), True, frame_of(steps))
     every = qt.closure([s for s in plan.order if s in allowed] + list(taken))
-    return qt._most(plan, tuple(s for s in every if s not in taken and qt.saving(s, cost, scale, every) > 0),
+    return qt._most(plan, tuple(s for s in every if s not in taken and contributes(s, every)),
                     frame_of, now)
 
 
@@ -457,11 +451,99 @@ def test_decide_reads_each_saving_once_per_set_it_reads(monkeypatch):
     assert len(calls) <= len(qt.ALL_STEPS) * 2 ** len(qt.SAVING_READS) + len(qt.ALL_STEPS)
 
 
+def test_fit_uses_the_measured_colour_decode_to_estimate_spline36():
+    """The reading times the separate decoder. Switching combines it with Spline36's work."""
+    def measure(desc, amount, own=0.1):
+        fresh = [{'desc': 'luxacris chroma 1', 'avg': own * 1e6}, {'desc': desc, 'avg': amount * 1e6}]
+        return qt.costs({'fresh': fresh})
+    plain = measure('color decoding', 0.018)
+    assert plain.chroma_back == pytest.approx(0.0828)
+    assert plain.chroma_decode == pytest.approx(0.018)
+    assert qt._costs(plain._asdict()) == plain
+    old = qt._costs({'frame': 1.2, 'chroma': 0.1})
+    assert old.chroma_back == old.chroma_decode == 0.0
+    assert qt.saving('chroma', plain) == pytest.approx(0.0172)
+    # When each step is useful, the pair still pays for Bilinear once.
+    assert qt.predict(plain, ('chroma', 'bilinear')) == pytest.approx((0.018 + 0.0828) * 0.36)
+    assert qt.saving('chroma', plain._replace(double=1.0)) == pytest.approx(0.0172)
+    assert qt.saving('chroma', measure('color decoding', 0.009)) == pytest.approx(0.026)
+    assert qt.saving('chroma', measure('color decoding, reshaping', 0.048)) == pytest.approx(0.0088)
+    assert qt.saving('chroma', measure('color decoding, reshaping', 0.10)) == 0.0
+    assert measure('color decoding, color encoding', 0.02).chroma_back == pytest.approx(0.084)
+    assert measure('overlay, color decoding, color encoding', 0.02).chroma_back == 0.0
+    assert measure('other', 10).chroma_back == 0.0
+    assert measure('color decoding', 0.1, 0).chroma_back == 0.0
+    assert measure('color decoding, color encoding', 0.02).chroma_decode == 0.02
+    assert measure('overlay, color decoding', 0.1).chroma_decode == 0.0
+    assert measure('color decoding', 0.1, 0).chroma_decode == 0.0
+
+
+@pytest.mark.parametrize('mode', ['cumulative', 'prune', 'least', 'ranked'])
+def test_fit_prices_the_same_bilinear_frame_from_chroma_and_spline36(mode):
+    # Direct3D 11 2160p rates. Give Spline36 exactly the time Fit estimates, including conversion.
+    def reading(*passes):
+        work = [('color mapping', 8.14), *passes]
+        return qt.costs({'fresh': [{'desc': desc, 'avg': round(ms * 1e6)} for desc, ms in work]})
+
+    chroma = reading(('luxacris chroma 1', 0.18530), ('color decoding, reshaping', 0.14971))
+    spline = reading(('ortho (vert) upscaling (spline36)', 0.111),
+                     ('ortho (horiz) upscaling (spline36), color decoding, reshaping', 0.323159))
+    budget = qt.budget(60, 120, speed=2.0, api='d3d11')
+    pair = ('chroma', 'bilinear')
+    plan = qt.Plan(order=pair, allowed=frozenset(pair), mode=mode)
+    for cost, steps in [(chroma, pair), (spline, ('bilinear',))]:
+        pick = qt.decide(cost, budget, plan=plan)
+        assert pick.fits and pick.steps == steps
+        assert pick.frame == pytest.approx(8.14 + 0.36 * (0.111 + 0.323159))
+    for step in pair:
+        one = plan._replace(allowed=frozenset([step]))
+        assert not qt.decide(chroma, budget, plan=one).steps
+
+
+@pytest.mark.parametrize('mode', ['cumulative', 'prune', 'least', 'ranked'])
+def test_fast_chroma_stays_on_unless_both_steps_are_allowed_and_help(mode):
+    # Spline36 would cost 0.20 ms. Bilinear would cost 0.072, saving 0.028 from Chroma's 0.1.
+    cost = qt.Costs(10, chroma=0.1, chroma_back=0.2)
+    both = ('chroma', 'bilinear')
+    def plan(allowed):
+        return qt.Plan(order=both, allowed=frozenset(allowed), mode=mode)
+    assert qt.saving('chroma', cost) == 0
+    assert qt.saving('bilinear', cost) == 0
+    assert qt.predict(cost, both) == pytest.approx(9.972)
+    for allowed in [('chroma',), ('bilinear',)]:
+        assert qt.decide(cost, 9.99, plan=plan(allowed)) == qt.Decision((), False, 10)
+    pick = qt.decide(cost, 9.99, plan=plan(both))
+    assert pick.steps == both and pick.fits and pick.frame == pytest.approx(9.972)
+    assert qt.decide(cost, 9.96, plan=plan(both)) == qt.Decision((), False, 10)
+    unhelpful = cost._replace(chroma_back=0.4)
+    assert qt.predict(unhelpful, both) == unhelpful.frame
+    for fallback in ('nothing', 'most'):
+        assert qt.decide(unhelpful, 9.99, plan=plan(both)._replace(nothing=fallback)) == qt.Decision((), False, 10)
+    # Once Spline36 actually runs only the measured Spline36 time remains.
+    stepped = cost._replace(chroma=0, chroma_back=0, spline36=0.2)
+    pick = qt.decide(stepped, 9.9, plan=plan(both), taken=('chroma',))
+    assert pick.steps == ('bilinear',) and pick.fits and pick.frame == pytest.approx(9.872)
+
+
+@pytest.mark.parametrize('mode', ['cumulative', 'prune'])
+@pytest.mark.parametrize('order', [('chroma', 'bilinear'), ('bilinear', 'chroma')])
+def test_fast_chroma_pair_respects_the_ladder(mode, order):
+    cost = qt.Costs(10, chroma=0.1, chroma_back=0.2, sharpen=0.1)
+
+    def choose(steps):
+        plan = qt.Plan(order=steps, allowed=frozenset(steps), mode=mode)
+        return qt.decide(cost, 9.99, plan=plan).steps
+
+    assert choose((*order, 'sharpen')) == ('chroma', 'bilinear')
+    assert choose((order[0], 'sharpen', order[1])) == ('sharpen',)
+    # Once the cheaper choice is Spline36 itself, keep its extra detail over Bilinear.
+    cost = cost._replace(chroma_back=0.08)
+    assert choose((*order, 'sharpen')) == ('chroma',)
+
+
 def test_spline36_in_place_of_chroma_saves_its_time_less_spline36s():
-    """Spline36's share of Chroma's time is an estimate (SPLINE36_SHARE, the largest measured): the
-    saving predicted is the smallest measured; the next reading measures it. Where Double runs, Chroma's
-    passes take longer and the whole frame saves more of them (SPLINE36_DOUBLED_SHARE, measured in the
-    player); with Upscale in Double's place, the share without Double."""
+    """Without a separate colour conversion timer, use the earlier shares as estimates.
+    Where Upscale replaces Double, use the share at the picture's size."""
     cost = qt.Costs(8.6, 0.0, 1.0, 0.4, chroma=1.5)
     assert qt.SPLINE36_SHARE == 0.74 and qt.saving('chroma', cost) == pytest.approx(1.5 * 0.26)
     doubled = cost._replace(double=3.0)
@@ -3696,18 +3778,20 @@ def steps_on(api, slower, stream=True):
 
 
 def test_the_measured_chains_take_double_streams_step_only_on_a_slower_gpu():
-    """Where Restore runs with its luma net and Double Movie drops frames: on the reference GPU (RX 9070 XT) never at
-    1080p -> 2160p 23.976 fps; on a GPU 2.82-5.00 times as slow on Direct3D 11 (Vulkan without matrix cores
-    4.91-10.30, with them 10.48-12.84) Double Stream in Double Movie's place alone is the step, after every
-    lighter step fails to fit and before Upscale; the measured Double Stream chain then fits there. Slower,
-    lighter steps join it, and Upscale comes only where Double Stream's chain no longer fits at full load
-    (Direct3D 11 from 5.62, the chain at 0.44 of Double Movie fits to 5.15; plain Vulkan from 11.93, it fits to
-    10.39; matrix cores from 15.05, to 13.03). The cost of erring towards Upscale: on Direct3D 11 at the
-    fixture's own share (0.338, 23.976 fps) the chain would fit to 6.20, so a GPU 5.62-6.20 times as slow takes
-    Upscale where Double Stream would have run."""
-    for api, (below, band, above) in {'d3d11': (2.8, (2.85, 4.0, 4.95), 5.7),
-                                      'vulkan-plain': (4.85, (4.95, 7.5, 10.2), 12.0),
-                                      'vulkan': (10.4, (10.5, 11.6, 12.8), 15.1)}.items():
+    """The saved 1080p → 2160p passes on the RX 9070 XT include an earlier Chroma. Scale all times
+    together at 23.976 fps. Bound both ends of Double Stream alone (first to last, in 0.01 steps),
+    then the first Upscale decision. The measured Double Stream chain fits throughout its band.
+    A full-load measurement is available on Direct3D 11. Vulkan uses the recorded film-rate share.
+    """
+    bands = {'d3d11': (277, 500, 544, (2.85, 4.0, 4.95)),
+             'vulkan-plain': (475, 1030, 1098, (4.95, 7.5, 10.2)),
+             'vulkan': (972, 1284, 1353, (10.5, 11.6, 12.8))}
+    for api, (first, last, upscale, inside) in bands.items():
+        below = (first - 1) / 100
+        band = (first / 100, *inside, last / 100)
+        above = upscale / 100
+        assert steps_on(api, (last + 1) / 100) != ('stream',), api
+        assert 'double' not in steps_on(api, (upscale - 1) / 100), api
         assert steps_on(api, 1.0) == (), api                                        # this GPU keeps everything
         assert 'stream' not in steps_on(api, below) and 'restore' in qt.closure(steps_on(api, below)), api
         for slower in band:

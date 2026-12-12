@@ -985,6 +985,9 @@ class Warmup:
     def ready(self, job):
         return False
 
+    def retarget_chroma(self, api):
+        self.api = api
+
     def drop_ahead(self):
         pass
 
@@ -1005,11 +1008,12 @@ def test_the_target_sent_again_for_a_new_renderer_is_no_report(tmp_path, monkeyp
         load(window, fake, files['Ep 1.mkv'])
         event(window, 'video-params', PQ_VIDEO)
         event(window, 'video-target-params', {**PQ, 'max-luma': 800.0})
-        assert window.room_active == ('bright', 800) and window.render_api() == 'vulkan'
+        assert window.room_active == ('bright', 800) and window.render_api() == window.rca_warmup.api == 'vulkan'
         report = window.display.room_report
         window.rca_warmup.target = None
         window._gpu_context_changed('d3d11')                # the new renderer on Direct3D 11
         assert window.display.room_report == report
+        assert window.rca_warmup.api == 'd3d11'
         assert window.rca_warmup.target is not None         # control: the target was sent again
         load(window, fake, files['Ep 1.mkv'])
         assert window.room_active == ('bright', 1100)

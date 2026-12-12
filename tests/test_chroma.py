@@ -108,6 +108,31 @@ def test_each_siting_has_its_own_shader_file(tmp_path):
     assert B.shader_file('left', tmp_path) == paths['left']
 
 
+def test_naming_then_writing_the_shader_builds_its_text_once(tmp_path, monkeypatch):
+    """Fit and warm-up ask for a name before the file. The directory can change without a new program."""
+    made = []
+    neutral_names = B.neutral_names
+
+    def count(text):
+        made.append(text)
+        return neutral_names(text)
+
+    B._generate.cache_clear()
+    monkeypatch.setattr(B, 'neutral_names', count)
+    variants = [('left', DBL), ('centre', DBL), ('left', B.Double(1280, 720, 1.6)),
+                ('left', B.Double(1920, 1080, 0)), ('left', None)]
+    paths = []
+    for where, double in variants:
+        wanted = B.shader_path(where, tmp_path, double)
+        path = B.shader_file(where, tmp_path / 'other', double)
+        assert not wanted.exists() and path.name == wanted.name
+        assert path.read_text(encoding='utf-8') == B.generate(where, double)
+        paths.append(path)
+    assert len(set(paths)) == len(made) == len(variants)
+    assert B.shader_file('left', tmp_path, DBL).read_bytes() == paths[0].read_bytes()
+    assert len(made) == len(variants)
+
+
 def _passes(text):
     """[(directives, body lines)] per pass."""
     out = []
@@ -129,30 +154,38 @@ def test_the_plain_shader_writes_the_chroma_at_the_luma_size():
     assert (_directive(last, 'WIDTH'), _directive(last, 'HEIGHT')) == ('HOOKED.w 2 *', 'HOOKED.h 2 *')
 
 
-def test_the_variant_for_the_doubler_writes_the_doubled_size_where_double_runs():
+@pytest.mark.parametrize('api', ['vulkan', 'd3d11'])
+def test_the_variant_for_the_doubler_writes_the_doubled_size_where_double_runs(api):
     from luxacris.doubler.shader import runs_when
     from luxacris.hook_gate import PAD
-    passes = _passes(B.generate('top-left', DBL))
+    passes = _passes(B.generate('top-left', DBL, api=api))
     names = [_directive(d, 'DESC') for d, _ in passes]
-    assert names == [f'{B.PREFIX} {n}' for n in range(1, 9)]
-    when = {n: _directive(d, 'WHEN') for n, (d, _) in zip(range(1, 9), passes)}
+    when = [_directive(d, 'WHEN') for d, _ in passes]
     gate = f'LUMA.w 1919 > LUMA.w {1920 + PAD} < * LUMA.h 1079 > * LUMA.h {1080 + PAD} < * {runs_when(1.6)} *'
-    # which passes run with Double and without it
-    assert when[1] is None and when[2] is None and when[3] is None
-    assert when[4] == when[5] == f'{gate} !'
-    assert when[6] == when[7] == when[8] == gate
+    # Pass 1 has two mutually exclusive forms on Vulkan, one shared form on Direct3D 11.
+    first = [f'{gate} !', gate] if api == 'vulkan' else [None]
+    assert when == first + [None, None, f'{gate} !', gate, gate, gate]
+    for doubled in (False, True):
+        condition = gate if doubled else f'{gate} !'
+        active = [name for name, test in zip(names, when) if test in (None, condition)]
+        assert active == list(B.passes(doubled))
     last = passes[-1][0]
     assert (_directive(last, 'WIDTH'), _directive(last, 'HEIGHT')) == ('HOOKED.w 4 *', 'HOOKED.h 4 *')
-    assert B.passes(True) == tuple(f'{B.PREFIX} {n}' for n in (1, 2, 3, 6, 7, 8))
+    assert B.passes(True) == tuple(f'{B.PREFIX} {n}' for n in (1, 2, 3, 5, 6, 7))
     assert runs_when(2.5) in B.generate('left', B.Double(1920, 1080, 2.5))     # the policy's threshold
 
 
-def test_the_picture_size_passes_are_the_same_in_both_variants():
+@pytest.mark.parametrize('api', ['vulkan', 'd3d11'])
+def test_the_picture_size_passes_are_the_same_in_both_variants(api):
     """Without Double the variant runs the plain shader's passes (one warm-up serves both)."""
     def strip(passes):
         return [([d for d in ds if not d.startswith('//!WHEN')], body) for ds, body in passes]
     for where in B.SITINGS:
-        assert strip(_passes(B.generate(where))) == strip(_passes(B.generate(where, DBL))[:5])
+        plain = _passes(B.generate(where, api=api))
+        both = _passes(B.generate(where, DBL, api=api))
+        native = [(ds, body) for ds, body in both
+                  if not _directive(ds, 'WHEN') or _directive(ds, 'WHEN').endswith(' !')]
+        assert strip(plain) == strip(native)
 
 
 def test_it_is_placed_before_double():
@@ -177,29 +210,39 @@ def test_the_shader_text_is_plain():
 # are of the passes (shader_write.passes, what libplacebo reads), so the interface header leaves them as
 # verified.
 VERIFIED = {
-    ('left', False): '897bf294ca1685de3bd5af5189088bf79d9b2715b5d7a66c7c9ea15e89b13001',
-    ('left', True): 'd702b04911c1d60f5ac8fda0722ab8d6fd85257c8f8d2cecafc449dac02f9e58',
-    ('top-left', False): '77f5374b7463411e411877bd4e5476c9fb7250f6ed41ad3d7fbc5be7c690861a',
-    ('top-left', True): '26ceb70446bf9533d92596c886e82c2809885088db93472221fe06c4b92a965c',
-    ('centre', False): '23c1981a82945b0dabadabd7a184bfb1a460a8ad2a269face79e25167cc86a42',
-    ('centre', True): 'b878295407ce3427d88bb2c490f9ca86f0dac0edb17cc25a562b83c9927de1a7',
+    ('vulkan', 'left', False): 'fd0595ec6f7bef9294ef884d3748223384afe70f57c5bd6b230d4e58bb5b14ad',
+    ('vulkan', 'left', True): 'baf1c0d3259063292c9e54c2016f01090b6c32e2b4feaa8742a46dbd27b60bc4',
+    ('vulkan', 'top-left', False): 'cd1f70edbe70ff66f21a44a6f1734fd5e9b08bf81d9c8e0749ef78be311632d5',
+    ('vulkan', 'top-left', True): '448dbac6fb9e77d916656ffd0b9b5b0d1d7ee837da8357d02321f613f15ed121',
+    ('vulkan', 'centre', False): '0d98342c99036a8fe20493a2cb5be92a0213c8c24aa80ec6e370a701db178476',
+    ('vulkan', 'centre', True): '70fcf35cf9c70687459f3f8c72b54826fab02037950e46aacb8df96cde4fb0e0',
+    ('d3d11', 'left', False): '23f0e5cb2fb524c4a7872125be0df0dca90393796d6be06b6cd2c0c884cfdd54',
+    ('d3d11', 'left', True): '384a0c07bd08ee7297ca7ba92e7c888de0b8411f1644d1624fc00f544cab2b69',
+    ('d3d11', 'top-left', False): '4c4a1583ce6242f63106f7569fc3f515639b50f97ad0fdd3559bdc8f8a328c3e',
+    ('d3d11', 'top-left', True): '66dd7ae171b30c12d702f5fcd60bce0bef6a55a333189eb340baac6a4d793a42',
+    ('d3d11', 'centre', False): '32f66d597f85ef3ac5b07fb6cc4e85d0f6cf6b2f0e2aff16d0178bdc2d5d4041',
+    ('d3d11', 'centre', True): '3f807973a3eacb57cc63ab116d65df8aa07a865ed4f5e32d0e5d75d3a187b516',
 }
 
 
 # The generation the pins belong to (the header's Plugin-Version): passes that give another picture are a new
 # generation, so this number is raised with the pins.
-VERIFIED_VERSION = 2
+VERIFIED_VERSION = 3
 
 
 def test_the_verified_texts_are_this_generations():
     assert B.VERSION == VERIFIED_VERSION
 
 
-@pytest.mark.parametrize('where, double', VERIFIED)
-def test_the_shader_text_is_the_verified_one(where, double):
+@pytest.mark.parametrize('api, where, double', VERIFIED)
+def test_the_shader_text_is_the_verified_one(api, where, double, tmp_path):
     import hashlib
-    text = B.generate(where, DBL if double else None)
-    assert hashlib.sha256(passes(text).encode()).hexdigest() == VERIFIED[where, double]
+    from luxacris import plugin_shaders
+    source = plugin_shaders.Source(1920, 1080, 8)
+    text = B.generate(where, DBL if double else None, api=api)
+    assert hashlib.sha256(passes(text).encode()).hexdigest() == VERIFIED[api, where, double]
+    path = plugin_shaders.shader_file('chroma', source, tmp_path, preset=where, api=api, doubled=double)
+    assert path.read_text(encoding='utf-8') == text
 
 
 def test_a_failure_that_names_only_a_saved_texture_is_chromas():
@@ -334,12 +377,52 @@ def test_an_unknown_chroma_value_is_refused_like_any_other():
     assert read_own({'pipeline': {'chroma': 'spline36'}}, defaults) == ({'pipeline': {'chroma': 'spline36'}}, [])
 
 
-def test_the_siting_picks_the_shader(player):
+def test_the_renderer_and_siting_pick_the_shader_for_the_player_and_fit(player, monkeypatch):
     player.change_rescale('chroma', 'chroma')
-    for location, where in (('uhd', 'top-left'), ('mpeg1/jpeg', 'centre'), ('mpeg2/4/h264', 'left')):
-        _video(player, **{'chroma-location': location})
+    for api in ('vulkan', 'd3d11', 'opengl', 'vulkan'):
+        monkeypatch.setattr(player, 'render_api', lambda: api)
+        for location, where in (('uhd', 'top-left'), ('mpeg1/jpeg', 'centre'), ('mpeg2/4/h264', 'left')):
+            _video(player, **{'chroma-location': location})
+            [shader] = _ours(player)
+            expected = B.shader_path(where, Path(shader).parent, api=api)
+            assert Path(shader) == expected
+            assert player._tier_wants['chroma'] == expected.name
+            assert expected.read_text(encoding='utf-8') == B.generate(where, api=api)
+            assert {cls.api for cls, src in player._chroma_jobs(where, True)} == {api}
+
+
+@pytest.mark.parametrize('recorded, initial, context, actual', [
+    (None, 'vulkan', 'd3d11', 'd3d11'),
+    ('d3d11', 'd3d11', 'winvk', 'vulkan'),
+])
+def test_chroma_follows_a_late_renderer_without_double(player, monkeypatch, recorded, initial, context, actual):
+    # The first shader follows the request or last preparation. mpv can then name a different API.
+    monkeypatch.delenv('LUXACRIS_GPU_API', raising=False)
+    monkeypatch.setattr(player, '_recorded_api', lambda: recorded)
+    monkeypatch.setattr(player, '_doubler_chosen', lambda: False)
+    player.set_picture({'rescale': True, 'artifacts': False, 'denoise': False})
+    _video(player)
+
+    def check(api):
         [shader] = _ours(player)
-        assert Path(shader).name == B.shader_path(where, Path(shader).parent).name, location
+        expected = B.shader_path('left', Path(shader).parent, api=api)
+        assert Path(shader) == expected
+        assert player._tier_wants['chroma'] == expected.name
+        assert expected.is_file()
+
+    def change(name):
+        player._event({'event': 'property-change', 'name': 'current-gpu-context', 'data': name})
+
+    check(initial)
+    change(context)
+    check(actual)
+    other = 'winvk' if context == 'd3d11' else 'd3d11'
+    change(other)
+    check(initial)
+    player.change_rescale('chroma', 'spline36')
+    assert not _ours(player)
+    change(context)
+    assert not _ours(player) and 'chroma' not in player._tier_wants
 
 
 def _custom(window, tmp_path, text):

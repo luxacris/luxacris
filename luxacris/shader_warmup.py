@@ -58,7 +58,7 @@ variant for the doubler (warmed at any size, activate=0); the job waits for the 
 chroma.passes names.
 """
 import ctypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
 from pathlib import Path
@@ -228,6 +228,7 @@ class ChromaClass:
     height: int
     bits: int
     double: bool = False
+    api: str = 'vulkan'
     sub = (2, 2)
 
     def run(self):
@@ -235,16 +236,16 @@ class ChromaClass:
         return chroma.Double(self.width, self.height, 0) if self.double else None
 
 
-def chroma_class(where, width, height, bits, double=False):
+def chroma_class(where, width, height, bits, double=False, api='vulkan'):
     """The ChromaClass of a siting and a 4:2:0 source, or None (no siting, no size)."""
     if where not in chroma.SITINGS or not width or not height or not bits:
         return None
-    return ChromaClass(where, width, height, bits, bool(double))
+    return ChromaClass(where, width, height, bits, bool(double), api)
 
 
-def chroma_prewarm():
+def chroma_prewarm(api='vulkan'):
     """Chroma jobs worth warming after launch while it is chosen: 1080p 8 and 10 bit, left siting."""
-    return tuple((ChromaClass('left', 1920, 1080, bits), (('fmt', 'nv12' if bits == 8 else 'p010'),) + SDR)
+    return tuple((ChromaClass('left', 1920, 1080, bits, api=api), (('fmt', 'nv12' if bits == 8 else 'p010'),) + SDR)
                  for bits in (8, 10))
 
 
@@ -657,7 +658,7 @@ class RcaWarmup(QObject):
         if isinstance(cls, DenoiseClass):
             return before_grain_file(dnz.shader_file(cls.format, cls.strength, self.shaders), self.before_grain)
         if isinstance(cls, ChromaClass):
-            return chroma.shader_file(cls.siting, self.shaders, cls.run())
+            return chroma.shader_file(cls.siting, self.shaders, cls.run(), api=cls.api)
         if isinstance(cls, PluginClass):
             return cls.shader(self.shaders)
         return before_grain_file(rca.shader_file(cls, 'detail', self.shaders), self.before_grain)
@@ -671,7 +672,7 @@ class RcaWarmup(QObject):
         if isinstance(cls, DenoiseClass):
             return before_grain_path(dnz.shader_path(cls.format, cls.strength, self.shaders), self.before_grain)
         if isinstance(cls, ChromaClass):
-            return chroma.shader_path(cls.siting, self.shaders, cls.run())
+            return chroma.shader_path(cls.siting, self.shaders, cls.run(), api=cls.api)
         return None
 
     def _before(self, cls):
@@ -789,6 +790,19 @@ class RcaWarmup(QObject):
             self._preempt()
         if self.current is None:
             self._next()
+
+    def retarget_chroma(self, api):
+        """The player has learned which renderer started. Its Chroma jobs are background
+        work. Keep their place in the queue, including jobs still waiting for a file, but
+        prepare the shader that renderer will use. A running mpv has its own renderer."""
+        def changed(cls):
+            return isinstance(cls, ChromaClass) and cls.api != api
+
+        if self.current and self.backend is None and changed(self.current[0]):
+            self._preempt()
+            QTimer.singleShot(0, self._next)
+        self.queue = list(dict.fromkeys((replace(cls, api=api) if changed(cls) else cls, src)
+                                        for cls, src in self.queue))
 
     def _not_urgent(self, job):
         """Nobody waits for job any more (done, or dropped as cached)."""

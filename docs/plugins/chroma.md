@@ -15,7 +15,8 @@ This page says what it does, what it costs and when it is off. How it works is n
 * **Where it is chosen:** the Rescale pipeline editor's `Chroma upscaler` (`Chroma · detail`,
   `Spline36 · neutral`, `Bilinear`; `config.CHROMA_SCALERS`), and the browser's in-page page of the
   same name. It is on whenever Rescale is on, unless another chroma upscaler is chosen.
-* **One shader per chroma siting**, chosen from the stream's chroma location: left (`mpeg2/4/h264`,
+* Each renderer has a shader for each chroma siting. The player chooses the siting from the
+  chroma location in the stream. It supports left (`mpeg2/4/h264`,
   and an untagged stream, which mpv shows as left), top-left (`uhd`) and centre (`mpeg1/jpeg`).
 * **With Double:** where Double is chosen, Chroma runs as its variant made for Double, at every
   picture size ([double.md](double.md)).
@@ -71,45 +72,79 @@ and disc images, from the header before the first frame.
 
 ## Cost
 
-RX 9070 XT, GPU time per frame over Spline36 (this page owns these numbers, and Fit to this GPU's
-inventory in [design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)
-repeats them):
+In tests through 13 December 2026 on a Radeon RX 9070 XT, Chroma version 3 ran
+**2.12× to 3.69× as fast as version 2** in the player. We timed Chroma's own
+GPU passes on 1080p and 2160p video and with Double Movie
+enlarging 1080p to 2160p. Total GPU frame time fell in all six playback comparisons.
 
-| Case | Vulkan | Direct3D 11 |
-|---|---|---|
-| at the picture's size, 1080p | about +0.05 ms | about +0.07 ms |
-| at the picture's size, 2160p | about +0.14 ms | about +0.21 ms |
-| with Double, 1080p → 2160p (whole frame) | about +0.4 ms | about +0.6 ms |
+A separate test alternated both versions in one mpv session at those sizes with 8-bit 1080p
+and 10-bit 2160p. Across all three chroma positions on Vulkan and Direct3D 11, the median
+speedups for the 18 combinations ranged from 2.09× to 5.74×. Individual pairs varied, down to
+1.66×. GPU work can overlap with Double and affect which pass gets charged for it. With
+only the enlargement in place of Double, Chroma's doubled path measured 2.82× to 3.79×.
 
-The rows at the picture's size were measured outside the player, on 1080p and on 2160p video, each shown at
-its own size. With Double they were measured in the player (1080p video shown at 2160p, four visits each with
-Chroma and with Spline36 in two runs): the whole frame takes 0.37 ms more with Double Movie on Vulkan matrix
-cores, 0.41 ms on plain Vulkan, 0.45 ms with Double Max and 0.57 ms on Direct3D 11, each the mean of its two
-runs. A run alone can read about 0.1 ms more or less (on Direct3D 11 0.47 and 0.68 ms), and a third run on
-Direct3D 11 read 0.04 ms less with Chroma than with Spline36, where Double's own passes took 0.53 ms less in
-its visits with Chroma: Double's own time moves, between runs and within one. Chroma's own passes take 0.53 ms
-on Vulkan and 0.88 ms on Direct3D 11; mpv's
-own chroma passes, which no longer run, take about 0.15 ms of that back on Vulkan and 0.35 ms on Direct3D 11.
-The note of Fit to this GPU's step (`preset_menu.STEP_NOTES`) gives this table's savings. Fit itself counts
-Chroma's own passes less its estimate of mpv's (`quality_tiers.saving`), which is no less than mpv's passes
-took back in any run: the saving it predicts is at most what those passes saved.
+The table shows version 3 in the player. On each clip we ran Chroma and Spline36, then
+repeated them in reverse order. Each entry is a mean in milliseconds per new frame. The 1080p source
+uses left chroma. The 2160p source uses top-left chroma and reshaping. Spline36 shares a pass
+with colour conversion. Its extra time is the time of its two passes less the conversion
+Chroma pays separately. A negative figure in the last column means the whole frame ran
+faster with Chroma. Double Movie's own time can move between visits.
 
-First use compiles in about 0.1 s more on Direct3D 11 and in no measurable time on Vulkan (measured with
-version 1 of its shader), so nothing waits for it. The background warm-up (`shader_warmup.ChromaClass`) prepares it while it is chosen (1080p 8
+| Case | Renderer | Chroma, ms | Colour conversion, ms | Spline36 extra, ms | Frame over Spline36, ms |
+|---|---|---:|---:|---:|---:|
+| 1080p | Vulkan | 0.0477 | 0.01764 | 0.05728 | -0.0065 |
+| 1080p | Direct3D 11 | 0.0632 | 0.02042 | 0.09270 | -0.0310 |
+| 2160p | Vulkan | 0.1508 | 0.10487 | 0.18706 | -0.0380 |
+| 2160p | Direct3D 11 | 0.1853 | 0.14971 | 0.27879 | -0.0930 |
+| 1080p → 2160p with Double | Vulkan | 0.1370 | 0.07877 | 0.16215 | -0.0115 |
+| 1080p → 2160p with Double | Direct3D 11 | 0.2479 | 0.08604 | 0.26990 | -0.0865 |
+
+[Fit to this GPU](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers) uses the
+video's colour conversion time to estimate Spline36's extra time. On this card the largest ratios
+measured were 4.540 for conversion alone, 1.862 with reshaping and 4.127 with encoding.
+The last comes from the separate mpv runs. Fit rounds up to tenths and keeps the earlier estimates
+as lower bounds. Where Spline36 would take as long or longer, Fit keeps Chroma unless the viewer
+has also allowed Bilinear and the two steps together would save time. Fit prices Bilinear at
+36% of both Spline36 passes together, including colour conversion, whether it starts from
+Chroma or Spline36. The estimates can differ on another GPU. Fit measures the chain again
+after a step.
+
+The player and the shader pack use the Vulkan file on Vulkan and the other file on
+Direct3D 11 and OpenGL. If mpv starts with a different renderer than requested, the player
+updates pending Chroma jobs before their helper starts.
+
+The background warm-up (`shader_warmup.ChromaClass`) prepares it while it is chosen (1080p 8
 and 10 bit after launch, then each video's own jobs), and the local player's first-launch screen prepares
 its usual sitings on screen: SDR and HDR10, alone and, where Double goes on screen, with Double, 4 items
 more than with Spline36
-([design 11.22](../local-player-design.md#1122-preparing-for-this-gpu-the-first-launch-screen)). Where the
-frame does not fit, Spline36 in its place is one of the steps Fit to this GPU may take; the order of the steps:
-[design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers).
+([design 11.22](../local-player-design.md#1122-preparing-for-this-gpu-the-first-launch-screen)). See
+[design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers) for the order
+in which Fit considers the steps.
 
 ## Measured against
 
-The quality figures come from measurements whose data is not published. One GPU (RX 9070 XT) for the cost.
+The quality figures come from measurements on one Radeon RX 9070 XT. The source pictures are private.
+
+**Version 3.** On 13 December 2026 we compared both Chroma versions and Spline36 with the same full-colour references.
+At the picture's original size we tested three chroma positions and two downsampling filters on
+Vulkan and Direct3D 11. We measured PSNR on both colour channels and averaged the two scores.
+Across the 21 natural pictures, weighting live action in SDR, live action in HDR and anime equally,
+Chroma gained +0.260 dB on Vulkan and +0.259 dB on Direct3D 11 over Spline36 on average.
+The gain ranged from +0.209 to +0.322 dB across these 12 cases.
+Each case's mean matched version 2 exactly.
+
+Chroma beat Spline36 in 177 of 252 individual natural picture comparisons.
+On HDR film samples with top-left chroma, Spline36 led by 0.012 to 0.021 dB
+on average, as it did with version 2. The two versions gave identical RGB values across 447,897,600 pixels.
+That pixel count includes the three text pictures and three pictures excluded from the quality
+averages because they overlapped tuning material.
+
+The wider study below used earlier versions of Chroma. It covers more filters, compression,
+enlargement and frame-to-frame stability.
 
 | Against | Result | Cost over it |
 |---|---|---|
-| mpv's Spline36 (the chroma upscaler in Chroma's place) | On the chroma planes about +0.19 to +0.57 dB on natural video without compression; little on live action from UHD HDR films (−0.02 to +0.19 dB, at the picture's size at most +0.07 dB) | +0.05 ms (Vulkan) and +0.07 ms (Direct3D 11) at 1080p; +0.14 ms and +0.21 ms at 2160p; +0.4 ms (Vulkan) and +0.6 ms (Direct3D 11) with Double (Cost) |
+| mpv's Spline36 (the chroma upscaler in Chroma's place) | On the chroma planes about +0.19 to +0.57 dB on natural video without compression; little on live action from UHD HDR films (−0.02 to +0.19 dB, at the picture's size at most +0.07 dB) | See [Cost](#cost) for both renderers, including with Double |
 
 * **Where the gain is measured.** On 24 pictures, none of them used to tune it: 21 frames of films and anime
   at half their size, where their colour is at full resolution, and three generated pictures of coloured
@@ -154,7 +189,7 @@ against Spline36, before Chroma), JointBilateral, ArtCNN's chroma shaders, madVR
   frame's (a row or two with version 1 of its shader; not measured again).
 * **Compressed video:** most of the measured gain is on clean pictures; on compressed video it is small,
   except on coloured text (Measured against).
-* **Direct3D 11** was measured at the picture's size and with Double only; on Vulkan it matches its reference.
+* **GPU support.** Version 3 needs compute shaders (see [the file header](hook-interface.md)). We checked Vulkan and Direct3D 11 on one Radeon RX 9070 XT. Rounding and speed can vary on other GPUs.
 * **Dolby Vision FEL:** it works on the base layer, before the layer is added (above).
 * The browser extension's own processing does not run it and claims no chroma choice
   ([dev/browser-processing.md](../dev/browser-processing.md)).
@@ -175,9 +210,10 @@ against Spline36, before Chroma), JointBilateral, ArtCNN's chroma shaders, madVR
 
 | File | Covers | Needs |
 |---|---|---|
-| `tests/test_chroma.py` | the default and the saved choices, the sitings, one file per siting, the variant for Double, its place before Double, the shader texts pinned by SHA-256 and the version they belong to (the header: [hook-interface.md](hook-interface.md)), which custom shaders turn it off, every off case and its texts, its failure blamed on it alone, Compare and Rescale off, Dolby Vision (FEL on the base layer, not identified off, a frame that adds the layer) | routine |
+| `tests/test_chroma.py` | the default and the saved choices, the sitings, one file per siting and renderer, the variant for Double, its place before Double, the shader texts pinned by SHA-256 and the version they belong to (the header: [hook-interface.md](hook-interface.md)), which custom shaders turn it off, every off case and its texts, its failure blamed on it alone, Compare and Rescale off, Dolby Vision (FEL on the base layer, not identified off, a frame that adds the layer) | routine |
+| `tests/test_shader_pack.py`, `tests/test_shader_pack_mpv.py` | the [shader pack](../user-guide/shader-pack.md) has the player's files and selects the right one for the renderer and video | routine and `LUXACRIS_INTEGRATION=1` |
 | `tests/test_chroma_warmup.py` | the warm-up's jobs, waiting for the passes that run, only a chosen Chroma prepared | routine |
-| `tests/test_chroma_gpu.py` | real mpv on Vulkan and Direct3D 11: each siting at the picture's size, an untagged stream as left, the doubled size with Double, the player running it by default, sharp edges against `tests/fixtures/chroma_edges.json`, odd sizes and crops, 10- and 12-bit pictures, a GPU decoder's output (nv12 and p010 in the API's frames and copied back, p012 in Direct3D 11's frames and copied back) against software decoding, 12-bit HEVC and AV1 files with each decoder asked | `LUXACRIS_INTEGRATION=1` |
+| `tests/test_chroma_gpu.py` | real mpv on Vulkan and Direct3D 11: each siting at the picture's size, an untagged stream as left, the doubled size with Double, the player running it by default, sharp edges against `tests/fixtures/chroma_edges.json`, odd sizes and crops, 10- and 12-bit pictures, a GPU decoder's output (nv12 and p010 in the API's frames and copied back, p012 in Direct3D 11's frames and copied back) against software decoding, 12-bit HEVC and AV1 files with each decoder asked. OpenGL checks the active passes for all three positions at both sizes | `LUXACRIS_INTEGRATION=1` |
 | `tests/test_dv_enhancement_layer_mpv.py` | Dolby Vision profile 7 samples: MEL runs it, FEL runs it before the layer's pass | `LUXACRIS_INTEGRATION=1` |
 | `tests/test_rescale_pipeline.py`, `tests/test_youtube_parity.py`, `tests/extension.test.cjs` | the editor's and the browser's Chroma upscaler pages | routine; `node --test tests/extension.test.cjs` |
 | `tests/test_golden_frames.py` (`chroma`; the doubled form in `chain-pq`, `chain-pq-dither` and `chain-odd`) | golden frames against stored references, Vulkan and Direct3D 11 (the list and how they are measured: [dev/testing.md](../dev/testing.md#golden-frames)): Chroma · detail at the picture's size on chroma with detail of its own, and where Double runs | `LUXACRIS_INTEGRATION=1` (Vulkan: release) |

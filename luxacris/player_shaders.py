@@ -147,17 +147,18 @@ class ShadersMixin:
             # Fit to this GPU's cache key names the file that runs without its steps: the variant for
             # Double where Double would run (_tier_wants, filled by _doubler_shader before this)
             wanted = variant(double or self._tier_wants.get("double"))
-            key = ("chroma-name", where, wanted)
+            api = self._render_api_now()
+            key = ("chroma-name", where, wanted, api)
             if key not in self._shader_files:
-                self._shader_files[key] = chroma.shader_path(where, SHADER_CACHE, wanted).name
+                self._shader_files[key] = chroma.shader_path(where, SHADER_CACHE, wanted, api=api).name
             self._tier_wants["chroma"] = self._shader_files[key]
             if "chroma" in self.tier_steps:
                 why = "too slow on this GPU"
         if not why:
             run = variant(double)
             try:
-                shader = self._cached(('chroma', where, run),
-                                      lambda: chroma.shader_file(where, SHADER_CACHE, run))
+                shader = self._cached(('chroma', where, run, api),
+                                      lambda: chroma.shader_file(where, SHADER_CACHE, run, api=api))
             except (OSError, ValueError) as error:
                 self._player_note(f"Chroma shader could not be written: {_reason(error)}")
                 why = "shader could not be written"
@@ -183,7 +184,8 @@ class ShadersMixin:
         params = self.video_params or {}
         lay = pixel_layout(decoded(params) or '')
         width, height = int(params.get("w") or 0), int(params.get("h") or 0)
-        classes = [shader_warmup.chroma_class(where, width, height, lay[0] if lay else 0, run)
+        api = self._render_api_now()
+        classes = [shader_warmup.chroma_class(where, width, height, lay[0] if lay else 0, run, api)
                    for run in ((False, True) if double else (False,))]
         return tuple((cls, src) for cls in classes if cls is not None and src)
 
@@ -1400,7 +1402,7 @@ class ShadersMixin:
                 if self.denoise.isChecked():
                     self.rca_warmup.request(prewarm=shader_warmup.denoise_prewarm(self._denoise_mode()), behind=True)
                 if self._chroma_chosen():
-                    self.rca_warmup.request(prewarm=shader_warmup.chroma_prewarm(), behind=True)
+                    self.rca_warmup.request(prewarm=shader_warmup.chroma_prewarm(self._render_api_now()), behind=True)
         QTimer.singleShot(delay_ms, prewarm)
 
     def warmup_arguments(self):

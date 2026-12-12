@@ -333,7 +333,7 @@ shader that runs in a plain mpv, a sample `mpv.conf`, the README (the user page
   writes none; the passes are unchanged.
 * What is in it and what stays in the player, with the reasons: `PLUGINS`, `PLAYER_ONLY` and
   `PLAYER_ONLY_FORMS` in the script; the formats the sample `mpv.conf` covers: `FORMATS` (one auto
-  profile per format and chroma siting).
+  profile per format, chroma siting and GPU API).
 * The source offer points to the source archive published in the same release: publish both together.
 * Checks: `tests/test_shader_pack.py` (routine: files, headers, licences, the README against the
   plugins and the player-only list, the profiles); in the tests' mpv (the player's build; `LUXACRIS_MPV`

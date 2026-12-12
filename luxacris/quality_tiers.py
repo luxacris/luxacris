@@ -300,6 +300,8 @@ class Costs(NamedTuple):
     # The redraw passes charged in frame, including fractional repeats. Unlike between,
     # this remains available when the player does not budget a full render per refresh.
     redraw_total: float = 0.0
+    chroma_back: float = 0.0  # estimated Spline36 time over colour decoding, from this frame's decoder
+    chroma_decode: float = 0.0  # colour conversion Spline36 or Bilinear would absorb
 
     @property
     def built_in_redraw_sharpen(self):
@@ -318,25 +320,15 @@ class Costs(NamedTuple):
 RESTORE_LUMA_SHARE = 0.21
 
 
-# Spline36's chroma upscaling as a share of Chroma's time, where Spline36 takes its place: the
-# largest share measured on the RX 9070 XT (Direct3D 11, 2160p 1:1: 0.419 of 0.568 ms over bilinear;
-# Vulkan 0.219 of 0.324; 1080p 0.60-0.71; measured outside the player), so the saving predicted is
-# the smallest measured. Checked by the whole frame in the player (where Chroma's passes take 0.2 ms or
-# more): 0.40-0.74 on Direct3D 11, 0.49-0.62 on
-# Vulkan matrix cores, the largest 0.740 (Direct3D 11, 2160p HDR10 shown at 1080p). Used only for a
-# prediction: the next reading measures it.
+# Where Chroma runs, replacing it brings back Spline36's two passes. One includes the colour
+# decoding that Chroma pays separately. Estimate their extra time from that decoder on this
+# frame. Keep the older estimates as lower bounds, also used without a separate timer.
+# The reference GPU, with and without reshaping, and the measurements behind the bounds
+# are in docs/plugins/chroma.md, Cost.
 SPLINE36_SHARE = 0.74
-
-# The same where Double runs (Chroma's passes then took 0.24-0.77 ms, 720p -> 1440p to 1080p ->
-# 2160p, against 0.10-0.16 ms for the same 1080p sources shown at 1080p): the whole frame in the player saved 0.62-0.93 of Chroma's passes, so
-# the share is 0.07-0.38 (Direct3D 11) and 0.15-0.20 (Vulkan matrix cores), the largest 0.378 (Direct3D
-# 11, 1080p -> 2160p), rounded up (by the passes in the player); with version 2 of Chroma's shader, by
-# mpv's chroma passes in the player at 1080p -> 2160p, 0.27-0.30 (Vulkan) and 0.396, 0.399 and 0.415
-# (Direct3D 11, three runs), the largest rounded up (by the whole frame a run reads 0.25-0.45 on
-# Direct3D 11, one 1.05: Double's own passes differ by up to 0.53 ms on average between a run's visits with
-# Chroma and with Spline36).
-# Used only for a prediction.
 SPLINE36_DOUBLED_SHARE = 0.42
+SPLINE36_BY_DECODE = {'color decoding': 4.6, 'color decoding, reshaping': 1.9,
+                      'color decoding, color encoding': 4.2}
 
 
 # Double Movie's GPU time as a share of Double Max's, both on Vulkan matrix cores (Double Max runs only
@@ -533,10 +525,18 @@ def costs(vo_passes, newest=None, refreshes=None, share=None, per_frame=None, di
             dithering = output_charges([], rows, refreshes) or []
     dither = sum(ms for _, ms in dithering)
     ten = any('10-bit' in desc for desc, _ in dithering)
+    chroma = ms(CHROMA_PASSES)
+    back = decode = 0.0
+    if chroma:
+        for desc, ns in times:
+            if desc in SPLINE36_BY_DECODE:
+                decode += ns / 1e6
+                back += ns * SPLINE36_BY_DECODE[desc] / 1e6
     return Costs(sum(v for _, v in times) / 1e6 + redraw_total, ms(DOUBLE_PASSES), ms(RESTORE_PASSES),
-                 ms(RESTORE_CHROMA_PASSES), chroma=ms(CHROMA_PASSES), downscale=ms(DOWNSCALE_PASSES),
-                 deband=ms(DEBAND_PASSES), dither=0.0 if ten else dither, denoise=ms(DENOISE_PASSES),
-                 sharpen=ms(SHARPEN_PASSES) + ms_out(SHARPEN_PASSES), dither10=dither if ten else 0.0,
+                 ms(RESTORE_CHROMA_PASSES), chroma=chroma, chroma_back=back, chroma_decode=decode,
+                 downscale=ms(DOWNSCALE_PASSES), deband=ms(DEBAND_PASSES), dither=0.0 if ten else dither,
+                 denoise=ms(DENOISE_PASSES), sharpen=ms(SHARPEN_PASSES) + ms_out(SHARPEN_PASSES),
+                 dither10=dither if ten else 0.0,
                  spline36=sum(v for desc, v in times if SPLINE36_CHROMA in desc) / 1e6, between=between,
                  arrival=arrival, passes=pass_shares(v for _, v in times),
                  renders=float(per_frame) if charged else 1.0,
@@ -867,7 +867,7 @@ def upscale_estimate(double_ms, scale):
 
 
 # The steps saving() reads of the steps taken with a step: what one step saves depends on no other.
-SAVING_READS = frozenset({'chroma', 'denoise_temporal', 'double', 'max', 'restore'})
+SAVING_READS = frozenset({'chroma', 'bilinear', 'denoise_temporal', 'double', 'max', 'restore'})
 
 
 def _redraw_dither_saving(step, cost, redraw):
@@ -879,13 +879,18 @@ def _redraw_dither_saving(step, cost, redraw):
     return estimate
 
 
+def _spline36(cost, steps):
+    share = SPLINE36_DOUBLED_SHARE if cost.double and 'double' not in steps else SPLINE36_SHARE
+    return max(cost.chroma * share, cost.chroma_back)
+
+
 def saving(step, cost, scale=None, steps=()):
     """The ms a step saves on the chain cost was measured on (0 where the chain has nothing it
     takes away: Double not doubling, Restore not running, a 4:2:2 Restore without a chroma net,
     Chroma not running, Double Max not the model, Double Stream unable to take Double Movie's place,
     Downscale not shrinking). `steps`: the steps taken with it. Upscale in place of Double Stream gives Restore's luma net back (cost.luma_back), which
     Restore off, taken with it, then saves as well. Spline36 in place of Chroma saves Chroma's passes
-    less Spline36's estimated time (SPLINE36_SHARE; SPLINE36_DOUBLED_SHARE where Double runs); Double Movie in Double Max's place, Double Max's
+    less Spline36's estimated time (_spline36), Double Movie in Double Max's place, Double Max's
     less Double Movie's (cost.movie); Mitchell in Downscale's place, Downscale's less Mitchell's
     (cost.mitchell, estimated for the API; else MITCHELL_SHARE). Double Stream in Double Movie's place saves Double Movie's time (Double Max's
     estimated Double Movie, with 'max') less Double Stream's (cost.stream, estimated from it) and Restore's
@@ -893,8 +898,7 @@ def saving(step, cost, scale=None, steps=()):
     in place of Double replaces whichever model runs (Upscale estimated from Double Movie's time) and, where
     Downscale shrinks the doubled picture, Downscale's passes too."""
     if step == 'chroma':
-        doubled = cost.double and 'double' not in steps
-        return max(0.0, cost.chroma * (1 - (SPLINE36_DOUBLED_SHARE if doubled else SPLINE36_SHARE)))
+        return max(0.0, cost.chroma - _spline36(cost, steps))
     if step == 'max':
         return 0.0 if 'double' in steps or not cost.movie else max(0.0, cost.double - cost.movie)
     if step == 'stream':
@@ -933,9 +937,11 @@ def saving(step, cost, scale=None, steps=()):
     if step == 'bilinear':
         spline36 = cost.spline36
         if not spline36 and 'chroma' in steps and cost.chroma:
-            # Spline36 in Chroma's place, as the Chroma step predicts it
-            doubled = cost.double and 'double' not in steps
-            spline36 = cost.chroma * (SPLINE36_DOUBLED_SHARE if doubled else SPLINE36_SHARE)
+            # The share is of both Spline36 passes, including colour conversion. The Chroma
+            # step already claims any saving down to Spline36. Never credit that part twice.
+            extra = _spline36(cost, steps)
+            bilinear = (extra + cost.chroma_decode) * BILINEAR_SHARE
+            return max(0.0, min(extra, cost.chroma) + cost.chroma_decode - bilinear)
         return max(0.0, spline36 * (1 - BILINEAR_SHARE))
     raise ValueError(step)
 
@@ -1041,6 +1047,9 @@ def decide(cost, budget_ms, scale=None, taken=(), whole=False, plan=None, motion
         return cost.frame - sum(save(step, reads) for step in steps) - (output.gain(steps) if output else 0)
 
     def saves(step, reads):
+        if step == 'chroma' and 'bilinear' in reads and cost.chroma and not cost.spline36:
+            # Spline36 alone may be slower. Retain the step that enables Bilinear if the pair saves time.
+            return save('bilinear', reads) > 0
         return save(step, reads) > 0 or (output is not None and output.gain((step,)) > 0)
 
     if plan.mode in ('cumulative', 'prune'):
@@ -1142,7 +1151,13 @@ def _in_order(plan, taken, allowed, frame_of, saves, budget_ms, now, parents=Non
         # A step already taken can mask both alternatives separately (Double Stream, versus giving up
         # Double and Restore together). After the single steps, consider those pairs in ladder order.
         pairs = itertools.combinations(remaining, 2) if steps else ()
-        for group in itertools.chain(itertools.combinations(remaining, 1), pairs):
+        choices = [(s,) for s in remaining]
+        if 'chroma' in remaining and 'bilinear' in remaining:
+            # Spline36 may cost more than Chroma. If only Bilinear helps, try both as soon as
+            # the ladder has reached both steps, before giving up anything further down.
+            at = max(remaining.index('chroma'), remaining.index('bilinear')) + 1
+            choices.insert(at, ('chroma', 'bilinear'))
+        for group in itertools.chain(choices, pairs):
             trial = list(closure([*steps, *group]))
             trial_frame = frame_of([s for s in trial if s not in taken])
             if trial_frame >= frame:
