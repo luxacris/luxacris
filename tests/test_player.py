@@ -120,6 +120,7 @@ def test_native_playback_controls_and_gpu_presets(tmp_path):
         assert window.browser_bridge.listening
         local_source = window.source
         window.source = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+        window.browser_bridge.page_video = 'aqz-KE-bpKQ'  # as a page's hand-over of it, whose open records it
         metadata = {'video': 'aqz-KE-bpKQ', 'chapters': [{'start': 0, 'end': 12, 'title': 'Gradient'}]}
         window._event({'event': 'property-change', 'name': 'storyboard', 'data': metadata})
         assert window.browser_bridge.state()['chapters'] == metadata['chapters']
@@ -189,8 +190,12 @@ def test_native_playback_controls_and_gpu_presets(tmp_path):
         QTest.keyClick(window.settings_menu.focusWidget() or window.settings_menu, Qt.Key.Key_Left)
         assert window.settings_menu.page == "main"
         click_row("Playback speed")
-        click_row("1.75")
-        assert query("speed") == 1.75
+        field = window.settings_menu.speed_control.field      # the local player's speed control: a typed value
+        field.setFocus()
+        field.selectAll()
+        QTest.keyClicks(field, "1.625")
+        QTest.keyClick(field, Qt.Key.Key_Return)
+        assert query("speed") == 1.625
         window.settings_menu.grab().save(str(tmp_path / "settings-menu.png"))
         window.settings_menu.hide()
         window.show_source()
@@ -205,7 +210,7 @@ def test_native_playback_controls_and_gpu_presets(tmp_path):
         wait_until(app, lambda: window.loaded)
         wait_until(app, lambda: abs(window.position - 5) < 0.2)
         assert window.paused
-        assert query("speed") == 1.75
+        assert query("speed") == 1.625
         wait_until(app, lambda: window.subtitles.count() == 2)
         assert query("sid") == 1
         if FOREGROUND:

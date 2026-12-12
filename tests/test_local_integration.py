@@ -99,7 +99,9 @@ class Player:
         return window
 
     def close(self):
-        self.window.close()
+        # A warm-up's mpv still quitting holds the close; the window closes again once it has exited
+        if not self.window.close():
+            self.wait(self.window.isHidden)
         self.app.processEvents()
         assert self.window.backend.process.state().name == 'NotRunning'
 
