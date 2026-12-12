@@ -42,6 +42,13 @@ TRACKS_NOTE = 'These choices are for this video only; the next video starts with
 DRAWN_NOTE = ('Drawn into the picture as the player shows it, with your Size and position and Text style. A track '
               'can be kept as a track as well.')
 HOW_NAMES = {T.KEEP: 'Kept as it is', T.SRT: 'SRT', T.OUT: 'Left out'}
+LAYOUT = 'Speaker layout'
+LAYOUT_NOTE = 'Mixed as the player plays the track on speakers of that layout.'
+KEPT_LAYOUT = Reason('A track kept as it is keeps its own speakers: written in a format, it can be mixed down.',
+                     'Kept as it is')
+READING = Reason("The player is reading this track's speakers: mpv names them once it has played the track.",
+                 'Reading…')
+UNNAMED = Reason("mpv does not name this track's speakers: it is written as mpv plays it.", 'Not known')
 NOT_IN_BUILD = Reason("This video renderer cannot write a copy: the player's own mpv build from this version on "
                       'can.', 'Not in this mpv')
 NO_VULKAN = Reason('A copy is written with Vulkan, and the video renderer does not run on Vulkan here.',
@@ -79,6 +86,17 @@ def same_file(one, other):
 
 def rate_name(rate):
     return "The video's" if rate is None else f'{rate:g} fps'
+
+
+def layout_name(layout):
+    """A layout as the player's Speaker layout names one of its speakers ('5.1 surround' for 5.1(side) too,
+    'Stereo'), else in the viewer's words (file_tracks.layout_label: 'Mono', '6.1'); 'auto', a track's own whose
+    speakers mpv does not name."""
+    from .local_audio import CHANNELS
+    if layout == 'auto':
+        return 'Its own'
+    usual = next((usual for usual in T.USUAL if T.same_layout(layout, usual)), None)
+    return CHANNELS.get(usual) or T.layout_label(usual or layout)
 
 
 def clock(seconds):
@@ -174,6 +192,9 @@ class CopyFeature(Feature):
         self._pending = b''
         self.demuxer = ''           # mpv's current-demuxer: TIMELINE for a video played as parts joined together
         self.chosen = {}            # {(kind, id): how} the viewer chose for this video's tracks
+        self.layouts = {}           # {id: layout} the viewer chose for this video's sound tracks (None: its own)
+        self.heard = {}             # {id: layout} of its sound tracks whose speakers a helper mpv read ('': none)
+        self.hearing = None         # that helper while it reads one (hear)
         self.drawn = None           # the subtitle track drawn into the picture (mpv's id)
         self.choices_of = None      # the video they are of
         self.video = 0              # its number: a track's page belongs to the video it was opened for
@@ -238,10 +259,21 @@ class CopyFeature(Feature):
         if name == 'current-demuxer':
             self.demuxer = data if isinstance(data, str) else ''
 
+    def file_loaded(self):
+        """Another video: its choices start again (own), the speakers of its tracks are read again (an edition holds
+        tracks of its own); an open page of the video before is drawn again as the player's values change with the
+        load (track pages are live pages)."""
+        self.stop_hearing()
+        self.heard = {}
+        self.own()
+
+    def file_closed(self):
+        self.file_loaded()
+
     def own(self):
         """The viewer's choices for the tracks of the open video: none yet for another video."""
         if self.choices_of != self.window.local_path:
-            self.choices_of, self.chosen, self.drawn = self.window.local_path, {}, None
+            self.choices_of, self.chosen, self.layouts, self.drawn = self.window.local_path, {}, {}, None
             self.video += 1
         return self.chosen
 
@@ -255,14 +287,69 @@ class CopyFeature(Feature):
         """What the copy makes of `track`: the viewer's choice where it can be taken, else the default
         (file_tracks.default_how)."""
         chosen = self.own().get((track.get('type'), track.get('id')))
-        if chosen is not None and T.refusal(track, chosen, self.joined()) is None:
+        if chosen is not None and T.refusal(self.sound(track) or track, chosen, self.joined()) is None:
             return chosen
         return T.default_how(track, self.joined())
+
+    def chosen_layout(self, track):
+        """The viewer's choice of layout for sound track `track` (a layout; None: none, its own), taken
+        where its format writes it (file_tracks.layout)."""
+        self.own()
+        return self.layouts.get(track.get('id'))
+
+    def sound(self, track):
+        """Sound track `track` with its speakers as the copy reads them, mpv's name of them once it decodes it (a
+        helper mpv reads those its track list names by its channels alone: hear); None while they are read."""
+        if T.named(str(track.get('demux-channels') or '')) or track.get('external'):
+            return track
+        heard = self.heard.get(track.get('id'))
+        return None if heard is None else {**track, 'demux-channels': heard}
+
+    def hear(self):
+        """Read the speakers of the open video's next sound track whose speakers mpv has not named, in the
+        background, one track at a time (file_tracks.hear_command: a helper mpv plays it): its rows say them once
+        read."""
+        w = self.window
+        mpv = getattr(w.backend, 'mpv_path', None)
+        track = next((t for t in self.tracks('audio') if self.sound(t) is None), None)
+        if self.hearing is not None or track is None or not mpv or self.uncopyable() is not None:
+            return
+        from . import child_jobs, local_disc
+        arguments = T.hear_command(mpv, w.local_path, track.get('id'), local_disc.playing_edition(w))
+        process = self.hearing = QProcess(w)
+        process.finished.connect(lambda *_: self._heard(process, track.get('id')))
+        process.finished.connect(process.deleteLater)
+        process.errorOccurred.connect(lambda error: error == QProcess.ProcessError.FailedToStart
+                                      and self._heard(process, track.get('id')))
+        process.start(arguments[0], arguments[1:])
+        if process.processId():
+            child_jobs.MPV.assign_pid(process.processId())      # it ends with the player
+
+    def unread(self):
+        """What a sound track's rows say of speakers not read yet: that they are being read (READING), where a copy
+        can be made of the open video; else why none can (uncopyable), the reader reading for copies only."""
+        return self.uncopyable() or READING
+
+    def stop_hearing(self):
+        """End the reading under way: its end reads nothing (_heard), and no other starts after it."""
+        process, self.hearing = self.hearing, None
+        if process is not None:
+            process.kill()
+
+    def _heard(self, process, number):
+        if process is not self.hearing:         # one of a video before
+            return
+        self.hearing = None
+        self.heard[number] = T.heard(bytes(process.readAllStandardOutput()).decode('utf-8', 'replace'), number)
+        self._changed()
+        self.hear()
 
     def how_name(self, track, how=None):
         how = self.how(track) if how is None else how
         if how in T.SOUND:
-            down = T.layout_note(track, how)
+            sound = self.sound(track)
+            down = ('…' if self.unread() is READING else '') if sound is None else \
+                T.layout_note(sound, how, self.chosen_layout(track))
             return T.SOUND[how].label + (f' · {down}' if down else '')
         return HOW_NAMES[how]
 
@@ -290,7 +377,13 @@ class CopyFeature(Feature):
         return self.process is not None
 
     def unavailable(self):
-        """Why no copy of the open video can be started now (a Reason), None where one can."""
+        """Why no copy of the open video can be started now (a Reason), None where one can: uncopyable's reason, else
+        the encoder chosen's."""
+        return self.uncopyable() or self.encoder_reason(self.chosen_encoder())
+
+    def uncopyable(self):
+        """Why this player makes no copy of the open video (a Reason), None where it can: the open video, the
+        renderer and its build; the encoder, the viewer's to change, apart (unavailable)."""
         from . import mpv_build
         w = self.window
         if not w.loaded:
@@ -308,7 +401,7 @@ class CopyFeature(Feature):
             return NO_VULKAN
         if w.display.kind() is None:
             return Reason("The video's kind (SDR or HDR) is not known yet.", 'Not ready yet')
-        return self.encoder_reason(self.chosen_encoder())
+        return None
 
     # -- the menu
     def main_rows(self):
@@ -339,7 +432,8 @@ class CopyFeature(Feature):
 
     def live_value(self):
         m = self.message or {}
-        return self.writing(), m.get('stage'), m.get('step'), m.get('track'), self.ended, self.demuxer
+        return (self.writing(), m.get('stage'), m.get('step'), m.get('track'), self.ended, self.demuxer,
+                tuple(sorted(self.heard.items())))
 
     def status_line(self):
         if not self.writing():
@@ -420,6 +514,8 @@ class CopyFeature(Feature):
     def fill_tracks(self, menu, page):
         kind = 'audio' if page == SOUND_PAGE else 'sub'
         tracks = self.tracks(kind)
+        if kind == 'audio':
+            self.hear()
         menu.note(TRACKS_NOTE if tracks else
                   ('This video has no sound tracks.' if kind == 'audio' else 'This video has no subtitle tracks.'))
         for track in tracks:
@@ -448,6 +544,13 @@ class CopyFeature(Feature):
         if track is not None:
             self.own()[(track.get('type'), track.get('id'))] = how
 
+    def choose_layout(self, page, choice):
+        """The viewer's speaker layout on a sound track's page (a layout, or None for its own and the format's
+        own pick): for that track of that video only, taken by every format that writes it (file_tracks.layout)."""
+        track = self.track_of(page)
+        if track is not None:
+            self.layouts[track.get('id')] = choice
+
     def fill_track(self, menu, page):
         track = self.track_of(page)
         if track is None:       # the video changed under the page
@@ -457,12 +560,16 @@ class CopyFeature(Feature):
         kind, joined = track.get('type'), self.joined()
         from .local_media import channel_label, codec_label
         own = ' '.join(part for part in (codec_label(track), channel_label(track) if kind == 'audio' else '') if part)
-        values = {T.KEEP: own}
+        values, sound = {T.KEEP: own}, None
         if kind == 'audio':
+            self.hear()
+            sound, chosen = self.sound(track), self.chosen_layout(track)
+            unread = '…' if self.unread() is READING else ''        # its speakers: being read, or never here
             for how in T.SOUND:
-                rate = T.bitrate(how, T.written_channels(track, how) or 2)
-                down = T.layout_note(track, how)
-                values[how] = ' · '.join(p for p in (down, f'{rate} kbit/s' if rate else 'No loss') if p)
+                rate = T.bitrate(how, 2 if sound is None else T.written_channels(sound, how, chosen) or 2)
+                down = '' if sound is None else T.layout_note(sound, how, chosen)
+                values[how] = ' · '.join(p for p in (down, (unread if sound is None else f'{rate} kbit/s') if rate
+                                                     else 'No loss') if p)
         else:
             values[T.SRT] = ''
         values[T.OUT] = ''
@@ -471,10 +578,31 @@ class CopyFeature(Feature):
         names = {T.KEEP: 'Keep as it is', T.OUT: 'Leave out', T.SRT: 'SRT',
                  **{how: fmt.label for how, fmt in T.SOUND.items()}}
         for how, value in values.items():
-            reason = BUSY if self.writing() else T.refusal(track, how, joined)
+            reason = BUSY if self.writing() else T.refusal(sound or track, how, joined)
             menu.row(names[how], value, checked=how == current, reason=reason,
                      callback=lambda _=False, how=how: (self.choose_track(page, how), menu.options(parent, title)))
+        if kind == 'audio' and current != T.OUT:
+            self.fill_layouts(menu, page, track, current, (parent, title))
         return True
+
+    def fill_layouts(self, menu, page, track, how, back):
+        """A sound track's Speaker layout, under its formats: the layouts it can be written in with format `how`
+        (file_tracks.layouts), named as the player's Speaker layout names them, the one written ticked, a mix that
+        leaves the LFE out saying so; its own alone, greyed with why, where it is kept as it is. A pick goes `back`
+        (the track's row on its list), as a format's does."""
+        menu.section(LAYOUT)
+        sound, busy = self.sound(track), BUSY if self.writing() else None
+        own = '' if sound is None else T.own_layout(sound)
+        if how not in T.SOUND or not own:       # kept as it is, or its speakers not known (yet)
+            why = KEPT_LAYOUT if how not in T.SOUND else self.unread() if sound is None else UNNAMED
+            menu.row(layout_name(own or 'auto'), checked=True, reason=busy or why)
+            return
+        written = T.layout(sound, how, self.chosen_layout(track))
+        for name, choice, reason in T.layouts(sound, how):
+            value = 'Its own' if name == own else 'Without the LFE' if T.left_out(own, name) else ''
+            menu.row(layout_name(name), value, checked=name == written, reason=busy or reason,
+                     callback=lambda _=False, choice=choice: (self.choose_layout(page, choice), menu.options(*back)))
+        menu.note(LAYOUT_NOTE, 'muted')
 
     def fill_drawn(self, menu):
         menu.note(DRAWN_NOTE)
@@ -498,15 +626,17 @@ class CopyFeature(Feature):
 
     def job(self, target):
         """The copy as the job names it: the video, the file, the picture's choices, and the tracks: each taken
-        by mpv's id with what it becomes (an external file's by its file and its id there too), the subtitle
-        track drawn and the player's subtitle delay."""
+        by mpv's id with what it becomes (an external file's by its file and its id there too; a sound track
+        written in a format with the viewer's choice of layout, which the copy resolves on the track as it reads it),
+        the subtitle track drawn and the player's subtitle delay."""
         w = self.window
 
         def taken(kind):
-            return [{'id': t.get('id'), 'how': self.how(t), 'codec': str(t.get('codec') or ''),
+            return [{'id': t.get('id'), 'how': how, 'codec': str(t.get('codec') or ''),
                      'file': str(t.get('external-filename') or '') if t.get('external') else '',
-                     'src': t.get('src-id')}
-                    for t in self.tracks(kind) if self.how(t) != T.OUT]
+                     'src': t.get('src-id'),
+                     **({'layout': self.chosen_layout(t)} if how in T.SOUND and self.chosen_layout(t) else {})}
+                    for t in self.tracks(kind) for how in (self.how(t),) if how != T.OUT]
         drawn = self.drawn_track()
         return {'source': w.local_path, 'target': target, 'kind': w.display.kind(), 'peak': self.peak,
                 'rate': self.rate, 'size': self.size, 'encoder': self.chosen_encoder(), 'sound': taken('audio'),
@@ -679,6 +809,7 @@ class CopyFeature(Feature):
         self._finished(cancelled=True)
 
     def close(self):
+        self.stop_hearing()
         self.cancel()
 
     def _changed(self):

@@ -12,8 +12,9 @@ from luxacris import file_tracks as T
 SOURCE = 'C:\\films\\a.mkv'
 LIBOPUS = 'opus'  # the Opus audio codec's key in SOUND (FFmpeg's libopus)
 TRUEHD = {'id': 1, 'type': 'audio', 'codec': 'truehd', 'codec-profile': 'TrueHD + Atmos', 'demux-channel-count': 8,
-          'src-id': 2, 'lang': 'eng', 'title': 'Atmos'}
-AC3 = {'id': 2, 'type': 'audio', 'codec': 'ac3', 'demux-channel-count': 2, 'src-id': 3, 'lang': 'ger'}
+          'demux-channels': '7.1', 'src-id': 2, 'lang': 'eng', 'title': 'Atmos'}
+AC3 = {'id': 2, 'type': 'audio', 'codec': 'ac3', 'demux-channel-count': 2, 'demux-channels': 'stereo', 'src-id': 3,
+       'lang': 'ger'}
 PCM_DVD = {'id': 3, 'type': 'audio', 'codec': 'pcm_dvd', 'demux-channel-count': 2, 'ff-index': 4}
 PGS = {'id': 1, 'type': 'sub', 'codec': 'hdmv_pgs_subtitle', 'src-id': 5, 'forced': True, 'lang': 'eng'}
 SRT = {'id': 2, 'type': 'sub', 'codec': 'subrip', 'src-id': 6}
@@ -66,6 +67,9 @@ def test_bit_rates_and_channels_are_the_formats_own():
         8, 8, 6, 6, 8, 8]
     assert T.layout_note(TRUEHD, 'ac3') == '5.1 from 7.1' and T.layout_note(TRUEHD, 'aac') == ''
     assert T.layout_note(AC3, 'ac3') == '' and T.layout_note({'type': 'audio'}, 'ac3') == ''
+    # the channels written, and so the bit rate, are those of the layout the viewer chose
+    assert [T.written_channels(TRUEHD, how, 'stereo') for how in ('keep', 'flac', 'ac3', 'opus')] == [8, 2, 2, 2]
+    assert [T.written_channels(AC3, how, 'mono') for how in ('keep', 'aac')] == [2, 1]
 
 
 def sound(layout, count):
@@ -97,11 +101,91 @@ def test_a_sound_track_is_written_in_its_own_layout_where_its_format_writes_it_e
     for own in ('6.0', 'hexagonal', '7.1(wide)'):
         assert T.layout_note(sound(own, 6 + own.startswith('7') * 2), 'ac3').startswith('5.1 from ')
     assert T.layout(sound('2.1', 3), 'ac3') == '2.1' and T.layout(sound('quad(side)', 4), 'eac3') == 'quad(side)'
-    # a layout mpv gives no speakers for: FFmpeg's for its channels; none said at all: the track's own
-    assert T.layout(sound('unknown6', 6), LIBOPUS) == '5.1' and T.layout(sound('', 3), 'flac') == '3.0'
-    assert T.layout({'type': 'audio'}, LIBOPUS) == 'auto'
+    # a track whose speakers mpv names none of (not decoded: unknown6; none said at all) is written as mpv decodes
+    # it, with its own channels, and no row says a layout of it
+    assert T.layout(sound('unknown6', 6), LIBOPUS) == 'auto' and T.layout(sound('', 3), 'flac') == 'auto'
+    assert T.layout({'type': 'audio'}, LIBOPUS) == 'auto' and T.written_channels(sound('unknown6', 6), 'ac3') == 6
+    assert T.layout_note(sound('unknown6', 6), 'ac3') == ''
     assert all(T.SOUND[how].most == most for how, most in (('flac', 8), ('ac3', 6), ('eac3', 6), ('aac', 8),
                                                            (LIBOPUS, 8)))
+
+
+def test_the_viewer_chooses_a_layout_the_player_plays_the_track_in_taken_where_the_format_writes_it():
+    """A track's own layout, each of 7.1, 5.1 and stereo the player plays it in at that Speaker layout (mpv's pick,
+    measured: played), and mono; a choice the format writes is taken, else the format's own pick, and the rows say
+    which."""
+    seven, side, twelve = sound('7.1', 8), sound('5.1(side)', 6), sound('fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr', 12)
+    assert T.offered(seven) == ('7.1', '5.1', 'stereo', 'mono') and T.offered(side) == ('5.1(side)', 'stereo', 'mono')
+    # a 6.1 track plays as 7.1 at 7.1 surround, a 5.0 or 2.1 one as 5.1 at 5.1 surround, a 7.1(wide) one as 5.1 at
+    # 7.1 surround; a stereo one as stereo at both, a mono one as stereo at Stereo
+    assert T.offered(sound('6.1', 7)) == ('6.1', '7.1', '5.1', 'stereo', 'mono')
+    assert T.offered(sound('5.0', 5))[:2] == ('5.0', '5.1') and T.offered(sound('2.1', 3))[:2] == ('2.1', '5.1')
+    assert T.offered(sound('7.1(wide)', 8)) == ('7.1(wide)', '5.1', 'stereo', 'mono')
+    assert T.offered(sound('stereo', 2)) == ('stereo', 'mono') and T.offered(sound('mono', 1)) == ('mono', 'stereo')
+    assert T.offered(sound('3.0(back)', 3)) == ('3.0(back)', 'stereo', 'mono')
+    assert T.offered(twelve)[1:] == T.USUAL and T.offered(sound('unknown6', 6)) == ()
+    # a layout of speakers a WAVE file cannot carry is not measured: stereo and mono alone; a layout is known by its
+    # speakers, whatever their order
+    assert T.offered(sound('7.1(rear)', 8)) == ('7.1(rear)', 'stereo', 'mono')
+    # top speakers a remux carries: with side surrounds 7.1 at 7.1 surround, 5.1.4 with back ones 5.1 alone
+    assert T.offered(sound('fl-fr-fc-lfe-sl-sr-tfl-tfr', 8))[1:] == T.USUAL
+    assert T.offered(sound('fl-fr-fc-lfe-bl-br-tfl-tfr-tbl-tbr', 10))[1:] == ('5.1', 'stereo', 'mono')
+    assert [T.played('5.1(alsa)', setup) for setup in T.USUAL] == ['5.1', '5.1', 'stereo', 'mono']
+    # taken in each format that writes it; 7.1 is not Dolby Digital's: its own pick, 5.1
+    assert [T.layout(seven, how, 'stereo') for how in T.SOUND] == ['stereo'] * 5
+    assert [T.layout(twelve, how, '7.1') for how in T.SOUND] == ['7.1', '5.1', '5.1', '7.1', '7.1']
+    assert T.layout(seven, 'flac', None) == '7.1' and T.layout(seven, 'flac', 'mono') == 'mono'
+    # no choice: its own as the copy reads it, where the format writes it, else the format's own pick
+    assert T.layout(side, 'aac') == '5.1(side)' and T.layout(seven, 'ac3') == '5.1'
+    # a layout that is not offered is not taken
+    assert T.layout(sound('stereo', 2), 'flac', '5.1') == 'stereo' and T.layout(seven, 'flac', '6.1') == '7.1'
+    # the rows: most speakers first, each with the choice it is and why its format does not write it
+    assert T.layouts(seven, 'flac') == [('7.1', None, None), ('5.1', '5.1', None), ('stereo', 'stereo', None),
+                                        ('mono', 'mono', None)]
+    rows = T.layouts(seven, 'ac3')
+    assert [(name, choice, why and why.short) for name, choice, why in rows] == [
+        ('7.1', None, 'Not in Dolby Digital'), ('5.1', '5.1', None), ('stereo', 'stereo', None), ('mono', 'mono', None)]
+    assert rows[0][2] == 'The Dolby Digital encoder here does not write 7.1.'
+    # the format's own pick where it is none of them: a choice of none
+    label = T.SOUND[LIBOPUS].label
+    assert [(name, choice, why and why.short) for name, choice, why in T.layouts(sound('4.0', 4), LIBOPUS)] == [
+        ('5.1', '5.1', None), ('4.0', None, f'Not in {label}'), ('3.0', None, None), ('stereo', 'stereo', None),
+        ('mono', 'mono', None)]
+    assert T.layouts(sound('unknown6', 6), 'flac') == [('auto', None, None)]
+    # the row says the layout written and what it is from
+    assert [T.layout_note(seven, 'aac', chosen) for chosen in (None, '5.1', 'stereo', 'mono')] == [
+        '', '5.1 from 7.1', 'Stereo from 7.1', 'Mono from 7.1']
+    assert T.layout_note(sound('stereo', 2), 'aac', 'mono') == 'Mono from stereo'
+    assert T.layout_note(seven, 'ac3') == '5.1 from 7.1'
+
+
+def test_a_track_whose_speakers_mpv_names_none_of_even_played_is_written_by_no_format_holding_fewer_channels():
+    """Read (heard: no name) and of more channels than a format holds: that format is greyed with why, the track
+    kept or left out; no mix is made of speakers not known. Not read yet (unknown12), nothing is refused for it."""
+    unnamed = {'id': 1, 'type': 'audio', 'codec': 'pcm_s24le', 'demux-channel-count': 12, 'demux-channels': ''}
+    reasons = [T.refusal(unnamed, how, False) for how in T.SOUND]
+    assert [why.short for why in reasons] == ['12 channels, not named'] * 5
+    assert reasons[1] == ('Dolby Digital holds 6 channels at most, and mpv does not name the speakers of these 12: a '
+                          'copy mixes none it does not know.')
+    assert [T.refusal(unnamed, how, False) for how in (T.KEEP, T.OUT)] == [None, None]
+    six = {**unnamed, 'demux-channel-count': 6}
+    assert [T.refusal(six, how, False) for how in T.SOUND] == [None] * 5         # as many as each holds
+    assert [T.refusal({**unnamed, 'demux-channels': 'unknown12'}, how, False) for how in T.SOUND] == [None] * 5
+    with pytest.raises(ValueError, match='^FLAC holds 8 channels at most'):
+        T.plan([unnamed], {('audio', 1): 'flac'}, SOURCE, False)
+
+
+def test_a_mix_leaves_out_the_lfe_alone_and_the_formats_own_pick_nothing():
+    """mpv's mixer leaves a track's LFE out of a layout without one and mixes every other speaker into those
+    near (measured: test_file_tracks_mpv); the layout a format writes where the viewer has not chosen keeps every
+    speaker of every track mpv names."""
+    assert T.left_out('7.1', 'stereo') == ('lfe',) and T.left_out('2.1', 'mono') == ('lfe',)
+    assert T.left_out('7.1', '5.1') == () and T.left_out('5.0', 'stereo') == () and T.left_out('stereo', 'mono') == ()
+    # a second LFE alike: left out of stereo, mixed into the LFE of 5.1 (measured)
+    assert T.left_out('fl-fr-lfe2', 'stereo') == ('lfe2',) and T.left_out('fl-fr-lfe2', '5.1') == ()
+    for own in T.SPEAKERS:
+        for how in T.SOUND:
+            assert T.left_out(own, T.layout(sound(own, len(T.speakers(own))), how)) == (), (own, how)
 
 
 def test_the_files_tracks_are_planned_in_the_videos_order_with_the_playing_one_the_default():
@@ -127,6 +211,19 @@ def test_the_files_tracks_are_planned_in_the_videos_order_with_the_playing_one_t
                                                      (False, True)]
     assert [t.default for t in T.plan(tracks, chosen, SOURCE, False, 2, drawn=9)[2:]] == [False] * 3
     assert T.plan([TRUEHD], {('audio', 1): 'opus'}, SOURCE, False)[0].layout == '7.1'
+    # the viewer's choice of layout, resolved on the track as the copy reads it, with its channels
+    chosen = T.plan([TRUEHD], {('audio', 1): 'aac'}, SOURCE, False, layouts={1: 'stereo'})[0]
+    assert (chosen.layout, chosen.channels) == ('stereo', 2)
+    assert T.plan([TRUEHD], {('audio', 1): 'ac3'}, SOURCE, False, layouts={1: '5.1'})[0].layout == '5.1'
+    assert T.plan([TRUEHD], {('audio', 1): 'keep'}, SOURCE, False, layouts={1: 'stereo'})[0].layout == 'auto'
+    # a choice the format does not write: the format's own pick, as the menu's rows say
+    twelve = {**TRUEHD, 'demux-channels': 'fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr', 'demux-channel-count': 12}
+    assert [T.plan([track], {('audio', 1): 'ac3'}, SOURCE, False, layouts={1: choice})[0].layout
+            for track, choice in ((twelve, '7.1'), (TRUEHD, None))] == ['5.1'] * 2
+    # a layout the player does not play the track in (the menu offers none such) is no copy
+    with pytest.raises(ValueError, match='^sound track 2 is not one the player plays in 5.1, the layout chosen for '
+                                         'it$'):
+        T.plan([AC3], {('audio', 2): 'flac'}, SOURCE, False, layouts={2: '5.1'})
     assert T.plan(tracks, {}, SOURCE, False) == []                   # nothing chosen: only the picture
     with pytest.raises(ValueError, match='joined together'):        # a choice that cannot be taken is no copy
         T.plan(tracks, {('audio', 1): 'keep'}, SOURCE, joined=True)
@@ -136,11 +233,14 @@ def test_the_files_tracks_are_planned_in_the_videos_order_with_the_playing_one_t
 
 def test_a_sound_track_is_written_alone_on_the_players_timeline_in_its_format():
     flac = T.Track('audio', 1, 'flac', SOURCE, 'i:2', codec='flac', channels=8, offset=0.25)
-    # from the sound that plays with the picture's first one: the picture's first time less the track's offset
+    # from the sound that plays with the picture's first one: the picture's first time less the track's offset;
+    # its rate converted as the player converts it, by the player's own options
+    from luxacris.backend import RESAMPLER
     assert T.sound_command('mpv.exe', SOURCE, 'C:\\out\\s.mka', flac, 10.0) == [
         'mpv.exe', SOURCE, '--no-config', '--load-scripts=no', '--input-terminal=no', '--terminal=yes', '--vid=no',
-        '--sid=no', '--aid=1', '--start=9.750000', '--audio-channels=auto', '--orawts',
+        '--sid=no', '--aid=1', '--start=9.750000', '--audio-channels=auto', *RESAMPLER, '--orawts',
         '--o=C:\\out\\s.mka', '--of=matroska', '--oac=flac']
+    assert RESAMPLER[0].startswith('--audio-swresample-o=')
     # never before the source's start, where the player's timeline starts (mpv reads a negative start from the end)
     assert '--start=0.000000' in T.sound_command('mpv.exe', SOURCE, 's.mka', flac, 0.1)
     assert '--start=0.300000' in T.sound_command('mpv.exe', SOURCE, 's.mka', flac._replace(offset=-0.2), 0.1)
@@ -255,7 +355,7 @@ READ = ('COPYTRACKS [{"id":1,"type":"video","src-id":1,"image":false,"albumart":
 
 def test_the_file_read_back_is_compared_with_the_plan():
     found, length = T.read_back(READ)
-    assert found == [('video', 'hevc', '', 0), ('audio', 'ac3', 'ger', 6), ('sub', 'subrip', '', 0)]
+    assert found == [('video', 'hevc', '', 0, ''), ('audio', 'ac3', 'ger', 6, '5.1'), ('sub', 'subrip', '', 0, '')]
     assert length == 2.0
     assert T.read_back('nothing') is None and T.read_back('COPYTRACKS {not json') is None
     tracks = [T.Track('audio', 2, 'ac3', SOURCE, 'i:3', lang='de', codec='ac3', channels=6),
@@ -270,3 +370,30 @@ def test_the_file_read_back_is_compared_with_the_plan():
     assert T.check(T.planned([tracks[0]._replace(lang='jpn'), tracks[1]]), found, 2.0, length) == \
         'its track 2 is in ger, not jpn'
     assert T.check(want, found, 2.5, length) == "it is 2.000 s long, shorter than its picture's 2.500 s"
+
+
+def test_a_sound_track_written_by_mpv_is_read_back_in_the_layout_planned():
+    """Its piece read back alone, where mpv names the speakers of its one track: the same speakers, one pair of
+    surrounds side or back; a track of the copy's own layout ('auto') is not compared."""
+    piece = [('audio', 'ac3', '', 6, '5.1')]
+    track = T.Track('audio', 2, 'ac3', SOURCE, 'i:3', codec='ac3', channels=6, layout='5.1(side)')
+    assert T.layout_read(track, piece) == '' and T.layout_read(track._replace(layout='auto'), []) == ''
+    assert T.layout_read(track._replace(layout='hexagonal'), piece) == 'it is 5.1, not hexagonal'
+    assert T.layout_read(track._replace(layout='stereo', channels=2), [('audio', 'ac3', '', 2, 'unknown2')]) == \
+        'it is of speakers not named, not Stereo'
+    assert T.layout_read(track, []) == 'it is of speakers not named, not 5.1(side)'
+    # mpv names a track it has not decoded by its channels alone: no speakers of it are known
+    assert not T.named('unknown8') and not T.named('') and T.named('fl-fr-lfe') and T.named('5.1(side)')
+    assert T.own_layout({'demux-channels': 'unknown8', 'demux-channel-count': 8}) == ''
+
+
+def test_a_sound_tracks_speakers_are_read_by_a_helper_mpv_that_plays_it():
+    """The read-back's helper mpv without the picture, the track played (in the edition played): mpv names its
+    speakers there; the others' it names by their channels alone."""
+    assert T.hear_command('mpv.exe', SOURCE, 2, 1) == [*T.read_back_command('mpv.exe', SOURCE)[:-1], '--vid=no',
+                                                        '--aid=2', '--edition=1', SOURCE]
+    assert '--edition=0' not in T.hear_command('mpv.exe', SOURCE, 2) and '--aid=3' in T.hear_command('m', SOURCE, 3)
+    printed = ('COPYTRACKS [{"id":1,"type":"video"},{"id":1,"type":"audio","demux-channels":"unknown2"},'
+               '{"id":2,"type":"audio","demux-channels":"5.1(side)"},{"id":2,"type":"sub"}]\nCOPYLENGTH 2.0\n')
+    assert [T.heard(printed, number) for number in (2, 1, 3)] == ['5.1(side)', '', '']
+    assert T.heard('nothing', 2) == '' and T.heard('COPYTRACKS {not json', 2) == ''

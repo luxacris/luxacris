@@ -1386,7 +1386,17 @@ chosen as the mastering peak and as MaxCLL, MaxFALL 0.
 - **Tracks** (`luxacris/file_tracks.py`, the page `local_copy.CopyFeature`). Every sound and subtitle track of the
   video has a row, named as Audio ▸ Track names it. A sound track is kept as it is (its own packets), written as
   FLAC (without loss, up to 8 channels), Dolby Digital or Dolby Digital Plus (5.1 at most), AAC or Opus, or left
-  out. Each format writes the layouts listed for it (`file_tracks.SOUND`'s `layouts`: each measured on the build,
+  out. A sound track's speakers are mpv's name of them once it decodes the track: mpv's track list names a track it
+  has not played by its channels alone (`unknown6`), so a helper mpv plays such a track to read them, the read-back's
+  without the picture (`file_tracks.hear_command`, `heard`; about 0.4 s a track): in the background, one track at
+  a time, when Processed copy's Sound page or a sound track's page is shown and a copy can be made of the open
+  video (`CopyFeature.hear`, `uncopyable`: the rule Save a copy… follows but the encoder's; a disc or a web video
+  is read by no helper), and in the copy's process for each track it writes in a format (`file_copy_job.hear`).
+  Until they are read the track's rows say none (its formats `…`, its Speaker layout `Its own` greyed `Reading…`;
+  where no copy can be made, no `…` and the copy's reason, `Not for a disc`); where mpv names none even then, the
+  track is written as mpv plays it (`Not known`), by no format that holds fewer channels (greyed `12 channels, not
+  named`, `file_tracks.refusal`: no mix is made of speakers not known). Each format writes the layouts listed for it (`file_tracks.SOUND`'s
+  `layouts`: each measured on the build,
   written by mpv and read back by FFmpeg's decoder speaker for speaker; the Opus audio codec's encoder writes
   5.0 and 6.1 with their speakers moved and refuses most others, the Dolby formats' refuse 6.0 and hexagonal); a
   track is written in its own layout where its format writes it, else in the format's layout that keeps most of
@@ -1394,14 +1404,41 @@ chosen as the mastering peak and as MaxCLL, MaxFALL 0.
   of them (2.1 as 5.1 in Opus audio), the others mixed in by mpv where not (6.1 as 5.1), and the row says the layout
   before the copy starts (`5.1 from 2.1`, `file_tracks.layout`, `layout_note`). A layout's one pair of surround
   speakers is the same pair named side or back (a Dolby Digital, DTS or TrueHD decoder's 5.1(side) is Opus'
-  5.1: mpv's mixer moves one pair to the other where a layout has only the other). A subtitle track is
+  5.1: mpv's mixer moves one pair to the other where a layout has only the other). The viewer may choose the
+  layout under the track's formats (Speaker layout): its own; each of 7.1, 5.1 and stereo where the player, at that
+  Speaker layout (`local_audio.CHANNEL_VALUES`, mpv's pick from it), plays the track in that layout and it is not
+  the track's own (`file_tracks.offered`, `played`: mpv's pick measured on the build for each layout a WAVE file
+  can carry and those with top speakers a remux carries (5.1.2 and 5.1.4 with side or back surrounds, 7.1.2,
+  7.1.4), `PLAYS_STEREO`, `PLAYS_71`, `PLAYS_51`; a 6.1 track as 7.1, a 2.1 or 5.0 one as 5.1, a 7.1(wide) or
+  5.1.4-with-back-surrounds one not as 7.1; a layout not measured gets stereo and mono alone); and mono, which the player offers none of (mpv's
+  `--audio-channels=mono`). They are named as Audio ▸ Speaker layout names them (`5.1 surround`, `Stereo`; `Mono`),
+  with the format's own pick among them where it is none (4.0 as 3.0 in the Opus audio codec). The job carries the
+  viewer's choice (none, which is its own, or a layout), which the copy resolves on the track as it reads it
+  (`file_tracks.layout`): every format that writes it takes it, another writes its own pick, said on its rows
+  (`Dolby Digital · 5.1 from 7.1`; a layout the format does not write greyed `Not in Dolby Digital`:
+  `file_tracks.layouts`); a layout the player does not play the track in, as the copy reads it, ends the copy
+  (`sound track 2 is not one the player plays in 7.1, the layout chosen for it`). A track kept as it is keeps its
+  own speakers (greyed `Kept as it is`). The sound-only run mixes the track as the player plays it on speakers of
+  that layout: the same mixer (mpv's, FFmpeg's swresample) with the player's options (its resampler,
+  `backend.RESAMPLER`), Night mode off (the room's, as Room is the display's). Measured against the player's own
+  mpv and arguments (`test_file_tracks_mpv`, on build 20261215):
+  each speaker the layout has keeps its sound at its level; one it lacks goes into those near: the centre into the
+  fronts at −3 dB; a pair of surrounds into the fronts at −3 dB, or into the other pair (at −3 dB where the track
+  has both pairs, whole where it has one); a back centre into the back pair at −3 dB, into the fronts at −6 dB; a
+  front wide or a top speaker into the one below it at full level; in mono the fronts at −3 dB, the centre whole,
+  the surrounds at −6 dB; to more speakers each speaker in its own and the others silent (6.1 to 7.1: its back
+  centre in both backs at −3 dB; mono to stereo: in both fronts at −3 dB). The LFE is left out of a
+  layout without one, a second LFE too (into the LFE of one that has it), and the row says so (`Without the LFE`,
+  `file_tracks.left_out`). Nothing is normalised (mpv's default, the player's with Night mode off). The format's
+  own pick never leaves a speaker out of a track whose speakers mpv names. A subtitle track is
   kept as it is, made SRT (text tracks; FFmpeg's conversion) or left out; one subtitle track may be drawn into
   the picture as well (In the picture), with the viewer's Size and position, Text style and subtitle delay, the
   planning player showing it as the player shows subtitles (its mpv's subtitle options and the track's id are the
   file's: `file_copy.file_options`' `drawn`; Brightness in HDR is the file's own, 203 nits, as the peak is). The
   bit rates are ours, fixed per format and channels (kbit/s; up to two channels, up to 5.1, more): Dolby Digital
   256, 640, 640; Dolby Digital Plus 256, 768, 768; AAC 256, 512, 640; Opus 192, 384, 512 (`file_tracks.SOUND`).
-  The choices are the video's, never remembered for the next: every track is kept as it is, and where it cannot
+  The choices are the video's, forgotten as another video loads (`CopyFeature.file_loaded`; a track's page of the
+  video before is drawn again, its rows gone): every track is kept as it is, and where it cannot
   be, a sound track is FLAC, a subtitle track SRT, else left out. A track is not kept as it is (its row greyed
   with why) where the program that copies it would not read it as the player plays it: a video mpv plays as parts
   joined together (an edition of parts, a list of files: mpv's `current-demuxer` is `timeline`; its subtitle
@@ -1453,7 +1490,10 @@ chosen as the mastering peak and as MaxCLL, MaxFALL 0.
   `The picture at … s could not be drawn`, said as `the video renderer ended with 2: <its words>`. A sound run
   whose encoder does not open ends at once with its error (a file asked with sound is not written without it),
   said in the viewer's words: which format, for which track and layout, and to choose another
-  (`file_copy_job.sound_failed`). An encoder that does not start is said in the
+  (`file_copy_job.sound_failed`). Each sound piece is read back as it is written, in the layout planned (one pair
+  of surrounds named side or back; mpv names the speakers of a track it decodes, a piece's one, and of a file's
+  other sound tracks says the channels alone), else the copy ends: `sound track 2 of 3 was not written as planned:
+  it is 5.1, not Stereo` (`file_tracks.layout_read`). An encoder that does not start is said in the
   viewer's words (`file_copy_job.picture_failed`): which encoder, for which picture (its size and rate), and what
   can be tried (another size, x265), its own words in the log; where its words give the sizes it takes on this
   GPU (AMD's, the build's `ffmpeg-0004-*`), the copy says them with the picture's size (no size of a GPU is in

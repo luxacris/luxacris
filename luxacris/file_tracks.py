@@ -28,14 +28,19 @@ player would show it over the drawn one). Every time a command takes is written 
 recording's run to tens of thousands of seconds. After the join mpv reads the file back and its tracks are
 compared with the plan (check).
 
-A sound track is written in a layout its format writes and FFmpeg's decoders read back speaker for speaker on the
-build (Format.layouts, each measured: FFmpeg's encoder for the Opus audio codec, libopus, writes 5.0 and 6.1 with
-their speakers moved, and refuses most others; the Dolby formats hold 5.1 at most): the track's own where it is
-one of them, else the smallest that holds each of its speakers (silent channels added: 2.1 as 5.1), else the one
-that keeps most of them, which mpv mixes the others into (6.1 as 5.1); a track written in another layout than its
-own says so on its row (layout_note). A layout's one pair of surround speakers is the same pair, named side or
-back (the decoders of Dolby Digital, DTS and TrueHD say side, others back; mpv's mixer moves one to the other where
-a layout has only the other: landed).
+A sound track's speakers are mpv's name of them once it decodes the track: its track list names the others by
+their channels alone, so a helper mpv plays such a track to read them (hear_command, heard), for the menu and for
+the copy alike. A sound track is written in a layout its format writes and FFmpeg's decoders read back speaker for
+speaker on the build (Format.layouts, each measured: FFmpeg's encoder for the Opus audio codec, libopus, writes 5.0
+and 6.1 with their speakers moved, and refuses most others; the Dolby formats hold 5.1 at most): the track's own
+where it is one of them, else the smallest that holds each of its speakers (silent channels added: 2.1 as 5.1),
+else the one that keeps most of them, which mpv mixes the others into (6.1 as 5.1); a track written in another
+layout than its own says so on its row (layout_note). A layout's one pair of surround speakers is the same pair,
+named side or back (the decoders of Dolby Digital, DTS and TrueHD say side, others back; mpv's mixer moves one to
+the other where a layout has only the other: landed). The viewer may choose another layout (offered): 7.1, 5.1 or
+stereo where the player plays the track so at that Speaker layout (played: mpv's pick, measured), or mono; mpv mixes
+the track as the player plays it on such speakers, its LFE left out of a layout without one (left_out). Each sound
+track mpv writes is read back in the layout planned (layout_read).
 
 A track whose packets ffmpeg would not read as the player plays them is never kept as it is: one of a video
 played as parts joined together (an edition of parts, an EDL: mpv's timeline), a subtitle file timed by frames;
@@ -69,8 +74,6 @@ SPEAKERS = {
     '7.1(rear)': 'fl-fr-fc-lfe-bl-br-sdl-sdr', 'octagonal': 'fl-fr-fc-bl-br-bc-sl-sr',
     'cube': 'fl-fr-bl-br-tfl-tfr-tbl-tbr',
 }
-# The layout of a track mpv gives no speakers for, by its channels (FFmpeg's av_channel_layout_default)
-DEFAULTS = {1: 'mono', 2: 'stereo', 3: '3.0', 4: '4.0', 5: '5.0', 6: '5.1', 7: '6.1', 8: '7.1'}
 TOPS = ('tc', 'tfl', 'tfc', 'tfr', 'tbl', 'tbc', 'tbr', 'tsl', 'tsr')     # speakers above
 SPEAKER_IDS = frozenset({'fl', 'fr', 'fc', 'lfe', 'bl', 'br', 'flc', 'frc', 'bc', 'sl', 'sr', 'dl', 'dr', 'wl', 'wr',
                          'sdl', 'sdr', 'lfe2', 'bfc', 'bfl', 'bfr', *TOPS})
@@ -153,13 +156,18 @@ def speakers(layout):
     return tuple(SPEAKERS.get(layout, layout).split('-')) if layout else ()
 
 
+def named(layout):
+    """Whether mpv's name of a layout (demux-channels) says its speakers: one of SPEAKERS, or speakers joined by '-'.
+    mpv names a sound track it has not decoded by its channels alone ('unknown8': a file's but its first, unless
+    it plays one)."""
+    return layout in SPEAKERS or bool(layout) and set(layout.split('-')) <= SPEAKER_IDS
+
+
 def own_layout(track):
-    """A sound track's layout as mpv names it (demux-channels); where mpv names none whose speakers it knows (a
-    layout of unknown speakers), the one FFmpeg takes for its channels (DEFAULTS), '' for more."""
-    named = str(track.get('demux-channels') or '')
-    if named in SPEAKERS or (named and set(named.split('-')) <= SPEAKER_IDS):
-        return named
-    return DEFAULTS.get(channels(track), '')
+    """A sound track's layout as mpv names it (demux-channels), '' where it names no speakers (hear_command reads
+    those of a track it has not decoded)."""
+    layout = str(track.get('demux-channels') or '')
+    return layout if named(layout) else ''
 
 
 TWINS = {'sl': 'bl', 'sr': 'br', 'bl': 'sl', 'br': 'sr'}     # a pair of surround speakers, named side or back
@@ -173,30 +181,100 @@ def landed(own, written):
     return [name for name in have if name in there or (TWINS.get(name) in there and TWINS.get(name) not in have)]
 
 
-def layout(track, how):
+def same_layout(one, other):
+    """Whether layouts `one` and `other` are the same speakers (one pair of surrounds named side or back)."""
+    return len(landed(one, other)) == len(speakers(one)) == len(speakers(other))
+
+
+LFES = frozenset({'lfe', 'lfe2'})
+
+
+def left_out(own, written):
+    """The speakers of layout `own` that mpv's mixer (FFmpeg's swresample, as the player plays a track) leaves out
+    of layout `written` altogether: an LFE where `written` has none (a second LFE goes into the LFE of one that has
+    it). It mixes every other speaker into those near (measured on the build: test_file_tracks_mpv)."""
+    return tuple(name for name in speakers(own) if name in LFES and not LFES & set(speakers(written)))
+
+
+USUAL = ('7.1', '5.1', 'stereo', 'mono')        # the layouts a track can be written in besides its own (offered)
+# The layout the player plays a track in at its Speaker layouts 7.1 surround and 5.1 surround (mpv's pick from
+# local_audio.CHANNEL_VALUES), by the track's layout, measured on the build (test_file_tracks_mpv): PLAYS_STEREO as
+# stereo at both, PLAYS_71 as 7.1 at 7.1 surround and as 5.1 at 5.1 surround, PLAYS_51 as 5.1 at both. At Stereo it
+# plays every track as stereo. A layout of none of them (one with speakers a WAVE file cannot carry) is not measured.
+PLAYS_STEREO = ('mono', 'stereo', '3.0(back)')
+PLAYS_71 = ('6.0', '6.0(front)', '6.1', '6.1(front)', '7.0', '7.0(front)', '7.1', '7.1(wide-side)', 'octagonal',
+            'fl-fr-fc-lfe-sl-sr-tfl-tfr', 'fl-fr-fc-lfe-sl-sr-tfl-tfr-tbl-tbr', 'fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr',
+            'fl-fr-fc-lfe-bl-br-sl-sr-tfl-tfr-tbl-tbr')       # 5.1.2 and 5.1.4 with side surrounds, 7.1.2, 7.1.4
+PLAYS_51 = ('2.1', '3.0', '3.1', '3.1(back)', '4.0', 'quad', 'quad(side)', '4.1', '4.1(alsa)', '5.0', '5.0(side)',
+            'fl-fr-lfe-sl-sr', '5.1', '5.1(side)', 'hexagonal', '6.1(back)', '6.1(top)', '7.1(top)', '7.1(wide)', 'cube',
+            'fl-fr-fc-lfe-bl-br-tfl-tfr-tbl-tbr')             # 7.1(top) is 5.1.2 with back surrounds; 5.1.4 so
+
+
+def played(own, setup):
+    """The layout the player plays a track of layout `own` in at its Speaker layout `setup` (one of USUAL; mono,
+    which it offers none of, as mpv's --audio-channels=mono), None where it is not measured."""
+    if setup in ('stereo', 'mono'):
+        return setup
+    have = frozenset(speakers(own))
+    group = next((group for group in (PLAYS_STEREO, PLAYS_71, PLAYS_51)
+                  if any(have == frozenset(speakers(name)) for name in group)), None)
+    if group is None:
+        return None
+    return 'stereo' if group is PLAYS_STEREO else '7.1' if group is PLAYS_71 and setup == '7.1' else '5.1'
+
+
+def offered(track):
+    """The layouts the viewer can choose for sound track `track`: its own, and each of USUAL that is not its own
+    and that the player plays it in at that Speaker layout (played); none where mpv names no speakers of it."""
+    own = own_layout(track)
+    return (own, *(usual for usual in USUAL if played(own, usual) == usual and not same_layout(own, usual))) \
+        if own else ()
+
+
+def layout(track, how, chosen=None):
     """mpv's layout of the track `track` written in format `how` (its sound-only run asks for it: --audio-channels):
-    the track's own where the format writes it (Format.layouts); else the format's that keeps most of its speakers
-    in their places (landed), the closest to its channels first, then the format's order: one that holds each of
-    them has silent channels added (the smallest such), any other has the rest mixed in by mpv; 'auto' (the
-    track's own) where mpv says neither its layout nor its channels."""
+    the viewer's `chosen` (a layout of USUAL; None: none), where it is offered and the format writes it
+    (Format.layouts); else the track's own where the format writes it; else the format's that keeps most of its
+    speakers in their places (landed), the closest to its channels first, then the format's order: one that holds
+    each of them has silent channels added (the smallest such), any other has the rest mixed in by mpv; 'auto' (as
+    mpv decodes it) where mpv names no speakers of it."""
     own, written = own_layout(track), SOUND[how].layouts
-    if own in written or not (own or channels(track)):
+    if chosen in written and chosen in offered(track):
+        return chosen
+    if own in written or not own:
         return own or 'auto'
-    count = channels(track)
+    count = len(speakers(own))
     return min(written, key=lambda layout: (-len(landed(own, layout)), abs(len(speakers(layout)) - count),
                                             written.index(layout)))
 
 
-def written_channels(track, how):
-    """The channels the copy's track has: the track's own, or its layout's in format `how` (layout)."""
-    return len(speakers(layout(track, how))) if how in SOUND and channels(track) else channels(track)
+def layouts(track, how):
+    """The layouts the viewer chooses between for `track` written in format `how`, most speakers first: those
+    offered and the format's own pick (layout) where it is none of them (4.0 as 3.0); each with the choice it is
+    (its name; None for the track's own and the format's own pick, which is the track's own where it writes it) and
+    why the format does not write it (a Reason; None where it does). [(layout, choice, reason)]"""
+    own, offers, pick, label = own_layout(track), offered(track), layout(track, how), SOUND[how].label
+    names = sorted(dict.fromkeys((*offers, pick)), key=lambda name: -len(speakers(name)))
+    return [(name, name if name in offers[1:] else None,
+             None if name == pick or name in SOUND[how].layouts else
+             Reason(f'The {label} encoder here does not write {layout_label(name)}.', f'Not in {label}'))
+            for name in names]
+
+
+def written_channels(track, how, chosen=None):
+    """The channels the copy's track has: its layout's in format `how` (layout, with the viewer's `chosen`), else the
+    track's own (kept as it is, or written as mpv decodes it)."""
+    written = layout(track, how, chosen) if how in SOUND else 'auto'
+    return channels(track) if written == 'auto' else len(speakers(written))
 
 
 def layout_label(layout):
-    """A layout in the viewer's words: mpv's name of it ('5.1', '7.1(wide)', 'hexagonal'; mono and stereo as 1.0
-    and 2.0), else its speakers around, those for low frequencies and those above ('7.1.4')."""
+    """A layout in the viewer's words: mpv's name of it ('5.1', '7.1(wide)', 'hexagonal'; stereo and mono as the
+    player's speaker layouts name them), else its speakers around, those for low frequencies and those above
+    ('7.1.4')."""
     if layout in SPEAKERS:
-        return {'mono': '1.0', 'stereo': '2.0', 'downmix': '2.0'}.get(layout, layout)
+        return {'mono': 'Mono', '1.0': 'Mono', 'stereo': 'Stereo', '2.0': 'Stereo', 'downmix': 'Stereo'}.get(
+            layout, layout)
     names = speakers(layout)
     low = sum(name.startswith('lfe') for name in names)
     top = sum(name in TOPS for name in names)
@@ -254,7 +332,9 @@ def default_how(track, joined):
 
 
 def refusal(track, how, joined):
-    """Why `how` cannot be taken for `track` (a Reason), None where it can."""
+    """Why `how` cannot be taken for `track` (a Reason), None where it can. A sound track whose speakers mpv names
+    none of even as it plays it (heard: its demux-channels '') is written as mpv plays it, by no format that holds
+    fewer channels: no mix is made of speakers not known."""
     if how == OUT:
         return None
     if how == KEEP:
@@ -262,17 +342,23 @@ def refusal(track, how, joined):
     if track.get('type') == 'audio':
         if track.get('external'):
             return SOUND_FILE
-        return None if how in SOUND else Reason(f'{how} is not a sound format of a copy.')
+        if how not in SOUND:
+            return Reason(f'{how} is not a sound format of a copy.')
+        label, most, count = SOUND[how].label, SOUND[how].most, channels(track)
+        if track.get('demux-channels') == '' and count > most:
+            return Reason(f'{label} holds {most} channels at most, and mpv does not name the speakers of these '
+                          f'{count}: a copy mixes none it does not know.', f'{count} channels, not named')
+        return None
     return srt_reason(track, joined) if how == SRT else Reason(f'{how} is not a subtitle format of a copy.')
 
 
-def layout_note(track, how):
-    """'5.1 from 2.1' where format `how` writes `track` in another layout than its own (layout), '' where it is the
-    track's own."""
-    own, written = own_layout(track), layout(track, how)
-    if written == 'auto' or len(landed(own, written)) == len(speakers(own)) == len(speakers(written)):
+def layout_note(track, how, chosen=None):
+    """'5.1 from 2.1', 'Stereo from 5.1', 'Mono from stereo' where format `how` writes `track` in another layout than
+    its own (layout, with the viewer's `chosen`), '' where it is the track's own."""
+    own, written = own_layout(track), layout(track, how, chosen)
+    if written == 'auto' or same_layout(own, written):
         return ''
-    return f"{layout_label(written)} from {layout_label(own) if own else f'{channels(track)} channels'}"
+    return f"{layout_label(written)} from {layout_label(own).lower() if own else f'{channels(track)} channels'}"
 
 
 # ------------------------------------------------------------------ the plan of the file's tracks
@@ -314,10 +400,12 @@ def stream(track):
 FLAGS = (('forced', 'forced'), ('hearing-impaired', 'hearing_impaired'), ('visual-impaired', 'visual_impaired'))
 
 
-def plan(tracks, chosen, source, joined, playing=None, delays=None, start=0.0, drawn=None):
+def plan(tracks, chosen, source, joined, playing=None, delays=None, start=0.0, drawn=None, layouts=None):
     """The file's tracks after its picture, in order (sound, then subtitles, each in the video's order): `tracks`,
-    mpv's track-list of the source as the planning player plays it; `chosen`, {(kind, id): how} of the tracks the
-    copy takes (a track not in it is left out); `source`, the video's path; `joined` as in keep_reason;
+    mpv's track-list of the source as the planning player plays it, each sound track mpv writes with its speakers
+    read (hear_command); `chosen`, {(kind, id): how} of the tracks the copy takes (a track not in it is left out);
+    `layouts`, {id: the viewer's choice of layout} (layout: one of USUAL; none, the format's own pick);
+    `source`, the video's path; `joined` as in keep_reason;
     `playing`, the sound track playing (the file's default sound track); `delays`, {kind: s} each kind's offset
     as the player plays it; `start`, the source's own start (mpv's demuxer-start-time), where the player's
     timeline starts: a track taken from the video's own file is moved back by it; `drawn`, the subtitle track
@@ -330,22 +418,26 @@ def plan(tracks, chosen, source, joined, playing=None, delays=None, start=0.0, d
             how = chosen.get((kind, track.get('id')), OUT)
             if how == OUT:
                 continue
+            external, piece = bool(track.get('external')), how in SOUND
+            asked = (layouts or {}).get(track.get('id')) if piece else None
             why = refusal(track, how, joined)
             if why is not None:
                 raise ValueError(why)
+            if asked is not None and asked not in offered(track):      # the menu could not offer it
+                raise ValueError(f"sound track {track['id']} is not one the player plays in "
+                                 f'{layout_label(asked)}, the layout chosen for it')
             if how == KEEP:
                 codec = _codec(track)
             else:
                 codec = SOUND[how].codec if kind == 'audio' else 'subrip'
-            external, piece = bool(track.get('external')), how in SOUND
             out.append(Track(
                 kind, track['id'], how, str(track.get('external-filename') if external else source), stream(track),
                 external, str(track.get('lang') or ''), str(track.get('title') or '') if piece else '',
                 track.get('id') == playing if kind == 'audio' else (None if drawn is None else False),
                 tuple(name for flag, name in FLAGS if track.get(flag)) if piece else (), codec,
-                written_channels(track, how) if kind == 'audio' else 0,
+                written_channels(track, how, asked) if kind == 'audio' else 0,
                 round((delays.get(kind) or 0.0) - (0.0 if piece or external else start), 6),
-                layout(track, how) if piece else 'auto', kind == 'sub' and track.get('id') == drawn))
+                layout(track, how, asked) if piece else 'auto', kind == 'sub' and track.get('id') == drawn))
     return out
 
 
@@ -366,14 +458,31 @@ def sound_command(mpv, source, target, track, start, edition=None):
     `target` on the player's timeline, from the sound that plays with the picture's first one (`start`, the
     picture's first time there, less the track's offset, never before the source's start: playback with the
     picture plays none before it), in its layout (Track.layout), in edition `edition` (mpv's number, None: the
-    video's own first); its delay is the join's."""
+    video's own first), its rate converted as the player converts it (backend.RESAMPLER); its delay is the join's."""
+    from .backend import RESAMPLER
     chosen = SOUND[track.how]
     rate = bitrate(track.how, track.channels)
     return [str(mpv), str(source), '--no-config', '--load-scripts=no', '--input-terminal=no', '--terminal=yes',
             *([] if edition is None else [f'--edition={edition}']), '--vid=no', '--sid=no', f'--aid={track.id}',
-            f'--start={seconds(max(0.0, start - track.offset))}', f'--audio-channels={track.layout}', *PIECE,
-            f'--o={target}', f'--of={CONTAINER}', f'--oac={chosen.encoder}',
+            f'--start={seconds(max(0.0, start - track.offset))}', f'--audio-channels={track.layout}', *RESAMPLER,
+            *PIECE, f'--o={target}', f'--of={CONTAINER}', f'--oac={chosen.encoder}',
             *([f'--oacopts=b={rate}k'] if rate else [])]
+
+
+def hear_command(mpv, source, track, edition=None):
+    """A helper mpv that plays sound track `track` (mpv's id) of `source`, in edition `edition` (mpv's number, None:
+    the video's own first), and prints the track list (read_back_command's, without the picture): mpv names a
+    track's speakers once it decodes it, the others' by their channels alone."""
+    return [*read_back_command(mpv, source)[:-1], '--vid=no', f'--aid={track}',
+            *([] if edition is None else [f'--edition={edition}']), str(source)]
+
+
+def heard(output, track):
+    """The layout of sound track `track` (mpv's id) as hear_command's mpv names it, '' where it names no speakers."""
+    found = _listed(output)
+    name = next((str(t.get('demux-channels') or '') for t in found or () if isinstance(t, dict)
+                 and t.get('type') == 'audio' and t.get('id') == track), '')
+    return name if named(name) else ''
 
 
 def join_command(ffmpeg, picture, pieces, tracks, start, target):
@@ -445,26 +554,31 @@ def read_back_command(mpv, path):
             '--msg-level=all=no,term-msg=info', f'--term-playing-msg={READ_BACK}', str(path)]
 
 
-def read_back(output):
-    """([(kind, codec, language, channels)] of the file's tracks in order, its length or None) from what
-    read_back_command printed; None where it printed no track list."""
+def _listed(output):
+    """The track list read_back_command's mpv printed (mpv's track-list), None where it printed none."""
     import json
-    found, length = None, None
+    line = next((line for line in output.splitlines() if line.startswith('COPYTRACKS ')), None)
+    try:
+        found = json.loads(line[len('COPYTRACKS '):]) if line else None
+    except ValueError:
+        return None
+    return found if isinstance(found, list) else None
+
+
+def read_back(output):
+    """([(kind, codec, language, channels, layout)] of the file's tracks in order, its length or None) from what
+    read_back_command printed; None where it printed no track list."""
+    found, length = _listed(output), None
     for line in output.splitlines():
-        if line.startswith('COPYTRACKS '):
-            try:
-                found = json.loads(line[len('COPYTRACKS '):])
-            except ValueError:
-                return None
-        elif line.startswith('COPYLENGTH '):
+        if line.startswith('COPYLENGTH '):
             try:
                 length = float(line.split()[1])
             except (IndexError, ValueError):
                 length = None
-    if not isinstance(found, list):
+    if found is None:
         return None
-    return [(t.get('type'), _codec(t), str(t.get('lang') or ''), channels(t)) for t in found if isinstance(t, dict)], \
-        length
+    return [(t.get('type'), _codec(t), str(t.get('lang') or ''), channels(t), str(t.get('demux-channels') or ''))
+            for t in found if isinstance(t, dict)], length
 
 
 def planned(tracks, video='hevc'):
@@ -489,6 +603,16 @@ def check(want, found, picture_length, length):
     if picture_length and (length is None or length < picture_length - 0.1):
         return f"it is {length or 0:.3f} s long, shorter than its picture's {picture_length:.3f} s"
     return ''
+
+
+def layout_read(track, found):
+    """'' where a sound track mpv wrote alone (`track`, plan's), read back (`found`, read_back's tracks of its
+    piece), is in the layout planned (one pair of surrounds named side or back), else what it is in words. mpv names
+    the speakers of a track it decodes, a piece's one; a file's other sound tracks it names by their channels."""
+    held = next((t[4] for t in found if t[0] == 'audio'), '')
+    if track.layout == 'auto' or same_layout(track.layout, held):
+        return ''
+    return f"it is {layout_label(held) if named(held) else 'of speakers not named'}, not {layout_label(track.layout)}"
 
 
 PROGRESS = re.compile(r'^out_time_us=(\d+)$')

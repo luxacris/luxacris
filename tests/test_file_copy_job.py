@@ -23,6 +23,9 @@ READING = J.Reading(PLAN, (1920, 1080), None, [KEPT])
 BACK = ('COPYTRACKS [{"type": "video", "codec": "hevc"}, '
         '{"type": "audio", "codec": "ac3", "demux-channel-count": 6}]\nCOPYLENGTH 20.0')
 PICTURE_BACK = 'COPYTRACKS [{"type": "video", "codec": "hevc"}]\nCOPYLENGTH 20.0'
+# a sound piece mpv wrote, read back: its one track decoded, its speakers named
+PIECE_BACK = ('COPYTRACKS [{"type": "audio", "codec": "flac", "demux-channel-count": 2, "demux-channels": "stereo"}]\n'
+              'COPYLENGTH 20.0')
 # the picture piece's first packet as the build's ffmpeg prints it (file_tracks.first_time_command; recorded)
 FIRST = ('#format: frame checksums\n#version: 2\n#hash: MD5\n#tb 0: 1/1000\n#media_type 0: video\n#codec_id 0: hevc\n#stream#, dts,        pts, duration,     size, hash\n0,        -82,          0,       42,     3942, 31de3dbb177d90d48f53c8821f636432')
 
@@ -52,24 +55,31 @@ class Mpv:
 
 class Programs:
     """Every program write() runs, by what it is: the picture's mpv, a sound track's, the build's ffmpeg program
-    and the helper mpv that reads a file back (the part, then the picture); `ran` lists their arguments in order."""
+    and the helper mpv that reads a file back (each sound piece, the part, then the picture; `piece_back` what it
+    prints of every piece, or {piece's name: what it prints}); `ran` lists their arguments in order."""
 
-    def __init__(self, picture, sound=None, join=None, back=BACK, picture_back=PICTURE_BACK, first=FIRST):
+    def __init__(self, picture, sound=None, join=None, back=BACK, picture_back=PICTURE_BACK, first=FIRST,
+                 piece_back=PIECE_BACK):
         self.made = {'picture': picture, 'sound': sound or Mpv(out=['copy 1.0 20.0 ']), 'join': join or Mpv(),
                      'first': Mpv(out=first.splitlines()), 'back': Mpv(out=back.splitlines()),
                      'picture back': Mpv(out=picture_back.splitlines())}
+        self.pieces = {name: Mpv(out=text.splitlines())
+                       for name, text in (piece_back if isinstance(piece_back, dict) else {'': piece_back}).items()}
         self.ran = []
 
     def kind(self, arguments):
         if arguments[0].endswith('ffmpeg.exe'):
             return 'first' if '-frames:v' in arguments else 'join'
         if '--vo=null' in arguments:
-            return 'picture back' if arguments[-1].endswith('picture.mkv') else 'back'
+            return {'picture.mkv': 'picture back', '.mka': 'piece back'}.get(
+                next((end for end in ('picture.mkv', '.mka') if arguments[-1].endswith(end)), ''), 'back')
         return 'sound' if '--vid=no' in arguments else 'picture'
 
     def __call__(self, arguments, **_):
         kind = self.kind(arguments)
         self.ran.append((kind, arguments))
+        if kind == 'piece back':
+            return self.pieces.get(Path(arguments[-1]).name, self.pieces.get(''))(arguments)
         return self.made[kind](arguments)
 
 
@@ -341,10 +351,14 @@ MPV_DEFAULTS = {'glsl-shaders': [], 'brightness': 0, 'contrast': 0, 'sub-scale':
 
 TRACKS = [{'id': 1, 'type': 'video', 'codec': 'hevc'},
           {'id': 2, 'type': 'audio', 'codec': 'ac3', 'src-id': 2, 'demux-channel-count': 6},
-          {'id': 3, 'type': 'audio', 'codec': 'dts', 'src-id': 3, 'demux-channel-count': 8, 'lang': 'ger'},
+          {'id': 3, 'type': 'audio', 'codec': 'dts', 'src-id': 3, 'demux-channel-count': 8, 'lang': 'ger',
+           'demux-channels': 'unknown8'},       # not decoded: mpv names it by its channels alone
           {'id': 1, 'type': 'sub', 'codec': 'subrip', 'src-id': 4, 'lang': 'eng'},
           {'id': 2, 'type': 'sub', 'codec': 'subrip', 'external': True, 'external-filename': 'C:\\films\\a.srt',
            'src-id': 0}]
+
+
+PLAYED = {2: '5.1(side)', 3: '7.1', 4: '2.1'}       # the speakers mpv names of a sound track it plays
 
 
 def reading(monkeypatch, held=(SHADERS,), editions=None, **window):
@@ -354,13 +368,19 @@ def reading(monkeypatch, held=(SHADERS,), editions=None, **window):
     held = list(held)
     sent = (C.ShaderChain(SHADERS, ['denoise', 'sharpen']), {})
     made = planner(picture_sent=lambda: sent, filtered_fps=lambda: 24.0, video_params={'rotate': 90},
+                   backend=types.SimpleNamespace(mpv_path='mpv.exe'),
                    motion_auto=False, _motion_level=lambda: 'smooth', display_setup=lambda: D.DisplaySetup(),
                    file_audio_offset=lambda: 0.25, motion_cap=lambda: 30.0, media_tracks=TRACKS,
                    display=types.SimpleNamespace(options=('target-colorspace-hint-mode',)),
                    **{'current_audio_track': lambda: {'id': 2},
                       'subtitles': types.SimpleNamespace(currentData=lambda: 'no'), **window})
-    made.pauses, made.asked, made.sized = [], [], lambda: True
+    made.pauses, made.asked, made.sized, made.heard = [], [], lambda: True, []
     made.pause = made.pauses.append
+
+    def hear(mpv, source, track, edition=None):         # a helper mpv plays the track: its speakers as mpv names them
+        made.heard.append((mpv, source, track['id'], edition))
+        return {**track, 'demux-channels': PLAYED.get(track['id'], '')}
+    monkeypatch.setattr(J, 'hear', hear)
 
     def ask_all(names):
         out = {}
@@ -395,19 +415,21 @@ def test_the_plan_is_read_from_the_settled_player_with_the_viewers_offset_cap_an
     view_is(monkeypatch)
     made = reading(monkeypatch)
     made.job = dict(JOB, sound=[{'id': 2, 'how': 'keep', 'codec': 'ac3', 'file': ''},
-                                {'id': 3, 'how': 'flac', 'codec': 'dts', 'file': ''}],
+                                {'id': 3, 'how': 'flac', 'codec': 'dts', 'file': '', 'layout': 'stereo'}],
                     subtitles=[{'id': 1, 'how': 'keep', 'codec': 'subrip', 'file': '', 'src': 4},
                                {'id': 2, 'how': 'keep', 'codec': 'subrip', 'file': 'C:\\FILMS\\a.srt', 'src': 0}],
                     sub_delay=0.5)
     found = made.read((1920, 1080))
     assert (found.plan, found.picture, found.edition) == (PLAN, (1440, 1080), None)
+    assert made.heard == [('mpv.exe', JOB['source'], 3, None)]       # the speakers of the track written, read
     # the tracks chosen, by the planning player's ids: the one playing the default, a subtitle file's by its file;
     # each moved as the player moves it: sound by the plan's delay, subtitles by the viewer's subtitle delay (not
     # the planning mpv's, which holds its own Motion's lag) and the file's lag; on the player's timeline, which
-    # starts at the source's start (10 s): a track taken from the video's file moved back by it
+    # starts at the source's start (10 s): a track taken from the video's file moved back by it; a sound track
+    # written by mpv in the layout chosen
     assert found.tracks == [KEPT._replace(select='i:2', default=True, offset=-10.0),
                             T.Track('audio', 3, 'flac', JOB['source'], 'i:3', lang='ger', default=False,
-                                    codec='flac', channels=8, layout='7.1'),
+                                    codec='flac', channels=2, layout='stereo'),
                             T.Track('sub', 1, 'keep', JOB['source'], 'i:4', lang='eng', codec='subrip', offset=-9.5),
                             T.Track('sub', 2, 'keep', 'C:\\films\\a.srt', 'i:0', external=True, codec='subrip',
                                     offset=0.5)]
@@ -460,6 +482,9 @@ def test_a_subtitle_track_drawn_is_the_one_the_planning_player_shows_with_its_st
 def test_a_track_the_planning_player_does_not_have_or_cannot_take_ends_the_copy(monkeypatch):
     view_is(monkeypatch)
     for wanted, why in (({'id': 2, 'how': 'keep', 'codec': 'dts', 'file': ''}, 'a track chosen is not in it'),
+                        # a layout the player does not play the track in as the copy reads it (5.1(side))
+                        ({'id': 2, 'how': 'aac', 'codec': 'ac3', 'file': '', 'layout': '7.1'},
+                         '^sound track 2 is not one the player plays in 7.1, the layout chosen for it$'),
                         ({'id': 2, 'how': 'keep', 'codec': 'subrip', 'file': 'C:\\films\\b.srt', 'src': 0},
                          'the subtitle file b.srt was not opened with the video')):
         made = reading(monkeypatch)
@@ -470,6 +495,51 @@ def test_a_track_the_planning_player_does_not_have_or_cannot_take_ends_the_copy(
     joined = reading(monkeypatch, editions={'current-demuxer': T.TIMELINE})
     with pytest.raises(J.Failed, match='joined together'):
         joined.read((1920, 1080))
+
+
+def test_each_sound_track_written_is_planned_on_its_speakers_as_mpv_plays_it_whatever_the_menu_knew(monkeypatch):
+    """A track list names a track mpv has not played by its channels alone (unknown6, unknown3): the copy reads its
+    speakers as mpv plays it (hear), in the edition played, and plans the viewer's choice on them (none: the
+    format's own pick; a layout), as the copy before the speaker layout was chosen planned it."""
+    view_is(monkeypatch)
+    made = reading(monkeypatch)
+    made.window.media_tracks = [TRACKS[0], {**TRACKS[1], 'demux-channels': 'unknown6'},
+                                {'id': 4, 'type': 'audio', 'codec': 'ac3', 'src-id': 5, 'demux-channel-count': 3,
+                                 'demux-channels': 'unknown3'}]
+    made.job = dict(JOB, sound=[{'id': 2, 'how': 'aac', 'codec': 'ac3', 'file': ''},
+                                {'id': 4, 'how': 'flac', 'codec': 'ac3', 'file': '', 'layout': 'stereo'}],
+                    subtitles=[])
+    tracks = made.read((1920, 1080)).tracks
+    assert [(t.id, t.how, t.layout, t.channels) for t in tracks] == [(2, 'aac', '5.1(side)', 6),
+                                                                      (4, 'flac', 'stereo', 2)]
+    assert made.heard == [('mpv.exe', JOB['source'], 2, None), ('mpv.exe', JOB['source'], 4, None)]
+    # an edition of parts: nothing of it kept as it is, each track FLAC with no choice, read in the edition played
+    joined = reading(monkeypatch, editions={'current-demuxer': T.TIMELINE, 'edition-list': [{}, {}],
+                                            'current-edition': 1})
+    joined.window.media_tracks = made.window.media_tracks
+    joined.job = dict(JOB, sound=[{'id': 2, 'how': 'flac', 'codec': 'ac3', 'file': ''},
+                                  {'id': 4, 'how': 'flac', 'codec': 'ac3', 'file': ''}], subtitles=[])
+    found = joined.read((1920, 1080))
+    assert found.edition == 1 and [t.layout for t in found.tracks] == ['5.1(side)', '2.1']
+    assert [edition for *_, edition in joined.heard] == [1, 1]
+    # a track mpv names no speakers of, even played: written as mpv plays it, with its channels; a layout chosen
+    # for it cannot be taken
+    monkeypatch.delitem(PLAYED, 4)
+    with pytest.raises(J.Failed, match='^sound track 4 is not one the player plays in Stereo, the layout chosen'):
+        made.read((1920, 1080))
+    made.job = dict(made.job, sound=[made.job['sound'][0], {'id': 4, 'how': 'flac', 'codec': 'ac3', 'file': ''}])
+    assert [(t.id, t.layout, t.channels) for t in made.read((1920, 1080)).tracks][1] == (4, 'auto', 3)
+
+
+def test_a_sound_tracks_speakers_are_read_where_its_track_list_names_them_by_its_channels_alone():
+    """hear: a track named by its speakers as it is (no helper run); another played by a helper mpv
+    (file_tracks.hear_command), its speakers as that names them."""
+    named = {'id': 2, 'type': 'audio', 'demux-channels': '5.1(side)'}
+    assert J.hear('mpv.exe', 'a.mkv', named, run=lambda *a, **k: pytest.fail('a helper mpv was started')) is named
+    helper = Mpv(out=['COPYTRACKS [{"id":2,"type":"audio","demux-channels":"2.1"}]'])
+    heard = J.hear('mpv.exe', 'a.mkv', {**named, 'demux-channels': 'unknown3'}, 1, run=helper)
+    assert helper.arguments == T.hear_command('mpv.exe', 'a.mkv', 2, 1) and heard['demux-channels'] == '2.1'
+    assert J.hear('mpv.exe', 'a.mkv', {'id': 2, 'type': 'audio'}, run=Mpv(out=['nothing']))['demux-channels'] == ''
 
 
 def test_options_from_a_chain_the_player_has_replaced_are_not_the_files(monkeypatch):
@@ -728,7 +798,9 @@ def test_a_whole_file_is_mpvs_0_the_planned_rectangle_and_no_shader_off(capsys, 
                                        picture_back=PICTURE_BACK.replace('20.0', '30.0'),
                                        back=BACK.replace(']\n', ', {"type": "audio", "codec": "flac", '
                                                                  '"demux-channel-count": 2}]\n')))
-    assert [kind for kind, _ in programs.ran] == ['picture', 'first', 'sound', 'join', 'back', 'picture back']
+    assert [kind for kind, _ in programs.ran] == ['picture', 'first', 'sound', 'piece back', 'join', 'back',
+                                                  'picture back']
+    assert programs.ran[3][1][-1] == str(pieces / 'sound-3.mka')          # each piece read back as mpv wrote it
     assert '--edition=1' in programs.ran[0][1]
     assert sound.arguments[:-3] == T.sound_command('mpv.exe', JOB['source'], pieces / 'sound-3.mka', FLAC, 10.0, 1)
     messages = said(capsys)
@@ -736,7 +808,7 @@ def test_a_whole_file_is_mpvs_0_the_planned_rectangle_and_no_shader_off(capsys, 
     # the step is said as it starts (before mpv's first status line), then its progress from the source's start
     assert [(m['position'], m['duration']) for m in sounds] == [(0.0, None), (0.0, 20.0), (0.5, 20.0)]
     assert sounds[0] == {'stage': 'writing', 'step': 'sound', 'track': 1, 'of': 1, 'position': 0.0, 'duration': None}
-    assert programs.ran[3][1] == T.join_command(Path('ffmpeg.exe'), pieces / 'picture.mkv',
+    assert programs.ran[4][1] == T.join_command(Path('ffmpeg.exe'), pieces / 'picture.mkv',
                                                 {3: pieces / 'sound-3.mka'}, [KEPT, FLAC], 10.0,
                                                 tmp_path / 'out' / 'a.mkv.part')
 
@@ -754,17 +826,32 @@ def test_a_file_put_together_is_whole_only_when_ffmpeg_ends_with_0_and_it_reads_
              r"^the file written is not the one planned: it is 12.000 s long, shorter than its picture's 20.000 s$"),
             (Programs(Mpv(out=[DREW]), sound=Mpv(code=2)),
              r'^sound track 1 of 1 was not written: mpv ended with 2: no reason given$'),
+            # a piece in another layout than planned, or none read back
+            (Programs(Mpv(out=[DREW]), piece_back=PIECE_BACK.replace('"stereo"', '"5.1"')),
+             r'^sound track 1 of 1 was not written as planned: it is 5.1, not Stereo$'),
+            (Programs(Mpv(out=[DREW]), piece_back='nothing read'),
+             r'^sound track 1 of 1 was not written as planned: it could not be read back$'),
             # the build ends a run whose sound encoder does not open at once, its words on stdout, its log short
             (Programs(Mpv(out=[DREW]), sound=Mpv(out=REFUSED_SOUND, code=2)),
-             r'^sound track 1 of 1 was not written: the encoder of FLAC did not start for this track: choose another '
+             r'^sound track 1 of 1 was not written: the encoder of FLAC did not start for this track in Stereo: choose '
+             r'another '
              r"format for it \(its own words are in the copy's Playback log\)$"),
     ):
-        reading = READING._replace(tracks=[FLAC]) if 'sound track' in why else READING
+        reading = READING._replace(tracks=[FLAC._replace(layout='stereo')]) if 'sound track' in why else READING
         if 'sound track' in why:
             programs.made['back'] = Mpv(out=BACK.replace('"ac3", "demux-channel-count": 6',
                                                          '"flac", "demux-channel-count": 2').splitlines())
         with pytest.raises(J.Failed, match=why):
             write(tmp_path, None, reading=reading, programs=programs)
+    # each piece is read back: the second of two in another layout than planned
+    second = FLAC._replace(id=4, layout='5.1', channels=6)
+    programs = Programs(Mpv(out=[DREW]), piece_back={'sound-3.mka': PIECE_BACK,
+                                                     'sound-4.mka': PIECE_BACK.replace('"stereo"', '"7.1"')})
+    with pytest.raises(J.Failed, match=r'^sound track 2 of 2 was not written as planned: it is 7.1, not 5.1$'):
+        write(tmp_path, None, reading=READING._replace(tracks=[FLAC._replace(layout='stereo'), second]),
+              programs=programs)
+    assert [arguments[-1] for kind, arguments in programs.ran if kind == 'piece back'] == [
+        str(tmp_path / 'out' / 'a.mkv.pieces' / f'sound-{n}.mka') for n in (3, 4)]
     # the join's progress is said as the file's time written
     write(tmp_path, None, programs=Programs(Mpv(out=[DREW, 'copy 1.0 20.0 ']),
                                             join=Mpv(out=['frame=0', 'out_time_us=5000000', 'progress=end'])))
