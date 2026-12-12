@@ -356,6 +356,41 @@ def test_release_carries_the_returned_xpi_and_its_update_manifest(repo, tmp_path
     assert not (out / VERSION / supplied.name).exists()
 
 
+def test_the_manifest_mozilla_writes_again_is_compared_by_what_it_says(tmp_path, monkeypatch):
+    """Mozilla writes manifest.json again when it signs, in its own layout: the release carries the signed add-on
+    when its manifest holds the same JSON as the submission's, and refuses it when a value or a key differs."""
+    manifest = {'manifest_version': 3, 'version': VERSION, 'browser_specific_settings': {'gecko': {'id': 'x@y'}}}
+    built = tmp_path / 'unsigned.xpi'
+    with zipfile.ZipFile(built, 'w') as archive:
+        archive.writestr('manifest.json', json.dumps(manifest, indent=2) + '\n')
+        archive.writestr('background.js', 'script')
+    monkeypatch.setattr(br, 'verify_firefox_signature', lambda path, version: None)
+    monkeypatch.setattr(br.firefox, 'submission', lambda *args: (built, None))
+    root, folder, names = tmp_path / 'root', tmp_path / 'release', br.asset_names(VERSION)
+    supplied = root / 'dist/firefox-signed' / names['firefox']
+    supplied.parent.mkdir(parents=True)
+    (root / 'installer').mkdir()
+    (root / 'installer/firefox-releases.json').write_text('[]\n', encoding='utf-8')
+    folder.mkdir()
+
+    def signed(text):
+        with zipfile.ZipFile(supplied, 'w') as archive:
+            archive.writestr('META-INF/cose.sig', 'fixture')
+            archive.writestr('background.js', 'script')
+            archive.writestr('manifest.json', text)
+
+    # another key order and indent, no line break at the end
+    signed(json.dumps(dict(reversed(manifest.items())), indent=4))
+    br.write_firefox_release(root, 'HEAD', VERSION, folder, names)
+    assert (folder / supplied.name).read_bytes() == supplied.read_bytes()
+    (folder / supplied.name).unlink()
+    for changed in ({**manifest, 'version': '1.2.4'}, {**manifest, 'optional_permissions': []}):
+        signed(json.dumps(changed, indent=2) + '\n')
+        with pytest.raises(ValueError, match='differs from the submission'):
+            br.write_firefox_release(root, 'HEAD', VERSION, folder, names)
+        assert not (folder / supplied.name).exists()
+
+
 def test_the_same_commit_gives_the_same_files(repo, tmp_path, monkeypatch):
     """Built twice, in two checkouts of the commit at other times: every file the same, byte for byte."""
     br.build(repo / 'dist' / 'release', installer='none', root=repo)

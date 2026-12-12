@@ -146,8 +146,10 @@ record says which it was (`release.json`, `signed`).
    Use **Save Link As** on the signed file and save it as `dist/firefox-signed/LuxAcris-Firefox-<version>.xpi`.
    The release command uses desktop Firefox (a copy of the installed one that cannot update itself,
    `scripts/firefox_copy.py`) and Python’s `websockets` package to check its signature, ID and version
-   and compares its contents with the release commit. If the contents differ, recover
-   the matching signed file or prepare a higher version at a new release commit and submit again.
+   and compares its contents with the release commit: Mozilla adds its signature and writes `manifest.json`
+   again in its own layout, so the manifest is compared by its JSON values and every other file byte for byte.
+   If the contents differ, recover the matching signed file or prepare a higher version at a new release
+   commit and submit again.
    [Getting the signed file](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/#self-distribution)
 6. Stage the signed XPI, `firefox-updates.json` and their checksums in the same draft GitHub Release
    before publishing it. Keep the versioned XPI available. After publishing, copy `firefox.releases`
