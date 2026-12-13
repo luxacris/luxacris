@@ -509,11 +509,11 @@ async def firefox_signature_result(expression, program=None):
 
 def write_firefox_release(root, commit, version, folder, names):
     """Include the returned bytes only when Firefox trusts them and the submitted files match this commit. Mozilla
-    adds its signature (META-INF/) and writes manifest.json again in its own layout: the manifest is compared by
-    what it says (its JSON value), every other file byte for byte."""
+    adds its signature (META-INF/) and writes manifest.json again in its own layout: the manifest is compared with
+    its layout and key order set aside, every other file byte for byte."""
     def content(archive, name):
         data = archive.read(name)
-        return json.loads(data) if name == 'manifest.json' else data
+        return json.dumps(json.loads(data), sort_keys=True) if name == 'manifest.json' else data
 
     supplied = root / 'dist' / 'firefox-signed' / names['firefox']
     digest = None

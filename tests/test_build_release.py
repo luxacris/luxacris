@@ -358,8 +358,11 @@ def test_release_carries_the_returned_xpi_and_its_update_manifest(repo, tmp_path
 
 def test_the_manifest_mozilla_writes_again_is_compared_by_what_it_says(tmp_path, monkeypatch):
     """Mozilla writes manifest.json again when it signs, in its own layout: the release carries the signed add-on
-    when its manifest holds the same JSON as the submission's, and refuses it when a value or a key differs."""
-    manifest = {'manifest_version': 3, 'version': VERSION, 'browser_specific_settings': {'gecko': {'id': 'x@y'}}}
+    when its manifest differs from the submission's only in layout and key order, and refuses it when a manifest
+    value, key or type differs, or another file differs at all, is added or is missing."""
+    manifest = {'manifest_version': 3, 'version': VERSION,
+                'content_scripts': [{'js': ['background.js'], 'all_frames': True}],
+                'browser_specific_settings': {'gecko': {'id': 'x@y'}}}
     built = tmp_path / 'unsigned.xpi'
     with zipfile.ZipFile(built, 'w') as archive:
         archive.writestr('manifest.json', json.dumps(manifest, indent=2) + '\n')
@@ -373,19 +376,25 @@ def test_the_manifest_mozilla_writes_again_is_compared_by_what_it_says(tmp_path,
     (root / 'installer/firefox-releases.json').write_text('[]\n', encoding='utf-8')
     folder.mkdir()
 
-    def signed(text):
+    def signed(text, files):
         with zipfile.ZipFile(supplied, 'w') as archive:
             archive.writestr('META-INF/cose.sig', 'fixture')
-            archive.writestr('background.js', 'script')
             archive.writestr('manifest.json', text)
+            for name, data in files.items():
+                archive.writestr(name, data)
 
+    same = {'background.js': 'script'}
     # another key order and indent, no line break at the end
-    signed(json.dumps(dict(reversed(manifest.items())), indent=4))
+    signed(json.dumps(dict(reversed(manifest.items())), indent=4), same)
     br.write_firefox_release(root, 'HEAD', VERSION, folder, names)
     assert (folder / supplied.name).read_bytes() == supplied.read_bytes()
     (folder / supplied.name).unlink()
-    for changed in ({**manifest, 'version': '1.2.4'}, {**manifest, 'optional_permissions': []}):
-        signed(json.dumps(changed, indent=2) + '\n')
+    for changed, files in (({**manifest, 'version': '1.2.4'}, same), ({**manifest, 'optional_permissions': []}, same),
+                           ({**manifest, 'browser_specific_settings': {'gecko': {'id': 'x@z'}}}, same),
+                           ({**manifest, 'content_scripts': [{'js': ['background.js'], 'all_frames': 1}]}, same),
+                           (manifest, {'background.js': 'script\n'}), (manifest, {**same, 'extra.js': 'script'}),
+                           (manifest, {})):
+        signed(json.dumps(changed, indent=2) + '\n', files)
         with pytest.raises(ValueError, match='differs from the submission'):
             br.write_firefox_release(root, 'HEAD', VERSION, folder, names)
         assert not (folder / supplied.name).exists()
