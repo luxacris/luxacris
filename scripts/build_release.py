@@ -508,7 +508,13 @@ async def firefox_signature_result(expression, program=None):
 
 
 def write_firefox_release(root, commit, version, folder, names):
-    """Include the returned bytes only when Firefox trusts them and the submitted files match this commit."""
+    """Include the returned bytes only when Firefox trusts them and the submitted files match this commit. Mozilla
+    adds its signature (META-INF/) and writes manifest.json again in its own layout: the manifest is compared with
+    its layout and key order set aside, every other file byte for byte."""
+    def content(archive, name):
+        data = archive.read(name)
+        return json.dumps(json.loads(data), sort_keys=True) if name == 'manifest.json' else data
+
     supplied = root / 'dist' / 'firefox-signed' / names['firefox']
     digest = None
     if supplied.exists():
@@ -520,7 +526,8 @@ def write_firefox_release(root, commit, version, folder, names):
             expected, _ = firefox.submission(root, commit, version, work)
             with zipfile.ZipFile(signed) as received, zipfile.ZipFile(expected) as built:
                 files = [p for p in received.namelist() if not p.startswith('META-INF/') and not p.endswith('/')]
-                if sorted(files) != sorted(built.namelist()) or any(received.read(p) != built.read(p) for p in files):
+                if sorted(files) != sorted(built.namelist()) or any(content(received, p) != content(built, p)
+                                                                    for p in files):
                     raise ValueError('The signed Firefox add-on differs from the submission built from this commit')
             digest = sha256(signed)
             shutil.copyfile(signed, folder / signed.name)
