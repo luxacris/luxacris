@@ -7,13 +7,15 @@ docs/local-player-design.md 11.18 says when it runs and what it costs.
 Integration for a player that controls mpv:
 
     where, why = siting(video_params)              # None and the reason when it cannot run
-    path = shader_file(where, cache_dir, double)   # in glsl-shaders, at config.PIPELINE's "chroma" place
+    path = shader_file(where, cache_dir, double, api=api)   # in glsl-shaders, at config.PIPELINE's "chroma" place
 
-One shader per chroma siting (SITINGS), chosen from the stream's chroma location (LOCATIONS). With the
-doubler loaded, `double` (Double) names the source size and the doubler's threshold, and the file is the
-variant made to run with Double. The file is generated (pure Python) and named by a digest of its text.
+Choose the siting (SITINGS) from the stream's chroma location (LOCATIONS). Pass the GPU API or
+mpv context to select the same variant as Double. With the doubler loaded, `double` (Double)
+names the source size and the doubler's threshold. The file is generated in Python and named by a
+digest of its text.
 """
 import hashlib
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -28,7 +30,7 @@ TITLE = '// Lux Acris Chroma'
 LICENCE = ('// SPDX-' 'License-Identifier: GPL-3.0-only\n'
            '// Copyright 2026 The Lux Acris authors\n'
            '// Source code: Lux Acris, see its LuxAcris-SOURCE-OFFER.txt')
-VERSION = 2
+VERSION = 3
 PREFIX = 'luxacris chroma'
 # Chroma sitings the shader is made for: (x, y) of a chroma sample in luma pixels from its 2x2 block.
 SITINGS = {'left': (0.0, 0.5), 'top-left': (0.0, 0.0), 'centre': (0.5, 0.5)}
@@ -107,7 +109,7 @@ def on_base_layer(layer):
 
 def passes(double=False):
     """The pass names (//!DESC) that run: at the picture's size, or (`double`) where Double runs."""
-    return tuple(f'{PREFIX} {n}' for n in ((1, 2, 3, 6, 7, 8) if double else (1, 2, 3, 4, 5)))
+    return tuple(f'{PREFIX} {n}' for n in ((1, 2, 3, 5, 6, 7) if double else (1, 2, 3, 4)))
 
 
 def _f(x):
@@ -116,29 +118,6 @@ def _f(x):
 
 def _v(x, y):
     return f'vec2({_f(x)}, {_f(y)})'
-
-
-def _taps(f):
-    off, ws = _K[round(f % 1.0, 6)]
-    return [(off + i, w) for i, w in enumerate(ws)]
-
-
-def _sum(tex, axis, taps, base, comps):
-    parts = []
-    for o, w in taps:
-        d = f'vec2({o}.0, 0.0)' if axis == 0 else f'vec2(0.0, {o}.0)'
-        parts.append(f'{_f(w)} * {tex}_tex(({base} + {d} + 0.5) * {tex}_pt).{comps}')
-    return ' + '.join(parts)
-
-
-def _pick(var, exprs, target='r'):
-    n = len(exprs)
-    out = []
-    for j, e in enumerate(exprs):
-        head = (f'    if (mod({var}, {n}.0) < 0.5)' if j == 0 else
-                f'    else if (mod({var}, {n}.0) < {j}.5)' if j < n - 1 else '    else')
-        out += [head, f'        {target} = {e};']
-    return out
 
 
 def _head(n, binds, save=None, width='HOOKED.w', height='HOOKED.h', comps=None, when=None, align=False):
@@ -151,28 +130,62 @@ def _head(n, binds, save=None, width='HOOKED.w', height='HOOKED.h', comps=None, 
     return lines + [f'//!DESC {PREFIX} {n}']
 
 
-def _p1(sx, sy):
-    hx, vy = _S[sx], _S[sy]
-    body = ['vec4 hook()', '{', '    vec2 k = floor(HOOKED_pos * HOOKED_size);', '    vec2 l = 2.0 * k;',
-            '    float s = 0.0;', '    float r;']
-    for oy, wy in vy:
-        terms = ' + '.join(f'{_f(wx)} * LUMA_tex(vec2(clamp(l.x + {ox}.0, 0.0, LUMA_size.x - 1.0) + 0.5, '
-                           f'clamp(l.y + {oy}.0, 0.0, LUMA_size.y - 1.0) + 0.5) * LUMA_pt).x' for ox, wx in hx)
-        body += [f'    r = {terms};', f'    s += {_f(wy)} * r;']
-    body += ['    vec2 c = HOOKED_tex((k + 0.5) * HOOKED_pt).xy;', '    return vec4(s - 0.5, c - 0.5, 0.0);', '}']
-    return _head(1, ['LUMA'], _T[0], comps=3) + body
+def _phases(s, n):
+    out = []
+    for j in range(n):
+        v = (((j * 0.5 - 0.25) if n == 4 else j) - s) * 0.5
+        off, weights = _K[v % 1.0]
+        out.append([(int(v // 1) + off + i, w) for i, w in enumerate(weights)])
+    return out
+
+
+def _sum(taps, read, kind=None, initial=None):
+    if kind is None:
+        return ' + '.join(f'{_f(w)} * {read(o)}' for o, w in taps)
+    value = initial
+    for o, w in taps:
+        if value is None:
+            value = f'{_f(w)} * {read(o)}'
+        else:
+            value = f'fma({kind}({_f(w)}), {read(o)}, {value})'
+    return value
+
+
+def _offsets(groups):
+    return sorted({o for group in groups for o, _ in group})
+
+
+def _read(t, pos, sw):
+    return f'(texelFetch({t}_raw, clamp({pos}, ivec2(0), ivec2({t}_size) - 1), 0).{sw} * {t}_mul)'
+
+
+def _p1(sx, sy, compute=False, when=None):
+    if compute:
+        body = ['//!COMPUTE 8 16 8 16', 'void hook()', '{',
+                '    ivec2 k = ivec2(gl_GlobalInvocationID.xy);',
+                '    if (any(greaterThanEqual(k, ivec2(HOOKED_size)))) return;']
+    else:
+        body = ['vec4 hook()', '{', '    ivec2 k = ivec2(floor(HOOKED_pos * HOOKED_size));']
+    body += ['    float s = 0.0;', '    float r;']
+    for y, wy in _S[sy]:
+        value = _sum(_S[sx], lambda x: _read('LUMA', f'2 * k + ivec2({x}, {y})', 'x'))
+        body += [f'    r = {value};', f'    s += {_f(wy)} * r;']
+    result = 'vec4(s - 0.5, c - 0.5, 0.0)'
+    body += ['    vec2 c = HOOKED_tex((vec2(k) + 0.5) * HOOKED_pt).xy;',
+             f'    imageStore(out_image, k, {result});' if compute else f'    return {result};', '}']
+    return _head(1, ['LUMA'], _T[0], comps=3, when=when) + body
 
 
 def _p2():
     t = _T[0]
     return _head(2, [t], _T[1], comps=2) + [
         'vec4 hook()', '{',
-        '    vec2 k = floor(HOOKED_pos * HOOKED_size);',
-        f'    vec3 c0 = {t}_tex((k + 0.5) * {t}_pt).xyz;',
+        '    ivec2 k = ivec2(floor(HOOKED_pos * HOOKED_size));',
+        f'    vec3 c0 = texelFetch({t}_raw, k, 0).xyz;',
         '    vec3 m = vec3(0.0);', '    vec3 q = vec3(0.0);', '    vec2 x = vec2(0.0);',
         '    for (int j = -1; j <= 1; j++)',
         '    for (int i = -1; i <= 1; i++) {',
-        f'        vec3 v = {t}_tex((k + vec2(i, j) + 0.5) * {t}_pt).xyz - c0;',
+        f'        vec3 v = texelFetch({t}_raw, clamp(k + ivec2(i, j), ivec2(0), ivec2({t}_size) - 1), 0).xyz - c0;',
         '        m += v;', '        q += v * v;', '        x += v.x * v.yz;',
         '    }',
         '    m /= 9.0;', '    q /= 9.0;', '    x /= 9.0;',
@@ -189,105 +202,211 @@ def _p3():
     t = _T[1]
     return _head(3, [t], _T[4], comps=2) + [
         'vec4 hook()', '{',
-        '    vec2 k = floor(HOOKED_pos * HOOKED_size);',
+        '    ivec2 k = ivec2(floor(HOOKED_pos * HOOKED_size));',
         '    vec2 s = vec2(0.0);',
         '    for (int j = -1; j <= 1; j++)',
         '    for (int i = -1; i <= 1; i++)',
-        f'        s += {t}_tex((k + vec2(i, j) + 0.5) * {t}_pt).xy;',
+        f'        s += texelFetch({t}_raw, clamp(k + ivec2(i, j), ivec2(0), ivec2({t}_size) - 1), 0).xy;',
         '    return vec4(s / 9.0, 0.0, 0.0);', '}']
 
 
-def _phases(s, n):
-    out = []
-    for j in range(n):
-        v = ((j * 0.5 - 0.25) if n == 4 else j) - s
-        v *= 0.5
-        out.append(v - (v // 1.0))
-    return out
+def _p4(sx, sy, when, vk):
+    w, h = 32, 4
+    left = 2 if not sx else 3
+    stride = w + left + 3
+    tex, t = _T[0], _T[4]
+    body = [
+        f'//!COMPUTE {w*2} {h*2} {w} {h*2}',
+        f'shared uvec3 rows[{stride*h}];',
+        'void hook()', '{',
+        f'    ivec2 base = ivec2(gl_WorkGroupID.xy) * ivec2({w}, {h});',
+        '    int id = int(gl_LocalInvocationIndex);',
+        f'    if (id < {stride*h}) {{',
+        f'        ivec2 k = base + ivec2(id % {stride} - {left}, id / {stride});',
+        '        k = clamp(k, ivec2(0), ivec2(HOOKED_size) - 1);']
+    taps = _phases(sy, 2)
+    for o in _offsets(taps):
+        value = _read(tex, f'k + ivec2(0, {o})', 'xyz')
+        body += [f'        vec3 v{o+3} = {value};']
+    even, odd = (_sum(group, lambda o: f'v{o+3}', 'vec3' if sy else None) for group in taps)
+    body += [f'        vec3 a = {even};']
+    if sy:
+        body += [f'        vec3 b = {odd};', '        if (k.y * 2 + 1 >= int(LUMA_size.y)) b = a;']
+    else:
+        body += ['        vec3 b = a;', f'        if (k.y * 2 + 1 < int(LUMA_size.y)) b = {odd};']
+    for d in 'xyz':
+        body += [f'        rows[id].{d} = packHalf2x16(vec2(a.{d}, b.{d}));']
+    body += [
+        '    }',
+        '    barrier();',
+        f'    ivec2 loc = ivec2(gl_LocalInvocationID.xy) % ivec2({w}, {h});',
+        '    ivec2 q = base + loc;',
+        '    if (any(greaterThanEqual(q, ivec2(HOOKED_size)))) return;',
+        f'    int j = loc.y * {stride} + loc.x;',
+        f'    int phase = int(gl_LocalInvocationID.y) / {h};',
+        '    ivec2 p = q * 2;',
+        '    ivec2 i = p + ivec2(phase, 0);',
+        f'    vec2 l = vec2({_read("LUMA", "i", "x")}, {_read("LUMA", "i + ivec2(0, 1)", "x")});']
+    for y in range(2):
+        u = f'((vec2(i) + vec2(0.0, {y}.0) - {_v(sx, sy)}) * 0.5 + 0.5)'
+        body += [f'    vec2 a{y} = {t}_tex({u} * {t}_pt).xy;']
+    body += ['    vec2 rx, ry, rz;']
+    fused = vk and sx != 0.0
+    for x, group in enumerate(_phases(sx, 2)):
+        body += ['    if (phase == 0) {' if not x else '    else {']
+        for d in 'xyz':
+            value = _sum(group, lambda o: f'unpackHalf2x16(rows[j + {o+left}].{d})',
+                         'vec2' if fused else None, 'vec2(0.5)' if fused and d != 'x' else None)
+            if vk and d == 'x':
+                value = f'0.5 + ({value})'
+            body += [f'        r{d} = {value};']
+        body += ['    }']
+    extra = '' if fused else '0.5 + '
+    bias = '' if vk else '0.5 - '
+    for y, d in enumerate('xy'):
+        body += [f'    vec3 r{y} = vec3(rx.{d}, ry.{d}, rz.{d});',
+                 f'    vec2 c{y} = r{y}.yz + {extra}a{y} * (l.{d} - {bias}r{y}.x);',
+                 f'    imageStore(out_image, i + ivec2(0, {y}), vec4(c{y}, 0.0, 0.0));']
+    head = _head(4, ['LUMA', tex, t], width='HOOKED.w 2 *', height='HOOKED.h 2 *', when=when, align=True)
+    return head + body + ['}']
 
 
-def _passes(sx, sy, double):
-    t1, _, t3, t4, t2 = _T
-    ox, oy = sx - 0.5, sy - 0.5
-    out = [_p1(sx, sy), _p2(), _p3()]
-    plain_when = when = None
-    if double is not None:
-        from .doubler.shader import runs_when
-        w, h = double.width, double.height
-        when = (f'LUMA.w {w - 1} > LUMA.w {w + PAD} < * LUMA.h {h - 1} > * LUMA.h {h + PAD} < * '
-                f'{runs_when(double.activate)} *')
-        plain_when = f'{when} !'
-    fv, fh = _phases(sy, 2), _phases(sx, 2)
-    out.append(_head(4, ['LUMA', t1], t3, height='LUMA.h', comps=3, when=plain_when) + [
-        'vec4 hook()', '{',
-        '    float k = floor(HOOKED_pos.x * HOOKED_size.x);',
-        '    float y = floor(HOOKED_pos.y * LUMA_size.y);',
-        f'    vec2 b = vec2(k, floor((y - {_f(sy)}) * 0.5));',
-        '    vec3 r;',
-        *_pick('y', [_sum(t1, 1, _taps(f), 'b', 'xyz') for f in fv]),
-        '    return vec4(r, 0.0);', '}'])
-    out.append(_head(5, ['LUMA', t3, t2], width='HOOKED.w 2 *', height='HOOKED.h 2 *', when=plain_when, align=True) + [
-        'vec4 hook()', '{',
-        f'    vec2 p = floor(HOOKED_pos * HOOKED_size * 2.0 + {_v(ox, oy)});',
-        f'    float u = (p.x - {_f(sx)}) * 0.5;',
-        '    vec2 b = vec2(floor(u), p.y);',
-        '    vec3 r;',
-        *_pick('p.x', [_sum(t3, 0, _taps(f), 'b', 'xyz') for f in fh]),
-        f'    vec2 a = {t2}_tex((vec2(u, (p.y - {_f(sy)}) * 0.5) + 0.5) * {t2}_pt).xy;',
-        '    float z = LUMA_tex((p + 0.5) * LUMA_pt).x;',
-        '    return vec4(r.yz + 0.5 + a * (z - 0.5 - r.x), 0.0, 0.0);', '}'])
-    if double is None:
-        return out
-    fv, fh = _phases(sy, 4), _phases(sx, 4)
-    out.append(_head(6, ['LUMA', t1], t3, height='LUMA.h 2 *', comps=3, when=when) + [
-        'vec4 hook()', '{',
-        '    float k = floor(HOOKED_pos.x * HOOKED_size.x);',
-        '    float y = floor(HOOKED_pos.y * LUMA_size.y * 2.0);',
-        f'    vec2 b = vec2(k, floor((y * 0.5 - 0.25 - {_f(sy)}) * 0.5));',
-        '    vec3 r;',
-        *_pick('y', [_sum(t1, 1, _taps(f), 'b', 'xyz') for f in fv]),
-        '    return vec4(r, 0.0);', '}'])
-    out.append(_head(7, ['LUMA'], t4, width='LUMA.w', height='LUMA.h 2 *', comps=1, when=when) + [
+def _p56(n, sy, when):
+    if n == 5:
+        t, count, kind, sw = _T[0], 4, 'vec3', 'xyz'
+        head = _head(5, ['LUMA', t], _T[2], height='LUMA.h 2 *', comps=3, when=when)
+    else:
+        t, count, kind, sw = 'LUMA', 2, 'float', 'x'
+        head = _head(6, [t], _T[3], width='LUMA.w', height='LUMA.h 2 *', comps=1, when=when)
+    body = [
+        f'//!COMPUTE 8 {16*count} 8 16',
+        'void hook()', '{',
+        '    ivec2 k = ivec2(gl_GlobalInvocationID.xy);',
+        f'    if (any(greaterThanEqual(k, ivec2({t}_size)))) return;',
+        f'    ivec2 p = k * ivec2(1, {count});']
+    taps = _phases(sy, count)
+    for o in _offsets(taps):
+        value = _read(t, f'k + ivec2(0, {o})', sw)
+        body += [f'    {kind} v{o+3} = {value};']
+    for i, group in enumerate(taps):
+        value = _sum(group, lambda o: f'v{o+3}', kind)
+        if n == 5:
+            body += [f'    if (p.y + {i} < int(LUMA_size.y) * 2)',
+                     f'        imageStore(out_image, p + ivec2(0, {i}), vec4({value}, 0.0));']
+        else:
+            body += [f'    imageStore(out_image, p + ivec2(0, {i}), vec4({value} - 0.5, 0.0, 0.0, 0.0));']
+    return head + body + ['}']
+
+
+def _p6(when):
+    head = _head(6, ['LUMA'], _T[3], width='LUMA.w', height='LUMA.h 2 *', comps=1, when=when)
+    body = [
         'vec4 hook()', '{',
         '    vec2 p = floor(HOOKED_pos * vec2(LUMA_size.x, LUMA_size.y * 2.0));',
         '    vec2 b = vec2(p.x, floor(p.y * 0.5 - 0.25));',
-        '    float r;',
-        *_pick('p.y', [_sum('LUMA', 1, _taps(f), 'b', 'x') for f in (0.75, 0.25)]),
-        '    return vec4(r - 0.5, 0.0, 0.0, 0.0);', '}'])
-    out.append(_head(8, ['LUMA', t3, t2, t4], width='HOOKED.w 4 *', height='HOOKED.h 4 *', when=when, align=True) + [
-        'vec4 hook()', '{',
-        f'    vec2 p = floor(HOOKED_pos * HOOKED_size * 4.0 + {_v(2 * ox, 2 * oy)});',
-        f'    float u = (p.x * 0.5 - 0.25 - {_f(sx)}) * 0.5;',
-        '    vec2 b = vec2(floor(u), p.y);',
-        '    vec3 r;',
-        *_pick('p.x', [_sum(t3, 0, _taps(f), 'b', 'xyz') for f in fh]),
-        f'    vec2 a = {t2}_tex((vec2(u, (p.y * 0.5 - 0.25 - {_f(sy)}) * 0.5) + 0.5) * {t2}_pt).xy;',
-        '    vec2 c = vec2(floor(p.x * 0.5 - 0.25), p.y);',
-        '    float z;',
-        *_pick('p.x', [_sum(t4, 0, _taps(f), 'c', 'x') for f in (0.75, 0.25)], 'z'),
-        '    return vec4(r.yz + 0.5 + a * (z - r.x), 0.0, 0.0);', '}'])
-    return out
+        '    float r;']
+    for i, phase in enumerate((0.75, 0.25)):
+        start, weights = _K[phase]
+        value = _sum(enumerate(weights, start), lambda o: f'LUMA_tex((b + vec2(0.0, {o}.0) + 0.5) * LUMA_pt).x')
+        body += ['    if (mod(p.y, 2.0) < 0.5)' if not i else '    else', f'        r = {value};']
+    return head + body + ['    return vec4(r - 0.5, 0.0, 0.0, 0.0);', '}']
 
 
-def generate(where='left', double=None):
-    """The shader text for a siting (SITINGS key); `double`: Double, or None without the doubler."""
+def _p7_vk(sx, sy, t3, t4, t2):
+    body = ['//!COMPUTE 32 16 8 16', 'void hook()', '{',
+            '    ivec2 k = ivec2(gl_GlobalInvocationID.xy);',
+            '    if (any(greaterThanEqual(k, ivec2(HOOKED_size) * ivec2(1, 4)))) return;',
+            '    ivec2 p = k * ivec2(4, 1);',
+            '    ivec2 q = k * ivec2(2, 1);']
+    c = _phases(sx, 4)
+    guide = _phases(0.5, 2)
+    guide += [[(o + 1, w) for o, w in group] for group in guide]
+    for phases, tex, pos, kind, sw, key in ((c, t3, 'k', 'vec3', 'xyz', 'v'), (guide, t4, 'q', 'float', 'x', 'l')):
+        for o in _offsets(phases):
+            value = _read(tex, f'{pos} + ivec2({o}, 0)', sw)
+            body += [f'    {kind} {key}{o+3} = {value};']
+    for i, (cs, ls) in enumerate(zip(c, guide)):
+        r = _sum(cs, lambda o: f'v{o+3}', 'vec3')
+        z = _sum(ls, lambda o: f'l{o+3}', 'float')
+        body += ['    {', f'        ivec2 j = p + ivec2({i}, 0);',
+                 f'        vec2 a = {t2}_tex(((vec2(j) * 0.5 - 0.25 - {_v(sx,sy)}) * 0.5 + 0.5) * {t2}_pt).xy;',
+                 f'        precise vec3 r = {r};', f'        precise float z = {z};',
+                 '        precise vec2 b = r.yz + 0.5;',
+                 '        imageStore(out_image, j, vec4(fma(a, vec2(z - r.x), b), 0.0, 0.0));', '    }']
+    return body + ['}']
+
+
+def _p7(sx, sy, when, vk):
+    _, _, t3, t4, t2 = _T
+    head = _head(7, ['LUMA', t3, t2, t4], width='HOOKED.w 4 *', height='HOOKED.h 4 *', when=when, align=True)
+    if vk:
+        return head + _p7_vk(sx, sy, t3, t4, t2)
+    body = [
+        '//!COMPUTE 32 8 8 32',
+        'void hook()', '{',
+        '    ivec2 k = ivec2(gl_WorkGroupID.xy) * 8 + ivec2(gl_LocalInvocationID.xy) % 8;',
+        '    if (any(greaterThanEqual(k, ivec2(HOOKED_size) * ivec2(1, 4)))) return;',
+        '    int phase = int(gl_LocalInvocationID.y) / 8;',
+        '    ivec2 p = k * ivec2(4, 1) + ivec2(phase, 0);',
+        '    vec3 r;']
+    for i, group in enumerate(_phases(sx, 4)):
+        s = _sum(group, lambda o: _read(t3, f'k + ivec2({o}, 0)', 'xyz'))
+        cond = 'if (phase == 0)' if not i else f'else if (phase == {i})' if i < 3 else 'else'
+        body += [f'    {cond}', f'        r = {s};']
+    body += [
+        f'    vec2 a = {t2}_tex(((vec2(p) * 0.5 - 0.25 - {_v(sx,sy)}) * 0.5 + 0.5) * {t2}_pt).xy;',
+        '    ivec2 q = ivec2(p.x / 2, p.y);',
+        '    float z;']
+    for i, group in enumerate(_phases(0.5, 2)):
+        s = _sum(group, lambda o: _read(t4, f'q + ivec2({o}, 0)', 'x'))
+        body += ['    if (phase % 2 == 0)' if not i else '    else', f'        z = {s};']
+    return head + body + ['    imageStore(out_image, p, vec4(r.yz + 0.5 + a * (z - r.x), 0.0, 0.0));', '}']
+
+
+def _passes(sx, sy, when, vk):
+    if when and vk:
+        out = [_p1(sx, sy, when=f'{when} !'), _p1(sx, sy, compute=True, when=when)]
+    else:
+        out = [_p1(sx, sy)]
+    out += [_p2(), _p3()]
+    if when is None:
+        return out + [_p4(sx, sy, None, vk)]
+    p6 = _p56(6, 0.5, when) if vk else _p6(when)
+    return out + [_p4(sx, sy, f'{when} !', vk), _p56(5, sy, when), p6, _p7(sx, sy, when, vk)]
+
+
+def generate(where='left', double=None, *, api='vulkan'):
+    """Shader text for a siting and renderer. Pass Double when the doubler is loaded."""
+    from .doubler import layout, runs_when
+    vk = layout(api) == 'vulkan'
+    if double is None:
+        return _generate(where, (), None, vk)
+    w, h = double.width, double.height
+    when = (f'LUMA.w {w - 1} > LUMA.w {w + PAD} < * LUMA.h {h - 1} > * LUMA.h {h + PAD} < * '
+            f'{runs_when(double.activate)} *')
+    return _generate(where, ((w, h),), when, vk)
+
+
+# Warm-up, Fit and the file writer need the same text. Cache only the immutable text, never a path.
+@lru_cache(maxsize=24)
+def _generate(where, sizes, when, vk):
     sx, sy = SITINGS[where]
-    body = '\n\n'.join('\n'.join(p) for p in _passes(sx, sy, double))
+    body = '\n\n'.join('\n'.join(p) for p in _passes(sx, sy, when, vk))
     return with_header('\n'.join([TITLE, LICENCE, '', neutral_names(plain(body)), '']), 'Chroma',
-                       made_for([(double.width, double.height)] if double else (), sub=(2, 2)),
-                       [('siting', where, tuple(SITINGS)), ('double', 'on' if double else 'off', ('off', 'on'))], VERSION)
+                       made_for(sizes, sub=(2, 2)),
+                       [('siting', where, tuple(SITINGS)), ('double', 'on' if when else 'off', ('off', 'on'))], VERSION)
 
 
-def shader_path(where, directory, double=None):
+def shader_path(where, directory, double=None, *, api='vulkan'):
     """The shader file of a siting, without writing it; its name carries a digest of its text."""
-    digest = hashlib.sha256(generate(where, double).encode()).hexdigest()[:12]
+    digest = hashlib.sha256(generate(where, double, api=api).encode()).hexdigest()[:12]
     return Path(directory) / f'chroma-{digest}.glsl'
 
 
-def shader_file(where, directory, double=None):
+def shader_file(where, directory, double=None, *, api='vulkan'):
     """Write (once) and return the shader for a siting (shader_path)."""
-    text = generate(where, double)
-    path = shader_path(where, directory, double)
+    text = generate(where, double, api=api)
+    path = shader_path(where, directory, double, api=api)
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         write_once(path, text)

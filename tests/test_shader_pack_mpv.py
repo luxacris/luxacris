@@ -24,6 +24,7 @@ APIS = ('vulkan', 'd3d11')
 # One file per plugin and form in the tier; the rest are marked release.
 TIER = {'luxacris-denoise-1920x1080-8bit-medium.glsl', 'luxacris-restore-3840x2160-10bit-hdr-detail.glsl',
         'luxacris-deband-10bit-quality.glsl', 'luxacris-chroma-top-left-double-1280x720.glsl',
+        'luxacris-chroma-top-left-double-1280x720-vulkan.glsl',
         'luxacris-double-movie-1280x720-8bit-sdr.glsl', 'luxacris-double-movie-1280x720-8bit-sdr-vulkan.glsl',
         'luxacris-upscale.glsl', 'luxacris-downscale-pq.glsl',
         'luxacris-sharpen-medium-pq-hdr.glsl', 'luxacris-dither-8bit.glsl'}
@@ -206,12 +207,11 @@ def conf_file(pack, tmp_path, output=False):
 
 
 def profile_files(pack, profile, api, output=False):
-    """The files an auto profile appends, in order, as mpv applies it on `api` (its form for that API where
-    Double runs)."""
+    """The files an auto profile appends in order on the selected renderer."""
     from luxacris import doubler
     table = {name: lines for name, _, lines in B.profiles()}
     layout = doubler.layout(api)
-    if layout and f'{profile}-{layout}' in table:
+    if layout:
         profile = f'{profile}-{layout}'
     if output:
         table[B.OUTPUT] = [x.removeprefix('#') for x in table[B.OUTPUT]]
@@ -243,8 +243,8 @@ def turned_on(text):
 @pytest.mark.parametrize('api', APIS)
 @pytest.mark.parametrize('case', CONF_CASES)
 def test_the_sample_conf_picks_and_runs_the_shaders_of_a_video(api, case, pack, inputs, caches, tmp_path):
-    """mpv reads the conf as written, applies the one auto profile made for the video (where Double runs,
-    the one for the API mpv runs on) and runs its shaders, in the order the profile and the profiles it
+    """mpv reads the conf as written, applies the one auto profile made for the video and the GPU API,
+    and runs its shaders, in the order the profile and the profiles it
     names append them."""
     profile, (w, h, bits, tag), window, running, output = CONF_CASES[case]
     conf = conf_file(pack, tmp_path, output)

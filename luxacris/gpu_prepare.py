@@ -385,7 +385,7 @@ def plan(context):
     for kind in ('sdr8', 'hdr10', 'hlg'):
         for siting in chroma.SITINGS:
             for double in (False, True):
-                cls = sw.chroma_class(siting, 1920, 1080, BITS[kind], double)
+                cls = sw.chroma_class(siting, 1920, 1080, BITS[kind], double, context.api)
                 usual = siting == ('left' if kind == 'sdr8' else 'top-left')
                 add(f'chroma-{siting}{"-double" if double else ""}-{kind}', f'Chroma · {KIND_NAMES[kind]}',
                     cls, kind, 'chroma', context.chroma and usual and kind in SCREEN_KINDS and

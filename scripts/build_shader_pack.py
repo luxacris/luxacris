@@ -71,10 +71,10 @@ DENOISE_LEVELS = ('medium', 'strong')
 # The Double models in the pack (doubler.MODELS' keys); the rest are PLAYER_ONLY_FORMS.
 DOUBLE_MODELS = ('clean',)
 DOUBLE_LABEL = {'clean': 'movie'}
-# Double's layouts (doubler.layout): one file each, as the player makes it for the API mpv runs on. '':
-# Direct3D 11's, which the player also uses on any other API or before the API is known.
-DOUBLE_APIS = ('', 'vulkan')
-VULKAN = tuple(name for name, api in CONTEXTS.items() if api == 'vulkan')    # mpv's Vulkan GPU contexts
+# Chroma and Double have two files each. As in doubler.layout, '' selects the file
+# without the Vulkan suffix on other APIs and before mpv identifies the context.
+API_SUFFIXES = ('', 'vulkan')
+VULKAN = tuple(name for name in CONTEXTS if doubler.layout(name))    # mpv's Vulkan GPU contexts
 
 # The formats the sample mpv.conf has shaders made for (Restore, Denoise and Double act only on the size
 # they are made for, Restore, Deband and Double only at their bit depth): 4:2:0 video, 8 and 10 bits.
@@ -152,8 +152,9 @@ def deband_file(bits, preset):
     return f'luxacris-deband-{bits}bit-{preset}.glsl'
 
 
-def chroma_file(siting, doubled=None):
-    return f'luxacris-chroma-{siting}{f"-double-{doubled[0]}x{doubled[1]}" if doubled else ""}.glsl'
+def chroma_file(siting, doubled=None, api=''):
+    size = f'-double-{doubled[0]}x{doubled[1]}' if doubled else ''
+    return f'luxacris-chroma-{siting}{size}{"-" + api if api else ""}.glsl'
 
 
 def double_file(f, model='clean', api=''):
@@ -190,11 +191,13 @@ def shaders():
     out += [Shader(deband_file(bits, p), 'deband', (0, 0, bits), {'preset': p})
             for bits in sorted({f.bits for f in FORMATS}) for p in deband.PRESETS]
     for siting in SITINGS:
-        out.append(Shader(chroma_file(siting), 'chroma', (0, 0), {'preset': siting}))
-        out += [Shader(chroma_file(siting, size), 'chroma', (*size,), {'preset': siting, 'doubled': True})
-                for size in DOUBLED]
+        for api in API_SUFFIXES:
+            options = {'preset': siting, 'api': api}
+            out.append(Shader(chroma_file(siting, api=api), 'chroma', (0, 0), options))
+            out += [Shader(chroma_file(siting, size, api), 'chroma', size, dict(options, doubled=True))
+                    for size in DOUBLED]
     out += [Shader(double_file(f, m, api), 'double', (f.width, f.height, f.bits, f.signal), {'preset': m, 'api': api})
-            for f in SIZED if f.doubles for m in DOUBLE_MODELS for api in DOUBLE_APIS]
+            for f in SIZED if f.doubles for m in DOUBLE_MODELS for api in API_SUFFIXES]
     out.append(Shader(UPSCALE_FILE, 'upscale', (0, 0)))
     out += [Shader(downscale_file(s), 'downscale', (0, 0), {'preset': DOWNSCALE[s]}) for s in SIGNALS]
     for strength in sharpen.STRENGTHS:
@@ -294,17 +297,12 @@ def transfer_condition(f, group):
     return f' and ({ours})' if group == '' else f' and not ({ours})'
 
 
-def apis(f):
-    """The APIs a format's profiles are told apart by: Double's layouts where it doubles, else one for all."""
-    return DOUBLE_APIS if f.doubles else ('',)
-
-
 def scaling_profile(f, api, group=''):
     return f'{f.name}-scaling{"-" + api if api else ""}{"-" + group if group else ""}'
 
 
-def chroma_shader(f, siting):
-    return chroma_file(siting, (f.width, f.height) if f.doubles else None)
+def chroma_shader(f, siting, api):
+    return chroma_file(siting, (f.width, f.height) if f.doubles else None, api)
 
 
 OUTPUT = 'luxacris-output'          # the profile of the shaders on the finished picture, off as shipped
@@ -316,10 +314,10 @@ def _append(name, on=True):
 
 def profiles():
     """[(name, condition or None, [lines])]: per format a plain profile of its plane shaders and one of its
-    scaling shaders, the output profile, then one auto profile per format and chroma siting that applies
-    them with Chroma, in the player's stage order (config.PIPELINE), the order mpv runs them in. The
-    auto profiles exclude each other; where Double runs, they are also told apart by the GPU API, for
-    Double's layout. mpv restores what an auto profile set (profile-restore=copy, which also covers what its
+    scaling shaders, the output profile, then auto profiles that apply these with Chroma for each
+    format, siting and renderer, in the player's stage order (config.PIPELINE). The
+    auto profiles exclude each other and select the files for the GPU API for Chroma and, where it
+    runs, Double. mpv restores what an auto profile set (profile-restore=copy, which also covers what its
     nested profiles set) when its condition stops holding, and applies the next one: a video of another
     format, in the playlist or mid-file, gets its own (tests/test_shader_pack_mpv.py)."""
     out = []
@@ -327,7 +325,7 @@ def profiles():
         what = f'{f.width}x{f.height}' if f.width else 'other sizes'
         out.append((f.name, None, [f'profile-desc=Lux Acris plane shaders for {what}, {f.bits}-bit {f.signal.upper()}',
                                    *(_append(name, on) for name, on in plane_shaders(f))]))
-        for api in apis(f):
+        for api in API_SUFFIXES if f.doubles else ('',):
             on = {'': '', 'vulkan': ' on Vulkan'}[api] if f.doubles else ''
             for group in transfer_groups(f):
                 which = ", transfers other than BT.1886 (Downscale: mpv's own scaler)" if group else ''
@@ -340,15 +338,14 @@ def profiles():
                                f'#dither-depth={DITHER_DEFAULT}']))
     for f in FORMATS:
         for siting in SITINGS:
-            for api in apis(f):
+            for api in API_SUFFIXES:
                 for group in transfer_groups(f):
-                    cond = f'{format_condition(f)} and ({siting_condition(siting)})'
-                    if f.doubles:
-                        cond += f' and {api_condition(api)}'
+                    cond = f'{format_condition(f)} and ({siting_condition(siting)}) and {api_condition(api)}'
                     cond += transfer_condition(f, group)
                     out.append((auto_profile(f, siting, api, group), cond,
-                                ['profile-restore=copy', f'profile={f.name}', _append(chroma_shader(f, siting)),
-                                 f'profile={scaling_profile(f, api, group)}', f'profile={OUTPUT}']))
+                                ['profile-restore=copy', f'profile={f.name}', _append(chroma_shader(f, siting, api)),
+                                 f'profile={scaling_profile(f, api if f.doubles else "", group)}',
+                                 f'profile={OUTPUT}']))
     return out
 
 
@@ -372,7 +369,7 @@ CONF_HEAD = '''# {spdx}
 # folder (beside mpv.conf) and add these lines to mpv.conf; the README says more.
 #
 # For each video, one of the auto profiles at the end picks the shaders made for its size, bit depth,
-# transfer and chroma siting: 4:2:0 video at 8 and 10 bits. Other video plays without them.
+# transfer, chroma siting and GPU API. This covers 4:2:0 video at 8 and 10 bits. Other video plays without them.
 # To change a choice, edit the plain profile of the format ([luxacris-<size>-<bits>bit-<signal>]):
 #   - Restore for compressed or streamed video: -detail.glsl -> -compressed.glsl
 #   - Deband for compressed or streamed video: -quality.glsl -> -compressed.glsl
@@ -382,8 +379,8 @@ CONF_HEAD = '''# {spdx}
 # Double, Upscale and Downscale are in [luxacris-<size>-<bits>bit-<signal>-scaling]; remove a line
 # to leave that step to mpv. Downscale's SDR file is made for BT.1886: SDR video with another transfer
 # (sRGB, a gamma, a camera log curve) gets the profiles ending in -other-transfers, without Downscale,
-# and shrinks with mpv's own scaler. Where Double runs, the profiles ending in -vulkan are for mpv on Vulkan
-# (its Vulkan files), the others for any other API. Sharpen and Dither, for every video, are in [{output}], off: remove
+# and shrinks with mpv's own scaler. On Vulkan, the profiles with -vulkan in their name pick the
+# Vulkan files for Chroma and Double. Sharpen and Dither are off for every video in [{output}]. Remove
 # the # before their lines. Sharpen as written is for an SDR output (-pq.glsl for SDR video on an
 # HDR output, -pq-hdr.glsl for HDR video there); Dither for an 8-bit display (dither-10bit.glsl
 # with dither-depth=10 for a 10-bit one).

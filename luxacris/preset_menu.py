@@ -53,11 +53,10 @@ STEP_NOTES = {
     'dither10': 'Taken first. On fine HDR texture at 24 fps, switching to blue noise added about a hundredth '
                 'of a just-noticeable difference. Fit estimates the saving from the measured time for error diffusion '
                 'at 10 bits on this GPU.',
-    # Chroma's figures: docs/plugins/chroma.md, Cost: the whole frame's time over Spline36, what the step saves,
-    # at the picture's size (measured outside the player on 1080p video) and with Double (in the player)
-    'chroma': 'Gives up Chroma\'s extra colour detail over Spline36: about 0.2 to 0.6 dB on natural video '
-              'without compression, far less on compressed video. Saves about 0.05-0.07 ms for 1080p video shown at '
-              '1080p and about 0.4-0.6 ms shown at 2160p with Double, on the reference GPU.',
+    # Chroma's measured costs are in docs/plugins/chroma.md.
+    'chroma': 'Gives up Chroma\'s extra colour detail over Spline36, about 0.2 to 0.6 dB on natural video '
+              'without compression and far less on compressed video. Spline36 can take longer on the reference GPU. '
+              "Fit estimates the saving from this video's timings.",
     'restore_chroma': 'Gives up Restore\'s cleanup of the colour: 0.3 to 0.8 dB on the colour. Saves about '
                       '0.2-0.3 ms at 2160p with Double, on the reference GPU.',
     'restore': 'Gives up Restore\'s cleanup of the brightness as well: 0.15 to 0.4 dB. Saves about 0.5-1 ms '

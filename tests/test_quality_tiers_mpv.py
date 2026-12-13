@@ -6,9 +6,10 @@ A 1080p video doubled into an off-screen 3840×2160 window, Double and Restore o
 - the chain is measured from mpv's pass timers and written to the cache, and on a GPU that keeps it all
   nothing is given up (the costs are printed with -s);
 - a frame budget forced below the measured costs (a test hook: the window's frame_budget) steps down in
-  order, each step from the cache before any new reading, and mpv runs what each step says: no
-  Chroma passes (mpv's own chroma scaling in its place), then Restore's luma part alone, then no Restore passes, then no
-  Double passes and Upscale's; and a budget that only
+  order, each step from the cache before any new reading. It checks Spline36 in Chroma's place,
+  with a longer Chroma time for that one step where Spline36 would save nothing. At the measured
+  costs it checks Restore's luma part alone, then no Restore passes, then Upscale in place of
+  Double. Chroma stays where it costs less than Spline36. A budget that only
   Upscale in Double's place meets takes that step alone, with all of Restore running (these with Double
   Stream kept out of the ranking); then a budget that Double Stream in Double Movie's place meets and the
   lighter steps do not takes it: Double's passes run with Restore's chroma part and without its luma part.
@@ -150,14 +151,27 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
         stream_off = window._tier_stream_off()
         monkeypatch.setattr(window, '_tier_stream_off', lambda asked=True: None)
         scale = window.scale_state
-        # steps add up within a file: each budget sits between the steps taken and the next ranked
-        # combination that holds them, so that combination is the first that fits
-        ladder = [(), ('chroma',), ('chroma', 'restore_chroma'), ('chroma', 'restore_chroma', 'restore'),
-                  ('chroma', 'restore_chroma', 'restore', 'double')]
+        # Check the switch to Spline36 on every GPU. Where none of the measured Chroma time
+        # can be saved this way, force a slower Chroma for that one switch. The remaining
+        # budgets use the real reading, and must leave the faster Chroma running.
+        keep = cost.chroma_back >= cost.chroma
+        prefix = () if keep else ('chroma',)
+        rest = ('restore_chroma', 'restore', 'double')
+        ladder = [(), ('chroma',), *(prefix + rest[:i] for i in range(1, len(rest) + 1))]
         frames = [qt.predict(cost, steps, scale) for steps in ladder]
+        if keep:
+            assert frames[1] == frames[0]
         for n in range(1, len(ladder)):
             step = ladder[n][-1]
-            forced = (frames[n - 1] + frames[n]) / 2          # between this step's frame and the one before
+            forced = (frames[n - 1] + frames[n]) / 2
+            if keep and n == 1:
+                added = cost.chroma_back - cost.chroma + cost.chroma / 4
+                slow = cost._replace(frame=cost.frame + added, chroma=cost.chroma + added)
+                assert qt.cache().put(key, slow)
+                forced = (slow.frame + qt.predict(slow, ('chroma',), scale)) / 2
+            if keep and n == 2:
+                window._tier_reset()
+                assert qt.cache().put(key, cost)
             monkeypatch.setattr(window, 'frame_budget', lambda *args, forced=forced, **kwargs: forced)
             window._tier_judged = None
             window.apply_picture()
@@ -181,6 +195,9 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
                 assert 'rca' not in window.active_shaders
                 assert window.artifact_status == 'Artifact removal off · Restore too slow on this GPU'
                 wait(lambda: not any(d.startswith('RCA ') for d in passes()), 30, 'Restore gone from the passes')
+            if keep and n > 1:
+                assert 'chroma' in window.active_shaders and not window.chroma_off
+                wait(lambda: any(d.startswith(qt.CHROMA_PASSES) for d in passes()), 30, 'Chroma still running')
             assert window._tier_key == key          # the same chain: the steps do not change what it is
             visible = [s for s in qt.ordered(ladder[n]) if s != 'restore_chroma' or 'restore' not in ladder[n]]
             assert window.gpu_fit_line().startswith(' · '.join(qt.STEP_NAMES[s] for s in visible))

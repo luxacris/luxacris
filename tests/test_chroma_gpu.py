@@ -95,9 +95,10 @@ def test_each_siting_runs_at_the_picture_size(api, monkeypatch, tmp_path, reques
         clip = ramp_clip(tmp_path / f'{where}.y4m', tag)
         show(mpv, clip, [], (CW, CH))
         params = mpv.query('video-params')
+        assert gpu_api.context_api(mpv.query('current-gpu-context')) == api
         assert B.siting(params) == (where, ''), (tag, params.get('chroma-location'))
         plain = picture(mpv, tmp_path / f'{where}-plain.png')
-        show(mpv, clip, [B.shader_file(where, SHADER_CACHE)], (CW, CH))
+        show(mpv, clip, [B.shader_file(where, SHADER_CACHE, api=api)], (CW, CH))
         ran = passes(mpv)
         assert [p for p in ran if p.startswith(B.PREFIX)] == list(B.passes()), (where, ran)
         mean, worst = difference(picture(mpv, tmp_path / f'{where}-best.png'), plain)
@@ -122,7 +123,7 @@ def test_a_gpu_decoders_output_runs_chroma_as_software_decoding_does(api, clip, 
     misplaced or missing Chroma moves them by only a code or two."""
     monkeypatch.setenv('LUXACRIS_GPU_API', api)
     mpv = request.getfixturevalue('mpv')
-    path, shader = G.INPUTS / clip, B.shader_file('left', SHADER_CACHE)
+    path, shader = G.INPUTS / clip, B.shader_file('left', SHADER_CACHE, api=api)
     mpv.backend.set('pause', True)
     mpv.backend.set('hwdec', 'no')
     show(mpv, path, [shader], (CW, CH))
@@ -173,7 +174,7 @@ def test_a_12_bit_file_with_a_gpu_decoder_asked_runs_chroma_as_software_decoding
     monkeypatch.setenv('LUXACRIS_GPU_API', api)
     monkeypatch.delenv('LUXACRIS_HWDEC', raising=False)        # the player's own decoder list, guard included
     mpv = request.getfixturevalue('mpv')
-    path, shader = twelve_bit_clip(tmp_path / f'{codec}12.mkv', codec), B.shader_file('left', SHADER_CACHE)
+    path, shader = twelve_bit_clip(tmp_path / f'{codec}12.mkv', codec), B.shader_file('left', SHADER_CACHE, api=api)
     mpv.backend.set('pause', True)
     mpv.backend.set('hwdec', 'no')
     show(mpv, path, [shader], (CW, CH))
@@ -231,7 +232,7 @@ def test_10_and_12_bit_video_runs_at_the_picture_size_as_8_bit_does(api, bits, m
     params = mpv.query('video-params')
     assert params.get('pixelformat') == f'yuv420p{bits}' and B.siting(params) == ('left', ''), params
     plain = picture(mpv, tmp_path / f'd{bits}-plain.png')
-    show(mpv, clip, [B.shader_file('left', SHADER_CACHE)], (CW, CH))
+    show(mpv, clip, [B.shader_file('left', SHADER_CACHE, api=api)], (CW, CH))
     ran = passes(mpv)
     assert [p for p in ran if p.startswith(B.PREFIX)] == list(B.passes()), (bits, ran)
     mean, worst = difference(picture(mpv, tmp_path / f'd{bits}-best.png'), plain)
@@ -257,14 +258,17 @@ def test_an_untagged_siting_renders_as_left(mpv, tmp_path):
 
 
 @pytest.mark.skipif(not doubler.shipped('clean'), reason='Double Movie weights are not in this build')
-def test_with_double_it_writes_the_doubled_size_and_must_come_first(mpv, tmp_path):
+@pytest.mark.parametrize('api', ['vulkan', 'd3d11'])
+def test_with_double_it_writes_the_doubled_size_and_must_come_first(api, monkeypatch, tmp_path, request):
     """At 2x the doubler runs, and Chroma writes the chroma at the doubled size (no scaling after
     it). Listed after the doubler, the picture is wrong."""
+    monkeypatch.setenv('LUXACRIS_GPU_API', api)
+    mpv = request.getfixturevalue('mpv')
     clip = ramp_clip(tmp_path / 'tl.y4m', 'C420paldv')
     show(mpv, clip, [], (CW, CH))
     fmt = doubler.video_format(mpv.query('video-params'))
-    double = doubler.shader_file(fmt, 'clean', SHADER_CACHE)
-    best = B.shader_file('top-left', SHADER_CACHE, B.Double(fmt.width, fmt.height, doubler.ACTIVATE))
+    double = doubler.shader_file(fmt, 'clean', SHADER_CACHE, api=api)
+    best = B.shader_file('top-left', SHADER_CACHE, B.Double(fmt.width, fmt.height, doubler.ACTIVATE), api=api)
     show(mpv, clip, [double], (2 * CW, 2 * CH))
     assert any(p.startswith('DBL ') for p in passes(mpv))
     plain = picture(mpv, tmp_path / 'double-plain.png')
@@ -275,9 +279,16 @@ def test_with_double_it_writes_the_doubled_size_and_must_come_first(mpv, tmp_pat
     mean, most = difference(picture(mpv, tmp_path / 'double-best.png'), plain)
     print('double vs Spline36', round(mean, 3), most)
     assert mean < 1.0 and most < 8, (mean, most)
-    # at the picture's size (no doubling) the same file runs the passes chroma.passes() names
-    show(mpv, clip, [best, double], (CW, CH))
+    # Resize during playback. With Double still loaded the picture must match Chroma alone.
+    mpv.resize(CW, CH)
+    ran = passes(mpv)
+    assert not any(p.startswith('DBL ') for p in ran), ran
+    assert [p for p in ran if p.startswith(B.PREFIX)] == list(B.passes()), ran
+    resized = picture(mpv, tmp_path / 'resized.png')
+    assert not resized.isNull()
+    show(mpv, clip, [B.shader_file('top-left', SHADER_CACHE, api=api)], (CW, CH))
     assert [p for p in passes(mpv) if p.startswith(B.PREFIX)] == list(B.passes())
+    assert resized == picture(mpv, tmp_path / 'native.png')
     # in the other order the picture is wrong where it changes (sharp edges; a smooth ramp hides it)
     edges = edge_clip(tmp_path / 'tl-edges.y4m', 'C420paldv')
     show(mpv, edges, [best, double], (2 * CW, 2 * CH))
@@ -380,31 +391,44 @@ def worst(a, b, names=('together', 'across', 'down')):
     return max(abs(p - q) for line in names for u, v in zip(a[line], b[line]) for p, q in zip(u, v))
 
 
-def doubled(mpv, clip, where):
+def doubled(mpv, clip, where, api):
     """Chroma's variant for the doubler and the doubler at 2x (passes checked); None without Double."""
     if not doubler.shipped('clean'):
         return None
     show(mpv, clip, [], (CW, CH))
     fmt = doubler.video_format(mpv.query('video-params'))
-    best = B.shader_file(where, SHADER_CACHE, B.Double(fmt.width, fmt.height, doubler.ACTIVATE))
-    show(mpv, clip, [best, doubler.shader_file(fmt, 'clean', SHADER_CACHE)], (2 * CW, 2 * CH))
+    best = B.shader_file(where, SHADER_CACHE, B.Double(fmt.width, fmt.height, doubler.ACTIVATE), api=api)
+    show(mpv, clip, [best, doubler.shader_file(fmt, 'clean', SHADER_CACHE, api=api)], (2 * CW, 2 * CH))
     assert [p for p in passes(mpv) if p.startswith(B.PREFIX)] == list(B.passes(True)), where
     return True
+
+
+def test_opengl_runs_the_chroma_passes_at_each_size(monkeypatch, tmp_path, request):
+    """Use the live pass list. Off-screen OpenGL window screenshots can return a stale or black frame."""
+    monkeypatch.setenv('LUXACRIS_GPU_API', 'opengl')
+    mpv = request.getfixturevalue('mpv')
+    for tag, where in TAGS.items():
+        clip = edge_clip(tmp_path / f'{where}.y4m', tag)
+        show(mpv, clip, [B.shader_file(where, SHADER_CACHE, api='opengl')], (CW, CH))
+        assert gpu_api.context_api(mpv.query('current-gpu-context')) == 'opengl'
+        assert [p for p in passes(mpv) if p.startswith(B.PREFIX)] == list(B.passes()), where
+        doubled(mpv, clip, where, 'opengl')
 
 
 @pytest.mark.parametrize('api', ['vulkan', 'd3d11'])
 def test_each_siting_places_a_sharp_edge_as_stored(api, monkeypatch, tmp_path, request):
     """At the picture's size, and with Double at 2x (its variant writes the doubled size): the same
-    picture on both APIs, the one stored."""
+    picture on each API, the one stored."""
     monkeypatch.setenv('LUXACRIS_GPU_API', api)
     mpv = request.getfixturevalue('mpv')
     got = {}
     for tag, where in TAGS.items():
         clip = edge_clip(tmp_path / f'{where}.y4m', tag)
-        show(mpv, clip, [B.shader_file(where, SHADER_CACHE)], (CW, CH))
+        show(mpv, clip, [B.shader_file(where, SHADER_CACHE, api=api)], (CW, CH))
         assert [p for p in passes(mpv) if p.startswith(B.PREFIX)] == list(B.passes()), where
+        assert gpu_api.context_api(mpv.query('current-gpu-context')) == api
         got[where] = profiles(picture(mpv, tmp_path / f'{where}-edge.png'), lines())
-        if doubled(mpv, clip, where):
+        if doubled(mpv, clip, where, api):
             got[f'{where} double'] = profiles(picture(mpv, tmp_path / f'{where}-double.png'), lines(scale=2))
     updating = os.environ.get('LUXACRIS_UPDATE_FIXTURES') == '1' and api == 'vulkan'
     if updating:     # the stored picture is this run's: comparing it with itself would prove nothing
@@ -441,7 +465,7 @@ def test_odd_sizes_and_crops_place_the_edges_as_even_sizes_do(api, monkeypatch, 
         mpv.backend.set(key, value)
     try:
         for tag, where in TAGS.items():
-            for name, shader in (('Spline36', []), ('Chroma', [B.shader_file(where, SHADER_CACHE)])):
+            for name, shader in (('Spline36', []), ('Chroma', [B.shader_file(where, SHADER_CACHE, api=api)])):
                 even = edge_clip(tmp_path / f'{where}-even.y4m', tag, (CW, CH), at)
                 show(mpv, even, shader, (CW + 8, CH + 8))
                 want = profiles(picture(mpv, tmp_path / f'{where}-even.png'), lines(at))
@@ -476,8 +500,9 @@ def test_odd_sizes_and_crops_place_the_edges_as_even_sizes_do(api, monkeypatch, 
                 clip = edge_clip(tmp_path / f'{where}-{size[0]}.y4m', tag, size, at)
                 show(mpv, clip, [], (2 * CW + 8, 2 * CH + 8))
                 fmt = doubler.video_format(mpv.query('video-params'))
-                best = B.shader_file(where, SHADER_CACHE, B.Double(fmt.width, fmt.height, doubler.ACTIVATE))
-                show(mpv, clip, [best, doubler.shader_file(fmt, 'clean', SHADER_CACHE)], (2 * CW + 8, 2 * CH + 8))
+                best = B.shader_file(where, SHADER_CACHE, B.Double(fmt.width, fmt.height, doubler.ACTIVATE), api=api)
+                double = doubler.shader_file(fmt, 'clean', SHADER_CACHE, api=api)
+                show(mpv, clip, [best, double], (2 * CW + 8, 2 * CH + 8))
                 assert [p for p in passes(mpv) if p.startswith(B.PREFIX)] == list(B.passes(True)), (where, size)
                 got[size] = profiles(picture(mpv, tmp_path / f'{where}-{size[0]}-double.png'), lines(at, scale=2))
             print(api, where, 'Double, odd size vs even', worst(got[CW + 1, CH + 1], got[CW, CH]))
