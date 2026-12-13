@@ -95,6 +95,13 @@
 "luxacris/calibration/hdr10-2160p.mkv": "8c6b019630e7de99b540dee499ab9ec06c3dc1bd10992f35650ada548eec6121",
 "luxacris/calibration/sdr-1080p.mkv": "7c24dfabc6019097d6c34ff8c961c99f2a5ec772e640143da0d31a7e7399b2d6",
 "luxacris/shaders/luxacris-bluenoise128.r16": "3a1c1dd40bb6a004c35c70552f5318fa900b79e984a39ea61aa46c53062ee434",
+"site/breakout-16.png": "0c79aa0412a501fb835cd6a0b897e89f25a756d6d4a7bb53e2ab598d27a8f321",
+"site/breakout-256.png": "b4209e72beaef9a20c752b4c5805669f9049e62fa57e468e9254e31162ca5077",
+"site/breakout-32.png": "dad72f03231276d97100777684f013e19524d01242656a97387a9be582806944",
+"site/breakout-lockup-dark.svg": "b292d06d7e0a6686918f19a34f98780b2b05cd2d14b931b10c3ed40938007574",
+"site/picture.jpg": "23e8d4ab5aa5b148c3ec6e1d1f882726b384aeff7460bd9daba25509540e1a82",
+"site/player.jpg": "e5b6a45e1155aed8020e445ccf7e5ab7198b968709bf7725dd60054c15dd2ba4",
+"site/preview.jpg": "15b2f4af5dfc8dedbafaeacefa2538b99527452c825982d3ae56cc9dea10d789",
 "tests/data/golden/inputs/restore.mkv": "287c39bfe6cded1675bf2a3d407baced22187c69575f6f0b36693445b3832db2",
 "tests/data/golden/inputs/restore10.mkv": "daf074accbf5e1a61dee4623eb1299963145e2d1a496a536fc2fb14e65fea4a1"
 }

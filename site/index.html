@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lux Acris – Free video player for Windows 10 and 11</title>
+  <meta name="description" content="Lux Acris is a free, open-source video player for Windows 10 and 11. Play local files and YouTube videos with GPU upscaling, debanding and HDR tone mapping.">
+  <link rel="canonical" href="https://luxacris.com/">
+  <link rel="describedby" href="llms.txt" type="text/plain">
+  <link rel="alternate" type="application/atom+xml" title="Releases" href="https://github.com/luxacris/luxacris/releases.atom">
+  <link rel="icon" type="image/png" sizes="16x16" href="breakout-16.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="breakout-32.png">
+  <link rel="icon" type="image/png" sizes="256x256" href="breakout-256.png">
+  <meta name="theme-color" content="#0f0f10">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://luxacris.com/">
+  <meta property="og:site_name" content="Lux Acris">
+  <meta property="og:title" content="Lux Acris – Free video player for Windows 10 and 11">
+  <meta property="og:description" content="Play local files and YouTube videos with GPU upscaling, debanding and HDR tone mapping.">
+  <meta property="og:image" content="https://luxacris.com/preview.jpg">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Lux Acris video player for Windows showing a hiker in the mountains.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "name": "Lux Acris",
+    "url": "https://luxacris.com/",
+    "mainEntity": {
+      "@type": "SoftwareApplication",
+      "@id": "https://luxacris.com/#player",
+      "name": "Lux Acris",
+      "url": "https://luxacris.com/",
+      "sameAs": "https://github.com/luxacris/luxacris",
+      "applicationCategory": "MultimediaApplication",
+      "operatingSystem": ["Windows 10 (x64)", "Windows 11 (x64)"],
+      "softwareRequirements": "Graphics card and driver with Vulkan or Direct3D 11 support",
+      "description": "Play local files and YouTube videos with GPU upscaling, debanding and HDR tone mapping.",
+      "screenshot": ["https://luxacris.com/player.jpg", "https://luxacris.com/picture.jpg"],
+      "softwareHelp": {
+        "@type": "CreativeWork",
+        "url": "https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md"
+      },
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": 0,
+        "url": "https://github.com/luxacris/luxacris/releases/latest"
+      }
+    }
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <img class="brand" src="breakout-lockup-dark.svg" width="144" height="40" alt="Lux Acris">
+    <nav aria-label="Main">
+      <a href="#picture">Picture</a>
+      <a href="#browser">Browser add-on</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md">User guide</a>
+      <a class="out" href="https://github.com/luxacris/luxacris">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section id="player">
+      <div>
+        <h1>A video player for Windows</h1>
+        <p>Play local files and YouTube videos with GPU upscaling, debanding and HDR tone mapping.</p>
+        <a class="download" href="https://github.com/luxacris/luxacris/releases/latest">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M11 3h2v10.2l4.3-4.3 1.4 1.4L12 17l-6.7-6.7 1.4-1.4 4.3 4.3V3ZM3 15h2v4h14v-4h2v6H3z"/>
+          </svg>
+          Download from GitHub
+        </a>
+        <small>Free and open source · 64-bit (x64)</small>
+      </div>
+      <a class="shot" href="player.jpg">
+        <img src="player.jpg" width="1280" height="720" fetchpriority="high"
+             alt="Full-size screenshot of the player paused on a mountain scene with playback controls below.">
+      </a>
+    </section>
+
+    <section id="picture">
+      <div>
+        <h2>Picture processing</h2>
+        <p>Smooth out bands in a sunset, reduce blocky compression and upscale older videos for a 4K screen.</p>
+        <p>By default, the player aims to keep the picture faithful to the master. Auto chooses which steps to run for each video.</p>
+        <a class="out" href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#picture-settings">Picture settings</a>
+      </div>
+      <a class="shot" href="picture.jpg">
+        <img src="picture.jpg" width="1280" height="720" loading="lazy"
+             alt="Full-size screenshot of the player showing a sunset with Debanding set to Auto.">
+      </a>
+    </section>
+
+    <section id="hdr">
+      <h2>HDR and home cinema</h2>
+      <div>
+        <p>Watch HDR10 and HLG videos on an HDR display, or tone-map them for an SDR screen.
+          In full screen, the player can match your TV’s refresh rate to the film and restore the previous setting when you leave.</p>
+        <a class="out" href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide.md#hdr-and-tone-mapping">HDR guide</a>
+      </div>
+    </section>
+
+    <section id="browser">
+      <h2>Browser add-on</h2>
+      <div>
+        <p>Play YouTube videos in the desktop player without leaving the page, or move them to a second screen.
+          The add-on works with Edge, Chrome and Firefox 140 or later. Edge and Chrome can also process supported SDR videos on other sites.</p>
+        <a class="out" href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide/install.md#add-the-browser-extension">Set up the add-on</a>
+      </div>
+    </section>
+
+    <section id="requirements">
+      <h2>System requirements</h2>
+      <div>
+        <p>You’ll need a graphics card and driver that support Vulkan or Direct3D 11.
+          On GitHub, choose the Setup .exe under Assets.
+          For YouTube, install yt-dlp from Browser setup. Some sites also need Deno.</p>
+        <a class="out" href="https://github.com/luxacris/luxacris/blob/main/COMPATIBILITY.md">Compatibility</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>No account or telemetry.</p>
+    <nav aria-label="Project">
+      <a href="https://github.com/luxacris/luxacris/blob/main/PRIVACY.md">Privacy</a>
+      <a href="https://github.com/luxacris/luxacris">Source code</a>
+      <a href="https://github.com/luxacris/luxacris/blob/main/docs/user-guide/shader-pack.md">Shader pack for mpv</a>
+    </nav>
+  </footer>
+</body>
+</html>

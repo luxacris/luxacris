@@ -15,6 +15,7 @@ them from drifting apart. Read this before adding, moving or splitting a doc.
 | `../ROADMAP.md` | what may come after 1.0, without dates | reference |
 | `../INSTALLER.md` | build, validate and sign an installer; publish an mpv security update | reference |
 | `../COMPATIBILITY.md` | the browser and GPU matrix, checks for another PC (code prints this name) | reference |
+| [../site/index.html](../site/index.html) | the static website, links to the current release and guides, and search metadata | entry |
 | [user-guide.md](user-guide.md) | the user manual for both players and the browser extension | manual |
 | [user-guide/install.md](user-guide/install.md) | install, the extension, yt-dlp and Deno, update, uninstall, run from source | manual |
 | [user-guide/troubleshooting.md](user-guide/troubleshooting.md) | where to look when something goes wrong; common problems | manual |
@@ -62,6 +63,16 @@ link. When two places disagree, the owner is right and the other place is fixed.
   same commit.
 - **Section numbers are stable** where code cites them (the local player design,
   WP-A to WP-F, R1 to R5). Never renumber; a new decision takes the next number.
+
+## Website
+
+Open [the home page](../site/index.html) locally to preview the site. The
+[Publish website workflow](../.github/workflows/pages.yml) publishes only `site/` when run manually
+on `main`. Use the stable release link so the next release needs no edit to the site. Keep the
+[guide index](../site/llms.txt) and the page's structured data consistent with the visible text and guides.
+
+The marks are exact copies from [the brand directory](brand/). When replacing pictures, inspect the new files,
+update the [credits](dev/third-party.md) and follow [the picture checks](../tests/test_shipped_images.py).
 
 ## Budgets
 
