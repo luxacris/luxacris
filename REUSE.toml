@@ -18,11 +18,12 @@ path = ["**/*.json", "**/*.txt", "**/*.html", "**/*.glsl", "**/*.mkv", "**/*.png
 SPDX-FileCopyrightText = "2026 The Lux Acris authors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
-# The documentation: its text, and the pictures in docs/ but the brand's, and the issue forms. Code
+# The documentation includes the website, pictures apart from the brand marks, and issue forms. Code
 # examples in it are also available under the licence of the code they come from.
 [[annotations]]
 path = ["**/*.md", "docs/user-guide/*.png", "docs/brand/mock-frame.png", "docs/dev/fit-to-gpu-flow.html",
-        ".github/ISSUE_TEMPLATE/*.yml"]
+        ".github/ISSUE_TEMPLATE/*.yml", "site/index.html", "site/style.css", "site/*.txt", "site/sitemap.xml",
+        "site/player.jpg", "site/picture.jpg"]
 SPDX-FileCopyrightText = "2026 The Lux Acris authors"
 SPDX-License-Identifier = "CC-BY-4.0"
 
@@ -106,12 +107,13 @@ SPDX-License-Identifier = "Apache-2.0"
 # The logo (the Breakout mark) and the wordmark, and their renderings: a trademark, not licensed
 # (LICENSES/LicenseRef-LuxAcris-Logo.txt). The brand sheet holds them.
 [[annotations]]
-path = ["luxacris/assets/**", "edge-extension/icons/app-*.png", "docs/brand/svg/**", "docs/brand/png/*.png"]
+path = ["luxacris/assets/**", "edge-extension/icons/app-*.png", "docs/brand/svg/**", "docs/brand/png/*.png",
+        "site/breakout-*.png", "site/breakout-lockup-dark.svg"]
 SPDX-FileCopyrightText = "2026 The Lux Acris authors"
 SPDX-License-Identifier = "LicenseRef-LuxAcris-Logo"
 
 [[annotations]]
-path = "docs/brand/concepts.html"
+path = ["docs/brand/concepts.html", "site/preview.jpg"]
 SPDX-FileCopyrightText = "2026 The Lux Acris authors"
 SPDX-License-Identifier = "CC-BY-4.0 AND LicenseRef-LuxAcris-Logo"
 

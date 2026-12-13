@@ -39,6 +39,13 @@ GENERATED = {
     'tests/data/golden/inputs/': 'scripts/golden_frames.py --inputs, from synthetic scenes',
     'luxacris/calibration/': 'scripts/make_calibration.py, from ffmpeg testsrc2',
     'luxacris/shaders/luxacris-bluenoise128.r16': 'luxacris/dither.py (a generated blue-noise texture)',
+    'site/player.jpg': 'off-screen player capture, synthetic mountain scene',
+    'site/picture.jpg': 'off-screen picture settings capture, synthetic sunset',
+    'site/preview.jpg': 'the dark lockup, website text and player capture',
+    'site/breakout-lockup-dark.svg': 'the dark lockup from docs/brand/svg',
+    'site/breakout-16.png': 'the 16 px mark from docs/brand/png',
+    'site/breakout-32.png': 'the 32 px mark from docs/brand/png',
+    'site/breakout-256.png': 'the 256 px mark from docs/brand/png',
     # the one open film, credited (third-party.md): these three files and no folder
     'docs/deck/lux-acris.pdf': 'the deck, as its own export to PDF',
     'docs/deck/slides/double.png': 'a page of the deck, rendered and scaled, its film panels not scaled',

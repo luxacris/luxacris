@@ -83,6 +83,7 @@ Each ID has one source; where an ID is written twice, a test holds the two equal
     `local_ui.py`), and nowhere else on that page;
   - the extension: the toolbar icon, the popup heading, or the label `Lux Acris` next to the YouTube
     switch, one per surface (the popup heading and the switch label are on different screens);
+  - the website: the lockup once in the header (`site/index.html`);
   - launcher icons, the taskbar, Explorer and Start, because Windows shows one icon per app.
 
   Where it must not appear: plugin rows and processing names; status lines, notes and tooltips;

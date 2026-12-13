@@ -255,6 +255,8 @@ files and lies outside the folders whose pictures the project draws or renders f
 | Folder | Made by |
 |---|---|
 | `docs/user-guide/` | `scripts/capture_user_guide.py`, from its synthetic clip (a drawn dusk sky over a dark band), off-screen |
+| `site/player.jpg` and `site/picture.jpg` | Two silent clips made from OpenAI ImageGen stills. Off-screen captures with the `Capture` API in `scripts/capture_user_guide.py`, using a custom `run` for the website. Mountain (`--clip ridge.mkv --start 7`) with `show_controls()` and `frame(menu=False)`. Sunset (`--clip sunset.mkv --start 12`) with `menu.options('deband')` and `frame()`. Both PNGs exported to JPEG with FFmpeg (`-c:v mjpeg -pix_fmt yuvj444p -q:v 1`). |
+| `site/breakout-*` and `site/preview.jpg` | Unchanged marks from `docs/brand/` and a social preview made from the dark lockup, website text and the player screenshot, rendered at 1280 × 640 in headless Chrome. The download arrow in `site/index.html` was drawn for the site. |
 | `docs/brand/png/`, `docs/brand/concepts.html` | `docs/brand/tools/build_brand.py`, offscreen Qt; the player mock-ups lie over a drawn frame (`docs/brand/mock-frame.png`, a dithered gradient) |
 | `luxacris/assets/`, `edge-extension/icons/app-*.png` | the Breakout mark |
 | `edge-extension/icons/` (others) | Material Design Icons through QtAwesome |

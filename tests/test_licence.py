@@ -237,10 +237,14 @@ def test_the_logo_is_not_licensed_and_the_docs_are_cc_by():
             in logo), logo
     assert 'concept' not in logo.lower()
     for rel in ('luxacris/assets/breakout.svg', 'luxacris/assets/breakout.ico', 'edge-extension/icons/app-128.png',
-                'docs/brand/svg/breakout-lockup-dark.svg', 'docs/brand/png/breakout-local-256.png'):
+                'docs/brand/svg/breakout-lockup-dark.svg', 'docs/brand/png/breakout-local-256.png',
+                'site/breakout-lockup-dark.svg', 'site/breakout-16.png', 'site/breakout-32.png', 'site/breakout-256.png'):
         assert annotated(rel, notes)[0] == 'LicenseRef-LuxAcris-Logo', rel
-    for rel in ('README.md', 'docs/user-guide.md', 'docs/plugins/restore.md', 'docs/user-guide/main-window.png'):
+    for rel in ('README.md', 'docs/user-guide.md', 'docs/plugins/restore.md', 'docs/user-guide/main-window.png',
+                'site/index.html', 'site/style.css', 'site/player.jpg', 'site/picture.jpg',
+                'site/sitemap.xml', 'site/robots.txt', 'site/llms.txt'):
         assert annotated(rel, notes)[0] == 'CC-BY-4.0', rel
+    assert annotated('site/preview.jpg', notes)[0] == 'CC-BY-4.0 AND LicenseRef-LuxAcris-Logo'
     assert annotated('edge-extension/icons/play.png', notes)[0] == APACHE      # Material Design Icons
 
 
