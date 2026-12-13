@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "version": "1.1.0",
+    "protocol": 7,
+    "sha256": "5ce3a1da28cdbf9a5dcffb4e26133157ccd044393ee71a058dfbac28a24e3089"
+  }
+]
