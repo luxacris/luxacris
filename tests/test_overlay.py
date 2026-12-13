@@ -14,6 +14,7 @@ from luxacris.attached_overlay import AttachedOverlay, layout, page_fit, page_pl
 from luxacris.browser_protocol import validate
 from luxacris.app import PlayerWindow
 from conftest import FOREGROUND, background_window
+from test_player_layout import any_size  # noqa: F401  (any_size: the windows here are sized past a small screen)
 
 
 def frame(**changes):
