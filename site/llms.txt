@@ -15,8 +15,8 @@ For YouTube, install yt-dlp from Browser setup. Some sites also need Deno.
 - [Official website](https://luxacris.com/)
 - [Latest stable release with the installer, add-ons and SHA-256 checksums](https://github.com/luxacris/luxacris/releases/latest)
 - [Latest stable version, publication date and asset URLs in JSON](https://api.github.com/repos/luxacris/luxacris/releases/latest)
-- [Installation and browser add-on setup](https://raw.githubusercontent.com/luxacris/luxacris/main/docs/user-guide/install.md)
-- [Compatibility, tested hardware and limitations](https://raw.githubusercontent.com/luxacris/luxacris/main/COMPATIBILITY.md)
+- [Installation and browser add-on setup](https://github.com/luxacris/luxacris/blob/main/docs/user-guide/install.md) ([Markdown](https://raw.githubusercontent.com/luxacris/luxacris/main/docs/user-guide/install.md))
+- [Compatibility, tested hardware and limitations](https://github.com/luxacris/luxacris/blob/main/COMPATIBILITY.md) ([Markdown](https://raw.githubusercontent.com/luxacris/luxacris/main/COMPATIBILITY.md))
 
 ## Playback
 
@@ -28,5 +28,5 @@ For YouTube, install yt-dlp from Browser setup. Some sites also need Deno.
 
 - [Source code and licences](https://github.com/luxacris/luxacris)
 - [Release history](https://raw.githubusercontent.com/luxacris/luxacris/main/CHANGELOG.md)
-- [Privacy, network use and optional browser sign-in](https://raw.githubusercontent.com/luxacris/luxacris/main/PRIVACY.md)
+- [Privacy, network use and optional browser sign-in](https://github.com/luxacris/luxacris/blob/main/PRIVACY.md) ([Markdown](https://raw.githubusercontent.com/luxacris/luxacris/main/PRIVACY.md))
 - [Optional local MCP tools for developers running from source, disabled by default](https://raw.githubusercontent.com/luxacris/luxacris/main/docs/dev/control.md)
