@@ -70,6 +70,8 @@ def test_site_and_app_identify_the_same_player_and_download(page):
     assert app['sameAs'] == REPO
     assert app['softwareHelp']['url'] == BLOB + 'docs/user-guide.md'
     assert app['operatingSystem'] == ['Windows 10 (x64)', 'Windows 11 (x64)']
+    assert app['softwareRequirements'] == 'Graphics card and driver with Vulkan or Direct3D 11 support'
+    assert 'graphics card and driver that support Vulkan or Direct3D 11' in page.content('p')
     assert app['offers']['price'] == 0 and app['isAccessibleForFree'] is True
     download, = [a['href'] for a in page.attrs('a') if a.get('class') == 'download']
     assert download == app['offers']['url'] == RELEASE
@@ -142,7 +144,9 @@ def test_page_and_text_index_point_to_real_documentation(page):
     for line in summary.splitlines():
         assert line in visible, line
     docs = re.findall(r'\]\(([^)]+)\)', index)
-    assert {HOME, REPO, RELEASE, API, RAW + 'COMPATIBILITY.md', RAW + 'PRIVACY.md'} <= set(docs)
+    assert {HOME, REPO, RELEASE, API} <= set(docs)
+    for guide in ('docs/user-guide/install.md', 'COMPATIBILITY.md', 'PRIVACY.md'):
+        assert {BLOB + guide, RAW + guide} <= set(docs)
     for link in links + docs:
         if link.startswith('#'):
             assert any(attrs.get('id') == link[1:] for _, attrs in page.tags), link
