@@ -102,9 +102,9 @@ with Double Max in place of Double Movie.
   on a slower one, Fit to this GPU turns steps down. Tested graphics cards and browsers:
   [COMPATIBILITY.md](COMPATIBILITY.md).
 - For the browser extension: Microsoft Edge, Google Chrome or Firefox 140 or later.
-- For YouTube and other supported video pages, you need yt-dlp, a separate open-source program.
-  Use your own copy or let the player download it when you ask. Some sites also need Deno,
-  which the player can download the same way.
+- To open YouTube and other supported video pages in the desktop player, you need yt-dlp,
+  a separate open-source program. You can use your own copy or let the player download it when
+  you ask. Some sites also need Deno, which the player can download the same way.
 
 ## Install
 
