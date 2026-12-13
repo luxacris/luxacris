@@ -75,6 +75,23 @@ async function main() {
   const heavy = JSON.parse(JSON.stringify(first));
   Object.assign(heavy.scenario, {outRes: '4320p', outW: 7680, outH: 4320, gpu: 0.25, fps: 60, refresh: 120});
   const result = {kept, values: 0, injected: {}, errors: {}};
+  result.deband = [];
+  for (const api of ['vk', 'vk_mc', 'd3d11']) {
+    for (const [srcW, srcH] of [[1280,720], [1920,1080], [2048,960], [1920,1081], [3840,2160]]) {
+      const s = {...first.scenario, api, srcW, srcH, chroma:'420', gpu:1};
+      const c = window.ctxOf(s);
+      const step = window.decide(s).ladder.find(e => e.e.id === 'deband_builtin').def;
+      const cost = g => window.costOf(g, s, c).find(p => p.id === 'deband');
+      for (const deband of ['detail', 'compressed', 'off', 'builtin']) {
+        const g = window.resolve({...first.presets[0], deband}, s, c);
+        const before = cost(g);
+        const applies = step.applies(g);
+        if (applies) step.apply(g);
+        const after = cost(g);
+        result.deband.push([api, srcW * srcH, deband, applies, before.ms, after.ms, after.stepped]);
+      }
+    }
+  }
   // a ladder from before Denoise without Temporal shipped (no ladderVersion) holds it off at the candidates' place:
   // upgrade() gives it its shipped place, on; one the viewer had turned on keeps its place
   const old = JSON.parse(JSON.stringify(first));

@@ -70,9 +70,8 @@ STEP_NOTES = {
               '2160p, on the reference GPU.',
     'downscale': 'Mitchell\'s error is 1.7 to 2.5 times Downscale\'s, on a measure of its own (not in dB). '
                  'Saves about 0.16 ms on Direct3D 11 and nothing measurable on Vulkan, where it is not taken.',
-    'deband': 'Taken last. Deband\'s gain is measured on banding, not in dB. mpv\'s built-in takes about a third to '
-              'three fifths of Deband\'s time on Vulkan (Deband: 0.25-0.47 ms at 2160p); on Direct3D 11 it can '
-              'take more than Deband, and then saves nothing.',
+    'deband': "Last by default. Fit tries mpv's built-in at Mild or Balanced only on Vulkan with up to "
+              "1920×1080 source pixels. At 4K it can take more GPU time than Deband.",
     'bilinear': 'Bilinear\'s loss against Spline36 has no figure measured here. Saves about two thirds of '
                 'Spline36\'s time (0.15-0.36 ms at 2160p, on the reference GPU).',
     'dither': 'At 8 bits, blue noise can leave more error in fine texture. Fit estimates the saving from the '

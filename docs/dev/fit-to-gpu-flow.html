@@ -247,8 +247,19 @@ const COST = {
     {api:DX, inp:P2160, out:P1080, ms:0.209, ref:'docs/plugins/downscale.md (Cost)'},
     {api:DX, inp:P2160, out:P720, ms:0.188, ref:'docs/plugins/downscale.md (Cost)'}]},
   deband: { basis:'src', pts:[
-    {api:VK, src:P2160, ms:0.290, range:'0.289–0.290', ref:'docs/plugins/deband.md (Cost)'},
-    {api:DX, src:P2160, ms:0.374, range:'0.358–0.374', ref:'docs/plugins/deband.md (Cost)'}]},
+    {api:VKMC, src:P1080, ms:0.1456, range:'0.1421–0.1456', ref:'docs/plugins/deband.md (Fit to this GPU)'},
+    {api:VKMC, src:P2160, ms:0.2273, range:'0.2154–0.2273', ref:'docs/plugins/deband.md (Fit to this GPU)'},
+    {api:VKP, src:P1080, ms:0.1420, range:'0.1394–0.1420', ref:'docs/plugins/deband.md (Fit to this GPU)'},
+    {api:VKP, src:P2160, ms:0.2200, range:'0.2174–0.2200', ref:'docs/plugins/deband.md (Fit to this GPU)'},
+    {api:DX, src:P1080, ms:0.0762, range:'0.0753–0.0762', ref:'docs/plugins/deband.md (Fit to this GPU)'},
+    {api:DX, src:P2160, ms:0.1498, range:'0.1474–0.1498', ref:'docs/plugins/deband.md (Fit to this GPU)'}]},
+  deband_builtin: { basis:'src', pts:[
+    {api:VKMC, src:P1080, ms:0.0832, range:'0.0780–0.0832', ref:'docs/plugins/deband.md (Fit to this GPU)'},
+    {api:VKMC, src:P2160, ms:0.2614, range:'0.2378–0.2614', ref:'docs/plugins/deband.md (Fit to this GPU)'},
+    {api:VKP, src:P1080, ms:0.1222, range:'0.1122–0.1222', ref:'docs/plugins/deband.md (Fit to this GPU)'},
+    {api:VKP, src:P2160, ms:0.2614, ref:'docs/plugins/deband.md (Fit to this GPU)'},
+    {api:DX, src:P1080, ms:0.0830, ref:'docs/plugins/deband.md (Fit to this GPU)'},
+    {api:DX, src:P2160, ms:0.3752, ref:'docs/plugins/deband.md (Fit to this GPU)'}]},
   denoise_light: { basis:'src', pts:[
     {api:VK, src:P2160, ms:6.04, range:'4.85–6.04', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
     {api:VK, src:P1080, ms:2.57, range:'2.32–2.57', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
@@ -446,8 +457,8 @@ const STEPS = {
     applies:(g)=>g.sharpen.on, apply:(g)=>{g.sharpen.on=false; g.sharpen.why='Off · too slow on this GPU';},
     loss:()=>0.28, lossText:'Low on SDR enlarged 2× by Upscale gives −0.07 dB on sharp masters to +0.63 on soft ones (docs/plugins/sharpen.md); 0.28 = midpoint; its other strengths are chosen on codec error, not on this scale; last but one in the players’ order'},
   deband_builtin:{name:'mpv built-in in place of Deband', stage:'deband', on:true,
-    applies:(g)=>g.deband.mode==='detail'||g.deband.mode==='compressed', apply:(g)=>{g.deband.mode='builtin'; g.deband.why='mpv built-in · too slow on this GPU';},
-    loss:()=>null, lossText:'taken last; not measured against Deband in dB; mpv’s built-in takes 0.27–0.59 of Deband’s passes on Vulkan, 0.57–1.30 on Direct3D 11 (more than Deband at a 2160p source), shown at 3840×2160 on the RX 9070 XT (design 11.20)'}
+    applies:(g)=>g.deband.canStep && (g.deband.mode==='detail'||g.deband.mode==='compressed'), apply:(g)=>{g.deband.mode='builtin'; g.deband.why='mpv built-in · too slow on this GPU';},
+    loss:()=>null, lossText:'Last by default. Fit counts a saving only on Vulkan up to 1920×1080 source pixels. On a 4K source mpv’s built-in can take longer. The quality difference is measured in banding.'}
 };
 
 /* ====================================================================================
@@ -593,7 +604,7 @@ function resolve(p, s, c){
   if (dmode==='auto'){ const q=s.quality;
     dmode = p7 ? 'off' : q==='compressed' ? 'compressed' : (q==='remux' && s.bits>=10) ? 'off' : 'detail';
     dwhy = 'Auto · '+({off:'off', compressed:'compressed', detail:'detail-preserving'}[dmode])+' (simplified)'; }
-  g.deband = {mode:dmode, why:dwhy};
+  g.deband = {mode:dmode, why:dwhy, canStep:VK.includes(s.api) && c.srcPx>0 && c.srcPx<=P1080};
   if (dmode!=='off' && dmode!=='builtin' && s.chroma==='444'){ g.deband.mode='off'; g.deband.why='bypassed · 4:4:4'; }
   // Rescale
   const r = c.ratio; const gate = p.gate==='off' ? Infinity : parseFloat(p.gate);
@@ -657,8 +668,10 @@ function costOf(g, s, c){
   else add('restore','Restore', g.restore.why||'Off', null, {off:true, stepped:/too slow/.test(g.restore.why)});
   // Deband
   if (g.deband.mode==='detail'||g.deband.mode==='compressed') add('deband','Deband', g.deband.mode==='detail'?'detail-preserving':'compressed', lookup('deband',api,q), {why:g.deband.why});
-  else if (g.deband.mode==='builtin'){ const l=lookup('deband',api,q); const lk={...l, ms:Math.max(0.02, l.ms-0.12*(c.srcPx/P2160)), kind:'D', how:'Deband − 0.12 ms (measured difference at 4K, Vulkan), '+l.how};
-    add('deband','Deband','mpv built-in', lk, {why:g.deband.why, stepped:/too slow/.test(g.deband.why)}); }
+  else if (g.deband.mode==='builtin'){
+    const stepped=/too slow/.test(g.deband.why), l=lookup('deband',api,q);
+    const lk=stepped ? {...l, ms:l.ms*0.96, kind:'D', range:null, how:'Fit budgets 96% of Deband ('+l.how+')'} : lookup('deband_builtin',api,q);
+    add('deband','Deband','mpv built-in', lk, {why:g.deband.why, stepped}); }
   else add('deband','Deband', g.deband.why||'Off', null, {off:true});
   // Double
   const sc = g.scale;
@@ -1037,7 +1050,7 @@ function viewData(){
     'Upscale in place of Double: the whole frame saves more than Double\'s passes (the players\' estimate is on the safe side); its quality after Double is measured for Upscale version 1 only.',
     'Mitchell in place of Downscale: the whole frame saved 0.00-0.03 ms on Vulkan matrix cores and 0.05-0.20 ms on Direct3D 11 (2160p and 1440p sources shown at 1080p and 1440p).',
     'Chroma upscaler: Chroma and Spline36 in the player; Bilinear (a candidate): its time measured in the player, its quality outside it.',
-    'Deband: per-preset cost not stated; mpv built-in strengths not measured one by one.',
+    'Deband uses the upper time across both presets with the other filters on. The direct mpv built-in choice uses Balanced timings.',
     'Denoise temporal: the level\'s time plus what Temporal adds, each at the top of its range (docs/plugins/denoise.md, Cost; 720p from the 1080p points); one setting moves by up to 1.2 ms between runs at 2160p.',
     'Motion: measured only at 120 Hz; per-level quality not measured; not measured together with Sharpen and Dither per refresh.',
     'Budget: the playback speed and deinterlacing are in the players\' budget; under display sync without Motion, whether the chain re-renders repeated frames is not measured.',

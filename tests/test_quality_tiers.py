@@ -1026,7 +1026,7 @@ def single_stage(player, **choices):
 
 @pytest.mark.parametrize(('step', 'choices', 'desc', 'rest'), [
     ('sharpen', {'sharpen': True, 'sharpener': 'Medium'}, 'luxacris sharpen (medium)', 15.0),
-    ('deband', {'deband': True, 'debander': 'Deband · detail-preserving'}, 'PMP 1', 14.5),
+    ('deband', {'deband': True, 'debander': 'Deband · detail-preserving'}, 'PMP 1', 13.73),
     ('denoise', {'denoise': True}, 'luxacris denoise 1', 15.0),
     ('denoise_temporal', {'denoise': True, 'denoiseTemporal': True}, 'luxacris denoise 1', 13.8),
     ('dither', {'dither': 'Error diffusion'}, 'luxacris dither 8-bit', 15.0),
@@ -1620,9 +1620,97 @@ def test_sharpen_off_counts_only_while_auto_would_sharpen(player):
     assert not player._tier_in_effect() and player._tier_key
 
 
+def test_only_small_vulkan_sources_budget_a_saving_with_mpvs_deband():
+    size = 1920 * 1080
+    assert qt.BUILTIN_DEBAND_SHARE == {'Mild': 0.96, 'Balanced': 0.96, 'Strong': 1.00}
+    for strength in ('Mild', 'Balanced', 'Strong', 'unknown'):
+        ratio = qt.BUILTIN_DEBAND_SHARE.get(strength, 1)
+        for api in ('vulkan', 'd3d11', 'opengl', None):
+            for pixels in (0, 1280 * 720, size, size + 1, 3840 * 2160):
+                expected = ratio if api == 'vulkan' and 0 < pixels <= size else 1
+                builtin = qt.builtin_deband_estimate(.25, api, pixels, strength)
+                assert builtin == pytest.approx(.25 * expected)
+                cost = qt.Costs(12, deband=.25, builtin=builtin)
+                assert qt.saving('deband', cost) == pytest.approx(.25 - builtin)
+                assert qt.builtin_deband_estimate(0, api, pixels, strength) == 0
+
+
+def test_fit_estimates_the_actual_builtin_strength_when_substituting_for_deband(player):
+    single_stage(player, deband=True, debander='Deband · compressed video')
+    player.gpu_context = 'winvk'
+    for strength in ('Strong', 'Balanced', 'Mild'):
+        player.set_picture({'debandStrength': strength})
+        player.apply_picture()
+        share = qt.BUILTIN_DEBAND_SHARE[strength]
+        assert player._with_estimates(qt.Costs(9, deband=2, builtin=.01)).builtin == pytest.approx(2 * share)
+        assert player._tier_step_runs('deband') == (share < 1)
+
+
+@pytest.mark.parametrize('preset', ['Deband · detail-preserving', 'Deband · compressed video'])
+def test_deband_estimates_follow_the_source_and_release_the_step_on_a_larger_track(player, preset):
+    single_stage(player, deband=True, debander=preset)
+    player.gpu_context = 'winvk'
+    player.scale_state = UP2
+    player.apply_picture()
+    cost = qt.Costs(17, deband=3, builtin=.01)
+    assert player._tier_step_runs('deband')
+    assert player._with_estimates(cost).builtin == pytest.approx(3 * qt.BUILTIN_DEBAND_SHARE['Balanced'])
+    player._tier_take(('deband',), 1000 / 60, 17, cached=True)
+    player.apply_picture()
+    assert player.deband_active == 'builtin' and player._tier_in_effect() == ('deband',)
+    # The window is now smaller than the source. Account for the new decoded size
+    # even when Fit holds the step from the previous track.
+    player.scale_state = Scaling((3840, 2160), (1920, 1080))
+    player.video_params = dict(HD, w=3840, h=2160, dw=3840, dh=2160, pixelformat='yuv420p10')
+    player._video_format_changed(force=True)
+    assert not player._tier_in_effect() and 'pmp' in player.active_shaders and not player._tier_step_runs('deband')
+    for whole in (True, False):
+        assert player._with_estimates(cost, whole=whole).builtin == cost.deband
+    assert 'too slow' not in player.deband_status
+    player.set_picture({'debander': 'mpv built-in'})
+    assert player.deband_active == 'builtin' and not player._tier_in_effect()
+
+
+def test_vulkan_does_not_time_a_4k_deband_as_a_possible_last_step(player):
+    single_stage(player, deband=True, debander='Deband · compressed video')
+    player.gpu_context = 'winvk'
+    player.video_params = dict(HD, w=3840, h=2160, dw=3840, dh=2160)
+    player._video_format_changed(force=True)
+    assert 'pmp' in player.active_shaders
+    read(player, passes(rest=18))
+    assert player.tier_cost is None and not player._cost_timer.isActive()
+
+
+def test_fit_does_not_count_the_old_forty_percent_when_mpvs_deband_cannot_close_the_gap(player):
+    single_stage(player, deband=True, debander='Deband · detail-preserving', debandStrength='Balanced')
+    player.gpu_context = 'winvk'
+    player.apply_picture()
+    # With a 16.67 ms budget and 3 ms of Deband, the old saving would have sufficed.
+    slow = passes(rest=14.5)
+    slow['fresh'].append({'desc': 'PMP 1', 'avg': 3e6})
+    read(player, slow)
+    read(player, slow)
+    assert player.tier_cost.frame == pytest.approx(17.5)
+    assert player.tier_drops and not player.tier_steps and 'pmp' in player.active_shaders
+
+
+def test_held_deband_step_requires_the_running_renderer_to_save_time(player):
+    single_stage(player, deband=True, debander='Deband · compressed video')
+    player.gpu_context = 'winvk'
+    player.apply_picture()
+    player._tier_take(('deband',), 1000 / 60, 17, cached=False)
+    player.apply_picture()
+    assert player.deband_active == 'builtin' and player._tier_in_effect() == ('deband',)
+    player.gpu_context = 'd3d11'
+    player.apply_picture()
+    assert not player._tier_in_effect() and 'pmp' in player.active_shaders
+    assert not player._tier_step_runs('deband')
+
+
 def test_deband_waits_for_an_auto_choice_after_its_step(player):
     from luxacris import pmp_deband
     single_stage(player, deband=True, debander='Deband · detail-preserving')
+    player.gpu_context = 'winvk'
     player._tier_take(('deband',), 1000 / 60, 18, cached=False)
     player.apply_picture()
     assert player._tier_in_effect() == ('deband',)
@@ -7873,6 +7961,8 @@ def test_the_fit_menu_shows_the_hold_until_the_cached_picture_returns(player, st
 ], ids=['Sharpen', 'Deband', 'Denoise', 'Temporal', '8-bit Dither', '10-bit Dither', 'Spline36', 'Chroma'])
 def test_compare_holds_changes_inside_a_stage_alone_and_beside_upscale(player, step, picture, beside_double):
     play(player, fps=60)
+    if step == 'deband':
+        player.gpu_context = 'winvk'
     player.set_picture(picture)
     player._swapchain('rgb10a2' if step == 'dither10' else 'rgba8')
     steps = [step]
@@ -8035,6 +8125,8 @@ def test_restore_luma_only_stops_counting_when_restore_does_no_work(player):
 @pytest.mark.parametrize('change', ['option', 'preset', 'size', 'depth', 'track'])
 def test_fit_waits_for_compare_to_end_after_a_picture_change(player, step, enabled, disabled, change):
     play(player, fps=60)
+    if step == 'deband':
+        player.gpu_context = 'winvk'
     resize(player, 3840, 2160)
     player.set_picture({'rescaleDoubleFrom': None, 'artifacts': False, **enabled})
     depth = 'rgb10a2' if step == 'dither10' else 'rgba8'
