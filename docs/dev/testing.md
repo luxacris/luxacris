@@ -686,6 +686,13 @@ need numpy, scipy or torch, the installer build (PyInstaller, Inno Setup, the pl
 test-media index skip and say why. No test reaches the network: only the
 install steps (and the actions' own setup) download.
 
+A routine test does not rest on the PC it runs on. The account can be an elevated administrator, whose programs
+make what the Administrators group owns where they name no owner: a test's pipe server holds its name as the
+player's does (`local_pipes.reserve`), so this user owns it. Windows holds a window to about the desktop's size,
+and the runner's desktop is small: a test that sizes a window past it lifts that limit (`any_size` in
+`tests/test_player_layout.py`). `time.monotonic()` starts at no set point, so it can read less than any interval a
+test sets: a time that means "never yet" starts at `float('-inf')`, not 0.0.
+
 The workflow has read-only permissions and does not keep the checkout's token. Each action is pinned by its
 commit, with the release in a comment: to update one, take the new release's commit from the action's
 repository and change both.

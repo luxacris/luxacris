@@ -877,10 +877,13 @@ def test_a_sound_encoder_that_does_not_start_is_said_in_the_viewers_words(tmp_pa
 
 
 def test_progress_is_said_no_more_often_than_its_interval(capsys, monkeypatch, tmp_path):
-    monkeypatch.setattr(J, 'PROGRESS_S', 3600.0)
-    write(tmp_path, Mpv(out=[DREW, 'copy 0.000000 20.000000 ', 'copy 10.000000 20.000000 ',
-                             'copy 20.000000 20.000000 ']))
-    assert [(m['step'], m['position']) for m in said(capsys)] == [('picture', 0.0), ('join', 0.0)]
+    """Each program's first progress line is said at once, whatever the clock reads: the interval here is longer than
+    any machine's clock has run, as the shipped one is on a machine started a moment ago."""
+    monkeypatch.setattr(J, 'PROGRESS_S', float('inf'))
+    write(tmp_path, None, programs=Programs(
+        Mpv(out=[DREW, 'copy 0.000000 20.000000 ', 'copy 10.000000 20.000000 ', 'copy 20.000000 20.000000 ']),
+        join=Mpv(out=['out_time_us=5000000', 'out_time_us=10000000', 'out_time_us=20000000', 'progress=end'])))
+    assert [(m['step'], m['position']) for m in said(capsys)] == [('picture', 0.0), ('join', 0.0), ('join', 5.0)]
 
 
 def test_a_video_of_no_known_length_says_the_time_written(capsys, tmp_path):

@@ -524,7 +524,8 @@ def run_mpv(arguments, message, stop=None, run=subprocess.Popen, log=lambda line
     beside = threading.Thread(
         target=lambda: [say_line(raw.decode('utf-8', 'replace').rstrip()) for raw in process.stderr], daemon=True)
     beside.start()
-    drawn, disabled, said, first, duration = None, '', 0.0, None, None
+    # said: when progress was said last; never yet, so the first is said at once, whatever the clock reads
+    drawn, disabled, said, first, duration = None, '', float('-inf'), None, None
     for raw in process.stdout:
         line = raw.decode('utf-8', 'replace').strip()
         status = STATUS_LINE.match(line)
@@ -562,7 +563,7 @@ def run_ffmpeg(arguments, message, duration, stop=None, run=subprocess.Popen):
     beside = threading.Thread(target=lambda: errors.extend(raw.decode('utf-8', 'replace').strip()
                                                            for raw in process.stderr), daemon=True)
     beside.start()
-    said = 0.0
+    said = float('-inf')        # never yet: the first progress line is said at once (run_mpv)
     for raw in process.stdout:
         found = T.PROGRESS.match(raw.decode('utf-8', 'replace').strip())
         if found and time.monotonic() - said >= PROGRESS_S:

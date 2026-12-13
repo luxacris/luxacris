@@ -409,20 +409,24 @@ def test_no_cookie_reaches_a_squatter(another_account, monkeypatch):
 def test_the_host_hands_its_foreground_right_on_only_for_show_log(monkeypatch):
     """Show log brings the Playback log to the front: Windows lets the player do that only when the host,
     started by the browser the viewer clicked in, allows the player's process (the pipe server's, a stand-in PID
-    here: the test's server is its own process); no other request hands the right on."""
+    here: the test's server is its own process); no other request hands the right on. The server holds its name
+    as the player's does (reserve: this user owns the pipe, also where an elevated administrator's programs make
+    what the Administrators group owns)."""
     qapp()
     name = unique('browser')
     server = QLocalServer()
-    assert server.listen(name)
-    allowed = []
-    monkeypatch.setattr(browser_bridge, 'allow_foreground', allowed.append)
-    monkeypatch.setattr(local_pipes, 'server_pid', lambda socket: 4242)
+    held = local_pipes.reserve(name)
     try:
+        assert server.listen(name)
+        allowed = []
+        monkeypatch.setattr(browser_bridge, 'allow_foreground', allowed.append)
+        monkeypatch.setattr(local_pipes, 'server_pid', lambda socket: 4242)
         for message in ({'action': 'status'}, {'action': 'log'}, {'action': 'release', 'video': 'aqz-KE-bpKQ'}):
             browser_bridge._send_request(message, name, 500).abort()
         assert allowed == [4242]
     finally:
         server.close()
+        held.close()
 
 
 def test_another_session_is_refused_too(monkeypatch):
