@@ -50,9 +50,9 @@ NOT_RANKED = 'Not ranked by itself: no measured quality cost to rank it by.'
 # (docs/dev/names.md). The figures and their sources: design 11.20 (the shipped steps' table, and "Presets" for
 # the candidates, measured in the player).
 STEP_NOTES = {
-    'dither10': 'Taken first. Error diffusion at 10 bits halves the error of blue noise on fine HDR texture, but '
-                'that is about a hundredth of a just-noticeable difference (its own error measure, not in dB). '
-                'Saves about 2 ms a picture at 2160p on the reference GPU.',
+    'dither10': 'Taken first. On fine HDR texture at 24 fps, switching to blue noise added about a hundredth '
+                'of a just-noticeable difference. Fit estimates the saving from the measured time for error diffusion '
+                'at 10 bits on this GPU.',
     # Chroma's figures: docs/plugins/chroma.md, Cost: the whole frame's time over Spline36, what the step saves,
     # at the picture's size (measured outside the player on 1080p video) and with Double (in the player)
     'chroma': 'Gives up Chroma\'s extra colour detail over Spline36: about 0.2 to 0.6 dB on natural video '
@@ -76,8 +76,8 @@ STEP_NOTES = {
               'take more than Deband, and then saves nothing.',
     'bilinear': 'Bilinear\'s loss against Spline36 has no figure measured here. Saves about two thirds of '
                 'Spline36\'s time (0.15-0.36 ms at 2160p, on the reference GPU).',
-    'dither': 'Error diffusion\'s gain is measured on its own error measure, not in dB. Blue noise takes about a '
-              'tenth of its time (error diffusion: 0.8 ms at 2160p, on the reference GPU).',
+    'dither': 'At 8 bits, blue noise can leave more error in fine texture. Fit estimates the saving from the '
+              'time error diffusion takes on this GPU.',
     'denoise_temporal': 'Only where Temporal is on. Gives up Temporal\'s gain over the level alone: about 0.1 to 0.9 dB '
                         'on noisy test material. Saves a tenth to a quarter of Denoise\'s time (Denoise: 2-8 ms at '
                         '2160p, on the reference GPU).',

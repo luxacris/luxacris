@@ -298,13 +298,14 @@ const COST = {
     {api:VK, out:P2160, ms:0.18, ref:'docs/plugins/sharpen.md (Cost; pass + output intermediate)'},
     {api:DX, out:P2160, ms:0.29, ref:'docs/plugins/sharpen.md (Cost)'}]},
   dither_ed: { basis:'out', pts:[
-    {api:VK, out:P2160, ms:1.18, ref:'player measurement (error diffusion, 4K HDR10 source)', note:'1080p SDR source: 0.93'},
-    {api:DX, out:P2160, ms:0.69, range:'0.62–0.69', ref:'docs/plugins/dither.md (Cost)'}]},
+    {api:VK, out:P2160, ms:0.4113, ref:'docs/plugins/dither.md (Cost, 8 bits over dithering off, SDR at 120 Hz)'},
+    {api:DX, out:P2160, ms:0.4856, ref:'docs/plugins/dither.md (Cost, 8 bits over dithering off, SDR at 120 Hz)'}]},
   dither_bn: { basis:'out', pts:[
-    {api:VK.concat(DX), out:P2160, ms:0.01, ref:'docs/plugins/dither.md (fused in the output pass)'}]},
+    {api:VK, out:P2160, ms:0.0188, ref:'docs/plugins/dither.md (Cost, temporal at 8 bits over dithering off)', note:'Estimated the same for static and 10 bits'},
+    {api:DX, out:P2160, ms:0.0364, ref:'docs/plugins/dither.md (Cost, temporal at 8 bits over dithering off)', note:'Estimated the same for static and 10 bits'}]},
   dither_ed10: { basis:'out', pts:[
-    {api:VK, out:P2160, ms:2.05, range:'1.97–2.05', ref:'docs/plugins/dither.md (Cost: at 10 bits on the 32-bit output stages, a render against blue noise)'},
-    {api:DX, out:P2160, ms:2.16, range:'2.02–2.16', ref:'docs/plugins/dither.md (Cost)'}]},
+    {api:VK, out:P2160, ms:0.8355, ref:'docs/plugins/dither.md (Cost, 10 bits over blue noise, SDR at 120 Hz)', note:'Includes the estimated blue noise baseline'},
+    {api:DX, out:P2160, ms:0.9810, ref:'docs/plugins/dither.md (Cost, 10 bits over blue noise, SDR at 120 Hz)', note:'Includes the estimated blue noise baseline'}]},
   peak: { basis:'out', pts:[
     {api:VK, out:P2160, ms:0.10, ref:'player measurement (dynamic peak detection)'}]},
   chroma_plugin: { basis:'src', pts:[
@@ -437,7 +438,7 @@ const STEPS = {
     loss:()=>null, lossText:'Bilinear 0.5–1.2 dB behind Spline36, not ranked (not measured here); Bilinear takes 0.23–0.36 of Spline36’s passes (the whole frame saved 0.15–0.36 ms at 3840×2160, RX 9070 XT)'},
   dither_bn:{name:'Blue noise in place of error diffusion', stage:'dither',
     applies:(g)=>g.dither.mode==='ed', apply:(g)=>{g.dither.mode='bnt'; g.dither.why='Blue noise · temporal (too slow on this GPU)';},
-    loss:()=>null, lossText:'not in dB; blue noise takes 0.07–0.11 of error diffusion’s passes (0.79–0.83 ms at 3840×2160, RX 9070 XT)'},
+    loss:()=>null, lossText:'Dither uses its own error measure. Fit estimates the saving from the measured cost of error diffusion.'},
   denoise_off:{name:'Denoise off', stage:'denoise',
     applies:(g)=>g.denoise.on, apply:(g)=>{g.denoise.on=false; g.denoise.why='Off · too slow on this GPU';},
     loss:()=>null, lossText:'depends on the source noise (docs/plugins/denoise.md)'},

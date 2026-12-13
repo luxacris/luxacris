@@ -1217,7 +1217,7 @@ def test_giving_back_the_other_depth_keeps_the_cached_dither_choice(player, monk
 
     player._swapchain(formats[second])
     costs = {steps[second]: 7, 'chroma': 20 if with_chroma else 0}
-    frame = (30 if second == 10 else 24) if with_chroma else 22
+    frame = (30 if second == 10 else 26) if with_chroma else 22
     assert qt.cache().put(player._tier_key, qt.Costs(frame, **costs))
     player._swapchain(formats[first])
     player._swapchain(formats[second])
@@ -4211,7 +4211,7 @@ def test_fit_reduces_dither_only_when_the_cheaper_refresh_makes_the_frame_fit(pl
     assert decision.steps == expected
     assert decision.fits is bool(expected)
     if expected:
-        after = player.frame_budget((redraw - .6 * 1.37 * .95,) * 2, cost.passes)
+        after = player.frame_budget((redraw - .6 * 1.85,) * 2, cost.passes)
         assert decision.frame == pytest.approx(fresh - (after - budget))
 
 
@@ -4522,7 +4522,7 @@ def test_without_rendering_ahead_dither_saves_one_output_render(player, monkeypa
     cost = player._tier_costs(reply, newest=40)
     decision, _ = player._tier_decide(cost, player.frame_budget())
     assert decision.steps == ('dither10',) and decision.fits
-    assert decision.frame == pytest.approx(16.9 - .6 * 1.37 * .95)
+    assert decision.frame == pytest.approx(16.9 - .7 * 0.80)
 
 
 def test_your_shader_share_counts_only_frames_in_the_current_fit_reading(player, monkeypatch):
@@ -5217,18 +5217,71 @@ def test_choosing_auto_starts_the_probes_again(player):
     player.gpu_fit.setCurrentText('Auto')
     assert player._cost_samples == 0 and player._cost_last == 0.0
 
+@pytest.mark.parametrize('depth', ['dither', 'dither10'])
+def test_repricing_the_cached_frame_scales_redraw_savings_together(depth):
+    one = qt.Costs(18, between=1.5, redraw_total=1.5, frame_with_output=19.5,
+                   sharpen=1, redraw_sharpen=1, redraw_dither=0.4, **{depth: 0.4})
+    more = qt.with_repeated_output(one, 1.5)
+    assert more.frame == 20.25 and more.redraw_total == 2.25 and more.renders == 1.5
+    assert more.sharpen == more.redraw_sharpen == 1.5
+    assert more.redraw_dither == getattr(more, depth) == pytest.approx(0.6)
+    assert qt.saving(depth, more) == pytest.approx(0.6)
+    assert qt.predict(more, ('sharpen', depth)) == pytest.approx(20.25 - 1.5 - 0.6)
+    # A display-sync frame can also pay for a fractional refresh directly.
+    # Here only that fraction has to fit in the redraw estimate.
+    label = '10-bit' if depth == 'dither10' else '8-bit'
+    passes = [{'desc': 'color encoding', 'avg': 100000}, {'desc': 'luxacris dither ' + label, 'avg': 400000}]
+    direct = qt.costs(dict(fresh=passes, redraw=passes), per_frame=1.5, direct=True)._replace(between=0)
+    assert direct.redraw_total == pytest.approx(0.25)
+    fresh = 0.4 * (1.35 if depth == 'dither10' else 1.15)
+    assert qt.saving(depth, direct) == pytest.approx(fresh + 0.25 * 0.80)
+
+
+def test_fit_includes_output_work_removed_with_error_diffusion():
+    # 8-bit Vulkan and 10-bit Direct3D 11 redraws measured at 2160p. Add just enough
+    # fresh work to put the frame over budget, with blue noise still under it.
+    eight = qt.Costs(frame=9.5 + 0.44798, between=0.44798, dither=0.22244, redraw_dither=0.22244)
+    assert 9.5 + 0.05546 < 9.7 < eight.frame
+    assert not qt.decide(eight, 9.7).steps
+    plan = qt.Plan(allowed=frozenset(('dither',)))
+    assert qt.decide(eight, 9.7, plan=plan).steps == ('dither',)
+    assert not qt.decide(eight, 9.5, plan=plan).fits
+    direct = eight._replace(redraw_dither=0, between=0)
+    assert qt.decide(direct, 9.7, plan=plan).steps == ('dither',)
+
+    budget = 1000 / 60
+    ten = qt.Costs(frame=budget + 0.7, chroma=1.5, between=1.0389, dither10=0.4889, redraw_dither=0.4889)
+    assert ten.frame - ten.between + 0.0951 < budget
+    assert qt.decide(ten, budget).steps == ('dither10',)
+    # Under the lead the same saving is extra capacity, credited once. With the
+    # frame-ahead cap already binding the saving cannot increase capacity.
+    direct, gains = qt.output_projection(ten, 24, 120, 'd3d11')
+    assert direct.dither10 == direct.redraw_dither == 0
+    assert gains.dither == pytest.approx(qt.saving('dither10', ten))
+    assert qt.decide(direct, budget, output=gains).steps == ('dither10',)
+    _, capped = qt.output_projection(ten._replace(passes=(0.125,) * 8), 24, 120, 'd3d11')
+    assert capped.dither == pytest.approx(0)
+
+    # Manual 10-bit diffusion on 16-bit stages saves no precision switch.
+    half = qt.Costs(frame=10, between=0.4589, dither10=0.2823, redraw_dither=0.2823)
+    assert qt.saving('dither10', half) == pytest.approx(0.4589 * 0.80)
+    assert qt.saving('dither10', half) <= 0.3744
+    with_sharpen = half._replace(between=1.4589, sharpen=1, redraw_sharpen=1)
+    assert qt.saving('dither10', with_sharpen) == pytest.approx(qt.saving('dither10', half))
+    # If the steps are taken together, only Sharpen gets credit for its own time.
+    _, gains = qt.output_projection(with_sharpen, 24, 120, 'd3d11')
+    assert gains.both == pytest.approx(1 + 0.4589 * 0.80)
+
+
 def test_dithers_10_bit_error_diffusion_is_the_first_step_and_saves_its_passes_with_the_32_bit_stages():
     """Dither's error diffusion at 10 bits goes first (before Chroma). Its passes are read where they run: the
     fresh list with the audio clock, the redraw list under display sync (the output stages' renders a new frame
     pays, which the frame counts whole). It saves them with the 32-bit stages, less libplacebo's blue noise in
-    their place (measured: STAGES_SHARE_10, BLUE_NOISE_SHARE_10). At 8 bits its passes there are the candidate
-    step's (Blue noise in place of error diffusion), charged and saved alike."""
+    their place. At 8 bits the candidate step also saves the work around error diffusion."""
     assert qt.LADDER[0] == 'dither10' and 'dither10' in qt.SHIPPED
     assert qt.STEP_NAMES['dither10'] == 'Blue noise in place of error diffusion at 10 bits'
-    share = (1 + qt.STAGES_SHARE_10) * (1 - qt.BLUE_NOISE_SHARE_10)
-    assert share == pytest.approx(1.3015)       # below every measured difference, 1.31-1.36 (docs/plugins/dither.md)
     cost = qt.Costs(9.0, chroma=1.0, dither10=1.5)
-    assert qt.saving('dither10', cost) == pytest.approx(1.5 * share)
+    assert qt.saving('dither10', cost) == pytest.approx(1.5 * 1.35)
     assert qt.saving('dither10', qt.Costs(9.0, dither=0.8)) == 0.0          # 8 bits: the candidate's
     # a small overrun: the 10-bit diffusion first, Chroma kept
     assert qt.decide(cost, 1000 / 120, UP2).steps == ('dither10',)
@@ -5250,7 +5303,7 @@ def test_dithers_10_bit_error_diffusion_is_the_first_step_and_saves_its_passes_w
     more = qt.costs({'fresh': passes(('main', 5.0)), 'redraw': passes(mixing, *ed10)}, per_frame=1.5)
     assert more.dither10 == pytest.approx(1.502 * 1.5) and more.renders == 1.5
     assert more.frame == pytest.approx(5.0 + 1.5 * (0.3 + 1.502))
-    assert qt.saving('dither10', more) == pytest.approx(1.502 * 1.5 * share)
+    assert qt.saving('dither10', more) == pytest.approx(1.802 * 1.5 * 0.80)
     # the audio clock: once a frame, whatever per_frame says
     assert qt.costs({'fresh': passes(('main', 5.0), *ed10)}, per_frame=1.5).dither10 == pytest.approx(1.502)
     # a redraw list not read (not renewed): neither charged nor taken for a step
@@ -5269,7 +5322,10 @@ def test_dithers_10_bit_error_diffusion_is_the_first_step_and_saves_its_passes_w
     eight = qt.costs({'fresh': passes(('main', 5.0)), 'redraw': passes(mixing, *ed8)}, per_frame=1.5)
     assert eight.dither == pytest.approx(0.652 * 1.5) and eight.dither10 == 0.0
     assert eight.frame == pytest.approx(5.0 + 1.5 * (0.3 + 0.652))
-    assert qt.saving('dither', eight) == pytest.approx(0.652 * 1.5 * (1 - qt.BLUE_NOISE_SHARE))
+    assert qt.saving('dither', eight) == pytest.approx(0.952 * 1.5 * 0.80)
+    mixed = eight._replace(dither=eight.dither + 0.7, between=1.25, redraw_total=1.5 * 1.25)
+    assert qt.saving('dither', mixed) == pytest.approx(0.7 * 1.15 + 0.652 * 1.5 * 1.30)
+    assert qt.saving('dither10', mixed) == 0.0
     eight = qt.costs({'fresh': passes(('main', 5.0)), 'redraw': passes(mixing, *ed8)}, 40, 200, 0.2, per_frame=1.5)
     assert eight.dither == pytest.approx(0.652) and eight.frame == pytest.approx(5.0)  # once for the saving
 

@@ -433,7 +433,7 @@ def test_the_candidate_steps_save_what_was_measured():
     assert qt.saving('deband', cost) == pytest.approx(0.2)                     # Deband's less the built-in's
     assert qt.saving('deband', cost._replace(builtin=0.0)) == 0.0              # unknown API: Direct3D 11's share
     assert qt.builtin_deband_estimate(0.5, 'vulkan') == pytest.approx(0.5 * qt.BUILTIN_DEBAND_SHARE)
-    assert qt.saving('dither', cost) == pytest.approx(0.8 * (1 - qt.BLUE_NOISE_SHARE))
+    assert qt.saving('dither', cost) == pytest.approx(0.8 * 1.15)
     assert qt.saving('denoise_temporal', cost) == pytest.approx(0.2)
     assert qt.saving('denoise', cost, steps=('denoise_temporal', 'denoise')) == pytest.approx(1.8)
     assert qt.predict(cost, ('denoise_temporal', 'denoise')) == pytest.approx(8.0)     # all of Denoise's passes
