@@ -9,7 +9,7 @@ import types
 import pytest
 
 # What a new file resets (the state each part keeps for one video): a name dropped from a part fails here
-RESET = set("""_chroma_said _compile_log _deint_pending _denoise_said _doubler_reach _estimate_held _frame_asking _frame_back
+RESET = set("""_chroma_said _compile_log _deint_pending _denoise_said _denoise_small _doubler_reach _estimate_held _frame_asking _frame_back
 _frame_out pulldown_copy pulldown_off _film_loading _film_last _film_strikes _film_off_speed
 _frame_read _frame_restart _held_failure _hook_paths _hook_request _hook_seen _hook_unverified _layer_said _motion_forms
 _motion_over _parse_log _passes_first _picture_rate_said chroma_base_layer chroma_failed chroma_siting deband_choice
@@ -210,12 +210,13 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
         'sharpen_at': 'OUTPUT', 'sharpen_chosen': None, 'sharpen_restored': (False, False)}
     noise = stored(ShadersMixin._init_denoise)
     assert noise == {'denoise_format', 'denoise_failed', 'denoise_error', 'denoise_status', '_denoise_said',
-                     'denoise_active', '_denoise_wait'}
+                     'denoise_active', '_denoise_wait', '_denoise_small', '_denoise_prewarm_pending'}
     assert not init & noise, sorted(init & noise)
     assert not noise & (motion | fit | restore | double | cost | store | dith | restart | sharp)
     assert started(ShadersMixin._init_denoise) == {
         'denoise_format': denoise.video_format(None), 'denoise_failed': False, 'denoise_error': '',
-        'denoise_status': '', '_denoise_said': '', 'denoise_active': None, '_denoise_wait': False}
+        'denoise_status': '', '_denoise_said': '', 'denoise_active': None, '_denoise_wait': False, '_denoise_small': False,
+        '_denoise_prewarm_pending': False}
     scale = stored(ShadersMixin._init_downscale_upscale)
     assert scale == {'downscale_trc', 'downscale_failed', 'downscale_error', 'upscale_failed', 'upscale_error'}
     assert not init & scale, sorted(init & scale)

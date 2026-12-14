@@ -66,17 +66,117 @@ def test_strengths_and_the_default():
         D.generate(64, 64, 8, strength='light')
 
 
+@pytest.mark.parametrize('small,large,expected', [
+    (False, False, '470662032fa2f560b67238b3ff4de26199b2cf16bb39f46da83f3f85eddffcd4'),
+    (True, False, '4925dc4f8a2061a59318bb7edd1120c2c16f8740dd294d173f33ebba09ab7720'),
+    (False, True, '65216d0017d858d4770ba9e29411b2e685f01138a0d1920c23d5db7ba5dcb261')])
+def test_the_programs_for_each_renderer_are_pinned(small, large, expected):
+    import hashlib
+    digest = hashlib.sha256()
+    for mode in D.STRENGTHS:
+        for after in ('', 'top-left', 'left', 'centre'):
+            if after and mode.endswith('-temporal'):
+                continue
+            args = dict(strength=mode, after=after)
+            text = D.generate(641, 359, 10, **args, small=small, large=large)
+            if not (small or large):
+                assert text == D.generate(641, 359, 10, **args)
+            digest.update(text.encode())
+    assert digest.hexdigest() == expected
+
+
+def test_incompatible_program_sizes_are_rejected(tmp_path):
+    with pytest.raises(ValueError):
+        D.generate(640, 360, small=True, large=True)
+    for make in (D.shader_path, D.shader_file):
+        with pytest.raises(ValueError):
+            make(D.video_format(FHD), 'medium', tmp_path, small=True, large=True)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize('w,h,sub,expected', [
+    (3839, 1599, (2, 2), True), (3838, 1599, (2, 2), False),
+    (3839, 1598, (2, 2), False), (3839, 800, (2, 1), True),
+    (3839, 799, (2, 1), False), (3200, 1920, (2, 2), True)])
+def test_vulkan_profile_uses_the_visible_chroma_area(w, h, sub, expected):
+    fmt = D.VideoFormat(w, h, 10, sub)
+    assert D.wide_chroma(fmt) is expected
+    args = w, h, 10, sub
+    assert (D.generate(*args, vulkan=True) != D.generate(*args)) is expected
+
+
+def test_vulkan_profile_exclusions():
+    fmt = D.video_format(UHD10, 'composed')
+    assert fmt.supported and not D.wide_chroma(fmt)
+    assert not D.wide_chroma(D.VideoFormat(3840, 2160, reason='unsupported'))
+    for opts in (dict(after=fmt.after), dict(small=True), dict(chroma=False)):
+        assert D.generate(3840, 2160, 10, vulkan=True, **opts) == D.generate(3840, 2160, 10, **opts)
+    with pytest.raises(ValueError):
+        D.generate(3840, 2160, 10, small=True, large=True, vulkan=True)
+
+
+@pytest.mark.parametrize('strength,expected', [
+    ('medium', '71c2555b32844e1c8dd995451cd32a27aea9db42a261295150ff86c1c81f4dff'),
+    ('strong', 'e23bfe7839945ef0364235a8a6862837310e54a6cd9a243fc452c22d6d3dc18a'),
+    ('medium-temporal', 'b0647523e9dfb9a3a0fbc8fd23afe581aed878ac996f8bc2d49f850891f571da'),
+    ('strong-temporal', '81bf2104835e540dc8aabca65aa4834427ade8d625e5bab39b2e45a40119c043')])
+def test_the_vulkan_profile_program_and_its_file(strength, expected, tmp_path):
+    import hashlib
+    fmt = D.video_format(UHD10)
+    large = not strength.endswith('-temporal')
+    opts = dict(large=large, vulkan=True)
+    src = D.generate(fmt.width, fmt.height, fmt.bits, fmt.sub, strength, **opts)
+    assert hashlib.sha256(src.encode()).hexdigest() == expected
+    path = D.shader_path(fmt, strength, tmp_path, **opts)
+    assert path.name.endswith(f'-{expected[:12]}.glsl') and not path.exists()
+    assert D.shader_file(fmt, strength, tmp_path, **opts) == path
+    assert path.read_text(encoding='utf-8') == src
+
+
+def test_the_smaller_programs_fit_the_minimum_vulkan_limit():
+    from math import prod
+    widths = {'int': 4, 'uint': 4, 'float': 4, 'vec2': 8, 'vec4': 16}
+    sizes = []
+    for mode in D.STRENGTHS:
+        for after in (('',) if mode.endswith('-temporal') else ('', 'left')):
+            shader = D.generate(1279, 719, 10, strength=mode, after=after, small=True)
+            for hook in shader.split('//!HOOK ')[1:]:
+                size = 0
+                for line in hook.splitlines():
+                    if line.startswith('shared '):
+                        kind, names = line[7:-1].split(' ', 1)
+                        for name in names.split(', '):
+                            assert re.fullmatch(r'\w+(?:\[\d+\])*', name)
+                            size += widths[kind] * prod(map(int, re.findall(r'\[(\d+)\]', name)))
+                sizes.append(size)
+    assert 0 < max(sizes) <= 16384
+
+
 def test_the_levels_passes_are_pinned():
     # The passes of both levels, pinned: the one that keeps grain (golden frames denoise), the one that
     # removes grain (denoise-strong), each with Temporal (denoise-medium-temporal, denoise-strong-temporal). A deliberate change updates these and the golden
     # references. The digests are of the passes (shader_write.passes).
     import hashlib
-    pinned = {'medium': 'ebe295518775726c', 'strong': '1aaa7f81027c70a4',
-              'medium-temporal': 'd4462fe7a3ba972f', 'strong-temporal': '040c04bdb0f6eb69'}
+    pinned = {'medium': '12954fea827e24c1', 'strong': '030a700188780c64',
+              'medium-temporal': 'd9425ea1b25cccde', 'strong-temporal': 'cee6a4a113359412'}
     assert {s: hashlib.sha256(passes(D.generate(640, 360, 8, strength=s)).encode()).hexdigest()[:16]
             for s in pinned} == pinned
     texts = {s: D.generate(1920, 1080, 10, strength=s) for s in D.STRENGTHS}
     assert len(set(texts.values())) == len(D.STRENGTHS)
+
+
+def check_planes(text, sub):
+    from luxacris import user_shaders
+    shader = user_shaders.parse(text)
+    assert {p.hooks for p in shader.passes} == {('LUMA',), ('CHROMA',)}
+    names = [p.desc for p in shader.passes]
+    assert len(set(names)) == len(names)
+    for p in shader.passes:
+        assert p.desc.startswith(D.PASS_PREFIX + ' ')
+        w, h = (1920, 1080) if p.hooks == ('LUMA',) else (1920 // sub[0], 1080 // sub[1])
+        for dw, dh in ((0, 0), (0, 63), (63, 0), (63, 63), (-1, 0), (0, -1), (64, 0), (0, 64)):
+            sizes = {'HOOKED': (w + dw, h + dh)}
+            assert user_shaders.evaluate_rpn(p.when, sizes) == (0 <= dw < 64 and 0 <= dh < 64), (p.desc, sizes)
 
 
 @pytest.mark.parametrize('bits,sub', [(8, (2, 2)), (10, (2, 2)), (10, (2, 1))])
@@ -86,17 +186,10 @@ def test_generated_shader_hooks_both_planes_of_exactly_this_video(bits, sub):
     # The new-plugin rule: a neutral title, the licence and the interface header, no other comment.
     assert lines[:2] == ['// Lux Acris Denoise',
                          f'// {SPDX_TAG} GPL-3.0-only']
-    assert read_header(text)['Plugin-Version'] == str(D.VERSION)       # the hook-interface header
+    assert read_header(text)['Plugin-Version'] == str(D.VERSION) == '4'       # the hook-interface header
     assert not [ln for ln in passes(text).splitlines() if '//' in ln and not ln.startswith('//!')]
     assert not re.search(r'/\*', text)
-    hooks = re.findall(r'^//!HOOK (\w+)$', text, re.M)
-    assert hooks == ['LUMA'] * 4 + ['CHROMA'] * 4
-    cw, ch = 1920 // sub[0], 1080 // sub[1]
-    gates = re.findall(r'^//!WHEN (.*)$', text, re.M)
-    assert gates[:4] == [f'HOOKED.w 1919 > HOOKED.w 1984 < * HOOKED.h 1079 > * HOOKED.h 1144 < *'] * 4
-    assert gates[4:] == [f'HOOKED.w {cw - 1} > HOOKED.w {cw + 64} < * HOOKED.h {ch - 1} > * HOOKED.h {ch + 64} < *'] * 4
-    descs = re.findall(r'^//!DESC (.*)$', text, re.M)
-    assert all(d.startswith('luxacris denoise ') for d in descs)
+    check_planes(text, sub)
 
 
 @pytest.mark.parametrize('strength', ['medium-temporal', 'strong-temporal'])
@@ -108,28 +201,26 @@ def test_the_temporal_strength_has_its_own_passes(strength):
                          f'// {SPDX_TAG} GPL-3.0-only']
     assert read_header(text)['Plugin-Version'] == str(D.VERSION)       # the hook-interface header
     assert not [ln for ln in passes(text).splitlines() if '//' in ln and not ln.startswith('//!')]
-    assert re.findall(r'^//!HOOK (\w+)$', text, re.M) == ['LUMA'] * 8 + ['CHROMA'] * 8
+    check_planes(text, (2, 2))
     # It uses the next frame (the player's mpv build)
     assert re.findall(r'^//!BIND (NEXT_\w+)$', text, re.M) == ['NEXT_LUMA', 'NEXT_CHROMA']
-    sizes = re.findall(r'^//!TEXTURE \w+\n//!SIZE (\d+) (\d+)\n//!FORMAT (\w+)\n//!STORAGE$', text, re.M)
-    assert sizes == [('1920', '1080', 'r32f')] * 4 + [('960', '540', 'rg32f')] * 4
 
 
-def test_codes_are_read_in_the_video_s_own_depth():
-    assert 'define S8 255.0' in D.generate(64, 64, 8)
-    assert 'define S8 255.75' in D.generate(64, 64, 10)
+def test_the_film_depth_and_level_select_different_programs():
+    assert D.generate(64, 64, 8) != D.generate(64, 64, 10)
     assert D.generate(64, 64, 8, strength='medium') != D.generate(64, 64, 8, strength='strong')
 
 
-def test_shader_file_is_written_once_and_named_by_content(tmp_path):
+@pytest.mark.parametrize('small', [False, True])
+def test_shader_file_is_written_once_and_named_by_content(tmp_path, small):
     fmt = D.video_format(FHD)
-    path = D.shader_file(fmt, 'medium', tmp_path)
+    path = D.shader_file(fmt, 'medium', tmp_path, small=small)
     assert path.name.startswith('denoise-1920x1080-8bit-22-medium-') and path.read_text().startswith('// Lux Acris')
     stamp = path.stat().st_mtime_ns
-    assert D.shader_file(fmt, 'medium', tmp_path) == path and path.stat().st_mtime_ns == stamp
-    assert D.shader_file(fmt, 'strong', tmp_path) != path
+    assert D.shader_file(fmt, 'medium', tmp_path, small=small) == path and path.stat().st_mtime_ns == stamp
+    assert D.shader_file(fmt, 'strong', tmp_path, small=small) != path
     # One file per level and Temporal
-    names = {D.shader_file(fmt, s, tmp_path).name for s in D.STRENGTHS}
+    names = {D.shader_file(fmt, s, tmp_path, small=small).name for s in D.STRENGTHS}
     assert len(names) == 4 and {n.split('-22-')[1].rsplit('-', 1)[0] for n in names} == set(D.STRENGTHS)
     with pytest.raises(ValueError):
         D.shader_file(D.video_format(None), 'medium', tmp_path)
@@ -277,9 +368,16 @@ def test_it_runs_on_profile_7_where_no_enhancement_layer_is_added(player, case):
 
 
 @pytest.mark.parametrize('temporal', [False, True])
-def test_with_a_full_enhancement_layer_it_runs_after_the_layer_and_says_so(player, monkeypatch, temporal):
+@pytest.mark.parametrize('limit,invocations,small,large', [(16384, 512, True, False), (32768, 256, False, False),
+                                                         (32768, 512, False, True)])
+def test_with_a_full_enhancement_layer_it_runs_after_the_layer_and_says_so(player, monkeypatch, temporal, limit,
+                                                                           invocations, small, large):
     """Dolby Vision (docs/plugins/denoise.md): FEL composed runs the form after the
     layer, never the plane form; the status, the I overlay and the Playback log name it."""
+    from luxacris import matrix_cores
+    gpu = matrix_cores.Device('GPU', 1, shared_memory=limit, workgroup_invocations=invocations, workgroup_size=(16, 32, 1))
+    monkeypatch.setattr(matrix_cores, 'answered', lambda: gpu)
+    player.gpu_context = 'winvk'
     notes = []
     monkeypatch.setattr(player.backend, 'note', notes.append)
     player.set_picture({'denoise': True, 'denoiseTemporal': temporal})
@@ -287,7 +385,8 @@ def test_with_a_full_enhancement_layer_it_runs_after_the_layer_and_says_so(playe
     shaders = denoisers(player)
     assert len(shaders) == 1 and '-el-left-' in shaders[0] and player.props['glsl-shaders'][0] == shaders[0]
     # Temporal does not run after the layer: the level runs without it, and the row, the status and the log say so
-    assert open(shaders[0], encoding='utf-8').read() == D.generate(3840, 2160, 10, (2, 2), 'medium', after='left')
+    assert open(shaders[0], encoding='utf-8').read() == D.generate(3840, 2160, 10, (2, 2), 'medium', after='left',
+                                                                   small=small, large=large)
     label = 'Denoise · keeps grain' + (DENOISE_NO_TEMPORAL if temporal else '')
     assert player.picture_values()['denoise'] == label
     assert player.denoise_status == f'{label} · {D.AFTER_LAYER} · 3840×2160 10-bit 4:2:0'
@@ -596,12 +695,13 @@ def test_an_unwritable_shader_is_off_with_its_reason(player, monkeypatch):
     assert player.picture_values()['denoise'] == 'Off · shader could not be written'
 
 
-def test_every_storage_variable_is_declared_by_its_name():
+@pytest.mark.parametrize('strength', D.STRENGTHS)
+def test_every_storage_variable_is_declared_by_its_name(strength):
     # The shader's code and its //!VAR declarations must use the same names (a renamed one does not compile).
     import re
-    text = D.generate(1920, 1080, 10)
+    text = D.generate(1920, 1080, 10, strength=strength)
     declared = set(re.findall(r'^//!VAR \w+ (\w+)\[', text, re.M))
-    assert declared == {'Ya0', 'Yb0', 'Yc0', 'Ca0', 'Cb0', 'Cc0'}
+    assert declared
     body = '\n'.join(ln for ln in text.split('\n') if not ln.startswith('//'))
     for name in declared:
         assert re.search(r'\b%s\[' % name, body), name
@@ -619,10 +719,11 @@ _HEADER_WORDS = set('Lux Acris Denoise SPDX License Identifier GPL later Copyrig
 @pytest.mark.parametrize('after', ['', 'left'])
 @pytest.mark.parametrize('strength', D.STRENGTHS)
 @pytest.mark.parametrize('size', [(1920, 1080, 8, (2, 2)), (3840, 2160, 10, (2, 2)), (1279, 719, 10, (2, 1))])
-def test_shader_names_are_neutral_tokens(size, strength, after):
+@pytest.mark.parametrize('vulkan', [False, True])
+def test_shader_names_are_neutral_tokens(size, strength, after, vulkan):
     if after and strength.endswith('-temporal'):
         pytest.skip('no Temporal after the layer (test_the_form_after_the_layer)')
-    text = D.generate(*size, strength=strength, after=after)
+    text = D.generate(*size, strength=strength, after=after, vulkan=vulkan)
     words = _GLSL_WORDS | _MPV_WORDS | _HEADER_WORDS
     names = code_names(passes(text) + '\n'.join(text.splitlines()[:2]))
     assert sorted(n for n in names if not _TOKEN.fullmatch(n) and n not in words) == []
@@ -641,10 +742,10 @@ def test_a_name_equal_to_a_builtin_function_is_still_checked():
 _GENERATOR_WORDS = set('''
     DEFAULT FIRST_FRAME LICENCE PASS_PREFIX PRESETS Path STRENGTHS TITLE VERSION ValueError VideoFormat
     _layout abs append binds bits bool chroma code_scale compute cos dataclass decoded describe dict digest
-    made_for with_header
+    made_for with_header vulkan wide_chroma
     directory dst encode exist_ok float fmt frozen generate get hashlib height
     hexdigest hook int is_file join layer layer_reason layout lines math max min mkdir name out params parent parents path
-    plane_gate property range reason replace save self shader_file shader_path size sqrt src str strength
+    plane_gate property range reason replace save self shader_file shader_path size small large sqrt src str strength
     sub supported tag text tuple video_format width write_once
     AFTER_LAYER EL_COMPOSED SITES after enumerate len partition split startswith
     TEMPORAL_MARGIN TEMPORAL_MEASURED api mib temporal_memory

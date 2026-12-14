@@ -123,8 +123,8 @@ def test_denoise_pins_the_page_and_player_shader_texts():
         for strength in ('medium', 'strong'):
             player = gen.generate(w, h, bits, (2, 2), strength)
             found.append(hashlib.sha256((player[player.index('//!'):] + page).encode()).hexdigest()[:16])
-    assert found == ['41470e7355687825', 'cd5fbe1022eaa2bf', 'eefb02847d017646', 'e4a2c8573179364c',
-                     'bfd82ba11c8e7dcd', 'a15b361998a21647'], \
+    assert found == ['ed2573f0dda4a95a', '32910d86281a856d', '24c63bc00d91304f', 'e6e01085e5958f82',
+                     '8682b34844505964', 'c04f81a113af5fea'], \
         'Compare Denoise with the player again'
 
 
@@ -209,7 +209,13 @@ def test_each_plane_and_level_of_the_page_carries_the_players_values():
                 for (plane, n), theirs in player.items():
                     ours = page[plane, n, level if n == '4' else None].replace('@BD@', shared)
                     given = {'u.f': f1, 'u.l': term[str(bits)]}
-                    assert _values(theirs) == _values(ours, given), (bits, size, level, plane, n)
+                    expected = _values(ours, given)
+                    if n == '3':
+                        # Both exits from the player's g5 return the page's one value.
+                        assert ours.count('return -1.0;') == 1 and theirs.count('return -1.0;') == 2
+                        assert expected.count(-1.0) == 1
+                        expected.insert(expected.index(-1.0), -1.0)
+                    assert _values(theirs) == expected, (bits, size, level, plane, n)
                     assert float(re.search(r'#define S8 (\S+)', theirs).group(1)) == scale[str(bits)]
                 assert _g2(player['Y', '2']) == _g2(page['Y', '2', None]) and _g2(player['C', '2']) == _g2(page['C', '2', None])
     num = r'(-?\d[\d.e+-]*)'

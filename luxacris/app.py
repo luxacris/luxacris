@@ -1257,8 +1257,12 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
     def _matrix_cores_known(self):
         """The device probe answered: the matrix-core decisions may differ from the DXGI names', and on
         Direct3D 11 Temporal's memory check may (an integrated GPU by Vulkan's device type)."""
-        if not self._closing and (matrix_cores.vulkan_context(self._renderer()) or self.render_api() == "d3d11"):
+        if self._closing:
+            return
+        if matrix_cores.vulkan_context(self._renderer()) or self.render_api() == "d3d11":
             self.apply_picture()
+        if self._denoise_prewarm_pending:
+            self._prewarm_denoise()
 
     VANISH_AT = -32000      # a window's place off every display (Windows' own for a minimised one)
 

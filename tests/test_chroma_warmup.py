@@ -159,12 +159,12 @@ def test_a_renderer_change_replaces_chroma_until_its_mpv_starts(warmup, monkeypa
         held.setattr(w, '_prepare', lambda: None)
         w.request(prewarm=SW.chroma_prewarm())
         assert w.current == SW.chroma_prewarm()[0] and w.backend is None
-        w.retarget_chroma('d3d11')
+        w.retarget_renderer('d3d11')
         assert w.current is None and w.queue == list(SW.chroma_prewarm('d3d11'))
 
     w._next()
     mpv = w.backend
     assert mpv is not None
-    w.retarget_chroma('vulkan')
+    w.retarget_renderer('vulkan')
     assert w.backend is mpv and w.current == SW.chroma_prewarm('d3d11')[0]
     assert w.queue == [SW.chroma_prewarm()[1]]

@@ -131,6 +131,21 @@ def test_each_shader_is_the_players_text_with_its_header_completed(pack, tmp_pat
         assert set(added) <= {s.title, B.SOURCE_LINE}, (s.name, added)
 
 
+def test_denoise_in_the_pack_needs_no_device_probe(pack, tmp_path):
+    """The target's limits are unknown. All sizes and both levels get the player's smaller program."""
+    from luxacris import denoise
+    files = [s for s in B.shaders() if s.plugin == 'denoise']
+    assert len(files) == COUNTS['denoise']
+    for s in files:
+        text = (pack[0] / B.SHADERS / s.name).read_text(encoding='utf-8')
+        strength = s.kwargs['preset']
+        assert passes(text) == passes(denoise.generate(*s.source, strength=strength, small=True)), s.name
+        # The ordinary generator call used by the golden frames remains independent of the pack.
+        default = plugin_shaders.shader_file('denoise', plugin_shaders.Source(*s.source), tmp_path, preset=strength)
+        assert default.read_text(encoding='utf-8') == denoise.generate(*s.source, strength=strength)
+        assert passes(default.read_text(encoding='utf-8')) != passes(text)
+
+
 def test_doubles_files_are_the_players_for_each_api(pack, tmp_path):
     """Double's text depends on the GPU API (doubler.layout): the pack has the player's file for Vulkan and the
     one it uses on Direct3D 11 and any other API, each byte for byte in its passes."""

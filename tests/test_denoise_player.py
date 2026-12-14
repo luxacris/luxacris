@@ -26,8 +26,9 @@ from conftest import effects, gpu_rejects
 pytestmark = pytest.mark.integration
 
 
-def make_clip(path, w, h, bits, frames=72):
-    """4:2:0 Y4M: a grey ramp with white noise (sigma about 3 8-bit codes), a new noise field per frame."""
+def make_clip(path, w, h, bits, frames=72, *, twins=False):
+    """4:2:0 Y4M: a grey ramp with fresh white noise (sigma about 3 8-bit codes) per frame.
+    With twins the pictures at 0.5 and 1.5 s match and the pictures following them differ."""
     one = 1 << (bits - 8)
     rng = random.Random(7)
     code, tag = ("B", "C420jpeg") if bits == 8 else ("H", f"C420p{bits} XYSCSS=420P{bits}")
@@ -35,8 +36,12 @@ def make_clip(path, w, h, bits, frames=72):
     chroma = array(code, [128 * one]).tobytes() * (w * h // 2)
     with path.open("wb") as f:
         f.write(f"YUV4MPEG2 W{w} H{h} F24:1 Ip A1:1 {tag}\n".encode())
-        for _ in range(frames):
+        for frame in range(frames):
             noise = rng.randbytes(w * h)
+            if frame == 12:
+                earlier = noise
+            elif twins and frame == 36:
+                noise = earlier
             luma = array(code, [(ramp[i % w] + (noise[i] % 11) - 5) * one for i in range(w * h)])
             f.write(b"FRAME\n" + luma.tobytes() + chroma)
 
@@ -73,7 +78,7 @@ def open_window(app, clip, tmp_path, rescale=False):
         return responses[request].get("data")
 
     def passes():
-        return {p["desc"] for p in (query("vo-passes") or {}).get("fresh", []) if p["desc"].startswith("luxacris denoise")}
+        return [p["desc"] for p in (query("vo-passes") or {}).get("fresh", [])]
 
     def shot(name):
         """The window's picture as mpv renders it now (a redraw)."""
@@ -94,36 +99,41 @@ def open_window(app, clip, tmp_path, rescale=False):
     return window, errors, wait, query, passes, shot, seek_shown
 
 
-def every_pass(query, passes):
-    """Every pass of the Denoise file the player loaded is listed."""
-    files = [s for s in effects(query("glsl-shaders")) if Path(s).name.startswith("denoise-")]
-    return len(files) == 1 and passes() == set(descriptions(files[0]))
+def denoise_files(query):
+    return [s for s in query("glsl-shaders") if Path(s).name.startswith("denoise-")]
+
+
+def every_pass(query, names):
+    """Every pass of the Denoise file the player loaded is listed exactly once."""
+    files = denoise_files(query)
+    listed = sorted(d for d in names if d.startswith("luxacris denoise"))
+    return len(files) == 1 and bool(listed) and listed == sorted(descriptions(files[0]))
 
 
 @pytest.mark.parametrize("bits", [8, 10])
 def test_denoise_runs_first_on_both_planes(tmp_path, bits):
     app = QApplication.instance() or QApplication([])
     clip = tmp_path / f"noisy{bits}.y4m"
-    make_clip(clip, 640, 360, bits)
+    make_clip(clip, 640, 360, bits, twins=bits == 8)
     window, errors, wait, query, passes, shot, seek_shown = open_window(app, clip, tmp_path)
     try:
         wait(lambda: window.loaded and window.position > 0.3 or bool(errors))
         assert window.loaded, errors
         window.backend.set("loop-file", "inf")   # keep fresh frames coming through a first-use compile
         assert not window.denoise.isChecked() and window.denoise_status == "Noise reduction off"
-        assert not any("denoise-" in s for s in query("glsl-shaders"))
+        assert not denoise_files(query)
         window.set_picture({"denoise": True})
         first = Path(effects(query("glsl-shaders"))[0]).name
         assert first.startswith(f"denoise-640x360-{bits}bit-22-medium-"), first
         # every pass of its file runs
-        wait(lambda: every_pass(query, passes), 90)
+        wait(lambda: every_pass(query, passes()), 90)
         assert window.denoise_status.startswith("Denoise · keeps grain · 640×360")
         wait(lambda: window._hook_paths.get("denoise") in window._hook_seen or bool(window.hook_idle), 30)
         assert "denoise" not in window.hook_idle
         window.compare.click()
-        assert not any("denoise-" in s for s in query("glsl-shaders"))
+        assert not denoise_files(query)
         window.compare.click()
-        assert any("denoise-" in s for s in query("glsl-shaders"))
+        assert denoise_files(query)
         if bits == 8:
             # The level that keeps grain with Temporal on, its shader loaded for the first time while paused:
             # it starts fresh on the paused frame (with the next frame, so not the level's picture without
@@ -131,7 +141,12 @@ def test_denoise_runs_first_on_both_planes(tmp_path, bits):
             # it again (docs/plugins/denoise.md, Temporal).
             window.backend.set("pause", True)
             wait(lambda: query("pause") is True)
-            level = shot("keeps-grain")
+            # Start early enough to play continuously before the three-second loop. Both twins give
+            # the same picture without Temporal. After a fresh start only their next frames distinguish them.
+            seek_shown("seek", 1.5, "absolute+exact")
+            level = shot("keeps-grain-later")
+            seek_shown("seek", 0.5, "absolute+exact")
+            assert shot("keeps-grain") == level
             window.set_picture({"denoiseTemporal": True})
             assert Path(effects(query("glsl-shaders"))[0]).name.startswith("denoise-640x360-8bit-22-medium-temporal-")
             after = shot("temporal-after-load")
@@ -141,26 +156,40 @@ def test_denoise_runs_first_on_both_planes(tmp_path, bits):
             window.set_picture({"denoiseTemporal": False})
             window.set_picture({"denoiseTemporal": True})
             assert shot("temporal-fresh-again") == after
-            # Playing: every pass runs
+            seek_shown("seek", 1.5, "absolute+exact")
+            assert shot("next") != after    # same current picture, no history, different next frame
+            # A paused redraw already lists every pass. Let several frames build history before pausing.
             window.backend.set("pause", False)
-            wait(lambda: every_pass(query, passes), 90)
+            wait(lambda: window.position >= 1.75 and every_pass(query, passes()), 90)
             assert window.denoise_status.startswith("Denoise · keeps grain · temporal · 640×360")
-            # Paused after playing, a redraw shows the same picture, and it is not a fresh start's (a seek to
-            # the frame shown: below); Temporal off and on again on the paused frame brings back that picture
+            # Paused after playing, both a redraw and switching Temporal off and on keep the picture.
             window.backend.set("pause", True)
             wait(lambda: query("pause") is True)
-            first, second = shot("temporal-1"), shot("temporal-2")
-            assert first == second
+
+            def same_paused_picture(name):
+                first = shot(name)
+                assert shot(name + "-2") == first
+                window.set_picture({"denoiseTemporal": False})
+                window.set_picture({"denoiseTemporal": True})
+                assert shot(name + "-again") == first
+                return first
+
+            same_paused_picture("temporal")
 
             def fresh(name):
                 """A fresh start on the frame shown: an exact seek to it."""
                 seek_shown("seek", query("time-pos"), "absolute+exact")
                 return shot(name)
 
-            window.set_picture({"denoiseTemporal": False})
-            window.set_picture({"denoiseTemporal": True})
-            assert shot("temporal-again") == first
+            # Isolate the previous frame at the end. There is no next frame to render ahead here.
+            # Mid-playback, rendering ahead can leave a screenshot without the previous result.
+            window.backend.set("loop-file", "no")
+            window.backend.set("pause", False)
+            wait(lambda: query("eof-reached") is True and query("pause") is True, 30)
+            assert query("estimated-frame-number") == 71
+            first = same_paused_picture("temporal-last")
             assert fresh("temporal-fresh") != first
+            window.backend.set("loop-file", "inf")
             # A seek and a step back start fresh; a step forward follows the frame shown, so its picture is not
             # a fresh start's
             def go(*command):
@@ -182,7 +211,7 @@ def test_denoise_runs_first_on_both_planes(tmp_path, bits):
                 window.set_picture({"denoiser": label})
                 name = Path(effects(query("glsl-shaders"))[0]).name
                 assert name.startswith(f"denoise-640x360-8bit-22-{mode}-"), name
-                wait(lambda: every_pass(query, passes), 90)
+                wait(lambda: every_pass(query, passes()), 90)
                 assert window.denoise_status.startswith(f"{label} · temporal · 640×360")
                 window.backend.set("pause", True)
                 wait(lambda: query("pause") is True)
@@ -190,9 +219,9 @@ def test_denoise_runs_first_on_both_planes(tmp_path, bits):
                 window.backend.set("pause", False)
         # A GPU that rejects the shader turns only Denoise off, and says so.
         gpu_rejects(window, "[vo/gpu-next/libplacebo] Failed executing hook luxacris denoise Y 4",
-                    [s for s in query("glsl-shaders") if Path(s).name.startswith("denoise-")])
+                    denoise_files(query))
         assert window.denoise_failed and not window.rca_failed and not window.deband_failed
-        assert not any("denoise-" in s for s in query("glsl-shaders"))
+        assert not denoise_files(query)
         assert window.denoise_status == "Noise reduction off · Denoise failed on this GPU"
         assert not errors and "Failed compiling" not in window.backend.last_log
     finally:
@@ -216,9 +245,6 @@ def test_denoise_runs_first_with_rescale_on(tmp_path, monkeypatch, api, ratio, s
     window, errors, wait, query, passes, shot, _ = open_window(app, clip, tmp_path, rescale=True)
     window.enable_rca_warmup(delay_ms=0)        # Direct3D 11 prepares Denoise in the background
 
-    def descs():
-        return [p["desc"] for p in (query("vo-passes") or {}).get("fresh", [])]
-
     def row():
         return window.picture_values()["rescale"]
 
@@ -236,14 +262,15 @@ def test_denoise_runs_first_with_rescale_on(tmp_path, monkeypatch, api, ratio, s
         except AssertionError:
             raise AssertionError((row(), window.scale_state, fit)) from None
 
+        names = []
+
         def both_run():
-            # Auto Deband's passes too: it waits for its warm-up in a cold cache (the tests' own;
-            # the test once found the warm one of a real session)
-            names = descs()
-            return (sum(d.startswith("luxacris denoise") for d in names) == 8 and any(d.startswith(prefix) for d in names)
+            # Auto Deband can still be preparing. Check order on the frame that shows all three stages.
+            nonlocal names
+            names = passes()
+            return (every_pass(query, names) and any(d.startswith(prefix) for d in names)
                     and any(d.startswith("PMP Y") for d in names) and any(d.startswith("PMP C") for d in names))
         wait(both_run, 90)
-        names = descs()
         at = lambda start: [i for i, d in enumerate(names) if d.startswith(start)]
         # Each plane's Denoise passes come first on that plane: Double enlarges luma after Denoise's (and
         # Deband's) luma passes, before the chroma plane is processed; Upscale enlarges the whole picture
@@ -283,7 +310,7 @@ def test_denoise_runs_on_vulkan_videos_padded_planes(tmp_path):
         if query("hwdec-current") != "vulkan":
             pytest.skip(f"not decoded by Vulkan Video here ({query('hwdec-current')})")
         window.set_picture({"denoise": True})
-        wait(lambda: every_pass(query, passes), 90)
+        wait(lambda: every_pass(query, passes()), 90)
         wait(lambda: window._hook_paths.get("denoise") in window._hook_seen or bool(window.hook_idle), 30)
         assert "denoise" not in window.hook_idle
         assert window.denoise_status.startswith("Denoise · keeps grain · 1920×1080")
@@ -325,8 +352,7 @@ def test_denoise_on_a_gpu_decoders_10_and_12_bit_output_matches_software_decodin
                                                                                    bits):
     """A noisy 10-bit HEVC and 12-bit AV1 file with the player's own decoders: a GPU decoder hands them over as
     p010 and p012 (most significant bits first), Denoise runs every pass of its file for the bit depth, at the
-    level that keeps grain without and with Temporal and at the one that removes it with Temporal (a paused seek
-    starts Temporal fresh; the level that removes grain without Temporal is not compared), and its paused
+    two levels with and without Temporal (a paused seek starts Temporal fresh), and its paused
     picture is the one software decoding gives (planar, least significant bits first), code for code at 16 bits
     over the whole picture: the same samples, read at the same scale. (Vulkan's own decoder hands over padded
     planes, and the picture's last row can differ there by up to two 8-bit codes, as Chroma's does.) A GPU
@@ -351,6 +377,8 @@ def test_denoise_on_a_gpu_decoders_10_and_12_bit_output_matches_software_decodin
         assert layout == f"p0{bits}", (api, bits, current, params)
         levels = {"medium": ({"denoiser": "Denoise · keeps grain", "denoiseTemporal": False},
                              "Denoise · keeps grain · 640×360"),
+                  "strong": ({"denoiser": "Denoise · removes grain", "denoiseTemporal": False},
+                             "Denoise · removes grain · 640×360"),
                   "medium-temporal": ({"denoiser": "Denoise · keeps grain", "denoiseTemporal": True},
                                       "Denoise · keeps grain · temporal · 640×360"),
                   "strong-temporal": ({"denoiser": "Denoise · removes grain", "denoiseTemporal": True},
@@ -362,7 +390,7 @@ def test_denoise_on_a_gpu_decoders_10_and_12_bit_output_matches_software_decodin
             window.backend.set("pause", False)
             name = Path(effects(query("glsl-shaders"))[0]).name
             assert re.fullmatch(rf"denoise-640x360-{bits}bit-22-{mode}-[0-9a-f]{{12}}(-pregrain\d*)?\.glsl", name), name
-            wait(lambda: every_pass(query, passes), 90)
+            wait(lambda: every_pass(query, passes()), 90)
             wait(lambda: window._hook_paths.get("denoise") in window._hook_seen or bool(window.hook_idle), 30)
             assert "denoise" not in window.hook_idle
             assert window.denoise_status.startswith(status), window.denoise_status
@@ -372,11 +400,11 @@ def test_denoise_on_a_gpu_decoders_10_and_12_bit_output_matches_software_decodin
             gpu[mode] = shot(f"{current}-{mode}")
         # The pictures compared are Denoise's: Compare's, without it, differs.
         window.compare.click()
-        wait(lambda: not any("denoise-" in s for s in query("glsl-shaders")))
+        wait(lambda: not denoise_files(query))
         seek_shown("seek", 0.5, "absolute+exact")
         assert shot(f"{current}-compare") != gpu[mode]
         window.compare.click()
-        wait(lambda: any("denoise-" in s for s in query("glsl-shaders")))
+        wait(lambda: denoise_files(query))
         window.backend.set("hwdec", "no")            # mpv decodes the frame shown again, in software
         wait(lambda: query("hwdec-current") == "no", 30)
         for mode, (choice, status) in reversed(levels.items()):
@@ -386,7 +414,7 @@ def test_denoise_on_a_gpu_decoders_10_and_12_bit_output_matches_software_decodin
             seek_shown("seek", 0.5, "absolute+exact")
             params = query("video-params")
             assert not params.get("hw-pixelformat") and params.get("pixelformat") == f"yuv420p{bits}", params
-            assert every_pass(query, passes)
+            assert every_pass(query, passes())
             shot(f"software-{mode}")
             rows, worst = differing_rows(tmp_path / f"{current}-{mode}.png", tmp_path / f"software-{mode}.png",
                                          query("osd-dimensions"), 360, last_row=current != "vulkan")

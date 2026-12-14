@@ -95,24 +95,26 @@ def double_preset(preset):
 
 
 def shader_file(plugin, source, folder, preset=None, mma=False, api='', luma_only=False, after='', doubled=False,
-                output='sdr', phase=None):
+                output='sdr', phase=None, denoise_small=False):
     """Make the plugin's shader for `source` (Source) in `folder` and return its path. `preset`:
     the plugin's own preset (Denoise's strength, Restore 'detail' / 'compressed', Deband 'quality' / 'compressed',
     Double's model or 'streamed:<strength>' (double_preset), Downscale's transfer (by default the source's), Sharpen's strength or '<strength>-hdr' for its
     HDR amount on a PQ output, Dither's output depth); None: the player's default.
     `mma`: Restore's and Double's matrix-core variant. `api`: the GPU API it runs on
-    (Double's layout and the rounding of Chroma and Upscale). `luma_only`: Restore's luma-only form (Fit to this GPU's step: the 4:2:2 layout on
+    (Double's and Denoise's layouts and the rounding of Chroma and Upscale). `luma_only`: Restore's luma-only form (Fit to this GPU's step: the 4:2:2 layout on
     4:2:0 video). `after`: Denoise's form after the Dolby Vision enhancement layer, for that chroma siting
     (denoise.VideoFormat.after). `doubled`: Chroma's form where Double runs (Double at its default
     threshold on `source`). `output`: the output's transfer ('sdr' or 'pq'), which Sharpen's and Motion's shaders are made for.
     Chroma's siting is `preset` (chroma.SITINGS, 'left' by default). Motion's `source` is the picture
     it works on, at the output's size; its level and phase are glsl-shader-opts (motion.shader_opts).
-    `phase`: Dither's pattern fixed at one orientation (dither.generate; tests), None as shipped."""
+    `phase`: Dither's pattern fixed at one orientation (dither.generate; tests), None as shipped.
+    `denoise_small`: use the Denoise program that needs less shared memory for an unknown target GPU."""
     gen = module(plugin)                        # KeyError for an unknown plugin
     w, h, bits = source.width, source.height, source.bits
     hdr = source.trc != 'sdr'
     if plugin == 'denoise':
-        return gen.shader_file(gen.VideoFormat(w, h, bits, (2, 2), after=after), preset or gen.DEFAULT, folder)
+        return gen.shader_file(gen.VideoFormat(w, h, bits, (2, 2), after=after), preset or gen.DEFAULT, folder,
+                               small=denoise_small, large=api == 'd3d11' and not denoise_small)
     if plugin == 'restore':
         sub = (2, 1) if luma_only else (2, 2)
         return gen.shader_file(gen.VideoFormat(w, h, bits, sub, hdr), preset or 'detail', folder, mma=mma)

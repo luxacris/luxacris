@@ -105,7 +105,7 @@ class EventsMixin:
         self.gpu_context = context
         api = self.render_api()
         if self.rca_warmup is not None and api:
-            self.rca_warmup.retarget_chroma(api)
+            self.rca_warmup.retarget_renderer(api)
         self._follow_screen()           # mpv on Vulkan is not told when a picture is shown (screen_lag)
         try:
             reason = gpu_api.fallback_reason(context)

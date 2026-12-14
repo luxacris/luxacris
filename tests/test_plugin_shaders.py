@@ -28,6 +28,21 @@ def test_the_test_pack_makes_every_plugins_shader(label, size, plugins, tmp_path
         check(plugin, path)
 
 
+@pytest.mark.parametrize('case', [name for name, spec in CASES.items() if spec.plugin == 'denoise'])
+def test_denoise_golden_cases_use_the_renderer_program_including_after_the_layer(case, tmp_path):
+    from luxacris import denoise
+    spec = CASES[case]
+    strength = spec.preset or denoise.DEFAULT
+    fmt = denoise.VideoFormat(*spec.source, spec.bits, (2, 2), after=spec.after)
+    for api in ('d3d11', 'vulkan'):
+        actual = spec.shader(tmp_path / api, api)
+        assert actual == denoise.shader_path(fmt, strength, tmp_path / api, large=api == 'd3d11')
+        source = plugin_shaders.Source(*spec.source, spec.bits, spec.trc)
+        portable = plugin_shaders.shader_file('denoise', source, tmp_path, preset=spec.preset, after=spec.after,
+                                              api=api, denoise_small=True)
+        assert portable == denoise.shader_path(fmt, strength, tmp_path, small=True)
+
+
 @pytest.mark.parametrize('case', sorted(CASES))
 def test_every_golden_case_makes_its_shader_and_knows_its_passes(case, tmp_path):
     spec = CASES[case]

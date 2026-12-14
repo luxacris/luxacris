@@ -260,36 +260,48 @@ const COST = {
     {api:VKP, src:P2160, ms:0.2614, ref:'docs/plugins/deband.md (Fit to this GPU)'},
     {api:DX, src:P1080, ms:0.0830, ref:'docs/plugins/deband.md (Fit to this GPU)'},
     {api:DX, src:P2160, ms:0.3752, ref:'docs/plugins/deband.md (Fit to this GPU)'}]},
-  denoise_light: { basis:'src', pts:[
-    {api:VK, src:P2160, ms:6.04, range:'4.85–6.04', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
-    {api:VK, src:P1080, ms:2.57, range:'2.32–2.57', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
-    {api:DX, src:P2160, ms:7.05, range:'6.20–7.05', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
-    {api:DX, src:P1080, ms:3.00, range:'2.84–3.00', ref:'docs/plugins/denoise.md (Cost), keeps grain'}]},
   denoise_medium: { basis:'src', pts:[
-    {api:VK, src:P2160, ms:6.04, range:'4.85–6.04', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
-    {api:VK, src:P1080, ms:2.57, range:'2.32–2.57', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
-    {api:DX, src:P2160, ms:7.05, range:'6.20–7.05', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
-    {api:DX, src:P1080, ms:3.00, range:'2.84–3.00', ref:'docs/plugins/denoise.md (Cost), keeps grain'}]},
+    {api:VK, src:P2160, ms:2.90, range:'2.85–2.90', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:VK, src:P1080, ms:0.86, range:'0.83–0.86', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:VK, src:P720, ms:0.47, range:'0.45–0.47', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:DX, src:P2160, ms:3.73, range:'3.62–3.73', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:DX, src:P1080, ms:1.16, range:'1.01–1.16', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:DX, src:P720, ms:0.50, range:'0.43–0.50', ref:'docs/plugins/denoise.md (Cost), keeps grain'}]},
+  denoise_light: { basis:'src', pts:[
+    {api:VK, src:P2160, ms:2.90, range:'2.85–2.90', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:VK, src:P1080, ms:0.86, range:'0.83–0.86', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:VK, src:P720, ms:0.47, range:'0.45–0.47', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:DX, src:P2160, ms:3.73, range:'3.62–3.73', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:DX, src:P1080, ms:1.16, range:'1.01–1.16', ref:'docs/plugins/denoise.md (Cost), keeps grain'},
+    {api:DX, src:P720, ms:0.50, range:'0.43–0.50', ref:'docs/plugins/denoise.md (Cost), keeps grain'}]},
   denoise_strong: { basis:'src', pts:[
-    {api:VK, src:P2160, ms:5.65, range:'4.96–5.65', ref:'docs/plugins/denoise.md (Cost), removes grain'},
-    {api:VK, src:P1080, ms:2.62, range:'2.28–2.62', ref:'docs/plugins/denoise.md (Cost), removes grain'},
-    {api:DX, src:P2160, ms:7.17, range:'6.14–7.17', ref:'docs/plugins/denoise.md (Cost), removes grain'},
-    {api:DX, src:P1080, ms:3.44, range:'3.24–3.44', ref:'docs/plugins/denoise.md (Cost), removes grain'}]},
-  denoise_light_t: { basis:'src', pts:[
-    {api:VK, src:P2160, ms:6.98, range:'4.85–6.04 + 0.21–0.94', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
-    {api:VK, src:P1080, ms:3.32, range:'2.32–2.57 + 0.03–0.75', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
-    {api:DX, src:P2160, ms:9.23, range:'6.20–7.05 + 1.37–2.18', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
-    {api:DX, src:P1080, ms:3.70, range:'2.84–3.00 + 0.33–0.70', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'}]},
+    {api:VK, src:P2160, ms:2.91, range:'2.87–2.91', ref:'docs/plugins/denoise.md (Cost), removes grain'},
+    {api:VK, src:P1080, ms:0.86, range:'0.83–0.86', ref:'docs/plugins/denoise.md (Cost), removes grain'},
+    {api:VK, src:P720, ms:0.48, range:'0.46–0.48', ref:'docs/plugins/denoise.md (Cost), removes grain'},
+    {api:DX, src:P2160, ms:3.74, range:'3.64–3.74', ref:'docs/plugins/denoise.md (Cost), removes grain'},
+    {api:DX, src:P1080, ms:1.14, range:'1.04–1.14', ref:'docs/plugins/denoise.md (Cost), removes grain'},
+    {api:DX, src:P720, ms:0.47, range:'0.44–0.47', ref:'docs/plugins/denoise.md (Cost), removes grain'}]},
   denoise_medium_t: { basis:'src', pts:[
-    {api:VK, src:P2160, ms:6.98, range:'4.85–6.04 + 0.21–0.94', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
-    {api:VK, src:P1080, ms:3.32, range:'2.32–2.57 + 0.03–0.75', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
-    {api:DX, src:P2160, ms:9.23, range:'6.20–7.05 + 1.37–2.18', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'},
-    {api:DX, src:P1080, ms:3.70, range:'2.84–3.00 + 0.33–0.70', ref:'derived: docs/plugins/denoise.md (Cost), keeps grain plus what Temporal adds, each at its top'}]},
+    {api:VK, src:P2160, ms:3.31, range:'3.29–3.31', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'},
+    {api:VK, src:P1080, ms:1.10, range:'1.08–1.10', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'},
+    {api:VK, src:P720, ms:0.58, range:'0.56–0.58', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'},
+    {api:DX, src:P2160, ms:4.50, range:'4.47–4.50', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'},
+    {api:DX, src:P1080, ms:1.43, range:'1.26–1.43', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'},
+    {api:DX, src:P720, ms:0.56, range:'0.50–0.56', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'}]},
+  denoise_light_t: { basis:'src', pts:[
+    {api:VK, src:P2160, ms:3.31, range:'3.29–3.31', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'},
+    {api:VK, src:P1080, ms:1.10, range:'1.08–1.10', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'},
+    {api:VK, src:P720, ms:0.58, range:'0.56–0.58', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'},
+    {api:DX, src:P2160, ms:4.50, range:'4.47–4.50', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'},
+    {api:DX, src:P1080, ms:1.43, range:'1.26–1.43', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'},
+    {api:DX, src:P720, ms:0.56, range:'0.50–0.56', ref:'docs/plugins/denoise.md (Cost), keeps grain with Temporal'}]},
   denoise_strong_t: { basis:'src', pts:[
-    {api:VK, src:P2160, ms:6.93, range:'4.96–5.65 + 0.29–1.28', ref:'derived: docs/plugins/denoise.md (Cost), removes grain plus what Temporal adds, each at its top'},
-    {api:VK, src:P1080, ms:3.34, range:'2.28–2.62 + 0.12–0.72', ref:'derived: docs/plugins/denoise.md (Cost), removes grain plus what Temporal adds, each at its top'},
-    {api:DX, src:P2160, ms:9.56, range:'6.14–7.17 + 1.34–2.39', ref:'derived: docs/plugins/denoise.md (Cost), removes grain plus what Temporal adds, each at its top'},
-    {api:DX, src:P1080, ms:3.76, range:'3.24–3.44 + 0.12–0.32', ref:'derived: docs/plugins/denoise.md (Cost), removes grain plus what Temporal adds, each at its top'}]},
+    {api:VK, src:P2160, ms:3.39, range:'3.32–3.39', ref:'docs/plugins/denoise.md (Cost), removes grain with Temporal'},
+    {api:VK, src:P1080, ms:1.11, range:'1.08–1.11', ref:'docs/plugins/denoise.md (Cost), removes grain with Temporal'},
+    {api:VK, src:P720, ms:0.58, range:'0.57–0.58', ref:'docs/plugins/denoise.md (Cost), removes grain with Temporal'},
+    {api:DX, src:P2160, ms:4.50, range:'4.45–4.50', ref:'docs/plugins/denoise.md (Cost), removes grain with Temporal'},
+    {api:DX, src:P1080, ms:1.43, range:'1.25–1.43', ref:'docs/plugins/denoise.md (Cost), removes grain with Temporal'},
+    {api:DX, src:P720, ms:0.58, range:'0.51–0.58', ref:'docs/plugins/denoise.md (Cost), removes grain with Temporal'}]},
   motion_new: { basis:'out', pts:[
     {api:VK, out:P1080, ms:3.3, ref:'docs/plugins/motion.md (Cost), 120 Hz'},
     {api:VK, out:P2160, ms:4.1, ref:'docs/plugins/motion.md (Cost)'},
@@ -334,7 +346,7 @@ const COST = {
   chroma_spline_extra: { basis:'src', pts:[
     {api:VK, src:P2160, ms:0.19, ref:'derived: Spline36 −0.45 and Bilinear −0.64 ms against the old default, 4K HDR10 4:2:0'}]}
 };
-const DERIVED = new Set(['chroma_spline_extra', 'denoise_light_t', 'denoise_medium_t', 'denoise_strong_t']);
+const DERIVED = new Set(['chroma_spline_extra']);
 /* Quality losses (dB) used by the least-loss mode; each is labelled with its source. */
 const UPSCALE_LEAD = [[1.333,0.439],[1.5,0.875],[1.875,1.182],[2,1.403],[2.25,1.260],[3,1.012],[3.75,0.879],[4.5,0.792]];
 function upscaleLead(r){ // Double's chain over Upscale version 1, mean PSNR-Y
@@ -424,7 +436,7 @@ const STEPS = {
     loss:()=>0.38, lossText:'Chroma leads Spline36 by about +0.19 to +0.57 dB on the chroma planes of natural video without compression, little on UHD HDR (design 11.20); 0.38 = midpoint'},
   denoise_temporal_off:{name:'Denoise without Temporal', stage:'denoise', ships:true,
     applies:(g)=>g.denoise.on && g.denoise.temporal, apply:(g)=>{g.denoise.temporal=false; g.denoise.why='temporal too slow';},
-    loss:()=>0.48, lossText:'Temporal adds +0.08 to +0.55 dB luma at the level that keeps grain, +0.13 to +0.87 at the other, on the evaluation set (docs/plugins/denoise.md); 0.48 = midpoint; ranked after Chroma, before Restore’s chroma gain; Temporal is 0.08–0.15 of Denoise’s passes (1.95–6.76 ms at 3840×2160, RX 9070 XT)'},
+    loss:()=>0.48, lossText:'Temporal adds +0.08 to +0.55 dB luma at the level that keeps grain, +0.13 to +0.87 at the other, on the evaluation set (docs/plugins/denoise.md). Its midpoint ranks after Chroma and before Restore’s chroma gain. Fit estimates the fraction saved from the renderer and level.'},
   restore_luma:{name:'Restore luma only', stage:'restore', ships:true,
     applies:(g)=>g.restore.on && !g.restore.luma && g.restore.hasChroma,
     apply:(g)=>{g.restore.luma=true; g.restore.why='luma only · too slow on this GPU';},
@@ -915,7 +927,7 @@ function viewFlow(r){
     <div class="panel"><h2>Decision flow for this scenario</h2>${flowHtml(r)}</div>
     <div class="panel"><h2>What plays</h2><div class="chain">${stages}</div><div style="margin-top:10px">${legend}</div>
       <details style="margin-top:10px"><summary>How costs are computed</summary><div class="note" style="margin-top:6px">
-      Each stage takes the nearest measurement for this renderer and scales it by pixel count (source pixels for stages at source size, output pixels for stages at output size). A range in the source counts with its upper value. A stage measured on another renderer only says so in its badge. The frame is the sum of the stages; no combination of plugins has been measured together beyond the older pre-Rescale chain, so the sum is itself an estimate. Without Motion, the budget assumes the chain renders once per video frame (an assumption; not measured under display sync).</div></details>
+      Each stage takes the nearest measurement for this renderer and scales it by pixel count (source pixels for stages at source size, output pixels for stages at output size). A range in the source counts with its upper value. A stage measured on another renderer only says so in its badge. The frame estimate adds the times of the selected stages. For measurements of Denoise together with Restore, Deband, Chroma and Dither, see <a href="../plugins/denoise.md#cost">Denoise cost</a>. Other combinations and settings can give different results. Without Motion, the budget assumes the chain renders once per video frame (an assumption; not measured under display sync).</div></details>
     </div>
   </div>`;
 }
@@ -1051,7 +1063,7 @@ function viewData(){
     'Mitchell in place of Downscale: the whole frame saved 0.00-0.03 ms on Vulkan matrix cores and 0.05-0.20 ms on Direct3D 11 (2160p and 1440p sources shown at 1080p and 1440p).',
     'Chroma upscaler: Chroma and Spline36 in the player; Bilinear (a candidate): its time measured in the player, its quality outside it.',
     'Deband uses the upper time across both presets with the other filters on. The direct mpv built-in choice uses Balanced timings.',
-    'Denoise temporal: the level\'s time plus what Temporal adds, each at the top of its range (docs/plugins/denoise.md, Cost; 720p from the 1080p points); one setting moves by up to 1.2 ms between runs at 2160p.',
+    'Denoise uses the high end of each measured range at 720p, 1080p and 2160p, with and without Temporal (docs/plugins/denoise.md, Cost).',
     'Motion: measured only at 120 Hz; per-level quality not measured; not measured together with Sharpen and Dither per refresh.',
     'Budget: the playback speed and deinterlacing are in the players\' budget; under display sync without Motion, whether the chain re-renders repeated frames is not measured.',
     'Tone mapping: no cost for Expand to HDR, Wider colours, Dolby Vision or display tone mapping.'];
