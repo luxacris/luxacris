@@ -30,7 +30,8 @@ from shader_words import GLSL_WORDS, MPV_WORDS, code_names
 def test_the_passes_are_pinned():
     # The digest of the generated passes (shader_write.passes): a deliberate change updates it.
     import hashlib
-    assert hashlib.sha256(passes(upscale.generate()).encode()).hexdigest()[:16] == '2172cda4bf01ef0e'
+    assert hashlib.sha256(passes(upscale.generate()).encode()).hexdigest()[:16] == '2178fad65809bf9e'
+    assert hashlib.sha256(passes(upscale.generate(api='d3d11')).encode()).hexdigest()[:16] == 'b90433fc786cab59'
 
 
 def test_generated_shader_runs_at_any_enlargement_only():
@@ -72,10 +73,10 @@ _MPV_WORDS = MPV_WORDS
 _HEADER_WORDS = set('Lux Acris Upscale SPDX License Identifier GPL later luxacris upscale Copyright The Lux Acris authors Source code see its LuxAcris SOURCE OFFER txt only'.split())
 # The generator's own Python names: its interface, Python and library names, and plain words.
 _GENERATOR_WORDS = set('''
-    made made_for signal version with_header
+    api made made_for signal version with_header
     DESIGN LICENCE N0 N1 PREFIX VERSION WHEN WHEN_H WHEN_W X1 X2 Path __all__ _fill _b _k
     abs append binds cos design digest directory encode enumerate exist_ok float functools generate get
-    hashlib head height hex hexdigest int is_file items join key lines lru_cache math max maxsize min
+    hashlib head height hex hexdigest int is_file items join key len lines lru_cache math max maxsize min
     mkdir out pack parent parents path pi range replace save sha256 shader_file sin sqrt str struct
     sum table text value values when width write_once zip
 '''.split())
@@ -126,6 +127,8 @@ def test_shader_file_is_content_hashed(tmp_path):
     assert a == upscale.shader_file(tmp_path) and a.read_text(encoding='utf-8') == upscale.generate()
     assert re.fullmatch(r'upscale-[0-9a-f]{12}\.glsl', a.name)
     assert upscale.shader_file(tmp_path, {'p7': 0.5}) != a
+    b = upscale.shader_file(tmp_path, api='d3d11')
+    assert a != b and b.read_text(encoding='utf-8') == upscale.generate(api='d3d11')
     assert not list(tmp_path.glob('*.tmp'))
 
 
@@ -219,6 +222,25 @@ def _show(window, w, h, shown_w, shown_h):
     window._scaling_changed()
 
 
+def test_upscale_follows_the_actual_renderer_after_a_switch(tmp_path, monkeypatch):
+    window = _window(tmp_path, monkeypatch)
+    try:
+        monkeypatch.setenv('LUXACRIS_GPU_API', 'vulkan')
+        monkeypatch.setattr(window, '_doubler_chosen', lambda: False)
+        props = {}
+        monkeypatch.setattr(window.backend, 'set', lambda key, value: props.__setitem__(key, value))
+        window.set_picture({'rescale': True, 'artifacts': False, 'denoise': False})
+        window.change_rescale('chroma', 'spline36')
+        _show(window, 1280, 720, 1920, 1080)
+        for context, api in [(None, 'vulkan'), ('d3d11', 'd3d11'), ('winvk', 'vulkan')]:
+            if context:
+                window._event({'event': 'property-change', 'name': 'current-gpu-context', 'data': context})
+            [shader] = [Path(s) for s in effects(props['glsl-shaders']) if Path(s).name.startswith('upscale-')]
+            assert shader.read_text(encoding='utf-8') == upscale.generate(api=api)
+    finally:
+        window.close()
+
+
 def test_player_choice_failures_and_no_stand_in(tmp_path, monkeypatch):
     from luxacris import app as player
     window = _window(tmp_path, monkeypatch)
@@ -255,7 +277,7 @@ def test_player_choice_failures_and_no_stand_in(tmp_path, monkeypatch):
         # an unwritable shader: Lanczos, said, never silently
         window.upscale_failed = False
         window._shader_files.clear()
-        monkeypatch.setattr(upscale, 'shader_file', lambda *_: (_ for _ in ()).throw(OSError('read-only')))
+        monkeypatch.setattr(upscale, 'shader_file', lambda *_, **kw: (_ for _ in ()).throw(OSError('read-only')))
         window.apply_picture()
         assert window.picture_values()['rescale'] == 'On · Lanczos (Upscale shader could not be written)'
         window.set_picture({'rescale': False})
@@ -784,10 +806,10 @@ def test_both_apis_give_the_same_picture_at_sharp_edges(tmp_path):
     from PySide6.QtGui import QImage
     from luxacris import mpv_probe
     clip = _edge_clip(tmp_path / 'edges.y4m')
-    shader = upscale.shader_file(tmp_path / 'shaders')
     for size in EDGE_SIZES:
         seen = {}
         for api in ('vulkan', 'd3d11'):
+            shader = upscale.shader_file(tmp_path / 'shaders', api=api)
             shot = tmp_path / f'{api}-{size[0]}.png'
             result = mpv_probe.run(golden_frames.mpv_exe(), clip, ['--vo=gpu-next', f'--gpu-api={api}', '--hwdec=no', '--start=0.04',
                                                      *golden_frames.PLAIN, '--keepaspect=no', f'--glsl-shaders={shader}'],

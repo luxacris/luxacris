@@ -432,7 +432,7 @@ def plan(context):
         for bits in (8, 10):
             add(f'dither-{bits}-{kind}', f'Dither · {KIND_NAMES[kind]}', sw.PluginClass('dither', (bits,), bits=BITS[kind]),
                 kind, 'dither', False)
-        add(f'upscale-{kind}', f'Upscale · {KIND_NAMES[kind]}', sw.PluginClass('upscale', (), 8, 8, BITS[kind]),
+        add(f'upscale-{kind}', f'Upscale · {KIND_NAMES[kind]}', sw.PluginClass('upscale', (context.api,), 8, 8, BITS[kind]),
             kind, 'upscale', context.rescale and kind in SCREEN_KINDS)
         trc = {'sdr8': 'bt.1886', 'hdr10': 'pq', 'hlg': 'hlg'}[kind]
         for window in DOWNSCALE_WINDOWS:

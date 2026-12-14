@@ -271,7 +271,7 @@ class PluginClass:
     generator's arguments (sharpen: strength, transfer, HDR amount and, where present, the hook stage; levels:
     the output's form;
     dither: bits; downscale:
-    transfer; upscale: none; motion: output width, height, transfer and, where present, whether it is
+    transfer; upscale: GPU API; motion: output width, height, transfer and, where present, whether it is
     the shader for fewer pictures a second and the form for frames faster than the refreshes, motion.FULL,
     LIGHTER, OVER2 or OVER3, whose passes run only at its frames a refresh: `shader_opts`). Some of them run only at
     some picture sizes, so a job carries both sizes: `window`
@@ -305,7 +305,7 @@ class PluginClass:
         if self.plugin == 'downscale':
             return downscale.shader_file(v[0], folder)
         if self.plugin == 'upscale':
-            return upscale.shader_file(folder)
+            return upscale.shader_file(folder, api=v[0] if v else 'vulkan')
         if self.plugin == 'motion':
             return motion.shader_file(int(v[0]), int(v[1]), v[2], folder, stepped=len(v) > 3 and bool(v[3]),
                                       faster=int(v[4]) if len(v) > 4 else 0)

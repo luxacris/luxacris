@@ -101,7 +101,7 @@ def shader_file(plugin, source, folder, preset=None, mma=False, api='', luma_onl
     Double's model or 'streamed:<strength>' (double_preset), Downscale's transfer (by default the source's), Sharpen's strength or '<strength>-hdr' for its
     HDR amount on a PQ output, Dither's output depth); None: the player's default.
     `mma`: Restore's and Double's matrix-core variant. `api`: the GPU API it runs on
-    (Double's layout and Chroma's rounding). `luma_only`: Restore's luma-only form (Fit to this GPU's step: the 4:2:2 layout on
+    (Double's layout and the rounding of Chroma and Upscale). `luma_only`: Restore's luma-only form (Fit to this GPU's step: the 4:2:2 layout on
     4:2:0 video). `after`: Denoise's form after the Dolby Vision enhancement layer, for that chroma siting
     (denoise.VideoFormat.after). `doubled`: Chroma's form where Double runs (Double at its default
     threshold on `source`). `output`: the output's transfer ('sdr' or 'pq'), which Sharpen's and Motion's shaders are made for.
@@ -128,7 +128,7 @@ def shader_file(plugin, source, folder, preset=None, mma=False, api='', luma_onl
     if plugin == 'downscale':
         return gen.shader_file(preset or ('bt.1886' if source.trc == 'sdr' else source.trc), folder)
     if plugin == 'upscale':
-        return gen.shader_file(folder)
+        return gen.shader_file(folder, api=api)
     if plugin == 'motion':
         return gen.shader_file(w, h, output, folder)
     if plugin == 'sharpen':

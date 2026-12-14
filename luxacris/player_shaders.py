@@ -80,7 +80,8 @@ class ShadersMixin:
             self.upscale_error = f"Upscale {SCALER_IDLE}"
             return None
         try:
-            return self._cached(('upscale',), lambda: upscale.shader_file(SHADER_CACHE))
+            api = self._render_api_now()
+            return self._cached(('upscale', api), lambda: upscale.shader_file(SHADER_CACHE, api=api))
         except (OSError, ValueError) as error:
             self._player_note(f"Upscale unavailable, using mpv's scale: {_reason(error)}")
             self.upscale_error = "Upscale shader could not be written"
