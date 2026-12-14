@@ -438,9 +438,10 @@ def room(frame, budget_ms):
 # Shown at 3840x2160 from a 1080p SDR and a 2160p HDR10 source, on Vulkan matrix cores, plain Vulkan and
 # Direct3D 11; by the passes (the whole frame swings with the clocks); each figure is the mean of a cell's two
 # runs, and a share is the largest of those means, rounded up:
-BUILTIN_DEBAND_SHARE = 0.60            # Vulkan: 0.27-0.59 of Deband's passes
-BUILTIN_DEBAND_SHARE_D3D11 = 1.30      # 0.57-1.30; 1.30 the 2160p source's two-run mean (1.29 and 1.32): more
-                                       # than Deband there, so it saves nothing
+# At up to 1920x1080 source pixels, Vulkan only. The first two strengths
+# both use two iterations. Strong uses three. See docs/plugins/deband.md.
+BUILTIN_DEBAND_SHARE = {'Mild': 0.96, 'Balanced': 0.96, 'Strong': 1.00}
+BUILTIN_DEBAND_PIXELS = 1920 * 1080
 # Switching to temporal blue noise also removes work around the two Dither passes.
 # Saving per ms of those passes on the RX 9070 XT, rounded down separately for
 # fresh frames and redraws (docs/plugins/dither.md, Cost). Fit reads the chain again
@@ -458,10 +459,11 @@ TEMPORAL_SHARE = {('vulkan', 'medium'): 0.09, ('vulkan', 'strong'): 0.10, ('d3d1
 BILINEAR_SHARE = 0.36                  # Bilinear: 0.23-0.36 of Spline36's passes
 
 
-def builtin_deband_estimate(deband_ms, api):
-    """mpv's built-in deband's time in Deband's place (Deband's measured deband_ms) on api ('vulkan', 'd3d11';
-    another or unknown: the larger share, Direct3D 11's)."""
-    share = BUILTIN_DEBAND_SHARE if api == 'vulkan' else BUILTIN_DEBAND_SHARE_D3D11
+def builtin_deband_estimate(deband_ms, api, source_pixels, strength):
+    """Time to budget for mpv's debander. Keep the whole cost wherever Fit cannot count on a saving."""
+    share = 1.0
+    if api == 'vulkan' and 0 < source_pixels <= BUILTIN_DEBAND_PIXELS:
+        share = BUILTIN_DEBAND_SHARE.get(strength, 1.0)
     return share * deband_ms if deband_ms else 0.0
 
 
@@ -923,7 +925,7 @@ def saving(step, cost, scale=None, steps=()):
         return max(0.0, cost.restore - cost.restore_chroma) + (cost.luma_back if 'double' in steps else 0.0)
     # the candidate steps: what each stage's passes take less what runs in their place
     if step == 'deband':
-        return max(0.0, cost.deband - (cost.builtin or cost.deband * BUILTIN_DEBAND_SHARE_D3D11))
+        return max(0.0, cost.deband - (cost.builtin or cost.deband))
     if step in DITHER_FRESH_SAVING:
         total = getattr(cost, step)
         redraw = min(total, cost.redraw_dither)

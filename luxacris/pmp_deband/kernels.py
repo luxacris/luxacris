@@ -102,7 +102,57 @@ def _k6(g):
     return ''.join(out)
 
 
-def _k1():
+def _k12(c):
+    def g(q):
+        return f'textureGather(HOOKED_raw, {q}, {c})'
+
+    L = []
+    a = L.append
+    a('    if (all(greaterThanEqual(b, ivec2(0))) && all(lessThan(b + 5, IMG))) {\n')
+    a('        vec2 z0 = 1. / vec2(textureSize(HOOKED_raw, 0));\n')
+    for j in range(0, 6, 2):
+        for i in range(0, 6, 2):
+            q = f'z0 * vec2(b + ivec2({i + 1}, {j + 1}))'
+            a(f'        vec4 z{j}{i} = ({g(q)} * HOOKED_mul * SCALE);\n')
+            a(f'        v{j}{i} = z{j}{i}.w; v{j}{i + 1} = z{j}{i}.z;\n')
+            a(f'        v{j + 1}{i} = z{j}{i}.x; v{j + 1}{i + 1} = z{j}{i}.y;\n')
+    a('    } else {\n')
+    a('        ivec2 e = IMG - 1;\n')
+    a(f'        ivec2 m = (IMG + {(1 << TOP) - 1}) / {1 << TOP} * {1 << TOP} - 1;\n')
+    for i in range(6):
+        a(f'        ivec2 u{i} = clamp(b + {i}, ivec2(0), m);\n')
+        a(f'        ivec2 r{i} = max(min(u{i}, 2 * e - u{i}), ivec2(0));\n')
+    a('        vec2 zr = 1. / vec2(textureSize(HOOKED_raw, 0));\n')
+    for j in range(0, 6, 2):
+        for i in range(0, 6, 2):
+            q = f'zr * vec2(ivec2(min(r{i}.x,r{i+1}.x),min(r{j}.y,r{j+1}.y)) + 1)'
+            z = f'zz{j}{i}'
+            a(f'        vec4 {z} = ({g(q)});\n')
+            a(f'        {z} = r{i}.x > r{i+1}.x ? {z}.yxwz : (r{i}.x == r{i+1}.x ? {z}.xxww : {z});\n')
+            a(f'        {z} = r{j}.y > r{j+1}.y ? {z}.wzyx : (r{j}.y == r{j+1}.y ? {z}.wzzw : {z});\n')
+    for j in range(6):
+        for l in (1, 0):
+            a(f'        if (u{j}.y > e.y) {{\n' if l else '        } else {\n')
+            for i in range(6):
+                b = 'wzxy'[(j % 2) * 2 + i % 2]
+                z = f'(zz{j - j % 2}{i - i % 2}.{b} * HOOKED_mul * SCALE)'
+                if l:
+                    z = f'2. * LOADPIX(ivec2(r{i}.x,e.y)) - {z}'
+                a(f'            v{j}{i} = {z};\n')
+        a('        }\n')
+    a('        if (b.x + 5 > e.x) {\n')
+    for j in range(6):
+        a(f'            float d{j} = 2. * Q62(e.x, u{j}.y, e.y, r{j}.y);\n')
+    for i in range(6):
+        a(f'            if (u{i}.x > e.x) {{\n')
+        for j in range(6):
+            a(f'                v{j}{i} = d{j} - v{j}{i};\n')
+        a('            }\n')
+    a('        }\n    }\n')
+    return ''.join(L)
+
+
+def _k1(nc):
     L = []
     a = L.append
     a('layout(local_size_x = 8, local_size_y = 8) in;\n')
@@ -121,15 +171,20 @@ def _k1():
     a('void main() {\n')
     a('    ivec2 t = Q32;\n    ivec2 wg = Q31;\n    int li = Q33;\n    ivec2 b = wg * 32 + t * 4 - 1;\n')
     a('    float ' + ', '.join(f'v{j}{i}' for j in range(6) for i in range(6)) + ';\n')
-    a('    if (all(lessThan(wg * 32 + 32, IMG))) {\n')
-    for j in range(6):
-        for i in range(6):
-            a(f'        v{j}{i} = LOADPIX(b + ivec2({i}, {j}));\n')
-    a('    } else {\n')
-    for j in range(6):
-        for i in range(6):
-            a(f'        v{j}{i} = Q61(b + ivec2({i}, {j}));\n')
-    a('    }\n')
+    if nc == 1:
+        a(_k12(0))
+    elif nc == 2:
+        a('        if (COMP_ == 0) {\n' + _k12(0) + '        } else {\n' + _k12(1) + '        }\n')
+    else:
+        a('    if (all(lessThan(wg * 32 + 32, IMG))) {\n')
+        for j in range(6):
+            for i in range(6):
+                a(f'        v{j}{i} = LOADPIX(b + ivec2({i}, {j}));\n')
+        a('    } else {\n')
+        for j in range(6):
+            for i in range(6):
+                a(f'        v{j}{i} = Q61(b + ivec2({i}, {j}));\n')
+        a('    }\n')
     a('    float Q23 = 0.;\n')
     for j in range(4):
         for i in range(6):
@@ -244,7 +299,7 @@ def _k3(g):
     return ''.join(L)
 
 
-def _k4(g):
+def _k4(g, nc):
     grid = g['grid']
     pl, l = STOP + 1, STOP
     gw = grid[l][0]
@@ -252,15 +307,28 @@ def _k4(g):
     b2 = K.G5
     b1 = b2[b2.index('    float side = Q54;'):b2.rindex('}')].replace('Q45(p, vec4(', 'return (vec4(')
     side = float(1 << l)
+    s = K.G4
+    h = ''
+    if nc <= 2:
+        s = s.replace('Q53(', 'z1(').replace('vec2 Q46(', '''shared vec4 z0[64];
+vec4 z1(ivec2 q) {
+    ivec2 t = q - (Q31 * 4 - 2);
+    return z0[t.y * 8 + t.x];
+}
+vec2 Q46(''')
+        h = '''    ivec2 t = clamp(Q31 * 4 - 2 + Q32, ivec2(0), Q51 - 1);
+    z0[Q33] = Q53(t);
+    barrier();
+'''
     return (f'#define Q51 ivec2({grid[pl][0]}, {grid[pl][1]})\n#define Q52 {float(1 << pl)}\n'
             f'#define Q53(q) Q60[{fx(pl)}]\n'
             f'#define Q55 ivec2({grid[l][0]}, {grid[l][1]})\n#define Q54 {side}\n#define Q56 Q36_{l}\n'
-            + K.G4
+            + s
             + 'vec4 Q50(ivec2 p) {\n    Q0 c = Q56(p);\n' + b1.replace('    Q0 c = Q56(p);\n', '') + '}\n'
             + f'''layout(local_size_x = 8, local_size_y = 8) in;
 shared vec4 S[10][10];
 void main() {{
-    ivec2 o = Q31 * 8 - 1;
+{h}    ivec2 o = Q31 * 8 - 1;
     for (int k = Q33; k < 100; k += 64) {{
         ivec2 q = o + ivec2(k % 10, k / 10);
         S[k / 10][k % 10] = all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, Q55)) ? Q50(q) : vec4(0.);
@@ -282,18 +350,18 @@ void main() {{
 ''')
 
 
-def _k5(g, nc, padded=False):
+def _k5(g, nc, tx, ty, bh, padded=False):
     pg = g['grid'][STOP]
     gw = pg[0]
     T = 'float' if nc == 1 else f'vec{nc}'
     load, store = ('LOADPIX(p)', 'STOREOUT') if nc == 1 else (f'LOADPIX{nc}(p)', f'STOREOUT{nc}')
     A = lambda k, q: f'Q60[{g["off"][STOP]} + {k} * Q34 + {q}]'
     B = lambda k, q: f'Q60[Q57 + {k} * Q58 + {q}]'
-    L = [f'#define Q51 ivec2({pg[0]}, {pg[1]})\n', 'layout(local_size_x = 32, local_size_y = 8) in;\n']
+    L = [f'#define Q51 ivec2({pg[0]}, {pg[1]})\n', f'layout(local_size_x = {tx}, local_size_y = {ty}) in;\n']
     a = L.append
     a('''void main() {
     ivec2 t = Q32;
-    ivec2 tile = Q31 * 32;
+    ivec2 tile = Q31 * ''' + (f'ivec2({tx}, {bh})' if nc <= 2 else '32') + ''';
     ivec2 sz = Q51;
     float ux = (float(tile.x + t.x) + 0.5) * 0.125 - 0.5;
     float flx = floor(ux);
@@ -303,7 +371,7 @@ def _k5(g, nc, padded=False):
     vec2 dx = vec2(ux - float(x0), ux - float(x1));
     float ex = ux - clamp(ux, 0., float(sz.x - 1));
     float ttx = frx * (1. - frx) + ex * ex;
-    int y0p = tile.y + t.y * 4;
+    int y0p = tile.y + ''' + ('max(t.y * 8 - 4, 0)' if nc <= 2 else 't.y * 4') + ''';
     float uy = (float(y0p) + 0.5) * 0.125 - 0.5;
     float fly = floor(uy);
     int y0 = clamp(int(fly), 0, sz.y - 1), y1 = clamp(int(fly) + 1, 0, sz.y - 1);
@@ -323,10 +391,9 @@ def _k5(g, nc, padded=False):
                 f'{"STOREOUT(p, LOADRAW(p))" if nc == 1 else "STOREOUT2(p, LOADPIX2(p))"};\n'
                 '            continue;\n        }\n') if padded else
                '        if (any(greaterThanEqual(p, IMG))) continue;\n')
-    a('    for (int j = 0; j < 4; j++) {\n        ivec2 p = tile + ivec2(t.x, t.y * 4 + j);\n'
-      + b4 +
-      f'        {T} src = {load};\n'
-      '        float vy = (float(p.y) + 0.5) * 0.125 - 0.5;\n'
+    M = []
+    b = M.append
+    b('        float vy = (float(p.y) + 0.5) * 0.125 - 0.5;\n'
       '        float fry = vy < 0. ? 0. : (vy > float(sz.y - 1) ? 1. : vy - floor(vy));\n'
       '        vec2 by = vec2(1. - fry, fry);\n'
       '        vec2 dy = vec2(vy - float(y0), vy - float(y1));\n'
@@ -335,10 +402,37 @@ def _k5(g, nc, padded=False):
       f'        {T} o;\n')
     for k in range(nc):
         sub = '' if nc == 1 else f'[{k}]'
-        a(f'        {{ float aw = dot(by, W{k});\n'
+        b(f'        {{ float aw = dot(by, W{k});\n'
           f'          float d = dot(by, C{k} + D{k} * dy + E{k} * tty) / max(aw, 1e-9) - src{sub};\n'
           f'          o{sub} = src{sub} + aw * clamp(d, -Q28, Q28) * Q4(abs(d), Q29); }}\n')
-    a(f'        {store}(p, o);\n    }}\n}}\n')
+    b(f'        {store}(p, o);\n')
+    s = ''.join(M)
+    if nc <= 2:
+        k = 'LOADPIX' if nc == 1 else 'LOADPIX2'
+        for ok in (True, False):
+            sp = '        ' if ok else '    '
+            if ok:
+                a(f'    if (all(lessThan(tile + ivec2({tx-1}, {bh-1}), IMG))) {{\n')
+            for o in ('', '4 + '):
+                if o:
+                    a(f'{sp}if (t.y > 0 && t.y < {ty-1}) {{\n')
+                if ok:
+                    for j in range(4):
+                        a(f'        {T} src{j} = {k}(ivec2(tile.x + t.x, y0p + {o}{j}));\n')
+                    for j in range(4):
+                        a(f'        {{ ivec2 p = ivec2(tile.x + t.x, y0p + {o}{j}); {T} src = src{j};\n' + s + '\n        }\n')
+                else:
+                    a('    for (int j = 0; j < 4; j++) {\n')
+                    a(f'        ivec2 p = ivec2(tile.x + t.x, y0p + {o}j);\n')
+                    a(b4 + f'        {T} src = {load};\n' + s + '    }\n')
+                if o:
+                    a(sp + '}\n')
+            if ok:
+                a('        return;\n    }\n')
+    else:
+        a('    for (int j = 0; j < 4; j++) {\n        ivec2 p = tile + ivec2(t.x, t.y * 4 + j);\n')
+        a(b4 + f'        {T} src = {load};\n' + s + '    }\n')
+    a('}\n')
     return ''.join(L)
 
 
@@ -355,12 +449,14 @@ def plan(w, h, nc, scale, params=None, padded=False, img=None, g=None, u=False):
     def add(name, gx, gy, threads, body, split=True):
         passes.append(dict(name=name, groups=(gx * (nc if split else 1), gy), threads=threads,
                            src=_k8(gx, u and (2 if split and nc > 1 else 1)) + common + _k6(g) + body))
-    add('1', g['wp'] // 32, g['hp'] // 32, (8, 8), _k1())
+    add('1', g['wp'] // 32, g['hp'] // 32, (8, 8), _k1(nc))
     add('2', g['wp'] // 256, g['hp'] // 256, (8, 8), _k2())
     add('3', -(-grid[LO][0] // 16), -(-grid[LO][1] // 16), (16, 16), _k3(g))
-    add('4', -(-grid[STOP][0] // 8), -(-grid[STOP][1] // 8), (8, 8), _k4(g))
-    add('5', -(-w // 32), -(-h // 32), (32, 8), _k5(g, nc, padded), split=False)
-    passes[-1]['block'] = (32, 32)
+    add('4', -(-grid[STOP][0] // 8), -(-grid[STOP][1] // 8), (8, 8), _k4(g, nc))
+    tx, ty = (16, 16) if nc <= 2 else (32, 8)
+    bh = (ty - 1) * 8 if nc <= 2 else 32
+    add('5', -(-w // tx), -(-h // bh), (tx, ty), _k5(g, nc, tx, ty, bh, padded), split=False)
+    passes[-1]['block'] = (tx, bh)
     return passes, g
 
 

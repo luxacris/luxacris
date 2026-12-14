@@ -34,7 +34,7 @@ def test_the_passes_are_pinned():
     texts = {'plane': P.generate(1920, 1080, 10),
              'exact': P.generate(641, 359, 8, sub=(2, 1), preset='compressed', exact=True)}
     assert {k: hashlib.sha256(passes(t).encode()).hexdigest()[:16] for k, t in texts.items()} == {
-        'plane': 'cb64394737ad7c80', 'exact': '640ffc65aa160673'}
+        'plane': '313f3f38fe60d299', 'exact': 'eb94196477b1c99d'}
 
 
 def test_shader_runs_on_its_video_padding_included_and_on_no_other():
@@ -209,7 +209,8 @@ def test_the_passes_are_those_made_for_the_size_once_the_size_is_filled_in(w, h,
         # the step's form is the one this pass's dispatch allows: its planes' width in groups, times its planes
         wide = int(re.search(r'^#define Q30 (\d+)$', filled, re.M)[1])
         if last:
-            assert wide == -(-size[0] // 32)
+            assert next(d for d in directives if d.startswith('//!COMPUTE ')) == '//!COMPUTE 16 120 16 16'
+            assert wide == -(-size[0] // 16)
         else:
             assert int(next(d for d in directives if d.startswith('//!WIDTH ')).split()[1]) == nc * wide
 

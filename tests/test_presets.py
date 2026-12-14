@@ -431,8 +431,9 @@ def test_the_candidate_steps_save_what_was_measured():
     cost = qt.Costs(10.0, deband=0.5, dither=0.8, denoise=2.0, sharpen=0.12, spline36=0.25, temporal=0.2,
                     builtin=0.3)
     assert qt.saving('deband', cost) == pytest.approx(0.2)                     # Deband's less the built-in's
-    assert qt.saving('deband', cost._replace(builtin=0.0)) == 0.0              # unknown API: Direct3D 11's share
-    assert qt.builtin_deband_estimate(0.5, 'vulkan') == pytest.approx(0.5 * qt.BUILTIN_DEBAND_SHARE)
+    assert qt.saving('deband', cost._replace(builtin=0.0)) == 0.0              # no estimate, no saving
+    assert qt.builtin_deband_estimate(0.5, 'vulkan', 1920*1080, 'Balanced') == pytest.approx(
+        0.5 * qt.BUILTIN_DEBAND_SHARE['Balanced'])
     assert qt.saving('dither', cost) == pytest.approx(0.8 * 1.15)
     assert qt.saving('denoise_temporal', cost) == pytest.approx(0.2)
     assert qt.saving('denoise', cost, steps=('denoise_temporal', 'denoise')) == pytest.approx(1.8)
@@ -988,6 +989,7 @@ def test_each_candidate_step_taken_is_said_on_its_row_never_silent(player):
     """Off means off for the candidate steps: what runs in a stepped stage's place is named on its row or
     status, with why (tests/test_no_silent_fallbacks.py's rule); the next file starts from the choices."""
     play(player)
+    player.gpu_context = 'winvk'     # Deband can step here
     player.set_picture({'deband': True, 'debander': 'Deband · detail-preserving', 'dither': 'Error diffusion',
                         'denoise': True, 'denoiseTemporal': True, 'sharpen': True, 'sharpener': 'Medium'})
     before = player.picture_values()

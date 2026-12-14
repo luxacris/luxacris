@@ -245,6 +245,7 @@ def test_on_direct3d_11_the_picture_never_stops_for_the_first_compile(tmp_path, 
     # Restore and Deband alone: with Rescale on this window doubles the clip and Double waits too
     # (its warm-up order: test_shader_warmup.py, test_doubler_player.py)
     settings.setValue('rescale', False)
+    settings.setValue('library/autoplay', False)
     window = PlayerWindow(str(clip), settings=settings)
     responses = {}
     window.backend.event.connect(lambda m: responses.update({m['request_id']: m}) if 'request_id' in m else None)
@@ -266,8 +267,11 @@ def test_on_direct3d_11_the_picture_never_stops_for_the_first_compile(tmp_path, 
         return (responses.get(r) or {}).get('data')
 
     try:
-        assert wait(lambda: window.backend.connected, 20), window.backend.last_log
+        # loadfile carries loop-file=no. Apply the loop after that file's options
+        # take effect so the two-second clip keeps playing through both jobs.
+        assert wait(lambda: window.backend.connected and window.loaded, 20), window.backend.last_log
         window.backend.set('loop-file', 'inf')
+        assert query('loop-file') == 'inf'
         assert wait(lambda: window.preparing() == ['Restore', 'Deband'], 30), (window.preparing(), window.artifact_status,
                                                                                window.deband_status)
         assert window.picture_values()['artifacts'] == PREPARING == window.picture_values()['deband']

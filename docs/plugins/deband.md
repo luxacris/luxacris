@@ -80,7 +80,7 @@ How the player tells the layers apart:
 | running, Auto | `Deband detail-preserving · auto · 12.3 Mb/s HEVC, 0.21 bpp` |
 | running, forced | `Deband compressed video · 1920×1080 8-bit 4:2:0` |
 | mpv built-in | `mpv deband` |
-| Fit to this GPU's step `mpv built-in in place of Deband` (on as shipped, the last step, [design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)) | `mpv deband · Deband too slow on this GPU`; the row reads `mpv built-in · too slow on this GPU` |
+| Fit to this GPU's step `mpv built-in in place of Deband` (on as shipped, last by default, eligible at Mild or Balanced on Vulkan up to 1920×1080 source pixels, [design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)) | `mpv deband · Deband too slow on this GPU`; the row reads `mpv built-in · too slow on this GPU` |
 | switch off | `Debanding off` |
 | Auto chose off | `Debanding off · auto · UHD Blu-ray, Dolby Vision profile 7`, or `… · auto · reference-grade 10-bit …` |
 | warm-up pending (Auto) | `Debanding off · auto · Deband compressed video once it is prepared for this GPU (one time) · <reason>`; the menu row reads `Auto · preparing…` |
@@ -140,7 +140,7 @@ busy CPU is the likely cause, not confirmed.
   translated 10 and 30. The picture is the one a shader made for the exact size gives: every golden
   frame with Deband (alone in three forms and in four chains, both APIs) is the same bit for bit
   (2026-11-22, against references rendered from the earlier shader on the same driver).
-  What it costs: a little GPU time on every frame (Cost, note d), more GPU memory for a smaller video
+  In the 2026-11-22 test this cost extra GPU time per frame (Cost, note d) and more GPU memory at smaller sizes
   (12.8 MiB more at 1280×720, 10.3 MiB at 1920×1080, 3.9 MiB at 3840×1600), and
   the one compile itself changes: for 1920×1080, against the shader with the sizes written into its passes
   (five cold compiles each, in turn, 2026-11-22), 0.56-0.60 s after 0.45-0.46 s on Vulkan (14 programs)
@@ -178,7 +178,154 @@ busy CPU is the likely cause, not confirmed.
 
 ## Cost
 
-The test PC (RX 9070 XT), median Deband GPU time from `vo-passes` (pass timers). The 4K rows are
+### Video on a 4K 10-bit output
+
+Both presets were selected explicitly so that Auto could not turn Deband off.
+On the AMD Radeon RX 9070 XT the two presets took less GPU time at every source size
+and bit depth in the 2026-12-14 comparisons. Each arrow shows the previous and current median
+Deband time per frame, measured in turn in the same mpv session. The percentage is
+the reduction in that time. GPU clocks can vary with load, so compare values within a cell.
+
+| Source | API | Detail-preserving (ms) | Less | Compressed video (ms) | Less |
+| --- | --- | --- | --- | --- | --- |
+| 4K 10-bit HDR10 (disc) | Vulkan | 0.5824 → 0.4281 | 26.5% | 0.5810 → 0.4397 | 24.3% |
+| 4K 10-bit PQ (web) | Vulkan | 0.5986 → 0.4503 | 24.8% | 0.6031 → 0.4483 | 25.7% |
+| 4K 10-bit PQ (web, Restore on) | Vulkan | 0.5153 → 0.3877 | 24.7% | 0.5285 → 0.3839 | 27.4% |
+| 4K 10-bit SDR (120 fps) | Vulkan | 0.3371 → 0.2290 | 32.1% | 0.3369 → 0.2263 | 32.8% |
+| 4K 10-bit SDR (120 fps) (second clip) | Vulkan | 0.3450 → 0.2373 | 31.2% | 0.3417 → 0.2299 | 32.7% |
+| 4K 8-bit SDR (120 fps) | Vulkan | 0.2787 → 0.2149 | 22.9% | 0.2793 → 0.2147 | 23.1% |
+| 1080p 10-bit SDR (120 fps) | Vulkan | 0.1915 → 0.1385 | 27.7% | 0.1885 → 0.1358 | 28.0% |
+| 1080p 8-bit SDR (120 fps) | Vulkan | 0.1671 → 0.1316 | 21.3% | 0.1674 → 0.1322 | 21.0% |
+| 4K 10-bit SDR (120 fps) | Direct3D 11 | 0.3357 → 0.2405 | 28.4% | 0.3296 → 0.2265 | 31.3% |
+| 4K 8-bit SDR (120 fps) | Direct3D 11 | 0.2834 → 0.2196 | 22.5% | 0.2841 → 0.2199 | 22.6% |
+| 1080p 10-bit SDR (120 fps) | Direct3D 11 | 0.1436 → 0.1015 | 29.3% | 0.1410 → 0.0968 | 31.3% |
+| 1080p 8-bit SDR (120 fps) | Direct3D 11 | 0.1244 → 0.0975 | 21.6% | 0.1258 → 0.0976 | 22.5% |
+| 1080p 8-bit SDR (23.976 fps, 8 rounds) | Vulkan | 0.2162 → 0.1924 | 11.0% | 0.2481 → 0.1989 | 19.8% |
+| 1080p 10-bit SDR (23.976 fps, 8 rounds) | Vulkan | 0.2905 → 0.2303 | 20.7% | 0.3063 → 0.2159 | 29.5% |
+| 4K 8-bit SDR (23.976 fps, 8 rounds) | Vulkan | 0.4828 → 0.3976 | 17.6% | 0.4797 → 0.4066 | 15.2% |
+| 4K 10-bit SDR (23.976 fps, 8 rounds) | Vulkan | 0.5738 → 0.4285 | 25.3% | 0.5762 → 0.4125 | 28.4% |
+| 1080p 8-bit SDR (23.976 fps, 24 rounds) | Vulkan | 0.2756 → 0.2336 | 15.3% | 0.2755 → 0.2317 | 15.9% |
+| 1080p 10-bit SDR (23.976 fps, 24 rounds) | Vulkan | 0.3154 → 0.2410 | 23.6% | 0.3058 → 0.2331 | 23.8% |
+
+The 4K HDR tests used Vulkan hardware decoding at film speed and 10-bit error diffusion.
+In each of 24 rounds, every setting played the same passage in two opposite orders.
+Across rounds every setting took a turn going first on each passage. With Deband alone
+both presets took less time in every round on both sources. For the last web test,
+Restore for compressed video ran before Deband on both versions.
+
+At film speed, these totals cover all GPU passes mpv lists for a fresh frame after warm-up.
+A positive saving means the current version took less time. The last column shows the
+typical difference between two readings of the previous version within a round. Small
+changes in total time can fall within that variation.
+
+| Source | Preset | Fresh passes (ms) | Less (%) | Faster rounds | Old spread (%) |
+| --- | --- | --- | --- | --- | --- |
+| 4K 10-bit HDR10 (disc) | Detail-preserving | 2.3235 → 2.0981 | 9.7 | 22/24 | 5.6 |
+| 4K 10-bit HDR10 (disc) | Compressed video | 2.3192 → 2.1892 | 5.6 | 19/24 | 5.3 |
+| 4K 10-bit PQ (web) | Detail-preserving | 2.1267 → 1.9829 | 6.8 | 22/24 | 6.5 |
+| 4K 10-bit PQ (web) | Compressed video | 2.1362 → 1.9810 | 7.3 | 23/24 | 4.4 |
+| 4K 10-bit PQ (web, Restore on) | Detail-preserving | 3.9514 → 3.8581 | 2.4 | 14/24 | 9.4 |
+| 4K 10-bit PQ (web, Restore on) | Compressed video | 3.9934 → 3.9137 | 2.0 | 16/24 | 11.4 |
+| 1080p 8-bit SDR (23.976 fps, 8 rounds) | Detail-preserving | 1.5662 → 1.7163 | -9.6 | 2/8 | 15.2 |
+| 1080p 8-bit SDR (23.976 fps, 8 rounds) | Compressed video | 1.8226 → 1.7491 | 4.0 | 4/8 | 18.4 |
+| 1080p 10-bit SDR (23.976 fps, 8 rounds) | Detail-preserving | 1.9303 → 1.9203 | 0.5 | 6/8 | 15.5 |
+| 1080p 10-bit SDR (23.976 fps, 8 rounds) | Compressed video | 2.1456 → 1.8409 | 14.2 | 7/8 | 5.3 |
+| 4K 8-bit SDR (23.976 fps, 8 rounds) | Detail-preserving | 1.7519 → 1.6488 | 5.9 | 8/8 | 6.0 |
+| 4K 8-bit SDR (23.976 fps, 8 rounds) | Compressed video | 1.7409 → 1.6877 | 3.1 | 3/8 | 6.9 |
+| 4K 10-bit SDR (23.976 fps, 8 rounds) | Detail-preserving | 1.8533 → 1.7052 | 8.0 | 8/8 | 1.4 |
+| 4K 10-bit SDR (23.976 fps, 8 rounds) | Compressed video | 1.8772 → 1.6908 | 9.9 | 8/8 | 3.0 |
+| 1080p 8-bit SDR (23.976 fps, 24 rounds) | Detail-preserving | 2.0180 → 2.0670 | -2.4 | 13/24 | 5.6 |
+| 1080p 8-bit SDR (23.976 fps, 24 rounds) | Compressed video | 2.0994 → 2.0143 | 4.1 | 13/24 | 6.2 |
+| 1080p 10-bit SDR (23.976 fps, 24 rounds) | Detail-preserving | 2.1516 → 2.0757 | 3.5 | 15/24 | 7.6 |
+| 1080p 10-bit SDR (23.976 fps, 24 rounds) | Compressed video | 2.1351 → 2.0503 | 4.0 | 18/24 | 6.2 |
+
+For the 1080p 8-bit source, the first 8 rounds saved 11.0% of Deband time
+with the detail-preserving preset, within the 13.1% variation between repeats of
+the earlier version. In the 24-round tests both presets used less Deband time in
+every round at both input depths. Total GPU time for fresh frames moved less than
+its own typical variation. For example, on that 8-bit source the median total
+with this preset rose 9.6% in the first test and 2.4% in the repeat.
+
+The SDR tests used short moving clips decoded in software to NV12 or P010. The 120 fps
+tests used temporal dither. The 23.976 fps Vulkan tests used the same four clips at
+film speed with 10-bit error diffusion for eight rounds. We repeated the two 1080p
+comparisons for 24 rounds each. Both versions ran with the
+same renderer and output settings within each comparison. These measurements
+cover the card and drivers tested on 14 December 2026.
+
+For both presets the stored video samples matched exactly in the comparison set.
+The final 4K pictures with 10-bit error diffusion also matched pixel for pixel,
+including the hardware-decoded HDR pictures and the web test with Restore on.
+An extra OpenGL check compared stored samples only, using the same SDR
+source sizes and bit depths. These checks cover this PC and the tested settings.
+Other drivers, 12-bit sources and cold compile times were outside this comparison.
+
+We also checked the complete player chain with a 4K HDR10 target on Vulkan.
+On 9 frames from 3 films, the output matched for both presets at every
+orientation of the rotating eight-pattern dither. These tests used the other
+filters listed under [Fit to this GPU](#fit-to-this-gpu).
+
+### Fit to this GPU
+
+We compared both versions again in the player with its other filters on.
+With 4K sources on Vulkan, mpv’s built-in debander could take more GPU time than
+either preset. Replacing Deband to help a frame fit could make it slower. At
+1080p on Vulkan, Mild and Balanced took 0.423–0.958 times as long as Deband.
+Strong took 0.872–1.262 times as long.
+
+Each arrow shows the previous and current Deband time. These are averages of two
+runs in opposite orders, each the median of six readings. Each reading sums the
+16-frame averages of the stage’s GPU passes. The shares average the two ratios
+of mpv’s time at the listed strength to the current preset’s time.
+
+| Source | Renderer | Output | mpv strength | Detail-preserving (ms) | Compressed video (ms) | mpv (ms) | mpv share, detail / compressed |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 4K 10-bit PQ A | Vulkan | PQ | Balanced | 0.3278 → 0.2210 | 0.3274 → 0.2182 | 0.2614 | 1.183 / 1.198 |
+| 4K 10-bit PQ B | Vulkan | PQ | Balanced | 0.3289 → 0.2243 | 0.3268 → 0.2188 | 0.2613 | 1.165 / 1.194 |
+| 4K 10-bit PQ C | Vulkan | PQ | Balanced | 0.3312 → 0.2273 | 0.3247 → 0.2188 | 0.2606 | 1.147 / 1.191 |
+| 4K 8-bit SDR loop | Vulkan | SDR | Balanced | 0.3271 → 0.2154 | 0.3272 → 0.2156 | 0.2378 | 1.104 / 1.103 |
+| 4K 10-bit PQ A | Vulkan | SDR | Balanced | 0.3259 → 0.2203 | 0.3270 → 0.2185 | 0.2612 | 1.186 / 1.195 |
+| 4K 10-bit PQ A | Vulkan plain | SDR | Balanced | 0.3257 → 0.2200 | 0.3263 → 0.2174 | 0.2614 | 1.188 / 1.203 |
+| 4K 10-bit PQ A | Direct3D 11 | SDR | Balanced | 0.2284 → 0.1474 | 0.2357 → 0.1498 | 0.3752 | 2.545 / 2.506 |
+| 1080p 8-bit SDR A | Vulkan | SDR | Balanced | 0.1939 → 0.1456 | 0.1936 → 0.1452 | 0.0786 | 0.540 / 0.541 |
+| 1080p 8-bit SDR B | Vulkan | SDR | Balanced | 0.1890 → 0.1425 | 0.1890 → 0.1421 | 0.0780 | 0.547 / 0.549 |
+| 1080p 10-bit SDR | Vulkan | SDR | Balanced | 0.1916 → 0.1444 | 0.1908 → 0.1427 | 0.0832 | 0.576 / 0.583 |
+| 1080p 8-bit SDR A | Vulkan plain | SDR | Balanced | 0.1900 → 0.1420 | 0.1900 → 0.1417 | 0.1122 | 0.790 / 0.792 |
+| 1080p 8-bit SDR B | Vulkan plain | SDR | Balanced | 0.1873 → 0.1405 | 0.1877 → 0.1398 | 0.1148 | 0.817 / 0.821 |
+| 1080p 10-bit SDR | Vulkan plain | SDR | Balanced | 0.1874 → 0.1406 | 0.1871 → 0.1394 | 0.1222 | 0.869 / 0.876 |
+| 1080p 8-bit SDR A | Direct3D 11 | SDR | Balanced | 0.1105 → 0.0753 | 0.1097 → 0.0762 | 0.0830 | 1.102 / 1.089 |
+| 4K 10-bit PQ B | Vulkan light | PQ | Balanced | 0.3544 → 0.2482 | 0.3562 → 0.2453 | — | — |
+| 1080p 8-bit SDR A | Vulkan light | SDR | Balanced | 0.1859 → 0.1518 | 0.1845 → 0.1518 | 0.0642 | 0.423 / 0.423 |
+| 1080p 8-bit SDR A | Vulkan plain | SDR | Mild | 0.1906 → 0.1427 | 0.1912 → 0.1425 | 0.1099 | 0.770 / 0.771 |
+| 1080p 10-bit SDR | Vulkan plain | SDR | Mild | 0.1886 → 0.1410 | 0.1876 → 0.1390 | 0.1332 | 0.945 / 0.958 |
+| 1080p 8-bit SDR A | Vulkan | SDR | Strong | 0.1950 → 0.1460 | 0.1949 → 0.1457 | 0.1272 | 0.872 / 0.873 |
+| 1080p 10-bit SDR | Vulkan | SDR | Strong | 0.1904 → 0.1438 | 0.1891 → 0.1425 | 0.1550 | 1.078 / 1.088 |
+| 1080p 8-bit SDR A | Vulkan plain | SDR | Strong | 0.1902 → 0.1417 | 0.1902 → 0.1420 | 0.1610 | 1.136 / 1.134 |
+| 1080p 10-bit SDR | Vulkan plain | SDR | Strong | 0.1878 → 0.1407 | 0.1872 → 0.1398 | 0.1763 | 1.254 / 1.262 |
+
+To check how much the sampling window mattered, we repeated the calculation on
+the preceding 16 samples and on all 32 together. In both checks every session
+still favoured the new version of each preset. Individual readings varied. The
+budget is an estimate on this PC. A small saving may fall within that variation.
+
+The 4K 10-bit target used error diffusion in every row. The full chain included
+Denoise with Temporal, Restore, Chroma and Sharpen, plus Double for 1080p.
+Vulkan plain ran without matrix cores. The light checks left just Deband and
+Dither on. In the 4K light check a built-in pass also performed colour conversion,
+so it has no separate time here. A, B and C distinguish different titles at each
+format. The 4K 8-bit source repeated a short sequence from a film.
+
+For Vulkan with at most 1920×1080 decoded pixels, Fit budgets 0.96 of the
+measured Deband time for mpv at Mild and Balanced. For Strong it counts no saving.
+For each iteration count, take the largest two-run mean share and round up to
+hundredths. At or above 1 there is no saving to count. On larger sources, an
+unknown size, or another renderer, Fit also counts no saving. This is a
+conservative estimate between measured sizes. The limit applies before scaling.
+The viewer can still choose mpv directly at any size.
+
+### Earlier measurements
+
+The test PC (RX 9070 XT), median Deband GPU time from `vo-passes` (pass timers). The earlier 4K rows are
 3840×2160 at 120 fps in semi-planar formats (NV12, P010, P012): on planar formats Direct3D 11's
 timers under-read it. The 1080p row is real films in the local player's own chain, every preset
 alike.
@@ -208,12 +355,12 @@ Deband's time.
 
 (d) The table is the shader as it was until 2026-11-22, with the sizes written into its passes, on the driver of
 its series. Since then the passes read the sizes at run time (First compile and the warm-up), which costs GPU
-time on every frame. One series of the form of (a) on the current driver (2026-11-22), that shader and this one
-in turn, two runs of each per API: 8-bit SDR 0.296-0.299 ms before and 0.310-0.314 ms now on Vulkan, 0.343-0.346
+time on every frame in the 2026-11-22 comparison. One series of the form of (a) on that day's driver, both versions
+in turn, two runs of each per API: 8-bit SDR 0.296-0.299 ms before and 0.310-0.314 ms after on Vulkan, 0.343-0.346
 and 0.360-0.370 ms on Direct3D 11; 10-bit PQ 0.352-0.354 and 0.388-0.389 ms on Vulkan, 0.405-0.408 and
 0.415-0.416 ms on Direct3D 11: 0.01-0.04 ms more, 2-10 %. The other rows were not measured again.
 
-* Cost does not depend on the preset.
+* In these earlier measurements the two presets took about the same GPU time.
 * mpv's counts at the end of the 4K readings (each preset's first one in (a), every one in (c); they cover
   the 10 s clip's last pass) showed no dropped or delayed frame; the film runs dropped none.
 * The first compile is a one-time cost per bit depth, chroma layout, preset, GPU and display, not
@@ -245,7 +392,7 @@ with edges and smooth fields carrying random texture from 0 to several codes, in
 30. "Clean" averages the quantised and CRF 18 cases, "compressed" CRF 24 and 30. In 8-bit codes:
 error against the truth (rmse), banding (contour energy of the error on texture-free areas), and
 the share of the true texture of about a quarter code that is kept (1 = all of it). Lower rmse and
-banding are better, higher texture kept is better. Every comparison here ran on the version before the current one ("Limits"). A later re-check found every metric equal or better, except
+banding are better, higher texture kept is better. These comparisons predated the later changes ("Limits"). A later re-check found every metric equal or better, except
 the detail-preserving preset's tone on the banded clips (−0.002 → −0.010 code) and its texture kept
 there (0.473 → 0.472).
 
@@ -271,7 +418,7 @@ each source class with its matching preset, rmse / banding / texture kept:
   GPU load beside each): 8-bit 0.176 ms (IQR 0.171-0.196) against madVR medium 0.499 ms
   (0.361-0.681) and high 0.487 ms; 10-bit 0.208 ms (0.179-0.237) against 0.323 ms (0.225-0.402) and
   0.268 ms, where the ranges overlap: within noise. This is an earlier version (Cost, note a: 0.305 ms at 8 bits and 0.346 ms at
-  10-bit PQ on Direct3D 11 by pass timers); the current one takes 0.03-0.06 ms more there.
+  10-bit PQ on Direct3D 11 by pass timers); the subsequent version took 0.03-0.06 ms more there.
 
 **Where madVR is ahead:**
 

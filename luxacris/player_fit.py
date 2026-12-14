@@ -143,6 +143,9 @@ class FitMixin:
         """Record the substitution only at the point where the picture would otherwise run that stage."""
         if not self._tier_candidate(step):
             return False
+        # A step taken on one video track can still be held when a larger track starts.
+        if step == "deband" and self._tier_builtin_estimate(1) >= 1:
+            return False
         self._tier_candidates_used.add(step)
         return True
 
@@ -1123,6 +1126,11 @@ class FitMixin:
             return f"Double Stream {self._tier_stream_lost}"
         return ""
 
+    def _tier_builtin_estimate(self, deband_ms):
+        fmt = self.video_format
+        return quality_tiers.builtin_deband_estimate(deband_ms, self.render_api(), fmt.width * fmt.height,
+                                                    self.deband_strength.currentText())
+
     def _with_estimates(self, cost, whole=False):
         """cost with the estimates that depend on this chain as it is now, never what the cache held: Double
         Stream's time in Double Movie's place (quality_tiers.stream_estimate) where the step can be taken
@@ -1138,7 +1146,7 @@ class FitMixin:
         level = self._denoise_mode().partition("-")[0] if temporal else None
         cost = cost._replace(temporal=quality_tiers.temporal_estimate(cost.denoise, self.render_api(), level)
                              if temporal else 0.0,
-                             builtin=quality_tiers.builtin_deband_estimate(cost.deband, self.render_api()))
+                             builtin=self._tier_builtin_estimate(cost.deband))
         if self._tier_stream_off() != "":       # None: the user's own Double Stream, or nothing it could replace
             return cost._replace(stream=0.0)
         # the variant Double Stream would run here (the doubler may not run now: Upscale in its place)
@@ -1192,7 +1200,7 @@ class FitMixin:
         if step == "denoise_temporal":
             return self._denoise_temporal_runs()
         if step == "deband":
-            return quality_tiers.builtin_deband_estimate(1, self.render_api()) < 1
+            return self._tier_builtin_estimate(1) < 1
         return True
 
     def _tier_newest(self, asked=None, counted=0.0):

@@ -29,6 +29,14 @@ def test_the_flow_page_puts_no_imported_markup_into_the_page():
     # a version-2 ladder's Sharpen off and mpv built-in in place of Deband: last, in that order, on (version 3)
     assert result['lastSteps'] == {'order': True, 'ids': ['sharpen_off', 'deband_builtin'], 'on': True,
                                    'version': 3}, result['lastSteps']
+    from luxacris import quality_tiers
+    assert len(result['deband']) == 60
+    for api, pixels, mode, applies, before, after, stepped in result['deband']:
+        renderer = 'd3d11' if api == 'd3d11' else 'vulkan'
+        expected = quality_tiers.builtin_deband_estimate(before, renderer, pixels, 'Balanced')
+        assert bool(before) == (mode != 'off')
+        assert applies == stepped == (mode in ('detail', 'compressed') and expected < before)
+        assert after == pytest.approx(expected if applies else before)
     # the page's Sharpen Auto is the player's (sharpen.auto_local), case by case
     from luxacris import sharpen
     assert len(result['sharpenAuto']) == 240
