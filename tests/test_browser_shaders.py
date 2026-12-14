@@ -50,9 +50,9 @@ def test_rescale_pins_the_page_and_player_shader_texts(monkeypatch):
         ('upscale', '', {'p11': 0.4, 'p12': 0.7},
          ['978cc6637c0d70d3', 'ff212add8bb85bcb', '9edf4def8a1fa3c3', '6ae0dc4055c53f6c']),
         ('downscale', 'srgb', {},
-         ['b8b74814356771f9', '0d1bf7a6514490b8', '83d56e94fe4aca90', '120def58bcfa12d3', 'dd119941849ab0dc', 'ebc49a8ee9c5f8d9']),
+         ['e6b9cbad17843bd4', '742bf9e261806a4f', '75f0c46545c54ad4', '46728d7a9a010ebc', 'd7a3d7b5d5a4a13a', 'b70c9d661672cdc8']),
         ('downscale', 'bt.1886', {},
-         ['6eb5ca0a47717950', '931eee13a7bbd0de', '6acc0f41a44c2362', 'c5f4ab661c0e125f', '7819ec098ff19682', '159b70fb7a886bd4']),
+         ['c3dfbe69db09b72d', '712bad2bc331a1bd', 'fc8e572e624551e7', '5b1bbe58a83b56f7', 'c557f26f5364bf85', '1f018ee945ad14d5']),
     ]
     for stage, trc, extra, expected in cases:
         gen = plugin_shaders.module(stage)
@@ -67,7 +67,7 @@ def test_rescale_pins_the_page_and_player_shader_texts(monkeypatch):
         assert struct.pack(f'<{len(values)}f', *values).hex() in player
         if not extra and trc in ('', 'srgb'):
             expected_version = ('c82116c8f40b0369d968f3f491fd1d3f4de560d9697efe908d8894e79b9a881e' if not trc
-                                else 'a313ddbdde70c3aeb7ab442c7673587a2d98d71e837ed161d4328b1f2ab42b55')
+                                else 'a11326110b9e573e73ea1729c82b561574f55e88d93f009fd327a03b0f5c8dbf')
             assert hashlib.sha256(player.encode()).hexdigest() == expected_version
         passes = player.split('//!TEXTURE')[0].split('//!HOOK MAIN')[1:]
         order = ('true', 'false', 'true false', 'true false') if stage == 'upscale' else ('true',) * 3 + ('false',) * 3

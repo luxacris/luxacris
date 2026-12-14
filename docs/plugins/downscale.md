@@ -90,6 +90,40 @@ no shader while one of Your shaders runs, or within 5 s of a fallback.
 
 ## Cost
 
+15 December 2026, RX 9070 XT on Windows with the player's mpv build 20261215. GPU time in milliseconds for the scaling passes. Each size and source transfer
+had ten rounds, alternating the previous and current Downscale, a repeat of the previous version,
+Mitchell and Lanczos, then reversing the order. Times are medians. Speed compares the two versions
+within each round and takes the median across rounds. The built-in passes can include peak detection, gamut mapping and color encoding.
+Sources were 10-bit for PQ and HLG and 8-bit for SDR. Output was RGB10A2, gamma 2.2 except for
+Direct3D 11 with PQ or HLG input, where it was PQ.
+
+| API | Size | Input | Downscale, previous → current | Speed | Mitchell | Lanczos |
+|---|---|---|---|---|---|---|
+| Vulkan | 5120×2880 → 3840×2160 | pq | 0.6062 → 0.5276 | 1.148× | 0.4215 | 0.4824 |
+| Vulkan | 3840×2160 → 2560×1440 | pq | 0.3042 → 0.2464 | 1.236× | 0.2183 | 0.3295 |
+| Vulkan | 3840×2160 → 1920×1080 | pq | 0.2510 → 0.2322 | 1.082× | 0.1374 | 0.1909 |
+| Vulkan | 3840×2160 → 1280×720 | pq | 0.3638 → 0.3504 | 1.039× | 0.1177 | 0.1746 |
+| Vulkan | 3840×2160 → 3827×2153 | pq | 0.4298 → 0.4091 | 1.051× | 0.3194 | 0.3706 |
+| Vulkan | 3840×2160 → 2303×1295 | pq | 0.2976 → 0.2824 | 1.054× | 0.2108 | 0.3048 |
+| Vulkan | 3840×2160 → 550×310 | pq | 0.6334 → 0.6098 | 1.038× | 0.1554 | 0.2720 |
+| Vulkan | 2560×1440 → 1920×1080 | srgb | 0.1477 → 0.1251 | 1.184× | 0.1003 | 0.1154 |
+| Vulkan | 1920×1080 → 1280×720 | bt.1886 | 0.0783 → 0.0639 | 1.224× | 0.0554 | 0.0835 |
+| Direct3D 11 | 5120×2880 → 3840×2160 | pq | 0.9017 → 0.7569 | 1.192× | 0.6148 | 0.7055 |
+| Direct3D 11 | 3840×2160 → 1920×1080 | pq | 0.3739 → 0.3441 | 1.087× | 0.1964 | 0.2819 |
+| Direct3D 11 | 3840×2160 → 2560×1440 | srgb | 0.4201 → 0.3141 | 1.332× | 0.3017 | 0.4664 |
+| Vulkan | 3840×2160 → 2560×1440 | hlg | 0.3020 → 0.2781 | 1.086× | 0.2336 | 0.3448 |
+| Direct3D 11 | 3840×2160 → 1280×720 | hlg | 0.5321 → 0.4994 | 1.063× | 0.1786 | 0.2615 |
+
+The 31 test pictures per API matched the previous version exactly, including all supported transfers.
+In short 4K HDR10 film runs at 1080p with a silent audio clock, the sum of fresh GPU passes per frame went from
+0.6355 to 0.6082 ms on Vulkan and 1.8732 to 1.8452 ms on Direct3D 11. With the shader disk cache
+disabled, the median wait from script load to the first playback restart on Direct3D 11 rose from
+408 to 436 ms. In a separate 1080p SDR test at 1.75× with Double Movie on Vulkan matrix cores,
+the fresh frame took 3.6488 ms before and 3.6257 ms after, against 3.5479 ms with Double then Mitchell.
+A paused film frame with Double matched the previous version exactly on both Vulkan paths and Direct3D 11.
+
+### Earlier measurements and Fit estimates
+
 RX 9070 XT, SDR, scaler passes only, libplacebo's GPU timers, medians of 7 interleaved rounds. The
 Vulkan and Direct3D 11 columns come from two separate runs: Vulkan with Downscale and Mitchell
 interleaved (rounds within 2.1 %), Direct3D 11 with Mitchell, Downscale and SSimDownscaler interleaved,
@@ -177,8 +211,8 @@ Not measured against: madVR on real films; learned (neural) downscalers.
   SDR, ratios 3/4 and 1/2: Measured against). On film pans in the player (a 4K HDR10 film and a 4K SDR
   anime series, ratios 1/2 and 3/4, both APIs) it shimmers 2.3–3.6 times as much
   as Mitchell, for 0.4–1.4 % more detail that moves correctly.
-* At 4K → 720p it costs more than SSimDownscaler.
-* On an HDR output its cost was measured on Vulkan only (Cost).
+* In the earlier 4K → 720p comparison it cost more than SSimDownscaler.
+* The current Vulkan timings cover SDR output only. The real HDR display timings are for the previous version (Cost).
 * The comparisons with other scalers are on synthetic test pictures (Measured against).
 * On sRGB, BT.1886, the power gammas and linear on mpv's SDR output, flat areas from 10-bit code 940 up are
   at full white, with Downscale and in mpv's own picture alike. With a test pass that halves the picture's

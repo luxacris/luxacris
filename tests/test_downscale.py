@@ -47,17 +47,17 @@ def test_coarse_detail_comes_through_and_finer_detail_does_not_alias():
 MPV_TRANSFERS = ('bt.1886', 'srgb', 'linear', 'gamma1.8', 'gamma2.0', 'gamma2.2', 'gamma2.4', 'gamma2.6', 'gamma2.8',
                  'prophoto', 'pq', 'hlg', 'v-log', 's-log1', 's-log2', 'st428', 'scrgb')
 # sRGB, the gammas, linear, PQ and HLG: their shader text is pinned byte for byte.
-PINNED = {'bt.1886': '94672dc19d452dd79fcb9bd687cd8de71a18214d6203a573d8df7b22d33dbdb7',
-           'gamma1.8': '52741b656b76cad9af4f0c1aa3e129bd1dcbb88e72f7190e12835f0f68d94809',
-           'gamma2.0': 'f42113c833046f8cf5605f8017954b37b5dfb8ced0ae63bcd3eae3add1b18ddf',
-           'gamma2.2': '3486f66fbca74105e6eb341f14b907249661e8de322e0ab925ce4e34bb6b4062',
-           'gamma2.4': '7f210ec24c7fb303299e87cf122efa164b9c534265a47884b737219634209794',
-           'gamma2.6': '3fd2bc2ab8123c62007edb1b332749258dd1b04b4cc37a5a692bf2b70d04dd46',
-           'gamma2.8': '2d768f50ac504badc844b233c43740b09f399f9f6cb83abbddc7c69e62378e3b',
-           'hlg': '740188a41f09d78aa60d07e87c9a580f19a92b20b51e4ef0e646ea80613d6287',
-           'linear': '73f39a48af40ecc07c8b61a74e11255aab7b866bca23c8a1a057372ff8ad0966',
-           'pq': 'ffffb61f7fb0bc4dd9492ad50d6c6a933fe8e75c711d5fb68c06816876e8a693',
-           'srgb': 'a313ddbdde70c3aeb7ab442c7673587a2d98d71e837ed161d4328b1f2ab42b55'}
+PINNED = {'bt.1886': '516444d1628d3c283ba88858eff2dcf0ae16d0d4c8b3653a57407d61e1020cae',
+           'gamma1.8': '608399eeba27d6a0d92c6fadfb2c445c50de841c93c9e44264a404e7d8dd72b0',
+           'gamma2.0': '5328ff8485c134c0f3b0ea7e4b2a1f92a23cc0d37cffee39852ee0c1c77c1941',
+           'gamma2.2': 'd3dac76088c5a95d1a1418a01006e9e50dbc62425c87d03bb4773cb7241bf06a',
+           'gamma2.4': 'f3bd0299eea9dbdf3bf55e946cb5c679cd0d8dd998e2f2a1a392396e246ba033',
+           'gamma2.6': 'd5b211c1958c507fb14cb1a580cb20e7dbaae753be899d89d0b36d18643827d8',
+           'gamma2.8': '42947c2f0752e4aa1af6e65955a7183b59876319b0585c82caffdd820f94e6bc',
+           'hlg': 'ddcb311494d770c5214dbbf272e795728dde54e8e0077520cc0bb4660d5bda7f',
+           'linear': '7fd8cd6fa97244ac86cf49f8c37e209435b552063071aa3b8912dd974aeb3d14',
+           'pq': 'e3b8af0bfdc6293446c49805ce06e8864742129f01f1d2817e91a37a4555cefc',
+           'srgb': 'a11326110b9e573e73ea1729c82b561574f55e88d93f009fd327a03b0f5c8dbf'}
 CURVES = sorted(set(MPV_TRANSFERS) - set(PINNED))      # ProPhoto, ST 428, the log curves and scRGB
 
 
