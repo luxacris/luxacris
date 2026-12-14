@@ -43,8 +43,8 @@ cannot know the display's bit depth. The first lines of `mpv.conf` say how to tu
 to choose the compressed presets of Restore and Deband for streamed or low-bitrate video.
 
 Each kind of video has profiles of its own: one for Denoise, Restore and Deband, and one for
-Double, Upscale and Downscale (its name ends in `-scaling`; where Double runs, a second one ending
-in `-scaling-vulkan` holds Double's files for Vulkan, and mpv picks by the API it runs on). SDR video
+Double, Upscale and Downscale. For scaling, mpv picks the profile ending in `-scaling-vulkan` on Vulkan,
+`-scaling-d3d11` on Direct3D 11 and `-scaling` elsewhere. SDR video
 with a transfer other than BT.1886 gets the profiles ending in `-other-transfers`, without Downscale. Sharpen
 and Dither are in `luxacris-output`, the same for every video. mpv runs the shaders in the order
 the profiles list them, which is the order of the table below.
@@ -63,7 +63,7 @@ The plugins in the order they run:
 | Deband | yes | 8 and 10 bits, `quality` and `compressed`; each file for exactly these 20 sizes: 3840x2160, 4096x2160, 3840x2076, 3840x2080, 3840x1920, 3840x1644, 3840x1608, 3840x1606, 3840x1600, 2560x1440, 1920x1080, 1920x1040, 1920x1038, 1920x960, 1920x816, 1920x804, 1920x802, 1920x800, 1280x720, 1280x536 |
 | Chroma | yes | every size of 4:2:0 video, each chroma siting (left, top-left, centre), and a form for Double. Use the `-vulkan` files on Vulkan and OpenGL, and the others on Direct3D 11 |
 | Double | yes | Double Movie for 1280x720 and 1920x1080 SDR video, each in two files: `-vulkan` for mpv on Vulkan, the other for Direct3D 11 and other APIs |
-| Upscale | yes | every size |
+| Upscale | yes | every size. Use `-vulkan` on Vulkan, `-d3d11` on Direct3D 11 and the unsuffixed file elsewhere |
 | Downscale | yes | every size: SDR video with the BT.1886 transfer, PQ and HLG video; other transfers shrink with mpv's own scaler |
 | Motion | player only | |
 | Sharpen | yes | every size: `low`, `medium`, `high` for an SDR output, for SDR video on a PQ output and for HDR video on a PQ output |

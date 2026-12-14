@@ -71,10 +71,8 @@ DENOISE_LEVELS = ('medium', 'strong')
 # The Double models in the pack (doubler.MODELS' keys); the rest are PLAYER_ONLY_FORMS.
 DOUBLE_MODELS = ('clean',)
 DOUBLE_LABEL = {'clean': 'movie'}
-# Two files per shader. On OpenGL only Chroma uses the one with the Vulkan suffix.
-API_SUFFIXES = ('', 'vulkan')
-CHROMA_VK = tuple(name for name in CONTEXTS if chroma.layout(name))
-DOUBLE_VK = tuple(name for name in CONTEXTS if doubler.layout(name))
+API_SUFFIXES = ('', 'vulkan')        # Chroma and Double
+SCALING_APIS = ('', 'vulkan', 'd3d11')    # OpenGL shares the unsuffixed scaling files
 
 # The formats the sample mpv.conf has shaders made for (Restore, Denoise and Double act only on the size
 # they are made for, Restore, Deband and Double only at their bit depth): 4:2:0 video, 8 and 10 bits.
@@ -165,7 +163,10 @@ def downscale_file(signal):
     return f'luxacris-downscale-{signal}.glsl'
 
 
-UPSCALE_FILE = 'luxacris-upscale.glsl'
+def upscale_file(api):
+    return f'luxacris-upscale{"-" + api if api else ""}.glsl'
+
+
 SHARPEN_OUTPUTS = {'sdr': ('sdr', ''), 'pq': ('pq', ''), 'pq-hdr': ('pq', '-hdr')}   # name: (output, preset suffix)
 
 
@@ -198,7 +199,7 @@ def shaders():
                     for size in DOUBLED]
     out += [Shader(double_file(f, m, api), 'double', (f.width, f.height, f.bits, f.signal), {'preset': m, 'api': api})
             for f in SIZED if f.doubles for m in DOUBLE_MODELS for api in API_SUFFIXES]
-    out.append(Shader(UPSCALE_FILE, 'upscale', (0, 0)))
+    out += [Shader(upscale_file(api), 'upscale', (0, 0), {'api': api}) for api in SCALING_APIS]
     out += [Shader(downscale_file(s), 'downscale', (0, 0), {'preset': DOWNSCALE[s]}) for s in SIGNALS]
     for strength in sharpen.STRENGTHS:
         for name, (output, suffix) in SHARPEN_OUTPUTS.items():
@@ -245,12 +246,9 @@ def signal_condition(signal):
     return f'{g} == "{signal}"'
 
 
-def api_condition(api, doubles):
-    """OpenGL needs its own profile only where Double has a file. Until mpv names
-    a known context the unsuffixed files apply."""
-    names = CHROMA_VK
-    if doubles and api:
-        names = DOUBLE_VK if api == 'vulkan' else [n for n in CHROMA_VK if n not in DOUBLE_VK]
+def api_condition(api):
+    """Match the current context. Use the common files until mpv identifies the renderer."""
+    names = [name for name, kind in CONTEXTS.items() if not api or kind == api]
     condition = ' or '.join(f'p["current-gpu-context"] == "{name}"' for name in names)
     return f'({condition})' if api else f'not ({condition})'
 
@@ -282,7 +280,8 @@ def plane_shaders(f):
 def scaling_shaders(f, api='', group=''):
     """A format's scaling shaders, in stage order, Double's in the layout for `api`; Downscale's only for the
     transfers its file is made for (`group` '': SDR_DOWNSCALE, PQ or HLG; OTHER_TRANSFERS: none)."""
-    return [double_file(f, api=api)] * f.doubles + [UPSCALE_FILE] + [downscale_file(f.signal)] * (group == '')
+    return ([double_file(f, api=doubler.layout(api))] * f.doubles + [upscale_file(api)]
+            + [downscale_file(f.signal)] * (group == ''))
 
 
 def transfer_groups(f):
@@ -319,7 +318,7 @@ def profiles():
     """[(name, condition or None, [lines])]: per format a plain profile of its plane shaders and one of its
     scaling shaders, the output profile, then auto profiles that apply these with Chroma for each
     format, siting and renderer, in the player's stage order (config.PIPELINE). The
-    auto profiles exclude each other and select the files for the GPU API for Chroma and, where it
+    auto profiles exclude each other and select the files for the GPU API for Chroma, Upscale and, where it
     runs, Double. mpv restores what an auto profile set (profile-restore=copy, which also covers what its
     nested profiles set) when its condition stops holding, and applies the next one: a video of another
     format, in the playlist or mid-file, gets its own (tests/test_shader_pack_mpv.py)."""
@@ -328,8 +327,8 @@ def profiles():
         what = f'{f.width}x{f.height}' if f.width else 'other sizes'
         out.append((f.name, None, [f'profile-desc=Lux Acris plane shaders for {what}, {f.bits}-bit {f.signal.upper()}',
                                    *(_append(name, on) for name, on in plane_shaders(f))]))
-        for api in API_SUFFIXES if f.doubles else ('',):
-            on = {'': '', 'vulkan': ' on Vulkan'}[api] if f.doubles else ''
+        for api in SCALING_APIS:
+            on = {'': '', 'vulkan': ' on Vulkan', 'd3d11': ' on Direct3D 11'}[api]
             for group in transfer_groups(f):
                 which = ", transfers other than BT.1886 (Downscale: mpv's own scaler)" if group else ''
                 out.append((scaling_profile(f, api, group), None,
@@ -341,13 +340,13 @@ def profiles():
                                f'#dither-depth={DITHER_DEFAULT}']))
     for f in FORMATS:
         for siting in SITINGS:
-            for api in (*API_SUFFIXES, 'opengl') if f.doubles else API_SUFFIXES:
+            for api in (*SCALING_APIS, 'opengl'):
                 for group in transfer_groups(f):
-                    cond = f'{format_condition(f)} and ({siting_condition(siting)}) and {api_condition(api, f.doubles)}'
+                    cond = f'{format_condition(f)} and ({siting_condition(siting)}) and {api_condition(api)}'
                     cond += transfer_condition(f, group)
                     out.append((auto_profile(f, siting, api, group), cond,
                                 ['profile-restore=copy', f'profile={f.name}', _append(chroma_shader(f, siting, api)),
-                                 f'profile={scaling_profile(f, doubler.layout(api) if f.doubles else "", group)}',
+                                 f'profile={scaling_profile(f, api if api in SCALING_APIS else "", group)}',
                                  f'profile={OUTPUT}']))
     return out
 
@@ -379,11 +378,11 @@ CONF_HEAD = '''# {spdx}
 #     (Deband acts on exactly the sizes in its files' Made-For line; mpv's own deband stays as you set
 #     it, off unless you turned it on, and with it on both run on those sizes)
 #   - Denoise: remove the # before its line (-medium keeps grain, -strong removes it)
-# Double, Upscale and Downscale are in [luxacris-<size>-<bits>bit-<signal>-scaling]; remove a line
+# Double, Upscale and Downscale are in the scaling profiles for each renderer. Remove a line
 # to leave that step to mpv. Downscale's SDR file is made for BT.1886: SDR video with another transfer
 # (sRGB, a gamma, a camera log curve) gets the profiles ending in -other-transfers, without Downscale,
-# and shrinks with mpv's own scaler. Vulkan uses the -vulkan files for Chroma and Double.
-# OpenGL uses the -vulkan file for Chroma only. Direct3D 11 uses the files without that suffix.
+# and shrinks with mpv's own scaler. Vulkan uses the -vulkan files for Chroma, Double and Upscale.
+# OpenGL uses the -vulkan file for Chroma only. Direct3D 11 uses -d3d11 for Upscale.
 # Sharpen and Dither are off for every video in [{output}]. Remove
 # the # before their lines. Sharpen as written is for an SDR output (-pq.glsl for SDR video on an
 # HDR output, -pq-hdr.glsl for HDR video there); Dither for an 8-bit display (dither-10bit.glsl

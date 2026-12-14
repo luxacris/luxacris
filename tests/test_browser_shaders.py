@@ -58,7 +58,7 @@ def test_rescale_pins_the_page_and_player_shader_texts(monkeypatch):
         gen = plugin_shaders.module(stage)
         with monkeypatch.context() as patch:
             patch.setattr(gen, 'DESIGN', {**gen.DESIGN, **extra})
-            player = gen.generate(trc) if trc else gen.generate()
+            player = gen.generate(trc) if trc else gen.generate(api='vulkan')
             page = browser_shaders.script(stage)
         source = json.loads(re.search(r'const code = (.*);', page).group(1))
         values = json.loads(re.search(r'new Float32Array\((\[.*?\])\)', page).group(1))

@@ -30,13 +30,16 @@ from shader_words import GLSL_WORDS, MPV_WORDS, code_names
 def test_the_passes_are_pinned():
     # The digest of the generated passes (shader_write.passes): a deliberate change updates it.
     import hashlib
-    assert hashlib.sha256(passes(upscale.generate()).encode()).hexdigest()[:16] == '2178fad65809bf9e'
+    assert hashlib.sha256(passes(upscale.generate()).encode()).hexdigest()[:16] == '2172cda4bf01ef0e'
+    assert upscale.generate(api='opengl') == upscale.generate()
+    assert hashlib.sha256(passes(upscale.generate({'p5': 3}, api='vulkan')).encode()).hexdigest()[:16] == 'b96b22fe7f75da70'
+    assert hashlib.sha256(passes(upscale.generate(api='vulkan')).encode()).hexdigest()[:16] == '2178fad65809bf9e'
     assert hashlib.sha256(passes(upscale.generate(api='d3d11')).encode()).hexdigest()[:16] == 'b90433fc786cab59'
 
 
 def test_generated_shader_runs_at_any_enlargement_only():
     from luxacris.user_shaders import evaluate_rpn
-    text = upscale.generate()
+    text = upscale.generate(api='vulkan')
     assert '@' not in text                                          # every placeholder filled
     blocks = text.split('//!HOOK ')[1:]
     whens = [re.search(r'^//!WHEN (.*)$', block, re.M) for block in blocks]
@@ -84,7 +87,7 @@ _GENERATOR_WORDS = set('''
 
 def test_shader_names_are_neutral_tokens():
     for design in (None, {'p7': 0.75, 'p8': None}, {'p11': 0.5, 'p12': 0.5}):
-        text = upscale.generate(design)
+        text = upscale.generate(design, api='vulkan')
         text = '\n'.join(text.splitlines()[:2]) + '\n' + passes(text)      # the interface header: test_hook_interface.py
         body = '\n'.join(line for line in text.splitlines() if not re.fullmatch(r'[0-9a-f]+', line))
         names = code_names(body)

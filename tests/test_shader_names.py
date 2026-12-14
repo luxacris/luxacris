@@ -110,7 +110,9 @@ def relaunch(monkeypatch):
 
 def test_kept_upscale_names_separate_the_renderers(tmp_path, monkeypatch):
     kept(monkeypatch)
+    ref = upscale.shader_file(tmp_path)
     vk = upscale.shader_file(tmp_path, api='vulkan')
+    assert ref != vk and upscale.shader_file(tmp_path) == ref
     dx = upscale.shader_file(tmp_path, api='d3d11')
     assert vk != dx
     assert upscale.shader_file(tmp_path, api='vulkan') == vk

@@ -118,8 +118,8 @@ def _v1(table):
             for i in range(N0 + 4) for j in range(4)]
 
 
-def _v(r, a, b, t):
-    if r == 4:
+def _v(v, a, b, t):
+    if v:
         v = (f'    vec4 h0 = u0(vec4({a} + ivec4(3, 2, 1, 0)) - {b}).wzyx;\n'
              f'    vec4 h1 = u0(vec4({a} + ivec4(4, 5, 6, 7)) - {b});\n')
         w = 'b6 < 4 ? h0[b6] : h1[b6 - 4]'
@@ -242,11 +242,12 @@ def _fill(text, **values):
     return text
 
 
-def generate(design=None, *, api='vulkan'):
+def generate(design=None, *, api=''):
     """The shader text (DESIGN, updated with `design`)."""
     d = {**DESIGN, **(design or {})}
     r = int(d['p5'])
-    v = (_fill(_T10, U='x - floor(x)' if api == 'd3d11' else 'fract(x)') if r == 4 else _fill(_T0, R=r, N=N0))
+    g = r == 4 and api in ('vulkan', 'd3d11')
+    v = (_fill(_T10, U='x - floor(x)' if api == 'd3d11' else 'fract(x)') if g else _fill(_T0, R=r, N=N0))
     v += f'#define k2 {float(d["p7"]):.6f}\n'
     for n, key in ((3, 'p8'), (4, 'p10'), (5, 'p11'), (6, 'p12')):
         if d.get(key) is not None:
@@ -267,10 +268,10 @@ def generate(design=None, *, api='vulkan'):
     table = t0(float(d['p0']), float(d['p1']), float(d['p2']), float(d['p3']), float(d['p4']), float(r),
                float(d['p6']))
 
-    t1 = _fill(_T1, V=_v(r, 'b3', 'b1', 'HOOKED_raw, ivec2(clamp(b3 + b6, 0, b0 - 1), b2)'))
-    t4 = _fill(_T4, V=_v(r, 'd4', 'd2', '@T@_raw, ivec2(d3, clamp(d4 + b6, 0, d0 - 1))'))
+    t1 = _fill(_T1, V=_v(g, 'b3', 'b1', 'HOOKED_raw, ivec2(clamp(b3 + b6, 0, b0 - 1), b2)'))
+    t4 = _fill(_T4, V=_v(g, 'd4', 'd2', '@T@_raw, ivec2(d3, clamp(d4 + b6, 0, d0 - 1))'))
     n0, f = N0, 'r32f'
-    if r == 4:
+    if g:
         n0, f = N0 + 4, 'rgba32f'
         table = _v1(table)
 
@@ -289,10 +290,10 @@ def generate(design=None, *, api='vulkan'):
     return with_header('\n'.join(z), 'Upscale', version=VERSION)
 
 
-def shader_file(directory, design=None, *, api='vulkan'):
+def shader_file(directory, design=None, *, api=''):
     """Write (once) and return the shader; the file name carries a digest of its text."""
     directory = Path(directory)
-    key = design, api == 'd3d11'
+    key = design, api
     d = K0.get(directory, key) if K0 is not None else None
     if d is not None and (directory / f'upscale-{d}.glsl').is_file():
         return directory / f'upscale-{d}.glsl'

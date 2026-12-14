@@ -73,7 +73,7 @@ def test_the_zip_holds_the_pack_and_nothing_else(pack):
 
 
 # The pack's files per plugin: a change to what the pack holds changes this table too.
-COUNTS = {'denoise': 10, 'restore': 12, 'deband': 4, 'chroma': 18, 'double': 6, 'upscale': 1, 'downscale': 3,
+COUNTS = {'denoise': 10, 'restore': 12, 'deband': 4, 'chroma': 18, 'double': 6, 'upscale': 3, 'downscale': 3,
           'sharpen': 9, 'dither': 2}
 
 
@@ -150,6 +150,14 @@ def test_doubles_files_are_the_players_for_each_api(pack, tmp_path):
     for s in files:
         by_size[s.source].add(passes((pack[0] / B.SHADERS / s.name).read_text(encoding='utf-8')))
     assert all(len(texts) == 2 for texts in by_size.values())         # the two layouts differ
+
+
+def test_upscale_matches_the_player_on_each_renderer(pack):
+    from luxacris import upscale
+    for api in ('vulkan', 'd3d11', 'opengl', ''):
+        suffix = '-' + api if api in ('vulkan', 'd3d11') else ''
+        path = pack[0] / B.SHADERS / f'luxacris-upscale{suffix}.glsl'
+        assert passes(path.read_text(encoding='utf-8')) == passes(upscale.generate(api=api))
 
 
 def test_the_pack_has_the_players_chroma_for_each_api(pack):
@@ -404,7 +412,7 @@ def test_each_auto_profile_runs_its_formats_shaders_in_stage_order_and_restores(
     conds = {name: cond for name, cond, _ in B.profiles()}
     for f in B.FORMATS:
         assert not any(x.startswith('deband') for x in table[f.name]) and conds[f.name] is None and conds[f'{f.name}-scaling'] is None
-        apis = ('', 'vulkan', 'opengl') if f.doubles else ('', 'vulkan')
+        apis = ('', 'vulkan', 'd3d11', 'opengl')
         for siting, api, group in itertools.product(B.SITINGS, apis, B.transfer_groups(f)):
             name = B.auto_profile(f, siting, api, group)
             assert conds[name] and table[name][0] == 'profile-restore=copy'
@@ -416,10 +424,13 @@ def test_each_auto_profile_runs_its_formats_shaders_in_stage_order_and_restores(
             on = [n for n, x in zip(files, (x for x in lines if 'glsl-shaders-append=' in x)) if not x.startswith('#')]
             selected = [n for n in on if shader[n].plugin == 'chroma']
             assert selected == [B.chroma_shader(f, siting, api)]
-            assert shader[selected[0]].kwargs['api'] == ('vulkan' if api else '')
+            assert shader[selected[0]].kwargs['api'] == ('vulkan' if api in ('vulkan', 'opengl') else '')
             assert shader[selected[0]].kwargs['preset'] == siting
             assert shader[selected[0]].source == ((f.width, f.height) if f.doubles else (0, 0))
             assert ('double' in [shader[n].plugin for n in on]) == bool(f.doubles), name
+            up = [n for n in on if shader[n].plugin == 'upscale']
+            suffix = '-' + api if api in ('vulkan', 'd3d11') else ''
+            assert up == [f'luxacris-upscale{suffix}.glsl'], name
             double_api = 'vulkan' if api == 'vulkan' else ''
             assert all(shader[n].kwargs['api'] == double_api for n in on if shader[n].plugin == 'double'), name
             assert {shader[n].plugin for n in files} - {shader[n].plugin for n in on} == (
@@ -434,7 +445,7 @@ def test_the_profiles_exclude_each_other_and_cover_the_formats(pack):
     profiles = conf_profiles((pack[0] / B.CONF).read_text(encoding='utf-8'))
     autos = {n: lines[0].removeprefix('profile-cond=') for n, lines in profiles.items()
              if lines and lines[0].startswith('profile-cond=')}
-    profiles_per_siting = sum((3 if f.doubles else 2) * len(B.transfer_groups(f)) for f in B.FORMATS)
+    profiles_per_siting = sum(4 * len(B.transfer_groups(f)) for f in B.FORMATS)
     assert len(autos) == profiles_per_siting * len(B.SITINGS)
     sizes = [(1280, 720), (1300, 750), (1344, 784), (1920, 1080), (1920, 1088), (1920, 800), (3840, 2160),
              (3840, 2224), (3903, 2223), (640, 360), (2560, 1440)]
@@ -453,9 +464,7 @@ def test_the_profiles_exclude_each_other_and_cover_the_formats(pack):
             continue
         sized = [f for f in known if f.width and f.width <= w < f.width + 64 and f.height <= h < f.height + 64]
         want = sized[0] if sized else next(f for f in known if not f.width)
-        api = 'vulkan' if context in ('winvk', 'x11vk') else ''
-        if context == 'win':
-            api = 'opengl' if want.doubles else 'vulkan'
+        api = {'winvk': 'vulkan', 'x11vk': 'vulkan', 'win': 'opengl', 'd3d11': 'd3d11', None: ''}[context]
         group = B.OTHER_TRANSFERS if signal == 'sdr' and gamma not in B.SDR_DOWNSCALE else ''
         assert hits == [B.auto_profile(want, siting, api, group)], params
 
@@ -492,6 +501,6 @@ def test_a_video_without_its_properties_matches_no_profile(pack):
 
 def test_hardware_decoded_video_matches_by_its_hardware_format(pack):
     profiles = conf_profiles((pack[0] / B.CONF).read_text(encoding='utf-8'))
-    cond = profiles['luxacris-3840x2160-10bit-pq-top-left'][0].removeprefix('profile-cond=')
+    cond = profiles['luxacris-3840x2160-10bit-pq-top-left-d3d11'][0].removeprefix('profile-cond=')
     assert lua(cond, {**video(3840, 2160, 'd3d11', 'pq', 'uhd'), 'hw-pixelformat': 'p010'})
     assert not lua(cond, {**video(3840, 2160, 'd3d11', 'pq', 'uhd'), 'hw-pixelformat': 'nv12'})

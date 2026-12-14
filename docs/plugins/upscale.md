@@ -205,8 +205,9 @@ enlargement but 2×.
   [hook-interface.md](hook-interface.md).
 * `luxacris/upscale.py`: `generate` and `shader_file`, which writes `upscale-<sha12>.glsl` into the
   shader cache, and when it runs (both axes growing, the width only, the height only).
-  Another mpv-based player can use `shader_file(directory, api='vulkan')` (the default) or
+  Another mpv-based player can use `shader_file(directory, api='vulkan')` or
   `shader_file(directory, api='d3d11')` to match that renderer's reference picture.
+  Omitting the API keeps the previous renderer-independent shader.
 * `luxacris/config.py`: `UPSCALER`, `RESCALE_SCALER`, `RESCALE_BANDS`, `RescalePolicy`, `rescale_policy`,
   `with_upscaler`.
 * `luxacris/picture_status.py`: `upscaling`, `rescale`, `enlarger`, `after_doubler`, `upscale_runs`,
