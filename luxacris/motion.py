@@ -27,7 +27,7 @@ __all__ = ['FASTER', 'FULL', 'LIGHTER', 'LEVELS', 'OVER', 'OVER2', 'OVER3', 'VER
 LICENCE = ('// SPDX-' 'License-Identifier: GPL-3.0-only\n'
            '// Copyright 2026 The Lux Acris authors\n'
            '// Source code: Lux Acris, see its LuxAcris-SOURCE-OFFER.txt\n')
-VERSION = 4
+VERSION = 5
 LEVELS = ('off', 'even', 'partial', 'smooth')
 LEVEL_IDS = {'even': 1, 'partial': 2, 'smooth': 3}
 MAX_SIZE = (7680, 4320)
@@ -263,7 +263,7 @@ void hook() {
         for (int a39 = 0; a39 < @p10@; a39++) {
             for (int a40 = 0; a40 < @p10@; a40++) {
                 ivec2 a41 = a33 * @p10@ + ivec2(a40, a39);
-                if (a41.x < @p2@ && a41.y < @p9@) {
+                if ((@p2@ % @p10@ == 0 && @p9@ % @p10@ == 0) || (a41.x < @p2@ && a41.y < @p9@)) {
                     vec4 a42 = texelFetch(HOOKED_raw, a41, 0) * HOOKED_mul;
                     imageStore(MOTION_X1, ivec2(a41.x, a41.y + a34), a42);
                     a37 += dot(a42.rgb, a32);
@@ -311,13 +311,8 @@ void hook() {
 }
 '''
 
-_T3 = '''
-void hook() {
-    if (a8 == 0 || a10 == 0)
-        return;
-    ivec2 a33 = ivec2(gl_GlobalInvocationID.xy);
-    if (a33.x >= @p7@ || a33.y >= @p8@)
-        return;
+_R5 = '''
+vec2 a307(ivec2 a33) {
     vec2 a25 = vec2(0.0);
     float a38 = 0.0;
     for (int a39 = 0; a39 < 2; a39++) {
@@ -329,13 +324,44 @@ void hook() {
             }
         }
     }
-    a25 /= a38;
-@p15@    imageStore(out_image, a33, vec4(a25, 0.0, 0.0));
+    return a25 / a38;
 }
 '''
 
-_T4 = '''    atomicAdd(a17[clamp(int(a25.x * 0.25), 0, 63)], 1u);
-    atomicAdd(a18[clamp(int(a25.y * 0.25), 0, 63)], 1u);
+_T3 = '''
+void hook() {
+    if (a8 == 0 || a10 == 0)
+        return;
+    ivec2 a33 = ivec2(gl_GlobalInvocationID.xy);
+    if (a33.x >= @p7@ || a33.y >= @p8@)
+        return;
+    imageStore(out_image, a33, vec4(a307(a33), 0.0, 0.0));
+}
+'''
+
+_T4 = '''
+shared uint a275[64], a276[64];
+void hook() {
+    bool a308 = a8 != 0 && a10 != 0;
+    ivec2 a33 = ivec2(gl_GlobalInvocationID.xy);
+    int a274 = int(gl_LocalInvocationIndex);
+    if (a274 < 64) {
+        a275[a274] = 0u;
+        a276[a274] = 0u;
+    }
+    barrier();
+    if (a308 && a33.x < @p7@ && a33.y < @p8@) {
+        vec2 a25 = a307(a33);
+        atomicAdd(a275[clamp(int(a25.x * 0.25), 0, 63)], 1u);
+        atomicAdd(a276[clamp(int(a25.y * 0.25), 0, 63)], 1u);
+        imageStore(out_image, a33, vec4(a25, 0.0, 0.0));
+    }
+    barrier();
+    if (a274 < 64) {
+        if (a275[a274] > 0u) atomicAdd(a17[a274], a275[a274]);
+        if (a276[a274] > 0u) atomicAdd(a18[a274], a276[a274]);
+    }
+}
 '''
 
 _T5 = '''
@@ -356,46 +382,93 @@ float a44(ivec2 a45, vec2 a46) {
 '''
 
 _T6 = '''
-vec2 a53;
-float a54;
-vec2 a55;
-void a56(ivec2 a45, vec2 a46) {
-    float a42 = a44(a45, a46) + @p19@ * (abs(a46.x - a55.x) + abs(a46.y - a55.y));
-    if (a42 < a54) {
-        a54 = a42;
-        a53 = a46;
-    }
-}
 @p20@
+shared vec3 a226[32 * @p101@];
 void hook() {
-    if (a8 == 0 || a10 == 0)
-        return;
-    ivec2 a45 = ivec2(gl_GlobalInvocationID.xy);
-    if (a45.x >= @p21@ || a45.y >= @p22@)
-        return;
-    a54 = 1e30;
-    a53 = vec2(0.0);
-@p23@
-    vec2 a57 = a53;
-    for (int a39 = -1; a39 <= 1; a39++)
-        for (int a40 = -1; a40 <= 1; a40++)
-            a56(a45, a57 + vec2(float(a40), float(a39)));
-@p24@
-    imageStore(out_image, a45, vec4(a53, 0.0, 0.0));
+    int a227 = int(gl_LocalInvocationIndex);
+    int a228 = a227 & 7;
+    ivec2 a45 = ivec2(gl_WorkGroupID.xy) * ivec2(4, 1) + ivec2(a227 >> 3, 0);
+    bool a229 = a8 != 0 && a10 != 0 && a45.x < @p21@ && a45.y < @p22@;
+    ivec2 a301 = min(a45, ivec2(@p21@ - 1, @p22@ - 1));
+    vec2 a55 = a229 ? a58(a301) : vec2(0.0);
+    vec2 a53 = vec2(0.0);
+    float a54 = 1e30;
+    for (int a230 = 0; a230 < @p101@; a230++) {
+        vec2 a46;
+        if (!a229) {
+            a46 = vec2(0.0);
+        } else if (a230 == 0) {
+            if (a228 < 4) {
+                ivec2 a231 = ivec2(a228 & 1, a228 >> 1) * 2 - 1;
+                a46 = a58(clamp(a45 + a231, ivec2(0), ivec2(@p21@ - 1, @p22@ - 1)));
+            } else {
+                a46 = a228 == 5 && a11 == 1 ? a61(a301) : vec2(0.0);
+            }
+        } else {
+            int a232 = a228 + int(a228 >= 4);
+            a46 = a53 + (a230 == 1 ? 1.0 : 0.5) * vec2(ivec2(a232 % 3, a232 / 3) - 1);
+        }
+        float a42 = 1e30;
+        float a283 = @p19@ * (abs(a46.x - a55.x) + abs(a46.y - a55.y));
+        if (a229 && (a230 > 0 || a228 < 5 || (a228 == 5 && a11 == 1)) && a283 < a54)
+            a42 = a44(a45, a46) + @p19@ * (abs(a46.x - a55.x) + abs(a46.y - a55.y));
+        int a233 = a230 * 32 + a227;
+        a226[a233] = vec3(a46, a42);
+        barrier();
+        for (int a27 = 0; a27 < 8; a27++) {
+            vec3 a244 = a226[a233 - a228 + a27];
+            if (a244.z < a54) {
+                a54 = a244.z;
+                a53 = a244.xy;
+            }
+        }
+    }
+    if (a229 && a228 == 0)
+        imageStore(out_image, a45, vec4(a53, 0.0, 0.0));
 }
 '''
 
-_T7 = '''    a55 = vec2(0.0);
-    for (int a39 = -@p25@; a39 <= @p25@; a39++)
-        for (int a40 = -@p25@; a40 <= @p25@; a40++)
-            a56(a45, vec2(float(a40), float(a39)));'''
+_T7 = '''
+const int a220 = @p25@ + 1, a221 = 2 * a220 + 1;
+shared float a222[a221 * a221];
+void hook() {
+    bool a308 = a8 != 0 && a10 != 0;
+    ivec2 a45 = ivec2(gl_WorkGroupID.xy);
+    ivec2 a223 = ivec2(gl_LocalInvocationID.xy);
+    int a224 = a223.y * a221 + a223.x;
+    vec2 a46 = vec2(a223 - a220);
+    if (a308)
+        a222[a224] = a44(a45, a46) + @p19@ * (abs(a46.x) + abs(a46.y));
+    barrier();
+    if (!a308 || a224 != 0)
+        return;
+    float a54 = 1e30;
+    int a53 = a220 * a221 + a220;
+    for (int a39 = 1; a39 < a221 - 1; a39++) {
+        for (int a40 = 1; a40 < a221 - 1; a40++) {
+            int a225 = a39 * a221 + a40;
+            if (a222[a225] < a54) {
+                a54 = a222[a225];
+                a53 = a225;
+            }
+        }
+    }
+    int a57 = a53;
+    for (int a39 = -1; a39 <= 1; a39++) {
+        for (int a40 = -1; a40 <= 1; a40++) {
+            int a225 = a57 + a39 * a221 + a40;
+            if (a222[a225] < a54) {
+                a54 = a222[a225];
+                a53 = a225;
+            }
+        }
+    }
+    imageStore(out_image, a45, vec4(vec2(ivec2(a53 % a221, a53 / a221) - a220), 0.0, 0.0));
+}
+'''
 
 _T8 = '''vec2 a58(ivec2 a42) {
-    int a27 = a42.x;
-    int a59 = @p26@;
-    a27 = a42.y;
-    int a60 = @p27@;
-    return 2.0 * texelFetch(@p28@_raw, ivec2(a59, a60), 0).xy;
+    return 2.0 * texelFetch(@p28@_raw, a42 / 2, 0).xy;
 }
 vec2 a61(ivec2 a42) {
     int a27 = a42.x;
@@ -405,31 +478,9 @@ vec2 a61(ivec2 a42) {
     return imageLoad(MOTION_X2, ivec2(a59, a60)).xy * @p31@;
 }'''
 
-_T9 = '''    a55 = a58(a45);
-    for (int a39 = -1; a39 <= 1; a39++)
-        for (int a40 = -1; a40 <= 1; a40++)
-            a56(a45, a58(clamp(a45 + ivec2(a40, a39), ivec2(0), ivec2(@p21@ - 1, @p22@ - 1))));
-    a56(a45, vec2(0.0));
-    if (a11 == 1)
-        a56(a45, a61(a45));'''
-
-_T10 = '''    a57 = a53;
-    for (int a39 = -1; a39 <= 1; a39++)
-        for (int a40 = -1; a40 <= 1; a40++)
-            a56(a45, a57 + 0.5 * vec2(float(a40), float(a39)));'''
-
 _T11 = '''
-float a62(float a46[9]) {
-    for (int a27 = 0; a27 < 5; a27++) {
-        int a63 = a27;
-        for (int a64 = a27 + 1; a64 < 9; a64++)
-            if (a46[a64] < a46[a63])
-                a63 = a64;
-        float a65 = a46[a27];
-        a46[a27] = a46[a63];
-        a46[a63] = a65;
-    }
-    return a46[4];
+vec2 a271(vec2 a46, vec2 a47, vec2 a48) {
+    return max(min(a46, a47), min(a48, max(a46, a47)));
 }
 @p32@
 void hook() {
@@ -438,17 +489,16 @@ void hook() {
     ivec2 a45 = ivec2(gl_GlobalInvocationID.xy);
     if (a45.x >= @p21@ || a45.y >= @p22@)
         return;
-    float a66[9], a67[9];
-    int a38 = 0;
+    vec2 a66 = vec2(-1e30), a67 = vec2(1e30), a272[3];
     for (int a39 = -1; a39 <= 1; a39++) {
-        for (int a40 = -1; a40 <= 1; a40++) {
-            vec2 a46 = texelFetch(@p33@_raw, clamp(a45 + ivec2(a40, a39), ivec2(0), ivec2(@p21@ - 1, @p22@ - 1)), 0).xy;
-            a66[a38] = a46.x;
-            a67[a38] = a46.y;
-            a38++;
-        }
+        vec2 a273[3];
+        for (int a40 = -1; a40 <= 1; a40++)
+            a273[a40 + 1] = texelFetch(@p33@_raw, clamp(a45 + ivec2(a40, a39), ivec2(0), ivec2(@p21@ - 1, @p22@ - 1)), 0).xy;
+        a66 = max(a66, min(min(a273[0], a273[1]), a273[2]));
+        a67 = min(a67, max(max(a273[0], a273[1]), a273[2]));
+        a272[a39 + 1] = a271(a273[0], a273[1], a273[2]);
     }
-    vec2 a26 = vec2(a62(a66), a62(a67));
+    vec2 a26 = a271(a66, a67, a271(a272[0], a272[1], a272[2]));
 @p34@    imageStore(out_image, a45, vec4(a26, 0.0, 0.0));
 }
 '''
@@ -555,20 +605,16 @@ void hook() {
 }
 '''
 
-_T15 = '''
-void hook() {
-    ivec2 a41 = ivec2(gl_GlobalInvocationID.xy);
-    if (a41.x >= @p2@ || a41.y >= @p9@ || a13 != 0 || a12 <= 0.0 || a12 >= 1.0 || motion_pause == 1@p64@)
-        return;
-    imageStore(out_image, a41, imageLoad(MOTION_X1, ivec2(a41.x, a41.y + (1 - a9) * @p9@)));
-}
-'''
-
-_T16 = '''
+_R0 = '''
 const vec3 a32 = @p6@;
 const int a80 = 16, a81 = 2, a82 = a80 + 2 * a81;
-shared float a83[4][a82 * a82];
+shared vec2 a256[9];
+shared float a83[4][a82 * @p109@];
 float a84[4];
+vec4 a279(vec3 a278, float a280) {
+    uvec3 a277 = floatBitsToUint(a278);
+    return vec4(mix(a278, vec3(0.0), equal(a277, uvec3(2147483648u))), a280);
+}
 void a85(float a31) {
     float a86 = a31 + 1.0, a87 = 1.0 - a31, a88 = 2.0 - a31, a52 = -0.75;
     a84[0] = ((a52 * a86 - 5.0 * a52) * a86 + 8.0 * a52) * a86 - 4.0 * a52;
@@ -576,110 +622,226 @@ void a85(float a31) {
     a84[2] = ((a52 + 2.0) * a87 - (a52 + 3.0)) * a87 * a87 + 1.0;
     a84[3] = ((a52 * a88 - 5.0 * a52) * a88 + 8.0 * a52) * a88 - 4.0 * a52;
 }
-vec4 a89(sampler2D a90, vec2 a91) {
-    vec2 a92 = floor(a91);
-    vec2 a93 = a91 - a92;
-    ivec2 a94 = ivec2(a92);
-    a85(a93.x);
-    float a95[4] = float[4](a84[0], a84[1], a84[2], a84[3]);
-    a85(a93.y);
-    vec4 a96 = vec4(0.0);
-    for (int a64 = 0; a64 < 4; a64++) {
-        int a97 = clamp(a94.y + a64 - 1, 0, @p9@ - 1);
-        vec4 a98 = vec4(0.0);
-        for (int a27 = 0; a27 < 4; a27++)
-            a98 += a95[a27] * texelFetch(a90, ivec2(clamp(a94.x + a27 - 1, 0, @p2@ - 1), a97), 0);
-        a96 += a84[a64] * a98;
+'''
+
+_R6 = '''void @p110@, vec2 a91, float a419, out vec4 a400, out vec4 a401) {
+    vec2 a402 = floor(a91);
+    vec2 a403 = a91 - a402;
+    float a404 = floor(a419);
+    float a405 = a419 - a404;
+    ivec2 a406 = ivec2(a402);
+    if (a403.y == 0.0 && a405 == 0.0) {
+        int a428 = clamp(a406.y, 0, @p113@), a429 = clamp(int(a404), 0, @p113@);
+        if (a403.x == 0.0) {
+            a400 = @p103@ivec2(clamp(a406.x, 0, @p112@), a428@p104@)@p105@);
+            a401 = @p103@ivec2(clamp(a406.x, 0, @p112@), a429@p104@)@p105@);
+        } else {
+            a85(a403.x);
+            vec4 a412 = vec4(a84[0], a84[1], a84[2], a84[3]);
+            ivec4 a414 = clamp(ivec4(a406.x) + ivec4(-1, 0, 1, 2), 0, @p112@);
+            a400 = vec4(0.0);
+            a401 = vec4(0.0);
+            a400 += a412[0] * @p103@ivec2(a414[0], a428@p104@)@p105@);
+            a401 += a412[0] * @p103@ivec2(a414[0], a429@p104@)@p105@);
+            a400 += a412[1] * @p103@ivec2(a414[1], a428@p104@)@p105@);
+            a401 += a412[1] * @p103@ivec2(a414[1], a429@p104@)@p105@);
+            a400 += a412[2] * @p103@ivec2(a414[2], a428@p104@)@p105@);
+            a401 += a412[2] * @p103@ivec2(a414[2], a429@p104@)@p105@);
+            a400 += a412[3] * @p103@ivec2(a414[3], a428@p104@)@p105@);
+            a401 += a412[3] * @p103@ivec2(a414[3], a429@p104@)@p105@);
+        }
+        return;
     }
-    return a96;
+    a85(a403.x);
+    vec4 a412 = vec4(a84[0], a84[1], a84[2], a84[3]);
+    a85(a403.y);
+    vec4 a413 = vec4(a84[0], a84[1], a84[2], a84[3]);
+    a85(a405);
+    vec4 a415 = vec4(a84[0], a84[1], a84[2], a84[3]);
+    ivec4 a414 = clamp(ivec4(a406.x) + ivec4(-1, 0, 1, 2), 0, @p112@);
+    a400 = vec4(0.0);
+    a401 = vec4(0.0);
+    int a446 = clamp(int(a404) - a406.y, 0, 2);
+    vec4 a439[6];
+    a439[5] = vec4(0.0);
+    for (int a416 = 0; a416 < 6; a416++) {
+        if (a416 == 5 && a446 != 2)
+            break;
+        int a417 = clamp(a406.y + a416 - 1, 0, @p113@);
+        vec4 a418 = vec4(0.0);
+        if (a403.x == 0.0)
+            a418 = @p103@ivec2(a414.y, a417@p104@)@p105@);
+        else {
+            a418 += a412[0] * @p103@ivec2(a414[0], a417@p104@)@p105@);
+            a418 += a412[1] * @p103@ivec2(a414[1], a417@p104@)@p105@);
+            a418 += a412[2] * @p103@ivec2(a414[2], a417@p104@)@p105@);
+            a418 += a412[3] * @p103@ivec2(a414[3], a417@p104@)@p105@);
+        }
+        a439[a416] = a418;
+    }
+    for (int a416 = 0; a416 < 4; a416++) {
+        a400 += a413[a416] * a439[a416];
+        a401 += a415[a416] * a439[a416 + 1];
+    }
+    if (a446 != 1) {
+        a401 = vec4(0.0);
+        for (int a416 = 0; a416 < 4; a416++)
+            a401 += a415[a416] * (a446 == 0 ? a439[a416] : a439[a416 + 2]);
+    }
+}
+'''
+
+
+def _r2(i):
+    if i:
+        p, q, r, s = 'a430(int a212', f'imageLoad({_x(i)}, ', ' + a212 * @p9@', ''
+    else:
+        p, q, r, s = 'a431(sampler2D a90', 'texelFetch(a90, ', '', ', 0'
+    return _R6.replace('@p110@', p).replace('@p103@', q).replace('@p104@', r).replace('@p105@', s)
+
+
+_R2 = '''ivec2 a257(ivec2 a41) {
+    return ivec2(floor((vec2(a41) + 0.5) / @p46@ - 0.5));
 }
 ivec2 a99(ivec2 a41, int a25) {
-    vec2 a100 = (vec2(a41) + 0.5) / @p46@ - 0.5;
-    ivec2 a45 = ivec2(floor(a100)) + ivec2(a25 % 2, a25 / 2);
+    ivec2 a45 = a257(a41) + ivec2(a25 % 2, a25 / 2);
     return clamp(a45, ivec2(0), ivec2(@p4@ - 1, @p5@ - 1));
 }
-void hook() {
-    ivec2 a101 = ivec2(gl_LocalInvocationID.xy);
-    ivec2 a102 = ivec2(gl_WorkGroupID.xy) * a80;
-    ivec2 a41 = a102 + a101;
-    bool a103 = a41.x < @p2@ && a41.y < @p9@;
-    int a104 = a13;
-    float a31 = a12;
-    bool a105 = a104 == 0 && a31 > 0.0 && a31 < 1.0 && motion_pause == 0 && a131 == 0@p65@;
-    vec3 a106[4];
-    if (a105) {
-    for (int a25 = 0; a25 < 4; a25++) {
-        ivec2 a33 = clamp(a41, ivec2(0), ivec2(@p2@ - 1, @p9@ - 1));
-        vec2 a46 = imageLoad(MOTION_X2, a99(a33, a25)).xy * @p47@;
-        vec2 a51 = vec2(a33);
-        vec4 a52 = a89(MOTION_X18_raw, a51 - a31 * a46);
-        vec4 a42 = a89(HOOKED_raw, a51 + (1.0 - a31) * a46) * HOOKED_mul;
-        a83[a25][(a101.y + a81) * a82 + a101.x + a81] = a103 ? abs(dot(a52.rgb - a42.rgb, a32)) * 255.0 : -1.0;
-        a106[a25] = (1.0 - a31) * a52.rgb + a31 * a42.rgb;
-    }
-    int a107 = a101.y * a80 + a101.x;
-    int a108 = a82 * a82 - a80 * a80;
-    if (a107 < a108) {
-        int a63 = a107;
-        ivec2 a109;
-        if (a63 < a81 * a82) {
-            a109 = ivec2(a63 % a82, a63 / a82);
-        } else if (a63 < 2 * a81 * a82) {
-            a63 -= a81 * a82;
-            a109 = ivec2(a63 % a82, a82 - a81 + a63 / a82);
-        } else {
-            a63 -= 2 * a81 * a82;
-            int a110 = a63 / (a80 * a81);
-            a63 = a63 % (a80 * a81);
-            a109 = ivec2(a110 == 0 ? a63 % a81 : a82 - a81 + a63 % a81, a81 + a63 / a81);
-        }
-        ivec2 a33 = a102 - a81 + a109;
-        bool a111 = a33.x >= 0 && a33.y >= 0 && a33.x < @p2@ && a33.y < @p9@;
-        for (int a25 = 0; a25 < 4; a25++) {
-            float a112 = -1.0;
-            if (a111) {
-                vec2 a46 = imageLoad(MOTION_X2, a99(a33, a25)).xy * @p47@;
-                vec2 a51 = vec2(a33);
-                vec4 a52 = a89(MOTION_X18_raw, a51 - a31 * a46);
-                vec4 a42 = a89(HOOKED_raw, a51 + (1.0 - a31) * a46) * HOOKED_mul;
-                a112 = abs(dot(a52.rgb - a42.rgb, a32)) * 255.0;
-            }
-            a83[a25][a109.y * a82 + a109.x] = a112;
-        }
-    }
-    }
-    barrier();
-    if (!a103)
-        return;
-    if (!a105) {@p66@
-        vec4 a42 = texelFetch(HOOKED_raw, a41, 0) * HOOKED_mul;
-        if (motion_pause == 0 && a131 == 0 && (a104 == 1 || (a104 == 0 && a31 <= 0.0) || (a104 == 2 && a31 < 1.0)))
-            a42 = imageLoad(MOTION_X1, ivec2(a41.x, a41.y + (1 - a9) * @p9@));
-        imageStore(out_image, a41, a42);@p67@
-        return;
-    }
-    vec3 a113 = vec3(0.0);
+int a258(ivec2 a41, int a25, ivec2 a254) {
+    ivec2 a259 = a257(a41) - a254 + ivec2(a25 % 2, a25 / 2);
+    return 3 * a259.y + a259.x;
+}
+'''
+
+_R7 = '''        a309 = a256[1] == a256[0] && a256[2] == a256[0]
+               && a256[3] == a256[0] && a256[4] == a256[0]
+               && a256[5] == a256[0] && a256[6] == a256[0]
+               && a256[7] == a256[0] && a256[8] == a256[0];
+'''
+
+_R4 = '''    vec3 a113 = vec3(0.0);
     float a114 = 0.0;
+    ivec2 a447 = min(a41 + a81 + 1, ivec2(@p2@, @p9@)) - max(a41 - a81, ivec2(0));
+    float a115 = float(a447.x * a447.y);
+    float a47 = 0.0, a448 = 0.0;
     for (int a25 = 0; a25 < 4; a25++) {
-        float a47 = 0.0, a115 = 0.0;
-        for (int a39 = -a81; a39 <= a81; a39++) {
-            for (int a40 = -a81; a40 <= a81; a40++) {
-                float a112 = a83[a25][(a101.y + a81 + a39) * a82 + a101.x + a81 + a40];
-                if (a112 >= 0.0) {
+        if (a25 == 0 || !a309) {
+            a47 = 0.0;
+            for (int a39 = -a81; a39 <= a81; a39++) {
+                for (int a40 = -a81; a40 <= a81; a40++) {
+                    float a112 = a83[a25][(a101.y + a81 + a39) * @p109@ + a101.x + a81 + a40];
                     a47 += a112;
-                    a115 += 1.0;
                 }
             }
+            a448 = -(a47 / a115) / @p48@;
         }
         ivec2 a45 = a99(a41, a25);
         vec2 a116 = (vec2(a45) + 0.5) * @p46@ - 0.5;
         float a117 = (abs(float(a41.y) - a116.y) + abs(float(a41.x) - a116.x)) / @p46@;
-        float a118 = exp(-(a47 / a115) / @p48@ - @p49@ * a117);
+        float a118 = exp(a448 - @p49@ * a117);
         a113 += a118 * a106[a25];
         a114 += a118;
     }
-    vec4 a119 = texelFetch(HOOKED_raw, a41, 0) * HOOKED_mul;
-@p68@
+'''
+
+
+def _r4(t, n):
+    return ' ' * n + t.strip('\n').replace('\n', '\n' + ' ' * n) + '\n'
+
+
+_R8 = '''    if (!a105) {@p65@
+        vec4 a42;
+        if (motion_pause == 0 && a131 == 0 && (a104 == 1 || (a104 == 0 && a31 <= 0.0) || (a104 == 2 && a31 < 1.0)))
+            a42 = imageLoad(MOTION_X1, ivec2(a41.x, a41.y + (1 - a9) * @p9@));
+        else
+            a42 = texelFetch(HOOKED_raw, a41, 0) * HOOKED_mul;
+        imageStore(out_image, a41, a42);@p66@
+        return;
+    }
+''' + _R4 + '''    vec4 a119 = texelFetch(HOOKED_raw, a41, 0) * HOOKED_mul;
+@p67@
+}
+'''
+
+_R9 = '''    int a104 = a13;
+    float a31 = a12;
+    bool a105 = a104 == 0 && a31 > 0.0 && a31 < 1.0 && motion_pause == 0 && a131 == 0@p64@;
+'''
+
+_R10 = '''    ivec2 a261 = a257(a102 - a81);
+    int a260 = int(gl_LocalInvocationIndex);
+    if (a105 && a260 < 9) {
+        ivec2 a259 = clamp(a261 + ivec2(a260 % 3, a260 / 3), ivec2(0), ivec2(@p4@ - 1, @p5@ - 1));
+        a256[a260] = imageLoad(MOTION_X2, a259).xy * @p47@;
+    }
+    barrier();
+    bool a309 = a105;
+    if (a105) {
+'''
+
+_R12 = '''    vec3 a106[4] = vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+    vec3 a426[4] = a106;
+'''
+
+_R13 = _R7 + '''        for (int a436 = a260 < 72 ? 1 : 0; a436 >= 0; a436--) {
+            ivec2 a423 = ivec2(a260 % 16, 2 * (a260 / 16)) + a81;
+            if (a436 == 1) {
+                if (a260 < 40)
+                    a423 = ivec2(a260 % 20, 18 * (a260 / 20));
+                else
+                    a423 = ivec2((a260 & 1) + 18 * ((a260 - 40) / 16), 2 + 2 * (((a260 - 40) % 16) / 2));
+            }
+            ivec2 a41 = a102 + a423 - a81;
+            ivec2 a215 = clamp(a41, ivec2(0), ivec2(@p112@, @p113@));
+            float a420 = float(clamp(a41.y + 1, 0, @p113@));
+            bool a103 = a41.x >= 0 && a41.x < @p2@ && a41.y >= 0 && a41.y < @p9@;
+            bool a425 = a103 && a41.y + 1 < @p9@;
+            vec2 a239 = vec2(1e30);
+            vec4 a240 = vec4(0.0), a421 = vec4(0.0);
+            for (int a25 = 0; a25 < 4; a25++) {
+                vec2 a46 = a256[a258(a215, a25, a261)];
+                if (a46 != a239) {
+                    a239 = a46;
+                    vec2 a51 = vec2(a215);
+                    vec4 a52, a422, a42, a424;
+                    a430(@p114@, a51 - a31 * a46, a420 - a31 * a46.y, a52, a422);
+                    @p115@, a51 + (1.0 - a31) * a46, a420 + (1.0 - a31) * a46.y, a42, a424);
+@p116@                    a240 = vec4((1.0 - a31) * a52.rgb + a31 * a42.rgb,
+                                abs(dot(a52.rgb - a42.rgb, a32)) * 255.0);
+                    a421 = vec4((1.0 - a31) * a422.rgb + a31 * a424.rgb,
+                                abs(dot(a422.rgb - a424.rgb, a32)) * 255.0);
+                }
+                a83[a25][a423.y * @p109@ + a423.x] = a103 ? a240.w : 0.0;
+                a83[a25][(a423.y + 1) * @p109@ + a423.x] = a425 ? a421.w : 0.0;
+                a106[a25] = a240.xyz;
+                a426[a25] = a421.xyz;
+            }
+        }
+'''
+
+
+def _r5(b):
+    h = 'a217' if b else '1 - a9'
+    k = 'a430(a218' if b else 'a431(HOOKED_raw'
+    x = '' if b else '''                    a42 *= HOOKED_mul;
+                    a424 *= HOOKED_mul;
+'''
+    return _R13.replace('@p114@', h).replace('@p115@', k).replace('@p116@', x)
+
+
+_R11 = _R0 + _R2 + _r2(1) + _r2(0)
+
+_T16 = _R11 + '''void a437(ivec2 a101, ivec2 a102, int a104, float a31, bool a105, bool a309, vec3 a106[4]) {
+    ivec2 a41 = a102 + a101;
+    if (a41.x >= @p2@ || a41.y >= @p9@)
+        return;
+''' + _R8 + '''void hook() {
+    ivec2 a102 = ivec2(gl_WorkGroupID.xy) * a80;
+''' + _R9 + _R12 + _R10 + _r5(False) + '''    }
+    barrier();
+    ivec2 a433 = ivec2(gl_LocalInvocationID.xy) * ivec2(1, 2);
+    a437(a433, a102, a104, a31, a105, a309, a106);
+    a437(a433 + ivec2(0, 1), a102, a104, a31, a105, a309, a426);
 }
 '''
 
@@ -861,7 +1023,7 @@ bool a173(int a174) {
 }
 void hook() {
     int a175 = a148;
-    const float a202[@p76@] = float[@p76@](@p77@);
+@p95@    const float a202[@p76@] = float[@p76@](@p77@);
     for (int a203 = 0; a203 < @p76@; a203++) {
         float a204 = a146 + a202[a203] * motion_f;
         float a205 = floor(a204 + 1e-6);
@@ -887,137 +1049,67 @@ void hook() {
 }
 '''
 
-_U9 = '''
-const vec3 a32 = @p6@;
-const int a80 = 16, a81 = 2, a82 = a80 + 2 * a81;
-shared float a83[4][a82 * a82];
-float a84[4];
-void a85(float a31) {
-    float a86 = a31 + 1.0, a87 = 1.0 - a31, a88 = 2.0 - a31, a52 = -0.75;
-    a84[0] = ((a52 * a86 - 5.0 * a52) * a86 + 8.0 * a52) * a86 - 4.0 * a52;
-    a84[1] = ((a52 + 2.0) * a31 - (a52 + 3.0)) * a31 * a31 + 1.0;
-    a84[2] = ((a52 + 2.0) * a87 - (a52 + 3.0)) * a87 * a87 + 1.0;
-    a84[3] = ((a52 * a88 - 5.0 * a52) * a88 + 8.0 * a52) * a88 - 4.0 * a52;
-}
-vec4 a211(int a212, vec2 a91) {
-    vec2 a92 = floor(a91);
-    vec2 a93 = a91 - a92;
-    ivec2 a94 = ivec2(a92);
-    a85(a93.x);
-    float a95[4] = float[4](a84[0], a84[1], a84[2], a84[3]);
-    a85(a93.y);
-    vec4 a96 = vec4(0.0);
-    for (int a64 = 0; a64 < 4; a64++) {
-        int a97 = clamp(a94.y + a64 - 1, 0, @p9@ - 1) + a212 * @p9@;
-        vec4 a98 = vec4(0.0);
-        for (int a27 = 0; a27 < 4; a27++)
-            a98 += a95[a27] * imageLoad(MOTION_X22, ivec2(clamp(a94.x + a27 - 1, 0, @p2@ - 1), a97));
-        a96 += a84[a64] * a98;
-    }
-    return a96;
-}
-ivec2 a99(ivec2 a41, int a25) {
-    vec2 a100 = (vec2(a41) + 0.5) / @p46@ - 0.5;
-    ivec2 a45 = ivec2(floor(a100)) + ivec2(a25 % 2, a25 / 2);
-    return clamp(a45, ivec2(0), ivec2(@p4@ - 1, @p5@ - 1));
-}
-vec2 a213(ivec2 a41, int a25, int a214) {
-    return imageLoad(MOTION_X23, a99(a41, a25) + ivec2(0, a214 * @p5@)).xy * @p47@;
-}
-void hook() {
-    ivec2 a101 = ivec2(gl_LocalInvocationID.xy);
-    ivec2 a102 = ivec2(gl_WorkGroupID.xy) * a80;
-    ivec2 a41 = a102 + a101;
-    bool a103 = a41.x < @p2@ && a41.y < @p9@;
-    ivec2 a215 = clamp(a41, ivec2(0), ivec2(@p2@ - 1, @p9@ - 1));
-    vec3 a216 = vec3(0.0);
+_U18 = '''    vec3 a216 = vec3(0.0);
     for (int a203 = 0; a203 < @p76@; a203++) {
         int a209 = a159[a203];
         int a179 = a157[a203];
         float a31 = a158[a203];
         int a217 = a179 & 3, a218 = (a179 + 1) & 3;
         bool a105 = a209 == 0;
-        vec3 a106[4];
+'''
+
+_U19 = '''        ivec2 a261 = a257(a102 - a81);
+        int a260 = int(gl_LocalInvocationIndex);
+        if (a105 && a260 < 9) {
+            ivec2 a259 = clamp(a261 + ivec2(a260 % 3, a260 / 3), ivec2(0), ivec2(@p4@ - 1, @p5@ - 1));
+            a256[a260] = imageLoad(MOTION_X23, a259 + ivec2(0, a217 * @p5@)).xy * @p47@;
+        }
+        barrier();
+        bool a309 = a105;
         if (a105) {
-            for (int a25 = 0; a25 < 4; a25++) {
-                vec2 a46 = a213(a215, a25, a217);
-                vec2 a51 = vec2(a215);
-                vec4 a52 = a211(a217, a51 - a31 * a46);
-                vec4 a42 = a211(a218, a51 + (1.0 - a31) * a46);
-                a83[a25][(a101.y + a81) * a82 + a101.x + a81] = a103 ? abs(dot(a52.rgb - a42.rgb, a32)) * 255.0 : -1.0;
-                a106[a25] = (1.0 - a31) * a52.rgb + a31 * a42.rgb;
-            }
-            int a107 = a101.y * a80 + a101.x;
-            int a108 = a82 * a82 - a80 * a80;
-            if (a107 < a108) {
-                int a63 = a107;
-                ivec2 a109;
-                if (a63 < a81 * a82) {
-                    a109 = ivec2(a63 % a82, a63 / a82);
-                } else if (a63 < 2 * a81 * a82) {
-                    a63 -= a81 * a82;
-                    a109 = ivec2(a63 % a82, a82 - a81 + a63 / a82);
-                } else {
-                    a63 -= 2 * a81 * a82;
-                    int a110 = a63 / (a80 * a81);
-                    a63 = a63 % (a80 * a81);
-                    a109 = ivec2(a110 == 0 ? a63 % a81 : a82 - a81 + a63 % a81, a81 + a63 / a81);
-                }
-                ivec2 a33 = a102 - a81 + a109;
-                bool a111 = a33.x >= 0 && a33.y >= 0 && a33.x < @p2@ && a33.y < @p9@;
-                for (int a25 = 0; a25 < 4; a25++) {
-                    float a112 = -1.0;
-                    if (a111) {
-                        vec2 a46 = a213(a33, a25, a217);
-                        vec2 a51 = vec2(a33);
-                        vec4 a52 = a211(a217, a51 - a31 * a46);
-                        vec4 a42 = a211(a218, a51 + (1.0 - a31) * a46);
-                        a112 = abs(dot(a52.rgb - a42.rgb, a32)) * 255.0;
-                    }
-                    a83[a25][a109.y * a82 + a109.x] = a112;
-                }
-            }
-        }
-        barrier();
-        if (a103) {
-            if (a105) {
-                vec3 a113 = vec3(0.0);
-                float a114 = 0.0;
-                for (int a25 = 0; a25 < 4; a25++) {
-                    float a47 = 0.0, a115 = 0.0;
-                    for (int a39 = -a81; a39 <= a81; a39++) {
-                        for (int a40 = -a81; a40 <= a81; a40++) {
-                            float a112 = a83[a25][(a101.y + a81 + a39) * a82 + a101.x + a81 + a40];
-                            if (a112 >= 0.0) {
-                                a47 += a112;
-                                a115 += 1.0;
-                            }
-                        }
-                    }
-                    ivec2 a45 = a99(a41, a25);
-                    vec2 a116 = (vec2(a45) + 0.5) * @p46@ - 0.5;
-                    float a117 = (abs(float(a41.y) - a116.y) + abs(float(a41.x) - a116.x)) / @p46@;
-                    float a118 = exp(-(a47 / a115) / @p48@ - @p49@ * a117);
-                    a113 += a118 * a106[a25];
-                    a114 += a118;
-                }
-                a216 += a113 / max(a114, 1e-30);
-            } else if (a209 == 1) {
-                a216 += imageLoad(MOTION_X22, ivec2(a41.x, a41.y + a217 * @p9@)).rgb;
-            } else if (a209 == 2) {
-                a216 += imageLoad(MOTION_X22, ivec2(a41.x, a41.y + a218 * @p9@)).rgb;
-            } else {
-                a216 += (texelFetch(HOOKED_raw, a41, 0) * HOOKED_mul).rgb;
-            }
-        }
-        barrier();
-    }
-    if (!a103)
-        return;
-    vec4 a119 = texelFetch(HOOKED_raw, a41, 0) * HOOKED_mul;
-    imageStore(out_image, a41, vec4(a216 / @p76@.0, a119.a));
+'''
+
+_U20 = '''    vec4 a119 = texelFetch(HOOKED_raw, a41, 0) * HOOKED_mul;
+    vec4 a284 = @p76@ == 1 && a159[0] != 0 ? vec4(a216, a119.a) : a279(a216 / @p76@.0, a119.a);
+    imageStore(out_image, a41, a284);
 }
 '''
+
+_U21 = _R0 + _R2
+
+_U9 = _U21 + _r2(22) + '''void a437(ivec2 a101, ivec2 a102, int a209, int a217, int a218, bool a309,
+                   vec3 a106[4], inout vec3 a216) {
+    ivec2 a41 = a102 + a101;
+    if (a41.x < @p2@ && a41.y < @p9@) {
+        if (a209 == 0) {
+''' + _r4(_R4, 8) + '''            a216 += a113 / max(a114, 1e-30);
+        } else if (a209 == 1) {
+            a216 += imageLoad(MOTION_X22, ivec2(a41.x, a41.y + a217 * @p9@)).rgb;
+        } else if (a209 == 2) {
+            a216 += imageLoad(MOTION_X22, ivec2(a41.x, a41.y + a218 * @p9@)).rgb;
+        } else {
+            a216 += (texelFetch(HOOKED_raw, a41, 0) * HOOKED_mul).rgb;
+        }
+    }
+}
+void a438(ivec2 a41, vec3 a216) {
+    if (a41.x >= @p2@ || a41.y >= @p9@)
+        return;
+''' + _U20 + '''void hook() {
+    ivec2 a102 = ivec2(gl_WorkGroupID.xy) * a80;
+    ivec2 a433 = ivec2(gl_LocalInvocationID.xy) * ivec2(1, 2);
+    vec3 a444 = vec3(0.0);
+''' + _U18 + _r4(_R12, 4) + _U19 + _r4(_r5(True), 4) + '''        }
+        barrier();
+        a437(a433, a102, a209, a217, a218, a309, a106, a216);
+        a437(a433 + ivec2(0, 1), a102, a209, a217, a218, a309, a426, a444);
+        barrier();
+    }
+    a438(a102 + a433, a216);
+    a438(a102 + a433 + ivec2(0, 1), a444);
+}
+'''
+
 _U10 = {1: (1, '0.0'), 2: (4, '-0.375, -0.125, 0.125, 0.375'), 3: (1, '0.0'), 4: (1, '0.0')}
 _U11 = {1: ((1, False),), 2: ((1, False),), 3: ((1, False), (2, False)), 4: ((2, False), (3, True))}
 
@@ -1035,9 +1127,9 @@ def _fill(text, tokens):
 
 
 def _s(width, height, stepped):
-    q = '    imageStore(out_image, a41, vec4(a113 / max(a114, 1e-30), a119.a));'
+    q = '    imageStore(out_image, a41, a279(a113 / max(a114, 1e-30), a119.a));'
     if not stepped:
-        return dict({f'p{k}': '' for k in range(59, 68)}, p68=q)
+        return dict({f'p{k}': '' for k in range(59, 67)}, p67=q)
     return dict(
         p59='//!VAR uint a142\n//!VAR int a143\n',
         p60=(f'//!TEXTURE {_x(19)}\n//!SIZE {width} {height}\n//!FORMAT rgba16hf\n//!STORAGE\n\n'
@@ -1049,12 +1141,11 @@ def _s(width, height, stepped):
         p63=('\n    a143 = (motion_step > 1 && motion_pause == 0 && a131 == 0 && a2 > 1\n'
              '            && a142 % uint(motion_step) != uint(motion_step / 2)) ? 1 : 0;\n'
              '    a142 += 1u;'),
-        p64=' || a143 != 0',
-        p65=' && a143 == 0',
-        p66=(f'\n        if (a143 != 0) {{\n            imageStore(out_image, a41, imageLoad({_x(19)}, a41));\n'
+        p64=' && a143 == 0',
+        p65=(f'\n        if (a143 != 0) {{\n            imageStore(out_image, a41, imageLoad({_x(19)}, a41));\n'
              '            return;\n        }'),
-        p67=f'\n        if (motion_step > 1)\n            imageStore({_x(19)}, a41, a42);',
-        p68=('    vec4 a145 = vec4(a113 / max(a114, 1e-30), a119.a);\n'
+        p66=f'\n        if (motion_step > 1)\n            imageStore({_x(19)}, a41, a42);',
+        p67=('    vec4 a145 = a279(a113 / max(a114, 1e-30), a119.a);\n'
              '    imageStore(out_image, a41, a145);\n    if (motion_step > 1)\n'
              f'        imageStore({_x(19)}, a41, a145);'))
 
@@ -1077,7 +1168,7 @@ def generate(width, height, trc='sdr', stepped=False, faster=0):
     common = dict(_C, p2=width, p9=height, p3=2 * height, p10=f, p4=z1[1][0], p5=z1[1][1], p6=y)
     common = {k: (_f(v) if isinstance(v, float) else v) for k, v in common.items()}
     common = dict(common, **_s(width, height, stepped))
-    common.update(p46=_f(_C['p17'] * 2 * f), p47=_f(2.0 * f))
+    common.update(p46=_f(_C['p17'] * 2 * f), p47=_f(2.0 * f), p109=24 if f == 1 else 'a82')
     head = f'// Lux Acris Motion\n{LICENCE}\n'
     t0 = _fill(_T0, common)
     ps = []
@@ -1089,24 +1180,25 @@ def generate(width, height, trc='sdr', stepped=False, faster=0):
     add(_fill(_T2, dict(common, p7=z0[0][0], p8=z0[0][1])), binds=('HOOKED', _x(0), _x(1)),
         save=_x(4), comps=2, size=z0[0], compute=(16, 16))
     for k in range(1, 5):
-        tok = dict(common, p7=z0[k][0], p8=z0[k][1], p12=z0[k - 1][0], p13=z0[k - 1][1], p14=_x(3 + k),
-                   p15=_T4 if k == 2 else '')
-        add(_fill(_T3, tok), binds=(_x(0), _x(3 + k)), save=_x(4 + k), comps=2, size=z0[k], compute=(16, 16))
+        tok = dict(common, p7=z0[k][0], p8=z0[k][1], p12=z0[k - 1][0], p13=z0[k - 1][1], p14=_x(3 + k))
+        body = _fill(_R5 + (_T4 if k == 2 else _T3), tok)
+        add(body, binds=(_x(0), _x(3 + k)), save=_x(4 + k), comps=2, size=z0[k], compute=(16, 16))
     for k in range(4, 0, -1):
         nx, ny = z1[k]
         tok = dict(common, p7=z0[k][0], p8=z0[k][1], p21=nx, p22=ny, p18=_x(4 + k))
         c0 = _fill(_T5, tok)
         if k == 4:
-            u0, u1 = '', _fill(_T7, tok)
+            body = c0 + _fill(_T7, tok)
+            n = 2 * _C['p25'] + 3
+            wg = (1, 1, n, n)
             binds = (_x(0), _x(4 + k))
         else:
-            mx, my = z1[k + 1]
-            u0 = _fill(_T8, dict(tok, p26=_n(nx, mx), p27=_n(ny, my), p28=_x(13 + k), p29=_n(nx, z1[1][0]),
+            u0 = _fill(_T8, dict(tok, p28=_x(13 + k), p29=_n(nx, z1[1][0]),
                                  p30=_n(ny, z1[1][1]), p31=_f(2.0 ** (1 - k))))
-            u1 = _fill(_T9, tok)
             binds = (_x(0), _x(4 + k), _x(13 + k), _x(2))
-        body = c0 + _fill(_T6, dict(tok, p20=u0, p23=u1, p24=_T10 if k == 1 else ''))
-        add(body, binds=binds, save=_x(8 + k), comps=2, size=(nx, ny), compute=(8, 8))
+            body = c0 + _fill(_T6, dict(tok, p20=u0, p101=3 if k == 1 else 2))
+            wg = (4, 1, 8, 4)
+        add(body, binds=binds, save=_x(8 + k), comps=2, size=(nx, ny), compute=wg)
         u2, b2, c2 = '', [_x(0), _x(8 + k)], ''
         if k == 2:
             u2 = _fill(_T12, dict(tok, p35=(_C['p17'] + 2 * _C['p16']) ** 2))
@@ -1119,9 +1211,9 @@ def generate(width, height, trc='sdr', stepped=False, faster=0):
             save=_x(12 + k), comps=2, size=(nx, ny), compute=(8, 8))
     add(_fill(_T14, dict(common, p36=z1[2][0] * z1[2][1], p37=z0[2][0] * z0[2][1], p38=z0[0][0] * z0[0][1])),
         binds=(_x(0),), save=_x(17), size=(1, 1))
-    add(_fill(_T15, common), binds=(_x(0), _x(1)), save=_x(18), size=(width, height), compute=(16, 16))
-    add(_fill(_T16, common), binds=('HOOKED', _x(18), _x(0), _x(1), _x(2)) + ((_x(19),) if stepped else ()),
-        compute=(16, 16))
+    common.update(p112=width - 1, p113=height - 1)
+    b4 = ('HOOKED', _x(0), _x(1), _x(2)) + ((_x(19),) if stepped else ())
+    add(_fill(_T16, common), binds=b4, compute=(16, 16, 16, 8))
     if faster:
         t0, ps = _v(width, height, t0, ps, common, faster)
     out = [head, t0] + [_pass(n, body, **kw) for n, (body, kw) in enumerate(ps, 1)]
@@ -1141,13 +1233,16 @@ def _v(width, height, t0, ps, common, faster):
     g2 = f'//!WHEN HOOKED.w {width} = HOOKED.h {height} = * motion_f {lo} > * motion_f {hi} < *'
     q0 = [dict(tok, p97=f"NEXT{'' if n == 1 else n}_OUTPUT", p98=n, p99=8 << i, q3=b)
           for i, (n, b) in enumerate(_U11[faster])]
-    u4 = _fill(_U4, dict(tok, p95=''.join(_fill(_U15, a) for a in q0)))
+    q1 = q0[0]
+    q2 = q0[1] if ov else None
+    u4 = _fill(_U4, dict(tok, p95=_fill(_U15, q1)))
     if ov:
         u4 = _r1(u4, 'a23 > 2.5 * motion_dur', f'a23 > {ov[1] + 1.5} * motion_dur')
-    u6 = _fill(_U6, dict(tok, p96=''.join(_fill(_U16, a) for a in q0 if not a['q3'])))
-    out = [(u4, dict(binds=('HOOKED', _x(0), _x(22)) + tuple(a['p97'] for a in q0), save=_x(3), size=(1, 1), compute=(64, 1), gate=g2)),
-           (u6, dict(binds=('HOOKED', _x(0), _x(22)) + tuple(a['p97'] for a in q0 if not a['q3']), save=_x(19),
-                     comps=1, size=(width, height), compute=(16, 16), gate=g2))]
+    u6 = _fill(_U6, dict(tok, p96=_fill(_U16, q1)))
+    g3 = dict(comps=1, size=(_div_up(width, 16), _div_up(height, 16)), compute=(1, 1, 16, 16), gate=g2)
+    b3 = ('HOOKED', _x(0), _x(22), q1['p97'])
+    out = [(u4, dict(binds=b3, save=_x(3), size=(1, 1), compute=(64, 1), gate=g2)),
+           (u6, dict(binds=b3, save=_x(19), **g3))]
     s = [(body, dict(kw, gate=g2)) for body, kw in ps[1:15]]
     b0, w0 = s[0]
     b0 = _r1(b0, '                    vec4 a42 = texelFetch(HOOKED_raw, a41, 0) * HOOKED_mul;\n'
@@ -1169,13 +1264,14 @@ def _v(width, height, t0, ps, common, faster):
     for q in range(2 if k > 1 else 1):
         out.append((_fill(_U7, dict(tok, p79=q)), dict(binds=(_x(0),), save=_x(20), size=(1, 1), gate=g2)))
         out += s
-    out.append((_fill(_U8, tok), dict(binds=(_x(0),), save=_x(21), size=(1, 1), gate=g2)))
-    out.append((_fill(_U9, tok), dict(binds=('HOOKED', _x(0), _x(22), _x(23)), compute=(16, 16), gate=g2)))
-    q1 = [a for a in q0 if a['q3']]
-    if q1:
-        out.append((_fill(_U14, dict(tok, p96=''.join(_fill(_U16, a) + _fill(_U17, a) for a in q1))),
-                    dict(binds=(_x(0), _x(22)) + tuple(a['p97'] for a in q1), save=_x(26), comps=1,
-                         size=(width, height), compute=(16, 16), gate=g2)))
+    u8 = '    if (a156 != 0) {\n' + _fill(_U15, q2) + '    }\n' if q2 else ''
+    b4 = (_x(0),) + ((q2['p97'],) if q2 else ())
+    out.append((_fill(_U8, dict(tok, p95=u8)), dict(binds=b4, save=_x(21), size=(1, 1), gate=g2)))
+    b6 = (16, 16, 16, 8)
+    out.append((_fill(_U9, tok), dict(binds=('HOOKED', _x(0), _x(22), _x(23)), compute=b6, gate=g2)))
+    if q2:
+        u14 = _fill(_U16 + (_U17 if q2['q3'] else ''), q2)
+        out.append((_fill(_U14, dict(tok, p96=u14)), dict(binds=(_x(0), _x(22), q2['p97']), save=_x(26), **g3)))
     return t0, out
 
 

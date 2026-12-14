@@ -307,10 +307,11 @@ on average).
   the best reference) on the fence, the 120 fps clip at ×2, the share of such frames and the two
   held-frame segments.
 
-**Cost.** Motion runs in real time on the GPU: at 2160p on Vulkan its own passes take 4.1 ms (mpv's
-pass timers) for the render where a new frame arrives and 2.5 ms for the renders between (RX 9070 XT,
-120 Hz; Cost, below). `minterpolate`
-runs offline at 0.3-0.6 frames a second at 1080p on the CPU (each job decoding a 4K
+**Cost.** On a 120 Hz display, a 23.976 fps film shown at 60 pictures a second used
+0.62 ms of Motion GPU time per refresh on Vulkan at 2160p 10-bit, down from 2.30 ms on
+the previous version. The other stages share the GPU. See the [player timings](#motion-timings)
+for the cost of the whole picture and the limits of these measurements. The CPU reference
+`minterpolate` runs offline at 0.3-0.6 frames a second at 1080p on the CPU (each job decoding a 4K
 source).
 
 Not measured against: SVP, VapourSynth MVTools, RIFE, FILM, DAIN, IFRNet, EMA-VFI, AMT, TV motion
@@ -330,6 +331,70 @@ the open 60 fps clips):
 The GPU shader matches its CPU reference: on moving film, mean difference 0.005 code values, largest
 2.6, 80.6 dB, the same on Direct3D 11 and Vulkan; the worst frames are 48.3 dB across cuts and 45.0 dB
 on held frames.
+
+### Motion timings
+
+Measured 2026-12-14 on a Radeon RX 9070 XT, Windows, 120 Hz, bundled mpv build 20261215.
+We tested the off-screen player on Vulkan four times per version in forward and reverse
+order. Each pair used the same clip, settings and other plugins. Fit to this GPU was set to Keep my choices.
+Dither used Error diffusion. Double and resizing ran where the picture needed them.
+In the tables, Motion counts only its own passes. Fit to this GPU includes the other work
+on each refresh in its Motion reading, including Dither.
+
+The tables give median GPU milliseconds across visits, using the player's pass timers.
+Motion and the whole chain are shown per refresh. The chain includes the work on new frames at the playback rate. Time freed
+per picture counts all the refreshes that picture occupies. For example, 60 pictures a second
+on this display gives each picture two refreshes. These are averages over a stream. Individual
+frames can cost more.
+
+| Input and output | Pictures/s | Motion before | Motion now | Freed per picture | Chain before | Chain now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4K Dolby Vision film → 2160p 10-bit PQ | 60 | 2.30 | 0.62 | 3.38 | 4.53 | 2.88 |
+| Same film, Smooth at 120 | 120 | 3.22 | 0.61 | 2.60 | 5.30 | 2.82 |
+| 4K SDR 60 fps, 1.5× → 2160p 10-bit | 120 | 4.08 | 0.79 | 3.30 | 9.77 | 6.62 |
+| 4K HDR10 60 fps, 1.5× → 2160p 10-bit PQ | 120 | 4.22 | 0.86 | 3.36 | 9.94 | 6.58 |
+| 720p SDR 24 fps → 2160p 10-bit | 60 | 2.32 | 0.59 | 3.47 | 3.86 | 2.16 |
+| 1080p SDR 24 fps → 2160p 10-bit | 60 | 2.30 | 0.55 | 3.48 | 4.23 | 2.49 |
+| 4K SDR 24 fps → 2160p 10-bit | 60 | 2.29 | 0.55 | 3.48 | 4.53 | 2.80 |
+| 1080p SDR 24 fps → 2160p 8-bit | 60 | 1.87 | 0.48 | 2.77 | 3.37 | 1.98 |
+| 1080p SDR 24 fps → 1080p 8-bit | 60 | 0.97 | 0.28 | 1.39 | 1.54 | 0.85 |
+| 1080p SDR 24 fps → 1080p 10-bit | 60 | 1.12 | 0.30 | 1.65 | 1.75 | 0.93 |
+
+The film runs at 23.976 fps. The 60 fps clips at 1.5× supply 90
+frames a second. Those rows use Remove judder at the display rate. The other rows use Smooth.
+The rates in the table are the requested picture rates. HDR used a PQ output target in the
+player. The tests left the monitor mode alone.
+
+With the 4K SDR clip at 1.5×, the player counted 477 dropped
+frames over 20.94 s with the previous version and 0
+over 20.91 s with this one. The median submission rate went from
+89.94 to 119.97 per second. Intervals longer
+than one and a half refreshes still occurred. These off-screen readings cannot tell how long
+each picture stayed on the monitor.
+
+**Automatic choices.** In separate tests with Fit set to Auto, we played 4K 60 fps
+clips at 1.5× to a 10-bit target. The previous version turned Motion off as too slow
+in all 12 visits. The new version kept Remove judder and Error diffusion in all 12,
+eight with SDR and four with HDR. The HDR runs were close to the available GPU time.
+
+**Direct3D 11.** Motion alone in the same build, without the other plugins. Median GPU
+milliseconds per refresh on the same PC. The last row uses Remove judder, the others Smooth.
+
+| Output | Frames/s at speed | Pictures/s | Before | Now |
+| --- | ---: | ---: | ---: | ---: |
+| 1080p 8-bit SDR | 23.976 | 120 | 1.39 | 0.54 |
+| 2160p 10-bit PQ | 23.976 | 60 | 3.00 | 0.62 |
+| 2160p 10-bit PQ | 23.976 | 120 | 4.43 | 0.78 |
+| 2160p 10-bit SDR | 90 | 120 | 5.00 | 0.88 |
+
+A first use with an empty Direct3D 11 shader cache can take longer to start. The timing
+table measures playback after startup. These measurements do not establish costs on Linux,
+on another GPU or at another display rate.
+
+### Earlier measurements
+
+The costs and on-screen pacing below were recorded before this update. Use the
+[Motion timings](#motion-timings) above for the current version.
 
 **Cost** (the test PC, RX 9070 XT, display at 120 Hz; GPU ms per render of Motion's own passes, mpv's
 pass timers; 6 s of playback per row; in the two cost groups the measurement finds: the render where a
@@ -479,6 +544,8 @@ and 3 SDR clips, both renderers): there the pictures halfway are as bright as th
 measured with Windows HDR on.
 
 ### Frames faster than the refreshes
+
+The results in this section predate the [current timings](#motion-timings).
 
 Measured on the RX 9070 XT at 120 Hz, the player's mpv builds 20261030 and 20261031, off-screen
 (`tests/test_motion_mpv.py`).

@@ -40,16 +40,49 @@ def test_the_passes_are_pinned():
     import hashlib
     texts = {'sdr': motion.generate(1920, 1080), 'pq': motion.generate(1280, 720, 'pq')}
     assert {k: hashlib.sha256(passes(t).encode()).hexdigest()[:16] for k, t in texts.items()} == {
-        'sdr': 'cd6f74c0e5e05073', 'pq': '43a7d75719736e50'}
+        'sdr': '065a60fc2eee2243', 'pq': 'f99feeb8af914763'}
     # the shader for fewer pictures a second than the display's rate (pictures per second, motion_rate)
     texts = {'sdr': motion.generate(1920, 1080, stepped=True), 'pq': motion.generate(1280, 720, 'pq', stepped=True)}
     assert {k: hashlib.sha256(passes(t).encode()).hexdigest()[:16] for k, t in texts.items()} == {
-        'sdr': '4ecd613bed7bc3f0', 'pq': 'ed0f8ca03e55e896'}
+        'sdr': '96ebce7f5c7ffaa3', 'pq': '2705e3560d10ec02'}
 
 
-def test_the_stepped_shader_adds_only_its_step_and_the_other_is_unchanged(tmp_path):
-    """Partial and Smooth at the display's own rate run the shader as shipped (its passes pinned above
-    since before pictures per second); a lower rate runs the stepped one, with one more option."""
+@pytest.mark.parametrize('w, h', [(16, 16), (1919, 1079), (2561, 1601), (3840, 2160), (7680, 4320)])
+def test_compute_limits_and_synchronization_across_motion_forms(w, h):
+    for form in (0, motion.LIGHTER, motion.FULL, motion.OVER2, motion.OVER3):
+        if form and not motion.has_form(w, h, form):
+            continue
+        for stepped in ((False,) if form else (False, True)):
+            shader = motion.generate(w, h, 'pq', stepped=stepped, faster=form)
+            assert '@' not in shader
+            blocks = shader.split('//!HOOK OUTPUT\n')[1:]
+            assert blocks
+            for block in blocks:
+                spec, = re.findall(r'^//!COMPUTE (.+)$', block, re.M)
+                dims = list(map(int, spec.split()))
+                assert block.count('//!BIND NEXT') <= 1
+                assert len(dims) in (2, 4) and min(dims) > 0 and dims[-2] * dims[-1] <= 256
+                body = block.split('void hook() {', 1)[1]
+                if 'barrier();' in body:
+                    assert 'return;' not in body[:body.rindex('barrier();')]
+
+
+@pytest.mark.parametrize('stepped, form, expected', [
+    (False, 0, 'b7f9a749fb77f741'),
+    (True, 0, '0ea09a7b30c459a4'),
+    (False, motion.LIGHTER, 'acb35f13b10b94a6'),
+    (False, motion.FULL, '2581c70df7bcceb9'),
+    (False, motion.OVER2, 'ff10214605d69200'),
+    (False, motion.OVER3, '4b8591ce82c02acd'),
+])
+def test_the_4k_pq_passes_are_pinned(stepped, form, expected):
+    import hashlib
+    text = motion.generate(3840, 2160, 'pq', stepped=stepped, faster=form)
+    assert hashlib.sha256(passes(text).encode()).hexdigest()[:16] == expected
+
+
+def test_the_stepped_shader_adds_only_its_step(tmp_path):
+    """A cap below the display rate uses the stepped shader with one more option."""
     plain, stepped = motion.generate(1920, 1080), motion.generate(1920, 1080, stepped=True)
     params = re.findall(r'^//!PARAM (\S+)$', stepped, re.M)
     assert sorted(params) == sorted(['PTS', *motion.shader_opts('smooth', 120.0, 24.0, step=2)])
