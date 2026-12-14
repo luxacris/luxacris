@@ -10,7 +10,7 @@ Integration for a player that controls mpv:
     path = shader_file(where, cache_dir, double, api=api)   # in glsl-shaders, at config.PIPELINE's "chroma" place
 
 Choose the siting (SITINGS) from the stream's chroma location (LOCATIONS). Pass the GPU API or
-mpv context to select the same variant as Double. With the doubler loaded, `double` (Double)
+mpv context to choose the program for that renderer. With the doubler loaded, `double` (Double)
 names the source size and the doubler's threshold. The file is generated in Python and named by a
 digest of its text.
 """
@@ -19,12 +19,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
+from .gpu_context import context_api
 from .hook_gate import PAD
 from .pixel_formats import EL_COMPOSED, FIRST_FRAME, any_layout, decoded, layer_reason, layout as _layout
 from .shader_write import made_for, neutral_names, plain, with_header, write_once
 
 __all__ = ['BASE_LAYER', 'CUSTOM', 'Double', 'FOR_420', 'LOCATIONS', 'PREFIX', 'SITINGS', 'VERSION', 'generate',
-           'on_base_layer', 'passes', 'shader_file', 'shader_path', 'siting']
+           'layout', 'on_base_layer', 'passes', 'shader_file', 'shader_path', 'siting']
 
 TITLE = '// Lux Acris Chroma'
 LICENCE = ('// SPDX-' 'License-Identifier: GPL-3.0-only\n'
@@ -375,9 +376,16 @@ def _passes(sx, sy, when, vk):
     return out + [_p4(sx, sy, f'{when} !', vk), _p56(5, sy, when), p6, _p7(sx, sy, when, vk)]
 
 
+def layout(api):
+    """The file suffix for the player and shader pack. OpenGL shares Chroma's Vulkan
+    program. Direct3D 11 and an unidentified renderer use the unsuffixed file."""
+    api = context_api(api) or str(api or '').strip().lower()
+    return 'vulkan' if api in ('vulkan', 'opengl') else ''
+
+
 def generate(where='left', double=None, *, api='vulkan'):
     """Shader text for a siting and renderer. Pass Double when the doubler is loaded."""
-    from .doubler import layout, runs_when
+    from .doubler import runs_when
     vk = layout(api) == 'vulkan'
     if double is None:
         return _generate(where, (), None, vk)

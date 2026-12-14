@@ -160,7 +160,7 @@ def test_the_pack_has_the_players_chroma_for_each_api(pack):
             double = chroma.Double(*size, doubler.ACTIVATE) if size else None
             programs = set()
             for api in ('vulkan', 'winvk', 'd3d11', 'opengl', 'win', 'angle', ''):
-                ending = '-vulkan' if api in ('vulkan', 'winvk') else ''
+                ending = '-vulkan' if api in ('vulkan', 'winvk', 'opengl', 'win', 'angle') else ''
                 file = pack[0] / B.SHADERS / f'{base}{ending}.glsl'
                 text = file.read_text(encoding='utf-8')
                 assert passes(text) == passes(chroma.generate(where, double, api=api)), file.name
@@ -404,7 +404,8 @@ def test_each_auto_profile_runs_its_formats_shaders_in_stage_order_and_restores(
     conds = {name: cond for name, cond, _ in B.profiles()}
     for f in B.FORMATS:
         assert not any(x.startswith('deband') for x in table[f.name]) and conds[f.name] is None and conds[f'{f.name}-scaling'] is None
-        for siting, api, group in itertools.product(B.SITINGS, ('', 'vulkan'), B.transfer_groups(f)):
+        apis = ('', 'vulkan', 'opengl') if f.doubles else ('', 'vulkan')
+        for siting, api, group in itertools.product(B.SITINGS, apis, B.transfer_groups(f)):
             name = B.auto_profile(f, siting, api, group)
             assert conds[name] and table[name][0] == 'profile-restore=copy'
             lines = B.expanded(name)
@@ -415,11 +416,12 @@ def test_each_auto_profile_runs_its_formats_shaders_in_stage_order_and_restores(
             on = [n for n, x in zip(files, (x for x in lines if 'glsl-shaders-append=' in x)) if not x.startswith('#')]
             selected = [n for n in on if shader[n].plugin == 'chroma']
             assert selected == [B.chroma_shader(f, siting, api)]
-            assert shader[selected[0]].kwargs['api'] == api
+            assert shader[selected[0]].kwargs['api'] == ('vulkan' if api else '')
             assert shader[selected[0]].kwargs['preset'] == siting
             assert shader[selected[0]].source == ((f.width, f.height) if f.doubles else (0, 0))
             assert ('double' in [shader[n].plugin for n in on]) == bool(f.doubles), name
-            assert all(shader[n].kwargs['api'] == api for n in on if shader[n].plugin == 'double'), name
+            double_api = 'vulkan' if api == 'vulkan' else ''
+            assert all(shader[n].kwargs['api'] == double_api for n in on if shader[n].plugin == 'double'), name
             assert {shader[n].plugin for n in files} - {shader[n].plugin for n in on} == (
                 {'denoise', 'sharpen', 'dither'} if f.width else {'sharpen', 'dither'}), name
             assert ('downscale' in plugins) == (group == ''), name
@@ -427,14 +429,13 @@ def test_each_auto_profile_runs_its_formats_shaders_in_stage_order_and_restores(
 
 def test_the_profiles_exclude_each_other_and_cover_the_formats(pack):
     """Exactly one auto profile for every 4:2:0 8- and 10-bit video with a known chroma siting, the one made
-    for it (the one for the GPU API mpv runs on: Vulkan's, or the other for any other API
-    and before mpv names it); none for anything else (4:2:2, 12-bit, HDR at 8 bits, an unknown siting)."""
-    from luxacris import doubler
+    for its renderer. None for anything else (4:2:2, 12-bit, HDR at 8 bits, an unknown siting)."""
     from luxacris.chroma import LOCATIONS
     profiles = conf_profiles((pack[0] / B.CONF).read_text(encoding='utf-8'))
     autos = {n: lines[0].removeprefix('profile-cond=') for n, lines in profiles.items()
              if lines and lines[0].startswith('profile-cond=')}
-    assert len(autos) == 2 * sum(len(B.transfer_groups(f)) for f in B.FORMATS) * len(B.SITINGS)
+    profiles_per_siting = sum((3 if f.doubles else 2) * len(B.transfer_groups(f)) for f in B.FORMATS)
+    assert len(autos) == profiles_per_siting * len(B.SITINGS)
     sizes = [(1280, 720), (1300, 750), (1344, 784), (1920, 1080), (1920, 1088), (1920, 800), (3840, 2160),
              (3840, 2224), (3903, 2223), (640, 360), (2560, 1440)]
     formats = {'yuv420p': 8, 'yuvj420p': 8, 'nv12': 8, 'yuv420p10': 10, 'p010': 10, 'yuv422p': None,
@@ -452,7 +453,9 @@ def test_the_profiles_exclude_each_other_and_cover_the_formats(pack):
             continue
         sized = [f for f in known if f.width and f.width <= w < f.width + 64 and f.height <= h < f.height + 64]
         want = sized[0] if sized else next(f for f in known if not f.width)
-        api = doubler.layout(context)
+        api = 'vulkan' if context in ('winvk', 'x11vk') else ''
+        if context == 'win':
+            api = 'opengl' if want.doubles else 'vulkan'
         group = B.OTHER_TRANSFERS if signal == 'sdr' and gamma not in B.SDR_DOWNSCALE else ''
         assert hits == [B.auto_profile(want, siting, api, group)], params
 

@@ -21,6 +21,7 @@ pytestmark = [pytest.mark.integration,
               pytest.mark.skipif(os.name != 'nt', reason='Windows: mpv_probe renders into a hidden Win32 window')]
 
 APIS = ('vulkan', 'd3d11')
+CONF_APIS = (*APIS, 'opengl')
 # One file per plugin and form in the tier; the rest are marked release.
 TIER = {'luxacris-denoise-1920x1080-8bit-medium.glsl', 'luxacris-restore-3840x2160-10bit-hdr-detail.glsl',
         'luxacris-deband-10bit-quality.glsl', 'luxacris-chroma-top-left-double-1280x720.glsl',
@@ -56,7 +57,7 @@ def inputs(tmp_path_factory):
 @pytest.fixture(scope='module')
 def caches(tmp_path_factory):
     """A fresh shader cache per API for this run: each program compiles here once, the files that share it reuse it."""
-    return {api: tmp_path_factory.mktemp(f'cache-{api}') for api in APIS}
+    return {api: tmp_path_factory.mktemp(f'cache-{api}') for api in CONF_APIS}
 
 
 def y4m(path, w, h, bits, tag, frames=2):
@@ -206,11 +207,13 @@ def conf_file(pack, tmp_path, output=False):
     return conf
 
 
-def profile_files(pack, profile, api, output=False):
+def profile_files(pack, profile, api, output=False, *, has_double=False):
     """The files an auto profile appends in order on the selected renderer."""
     from luxacris import doubler
     table = {name: lines for name, _, lines in B.profiles()}
     layout = doubler.layout(api)
+    if api == 'opengl':
+        layout = 'opengl' if has_double else 'vulkan'
     if layout:
         profile = f'{profile}-{layout}'
     if output:
@@ -240,7 +243,7 @@ def turned_on(text):
     return chr(10).join(out)
 
 
-@pytest.mark.parametrize('api', APIS)
+@pytest.mark.parametrize('api', CONF_APIS)
 @pytest.mark.parametrize('case', CONF_CASES)
 def test_the_sample_conf_picks_and_runs_the_shaders_of_a_video(api, case, pack, inputs, caches, tmp_path):
     """mpv reads the conf as written, applies the one auto profile made for the video and the GPU API,
@@ -248,7 +251,7 @@ def test_the_sample_conf_picks_and_runs_the_shaders_of_a_video(api, case, pack, 
     names append them."""
     profile, (w, h, bits, tag), window, running, output = CONF_CASES[case]
     conf = conf_file(pack, tmp_path, output)
-    files = profile_files(pack, profile, api, output)
+    files = profile_files(pack, profile, api, output, has_double=case in ('720p-doubled', '1080p-output'))
     passes = conf_passes(files, running, (w, h))
     result = run(api, inputs(w, h, bits, tag), window, [], caches[api], passes, extra=[f'--include={conf}'])
     assert (result.get('video-params') or {}).get('chroma-location') == LOCATIONS[tag]
@@ -276,7 +279,7 @@ def edl(*parts):
     return 'edl://' + ';'.join(f'%{len(str(x).encode("utf-8"))}%{x}' for x in parts)
 
 
-@pytest.mark.parametrize('api', APIS)
+@pytest.mark.parametrize('api', CONF_APIS)
 def test_a_format_change_mid_file_gets_the_new_formats_profile(api, pack, inputs, caches, tmp_path):
     """The first format's auto profile applies; once the format changes within the file, mpv restores what
     it set and applies the new format's: its shaders, and none of the first's, run."""
@@ -284,7 +287,7 @@ def test_a_format_change_mid_file_gets_the_new_formats_profile(api, pack, inputs
     script = tmp_path / 'switch.lua'
     script.write_text(SWITCH_LUA, encoding='utf-8')
     before = profile_files(pack, 'luxacris-other-10bit-sdr-left', api)
-    after = profile_files(pack, 'luxacris-1280x720-8bit-sdr-left', api)
+    after = profile_files(pack, 'luxacris-1280x720-8bit-sdr-left', api, has_double=True)
     passes = conf_passes(after, ('restore', 'deband', 'chroma'), (1280, 720))
     clip = edl(inputs(1280, 720, 10).as_posix(), inputs(1280, 720, 8).as_posix())
     result = run(api, clip, (1280, 720), [], caches[api], passes,

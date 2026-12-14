@@ -14,6 +14,7 @@ from luxacris import shader_warmup as SW
 from test_shader_warmup import FakeMpv, SDR_TARGET, warmup  # noqa: F401
 
 SRC = (('fmt', 'yuv420p'),) + SW.SDR
+RENDERERS = [('winvk', 'vulkan'), ('d3d11', 'd3d11'), ('win', 'opengl')]
 
 
 def test_chroma_jobs_and_the_launch_jobs():
@@ -28,9 +29,10 @@ def test_chroma_jobs_and_the_launch_jobs():
 
 
 @pytest.mark.parametrize('double', [False, True])
-@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
-def test_the_warm_up_waits_for_the_passes_that_run(warmup, tmp_path, double, api):  # noqa: F811
+@pytest.mark.parametrize('context, api', RENDERERS)
+def test_the_warm_up_waits_for_the_passes_that_run(warmup, tmp_path, double, context, api):  # noqa: F811
     w = warmup()
+    w.target = SW.target(SDR_TARGET, api)
     job = (SW.ChromaClass('centre', 1280, 720, 8, double, api), SRC)
     w.request(job, prewarm=())
     mpv = FakeMpv.instances[0]
@@ -38,14 +40,15 @@ def test_the_warm_up_waits_for_the_passes_that_run(warmup, tmp_path, double, api
     shader = Path(mpv.props['glsl-shaders'][-1])
     run = B.Double(1280, 720, 0) if double else None
     assert shader == w._path(job[0]) == B.shader_path('centre', tmp_path / 'shaders', run, api=api)
+    assert shader.read_text(encoding='utf-8') == B.generate('centre', run, api=api)
     assert Path(mpv.commands[0][1]).read_bytes().startswith(b'YUV4MPEG2 W1280 H720 ')
     assert w.expected == set(B.passes(double))
     for missing in B.passes(double):                 # every pass that runs is waited for: one missing, not warm
         w._poll()
-        mpv.rendered([name for name in B.passes(double) if name != missing] + ['scale'])
+        mpv.rendered([name for name in B.passes(double) if name != missing] + ['scale'], context=context)
         assert w.results == [] and not w.is_warm(job), missing
     w._poll()
-    mpv.rendered(list(B.passes(double)) + ['scale'])
+    mpv.rendered(list(B.passes(double)) + ['scale'], context=context)
     assert w.results == [(job, True)] and w.is_warm(job)
 
 
@@ -111,7 +114,7 @@ def test_only_a_chosen_chroma_is_prepared(player, tmp_path, monkeypatch):
     assert len(_chroma(player.rca_warmup)) == count
 
 
-@pytest.mark.parametrize('context, api', [('winvk', 'vulkan'), ('d3d11', 'd3d11')])
+@pytest.mark.parametrize('context, api', RENDERERS)
 def test_pending_chroma_warms_once_on_the_renderer_that_started(player, warmup, monkeypatch, tmp_path,  # noqa: F811
                                                               context, api):
     # The renderer can become known while playback holds off the launch and file jobs.

@@ -71,10 +71,10 @@ DENOISE_LEVELS = ('medium', 'strong')
 # The Double models in the pack (doubler.MODELS' keys); the rest are PLAYER_ONLY_FORMS.
 DOUBLE_MODELS = ('clean',)
 DOUBLE_LABEL = {'clean': 'movie'}
-# Chroma and Double have two files each. As in doubler.layout, '' selects the file
-# without the Vulkan suffix on other APIs and before mpv identifies the context.
+# Two files per shader. On OpenGL only Chroma uses the one with the Vulkan suffix.
 API_SUFFIXES = ('', 'vulkan')
-VULKAN = tuple(name for name in CONTEXTS if doubler.layout(name))    # mpv's Vulkan GPU contexts
+CHROMA_VK = tuple(name for name in CONTEXTS if chroma.layout(name))
+DOUBLE_VK = tuple(name for name in CONTEXTS if doubler.layout(name))
 
 # The formats the sample mpv.conf has shaders made for (Restore, Denoise and Double act only on the size
 # they are made for, Restore, Deband and Double only at their bit depth): 4:2:0 video, 8 and 10 bits.
@@ -245,11 +245,14 @@ def signal_condition(signal):
     return f'{g} == "{signal}"'
 
 
-def api_condition(api):
-    """The Lua condition of the GPU API mpv runs on (current-gpu-context): 'vulkan', or '' for any other
-    (and before mpv names it), as doubler.layout picks."""
-    vulkan = ' or '.join(f'p["current-gpu-context"] == "{name}"' for name in VULKAN)
-    return f'({vulkan})' if api == 'vulkan' else f'not ({vulkan})'
+def api_condition(api, doubles):
+    """OpenGL needs its own profile only where Double has a file. Until mpv names
+    a known context the unsuffixed files apply."""
+    names = CHROMA_VK
+    if doubles and api:
+        names = DOUBLE_VK if api == 'vulkan' else [n for n in CHROMA_VK if n not in DOUBLE_VK]
+    condition = ' or '.join(f'p["current-gpu-context"] == "{name}"' for name in names)
+    return f'({condition})' if api else f'not ({condition})'
 
 
 def siting_condition(siting):
@@ -302,7 +305,7 @@ def scaling_profile(f, api, group=''):
 
 
 def chroma_shader(f, siting, api):
-    return chroma_file(siting, (f.width, f.height) if f.doubles else None, api)
+    return chroma_file(siting, (f.width, f.height) if f.doubles else None, chroma.layout(api))
 
 
 OUTPUT = 'luxacris-output'          # the profile of the shaders on the finished picture, off as shipped
@@ -338,13 +341,13 @@ def profiles():
                                f'#dither-depth={DITHER_DEFAULT}']))
     for f in FORMATS:
         for siting in SITINGS:
-            for api in API_SUFFIXES:
+            for api in (*API_SUFFIXES, 'opengl') if f.doubles else API_SUFFIXES:
                 for group in transfer_groups(f):
-                    cond = f'{format_condition(f)} and ({siting_condition(siting)}) and {api_condition(api)}'
+                    cond = f'{format_condition(f)} and ({siting_condition(siting)}) and {api_condition(api, f.doubles)}'
                     cond += transfer_condition(f, group)
                     out.append((auto_profile(f, siting, api, group), cond,
                                 ['profile-restore=copy', f'profile={f.name}', _append(chroma_shader(f, siting, api)),
-                                 f'profile={scaling_profile(f, api if f.doubles else "", group)}',
+                                 f'profile={scaling_profile(f, doubler.layout(api) if f.doubles else "", group)}',
                                  f'profile={OUTPUT}']))
     return out
 
@@ -379,8 +382,9 @@ CONF_HEAD = '''# {spdx}
 # Double, Upscale and Downscale are in [luxacris-<size>-<bits>bit-<signal>-scaling]; remove a line
 # to leave that step to mpv. Downscale's SDR file is made for BT.1886: SDR video with another transfer
 # (sRGB, a gamma, a camera log curve) gets the profiles ending in -other-transfers, without Downscale,
-# and shrinks with mpv's own scaler. On Vulkan, the profiles with -vulkan in their name pick the
-# Vulkan files for Chroma and Double. Sharpen and Dither are off for every video in [{output}]. Remove
+# and shrinks with mpv's own scaler. Vulkan uses the -vulkan files for Chroma and Double.
+# OpenGL uses the -vulkan file for Chroma only. Direct3D 11 uses the files without that suffix.
+# Sharpen and Dither are off for every video in [{output}]. Remove
 # the # before their lines. Sharpen as written is for an SDR output (-pq.glsl for SDR video on an
 # HDR output, -pq-hdr.glsl for HDR video there); Dither for an 8-bit display (dither-10bit.glsl
 # with dither-depth=10 for a 10-bit one).

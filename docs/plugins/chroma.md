@@ -100,8 +100,9 @@ faster with Chroma. Double Movie's own time can move between visits.
 | 1080p → 2160p with Double | Direct3D 11 | 0.2479 | 0.08604 | 0.26990 | -0.0865 |
 
 [Fit to this GPU](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers) uses the
-video's colour conversion time to estimate Spline36's extra time. On this card the largest ratios
-measured were 4.540 for conversion alone, 1.862 with reshaping and 4.127 with encoding.
+video's colour conversion time to estimate Spline36's extra time. In the Vulkan and Direct3D 11 tests
+through 13 December 2026 on this card, the largest ratios were 4.540 for conversion alone,
+1.862 with reshaping and 4.127 with encoding.
 The last comes from the separate mpv runs. Fit rounds up to tenths and keeps the earlier estimates
 as lower bounds. Where Spline36 would take as long or longer, Fit keeps Chroma unless the viewer
 has also allowed Bilinear and the two steps together would save time. Fit prices Bilinear at
@@ -109,9 +110,10 @@ has also allowed Bilinear and the two steps together would save time. Fit prices
 Chroma or Spline36. The estimates can differ on another GPU. Fit measures the chain again
 after a step.
 
-The player and the shader pack use the Vulkan file on Vulkan and the other file on
-Direct3D 11 and OpenGL. If mpv starts with a different renderer than requested, the player
-updates pending Chroma jobs before their helper starts.
+Vulkan and OpenGL use the same Chroma file in the player and the shader pack.
+Direct3D 11 uses the other file. OpenGL still uses Double's Direct3D 11 file.
+If mpv starts with a different renderer than requested, the player updates pending
+Chroma jobs before their helper starts.
 
 The background warm-up (`shader_warmup.ChromaClass`) prepares it while it is chosen (1080p 8
 and 10 bit after launch, then each video's own jobs), and the local player's first-launch screen prepares
@@ -189,7 +191,7 @@ against Spline36, before Chroma), JointBilateral, ArtCNN's chroma shaders, madVR
   frame's (a row or two with version 1 of its shader; not measured again).
 * **Compressed video:** most of the measured gain is on clean pictures; on compressed video it is small,
   except on coloured text (Measured against).
-* **GPU support.** Version 3 needs compute shaders (see [the file header](hook-interface.md)). We checked Vulkan and Direct3D 11 on one Radeon RX 9070 XT. Rounding and speed can vary on other GPUs.
+* **GPU support.** Version 3 needs compute shaders (see [the file header](hook-interface.md)). We checked Vulkan, Direct3D 11 and Windows OpenGL (`win`) on one Radeon RX 9070 XT. Rounding and speed can vary on other GPUs.
 * **Dolby Vision FEL:** it works on the base layer, before the layer is added (above).
 * The browser extension's own processing does not run it and claims no chroma choice
   ([dev/browser-processing.md](../dev/browser-processing.md)).
