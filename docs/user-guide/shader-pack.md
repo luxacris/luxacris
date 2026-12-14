@@ -61,7 +61,7 @@ The plugins in the order they run:
 | Denoise | yes | 1280x720, 1920x1080 and 3840x2160 video, its levels `medium` (keeps grain) and `strong` (removes grain) |
 | Restore | yes | 1280x720 and 1920x1080 SDR; 3840x2160 SDR and HDR; `detail` and `compressed` |
 | Deband | yes | 8 and 10 bits, `quality` and `compressed`; each file for exactly these 20 sizes: 3840x2160, 4096x2160, 3840x2076, 3840x2080, 3840x1920, 3840x1644, 3840x1608, 3840x1606, 3840x1600, 2560x1440, 1920x1080, 1920x1040, 1920x1038, 1920x960, 1920x816, 1920x804, 1920x802, 1920x800, 1280x720, 1280x536 |
-| Chroma | yes | every size of 4:2:0 video, each chroma siting (left, top-left, centre), and a form for Double. Use the `-vulkan` files on Vulkan and the others on Direct3D 11 and OpenGL |
+| Chroma | yes | every size of 4:2:0 video, each chroma siting (left, top-left, centre), and a form for Double. Use the `-vulkan` files on Vulkan and OpenGL, and the others on Direct3D 11 |
 | Double | yes | Double Movie for 1280x720 and 1920x1080 SDR video, each in two files: `-vulkan` for mpv on Vulkan, the other for Direct3D 11 and other APIs |
 | Upscale | yes | every size |
 | Downscale | yes | every size: SDR video with the BT.1886 transfer, PQ and HLG video; other transfers shrink with mpv's own scaler |

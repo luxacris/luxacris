@@ -234,15 +234,32 @@ def test_the_verified_texts_are_this_generations():
     assert B.VERSION == VERIFIED_VERSION
 
 
-@pytest.mark.parametrize('api, where, double', VERIFIED)
-def test_the_shader_text_is_the_verified_one(api, where, double, tmp_path):
+@pytest.mark.parametrize('api, verified', [('vulkan', 'vulkan'), ('d3d11', 'd3d11'), ('opengl', 'vulkan')])
+@pytest.mark.parametrize('where', B.SITINGS)
+@pytest.mark.parametrize('double', [False, True])
+def test_the_shader_text_is_the_verified_one(api, verified, where, double, tmp_path):
     import hashlib
     from luxacris import plugin_shaders
     source = plugin_shaders.Source(1920, 1080, 8)
     text = B.generate(where, DBL if double else None, api=api)
-    assert hashlib.sha256(passes(text).encode()).hexdigest() == VERIFIED[api, where, double]
+    assert hashlib.sha256(passes(text).encode()).hexdigest() == VERIFIED[verified, where, double]
     path = plugin_shaders.shader_file('chroma', source, tmp_path, preset=where, api=api, doubled=double)
     assert path.read_text(encoding='utf-8') == text
+
+
+def test_context_and_api_choose_the_verified_program():
+    from luxacris.gpu_context import CONTEXTS
+    for where in B.SITINGS:
+        for double in (None, DBL):
+            vk = B.generate(where, double, api='vulkan')
+            dx = B.generate(where, double, api='d3d11')
+            assert vk != dx
+            for context, api in CONTEXTS.items():
+                expected = vk if api in ('vulkan', 'opengl') else dx
+                assert B.generate(where, double, api=context) == expected
+                assert B.generate(where, double, api=api) == expected
+            for context in ('', None, 'future'):
+                assert B.generate(where, double, api=context) == dx
 
 
 def test_a_failure_that_names_only_a_saved_texture_is_chromas():
@@ -379,7 +396,7 @@ def test_an_unknown_chroma_value_is_refused_like_any_other():
 
 def test_the_renderer_and_siting_pick_the_shader_for_the_player_and_fit(player, monkeypatch):
     player.change_rescale('chroma', 'chroma')
-    for api in ('vulkan', 'd3d11', 'opengl', 'vulkan'):
+    for api in ('opengl', 'vulkan', 'd3d11', 'opengl', 'vulkan'):
         monkeypatch.setattr(player, 'render_api', lambda: api)
         for location, where in (('uhd', 'top-left'), ('mpeg1/jpeg', 'centre'), ('mpeg2/4/h264', 'left')):
             _video(player, **{'chroma-location': location})
