@@ -125,25 +125,28 @@ def make_dissolve_clip(steps=12):
 
 
 def stepped_pictures(api, tmp_path, clip, phases, frames, extra=(), screens=None, stepped_shader=False, step=1,
-                     faster=0, fps=24.0, shot_target=()):
+                     faster=0, fps=24.0, shot_target=(), size=(W, H)):
     """The pictures Motion shows at each forced phase, frame by frame from the first, with no
     foreground change: {phase: [picture per frame]}, from mpv's window screenshots (each a render of the
     frame shown, after the screen's). `extra`: more mpv options; `screens`, a dict: filled the same way
     with the window's own pictures (PrintWindow), what the screen shows. `stepped_shader`: the shader for
     fewer pictures a second (`stepped`), at `step`. `faster`: the form for frames faster than the
     refreshes, for a clip at `fps` on 120 Hz. `shot_target`: (option, value) pairs set before each screenshot
-    and back at 'auto' after it, as the player's PNG as shown does."""
+    and back at 'auto' after it, as the player's PNG as shown does. `size`: output dimensions."""
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication, QWidget
     from luxacris.backend import MpvBackend
     app = QApplication.instance() or QApplication([])
+    width, height = size
     foreground = Foreground()
     foreground.sample()
-    widget = QWidget()
-    background_window(widget)
-    ratio = widget.devicePixelRatio()
-    widget.resize(round(W / ratio), round(H / ratio))
-    widget.show()
+    host = QWidget()
+    background_window(host)
+    ratio = host.devicePixelRatio()
+    host.resize(round(W / ratio), round(H / ratio))
+    # Windows limits a top-level window to the work area. A video child can have the full output size.
+    widget = host if size == (W, H) else QWidget(host)
+    host.show()
     backend = MpvBackend()
     responses, events, errors, log = {}, [], [], []
     backend.event.connect(lambda m: responses.update({m['request_id']: m}) if 'request_id' in m
@@ -181,12 +184,14 @@ def stepped_pictures(api, tmp_path, clip, phases, frames, extra=(), screens=None
         for option, _ in shot_target:
             reply('set_property', option, 'auto')
         image = QImage(str(path)).convertToFormat(QImage.Format.Format_Grayscale8)
-        assert (image.width(), image.height()) == (W, H)
+        assert (image.width(), image.height()) == (width, height)
         line = image.bytesPerLine()
         data = bytes(image.constBits())
-        return b''.join(data[y * line:y * line + W] for y in range(H))
+        return b''.join(data[y * line:y * line + width] for y in range(height))
 
     hwnd = int(widget.winId())
+    if widget is not host:
+        size_video_child(hwnd, width, height)
     backend.start(hwnd, web=False,
                   extra=['--ao=null', '--hwdec=no', '--pause', '--dither-depth=no', f'--gpu-api={api}', *extra])
     try:
@@ -195,11 +200,11 @@ def stepped_pictures(api, tmp_path, clip, phases, frames, extra=(), screens=None
         dims = None
         for _ in range(50):
             dims = query('osd-dimensions')
-            if dims and (dims['w'], dims['h']) == (W, H):
+            if dims and (dims['w'], dims['h']) == (width, height):
                 break
             settle(0.1)
-        assert (dims['w'], dims['h']) == (W, H), dims
-        shader = motion.shader_file(W, H, 'sdr', tmp_path, stepped=stepped_shader, faster=faster)
+        assert (dims['w'], dims['h']) == (width, height), dims
+        shader = motion.shader_file(width, height, 'sdr', tmp_path, stepped=stepped_shader, faster=faster)
         results = {}
         for n, phase in enumerate(phases):
             opts = dict(motion.shader_opts('smooth', 120.0, fps, epoch=n + 2, step=step, faster=bool(faster)),
@@ -212,7 +217,7 @@ def stepped_pictures(api, tmp_path, clip, phases, frames, extra=(), screens=None
             wait(lambda: 'playback-restart' in events)
             settle(0.4)
             if screens is not None:
-                screens[phase] = [window_picture(hwnd)]
+                screens[phase] = [window_picture(hwnd, size)]
             pictures = [shot(f'{clip.stem}-{phase}-0.png')]
             for k in range(1, frames):
                 before = query('estimated-frame-number')
@@ -220,18 +225,26 @@ def stepped_pictures(api, tmp_path, clip, phases, frames, extra=(), screens=None
                 wait(lambda: query('estimated-frame-number') != before)
                 settle(0.3)
                 if screens is not None:
-                    screens[phase].append(window_picture(hwnd))
+                    screens[phase].append(window_picture(hwnd, size))
                 pictures.append(shot(f'{clip.stem}-{phase}-{k}.png'))
             results[phase] = pictures
-        passes = [p.get('desc', '') for kind in ('fresh', 'redraw') for p in (query('vo-passes') or {}).get(kind, [])]
-        assert any(p.startswith('luxacris motion') for p in passes), passes
-        failures = [line for line in log if any(marker in line.lower() for marker in SHADER_FAILURE)]
+            if faster or n == len(phases) - 1:
+                live = query('vo-passes') or {}
+                active = [p.get('desc', '') for kind in ('fresh', 'redraw') for p in live.get(kind, [])]
+                seen = [d for d in active if d.startswith('luxacris motion')]
+                assert seen, active
+                if faster:
+                    expected = [s.removeprefix('//!DESC ') for s in shader.read_text(encoding='utf-8').splitlines()
+                                if s.startswith('//!DESC luxacris motion')]
+                    assert seen in (expected, expected * 2), seen
+        failures = [line for line in log if any(marker in line.lower() for marker in
+                                                (*SHADER_FAILURE, 'validation failed:'))]
         assert not failures, failures
         return results
     finally:
         pid = backend.process.processId() if backend.process else 0
         backend.close()
-        widget.close()
+        host.close()
         app.processEvents()
         foreground.check(pid)
 
@@ -246,6 +259,34 @@ def test_motion_runs_and_shows_the_picture_between_frames(api, tmp_path):
         blend = bytes((a + b + 1) // 2 for a, b in zip(frames[k - 1], frames[k]))
         ours, mixed = psnr(results[0.5][k], halves[k - 1]), psnr(blend, halves[k - 1])
         assert ours > 35 and ours > mixed + 6, (k, ours, mixed)
+
+
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+@pytest.mark.parametrize('stepped', [False, True])
+def test_the_halfway_picture_of_a_pan_at_4k(api, stepped, tmp_path):
+    """At 4K, check the same pan against the known motion of the texture on both renderers."""
+    scale = 6
+    width, height = W * scale, H * scale
+    clip, frames, halves = make_clip()
+    pictures = stepped_pictures(api, tmp_path, clip, (1.0, 0.5), FRAMES, stepped_shader=stepped,
+                                size=(width, height))
+
+    def centres(picture):
+        # The four pixels around each source pixel's centre. Together they sample even and odd rows and columns.
+        assert len(picture) == width * height
+        for dy in (2, 3):
+            for dx in (2, 3):
+                yield b''.join(picture[y * width + dx:(y + 1) * width:scale] for y in range(dy, height, scale))
+
+    for k in range(FRAMES):
+        for shown in centres(pictures[1.0][k]):
+            assert psnr(shown, frames[k]) > 35, k
+        if k:
+            blend = bytes((a + b + 1) // 2 for a, b in zip(frames[k - 1], frames[k]))
+            mixed = psnr(blend, halves[k - 1])
+            for shown in centres(pictures[0.5][k]):
+                ours = psnr(shown, halves[k - 1])
+                assert ours > 35 and ours > mixed + 6, (k, ours, mixed)
 
 
 @pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
@@ -273,11 +314,13 @@ def frame_of(picture):
 
 
 @pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
-def test_between_3_and_4_frames_a_refresh_a_render_again_shows_no_frame_ahead(api, tmp_path):
-    """Between 3 and 4 frames a refresh, a render of the same frame again (a repeated refresh, mpv's screenshot), here
-    at phase 0 (the frame before), shows the frame before or the frame itself, never a frame ahead."""
-    clip = grey_clip(420)
-    results = stepped_pictures(api, tmp_path, clip, (0.0,), 8, faster=motion.OVER3, fps=420.0)
+@pytest.mark.parametrize('fps, form', [(300, motion.OVER2), (420, motion.OVER3)])
+def test_rendering_again_through_the_last_frame_shows_no_frame_ahead(api, tmp_path, fps, form):
+    """A repeated render at phase 0 shows the frame before or the frame itself, including when
+    there are no more frames ahead. At phase 1 each picture must show the frame itself."""
+    clip = grey_clip(fps)
+    results = stepped_pictures(api, tmp_path, clip, (0.0, 1.0), GREYS, faster=form, fps=float(fps))
+    assert [frame_of(picture) for picture in results[1.0]] == list(range(GREYS))
     shown = [frame_of(picture) for picture in results[0.0]]
     assert all(k - 1 <= f <= k for k, f in enumerate(shown)), shown
 
@@ -506,12 +549,19 @@ def window_grey(hwnd):
     return value
 
 
-def window_picture(hwnd):
+def size_video_child(hwnd, w, h):
+    """Set the embedded player's size in physical pixels, without moving or activating the window."""
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, wintypes.UINT]
+    assert user32.SetWindowPos(hwnd, None, 0, 0, w, h, 0x0002 | 0x0004 | 0x0010)
+
+
+def window_picture(hwnd, size):
     """The window's green channel, row-major, read with PrintWindow (what the screen shows; no extra render)."""
     rect = wintypes.RECT()
     user32.GetClientRect(hwnd, ctypes.byref(rect))
     w, h = rect.right, rect.bottom
-    assert (w, h) == (W, H), (w, h)
+    assert (w, h) == size, (w, h)
     hdc = user32.GetDC(hwnd)
     mem = gdi32.CreateCompatibleDC(hdc)
     bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
@@ -1063,12 +1113,10 @@ def faster_player(tmp_path, monkeypatch, api, fps):
         pytest.skip('no FFmpeg to make the clip')
     clip = kept_clips.encoded(f'hd{fps}.mkv', tool, hd_arguments(fps))
     app, window, wait, get, errors = player_on(tmp_path, monkeypatch, api, clip)
-    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                    ctypes.c_int, wintypes.UINT]
 
     def picture(w, h):
         from luxacris.shader_warmup import TIMEOUT
-        assert user32.SetWindowPos(int(window.video.winId()), None, 0, 0, w, h, 0x0002 | 0x0004 | 0x0010)
+        size_video_child(int(window.video.winId()), w, h)
         # Direct3D 11 compiles the new size's shaders first (about 2 s each without the preparation)
         wait(lambda: window.scale_state is not None and window.scale_state.shown == (w, h), TIMEOUT + 60,
              f'mpv to render at {w}x{h} ({window.scale_state})')
