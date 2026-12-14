@@ -308,7 +308,7 @@ on average).
   held-frame segments.
 
 **Cost.** On a 120 Hz display, a 23.976 fps film shown at 60 pictures a second used
-0.62 ms of Motion GPU time per refresh on Vulkan at 2160p 10-bit, down from 2.30 ms on
+0.58 ms of Motion GPU time per refresh on Vulkan at 2160p 10-bit, down from 2.28 ms on
 the previous version. The other stages share the GPU. See the [player timings](#motion-timings)
 for the cost of the whole picture and the limits of these measurements. The CPU reference
 `minterpolate` runs offline at 0.3-0.6 frames a second at 1080p on the CPU (each job decoding a 4K
@@ -349,26 +349,26 @@ frames can cost more.
 
 | Input and output | Pictures/s | Motion before | Motion now | Freed per picture | Chain before | Chain now |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4K Dolby Vision film → 2160p 10-bit PQ | 60 | 2.30 | 0.62 | 3.38 | 4.53 | 2.88 |
-| Same film, Smooth at 120 | 120 | 3.22 | 0.61 | 2.60 | 5.30 | 2.82 |
-| 4K SDR 60 fps, 1.5× → 2160p 10-bit | 120 | 4.08 | 0.79 | 3.30 | 9.77 | 6.62 |
-| 4K HDR10 60 fps, 1.5× → 2160p 10-bit PQ | 120 | 4.22 | 0.86 | 3.36 | 9.94 | 6.58 |
-| 720p SDR 24 fps → 2160p 10-bit | 60 | 2.32 | 0.59 | 3.47 | 3.86 | 2.16 |
-| 1080p SDR 24 fps → 2160p 10-bit | 60 | 2.30 | 0.55 | 3.48 | 4.23 | 2.49 |
-| 4K SDR 24 fps → 2160p 10-bit | 60 | 2.29 | 0.55 | 3.48 | 4.53 | 2.80 |
-| 1080p SDR 24 fps → 2160p 8-bit | 60 | 1.87 | 0.48 | 2.77 | 3.37 | 1.98 |
-| 1080p SDR 24 fps → 1080p 8-bit | 60 | 0.97 | 0.28 | 1.39 | 1.54 | 0.85 |
-| 1080p SDR 24 fps → 1080p 10-bit | 60 | 1.12 | 0.30 | 1.65 | 1.75 | 0.93 |
+| 4K Dolby Vision film → 2160p 10-bit PQ | 60 | 2.28 | 0.58 | 3.40 | 4.49 | 2.82 |
+| Same film, Smooth at 120 | 120 | 3.21 | 0.61 | 2.60 | 5.30 | 2.80 |
+| 4K SDR 60 fps, 1.5× → 2160p 10-bit | 120 | 4.08 | 0.79 | 3.29 | 9.76 | 6.55 |
+| 4K HDR10 60 fps, 1.5× → 2160p 10-bit PQ | 120 | 4.21 | 0.87 | 3.34 | 9.96 | 6.60 |
+| 720p SDR 24 fps → 2160p 10-bit | 60 | 2.32 | 0.58 | 3.47 | 3.85 | 2.15 |
+| 1080p SDR 24 fps → 2160p 10-bit | 60 | 2.30 | 0.55 | 3.50 | 4.23 | 2.48 |
+| 4K SDR 24 fps → 2160p 10-bit | 60 | 2.29 | 0.55 | 3.48 | 4.49 | 2.79 |
+| 1080p SDR 24 fps → 2160p 8-bit | 60 | 1.87 | 0.48 | 2.78 | 3.35 | 1.99 |
+| 1080p SDR 24 fps → 1080p 8-bit | 60 | 0.98 | 0.28 | 1.39 | 1.54 | 0.85 |
+| 1080p SDR 24 fps → 1080p 10-bit | 60 | 1.13 | 0.30 | 1.64 | 1.75 | 0.93 |
 
 The film runs at 23.976 fps. The 60 fps clips at 1.5× supply 90
 frames a second. Those rows use Remove judder at the display rate. The other rows use Smooth.
 The rates in the table are the requested picture rates. HDR used a PQ output target in the
 player. The tests left the monitor mode alone.
 
-With the 4K SDR clip at 1.5×, the player counted 477 dropped
-frames over 20.94 s with the previous version and 0
-over 20.91 s with this one. The median submission rate went from
-89.94 to 119.97 per second. Intervals longer
+With the 4K SDR clip at 1.5×, the player counted 468 dropped
+frames over 20.91 s with the previous version and 0
+over 20.89 s with this one. The median submission rate went from
+89.84 to 120.00 per second. Intervals longer
 than one and a half refreshes still occurred. These off-screen readings cannot tell how long
 each picture stayed on the monitor.
 
@@ -382,10 +382,10 @@ milliseconds per refresh on the same PC. The last row uses Remove judder, the ot
 
 | Output | Frames/s at speed | Pictures/s | Before | Now |
 | --- | ---: | ---: | ---: | ---: |
-| 1080p 8-bit SDR | 23.976 | 120 | 1.39 | 0.54 |
-| 2160p 10-bit PQ | 23.976 | 60 | 3.00 | 0.62 |
-| 2160p 10-bit PQ | 23.976 | 120 | 4.43 | 0.78 |
-| 2160p 10-bit SDR | 90 | 120 | 5.00 | 0.88 |
+| 1080p 8-bit SDR | 23.976 | 120 | 1.40 | 0.53 |
+| 2160p 10-bit PQ | 23.976 | 60 | 2.99 | 0.61 |
+| 2160p 10-bit PQ | 23.976 | 120 | 4.66 | 0.81 |
+| 2160p 10-bit SDR | 90 | 120 | 4.99 | 0.88 |
 
 A first use with an empty Direct3D 11 shader cache can take longer to start. The timing
 table measures playback after startup. These measurements do not establish costs on Linux,
