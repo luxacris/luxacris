@@ -112,10 +112,11 @@ def test_kept_upscale_names_separate_the_renderers(tmp_path, monkeypatch):
     kept(monkeypatch)
     ref = upscale.shader_file(tmp_path)
     vk = upscale.shader_file(tmp_path, api='vulkan')
-    assert ref != vk and upscale.shader_file(tmp_path) == ref
     dx = upscale.shader_file(tmp_path, api='d3d11')
-    assert vk != dx
-    assert upscale.shader_file(tmp_path, api='vulkan') == vk
+    assert len({ref, vk, dx}) == 3
+    for api, path in (('', ref), ('vulkan', vk), ('d3d11', dx)):
+        assert upscale.shader_file(tmp_path, api=api) == path
+        assert path.read_text(encoding='utf-8') == upscale.generate(api=api)
 
 
 def test_a_later_launch_finds_each_shader_without_its_text(tmp_path, monkeypatch):

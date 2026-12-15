@@ -32,7 +32,9 @@ def test_the_passes_are_pinned():
     import hashlib
     assert hashlib.sha256(passes(upscale.generate()).encode()).hexdigest()[:16] == '2172cda4bf01ef0e'
     assert upscale.generate(api='opengl') == upscale.generate()
-    assert hashlib.sha256(passes(upscale.generate({'p5': 3}, api='vulkan')).encode()).hexdigest()[:16] == 'b96b22fe7f75da70'
+    for api in ('vulkan', 'd3d11'):
+        text = upscale.generate({'p5': 3}, api=api)
+        assert hashlib.sha256(passes(text).encode()).hexdigest()[:16] == 'b96b22fe7f75da70'
     assert hashlib.sha256(passes(upscale.generate(api='vulkan')).encode()).hexdigest()[:16] == '2178fad65809bf9e'
     assert hashlib.sha256(passes(upscale.generate(api='d3d11')).encode()).hexdigest()[:16] == 'b90433fc786cab59'
 
