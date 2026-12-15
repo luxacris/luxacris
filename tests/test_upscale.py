@@ -35,26 +35,46 @@ def test_the_passes_are_pinned():
     for api in ('vulkan', 'd3d11'):
         text = upscale.generate({'p5': 3}, api=api)
         assert hashlib.sha256(passes(text).encode()).hexdigest()[:16] == 'b96b22fe7f75da70'
-    assert hashlib.sha256(passes(upscale.generate(api='vulkan')).encode()).hexdigest()[:16] == '2178fad65809bf9e'
+    assert hashlib.sha256(passes(upscale.generate(api='vulkan')).encode()).hexdigest()[:16] == 'fa18ce54a7b8be49'
     assert hashlib.sha256(passes(upscale.generate(api='d3d11')).encode()).hexdigest()[:16] == 'b90433fc786cab59'
 
 
-def test_generated_shader_runs_at_any_enlargement_only():
-    from luxacris.user_shaders import evaluate_rpn
-    text = upscale.generate(api='vulkan')
-    assert '@' not in text                                          # every placeholder filled
-    blocks = text.split('//!HOOK ')[1:]
-    whens = [re.search(r'^//!WHEN (.*)$', block, re.M) for block in blocks]
+def test_generated_shader_selects_one_pair_or_one_axis_at_each_size():
+    from luxacris import user_shaders
 
-    def runs(source, shown):
-        sizes = {'HOOKED': source, 'OUTPUT': shown}
-        return [not when or bool(evaluate_rpn(when.group(1), sizes)) for when in whens]
-    for shown in ((1920, 1080), (1920, 720), (1280, 1080)):         # both axes, the width only, the height only
-        assert any(runs((1280, 720), shown)), shown
-    for shown in ((1280, 720), (640, 360), (1920, 600), (1000, 1080)):    # 1:1, shrinking, one axis each way
-        assert not any(runs((1280, 720), shown)), shown
-    descs = re.findall(r'//!DESC (.+)', text)
-    assert descs and all(d.startswith('luxacris upscale ') for d in descs)    # its passes carry its prefix
+    vk = user_shaders.parse(upscale.generate(api='vulkan'))
+    ordinary = [(1, None), (2, None)]
+    cases = [
+        ((1280, 720), (1920, 1080), [(1, None), (2, (16, 11, 16, 4))]),
+        ((17, 1), (34, 2), [(1, None), (2, (16, 7, 16, 4))]),
+        ((2, 2), (3, 3), [(1, None), (2, (16, 11, 16, 4))]),
+        ((1, 1), (2, 2), [(1, None), (2, (16, 7, 16, 4))]),
+        ((1920, 1080), (2879, 1620), ordinary),
+        ((1920, 1080), (2880, 1621), ordinary),
+        ((1920, 1080), (3841, 2160), ordinary),
+        ((1920, 1080), (3840, 2159), ordinary),
+        ((400, 600), (600, 1200), ordinary),
+        ((1280, 720), (1920, 720), [(3, None)]),
+        ((1280, 720), (1280, 1080), [(4, None)]),
+        ((1280, 720), (1280, 720), []),
+        ((1280, 720), (640, 360), []),
+        ((1280, 720), (1920, 600), []),
+        ((1280, 720), (1000, 1080), []),
+    ]
+    horizontal, *rest = vk.passes
+    assert (horizontal.desc, horizontal.save, horizontal.when, horizontal.width, horizontal.height) == (
+        'luxacris upscale 1', upscale.X1, upscale.WHEN, 'OUTPUT.w', 'HOOKED.h')
+    assert all(p.save is None and upscale.X1 in p.binds for p in rest[:3])
+    assert not vk.problems
+    assert '@' not in upscale.generate(api='vulkan')
+    for src, dst, want in cases:
+        sizes = {'HOOKED': src, 'OUTPUT': dst}
+        selected = [(p.desc, p.compute) for p in vk.passes if user_shaders.evaluate_rpn(p.when, sizes)]
+        assert selected == [(f'luxacris upscale {n}', c) for n, c in want], (src, dst)
+        assert user_shaders.run_sizes(vk, src, dst).picture == (dst if want else src)
+    for api, design in [('d3d11', None), ('opengl', None), ('vulkan', {'p7': 0.6}), ('vulkan', {'p11': 0.5})]:
+        other = user_shaders.parse(upscale.generate(design, api=api))
+        assert not other.problems and len(other.passes) == 4 and all(p.compute is None for p in other.passes)
 
 
 def test_generated_shader_header_and_no_other_comment():
@@ -83,7 +103,7 @@ _GENERATOR_WORDS = set('''
     abs append binds cos design digest directory encode enumerate exist_ok float functools generate get
     hashlib head height hex hexdigest int is_file items join key len lines lru_cache math max maxsize min
     mkdir out pack parent parents path pi range replace save sha256 shader_file sin sqrt str struct
-    sum table text value values when width write_once zip
+    copy sum table text unpack value values when width write_once zip
 '''.split())
 
 
@@ -760,7 +780,7 @@ def test_upscale_runs_on_the_gpu_only_while_enlarging(api, tmp_path, monkeypatch
 # edge shows where the picture lands; a smooth ramp would hide it. Measured: the edges agree within
 # 0.0002 px and with the geometric positions within 0.002 px (docs/plugins/upscale.md).
 EDGE_SOURCE = (384, 216)
-EDGE_SIZES = ((576, 324), (960, 540))       # 1.5x and 2.5x
+EDGE_SIZES = ((576, 324), (768, 432), (960, 540))
 LO, HI = 60, 190
 
 
@@ -774,6 +794,8 @@ def _edge_clip(path):
             rows.append(bytes(HI if (x // 24) % 2 else LO for x in range(w)))
         elif 72 <= y < 136:
             rows.append(bytes([HI if (y // 16) % 2 else LO]) * w)
+        elif y >= 150:
+            rows.append(bytes(40 + (17 * x + 47 * y + x * y % 193) % 176 for x in range(w)))
         else:
             rows.append(bytes([LO]) * w)
     with path.open('wb') as f:
@@ -812,15 +834,20 @@ def test_both_apis_give_the_same_picture_at_sharp_edges(tmp_path):
     from luxacris import mpv_probe
     clip = _edge_clip(tmp_path / 'edges.y4m')
     for size in EDGE_SIZES:
-        seen = {}
+        seen, pixels = {}, {}
         for api in ('vulkan', 'd3d11'):
             shader = upscale.shader_file(tmp_path / 'shaders', api=api)
             shot = tmp_path / f'{api}-{size[0]}.png'
             result = mpv_probe.run(golden_frames.mpv_exe(), clip, ['--vo=gpu-next', f'--gpu-api={api}', '--hwdec=no', '--start=0.04',
                                                      *golden_frames.PLAIN, '--keepaspect=no', f'--glsl-shaders={shader}'],
-                                   size=size, passes=('luxacris upscale',), shot=shot, paused=True, timeout=120)
+                                   size=size, passes=('luxacris upscale 1', 'luxacris upscale 2'), shot=shot, paused=True, timeout=120)
             assert result['reason'] == 'passes' and shot.is_file(), (api, size, result.get('output'))
-            seen[api] = _edges(QImage(str(shot)), size)
+            image = QImage(str(shot)).convertToFormat(QImage.Format.Format_RGBA8888)
+            assert (image.width(), image.height()) == size
+            seen[api] = _edges(image, size)
+            pixels[api] = bytes(image.constBits())
+        if size in EDGE_SIZES[:2]:
+            assert max(abs(a - b) for a, b in zip(pixels['vulkan'], pixels['d3d11'])) <= 1, size
         (vx, hy, vk), (dx, dy, d3d) = seen['vulkan'], seen['d3d11']
         sx, sy = size[0] / EDGE_SOURCE[0], size[1] / EDGE_SOURCE[1]
         want_x = [k * 24 * sx - 0.5 for k in range(1, EDGE_SOURCE[0] // 24)]

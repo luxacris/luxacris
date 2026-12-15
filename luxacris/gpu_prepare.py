@@ -432,8 +432,14 @@ def plan(context):
         for bits in (8, 10):
             add(f'dither-{bits}-{kind}', f'Dither · {KIND_NAMES[kind]}', sw.PluginClass('dither', (bits,), bits=BITS[kind]),
                 kind, 'dither', False)
-        add(f'upscale-{kind}', f'Upscale · {KIND_NAMES[kind]}', sw.PluginClass('upscale', (context.api,), 8, 8, BITS[kind]),
-            kind, 'upscale', context.rescale and kind in SCREEN_KINDS)
+        # The default small window follows desktop DPI. Use exact device sizes for Vulkan.
+        sizes = (32, 24, 20) if context.api == 'vulkan' else (16,)
+        side = 16 if context.api == 'vulkan' else 8
+        for size in sizes:
+            suffix = '' if size == 2 * side else f'-{size}px'
+            add(f'upscale-{kind}{suffix}', f'Upscale · {KIND_NAMES[kind]}',
+                sw.PluginClass('upscale', (context.api,), side, side, BITS[kind], (size, size)),
+                kind, 'upscale', context.rescale and kind in SCREEN_KINDS)
         trc = {'sdr8': 'bt.1886', 'hdr10': 'pq', 'hlg': 'hlg'}[kind]
         for window in DOWNSCALE_WINDOWS:
             add(f'downscale-{trc}-{window[0]}px-{kind}', f'Downscale · {KIND_NAMES[kind]}',

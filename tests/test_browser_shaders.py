@@ -46,7 +46,8 @@ def test_the_gpl_only_browser_stages_carry_their_licence_and_no_other_comment():
 def test_rescale_pins_the_page_and_player_shader_texts(monkeypatch):
     cases = [
         ('upscale', '', {},
-         ['26b498e14f3344c4', '7d9924e6a9d9530a', 'cf39b79df6b5f6c4', '66a83db66e008b5c']),
+         ['26b498e14f3344c4', '63a3c26bfb17e96a', 'd4c60be3f893a70c',
+          '1f7fea966f37c3cd', 'cf39b79df6b5f6c4', '66a83db66e008b5c']),
         ('upscale', '', {'p11': 0.4, 'p12': 0.7},
          ['978cc6637c0d70d3', 'ff212add8bb85bcb', '9edf4def8a1fa3c3', '6ae0dc4055c53f6c']),
         ('downscale', 'srgb', {},
@@ -66,11 +67,14 @@ def test_rescale_pins_the_page_and_player_shader_texts(monkeypatch):
             values = gen._v1(values)
         assert struct.pack(f'<{len(values)}f', *values).hex() in player
         if not extra and trc in ('', 'srgb'):
-            expected_version = ('c82116c8f40b0369d968f3f491fd1d3f4de560d9697efe908d8894e79b9a881e' if not trc
+            expected_version = ('1f248c2c9536a38f896975c65e9701b31acc0371e8c261c620d1af02cc2711c0' if not trc
                                 else 'a11326110b9e573e73ea1729c82b561574f55e88d93f009fd327a03b0f5c8dbf')
             assert hashlib.sha256(player.encode()).hexdigest() == expected_version
         passes = player.split('//!TEXTURE')[0].split('//!HOOK MAIN')[1:]
-        order = ('true', 'false', 'true false', 'true false') if stage == 'upscale' else ('true',) * 3 + ('false',) * 3
+        if stage == 'upscale':
+            order = ('true',) + ('false',) * (1 if extra else 3) + ('true false',) * 2
+        else:
+            order = ('true',) * 3 + ('false',) * 3
         assert len(passes) == len(order)
         for part, modes, match in zip(passes, order, expected):
             pair = part + ''.join(source.replace('@FIRST@', mode) for mode in modes.split())
