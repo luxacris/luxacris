@@ -227,12 +227,25 @@ def test_double_without_matrix_cores_prepares_the_layout_of_its_api():
 
 
 def test_upscale_prepares_the_shader_for_the_renderer(tmp_path):
-    from luxacris import plugin_shaders, upscale
+    from luxacris import plugin_shaders, upscale, user_shaders
     for api in ('vulkan', 'd3d11'):
         items = [item for item in plan(VULKAN._replace(api=api, mma=False)) if item.group == 'upscale']
         shader = plugin_shaders.shader_file('upscale', plugin_shaders.Source(8, 8), tmp_path, api=api)
         assert shader.read_text(encoding='utf-8') == upscale.generate(api=api)
         assert items and all(item.job[0].shader(tmp_path) == shader for item in items)
+        passes = user_shaders.parse(shader.read_text(encoding='utf-8')).passes
+
+        def programs(src, dst):
+            return tuple(i for i, p in enumerate(passes)
+                         if user_shaders.evaluate_rpn(p.when, {'HOOKED': src, 'OUTPUT': dst}))
+
+        wanted = {programs(src, (3840, 2160)) for src in [(2560, 1440), (1920, 1080), (1280, 720)]}
+        for kind in ('sdr8', 'hdr10', 'hlg'):
+            jobs = [item.job[0] for item in items if item.kind == kind]
+            assert len(jobs) == len(wanted)
+            assert {programs((j.width, j.height), j.window) for j in jobs} == wanted
+            if api == 'vulkan':
+                assert all(j.window != shader_warmup.SMALL for j in jobs)
 
 
 def test_double_goes_on_screen_only_where_it_doubles_1080p():
@@ -327,8 +340,8 @@ def test_the_design_pages_counts_are_the_plans():
     from pathlib import Path
     from luxacris import config, doubler, pmp_deband
     text = (Path(__file__).resolve().parents[1] / 'docs' / 'local-player-design.md').read_text(encoding='utf-8')
-    found = re.search(r'Vulkan with matrix cores (\d+) items, Direct3D 11 (\d+) \(.*?\), (\d+) of them on screen '
-                      r'on either; .*?with Denoise on, (\d+) and (\d+) items, (\d+) on screen', text)
+    found = re.search(r'Vulkan with matrix cores (\d+) items, Direct3D 11 (\d+) \(.*?\), (\d+) and (\d+) of them on screen '
+                      r'.*?With Denoise on .*?the plans have (\d+) and (\d+) items, (\d+) and (\d+) on screen', text)
     assert found, 'design 11.22 no longer counts the plan'
     # the defaults' choices as local_app._prepare_context reads them (the switches: Deband, Sharpen, Restore's
     # artifact pass, Chroma and Rescale on, Denoise off, Auto gives Motion Off for the calibration clips here)
@@ -347,8 +360,7 @@ def test_the_design_pages_counts_are_the_plans():
                 motion=False, rescale=True, converted=True))
             counted.append((len(items), sum(1 for item in items if item.screen)))
     (vk, vk_on), (dx, dx_on), (vk_dn, vk_dn_on), (dx_dn, dx_dn_on) = counted
-    assert vk_on == dx_on and vk_dn_on == dx_dn_on
-    assert tuple(int(n) for n in found.groups()) == (vk, dx, vk_on, vk_dn, dx_dn, vk_dn_on)
+    assert tuple(map(int, found.groups())) == (vk, dx, vk_on, dx_on, vk_dn, dx_dn, vk_dn_on, dx_dn_on)
 
 
 def test_motions_forms_for_frames_faster_than_the_refreshes_are_prepared_after_the_screen():

@@ -2,7 +2,7 @@
 
 Upscale enlarges the picture, at any enlargement, not only 2×. Compared with the player's Lanczos it keeps
 more of the source's detail and makes fewer halos, and its halos are at or below those of Jinc AR (mpv's
-setting closest to madVR's non-learned Jinc AR, `jinc-ar.4`, calibrated against madVR's 2× captures) at
+setting closest to madVR's non-learned Jinc AR, `jinc-ar.4`, calibrated against madVR's 2× captures) in the group means at
 every measured enlargement (measured below). It is part of Rescale, on by default. Licence: GPL-3.0-only
 (the README's "Licence"). It is the `upscale` stage of `config.PIPELINE` (`luxacris/config.py`): after
 Denoise, Restore, Deband, custom shaders, Chroma and Double, before Downscale, Motion, Sharpen and Dither.
@@ -148,19 +148,42 @@ Lanczos → Upscale:
 **Cost of Upscale alone** on the RX 9070 XT, in milliseconds per frame, with 10-bit PQ input
 and 10-bit PQ output. Each row compares interleaved visits on the same renderer. The passes
 column counts Upscale's own GPU time. The extra columns measure the change in GPU time
-over bilinear, with the same chroma setting throughout. The default Rescale chain can run
+over bilinear up to the diagnostic output pass, excluding that pass and subsequent
+work. The chroma setting stays the same. The default Rescale chain can run
 Double instead. In particular, Double alone handles an exact doubling when available.
 
 | API | Source → window | Previous passes | Current passes | Current extra | Spline36 extra |
 |---|---|---|---|---|---|
-| Vulkan | 1280×720 → 3840×2160 | 0.3172 | 0.2905 | 0.3239 | 0.1623 |
-| Vulkan | 1920×1080 → 3840×2160 | 0.3415 | 0.3103 | 0.3471 | 0.2187 |
-| Vulkan | 2560×1440 → 3840×2160 | 0.3629 | 0.3270 | 0.3561 | 0.2209 |
-| Direct3D 11 | 1920×1080 → 3840×2160 | 0.4770 | 0.4120 | 0.4112 | 0.3241 |
+| Vulkan | 1280×720 → 3840×2160 | 0.2910 | 0.2909 | 0.3273 | 0.1621 |
+| Vulkan | 1920×1080 → 3840×2160 | 0.3105 | 0.1795 | 0.1795 | 0.2188 |
+| Vulkan | 1920×1080 → 3840×2160 (film) | 0.3135 | 0.1820 | 0.1882 | 0.1999 |
+| Vulkan | 2560×1440 → 3840×2160 | 0.3272 | 0.1970 | 0.1975 | 0.2222 |
+| Direct3D 11 | 1920×1080 → 3840×2160 | 0.3628 | 0.3631 | 0.3626 | 0.2844 |
 
-The stored reference frames for Upscale alone and after Double on odd dimensions still
-match on both APIs. The measurements cover one Windows machine. They do not predict
-the time on other drivers or the total playback cost.
+On this Windows machine in December 2026, Upscale had lower extra cost
+than Spline36 at 1.5× and 2× on Vulkan. The film result depends on where
+timing ends. Including all GPU passes in that benchmark favors Spline36.
+Spline36 also led at 3× and on Direct3D 11, whose shader is unchanged.
+
+**Complete playback.** In a separate comparison on the same film excerpt
+with Vulkan hardware decoding, 4K HDR output, Double unavailable and no
+audio, a fresh frame from 1080p took 0.9808 ms with Upscale and 0.8866 ms
+with Spline36. From 1440p the times were 1.0409 and 0.9435 ms. Spline36
+also led with a muted audio clock. In these runs mpv combined Spline36
+with color processing in one of its passes.
+
+For 720p → 4K HDR with Rescale at its defaults,
+Double ran first. Upscale then enlarged by 1.5×. Total GPU time for a fresh
+frame fell from 2.5085 to 2.3918 ms in that short playback test.
+
+At exactly 1.5× and 2× on both axes, the Vulkan picture can differ slightly
+from the previous version. In the SDR and HDR samples, the largest raw
+channel difference was 0.4995 of a full-range 10-bit code in HDR. After
+clipping to the display range, the reference display model gave a maximum
+color difference of 0.5017 ΔE ITP. A value of 1
+signals a potentially noticeable difference. The stored reference frames
+for Upscale alone and after Double on odd dimensions still match on both
+APIs. These measurements do not predict performance on other drivers.
 
 **Earlier cost measurements** for the previous implementation (RX 9070 XT, ms per frame over bilinear, median of 4 rounds):
 
@@ -172,9 +195,9 @@ the time on other drivers or the total playback cost.
 In those runs Upscale cost less than Lanczos and Jinc AR on both APIs. Spline36 cost less than Upscale at 0.12 ms on Vulkan
 and 0.32 ms on Direct3D 11 at 1920×1080 → 3840×2160, in an earlier run.
 
-**The same picture on both APIs.** On a 384×216 pattern of sharp edges (levels 60 and 190) enlarged
+**Earlier cross-API comparison, before the December 2026 Vulkan change.** On a 384×216 pattern of sharp edges (levels 60 and 190) enlarged
 1.25× to 3×, and 1.5× on one axis each way, one paused frame captured on each API with 16-bit
-screenshots: Upscale's pictures on Vulkan and Direct3D 11 are 68.4–68.5 dB apart (PSNR) and differ by at
+screenshots: Upscale's pictures on Vulkan and Direct3D 11 were 68.4–68.5 dB apart (PSNR) and differed by at
 most 0.23 of an 8-bit code, where mpv's own bilinear and Lanczos differ by 0.12 and 0.13. Its edges lie
 within 0.0002 px of each other and within 0.002 px of their geometric positions on both APIs
 (`test_both_apis_give_the_same_picture_at_sharp_edges`).
@@ -193,8 +216,8 @@ enlargement but 2×.
   on. Lanczos can be chosen again in the Rescale pipeline editor, from 1× with Double off; Spline36
   cannot.
 * Preparation: the background warm-up has no Upscale job; the local player's first-launch preparation
-  prepares it, for SDR, PQ and HLG sources and each output transfer of the desktop, on screen while
-  Rescale is on
+  prepares it for SDR, PQ and HLG sources, on screen while Rescale is on.
+  On Vulkan this includes general enlargement, 1.5× and 2×
   ([design 11.22](../local-player-design.md#1122-preparing-for-this-gpu-the-first-launch-screen)). With an
   empty shader cache on Direct3D 11 the chain with Upscale compiled in 0.3 s, less than with Lanczos
   (0.7–0.8 s).
@@ -222,6 +245,6 @@ enlargement but 2×.
 | `tests/test_upscale.py` | the shader runs at any enlargement (width, height or both) and not at 1:1 or while an axis shrinks, a neutral header and no other comment, names in the shader and the generator that say nothing (`test_shader_names_are_neutral_tokens`, `test_generator_names_and_comments_say_nothing`), a ramp stays a ramp, content-hashed file, pass names, stage order, the Rescale row per ratio (1.0 to 6×) against the policy table, Rescale on by default, Compare, GPU failure and unwritable file (Lanczos, said), settings from before Rescale moved once (chroma kept but "auto", Double Max kept, saved policy data kept; an invalid field said and replaced, the others kept), only what differs from the defaults saved, a Double model the build lacks kept and off with its reason, the keys of older extensions, the policy table and its checks; Rescale off loads no Upscale; the summary says Upscale only while it runs; a failure naming no shader is Downscale's while the picture shrinks; a new file clears a failure; chroma and the light note under Lanczos | routine |
 | `tests/test_scaler_hooks.py` | the run-time check: expected only where it enlarges, judged again at each size, off and said when its passes are missing | routine |
 | `tests/test_upscale.py::test_upscale_runs_on_the_gpu_only_while_enlarging` | real mpv, with a saved policy without Double (the editor's hook): on Vulkan it runs only while enlarging (1.1×, 2.5×, one axis kept each way, a 2.39:1 crop counted by the crop, rotated), the row agrees at each size, a ramp stays a ramp; Direct3D 11 runs 1.1×, the one-axis cases and the ramp (where it runs does not depend on the API) | `LUXACRIS_INTEGRATION=1` |
-| `tests/test_upscale.py::test_both_apis_give_the_same_picture_at_sharp_edges` | sharp edges at 1.5× and 2.5× on Vulkan and Direct3D 11: the same edge positions (within 0.05 px of each other and of the geometric ones) and the same picture within 1 code | `LUXACRIS_INTEGRATION=1` |
+| `tests/test_upscale.py::test_both_apis_give_the_same_picture_at_sharp_edges` | sharp edges at 1.5×, 2× and 2.5× on Vulkan and Direct3D 11: the same edge positions (within 0.05 px of each other and of the geometric ones) and a whole-frame comparison within 1 code at 1.5× and 2× | `LUXACRIS_INTEGRATION=1` |
 | `tests/test_golden_frames.py` (case `upscale`, 480×270 in a 640×360 window; after Double on an odd-sized source in `chain-odd`) | the picture matches its stored reference on Vulkan and Direct3D 11 | `LUXACRIS_INTEGRATION=1` (Direct3D 11: release) |
 | `tests/test_plugin_shaders.py` | `plugin_shaders.REGISTRY` makes the shader and knows its passes | routine |

@@ -54,16 +54,16 @@ def test_the_first_file_launch_settles_the_next_home_screen(tmp_path, monkeypatc
 
 
 def one_per_group(api):
-    """A short plan: the first item of each group (Double only on Vulkan, where it compiles in
-    seconds), all on screen."""
+    """The first item of each group and each Upscale size (Double only on Vulkan), all on screen."""
     plan = gpu_prepare.plan
 
     def short(context):
         seen, items = set(), []
         for item in plan(context):
-            if item.group in seen or (item.group == 'double' and api != 'vulkan'):
+            key = (item.group, item.job[0].window) if item.group == 'upscale' else item.group
+            if key in seen or (item.group == 'double' and api != 'vulkan'):
                 continue
-            seen.add(item.group)
+            seen.add(key)
             items.append(item._replace(screen=True))
         return items
     return short
