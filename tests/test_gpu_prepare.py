@@ -226,6 +226,15 @@ def test_double_without_matrix_cores_prepares_the_layout_of_its_api():
     assert d3d11['double-clean-sdr8-1080p'].job[0] == doubler.WarmClass('clean', 1920, 1088, 8)
 
 
+def test_upscale_prepares_the_shader_for_the_renderer(tmp_path):
+    from luxacris import plugin_shaders, upscale
+    for api in ('vulkan', 'd3d11'):
+        items = [item for item in plan(VULKAN._replace(api=api, mma=False)) if item.group == 'upscale']
+        shader = plugin_shaders.shader_file('upscale', plugin_shaders.Source(8, 8), tmp_path, api=api)
+        assert shader.read_text(encoding='utf-8') == upscale.generate(api=api)
+        assert items and all(item.job[0].shader(tmp_path) == shader for item in items)
+
+
 def test_double_goes_on_screen_only_where_it_doubles_1080p():
     items = plan(VULKAN._replace(display=(1920, 1080)))
     assert not any(item.screen for item in items if item.group == 'double')

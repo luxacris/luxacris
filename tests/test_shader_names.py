@@ -108,6 +108,17 @@ def relaunch(monkeypatch):
                                                                                      store.files))
 
 
+def test_kept_upscale_names_separate_the_renderers(tmp_path, monkeypatch):
+    kept(monkeypatch)
+    ref = upscale.shader_file(tmp_path)
+    vk = upscale.shader_file(tmp_path, api='vulkan')
+    dx = upscale.shader_file(tmp_path, api='d3d11')
+    assert len({ref, vk, dx}) == 3
+    for api, path in (('', ref), ('vulkan', vk), ('d3d11', dx)):
+        assert upscale.shader_file(tmp_path, api=api) == path
+        assert path.read_text(encoding='utf-8') == upscale.generate(api=api)
+
+
 def test_a_later_launch_finds_each_shader_without_its_text(tmp_path, monkeypatch):
     """Restore, Deband, Downscale and Upscale: the first launch generates each text once (15-45 ms of
     Python each), a later one finds the same file by its kept name and generates nothing."""

@@ -5,7 +5,7 @@ enlargement. docs/plugins/upscale.md says what it does.
 
 Integration for a player that controls mpv:
 
-    path = shader_file(cache_dir)          # in glsl-shaders, at config.PIPELINE's "upscale" place
+    path = shader_file(cache_dir, api='vulkan')   # in glsl-shaders, at config.PIPELINE's "upscale" place
 
 It runs wherever the picture is enlarged (WHEN, WHEN_W, WHEN_H: no axis shrinks and at least one
 grows, the window against the picture as MAIN has it); otherwise mpv's scalers run as before. The file is generated (pure Python) and named by a digest of its text.
@@ -97,6 +97,41 @@ float f0(float a0)
 }
 '''
 
+_T10 = r'''
+#define k0 4
+vec4 u0(vec4 d)
+{
+    vec4 x = abs(d) * 255.75;
+    int i = int(dot(floor(x), vec4(1.0))) - 1533;
+    vec4 a = texelFetch(UPSCALE_X2, i, 0);
+    vec4 b = texelFetch(UPSCALE_X2, i + 4, 0);
+    vec4 u = mix(a, b, @U@);
+    if (x.w >= 1023.0)
+        u.w = 0.0;
+    return u;
+}
+'''
+
+
+def _v1(table):
+    return [table[min(N0 - 1, ((N0 - 1) * j + i) // 4)]
+            for i in range(N0 + 4) for j in range(4)]
+
+
+def _v(v, a, b, t):
+    if v:
+        v = (f'    vec4 h0 = u0(vec4({a} + ivec4(3, 2, 1, 0)) - {b}).wzyx;\n'
+             f'    vec4 h1 = u0(vec4({a} + ivec4(4, 5, 6, 7)) - {b});\n')
+        w = 'b6 < 4 ? h0[b6] : h1[b6 - 4]'
+    else:
+        v, w = '', f'f0(float({a} + b6) - {b})'
+    return v + f"""    for (int b6 = 0; b6 < 2 * k0; b6++) {{
+        float b7 = {w};
+        b4 += b7 * texelFetch({t}, 0);
+        b5 += b7;
+    }}"""
+
+
 _T1 = r'''
 vec4 hook()
 {
@@ -106,11 +141,7 @@ vec4 hook()
     int b3 = int(floor(b1)) - k0 + 1;
     vec4 b4 = vec4(0.0);
     float b5 = 0.0;
-    for (int b6 = 0; b6 < 2 * k0; b6++) {
-        float b7 = f0(float(b3 + b6) - b1);
-        b4 += b7 * texelFetch(HOOKED_raw, ivec2(clamp(b3 + b6, 0, b0 - 1), b2), 0);
-        b5 += b7;
-    }
+@V@
     vec4 c = HOOKED_mul * b4 / b5;
 @Y@
 }
@@ -133,11 +164,7 @@ vec4 hook()
     int d4 = int(floor(d2)) - k0 + 1;
     vec4 b4 = vec4(0.0);
     float b5 = 0.0;
-    for (int b6 = 0; b6 < 2 * k0; b6++) {
-        float b7 = f0(float(d4 + b6) - d2);
-        b4 += b7 * texelFetch(@T@_raw, ivec2(d3, clamp(d4 + b6, 0, d0 - 1)), 0);
-        b5 += b7;
-    }
+@V@
     vec4 c = @T@_mul * b4 / b5;
 @Y@
 }
@@ -215,11 +242,13 @@ def _fill(text, **values):
     return text
 
 
-def generate(design=None):
+def generate(design=None, *, api=''):
     """The shader text (DESIGN, updated with `design`)."""
     d = {**DESIGN, **(design or {})}
     r = int(d['p5'])
-    v = _fill(_T0, R=r, N=N0) + f'#define k2 {float(d["p7"]):.6f}\n'
+    g = r == 4 and api in ('vulkan', 'd3d11')
+    v = (_fill(_T10, U='x - floor(x)' if api == 'd3d11' else 'fract(x)') if g else _fill(_T0, R=r, N=N0))
+    v += f'#define k2 {float(d["p7"]):.6f}\n'
     for n, key in ((3, 'p8'), (4, 'p10'), (5, 'p11'), (6, 'p12')):
         if d.get(key) is not None:
             v += f'#define k{n} {float(d[key]):.6f}\n'
@@ -239,33 +268,41 @@ def generate(design=None):
     table = t0(float(d['p0']), float(d['p1']), float(d['p2']), float(d['p3']), float(d['p4']), float(r),
                float(d['p6']))
 
+    t1 = _fill(_T1, V=_v(g, 'b3', 'b1', 'HOOKED_raw, ivec2(clamp(b3 + b6, 0, b0 - 1), b2)'))
+    t4 = _fill(_T4, V=_v(g, 'd4', 'd2', '@T@_raw, ivec2(d3, clamp(d4 + b6, 0, d0 - 1))'))
+    n0, f = N0, 'r32f'
+    if g:
+        n0, f = N0 + 4, 'rgba32f'
+        table = _v1(table)
+
     def head(n, when, binds, save=None, height='OUTPUT.h', width='OUTPUT.w'):
         lines = ['//!HOOK MAIN', '//!BIND HOOKED', *(f'//!BIND {b}' for b in binds)]
         lines += [f'//!SAVE {save}'] if save else []
         lines += [f'//!DESC {PREFIX} {n}', f'//!WIDTH {width}', f'//!HEIGHT {height}', f'//!WHEN {when}']
         return '\n'.join(lines + (['//!COMPONENTS 4'] if save else []))
     z = ['// Lux Acris Upscale\n' + LICENCE,
-             head(1, WHEN, [X2], X1, 'HOOKED.h'), v + _fill(_T1, Y=_fill(_T3, K='k5') if d.get('p11') else _T2),
-             head(2, WHEN, [X1, X2]), v + _fill(_T4, T=X1, Y=y),
-             head(3, WHEN_W, [X2], height='HOOKED.h'), v + _fill(_T1, Y=y1),
-             head(4, WHEN_H, [X2], width='HOOKED.w'), v + _fill(_T4, T='HOOKED', Y=y2),
-             '\n'.join([f'//!TEXTURE {X2}', f'//!SIZE {N0}', '//!FORMAT r32f', '//!FILTER NEAREST',
-                        '//!BORDER CLAMP', struct.pack(f'<{N0}f', *table).hex(), ''])]
+             head(1, WHEN, [X2], X1, 'HOOKED.h'), v + _fill(t1, Y=_fill(_T3, K='k5') if d.get('p11') else _T2),
+             head(2, WHEN, [X1, X2]), v + _fill(t4, T=X1, Y=y),
+             head(3, WHEN_W, [X2], height='HOOKED.h'), v + _fill(t1, Y=y1),
+             head(4, WHEN_H, [X2], width='HOOKED.w'), v + _fill(t4, T='HOOKED', Y=y2),
+             '\n'.join([f'//!TEXTURE {X2}', f'//!SIZE {n0}', f'//!FORMAT {f}', '//!FILTER NEAREST',
+                        '//!BORDER CLAMP', struct.pack(f'<{len(table)}f', *table).hex(), ''])]
     return with_header('\n'.join(z), 'Upscale', version=VERSION)
 
 
-def shader_file(directory, design=None):
+def shader_file(directory, design=None, *, api=''):
     """Write (once) and return the shader; the file name carries a digest of its text."""
     directory = Path(directory)
-    d = K0.get(directory, (design,)) if K0 is not None else None
+    key = design, api
+    d = K0.get(directory, key) if K0 is not None else None
     if d is not None and (directory / f'upscale-{d}.glsl').is_file():
         return directory / f'upscale-{d}.glsl'
-    text = generate(design)
+    text = generate(design, api=api)
     digest = hashlib.sha256(text.encode()).hexdigest()[:12]
     path = directory / f'upscale-{digest}.glsl'
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         write_once(path, text)
     if K0 is not None:
-        K0(directory, (design,), digest)
+        K0(directory, key, digest)
     return path

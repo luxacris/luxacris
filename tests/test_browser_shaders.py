@@ -46,9 +46,9 @@ def test_the_gpl_only_browser_stages_carry_their_licence_and_no_other_comment():
 def test_rescale_pins_the_page_and_player_shader_texts(monkeypatch):
     cases = [
         ('upscale', '', {},
-         ['ae92ac461efe99ee', '9d689b8f92bf2ac7', '681e883d36df1c32', '3323101674a87dba']),
+         ['26b498e14f3344c4', '7d9924e6a9d9530a', 'cf39b79df6b5f6c4', '66a83db66e008b5c']),
         ('upscale', '', {'p11': 0.4, 'p12': 0.7},
-         ['1b05356b3cef386a', '3a915d277dcdc772', '070b4d66119435e5', 'aca59bd96aad06a9']),
+         ['978cc6637c0d70d3', 'ff212add8bb85bcb', '9edf4def8a1fa3c3', '6ae0dc4055c53f6c']),
         ('downscale', 'srgb', {},
          ['b8b74814356771f9', '0d1bf7a6514490b8', '83d56e94fe4aca90', '120def58bcfa12d3', 'dd119941849ab0dc', 'ebc49a8ee9c5f8d9']),
         ('downscale', 'bt.1886', {},
@@ -58,13 +58,15 @@ def test_rescale_pins_the_page_and_player_shader_texts(monkeypatch):
         gen = plugin_shaders.module(stage)
         with monkeypatch.context() as patch:
             patch.setattr(gen, 'DESIGN', {**gen.DESIGN, **extra})
-            player = gen.generate(trc) if trc else gen.generate()
+            player = gen.generate(trc) if trc else gen.generate(api='vulkan')
             page = browser_shaders.script(stage)
         source = json.loads(re.search(r'const code = (.*);', page).group(1))
         values = json.loads(re.search(r'new Float32Array\((\[.*?\])\)', page).group(1))
+        if stage == 'upscale':
+            values = gen._v1(values)
         assert struct.pack(f'<{len(values)}f', *values).hex() in player
         if not extra and trc in ('', 'srgb'):
-            expected_version = ('0749e8f3fe8752b946530b9c1f803487f65690ff5562e2ce7a1e6b6ab0982d5d' if not trc
+            expected_version = ('c82116c8f40b0369d968f3f491fd1d3f4de560d9697efe908d8894e79b9a881e' if not trc
                                 else 'a313ddbdde70c3aeb7ab442c7673587a2d98d71e837ed161d4328b1f2ab42b55')
             assert hashlib.sha256(player.encode()).hexdigest() == expected_version
         passes = player.split('//!TEXTURE')[0].split('//!HOOK MAIN')[1:]

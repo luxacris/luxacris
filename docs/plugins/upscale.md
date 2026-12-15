@@ -145,14 +145,31 @@ Lanczos → Upscale:
   shipped one.
 * **Formats.** 8-bit SDR and 10-bit PQ (as code values). HLG and 12-bit were not measured.
 
-**Cost** (RX 9070 XT, ms per frame over bilinear, median of 4 rounds):
+**Cost of Upscale alone** on the RX 9070 XT, in milliseconds per frame, with 10-bit PQ input
+and 10-bit PQ output. Each row compares interleaved visits on the same renderer. The passes
+column counts Upscale's own GPU time. The extra columns measure the change in GPU time
+over bilinear, with the same chroma setting throughout. The default Rescale chain can run
+Double instead. In particular, Double alone handles an exact doubling when available.
+
+| API | Source → window | Previous passes | Current passes | Current extra | Spline36 extra |
+|---|---|---|---|---|---|
+| Vulkan | 1280×720 → 3840×2160 | 0.3172 | 0.2905 | 0.3239 | 0.1623 |
+| Vulkan | 1920×1080 → 3840×2160 | 0.3415 | 0.3103 | 0.3471 | 0.2187 |
+| Vulkan | 2560×1440 → 3840×2160 | 0.3629 | 0.3270 | 0.3561 | 0.2209 |
+| Direct3D 11 | 1920×1080 → 3840×2160 | 0.4770 | 0.4120 | 0.4112 | 0.3241 |
+
+The stored reference frames for Upscale alone and after Double on odd dimensions still
+match on both APIs. The measurements cover one Windows machine. They do not predict
+the time on other drivers or the total playback cost.
+
+**Earlier cost measurements** for the previous implementation (RX 9070 XT, ms per frame over bilinear, median of 4 rounds):
 
 | Source → window | Lanczos D3D11 | Jinc AR D3D11 | Upscale D3D11 | Lanczos Vulkan | Jinc AR Vulkan | Upscale Vulkan |
 |---|---|---|---|---|---|---|
 | 1920×1080 → 3840×2160 | 0.93 | 1.02 | 0.73 | 0.64 | 0.76 | 0.36 |
 | 1280×720 → 3840×2160 | 0.93 | 1.14 | 0.59 | 0.92 | 0.87 | 0.34 |
 
-It costs less than Lanczos and Jinc AR on both APIs. Spline36 costs less than Upscale: 0.12 ms on Vulkan
+In those runs Upscale cost less than Lanczos and Jinc AR on both APIs. Spline36 cost less than Upscale at 0.12 ms on Vulkan
 and 0.32 ms on Direct3D 11 at 1920×1080 → 3840×2160, in an earlier run.
 
 **The same picture on both APIs.** On a 384×216 pattern of sharp edges (levels 60 and 190) enlarged
@@ -188,7 +205,9 @@ enlargement but 2×.
   [hook-interface.md](hook-interface.md).
 * `luxacris/upscale.py`: `generate` and `shader_file`, which writes `upscale-<sha12>.glsl` into the
   shader cache, and when it runs (both axes growing, the width only, the height only).
-  `shader_file(directory)` is the API for another mpv-based player.
+  Another mpv-based player can use `shader_file(directory, api='vulkan')` or
+  `shader_file(directory, api='d3d11')` to match that renderer's reference picture.
+  Omitting the API keeps the previous renderer-independent shader.
 * `luxacris/config.py`: `UPSCALER`, `RESCALE_SCALER`, `RESCALE_BANDS`, `RescalePolicy`, `rescale_policy`,
   `with_upscaler`.
 * `luxacris/picture_status.py`: `upscaling`, `rescale`, `enlarger`, `after_doubler`, `upscale_runs`,
