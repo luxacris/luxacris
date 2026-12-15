@@ -149,6 +149,13 @@ _G9 = {k: f'vec3 A14(vec3 v)\n{{\n{a}\n}}\n\nvec3 A15(vec3 v)\n{{\n{b}\n}}\n\n' 
     'scrgb': ('    return v;', '    return v;'),
 }.items()}
 
+
+def _b3(t):
+    a = ''.join('\n        {' + t.replace('@K@', f'(k + {i})') + '\n        }' for i in range(4))
+    return ('    int k = 0;\n    for (; k + 4 <= nt; k += 4) {' + a +
+            '\n    }\n    for (; k < nt; k++) {' + t.replace('@K@', 'k') + '\n    }')
+
+
 _G1 = r'''
 #define TW 32
 #define TR 8
@@ -170,8 +177,8 @@ void hook()
     int x0 = int(floor((float(base.x) + 0.5) * sx - 0.5 - R * sx));
     int iw = min(int(ceil((float(base.x + TW) - 0.5) * sx - 0.5 + R * sx)) - x0 + 1, A10);
     float cx = (float(base.x + tx) + 0.5) * sx - 0.5;
-    int i0 = int(floor(cx - R * sx));
-    int nt = min(int(ceil(cx + R * sx)) - i0 + 1, A11);
+    int i0 = int(ceil(cx - R * sx - 1e-4));
+    int nt = min(int(floor(cx + R * sx + 1e-4)) - i0 + 1, A11);
 
     int A26 = min(base.y + ty, isz.y - 1);
     vec3 src[A12];
@@ -199,12 +206,11 @@ void hook()
     vec3 A21 = vec3(0.0);
     float ws = 0.0;
     int t0 = ty * A10 + (i0 - x0);
-    for (int k = 0; k < nt; k++) {
-        float w = A18[tx * A11 + k];
-        uvec2 q = A17[t0 + k];
+''' + _b3(r'''
+        float w = A18[tx * A11 + @K@];
+        uvec2 q = A17[t0 + @K@];
         A21 += w * vec3(unpackHalf2x16(q.x), unpackHalf2x16(q.y).x);
-        ws += w;
-    }
+        ws += w;''') + r'''
     ivec2 o = base + ivec2(tx, ty);
     if (o.x < osz.x && o.y < osz.y)
         imageStore(out_image, o, vec4(A21 / ws, 1.0));
@@ -231,8 +237,8 @@ void hook()
     ivec2 o = base + ivec2(tx, ty);
 
     float cy = (float(o.y) + 0.5) * s.y - 0.5;
-    int j0 = int(floor(cy - R * s.y));
-    int nt = min(int(ceil(cy + R * s.y)) - j0 + 1, A11);
+    int j0 = int(ceil(cy - R * s.y - 1e-4));
+    int nt = min(int(floor(cy + R * s.y + 1e-4)) - j0 + 1, A11);
     for (int k = tx; k < nt; k += TW)
         A20[ty * A11 + k] = A16((float(j0 + k) - cy) * ry);
     barrier();
@@ -281,12 +287,27 @@ _F0 = ('hlg', 'gamma2.0')
 _G5 = (('    v = clamp(v, 0.0, 1.0);\n#if A7 == 0', '    v = max(v, 0.0);\n#if A7 == 0'),)
 
 
+_G10 = '''        {
+            vec3 v = texelFetch(HOOKED_raw, clamp(ivec2(@X@, @Y@), ivec2(0), ivec2(HOOKED_size) - 1), 0).rgb;
+            lo = min(lo, v);
+            hi = max(hi, v);
+        }
+'''
+
+
 def _g2(trc):
     text = _G2
     if trc in _F0:
         for a, b in _G4:
             assert a in text
             text = text.replace(a, b)
+    else:
+        a = '    for (int yb'
+        assert a in text
+        t = ''.join(_fill(_G10, X=x, Y=y) for x in ('ax0', 'ax0 + 1', 'ax1')
+                    for y in ('ay0', 'ay0 + 1', 'ay1'))
+        c = '    if (s.x >= 1.25 && s.y >= 1.25 && s.x <= 1.5 && s.y <= 1.5 && ax1 - ax0 <= 2 && ay1 - ay0 <= 2)'
+        text = text.replace(a, c + ' {\n' + t + '    } else\n' + a)
     return text
 
 
