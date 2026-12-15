@@ -217,6 +217,13 @@ void hook()
 }
 '''
 
+_G11 = r'''            vec4 r4 = textureGather(HOOKED_raw, uv, 0);
+            vec4 g4 = textureGather(HOOKED_raw, uv, 1);
+            vec4 b4 = textureGather(HOOKED_raw, uv, 2);
+            lo = min(lo, vec3(A24(r4), A24(g4), A24(b4)));
+            hi = max(hi, vec3(A25(r4), A25(g4), A25(b4)));
+'''
+
 _G2 = r'''
 #define TW 32
 #define TH 8
@@ -263,17 +270,50 @@ void hook()
         int yq = min(yb, ay1 - 1);
         for (int xb = ax0; xb <= ax1; xb += 2) {
             vec2 uv = (vec2(min(xb, ax1 - 1), yq) + 1.0) * HOOKED_pt;
-            vec4 r4 = textureGather(HOOKED_raw, uv, 0);
-            vec4 g4 = textureGather(HOOKED_raw, uv, 1);
-            vec4 b4 = textureGather(HOOKED_raw, uv, 2);
-            lo = min(lo, vec3(A24(r4), A24(g4), A24(b4)));
-            hi = max(hi, vec3(A25(r4), A25(g4), A25(b4)));
-        }
+''' + _G11 + r'''        }
     }
     A22 = clamp(A22, A14(HOOKED_mul * lo), A14(HOOKED_mul * hi));
     imageStore(out_image, o, vec4(A15(A22), 1.0));
 }
 '''
+
+_G12 = (_G2.replace('void hook()', r'''shared vec3 A27[(TW + 1) * (TH + 1)];
+shared vec3 A28[(TW + 1) * (TH + 1)];
+
+ivec2 A29(ivec2 p, vec2 s)
+{
+    precise vec2 c = (vec2(p - 1) + 0.5) * s - 0.5;
+    return ivec2(ceil(c - 1e-4));
+}
+ivec2 A30(ivec2 p, vec2 s)
+{
+    precise vec2 c = (vec2(p) + 0.5) * s - 0.5;
+    return ivec2(floor(c + 1e-4));
+}
+
+void hook()''').replace('    barrier();', r'''    bool A31 = all(greaterThanEqual(s, vec2(2.0)));
+    if (A31) {
+        for (int i = ty * TW + tx; i < (TW + 1) * (TH + 1); i += TW * TH) {
+            ivec2 p = base + ivec2(i % (TW + 1), i / (TW + 1));
+            ivec2 a = A29(p, s), b = A30(p, s) - a + 1;
+            vec3 lo = vec3(1e9), hi = vec3(-1e9);
+            for (int y = 0; y < b.y; y += 2) {
+                for (int x = 0; x < b.x; x += 2) {
+                    vec2 uv = (vec2(a + min(ivec2(x, y), b - 2)) + 1.0) * HOOKED_pt;
+''' + _G11 + r'''                }
+            }
+            A27[i] = lo;
+            A28[i] = hi;
+        }
+    }
+    barrier();''').replace('    for (int yb', r'''    if (A31 && all(equal(A29(o, s), ivec2(ax0, ay0))) &&
+        all(equal(A30(o + 1, s), ivec2(ax1, ay1)))) {
+        int i = ty * (TW + 1) + tx;
+        lo = min(min(A27[i], A27[i + 1]), min(A27[i + TW + 1], A27[i + TW + 2]));
+        hi = max(max(A28[i], A28[i + 1]), max(A28[i + TW + 1], A28[i + TW + 2]));
+    } else
+    for (int yb'''))
+
 
 _G4 = (('    vec3 lo = vec3(1e9), hi = vec3(-1e9);',
         '    vec3 lo = A14(HOOKED_mul * vec3(1e9)), hi = A14(HOOKED_mul * vec3(-1e9));'),
@@ -357,7 +397,8 @@ def generate(trc='bt.1886'):
             '//!HOOK MAIN', '//!BIND HOOKED', '//!BIND LUXACRIS_X1', '//!BIND LUXACRIS_X2',
             f'//!DESC luxacris downscale {n}', '//!WIDTH OUTPUT.w', '//!HEIGHT OUTPUT.h',
             f'//!WHEN {_G3} {_b2("h", lo, hi)}', f'//!COMPUTE {TW} {TR} {TW} {TR}']))
-        parts.append(common + _fill(_g2(trc), A11=s2))
+        t = _G12 if n > 4 and trc not in _F0 else _g2(trc)
+        parts.append(common + _fill(t, A11=s2))
     tb = [t0(R * k / (A6 - 1)) for k in range(A6)]
     parts.append('\n'.join(['//!TEXTURE LUXACRIS_X2', f'//!SIZE {A6}', '//!FORMAT r32f', '//!FILTER NEAREST',
                             '//!BORDER CLAMP', struct.pack(f'<{A6}f', *tb).hex(), '']))

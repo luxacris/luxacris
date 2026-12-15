@@ -90,6 +90,53 @@ no shader while one of Your shaders runs, or within 5 s of a fallback.
 
 ## Cost
 
+### 10-bit HDR output and SDR output
+
+On 15 December 2026 we tested the original release, the first optimization and the current version on Windows
+with an RX 9070 XT and the player's mpv build 20261215. PQ and HLG inputs were 10-bit and rendered to
+10-bit BT.2020 PQ. SDR inputs were 8-bit and rendered to 10-bit BT.709 with gamma 2.2. These are off-screen
+render targets. The native Windows surfaces were tagged SDR. The tests cover the PQ image
+before presentation. They did not switch the desktop to HDR or measure the panel.
+
+Each row gives median GPU milliseconds for scaling. The speed factor is the median paired ratio from
+13 rounds in forward and reverse order. Built-in scaler passes can include color processing.
+The last column includes the base scaler and all four passes of igv's SSimDownscaler.
+
+| API | Size | Input | Original → current (ms) | Speed | Mitchell | Lanczos | SSimDownscaler |
+|---|---|---|---|---|---|---|---|
+| Vulkan | 5120×2880 → 3840×2160 | pq | 0.6049 → 0.5268 | 1.151× | 0.4211 | 0.4820 | 1.0098 |
+| Vulkan | 3840×2160 → 2560×1440 | pq | 0.3071 → 0.2488 | 1.234× | 0.2194 | 0.3302 | 0.4985 |
+| Vulkan | 3840×2160 → 1920×1080 | pq | 0.2518 → 0.2337 | 1.078× | 0.1377 | 0.1909 | 0.3339 |
+| Vulkan | 3840×2160 → 1280×720 | pq | 0.3690 → 0.2411 | 1.535× | 0.1197 | 0.1771 | 0.2776 |
+| Vulkan | 3840×2160 → 3827×2153 | pq | 0.4355 → 0.4149 | 1.051× | 0.3215 | 0.3731 | 0.8142 |
+| Vulkan | 3840×2160 → 2303×1295 | pq | 0.2997 → 0.2839 | 1.056× | 0.2112 | 0.3061 | 0.4520 |
+| Vulkan | 3840×2160 → 550×310 | pq | 0.6384 → 0.3558 | 1.794× | 0.1571 | 0.2748 | 0.2941 |
+| Vulkan | 3840×2160 → 2560×1440 | hlg | 0.3070 → 0.2830 | 1.082× | 0.2370 | 0.3481 | 0.4968 |
+| Vulkan | 3840×2160 → 1280×720 | srgb | 0.3526 → 0.2196 | 1.602× | 0.1106 | 0.1671 | 0.2774 |
+| Direct3D 11 | 3840×2160 → 1280×720 | pq | 0.5730 → 0.3751 | 1.531× | 0.1857 | 0.2756 | 0.4453 |
+| Vulkan | 1920×1080 → 1280×720 | bt.1886 | 0.0782 → 0.0640 | 1.223× | 0.0554 | 0.0835 | 0.1384 |
+| Vulkan | 2560×1440 → 1920×1080 | srgb | 0.1482 → 0.1253 | 1.183× | 0.1006 | 0.1159 | 0.2688 |
+| Direct3D 11 | 5120×2880 → 3840×2160 | pq | 0.9047 → 0.7590 | 1.192× | 0.6169 | 0.7073 | 1.4646 |
+| Vulkan | 3840×2160 → 1280×720 | hlg | 0.3645 → 0.3507 | 1.039× | 0.1194 | 0.1759 | 0.2774 |
+| Direct3D 11 | 3840×2160 → 1280×720 | srgb | 0.5181 → 0.3254 | 1.585× | 0.1650 | 0.2480 | 0.4164 |
+
+The original took longer in every round of each row. Mitchell remained faster throughout.
+The largest reductions and HLG at 720p show where SSimDownscaler can be faster. The Direct3D 11
+720p PQ comparison against SSimDownscaler varied too much to call. The other rows favored Downscale.
+These comparisons cover GPU time on this setup. No Linux measurements are available here.
+
+The tested pictures and moving sequences matched the original pixel for pixel. In short 4K Dolby Vision/PQ
+film runs at 720p with a warm shader cache, the sum of fresh GPU passes per frame went from
+0.7213 to 0.5853 ms on Vulkan and 1.9802 to 1.7916 ms on Direct3D 11. With the shader disk cache
+disabled, the median wait from script load to the first playback restart on Direct3D 11 rose from
+518 to 645 ms and there were more mistimed frames. With a warmed cache it went from 215 to 220 ms
+with no mistimed frames in those visits. These short runs give a startup and pacing check only.
+
+### First optimization
+
+The following measurements compare the original and the first optimization. Here “current” means
+that intermediate version. The table above supersedes them for the shipping version.
+
 15 December 2026, RX 9070 XT on Windows with the player's mpv build 20261215. GPU time in milliseconds for the scaling passes. Each size and source transfer
 had ten rounds, alternating the previous and current Downscale, a repeat of the previous version,
 Mitchell and Lanczos, then reversing the order. Times are medians. Speed compares the two versions
