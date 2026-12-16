@@ -22,7 +22,7 @@ from .pixel_formats import decoded, layout as pixel_layout
 from .config import (CHROMA_PLUGIN, CHROMA_CSCALE, DEBANDERS, DITHERS, DOUBLER_MODELS, PLAIN_SCALER, RESTORERS,
                      COMPACT_HOOKS_PATCH, OUTPUT_FLOAT32_PATCH, PEAK_ON_GPU_PATCH, SHADER_CACHE, SHARPENERS, SUBTITLES_AS_ON_SDR,
                      SUBTITLES_AS_ON_SDR_PATCH, SUBTITLES_AS_ON_SDR_VULKAN_PATCH, subtitles_as_on_sdr_asked, with_dither,
-                     IMAGE_SUBS_SCALE_PATCH, SHARPEN_CONVERTED_PATCH, GRAIN_AFTER_PATCH, DOVI_COMPOSED_PATCH,
+                     IMAGE_SUBS_SCALE_PATCH, CONVERTED_PATCH, GRAIN_AFTER_PATCH, DOVI_COMPOSED_PATCH,
                      with_image_subs_scale, NEXT_FRAME_AHEAD_PATCH, with_next_frame_ahead,
                      with_hook_formats_arguments, with_hook_formats, with_output_float32, with_peak_on_gpu,
                      with_peak_on_gpu_arguments,
@@ -286,19 +286,28 @@ class ShadersMixin:
         return (plan.room, plan.peak) if plan is not None and plan.active and not self.room_failed else None
 
     def _with_room(self, props):
-        """Room (the HDR page): its shader, the last before Dither. Compare shows the picture without it
-        (DisplayIntegration.effective)."""
+        """Room (the HDR page): its shader, the last before Dither, at its stage (_room_stage). Compare shows the
+        picture without it (DisplayIntegration.effective)."""
         wanted, self.room_active = self._room_wanted(), None
         if wanted is None:
             return props
+        stage = self._room_stage(props["glsl-shaders"])
         try:
-            shader = self._cached(("room", *wanted), lambda: room.shader_file(*wanted, SHADER_CACHE))
+            shader = self._cached(("room", *wanted, stage), lambda: room.shader_file(*wanted, SHADER_CACHE, stage))
         except (OSError, ValueError) as error:
             self.room_failed = "its shader could not be written"
             self._player_note(f"Room is off: its shader could not be written: {_reason(error)}")
             return props
         self.room_active = wanted
         return with_room(props, shader)
+
+    def _room_stage(self, chain):
+        """Room's hook stage (room.STAGES): the frame's (_frame_stage), once per frame, unless Motion's pictures or
+        your shaders at Output are in `chain`: Room comes after them (before them its picture differs visibly), at
+        OUTPUT."""
+        if any(kind in ("motion", "custom_output") for kind in chain.stages):
+            return "OUTPUT"
+        return self._frame_stage()
 
     def _room_follows(self):
         """Set the picture again where Room's shader is no longer the one it should run: its choice, the
@@ -596,7 +605,7 @@ class ShadersMixin:
         self.sharpen_failed = False
         self.sharpen_strength = None     # the strength preset in glsl-shaders, None when off
         self.sharpen_hdr = False         # that preset runs with the HDR amount (a PQ source on a PQ output)
-        self.sharpen_at = "OUTPUT"       # its hook stage (_sharpen_stage); OUTPUT while it is off
+        self.sharpen_at = "OUTPUT"       # its hook stage (_frame_stage); OUTPUT while it is off
         self.sharpen_source = False      # the source is PQ (video-params/gamma): it gets the HDR amount
         self.sharpen_status = ''
         self.sharpen_chosen = None       # the choice's (strength, reason) on the chain that runs and without
@@ -626,7 +635,7 @@ class ShadersMixin:
             strength, reason = None, "shader failed on this GPU"
         if strength and self._tier_apply_candidate("sharpen"):
             return None, None, "Sharpening off · too slow on this GPU"
-        stage = self._sharpen_stage()
+        stage = self._frame_stage()
         if unstepped and not self.sharpen_failed:
             # the Sharpen the chain runs without Fit to this GPU's steps, in the chain's cache key (_tier_wants)
             try:
@@ -750,19 +759,19 @@ class ShadersMixin:
                sharpener.choose("auto", trc, False, self._sharpen_source(hdr, True))[0])
         return now != self.sharpen_chosen
 
-    def _sharpen_stage(self):
-        """Sharpen's hook stage (sharpen.STAGES): CONVERTED, once per frame, where the build has it, Motion does
-        not run a form for frames faster than the refreshes (beside those Sharpen stays at OUTPUT, after them;
-        beside the other forms Motion moves the sharpened frames) and the
-        output is not limited range (OUTPUT reads the signal encoded in its codes, CONVERTED before: Sharpen's
-        thresholds would act differently; until mpv reports its output, the range the player asks for); else
-        OUTPUT."""
+    def _frame_stage(self):
+        """The stage of what depends only on the frame (Sharpen's, sharpen.STAGES; Room's, _room_stage):
+        CONVERTED, once per frame, where the build has it, Motion does not run a form for frames faster than the
+        refreshes (beside those they stay at OUTPUT, after them; beside the other forms Motion moves the frames
+        changed there) and the output is not limited range (OUTPUT reads the signal encoded in its codes,
+        CONVERTED before: Sharpen's thresholds would act differently; until mpv reports its output, the range the
+        player asks for); else OUTPUT."""
         from . import mpv_build
         limited = (sharpener.limited_output(self.target_params) if self.target_params
                    else self.display_setup().output_range == "limited")
         faster = self.motion_running and getattr(self.motion_runs, "faster", 0)
         if faster or limited or not mpv_build.carries(getattr(self.backend, "mpv_path", None),
-                                                      SHARPEN_CONVERTED_PATCH):
+                                                      CONVERTED_PATCH):
             return "OUTPUT"
         return "CONVERTED"
 

@@ -560,7 +560,7 @@ def output_charges(fresh, redraw, newest=None, renders=1.0, direct=False):
     refreshes per new frame, or 1 where only its own counts: player_fit._output_renders). mpv renders them at
     every refresh from the frame mixer's cache (vo-passes' redraw list, libplacebo's blend stage), and each of
     their passes counts: libplacebo's own (frame mixing with the colour encoding, its dithering, the OSD's overlay,
-    nameless ones) and the output stages' hooks (Dither, Room, Sharpen at Output, the user's Output shaders), each
+    nameless ones) and the output stages' hooks (Dither, Room and Sharpen at Output, the user's Output shaders), each
     by its last `newest` samples (_recent). `direct`: frames shown at one refresh, which mpv renders whole where
     it does not cache them, their output stages in the fresh list (player_fit._output_direct): a pass named there
     too counts renders - 1 (where a pass of the frame's own stages has a hook's name, that hook loses one render

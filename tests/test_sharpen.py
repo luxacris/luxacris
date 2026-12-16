@@ -294,10 +294,10 @@ def test_hdr_output_gets_pq_thresholds_and_linear_output_is_off(player):
 
 def test_sharpen_runs_once_per_frame_where_the_build_can_and_motion_reads_no_rendered_frames(player, monkeypatch):
     from luxacris import mpv_build
-    from luxacris.config import SHARPEN_CONVERTED_PATCH
+    from luxacris.config import CONVERTED_PATCH
     player.set_picture({'sharpener': 'Medium'})
     assert '-converted-' not in sharpeners(player)[0]       # this mpv has no CONVERTED stage: OUTPUT
-    monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix == SHARPEN_CONVERTED_PATCH)
+    monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix == CONVERTED_PATCH)
     player.apply_picture()
     assert 'sharpen-medium-sdr-converted-' in sharpeners(player)[0]
     assert player.sharpen_status == 'Medium · SDR output'   # the same choice, said the same way

@@ -9,7 +9,7 @@ import os
 import pytest
 
 from luxacris import mpv_build, room
-from luxacris.config import OUTPUT_FLOAT32_OPTION, OUTPUT_FLOAT32_PATCH, executable
+from luxacris.config import CONVERTED_PATCH, OUTPUT_FLOAT32_OPTION, OUTPUT_FLOAT32_PATCH, executable
 from luxacris.display_output import DisplaySetup, display_arguments
 from luxacris.display_probe import DisplayInfo
 from test_display_output_mpv import HDR_TAG, player  # noqa: F401 (the fixture)
@@ -27,8 +27,8 @@ CODES = 1023        # differences are given in codes of a 10-bit output
 # where the stored picture itself moves a rounding by up to a code)
 LIMIT = {16: 1.75, 32: 1.5}
 # A pass at Room's stage that changes nothing: with it mpv renders through the same passes as with Room (a hook
-# at the output stage makes libplacebo render the picture to a texture first)
-SAME = '''//!HOOK OUTPUT
+# at a stage makes libplacebo render the picture to a texture first)
+SAME = '''//!HOOK @STAGE@
 //!BIND HOOKED
 //!DESC nothing
 vec4 hook() { return HOOKED_texOff(0); }
@@ -56,11 +56,13 @@ def shot(player, path):
     return read_png(path)
 
 
+@pytest.mark.parametrize('stage', room.STAGES)
 @pytest.mark.parametrize('stages', [16, 32])
-def test_the_shader_renders_the_reference_on_a_pq_output(hdr_swapchain, player, tmp_path, stages):
+def test_the_shader_renders_the_reference_on_a_pq_output(hdr_swapchain, player, tmp_path, stages, stage):
     """The picture with Room is the picture without it put through room.adapt, pixel by pixel, as closely as a
-    10-bit screenshot can show (LIMIT), with the output stages in 16-bit float and in 32-bit float; and it is
-    another picture: brighter, nowhere darker, and no channel raised over the peak."""
+    10-bit screenshot can show (LIMIT), with the output stages in 16-bit float and in 32-bit float, hooked at
+    either of its stages; and it is another picture: brighter, nowhere darker, and no channel raised over the
+    peak."""
     clip = tmp_path / 'colours.y4m'
     make_colours(clip)
     setup = DisplaySetup(mode='hdr10', peak=PEAK)
@@ -69,13 +71,15 @@ def test_the_shader_renders_the_reference_on_a_pq_output(hdr_swapchain, player, 
         if not mpv_build.carries(executable('mpv'), OUTPUT_FLOAT32_PATCH):
             pytest.skip('a build without the output stages in 32-bit float')
         extra = [f'--libplacebo-opts={OUTPUT_FLOAT32_OPTION}']
+    if stage == 'CONVERTED' and not mpv_build.carries(executable('mpv'), CONVERTED_PATCH):
+        pytest.skip('a build without the CONVERTED stage')
     player.start(clip, [f'--vf={HDR_TAG}', '--pause', '--dither=no', '--deband=no', *SHOT, *extra,
                         *display_arguments(setup, HDR_DISPLAY)])
     target = player.query('video-target-params')
     assert (target['gamma'], target['primaries'], round(target['max-luma'])) == ('pq', 'bt.2020', PEAK)
     _, _, bare = shot(player, tmp_path / 'bare.png')
     same = tmp_path / 'same.glsl'
-    same.write_text(SAME, encoding='utf-8')
+    same.write_text(SAME.replace('@STAGE@', stage), encoding='utf-8')
     assert player.reply('set_property', 'glsl-shaders', [str(same)]).get('error') == 'success'
     width, height, plain = shot(player, tmp_path / 'plain.png')
     points = [(x, y) for y in range(4, height, 9) for x in range(2, width, 5)]
@@ -87,7 +91,7 @@ def test_the_shader_renders_the_reference_on_a_pq_output(hdr_swapchain, player, 
     assert any(max(pixel) - min(pixel) > 0.05 for pixel in before)  # colours, not greys only
     lifted = {}
     for name in room.SURROUND:
-        path = room.shader_file(name, PEAK, tmp_path)
+        path = room.shader_file(name, PEAK, tmp_path, stage=stage)
         assert player.reply('set_property', 'glsl-shaders', [str(path)]).get('error') == 'success'
         _, _, with_room = shot(player, tmp_path / f'{name}.png')
         after = [with_room(x, y) for x, y in points]

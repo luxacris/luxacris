@@ -346,7 +346,7 @@ display's peak).
   of Dither separately. With Motion, it uses the fresh estimate for the
   single Dither charge. The Motion budget (`motion_budget`) already includes
   the output stages at every refresh.
-  Without Motion the same output render includes Dither at either depth, Room,
+  Without Motion the same output render includes Dither at either depth, Room and
   Sharpen at Output, your Output shaders and libplacebo's own passes. Dither's
   Auto setting limits 10-bit error diffusion to 60 renders a second. The step keeps the chain's cache
   key (the key holds Dither as it runs without the step). At 8 bits the step

@@ -9,7 +9,7 @@ for it: the system gamma falls as the surround gets brighter, by the factor
 room.
 
 Here that factor is the exponent of a power on the displayed luminance, relative to the output's peak
-(`adapt`, the reference; `generate`, the same as an OUTPUT hook on a PQ output):
+(`adapt`, the reference; `generate`, the same as a hook on a PQ output):
 
     Y' = peak * (Y / peak) ** exponent      for 0 < Y < peak, Y unchanged elsewhere (the gain is 1 or less)
 
@@ -18,6 +18,11 @@ channel: a saturated colour's luminance is far below its brightest channel. The 
 black stay where they are; everything between is brighter, the dark tones most.
 
 The surrounds the two choices stand for are assumed, not measured (SURROUND).
+
+Its stage (STAGES): OUTPUT, the displayed signal, runs at every picture mpv renders, so under display sync at
+every refresh of a film frame. CONVERTED (libplacebo-0017) is the same signal before frame mixing and the frame's
+subtitles, and libplacebo's frame mixer keeps its result with the frame: it runs once per frame. Room needs a
+full-range output (display_output.room_plan), where the two give the same picture.
 """
 import hashlib
 import math
@@ -37,6 +42,7 @@ PEAKS = (100, 10000)                        # nits: the output peaks a shader is
 M1, M2 = 2610 / 16384, 2523 / 4096 * 128
 C1, C2, C3 = 3424 / 4096, 2413 / 4096 * 32, 2392 / 4096 * 32
 LUMA = (0.2627, 0.6780, 0.0593)             # BT.2020: the HDR output's primaries
+STAGES = ('OUTPUT', 'CONVERTED')            # the hook stages it runs at (module docstring)
 
 
 def exponent(room):
@@ -66,7 +72,7 @@ def adapt(rgb, power, peak):
     return tuple(nits_to_pq(v * gain) for v in light)
 
 
-_BODY = '''//!HOOK OUTPUT
+_BODY = '''//!HOOK @STAGE@
 //!BIND HOOKED
 //!DESC luxacris room (@ROOM@, @PEAK@ nits)
 
@@ -93,13 +99,13 @@ vec4 hook() {
 '''
 
 
-def generate(room, peak):
-    """The shader for `room` on a PQ BT.2020 output whose peak is `peak` nits."""
+def generate(room, peak, stage='OUTPUT'):
+    """The shader for `room` on a PQ BT.2020 output whose peak is `peak` nits, hooked at `stage` (STAGES)."""
     if room not in SURROUND:
         raise ValueError(f'Room has no shader for {room!r}')
     if isinstance(peak, bool) or not isinstance(peak, int) or not PEAKS[0] <= peak <= PEAKS[1]:
         raise ValueError(f'Room needs the output peak in whole nits, {PEAKS[0]}-{PEAKS[1]}')
-    tokens = {'@ROOM@': room, '@PEAK@': str(peak), '@PEAKY@': repr(peak / 10000.0),
+    tokens = {'@STAGE@': stage, '@ROOM@': room, '@PEAK@': str(peak), '@PEAKY@': repr(peak / 10000.0),
               '@POWER@': repr(exponent(room)), '@M1@': repr(M1), '@M2@': repr(M2), '@C1@': repr(C1),
               '@C2@': repr(C2), '@C3@': repr(C3), '@LUMA@': ', '.join(repr(v) for v in LUMA)}
     body = _BODY
@@ -108,11 +114,13 @@ def generate(room, peak):
     return LICENCE + body
 
 
-def shader_file(room, peak, directory):
-    """Write (once) and return the shader file; the name carries a content hash."""
-    text = generate(room, peak)
+def shader_file(room, peak, directory, stage='OUTPUT'):
+    """Write (once) and return the shader file, `room-<room>-<peak>nits[-converted]-<sha12>.glsl` (the stage
+    CONVERTED named; the same pass); the name carries a content hash."""
+    text = generate(room, peak, stage)
     digest = hashlib.sha256(text.encode()).hexdigest()[:12]
-    path = Path(directory) / f'room-{room}-{peak}nits-{digest}.glsl'
+    tag = '-converted' if stage == 'CONVERTED' else ''
+    path = Path(directory) / f'room-{room}-{peak}nits{tag}-{digest}.glsl'
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         write_once(path, text)

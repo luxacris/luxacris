@@ -430,7 +430,7 @@ The player's own build has plane stages before the film grain a stream asks for 
 | 5b | `motion`: Motion | the displayed picture at the output size | After every scaler, before Dither; after Sharpen where Sharpen is at CONVERTED, else before it ([plugins/motion.md](plugins/motion.md)) |
 | 6 | `sharpen`: Sharpen | OUTPUT; CONVERTED where the build has it, Motion runs no form for frames faster than the refreshes and the output is full range | On the displayed picture after every scaler. At CONVERTED (the same picture, before the frame mixer, which keeps the result with the frame) it runs once per video frame, not at every refresh under display sync; there it runs before Motion, and beside Motion's forms for frames faster than the refreshes it stays at OUTPUT, after them ([plugins/sharpen.md](plugins/sharpen.md)). Measured: before a 2× upscale each preset gives 1.9–2.6× the halo and 0.9–2.7 dB lower PSNR. At matched sharpness OUTPUT still wins with Lanczos and for 0.5× downscaling, and ties with Double. Its strength does not depend on the scale factor |
 | 6b | `custom_output`: Your shaders at Output (11.32) | PREOUTPUT, OUTPUT | On the displayed signal, after Sharpen; before Dither, so the dither still sees the final values |
-| 6c | `room`: Room (11.37) | OUTPUT, for HDR video on an HDR10 output | After Your shaders at Output; before Dither |
+| 6c | `room`: Room (11.37) | For HDR video on an HDR10 output: CONVERTED where Sharpen's rule gives it and neither Motion nor your shaders at Output are in the chain; else OUTPUT | After Your shaders at Output; before Dither. At CONVERTED (the same picture, before the frame mixer, which keeps the result with the frame) it runs once per video frame, after Sharpen there; beside Motion and your shaders at Output it stays at OUTPUT, after them (11.37) |
 | 7 | `dither`: Error diffusion (the Dither shader) | OUTPUT | Always last. It must see the final values to quantise them |
 | 8 | Subtitles and the OSD | drawn by libplacebo on the output, after every hook (`blend-subtitles=no`, mpv's default) | Measured: the choice does not change their brightness; `video` (blended at the video's size, then scaled with it) widens a subtitle edge from 0.82–0.83 to 1.72–1.88 output pixels at 2× and `yes` gives the same picture as `no`. On that stimulus (one large, hard-edged, high-contrast box) Sharpen High changed no subtitle edge in any mode; thin anti-aliased text was not measured. Text subtitles' white over HDR video on an HDR output is Subtitles ▸ Brightness in HDR (`DisplaySetup.sub_white` → `sub-hdr-peak`, read back): 203 nits by default (BT.2408), 100–300, or the Windows SDR white sent as its probed number; an SDR output keeps mpv's `auto`. Measured: the box reads exactly the value. Measured (RX 9070 XT, Direct3D 11, HDR10 output, off-screen): over HDR10 and HLG video the text white is exactly the choice (100.0, 202.99, 300.01 nits; 80.0 for the Windows white of 80), greys follow the sRGB curve (128/255 → 0.2159 of the white) and colours sit at the BT.709 primaries; over SDR video the subtitles follow the SDR video's white and its 2.4 power (128/255 → 0.1912), whatever this choice. There mpv's VSFilter compatibility moves the colours of styled subtitles without a `YCbCr Matrix` header (and of `TV.601` ones) away from the BT.709 primaries; the player turns it off for files without the header on every output, so they sit at the video's own primaries, while `TV.601` files are still moved; with the player's own mpv build their greys over SDR video on an HDR output follow the sRGB curve as over HDR video (11.13, *Styled subtitles over SDR video*). Image subtitles (PGS) keep mpv's `image-subs-hdr-peak`: mpv reads their colours as the video's (PQ over HDR10), and the option only sets the peak they are tone-mapped from, so they show as authored. Image subtitles drawn larger than authored (a 1080p disc's on a 4K output, a DVD's anywhere) are enlarged with Lanczos and full anti-ringing where the player's own mpv build runs (`config.IMAGE_SUBS_SCALE`, the build's `image-subs-scale`; `0010-*.patch`), where mpv samples them once, bilinear, as it draws them. Measured (Direct3D 11 and Vulkan, the same): a 960x540 display set drawn twice its size, a white stripe beside a red one, steps across their edge from 0.80 to 0.25 in two pixels (bilinear 0.76 to 0.29), its outer edge fading over two pixels as the filter shapes it, 0.21 and 0.79 (bilinear, cut at the bitmap: 0.75), with no ringing beside either; at twice the size the gain is that small (larger enlargements not measured); drawn smaller, the picture is mpv's own. Another mpv keeps its bilinear tap (`tests/test_image_subs_scale.py`, `tests/test_mpv_patches_mpv.py`) |
 
@@ -1309,11 +1309,30 @@ runs), **Dim** or **Bright**.
   Elsewhere it is off and the row says why (`Bright · HDR video only`, `· no HDR video yet`, `· SDR output`,
   `· PQ output only` (HLG, scRGB), `· BT.2020 output only`, `· full-range output only`, `· display not known`,
   `· the output's peak is not known`, `· the peak is under 100 nits`, `· the peak is over 10000 nits`): nothing stands in. SDR video and SDR output are not adjusted.
-- **In the chain**: one pass at the output stage, the last before Dither (`config.PIPELINE` stage `room`), after
-  your shaders placed at Output, so that Dither still sees the final values. The shader is made for the room and
-  the peak (`room-<room>-<peak>nits-<hash>.glsl`) and made again when either changes
-  (`ShadersMixin._room_follows`: at a change of the video, the output's target, the display's settings, and
-  after a probe that gave another display, whose peak mpv's target does not show while the display tone-maps). It is part of the chain Fit to this GPU measures and of its cache key (11.20).
+- **In the chain**: one pass, the last before Dither (`config.PIPELINE` stage `room`), after your shaders placed
+  at Output, so that Dither still sees the final values. Its stage (`ShadersMixin._room_stage`) is CONVERTED, the
+  same signal before the frame mixer, which keeps the result with the frame, so Room runs once per video frame and
+  not at every refresh under display sync, where Sharpen's rule gives that stage (`_frame_stage`: the build has
+  it, Motion runs no form for frames faster than the refreshes) and neither Motion's pictures nor your shaders at
+  Output are in the chain. Beside those it stays at OUTPUT, after them: before them the picture differs
+  visibly. The stage is decided with the chain each time the picture is set. Measured (RX 9070 XT, mpv
+  build 20261215, 2026-12-16 and 2026-12-17; a 3840x2160 PQ film on a 1000-nit PQ output, Bright): at CONVERTED
+  the picture is the one at OUTPUT bit for bit in screenshots of still frames (16-bit and 32-bit output stages,
+  Direct3D 11 and Vulkan) and in 2 s of a moving shot played at 120 Hz through the frame mixer and written without
+  loss (241 pictures, 16-bit stages, Vulkan). 24p under display sync at 120 Hz takes, in ms of GPU time a second,
+  with Dither on blue noise 42.7 to 44.5 with Room at CONVERTED, 69.6 to 70.5 at OUTPUT and 34.1 to 38.9 without
+  Room (Direct3D 11; Vulkan 22.2, 48.3 and 17.3), with Dither on error diffusion 131 to 135, 163 to 169 and 123 to
+  124 (Vulkan 116 to 118, 139 to 140 and 105 to 106). The price: where each frame is rendered once (the audio clock,
+  a matched rate) beside error diffusion, which has the output stage rendered to a texture anyway, CONVERTED is one
+  texture more: Room adds 0.27 to 0.34 ms a frame at OUTPUT and 0.60 to 0.71 at CONVERTED (Direct3D 11), and
+  CONVERTED is the cheaper from about 1.6 refreshes a frame (Vulkan 2); with blue noise the two are equal at one
+  render a frame. Before Motion, on a moving shot, the 99th percentile of ΔE_ITP against Room applied to Motion's
+  picture is 4.9 to 6.6 (after it 0.4 to 1.05: the screenshot's rounding); before a pointwise shader of yours at
+  Output the mean is 1.6 to 1.7. The shader is made for the room, the peak and the stage
+  (`room-<room>-<peak>nits-<hash>.glsl`, `-converted-` before the hash at CONVERTED) and made again when the room or
+  the peak changes (`ShadersMixin._room_follows`: at a change of the video, the output's target, the display's
+  settings, and after a probe that gave another display, whose peak mpv's target does not show while the display
+  tone-maps). It is part of the chain Fit to this GPU measures and of its cache key (11.20).
   The Processing lines of the I overlay say `Room: Bright · dark and middle tones raised, up to the 1000 nits
   peak`.
 - **Compare** (B) shows the picture without it (`DisplayIntegration.effective`); the row says
@@ -1321,7 +1340,7 @@ runs), **Dim** or **Bright**.
 - **A shader that fails on this GPU** turns Room off for the session (libplacebo keeps a failed shader off as
   long as the renderer runs); the row and the Processing line say `failed on this GPU`. A shader file that
   cannot be written does the same and says `its shader could not be written` (the Playback log has the error).
-- **Precision**: a pass at the output stage has the picture stored before it. On the output stages in 32-bit
+- **Precision**: a pass at either stage has the picture stored before it (the same picture at both). On the output stages in 32-bit
   float (the player's own mpv build, asked for by Dither's error diffusion at 10 bits:
   [plugins/dither.md](plugins/dither.md), "32-bit output stages") that changes nothing; on 16-bit float ones a pass that does nothing moves a 10-bit output's rounding by up to
   one code (0.16 on average, measured on a PQ output, Direct3D 11). Room does not ask for the 32-bit stages
@@ -1333,8 +1352,8 @@ runs), **Dim** or **Bright**.
   against its reference differs little (below: 1.47 codes at most on the 16-bit stages, 1.26 on the
   32-bit ones), and the stages cost 0.03 to 0.11 ms at every refresh of a 2160p output
   ([plugins/dither.md](plugins/dither.md), "At 10 bits on the 32-bit output stages").
-- Tests: `tests/test_room.py`; the shader against its reference in a real mpv on a PQ output, on both kinds of
-  output stages, `tests/test_room_mpv.py` (within what a 10-bit screenshot shows: on 16-bit stages 1.47 codes at most,
+- Tests: `tests/test_room.py`; the shader against its reference in a real mpv on a PQ output, at both stages and
+  on both kinds of output stages, `tests/test_room_mpv.py` (within what a 10-bit screenshot shows: on 16-bit stages 1.47 codes at most,
   0.25 on average; on 32-bit ones 1.26 and 0.24).
 
 ### 11.38 Processed copy
