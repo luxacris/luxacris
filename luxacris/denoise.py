@@ -263,10 +263,17 @@ float g4(float e) {{ return (log2(max(e, 1e-12) / {_f(N1)}) - ({_f(H1)})) / {_f(
 '''
 
 
+def _c19(nc, small=False, large=False, z1=False):
+    return 41 if z1 else ((25, 15) if small else (41, 25))[nc - 1], 32 if large and not z1 else 16
+
+
+def _c20(T):
+    return T + 14, T + 7, (T + 7) * (T + 14) + 7
+
+
 def _c3(hook, tag, w, h, nc, bits, k, kp, l1, s2=0.0, d2=False, tb=None, small=False, large=False, z1=False):
-    ny = 32 if large and not z1 else 16
+    tl, ny = _c19(nc, small, large, z1)
     n2 = 16 * ny
-    tl = 41 if z1 else ((25, 15) if small else (41, 25))[nc - 1]
     p9 = f'LUXACRIS_DNZ_{tag}'
     b9 = f'{p9}_X1'
     x7, x9 = f'{p9}_X7', f'{p9}_X9'
@@ -647,8 +654,7 @@ def _c16(T, n2, ix, x6):
 
 
 def _c4(nc, kp, T, n2, v0, v3, v4, x6=None, z1=False):
-    TI, TW = T + 14, T + 7
-    n6 = TW * (TW + 7) + 7
+    TI, TW, n6 = _c20(T)
     n7 = 1 if z1 else nc
     ch = '0' if z1 else 'c'
     n3, n4 = (1, nc * TI * TI) if n2 > N2 else (n7, TI * TI)

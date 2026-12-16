@@ -859,7 +859,8 @@ DENOISE_PLANES = """(async () => {
     for (let i = 0; i < v.length; i++) s += (v[i] - clean[k + i]) ** 2;
     return Math.sqrt(s / v.length);
   };
-  const out = {noise: error(y, 0), chromaNoise: error(c, w * h)};
+  const channels = a => [0, 1].map(k => error(a.subarray(k * cw * ch, (k + 1) * cw * ch), w * h + k * cw * ch));
+  const out = {noise: error(y, 0), chromaNoise: channels(c)};
   for (const level of ['medium', 'strong', 'medium']) {
     device.pushErrorScope('validation');
     const stage = await LuxAcrisDenoise.create(device, planes, level, 8);
@@ -877,7 +878,7 @@ DENOISE_PLANES = """(async () => {
     for (const r of reads) { await r.mapAsync(GPUMapMode.READ); got.push(new Float32Array(r.getMappedRange()).slice()); r.unmap(); }
     let sum = 0;
     got.forEach((a, k) => { for (let i = 0; i < a.length; i++) sum += a[i] * (i % (89 + 8 * k)); });
-    const result = {error: error(got[0], 0), chroma: error(got[1], w * h), sum,
+    const result = {error: error(got[0], 0), chroma: channels(got[1]), sum,
       finite: got.every(a => a.every(Number.isFinite))};
     stage.destroy();
     out[level] = out[level] ? [out[level], result] : result;
@@ -916,11 +917,12 @@ def _denoise_planes(folder):
 
 
 def test_denoise_on_noisy_planes_runs_both_levels_on_this_gpu(browser, clips):
-    """Both levels compile and run on the real GPU through the device the chain opens (Denoise needs more
-    workgroup memory than WebGPU's default), lower the luma error against the clean picture (measured: 4.0
-    codes of noise to 1.2 keeping grain, 0.6 removing it) and on chroma, the level that removes grain the more
-    on luma, and give the same output for the same input. How close it is to the player's own output is checked
-    outside this repository (docs/dev/browser-processing.md, Limits)."""
+    """Both levels compile and run on the real GPU through the device the chain opens, lower the luma error
+    against the clean picture (measured: 4.0 codes of noise to 1.2 keeping grain, 0.6 removing it) and that of
+    each colour channel by itself to under three quarters of its noise (measured: 2.0 codes to 1.2 and 1.1 keeping
+    grain, 0.4 removing it), the level that removes grain the more on luma, and give the same output for the same
+    input. How close it is to the player's own output is checked outside this repository
+    (docs/dev/browser-processing.md, Limits)."""
     _denoise_planes(clips[0])
     with open_page(browser, {'on': False}) as page:
         page.evaluate("loadFile(LuxAcrisSites.STAGE_FILES.denoise)")
@@ -929,9 +931,121 @@ def test_denoise_on_noisy_planes_runs_both_levels_on_this_gpu(browser, clips):
     assert 3.5 < r['noise'] < 4.5, r
     for level in (medium, strong):
         assert level['finite']
-        assert level['error'] < r['noise'] / 2 and level['chroma'] < r['chromaNoise'], r
+        assert level['error'] < r['noise'] / 2, r
+        assert all(e < 0.75 * n for e, n in zip(level['chroma'], r['chromaNoise'], strict=True)), r
     assert strong['error'] < medium['error'], r
     assert again == medium
+
+
+DENOISE_FLAT = """(async () => {
+  const open = async limits => (await navigator.gpu.requestAdapter()).requestDevice({requiredLimits: limits});
+  const devices = {chain: (await LuxAcrisChain.open()).device,
+    default: await open({maxComputeWorkgroupStorageSize: 32768}), plain: await open({})};
+  const noise = i => (Math.imul(i + 1, 2654435761) >>> 24) % 9 - 4;
+  const picture = (w, h, luma, colour) => {
+    const cw = Math.ceil(w / 2), ch = Math.ceil(h / 2);
+    return [[{index: 0, width: w, height: h, components: 1}, {index: 1, width: cw, height: ch, components: 2}],
+      [Float32Array.from({length: w * h}, (_, i) => luma(i % w, Math.floor(i / w), i)),
+        Float32Array.from({length: cw * ch * 2},
+          (_, i) => colour(i % cw, Math.floor(i / cw) % ch, Math.floor(i / (cw * ch)), i))]];
+  };
+  // A flat picture with a noisy ramp in its middle, on luma and on both colour channels.
+  const inside = (x, y, s) => x >= 256 / s && x < 384 / s && y >= 128 / s && y < 232 / s;
+  const far = (x, y, s) => x < 192 / s || x >= 448 / s || y < 64 / s || y >= 296 / s;
+  const ramp = (x, y, s, c) => inside(x, y, s) ? 70 + c * 40 + (60 / s) * (x - 256 / s) / (128 / s)
+    : [100, 128, 96][s - 1 + c];
+  const [planes, clean] = picture(640, 360, (x, y) => ramp(x, y, 1, 0), (x, y, c) => ramp(x, y, 2, c));
+  const noisy = picture(640, 360, (x, y, i) => ramp(x, y, 1, 0) + (inside(x, y, 1) ? noise(i) : 0),
+    (x, y, c, i) => ramp(x, y, 2, c) + (inside(x, y, 2) ? noise(i) / 2 : 0));
+  // A flat picture with one-code spots near the edges of the areas each layout's workgroups cover, on luma and on the
+  // second colour channel only, and in the last column and row.
+  const spots = new Set(['0 656 200', '0 300 369', '1 328 90']);
+  for (const [p, sides, steps, oy, ox] of [[0, [41, 25], [0, 2, 4, 6], 11, 13], [1, [25, 15], [0, 3, 6], 5, 6]]) {
+    for (const t of sides) for (const d of steps) {
+      spots.add(`${p} ${3 * t + d} ${t + oy + d}`);
+      spots.add(`${p} ${t + ox + d} ${3 * t + d}`);
+    }
+  }
+  const spotted = picture(657, 370, (x, y) => spots.has(`0 ${x} ${y}`) ? 101 : 100,
+    (x, y, c) => c === 1 ? (spots.has(`1 ${x} ${y}`) ? 97 : 96) : 128);
+  // A flat picture with detail on luma and, elsewhere, on the second colour channel only.
+  const one = picture(640, 360, (x, y, i) => x >= 200 && x < 400 && y >= 100 && y < 250 ? 100 + noise(i) : 100,
+    (x, y, c, i) => c === 1 ? (x >= 50 && x < 150 && y >= 20 && y < 90 ? 96 + noise(i) : 96) : 128);
+  const run = async (device, [sizes, data], level) => {
+    const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+    const sets = [0, 1].map(n => data.map((a, k) => {
+      const b = device.createBuffer({size: a.byteLength, usage, label: `p${n}${k}`});
+      if (n === 0) device.queue.writeBuffer(b, 0, a);
+      return b;
+    }));
+    device.pushErrorScope('validation');
+    const stage = await LuxAcrisDenoise.create(device, sizes, level, 8);
+    const e = device.createCommandEncoder();
+    const pass = e.beginComputePass();
+    stage.encode(pass, sets[0], sets[1]);
+    pass.end();
+    const reads = data.map(a => device.createBuffer({size: a.byteLength,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST}));
+    reads.forEach((r, k) => e.copyBufferToBuffer(sets[1][k], 0, r, 0, r.size));
+    device.queue.submit([e.finish()]);
+    const failed = await device.popErrorScope();
+    if (failed) throw new Error(failed.message);
+    const got = [];
+    for (const r of reads) { await r.mapAsync(GPUMapMode.READ); got.push(new Float32Array(r.getMappedRange()).slice()); r.unmap(); }
+    stage.destroy();
+    return got;
+  };
+  const out = {}, first = {};
+  for (const [name, device] of Object.entries(devices)) {
+    for (const level of ['medium', 'strong']) {
+      const outputs = [];
+      for (const input of [noisy, spotted, one]) outputs.push(await run(device, input, level));
+      const flat = [0, 0];
+      let error = 0, before = 0;
+      outputs[0].forEach((a, k) => {
+        const {width: w, height: h} = planes[k], s = k + 1;
+        a.forEach((v, i) => {
+          const x = i % w, y = Math.floor(i / w) % h;
+          if (far(x, y, s)) flat[k] = Math.max(flat[k], Math.abs(v - clean[k][i]));
+          if (inside(x, y, s) && k === 0) {
+            error += (v - clean[0][i]) ** 2;
+            before += (noisy[1][0][i] - clean[0][i]) ** 2;
+          }
+        });
+      });
+      // Samples whose bits differ from the chain's output for the same picture and level, per picture and plane.
+      const bits = outputs.flat().map(a => new Uint32Array(a.buffer));
+      first[level] ??= bits;
+      out[name + ' ' + level] = {flat, error: Math.sqrt(error / before),
+        finite: outputs.flat().every(a => a.every(Number.isFinite)),
+        differ: bits.map((a, k) => a.filter((v, i) => v !== first[level][k][i]).length),
+        limits: [device.limits.maxComputeWorkgroupStorageSize, device.limits.maxComputeInvocationsPerWorkgroup]};
+    }
+  }
+  return out;
+})()"""
+
+
+def test_denoise_keeps_a_flat_picture_flat_beside_detail_on_this_gpu(browser):
+    """Both levels, in each of the page's layouts (on the chain's device, which allows 512 threads, and on devices with
+    256 threads and 32 KiB or WebGPU's default 16 KiB of workgroup memory): on a flat picture with a noisy ramp in its
+    middle every value is finite, the picture away from the ramp keeps its value on both planes (measured: within
+    0.017 of a code) and the ramp's error against the clean ramp is under 1.1 times the noisy ramp's, strong's under
+    medium's (measured: 1.00 times at medium, 0.79 at strong); and every layout gives the same output, bit for bit,
+    on that picture, on a flat one with one-code spots on luma and on one colour channel near the edges of the areas
+    each layout's workgroups cover, and on a flat one with detail on one colour channel only."""
+    with open_page(browser, {'on': False}) as page:
+        page.evaluate("loadFile(LuxAcrisSites.STAGE_FILES.denoise)")
+        r = page.evaluate(DENOISE_FLAT, timeout=120)
+    assert r['chain medium']['limits'][1] >= 512, r
+    assert r['default medium']['limits'] == [32768, 256] and r['plain medium']['limits'] == [16384, 256], r
+    for name, level in r.items():
+        assert level['finite'], (name, r)
+        assert max(level['flat']) < 0.1, (name, r)
+        assert level['error'] < 1.1, (name, r)
+        assert level['differ'] == [0] * 6, (name, r)
+    for device in ('chain', 'default', 'plain'):
+        assert r[device + ' strong']['error'] < r[device + ' medium']['error'], r
 
 
 def test_denoise_runs_first_on_the_video_on_this_gpu(browser):

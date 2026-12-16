@@ -184,10 +184,11 @@ ${change ? '@group(0) @binding(3) var dv: texture_2d<f32>;\n' : ''}@fragment fn 
     if (!adapter) return {error: 'no-webgpu'};
     const features = ['timestamp-query', 'shader-f16'].filter(f => adapter.features.has(f));
     let device;
-    // Double's feature maps need large storage buffers, and Denoise more workgroup memory than the
-    // default: ask for what the adapter allows.
+    // Double's feature maps need large storage buffers, and Denoise more workgroup memory and threads
+    // than the default: ask for what the adapter allows.
     const requiredLimits = {};
-    for (const name of ['maxStorageBufferBindingSize', 'maxBufferSize', 'maxComputeWorkgroupStorageSize'])
+    for (const name of ['maxStorageBufferBindingSize', 'maxBufferSize', 'maxComputeWorkgroupStorageSize',
+      'maxComputeInvocationsPerWorkgroup'])
       if (adapter.limits?.[name]) requiredLimits[name] = adapter.limits[name];
     try { device = await adapter.requestDevice({requiredFeatures: features, requiredLimits}); }
     catch { return {error: 'no-webgpu'}; }

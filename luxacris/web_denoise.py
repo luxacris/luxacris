@@ -10,6 +10,7 @@ import json
 
 HEADER = '// SPDX-' 'License-Identifier: GPL-3.0-only\n// Copyright 2026 The Lux Acris authors\n'
 BITS = (8, 10, 12)
+L9 = ((False, True), (False, False), (True, False))
 
 _U = '''struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
 @group(0) @binding(0) var<uniform> u: U;
@@ -99,22 +100,32 @@ _P2 = '''  let g = vec2i(z9.xy);
 }
 '''
 
-_P3 = '''var<workgroup> s9: array<u32, @N@>;
+_P3 = '''var<workgroup> h0: array<u32, @NG@>;
 fn g5(b7: u32) -> f32 {
   var n7 = 0u;
-  for (var i = 0u; i < @H0@u; i++) { n7 += a0[b7 + i]; }
+  let b6 = b7 / 8u;
+  for (var i = 0u; i < @G8@u; i++) { n7 += h0[b6 + i]; }
   let y7 = @Q@ * f32(n7);
   var m7 = 0u;
-  for (var i = 0u; i < @H0@u; i++) {
-    let n = a0[b7 + i];
-    if (n7 > 0u && f32(m7 + n) >= y7) { return f32(i) + (y7 - f32(m7)) / f32(max(n, 1u)); }
-    m7 += n;
+  for (var j = 0u; j < @G8@u; j++) {
+    let p = h0[b6 + j];
+    if (n7 > 0u && f32(m7 + p) >= y7) {
+      for (var i = j * 8u; i < (j + 1u) * 8u; i++) {
+        let n = a0[b7 + i];
+        if (f32(m7 + n) >= y7) { return f32(i) + (y7 - f32(m7)) / f32(max(n, 1u)); }
+        m7 += n;
+      }
+      return -1.0;
+    }
+    m7 += p;
   }
   return -1.0;
 }
+var<workgroup> s9: array<u32, @N@>;
 '''
 
 _Q3 = '''  let g = vec2i(z9.xy);
+  if (t < @NG@u) { h0[t] = @HS@; }
   g1(g * u.s, t);
   if (t < @N@u) {
     let e = r9[t][3];
@@ -168,31 +179,35 @@ _V2 = '''  for (var i = t; i < @NT@u; i += @N2@u) {
 
 _P4 = '''const T = @T@;
 const TI = @TI@;
+const TW = @TW@;
 var<workgroup> w0: array<f32, @NT@>;
 var<workgroup> w1: array<array<f32, @TI2@>, @N@>;
-var<workgroup> w2: array<array<atomic<i32>, @T2@>, @N@>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, @N@>;
+var<workgroup> w2: array<array<atomic<i32>, @N6@>, @N@>;
 var<workgroup> w3: array<array<f32, @TW2@>, @N@>;
 fn m9(q0: vec2i) -> vec2i {
   let q = abs(q0);
   return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
 }
-fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
+fn f9(c: i32, lp: vec2i) -> f32 {
   var ws = 0.0;
   for (var a = 0; a < 8; a++) {
-    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * @TW@ + lp.x + 7 - b]; }
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
   }
-  let u9 = f32(atomicLoad(&w2[c][k])) / (@F3@ * ws);
-  let v = w1[c][(lp.y + 7) * @TI@ + lp.x + 7];
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (@F3@ * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
   return (u9 + @KP@ * (v - u9)) / u.k;
 }
 '''
 
-_Q4 = '''  let t0 = vec2i(z9.xy) * @T@;
+_Q4 = '''  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
 @V3@  for (var i = t; i < @TI2@u; i += @N2@u) {
     let q = m9(t0 - 7 + vec2i(i32(i % @TI@u), i32(i / @TI@u)));
     for (var c = 0; c < @N@; c++) { w1[c][i] = l0(q, c); }
   }
-  for (var i = t; i < @T2@u; i += @N2@u) {
+  for (var i = t; i < @N6@u; i += @N2@u) {
     for (var c = 0; c < @N@; c++) { atomicStore(&w2[c][i], 0); }
   }
   workgroupBarrier();
@@ -206,21 +221,31 @@ _Q4 = '''  let t0 = vec2i(z9.xy) * @T@;
   workgroupBarrier();
   for (var i = t; i < @NT@u; i += @N2@u) { w0[i] = @V4@; }
   workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < @TI2@u; i += @N2@u) {
+    for (var c = 0; c < @N@; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (@M0@) == 0u;
   for (var jb = t; jb < @NW@u; jb += @N2@u) {
     let c = i32(jb / @TW2@u);
     let wi = i32(jb % @TW2@u);
-    let ox = wi % @TW@ - 7;
-    let oy = wi / @TW@ - 7;
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
     if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
       w3[c][wi] = 0.0;
       continue;
     }
-    let ib = (oy + 7) * @TI@ + ox + 7;
+    let ib = (oy + 7) * TI + ox + 7;
 @BD@  }
+  workgroupBarrier();
+  if (m4 && t < @N@u) { m1[t] = f9(i32(t), vec2i(0)); }
   workgroupBarrier();
   for (var i = t; i < @T2@u; i += @N2@u) {
     let k = i32(i);
-    let lp = vec2i(k % @T@, k / @T@);
+    let lp = vec2i(k % T, k / T);
     let p = t0 + lp;
     if (any(p >= u.z)) { continue; }
 @ST@  }
@@ -231,41 +256,48 @@ _J = '''
 globalThis.LuxAcrisDenoise = (() => {
   const D = `@D@`;
   const P = @P@;
+  const Q = @Q@;
   const G = @G@;
   const K = @K@, L = @L@;
   const B = @B@, M0 = @M0@, F1 = @F1@, C0 = @C0@, H0 = @H0@, Z = @Z@;
   const Y23 = new WeakMap();
-  function Y0(device) {
+  function Y0(device, k) {
     let p = Y23.get(device);
-    if (p) return p;
-    const buffer = type => ({buffer: {type}});
-    const layout = device.createBindGroupLayout({entries: ['uniform', 'storage', 'storage', 'storage',
-      'read-only-storage', 'storage'].map((type, binding) => ({binding, visibility: GPUShaderStage.COMPUTE,
-      ...buffer(type)}))});
-    const pipelineLayout = device.createPipelineLayout({bindGroupLayouts: [layout]});
-    const Y6 = code => device.createComputePipelineAsync({layout: pipelineLayout,
-      compute: {module: device.createShaderModule({code: code.replace('@BD@', D)}), entryPoint: 'p0'}});
-    const Y1 = Object.entries(P).flatMap(([n, [a, b, c, d]]) =>
-      [[n, 0, a], [n, 1, b], [n, 2, c], ...Object.entries(d).map(([e, f]) => [n, e, f])]);
-    p = {layout, Y8: Promise.all(Y1.map(([, , code]) => Y6(code))).then(Y2 => {
-      const Y7 = {};
-      Y1.forEach(([n, k], i) => { (Y7[n] ||= {})[k] = Y2[i]; });
-      return Y7;
-    })};
-    Y23.set(device, p);
+    if (!p) {
+      const buffer = type => ({buffer: {type}});
+      const layout = device.createBindGroupLayout({entries: ['uniform', 'storage', 'storage', 'storage',
+        'read-only-storage', 'storage'].map((type, binding) => ({binding, visibility: GPUShaderStage.COMPUTE,
+        ...buffer(type)}))});
+      p = {layout, pipelineLayout: device.createPipelineLayout({bindGroupLayouts: [layout]}), Y8: []};
+      Y23.set(device, p);
+    }
+    if (!p.Y8[k]) {
+      const Y6 = code => device.createComputePipelineAsync({layout: p.pipelineLayout,
+        compute: {module: device.createShaderModule({code: code.replace('@BD@', D)}), entryPoint: 'p0'}});
+      const Y1 = Object.entries(P).flatMap(([n, [a, b, c]]) =>
+        [[n, 0, a], [n, 1, b], [n, 2, c], ...Object.entries(Q[k][n]).map(([e, f]) => [n, e, f])]);
+      p.Y8[k] = Promise.all(Y1.map(([, , code]) => Y6(code))).then(Y2 => {
+        const Y7 = {};
+        Y1.forEach(([n, e], i) => { (Y7[n] ||= {})[e] = Y2[i]; });
+        return Y7;
+      });
+    }
     return p;
   }
   function available(gpu, video) {
     return video.width < Z[0] || video.height < Z[1] ? 'too-small' : null;
   }
   async function create(device, Y46, preset, bits) {
-    if (!(preset in P.Y[3]) || !(bits in K)) throw Object.assign(new Error('unsupported'), {reason: 'unsupported'});
-    const Y25 = Y0(device);
-    const Y26 = await Y25.Y8;
+    if (!(preset in Q[0].Y) || !(bits in K)) throw Object.assign(new Error('unsupported'), {reason: 'unsupported'});
+    const k = G.findIndex(([s, n]) => s <= device.limits.maxComputeWorkgroupStorageSize &&
+      n <= device.limits.maxComputeInvocationsPerWorkgroup);
+    if (k < 0) throw Object.assign(new Error('gpu-error'), {reason: 'gpu-error'});
+    const Y25 = Y0(device, k);
+    const Y26 = await Y25.Y8[k];
     const storage = GPUBufferUsage.STORAGE;
     const Y28 = [];
     const Y27 = Y46.map(Y45 => {
-      const n = Y45.components === 1 ? 'Y' : 'C', [nc, T] = G[n];
+      const n = Y45.components === 1 ? 'Y' : 'C', [nc, T] = G[k][2][n];
       const w = Y45.width, h = Y45.height, bw = Math.floor(w / B), bh = Math.floor(h / B);
       let s = 1;
       while (Math.ceil(bw / s) * Math.ceil(bh / s) > M0) s++;
@@ -277,7 +309,7 @@ globalThis.LuxAcrisDenoise = (() => {
       uf.set([f, L[bits], K[bits], 2 ** (bits - 8)], 3);
       const uniform = device.createBuffer({size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
       device.queue.writeBuffer(uniform, 0, ub);
-      const Y3 = [nc * H0, nc * 64, Math.max(nc, 2)].map(k => device.createBuffer({size: 4 * k, usage: storage}));
+      const Y3 = [nc * H0, nc * 64, Math.max(nc, 2)].map(e => device.createBuffer({size: 4 * e, usage: storage}));
       Y28.push(uniform, ...Y3);
       return {Y45, Y3, uniform, Y4: [Y26[n][0], Y26[n][1], Y26[n][2], Y26[n][preset]],
         Y5: [[1, 1], [gx, gy], [gx, gy], [Math.ceil(w / T), Math.ceil(h / T)]]};
@@ -297,13 +329,13 @@ globalThis.LuxAcrisDenoise = (() => {
       encode(pass, Y36, Y37) {
         for (const r of Y27) {
           pass.setBindGroup(0, Y47(r, Y36[r.Y45.index], Y37[r.Y45.index]));
-          r.Y4.forEach((Y39, k) => { pass.setPipeline(Y39); pass.dispatchWorkgroups(...r.Y5[k]); });
+          r.Y4.forEach((Y39, e) => { pass.setPipeline(Y39); pass.dispatchWorkgroups(...r.Y5[e]); });
         }
       },
       destroy() { Y28.forEach(b => b.destroy()); Y29.clear(); },
     };
   }
-  return {create, available, presets: Object.keys(P.Y[3])};
+  return {create, available, presets: Object.keys(Q[0].Y)};
 })();
 '''
 
@@ -351,48 +383,70 @@ def _bd(gen):
     for j in range(B):
         out += gen._b3([r8[a][j] for a in range(B)], [w8[i][j] for i in range(B)])
     out += ['let wt = 1.0 / nz;', 'w3[c][wi] = wt;', f'let sc = wt * {f(gen.F3)};']
-    out += [f'if (u32(ox + {j}) < T && u32(oy + {i}) < T) '
-            f'{{ atomicAdd(&w2[c][(oy + {i}) * T + ox + {j}], i32(round(p{i}{j} * sc))); }}'
-            for i in range(B) for j in range(B)]
+    out += [f'atomicAdd(&w2[c][wi + {i} * TW + {j}], i32(round(p{i}{j} * sc)));' for i in range(B) for j in range(B)]
     return ''.join(f'    {x}\n' for x in out)
 
 
-def _p(gen, nc, T, l1):
+def _k(gen, nc, l1):
     f, B = gen._f, gen.B
     D = gen._b1()
     m = [sum(1 << i for i in range(a, a + 32) if gen._b4(i // B, i % B)) >> a for a in (0, 32)]
-    k = dict(N=nc, N2=gen.N2, NH=nc * gen.H0, NS=nc * 64, N3=max(nc, 2), H0=gen.H0, H9=gen.H0 - 1,
-             M8=', '.join(f(D[a][n]) for a in range(B) for n in range(B)), M1=hex(m[0]), M2=hex(m[1]),
-             E0=f(gen.E0), L1=f' || (m > {f(gen.L0[0])} && m < {f(gen.L0[1])})' if l1 else '', N1=f(gen.N1),
-             H1=f(gen.H1), H2=f(gen.H2), Q=f(gen.Q), C0=f(gen.C0))
-    e8, e16 = _r(_E, W='8, 8'), _r(_E, W='16, 16')
-    out = [_h((0, 0, 0)) + _r(_P1, **k),
-           _r(_U + _h((1, 0, 0)) + _X + _G + e8 + _P2, **k),
-           _r(_U + _h((0, 1, 1)) + _X + _G + _P3 + e8 + _Q3, **k)]
-    TI, TW = T + 14, T + 7
+    g8 = gen.H0 // 8
+    return dict(N=nc, NH=nc * gen.H0, NS=nc * 64, N3=max(nc, 2), H0=gen.H0, H9=gen.H0 - 1, G8=g8, NG=g8 * nc,
+                HS=' + '.join(f'a0[t * 8u + {j}u]' for j in range(8)),
+                M8=', '.join(f(D[a][n]) for a in range(B) for n in range(B)), M1=hex(m[0]), M2=hex(m[1]),
+                E0=f(gen.E0), L1=f' || (m > {f(gen.L0[0])} && m < {f(gen.L0[1])})' if l1 else '', N1=f(gen.N1),
+                H1=f(gen.H1), H2=f(gen.H2), Q=f(gen.Q), C0=f(gen.C0))
+
+
+def _p(gen, nc, l1):
+    k = _k(gen, nc, l1)
+    e8 = _r(_E, W='8, 8')
+    return [_h((0, 0, 0)) + _r(_P1, N2=gen.N2, **k),
+            _r(_U + _h((1, 0, 0)) + _X + _G + e8 + _P2, **k),
+            _r(_U + _h((0, 1, 1)) + _X + _G + _P3 + e8 + _Q3, **k)]
+
+
+def _q(gen, nc, l1, s5, l5):
+    f = gen._f
+    k = _k(gen, nc, l1)
+    T, ny = gen._c19(nc, s5, l5)
+    TI, TW, n6 = gen._c20(T)
+    n2 = 16 * ny
     d = {}
     for preset in ('medium', 'strong'):
         q = gen.PRESETS[preset]
         a, kp = float(q['p0']), float(q['p1'] if nc == 1 else q.get('p2', q['p1']))
         s2, d2 = float(q.get('p3' if nc == 1 else 'p4', 0.0)), bool(q.get('p5', False))
-        v4 = f'sqrt(max(w0[i] * w0[i] - u.l, 0.0))'
+        v4 = 'sqrt(max(w0[i] * w0[i] - u.l, 0.0))'
         v4 = f'{f(a)} * ' + (f'select(max({v4}, {f(s2)}), 0.0, i % 64u == 0u)' if s2 else v4)
         w5 = (f'const W5 = array<f32, 64>({", ".join(f(x) for x in gen.T1)});\nvar<workgroup> w4: array<f32, {nc}>;\n'
               if d2 else '')
-        st = ''.join(f'    l1(p, {c}, f9({c}, k, lp));\n' for c in range(nc))
-        d[preset] = _r(_U + _h((0, 0, 0)) + _X + _X1 + w5 + _P4 + e16 + _Q4, V3=_V2 if d2 else _V1, V4=v4,
-                       ST=st, KP=f(kp), NT=nc * 64, TI2=TI * TI, T2=T * T, TW2=TW * TW,
-                       NW=nc * TW * TW, TI=TI, TW=TW, T=T, F3=f(gen.F3), B1=f(gen.B1), **k)
-    return out + [d]
+        st = ''.join(f'    if (m4) {{ l1(p, {c}, m1[{c}]); }} else {{ l1(p, {c}, f9({c}, lp)); }}\n' for c in range(nc))
+        d[preset] = _r(_U + _h((0, 0, 0)) + _X + _X1 + w5 + _P4 + _r(_E, W=f'16, {ny}') + _Q4,
+                       V3=_V2 if d2 else _V1, V4=v4, ST=st, KP=f(kp), F3=f(gen.F3), B1=f(gen.B1), T=T, TI=TI, TW=TW,
+                       N6=n6, TI2=TI * TI, TW2=TW * TW, T2=T * T, NT=nc * 64, NW=nc * TW * TW, N2=n2,
+                       M0=' | '.join(f'atomicLoad(&m0[{i}])' for i in range(8)), **k)
+    return d
+
+
+def _z(gen, nc, T):
+    TI, TW, n6 = gen._c20(T)
+    return sum(-(-4 * x // 16) * 16 for x in (64 * nc, nc * TI * TI, 8, nc, nc * n6, nc * TW * TW, nc))
 
 
 def script(gen):
     """The text of edge-extension/processing/denoise.js."""
-    p = {'Y': _p(gen, 1, 32, True), 'C': _p(gen, 2, 16, False)}
+    p = {'Y': _p(gen, 1, True), 'C': _p(gen, 2, False)}
+    q, g = [], []
+    for s5, l5 in L9:
+        q.append({'Y': _q(gen, 1, True, s5, l5), 'C': _q(gen, 2, False, s5, l5)})
+        y, c = gen._c19(1, s5, l5), gen._c19(2, s5, l5)
+        g.append([max(_z(gen, 1, y[0]), _z(gen, 2, c[0])), 16 * max(y[1], c[1]), {'Y': [1, y[0]], 'C': [2, c[0]]}])
     k = {b: float(gen._f(gen.code_scale(b))) for b in BITS}
     m = {b: float(gen._f((1.0 / (1 << (b - 8))) ** 2 / 12.0 + gen.F0 * gen.F0)) for b in BITS}
     z = [next(n for n in range(1, 4097) if gen.video_format({'w': n, 'h': 4096, 'pixelformat': 'yuv420p'}).supported),
          next(n for n in range(1, 4097) if gen.video_format({'w': 4096, 'h': n, 'pixelformat': 'yuv420p'}).supported)]
-    return HEADER + _r(_J, D=_js(_bd(gen))[1:-1], P=_js(p), G=json.dumps({'Y': [1, 32], 'C': [2, 16]}),
+    return HEADER + _r(_J, D=_js(_bd(gen))[1:-1], P=_js(p), Q=_js(q), G=json.dumps(g),
                        K=json.dumps(k), L=json.dumps(m), B=gen.B, M0=gen.M0, F1=gen._f(gen.F1),
                        C0=gen._f(gen.C0), H0=gen.H0, Z=json.dumps(z))

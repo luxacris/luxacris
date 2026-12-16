@@ -6550,12 +6550,13 @@ test('Denoise is chosen per site, off unless chosen, first of the plane stages, 
   assert.equal(L.verdictText({state: 'off', reason: 'too-small'}), 'Off · picture too small');
 });
 
-test('Denoise runs each plane on the grid and scales the player uses for its size and bit depth', async () => {
+test('Denoise runs each plane on the grid and scales the player uses for its size and bit depth, in the layout the device holds', async () => {
   const page = vm.createContext({GPUShaderStage: {COMPUTE: 4}, GPUBufferUsage: {STORAGE: 128, UNIFORM: 64, COPY_DST: 8}});
   vm.runInContext(read('processing/denoise.js'), page);
   let log = [];
   const destroyed = [];
   const device = {
+    limits: {maxComputeWorkgroupStorageSize: 32768, maxComputeInvocationsPerWorkgroup: 1024},
     createBindGroupLayout: d => d, createPipelineLayout: d => d, createShaderModule: d => d,
     createComputePipelineAsync: async d => ({code: d.compute.module.code}),
     createBuffer: d => ({...d, destroy() { destroyed.push(d.size); }}),
@@ -6570,28 +6571,47 @@ test('Denoise runs each plane on the grid and scales the player uses for its siz
     const stage = await page.LuxAcrisDenoise.create(device, planes(w, h), preset, bits);
     let pipe = null;
     stage.encode({setBindGroup() {}, setPipeline: p => { pipe = p; },
-      dispatchWorkgroups: (...a) => log.push(['dispatch', a, /const T = (\d+);/.exec(pipe.code)?.[1] ?? '', pipe.code.includes('W5')])},
+      dispatchWorkgroups: (...a) => log.push(['dispatch', a, /const T = (\d+);/.exec(pipe.code)?.[1] ?? '',
+        pipe.code.includes('W5'), /@workgroup_size\(([^)]*)\)/.exec(pipe.code)[1]])},
     [{label: 'y0'}, {label: 'c0'}], [{label: 'y1'}, {label: 'c1'}]);
     stage.destroy();
     return log;
   }
   // The grids and values the player's generator gives these planes (luxacris/denoise.py, generate: its luma and
-  // chroma passes at this size and depth): 2560x1440 at 10 bits, and 641x361 at 8 bits, which no grid divides.
+  // chroma passes at this size and depth, in its layout for a large workgroup): 2560x1440 at 10 bits, and 641x361 at
+  // 8 bits, which no grid divides.
   assert.deepEqual(await run(2560, 1440, 'strong', 10), [
     ['uniform', [2560, 1440, 16], [1024, Math.fround(1.00520833), 255.75, 4]],
     ['uniform', [1280, 720, 8], [1024, Math.fround(1.00520833), 255.75, 4]],
-    ['dispatch', [1, 1], '', false], ['dispatch', [160, 90], '', false], ['dispatch', [160, 90], '', false],
-    ['dispatch', [80, 45], '32', true],
-    ['dispatch', [1, 1], '', false], ['dispatch', [160, 90], '', false], ['dispatch', [160, 90], '', false],
-    ['dispatch', [80, 45], '16', true]]);
+    ['dispatch', [1, 1], '', false, '256'], ['dispatch', [160, 90], '', false, '8, 8'],
+    ['dispatch', [160, 90], '', false, '8, 8'], ['dispatch', [63, 36], '41', true, '16, 32'],
+    ['dispatch', [1, 1], '', false, '256'], ['dispatch', [160, 90], '', false, '8, 8'],
+    ['dispatch', [160, 90], '', false, '8, 8'], ['dispatch', [52, 29], '25', true, '16, 32']]);
   assert.equal(destroyed.length, 8);
   assert.deepEqual(await run(641, 361, 'medium', 8), [
     ['uniform', [641, 361, 8], [4096, Math.fround(1.08333333), 255, 1]],
     ['uniform', [321, 181, 8], [4096, Math.fround(1.08333333), 255, 1]],
-    ['dispatch', [1, 1], '', false], ['dispatch', [80, 45], '', false], ['dispatch', [80, 45], '', false],
-    ['dispatch', [21, 12], '32', false],
-    ['dispatch', [1, 1], '', false], ['dispatch', [40, 22], '', false], ['dispatch', [40, 22], '', false],
-    ['dispatch', [21, 12], '16', false]]);
+    ['dispatch', [1, 1], '', false, '256'], ['dispatch', [80, 45], '', false, '8, 8'],
+    ['dispatch', [80, 45], '', false, '8, 8'], ['dispatch', [16, 9], '41', false, '16, 32'],
+    ['dispatch', [1, 1], '', false, '256'], ['dispatch', [40, 22], '', false, '8, 8'],
+    ['dispatch', [40, 22], '', false, '8, 8'], ['dispatch', [13, 8], '25', false, '16, 32']]);
+  // With 256 threads a workgroup, the player's default layout; with WebGPU's default limits, its layout for a small
+  // workgroup; below that in memory or in threads, none: the GPU cannot run it.
+  const fourth = async () => (await run(641, 361, 'medium', 8)).filter(e => e[0] === 'dispatch' && e[2]);
+  device.limits = {maxComputeWorkgroupStorageSize: 32768, maxComputeInvocationsPerWorkgroup: 256};
+  assert.deepEqual(await fourth(), [['dispatch', [16, 9], '41', false, '16, 16'], ['dispatch', [13, 8], '25', false, '16, 16']]);
+  device.limits = {maxComputeWorkgroupStorageSize: 16384, maxComputeInvocationsPerWorkgroup: 256};
+  assert.deepEqual(await fourth(), [['dispatch', [26, 15], '25', false, '16, 16'], ['dispatch', [22, 13], '15', false, '16, 16']]);
+  // Each layout runs on a device that holds just what it needs.
+  for (const [need, threads, sizes] of JSON.parse(/const G = (\[.*\]);/.exec(read('processing/denoise.js'))[1])) {
+    device.limits = {maxComputeWorkgroupStorageSize: need, maxComputeInvocationsPerWorkgroup: threads};
+    assert.deepEqual((await fourth()).map(e => [e[2], e[4]]),
+      [[String(sizes.Y[1]), `16, ${threads / 16}`], [String(sizes.C[1]), `16, ${threads / 16}`]]);
+  }
+  for (const [storage, threads] of [[16351, 1024], [32768, 255]]) {
+    device.limits = {maxComputeWorkgroupStorageSize: storage, maxComputeInvocationsPerWorkgroup: threads};
+    await assert.rejects(page.LuxAcrisDenoise.create(device, planes(641, 361), 'medium', 8), {reason: 'gpu-error'});
+  }
   await assert.rejects(page.LuxAcrisDenoise.create(device, planes(640, 360), 'medium-temporal', 8), {reason: 'unsupported'});
 });
 
@@ -9708,6 +9728,18 @@ test('turning processing off for the site removes the canvas', async () => {
     assert.equal(p.canvas(), null);
     assert.equal(p.report().video, null);
   } finally { p.dom.window.close(); }
+});
+
+test('the chain asks the adapter for the limits its stages use beyond the defaults', async () => {
+  let asked = null;
+  const limits = {maxStorageBufferBindingSize: 2 ** 31, maxBufferSize: 2 ** 32, maxComputeWorkgroupStorageSize: 32768,
+    maxComputeInvocationsPerWorkgroup: 1024, maxComputeWorkgroupSizeY: 1024, maxTextureDimension2D: 16384};
+  const adapter = {features: new Set(), limits, info: {}, requestDevice: async d => { asked = d; return {}; }};
+  const context = vm.createContext({navigator: {gpu: {requestAdapter: async () => adapter}}});
+  vm.runInContext(read('processing/chain.js'), context);
+  assert.ok((await context.LuxAcrisChain.open()).device);
+  assert.deepEqual({...asked.requiredLimits}, {maxStorageBufferBindingSize: 2 ** 31, maxBufferSize: 2 ** 32,
+    maxComputeWorkgroupStorageSize: 32768, maxComputeInvocationsPerWorkgroup: 1024});
 });
 
 test('without WebGPU the chain reports no-webgpu', async () => {
