@@ -567,7 +567,7 @@ def stored_reading(page, stages, ms):
     read the frame interval again (another playback speed): as on a GPU where that chain does or does not fit."""
     page.evaluate('''((stages, ms) => {
       for (const [key, entry] of Object.entries(store.gates))
-        if (key.split('|')[6].split('@')[0] === stages && entry.ms) entry.ms = ms;
+        if (key.split('|').at(-1).split('@')[0] === stages && entry.ms) entry.ms = ms;
       listeners.forEach(f => f({gates: {newValue: structuredClone(store.gates)}}, 'local'));
       const v = document.getElementById('v');
       v.playbackRate = v.playbackRate === 1 ? 1.25 : 1;
@@ -991,20 +991,30 @@ fn y0(p: vec2i) -> f32 { let q = clamp(p, vec2i(0), vec2i(${w}, ${h}) - 1); retu
   }};
   const info = {width: w, height: h, bits: 8, colour: LuxAcrisLogic.colours({matrix: 'bt709', fullRange: false}, 8)};
   const scaler = async name => ({name, stage: await (name === 'upscale' ? LuxAcrisUpscale : LuxAcrisDownscale).create(device)});
+  // A scaler drawing a picture of `from` at `to`; the passes its plan runs there are kept.
+  const used = {upscale: [], downscale: []};
+  const scaled = (name, from, to) => {
+    const plan = (name === 'upscale' ? LuxAcrisUpscale : LuxAcrisDownscale).plan(...from, ...to);
+    used[name].push(...Array.from(plan.steps, s => s.pass));
+    return scaler(name);
+  };
   const draw = async (stages, [ow, oh], view) => {
     const chain = LuxAcrisChain.create(device, info, await Promise.all(stages), 'rgba32float');
     const target = device.createTexture({size: [ow, oh], format: 'rgba32float',
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
-    const read = device.createBuffer({size: ow * oh * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+    // A copy's rows are whole multiples of 256 bytes.
+    const row = Math.ceil(ow * 16 / 256) * 256;
+    const read = device.createBuffer({size: row * oh, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
     device.pushErrorScope('validation');
     const e = device.createCommandEncoder();
     chain.encode(e, device.importExternalTexture({source: v}), 'external', target.createView(), view);
-    e.copyTextureToBuffer({texture: target}, {buffer: read, bytesPerRow: ow * 16}, [ow, oh]);
+    e.copyTextureToBuffer({texture: target}, {buffer: read, bytesPerRow: row}, [ow, oh]);
     device.queue.submit([e.finish()]);
     const failed = await device.popErrorScope();
     if (failed) throw new Error(failed.message);
     await read.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(read.getMappedRange()).slice();
+    const mapped = new Float32Array(read.getMappedRange()), out = new Float32Array(ow * oh * 4);
+    for (let y = 0; y < oh; y++) out.set(mapped.subarray(y * row / 4, y * row / 4 + ow * 4), y * ow * 4);
     read.unmap();
     chain.destroy();
     return out;
@@ -1015,7 +1025,9 @@ fn y0(p: vec2i) -> f32 { let q = clamp(p, vec2i(0), vec2i(${w}, ${h}) - 1); retu
   const at = f => [Math.round(f * w), Math.round(f * h)];
   // [the stages, the stages it is compared with, the size shown, the view]: at the picture's size, doubled,
   // shown larger and smaller (cropped) by the browser's own sampling, the picture a scaler is handed (with no
-  // stage, with one, doubled), and through Rescale's scalers.
+  // stage, with one, doubled), and through Rescale's scalers at sizes that run each of their passes.
+  const up = to => [[one, scaled('upscale', [w, h], to)], [scaler('upscale')], to, {size: to}];
+  const down = to => [[one, scaled('downscale', [w, h], to)], [scaler('downscale')], to, {size: to}];
   const cases = {
     'its size': [[one], [], at(1), {}],
     'doubled': [[two], [], at(2), {}],
@@ -1024,9 +1036,16 @@ fn y0(p: vec2i) -> f32 { let q = clamp(p, vec2i(0), vec2i(${w}, ${h}) - 1); retu
     'handed to a scaler': [[handed], [], at(1), {size: at(1)}],
     'handed to a scaler after a stage': [[one, handed], [], at(1), {size: at(1)}],
     'handed to a scaler, doubled': [[two, handed], [], at(2), {size: at(2)}],
-    'upscaled': [[one, scaler('upscale')], [scaler('upscale')], at(1.5), {size: at(1.5)}],
-    'downscaled': [[one, scaler('downscale')], [scaler('downscale')], at(0.75), {size: at(0.75)}],
-    'doubled, then downscaled': [[one, two, scaler('downscale')], [two, scaler('downscale')], at(1.5), {size: at(1.5)}],
+    'upscaled': up(at(1.5)),
+    'upscaled by 2': up(at(2)),
+    'upscaled by 4/3': up(at(4 / 3)),
+    'upscaled, width only': up([Math.round(1.5 * w), h]),
+    'upscaled, height only': up([w, Math.round(1.5 * h)]),
+    'downscaled': down(at(0.75)),
+    'downscaled to a third': down(at(1 / 3)),
+    'downscaled to a fifth': down(at(0.2)),
+    'doubled, then downscaled': [[one, two, scaled('downscale', at(2), at(1.5))], [two, scaler('downscale')], at(1.5),
+      {size: at(1.5)}],
   };
   const out = {};
   let sum = 0, spread = 0, count = 0;
@@ -1048,7 +1067,8 @@ fn y0(p: vec2i) -> f32 { let q = clamp(p, vec2i(0), vec2i(${w}, ${h}) - 1); retu
       }
     }
   }
-  return {cases: out, mean: sum / count / 3, colour: spread / count, size: [w, h]};
+  const passes = Object.fromEntries(Object.entries(used).map(([k, v]) => [k, [...new Set(v)].sort()]));
+  return {cases: out, mean: sum / count / 3, colour: spread / count, size: [w, h], passes};
 })()"""
 
 
@@ -1057,7 +1077,8 @@ def test_a_stage_that_changes_nothing_leaves_the_picture_as_shown(browser, clips
     """A plane stage that leaves its planes as they are gives the picture the video shows without one: at its size;
     after a doubling stage whose luma is the picture's own enlarged, at twice its size; shown larger, and smaller and
     cropped, by the browser's sampling; as the picture a scaler is handed, with no stage, with one, and doubled; and
-    enlarged by Upscale or reduced by Downscale, also after the doubling, against the same scaler without the stage.
+    enlarged by Upscale or reduced by Downscale (at sizes that run every pass of each), also after the doubling,
+    against the same scaler without the stage.
     On a colourful clip in H.264 (the browser hands the page its picture converted) and in VP9 (its decoded planes,
     where the hardware decodes it), equal within the processed picture's half-float storage on every pixel."""
     folder = clips[0]
@@ -1078,7 +1099,8 @@ def test_a_stage_that_changes_nothing_leaves_the_picture_as_shown(browser, clips
         page.evaluate("Promise.all(['upscale', 'downscale'].map(s => loadFile(LuxAcrisSites.STAGE_FILES[s])))")
         r = page.evaluate(SAME_PICTURE, timeout=180)
     assert r['size'] == [W, H] and 0.2 < r['mean'] < 0.8 and r['colour'] > 0.05, r
-    assert len(r['cases']) == 10
+    assert len(r['cases']) == 16
+    assert r['passes'] == {'upscale': list(range(6)), 'downscale': list(range(6))}, r['passes']
     for case, found in r['cases'].items():
         assert found['largest'] <= 2 ** -11 and found['apart'] == 0, (case, found)
 

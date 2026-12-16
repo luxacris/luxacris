@@ -9,8 +9,10 @@ import io
 import json
 from pathlib import Path
 import re
-import struct
 import tokenize
+
+import shutil
+import types
 
 import pytest
 
@@ -24,7 +26,47 @@ APACHE = f'// {SPDX_TAG} Apache-2.0'
 
 def test_the_checked_in_scripts_are_what_the_generators_make():
     assert browser_shaders.stale() == [], 'run: python -m luxacris.browser_shaders'
+    assert browser_shaders.written_build() == browser_shaders.build(), 'run: python -m luxacris.browser_shaders'
     assert browser_shaders.untranslated() == {}
+
+
+def test_the_processing_code_has_one_identity_that_changes_with_any_of_its_files(tmp_path, monkeypatch, capsys):
+    """content.js holds the identity of the processing code the page loads (shared.js's processing content
+    scripts and stages), which keys every stored timing and failure (processing/logic.js gateKey): any change
+    to one of those files changes it, a file the page does not load for processing does not; `--check` reports
+    content.js until it is written again, and writing it keeps the file's line endings."""
+    files = browser_shaders.processing_files()
+    assert {'processing/logic.js', 'processing/chain.js', 'processing/content.js', 'processing/upscale.js',
+            'processing/downscale.js'} <= set(files)
+    texts = {n: (browser_shaders.EXTENSION / n).read_text(encoding='utf-8') for n in files}
+    value = browser_shaders.build()
+    assert value == browser_shaders.build(texts) and re.fullmatch(r'[0-9a-f]{16}', value)
+    for name in files:
+        assert browser_shaders.build({**texts, name: texts[name] + ' '}) != value, name
+    content = texts['processing/content.js']
+    assert browser_shaders.build({**texts, 'processing/content.js': content.replace(value, '0' * 16)}) == value
+    assert 'popup.js' not in ' '.join(files)
+    # A copy of the extension's processing files, one of them changed.
+    copy = tmp_path / 'edge-extension'
+    for name in ['shared.js', *files]:
+        (copy / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(browser_shaders.EXTENSION / name, copy / name)
+    with open(copy / 'processing/content.js', 'w', encoding='utf-8', newline='') as f:
+        f.write(content.replace('\n', '\r\n'))
+    (copy / 'processing/chain.js').write_text(texts['processing/chain.js'] + '\n', encoding='utf-8')
+    monkeypatch.setattr(browser_shaders, 'ROOT', tmp_path)
+    monkeypatch.setattr(browser_shaders, 'EXTENSION', copy)
+    monkeypatch.setattr(browser_shaders, 'FOLDER', copy / 'processing')
+    monkeypatch.setattr(browser_shaders, 'stale', lambda: [])
+    changed = browser_shaders.build()
+    assert changed != value and browser_shaders.written_build() == value
+    assert browser_shaders.main(['--check']) == 1
+    assert capsys.readouterr().out.split() == ['stale:', str(Path('edge-extension/processing/content.js'))]
+    browser_shaders.write_build()
+    assert browser_shaders.written_build() == changed == browser_shaders.build()
+    written = (copy / 'processing/content.js').read_bytes().decode('utf-8')
+    assert written == content.replace(value, changed).replace('\n', '\r\n')
+    assert browser_shaders.main(['--check']) == 0
 
 
 def test_each_plugin_is_found_through_the_registry():
@@ -43,42 +85,122 @@ def test_the_gpl_only_browser_stages_carry_their_licence_and_no_other_comment():
         assert '/*' not in rest
 
 
-def test_rescale_pins_the_page_and_player_shader_texts(monkeypatch):
-    cases = [
-        ('upscale', '', {},
-         ['26b498e14f3344c4', '63a3c26bfb17e96a', 'd4c60be3f893a70c',
-          '1f7fea966f37c3cd', 'cf39b79df6b5f6c4', '66a83db66e008b5c']),
-        ('upscale', '', {'p11': 0.4, 'p12': 0.7},
-         ['978cc6637c0d70d3', 'ff212add8bb85bcb', '9edf4def8a1fa3c3', '6ae0dc4055c53f6c']),
-        ('downscale', 'srgb', {},
-         ['e6b9cbad17843bd4', '742bf9e261806a4f', '75f0c46545c54ad4', '46728d7a9a010ebc', '827859bad3c1f825', 'fc57dd6121d1912c']),
-        ('downscale', 'bt.1886', {},
-         ['c3dfbe69db09b72d', '712bad2bc331a1bd', 'fc8e572e624551e7', '5b1bbe58a83b56f7', '4263cc4fecf860d4', '2742edbe3c371610']),
-    ]
-    for stage, trc, extra, expected in cases:
-        gen = plugin_shaders.module(stage)
+def _rescale_script(stage):
+    text = browser_shaders.path(stage).read_text(encoding='utf-8')
+    m = re.search(r'const PASSES = (\[.*?\]), TABLES = (\{.*?\}), UNTRANSLATED = (.*?);\n', text)
+    return json.loads(m.group(1)), json.loads(m.group(2)), json.loads(m.group(3))
+
+
+@pytest.mark.parametrize('stage', ['upscale', 'downscale'])
+def test_the_page_scalers_are_the_players_shaders_translated(stage):
+    """upscale.js and downscale.js hold each pass of the player's shader (Upscale as the player makes it
+    for Vulkan, Downscale for an sRGB signal) in its order, translated by luxacris.web_glsl, with the
+    condition, sizes, bound textures and saved name its directives give and its workgroup, and the
+    shader's tables byte for byte."""
+    from luxacris import web_rescale
+    gen = plugin_shaders.module(stage)
+    passes, tables, why = _rescale_script(stage)
+    assert why is None
+    text = gen.generate(api='vulkan') if stage == 'upscale' else gen.generate('srgb')
+    player = types.SimpleNamespace(__name__=gen.__name__, generate=lambda *a, **k: text)
+    assert [p['code'] for p in passes] == [p['code'] for p in web_rescale.passes(player)[0]]
+    heads = re.findall(r'^//!HOOK MAIN\n((?://!.*\n)*)', text, re.M)
+    assert len(passes) == len(heads) == 6
+    for p, head in zip(passes, heads):
+        d = dict(re.findall(r'^//!(\w+) (.*)$', head, re.M))
+        assert p['bind'] == re.findall(r'^//!BIND (\S+)$', head, re.M)
+        assert p['save'] == d.get('SAVE')
+        assert [' '.join(p[k]) for k in ('when', 'width', 'height')] == [d['WHEN'], d['WIDTH'], d['HEIGHT']]
+        compute = [int(v) for v in d.get('COMPUTE', '8 8').split()]
+        assert p['block'] == compute[:2]
+        assert f'@compute @workgroup_size({compute[-2]}, {compute[-1]})' in p['code']
+        for k, b in enumerate(p['bind']):
+            assert f'@binding({3 + k}) var pgk{k}: texture_{"1d" if b in tables else "2d"}<f32>;' in p['code']
+    found = re.findall(r'^//!TEXTURE (\S+)\n(?://!.*\n)*([0-9a-f]+)$', text, re.M)
+    assert {name: t['data'] for name, t in tables.items()} == dict(found) and len(found) == 1
+
+
+# The page's glue for the player's scalers (luxacris/web_rescale.py), written for what mpv gives a user shader:
+# the shader as the player makes it for the page's signal (API, TRC); a bound texture's names (BOUND: _mul is 1, the
+# renderer's textures being float); a pass without COMPUTE run at each pixel's centre (FRAGMENT, FRAGMENT_BLOCK);
+# texelFetch, textureGather, imageStore, imageSize and the target's size (GLUE, GATHER, prelude); the directive
+# values it holds (VALUES). A change to any of it fails here.
+RESCALE_REVIEW = ('the browser glue of Upscale and Downscale changed: review it against what mpv gives a user '
+                  'shader (luxacris/web_rescale.py API, TRC, VALUES, GLUE, BOUND, FRAGMENT, FRAGMENT_BLOCK, GATHER, '
+                  'prelude), then this pin')
+RESCALE_GLUE = 'b55ef57252453e2f'
+
+
+def test_the_scalers_browser_glue_is_pinned():
+    from luxacris import web_rescale as r
+    glue = json.dumps([r.API, r.TRC, r.VALUES, r.GLUE, r.BOUND, r.FRAGMENT_BLOCK, r.FRAGMENT, r.GATHER,
+                       r.prelude(['HOOKED', 'T'], {'T': {}})], sort_keys=True)
+    assert hashlib.sha256(glue.encode('utf-8')).hexdigest()[:16] == RESCALE_GLUE, RESCALE_REVIEW
+
+
+def test_a_change_to_the_players_scalers_makes_the_browser_scripts_stale(monkeypatch):
+    """Drift: the checked-in upscale.js and downscale.js stop matching as soon as the player's shader
+    changes (a value, a pass's code, a condition), until they are generated again."""
+    up, down = plugin_shaders.module('upscale'), plugin_shaders.module('downscale')
+    assert browser_shaders.stale() == []
+    for gen, change in ((up, ('DESIGN', {**up.DESIGN, 'p7': up.DESIGN['p7'] + 0.01})),
+                        (up, ('_T10', up._T10.replace('255.75', '255.5'))),
+                        (down, ('_G3', down._G3.replace('<', '>', 1)))):
         with monkeypatch.context() as patch:
-            patch.setattr(gen, 'DESIGN', {**gen.DESIGN, **extra})
-            player = gen.generate(trc) if trc else gen.generate(api='vulkan')
-            page = browser_shaders.script(stage)
-        source = json.loads(re.search(r'const code = (.*);', page).group(1))
-        values = json.loads(re.search(r'new Float32Array\((\[.*?\])\)', page).group(1))
-        if stage == 'upscale':
-            values = gen._v1(values)
-        assert struct.pack(f'<{len(values)}f', *values).hex() in player
-        if not extra and trc in ('', 'srgb'):
-            expected_version = ('1f248c2c9536a38f896975c65e9701b31acc0371e8c261c620d1af02cc2711c0' if not trc
-                                else 'eba4e299063419a88d0acc6fa5151a8cf9364ea5ffe6fb656f1fdac53c34b49d')
-            assert hashlib.sha256(player.encode()).hexdigest() == expected_version
-        passes = player.split('//!TEXTURE')[0].split('//!HOOK MAIN')[1:]
-        if stage == 'upscale':
-            order = ('true',) + ('false',) * (1 if extra else 3) + ('true false',) * 2
-        else:
-            order = ('true',) * 3 + ('false',) * 3
-        assert len(passes) == len(order)
-        for part, modes, match in zip(passes, order, expected):
-            pair = part + ''.join(source.replace('@FIRST@', mode) for mode in modes.split())
-            assert hashlib.sha256(pair.encode()).hexdigest()[:16] == match, f'Compare {stage} with the player again'
+            patch.setattr(gen, *change)
+            assert browser_shaders.stale() == [gen.__name__.rsplit('.', 1)[1]], change[0]
+
+
+def test_a_shader_the_page_does_not_hold_keeps_the_scaler_off(monkeypatch):
+    """A pass, size expression or table the page's glue was not written for, or GLSL web_glsl cannot
+    translate, gives a script without passes that keeps the scaler off and says why (logic.js OFF
+    'not-translated')."""
+    from luxacris import web_rescale
+    gen = plugin_shaders.module('upscale')
+    generate = gen.generate
+    cases = {
+        'code before the first pass': ('\n//!HOOK MAIN', 'int pgx;\n//!HOOK MAIN'),
+        'the block //!PARAM': ('\n//!HOOK MAIN', '\n//!PARAM pgx\n//!TYPE float\n0.5\n\n//!HOOK MAIN'),
+        'pass 1: the directive //!OFFSET': ('//!COMPONENTS 4', '//!COMPONENTS 4\n  //!OFFSET 1 1'),
+        'pass 1: hooks LUMA, not MAIN alone': ('//!HOOK MAIN\n//!BIND HOOKED\n//!BIND UPSCALE_X2\n//!SAVE',
+                                               '//!HOOK LUMA\n//!BIND HOOKED\n//!BIND UPSCALE_X2\n//!SAVE'),
+        'pass 2: binds NATIVE': ('//!BIND UPSCALE_X1\n', '//!BIND NATIVE\n'),
+        'pass 1: binds UPSCALE_X1': ('//!BIND UPSCALE_X2\n//!SAVE UPSCALE_X1', '//!BIND UPSCALE_X1\n//!SAVE UPSCALE_X1'),
+        'pass 1: saves UPSCALE_X2': ('//!SAVE UPSCALE_X1', '//!SAVE UPSCALE_X2'),
+        'pass 1: two //!WHEN': ('//!COMPONENTS 4', '//!COMPONENTS 4\n//!WHEN 1'),
+        'pass 1: WIDTH NATIVE.w: NATIVE.w': ('//!WIDTH OUTPUT.w\n//!HEIGHT HOOKED.h', '//!WIDTH NATIVE.w\n//!HEIGHT HOOKED.h'),
+        'pass 1: HEIGHT HOOKED.height: HOOKED.height': ('//!HEIGHT HOOKED.h\n//!WHEN', '//!HEIGHT HOOKED.height\n//!WHEN'),
+        'pass 1: WHEN OUTPUT.w 2 ^: ^': ('//!WHEN OUTPUT.w HOOKED.w > OUTPUT.h HOOKED.h > *', '//!WHEN OUTPUT.w 2 ^'),
+        'pass 1: WHEN OUTPUT.w HOOKED.w': ('//!WHEN OUTPUT.w HOOKED.w > OUTPUT.h HOOKED.h > *', '//!WHEN OUTPUT.w HOOKED.w'),
+        'pass 1: WHEN > OUTPUT.w: >': ('//!WHEN OUTPUT.w HOOKED.w > OUTPUT.h HOOKED.h > *', '//!WHEN > OUTPUT.w'),
+        'pass 2: //!COMPUTE 16 11 16': ('//!COMPUTE 16 11 16 4', '//!COMPUTE 16 11 16'),
+        'pass 1: no single vec4 hook()': ('vec4 hook()', 'vec4 hook2()'),
+        'pass 2: no single void hook()': ('void hook()', 'void hook2()'),
+        'pass 1: block: while': ('vec4 hook()\n{\n', 'vec4 hook()\n{\n    while (false) { }\n'),
+        'texture UPSCALE_X2: size 1028, format rgba16f': ('//!FORMAT rgba32f', '//!FORMAT rgba16f'),
+        'texture UPSCALE_X2: the directive //!STORAGE': ('//!FORMAT rgba32f', '//!FORMAT rgba32f\n//!STORAGE'),
+        'texture UPSCALE_X2: data of another size': ('//!BORDER CLAMP\n', '//!BORDER CLAMP\n00000000'),
+        'pass 1: //!COMPONENTS 1': ('//!COMPONENTS 4', '//!COMPONENTS 1'),
+        'texture UPSCALE_X2: //!FILTER LINEAR': ('//!FILTER NEAREST', '//!FILTER LINEAR'),
+        'texture UPSCALE_X2: //!BORDER REPEAT': ('//!BORDER CLAMP', '//!BORDER REPEAT'),
+    }
+    for why, (old, new) in cases.items():
+        def changed(*a, old=old, new=new, **k):
+            text = generate(*a, **k)
+            assert old in text, old
+            return text.replace(old, new, 1)
+        with monkeypatch.context() as patch:
+            patch.setattr(gen, 'generate', changed)
+            reason = web_rescale.untranslated(gen)
+            assert reason.startswith('Upscale') and why in reason, (why, reason)
+            text = web_rescale.script(gen)
+            assert 'const PASSES = [], TABLES = {}, ' in text
+            assert json.loads(re.search(r'UNTRANSLATED = (.*?);\n', text).group(1)) == reason
+            if why == 'pass 1: block: while':
+                assert browser_shaders.untranslated() == {'upscale': reason}
+                assert browser_shaders.stale() == ['upscale']
+    assert "return UNTRANSLATED ? 'not-translated' : null;" in web_rescale.HOST
+    assert "throw Object.assign(new Error('not-translated'), {reason: 'not-translated'});" in web_rescale.HOST
 
 
 def test_double_uses_the_players_rescale_threshold():

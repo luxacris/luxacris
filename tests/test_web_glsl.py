@@ -124,9 +124,72 @@ def test_loops():
     assert 'for (var k: i32 = i32(lix); k < 400; k += 64) {' in out
 
 
+def test_conditional_blocks_keep_the_branch_whose_condition_holds():
+    """#if/#elif/#else/#endif on whether a macro (or a number) equals a number, nested; a branch not
+    kept defines nothing."""
+    src = ('#define K 1\n#if K == 0\n#define V 1.\n#elif K != 1\n#define V 2.\n#else\n#if 2 == 2\n#define V 3.\n'
+           '#endif\n#endif\n' + PASS.replace('@BODY@', '#if K == 1\n  float a = V;\n#else\n  float a = 4.;\n#endif'))
+    out = lines(translate(src))
+    assert out[2:] == ['var a: f32 = 3.;', '}']
+
+
+def test_a_for_or_else_whose_body_is_a_for_with_a_block():
+    out = lines(body('  float x = 0.;\n  for (int j = 0; j < 2; j++)\n    for (int i = 0; i < 3; i++) {\n      x += 1.;\n'
+                     '    }\n  if (x > 1.) {\n    x = 0.;\n  } else\n    for (int i = 0; i < 2; i++) {\n      x -= 1.;\n    }\n'
+                     '  x = 2.;'))
+    assert out[3:] == ['for (var j: i32 = 0; j < 2; j++) {', 'for (var i: i32 = 0; i < 3; i++) {', 'x += 1.;', '}', '}',
+                       'if (x > 1.) {', 'x = 0.;', '}', 'else {', 'for (var i: i32 = 0; i < 2; i++) {', 'x -= 1.;', '}',
+                       '}', 'x = 2.;', '}']
+
+
+def test_a_vector_of_one_scalar_per_component_converts_each_to_its_type():
+    """GLSL's constructor converts its arguments (an int into a float vector), WGSL's takes them of its
+    type: each argument becomes the vector's scalar, but a number WGSL takes as one; a vector among
+    them (fewer arguments than components) is left as it is."""
+    out = lines(body('  int i = 1;\n  float f = 2.;\n  vec2 a = vec2(i, i + 1);\n  ivec3 b = ivec3(f, -2, 1.5);\n'
+                     '  vec4 c = vec4(a, 1., 0.);\n  vec2 d = vec2(1, -2.5e1);\n  uvec2 e = uvec2(3u, 1);'))
+    assert 'var a: vec2f = vec2f(f32(i), f32(i + 1));' in out
+    assert 'var b: vec3i = vec3i(i32(f), -2, i32(1.5));' in out
+    assert 'var c: vec4f = vec4f(a, 1., 0.);' in out
+    assert 'var d: vec2f = vec2f(1, -2.5e1);' in out
+    assert 'var e: vec2u = vec2u(3u, 1);' in out
+
+
+def test_mix_choosing_by_a_vector_relation_becomes_select():
+    out = lines(body('  vec3 a = vec3(1.), b = vec3(2.);\n  vec3 c = mix(a, b, greaterThan(a, vec3(0.5)));\n'
+                     '  vec3 d = mix(a, b, 0.25);'))
+    assert 'var c: vec3f = select(a, b, (a > vec3f(0.5)));' in out
+    assert 'var d: vec3f = mix(a, b, 0.25);' in out
+
+
+def test_numbers_given_to_clamp_min_and_max_for_a_vector_are_that_vector():
+    """Where the call's value is a vector (a declared vector's initialiser, a value assigned to one, a
+    function's return value), each number among its arguments, and its calls', is that vector; a
+    scalar's call and a call inside a larger expression keep theirs."""
+    src = ('vec3 f(vec3 v) {\n  v = clamp(v, 0., 2.);\n  return max(v, 0.);\n}\n' +
+           PASS.replace('@BODY@', '  vec4 a = clamp(vec4(2.), 0., 1.);\n  a = min(max(a, 0.25), 0.75);\n'
+                                  '  float s = clamp(a.x, 0., 1.);\n  vec3 m = f(a.xyz) * max(s, 0.5);'))
+    out = lines(translate(src))
+    assert 'v = clamp(v, vec3f(0.), vec3f(2.));' in out
+    assert 'return max(v, vec3f(0.));' in out
+    assert 'var a: vec4f = clamp(vec4f(2.), vec4f(0.), vec4f(1.));' in out
+    assert 'a = min(max(a, vec4f(0.25)), vec4f(0.75));' in out
+    assert 'var s: f32 = clamp(a.x, 0., 1.);' in out
+    assert 'var m: vec3f = f(a.xyz) * max(s, 0.5);' in out
+
+
 @pytest.mark.parametrize('construct, why', [
     ('#extension GL_X : require', 'preprocessor'),
     ('#undef F', 'preprocessor'),
+    # Conditional blocks: only a macro's or number's equality to a number, each #if closed, one #else last.
+    ('#if F > 0\n#endif', 'preprocessor condition: F > 0'),
+    ('#if F == 0\n#endif', 'preprocessor condition: F == 0'),
+    ('#define F 0\n#if F == 0\n  float y = 1.;', '#if without its #endif'),
+    ('#else\n  float y = 1.;', 'preprocessor line: #else'),
+    ('#endif', 'preprocessor line: #endif'),
+    ('#if 1 == 1\n#else\n#elif 1 == 0\n#endif', 'preprocessor line: #elif'),
+    ('#if 1 == 1\n#else\n#else\n#endif', 'preprocessor line: #else'),
+    ('  float x = 0.;\n  for (int i = 0; i < 2; i++) for {\n  }', 'for: for'),
     ('#define F(x) (x * 2.)\n  float a = F(1., 2.);', r'F\(\) with 2 arguments, its macro takes 1'),
     ('#define F(x) F(x)\n  float a = F(1.);', 'a macro that expands without end'),
     ('  float gid = 1.;', 'a name the translation reserves: gid'),
