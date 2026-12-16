@@ -32,9 +32,8 @@ uses Denoise · keeps grain.` (with ` · temporal` before the full stop while Te
 Post-processing row says the level, with ` · temporal` when Temporal is on.
 
 **Two levels.** One level leaves film grain as it is, the other removes about half of it at a cost to
-fine texture; the names say so, because film grain is what a viewer chooses by. There is no Auto and no
-word of degree: on Vulkan neither level is the cheaper one from run to run, and on Direct3D 11 at 720p
-and 1080p the level that removes grain costs 6-18 % more (Cost). Fit to this GPU does not turn Denoise off
+fine texture; the names say so, because film grain is what a viewer chooses by. There is no Auto level. GPU time varies with the material and renderer ([Cost](#cost)).
+Fit to this GPU does not turn Denoise off
 as shipped: `Denoise off` is a candidate step of its step-down ladder, off until the viewer turns it on,
 whatever the level; `Denoise without Temporal` ships, where Temporal is on ([design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)).
 Where it gives up another stage for Denoise, or frames drop with it, the row says so (below).
@@ -42,10 +41,10 @@ Where it gives up another stage for Denoise, or frames drop with it, the row say
 On the player's own mpv build it runs before the film grain a stream asks for (AV1, H.274), so it leaves that grain whole whatever the level: the player writes the file with its plane hooks moved to `LUMA_PREGRAIN` and `CHROMA_PREGRAIN` (`shader_forms.before_grain_file`; [design 11.12](../local-player-design.md#1112-pipeline-order-measured)). Its form after a Dolby Vision full enhancement layer hooks `MAIN` and stays after the grain.
 
 **Where it runs.** 8-, 10- and 12-bit 4:2:0 and 4:2:2 video, any size from 16×16 up. 10- and 12-bit
-4:2:0 from the GPU's decoders gives the picture software decoding gives, code for code at 16 bits (checked
-keeping grain without and with Temporal, and removing it with Temporal): P010 from Vulkan Video and
-Direct3D 11, P012 from Direct3D 11 (also copied back for the Vulkan renderer); with Vulkan Video's decoder
-the picture's last row can differ by up to two 8-bit codes. 4:2:2 is checked with software decoding only.
+4:2:0 from the GPU decoders was compared with software decoding in all four settings at 640×360.
+P010 came from Vulkan Video and Direct3D 11 and P012 from Direct3D 11 (also copied back for the Vulkan
+renderer). The paused pictures matched at 16 bits except that Vulkan Video's last row can differ by up to
+two 8-bit codes. 4:2:2 is checked with software decoding only.
 On the test PC (RX 9070 XT) 8- and 10-bit 4:2:2 HEVC and H.264 decode in software, as planar 4:2:2 that
 Denoise takes: the player's FFmpeg offers no Direct3D 11 decoder for 4:2:2 on any GPU, and the GPU's Vulkan
 Video driver refuses those profiles. 12-bit HEVC also decodes in software there (12-bit AV1 decodes on the
@@ -106,8 +105,8 @@ shader file (`config.denoise_mode`). The browser's menu shows the same row and p
 
 ## Measured results
 
-The pictures do not depend on the renderer: Vulkan and Direct3D 11 give identical pictures. Every GPU
-measurement is on one GPU, the RX 9070 XT.
+GPU measurements are from one Radeon RX 9070 XT. The picture check in [Cost](#cost)
+compares the two versions separately on Vulkan and Direct3D 11.
 
 **What to expect.** On film with grain, the level that keeps grain changes little that the eye sees: on
 the grain films measured it removes a median 2 % of the frame-to-frame noise and nothing of film-like
@@ -117,8 +116,8 @@ luma to the level that keeps grain and +0.13 to +0.87 dB to the other (as made; 
 encoding), makes the picture steadier from frame to frame, and keeps moving areas and the first frames
 after a cut at least as good as the level alone, but for fast-moving animation and, by 0.002 dB, fast-moving
 SDR video at the level that removes grain (Limits); the grain kept changes little (on five films with grain: 0.80
-against 0.82 of the fine grain; 0.38 against 0.36). Temporal was not measured on the real films below; no ghosting was
-measured.
+against 0.82 of the fine grain; 0.38 against 0.36). The real-film measurements below covered the two levels without Temporal.
+These scores do not measure ghosting directly.
 
 **On real film.** Eight 8-bit SDR films with noise or grain, two runs of 8 frames each, shot at the
 source size in the local player with every other effect off; median [range], luma in 8-bit codes:
@@ -190,83 +189,123 @@ in each group (0.62-0.92).
 After encoding it gains more than the level that keeps grain on SDR and animation (+2.19 / +3.51 against
 +1.96 / +2.65 dB); the level that removes grain stays ahead of it (+2.96 / +4.33).
 
-**Cost.** Denoise takes 4.85-6.04 ms per 2160p HDR10 frame on Vulkan and 6.14-7.17 ms on Direct3D 11
-(Cost). The FFmpeg filters run offline on the CPU; their speed was not compared.
+**Cost.** The player timings below cover both levels with and without Temporal.
+The offline CPU comparison did not measure the FFmpeg filters’ speed.
 
 Not measured against: BM3D at tuned settings, KNLMeans, neural denoisers (DnCNN, FFDNet, FastDVDnet,
 DRUNet, SCUNet).
 
 ## Cost
 
-GPU time of Denoise's own passes per frame on the test PC (RX 9070 XT), in the local player, films at
-their own rate with the other plugins as shipped, each setting visited twice in turn; each run's median, the
-ranges over three runs per renderer and two window sizes (1920×1080 and 3840×2160). The time follows the
-source's size more than the window's: within a run the two window sizes differ by up to 0.2 ms at 720p,
-0.7 ms at 1080p and 1.5 ms at 2160p. At film rate the GPU runs at lower clocks; one setting moves by up to
-0.3 ms between runs at 720p, 0.5 ms at 1080p and 1.2 ms at 2160p.
+The measurements through 16 December 2026 are GPU milliseconds on one Radeon RX 9070 XT under
+Windows. Later timings can fall outside these ranges. K keeps grain and R removes
+grain. KT and RT add Temporal. The cost follows the source picture and varies with the content,
+renderer, clock rate and other processing.
 
-| Source | Renderer | keeps grain | removes grain | Temporal adds (keeps grain / removes grain) |
-|---|---|---|---|---|
-| 1280×720 8-bit | Vulkan | 1.06-1.17 ms | 1.04-1.26 ms | +0.17-0.33 / +0.02-0.33 ms |
-| 1920×1080 8-bit | Vulkan | 2.32-2.57 | 2.28-2.62 | +0.03-0.75 / +0.12-0.72 |
-| 3840×2160 10-bit HDR10 | Vulkan | 4.85-6.04 | 4.96-5.65 | +0.21-0.94 / +0.29-1.28 |
-| 1280×720 8-bit | Direct3D 11 | 1.32-1.42 | 1.42-1.52 | +0.18-0.25 / +0.05-0.24 |
-| 1920×1080 8-bit | Direct3D 11 | 2.84-3.00 | 3.24-3.44 | +0.33-0.70 / +0.12-0.32 |
-| 3840×2160 10-bit HDR10 | Direct3D 11 | 6.20-7.05 | 6.14-7.17 | +1.37-2.18 / +1.34-2.39 |
+**In the player.** Each cell gives the range of Denoise time per source frame. The films played
+at their recorded rates, with one additional run series at 2.5× speed.
+With Rescale off and Keep my choices selected, the player visited each setting twice at each
+window size (1920×1080 and 3840×2160) in each of three runs. Each reading is the median of those two visits. The HLG timing uses the same
+10-bit PQ film with a different transfer tag. The two rows for the second 1080p film cover the
+two playback rates. Each visit uses two intervals of 40 fresh GPU timings per Denoise pass.
+[Fit to this GPU](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers) uses
+these readings and a separate set at source size to estimate the time it can save by turning
+Temporal off. The source-size set uses three new starts and two rounds per start on each of
+four films at the recorded rate and five at about 60 fps. For each renderer and level, Fit takes
+the smallest measured fraction saved when one of the six readings in a group is omitted and
+rounds down to a hundredth. Hardware, clock rates and the film itself affect that estimate.
 
-**HLG and 10-bit SDR** were measured in another series: one 3840×2160 10-bit HEVC test clip at 120 fps, decoded
-by the GPU, tagged three ways (BT.709 SDR, BT.2020 PQ, BT.2020 HLG), the window at the source size, three runs per
-renderer. Its times are lower than the table's, likely because the GPU runs at higher clocks at 120 fps than at a
-film's rate, and a test clip is not a film: compare them within the series.
+| Renderer | Film | K | R | KT | RT |
+|---|---|---:|---:|---:|---:|
+| Vulkan | 720p SDR | 0.45–0.47 | 0.46–0.48 | 0.56–0.58 | 0.57–0.58 |
+| Vulkan | 1080p SDR | 0.83–0.86 | 0.83–0.86 | 1.08–1.10 | 1.08–1.11 |
+| Vulkan | 1440×1080 SDR | 0.67–0.68 | 0.67–0.68 | 0.83–0.85 | 0.83–0.85 |
+| Vulkan | 2160p PQ | 2.85–2.90 | 2.87–2.91 | 3.29–3.31 | 3.32–3.39 |
+| Vulkan | 3840×1600 SDR | 2.20–2.22 | 2.21–2.22 | 2.51–2.53 | 2.56–2.58 |
+| Vulkan | 2160p, tagged HLG | 2.86–2.92 | 2.84–2.91 | 3.30–3.33 | 3.34–3.40 |
+| Vulkan | 1080p SDR, second film | 0.95–0.97 | 0.96–0.99 | 1.08–1.09 | 1.08–1.10 |
+| Vulkan | 1080p SDR, second film at 2.5× | 0.93–1.04 | 0.94–1.04 | 1.08–1.09 | 1.08–1.10 |
+| Direct3D 11 | 720p SDR | 0.43–0.50 | 0.44–0.47 | 0.50–0.56 | 0.51–0.58 |
+| Direct3D 11 | 1080p SDR | 1.01–1.16 | 1.04–1.14 | 1.26–1.43 | 1.25–1.43 |
+| Direct3D 11 | 1440×1080 SDR | 0.75–0.80 | 0.75–0.80 | 0.90–0.97 | 0.89–0.97 |
+| Direct3D 11 | 2160p PQ | 3.62–3.73 | 3.64–3.74 | 4.47–4.50 | 4.45–4.50 |
+| Direct3D 11 | 3840×1600 SDR | 2.86–2.96 | 2.87–2.93 | 3.38–3.41 | 3.38–3.41 |
+| Direct3D 11 | 2160p, tagged HLG | 3.63–3.74 | 3.63–3.75 | 4.48–4.55 | 4.46–4.54 |
+| Direct3D 11 | 1080p SDR, second film | 0.97–1.08 | 0.97–1.06 | 1.13–1.29 | 1.14–1.29 |
+| Direct3D 11 | 1080p SDR, second film at 2.5× | 0.91–1.17 | 0.93–1.21 | 1.23–1.50 | 1.17–1.48 |
 
-| Tag | Renderer | keeps grain | removes grain | Temporal adds (keeps grain / removes grain) |
-|---|---|---|---|---|
-| SDR | Vulkan | 4.52-4.55 ms | 4.58-4.72 ms | +0.27-0.34 / +0.15-0.28 ms |
-| PQ | Vulkan | 4.59-4.63 | 4.57-4.62 | -0.05 to -0.03 / -0.01 to +0.00 |
-| HLG | Vulkan | 4.51-4.63 | 4.46-4.67 | -0.06 to +0.04 / -0.08 to +0.12 |
-| SDR | Direct3D 11 | 4.94-4.99 | 4.91-4.96 | +0.15-0.25 / +0.21-0.30 |
-| PQ | Direct3D 11 | 4.56-4.65 | 4.59-4.65 | +0.19-0.32 / +0.25-0.28 |
-| HLG | Direct3D 11 | 4.61-4.66 | 4.62-4.67 | +0.19-0.27 / +0.20-0.27 |
+The two window sizes count together in the player estimate. On the second 1080p film at
+2.5× on Vulkan, the 3840×2160 window saved less than predicted in all three runs at both levels.
+With that window, turning Temporal off saved 0.064 ms per source frame for K and 0.065 for R on
+average. Fit predicted 0.087 and 0.088 ms. In the 1920×1080 window the saving exceeded the estimate
+in all three runs at both levels. The smaller window always came first, so these runs cannot
+isolate the effect of window size.
 
-HLG costs what PQ costs: on each renderer and level the two ranges overlap. On Vulkan with PQ or HLG, Temporal's
-passes ran but added no measurable time on this clip, unlike the HDR10 film in the table above (+0.21-0.94 /
-+0.29-1.28 ms). On that film, measured again, Temporal adds time with either transfer: read as PQ and, tagged,
-as HLG, decoded by the GPU at the film's rate, three runs per renderer at a 1920×1080 and a 3840×2160 window:
+**At higher rates.** A 23.976 fps 2160p 10-bit PQ film at 2.5× speed
+requests 59.94 frames/s. The table compares the previous and current versions
+with Restore, Deband, Chroma and 10-bit error diffusion held fixed. Each setting and version had three warm windows
+of 10 s each, using a silent audio clock. Denoise time is per source frame. Whole-chain GPU time is
+per output frame. The next two columns show off-screen submissions per second and the 99th percentile
+of their intervals in ms. These are medians of the three measurements. The last column gives total
+frame drops during the timed windows. Playback can slow without a counted drop.
+No scan-out or on-screen smoothness measurement was made.
 
-| Transfer | Renderer | keeps grain | removes grain | Temporal adds (keeps grain / removes grain) |
-|---|---|---|---|---|
-| PQ | Vulkan | 4.72-4.93 ms | 4.78-5.11 ms | +0.44-1.13 / +0.49-1.65 ms |
-| HLG | Vulkan | 4.73-5.47 | 4.83-6.23 | +0.06-1.58 / +0.20-0.81 |
-| PQ | Direct3D 11 | 6.16-6.78 | 6.11-7.09 | +1.62-2.10 / +1.55-2.41 |
-| HLG | Direct3D 11 | 6.27-7.14 | 6.35-7.23 | +1.71-2.70 / +1.90-2.19 |
+| Renderer | Mode | Denoise | Whole chain | Submissions/s | p99 ms | Frame drops |
+|---|---|---:|---:|---:|---:|---:|
+| Vulkan | K | 4.50 → 2.75 | 7.10 → 5.38 | 59.94 → 59.94 | 18.60 → 18.49 | 0 → 0 |
+| Vulkan | R | 4.57 → 2.74 | 7.17 → 5.35 | 59.94 → 59.94 | 18.42 → 18.52 | 0 → 0 |
+| Vulkan | KT | 4.94 → 3.27 | 7.54 → 5.85 | 59.93 → 59.94 | 18.66 → 18.43 | 32 → 0 |
+| Vulkan | RT | 5.06 → 3.32 | 7.64 → 5.89 | 59.95 → 59.94 | 18.53 → 18.61 | 0 → 0 |
+| Direct3D 11 | K | 4.87 → 3.85 | 11.62 → 10.59 | 59.94 → 59.94 | 18.62 → 18.47 | 0 → 0 |
+| Direct3D 11 | R | 4.92 → 3.85 | 11.64 → 10.61 | 59.94 → 59.94 | 18.54 → 18.56 | 0 → 0 |
+| Direct3D 11 | KT | 6.28 → 4.53 | 11.92 → 10.14 | 59.94 → 59.94 | 18.39 → 18.57 | 0 → 0 |
+| Direct3D 11 | RT | 6.40 → 4.52 | 12.04 → 10.18 | 59.94 → 59.94 | 18.52 → 18.64 | 0 → 0 |
 
-On the film too, HLG costs what PQ costs: on each renderer and level the ranges overlap. Fit to this GPU's saving
-for Denoise without Temporal counts these readings ([design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)).
+All 32 drops occurred in one visit with the previous version, with a 517 ms gap between submissions.
+The cause is unknown. This comparison alone cannot establish that the new version reduces frame drops.
 
-**The levels:** on Vulkan one or the other is ahead from run to run (-7 to +13 %); on Direct3D 11 the level
-that removes grain costs 6-11 % more at 720p and 13-18 % more at 1080p, and about the same at 2160p (-2 to
-+7 %).
+In separate stress tests at about 120 fps, Vulkan RT had one frame drop in each of four of 44 timed
+windows across two inputs. The earlier version and the same chain with Denoise off each had zero in
+44 windows. These inputs were selected for follow-up after the initial drops. Several processing
+stages slowed briefly. The cause remains unclear.
 
-**Temporal** makes Denoise's passes 1-37 % longer than the same level alone: on Vulkan 2-32 % at 720p, 1-32 %
-at 1080p and 3-23 % at 2160p; on Direct3D 11 3-19 %, 3-24 % and 19-37 %. An earlier run at film rate (four
-rounds, with the default plugins) measured 13-31 %.
+**First use.** A separate 120 fps 2160p PQ pattern used the same processing stages,
+an empty mpv shader cache on the first visit and its saved cache on the second. The driver's cache
+was left intact. The ranges cover the four settings. Compile time sums the logged Denoise compiler
+and pipeline calls, which can overlap. Restart measures the whole chain from script startup to
+the first playback restart. These runs forced Denoise on at startup.
 
-At 23.976 fps a 2160p film keeps the GPU busy with Denoise for about 12-14 % of every second on Vulkan and
-15-17 % on Direct3D 11 (the table's 2160p times without Temporal, 23.976 frames a second). At 2160p HDR,
-59.94 fps (other runs, with the GPU at the higher clocks of a faster rate), with the default plugins,
-Denoise adds 4.4-4.5 ms to the whole frame on Vulkan and 5.8-5.9 ms on Direct3D 11, with no dropped frames.
-On Vulkan every Denoise setting keeps 59.9 frames a second at 1080p and 2160p; on Direct3D 11 at 2160p and
-59.94 fps a later run measured the video below real time with every setting, Temporal or not: 42-56 frames a
-second over three runs, none dropped, against 59.94 without Denoise (Limits). After a Dolby Vision full
-enhancement layer it costs 0.5-0.75 ms more per 2160p frame.
+| Renderer | Cold compile ms | Warm compile ms | Cold restart s | Warm restart s |
+|---|---:|---:|---:|---:|
+| Vulkan | 287.6–310.2 | 1.4–2.3 | 1.36–1.41 | 0.44–0.46 |
+| Direct3D 11 | 4189.3–4592.7 | 0.0–0.0 | 24.44–25.06 | 0.21–0.23 |
 
-**First use.** The GPU compiles Denoise once per video size: 1-4 s on Vulkan, where it applies at once,
-and 10-25 s on Direct3D 11, where it is prepared in the background (`luxacris/shader_warmup.py`) and stays
-off meanwhile, saying so. The local player's first-launch preparation covers both levels, with and
-without Temporal, at 1080p and 4K for SDR, 10-bit SDR, HDR10 and HLG, the form after the Dolby Vision
-enhancement layer (each level, which runs there without Temporal), and with Denoise on the level in use at three common cropped sizes
-(`gpu_prepare.CROPPED_SIZES`;
-[design 11.22](../local-player-design.md#1122-preparing-for-this-gpu-the-first-launch-screen)).
+The local player prepares common formats on first launch, including both levels with and without
+Temporal at 1080p and 2160p for SDR, 10-bit SDR, HDR10 and HLG. It also prepares both levels after
+a Dolby Vision full enhancement layer and, if enabled, the chosen level at three common cropped sizes
+([first launch](../local-player-design.md#1122-preparing-for-this-gpu-the-first-launch-screen)).
+On Direct3D 11 a size that still needs preparation stays off with a status message while the player
+prepares it in the background. The Vulkan player chooses a version for the device. When the
+limits are unknown at first use, the player can start with the version for smaller GPUs and keep
+it for that file. It uses conservative limits when several graphics devices could handle playback. All versions apply the same filter.
+
+**Picture comparison.** On this system the two versions returned identical luma and chroma
+samples on 25 test sequences on each renderer, in all four settings. Both Temporal settings
+also matched on the saved state used by the next frame. The two renderers can differ slightly from
+each other. Those differences also occurred with the earlier version. The checks included footage with motion,
+grain, scene changes and paused redraws. They compare versions of the GPU filter. The limits of the
+quality measurements against a clean picture and the separate reference still apply.
+
+**Video memory.** Dedicated GPU memory in MiB for mpv, sampled after selecting one Temporal level
+in a newly opened player on a film. Ranges cover both levels with two fresh players per level.
+The last column shows the existing figures used in the memory check (Limits).
+
+| Renderer | Source | Fresh players, MiB | Allowance before margin, MiB |
+|---|---|---:|---:|
+| Vulkan | 1080p SDR | 1076.7–1112.7 | 1432 |
+| Vulkan | 2160p HDR10 | 2430.6–2507.6 | 2736 |
+| Direct3D 11 | 1080p SDR | 581.1–581.6 | 504 |
+| Direct3D 11 | 2160p HDR10 | 1978.2–2142.5 | 1876 |
 
 ## Limits and known gaps
 
@@ -290,54 +329,49 @@ enhancement layer (each level, which runs there without Temporal), and with Deno
   keeps grain meets the chroma limits (lowest 99.854 % on SDR, 99.855 % on HDR). Removes grain ·
   temporal reads 99.67-99.83 % for one HDR chroma plane (limit 99.8 %) and 99.847-99.849 % for one SDR
   frame (limit 99.85 %), at most 0.26 code; against the unrounded reference HDR is 100 % and SDR 99.78-
-  99.79 %. Accepted like the level's own. Temporal was not checked on 12-bit or 4:2:2, nor any level on
+  99.79 %. Accepted like the level's own. Temporal was not compared with the CPU reference on 12-bit or 4:2:2, nor any level on
   GPU-decoded nv16, p210 or p212 frames; GPU-decoded p010 and p012 frames give the picture software
   decoding gives (Where it runs).
 * **12-bit, 4:2:2 and HLG** have no quality measurement. 12-bit and 4:2:2 have only the GPU-against-
   reference check, on a PQ evaluation clip scaled to 12-bit codes, its 4:2:2 chroma made from the 4:2:0
   clip's (software decoding). HLG is prepared on first use (First use); its cost is measured on a 3840×2160
   test clip (Cost), its picture is not.
-* **Video memory** (mpv's dedicated video memory, Windows' GPU process counters, a 5 s clip). Denoise without
-  Temporal adds 18-324 MiB on Direct3D 11 and 37-644 MiB on Vulkan over no Denoise, 1080p to 4320p. Temporal
-  adds, over the same level without it: Direct3D 11 +101 MiB at 1080p and +369 MiB at 2160p HDR10; Vulkan +223
-  and +865 MiB (4:2:2 and 4320p not measured). The whole player then used up to 1432 MiB at 1080p and 2736 MiB
-  at 2160p on Vulkan, 504 and 1347 MiB on Direct3D 11. On films (a 1080p SDR and a 2160p HDR10 one, a player
-  just opened, one Temporal level, either level) it used 1166 and 2523 MiB on Vulkan, 402 and 1732 MiB on
-  Direct3D 11, the mean of two players (on Direct3D 11 at 2160p they read up to 70 MiB apart, the highest 1754
-  MiB); one more Direct3D 11 player on the 2160p film read 1876 MiB, the same after 8 minutes of play (Vulkan
-  2530). Temporal stays off, saying ` · temporal needs more video memory`, on a GPU whose video memory is below
-  the renderer's figure, the largest reading at each size (Vulkan 1432 and 2736 MiB, Direct3D 11 504 and
+* **Video memory.** Temporal stays off, saying ` · temporal needs more video memory`, on a GPU whose video memory is below
+  the renderer's historical allowance (Vulkan 1432 and 2736 MiB, Direct3D 11 504 and
   1876 MiB), along the source's size, plus 1 GiB for the desktop and other programs; the 1 GiB is stated, not
   measured. An integrated GPU counts its shared memory too. It is known by Vulkan's device type, on Direct3D
   11 too once the player's Vulkan check at start has answered for that GPU; until then, and where there is no
   such answer (for example, the player told to use Direct3D 11), by its own memory: 512 MiB or less. An APU
   with more of its own then counts only that. Where the GPU's memory cannot be read, Temporal runs as chosen.
-  The figure is one Temporal level in a player just opened: the memory a level takes is kept until the player
-  closes or restarts its renderer, even with Denoise turned off, and each level and video size or format used
-  adds its own. With a 1080p and a 2160p film and both levels in about 3 minutes, the player used up to 489
-  MiB (Direct3D 11) and 909 MiB (Vulkan) more than with one level on the 2160p film in a player just opened,
-  and up to 322 and 695 MiB more than the figure; one level played on for 8 minutes used the same, but a
-  level that came back after about 2 minutes of each step once used more. If memory still runs out,
-  Windows usually moves memory to the system first (slower frames, not measured); if a texture cannot be made,
-  mpv drops the pass and Denoise turns off for the file: `Noise reduction off · Denoise failed on this GPU`.
+  The original figures were measured with one Temporal level in a newly opened player. Direct3D 11
+  used more than its historical allowance in the recent measurements in [Cost](#cost), still within
+  the allowance plus the margin. Memory can stay allocated after turning Denoise off, and visiting
+  other levels, sizes or formats can add to it.
+  If memory still runs out, Windows can move resources to system memory. The effect on frame time was
+  not measured. If a texture cannot be made, the pass fails and Denoise turns off for the file with
+  `Noise reduction off · Denoise failed on this GPU`.
 * **Temporal at cuts and jumps.** Where a frame does not follow the one shown (a seek, a step back, a new
   file, Temporal turned on while the video plays) the picture is the same as a fresh start from that frame,
   on both renderers; turned off and on again on a paused frame, it shows the picture it showed. After a
   scene cut the first frames are at least as good as the level alone on the evaluation set; on the tuning
   set the level that removes grain reads the first frame after a cut 0.05-0.14 dB below it on HDR video.
   A change of window size was not probed.
+* **Paused screenshots.** With Sync to the display on, mpv can render the next frame before
+  the player pauses. A screenshot can then use less history than the first render of that frame.
+  This also occurred with the earlier Denoise version. Repeated screenshots of the paused frame
+  agreed. The picture on the display was not measured.
 * **The file's last frame** has no next frame: there Temporal gains less (+0.01 to +0.52 dB over the
   level alone, about as much as Temporal without the next frame), and at the level that removes grain on
   fast motion 0.004-0.032 dB less than the level alone (tuning set).
-* **Direct3D 11 at 2160p and 60 frames a second** stays below real time with every Denoise setting, Temporal
-  or not (42-56 frames a second, none dropped; Cost). Fit to this GPU's steps were not re-read for it.
+* **Frame rate.** A zero drop count can accompany playback below the requested rate. See Cost for the
+  separate submission rate on the 2160p HDR film. Results on other GPUs and on Linux are unknown.
 * **Noisy shadows.** On video with much noisier shadows than the rest of the picture, some of the
   shadows' noise stays visible.
 * **After a Dolby Vision full enhancement layer** the level that keeps grain was not measured (its golden
   frame `denoise-after` pins its pixels, not its effect). It never combines with Double, which is off
   wherever the full layer is added (`test_double_never_runs_with_the_form_after_the_layer`).
-* **First use on Direct3D 11:** off for 10-25 s for a size the first launch did not prepare; Lux Acris
-  for the browser prepares sizes beyond 1080p SDR when a video needs them.
+* **First use on Direct3D 11.** Denoise stays off while a new size is prepared. The browser
+  prepares sizes beyond 1080p SDR when a video needs them.
 * No command-line tool for other players: `denoise.shader_file` and `generate` are the API.
 
 ## Code
@@ -345,13 +379,18 @@ enhancement layer (each level, which runs there without Temporal), and with Deno
 * Every generated file starts with the hook-interface header: [hook-interface.md](hook-interface.md).
 * `luxacris/denoise.py`: `video_format`, `generate`, `shader_file`
   (`denoise-<w>x<h>-<bits>bit-<sub>-<strength>-<sha12>.glsl`; `STRENGTHS`; `AFTER_LAYER`, `SITES` for the
-  form after the layer). Vulkan Video's padded frames run too.
+  form after the layer). Vulkan Video's padded frames run too. When generating a file for an unknown
+  device, use `small=True` for the same program as the [shader pack](../user-guide/shader-pack.md).
+  The default program requires 32 KiB of workgroup memory. `large=True` also needs at least 512
+  invocations per workgroup in a 16×32 group. To match the player's selection for a Vulkan
+  device meeting both limits, set `vulkan=True` and use `large=True` only with Temporal off.
+  Direct3D 11 uses `large=True` at all four settings. The player chooses automatically.
 * `luxacris/config.py`: `DENOISERS`, `DEFAULT_DENOISER`, `DEFAULT_DENOISE_TEMPORAL`, `denoise_mode`,
   `with_denoiser`, `PIPELINE`.
 * `luxacris/player_stages.py`: `_denoise_mode`, `_denoise_label`, `_denoise_value`;
   `luxacris/player_shaders.py`: `_denoise_shader`, `_denoise_status`, `_denoise_job`, `_denoise_waits`;
   `luxacris/app.py`: the settings load; `luxacris/browser_protocol.py`: `PICTURE`, `validate_picture`;
-  `luxacris/shader_warmup.py`: `DenoiseClass`, `denoise_class`, `denoise_prewarm`;
+  `luxacris/shader_warmup.py`: `DenoiseClass`, `denoise_layout`, `denoise_class`, `denoise_prewarm`;
   `luxacris/player_ui.py`: the row and page.
 
 ## Tests
@@ -363,8 +402,8 @@ results) come from a separate measurement.
 |---|---|---|
 | `tests/test_denoise.py` | formats and reasons, the two levels and Temporal (shader texts pinned), the generated shader, pipeline order, protocol, player wiring (off by default, runs first, status, failures, settings, the menu page) | routine |
 | `tests/test_config.py`, `tests/test_picture_status.py`, `tests/test_shared_hooks.py` | pipeline order, menu values and pages | routine |
-| `tests/test_denoise_warmup.py` | the background preparation; its last test on real Direct3D 11: the picture never stops while Denoise compiles | routine; last test `LUXACRIS_INTEGRATION=1` |
+| `tests/test_denoise_warmup.py` | the background preparation; playback during preparation and the active passes of all four settings on Direct3D 11 | routine and `LUXACRIS_INTEGRATION=1` |
 | `tests/test_golden_frames.py` (`denoise`, `denoise-strong`, `denoise-medium-temporal`, `denoise-strong-temporal`, `denoise-after`, `denoise-strong-after`, `chain-odd`) | Denoise's pixels against reference frames, Vulkan and Direct3D 11 ([dev/testing.md](../dev/testing.md#golden-frames)) | `LUXACRIS_INTEGRATION=1` |
 | `tests/test_browser_shaders.py`, `tests/test_browser_processing_gpu.py` | the page's Denoise on other sites: its script pinned with the player's passes, both levels on the real GPU | routine; the second `LUXACRIS_INTEGRATION=1` |
 | `tests/test_dv_enhancement_layer_mpv.py` | real mpv, Dolby Vision profile 7 samples: MEL runs the planes' form, FEL composed the form after the layer | `LUXACRIS_INTEGRATION=1` |
-| `tests/test_denoise_player.py` | real mpv: Denoise runs first, all its passes run, Temporal paused (redraws identical; off and on again, the same picture; after playing and after a step forward not a fresh start's, after a seek and a step back a fresh start's), Compare, failure, padded planes, with Upscale and Double; a GPU decoder's p010 and p012 against software decoding at the same frame (both renderers, three settings) | `LUXACRIS_INTEGRATION=1` |
+| `tests/test_denoise_player.py` | real mpv: Denoise runs first, all its passes run, Temporal on matching pictures with different next frames, paused redraws and toggles mid-playback and at the end, history after playing to the last frame and after stepping forward, fresh starts after a seek or step back, Compare, failure, padded planes, with Upscale and Double; a GPU decoder's p010 and p012 against software decoding at the same frame (both renderers, all four settings) | `LUXACRIS_INTEGRATION=1` |

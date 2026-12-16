@@ -16,10 +16,11 @@ Double):
   fp32 accumulator and result, subgroup scope (vkGetPhysicalDeviceCooperativeMatrix-
   PropertiesKHR), as a compute-stage feature (the matrix passes are compute hooks).
 
-The device is the one libplacebo picks when mpv is not told one (--vulkan-device): the
-first discrete GPU, else the first integrated one. It is probed once per session through
-the Vulkan loader in a child process (probe_command; PROBE_TIMEOUT): creating a Vulkan
-instance loads every implicit layer (overlays, capture tools), and a crashing one must
+Prefer the first discrete GPU, else the first integrated one. Surface support can
+affect libplacebo's choice. For Denoise use limits common to the possible devices.
+The probe runs once per session through the Vulkan loader in a child process
+(probe_command, PROBE_TIMEOUT). Creating a Vulkan instance loads every implicit
+layer (overlays, capture tools), and a crashing one must
 not take the player down with it. prefetch() starts the probe in the background at
 launch (not when the player is told to use Direct3D 11 or OpenGL), and a decision never
 waits for it: while it runs, the DXGI adapter names decide, and prefetch's callback lets
@@ -33,7 +34,7 @@ A GPU of the allow-list is also checked once per driver (luxacris.matrix_check: 
 picture and time against the plain passes'); checked() takes its verdict, and decide() says no,
 with the reason, for a GPU whose matrix cores failed it.
 """
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import atexit
 import functools
 import json
@@ -67,6 +68,9 @@ class Device:
     shapes: tuple = field(default=())  # (M, N, K, A, B, C, Result, scope) of the device, if probed
     source: str = 'vulkan'           # 'vulkan' or 'dxgi'
     driver: int = 0                  # Vulkan's driverVersion (0: unknown, as from DXGI)
+    shared_memory: int = 0           # maxComputeSharedMemorySize in bytes (0: unknown)
+    workgroup_invocations: int = 0   # maxComputeWorkGroupInvocations
+    workgroup_size: tuple = ()       # maxComputeWorkGroupSize (x, y, z)
 
 
 # Allow-list by architecture, from the adapter name (Vulkan or DXGI description).
@@ -176,7 +180,7 @@ _JOB = child_jobs.Job()             # the probe's children (Windows): ended with
 
 
 def device():
-    """The Device mpv's Vulkan renderer runs on (probed once per session), or None; PENDING
+    """The likely Vulkan device with common compute limits (probed once per session), or None; PENDING
     while prefetch()'s probe runs (a caller never waits for it then)."""
     if _PENDING.is_set():
         return PENDING
@@ -292,16 +296,24 @@ def _device():
     if sys.platform != 'win32':
         return None
     found = probe_vulkan()      # no loader, no driver, a crash: decided by the adapter names
-    if not found:
-        try:
-            found = _dxgi_adapters()
-        except Exception:
-            found = []
-    return pick(found)
+    if found:
+        return _common_limits(pick(found), found)
+    try:
+        return pick(_dxgi_adapters())
+    except Exception:
+        return None
+
+
+def _common_limits(device, devices):
+    """The probe has no output surface. Preserve the adapter and its matrix capabilities,
+    but require the Denoise workgroup to fit whichever device can present the picture."""
+    return replace(device, shared_memory=min(d.shared_memory for d in devices),
+                   workgroup_invocations=min(d.workgroup_invocations for d in devices),
+                   workgroup_size=tuple(map(min, zip(*(d.workgroup_size for d in devices)))))
 
 
 def pick(devices):
-    """libplacebo's choice without --vulkan-device: the first discrete GPU, else the first."""
+    """Prefer the first discrete GPU, else the first of the probed adapters."""
     return next((d for d in devices if d.discrete), devices[0] if devices else None)
 
 
@@ -350,7 +362,9 @@ def probe_vulkan():
             return []
         rows = json.loads(out.decode('utf-8', errors='replace').strip().splitlines()[-1])
         return [Device(r['name'], int(r['vendor']), int(r['device_id']), bool(r['discrete']), r['extension'],
-                       tuple(tuple(int(x) for x in s) for s in r['shapes']), 'vulkan', int(r.get('driver') or 0))
+                       tuple(tuple(int(x) for x in s) for s in r['shapes']), 'vulkan', int(r.get('driver') or 0),
+                       int(r.get('shared_memory') or 0), int(r.get('workgroup_invocations') or 0),
+                       tuple(int(v) for v in (r.get('workgroup_size') or ())))
                 for r in rows]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, IndexError):
         return []
@@ -368,6 +382,20 @@ def probe_main(argv=None):
     sys.stdout.write(json.dumps([asdict(d) for d in found]) + '\n')
     sys.stdout.flush()
     return 0
+
+
+def _device_properties(data):
+    driver, vendor, device_id, kind = (int.from_bytes(data[o:o + 4], 'little') for o in (4, 8, 12, 16))
+    if kind == 4:      # VK_PHYSICAL_DEVICE_TYPE_CPU, excluded by mpv with gpu-sw off
+        return None
+    name = data[20:276].split(b'\0', 1)[0].decode(errors='replace')
+    # Offsets in limits on the 64-bit VkPhysicalDeviceProperties ABI.
+    shared_memory, invocations, size = 0, 0, ()
+    if sys.maxsize > 2**32:
+        shared_memory = int.from_bytes(data[512:516], 'little')
+        invocations = int.from_bytes(data[528:532], 'little')
+        size = tuple(int.from_bytes(data[o:o + 4], 'little') for o in (532, 536, 540))
+    return driver, vendor, device_id, kind, name, shared_memory, invocations, size
 
 
 def _vulkan_devices(loader=''):
@@ -404,22 +432,28 @@ def _vulkan_devices(loader=''):
     def fn(name, *args):
         addr = gipa(inst, name)
         return C.WINFUNCTYPE(C.c_int32, *args)(addr) if addr else None
-    out = []
+    out, others = [], []
     try:
         enum = fn(b'vkEnumeratePhysicalDevices', C.c_void_p, C.POINTER(C.c_uint32), C.c_void_p)
         props_fn = fn(b'vkGetPhysicalDeviceProperties', C.c_void_p, C.c_void_p)
         exts_fn = fn(b'vkEnumerateDeviceExtensionProperties', C.c_void_p, C.c_char_p, C.POINTER(C.c_uint32), C.c_void_p)
         mat_fn = fn(b'vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR', C.c_void_p, C.POINTER(C.c_uint32), C.c_void_p)
         n = C.c_uint32()
-        enum(inst, C.byref(n), None)
+        if enum(inst, C.byref(n), None) != 0:
+            return []
         devs = (C.c_void_p * n.value)()
-        enum(inst, C.byref(n), devs)
+        if enum(inst, C.byref(n), devs) != 0:
+            return []                 # incomplete device list
         for pd in devs[:n.value]:
             raw = C.create_string_buffer(4096)              # VkPhysicalDeviceProperties (824 bytes)
             props_fn(pd, raw)
-            driver, vendor, dev_id, kind = (int.from_bytes(raw.raw[o:o + 4], 'little') for o in (4, 8, 12, 16))
-            name = raw.raw[20:276].split(b'\0', 1)[0].decode(errors='replace')
-            if kind not in (1, 2):                           # integrated or discrete GPUs only
+            properties = _device_properties(raw.raw)
+            if properties is None:
+                continue
+            driver, vendor, dev_id, kind, name, shared_memory, invocations, size = properties
+            if kind not in (1, 2):     # matrix checks use only integrated and discrete GPUs
+                others.append(Device(name, vendor, shared_memory=shared_memory,
+                                     workgroup_invocations=invocations, workgroup_size=size))
                 continue
             m = C.c_uint32()
             exts_fn(pd, None, C.byref(m), None)
@@ -436,11 +470,13 @@ def _vulkan_devices(loader=''):
                     p.sType = 1000506001                     # VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR
                 mat_fn(pd, C.byref(k), arr)
                 shapes = tuple((p.M, p.N, p.K, p.A, p.B, p.C, p.R, p.scope) for p in arr[:k.value])
-            out.append(Device(name, vendor, dev_id, kind == 2, has, shapes, 'vulkan', driver))
+            out.append(Device(name, vendor, dev_id, kind == 2, has, shapes, 'vulkan', driver, shared_memory, invocations, size))
     finally:
         destroy = gipa(inst, b'vkDestroyInstance')
         if destroy:
             C.WINFUNCTYPE(None, C.c_void_p, C.c_void_p)(destroy)(inst, None)
+    if others:
+        return [_common_limits(d, [d, *others]) for d in out]
     return out
 
 

@@ -1128,11 +1128,27 @@ class ShadersMixin:
         self.denoise_status = ''
         self._denoise_said = ''          # the Denoise form last said in the Playback log (this file)
         self.denoise_active = None       # the Denoise shader applied once the renderer was known, or None
+        self._denoise_small = False      # keep this file's shader when a pending Vulkan probe answers
         self._denoise_wait = False       # Denoise waits for its warm-up (_denoise_waits)
+        self._denoise_prewarm_pending = False    # launch jobs for future files await the device probe
 
     def _denoise_available(self):
         return (self.denoise.isChecked() and self.denoise_format.supported and not self.denoise_failed
                 and "denoise" not in self.hook_idle)
+
+    def _denoise_layout(self, strength, prewarm=False):
+        api = self.render_api()
+        if api is None:
+            try:
+                api = gpu_api.request().api
+            except ValueError:          # mpv's start reports an invalid request
+                api = None
+        if prewarm:
+            return shader_warmup.denoise_layout(api, pending=None, strength=strength)
+        return shader_warmup.denoise_layout(api, self._denoise_small, strength=strength)
+
+    def _denoise_class(self, strength):
+        return shader_warmup.denoise_class(self.denoise_format, strength, *self._denoise_layout(strength))
 
     def _denoise_shader(self):
         """Denoise's shader for this video, or None: off, or it cannot run (_denoise_status says why;
@@ -1140,25 +1156,26 @@ class ShadersMixin:
         self.denoise_error = ''
         if not self._denoise_available() or self._tier_apply_candidate("denoise"):
             return None
-        strength = self._denoise_mode()
+        cls = self._denoise_class(self._denoise_mode())
         grain = self._grain_after()
 
-        def written(mode):
-            return self._cached(('denoise', self.denoise_format, mode, grain),
-                                lambda: shader_forms.before_grain_file(
-                                    dnz.shader_file(self.denoise_format, mode, SHADER_CACHE), grain))
+        def written(program):
+            return self._cached(('denoise', program, grain),
+                                lambda: shader_forms.before_grain_file(program.shader_file(SHADER_CACHE), grain))
         try:
-            shader = written(strength)
+            shader = written(cls)
         except (OSError, ValueError) as error:
             self._player_note(f"Denoise shader could not be written, noise reduction off: {_reason(error)}")
             self.denoise_error = "Denoise shader could not be written"
             return None
+        self._denoise_small = cls.small
         temporal_stepped = self._tier_candidate("denoise_temporal") and self._denoise_temporal_runs(stepped=False)
         if temporal_stepped:
             # Fit to this GPU's cache key names Denoise with Temporal, as without the step (_tier_wants); where
             # that file cannot be written the chain is keyed by the one that runs, and Denoise still runs
             try:
-                self._tier_wants["denoise"] = Path(written(denoise_mode(self.denoiser.currentText(), True))).name
+                desired = denoise_mode(self.denoiser.currentText(), True)
+                self._tier_wants["denoise"] = Path(written(self._denoise_class(desired))).name
             except (OSError, ValueError) as error:
                 if ("denoise key", _reason(error)) not in self._tier_said:
                     self._tier_said.add(("denoise key", _reason(error)))
@@ -1184,7 +1201,7 @@ class ShadersMixin:
         if self.rca_warmup is None or not self._denoise_available():
             return None
         src = shader_warmup.source(self.hooked_params())
-        cls = shader_warmup.denoise_class(self.denoise_format, self._denoise_mode())
+        cls = self._denoise_class(self._denoise_mode())
         return (cls, src) if cls is not None and src else None
 
     def _denoise_pending_job(self):
@@ -1370,6 +1387,19 @@ class ShadersMixin:
         self.rca_mma_failed = why
         self._player_note(f"Restore: matrix cores unavailable ({why}); running without them")
 
+    def _prewarm_denoise(self):
+        """Prepare the common sizes once the launch timer and the GPU probe are both ready."""
+        self._denoise_prewarm_pending = False
+        if not self.denoise.isChecked():
+            return
+        strength = self._denoise_mode()
+        layout = self._denoise_layout(strength, prewarm=True)
+        if layout[0] is None:
+            self._denoise_prewarm_pending = True
+        else:
+            jobs = shader_warmup.denoise_prewarm(strength, *layout)
+            self.rca_warmup.request(prewarm=jobs, behind=True)
+
     def enable_rca_warmup(self, delay_ms=3000):
         """Compile artifact removal for this GPU in the background (shader_warmup),
         starting shortly after launch while it is switched on and the window shows
@@ -1400,8 +1430,7 @@ class ShadersMixin:
                     # After Restore's and Double's launch jobs; with Restore on, the pair the player runs
                     restore = self._rca_mma() if self.artifacts.isChecked() else None
                     self.rca_warmup.request(prewarm=shader_warmup.deband_prewarm(presets, restore), behind=True)
-                if self.denoise.isChecked():
-                    self.rca_warmup.request(prewarm=shader_warmup.denoise_prewarm(self._denoise_mode()), behind=True)
+                self._prewarm_denoise()
                 if self._chroma_chosen():
                     self.rca_warmup.request(prewarm=shader_warmup.chroma_prewarm(self._render_api_now()), behind=True)
         QTimer.singleShot(delay_ms, prewarm)
@@ -2052,6 +2081,7 @@ class ShadersMixin:
         self.downscale_trc = downscale.transfer(None)
         self.sharpen_source = False         # video-params is unset until the new file's first frame
         self.denoise_format, self._denoise_said = dnz.video_format(None), ''
+        self._denoise_small = False
         self.doubler_format, self._doubler_reach = doubler.video_format(None), None
 
     def _init_rca(self):

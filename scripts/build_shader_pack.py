@@ -185,7 +185,9 @@ def shaders():
     plane_formats = list(dict.fromkeys((f.width, f.height, f.bits) for f in SIZED))
     for w, h, bits in plane_formats:
         f = Format(w, h, bits, 'sdr')
-        out += [Shader(denoise_file(f, s), 'denoise', (w, h, bits), {'preset': s}) for s in DENOISE_LEVELS]
+        # No device probe for a distributed file. Use the same program as the player with unknown limits.
+        out += [Shader(denoise_file(f, s), 'denoise', (w, h, bits), {'preset': s, 'denoise_small': True})
+                for s in DENOISE_LEVELS]
     for f in dict.fromkeys(Format(x.width, x.height, x.bits, 'sdr' if x.signal == 'sdr' else 'pq') for x in SIZED):
         out += [Shader(restore_file(f, p), 'restore', (f.width, f.height, f.bits, f.signal), {'preset': p})
                 for p in rca.PRESETS]

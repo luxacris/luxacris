@@ -80,6 +80,36 @@ def test_chromas_loss_is_the_midpoint_of_the_range_its_page_states():
     assert f'about {float(low):.1f} to {float(high):.1f} dB on natural video' in preset_menu.STEP_NOTES['chroma']
 
 
+def test_denoise_points_in_the_flow_page_use_measured_times_for_each_setting():
+    import re
+    docs = Path(qt.__file__).resolve().parents[1] / 'docs'
+    cost = (docs / 'plugins' / 'denoise.md').read_text(encoding='utf-8').split('\n## Cost\n', 1)[1]
+    flow = (docs / 'dev' / 'fit-to-gpu-flow.html').read_text(encoding='utf-8')
+    films = {'720p SDR': 'P720', '1080p SDR': 'P1080', '2160p PQ': 'P2160'}
+    apis = {'Vulkan': 'VK', 'Direct3D 11': 'DX'}
+    measurements = {}
+    for line in cost.splitlines():
+        if line.startswith('| '):
+            api, film, *values = line[2:-2].split(' | ')
+            if api in apis and film in films and len(values) == 4:
+                key = apis[api], films[film]
+                assert key not in measurements
+                measurements[key] = values
+    assert set(measurements) == set(itertools.product(apis.values(), films.values()))
+    derived = flow.split('const DERIVED = ', 1)[1].split('\n', 1)[0]
+    assert 'Fit estimates the fraction saved from the renderer and level.' in flow
+    for setting, i in (('medium', 0), ('strong', 1), ('medium_t', 2), ('strong_t', 3), ('light', 0), ('light_t', 2)):
+        name = 'denoise_' + setting
+        assert name not in derived
+        points = flow.split(name + ": { basis:'src', pts:[", 1)[1].split(']}', 1)[0]
+        rows = re.findall(r"api:(\w+), src:(\w+), ms:([0-9.]+), range:'([^']+)'", points)
+        assert len(rows) == len(measurements)
+        assert {(api, size) for api, size, _, _ in rows} == set(measurements)
+        for api, size, ms, span in rows:
+            assert span == measurements[api, size][i]
+            assert ms == span.split('–')[1]
+
+
 def test_chromas_note_and_estimates_match_its_measured_cost():
     """Rebuild the six player readings from Cost. Compare only the part above colour conversion.
     Noise in Double changes the whole frame even if the chroma passes take the same time.
@@ -5692,14 +5722,19 @@ def test_denoise_without_temporal_ships_after_chroma_and_before_restores_chroma(
     assert qt.line(True, ('denoise_temporal',), False) == 'Denoise without Temporal'
     # its predicted saving per renderer and level: at most Temporal's least part measured with any one reading left
     # out, and no more than a hundredth below it (a share too small passes the step over for a costlier one);
-    # Vulkan: the 2160p film over two days (keeps grain) and read as HLG (removes grain)
-    least = {('vulkan', 'medium'): 0.099, ('vulkan', 'strong'): 0.100, ('d3d11', 'medium'): 0.134,
-             ('d3d11', 'strong'): 0.048}
+    # Denoise timings from films with one of the six readings omitted, by renderer and level.
+    least = {('vulkan', 'medium'): 0.0862958, ('vulkan', 'strong'): 0.0801546, ('d3d11', 'medium'): 0.1218318,
+             ('d3d11', 'strong'): 0.1213294}
     for (api, level), part in least.items():
         assert part - 0.01 <= qt.temporal_estimate(1.0, api, level) <= part, (api, level)
-    # Direct3D 11, removes grain, 1080p: 0.192 of 3.54 ms measured; another renderer or level: the smallest share
-    assert qt.temporal_estimate(3.54, 'd3d11', 'strong') <= 0.192
-    assert qt.temporal_estimate(1.0, 'opengl', 'medium') == qt.temporal_estimate(1.0, 'vulkan', None) == 0.04
+    # Direct3D 11, Removes grain, 1080p SDR. The predicted saving must fit in the measured step.
+    assert qt.temporal_estimate(1.321408, 'd3d11', 'strong') <= 0.235200
+    # Separate 1080p film on Direct3D 11, first at native speed and then at 2.5 times that rate.
+    assert qt.temporal_estimate(1.401243, 'd3d11', 'medium') <= 0.176450
+    assert qt.temporal_estimate(1.401524, 'd3d11', 'strong') <= 0.170745
+    assert qt.temporal_estimate(1.399817, 'd3d11', 'medium') <= 0.172951
+    assert qt.temporal_estimate(1.407354, 'd3d11', 'strong') <= 0.172380
+    assert qt.temporal_estimate(1.0, 'opengl', 'medium') == qt.temporal_estimate(1.0, 'vulkan', None) == 0.08
     assert qt.temporal_estimate(0.0, 'vulkan', 'medium') == 0.0
     # Denoise off (a candidate) holds it: each combination of the ladder with it on comes once
     on = qt.combinations(qt.Plan(allowed=qt.SHIPPED | {'denoise'}))

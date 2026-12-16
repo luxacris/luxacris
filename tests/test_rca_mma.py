@@ -420,9 +420,36 @@ def test_the_device_must_offer_the_extension_and_the_16x16x16_fp16_shape():
     assert MC.allowed(None) == (False, 'GPU unknown')
 
 
-def test_the_device_is_the_one_libplacebo_picks():
+def test_the_probe_prefers_a_discrete_device():
     igpu = MC.Device('AMD Radeon(TM) Graphics', MC.AMD, discrete=False)
     assert MC.pick([igpu, RDNA4]) == RDNA4 and MC.pick([igpu]) == igpu and MC.pick([]) is None
+
+
+@pytest.mark.parametrize('other,small,large', [
+    ({}, False, True),
+    ({'workgroup_size': (16, 31, 1)}, False, False),
+    ({'workgroup_size': (15, 32, 1)}, False, False),
+    ({'workgroup_size': ()}, False, False),
+    ({'workgroup_invocations': 256}, False, False),
+    ({'shared_memory': 16384}, True, False),
+    ({'shared_memory': 0}, True, False),
+])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_denoise_fits_both_adapters_but_matrix_properties_stay_with_the_preferred_one(
+        monkeypatch, fresh_probe, other, small, large, reverse):
+    from dataclasses import replace
+    preferred = replace(RDNA4, shared_memory=65536, workgroup_invocations=1024, workgroup_size=(1024, 1024, 64))
+    second = MC.Device('integrated', 1, discrete=False, shared_memory=32768, workgroup_invocations=512,
+                       workgroup_size=(16, 32, 1))
+    alternate = replace(second, **other)
+    adapters = [alternate, preferred] if reverse else [preferred, alternate]
+    monkeypatch.setattr(MC, 'probe_vulkan', lambda: adapters)
+    answer = MC.device()
+    assert answer == replace(preferred, shared_memory=alternate.shared_memory,
+                             workgroup_invocations=alternate.workgroup_invocations, workgroup_size=alternate.workgroup_size)
+    assert MC.answered() is answer
+    assert shader_warmup.denoise_layout('vulkan') == (small, large, large)
+    assert shader_warmup.denoise_layout('d3d11') == (False, True, False)
 
 
 def test_only_vulkan_asks_and_only_vulkan_explains():
@@ -654,6 +681,30 @@ def test_plane_hooks_with_matrix_cores_need_a_buffer_list():
         S.plane_hooks(d, 1920, 1080, '', mma=True)
 
 
+@pytest.mark.parametrize('bits', [32, 64])
+def test_the_vulkan_properties_include_the_compute_limits(monkeypatch, bits):
+    import sys
+    data = bytearray(824)
+    struct.pack_into('<4I', data, 4, 17, MC.AMD, 0x7550, 2)
+    data[20:23] = b'GPU'
+    struct.pack_into('<3I', data, 508, 77, 32768, 23)
+    struct.pack_into('<6I', data, 524, 99, 512, 16, 32, 1, 77)
+    monkeypatch.setattr(sys, 'maxsize', 2**(bits - 1) - 1)
+    limits = (32768, 512, (16, 32, 1)) if bits == 64 else (0, 0, ())
+    assert MC._device_properties(data) == (17, MC.AMD, 0x7550, 2, 'GPU', *limits)
+
+
+@pytest.mark.parametrize('kind', [0, 1, 2, 3, 4])
+def test_the_software_device_does_not_limit_the_hardware_renderer(kind):
+    data = bytearray(824)
+    struct.pack_into('<I', data, 16, kind)
+    props = MC._device_properties(data)
+    if kind == 4:
+        assert props is None
+    else:
+        assert props[3] == kind
+
+
 def test_the_vulkan_probe_runs_in_a_child_process(monkeypatch):
     """The probe's child prints the devices as JSON; a child that crashes, prints nonsense or
     hangs past PROBE_TIMEOUT finds nothing (the DXGI names decide then), never an exception."""
@@ -661,7 +712,14 @@ def test_the_vulkan_probe_runs_in_a_child_process(monkeypatch):
     import sys
     rows = [{'name': 'AMD Radeon RX 9070 XT', 'vendor': MC.AMD, 'device_id': 0x7550, 'discrete': True,
              'extension': True, 'shapes': [[16, 16, 16, 0, 0, 1, 1, 3]], 'source': 'vulkan'}]
+    from dataclasses import replace
+    with_limit = [dict(rows[0], shared_memory=65536)]
+    full = [dict(with_limit[0], workgroup_invocations=768, workgroup_size=[256, 64, 32])]
     for code, found in ((f'print({json.dumps(json.dumps(rows))})', [RDNA4]),
+                        (f'print({json.dumps(json.dumps(with_limit))})', [replace(RDNA4, shared_memory=65536)]),
+                        (f'print({json.dumps(json.dumps(full))})', [replace(RDNA4, shared_memory=65536,
+                                                                             workgroup_invocations=768,
+                                                                             workgroup_size=(256, 64, 32))]),
                         ('import os; os._exit(3221225477)', []),           # an access violation in a layer
                         ('print("not json")', []),
                         ('import time; time.sleep(30)', [])):

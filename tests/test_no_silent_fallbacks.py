@@ -621,7 +621,10 @@ def test_an_mpv_without_the_players_libplacebo_patches_says_so_on_the_hdr_pages(
 
 
 @pytest.mark.parametrize('integrated', [False, True])
-def test_temporal_on_a_gpu_with_too_little_video_memory_is_off_and_says_why(player, monkeypatch, integrated):
+@pytest.mark.parametrize('limit,invocations,small,large', [(16384, 512, True, False), (32768, 256, False, False),
+                                                         (32768, 512, False, True)])
+def test_temporal_on_a_gpu_with_too_little_video_memory_is_off_and_says_why(player, monkeypatch, integrated, limit,
+                                                                            invocations, small, large):
     """Denoise's Temporal on a GPU with less video memory than it needs at the video's size
     (denoise.temporal_memory; an integrated GPU counts its dedicated and shared memory, quality_tiers.video_memory)
     does not run: the level runs without it, never another mode in its place, and the row, the status and the
@@ -633,9 +636,11 @@ def test_temporal_on_a_gpu_with_too_little_video_memory_is_off_and_says_why(play
     need = D.temporal_memory(3840, 2160, 'vulkan')
     assert need > D.temporal_memory(3840, 2160, 'd3d11')     # each renderer's own measured line
     gpu = (0x1002, 0x7550)                  # conftest's GPU (matrix_core_gpu, keep_gpu_fit_cache_private)
-    if integrated:      # an APU with a 2 GiB carve-out: integrated by Vulkan's device type, not by its memory
-        device = replace(matrix_cores.device(), discrete=False)
-        monkeypatch.setattr(matrix_cores, 'device', lambda: device)
+    # An APU with a 2 GiB carve-out is integrated by Vulkan's device type.
+    device = replace(matrix_cores.device(), discrete=not integrated, shared_memory=limit,
+                     workgroup_invocations=invocations, workgroup_size=(16, 32, 1))
+    monkeypatch.setattr(matrix_cores, 'device', lambda: device)
+    monkeypatch.setattr(matrix_cores, 'answered', lambda: device)
     short = (2 << 30, need - (2 << 30) - (1 << 20)) if integrated else (need - (1 << 20), 8 << 30)
     monkeypatch.setattr(quality_tiers, '_MEMORY', [{gpu: short}])
     notes = []
@@ -648,7 +653,7 @@ def test_temporal_on_a_gpu_with_too_little_video_memory_is_off_and_says_why(play
         [shader] = [s for s in player.props['glsl-shaders'] if 'denoise-' in s]
         return Path(shader).read_text(encoding='utf-8')
 
-    assert denoiser() == D.generate(3840, 2160, 10, (2, 2), 'medium')
+    assert denoiser() == D.generate(3840, 2160, 10, (2, 2), 'medium', small=small, large=large, vulkan=large)
     label = 'Denoise · keeps grain' + DENOISE_TEMPORAL_MEMORY
     assert player.picture_values()['denoise'] == label
     assert player.denoise_status == f'{label} · 3840×2160 10-bit 4:2:0'
@@ -661,7 +666,7 @@ def test_temporal_on_a_gpu_with_too_little_video_memory_is_off_and_says_why(play
     enough = (2 << 30, need - (2 << 30)) if integrated else (need, 0)
     monkeypatch.setattr(quality_tiers, '_MEMORY', [{gpu: enough}])
     player.apply_picture()
-    assert denoiser() == D.generate(3840, 2160, 10, (2, 2), 'medium-temporal')
+    assert denoiser() == D.generate(3840, 2160, 10, (2, 2), 'medium-temporal', small=small, vulkan=large)
     assert player.picture_values()['denoise'] == 'Denoise · keeps grain · temporal'
 
 

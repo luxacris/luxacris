@@ -52,13 +52,14 @@ Deband (luxacris.pmp_deband) is warmed the same way too: its jobs carry a Deband
 the compile class (pmp_deband.compile_class: its passes read the picture size at run time, so
 one job serves every size up to 4096x2304), bit depth, chroma layout and preset, and its clip
 has the class's size. So is Denoise (luxacris.denoise), at the size of the file the player
-loads: a DenoiseClass is its size, bit depth, chroma layout and strength. Chroma (luxacris.chroma) too, only while it is the chosen chroma
+loads. DenoiseClass includes the size, bit depth, chroma layout, strength, enhancement layer
+and workgroup layout. Chroma (luxacris.chroma) too, only while it is the chosen chroma
 upscaler (the default): a ChromaClass is its siting, bit depth and size, and whether it is the
 variant for the doubler (warmed at any size, activate=0); the job waits for the passes
 chroma.passes names.
 """
 import ctypes
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import json
 import os
 from pathlib import Path
@@ -70,8 +71,8 @@ from PySide6.QtWidgets import QWidget
 
 from . import backend as mpv_backend
 from . import denoise as dnz
-from . import (atomic_file, chroma, dither, doubler, gpu_api, levels, motion, downscale, pmp_deband, rca, sharpen,
-               upscale)
+from . import (atomic_file, chroma, dither, doubler, gpu_api, levels, matrix_cores, motion, downscale, pmp_deband,
+               rca, sharpen, upscale)
 from .config import GRAIN_AFTER_PATCH, SHADER_CACHE, SHADER_FAILURE, executable
 from .shader_forms import before_grain_file, before_grain_path
 
@@ -186,25 +187,51 @@ def deband_prewarm(presets=tuple(pmp_deband.PRESETS), restore_mma=None):
 
 @dataclass(frozen=True)
 class DenoiseClass:
-    """A Denoise job: its shader for one video size, bit depth, chroma layout and strength (its
-    file is made for all of them). Denoise runs first, so nothing runs before it."""
+    """One Denoise program for the video format, strength and workgroup layout."""
     width: int
     height: int
     bits: int
     sub: tuple = (2, 2)
     strength: str = dnz.DEFAULT
     after: str = ''         # the form after a Dolby Vision enhancement layer (denoise.VideoFormat.after)
+    # The file hash already identifies the program in gpu_prepare.signature's persisted name.
+    small: bool = field(default=False, repr=False)
+    large: bool = field(default=False, repr=False)
+    vulkan: bool = field(default=False, repr=False)
 
     @property
     def format(self):
         return dnz.VideoFormat(self.width, self.height, self.bits, tuple(self.sub), after=self.after)
 
+    def shader_file(self, cache_dir):
+        return dnz.shader_file(self.format, self.strength, cache_dir, small=self.small, large=self.large,
+                               vulkan=self.vulkan)
 
-def denoise_class(fmt, strength):
+
+def denoise_layout(api, keep_small=False, *, pending=True, strength=dnz.DEFAULT):
+    """Select the program using the existing device answer. A video already using the smaller
+    program keeps it when the answer arrives. Speculative warm-up may defer with pending=None."""
+    if api in ('d3d11', 'opengl'):
+        return False, api == 'd3d11', False
+    if keep_small:
+        return True, False, False
+    device = matrix_cores.answered()
+    if device is matrix_cores.PENDING:
+        return pending, False, False
+    if device is None or device.shared_memory < 32768:
+        return True, False, False
+    size = device.workgroup_size
+    full_vulkan = (api == 'vulkan' and device.source == 'vulkan' and device.workgroup_invocations >= 512
+                   and len(size) == 3 and size[0] >= 16 and size[1] >= 32 and size[2] >= 1)
+    return False, full_vulkan and not strength.endswith('-temporal'), full_vulkan
+
+
+def denoise_class(fmt, strength, small=False, large=False, full_vulkan=False):
     """The DenoiseClass of a denoise.VideoFormat and strength, or None (unsupported, off)."""
     if not fmt.supported or not strength:
         return None
-    return DenoiseClass(fmt.width, fmt.height, fmt.bits, tuple(fmt.sub), strength, fmt.after)
+    return DenoiseClass(fmt.width, fmt.height, fmt.bits, tuple(fmt.sub), strength, fmt.after, small, large,
+                        full_vulkan and not small and dnz.wide_chroma(fmt))
 
 
 # Denoise jobs worth warming after launch while it is on, SDR: 1080p 8 and 10 bit. Only these
@@ -212,9 +239,10 @@ def denoise_class(fmt, strength):
 DENOISE_SIZES = ((1920, 1080, 8), (1920, 1080, 10))
 
 
-def denoise_prewarm(strength=dnz.DEFAULT):
+def denoise_prewarm(strength=dnz.DEFAULT, small=False, large=False, full_vulkan=False):
     """Denoise jobs for strength, most common first."""
-    return tuple((DenoiseClass(w, h, bits, (2, 2), strength), (('fmt', 'nv12' if bits == 8 else 'p010'),) + SDR)
+    return tuple((denoise_class(dnz.VideoFormat(w, h, bits), strength, small, large, full_vulkan),
+                  (('fmt', 'nv12' if bits == 8 else 'p010'),) + SDR)
                  for w, h, bits in DENOISE_SIZES)
 
 
@@ -656,7 +684,7 @@ class RcaWarmup(QObject):
         if isinstance(cls, DebandClass):
             return before_grain_file(pmp_deband.shader_file(cls.format, cls.preset, self.shaders), self.before_grain)
         if isinstance(cls, DenoiseClass):
-            return before_grain_file(dnz.shader_file(cls.format, cls.strength, self.shaders), self.before_grain)
+            return before_grain_file(cls.shader_file(self.shaders), self.before_grain)
         if isinstance(cls, ChromaClass):
             return chroma.shader_file(cls.siting, self.shaders, cls.run(), api=cls.api)
         if isinstance(cls, PluginClass):
@@ -670,7 +698,9 @@ class RcaWarmup(QObject):
         if isinstance(cls, DebandClass):
             return before_grain_path(pmp_deband.shader_path(cls.format, cls.preset, self.shaders), self.before_grain)
         if isinstance(cls, DenoiseClass):
-            return before_grain_path(dnz.shader_path(cls.format, cls.strength, self.shaders), self.before_grain)
+            path = dnz.shader_path(cls.format, cls.strength, self.shaders, small=cls.small, large=cls.large,
+                                   vulkan=cls.vulkan)
+            return before_grain_path(path, self.before_grain)
         if isinstance(cls, ChromaClass):
             return chroma.shader_path(cls.siting, self.shaders, cls.run(), api=cls.api)
         return None
@@ -791,18 +821,24 @@ class RcaWarmup(QObject):
         if self.current is None:
             self._next()
 
-    def retarget_chroma(self, api):
-        """The player has learned which renderer started. Its Chroma jobs are background
-        work. Keep their place in the queue, including jobs still waiting for a file, but
-        prepare the shader that renderer will use. A running mpv has its own renderer."""
-        def changed(cls):
-            return isinstance(cls, ChromaClass) and cls.api != api
+    def retarget_renderer(self, api):
+        """Update programs queued before the player's renderer was known, including its waiting Denoise job."""
+        def updated(job):
+            cls, src = job
+            if isinstance(cls, ChromaClass) and cls.api != api:
+                return replace(cls, api=api), src
+            if isinstance(cls, DenoiseClass):
+                layout = denoise_layout(api, cls.small and job in self.urgent.values(), strength=cls.strength)
+                return denoise_class(cls.format, cls.strength, *layout), src
+            return job
 
-        if self.current and self.backend is None and changed(self.current[0]):
+        if (self.current and updated(self.current) != self.current
+                and (self.backend is None or isinstance(self.current[0], DenoiseClass))):
             self._preempt()
             QTimer.singleShot(0, self._next)
-        self.queue = list(dict.fromkeys((replace(cls, api=api) if changed(cls) else cls, src)
-                                        for cls, src in self.queue))
+        changed = {job: updated(job) for job in self.queue}
+        self.queue = list(dict.fromkeys(changed.values()))
+        self.urgent = {key: changed.get(job, job) for key, job in self.urgent.items()}
 
     def _not_urgent(self, job):
         """Nobody waits for job any more (done, or dropped as cached)."""

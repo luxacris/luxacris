@@ -361,17 +361,18 @@ def plan(context):
             add(f'deband-{preset}-{kind}', f'Deband · {KIND_NAMES[kind]}', cls, kind, 'deband',
                 preset in context.deband and kind in SCREEN_KINDS)
     # Denoise: one item per frame size, 1080p and 4K (the warm-up's classes)
+    layouts = {strength: sw.denoise_layout(context.api, strength=strength) for strength in dnz.STRENGTHS}
     for kind in SOURCES:
         for size, (w, h) in SIZES.items():
             for strength in dnz.STRENGTHS:
-                cls = sw.denoise_class(dnz.VideoFormat(w, h, BITS[kind], (2, 2)), strength)
+                cls = sw.denoise_class(dnz.VideoFormat(w, h, BITS[kind], (2, 2)), strength, *layouts[strength])
                 add(f'denoise-{strength}-{kind}-{size}', f'Denoise · {size} {KIND_NAMES[kind]}', cls, kind, 'denoise',
                     strength == context.denoise and kind in SCREEN_KINDS)
     # The cropped sizes (CROPPED_SIZES), for what is in use: in the background
     for size, ((w, h), kinds) in CROPPED_SIZES.items():
         for kind in kinds:
             if context.denoise:
-                cls = sw.denoise_class(dnz.VideoFormat(w, h, BITS[kind], (2, 2)), context.denoise)
+                cls = sw.denoise_class(dnz.VideoFormat(w, h, BITS[kind], (2, 2)), context.denoise, *layouts[context.denoise])
                 add(f'denoise-{context.denoise}-{kind}-{w}x{h}', f'Denoise · {size} {KIND_NAMES[kind]}', cls, kind,
                     'denoise', False)
     # Denoise's form after a Dolby Vision full enhancement layer (FEL): UHD Blu-ray's 4K 10-bit top-left video, on
@@ -379,7 +380,7 @@ def plan(context):
     # compiling at first use without it, 0.1 s with it, measured), in the background; each level without Temporal,
     # which does not run after the layer
     for strength in DENOISERS.values():
-        cls = sw.denoise_class(dnz.VideoFormat(3840, 2160, 10, (2, 2), after=dnz.SITES['uhd']), strength)
+        cls = sw.denoise_class(dnz.VideoFormat(3840, 2160, 10, (2, 2), after=dnz.SITES['uhd']), strength, *layouts[strength])
         add(f'denoise-el-{strength}-hdr10-4K', 'Denoise · 4K Dolby Vision', cls, 'hdr10', 'denoise', False)
     # Chroma · detail: each siting, alone and with Double (10-bit SDR compiles as 8-bit: measured)
     for kind in ('sdr8', 'hdr10', 'hlg'):

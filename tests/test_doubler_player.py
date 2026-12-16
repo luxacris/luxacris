@@ -138,7 +138,7 @@ class FakeWarmup:
     def request(self, job=None, prewarm=(), behind=False):
         self.requests.append((job, tuple(prewarm)))
 
-    def retarget_chroma(self, api):
+    def retarget_renderer(self, api):
         pass
 
     def drop_ahead(self):

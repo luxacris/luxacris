@@ -451,11 +451,10 @@ DITHER_REDRAW_SAVING = {'dither': 1.30, 'dither10': 1.85}
 # The blue-noise render still takes time. In particular, manual 10-bit diffusion
 # can already be using 16-bit stages, leaving less work to save.
 DITHER_REDRAW_LIMIT = 0.80
-# Temporal's part of Denoise's passes per renderer and level ('medium' keeps grain, 'strong' removes it), over
-# three runs at two window sizes, 720p to 2160p sources (the 2160p film over six runs on two days, and read as HLG
-# too): the smallest with any one reading left out, rounded down, as it is the saving
-TEMPORAL_SHARE = {('vulkan', 'medium'): 0.09, ('vulkan', 'strong'): 0.10, ('d3d11', 'medium'): 0.13,
-                  ('d3d11', 'strong'): 0.04}
+# Temporal's share of Denoise time per renderer and level. Six readings per film and condition.
+# Least fraction saved with any one omitted, rounded down. See docs/plugins/denoise.md.
+TEMPORAL_SHARE = {('vulkan', 'medium'): 0.08, ('vulkan', 'strong'): 0.08, ('d3d11', 'medium'): 0.12,
+                  ('d3d11', 'strong'): 0.12}
 BILINEAR_SHARE = 0.36                  # Bilinear: 0.23-0.36 of Spline36's passes
 
 

@@ -693,7 +693,7 @@ class FakeWarmup:
     def yield_to_playback(self):
         return []
 
-    def retarget_chroma(self, api):
+    def retarget_renderer(self, api):
         pass
 
     def drop_ahead(self):

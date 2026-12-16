@@ -985,7 +985,7 @@ class Warmup:
     def ready(self, job):
         return False
 
-    def retarget_chroma(self, api):
+    def retarget_renderer(self, api):
         self.api = api
 
     def drop_ahead(self):

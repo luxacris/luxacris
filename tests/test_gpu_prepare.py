@@ -264,6 +264,35 @@ def test_the_plan_covers_the_gaps_of_the_background_warm_up():
             'motion-3840x2160-sdr-sdr8'} <= keys
 
 
+@pytest.mark.parametrize('api,limit,small', [('vulkan', 16384, True), ('vulkan', 32768, False),
+                                              ('d3d11', 16384, False)])
+@pytest.mark.parametrize('selected', ['medium', 'strong-temporal'])
+def test_denoise_prepares_the_players_programs(api, limit, small, selected, monkeypatch, tmp_path):
+    from luxacris import denoise, matrix_cores, shader_warmup
+    gpu = matrix_cores.Device('GPU', 1, shared_memory=limit, workgroup_invocations=512, workgroup_size=(16, 32, 1))
+    monkeypatch.setattr(matrix_cores, 'answered', lambda: gpu)
+    jobs = [i.job[0] for i in plan(VULKAN._replace(api=api, denoise=selected)) if i.group == 'denoise']
+
+    def large(cls):
+        return api == 'd3d11' or (not small and not cls.strength.endswith('-temporal'))
+
+    def vulkan(cls):
+        return api == 'vulkan' and not small and cls.width == 3840 and not cls.after
+
+    assert jobs and all((c.small, c.large, c.vulkan) == (small, large(c), vulkan(c)) for c in jobs)
+    from types import SimpleNamespace
+    worker = SimpleNamespace(shaders=tmp_path, before_grain=False)
+    for cls in (next(c for c in jobs if c.width == 3840 and not c.after and c.strength == 'medium'),
+                next(c for c in jobs if c.width == 3840 and c.strength.endswith('-temporal')), next(c for c in jobs if c.after)):
+        expected = denoise.shader_path(cls.format, cls.strength, tmp_path, small=small, large=large(cls), vulkan=vulkan(cls))
+        assert not expected.exists()
+        assert shader_warmup.RcaWarmup._path(worker, cls) == expected
+        assert shader_warmup.RcaWarmup._shader(worker, cls) == expected
+        assert expected.read_text(encoding='utf-8') == denoise.generate(
+            cls.width, cls.height, cls.bits, cls.sub, cls.strength, after=cls.after, small=small, large=large(cls),
+            vulkan=vulkan(cls))
+
+
 def test_denoise_after_the_dolby_vision_layer_is_prepared_in_the_background():
     """The form after a full enhancement layer (UHD Blu-ray: 4K 10-bit, top-left), each level (Temporal does not
     run after the layer), on the HDR10 clip after the screen (it serves a FEL title's programs but for 1-2
@@ -484,6 +513,10 @@ def test_signatures_name_the_plugin_its_class_its_shader_build_and_the_transfer(
     deband = items['deband-quality-hdr10']       # its compile class's size: every size it serves
     assert gpu_prepare.signature('deband', *deband.job, 'd1') == 'deband:1920x1080:10:(2, 2):quality:pq@d1'
     assert gpu_prepare.signature('sharpen', None, {'gamma': 'hlg'}, 'x.glsl') == 'sharpen:x.glsl:hlg'
+    denoise = items['denoise-medium-sdr8-1080p']
+    cls, src = denoise.job
+    assert gpu_prepare.signature('denoise', cls, src, 'old-name') == (
+        "denoise:DenoiseClass(width=1920, height=1080, bits=8, sub=(2, 2), strength='medium', after=''):sdr@old-name")
     assert gpu_prepare.signature('picture', None, (), None) is None
     assert gpu_prepare.signature('restore', *restore.job, '') is None
 
