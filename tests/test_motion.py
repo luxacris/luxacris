@@ -40,11 +40,11 @@ def test_the_passes_are_pinned():
     import hashlib
     texts = {'sdr': motion.generate(1920, 1080), 'pq': motion.generate(1280, 720, 'pq')}
     assert {k: hashlib.sha256(passes(t).encode()).hexdigest()[:16] for k, t in texts.items()} == {
-        'sdr': '065a60fc2eee2243', 'pq': 'f99feeb8af914763'}
+        'sdr': '84daebd31fedc02a', 'pq': 'a2992900771db8fa'}
     # the shader for fewer pictures a second than the display's rate (pictures per second, motion_rate)
     texts = {'sdr': motion.generate(1920, 1080, stepped=True), 'pq': motion.generate(1280, 720, 'pq', stepped=True)}
     assert {k: hashlib.sha256(passes(t).encode()).hexdigest()[:16] for k, t in texts.items()} == {
-        'sdr': '96ebce7f5c7ffaa3', 'pq': '2705e3560d10ec02'}
+        'sdr': '5232e92b9d745604', 'pq': '73989d940862fe37'}
 
 
 @pytest.mark.parametrize('w, h', [(16, 16), (1919, 1079), (2561, 1601), (3840, 2160), (7680, 4320)])
@@ -68,12 +68,12 @@ def test_compute_limits_and_synchronization_across_motion_forms(w, h):
 
 
 @pytest.mark.parametrize('stepped, form, expected', [
-    (False, 0, 'b7f9a749fb77f741'),
-    (True, 0, '0ea09a7b30c459a4'),
-    (False, motion.LIGHTER, 'acb35f13b10b94a6'),
-    (False, motion.FULL, '2581c70df7bcceb9'),
-    (False, motion.OVER2, 'ff10214605d69200'),
-    (False, motion.OVER3, '4b8591ce82c02acd'),
+    (False, 0, '8856ccfcf19738f1'),
+    (True, 0, 'db57fcfaa2820c30'),
+    (False, motion.LIGHTER, '387c5b40a87906bb'),
+    (False, motion.FULL, '230f543c265dbbe9'),
+    (False, motion.OVER2, 'b818203bb39043fc'),
+    (False, motion.OVER3, '5fd10e0d00b2664e'),
 ])
 def test_the_4k_pq_passes_are_pinned(stepped, form, expected):
     import hashlib
@@ -85,7 +85,7 @@ def test_the_stepped_shader_adds_only_its_step(tmp_path):
     """A cap below the display rate uses the stepped shader with one more option."""
     plain, stepped = motion.generate(1920, 1080), motion.generate(1920, 1080, stepped=True)
     params = re.findall(r'^//!PARAM (\S+)$', stepped, re.M)
-    assert sorted(params) == sorted(['PTS', *motion.shader_opts('smooth', 120.0, 24.0, step=2)])
+    assert sorted(params) == sorted(['PTS', 'frame_resets', *motion.shader_opts('smooth', 120.0, 24.0, step=2)])
     assert 'motion_step' not in plain
     assert len(re.findall(r'^//!HOOK ', stepped, re.M)) == len(re.findall(r'^//!HOOK ', plain, re.M))
     assert '@' not in stepped and '/*' not in stepped
@@ -138,7 +138,7 @@ def test_shader_runs_only_at_its_output_size_and_names_its_passes():
     names = set(re.findall(r'^//!(?:SAVE|BUFFER|TEXTURE) (\S+)$', text, re.M))
     assert names and all(name.startswith('MOTION_') for name in names), names
     params = re.findall(r'^//!PARAM (\S+)$', text, re.M)
-    assert params == ['PTS', *motion.shader_opts('smooth', 120.0, 24.0)]
+    assert params == ['PTS', 'frame_resets', *motion.shader_opts('smooth', 120.0, 24.0)]
 
 
 def test_shader_text_is_deterministic_and_per_size(tmp_path):
@@ -175,12 +175,13 @@ def test_an_unknown_level_or_transfer_is_refused_and_a_zero_speed_does_not_raise
 def test_options_follow_the_rates_and_the_level():
     opts = motion.shader_opts('even', 120.0, 24.0)
     assert opts == {'motion_r': '5.0', 'motion_dur': repr(1 / 24), 'motion_level': str(motion.LEVEL_IDS['even']),
-                    'motion_epoch': '1', 'motion_pause': '0', 'motion_t': '-1.0'}
+                    'motion_pause': '0', 'motion_t': '-1.0'}
     assert motion.shader_opts('smooth', 60.0, 24.0, speed=2.0)['motion_r'] == '1.25'
     levels = {level: motion.shader_opts(level, 60.0, 30.0)['motion_level'] for level in motion.LEVEL_IDS}
     assert len(set(levels.values())) == len(levels) == 3                     # each level its own value
-    assert motion.shader_opts('partial', 60.0, 30.0, epoch=7, pause=True)['motion_epoch'] == '7'
     assert motion.shader_opts('partial', 60.0, 30.0, pause=True)['motion_pause'] == '1'
+    with pytest.raises(TypeError):         # the options after the speed by name: no value binds to another
+        motion.shader_opts('partial', 60.0, 30.0, 1.0, True)
     assert motion.shader_opts('smooth', 50.0, 60.0)['motion_r'] == '1.0'     # a display slower than the film
     assert motion.lag(24.0) == pytest.approx(1 / 24) and motion.lag(24.0, 2.0) == pytest.approx(1 / 48)
     assert motion.lag(0) == 0.0
@@ -199,13 +200,13 @@ def test_which_levels_show_new_pictures(level, hz, fps, new):
 # options the player sets, or the header's.
 _TOKEN = re.compile(r'[A-Za-z]{1,2}\d*|MOTION_X\d+(_raw)?')
 _GLSL_WORDS = GLSL_WORDS
-_MPV_WORDS = MPV_WORDS | {'PTS'}      # the parameter the player sets
+_MPV_WORDS = MPV_WORDS | {'PTS', 'frame_resets'}      # mpv's parameters
 _HEADER_WORDS = set('Lux Acris Motion SPDX License Identifier GPL later luxacris motion Copyright The Lux Acris authors Source code see its LuxAcris SOURCE OFFER txt only'.split())
 # The generator's own Python names: its interface, Python and library names, and plain words.
 _GENERATOR_WORDS = set('''
     made made_for signal version with_header
     LEVELS LEVEL_IDS LICENCE MAX_SIZE PREFIX VERSION Path ValueError _ __all__ _div_up _fill _name _pass
-    abs functools lru_cache maxsize shader_name add append binds body common comps compute dict digest directory display_fps encode epoch
+    abs functools lru_cache maxsize shader_name add append binds body common comps compute dict digest directory display_fps encode
     exist_ok float fps gate generate get has_new_pictures hashlib head height hexdigest index int
     is_file isinstance items join lag level lines max mkdir out pack parent parents path pause phase
     range replace repr round save shader_file shader_opts size size_supported speed str strip struct
@@ -316,9 +317,9 @@ def test_motion_runs_only_where_it_has_pictures_to_show_and_says_why(tmp_path, m
         # before Sharpen in the chain (config.PIPELINE)
         names = shaders()
         assert names.index(ours()[0]) < next(i for i, s in enumerate(names) if 'sharpen' in s)
-        # a seek starts Motion afresh; a pause shows mpv's frame
+        # a seek: Motion starts afresh at mpv's own reset (frame_resets), nothing to send; a pause shows mpv's frame
         window._event({'event': 'playback-restart'})
-        assert props['glsl-shader-opts']['motion_epoch'] == str(int(opts['motion_epoch']) + 1)
+        assert props['glsl-shader-opts'] == opts
         window._event({'event': 'property-change', 'name': 'pause', 'data': True})
         assert props['glsl-shader-opts']['motion_pause'] == '1'
         window._event({'event': 'property-change', 'name': 'pause', 'data': False})

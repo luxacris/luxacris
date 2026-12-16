@@ -95,7 +95,7 @@ generator's output against it: a header that differs from its row fails the rout
 | Double | `Apache-2.0` | `LUMA` | `HOOKED` | `LUMA:2x` | `model` (`clean`, `streamed`, `max`) | `dbl_w` `dbl_h` `dbl_sigma` | [double.md](double.md) |
 | Upscale | `GPL-3.0-only` | `MAIN` | `HOOKED` | `MAIN:output` | none | none | [upscale.md](upscale.md) |
 | Downscale | `GPL-3.0-only` | `MAIN` | `HOOKED` | `MAIN:output` | none | none | [downscale.md](downscale.md) |
-| Motion | `GPL-3.0-only` | `OUTPUT` | `HOOKED`; with more video frames than refreshes `NEXT_OUTPUT` `NEXT2_OUTPUT` `NEXT3_OUTPUT` | `OUTPUT` | none | `PTS` `motion_r` `motion_dur` `motion_level` `motion_step` `motion_epoch` `motion_pause` `motion_t` `motion_f` | [motion.md](motion.md) |
+| Motion | `GPL-3.0-only` | `OUTPUT` | `HOOKED`; with more video frames than refreshes `NEXT_OUTPUT` `NEXT2_OUTPUT` `NEXT3_OUTPUT` | `OUTPUT` | none | `PTS` `frame_resets` `motion_r` `motion_dur` `motion_level` `motion_step` `motion_pause` `motion_t` `motion_f` | [motion.md](motion.md) |
 | Sharpen | `Apache-2.0` | `OUTPUT`, or `CONVERTED` | `HOOKED` | `OUTPUT`, or `CONVERTED` | `strength` (`low`, `medium`, `high`); `hdr-amount` (`off`, `on`) | none | [sharpen.md](sharpen.md) |
 | Dither | `Apache-2.0` | `OUTPUT` | `HOOKED` | `OUTPUT` | none | none | [dither.md](dither.md) |
 
@@ -109,8 +109,9 @@ generator's output against it: a header that differs from its row fails the rout
   serves every size); the player does not change them, and `dbl_sigma` appears only in Double Stream's files.
   Deband's two hold one value each, the size of the file's video (minimum and maximum alike), and its bundles
   for other players have none.
-  Motion's are set by the player every frame through `glsl-shader-opts` (`luxacris.motion.shader_opts`);
-  `motion_level` is the mode (1 Remove judder, 2 Partial, 3 Smooth); `motion_step`, only in the files for
+  Motion's `PTS` and `frame_resets` are mpv's, set at every render (`frame_resets` from the player's mpv
+  build: the count of mpv's restarts of its frames, at a seek or a new file); the others are set by the player through `glsl-shader-opts` (`luxacris.motion.shader_opts`) when
+  they change (Motion starting, a pause or resume, a new rate); `motion_level` is the mode (1 Remove judder, 2 Partial, 3 Smooth); `motion_step`, only in the files for
   fewer pictures a second than the display's rate (`motion-<size>-<signal>-s-<hash>.glsl`), is the number of
   refreshes each picture is shown for; `motion_f`, only in the files for more video frames than refreshes,
   is the video frames a refresh. The others are the player's to set and are not a public input.

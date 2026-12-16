@@ -688,7 +688,8 @@ Measured on the RX 9070 XT at 120 Hz, the player's mpv builds 20261030 and 20261
   takes on the screen (the screen's size on a 16:9 screen; on a 16:10 screen of 1920×1200, 1920×1080) for each
   output transfer, both the shader at the display's rate and the one for fewer pictures a second: on
   screen while Motion is on (SDR and HDR10 sources), HLG and the rest after it, in the background ([design 11.22](../local-player-design.md#1122-preparing-for-this-gpu-the-first-launch-screen)).
-  On Direct3D 11 all of Motion's passes compile in 0.5 s. Its four forms for frames faster than the refreshes (the
+  On Direct3D 11 with an empty shader cache its slowest pass took 0.70-0.73 s to translate (one compiler
+  event on the RX 9070 XT, not the time to start). Its four forms for frames faster than the refreshes (the
   full and the lighter form, over 2 and over 3 frames a refresh; the last two up to 3840×2160) come in the
   background for every source kind and output transfer, Motion on or off: a 24p film at its own speed never runs
   them. Each job runs its form at the middle of its frames a refresh, where its passes run
@@ -729,7 +730,9 @@ Measured on the RX 9070 XT at 120 Hz, the player's mpv builds 20261030 and 20261
   display rate (`evaluate`, `motion_target_hz`, `motion_note`; `display_mode.highest_mode`, `multiple_mode`).
 * `luxacris/player_ui.py`: the Motion page with its Pictures per second slider (`luxacris/step_slider.py`), `MOTION_TIP`, `MOTION_RATE_TIP`.
 
-Motion is not in `plugin_shaders.REGISTRY`: its options follow the player's live rates.
+Motion is in `plugin_shaders.REGISTRY`, through which the shader pack, the test pack and the checks make its file
+(`plugin_shaders.shader_file`); its options are not the registry's: the player sets them from its live rates
+when they change (`_send_motion_opts`; [hook-interface.md](hook-interface.md)).
 
 ## Tests
 

@@ -258,7 +258,7 @@ def file_motion(level, size, trc, hz, fps, shaders, rotate=0, chain=(), cap=None
     m.motion_runs = plan
     stepped = plan.step is not None and plan.step.every > 1
     shader = M.shader_file(int(size[0]), int(size[1]), trc, shaders, stepped=stepped, faster=plan.faster)
-    opts = M.shader_opts(plan.level, hz, fps, 1.0, epoch=1, pause=False,
+    opts = M.shader_opts(plan.level, hz, fps, 1.0, pause=False,
                          step=plan.step.every if plan.step else 1, faster=bool(plan.faster))
     return shader, opts, m.motion_lag(), ''
 
