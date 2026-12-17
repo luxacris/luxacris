@@ -270,7 +270,7 @@ class MotionMixin:
         """Motion's state on a new window (PlayerWindow.__init__)."""
         # Motion: whether its shader is in glsl-shaders, why it is not, the (width, height, signal)
         # it was made for, a failure, mpv's display-sync-active while Motion asks for display sync
-        # (None: not known yet), the options and video-sync last sent, and the seek epoch.
+        # (None: not known yet), and the options and video-sync last sent.
         # motion_runs: the MotionPlan that runs (player_motion), None while Motion does not run.
         # motion_slow: the (width, height, mode, display rate the steps divide (motion_display_hz), lowest
         # rate too slow or 'even': Remove judder too) at which mpv showed the GPU cannot keep up (this
@@ -324,7 +324,6 @@ class MotionMixin:
         self._motion_sync_after = 0.0       # display-sync-active replies before this are not a verdict
         self._sent_video_sync = None
         self._screen_lag_sent = 0.0         # the screen's share in the audio delay last sent (screen_lag)
-        self._motion_epoch = 1
         self._motion_timer = QTimer(self)
         self._motion_timer.setInterval(self.MOTION_POLL_MS)
         self._motion_timer.timeout.connect(self._motion_poll)
@@ -1088,7 +1087,7 @@ class MotionMixin:
         if mode != self._sent_video_sync and self.backend.connected:
             self._sent_video_sync = mode
             self.backend.set("video-sync", mode)
-            self._motion_restart(seek=False)
+            self._motion_restart()
             self._dither_replan()       # under display sync the dither runs at every refresh
             QTimer.singleShot(0, self, self._tier_rate_changed)     # and Fit's budget is the lead
         self._follow_screen()           # the sync mode, or bitstreaming under it (callers on an audio change)
@@ -1115,16 +1114,14 @@ class MotionMixin:
             opts = {}           # off, or turned off and not applied yet: no level to send
         else:
             hz, fps, speed = self._motion_rates()
-            opts = motion.shader_opts(plan.level, hz, fps, speed, self._motion_epoch, self.paused,
+            opts = motion.shader_opts(plan.level, hz, fps, speed, pause=self.paused,
                                       step=plan.step.every if plan.step else 1,
                                       faster=bool(plan.faster))
         self._send_shader_opts("motion", opts)
 
-    def _motion_restart(self, seek=True):
-        """A seek, a new file, a pause change or a new sync mode: Motion starts afresh after a
-        seek, and mpv's display sync is judged again once it settled."""
-        if seek:
-            self._motion_epoch += 1
+    def _motion_restart(self):
+        """A seek, a new file, a pause change or a new sync mode: mpv's display sync is judged
+        again once it settled (Motion starts afresh at a seek or a new file on its own)."""
         self._motion_sync_after = time.monotonic() + self.MOTION_SETTLE_S
         self._motion_rate_reset()
         if self._motion_wakes():

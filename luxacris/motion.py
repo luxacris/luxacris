@@ -6,12 +6,14 @@
 Integration for a player that controls mpv:
 
     path = shader_file(width, height, trc, cache)    # the output size (osd-dimensions minus margins)
-    opts = shader_opts(level, display_fps, fps, speed, epoch)   # glsl-shader-opts, live
+    opts = shader_opts(level, display_fps, fps, speed)   # glsl-shader-opts, live
 
-The shader goes after Downscale's and before Sharpen's in glsl-shaders. Off adds no shader
-(bit-exact passthrough). The picture is one source frame behind mpv's clock, so the player
-adds one frame duration to audio-delay and sub-delay while Motion runs. `epoch` changes on a
-seek or a file change; `pause` shows the frame mpv is showing.
+The shader goes after Downscale's and before Sharpen's in glsl-shaders (config.PIPELINE); a Sharpen
+hooked at CONVERTED runs before it whatever the order, that stage coming before OUTPUT. Off adds no
+shader (bit-exact passthrough). The picture is one source frame behind mpv's clock, so the player
+adds one frame duration to audio-delay and sub-delay while Motion runs. It starts afresh where mpv
+starts its frames again (a seek, a new file: mpv's frame_resets); `pause` shows the frame mpv is
+showing.
 """
 import functools
 import hashlib
@@ -27,7 +29,7 @@ __all__ = ['FASTER', 'FULL', 'LIGHTER', 'LEVELS', 'OVER', 'OVER2', 'OVER3', 'VER
 LICENCE = ('// SPDX-' 'License-Identifier: GPL-3.0-only\n'
            '// Copyright 2026 The Lux Acris authors\n'
            '// Source code: Lux Acris, see its LuxAcris-SOURCE-OFFER.txt\n')
-VERSION = 5
+VERSION = 6
 LEVELS = ('off', 'even', 'partial', 'smooth')
 LEVEL_IDS = {'even': 1, 'partial': 2, 'smooth': 3}
 MAX_SIZE = (7680, 4320)
@@ -143,6 +145,10 @@ _T0 = '''//!BUFFER MOTION_X0
 //!TYPE DYNAMIC float
 0.0
 
+//!PARAM frame_resets
+//!TYPE DYNAMIC int
+0
+
 //!PARAM motion_r
 //!TYPE DYNAMIC float
 1.0
@@ -154,10 +160,6 @@ _T0 = '''//!BUFFER MOTION_X0
 //!PARAM motion_level
 //!TYPE DYNAMIC int
 3
-
-//!PARAM motion_epoch
-//!TYPE DYNAMIC int
-1
 
 //!PARAM motion_pause
 //!TYPE DYNAMIC int
@@ -183,12 +185,12 @@ void hook() {
     float a137 = 0.0;
     for (int a27 = 0; a27 < 64; a27++)
         a137 = max(a137, a133[a27]);
-    bool a22 = PTS != a0 || motion_epoch != a1;
+    bool a22 = PTS != a0 || (frame_resets + 1) != a1;
     a131 = (!a22 && a2 > 0 && a137 > @p56@) ? 1 : 0;
     if (a22) {
         float a23 = PTS - a0;
-        if (motion_epoch != a1 || a2 == 0 || a23 <= 0.0 || a23 > 1.5 * motion_dur) {
-            a1 = motion_epoch;
+        if ((frame_resets + 1) != a1 || a2 == 0 || a23 <= 0.0 || a23 > 1.5 * motion_dur) {
+            a1 = (frame_resets + 1);
             a2 = 0;
             a5 = 0;
             a6 = 0;
@@ -895,17 +897,17 @@ void hook() {
     float a137 = 0.0;
     for (int a27 = 0; a27 < 64; a27++)
         a137 = max(a137, a133[a27]);
-    bool a22 = PTS != a0 || motion_epoch != a1;
+    bool a22 = PTS != a0 || (frame_resets + 1) != a1;
     a131 = (!a22 && a2 > 0 && a173(a148) && a137 > @p56@) ? 1 : 0;
     a153 = 0;
     a156 = 0;
     if (a22) {
         int a175 = int(floor(PTS / motion_dur + 0.5));
         float a23 = PTS - a0;
-        bool a176 = motion_epoch != a1 || a2 == 0 || a23 <= 0.0 || a23 > 2.5 * motion_dur;
+        bool a176 = (frame_resets + 1) != a1 || a2 == 0 || a23 <= 0.0 || a23 > 2.5 * motion_dur;
         int a177 = a176 ? 0 : max(int(floor(a23 / motion_dur + 0.5)), 1);
         if (a176) {
-            a1 = motion_epoch;
+            a1 = (frame_resets + 1);
             a2 = 0;
             a11 = 0;
             a20 = 0;
@@ -1302,7 +1304,7 @@ def lag(fps, speed=1.0):
     return 1.0 / (fps * max(speed, 1e-6)) if fps and fps > 0 else 0.0
 
 
-def shader_opts(level, display_fps, fps, speed=1.0, epoch=1, pause=False, phase=None, step=1, faster=False):
+def shader_opts(level, display_fps, fps, speed=1.0, *, pause=False, phase=None, step=1, faster=False):
     """glsl-shader-opts values (a dict) for a level (LEVEL_IDS: ValueError for any other) and the
     current rates. `step` above 1 (the stepped shader only): a new picture every `step` refreshes.
     `faster`: for the shader for frames faster than the refreshes, which takes the frames a refresh."""
@@ -1310,7 +1312,7 @@ def shader_opts(level, display_fps, fps, speed=1.0, epoch=1, pause=False, phase=
         raise ValueError(f'Motion level {level!r} not known')
     r = vsyncs_per_frame(display_fps, fps, speed) or 1.0
     o = {'motion_r': _f(max(r, 1.0)), 'motion_dur': _f(1.0 / fps if fps else 0.0417),
-         'motion_level': str(LEVEL_IDS[level]), 'motion_epoch': str(int(epoch)),
+         'motion_level': str(LEVEL_IDS[level]),
          'motion_pause': '1' if pause else '0', 'motion_t': _f(-1.0 if phase is None else phase),
          **({'motion_step': str(int(step))} if step > 1 else {})}
     if faster:

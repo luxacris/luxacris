@@ -359,7 +359,7 @@ class EventsMixin:
                     self._room_target_read()        # a target that came before the frames were HDR (Room)
                 self._update_awake()
                 self.controls.sync()
-                self._motion_restart(seek=False)
+                self._motion_restart()
             elif prop == "track-list":
                 self._tracks(data or [])
                 self._follow_screen()           # a still picture is not synced to the display (screen_lag)

@@ -125,7 +125,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert stored(MotionMixin._forget_video_motion) <= motion
     # besides Motion's own, what it last sent to mpv: the sync mode and the screen's share in the audio delay
     assert {n for n in motion if not n.startswith(('motion', '_motion'))} == {'_sent_video_sync', '_screen_lag_sent'}
-    assert (player.motion_running, player.motion_runs, player._motion_epoch) == (False, None, 1)
+    assert (player.motion_running, player.motion_runs) == (False, None)
     assert player._motion_timer.interval() == player.MOTION_POLL_MS and not player._motion_timer.isActive()
     assert player._motion_timer.receivers('2timeout()') == 1                 # it polls (_motion_poll)
     fit = stored(FitMixin._init_fit)

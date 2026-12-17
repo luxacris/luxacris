@@ -207,7 +207,7 @@ def stepped_pictures(api, tmp_path, clip, phases, frames, extra=(), screens=None
         shader = motion.shader_file(width, height, 'sdr', tmp_path, stepped=stepped_shader, faster=faster)
         results = {}
         for n, phase in enumerate(phases):
-            opts = dict(motion.shader_opts('smooth', 120.0, fps, epoch=n + 2, step=step, faster=bool(faster)),
+            opts = dict(motion.shader_opts('smooth', 120.0, fps, step=step, faster=bool(faster)),
                         motion_t=repr(phase))
             reply('set_property', 'glsl-shader-opts', opts)
             reply('set_property', 'glsl-shaders', [str(shader)])

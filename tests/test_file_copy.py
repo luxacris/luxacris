@@ -116,7 +116,7 @@ def test_motion_at_a_set_rate_is_the_players_for_that_rate(tmp_path):
     out, lag, motion_off = plan('sdr', tmp_path, level='smooth', rate=59.94, audio_offset=0.2)
     shader = M.shader_name(3840, 2160, 'sdr')
     assert names(out['glsl-shaders']) == [names([DENOISE])[0], shader] and (tmp_path / shader).is_file()
-    assert out['glsl-shader-opts'] == {'levels_gain': '1.1', **M.shader_opts('smooth', 59.94, FPS, 1.0, epoch=1)}
+    assert out['glsl-shader-opts'] == {'levels_gain': '1.1', **M.shader_opts('smooth', 59.94, FPS, 1.0)}
     assert lag == M.lag(FPS) and out[F.DELAY] == round(0.2 + M.lag(FPS), 3) and motion_off == ''
     assert out[F.RATE] == 59.94
     hdr = plan('hdr', tmp_path, level='smooth', rate=59.94).options
