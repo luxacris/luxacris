@@ -2177,7 +2177,7 @@ class LocalPlayerWindow(PlayerWindow):
         super().escape()
 
     # ------------------------------------------------------------ preparing for this GPU (design 11.22)
-    CALIBRATION_IDLE_S = 8.0    # a calibration clip whose chain runs neither Double nor Restore ends then
+    CALIBRATION_IDLE_S = 8.0    # a calibration clip whose chain Fit to this GPU does not read (_tier_tracked) ends then
 
     def enable_preparation(self, screen=True):
         """Prepare this GPU (prepare_screen, design 11.22) once mpv names its renderer: on screen at the

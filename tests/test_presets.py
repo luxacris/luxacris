@@ -90,22 +90,55 @@ def test_the_library_round_trips_and_what_cannot_be_read_is_said():
     assert read.ladder.mode == 'ranked'
 
 
+@pytest.mark.parametrize('version', [None, 1, 2, 3])
+def test_a_saved_ladder_with_bilinear_on_never_puts_it_in_chromas_place(version):
+    """A ladder saved with Spline36 in place of Chroma off and Bilinear in place of Spline36 on (ladder versions 1-3,
+    and one without a version) reads with Bilinear on: at 120 Hz, an 8.7 ms frame with 0.8 ms of Spline36 takes it,
+    the same frame with 0.8 ms of Chroma takes nothing."""
+    saved = {'version': version, 'order': ['chroma', 'downscale', 'bilinear'],
+             'steps': {'chroma': {'on': False}, 'downscale': {'on': False}, 'bilinear': {'on': True}}}
+    ladder = ps.read_ladder(saved, qt.LADDER, qt.ON_AS_SHIPPED)
+    plan = qt.Plan(ladder.order, frozenset(s for s, setting in ladder.steps.items() if setting.on), ladder.mode,
+                   ladder.nothing)
+    assert qt.decide(qt.Costs(8.7, spline36=0.8), 1000 / 120, plan=plan).steps == ('bilinear',)
+    assert qt.decide(qt.Costs(8.7, chroma=0.8), 1000 / 120, plan=plan).steps == ()
+
+
+def test_an_export_of_the_page_from_before_two_steps_went_imports_without_a_word():
+    """The planning page's export as it was before Spline36 in place of Chroma and Mitchell in place of Downscale
+    went (every step of its ladder, in its order): they are left out without a problem said (presets.RETIRED), as
+    from a saved ladder; a step the players never knew is still said."""
+    before = ['dither_bn10', 'chroma_plugin', 'denoise_temporal_off', 'restore_luma', 'restore_off', 'double_max_movie',
+              'double_stream', 'double_upscale', 'downscale_mitchell', 'chroma_bilinear', 'dither_bn', 'denoise_off',
+              'sharpen_off', 'deband_builtin']
+    on = {'chroma_bilinear': False, 'dither_bn': False, 'denoise_off': False}
+    flow = [{'id': i, 'enabled': on.get(i, True), 'when': []} for i in before]
+
+    def imported(ladder):
+        return ps.import_flow({'kind': 'luxacris-fit-flow', 'version': 1, 'ladderVersion': 3, 'ladder': ladder},
+                              {'post': {}, 'pipeline': {}}, qt.LADDER, qt.ON_AS_SHIPPED, lambda *a: {})
+    _, _, ladder, problems = imported(flow)
+    assert ladder.order == qt.LADDER and problems == []
+    assert imported(flow + [{'id': 'luma_magic', 'enabled': True, 'when': []}])[3] == [
+        'a step the players do not know: left out']
+
+
 def test_a_ladder_stored_before_a_step_existed_gets_it_at_its_shipped_place():
     """Presets.save writes the ladder at every close, so most installs hold the order of the build before
     Dither's step at 10 bits. That step goes in first, where it ships (no user can have moved a step that did not
-    exist), and Fit takes it first: an 8.7 ms frame at 120 fps with Chroma 2.0 ms and the 10-bit error diffusion
-    1.5 ms gives up the error diffusion, not Chroma. A step the user moved keeps its place."""
+    exist), and Fit takes it first: an 8.7 ms frame at 120 fps with Denoise's Temporal 2.0 ms and the 10-bit error
+    diffusion 1.5 ms gives up the error diffusion, not Temporal. A step the user moved keeps its place."""
     old_order = [s for s in qt.LADDER if s != 'dither10']
     stored = json.loads(json.dumps(ps.default_ladder(old_order, qt.SHIPPED - {'dither10'}).to_json()))
     ladder = ps.read_ladder(stored, qt.LADDER, qt.SHIPPED)
     assert ladder.order == qt.LADDER and ladder.steps['dither10'].on
     plan = qt.Plan(ladder.order, frozenset(s for s in ladder.order if ladder.steps[s].on))
     assert qt.combinations(plan)[:2] == ((), ('dither10',))
-    cost = qt.Costs(8.7, chroma=2.0, dither10=1.5)
+    cost = qt.Costs(8.7, temporal=2.0, dither10=1.5)
     assert qt.decide(cost, 1000 / 120, plan=plan).steps == ('dither10',)
     # a moved step keeps its place; the new one still goes first
     moved = dict(stored, order=['restore'] + [s for s in old_order if s != 'restore'])
-    assert ps.read_ladder(moved, qt.LADDER, qt.SHIPPED).order[:3] == ('dither10', 'restore', 'chroma')
+    assert ps.read_ladder(moved, qt.LADDER, qt.SHIPPED).order[:3] == ('dither10', 'restore', 'denoise_temporal')
     # a planning page export from before the step: the same
     flow = [{'id': page, 'enabled': True, 'when': []} for page, step in ps.FLOW_STEPS.items()
             if step in qt.SHIPPED and step != 'dither10']
@@ -139,10 +172,11 @@ def test_a_version_2_ladder_takes_sharpen_off_then_debands_step_last_and_on():
 
 
 def test_least_total_loss_ranks_sharpen_off_by_its_figure():
-    """Least total loss counts Sharpen off as 0.28 dB (below Chroma's 0.38): where either fits, it gives up
-    Sharpen; the players' order takes Spline36 in place of Chroma first (Sharpen off comes last)."""
-    cost = qt.Costs(9.0, chroma=3.0, sharpen=1.0)
-    assert qt.decide(cost, 1000 / 120).steps == ('chroma',)
+    """Least total loss counts Sharpen off as 0.28 dB (below Denoise without Temporal's 0.48): where either
+    fits, it gives up Sharpen; the players' order takes Denoise without Temporal first (Sharpen off comes
+    last)."""
+    cost = qt.Costs(9.0, temporal=3.0, sharpen=1.0)
+    assert qt.decide(cost, 1000 / 120).steps == ('denoise_temporal',)
     least = qt.Plan(qt.LADDER, qt.ON_AS_SHIPPED, mode='least')
     assert qt.decide(cost, 1000 / 120, plan=least).steps == ('sharpen',)
 
@@ -150,8 +184,8 @@ def test_least_total_loss_ranks_sharpen_off_by_its_figure():
 def test_a_ladder_stored_while_denoise_without_temporal_was_a_candidate_ships_it():
     """Denoise without Temporal was a candidate step, off at the candidates' place, until the ladder's version 2: a
     ladder stored or exported before holds it so, as its default then. It takes its shipped place, on (after
-    Spline36 in place of Chroma); one the viewer had turned on keeps their place. A ladder written now keeps it as
-    written."""
+    Dither's error diffusion at 10 bits); one the viewer had turned on keeps their place. A ladder written now keeps
+    it as written."""
     old = [s for s in qt.LADDER if s != 'denoise_temporal']
     old.insert(old.index('denoise'), 'denoise_temporal')
     stored = json.loads(json.dumps(ps.default_ladder(old, qt.SHIPPED - {'denoise_temporal'}).to_json()))
@@ -165,22 +199,24 @@ def test_a_ladder_stored_while_denoise_without_temporal_was_a_candidate_ships_it
     assert now['version'] == ps.LADDER_VERSION == 3
     now['steps']['denoise_temporal']['on'] = False
     assert not ps.read_ladder(json.loads(json.dumps(now)), qt.LADDER, qt.SHIPPED).steps['denoise_temporal'].on
-    # the planning page's export from before: the same; one with the page's ladderVersion keeps it as exported
-    flow = [{'id': page, 'enabled': step in qt.SHIPPED and step != 'denoise_temporal', 'when': []}
-            for page, step in ps.FLOW_STEPS.items() if step in qt.LADDER]
+    # the planning page's export from before (its ladder in the order of then): the same; one with the page's
+    # ladderVersion keeps it as exported
+    page = {step: page for page, step in ps.FLOW_STEPS.items()}
+    flow = [{'id': page[step], 'enabled': step in qt.SHIPPED and step != 'denoise_temporal', 'when': []}
+            for step in old if step in page]
 
     def imported(**extra):
         return ps.import_flow({'kind': 'luxacris-fit-flow', 'version': 1, 'ladder': flow, **extra},
                               {'post': {}, 'pipeline': {}}, qt.LADDER, qt.SHIPPED, lambda *a: {})[2]
     order = imported().order
-    assert imported().steps['denoise_temporal'].on and order[order.index('chroma') + 1] == 'denoise_temporal'
+    assert imported().steps['denoise_temporal'].on and order[order.index('dither10') + 1] == 'denoise_temporal'
     assert not imported(ladderVersion=2).steps['denoise_temporal'].on
     # one exported with it turned on keeps its place there
     for entry in flow:
         entry['enabled'] = entry['enabled'] or ps.FLOW_STEPS[entry['id']] == 'denoise_temporal'
     kept = imported()
     assert kept.steps['denoise_temporal'].on and kept.order != order
-    assert kept.order.index('denoise_temporal') > kept.order.index('downscale')
+    assert kept.order.index('denoise_temporal') > kept.order.index('double')
 
 
 def test_two_players_edits_are_merged_never_undone():
@@ -222,7 +258,7 @@ def test_the_flow_pages_export_imports_as_presets_rules_and_a_ladder():
                        'preset': 'motion'},
                       {'enabled': True, 'when': [], 'preset': 'defaults'}],
             'ladder': [{'id': 'sharpen_off', 'enabled': True, 'when': [{'field': 'outH', 'op': '>=', 'value': '2160'}]},
-                       {'id': 'chroma_plugin', 'enabled': True, 'when': []},
+                       {'id': 'denoise_temporal_off', 'enabled': True, 'when': []},
                        {'id': 'motion_off', 'enabled': False, 'when': []}],
             'settings': {'mode': 'prune', 'noneFits': 'keep', 'margin': 5}}
     presets, rules, ladder, problems = ps.import_flow(data, {'post': {'deband': True}, 'pipeline': {}},
@@ -234,7 +270,7 @@ def test_the_flow_pages_export_imports_as_presets_rules_and_a_ladder():
     assert len(rules) == 1 and rules[0].when == (('rf', '>=', 2),) and rules[0].preset == motion.id
     # the steps the file lacks at their shipped place: Dither's at 10 bits first
     # (mpv built-in in place of Deband right after Sharpen off, its place in the shipped order)
-    assert ladder.order[:4] == ('dither10', 'sharpen', 'deband', 'chroma') and ladder.steps['sharpen'] == ps.StepSetting(
+    assert ladder.order[:4] == ('dither10', 'sharpen', 'deband', 'denoise_temporal') and ladder.steps['sharpen'] == ps.StepSetting(
         True, (('outH', '>=', 2160),))
     assert ladder.mode == 'prune' and ladder.nothing == 'most'
     said = ' / '.join(problems)
@@ -280,8 +316,8 @@ def test_the_imports_names_are_the_players_row_titles():
     {'presets': [{'id': 'a'}], 'rules': [{'preset': ['a']}, {'preset': 'a', 'when': 'srcH'},
                                          {'preset': 'a', 'when': [{'field': ['srcH'], 'op': '>='}]},
                                          {'preset': 'a', 'when': [{'field': 'srcH', 'op': ['>='], 'value': 1}]}]},
-    {'ladder': [{'id': ['chroma_plugin']}, {'id': 'chroma_plugin', 'when': 'x'}, 7], 'settings': {'mode': ['ranked']}},
-    {'ladder': 'chroma_plugin', 'settings': 'x'},
+    {'ladder': [{'id': ['restore_luma']}, {'id': 'restore_luma', 'when': 'x'}, 7], 'settings': {'mode': ['ranked']}},
+    {'ladder': 'restore_luma', 'settings': 'x'},
 ])
 def test_a_malformed_export_is_read_as_far_as_it_goes_never_raises(broken):
     def pipeline_of(gate, model, above, below, chroma):
@@ -314,11 +350,11 @@ def test_an_import_keeps_the_players_rules_and_ladder_where_the_file_has_none_an
             return shown[-1]
         one = {'presets': [{'id': 'a', 'name': 'Calm', 'motion': 'off'}]}
         rule = {'enabled': True, 'when': [{'field': 'srcH', 'op': '>=', 'value': '2160'}], 'preset': 'a'}
-        said = load(**one, rules=[rule], ladder=[{'id': 'chroma_plugin', 'enabled': True, 'when': []}],
+        said = load(**one, rules=[rule], ladder=[{'id': 'denoise_temporal_off', 'enabled': True, 'when': []}],
                     settings={'mode': 'prune', 'noneFits': 'keep'})
         assert said == 'Imported 1 preset · rules and step-down ladder replaced'
         rules, ladder = window.presets.library.rules, window.presets.ladder()
-        assert len(rules) == 1 and ladder.mode == 'prune' and ladder.order[:2] == ('dither10', 'chroma')
+        assert len(rules) == 1 and ladder.mode == 'prune' and ladder.order[:2] == ('dither10', 'denoise_temporal')
         # a file of presets alone keeps the user's rules and ladder, and says nothing replaced
         said = load(presets=[{'id': 'b', 'name': 'Bright', 'motion': 'off'}])
         assert said == 'Imported 1 preset'
@@ -374,19 +410,19 @@ def test_the_shipped_ladder_is_the_players_order():
     # Sharpen off, then mpv built-in in place of Deband: on as shipped, the ladder's last two steps
     assert default.order[-2:] == ('sharpen', 'deband') and default.steps['sharpen'].on and default.steps['deband'].on
     assert not any(default.steps[s].on for s in ('bilinear', 'dither', 'denoise'))
-    # the colex order of the shipped steps over the ladder is RANKED (208 combinations)
+    # the colex order of the shipped steps over the ladder is RANKED (52 combinations)
     assert qt.combinations(plan()) == qt.RANKED
     # candidates on: every shipped combination first, then each again with the candidates (in the ladder's order)
     on = qt.combinations(plan(allowed=qt.SHIPPED | {'sharpen', 'dither'}))
-    assert on[:208] == qt.RANKED and len(on) == 208 * 4
-    assert on[208] == ('dither',) and on[416] == ('sharpen',) and on[624] == ('sharpen', 'dither')
+    assert on[:52] == qt.RANKED and len(on) == 52 * 4
+    assert on[52] == ('dither',) and on[104] == ('sharpen',) and on[156] == ('sharpen', 'dither')
     # the shipped ladder: every shipped combination, then Sharpen off, then Deband's step, then both; with Motion,
     # Motion's order first all the same
     shipped = qt.combinations(qt.DEFAULT_PLAN)
-    assert shipped[:208] == qt.RANKED and (shipped[208], shipped[416], shipped[624]) == (
+    assert shipped[:52] == qt.RANKED and (shipped[52], shipped[104], shipped[156]) == (
         ('sharpen',), ('deband',), ('deband', 'sharpen'))     # each combination in pipeline order
     moving = qt.combinations(qt.DEFAULT_PLAN, motion=True)
-    assert moving[:208] == qt.MOTION_RANKED and moving[208] == ('sharpen',)
+    assert moving[:52] == qt.MOTION_RANKED and moving[52] == ('sharpen',)
 
 
 def test_a_lock_or_a_step_turned_off_is_never_taken():
@@ -408,22 +444,25 @@ def test_a_lock_or_a_step_turned_off_is_never_taken():
 
 def test_the_ladders_other_modes():
     budget = 1000 / 120                               # 8.33 ms
-    # no Double: Chroma's step saves 0.26 of its passes, Restore luma only 0.4, Restore off 0.6 more
-    cost = qt.Costs(9.2, 0.0, 1.0, 0.4, chroma=2.0)
-    assert qt.decide(cost, budget).steps == ('restore_chroma', 'chroma')         # ranked: the players' order
-    # the least total loss (dB): Restore off with luma only (0.27 + 0.56) before Chroma's with luma only (0.89)
+    # no Double: Denoise without Temporal saves Temporal's 0.5 ms, Restore luma only 0.4, Restore off 0.6 more
+    cost = qt.Costs(9.2, 0.0, 1.0, 0.4, temporal=0.5)
+    assert qt.decide(cost, budget).steps == ('denoise_temporal', 'restore_chroma')   # ranked: the players' order
+    # the least total loss (dB): Restore off with luma only (0.27 + 0.56) before Denoise without Temporal with
+    # luma only (0.48 + 0.56)
     least = qt.decide(cost, budget, plan=plan(mode='least'))
     assert least.steps == ('restore_chroma', 'restore') and least.fits
     # in the ladder's order until it fits
-    order = ('restore_chroma', 'restore', 'chroma') + tuple(s for s in qt.LADDER if s not in ('restore_chroma',
-                                                                                              'restore', 'chroma'))
+    order = ('restore_chroma', 'restore', 'denoise_temporal') + tuple(
+        s for s in qt.LADDER if s not in ('restore_chroma', 'restore', 'denoise_temporal'))
     assert qt.decide(cost, budget, plan=plan(mode='cumulative', order=order)).steps == ('restore_chroma', 'restore')
     # then each earlier step it no longer needs is given back, the latest first
-    cost = qt.Costs(8.9, 0.0, 1.0, 0.4, chroma=2.5)
-    order = ('restore_chroma', 'chroma') + tuple(s for s in qt.LADDER if s not in ('restore_chroma', 'chroma'))
-    assert qt.decide(cost, budget, plan=plan(mode='cumulative', order=order)).steps == ('restore_chroma', 'chroma')
+    cost = qt.Costs(8.9, 0.0, 1.0, 0.4, temporal=0.6)
+    order = ('restore_chroma', 'denoise_temporal') + tuple(
+        s for s in qt.LADDER if s not in ('restore_chroma', 'denoise_temporal'))
+    assert qt.decide(cost, budget, plan=plan(mode='cumulative', order=order)).steps == (
+        'denoise_temporal', 'restore_chroma')
     pruned = qt.decide(cost, budget, plan=plan(mode='prune', order=order))
-    assert pruned.steps == ('chroma',) and pruned.fits
+    assert pruned.steps == ('denoise_temporal',) and pruned.fits
     assert qt.loss('double', UP2) == pytest.approx(1.403) and qt.loss('stream') is None and qt.loss('sharpen') == 0.28
 
 
@@ -440,11 +479,9 @@ def test_the_candidate_steps_save_what_was_measured():
     assert qt.predict(cost, ('denoise_temporal', 'denoise')) == pytest.approx(8.0)     # all of Denoise's passes
     assert qt.saving('sharpen', cost) == pytest.approx(0.12)
     assert qt.saving('bilinear', cost) == pytest.approx(0.25 * (1 - qt.BILINEAR_SHARE))
-    # with Spline36 in Chroma's place, Bilinear saves part of the Spline36 the Chroma step predicts
+    # where Chroma runs, Bilinear in place of Spline36 has nothing to save
     chroma = qt.Costs(10.0, chroma=1.0)
     assert qt.saving('bilinear', chroma) == 0.0
-    assert qt.saving('bilinear', chroma, steps=('chroma', 'bilinear')) == pytest.approx(
-        qt.SPLINE36_SHARE * (1 - qt.BILINEAR_SHARE))
     # Dither's is off in the shipped ladder: never taken unless turned on, and then after the shipped steps;
     # Sharpen's is on as shipped, after every shipped step
     slow = qt.Costs(9.0, dither=1.0)
@@ -927,29 +964,25 @@ def test_fit_to_this_gpu_follows_the_presets_locks_and_the_ladder(tmp_path, monk
         assert 'Player: Fit to this GPU: Upscale in place of Double undone' in window.backend.last_log
         # only the disallowed step goes, with what builds on it; the rest stay, in the undo history too
         presets.command({'op': 'lock', 'stage': 'double', 'on': False})
-        window.tier_steps = ('chroma', 'restore_chroma', 'double')
-        window._tier_taken = [((), 8.3, 10.0, None), (('chroma',), 8.3, 9.0, None)]
+        window.tier_steps = ('denoise_temporal', 'restore_chroma', 'double')
+        window._tier_taken = [((), 8.3, 10.0, None), (('denoise_temporal',), 8.3, 9.0, None)]
         presets.command({'op': 'lock', 'stage': 'double', 'on': True})
-        assert window.tier_steps == ('chroma', 'restore_chroma')
-        assert window._tier_taken == [((), 8.3, 10.0, None), (('chroma',), 8.3, 9.0, None)]
+        assert window.tier_steps == ('denoise_temporal', 'restore_chroma')
+        assert window._tier_taken == [((), 8.3, 10.0, None), (('denoise_temporal',), 8.3, 9.0, None)]
         presets.command({'op': 'lock', 'stage': 'double', 'on': False})
         presets.command({'op': 'step', 'id': 'bilinear', 'on': True})
         window.doubler_asked = 'max'                    # Double Stream took the Double Movie of Double Max's step
-        window.tier_steps = ('chroma', 'bilinear', 'max', 'stream')
+        window.tier_steps = ('bilinear', 'max', 'stream')
         presets.command({'op': 'step', 'id': 'max', 'on': False})
-        assert window.tier_steps == ('chroma', 'bilinear')
+        assert window.tier_steps == ('bilinear',)                       # Bilinear acts on no other step
         assert 'Double Movie in place of Double Max, Double Stream in place of Double Movie undone' in \
             window.backend.last_log
-        presets.command({'op': 'step', 'id': 'chroma', 'on': False})      # Bilinear acted on Chroma's Spline36
-        assert window.tier_steps == ()
-        # only what a step actually acted on: Double Movie asked for, Spline36 chosen: those steps stay
+        # only what a step actually acted on: Double Movie asked for: Double Stream stays
         presets.command({'op': 'ladder_reset'})
         presets.command({'op': 'step', 'id': 'bilinear', 'on': True})
         window.doubler_asked = 'clean'
-        window.rescale_policy = window.rescale_policy._replace(chroma='spline36')
-        window.tier_steps = ('chroma', 'bilinear', 'max', 'stream')
+        window.tier_steps = ('bilinear', 'max', 'stream')
         presets.command({'op': 'step', 'id': 'max', 'on': False})
-        presets.command({'op': 'step', 'id': 'chroma', 'on': False})
         assert window.tier_steps == ('bilinear', 'stream')
         # a step whose condition stops holding (a resize) is undone at the next property change
         from luxacris import preset_player
@@ -969,17 +1002,17 @@ def test_fit_to_this_gpu_follows_the_presets_locks_and_the_ladder(tmp_path, monk
             window._event({'event': 'property-change', 'name': 'eof-reached', 'data': False})
         event((3840, 2160), after=1.0)
         event((3840, 2160), after=1.0)
-        window.tier_steps = ('chroma', 'sharpen')
+        window.tier_steps = ('restore_chroma', 'sharpen')
         # a drag across the condition's threshold: nothing is judged while the size keeps changing
         replans.clear()
         for height in (2000, 2200, 1900, 2300, 1080):
             event((height * 16 // 9, height))
-        assert replans == [] and window.tier_steps == ('chroma', 'sharpen')
+        assert replans == [] and window.tier_steps == ('restore_chroma', 'sharpen')
         event((1920, 1080), after=0.3)                   # held 0.3 s: not yet
         assert replans == []
         event((1920, 1080), after=0.3)                   # held 0.6 s: judged once
         assert replans == [Scaling((1920, 1080), (1920, 1080))]
-        assert window.tier_steps == ('chroma',)
+        assert window.tier_steps == ('restore_chroma',)
         assert 'Sharpen off undone' in window.backend.last_log
     finally:
         window.close()

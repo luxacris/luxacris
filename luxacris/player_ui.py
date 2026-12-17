@@ -1237,9 +1237,9 @@ MOTION_RATE_TIP = ("How many pictures a second Partial and Smooth show: steps th
                    "at least 1.5 times the video's. Fewer take less of the GPU.")
 # Fit to this GPU (luxacris.quality_tiers, design 11.20): what each choice does.
 GPU_FIT_TIP = ('Auto steps down only when frames would drop on this GPU, giving up the least that is enough: '
-               'first blue noise in place of error diffusion at 10 bits, then Spline36 in place of Chroma, Denoise without '
+               'first blue noise in place of error diffusion at 10 bits, then Denoise without '
                'Temporal, Restore luma only, Restore off, Double Movie in place of Double Max, Double Stream in place '
-               'of Double Movie, Upscale in place of Double, Mitchell in place of Downscale, and last Sharpen off and '
+               'of Double Movie, Upscale in place of Double, and last Sharpen off and '
                'mpv built-in in place of Deband. Each step is shown in its row and in the I overlay, and remembered for this '
                'GPU and driver, and on battery or energy saver for that power source. Keep my choices never steps down; frames may then drop, and this row says so.')
 GPU_FIT_HINTS = {'Auto': 'steps down when frames would drop', 'Keep my choices': 'frames may drop'}

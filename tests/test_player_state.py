@@ -229,7 +229,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
     assert not chro & (motion | fit | restore | double | cost | store | dith | restart | sharp | noise | scale)
     assert started(ShadersMixin._init_chroma) == {
         'chroma_siting': chroma.siting(None), 'chroma_failed': False, 'chroma_off': '', 'chroma_base_layer': False,
-        '_chroma_said': '', '_chroma_warm_jobs': ()}
+        'spline36_chroma': False, '_chroma_said': '', '_chroma_warm_jobs': ()}
     band = stored(ShadersMixin._init_deband)
     assert not init & band, sorted(init & band)
     assert not band & (motion | fit | restore | double | cost | store | dith | restart | sharp | noise | scale

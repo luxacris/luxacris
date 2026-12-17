@@ -12,7 +12,6 @@ PlayerWindow (app.py); the browser keeps its own per-machine gate
   output signal: the whole frame, and the passes of each plugin that has a lighter step
   (Double's ``DBL`` passes; Restore's ``RCA`` passes, and of them its chroma net and the
   luma copy it is guided by).
-- **Chroma's time** is read too, for the step that runs Spline36 in its place.
 - **The readings** take each pass's samples rendered since the picture last changed (mpv keeps
   a pass's last 256 samples across a change of what the pass runs), and a step is taken on the
   better of two readings in a row: one noisy reading never decides.
@@ -24,22 +23,21 @@ PlayerWindow (app.py); the browser keeps its own per-machine gate
 - **The steps** (STEPS), each only where it saves time on this chain: ``restore_chroma``,
   Restore luma only (its chroma net does not run); ``restore``, Restore off (after luma only);
   ``denoise_temporal``, Denoise without its Temporal part (where the viewer turned Temporal on);
-  ``chroma``, Spline36 in place of Chroma; ``max``, Double Movie in
-  Double Max's place; ``stream``, Double Stream in place of Double Movie where
+  ``max``, Double Movie in Double Max's place; ``stream``, Double Stream in place of Double Movie where
   Restore runs beside it (it restores luma itself, so Restore's luma net steps aside;
   a step for slower GPUs); ``double``, Upscale in Double's bands (docs/plugins/double.md "Too
-  slow"); ``downscale``, Mitchell in place of Downscale (last); ``dither10``, libplacebo's temporal blue noise
-  in place of Dither's error diffusion at 10 bits (taken first). Each step that puts one method in
-  another's place is said, by its name (STEP_NAMES), on the row and the Fit line.
+  slow"); ``dither10``, libplacebo's temporal blue noise in place of Dither's error diffusion at 10
+  bits (taken first). Each step that puts one method in another's place is said, by its name
+  (STEP_NAMES), on the row and the Fit line.
 - **The decision** (decide) takes the first combination of steps in RANKED (combinations: in the ladder's order), the order of the
   fidelity each loses as measured (docs/local-player-design.md 11.20 has the numbers and their
   sources), that makes the measured frame fit, keeping every step already taken. Dither's error
   diffusion at 10 bits goes first (on fine HDR texture at 24 fps, about a hundredth of a just-noticeable
-  difference on its own error measure, design 11.20). So a small overrun then costs Chroma's gain, then Denoise's
+  difference on its own error measure, design 11.20). So a small overrun then costs Denoise's
   Temporal gain, then Restore's chroma gain, then Double Max's lead, then Double
   Stream in Double Movie's place (where Restore runs), before Double, and a large one costs Double alone
-  while Restore keeps running; Mitchell in place of Downscale comes last of the shipped steps, then Sharpen off and
-  mpv built-in in place of Deband (on as shipped). When no combination fits, none is taken (frames drop whatever is given up, so nothing is given
+  while Restore keeps running; then Sharpen off and mpv built-in in place of Deband (on as
+  shipped). When no combination fits, none is taken (frames drop whatever is given up, so nothing is given
   up) and the player says frames drop.
 - **The cache** keeps the measured costs of a whole chain per rendering GPU and driver, power source
   (a laptop on its battery or with the energy saver on: power_source), mpv build,
@@ -67,12 +65,10 @@ from typing import NamedTuple
 from . import app_ids, atomic_file
 
 # in pipeline order: how they are listed
-STEPS = ('denoise_temporal', 'restore_chroma', 'restore', 'chroma', 'max', 'stream', 'double', 'downscale', 'dither10')
-# The combinations, least fidelity lost first (design 11.20): Chroma's gain over Spline36 (chroma
-# planes only, +0.19 to +0.57 dB on natural video without compression, far less on compressed video: midpoint
-# 0.38) is ranked below Denoise's Temporal gain (luma, +0.08 to +0.55 dB at
+STEPS = ('denoise_temporal', 'restore_chroma', 'restore', 'max', 'stream', 'double', 'dither10')
+# The combinations, least fidelity lost first (design 11.20): Denoise's Temporal gain (luma, +0.08 to +0.55 dB at
 # the level that keeps grain, +0.13 to +0.87 dB at the other, on the evaluation set: midpoints 0.32 and 0.50; it is
-# a step only where the viewer turned Temporal on), which is below Restore's chroma gain (midpoint 0.56), below all of
+# a step only where the viewer turned Temporal on) is below Restore's chroma gain (midpoint 0.56), below all of
 # Restore (its luma gain, at most 0.38 dB, is smaller than Double Max's lead over Double Movie, 0.75 dB,
 # which is smaller than Double's lead over Upscale, 1.4 dB); then Double Movie in Double Max's place, then
 # Double Stream in Double Movie's place, then Upscale in Double's, each with the lighter steps again in the
@@ -80,17 +76,16 @@ STEPS = ('denoise_temporal', 'restore_chroma', 'restore', 'chroma', 'max', 'stre
 # Double Stream comes after all of Restore and Double Max's lead: it is 1.7 dB
 # below Double Movie on clean scenes, with more flicker, but where Restore runs (a compressed source) it
 # leads Restore with a mpv scaler by about 1 dB (design 11.20). It is taken only with Restore running
-# (its strength is Restore's preset), so never with Restore off. Mitchell in place of Downscale comes last of them:
-# its error on its own measure is 1.7-2.5 times Downscale's, far more than any other step's (design
-# 11.20). A step that saves nothing on this chain is left out (decide), so on a chain without Double Max
+# (its strength is Restore's preset), so never with Restore off. A step that saves nothing on this chain is left
+# out (decide), so on a chain without Double Max
 # 'max' never shows, and 'max' or 'stream' taken with 'double' saves nothing more (Upscale replaces
 # whichever model runs); 'double' combinations hold them so that they can follow either.
-_LIGHT = tuple(chroma + temporal + restore for restore in ((), ('restore_chroma',), ('restore_chroma', 'restore'))
-               for temporal in ((), ('denoise_temporal',)) for chroma in ((), ('chroma',)))
+_LIGHT = tuple(temporal + restore for restore in ((), ('restore_chroma',), ('restore_chroma', 'restore'))
+               for temporal in ((), ('denoise_temporal',)))
 _RESTORING = tuple(light for light in _LIGHT if 'restore' not in light)      # Restore still runs
 _SCALED = tuple(light + double for double in ((), ('max',), ('stream',), ('max', 'stream'), ('max', 'stream', 'double'))
                 for light in (_RESTORING if double in (('stream',), ('max', 'stream')) else _LIGHT))
-_BY_FIDELITY = _SCALED + tuple(steps + ('downscale',) for steps in _SCALED)
+_BY_FIDELITY = _SCALED
 # Dither's error diffusion at 10 bits first (design 11.20): every combination above, without it and then with it
 RANKED = tuple(c for steps in _BY_FIDELITY for c in (steps, steps + ('dither10',)))
 # While Motion's Partial or Smooth runs (design 11.20, "Motion's rate first"): past Motion's own pictures a second
@@ -100,9 +95,8 @@ _DOUBLE_FIRST = ((), ('max',), ('stream',), ('max', 'stream'), ('max', 'stream',
 MOTION_RANKED = _DOUBLE_FIRST + tuple(c for c in RANKED if c not in _DOUBLE_FIRST)
 # How each step is named in rows, lines and the Playback log (docs/dev/names.md: bare plugin names).
 STEP_NAMES = {'double': 'Upscale in place of Double', 'restore_chroma': 'Restore luma only', 'restore': 'Restore off',
-              'denoise_temporal': 'Denoise without Temporal',
-              'chroma': 'Spline36 in place of Chroma', 'max': 'Double Movie in place of Double Max',
-              'stream': 'Double Stream in place of Double Movie', 'downscale': 'Mitchell in place of Downscale',
+              'denoise_temporal': 'Denoise without Temporal', 'max': 'Double Movie in place of Double Max',
+              'stream': 'Double Stream in place of Double Movie',
               'dither10': 'Blue noise in place of error diffusion at 10 bits'}
 # The candidate steps (design 11.20 "Presets"): offered in the step-down ladder, never ranked automatically.
 # None has a measured fidelity cost on the scale the rank rests on (dB PSNR of the planes it changes): Deband's
@@ -118,38 +112,36 @@ CANDIDATES = ('bilinear', 'dither', 'denoise', 'sharpen', 'deband')
 STEP_NAMES.update({'deband': 'mpv built-in in place of Deband', 'bilinear': 'Bilinear in place of Spline36',
                    'dither': 'Blue noise in place of error diffusion', 'denoise': 'Denoise off', 'sharpen': 'Sharpen off'})
 # Every step in pipeline order (how rows, lines and the Playback log list them).
-ALL_STEPS = ('denoise_temporal', 'denoise', 'restore_chroma', 'restore', 'deband', 'chroma', 'bilinear', 'max',
-             'stream', 'double', 'downscale', 'sharpen', 'dither10', 'dither')
+ALL_STEPS = ('denoise_temporal', 'denoise', 'restore_chroma', 'restore', 'deband', 'bilinear', 'max',
+             'stream', 'double', 'sharpen', 'dither10', 'dither')
 # The step-down ladder's order as shipped: the shipped steps by the fidelity each loses (RANKED's order), then
 # the candidates.
-LADDER = ('dither10', 'chroma', 'denoise_temporal', 'restore_chroma', 'restore', 'max', 'stream', 'double',
-          'downscale') + CANDIDATES
+LADDER = ('dither10', 'denoise_temporal', 'restore_chroma', 'restore', 'max', 'stream', 'double') + CANDIDATES
 SHIPPED = frozenset(STEPS)
 # The steps on in the shipped ladder (presets.default_ladder): the shipped steps, and the two candidates last.
 ON_AS_SHIPPED = SHIPPED | {'sharpen', 'deband'}
 # The stages a step gives something of up (a preset's lock on any of them keeps the step from being taken).
 # Double Stream in Double Movie's place takes Restore's luma net's place too, so a lock on Restore holds it.
-STEP_STAGES = {'chroma': ('chroma',), 'restore_chroma': ('restore',), 'restore': ('restore',), 'max': ('double',),
-               'stream': ('double', 'restore'), 'double': ('double',), 'downscale': ('downscale',),
+STEP_STAGES = {'restore_chroma': ('restore',), 'restore': ('restore',), 'max': ('double',),
+               'stream': ('double', 'restore'), 'double': ('double',),
                'deband': ('deband',), 'bilinear': ('chroma',), 'dither': ('dither',), 'dither10': ('dither',),
                'denoise_temporal': ('denoise',), 'denoise': ('denoise',), 'sharpen': ('sharpen',)}
 # A step that holds another: Restore off turns its chroma net off too; Denoise off its temporal part; Upscale in
 # Double's place replaces whichever model runs (Double Movie's and Double Stream's steps then save nothing).
 IMPLIES = {'restore': ('restore_chroma',), 'denoise': ('denoise_temporal',), 'double': ('max', 'stream')}
 # A step that acts on what another step put in place: Double Stream in place of the Double Movie that Double
-# Max's step runs; Bilinear in place of the Spline36 that Chroma's step runs. Undoing the other undoes it.
-BUILDS_ON = {'stream': ('max',), 'bilinear': ('chroma',)}
+# Max's step runs. Undoing the other undoes it.
+BUILDS_ON = {'stream': ('max',)}
 # The fidelity each shipped step gives up, in dB, for the ladder's Least total loss mode only: the midpoints of
-# the ranges design 11.20 cites (Chroma +0.19 to +0.57 dB on the chroma planes, measured outside the player;
-# Restore's chroma gain dC +0.29 to +0.83 dB and luma gain dY +0.15 to +0.38 dB; Denoise's Temporal gain +0.08 to
+# the ranges design 11.20 cites (Restore's chroma gain dC +0.29 to +0.83 dB and luma gain dY +0.15 to +0.38 dB; Denoise's Temporal gain +0.08 to
 # +0.87 dB luma over both levels, on the evaluation set), Double Max's
 # measured lead (0.75 dB), and Double's lead over Upscale at the scale (UPSCALE_LEAD). Sharpen off: the midpoint of
 # what the Auto strength measured in dB gives on masters (Low on SDR enlarged 2× by Upscale: -0.07 dB on sharp
 # masters to +0.63 dB on soft ones; its other strengths are chosen on codec error, not on this scale). Double
-# Stream, Mitchell and the other candidates have no figure on this scale (None: Least total loss counts them as
+# Stream and the candidates have no figure on this scale (None: Least total loss counts them as
 # unknown). Dither's 10-bit error diffusion has no dB figure (its gain is on its own error measure): 0, as it goes
 # first.
-LOSS_DB = {'chroma': 0.38, 'denoise_temporal': 0.48, 'restore_chroma': 0.56, 'restore': 0.27, 'max': 0.75,
+LOSS_DB = {'denoise_temporal': 0.48, 'restore_chroma': 0.56, 'restore': 0.27, 'max': 0.75,
            'dither10': 0.0, 'sharpen': 0.28}
 # Double's chain over Upscale (version 1), mean PSNR-Y by scale (measured).
 UPSCALE_LEAD = ((1.333, 0.439), (1.5, 0.875), (1.875, 1.182), (2.0, 1.403), (2.25, 1.260), (3.0, 1.012),
@@ -247,9 +239,7 @@ class Costs(NamedTuple):
     mpv: movie_estimate; 0 elsewhere). downscale: Downscale's passes (0 where they did not run).
     stream: what Double Stream would take in Double Movie's place, where Double Movie (or Double Max)
     doubles beside Restore's luma net and Double Stream can run here (not read from mpv: stream_estimate;
-    0 elsewhere, and never taken from the cache: the player sets it for the chain as it is now).
-    mitchell: what Mitchell would take in Downscale's place on the API mpv renders with (not read from mpv:
-    mitchell_estimate; never taken from the cache; 0: MITCHELL_SHARE of Downscale's)."""
+    0 elsewhere, and never taken from the cache: the player sets it for the chain as it is now)."""
     frame: float
     double: float = 0.0
     restore: float = 0.0
@@ -259,7 +249,6 @@ class Costs(NamedTuple):
     movie: float = 0.0
     downscale: float = 0.0
     stream: float = 0.0
-    mitchell: float = 0.0
     # the candidate steps' stages (0 where they did not run): Deband's passes, the error diffusion's and
     # Sharpen's (with, under display sync, their passes in the output stages' renders a new frame pays:
     # output_charges), Denoise's, and mpv's Spline36 chroma passes; temporal: Denoise's temporal part
@@ -300,8 +289,6 @@ class Costs(NamedTuple):
     # The redraw passes charged in frame, including fractional repeats. Unlike between,
     # this remains available when the player does not budget a full render per refresh.
     redraw_total: float = 0.0
-    chroma_back: float = 0.0  # estimated Spline36 time over colour decoding, from this frame's decoder
-    chroma_decode: float = 0.0  # colour conversion Spline36 or Bilinear would absorb
 
     @property
     def built_in_redraw_sharpen(self):
@@ -320,17 +307,6 @@ class Costs(NamedTuple):
 RESTORE_LUMA_SHARE = 0.21
 
 
-# Where Chroma runs, replacing it brings back Spline36's two passes. One includes the colour
-# decoding that Chroma pays separately. Estimate their extra time from that decoder on this
-# frame. Keep the older estimates as lower bounds, also used without a separate timer.
-# The reference GPU, with and without reshaping, and the measurements behind the bounds
-# are in docs/plugins/chroma.md, Cost.
-SPLINE36_SHARE = 0.74
-SPLINE36_DOUBLED_SHARE = 0.42
-SPLINE36_BY_DECODE = {'color decoding': 4.6, 'color decoding, reshaping': 1.9,
-                      'color decoding, color encoding': 4.2}
-
-
 # Double Movie's GPU time as a share of Double Max's, both on Vulkan matrix cores (Double Max runs only
 # there) at 1080p -> 2160p on the RX 9070 XT, timed in one session by Double Max's ship gate: 3.23 of
 # 12.80 ms by the pass timers (0.252), 2.90 of 12.70 ms by throughput (0.228); docs/plugins/double.md,
@@ -338,27 +314,6 @@ SPLINE36_BY_DECODE = {'color decoding': 4.6, 'color decoding, reshaping': 1.9,
 # (by the passes): 0.238-0.243 (3.30 of 13.68 ms at 1080p -> 2160p, 1.51 of 6.35 at 720p ->
 # 1440p), so it stays. Used only for a prediction (an estimate on another GPU): the next reading measures it.
 MOVIE_SHARE = 0.26
-
-
-# Mitchell's scaling (mpv's dscale) as a share of Downscale's time, where Mitchell takes its place, at the
-# four ratios of docs/plugins/downscale.md, "Cost", on the RX 9070 XT: Vulkan 0.74 / 0.79 / 0.61 / 0.36
-# and Direct3D 11 0.72 / 0.77 / 0.51 / 0.33, by the passes. The largest, rounded up, so the
-# saving predicted is the smallest measured. By the whole frame in the player (2160p HDR10 and HLG and a
-# 1440p source shown at 1080p and 1440p): Direct3D 11 0.53-0.80, the
-# same share. Used only for a prediction: the next reading measures it.
-MITCHELL_SHARE = 0.80
-
-# On Vulkan the whole frame saved 0.00-0.03 ms there (Downscale's passes 0.15-0.32 ms; shares 0.87-1.00 with
-# matrix cores, 0.90-1.00 without): with Mitchell, vo-passes show a pass more besides its two scaling passes. So
-# on Vulkan Mitchell in Downscale's place saves nothing measurable, and is not taken.
-MITCHELL_SHARE_VULKAN = 1.0
-
-
-def mitchell_estimate(downscale_ms, api):
-    """Mitchell's time in Downscale's place (Downscale's measured downscale_ms) on api, mpv's rendering API
-    ('vulkan', 'd3d11'; another or unknown: Direct3D 11's share)."""
-    share = MITCHELL_SHARE_VULKAN if api == 'vulkan' else MITCHELL_SHARE
-    return share * downscale_ms if downscale_ms else 0.0
 
 
 # Double Stream's GPU time as a share of Double Movie's, per renderer: the largest measured in the player on
@@ -526,15 +481,8 @@ def costs(vo_passes, newest=None, refreshes=None, share=None, per_frame=None, di
             dithering = output_charges([], rows, refreshes) or []
     dither = sum(ms for _, ms in dithering)
     ten = any('10-bit' in desc for desc, _ in dithering)
-    chroma = ms(CHROMA_PASSES)
-    back = decode = 0.0
-    if chroma:
-        for desc, ns in times:
-            if desc in SPLINE36_BY_DECODE:
-                decode += ns / 1e6
-                back += ns * SPLINE36_BY_DECODE[desc] / 1e6
     return Costs(sum(v for _, v in times) / 1e6 + redraw_total, ms(DOUBLE_PASSES), ms(RESTORE_PASSES),
-                 ms(RESTORE_CHROMA_PASSES), chroma=chroma, chroma_back=back, chroma_decode=decode,
+                 ms(RESTORE_CHROMA_PASSES), chroma=ms(CHROMA_PASSES),
                  downscale=ms(DOWNSCALE_PASSES), deband=ms(DEBAND_PASSES), dither=0.0 if ten else dither,
                  denoise=ms(DENOISE_PASSES), sharpen=ms(SHARPEN_PASSES) + ms_out(SHARPEN_PASSES),
                  dither10=dither if ten else 0.0,
@@ -868,7 +816,7 @@ def upscale_estimate(double_ms, scale):
 
 
 # The steps saving() reads of the steps taken with a step: what one step saves depends on no other.
-SAVING_READS = frozenset({'chroma', 'bilinear', 'denoise_temporal', 'double', 'max', 'restore'})
+SAVING_READS = frozenset({'denoise_temporal', 'double', 'max', 'restore'})
 
 
 def _redraw_dither_saving(step, cost, redraw):
@@ -880,26 +828,18 @@ def _redraw_dither_saving(step, cost, redraw):
     return estimate
 
 
-def _spline36(cost, steps):
-    share = SPLINE36_DOUBLED_SHARE if cost.double and 'double' not in steps else SPLINE36_SHARE
-    return max(cost.chroma * share, cost.chroma_back)
-
-
 def saving(step, cost, scale=None, steps=()):
     """The ms a step saves on the chain cost was measured on (0 where the chain has nothing it
     takes away: Double not doubling, Restore not running, a 4:2:2 Restore without a chroma net,
-    Chroma not running, Double Max not the model, Double Stream unable to take Double Movie's place,
-    Downscale not shrinking). `steps`: the steps taken with it. Upscale in place of Double Stream gives Restore's luma net back (cost.luma_back), which
-    Restore off, taken with it, then saves as well. Spline36 in place of Chroma saves Chroma's passes
-    less Spline36's estimated time (_spline36), Double Movie in Double Max's place, Double Max's
-    less Double Movie's (cost.movie); Mitchell in Downscale's place, Downscale's less Mitchell's
-    (cost.mitchell, estimated for the API; else MITCHELL_SHARE). Double Stream in Double Movie's place saves Double Movie's time (Double Max's
+    Double Max not the model, Double Stream unable to take Double Movie's place). `steps`: the steps taken
+    with it. Upscale in place of Double Stream gives Restore's luma net back (cost.luma_back), which
+    Restore off, taken with it, then saves as well. Double Movie in Double Max's place saves Double Max's
+    less Double Movie's (cost.movie). Double Stream in Double Movie's place saves Double Movie's time (Double Max's
     estimated Double Movie, with 'max') less Double Stream's (cost.stream, estimated from it) and Restore's
     luma net, which steps aside while Double Stream doubles; only where that net runs (Restore on). Upscale
     in place of Double replaces whichever model runs (Upscale estimated from Double Movie's time) and, where
-    Downscale shrinks the doubled picture, Downscale's passes too."""
-    if step == 'chroma':
-        return max(0.0, cost.chroma - _spline36(cost, steps))
+    Downscale shrinks the doubled picture, Downscale's passes too. Bilinear in place of Spline36 saves all
+    but BILINEAR_SHARE of Spline36's passes."""
     if step == 'max':
         return 0.0 if 'double' in steps or not cost.movie else max(0.0, cost.double - cost.movie)
     if step == 'stream':
@@ -909,10 +849,6 @@ def saving(step, cost, scale=None, steps=()):
         if cost.movie and 'max' not in steps:
             return 0.0      # Double Max doubles: Double Stream takes only Double Movie's place
         return max(0.0, (cost.movie or cost.double) - cost.stream + luma)
-    if step == 'downscale':
-        if 'double' in steps and cost.double and downscale_after_double(scale):
-            return 0.0      # gone with Double (saving 'double')
-        return max(0.0, cost.downscale - (cost.mitchell or cost.downscale * MITCHELL_SHARE))
     if step == 'double':
         if not cost.double:
             return 0.0
@@ -936,14 +872,7 @@ def saving(step, cost, scale=None, steps=()):
     if step == 'sharpen':
         return max(0.0, cost.sharpen)
     if step == 'bilinear':
-        spline36 = cost.spline36
-        if not spline36 and 'chroma' in steps and cost.chroma:
-            # The share is of both Spline36 passes, including colour conversion. The Chroma
-            # step already claims any saving down to Spline36. Never credit that part twice.
-            extra = _spline36(cost, steps)
-            bilinear = (extra + cost.chroma_decode) * BILINEAR_SHARE
-            return max(0.0, min(extra, cost.chroma) + cost.chroma_decode - bilinear)
-        return max(0.0, spline36 * (1 - BILINEAR_SHARE))
+        return max(0.0, cost.spline36 * (1 - BILINEAR_SHARE))
     raise ValueError(step)
 
 
@@ -1048,9 +977,6 @@ def decide(cost, budget_ms, scale=None, taken=(), whole=False, plan=None, motion
         return cost.frame - sum(save(step, reads) for step in steps) - (output.gain(steps) if output else 0)
 
     def saves(step, reads):
-        if step == 'chroma' and 'bilinear' in reads and cost.chroma and not cost.spline36:
-            # Spline36 alone may be slower. Retain the step that enables Bilinear if the pair saves time.
-            return save('bilinear', reads) > 0
         return save(step, reads) > 0 or (output is not None and output.gain((step,)) > 0)
 
     if plan.mode in ('cumulative', 'prune'):
@@ -1153,11 +1079,6 @@ def _in_order(plan, taken, allowed, frame_of, saves, budget_ms, now, parents=Non
         # Double and Restore together). After the single steps, consider those pairs in ladder order.
         pairs = itertools.combinations(remaining, 2) if steps else ()
         choices = [(s,) for s in remaining]
-        if 'chroma' in remaining and 'bilinear' in remaining:
-            # Spline36 may cost more than Chroma. If only Bilinear helps, try both as soon as
-            # the ladder has reached both steps, before giving up anything further down.
-            at = max(remaining.index('chroma'), remaining.index('bilinear')) + 1
-            choices.insert(at, ('chroma', 'bilinear'))
         for group in itertools.chain(choices, pairs):
             trial = list(closure([*steps, *group]))
             trial_frame = frame_of([s for s in trial if s not in taken])
@@ -1385,8 +1306,8 @@ def line(auto, steps, drops, cost=None, budget_ms=None, fps=None, cached=False, 
 
 
 # What each step gives up, where Denoise is why it was taken (the Noise reduction row: denoise_costs)
-GIVEN_UP = {'restore_chroma': "Restore's chroma", 'restore': 'Restore', 'chroma': 'Chroma', 'max': 'Double Max',
-            'stream': 'Double Movie', 'double': 'Double', 'downscale': 'Downscale', 'dither10': 'error diffusion',
+GIVEN_UP = {'restore_chroma': "Restore's chroma", 'restore': 'Restore', 'max': 'Double Max',
+            'stream': 'Double Movie', 'double': 'Double', 'dither10': 'error diffusion',
             'deband': 'Deband', 'bilinear': 'Spline36', 'dither': 'error diffusion', 'sharpen': 'Sharpen'}
 
 

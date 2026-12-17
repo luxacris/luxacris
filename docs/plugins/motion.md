@@ -611,10 +611,11 @@ Measured on the RX 9070 XT at 120 Hz, the player's mpv builds 20261030 and 20261
 
 * Quality: the losses against `minterpolate`, blending and holding the frame are listed under Measured
   against (Losses). Quality is scored on tuning sets only, in 8-bit.
-* Computed from the 120 Hz measurements, not measured: Direct3D 11 at 2160p on 144 Hz would leave
-  less than 1 ms of a refresh for the other plugins when a new frame arrives (6.0 of 6.9 ms);
-  Vulkan (the players' default) 2.8 ms. 144 Hz is not measured: the test display offers no mode above
-  120 Hz.
+* Computed from the 120 Hz measurements, not measured: at 2160p on 144 Hz the refresh where a new
+  frame arrives leaves about 4.8 ms of its 6.9 ms for the other plugins on Direct3D 11 (its picture
+  there 2.1 ms) and 5.4 ms on Vulkan, the players' default (1.5 ms); with mpv rendering ahead, Fit to
+  this GPU gives the new frame more ([design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)).
+  144 Hz is not measured: the test display offers no mode above 120 Hz.
 * Too slow: the rule rests on 2160p at 120 Hz with GPU load added after Motion. Keeping up (2-4 ms
   added), the count never starts; not keeping up (8 ms or more), 21 or more reads in a row count and
   Motion first steps down about 17 s after it started (simulated on the measured series). A stall of 1 s

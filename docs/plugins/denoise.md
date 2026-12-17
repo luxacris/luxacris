@@ -68,7 +68,7 @@ It does not run on:
 | being prepared for this GPU (Direct3D 11, first use) | `Noise reduction off · Denoise · keeps grain once it is prepared for this GPU (one time)`; the row reads `Preparing for this GPU…` |
 | Fit to this GPU's candidate step `Denoise off` (off as shipped, [design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)) | `Noise reduction off · Denoise too slow on this GPU`; the row reads `Off · too slow on this GPU` |
 
-Fit to this GPU's step `Denoise without Temporal` (shipped, after Spline36 in place of Chroma: design 11.20) turns
+Fit to this GPU's step `Denoise without Temporal` (shipped, after Blue noise in place of error diffusion at 10 bits: design 11.20) turns
 Temporal off, and the row reads `<level> · temporal too slow`, such as `Denoise · keeps grain · temporal too slow`.
 
 Where Fit to this GPU gives up another stage for Denoise (the frame without Denoise's passes would need less), the row

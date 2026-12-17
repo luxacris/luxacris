@@ -37,6 +37,9 @@ VERSION = 1
 # ladder's end (quality_tiers.ON_AS_SHIPPED).
 LADDER_VERSION = 3
 PROMOTED = {2: ('denoise_temporal',), 3: ('sharpen', 'deband')}
+# The steps the players no longer offer, by their id and the page's: a saved ladder (read_ladder) or an export of
+# the page (import_flow) from before holds them, and leaves them out without a word, as the page's upgrade() does.
+RETIRED = {'chroma': 'chroma_plugin', 'downscale': 'downscale_mitchell'}
 MAX_PRESETS = 24            # a storage bound for the menus, not a target
 NAME_LIMIT = 40
 # The Post-processing choices a preset holds: set_picture's keys (local_film.WIDGETS reads them).
@@ -520,9 +523,9 @@ FLOW_NAMES = {'denoise': 'Noise reduction', 'denoiseT': 'Noise reduction · Temp
               'deband': 'Debanding', 'rescale': 'Rescale', 'motion': 'Motion', 'sharpen': 'Sharpening',
               'dither': 'Dithering', 'fit': 'Fit to this GPU'}
 # the page's step ids -> the players' (quality_tiers.LADDER)
-FLOW_STEPS = {'chroma_plugin': 'chroma', 'restore_luma': 'restore_chroma', 'restore_off': 'restore',
+FLOW_STEPS = {'restore_luma': 'restore_chroma', 'restore_off': 'restore',
               'double_max_movie': 'max', 'double_stream': 'stream', 'double_upscale': 'double',
-              'downscale_mitchell': 'downscale', 'deband_builtin': 'deband', 'chroma_bilinear': 'bilinear',
+              'deband_builtin': 'deband', 'chroma_bilinear': 'bilinear',
               'dither_bn': 'dither', 'dither_bn10': 'dither10', 'denoise_temporal_off': 'denoise_temporal', 'denoise_off': 'denoise',
               'sharpen_off': 'sharpen', 'motion_even': 'motion_even', 'motion_off': 'motion'}
 FLOW_FIELDS = {'srcH', 'fps', 'outH', 'refresh', 'rf', 'ratio', 'range', 'hdr', 'bits', 'chroma', 'out', 'api',
@@ -616,6 +619,8 @@ def import_flow(data, defaults, ladder_order, shipped, pipeline_of, current=None
     steps = {}
     seq = []
     for item in _flow_list(data, 'ladder', problems):
+        if isinstance(item, dict) and item.get('id') in RETIRED.values():
+            continue
         if not isinstance(item, dict) or not isinstance(item.get('id'), str) or item['id'] not in FLOW_STEPS:
             problems.append('a step the players do not know: left out')
             continue

@@ -6,10 +6,9 @@ A 1080p video doubled into an off-screen 3840×2160 window, Double and Restore o
 - the chain is measured from mpv's pass timers and written to the cache, and on a GPU that keeps it all
   nothing is given up (the costs are printed with -s);
 - a frame budget forced below the measured costs (a test hook: the window's frame_budget) steps down in
-  order, each step from the cache before any new reading. It checks Spline36 in Chroma's place,
-  with a longer Chroma time for that one step where Spline36 would save nothing. At the measured
-  costs it checks Restore's luma part alone, then no Restore passes, then Upscale in place of
-  Double. Chroma stays where it costs less than Spline36. A budget that only
+  order, each step from the cache before any new reading: Restore's luma part alone, then no Restore
+  passes, then Upscale in place of Double, Chroma running throughout (no shipped step gives it up). A budget
+  that only
   Upscale in Double's place meets takes that step alone, with all of Restore running (these with Double
   Stream kept out of the ranking); then a budget that Double Stream in Double Movie's place meets and the
   lighter steps do not takes it: Double's passes run with Restore's chroma part and without its luma part.
@@ -151,37 +150,18 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
         stream_off = window._tier_stream_off()
         monkeypatch.setattr(window, '_tier_stream_off', lambda asked=True: None)
         scale = window.scale_state
-        # Check the switch to Spline36 on every GPU. Where none of the measured Chroma time
-        # can be saved this way, force a slower Chroma for that one switch. The remaining
-        # budgets use the real reading, and must leave the faster Chroma running.
-        keep = cost.chroma_back >= cost.chroma
-        prefix = () if keep else ('chroma',)
-        rest = ('restore_chroma', 'restore', 'double')
-        ladder = [(), ('chroma',), *(prefix + rest[:i] for i in range(1, len(rest) + 1))]
+        # The shipped steps that act on this chain, in order; Chroma keeps running through them (no step gives it
+        # up).
+        ladder = [(), ('restore_chroma',), ('restore_chroma', 'restore'), ('restore_chroma', 'restore', 'double')]
         frames = [qt.predict(cost, steps, scale) for steps in ladder]
-        if keep:
-            assert frames[1] == frames[0]
         for n in range(1, len(ladder)):
             step = ladder[n][-1]
             forced = (frames[n - 1] + frames[n]) / 2
-            if keep and n == 1:
-                added = cost.chroma_back - cost.chroma + cost.chroma / 4
-                slow = cost._replace(frame=cost.frame + added, chroma=cost.chroma + added)
-                assert qt.cache().put(key, slow)
-                forced = (slow.frame + qt.predict(slow, ('chroma',), scale)) / 2
-            if keep and n == 2:
-                window._tier_reset()
-                assert qt.cache().put(key, cost)
             monkeypatch.setattr(window, 'frame_budget', lambda *args, forced=forced, **kwargs: forced)
             window._tier_judged = None
             window.apply_picture()
             assert window.tier_steps == qt.ordered(ladder[n]) and window.tier_cached, (window.tier_steps, n)
-            if step == 'chroma':
-                assert 'chroma' not in window.active_shaders and window.chroma_off == 'too slow on this GPU'
-                assert {'double', 'rca'} <= window.active_shaders
-                wait(lambda: not any(d.startswith(qt.CHROMA_PASSES) for d in passes()), 30,
-                     'Chroma gone from the passes')
-            elif step == 'double':
+            if step == 'double':
                 assert 'double' not in window.active_shaders and 'upscale' in window.active_shaders
                 assert window.picture_values()['rescale'] == 'On · Upscale (Double too slow on this GPU)'
                 wait(lambda: not any(d.startswith('DBL ') for d in passes()), 30, 'Double gone from the passes')
@@ -195,9 +175,8 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
                 assert 'rca' not in window.active_shaders
                 assert window.artifact_status == 'Artifact removal off · Restore too slow on this GPU'
                 wait(lambda: not any(d.startswith('RCA ') for d in passes()), 30, 'Restore gone from the passes')
-            if keep and n > 1:
-                assert 'chroma' in window.active_shaders and not window.chroma_off
-                wait(lambda: any(d.startswith(qt.CHROMA_PASSES) for d in passes()), 30, 'Chroma still running')
+            assert 'chroma' in window.active_shaders and not window.chroma_off
+            wait(lambda: any(d.startswith(qt.CHROMA_PASSES) for d in passes()), 30, 'Chroma still running')
             assert window._tier_key == key          # the same chain: the steps do not change what it is
             visible = [s for s in qt.ordered(ladder[n]) if s != 'restore_chroma' or 'restore' not in ladder[n]]
             assert window.gpu_fit_line().startswith(' · '.join(qt.STEP_NAMES[s] for s in visible))
@@ -206,8 +185,8 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
         # Where Double costs more than Restore (as on the GPU the test was written on): a budget below Restore
         # off's frame that Double's step alone meets gives up Double and keeps Restore whole.
         alone = qt.predict(cost, ('double',), scale)
-        if alone < frames[3]:
-            forced = (alone + frames[3]) / 2
+        if alone < frames[2]:
+            forced = (alone + frames[2]) / 2
             monkeypatch.setattr(window, 'frame_budget', lambda *args, **kwargs: forced)
             window._tier_reset()
             window._tier_judged = None
@@ -221,7 +200,7 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
                     and 'luma only' not in window.artifact_status)
         else:
             not_here(unchecked, f'Double costs no more than Restore on this GPU (frame {alone:.2f} ms with Double '
-                             f'off, {frames[3]:.2f} ms with Restore off), so Double alone was not checked')
+                             f'off, {frames[2]:.2f} ms with Restore off), so Double alone was not checked')
         # Double Stream in Double Movie's place: a budget below every lighter combination's
         # frame that Double Stream's predicted frame (its time an estimate until read) meets
         # where Double Stream ships it can take Double Movie's place here (Restore runs beside it)
@@ -231,7 +210,7 @@ def test_a_real_chain_is_measured_cached_and_steps_down_in_order(tmp_path, monke
             with_stream = cost._replace(stream=qt.stream_estimate(cost.double, window.render_api(),
                                                                   window._doubler_mma()))
             stepped = qt.predict(with_stream, ('stream',), scale)
-            lighter = min(qt.predict(cost, steps, scale) for steps in qt.RANKED[:6])
+            lighter = min(qt.predict(cost, steps, scale) for steps in qt.RANKED[:4])
         if stream_off == '' and not stepped < lighter:
             not_here(unchecked, f"Double Stream's predicted frame ({stepped:.2f} ms) is not below every lighter step's "
                              f'({lighter:.2f} ms) on this GPU, so its step was not checked')

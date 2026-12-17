@@ -622,10 +622,10 @@ each, the **Order** it runs them in and what it does when no step is enough. The
 a rule or a step can ask for: Source 576p or less, Source below 1080p, Source 2160p, HDR
 source, SDR source, Video above 30 fps, Display twice the video rate or more, Shown at 2160p
 or more, Shown below 2160p, HDR output, Streams, Vulkan and Direct3D 11. The ladder's
-steps, as shipped: first Blue noise in place of error diffusion at 10 bits, then Spline36 in place of Chroma, Denoise
+steps, as shipped: first Blue noise in place of error diffusion at 10 bits, then Denoise
 without Temporal (where you turned Temporal on), Restore luma only, Restore off, Double Movie
-in place of Double Max, Double Stream in place of Double Movie, Upscale in place of Double
-and Mitchell in place of Downscale (not taken on Vulkan, where it saves nothing measurable), ranked by the quality each gives up. Then the candidate
+in place of Double Max, Double Stream in place of Double Movie and Upscale in place of Double,
+ranked by the quality each gives up. Then the candidate
 steps, off until you turn them on: Bilinear in place of Spline36, Blue noise in place of
 error diffusion (at 8 bits) and Denoise off; they are not ranked by themselves, because
 none has a measured quality cost. Last come Sharpen off, then mpv built-in in place of

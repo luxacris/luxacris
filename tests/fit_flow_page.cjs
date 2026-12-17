@@ -106,12 +106,12 @@ async function main() {
     on: promoted.ladder[at(promoted)].enabled, version: promoted.ladderVersion,
     kept: at(window.upgrade(JSON.parse(JSON.stringify(turnedOn)))) === at(turnedOn)};
   // a version-2 ladder holds Sharpen off and mpv built-in in place of Deband off at their candidate places (Deband's
-  // after Mitchell, Sharpen's last): upgrade() puts them last, Sharpen's then Deband's, on
+  // after the shipped steps, Sharpen's last): upgrade() puts them last, Sharpen's then Deband's, on
   const v2 = JSON.parse(JSON.stringify(first));
   v2.ladderVersion = 2;
   const take = id => ({...v2.ladder.splice(v2.ladder.findIndex(e => e.id === id), 1)[0], enabled: false});
   const [sharpen, deband] = [take('sharpen_off'), take('deband_builtin')];
-  v2.ladder.splice(v2.ladder.findIndex(e => e.id === 'downscale_mitchell') + 1, 0, deband);
+  v2.ladder.splice(v2.ladder.findIndex(e => e.id === 'double_upscale') + 1, 0, deband);
   v2.ladder.push(sharpen);
   const last = window.upgrade(JSON.parse(JSON.stringify(v2)));
   result.lastSteps = {order: JSON.stringify(last.ladder.map(e => e.id)) === JSON.stringify(first.ladder.map(e => e.id)),
