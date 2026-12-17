@@ -533,6 +533,12 @@ workgroup limits (16 KiB, 256 threads); where a device cannot make it, Denoise i
 change to the player's passes or to the page's script fails `tests/test_browser_shaders.py` (its pin of both texts,
 in each program) until the two are compared again on the same frames (Limits).
 
+**Deband** runs both presets at the source size on the planes the page unpacks, in 32-bit float. Its script is
+made from the player's generator and follows the player's Deband: a change to either fails
+`tests/test_browser_shaders.py` (its pin of both texts at 8, 10 and 12 bits, from 640×360 to 7680×4320, both
+presets) until the two are compared again on the same frames (Limits), and a change to the player's that the page
+cannot follow stops the page's generator rather than give a script that leaves part of the picture undrawn.
+
 With **Rescale** on, the popup names the chain running on the video. Upscale enlarges through
 1.6× inclusive. Above that on both axes, Double runs first where its timing fits. Downscale
 shrinks the doubled picture below 2×, Double alone supplies 2×, and Upscale enlarges above 2×.
@@ -758,8 +764,9 @@ against the players' own functions).
   lines, and its shots downloaded into the test's folder, named as the players name theirs, the processed one
   equal to the page's picture, the original and the single shot under Compare original to the page's own.
 - `tests/test_browser_shaders.py` (routine): the scripts are current and correctly licensed;
-  Deband's names are neutral; Restore's script is the player's passes translated, in the player's
-  order; a change to the player's Restore GLSL, weights or strengths makes it stale; the player's
+  Deband's names are neutral, its script is pinned with the player's, a change to the player's generator reaches
+  it, and a change the page cannot follow stops its generator; Restore's script is the player's passes
+  translated, in the player's order; a change to the player's Restore GLSL, weights or strengths makes it stale; the player's
   glue, guide hook and dispatch are pinned (above), and a clamped store, another chroma guide or
   code scale, workgroup shape or grid, or a missing guide hook each fails. Sharpen's script is the
   pass the player writes for an SDR output, translated, one per strength; a change to its pass,
@@ -795,7 +802,9 @@ against the players' own functions).
   held over the measured time, so the gate steps down as on a slower GPU), a step's chain timed at the size drawn
   only, a Restore that the GPU cannot make named and off with its reason, a chain of Restore and Deband that cannot
   be made giving up Deband in that chain only (Deband alone still runs), and, in Chrome and Edge without their developer features (the clock rounded),
-  the levels alone timed 40 times, never as no time, Denoise's two levels on noisy planes (through the device the chain opens, each
+  the levels alone timed 40 times, never as no time, Deband on the software adapter giving bit for bit the planes of
+  its script from before its 2026-12-17 speed change (kept as `tests/data/browser/deband-reference.js`) at odd and
+  tiny sizes, 8, 10 and 12 bits and both presets, Denoise's two levels on noisy planes (through the device the chain opens, each
   colour channel's noise lowered) and on a flat picture beside detail (each program on a device that holds it, their outputs the same
   bit for bit there and on two more flat pictures) and first
   on a video before Restore, a plane stage that changes nothing leaving the picture as shown on an H.264 and a VP9
@@ -861,10 +870,21 @@ against the players' own functions).
   video uses the same code with scaled code units, not measured.
 - On the test GPU (RX 9070 XT, Chrome) the chain costs 12.5 ms with Double from 1920×1080; with Restore
   0.41–0.46 ms at 1280×720 and 0.87–0.92 ms at 1920×1080, computing in 32-bit float as the player's passes
-  do. With Deband 0.23 ms at 1920×1080 (Quality) and 0.64 ms at 3840×2160 (either preset). Sharpen adds 0.08 ms
-  drawn at 1920×1080 and 0.26 ms at 3840×2160 (a 1080p video; the chain without stages 0.024 and 0.076 ms, with
-  Sharpen 0.107 and 0.333 ms). Median of five gate timings, Chrome and Edge 159 within 0.02 ms of each other,
-  2026-12-16 (on 2026-11-07 Sharpen added 0.12 and 0.18 ms).
+  do.
+- Deband and Sharpen on the same GPU, the gate's bench on its synthetic frame (Chrome and Edge 159, the median of
+  16 rounds of 60 frames, Sharpen 12, 2026-12-17; the chain without stages 0.010, 0.023–0.024 and 0.080–0.081 ms at
+  1280×720, 1920×1080 and 3840×2160):
+  - the chain with Deband, either preset, 8 or 10 bits: 0.134–0.137 ms at 1280×720, 0.222–0.225 ms at 1920×1080
+    and 0.640–0.643 ms at 3840×2160; Deband's passes alone 0.089–0.090, 0.131–0.133 and 0.324–0.329 ms. Against
+    the page's script from before 2026-12-17, in the same rounds: at 1280×720 and 1920×1080 Deband alone is
+    2.5–3.1 % faster (in 13–16 of 16 rounds) and the chain 1.3–2.2 % faster; at 3840×2160 Deband alone is 0.0–0.8 %
+    faster and the chain 0.0–0.4 % slower (in Edge 0.2–0.4 %, more than one script differs from itself there).
+    The player's Deband, measured on 2026-12-14 for [deband.md](../plugins/deband.md), costs 0.13–0.14 ms
+    (Vulkan) and 0.10 ms (Direct3D 11) at 1920×1080 and 0.21–0.24 ms at 3840×2160.
+  - Sharpen (Medium) drawn at the video's size: the chain 0.051 ms at 1280×720, 0.106–0.107 ms at 1920×1080 and
+    0.424–0.426 ms at 3840×2160, and 0.333–0.335 ms for a 1920×1080 video drawn at 3840×2160; the pass alone
+    0.023, 0.048 and 0.177 ms. High is within 0.01 ms of Medium. The player's Sharpen, measured on 2026-12-12 for
+    [sharpen.md](../plugins/sharpen.md), costs 0.113 ms (Vulkan) and 0.139 ms (Direct3D 11) at 3840×2160.
 - Upscale and Downscale on the same GPU, the gate's bench: the whole chain drawn at the target (Chrome and Edge
   159, the median of six rounds of 60 frames, 2026-12-17; in brackets the scripts before; the chain with no
   scaler 0.01–0.08 ms from 1920×1080 and 0.01–0.28 ms from 3840×2160). Upscale from 1920×1080 to 1.5× 0.22–0.23
@@ -928,6 +948,14 @@ against the players' own functions).
   Cost, either level, in the player's large program: 0.52-0.55 ms at 1280×720, 1.08-1.10 ms at 1920×1080,
   3.84-3.93 ms at 3840×2160 (Chrome and Edge, the chain without stages 0.008-0.082 ms; three gate timings each,
   RX 9070 XT, 2026-12-16); 0.66-0.70, 1.29-1.30 and 4.66-4.76 ms before the page took the player's programs.
-- Deband in the browser matches the player's Deband on 10-bit planes at 640×360 and 1920×1080
-  (coded and clean bands, and a scene of ramps and rings): mean ≤ 0.024, p99 ≤ 0.062, max ≤ 0.069
-  8-bit codes, which is the player's 16-bit float output plane.
+- Deband in the browser against the player's Deband on 10-bit planes at 640×360 and 1920×1080 (coded and clean
+  bands, Chrome 159, 2026-12-17): mean ≤ 0.026, p99 ≤ 0.083, max ≤ 0.139 8-bit codes. With the page's plane
+  rounded as the player's 16-bit float plane holds it, mean ≤ 0.010 and p99 ≤ 0.044, within the check's floor in
+  mean (the player's plain plane against the raw codes: mean 0.008–0.010, p99 ≤ 0.032). On these frames the page's
+  script from before 2026-12-17 gives the same figures to the fourth decimal (one 16-bit float maximum moved,
+  0.165 to 0.169).
+- Deband's output repeats bit for bit on the software adapter, where the scripts from before and after 2026-12-17
+  give the same planes. On the test GPU, on banded pictures, two runs of either script on the same planes can
+  differ, by up to 0.067 10-bit codes; in 20 interleaved runs of each on the same planes, the two scripts' outputs
+  differ from each other no more than each script's own runs do, and on the drawn frame two frames of either differ
+  by one 8-bit level in at most 23 of 2.76 million values. Cause not found.

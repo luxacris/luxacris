@@ -63,7 +63,8 @@ GPL_ONLY_PATHS = ('luxacris/pmp_deband/', 'luxacris/downscale.py', 'luxacris/mot
                 'luxacris/denoise.py', 'luxacris/chroma.py', 'luxacris/web_deband.py', 'luxacris/game_deband.py',
                 'luxacris/web_denoise.py', 'edge-extension/processing/denoise.js',
                 'luxacris/web_rescale.py', 'edge-extension/processing/upscale.js', 'edge-extension/processing/downscale.js',
-                'edge-extension/processing/deband.js', 'games/reshade/addon.cs', 'games/reshade/entry.il',
+                'edge-extension/processing/deband.js', 'tests/data/browser/deband-reference.js',
+                'games/reshade/addon.cs', 'games/reshade/entry.il',
                 'scripts/build_reshade_addon.py', 'scripts/reshade_harness/', 'games/reshade/INSTALL.txt',
                 'luxacris/shader_forms.py')
 RESHADE_API = {'games/reshade/addon.cs': f'{GPL_ONLY} AND (BSD-3-Clause OR MIT)'}

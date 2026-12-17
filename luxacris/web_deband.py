@@ -391,10 +391,14 @@ def _s4(Y43):
     _ix = lambda k4, q: f'(u.k4[{k4 - 3}].z + Y14 * u.k1 + ({q}).y * h1({k4}).x + ({q}).x)'  # noqa: E731
     z25 = _f(1 << l)
     z26 = _f(0.5 * (1 << l) * (1 << l))
-    return (_s6(l, lambda q: f'bB[{_ix(pl, q)}]').replace(f'h21_{l}', 'h24')
+    return ('var<workgroup> Z: array<vec4f, 64>;\n'
+            'fn h25(q: vec2i) -> vec4f { let t = q - (WG * 4 - 2); return Z[t.y * 8 + t.x]; }\n'
+            + _s6(l, lambda q: f'h25({q})').replace(f'h21_{l}', 'h24')
             + 'var<workgroup> S: array<array<vec4f, 10>, 10>;\n'
             + _entry('p3', 8, 8, f'(h1({Y43}).x + 7) / 8')
-            + f'''  let CG = h1({Y43});
+            + f'''  {{ let t = clamp(WG * 4 - 2 + Y15, vec2i(0), h1({pl}) - 1); Z[Y16] = bB[{_ix(pl, 't')}]; }}
+  workgroupBarrier();
+  let CG = h1({Y43});
   let o = WG * 8 - 1;
   for (var k = Y16; k < 100; k += 64) {{
     let q = o + vec2i(k % 10, k / 10);
@@ -419,16 +423,16 @@ def _s4(Y43):
 ''')
 
 
-def _s5(Y43, k0):
+def _s5(Y43, k0, tx, ty, bh, r):
     T = 'f32' if k0 == 1 else f'vec{k0}f'
     name = f'p{4 + k0}'
     A = lambda k, q: f'bB[o3 + {k} * u.k1 + {q}]'  # noqa: E731
     B = lambda k, q: f'bB[u.k3 + {k} * u.k2 + {q}]'  # noqa: E731
-    L = [f'@compute @workgroup_size(32, 8)\nfn {name}(@builtin(workgroup_id) Y10: vec3u, '
+    L = [f'@compute @workgroup_size({tx}, {ty})\nfn {name}(@builtin(workgroup_id) Y10: vec3u, '
          '@builtin(local_invocation_id) Y11: vec3u) {\n']
     a = L.append
     a(f'''  let t = vec2i(Y11.xy);
-  let Y2 = vec2i(Y10.xy) * 32;
+  let Y2 = vec2i(Y10.xy) * vec2i({tx}, {bh});
   let sz = h1({Y43});
   let gw = sz.x;
   let o3 = u.k4[{Y43 - 3}].z;
@@ -442,7 +446,7 @@ def _s5(Y43, k0):
   let dx = vec2f(ux - f32(x0), ux - f32(x1));
   let ex = ux - clamp(ux, 0.0, f32(sz.x - 1));
   let Y7 = Y5 * (1.0 - Y5) + ex * ex;
-  let Y9 = Y2.y + t.y * 4;
+  let Y9 = Y2.y + max(t.y * {r} - {r // 2}, 0);
   let uy = (f32(Y9) + 0.5) * 0.125 - 0.5;
   let Y4 = floor(uy);
   let y0 = clamp(i32(Y4), 0, sz.y - 1); let y1 = clamp(i32(Y4) + 1, 0, sz.y - 1);
@@ -457,34 +461,60 @@ def _s5(Y43, k0):
         a(f'  let D{k} = vec2f(dot(z5, vec2f(a{k}0.z, a{k}1.z)), dot(z5, vec2f(a{k}2.z, a{k}3.z)));\n')
         a(f'  let E{k} = vec2f(dot(z5, vec2f(b{k}0.y, b{k}1.y)), dot(z5, vec2f(b{k}2.y, b{k}3.y)));\n')
         a(f'  let W{k} = vec2f(dot(z5, vec2f(a{k}0.w, a{k}1.w)), dot(z5, vec2f(a{k}2.w, a{k}3.w)));\n')
-    load = ('Y18[i]' if k0 == 1 else 'vec2f(Y18[i], Y18[wh + i])')
-    a('  for (var j = 0; j < 4; j++) {\n    let p = Y2 + vec2i(t.x, t.y * 4 + j);\n'
-      '    if (any(p >= u.Y13)) { continue; }\n    let i = p.y * u.Y13.x + p.x;\n'
-      f'    let z33: {T} = {load};\n'
-      '    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;\n'
-      '    var Y6 = vy - floor(vy);\n'
-      '    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }\n'
-      '    let z6 = vec2f(1.0 - Y6, Y6);\n'
-      '    let dy = vec2f(vy - f32(y0), vy - f32(y1));\n'
-      '    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));\n'
-      '    let Y8 = Y6 * (1.0 - Y6) + ey * ey;\n'
-      f'    var o: {T};\n')
+    M = [f'    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;\n'
+         '    var Y6 = vy - floor(vy);\n'
+         '    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }\n'
+         '    let z6 = vec2f(1.0 - Y6, Y6);\n'
+         '    let dy = vec2f(vy - f32(y0), vy - f32(y1));\n'
+         '    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));\n'
+         '    let Y8 = Y6 * (1.0 - Y6) + ey * ey;\n'
+         f'    var o: {T};\n']
     for k in range(k0):
         sub = '' if k0 == 1 else f'[{k}]'
-        a(f'    {{ let z19 = dot(z6, W{k});\n'
-          f'      let d = dot(z6, C{k} + D{k} * dy + E{k} * Y8) / max(z19, 1e-9) - z33{sub};\n'
-          f'      o{sub} = z33{sub} + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }}\n')
-    if k0 == 1:
-        a('    Y19[i] = o;\n  }\n}\n')
-    else:
-        a('    Y19[i] = o.x; Y19[wh + i] = o.y;\n  }\n}\n')
+        M.append(f'    {{ let z19 = dot(z6, W{k});\n'
+                 f'      let d = dot(z6, C{k} + D{k} * dy + E{k} * Y8) / max(z19, 1e-9) - z33{sub};\n'
+                 f'      o{sub} = z33{sub} + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }}\n')
+    M.append('    Y19[i] = o;\n' if k0 == 1 else '    Y19[i] = o.x; Y19[wh + i] = o.y;\n')
+    s = ''.join(M)
+    load = (lambda i: f'Y18[{i}]') if k0 == 1 else (lambda i: f'vec2f(Y18[{i}], Y18[wh + {i}])')
+    a(f'  if (all(Y2 + vec2i({tx - 1}, {bh - 1}) < u.Y13)) {{\n')
+    for o in ('', f'{r // 2} + '):
+        if o:
+            a(f'    if (t.y > 0 && t.y < {ty - 1}) {{\n')
+        n = r // 2 if o else 0
+        for j in range(r // 2):
+            a(f'    let q{n + j} = (Y9 + {o}{j}) * u.Y13.x + Y2.x + t.x; let r{n + j}: {T} = {load(f"q{n + j}")};\n')
+        for j in range(r // 2):
+            a(f'    {{ let p = vec2i(Y2.x + t.x, Y9 + {o}{j}); let i = q{n + j}; let z33 = r{n + j};\n' + s + '    }\n')
+        if o:
+            a('    }\n')
+    a('    return;\n  }\n')
+    for o in ('', f'{r // 2} + '):
+        if o:
+            a(f'  if (t.y > 0 && t.y < {ty - 1}) {{\n')
+        a(f'  for (var j = 0; j < {r // 2}; j++) {{\n    let p = vec2i(Y2.x + t.x, Y9 + {o}j);\n'
+          '    if (any(p >= u.Y13)) { continue; }\n    let i = p.y * u.Y13.x + p.x;\n'
+          f'    let z33: {T} = {load("i")};\n' + s + '  }\n')
+        if o:
+            a('  }\n')
+    a('}\n')
     return ''.join(L)
+
+
+def _s8(gen, k0):
+    K = gen.kernels
+    p = K.plan(256, 256, k0, 1.0)[0][-1]
+    (tx, ty), (bw, bh) = p['threads'], p['block']
+    r = bh // (ty - 1)
+    if (bw, bh, r) != (tx, (ty - 1) * r, 1 << K.STOP):
+        raise ValueError(f"the page has no form of the player's Deband plan {p['threads']} {p['block']}")
+    return tx, ty, bh, r
 
 
 def wgsl(gen):
     K = gen.kernels
     return (_T0 + _T1 + _s1(K.TOP) + _s2() + _s3(K.TOP, K.LO) + _s4(K.STOP)
-            + _s5(K.STOP, 1) + _s5(K.STOP, 2))
+            + _s5(K.STOP, 1, *_s8(gen, 1)) + _s5(K.STOP, 2, *_s8(gen, 2)))
 
 
 def presets(gen):
@@ -502,6 +532,7 @@ HOST = r'''
 globalThis.LuxAcrisDeband = (() => {
   const WGSL = `@WGSL@`;
   const Y42 = @Y42@, Y43 = @Y43@, Y44 = @Y44@;
+  const Y48 = @Y48@;
   const PRESETS = @PRESETS@;
   function Y20(w, h) {
     const s = 1 << Y42, wp = Math.ceil(w / s) * s, hp = Math.ceil(h / s) * s;
@@ -525,7 +556,7 @@ globalThis.LuxAcrisDeband = (() => {
       ['p1', g.wp / 256 * k0, g.hp / 256],
       ['p2', Math.ceil(k4(Y44)[0] / 16) * k0, Math.ceil(k4(Y44)[1] / 16)],
       ['p3', Math.ceil(k4(Y43)[0] / 8) * k0, Math.ceil(k4(Y43)[1] / 8)],
-      [k0 === 1 ? 'p5' : 'p6', Math.ceil(g.w / 32), Math.ceil(g.h / 32)],
+      [k0 === 1 ? 'p5' : 'p6', Math.ceil(g.w / Y48[k0 - 1][0]), Math.ceil(g.h / Y48[k0 - 1][1])],
     ];
   }
   const Y41 = ['p0', 'p1', 'p2', 'p3', 'p5', 'p6'];
@@ -597,5 +628,6 @@ def script(gen):
     """The text of edge-extension/processing/deband.js."""
     K = gen.kernels
     host = (HOST.replace('@Y42@', str(K.TOP)).replace('@Y43@', str(K.STOP)).replace('@Y44@', str(K.LO))
+            .replace('@Y48@', json.dumps([[tx, bh] for tx, ty, bh, r in (_s8(gen, 1), _s8(gen, 2))]))
             .replace('@PRESETS@', json.dumps(presets(gen))))
     return HEADER + host.replace('@WGSL@', wgsl(gen))
