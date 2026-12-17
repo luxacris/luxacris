@@ -74,7 +74,7 @@ class FailuresMixin:
         """A new file, or none (_forget_video): the last file's failures say nothing about this one's."""
         self.deband_failed = self.rca_failed = self.chroma_failed = False
         self.downscale_failed = self.upscale_failed = False
-        self.sharpen_failed = self.motion_failed = self.levels_failed = False
+        self.sharpen_failed = self.motion_failed = False
         self.denoise_failed = self.doubler_failed = False
         self._held_failure = None
         self._compile_log = None
@@ -226,8 +226,6 @@ class FailuresMixin:
             self.chroma_failed = True
         elif culprit == "sharpen":
             self.sharpen_failed = True
-        elif culprit == "levels":
-            self.levels_failed = True
         elif culprit == "denoise":
             self.denoise_failed = True
         elif culprit == "motion":
@@ -284,7 +282,7 @@ class FailuresMixin:
                          and not self._stale(kind, log["matrix"])), None)
         if self.your_shaders.running() or time.monotonic() - self._fallback_at < 5:
             return None
-        order = [kind for kind in ("rca", "double", "denoise", "pmp", "upscale", "downscale", "chroma", "motion", "levels",
+        order = [kind for kind in ("rca", "double", "denoise", "pmp", "upscale", "downscale", "chroma", "motion",
                                    "sharpen", "room", "dither")
                  if kind in self.active_shaders]
         if parsed is not None or any(marker in message.lower() for marker in PARSE_FAILURE):

@@ -453,6 +453,8 @@ def test_a_remembered_value_this_build_cannot_read_is_named_as_stored(tmp_path, 
 
 
 def test_a_level_changed_during_a_video_is_its_own(tmp_path, monkeypatch, media):
+    from luxacris import config, mpv_build
+    monkeypatch.setattr(mpv_build, 'carries', lambda _, prefix: prefix == config.LEVELS_PATCH)  # where they run
     folder, files = media
     one, two = files['Ep 1.mkv'], files['Ep 2.mkv']
     window, fake, film = film_window(tmp_path, monkeypatch)

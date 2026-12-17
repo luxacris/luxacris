@@ -25,10 +25,8 @@ SHADER_NAMES = {"denoise": re.compile(r"luxacris[ _-]denoise|[\\/]denoise-(?:[\w
                 "upscale": re.compile(r"(?i:luxacris[ _-]upscale)|[\\/]upscale-(?:[\w.]+-)*[0-9a-f]{12}(?:-pregrain\d*)?\.glsl|\bUPSCALE_X\d"),
                 "motion": re.compile(r"(?i:luxacris[ _-]motion)|[\\/]motion-(?:[\w.]+-)*[0-9a-f]{12}(?:-pregrain\d*)?\.glsl|\bMOTION_X\d"),
                 "sharpen": re.compile(r"luxacris[ _-]sharpen|[\\/]sharpen-(?:[\w.]+-)*[0-9a-f]{12}(?:-pregrain\d*)?\.glsl", re.I), "dither": re.compile(r"luxacris[ _-]dither|[\\/]dither-(?:[\w.]+-)*[0-9a-f]{12}(?:-pregrain\d*)?\.glsl", re.I),
-                # Room and the levels are the player's own (luxacris.room, luxacris.levels), no plugins: named here
-                # for their passes and failures
-                "room": re.compile(r"luxacris[ _-]room|[\\/]room-(?:[\w.]+-)*[0-9a-f]{12}\.glsl", re.I),
-                "levels": re.compile(r"luxacris[ _-]levels|[\\/]levels-(?:[\w.]+-)*[0-9a-f]{12}\.glsl", re.I)}
+                # Room is the player's own (luxacris.room), no plugin: named here for its passes and failures
+                "room": re.compile(r"luxacris[ _-]room|[\\/]room-(?:[\w.]+-)*[0-9a-f]{12}\.glsl", re.I)}
 
 
 @dataclass(frozen=True)

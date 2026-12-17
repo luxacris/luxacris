@@ -12,7 +12,7 @@ from . import matrix_cores, preset_player, rescale_pipeline, settings_check, sha
 from .config import (CHROMA_SCALERS, DEBAND_STRENGTHS, DEBANDERS, DENOISERS, DEINTERLACERS, DOUBLER_MAX,
                      GPU_FIT, LEVELS, MOTION_CHOICES, MOTION_LEVELS, PLAIN_SCALER, RESCALE_SCALER, RESTORERS, SCALERS,
                      SHARPENERS, picture_properties, read_rescale_policy, rescale_policy, said_value, stored_choice,
-                     with_chroma, with_debander, with_denoiser, with_doubler, with_downscaler, with_levels,
+                     with_chroma, with_debander, with_denoiser, with_doubler, with_downscaler,
                      with_motion, with_restorer, with_upscaler, with_sharpener)
 from .player_ui import PICTURE_TIPS
 from .player_motion import reads_output_ahead
@@ -47,9 +47,8 @@ class PictureMixin:
         self._drag = None                # the level drag the picture shows: (owner, step, ended) (preview_picture)
         self.output_built = None         # (stage_trc, output_trc) the chain was last made for (_output_follows)
         self.levels_status = ""          # why Brightness, Contrast and Saturation do not run ('' where they do)
-        self.levels_failed = False       # their shader failed on this GPU (for this file)
-        self.levels_shader = None        # their shader in mpv's chain (apply_picture), None where none runs
-        # glsl-shader-opts, one property for every shader's options: each owner's (Motion's, the levels'), and the
+        self.levels_mapped = None        # their options in the renderer's conversion (_with_levels), None: not there
+        # glsl-shader-opts, one property for every shader's options: each owner's (Motion's), and the
         # whole last sent (_send_shader_opts; None: a new mpv has none of ours)
         self._shader_opts = {}
         self._shader_opts_sent = None
@@ -513,9 +512,7 @@ class PictureMixin:
         self.sharpen_restored = (restore is not None, bool(self._tier_wants.get("restore")))
         sharpen, self.sharpen_strength, self.sharpen_status = self._sharpen_setting(bypass)
         props = with_sharpener(props, sharpen)
-        levels_shader, self.levels_status = self._levels_setting(bypass)
-        self.levels_shader = levels_shader
-        props = with_levels(props, levels_shader)
+        props = self._with_levels(props, bypass)
         self._denoise_wait = False
         denoise = None if bypass else self._denoise_shader()
         props = with_denoiser(props, denoise)
@@ -566,7 +563,6 @@ class PictureMixin:
         self._tier_applied = None if bypass else (chain, props)
         self._chain_known(chain)
         self._track_cost(chain.paths_of("double"))
-        self._send_levels_opts()        # before the shader list, so the levels' first frame has them
         for key, value in props.items():
             if key != "deinterlace":
                 self.backend.set(key, value)
@@ -578,8 +574,10 @@ class PictureMixin:
             self._tier_denoise_said(budget)     # which stages this picture actually gave up
         self._motion_live()
         self._sigmoid_inputs = (props["scale"], props["cscale"], tuple(chain), bool(props.get("deband")))
-        # The whole picture state, deinterlace included whether or not it was sent this time.
-        signature = repr(sorted((key, str(value)) for key, value in {**props, "deinterlace": deinterlace}.items()))
+        # The whole picture state, deinterlace included whether or not it was sent this time; the levels' values
+        # are values of the same render
+        signature = repr(sorted((key, str(value)) for key, value in
+                                self._without_level_values({**props, "deinterlace": deinterlace}).items()))
         if signature != self._picture_signature:
             self._picture_signature = signature
             self.picture_changed()
@@ -626,7 +624,7 @@ class PictureMixin:
         return {key: step.get(key, getattr(self, key).value()) for key in LEVELS}
 
     def levels_changed(self):
-        """Whether a level in effect is away from no change (only then their shader runs)."""
+        """Whether a level in effect is away from no change (only then they run)."""
         return any(value != LEVELS[key][3] for key, value in self.level_values().items())
 
     def preview_picture(self, changes, owner, ended=None):
@@ -662,7 +660,7 @@ class PictureMixin:
             self._levels_follow()
 
     def _send_shader_opts(self, owner, opts):
-        """glsl-shader-opts holds every shader's options: `owner`'s ('motion', 'levels') are kept with the
+        """glsl-shader-opts holds every shader's options: `owner`'s ('motion') are kept with the
         others', and all of them are sent when they changed."""
         self._shader_opts[owner] = opts
         merged = {key: value for part in self._shader_opts.values() for key, value in part.items()}

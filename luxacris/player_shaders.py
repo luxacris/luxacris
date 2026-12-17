@@ -26,7 +26,8 @@ from .config import (CHROMA_PLUGIN, CHROMA_CSCALE, DEBANDERS, DITHERS, DOUBLER_M
                      with_image_subs_scale, NEXT_FRAME_AHEAD_PATCH, with_next_frame_ahead,
                      with_hook_formats_arguments, with_hook_formats, with_output_float32, with_peak_on_gpu,
                      with_peak_on_gpu_arguments,
-                     with_subtitles_as_on_sdr, denoise_mode, with_room, with_surround, SURROUND_PATCH, ShaderChain)
+                     with_subtitles_as_on_sdr, denoise_mode, with_room, with_surround, SURROUND_PATCH, LEVELS_PATCH,
+                     with_libplacebo, ShaderChain)
 from .display_output import display_arguments
 from .player_motion import FASTER_SLOW, MOTION_NAMES, MOTION_WAITING, WAITING, faster_shown
 from .picture_status import Reason
@@ -38,6 +39,8 @@ log = logging.getLogger(__name__)
 # Why Brightness, Contrast and Saturation do not run on an output whose signal they have no form for
 # (luxacris.levels.form; DisplayIntegration.output_signal's transfers; the player itself asks for SDR or PQ)
 LEVELS_OFF = {'hlg': 'not on an HLG output', 'linear': 'not on a linear-light output'}
+# Why they do not run with an mpv whose renderer lacks them in its conversion to the output (config.LEVELS_PATCH)
+LEVELS_UNCARRIED = "this mpv's renderer lacks them"
 
 # Fit to this GPU's Restore steps (design 11.20), as the Artifact removal status says them.
 RESTORE_LUMA_ONLY = "luma only for this GPU"
@@ -312,13 +315,13 @@ class ShadersMixin:
     def _room_stage(self, chain):
         """Where Room runs, the one rule for it: in the renderer's colour mapping (room.MAPPING: no pass of its own,
         once per frame, before Sharpen) where this mpv's build has it (config.SURROUND_PATCH) and sets a picture
-        change's options together (config.TOGETHER_PATCH: the backend's options_together), and none of Motion's
-        pictures, your shaders at Output and the levels are in `chain`; else its shader at a hook stage (room.STAGES),
-        the frame's (_frame_stage), once per frame, unless Motion's pictures or your shaders at Output are in `chain`:
-        Room comes after them (before them its picture differs visibly), at OUTPUT. The levels are made for the
-        picture without Room: after them it is a pass of its own."""
+        change's options together (config.TOGETHER_PATCH: the backend's options_together), and neither Motion's
+        pictures nor your shaders at Output are in `chain`; else its shader at a hook stage (room.STAGES), the
+        frame's (_frame_stage), once per frame, unless Motion's pictures or your shaders at Output are in `chain`:
+        Room comes after them (before them its picture differs visibly), at OUTPUT. The levels, made for the picture
+        without Room, come before Room's part in the conversion."""
         after = any(kind in ("motion", "custom_output") for kind in chain.stages)
-        if (not after and "levels" not in chain.stages and self._surround_carried()
+        if (not after and self._surround_carried()
                 and getattr(self.backend, "options_together", False)):
             return room.MAPPING
         return "OUTPUT" if after else self._frame_stage()
@@ -674,14 +677,15 @@ class ShadersMixin:
         return shader, strength, (f"{strength.capitalize()}{amount} · {auto}{reason + ' · ' if reason else ''}"
                                   f"{signal} output")
 
-    def _levels_plan(self):
+    def _levels_plan(self, signal=None):
         """The levels' render for the picture mpv renders now, from the pair that decides it: the output's signal
-        (DisplayIntegration.output_signal: the plan's, mpv's report where the plan names none) and the video's own
-        colours (video_colours: this file's header, then its decoded frames): (form, weights, into, white) of
-        luxacris.levels; (None, why) on an output they have no form for; (None, '') while either is not known (a
-        stream whose header says nothing, Auto on an HDR display before mpv reports): the picture is then the video
-        as mpv shows it, nothing assumed."""
-        signal, colours = self.display.output_signal(), self.display.video_colours()
+        (DisplayIntegration.output_signal: the plan's, mpv's report where the plan names none; `signal` for a render
+        to another output, shot_picture) and the video's own colours (video_colours: this file's header, then its
+        decoded frames): (form, weights, into, white) of luxacris.levels; (None, why) on an output they have no form
+        for; (None, '') while either is not known (a stream whose header says nothing, Auto on an HDR display before
+        mpv reports): the picture is then the video as mpv shows it, nothing assumed."""
+        signal = self.display.output_signal() if signal is None else signal
+        colours = self.display.video_colours()
         if signal is not None and levels.form(signal[0]) is None:
             return None, LEVELS_OFF[signal[0]]
         if signal is None or colours is None:
@@ -701,46 +705,80 @@ class ShadersMixin:
             white = float(sent) if isinstance(sent, (int, float)) and not isinstance(sent, bool) else levels.WHITE
         return form, weights, into, white
 
-    def _levels_setting(self, bypass=False):
-        """(shader path or None, why Brightness, Contrast and Saturation do not run) for the levels in effect
-        (luxacris.levels): no shader at no change and in Compare; the form their render needs (_levels_plan), none
-        while it is not known; off where they cannot run, saying why, and nothing in their place."""
-        if bypass or not self.levels_changed():
-            return None, ""
-        plan = self._levels_plan()
-        form = plan[0]
-        if form is None:
-            return None, plan[1]
-        if self.levels_failed:
-            return None, "failed on this GPU"
-        try:
-            return self._cached(("levels", form), lambda: levels.shader_file(form, SHADER_CACHE)), ""
-        except (OSError, ValueError) as error:
-            self._player_note(f"Brightness and colour are off: their shader could not be written: {_reason(error)}")
-            return None, "its shader could not be written"
+    def _levels_carried(self):
+        """Whether this mpv's renderer has the levels in its conversion to the output (config.LEVELS_PATCH), the one
+        place they run; without it they are off, saying so (LEVELS_UNCARRIED)."""
+        from . import mpv_build
+        return mpv_build.carries(getattr(self.backend, "mpv_path", None), LEVELS_PATCH)
 
-    def _send_levels_opts(self):
-        """The levels' values while their shader runs (luxacris.levels.shader_opts), for their render
-        (_levels_plan): the luma weights of the working colours and, for the forms that transform, the transform from
-        the output's primaries into them and, on a PQ output, the white the light is relative to (SDR video's as mpv
-        shows it, hdr-reference-white; HDR video's 203 nits). None while it is not known: the shader's own values
-        change nothing."""
-        plan = self._levels_plan() if "levels" in self.active_shaders else (None, "")
+    def _levels_for(self, signal=None):
+        """Brightness, Contrast and Saturation with the values asked for (level_values) in a render to `signal` (None:
+        the window's output; _levels_plan): (their options in the renderer's conversion, levels.placebo_options, or
+        None where they do not run; why not): no reason at no change and while their form is not known, else why they
+        cannot run, and nothing in their place."""
+        if not self.levels_changed():
+            return None, ""
+        if not self._levels_carried():
+            return None, LEVELS_UNCARRIED
+        plan = self._levels_plan(signal)
         if plan[0] is None:
-            return self._send_shader_opts("levels", {})
-        form, weights, into, white = plan
-        self._send_shader_opts("levels", levels.shader_opts(
-            **self.level_values(), weights=weights, into=None if form == "direct" else into,
-            white=white if form == "pq" else None))
+            return None, plan[1]
+        _, weights, into, white = plan
+        return levels.placebo_options(**self.level_values(), weights=weights, into=into, white=white), ""
+
+    def _with_levels(self, props, bypass):
+        """The window's levels (_levels_for; none in Compare) in its picture (_levels_part)."""
+        self.levels_mapped, self.levels_status = (None, "") if bypass else self._levels_for()
+        return self._levels_part(props, self.levels_mapped)
+
+    def _levels_part(self, props, mapped):
+        """props with the levels' part of libplacebo-opts: their options `mapped`, `levels=no` where they do not run
+        (sent: libplacebo keeps a value left out); none for an mpv without them."""
+        return with_libplacebo(props, **(mapped or levels.PLACEBO_OFF)) if self._levels_carried() else props
+
+    @staticmethod
+    def _without_level_values(props):
+        """Picture properties with the levels' values left out of libplacebo-opts, their switch kept: what a value
+        leaves as it is, the render and its program (Fit to this GPU's key, the picture's signature)."""
+        return with_libplacebo(props, **dict.fromkeys(levels.PLACEBO_VALUES))
+
+    def shot_picture(self, signal, original=False):
+        """The picture of a screenshot rendered to another output than the window's, `signal` ((transfer, primaries)
+        as DisplayIntegration.output_signal: an SDR copy's sRGB, HDR video's own colours): (the renderer's options it
+        differs in from the picture last sent, what it leaves out and why). Room's shader is left out (Room adapts the
+        window's picture to its room), and the levels are planned for that output from the values asked for
+        (_levels_for), whatever the window runs; where they cannot run there the shot says why. Compare's `original`
+        is the video with no effect: nothing to change or leave out."""
+        sent = self.picture_sent()
+        if original or sent is None:
+            return {}, ""
+        chain, props = sent
+        room = set(chain.paths_of("room"))
+        mapped, why = self._levels_for(signal)
+        picture = {"glsl-shaders": [path for path in chain if path not in room],
+                   "libplacebo-opts": self._levels_part(props, mapped).get("libplacebo-opts")}
+        return ({key: value for key, value in picture.items() if value != props.get(key)},
+                f"Brightness and colour off · {why}" if why else "")
+
+    def levels_running(self):
+        """Whether Brightness, Contrast and Saturation run in the picture sent (in the renderer's conversion)."""
+        return self.levels_mapped is not None
 
     def _levels_follow(self):
         """What the levels' render follows may have changed (a drag's step, this file's frames decoded, the output's
-        primaries): the picture is made again where their shader comes, goes or takes another form, else their
-        options follow."""
-        if self._levels_setting(self.compare.isChecked())[0] != self.levels_shader:
+        primaries or SDR white): the picture is made again where they start or stop running; else their part of
+        libplacebo-opts follows, alone."""
+        mapped, _ = (None, "") if self.compare.isChecked() else self._levels_for()
+        if (mapped is None) != (self.levels_mapped is None):
             self.apply_picture()
-        else:
-            self._send_levels_opts()
+            return
+        if mapped != self.levels_mapped and self._tier_applied is not None:
+            # their part of libplacebo-opts in the picture last sent, which keeps it (_room_swap sends that)
+            self.levels_mapped = mapped
+            chain, props = self._tier_applied
+            props = with_libplacebo(props, **mapped)
+            self._tier_applied = (chain, props)
+            self.backend.set("libplacebo-opts", props["libplacebo-opts"])
 
     def _sharpen_file(self, strength, hdr, stage):
         trc = self.stage_trc()

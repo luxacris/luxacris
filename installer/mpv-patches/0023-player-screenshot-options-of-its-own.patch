@@ -1,0 +1,1207 @@
+diff --git a/DOCS/man/input.rst b/DOCS/man/input.rst
+index fdc80185fc..9b676d163e 100644
+--- a/DOCS/man/input.rst
++++ b/DOCS/man/input.rst
+@@ -1521,6 +1521,37 @@ Screenshot Commands
+     second argument (and did not have flags). This syntax is still understood,
+     but deprecated and might be removed in the future.
+ 
++    A third argument, ``options``, gives the screenshot options of the
++    renderer of its own (those ``set-options`` takes, such as
++    ``target-trc``, ``glsl-shaders`` or ``libplacebo-opts``) as one map of
++    option names and values: the screenshot is rendered with them, in place
++    of the options in effect, from a render state of its own: none of them is
++    set. The render takes the options of one picture (the scalers, the colour
++    and tone mapping, the target, dithering, debanding, ``libplacebo-opts``
++    and the shader list); those of playback over time and of the renderer's
++    caches, such as ``interpolation``, ``tscale``, ``next-frame-ahead`` or
++    ``gpu-shader-cache-dir``, are accepted and have no effect. The screenshot
++    renders the window's frames with the window's ICC profile and runs the
++    window's user shaders for the frame shown, with their options and the
++    frame's parameters: its ``glsl-shaders`` may leave some of them out and
++    name no other, and the ICC options, ``image-lut`` and ``glsl-shader-opts``
++    have no place in it. A user shader that keeps state from one render to
++    the next after the colour conversion, not keyed by the frame, can record
++    the screenshot's render in it; a screenshot that tone maps steps the
++    detected HDR peak's smoothing once. With ``each-frame``, the toggle that
++    turns it on takes the map (a refused one leaves it off), the map is read
++    again at each screenshot, and the toggle that turns it off reads none.
++    Such a screenshot has one source, that
++    render: if an option is refused (not an option of the renderer, a value
++    it does not take, one the screenshot's render has no place for, or a
++    shader the window does not run), the
++    render is not made (no frame after a seek, a failed render), or the video
++    output cannot render a screenshot with options of its own (only
++    ``--vo=gpu-next`` does, and not with ``--screenshot-sw``), no screenshot
++    is taken, the command fails, and its result says why: ``reason``, and
++    ``refused`` with the option's name. The map is a node: only through the
++    client API or JSON IPC, where the second argument is then ``unused``.
++
+     If you combine this command with another one using ``;``, you can use the
+     ``async`` flag to make encoding/writing the image file asynchronous. For
+     normal standalone commands, this is always asynchronous, and the flag has
+@@ -1534,13 +1565,14 @@ Screenshot Commands
+         MPV_FORMAT_NODE_MAP
+             "filename"    MPV_FORMAT_STRING
+ 
+-``screenshot-to-file <filename> [<flags>]``
++``screenshot-to-file <filename> [<flags> [<options>]]``
+     Take a screenshot and save it to a given file. The format of the file will
+     be guessed by the extension (and ``--screenshot-format`` is ignored - the
+     behavior when the extension is missing or unknown is arbitrary).
+ 
+     The second argument is like the first argument to ``screenshot`` and
+-    supports ``subtitles``, ``video``, ``window``.
++    supports ``subtitles``, ``video``, ``window``. The third, ``options``, is
++    the screenshot's own options of the renderer, as for ``screenshot``.
+ 
+     If the file already exists, it's overwritten.
+ 
+diff --git a/options/m_config_core.c b/options/m_config_core.c
+index 069d8e9853..b86a015e65 100644
+--- a/options/m_config_core.c
++++ b/options/m_config_core.c
+@@ -276,6 +276,16 @@ void *m_config_cache_get_opt_data(struct m_config_cache *cache, int32_t id)
+     return gd && opt->offset >= 0 ? gd->udata + opt->offset : NULL;
+ }
+ 
++void *m_config_cache_find_opt_data(struct m_config_cache *cache, int32_t id)
++{
++    int group_index, opt_index;
++    get_opt_from_id(cache->shadow, id, &group_index, &opt_index);
++    if (group_index < cache->internal->group_start ||
++        group_index >= cache->internal->group_end)
++        return NULL;
++    return m_config_cache_get_opt_data(cache, id);
++}
++
+ static uint64_t get_opt_change_mask(struct m_config_shadow *shadow, int group_index,
+                                     int group_root, const struct m_option *opt)
+ {
+diff --git a/options/m_config_core.h b/options/m_config_core.h
+index 738858b41a..1b8eafb4be 100644
+--- a/options/m_config_core.h
++++ b/options/m_config_core.h
+@@ -190,6 +190,10 @@ const void *m_config_shadow_get_opt_default(struct m_config_shadow *shadow,
+ // id must be a valid option ID as returned by m_config_cache_get_next_opt().
+ void *m_config_cache_get_opt_data(struct m_config_cache *cache, int32_t id);
+ 
++// m_config_cache_get_opt_data() for any option ID: NULL also where the option
++// is not in the cache's group.
++void *m_config_cache_find_opt_data(struct m_config_cache *cache, int32_t id);
++
+ // Return or-ed UPDATE_OPTS_MASK part of the option and containing sub-options.
+ // id must be a valid option ID as returned by m_config_cache_get_next_opt().
+ uint64_t m_config_cache_get_option_change_mask(struct m_config_cache *cache,
+diff --git a/player/command.c b/player/command.c
+index 048e32d56a..255f11ef64 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -7374,23 +7374,36 @@ static void cmd_load_config_file(void *p)
+ // option as it was; the answer then names it. The options set reach the
+ // renderer together, in the one update the core sends after the command (their
+ // callbacks coalesced, as a config file's are).
+-static void cmd_set_options(void *p)
++static void render_options_free(void *p)
++{
++    struct mp_render_options *o = p;
++    for (int n = 0; n < o->num; n++)
++        m_option_free(o->cos[n]->opt, &o->values[n]);
++}
++
++// The renderer's options (UPDATE_VIDEO) in the command's `map` of option names
++// and values, each checked and parsed, all or none: NULL where one is refused
++// (not such an option, or a value it does not take), said with `then` (what
++// the command does not do) and named in the command's result (`refused`,
++// `reason`).
++struct mp_render_options *mp_render_options_parse(void *ta_parent,
++                                                  struct mp_cmd_ctx *cmd,
++                                                  struct mpv_node *map,
++                                                  const char *then)
+ {
+-    struct mp_cmd_ctx *cmd = p;
+     struct MPContext *mpctx = cmd->mpctx;
+     struct m_config *config = mpctx->mconfig;
+-    struct mpv_node *map = &cmd->args[0].v.node;
++    const char *command = cmd->cmd->name;
+ 
+     if (map->format != MPV_FORMAT_NODE_MAP) {
+-        MP_ERR(mpctx, "set-options: wants a map of option names and values.\n");
+-        cmd->success = false;
+-        return;
++        MP_ERR(mpctx, "%s: wants a map of option names and values.\n", command);
++        return NULL;
+     }
+     struct mpv_node_list *list = map->u.list;
+-    void *ta = talloc_new(NULL);
+-    struct m_config_option **cos = talloc_zero_array(ta, struct m_config_option *, list->num);
+-    union m_option_value *values = talloc_zero_array(ta, union m_option_value, list->num);
+-    int parsed = 0;
++    struct mp_render_options *o = talloc_zero(ta_parent, struct mp_render_options);
++    o->cos = talloc_zero_array(o, struct m_config_option *, list->num);
++    o->values = talloc_zero_array(o, union m_option_value, list->num);
++    talloc_set_destructor(o, render_options_free);
+     for (int n = 0; n < list->num; n++) {
+         const char *name = list->keys[n];
+         struct m_config_option *co = m_config_get_co(config, bstr0(name));
+@@ -7399,31 +7412,41 @@ static void cmd_set_options(void *p)
+             (m_config_cache_get_option_change_mask(config->cache, co->opt_id) & UPDATE_VIDEO))
+         {
+             int r = m_option_set_node_or_string(mpctx->log, co->opt, bstr0(name),
+-                                                &values[n], &list->values[n]);
++                                                &o->values[n], &list->values[n]);
+             reason = r < 0 ? m_option_strerror(r) : NULL;
+         }
+         if (reason) {
+-            MP_ERR(mpctx, "set-options: %s refused (%s): nothing set.\n", name, reason);
++            MP_ERR(mpctx, "%s: %s refused (%s): %s.\n", command, name, reason, then);
+             node_init(&cmd->result, MPV_FORMAT_NODE_MAP, NULL);
+             node_map_add_string(&cmd->result, "refused", name);
+             node_map_add_string(&cmd->result, "reason", reason);
+-            cmd->success = false;
+-            goto done;
++            talloc_free(o);
++            return NULL;
+         }
+-        cos[n] = co;
+-        parsed = n + 1;
++        o->cos[n] = co;
++        o->num = n + 1;
+     }
+-    for (int n = 0; n < list->num; n++) {
+-        bool coalesce = cos[n]->coalesce;
+-        cos[n]->coalesce = true;
+-        m_config_set_option_raw(config, cos[n], &values[n], 0);
+-        cos[n]->coalesce = coalesce;
++    return o;
++}
++
++static void cmd_set_options(void *p)
++{
++    struct mp_cmd_ctx *cmd = p;
++    struct MPContext *mpctx = cmd->mpctx;
++    struct mp_render_options *o =
++        mp_render_options_parse(NULL, cmd, &cmd->args[0].v.node, "nothing set");
++    if (!o) {
++        cmd->success = false;
++        return;
+     }
+-    MP_VERBOSE(mpctx, "set-options: %d options taken together, all or nothing.\n", list->num);
+-done:
+-    for (int n = 0; n < parsed; n++)
+-        m_option_free(cos[n]->opt, &values[n]);
+-    talloc_free(ta);
++    for (int n = 0; n < o->num; n++) {
++        bool coalesce = o->cos[n]->coalesce;
++        o->cos[n]->coalesce = true;
++        m_config_set_option_raw(mpctx->mconfig, o->cos[n], &o->values[n], 0);
++        o->cos[n]->coalesce = coalesce;
++    }
++    MP_VERBOSE(mpctx, "set-options: %d options taken together, all or nothing.\n", o->num);
++    talloc_free(o);
+ }
+ 
+ static void cmd_load_input_conf(void *p)
+@@ -7893,6 +7916,8 @@ const struct mp_cmd_def mp_cmds[] = {
+                 {"unused", 0}, {"single", 0},
+                 {"each-frame", 8}),
+                 .flags = MP_CMD_OPT_ARG},
++            {"options", OPT_TYPED_FIELD(m_option_type_node, struct mpv_node, v.node),
++                .flags = MP_CMD_OPT_ARG},
+         },
+         .spawn_thread = true,
+     },
+@@ -7906,6 +7931,8 @@ const struct mp_cmd_def mp_cmds[] = {
+                 {"osd", 4},
+                 {"window", 1|2|4}),
+                 OPTDEF_INT(2)},
++            {"options", OPT_TYPED_FIELD(m_option_type_node, struct mpv_node, v.node),
++                .flags = MP_CMD_OPT_ARG},
+         },
+         .spawn_thread = true,
+     },
+diff --git a/player/command.h b/player/command.h
+index d1183829e0..337ca920b1 100644
+--- a/player/command.h
++++ b/player/command.h
+@@ -126,6 +126,19 @@ void mp_hook_add(struct MPContext *mpctx, char *client, int64_t client_id,
+ 
+ void mark_seek(struct MPContext *mpctx);
+ 
++// Options of the renderer and their values, parsed from a command's map
++// (mp_render_options_parse); talloc_free() frees the values too.
++struct mp_render_options {
++    struct m_config_option **cos;
++    union m_option_value *values;
++    int num;
++};
++
++struct mp_render_options *mp_render_options_parse(void *ta_parent,
++                                                  struct mp_cmd_ctx *cmd,
++                                                  struct mpv_node *map,
++                                                  const char *then);
++
+ void mp_abort_cache_dumping(struct MPContext *mpctx);
+ 
+ #endif /* MPLAYER_COMMAND_H */
+diff --git a/player/screenshot.c b/player/screenshot.c
+index 76074f49e1..28d42a9681 100644
+--- a/player/screenshot.c
++++ b/player/screenshot.c
+@@ -342,16 +342,41 @@ static void add_osd(struct MPContext *mpctx, struct mp_image *image, int mode)
+     }
+ }
+ 
++// A shot with options of its own not taken: said, and in the command's result
++// (`reason`; `refused`: the option its render has no place for)
++static void shot_not_taken(struct MPContext *mpctx, struct mp_cmd_ctx *cmd,
++                           const char *refused, const char *reason)
++{
++    if (refused) {
++        MP_ERR(mpctx->screenshot_ctx, "%s refused (%s): no screenshot.\n",
++               refused, reason);
++    } else {
++        MP_ERR(mpctx->screenshot_ctx, "No screenshot: %s.\n", reason);
++    }
++    node_init(&cmd->result, MPV_FORMAT_NODE_MAP, NULL);
++    if (refused)
++        node_map_add_string(&cmd->result, "refused", refused);
++    node_map_add_string(&cmd->result, "reason", reason);
++}
++
++// `options`: the renderer's for this shot only (NULL: none), of the command
++// `cmd`. Such a shot has one source, the render of a VO that reads them: where
++// that is not made, none is taken and the command's result says why.
+ static struct mp_image *screenshot_get(struct MPContext *mpctx, int mode,
+-                                       bool high_depth)
++                                       bool high_depth,
++                                       struct mp_render_options *options,
++                                       struct mp_cmd_ctx *cmd)
+ {
+     struct mp_image *image = NULL;
+     const struct image_writer_opts *imgopts = mpctx->opts->screenshot_image_opts;
+     if ((mode & MODE_SUBTITLES) && osd_get_render_subs_in_filter(mpctx->osd))
+         mode &= ~MODE_SUBTITLES;
+ 
+-    if (!mpctx->video_out || !mpctx->video_out->config_ok)
++    if (!mpctx->video_out || !mpctx->video_out->config_ok) {
++        if (options)
++            shot_not_taken(mpctx, cmd, NULL, "no video");
+         return NULL;
++    }
+ 
+     vo_wait_frame(mpctx->video_out); // important for each-frame mode
+ 
+@@ -365,11 +390,27 @@ static struct mp_image *screenshot_get(struct MPContext *mpctx, int mode,
+         .osd = osd,
+         .high_bit_depth = high_depth && imgopts->high_bit_depth,
+         .native_csp = image_writer_flexible_csp(imgopts),
++        .options = options ? options->cos : NULL,
++        .values = options ? options->values : NULL,
++        .num_options = options ? options->num : 0,
+     };
+     if (!use_sw)
+         vo_control(mpctx->video_out, VOCTRL_SCREENSHOT, &ctrl);
+     image = ctrl.res;
+ 
++    if (options) {
++        if (!ctrl.reads_options)
++            TA_FREEP(&image); // rendered without them
++        if (!image) {
++            shot_not_taken(mpctx, cmd, ctrl.refused, ctrl.failed ? ctrl.failed :
++                           "the video output renders no screenshot with "
++                           "options of its own");
++            return NULL;
++        }
++        mp_image_params_guess_csp(&image->params);
++        return image;
++    }
++
+     // VOCTRL_SCREENSHOT_WIN gets the complete rendered image so it's only
+     // usable for scaled+sub+osd screenshots.
+     if (!use_sw && !image && scaled && subs && osd)
+@@ -476,7 +517,7 @@ struct mp_image *convert_image(struct mp_image *image, int destfmt,
+ static struct mp_image *screenshot_get_rgb(struct MPContext *mpctx, int mode,
+                                            bool high_depth, enum mp_imgfmt format)
+ {
+-    struct mp_image *mpi = screenshot_get(mpctx, mode, high_depth);
++    struct mp_image *mpi = screenshot_get(mpctx, mode, high_depth, NULL, NULL);
+     if (!mpi)
+         return NULL;
+     struct mp_image *res = convert_image(mpi, format, mpctx->global,
+@@ -485,6 +526,20 @@ static struct mp_image *screenshot_get_rgb(struct MPContext *mpctx, int mode,
+     return res;
+ }
+ 
++// The command's `options` (its argument `arg`: none, or a map), parsed and
++// freed with the command: false where one is refused (said, the command failed)
++static bool render_options_arg(struct mp_cmd_ctx *cmd, int arg,
++                               struct mp_render_options **options)
++{
++    *options = NULL;
++    if (cmd->args[arg].v.node.format == MPV_FORMAT_NONE)
++        return true;
++    *options = mp_render_options_parse(cmd, cmd, &cmd->args[arg].v.node,
++                                       "no screenshot");
++    cmd->success = !!*options;
++    return cmd->success;
++}
++
+ void cmd_screenshot_to_file(void *p)
+ {
+     struct mp_cmd_ctx *cmd = p;
+@@ -493,11 +548,14 @@ void cmd_screenshot_to_file(void *p)
+     int mode = cmd->args[1].v.i;
+     struct image_writer_opts opts = *mpctx->opts->screenshot_image_opts;
+ 
++    struct mp_render_options *options;
++    if (!render_options_arg(cmd, 2, &options))
++        return;
+     int format = image_writer_format_from_ext(mp_get_ext(bstr0(filename)));
+     if (format)
+         opts.format = format;
+     bool high_depth = image_writer_high_depth(&opts);
+-    struct mp_image *image = screenshot_get(mpctx, mode, high_depth);
++    struct mp_image *image = screenshot_get(mpctx, mode, high_depth, options, cmd);
+     if (!image) {
+         mp_cmd_msg(cmd, MSGL_ERR, "Taking screenshot failed.");
+         cmd->success = false;
+@@ -529,19 +587,26 @@ void cmd_screenshot(void *p)
+                 TA_FREEP(&ctx->each_frame);
+                 return;
+             }
+-            ctx->each_frame = talloc_steal(ctx, mp_cmd_clone(cmd->cmd));
+-            ctx->each_frame->args[0].v.i |= 16;
+         } else {
+             TA_FREEP(&ctx->each_frame);
+         }
+     }
+ 
++    struct mp_render_options *options;
++    if (!render_options_arg(cmd, 2, &options))
++        return;
++
++    if (each_frame_toggle && !each_frame_mode) { // on, its options taken
++        ctx->each_frame = talloc_steal(ctx, mp_cmd_clone(cmd->cmd));
++        ctx->each_frame->args[0].v.i |= 16;
++    }
++
+     cmd->success = false;
+ 
+     struct image_writer_opts *opts = mpctx->opts->screenshot_image_opts;
+     bool high_depth = image_writer_high_depth(opts);
+ 
+-    struct mp_image *image = screenshot_get(mpctx, mode, high_depth);
++    struct mp_image *image = screenshot_get(mpctx, mode, high_depth, options, cmd);
+ 
+     if (image) {
+         char *filename = gen_fname(cmd, image_writer_file_ext(opts));
+diff --git a/video/out/vo.h b/video/out/vo.h
+index a54e024fc0..d651974b3a 100644
+--- a/video/out/vo.h
++++ b/video/out/vo.h
+@@ -185,6 +185,16 @@ struct voctrl_performance_data {
+ 
+ struct voctrl_screenshot {
+     bool scaled, subs, osd, high_bit_depth, native_csp;
++    // Options of the renderer for this render only (screenshot's `options`),
++    // set by the core. A VO that reads them sets `reads_options`, and renders
++    // with them or makes no picture, and then says why in `failed` (an option
++    // its render has no place for: named in `refused`).
++    struct m_config_option **options;
++    union m_option_value *values;
++    int num_options;
++    bool reads_options;
++    const char *refused;
++    const char *failed;
+     struct mp_image *res;
+ };
+ 
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+index 188e016aee..1bd701de95 100644
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -38,6 +38,7 @@
+ #include "osdep/timer.h"
+ #include "misc/io_utils.h"
+ #include "options/m_config.h"
++#include "options/m_config_frontend.h"
+ #include "options/options.h"
+ #include "options/path.h"
+ #include "osdep/io.h"
+@@ -107,6 +108,20 @@ struct user_lut {
+     struct pl_custom_lut *lut;
+ };
+ 
++// What a render reads of the renderer's options: their two groups, libplacebo's
++// parameters made of them, what those load (scalers, LUTs) and the user shaders
++// they select, which are the VO's (priv.user_hooks).
++// The window's (priv.window), or a screenshot's own for its one render
++// (video_screenshot); priv.ro is the one being rendered with.
++struct render_opts {
++    pl_options pars;
++    struct m_config_cache *opts_cache;
++    struct m_config_cache *next_opts_cache;
++    struct gl_next_opts *next_opts;
++    struct scaler_params scalers[SCALER_COUNT];
++    const struct pl_hook **hooks; // storage for `params.hooks`
++};
++
+ struct frame_info {
+     int count;
+     struct pl_dispatch_info info[VO_PASS_PERF_MAX];
+@@ -189,21 +204,18 @@ struct priv {
+     bool paused;
+     uint64_t num_resets; // frame queue resets (seeks, new files), for hooks
+ 
+-    pl_options pars;
+-    struct m_config_cache *opts_cache;
+-    struct m_config_cache *next_opts_cache;
+-    struct gl_next_opts *next_opts;
++    struct render_opts *window, *ro;
+     struct cache shader_cache, icc_cache;
+     struct mp_csp_equalizer_state *video_eq;
+-    struct scaler_params scalers[SCALER_COUNT];
+-    const struct pl_hook **hooks; // storage for `params.hooks`
+     enum pl_color_levels output_levels;
+ 
+     struct pl_icc_params icc_params;
+     char *icc_path;
+     pl_icc_object icc_profile;
+ 
+-    // Cached shaders, preserved across options updates
++    // Cached shaders, preserved across options updates: the window's, with
++    // their options and the parameters its draws set. A screenshot's render
++    // selects among those the window runs, as they are; it loads none.
+     struct user_hook *user_hooks;
+     int num_user_hooks;
+ 
+@@ -251,6 +263,7 @@ struct priv {
+ };
+ 
+ static void update_render_options(struct vo *vo);
++static void update_render_params(struct priv *p);
+ static void update_lut(struct priv *p, struct user_lut *lut);
+ 
+ // The frame queue numbers its frames from 0 again after a reset: the count of
+@@ -500,8 +513,8 @@ static struct pl_color_space bgra_overlay_color(struct priv *p,
+         if (pl_color_transfer_is_hdr(color.transfer)) {
+             // Don't apply `image_subs_hdr_peak` for overlays.
+             if (!b->bgra.video_color_space) {
+-                bool use_static = p->next_opts->image_subs_hdr_peak == -2;
+-                if (use_static || p->next_opts->image_subs_hdr_peak == -3) {
++                bool use_static = p->ro->next_opts->image_subs_hdr_peak == -2;
++                if (use_static || p->ro->next_opts->image_subs_hdr_peak == -3) {
+                     float max;
+                     pl_color_space_nominal_luma_ex(pl_nominal_luma_params(
+                         .color      = &color,
+@@ -512,9 +525,9 @@ static struct pl_color_space bgra_overlay_color(struct priv *p,
+                     color.hdr = (struct pl_hdr_metadata) {
+                         .max_luma = max,
+                     };
+-                } else if (p->next_opts->image_subs_hdr_peak != -1) {
++                } else if (p->ro->next_opts->image_subs_hdr_peak != -1) {
+                     color.hdr = (struct pl_hdr_metadata) {
+-                        .max_luma = p->next_opts->image_subs_hdr_peak,
++                        .max_luma = p->ro->next_opts->image_subs_hdr_peak,
+                     };
+                 }
+             }
+@@ -550,14 +563,14 @@ static struct pl_color_space libass_overlay_color(struct priv *p,
+ 
+     // Native ASS over SDR video is in the video's colorspace, unless
+     // --sub-ass-color-space=srgb asks for sRGB, as over HDR video.
+-    if (src && item->video_color_space && !p->next_opts->sub_ass_color_space &&
++    if (src && item->video_color_space && !p->ro->next_opts->sub_ass_color_space &&
+         !pl_color_transfer_is_hdr(src->params.color.transfer))
+         color = src->params.color;
+     if (src && pl_color_transfer_is_hdr(src->params.color.transfer) &&
+-        p->next_opts->sub_hdr_peak)
++        p->ro->next_opts->sub_hdr_peak)
+     {
+         color.hdr = (struct pl_hdr_metadata) {
+-            .max_luma = p->next_opts->sub_hdr_peak,
++            .max_luma = p->ro->next_opts->sub_hdr_peak,
+         };
+     } else if (ref_luma && !pl_color_transfer_is_hdr(color.transfer)) {
+         color.hdr.max_luma = ref_luma;
+@@ -614,7 +627,7 @@ static bool image_subs_scaler(struct priv *p, const struct osd_state *state,
+                               const struct sub_bitmaps *item,
+                               struct pl_filter_config *cfg)
+ {
+-    const char *name = p->next_opts->image_subs_scale;
++    const char *name = p->ro->next_opts->image_subs_scale;
+     if (!name || !name[0] || state != &p->osd_state ||
+         item->format != SUBBITMAP_BGRA || !item->video_color_space)
+         return false;
+@@ -632,8 +645,8 @@ static bool image_subs_scaler(struct priv *p, const struct osd_state *state,
+     if (!enlarged)
+         return false;
+     *cfg = *preset;
+-    if (p->next_opts->image_subs_scale_antiring > 0)
+-        cfg->antiring = p->next_opts->image_subs_scale_antiring;
++    if (p->ro->next_opts->image_subs_scale_antiring > 0)
++        cfg->antiring = p->ro->next_opts->image_subs_scale_antiring;
+     float radius = cfg->radius > 0 ? cfg->radius : cfg->kernel->radius;
+     if (cfg->blur > 1)
+         radius *= cfg->blur;
+@@ -1196,7 +1209,7 @@ static void hwdec_release(pl_gpu gpu, struct pl_frame *frame)
+ static bool hooks_read_next_planes(struct priv *p)
+ {
+ #ifdef PL_HAVE_HOOK_NEXT_FRAME
+-    const struct pl_render_params *params = &p->pars->params;
++    const struct pl_render_params *params = &p->ro->pars->params;
+     for (int i = 0; i < params->num_hooks; i++) {
+         if (params->hooks[i]->next_frame)
+             return true;
+@@ -1210,7 +1223,7 @@ static int hooks_output_ahead(struct priv *p)
+ {
+     int ahead = 0;
+ #ifdef PL_HAVE_HOOK_OUTPUT_AHEAD
+-    const struct pl_render_params *params = &p->pars->params;
++    const struct pl_render_params *params = &p->ro->pars->params;
+     for (int i = 0; i < params->num_hooks; i++)
+         ahead = MPMAX(ahead, params->hooks[i]->output_ahead);
+ #endif
+@@ -1222,7 +1235,7 @@ static int hooks_output_ahead(struct priv *p)
+ static bool next_frame_ahead(struct priv *p)
+ {
+ #ifdef PL_HAVE_RENDER_NEXT_AHEAD
+-    return p->next_opts->next_ahead && !hooks_output_ahead(p);
++    return p->ro->next_opts->next_ahead && !hooks_output_ahead(p);
+ #else
+     return false;
+ #endif
+@@ -1240,7 +1253,7 @@ static int hooks_plane_reads(struct priv *p)
+ {
+     int reads = hooks_read_next_planes(p) ? 1 : 0;
+ #ifdef PL_HAVE_HOOK_FRAMES_AHEAD
+-    const struct pl_render_params *params = &p->pars->params;
++    const struct pl_render_params *params = &p->ro->pars->params;
+     for (int i = 0; i < params->num_hooks; i++)
+         reads = MPMAX(reads, params->hooks[i]->frames_ahead);
+ #endif
+@@ -1322,7 +1335,7 @@ static bool format_supported(struct vo *vo, int format, bool use_uint)
+ // Effective reference white luminance in nits to assume for SDR content.
+ static float get_ref_luma(struct priv *p)
+ {
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const struct gl_video_opts *opts = p->ro->opts_cache->opts;
+     if (opts->hdr_reference_white)
+         return opts->hdr_reference_white;
+ 
+@@ -1439,7 +1452,7 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
+         .user_data = mpi,
+     };
+ 
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const struct gl_video_opts *opts = p->ro->opts_cache->opts;
+     float ref_luma;
+     if (!pl_color_transfer_is_hdr(frame->color.transfer) && (ref_luma = get_ref_luma(p)))
+         frame->color.hdr.max_luma = ref_luma;
+@@ -1531,9 +1544,9 @@ static bool map_frame(pl_gpu gpu, pl_tex *tex, const struct pl_source_frame *src
+     pl_icc_profile_compute_signature(&frame->profile);
+ 
+     // Update LUT attached to this frame
+-    update_lut(p, &p->next_opts->image_lut);
+-    frame->lut = p->next_opts->image_lut.lut;
+-    frame->lut_type = p->next_opts->image_lut.type;
++    update_lut(p, &p->ro->next_opts->image_lut);
++    frame->lut = p->ro->next_opts->image_lut.lut;
++    frame->lut_type = p->ro->next_opts->image_lut.type;
+     return true;
+ }
+ 
+@@ -1598,39 +1611,109 @@ static void info_callback(void *priv, const struct pl_render_info *info)
+ // command that sets several options (set-options, load-config-file) reaches
+ // the renderer in one update. A draw does not read them: it may run while the
+ // core is between one command's writes.
+-static void update_options(struct vo *vo, bool start)
++// The options set at every update: the LUT, the equalizer, libplacebo's own
++static void update_frame_options(struct vo *vo)
+ {
+     struct priv *p = vo->priv;
+-    pl_options pars = p->pars;
+-    bool changed = m_config_cache_update(p->opts_cache);
+-    changed = m_config_cache_update(p->next_opts_cache) || changed;
+-    if (changed)
+-        MP_DBG(vo, "Options taken together at the core's update.\n");
+-    if (changed || start)
+-        update_render_options(vo);
+-
+-    update_lut(p, &p->next_opts->lut);
+-    pars->params.lut = p->next_opts->lut.lut;
+-    pars->params.lut_type = p->next_opts->lut.type;
++    pl_options pars = p->ro->pars;
++    update_lut(p, &p->ro->next_opts->lut);
++    pars->params.lut = p->ro->next_opts->lut.lut;
++    pars->params.lut_type = p->ro->next_opts->lut.type;
+ 
+     // Update equalizer state
+     struct mp_csp_params cparams = MP_CSP_PARAMS_DEFAULTS;
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const struct gl_video_opts *opts = p->ro->opts_cache->opts;
+     mp_csp_equalizer_state_get(p->video_eq, &cparams);
+     pars->color_adjustment.brightness = cparams.brightness;
+     pars->color_adjustment.contrast = cparams.contrast;
+     pars->color_adjustment.hue = cparams.hue;
+     pars->color_adjustment.saturation = cparams.saturation;
+     pars->color_adjustment.gamma = cparams.gamma * opts->gamma;
+-    p->output_levels = cparams.levels_out;
+ 
+-    for (char **kv = p->next_opts->raw_opts; kv && kv[0]; kv += 2)
++    for (char **kv = p->ro->next_opts->raw_opts; kv && kv[0]; kv += 2)
+         pl_options_set_str(pars, kv[0], kv[1]);
+ }
+ 
++static void update_options(struct vo *vo, bool start)
++{
++    struct priv *p = vo->priv;
++    bool changed = m_config_cache_update(p->ro->opts_cache);
++    changed = m_config_cache_update(p->ro->next_opts_cache) || changed;
++    if (changed)
++        MP_DBG(vo, "Options taken together at the core's update.\n");
++    if (changed || start)
++        update_render_options(vo);
++    update_frame_options(vo);
++    struct mp_csp_params cparams = MP_CSP_PARAMS_DEFAULTS;
++    mp_csp_equalizer_state_get(p->video_eq, &cparams);
++    p->output_levels = cparams.levels_out;
++}
++
++// A screenshot's own options of the renderer (voctrl_screenshot): a render
++// state of its own, the window's options with the shot's over them, made and
++// loaded for the shot (update_render_params) and freed after it. NULL where one
++// has no place in its render (named in `refused`): the ICC options, the image
++// LUT and the user shaders' options, which are the display's, the queued
++// frames' and the loaded shaders'; the shot renders with the window's profile,
++// frames and shaders as they are. Its shader list selects among the window's:
++// a shader the window does not run is refused.
++static struct render_opts *shot_render_opts(struct vo *vo,
++                                            struct voctrl_screenshot *args)
++{
++    struct priv *p = vo->priv;
++    struct render_opts *s = talloc_zero(NULL, struct render_opts);
++    s->opts_cache = m_config_cache_alloc(s, vo->global, &gl_video_conf);
++    s->next_opts_cache = m_config_cache_alloc(s, vo->global, &gl_next_conf);
++    s->next_opts = s->next_opts_cache->opts;
++    struct m_config_cache *icc = m_config_cache_alloc(s, vo->global, &mp_icc_conf);
++    struct gl_video_opts *opts = s->opts_cache->opts;
++    for (int n = 0; n < args->num_options; n++) {
++        struct m_config_option *co = args->options[n];
++        void *data = m_config_cache_find_opt_data(s->opts_cache, co->opt_id);
++        if (!data)
++            data = m_config_cache_find_opt_data(s->next_opts_cache, co->opt_id);
++        if (!data || m_config_cache_find_opt_data(icc, co->opt_id) ||
++            data == &opts->user_shader_opts ||
++            data == &s->next_opts->image_lut.opt ||
++            data == &s->next_opts->image_lut.type)
++        {
++            args->refused = co->name;
++            args->failed = "not an option of the screenshot's render";
++            talloc_free(s);
++            return NULL;
++        }
++        m_option_copy(co->opt, data, &args->values[n]);
++    }
++    const struct gl_video_opts *window = p->window->opts_cache->opts;
++    for (int i = 0; opts->user_shaders && opts->user_shaders[i]; i++) {
++        if (bstr_find_in_list0(bstr0(opts->user_shaders[i]),
++                               window->user_shaders, true) < 0)
++        {
++            args->refused = "glsl-shaders";
++            args->failed = "a shader the window does not run";
++            talloc_free(s);
++            return NULL;
++        }
++    }
++    s->pars = pl_options_alloc(p->pllog);
++    pl_options_reset(s->pars, &p->window->pars->params);  // libplacebo's own as the window's
++    return s;
++}
++
++static void shot_render_opts_free(struct render_opts *s)
++{
++    struct user_lut *luts[] = { &s->next_opts->lut, &s->next_opts->target_lut };
++    for (int i = 0; i < MP_ARRAY_SIZE(luts); i++) {
++        pl_lut_free(&luts[i]->lut);
++        TA_FREEP(&luts[i]->path);
++    }
++    pl_options_free(&s->pars);
++    talloc_free(s);
++}
++
+ static void apply_target_contrast(struct priv *p, struct pl_color_space *color, float min_luma)
+ {
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const struct gl_video_opts *opts = p->ro->opts_cache->opts;
+ 
+     // Auto mode, use target value if available
+     if (!opts->target_contrast) {
+@@ -1661,12 +1744,12 @@ static void apply_target_options(struct priv *p, struct pl_frame *target,
+                                  float min_luma, bool hint, float target_ref_luma,
+                                  const struct pl_color_space *target_csp)
+ {
+-    update_lut(p, &p->next_opts->target_lut);
+-    target->lut = p->next_opts->target_lut.lut;
+-    target->lut_type = p->next_opts->target_lut.type;
++    update_lut(p, &p->ro->next_opts->target_lut);
++    target->lut = p->ro->next_opts->target_lut.lut;
++    target->lut_type = p->ro->next_opts->target_lut.type;
+ 
+     // Colorspace overrides
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const struct gl_video_opts *opts = p->ro->opts_cache->opts;
+     // If swapchain returned a value use this, override is used in hint
+     if (p->output_levels)
+         target->repr.levels = p->output_levels;
+@@ -1700,6 +1783,10 @@ static void apply_target_options(struct priv *p, struct pl_frame *target,
+         tbits->sample_depth = dither_depth;
+     }
+ 
++    if (p->ro != p->window) {
++        target->icc = p->icc_profile;   // a screenshot's own options: the window's profile
++        return;
++    }
+     if (opts->icc_opts->icc_use_luma) {
+         p->icc_params.max_luma = 0.0f;
+     } else {
+@@ -1938,12 +2025,12 @@ static void check_disabled_hooks(struct vo *vo)
+ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+ {
+     struct priv *p = vo->priv;
+-    pl_options pars = p->pars;
++    pl_options pars = p->ro->pars;
+     pl_gpu gpu = p->gpu;
+     mppl_log_update_level(p->pllog);
+ 
+     struct pl_render_params params = pars->params;
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const struct gl_video_opts *opts = p->ro->opts_cache->opts;
+     bool will_redraw = frame->display_synced && frame->num_vsyncs > 1;
+     bool cache_frame = will_redraw || frame->still || p->paused;
+     bool can_interpolate = opts->interpolation && frame->display_synced &&
+@@ -1952,7 +2039,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+     params.info_callback = info_callback;
+     params.info_priv = vo;
+     params.skip_caching_single_frame = !cache_frame;
+-    params.preserve_mixing_cache = p->next_opts->inter_preserve && !frame->still;
++    params.preserve_mixing_cache = p->ro->next_opts->inter_preserve && !frame->still;
+     if (frame->still || p->paused)
+         params.frame_mixer = NULL;
+ #ifdef PL_HAVE_RENDER_NEXT_AHEAD
+@@ -2050,8 +2137,8 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+     target_csp.hdr.max_fall = 0;
+ 
+     struct pl_color_space hint = {0};
+-    bool target_hint = p->next_opts->target_hint == 1 ||
+-                       (p->next_opts->target_hint == -1 &&
++    bool target_hint = p->ro->next_opts->target_hint == 1 ||
++                       (p->ro->next_opts->target_hint == -1 &&
+                         target_csp.transfer != PL_COLOR_TRC_UNKNOWN);
+     // Assume HDR is supported, if target_csp() is not available
+     // TODO: Remove this fallback when all backends support target_csp()
+@@ -2072,7 +2159,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+         // libplacebo defaults to 1000:1 contrast ratio otherwise.
+         if (!hint.hdr.min_luma)
+             hint.hdr.min_luma = target->hdr.min_luma;
+-        if (p->next_opts->target_hint_mode == 0) {
++        if (p->ro->next_opts->target_hint_mode == 0) {
+             hint = *target;
+             if (pl_color_transfer_is_hdr(hint.transfer) && !pl_primaries_valid(&hint.hdr.prim))
+                 pl_color_space_merge(&hint, source);
+@@ -2088,7 +2175,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+                 hint.hdr.max_fall = target->hdr.max_fall;
+             }
+         }
+-        if (p->next_opts->target_hint_mode == 2) { // source-dynamic
++        if (p->ro->next_opts->target_hint_mode == 2) { // source-dynamic
+             pl_color_space_nominal_luma_ex(pl_nominal_luma_params(
+                 .color      = &hint,
+                 .metadata   = PL_HDR_METADATA_ANY,
+@@ -2200,7 +2287,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+     pl_frame_from_swapchain(&target, &swframe);
+     if (external_params)
+         target.color = hint;
+-    bool strict_sw_params = target_hint && p->next_opts->target_hint_strict;
++    bool strict_sw_params = target_hint && p->ro->next_opts->target_hint_strict;
+     apply_target_options(p, &target, hint.hdr.min_luma, strict_sw_params,
+                          target_ref_luma, &target_csp);
+     bool clip_gamut = pl_primaries_valid(&target.color.hdr.prim);
+@@ -2368,7 +2455,7 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+ 
+         // Update dynamic hook parameters
+         for (int i = 0; i < pars->params.num_hooks; i++)
+-            update_hook_opts_dynamic(p, p->hooks[i], frame);
++            update_hook_opts_dynamic(p, p->ro->hooks[i], frame);
+     }
+ 
+     // Render frame
+@@ -2841,7 +2928,7 @@ static bool update_icc(struct priv *p, struct bstr icc)
+ // Returns whether the ICC profile was updated (even on failure)
+ static bool update_auto_profile(struct priv *p, int *events)
+ {
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const struct gl_video_opts *opts = p->ro->opts_cache->opts;
+     if (!opts->icc_opts || !opts->icc_opts->profile_auto || p->icc_path)
+         return false;
+ 
+@@ -2866,24 +2953,15 @@ static bool update_auto_profile(struct priv *p, int *events)
+ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+ {
+     struct priv *p = vo->priv;
+-    pl_options pars = p->pars;
+     pl_gpu gpu = p->gpu;
+     pl_tex fbo = NULL;
+     args->res = NULL;
++    args->reads_options = true;
+ 
+     update_options(vo, false);
+-    struct pl_render_params params = pars->params;
+-    params.info_callback = NULL;
+-    params.skip_caching_single_frame = true;
+-    params.preserve_mixing_cache = false;
+-    params.frame_mixer = NULL;
+-
+-    struct pl_peak_detect_params peak_params;
+-    if (params.peak_detect_params) {
+-        peak_params = *params.peak_detect_params;
+-        params.peak_detect_params = &peak_params;
+-        peak_params.allow_delayed = false;
+-    }
++    struct render_opts *shot = NULL;
++    if (args->num_options && !(shot = shot_render_opts(vo, args)))
++        return;
+ 
+     // Retrieve the current frame from the frame queue
+     struct pl_frame_mix mix;
+@@ -2905,14 +2983,41 @@ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+     mp_assert(status != PL_QUEUE_EOF);
+     if (status == PL_QUEUE_ERR) {
+         MP_ERR(vo, "Unknown error occurred while trying to take screenshot!\n");
+-        return;
++        args->failed = "the frame queue failed";
++        goto done;
+     }
+     if (!mix.num_frames) {
+         MP_ERR(vo, "No frames available to take screenshot of, is a file loaded?\n");
+-        return;
++        args->failed = "no frame to render";
++        goto done;
+     }
+     ((uint64_t *) mix.signatures)[0] ^= reset_bits(p);
+ 
++    // The frames are mapped (above) with the window's options; the render reads
++    // the shot's own from here to its end
++    if (shot) {
++        p->ro = shot;
++        update_render_params(p);
++        update_frame_options(vo);
++        MP_VERBOSE(vo, "Screenshot with %d options of its own.\n", args->num_options);
++    }
++    pl_options pars = p->ro->pars;
++    struct pl_render_params params = pars->params;
++    params.info_callback = NULL;
++    params.skip_caching_single_frame = true;
++    params.preserve_mixing_cache = false;
++    params.frame_mixer = NULL;
++#ifdef PL_HAVE_KEEP_DETECTED_PEAK
++    params.keep_detected_peak = true; // the window's, as it is
++#endif
++
++    struct pl_peak_detect_params peak_params;
++    if (params.peak_detect_params) {
++        peak_params = *params.peak_detect_params;
++        params.peak_detect_params = &peak_params;
++        peak_params.allow_delayed = false;
++    }
++
+     // Passing an interpolation radius of 0 guarantees that the first frame in
+     // the resulting mix is the correct frame for this PTS
+     struct pl_frame image = *(struct pl_frame *) mix.frames[0];
+@@ -2928,8 +3033,10 @@ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+     if (!args->scaled) {
+         int w, h;
+         mp_image_params_get_dsize(&mpi->params, &w, &h);
+-        if (w < 1 || h < 1)
+-            return;
++        if (w < 1 || h < 1) {
++            args->failed = "the video has no size";
++            goto done;
++        }
+ 
+         int src_w = mpi->params.w;
+         int src_h = mpi->params.h;
+@@ -2987,7 +3094,8 @@ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+ 
+     if (!fbo) {
+         MP_ERR(vo, "Failed creating target FBO for screenshot!\n");
+-        return;
++        args->failed = "no target to render into";
++        goto done;
+     }
+ 
+     struct pl_frame target = {
+@@ -3000,7 +3108,7 @@ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+         },
+     };
+ 
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const struct gl_video_opts *opts = p->ro->opts_cache->opts;
+     if (args->scaled) {
+         // Apply target LUT, ICC profile and CSP override only in window mode
+         apply_target_options(p, &target, 0, false, 0, NULL);
+@@ -3068,12 +3176,15 @@ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+ #endif
+     if (!render_ok) {
+         MP_ERR(vo, "Failed rendering frame!\n");
++        args->failed = "the render failed";
+         goto done;
+     }
+ 
+     args->res = mp_image_alloc(mpfmt, fbo->params.w, fbo->params.h);
+-    if (!args->res)
++    if (!args->res) {
++        args->failed = "out of memory";
+         goto done;
++    }
+ 
+     args->res->params.color.primaries = target.color.primaries;
+     args->res->params.color.transfer = target.color.transfer;
+@@ -3088,12 +3199,18 @@ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+         .row_pitch = args->res->stride[0],
+     ));
+ 
+-    if (!ok)
++    if (!ok) {
+         TA_FREEP(&args->res);
++        args->failed = "the picture could not be read back";
++    }
+ 
+     // fall through
+ done:
+     pl_tex_destroy(gpu, &fbo);
++    if (shot) {
++        p->ro = p->window;
++        shot_render_opts_free(shot);
++    }
+ }
+ 
+ static inline void copy_frame_info_to_mp(struct frame_info *pl,
+@@ -3144,10 +3261,10 @@ static inline void copy_frame_info_to_mp(struct frame_info *pl,
+ static void update_ra_ctx_options(struct vo *vo, struct ra_ctx_opts *ctx_opts)
+ {
+     struct priv *p = vo->priv;
+-    struct gl_video_opts *gl_opts = p->opts_cache->opts;
+-    bool border_alpha = (p->next_opts->border_background == BACKGROUND_COLOR &&
++    struct gl_video_opts *gl_opts = p->ro->opts_cache->opts;
++    bool border_alpha = (p->ro->next_opts->border_background == BACKGROUND_COLOR &&
+                          gl_opts->background_color.a != 255) ||
+-                         p->next_opts->border_background == BACKGROUND_NONE;
++                         p->ro->next_opts->border_background == BACKGROUND_NONE;
+     ctx_opts->want_alpha = (gl_opts->background == BACKGROUND_COLOR &&
+                             gl_opts->background_color.a != 255) ||
+                             gl_opts->background == BACKGROUND_NONE ||
+@@ -3178,9 +3295,9 @@ static int control(struct vo *vo, uint32_t request, void *data)
+         vo->want_redraw = true;
+ 
+         // Special case for --image-lut which requires a full reset.
+-        int old_type = p->next_opts->image_lut.type;
++        int old_type = p->ro->next_opts->image_lut.type;
+         update_options(vo, false);
+-        struct user_lut image_lut = p->next_opts->image_lut;
++        struct user_lut image_lut = p->ro->next_opts->image_lut;
+         p->want_reset |= image_lut.opt && ((!image_lut.path && image_lut.opt) ||
+                          (image_lut.path && strcmp(image_lut.path, image_lut.opt)) ||
+                          (old_type != image_lut.type));
+@@ -3565,9 +3682,9 @@ static void uninit(struct vo *vo)
+     cache_uninit(p, &p->shader_cache);
+     cache_uninit(p, &p->icc_cache);
+ 
+-    pl_lut_free(&p->next_opts->image_lut.lut);
+-    pl_lut_free(&p->next_opts->lut.lut);
+-    pl_lut_free(&p->next_opts->target_lut.lut);
++    pl_lut_free(&p->ro->next_opts->image_lut.lut);
++    pl_lut_free(&p->ro->next_opts->lut.lut);
++    pl_lut_free(&p->ro->next_opts->target_lut.lut);
+ 
+     pl_icc_close(&p->icc_profile);
+     pl_renderer_destroy(&p->rr);
+@@ -3578,7 +3695,7 @@ static void uninit(struct vo *vo)
+         pl_shader_info_deref(&p->perf_redraw.info[i].shader);
+     }
+ 
+-    pl_options_free(&p->pars);
++    pl_options_free(&p->ro->pars);
+ 
+     p->ra_ctx = NULL;
+     p->pllog = NULL;
+@@ -3595,15 +3712,16 @@ static void load_hwdec_api(void *ctx, struct hwdec_imgfmt_request *params)
+ static int preinit(struct vo *vo)
+ {
+     struct priv *p = vo->priv;
+-    p->opts_cache = m_config_cache_alloc(p, vo->global, &gl_video_conf);
+-    p->next_opts_cache = m_config_cache_alloc(p, vo->global, &gl_next_conf);
+-    p->next_opts = p->next_opts_cache->opts;
++    p->window = p->ro = talloc_zero(p, struct render_opts);
++    p->ro->opts_cache = m_config_cache_alloc(p->ro, vo->global, &gl_video_conf);
++    p->ro->next_opts_cache = m_config_cache_alloc(p->ro, vo->global, &gl_next_conf);
++    p->ro->next_opts = p->ro->next_opts_cache->opts;
+     p->video_eq = mp_csp_equalizer_create(p, vo->global);
+     p->global = vo->global;
+     p->log = vo->log;
+     p->stats = stats_ctx_create(p, vo->global, "vo/gpu-next");
+ 
+-    struct gl_video_opts *gl_opts = p->opts_cache->opts;
++    struct gl_video_opts *gl_opts = p->ro->opts_cache->opts;
+     struct ra_ctx_opts *ctx_opts = mp_get_config_group(vo, vo->global, &ra_ctx_conf);
+     update_ra_ctx_options(vo, ctx_opts);
+     p->context = vo->driver->encode ? gpu_ctx_create_offscreen(vo, ctx_opts)
+@@ -3649,7 +3767,7 @@ static int preinit(struct vo *vo)
+     p->osd_fmt[SUBBITMAP_BGRA] = pl_find_named_fmt(p->gpu, "bgra8");
+     p->osd_sync = 1;
+ 
+-    p->pars = pl_options_alloc(p->pllog);
++    p->ro->pars = pl_options_alloc(p->pllog);
+     update_options(vo, true);
+     return 0;
+ 
+@@ -3678,7 +3796,7 @@ static const struct pl_filter_config *map_scaler(struct priv *p,
+     const struct pl_filter_preset *fixed_presets =
+         unit == SCALER_TSCALE ? fixed_frame_mixers : fixed_scalers;
+ 
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
++    const struct gl_video_opts *opts = p->ro->opts_cache->opts;
+     const struct scaler_config *cfg = &opts->scaler[unit];
+     struct scaler_config tmp;
+     if (cfg->kernel.function == SCALER_INHERIT) {
+@@ -3696,7 +3814,7 @@ static const struct pl_filter_config *map_scaler(struct priv *p,
+     }
+ 
+     // Attempt loading filter preset first, fall back to raw filter function
+-    struct scaler_params *par = &p->scalers[unit];
++    struct scaler_params *par = &p->ro->scalers[unit];
+     const struct pl_filter_preset *preset;
+     const struct pl_filter_function_preset *fpreset;
+     if ((preset = pl_find_filter_preset(kernel_name))) {
+@@ -3980,11 +4098,12 @@ static void update_hook_opts(struct priv *p, char **opts, const char *shaderpath
+     }
+ }
+ 
+-static void update_render_options(struct vo *vo)
++// libplacebo's parameters of the render options being rendered with (p->ro),
++// made of their groups, with the scalers and user shaders they name
++static void update_render_params(struct priv *p)
+ {
+-    struct priv *p = vo->priv;
+-    pl_options pars = p->pars;
+-    const struct gl_video_opts *opts = p->opts_cache->opts;
++    pl_options pars = p->ro->pars;
++    const struct gl_video_opts *opts = p->ro->opts_cache->opts;
+     pars->params.background_color[0] = opts->background_color.r / 255.0;
+     pars->params.background_color[1] = opts->background_color.g / 255.0;
+     pars->params.background_color[2] = opts->background_color.b / 255.0;
+@@ -4000,8 +4119,8 @@ static void update_render_options(struct vo *vo)
+         [BACKGROUND_BLUR]  = PL_CLEAR_BLUR,
+     };
+     pars->params.background = map_background_types[opts->background];
+-    pars->params.border = map_background_types[p->next_opts->border_background];
+-    pars->params.blur_radius = p->next_opts->background_blur_radius;
++    pars->params.border = map_background_types[p->ro->next_opts->border_background];
++    pars->params.blur_radius = p->ro->next_opts->background_blur_radius;
+     pars->params.tile_size = opts->background_tile_size * 2;
+     for (int i = 0; i < 2; ++i) {
+         pars->params.tile_colors[i][0] = opts->background_tile_color[i].r / 255.0f;
+@@ -4009,7 +4128,7 @@ static void update_render_options(struct vo *vo)
+         pars->params.tile_colors[i][2] = opts->background_tile_color[i].b / 255.0f;
+     }
+ 
+-    pars->params.corner_rounding = p->next_opts->corner_rounding;
++    pars->params.corner_rounding = p->ro->next_opts->corner_rounding;
+     pars->params.correct_subpixel_offsets = !opts->scaler_resizes_only;
+ 
+     // Map scaler options as best we can
+@@ -4018,18 +4137,6 @@ static void update_render_options(struct vo *vo)
+     pars->params.plane_upscaler = map_scaler(p, SCALER_CSCALE);
+     pars->params.frame_mixer = opts->interpolation ? map_scaler(p, SCALER_TSCALE) : NULL;
+ 
+-    // Request as many frames as required from the decoder, depending on the
+-    // speed VPS/FPS ratio libplacebo may need more frames. Request frames up to
+-    // ratio of 1/2, but only if anti aliasing is enabled.
+-    int req_frames = 2;
+-    if (pars->params.frame_mixer) {
+-        req_frames += ceilf(pars->params.frame_mixer->kernel->radius) *
+-                      (pars->params.skip_anti_aliasing ? 1 : 2);
+-    }
+-    req_frames = MPMIN(VO_MAX_REQ_FRAMES, req_frames);
+-    // pl_queue also retains past frames for the symmetric mixing window,
+-    vo_set_queue_params(vo, 0, req_frames, 2 * req_frames - 1);
+-
+     pars->params.deband_params = opts->deband ? &pars->deband_params : NULL;
+     pars->deband_params.iterations = opts->deband_opts->iterations;
+     pars->deband_params.radius = opts->deband_opts->range;
+@@ -4045,7 +4152,7 @@ static void update_render_options(struct vo *vo)
+     pars->peak_detect_params.scene_threshold_low = opts->tone_map.scene_threshold_low;
+     pars->peak_detect_params.scene_threshold_high = opts->tone_map.scene_threshold_high;
+     pars->peak_detect_params.percentile = opts->tone_map.peak_percentile;
+-    pars->peak_detect_params.allow_delayed = p->next_opts->delayed_peak;
++    pars->peak_detect_params.allow_delayed = p->ro->next_opts->delayed_peak;
+ 
+     const struct pl_tone_map_function * const tone_map_funs[] = {
+         [TONE_MAPPING_AUTO]     = &pl_tone_map_auto,
+@@ -4131,18 +4238,41 @@ AV_NOWARN_DEPRECATED(
+         pars->params.error_diffusion = NULL;
+     }
+ 
+-    update_icc_opts(p, opts->icc_opts);
+-
+     pars->params.num_hooks = 0;
+     const struct pl_hook *hook;
+     for (int i = 0; opts->user_shaders && opts->user_shaders[i]; i++) {
+         if ((hook = load_hook(p, opts->user_shaders[i]))) {
+-            MP_TARRAY_APPEND(p, p->hooks, pars->params.num_hooks, hook);
+-            update_hook_opts(p, opts->user_shader_opts, opts->user_shaders[i], hook);
++            MP_TARRAY_APPEND(p->ro, p->ro->hooks, pars->params.num_hooks, hook);
++            // a screenshot's render selects the window's shaders as they are
++            if (p->ro == p->window)
++                update_hook_opts(p, opts->user_shader_opts, opts->user_shaders[i], hook);
+         }
+     }
+ 
+-    pars->params.hooks = p->hooks;
++    pars->params.hooks = p->ro->hooks;
++}
++
++// The window's render options: their parameters, its ICC profile, and the
++// frames its queue keeps and maps at a time
++static void update_render_options(struct vo *vo)
++{
++    struct priv *p = vo->priv;
++    update_render_params(p);
++    pl_options pars = p->ro->pars;
++    update_icc_opts(p, ((const struct gl_video_opts *)p->ro->opts_cache->opts)->icc_opts);
++
++    // Request as many frames as required from the decoder, depending on the
++    // speed VPS/FPS ratio libplacebo may need more frames. Request frames up to
++    // ratio of 1/2, but only if anti aliasing is enabled.
++    int req_frames = 2;
++    if (pars->params.frame_mixer) {
++        req_frames += ceilf(pars->params.frame_mixer->kernel->radius) *
++                      (pars->params.skip_anti_aliasing ? 1 : 2);
++    }
++    req_frames = MPMIN(VO_MAX_REQ_FRAMES, req_frames);
++    // pl_queue also retains past frames for the symmetric mixing window,
++    vo_set_queue_params(vo, 0, req_frames, 2 * req_frames - 1);
++
+     if (hooks_read_next_planes(p))
+         MP_VERBOSE(p, "A shader reads the next frame: two frames mapped at a time.\n");
+ 
+@@ -4170,7 +4300,7 @@ AV_NOWARN_DEPRECATED(
+     vo_set_first_frames(vo, ahead > 1 ? 1 + ahead : 0);
+ 
+     MP_DBG(p, "Render options updated, flushing renderer cache.\n");
+-    p->flush_cache = p->paused || !p->next_opts->inter_preserve;
++    p->flush_cache = p->paused || !p->ro->next_opts->inter_preserve;
+ }
+ 
+ const struct vo_driver video_out_gpu_next = {

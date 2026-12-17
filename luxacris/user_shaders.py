@@ -830,7 +830,7 @@ def plugin_named(shader, patterns):
 
 PLUGIN_NAMES = {'denoise': 'Denoise', 'rca': 'Restore', 'pmp': 'Deband', 'chroma': 'Chroma', 'double': 'Double',
                 'upscale': 'Upscale', 'downscale': 'Downscale', 'motion': 'Motion', 'sharpen': 'Sharpen',
-                'room': 'Room', 'levels': 'Brightness and colour', 'dither': 'Dither'}
+                'room': 'Room', 'dither': 'Dither'}
 
 
 # --------------------------------------------------------------------------------------- the model

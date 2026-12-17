@@ -648,8 +648,6 @@ def _executable(name: str) -> str | None:
 #   downscale  Downscale: the picture to the output size wherever it is made smaller
 #   custom_scaled  Your shaders placed After scaling (POSTKERNEL, SCALED): the picture at the
 #              output size
-#   levels     Brightness, Contrast and Saturation (luxacris.levels), CONVERTED: the displayed picture, before
-#              Motion (OUTPUT) and Sharpen
 #   motion     Motion: the displayed picture at the output size, before Dither (and before Sharpen at OUTPUT)
 #   sharpen    Sharpen, OUTPUT: the displayed signal after every scaler (measured:
 #              fewer halos, less shimmer and noise gain than before scaling); at CONVERTED,
@@ -663,7 +661,7 @@ def _executable(name: str) -> str | None:
 #              where it runs in the renderer's colour mapping (SURROUND_PATCH, PlayerWindow._room_stage)
 #   dither     Dither (error diffusion), OUTPUT, always last
 PIPELINE = ("denoise", "restore", "deband", "custom", "chroma", "double", "custom_double", "upscale", "downscale",
-            "custom_scaled", "levels", "motion", "sharpen", "custom_output", "room", "dither")
+            "custom_scaled", "motion", "sharpen", "custom_output", "room", "dither")
 
 
 class ShaderChain(list):
@@ -804,14 +802,6 @@ def with_denoiser(props: dict, shader) -> dict:
     return with_stage(props, "denoise", shader)
 
 
-def with_levels(props: dict, shader) -> dict:
-    """Add Brightness, Contrast and Saturation (luxacris.levels) at the "levels" place of PIPELINE: on the
-    displayed picture (CONVERTED), before Sharpen. None adds nothing."""
-    if not shader:
-        return props
-    return with_stage(props, "levels", shader)
-
-
 def with_sharpener(props: dict, shader) -> dict:
     """Add the sharpener (luxacris/sharpen.py). It hooks OUTPUT, the displayed signal
     after every scaler (or CONVERTED, the same signal before it: CONVERTED_PATCH),
@@ -864,10 +854,22 @@ CONVERTED_PATCH = "libplacebo-0017-"
 # (libplacebo-opts' surround_power and surround_peak: with_surround).
 SURROUND_PATCH = "libplacebo-0028-"
 
+# The player's mpv build's libplacebo patch that runs Brightness, Contrast and Saturation (luxacris.levels) in the
+# renderer's own conversion to the output, with no pass of their own: on an SDR output on the signal the CONVERTED
+# stage gets, on a PQ output in the colour mapping before Room's part (libplacebo-opts' `levels` and its values:
+# levels.placebo_options, PlayerWindow._with_levels); the one place they run: without it they are off, saying why.
+LEVELS_PATCH = "libplacebo-0029-"
+
 # The player's mpv build's patch with set-options: the renderer's options of a picture change set in one command, all
 # or none of them, and taken by the renderer in one update (MpvBackend.picture). Room runs in the colour mapping only
 # with it (PlayerWindow._room_stage: its part of libplacebo-opts and the shader chain change in the same update).
 TOGETHER_PATCH = "0020-"
+
+# The player's mpv build's patch with a screenshot's own options of the renderer (screenshot's `options`): a shot
+# that renders to another target than the window, or another picture, says so in its command, rendered from a
+# render state of its own, and nothing of the window changes; without it such a shot is not taken, saying why
+# (local_view.Screenshots._shoot).
+SHOT_OPTIONS_PATCH = "0023-"
 
 # The player's mpv build's libplacebo patch with the plane stages before the film grain (LUMA_PREGRAIN,
 # CHROMA_PREGRAIN): where the build has them, Denoise, Restore and Deband hook them (shader_forms.before_grain),

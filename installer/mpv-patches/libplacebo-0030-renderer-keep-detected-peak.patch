@@ -1,0 +1,102 @@
+diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer.h
+index bb76a77ef..09b74c719 100644
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -433,11 +433,22 @@ struct pl_render_params {
+     // values of the pass, so a change compiles nothing.
+     bool levels;
+     struct pl_levels_params levels_params;
++
++    // Leave the renderer's detected peak (`pl_renderer_get_hdr_metadata`)
++    // as it is where this render needs no peak detection, such as a picture
++    // of a frame already shown, at the frame's own HDR signal: its color
++    // mapping is then as after a reset, from a state of its own. Otherwise
++    // such a render resets the detected peak, and the frames after it start
++    // their smoothing again. Defaults to false.
++    bool keep_detected_peak;
+ };
+ 
+ // `pl_render_params.next_ahead` exists
+ #define PL_HAVE_RENDER_NEXT_AHEAD 1
+ 
++// `pl_render_params.keep_detected_peak` exists
++#define PL_HAVE_KEEP_DETECTED_PEAK 1
++
+ // Bare minimum parameters, with no features enabled. This is the fastest
+ // possible configuration, and should therefore be fine on any system.
+ #define PL_RENDER_DEFAULTS                              \
+diff --git a/src/renderer.c b/src/renderer.c
+index b5926064b..aa2706cb5 100644
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -71,6 +71,7 @@ struct pl_renderer_t {
+ 
+     // Shader resource objects and intermediate textures (FBOs)
+     pl_shader_obj tone_map_state;
++    pl_shader_obj kept_peak_state; // a render's that keeps tone_map_state's
+     pl_shader_obj dither_state;
+     pl_shader_obj grain_state[4];
+     pl_shader_obj lut_state[3];
+@@ -212,6 +213,7 @@ void pl_renderer_destroy(pl_renderer *p_rr)
+ 
+     // Free all shader resource objects
+     pl_shader_obj_destroy(&rr->tone_map_state);
++    pl_shader_obj_destroy(&rr->kept_peak_state);
+     pl_shader_obj_destroy(&rr->dither_state);
+     for (int i = 0; i < PL_ARRAY_SIZE(rr->lut_state); i++)
+         pl_shader_obj_destroy(&rr->lut_state[i]);
+@@ -490,6 +492,9 @@ struct pass_state {
+     // the tone curve as the renderer holds it, its peak neither detected
+     // nor reset here
+     bool keep_peak;
++    // Needs no peak detection, and keeps the renderer's detected peak
++    // (`keep_detected_peak`): its color mapping's state is `kept_peak_state`
++    bool own_peak;
+     // Its passes reported at `PL_RENDER_STAGE_BLEND` (a refresh of the mixer
+     // with no frame rendered fresh), its textures still the frame stage's
+     bool report_blend;
+@@ -1056,6 +1061,12 @@ static bool overlay_transform(struct pass_state *pass,
+     return true;
+ }
+ 
++// The state of the image's tone mapping (hdr_update_peak)
++static pl_shader_obj *peak_state(struct pass_state *pass)
++{
++    return pass->own_peak ? &pass->rr->kept_peak_state : &pass->rr->tone_map_state;
++}
++
+ // `scale` adapts from `pass->dst_rect` to the plane being rendered to.
+ // `sdr_white` > 0 (`overlays_sdr_blend`): `color` is linear, and the overlays
+ // are drawn in gamma 2.2 relative to this white (linear units)
+@@ -1178,7 +1189,7 @@ static void draw_overlays(struct pass_state *pass, pl_tex fbo,
+             pl_shader_color_map_ex(sh, cmp, pl_color_map_args(
+                 .src   = ol_color,
+                 .dst   = color,
+-                .state = &rr->tone_map_state,
++                .state = peak_state(pass),
+             ));
+         } else {
+             pl_shader_color_map_ex(sh, &osd_params, pl_color_map_args(ol.color, color));
+@@ -1481,6 +1492,13 @@ static void hdr_update_peak(struct pass_state *pass)
+     return;
+ 
+ cleanup:
++    if (params->keep_detected_peak) {
++        // A state that never detects: as after a reset, the renderer's kept
++        PL_TRACE(rr, "No peak detection in this render: the detected peak kept");
++        pass->own_peak = true;
++        return;
++    }
++
+     // No peak detection required or supported, so clean up the state to avoid
+     // confusing it with later frames where peak detection is enabled again
+     pl_reset_detected_peak(rr->tone_map_state);
+@@ -2837,7 +2855,7 @@ static void pass_convert_colors(struct pass_state *pass)
+             .src           = image->color,
+             .dst           = target_csp,
+             .prelinearized = prelinearized,
+-            .state         = &rr->tone_map_state,
++            .state         = peak_state(pass),
+             .feature_map   = feature_map,
+             .surround_power = params->surround_power,
+             .surround_peak  = params->surround_peak,

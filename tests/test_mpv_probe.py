@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 
 import pytest
 
@@ -210,6 +211,35 @@ def test_several_shots_are_saved_one_after_another_beside_the_first(monkeypatch,
     assert [Path(more + f'{i}.png') for i in (2, 3)] == mpv_probe.shot_paths(tmp_path / 's.png', 3)[1:]
     assert mpv_probe.shot_paths(tmp_path / 's.png') == [tmp_path / 's.png']
     assert "for i = 2, cfg.shots do" in mpv_probe.SCRIPT and "r['shots-saved'] = saved" in mpv_probe.SCRIPT
+
+
+def test_the_screenshot_mode_reaches_both_forms_of_the_scripts_shot(monkeypatch, tmp_path):
+    """The window's picture by default, the video's when asked: the run's mode goes to the script, whose shots
+    with and without options of their own both take it."""
+    fake = FakeMpv({'reason': 'passes', 'passes-seen': True})
+    monkeypatch.setattr(mpv_probe.subprocess, 'Popen', fake)
+    mpv_probe.run('mpv.exe', tmp_path / 'a.y4m', shot=tmp_path / 's.png')
+    mpv_probe.run('mpv.exe', tmp_path / 'a.y4m', shot=tmp_path / 's.png', mode='video')
+    assert [c['config']['mode'] for c in fake.calls] == ['window', 'video']
+    assert "flags = cfg.mode," in mpv_probe.SCRIPT and "path, cfg.mode)" in mpv_probe.SCRIPT
+
+
+@pytest.mark.integration
+def test_the_screenshot_mode_saves_the_windows_picture_or_the_videos(tmp_path):
+    """The real script on our mpv (gpu-next): a 64x36 clip in a 320x180 window saves the window's picture at the
+    window's size by default and the video's at its own size with mode='video', also with render options of its
+    own (mpv 0023 takes them in either mode)."""
+    clip = tmp_path / 'small.y4m'
+    golden_frames.write_y4m(clip, golden_frames.scene(64, 36, 235), frames=6)
+    sizes = {}
+    for name, kw in (('window', {}), ('video', {'mode': 'video'}),
+                     ('video-own', {'mode': 'video', 'shot_options': {'target-prim': 'bt.709'}})):
+        shot = tmp_path / f'{name}.png'
+        result = mpv_probe.run(golden_frames.mpv_exe(), clip, ['--vo=gpu-next'], size=(320, 180), shot=shot,
+                               timeout=30, **kw)
+        assert result.get('shot'), (name, result.get('shot-error'))
+        sizes[name] = struct.unpack('>II', shot.read_bytes()[16:24])
+    assert sizes == {'window': (320, 180), 'video': (64, 36), 'video-own': (64, 36)}
 
 
 @pytest.mark.integration

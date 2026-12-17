@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 The Lux Acris authors
 """Brightness, Contrast and Saturation (luxacris.levels): this extension's definition on other sites, run in both
-players as one shader on the picture as shown, in the video's own colours on every output, with live values; a
-row on Post-processing opening their page of three sliders, each step shown on the picture while it is dragged
-and only a pick kept; Compare original takes them away."""
+players in the renderer's conversion to the output (libplacebo-opts, config.LEVELS_PATCH), in the video's own
+colours on every output, with live values; a row on Post-processing opening their page of three sliders, each step
+shown on the picture while it is dragged and only a pick kept; Compare original takes them away."""
 import itertools
 
 import pytest
@@ -45,13 +45,22 @@ def from_pq(codes, white=203.0):
     return [levels._power(x, 1 / 2.4) for x in light]
 
 
-def shaders(window):
-    chain = window.props.get('glsl-shaders')
-    return list(chain.paths_of('levels')) if chain is not None else []
+@pytest.fixture(autouse=True)
+def shipped(monkeypatch):
+    """The player's mpv build: the levels in the renderer's conversion to the output (config.LEVELS_PATCH)."""
+    from luxacris import mpv_build
+    monkeypatch.setattr(mpv_build, 'carries', lambda _, prefix: prefix == config.LEVELS_PATCH)
 
 
-def opts(window):
-    return {k: v for k, v in window.props.get('glsl-shader-opts', {}).items() if k.startswith('levels_')}
+def placebo(window):
+    """The levels' part of libplacebo-opts sent."""
+    return {k: v for k, _, v in (o.partition('=') for o in (window.props.get('libplacebo-opts') or '').split(','))
+            if k.startswith('levels')}
+
+
+def running(window):
+    """Whether the libplacebo-opts sent run them."""
+    return placebo(window).get('levels') == 'yes'
 
 
 def playing(window, video=SDR, output=SDR_OUT):
@@ -192,31 +201,16 @@ def test_the_browser_may_send_a_levels_step_only():
             validate({**preview, 'value': value})
 
 
-def test_the_shader_runs_away_from_no_change_and_compare_takes_it_away(youtube):
-    playing(youtube)
-    assert shaders(youtube) == [] and opts(youtube) == {}
-    youtube.set_picture({'brightness': 10, 'saturation': 60})
-    (path,) = shaders(youtube)
-    assert path.endswith('.glsl') and '/levels-direct-' in path.replace('\\', '/')
-    assert opts(youtube) == levels.shader_opts(10, 100, 60)
-    youtube.compare.click()
-    assert shaders(youtube) == [] and opts(youtube) == {}
-    youtube.compare.click()
-    assert shaders(youtube) == [path] and opts(youtube) == levels.shader_opts(10, 100, 60)
-    youtube.set_picture({'brightness': 0, 'saturation': 100})
-    assert shaders(youtube) == [] and opts(youtube) == {}
-
-
 def test_they_wait_for_the_videos_colours_and_its_output(youtube):
     """Nothing is assumed: until the video is decoded and its output known the picture is the video as mpv
     shows it; here the display is not known (Auto), so its output is mpv's report."""
     youtube.set_picture({'contrast': 120})
-    assert shaders(youtube) == [] and youtube.levels_status == ''
+    assert not running(youtube) and youtube.levels_status == ''
     playing(youtube, output=None)
-    assert youtube.output_trc() is None and shaders(youtube) == [] and opts(youtube) == {}
+    assert youtube.output_trc() is None and not running(youtube)
     assert player_ui.picture_rows(youtube, 'levels')[1]['value'] == '120 %'     # no reason for a moment's wait
     change(youtube, 'video-target-params', SDR_OUT)
-    assert '/levels-direct-' in shaders(youtube)[0].replace('\\', '/') and opts(youtube)['levels_contrast'] == '1.2'
+    assert placebo(youtube) == levels.placebo_options(0, 120, 100)
 
 
 def opening(window, header):
@@ -238,20 +232,19 @@ def test_this_files_header_and_the_plan_decide_from_its_first_frame(youtube):
     sdr_display(youtube)
     youtube.set_picture({'brightness': 15})
     opening(youtube, Colour('h264', 1, 1, 'bitstream', matrix=1))
-    assert youtube.video_params is None and '/levels-direct-' in shaders(youtube)[0].replace('\\', '/')
-    assert opts(youtube) == levels.shader_opts(15, 100, 100)
+    assert youtube.video_params is None and placebo(youtube) == levels.placebo_options(15, 100, 100)
     opening(youtube, Colour('h264', 6, 6, 'bitstream', matrix=6))       # SD: BT.601's weights
-    assert opts(youtube)['levels_kr'] == '0.299'
+    assert placebo(youtube)['levels_kr'] == '0.299'
     opening(youtube, Colour('h264', 1, None, 'bitstream', matrix=1))    # no primaries named: mpv's are the output's
-    assert '/levels-direct-' in shaders(youtube)[0].replace('\\', '/')
+    assert placebo(youtube) == levels.placebo_options(15, 100, 100)
     youtube.loading = False                                            # closed: its header is no video's
     youtube.apply_picture()
-    assert shaders(youtube) == []
+    assert not running(youtube)
     opening(youtube, Colour('h264', 1, 1, 'bitstream'))                 # no matrix named: its frames will
-    assert shaders(youtube) == []
+    assert not running(youtube)
     youtube.loaded = True
     change(youtube, 'video-params', SDR)
-    assert opts(youtube) == levels.shader_opts(15, 100, 100)
+    assert placebo(youtube) == levels.placebo_options(15, 100, 100)
 
 
 def test_a_stream_whose_header_says_nothing_waits_for_its_frames_never_the_last_videos(youtube):
@@ -259,19 +252,19 @@ def test_a_stream_whose_header_says_nothing_waits_for_its_frames_never_the_last_
     sdr_display(youtube)
     youtube.set_picture({'saturation': 60})
     playing(youtube, SD)
-    assert opts(youtube)['levels_kr'] == '0.299'
+    assert placebo(youtube)['levels_kr'] == '0.299'
     opening(youtube, None)                                               # a stream: no header
-    assert shaders(youtube) == [] and opts(youtube) == {}
+    assert not running(youtube)
     change(youtube, 'video-params', SDR)
-    assert opts(youtube) == levels.shader_opts(100 - 100, 100, 60)
+    assert placebo(youtube) == levels.placebo_options(0, 100, 60)
     opening(youtube, Colour('hevc', 16, 9, 'bitstream', matrix=9))       # an HDR10 header: BT.2020's, from start
-    assert opts(youtube)['levels_kr'] == repr(levels.BT2020[0]) and '/levels-sdr-' in shaders(youtube)[0].replace(
-        '\\', '/')
+    assert placebo(youtube) == levels.placebo_options(0, 100, 60, levels.BT2020,
+                                                      levels.transform('bt.709', 'bt.2020'))
 
 
 def test_the_video_decoded_in_other_colours_than_its_header_takes_its_own(youtube):
-    """The frames' colours replace the header's without a new picture where the form holds, and with one where the
-    form changes (wide primaries on an SDR output need the transform)."""
+    """The frames' colours replace the header's: their weights, and the transform where wide primaries on an SDR
+    output need it."""
     from luxacris.media_colour import Colour
     sdr_display(youtube)
     youtube.set_picture({'contrast': 130})
@@ -279,10 +272,9 @@ def test_the_video_decoded_in_other_colours_than_its_header_takes_its_own(youtub
     youtube.loaded = True
     change(youtube, 'video-params', SDR)
     change(youtube, 'video-params', {**SDR, 'colormatrix': 'bt.601'})    # the frames name another matrix
-    assert opts(youtube)['levels_kr'] == '0.299'
+    assert placebo(youtube)['levels_kr'] == '0.299'
     change(youtube, 'video-params', {**SDR, 'primaries': 'bt.2020', 'colormatrix': 'bt.2020-ncl'})
-    assert '/levels-sdr-' in shaders(youtube)[0].replace('\\', '/')
-    assert float(opts(youtube)['levels_in01']) == pytest.approx(levels.transform('bt.709', 'bt.2020')[0][1])
+    assert float(placebo(youtube)['levels_m01']) == pytest.approx(levels.transform('bt.709', 'bt.2020')[0][1])
 
 
 def test_the_output_the_plan_names_comes_before_mpvs_report(youtube, monkeypatch):
@@ -290,25 +282,23 @@ def test_the_output_the_plan_names_comes_before_mpvs_report(youtube, monkeypatch
     monkeypatch.setattr(type(youtube.backend), 'connected', property(lambda _: True))
     youtube.set_display_setup(mode='hdr10')
     youtube.set_picture({'brightness': 10, 'sharpen': True, 'sharpener': 'Medium'})
-    assert shaders(youtube) == []                                     # no video yet: its colours not known
+    assert not running(youtube)                                       # no video yet: its colours not known
     playing(youtube, output=None)
     assert youtube.display.output_signal() == ('pq', 'bt.2020')
-    assert '/levels-pq-' in shaders(youtube)[0].replace('\\', '/')
+    assert placebo(youtube) == levels.placebo_options(10, 100, 100, levels.BT709, TO_709)    # in its own BT.709
     assert any('sharpen-medium-pq-' in s for s in youtube.props['glsl-shaders'])
-    assert opts(youtube)['levels_in00'] == repr(TO_709[0][0])         # SDR video in its own BT.709
-    chain = list(youtube.props['glsl-shaders'])
+    sent = list(youtube.props['glsl-shaders']), youtube.props['libplacebo-opts']
     change(youtube, 'video-target-params', PQ_OUT)                    # mpv's report: the same, nothing made again
-    assert list(youtube.props['glsl-shaders']) == chain
+    assert (list(youtube.props['glsl-shaders']), youtube.props['libplacebo-opts']) == sent
 
 
 def test_a_change_of_output_mid_video_takes_the_plans_form_at_once(youtube, monkeypatch):
     monkeypatch.setattr(type(youtube.backend), 'connected', property(lambda _: True))
     youtube.set_picture({'contrast': 120})
     playing(youtube)
-    assert '/levels-direct-' in shaders(youtube)[0].replace('\\', '/')
+    assert placebo(youtube) == levels.placebo_options(0, 120, 100)
     youtube.set_display_setup(mode='hdr10')                           # mpv's report is still the SDR output's
-    assert '/levels-pq-' in shaders(youtube)[0].replace('\\', '/')
-    assert opts(youtube)['levels_in00'] == repr(TO_709[0][0])
+    assert placebo(youtube) == levels.placebo_options(0, 120, 100, levels.BT709, TO_709)
 
 
 def test_a_report_that_contradicts_the_plan_does_not_replace_it(youtube, monkeypatch):
@@ -318,11 +308,11 @@ def test_a_report_that_contradicts_the_plan_does_not_replace_it(youtube, monkeyp
     youtube.set_display_setup(mode='hdr10')
     youtube.set_picture({'brightness': 10})
     playing(youtube, output={'gamma': 'gamma2.2', 'primaries': 'bt.709'})
-    assert youtube.display.output_signal() == ('pq', 'bt.2020') and '/levels-pq-' in shaders(youtube)[0].replace(
-        '\\', '/')
+    assert youtube.display.output_signal() == ('pq', 'bt.2020')
+    assert placebo(youtube) == levels.placebo_options(10, 100, 100, levels.BT709, TO_709)
     change(youtube, 'video-target-params', {**PQ_OUT, 'primaries': 'display-p3'})
     assert youtube.display.output_signal() == ('pq', 'display-p3')
-    assert float(opts(youtube)['levels_in01']) == pytest.approx(levels.transform('display-p3', 'bt.709')[0][1])
+    assert float(placebo(youtube)['levels_m01']) == pytest.approx(levels.transform('display-p3', 'bt.709')[0][1])
 
 
 def test_mpvs_last_report_holds_only_for_the_same_display_and_source(youtube):
@@ -361,11 +351,10 @@ def test_an_sdr_output_the_plan_names_is_in_the_videos_primaries(youtube):
     youtube.set_picture({'saturation': 50})
     playing(youtube, SD, output=None)
     assert youtube.display.output_signal() == ('sdr', 'bt.601-525')
-    assert opts(youtube)['levels_kr'] == '0.299' and 'levels_in01' not in opts(youtube)
-    assert '/levels-direct-' in shaders(youtube)[0].replace('\\', '/')
+    assert placebo(youtube) == levels.placebo_options(0, 100, 50, levels.MATRICES['bt.601'])     # its own colours
     playing(youtube, {**SDR, 'primaries': 'bt.2020', 'colormatrix': 'bt.2020-ncl'}, output=None)   # a wide one
     assert youtube.display.output_signal() == ('sdr', 'bt.709')
-    assert float(opts(youtube)['levels_in01']) == pytest.approx(levels.transform('bt.709', 'bt.2020')[0][1])
+    assert float(placebo(youtube)['levels_m01']) == pytest.approx(levels.transform('bt.709', 'bt.2020')[0][1])
     youtube.display.setup = replace(youtube.display.setup, mode='sdr')
     youtube.display.info = None
     assert youtube.display.output_signal() == ('sdr', 'bt.709')        # the SDR format names it on any display
@@ -379,7 +368,7 @@ def test_where_mpv_chooses_its_last_report_for_the_same_choice_holds(youtube, mo
     youtube._event({'event': 'start-file'})
     assert youtube.display.target is None and youtube.display.output_signal() == ('pq', 'bt.2020')
     playing(youtube, output=None)
-    assert '/levels-pq-' in shaders(youtube)[0].replace('\\', '/')
+    assert placebo(youtube) == levels.placebo_options(5, 100, 100, levels.BT709, TO_709)
     monkeypatch.setattr(youtube, 'render_api', lambda: 'd3d11')         # another API: not known
     youtube._event({'event': 'start-file'})
     assert youtube.display.output_signal() is None
@@ -388,21 +377,20 @@ def test_where_mpv_chooses_its_last_report_for_the_same_choice_holds(youtube, mo
 def test_the_options_are_the_videos_own_colours_on_each_output(youtube):
     youtube.set_picture({'brightness': 5, 'sharpen': False})
     playing(youtube, SD)                                                  # on an SDR output: its own colours
-    assert opts(youtube) == levels.shader_opts(5, 100, 100, levels.MATRICES['bt.601'],
-                                               levels.transform('bt.709', 'bt.601-525'))
+    assert placebo(youtube) == levels.placebo_options(5, 100, 100, levels.MATRICES['bt.601'],
+                                                      levels.transform('bt.709', 'bt.601-525'))
     playing(youtube, SDR, PQ_OUT)                                         # a PQ output: back to BT.709
-    (path,) = shaders(youtube)
-    assert '/levels-pq-' in path.replace('\\', '/')
-    assert opts(youtube) == levels.shader_opts(5, 100, 100, levels.BT709, TO_709, levels.WHITE)
+    assert placebo(youtube) == levels.placebo_options(5, 100, 100, levels.BT709, TO_709, levels.WHITE)
     youtube.display.sent = {**youtube.display.sent, 'hdr-reference-white': 250}
     change(youtube, 'hdr-reference-white', 250)                           # mpv took another SDR white
-    assert opts(youtube)['levels_white'] == '250.0'
+    assert placebo(youtube)['levels_white'] == '250.0'
     playing(youtube, HDR, PQ_OUT)                                         # HDR video: BT.2020, 203 nits
-    assert opts(youtube) == levels.shader_opts(5, 100, 100, levels.BT2020, levels.IDENTITY, levels.WHITE)
+    assert placebo(youtube) == levels.placebo_options(5, 100, 100, levels.BT2020, levels.IDENTITY, levels.WHITE)
     playing(youtube, HDR, SDR_OUT)                                        # tone-mapped to SDR: still BT.2020
-    assert opts(youtube) == levels.shader_opts(5, 100, 100, levels.BT2020, levels.transform('bt.709', 'bt.2020'))
+    assert placebo(youtube) == levels.placebo_options(5, 100, 100, levels.BT2020,
+                                                      levels.transform('bt.709', 'bt.2020'))
     change(youtube, 'video-target-params', {**PQ_OUT, 'gamma': 'hlg'})    # no form for it: off, said
-    assert shaders(youtube) == [] and opts(youtube) == {}
+    assert placebo(youtube) == {'levels': 'no'}
     assert player_ui.picture_rows(youtube, 'levels')[0]['value'] == '+5 · not on an HLG output'
     link = next(row for row in player_ui.picture_rows(youtube, 'post') if row.get('title') == 'Brightness and colour')
     assert link['value'] == 'Brightness +5 · not on an HLG output'
@@ -410,7 +398,60 @@ def test_the_options_are_the_videos_own_colours_on_each_output(youtube):
     assert player_ui.picture_rows(youtube, 'levels')[0]['value'] == '+5 · not on a linear-light output'
 
 
-def test_fit_to_this_gpu_keys_the_chain_by_the_levels_shader(youtube, monkeypatch):
+def test_an_mpv_without_them_in_its_conversion_has_them_off_and_says_why(youtube, monkeypatch):
+    """An mpv whose renderer lacks them (no config.LEVELS_PATCH): they are off, the row says why, and nothing of
+    theirs is sent (such an mpv has no such option)."""
+    from luxacris import mpv_build
+    from luxacris.player_shaders import LEVELS_UNCARRIED
+    monkeypatch.setattr(mpv_build, 'carries', lambda _, prefix: False)
+    playing(youtube)
+    youtube.set_picture({'brightness': 5})
+    assert placebo(youtube) == {} and not youtube.levels_running()
+    assert player_ui.picture_rows(youtube, 'levels')[0]['value'] == f'+5 · {LEVELS_UNCARRIED}'
+
+
+def test_they_are_the_renderers_options_off_at_no_change_in_compare_and_where_they_cannot_run(youtube):
+    """The levels are libplacebo's options in its conversion to the output, no pass of their own; off at no change,
+    in Compare and where they cannot run (sent off: libplacebo keeps a value left out), the reason shown."""
+    playing(youtube)
+    assert placebo(youtube) == {'levels': 'no'}
+    youtube.set_picture({'brightness': 10, 'saturation': 60})
+    assert not any('levels' in str(path) for path in youtube.props['glsl-shaders'])
+    assert placebo(youtube) == levels.placebo_options(10, 100, 60) and youtube.levels_running()
+    youtube.compare.click()
+    assert placebo(youtube) == {'levels': 'no'} and not youtube.levels_running()
+    youtube.compare.click()
+    change(youtube, 'video-target-params', {**PQ_OUT, 'gamma': 'hlg'})
+    assert placebo(youtube) == {'levels': 'no'}
+    assert player_ui.picture_rows(youtube, 'levels')[0]['value'] == '+10 · not on an HLG output'
+    change(youtube, 'video-target-params', SDR_OUT)
+    youtube.set_picture({'brightness': 0, 'saturation': 100})
+    assert placebo(youtube) == {'levels': 'no'}
+
+
+def test_a_value_in_the_conversion_makes_no_new_picture_and_is_sent_at_once(youtube, monkeypatch):
+    """Another value, a drag's step or a pick, is a value of the same render: what mpv renders is the same chain
+    (nothing compiles), so the passes and Fit to this GPU's readings of it hold; the value is sent at once and the
+    picture last sent holds it (Room's swap sends that), and the picture is not made again. Their start in the
+    conversion is a new render."""
+    playing(youtube)
+    changed, made, owner = [], [], object()
+    monkeypatch.setattr(youtube, 'picture_changed', lambda: changed.append(True))
+    youtube.preview_picture({'contrast': 120}, owner)
+    assert placebo(youtube)['levels_contrast'] == '1.2' and changed == [True]
+    apply_picture = youtube.apply_picture
+    monkeypatch.setattr(youtube, 'apply_picture', lambda *args, **kwargs: (made.append(1),
+                                                                           apply_picture(*args, **kwargs))[1])
+    youtube.preview_picture({'contrast': 130}, owner)
+    youtube.preview_picture({'contrast': 140}, owner)
+    assert placebo(youtube)['levels_contrast'] == '1.4' and changed == [True] and made == []
+    assert youtube._tier_applied[1]['libplacebo-opts'] == youtube.props['libplacebo-opts']
+    youtube.set_picture({'contrast': 125})
+    assert placebo(youtube)['levels_contrast'] == '1.25' and changed == [True]
+    assert youtube._tier_applied[1]['libplacebo-opts'] == youtube.props['libplacebo-opts']
+
+
+def test_fit_to_this_gpu_keys_the_levels_in_the_conversion_by_whether_they_run(youtube, monkeypatch):
     monkeypatch.setattr(youtube, 'render_api', lambda: 'vulkan')
     youtube.set_picture({'sharpen': False})
     playing(youtube)
@@ -418,74 +459,36 @@ def test_fit_to_this_gpu_keys_the_chain_by_the_levels_shader(youtube, monkeypatc
     youtube._scaling_changed()
 
     def key():
-        return youtube._tier_cache_parts(*youtube._tier_applied)         # the chain and options last sent
+        return repr(youtube._tier_cache_parts(*youtube._tier_applied))
     plain = key()
     youtube.set_picture({'brightness': 5})
-    sdr = key()
-    change(youtube, 'video-target-params', PQ_OUT)
-    pq = key()
-    assert None not in (plain, sdr, pq) and len({repr(plain), repr(sdr), repr(pq)}) == 3
-    youtube.set_picture({'brightness': 6})                              # a value: the same chain
-    assert repr(key()) == repr(pq)
+    on = key()
+    youtube.set_picture({'brightness': -9, 'saturation': 140})
+    assert plain != on and key() == on
 
 
-def test_the_levels_come_before_sharpen_on_the_picture_as_shown(youtube, monkeypatch):
-    from luxacris import mpv_build
-    monkeypatch.setattr(mpv_build, 'carries', lambda *_: True)        # Sharpen at CONVERTED too
-    youtube.set_picture({'brightness': 5, 'sharpen': True, 'sharpener': 'Medium'})
-    playing(youtube)
-    assert youtube.sharpen_at == 'CONVERTED'
-    names = [str(p).replace('\\', '/').rsplit('/', 1)[-1] for p in youtube.props['glsl-shaders']]
-    ours = [n for n in names if n.startswith(('levels-', 'sharpen-'))]
-    assert [n.split('-')[0] for n in ours] == ['levels', 'sharpen']
+def test_a_shot_rendered_to_another_output_takes_their_plan_for_that_output(youtube):
+    """A screenshot rendered to another output than the window's (an SDR copy in sRGB, a native HDR PNG) takes the
+    levels in their plan for that output from the values asked for, whatever the window runs, and leaves them out
+    where they have no form there, saying why; the window's stay; Compare's original has nothing of its own."""
+    playing(youtube, HDR, PQ_OUT)
+    youtube.set_picture({'brightness': 10})
+    live = youtube.props['libplacebo-opts']
+    copy = levels.placebo_options(10, 100, 100, levels.BT2020, levels.transform('bt.709', 'bt.2020'))
 
-
-def test_a_shader_that_did_not_compile_here_is_off_and_says_so(youtube, tmp_path):
-    """The preparation for this GPU found it does not compile: it stays off with the reason, nothing in its place."""
-    from luxacris import gpu_prepare, shader_warmup
-    name = levels.shader_file('direct', tmp_path).name
-    youtube._prepared_failed = {gpu_prepare.signature('levels', None, {}, name): shader_warmup.SHADER}
-    playing(youtube)
-    youtube.set_picture({'brightness': 5})
-    assert shaders(youtube) == [] and opts(youtube) == {} and youtube.levels_failed
-    assert player_ui.picture_rows(youtube, 'levels')[0]['value'] == '+5 · failed on this GPU'
-
-
-def test_the_player_knows_the_shaders_file_and_pass_names(tmp_path):
-    from luxacris import package_check, plugin_shaders, user_shaders
-    for form in levels.FORMS:
-        path = levels.shader_file(form, tmp_path)
-        assert path.name.startswith(package_check.CHAIN_PREFIXES['levels'])
-        assert [kind for kind, names in plugin_shaders.SHADER_NAMES.items()
-                if names.search(str(path)) or names.search(f'luxacris levels ({form})')] == ['levels']
-    assert user_shaders.PLUGIN_NAMES['levels'] == 'Brightness and colour'
-
-
-def test_a_value_moves_on_the_running_shader_and_starts_no_new_reading(youtube, monkeypatch):
-    """Another value is an option of the same shader: what mpv renders is the same chain, so the passes and Fit to
-    this GPU's readings of it hold."""
-    playing(youtube)
-    youtube.set_picture({'contrast': 120})
-    chain = shaders(youtube)
-    applied = []
-    monkeypatch.setattr(youtube, 'picture_changed', lambda: applied.append(True))
-    youtube.set_picture({'contrast': 125})
-    assert opts(youtube)['levels_contrast'] == '1.25' and shaders(youtube) == chain and not applied
-
-
-def test_motion_and_the_levels_share_the_shader_options(youtube, monkeypatch):
-    """glsl-shader-opts is one property: each owner's options are sent with the other's, and only a change."""
-    sent = []
-    monkeypatch.setattr(youtube.backend, 'set', lambda key, value: sent.append((key, value)))
-    youtube._send_shader_opts('motion', {'motion_level': '2'})
-    youtube._send_shader_opts('levels', {'levels_brightness': '0.1'})
-    youtube._send_shader_opts('levels', {'levels_brightness': '0.1'})
-    youtube._send_shader_opts('levels', {})
-    youtube._send_shader_opts('motion', {})
-    youtube._send_shader_opts('motion', {})
-    assert sent == [('glsl-shader-opts', {'motion_level': '2'}),
-                    ('glsl-shader-opts', {'motion_level': '2', 'levels_brightness': '0.1'}),
-                    ('glsl-shader-opts', {'motion_level': '2'}), ('glsl-shader-opts', {})]
+    def shot(signal, original=False):
+        options, off = youtube.shot_picture(signal, original)
+        return {k: v for k, _, v in (o.partition('=') for o in options.get('libplacebo-opts', '').split(','))
+                if k.startswith('levels')}, off
+    assert shot(('sdr', 'bt.709')) == (copy, '')
+    assert shot(('hlg', 'bt.2020')) == ({'levels': 'no'}, 'Brightness and colour off · not on an HLG output')
+    assert shot(('pq', 'bt.2020')) == ({}, '')                  # the window's own plan: nothing of its own
+    assert youtube.props['libplacebo-opts'] == live
+    assert youtube.shot_picture(('sdr', 'bt.709'), original=True) == ({}, '')
+    change(youtube, 'video-target-params', {**PQ_OUT, 'gamma': 'hlg'})    # the window cannot run them
+    assert not running(youtube) and shot(('sdr', 'bt.709')) == (copy, '')
+    youtube.set_picture({'brightness': 0})
+    assert shot(('sdr', 'bt.709')) == ({}, '')
 
 
 def test_a_new_mpv_gets_the_options_again(youtube):
@@ -493,7 +496,7 @@ def test_a_new_mpv_gets_the_options_again(youtube):
     youtube.set_picture({'brightness': -7})
     youtube.props.clear()
     youtube._ready()                    # mpv restarted: it has none of our options
-    assert opts(youtube) == levels.shader_opts(-7, 100, 100)
+    assert placebo(youtube) == levels.placebo_options(-7, 100, 100)
 
 
 # ---------------------------------------------------------------- a drag: one owner, only a pick saves
@@ -502,15 +505,15 @@ def test_a_drag_shows_each_step_and_saves_nothing_until_the_pick(youtube):
     presets, owner = youtube.presets, object()
     playing(youtube)
     youtube.preview_picture({'brightness': 7}, owner)
-    assert opts(youtube) == levels.shader_opts(7, 100, 100) and shaders(youtube)
+    assert placebo(youtube) == levels.placebo_options(7, 100, 100)
     assert youtube.brightness.value() == 0 and presets.changed() == {} and not youtube.settings.contains('brightness')
     youtube.preview_picture({}, object())           # another owner's end: not this drag's
-    assert opts(youtube)['levels_brightness'] == '0.07'
+    assert placebo(youtube)['levels_brightness'] == '0.07'
     youtube.preview_picture({}, owner)              # let go on the step in effect
-    assert shaders(youtube) == [] and opts(youtube) == {}
+    assert not running(youtube)
     youtube.preview_picture({'brightness': 7}, owner)
     youtube.set_picture({'brightness': 6})          # the pick: saved, the drag's step gone
-    assert opts(youtube) == levels.shader_opts(6, 100, 100) and presets.changed() == {'post': {'brightness': 6}}
+    assert placebo(youtube) == levels.placebo_options(6, 100, 100) and presets.changed() == {'post': {'brightness': 6}}
 
 
 def test_a_new_file_ends_the_drag_without_saving_and_tells_its_owner(youtube):
@@ -518,12 +521,12 @@ def test_a_new_file_ends_the_drag_without_saving_and_tells_its_owner(youtube):
     playing(youtube)
     youtube.preview_picture({'contrast': 140}, first, lambda: ended.append('first'))
     youtube.preview_picture({'contrast': 60}, second, lambda: ended.append('second'))    # another owner's drag
-    assert ended == ['first'] and opts(youtube)['levels_contrast'] == '0.6'
+    assert ended == ['first'] and placebo(youtube)['levels_contrast'] == '0.6'
     youtube._event({'event': 'start-file'})
     assert ended == ['first', 'second'] and youtube.level_values()['contrast'] == 100
     youtube.preview_picture({}, second)             # its late end: nothing left to end
     playing(youtube)
-    assert shaders(youtube) == [] and youtube.contrast.value() == 100
+    assert not running(youtube) and youtube.contrast.value() == 100
 
 
 def drag_in(menu, title, step):
@@ -556,7 +559,7 @@ def test_each_way_a_drag_in_the_players_menu_ends(youtube, end):
     menu.show()
     menu.options('levels')
     control = drag_in(menu, 'Saturation', '60 %')
-    assert opts(youtube)['levels_saturation'] == '0.6' and youtube.saturation.value() == 100
+    assert placebo(youtube)['levels_saturation'] == '0.6' and youtube.saturation.value() == 100
     if end == 'release on the step in effect':
         release(control, '100 %')
     elif end == 'Escape':                           # on its page: back to Post-processing
@@ -576,9 +579,9 @@ def test_each_way_a_drag_in_the_players_menu_ends(youtube, end):
         release(control, '60 %')                    # its release picks nothing
     else:
         release(control, '60 %')
-        assert youtube.saturation.value() == 60 and opts(youtube)['levels_saturation'] == '0.6'
+        assert youtube.saturation.value() == 60 and placebo(youtube)['levels_saturation'] == '0.6'
         return
-    assert youtube.saturation.value() == 100 and opts(youtube) == {} and youtube.presets.changed() == {}
+    assert youtube.saturation.value() == 100 and not running(youtube) and youtube.presets.changed() == {}
 
 
 def test_the_local_players_menu_ends_a_drag_at_a_new_file(tmp_path, monkeypatch):
@@ -592,11 +595,11 @@ def test_the_local_players_menu_ends_a_drag_at_a_new_file(tmp_path, monkeypatch)
         menu.show()
         menu.options('levels')
         control = drag_in(menu, 'Brightness', '+10')
-        assert opts(window)['levels_brightness'] == '0.1'
+        assert placebo(window)['levels_brightness'] == '0.1'
         window._event({'event': 'start-file'})
         playing(window)
         release(control, '+10')
-        assert window.brightness.value() == 0 and opts(window) == {}
+        assert window.brightness.value() == 0 and not running(window)
     finally:
         window.close()
 
@@ -630,7 +633,7 @@ def test_the_menus_slider_pick_saves_it(youtube):
     menu.show()
     menu.options('levels')
     pick(menu, 'Saturation', '60 %')
-    assert youtube.saturation.value() == 60 and opts(youtube)['levels_saturation'] == '0.6'
+    assert youtube.saturation.value() == 60 and placebo(youtube)['levels_saturation'] == '0.6'
     assert slider(menu, 'Saturation').value == '60 %'
 
 
