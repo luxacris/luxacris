@@ -252,6 +252,80 @@ def test_denoise_pins_the_page_and_player_shader_texts():
         'Compare Denoise with the player again'
 
 
+def test_deband_pins_the_page_and_player_shader_texts():
+    """A change to the player's Deband passes or to the page's script fails this test until the two are compared
+    again on the same frames (docs/dev/browser-processing.md, Limits): both presets at 8 bits and 640x360, at an odd
+    size, at 10 bits and 3840x2160, at 12 bits, and at 7680x4320, where the player's text takes other values for the
+    depth and the size."""
+    gen = plugin_shaders.module('deband')
+    page = browser_shaders.script('deband')
+    found = []
+    for w, h, bits in ((640, 360, 8), (641, 361, 8), (3840, 2160, 10), (1920, 1080, 12), (7680, 4320, 10)):
+        for preset in ('quality', 'compressed'):
+            player = gen.generate(w, h, bits, (2, 2), preset)
+            found.append(hashlib.sha256((player[player.index('//!'):] + page).encode()).hexdigest()[:16])
+    assert found == ['4839a61783b82eb5', 'ae754533e10778ee', 'fe38c4bf5a267738', '65bc1cb81c9193a0',
+                     '9865b4a3e5484110', '798a8bdc3abe28b6', '931e89675acf0edf', 'e107b044d6830969',
+                     'e27820af566f7f30', '4057cb16848d6387'], \
+        'Compare Deband with the player again'
+
+
+def _deband_plan(monkeypatch, gen, other):
+    """The player's Deband generator giving, per plane count, the threads and block of `other` for its last pass."""
+    plan = gen.kernels.plan
+
+    def changed(w, h, nc, *args, **kwargs):
+        passes, g = plan(w, h, nc, *args, **kwargs)
+        threads, block = other[nc]
+        return passes[:-1] + [dict(passes[-1], threads=threads, block=block)], g
+
+    monkeypatch.setattr(gen.kernels, 'plan', changed)
+
+
+def test_the_pages_deband_follows_a_change_of_the_players_generator(monkeypatch):
+    """Where the page's Deband script is made from the player's generator, a change there reaches the page's script
+    on each plane, and the checked-in script misses it until it is generated again."""
+    gen = plugin_shaders.module('deband')
+
+    def found(script):
+        grid = json.loads(re.search(r'const Y48 = (.*);\n', script).group(1))
+        assert "[k0 === 1 ? 'p5' : 'p6', Math.ceil(g.w / Y48[k0 - 1][0]), Math.ceil(g.h / Y48[k0 - 1][1])]" in script
+        out = []
+        for k0, name, end in ((1, 'p5', 'fn p6('), (2, 'p6', '`;')):
+            start = script.rindex('@compute', 0, script.index(f'fn {name}('))
+            text = script[start:script.index(end, start + 9)]
+            out.append((re.match(r'@compute @workgroup_size\((\d+), (\d+)\)', text).groups(),
+                        re.search(r'let Y2 = vec2i\(Y10\.xy\) \* vec2i\((\d+), (\d+)\);', text).groups(),
+                        set(re.findall(r'if \(t\.y > 0 && t\.y < (\d+)\)', text)), tuple(map(str, grid[k0 - 1]))))
+        return out
+
+    def player():
+        out = []
+        for nc in (1, 2):
+            last = gen.kernels.plan(256, 256, nc, 1.0)[0][-1]
+            (tx, ty), (bw, bh) = last['threads'], last['block']
+            out.append(((str(tx), str(ty)), (str(bw), str(bh)), {str(ty - 1)}, (str(bw), str(bh))))
+        return out
+
+    assert found(browser_shaders.script('deband')) == player()
+    _deband_plan(monkeypatch, gen, {1: ((16, 8), (16, 56)), 2: ((8, 16), (8, 120))})
+    assert found(browser_shaders.script('deband')) == player() == [
+        (('16', '8'), ('16', '56'), {'7'}, ('16', '56')), (('8', '16'), ('8', '120'), {'15'}, ('8', '120'))]
+    assert browser_shaders.stale() == ['deband']
+
+
+@pytest.mark.parametrize('threads, block', [((32, 8), (32, 32)), ((16, 8), (16, 120)), ((16, 8), (16, 112)),
+                                            ((16, 16), (32, 120))])
+def test_the_pages_deband_generator_stops_on_a_player_form_it_cannot_follow(monkeypatch, threads, block):
+    """A change to the player's generator that the page's script has no form for stops the page's generator with
+    the player's values, rather than giving a script that leaves parts of the picture unwritten or writes them
+    twice."""
+    gen = plugin_shaders.module('deband')
+    _deband_plan(monkeypatch, gen, {1: (threads, block), 2: ((16, 16), (16, 120))})
+    with pytest.raises(ValueError, match=re.escape(f'{threads} {block}')):
+        browser_shaders.script('deband')
+
+
 def _player_passes(gen, level, bits=8, size=(640, 360), s5=False, l5=False):
     """{(plane, pass): text} of the player's passes for a picture of `size`, in its layout for a small (`s5`) or a
     large (`l5`) workgroup."""
@@ -833,10 +907,10 @@ _INTERFACE_WORDS = set('''
 '''.split())
 _SCRIPT_WORDS = _WGSL_WORDS | _JS_WORDS | _INTERFACE_WORDS
 # The generator's own Python names, and the player generator's attributes it reads (kernels, TOP,
-# STOP, shader.resolve, shader.preset_params, PRESETS).
+# STOP, kernels.plan, shader.resolve, shader.preset_params, PRESETS).
 _GENERATOR_WORDS = set('''
-    BITS HEADER HOST PRESETS STOP TOP _entry append bits dumps float gen host join json kernels load
-    name names out preset preset_params presets range replace resolve script shader sizes str sub
+    BITS HEADER HOST PRESETS STOP TOP ValueError _entry append bits dumps float gen host join json kernels load
+    name names out plan preset preset_params presets range replace resolve script shader sizes str sub
     wgsl
 '''.split())
 # Denoise's own words besides the short tokens: WGSL, JavaScript and Python names, its interface (its reason and

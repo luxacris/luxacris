@@ -540,6 +540,87 @@ def test_restore_luma_only_in_a_chain_leaves_the_chroma_it_read_on_this_gpu(brow
         assert mismatch == 0 and changed > 0, (bits, tail, mismatch, changed)
 
 
+@pytest.fixture(scope='module')
+def software(tmp_path_factory):
+    """Chrome with WebGPU on SwiftShader, where a stage's run repeats exactly."""
+    if not hb.executable('chrome'):
+        pytest.skip('chrome is not installed')
+    routes = {'/': hb.ROOT / 'tests' / 'data' / 'browser', '/ext/': hb.ROOT / 'edge-extension'}
+    with hb.Server(routes) as site, hb.Browser('chrome', hb.CPU_FLAGS, scratch=tmp_path_factory.mktemp('software')) as b:
+        yield b, site
+
+
+# Deband's script and its copy from before its speed change of 2026-12-17 (tests/data/browser/deband-reference.js)
+# on the same planes: bands with a textured part, in each depth's code units. Per size, bits and preset, the samples
+# where the two differ and those Deband changed, per plane.
+DEBAND_REFERENCE = '''(async () => {
+  await loadFile(LuxAcrisSites.STAGE_FILES.deband);
+  (0, eval)((await (await fetch('/deband-reference.js')).text())
+    .replace('globalThis.LuxAcrisDeband =', 'globalThis.DebandReference ='));
+  const {device, info} = await LuxAcrisChain.open();
+  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
+  const picture = (w, h, comps, bits) => {
+    const a = new Float32Array(w * h * comps);
+    for (let c = 0; c < comps; c++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = x < 2 * w / 3 ? 60 + (x >> 3) + (y >> 4) + 0.3 * c
+        : 110 + 50 * Math.sin(x * 0.031 + c) * Math.cos(y * 0.017) + 20 * ((x >> 4) & 1);
+      a[(c * h + y) * w + x] = Math.round(v * 2 ** (bits - 8));
+    }
+    return a;
+  };
+  const run = (stage, planes, ins, preset, bits) => LuxAcrisChain.guarded(device, async () => {
+    const outs = ins.map((b, k) => device.createBuffer({size: b.size, usage, label: `o${k}`}));
+    const made = await stage.create(device, planes, preset, bits);
+    const e = device.createCommandEncoder(), pass = e.beginComputePass();
+    made.encode(pass, ins, outs);
+    pass.end();
+    const reads = outs.map(b => {
+      const r = device.createBuffer({size: b.size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+      e.copyBufferToBuffer(b, 0, r, 0, b.size);
+      return r;
+    });
+    device.queue.submit([e.finish()]);
+    const out = [];
+    for (const r of reads) { await r.mapAsync(GPUMapMode.READ); out.push(new Float32Array(r.getMappedRange()).slice()); r.destroy(); }
+    made.destroy();
+    outs.forEach(b => b.destroy());
+    return out;
+  });
+  const count = (a, b) => a.reduce((n, x, i) => n + (x !== b[i]), 0);
+  const out = [];
+  for (const [w, h, bits] of [[643, 235, 8], [37, 21, 12], [17, 121, 10], [33, 241, 12], [1280, 720, 10]])
+    for (const preset of ['quality', 'compressed']) {
+      const planes = LuxAcrisChain.stagePlanes(w, h);
+      const arrays = planes.map(p => picture(p.width, p.height, p.components, bits));
+      const ins = arrays.map((a, k) => {
+        const b = device.createBuffer({size: a.byteLength, usage, label: `i${k}`});
+        device.queue.writeBuffer(b, 0, a);
+        return b;
+      });
+      const now = await run(LuxAcrisDeband, planes, ins, preset, bits);
+      const before = await run(DebandReference, planes, ins, preset, bits);
+      out.push([w, h, bits, preset, now.map((p, k) => count(p, before[k])), now.map((p, k) => count(p, arrays[k]))]);
+      ins.forEach(b => b.destroy());
+    }
+  return {adapter: info, out};
+})()'''
+
+
+def test_deband_draws_the_planes_of_its_script_from_before_its_speed_change(software):
+    """On the software adapter, where a run repeats exactly, the page's Deband gives bit for bit the output planes of
+    its script from before its speed change of 2026-12-17 (a kept copy), at odd sizes, sizes that end inside a part
+    of the picture the GPU works on at once, a tiny video, 8, 10 and 12 bits and both presets; and Deband changes
+    each case's picture, so the comparison holds something."""
+    b, site = software
+    query = urllib.parse.urlencode({'site': json.dumps({'on': False}), 'adapter': 'fallback'})
+    with b.page(site.url('/processing.html?' + query)) as page:
+        result = page.evaluate(DEBAND_REFERENCE, timeout=600)
+    assert 'swiftshader' in json.dumps(result['adapter']).lower(), result['adapter']
+    out = result['out']
+    assert len(out) == 10
+    assert all(o[4] == [0, 0] and o[5][0] > 0 for o in out), out
+
+
 def hold_slow(page, slow, held=(), ms=1000):
     """Holds every chain that holds all the stages of a set in `slow` `ms` over what this GPU measured, keeps the
     timing of a chain in `held` (its stages joined) waiting until `window.release()`, records each timing's chain and

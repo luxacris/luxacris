@@ -764,16 +764,18 @@ fn p2(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3
     }
   }
 }
+var<workgroup> Z: array<vec4f, 64>;
+fn h25(q: vec2i) -> vec4f { let t = q - (WG * 4 - 2); return Z[t.y * 8 + t.x]; }
 
 fn h19_3(p: vec2i, f: vec4f) -> vec2f {
   let sz = h1(4);
   var Y0 = 0.0; var Y1 = 0.0; var z12 = 0.0; var z13 = 0.0;
-  if (p.x + 1 < sz.x) { let q = bB[(u.k4[1].z + Y14 * u.k1 + (p + vec2i(1, 0)).y * h1(4).x + (p + vec2i(1, 0)).x)]; Y0 += q.w * (q.y - f.y); Y1 += q.w; }
-  if (p.x > 0) { let q = bB[(u.k4[1].z + Y14 * u.k1 + (p - vec2i(1, 0)).y * h1(4).x + (p - vec2i(1, 0)).x)]; Y0 += q.w * (f.y - q.y); Y1 += q.w; }
+  if (p.x + 1 < sz.x) { let q = h25(p + vec2i(1, 0)); Y0 += q.w * (q.y - f.y); Y1 += q.w; }
+  if (p.x > 0) { let q = h25(p - vec2i(1, 0)); Y0 += q.w * (f.y - q.y); Y1 += q.w; }
   z12 = select(0.0, Y0 / Y1 / 16.0, Y1 > 1e-6);
   Y0 = 0.0; Y1 = 0.0;
-  if (p.y + 1 < sz.y) { let q = bB[(u.k4[1].z + Y14 * u.k1 + (p + vec2i(0, 1)).y * h1(4).x + (p + vec2i(0, 1)).x)]; Y0 += q.w * (q.z - f.z); Y1 += q.w; }
-  if (p.y > 0) { let q = bB[(u.k4[1].z + Y14 * u.k1 + (p - vec2i(0, 1)).y * h1(4).x + (p - vec2i(0, 1)).x)]; Y0 += q.w * (f.z - q.z); Y1 += q.w; }
+  if (p.y + 1 < sz.y) { let q = h25(p + vec2i(0, 1)); Y0 += q.w * (q.z - f.z); Y1 += q.w; }
+  if (p.y > 0) { let q = h25(p - vec2i(0, 1)); Y0 += q.w * (f.z - q.z); Y1 += q.w; }
   z13 = select(0.0, Y0 / Y1 / 16.0, Y1 > 1e-6);
   return vec2f(z12, z13);
 }
@@ -791,7 +793,7 @@ fn h20_3(z29: vec2i, K: f32) -> vec4f {
     for (var i = 0; i < 2; i++) {
       let q = vec2i(select(i1.x, i0.x, i == 0), select(i1.y, i0.y, j == 0));
       let bw = select(fr.x, 1.0 - fr.x, i == 0) * select(fr.y, 1.0 - fr.y, j == 0);
-      let f = bB[(u.k4[1].z + Y14 * u.k1 + (q).y * h1(4).x + (q).x)];
+      let f = h25(q);
       let b = bw * f.w;
       if (b <= 0.0) { continue; }
       let h = h19_3(q, f);
@@ -825,6 +827,8 @@ var<workgroup> S: array<array<vec4f, 10>, 10>;
 @compute @workgroup_size(8, 8)
 fn p3(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3u, @builtin(local_invocation_index) Y12: u32) {
   h0(Y10, Y11, Y12, (h1(3).x + 7) / 8);
+  { let t = clamp(WG * 4 - 2 + Y15, vec2i(0), h1(4) - 1); Z[Y16] = bB[(u.k4[1].z + Y14 * u.k1 + (t).y * h1(4).x + (t).x)]; }
+  workgroupBarrier();
   let CG = h1(3);
   let o = WG * 8 - 1;
   for (var k = Y16; k < 100; k += 64) {
@@ -847,10 +851,10 @@ fn p3(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3
   bB[(u.k4[0].z + Y14 * u.k1 + (q).y * h1(3).x + (q).x)] = vec4f(f.w * f.x, f.w * 8.0 * f.y, f.w * 8.0 * f.z, f.w);
   bB[u.k3 + Y14 * u.k2 + q.y * CG.x + q.x] = vec4f(f.w * 32.0 * vec2f(z12, z13), 0.0, 0.0);
 }
-@compute @workgroup_size(32, 8)
+@compute @workgroup_size(16, 16)
 fn p5(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3u) {
   let t = vec2i(Y11.xy);
-  let Y2 = vec2i(Y10.xy) * 32;
+  let Y2 = vec2i(Y10.xy) * vec2i(16, 120);
   let sz = h1(3);
   let gw = sz.x;
   let o3 = u.k4[0].z;
@@ -864,7 +868,7 @@ fn p5(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3
   let dx = vec2f(ux - f32(x0), ux - f32(x1));
   let ex = ux - clamp(ux, 0.0, f32(sz.x - 1));
   let Y7 = Y5 * (1.0 - Y5) + ex * ex;
-  let Y9 = Y2.y + t.y * 4;
+  let Y9 = Y2.y + max(t.y * 8 - 4, 0);
   let uy = (f32(Y9) + 0.5) * 0.125 - 0.5;
   let Y4 = floor(uy);
   let y0 = clamp(i32(Y4), 0, sz.y - 1); let y1 = clamp(i32(Y4) + 1, 0, sz.y - 1);
@@ -876,8 +880,133 @@ fn p5(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3
   let D0 = vec2f(dot(z5, vec2f(a00.z, a01.z)), dot(z5, vec2f(a02.z, a03.z)));
   let E0 = vec2f(dot(z5, vec2f(b00.y, b01.y)), dot(z5, vec2f(b02.y, b03.y)));
   let W0 = vec2f(dot(z5, vec2f(a00.w, a01.w)), dot(z5, vec2f(a02.w, a03.w)));
+  if (all(Y2 + vec2i(15, 119) < u.Y13)) {
+    let q0 = (Y9 + 0) * u.Y13.x + Y2.x + t.x; let r0: f32 = Y18[q0];
+    let q1 = (Y9 + 1) * u.Y13.x + Y2.x + t.x; let r1: f32 = Y18[q1];
+    let q2 = (Y9 + 2) * u.Y13.x + Y2.x + t.x; let r2: f32 = Y18[q2];
+    let q3 = (Y9 + 3) * u.Y13.x + Y2.x + t.x; let r3: f32 = Y18[q3];
+    { let p = vec2i(Y2.x + t.x, Y9 + 0); let i = q0; let z33 = r0;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: f32;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33;
+      o = z33 + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 1); let i = q1; let z33 = r1;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: f32;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33;
+      o = z33 + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 2); let i = q2; let z33 = r2;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: f32;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33;
+      o = z33 + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 3); let i = q3; let z33 = r3;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: f32;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33;
+      o = z33 + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o;
+    }
+    if (t.y > 0 && t.y < 15) {
+    let q4 = (Y9 + 4 + 0) * u.Y13.x + Y2.x + t.x; let r4: f32 = Y18[q4];
+    let q5 = (Y9 + 4 + 1) * u.Y13.x + Y2.x + t.x; let r5: f32 = Y18[q5];
+    let q6 = (Y9 + 4 + 2) * u.Y13.x + Y2.x + t.x; let r6: f32 = Y18[q6];
+    let q7 = (Y9 + 4 + 3) * u.Y13.x + Y2.x + t.x; let r7: f32 = Y18[q7];
+    { let p = vec2i(Y2.x + t.x, Y9 + 4 + 0); let i = q4; let z33 = r4;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: f32;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33;
+      o = z33 + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 4 + 1); let i = q5; let z33 = r5;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: f32;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33;
+      o = z33 + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 4 + 2); let i = q6; let z33 = r6;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: f32;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33;
+      o = z33 + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 4 + 3); let i = q7; let z33 = r7;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: f32;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33;
+      o = z33 + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o;
+    }
+    }
+    return;
+  }
   for (var j = 0; j < 4; j++) {
-    let p = Y2 + vec2i(t.x, t.y * 4 + j);
+    let p = vec2i(Y2.x + t.x, Y9 + j);
     if (any(p >= u.Y13)) { continue; }
     let i = p.y * u.Y13.x + p.x;
     let z33: f32 = Y18[i];
@@ -894,11 +1023,31 @@ fn p5(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3
       o = z33 + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
     Y19[i] = o;
   }
+  if (t.y > 0 && t.y < 15) {
+  for (var j = 0; j < 4; j++) {
+    let p = vec2i(Y2.x + t.x, Y9 + 4 + j);
+    if (any(p >= u.Y13)) { continue; }
+    let i = p.y * u.Y13.x + p.x;
+    let z33: f32 = Y18[i];
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: f32;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33;
+      o = z33 + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o;
+  }
+  }
 }
-@compute @workgroup_size(32, 8)
+@compute @workgroup_size(16, 16)
 fn p6(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3u) {
   let t = vec2i(Y11.xy);
-  let Y2 = vec2i(Y10.xy) * 32;
+  let Y2 = vec2i(Y10.xy) * vec2i(16, 120);
   let sz = h1(3);
   let gw = sz.x;
   let o3 = u.k4[0].z;
@@ -912,7 +1061,7 @@ fn p6(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3
   let dx = vec2f(ux - f32(x0), ux - f32(x1));
   let ex = ux - clamp(ux, 0.0, f32(sz.x - 1));
   let Y7 = Y5 * (1.0 - Y5) + ex * ex;
-  let Y9 = Y2.y + t.y * 4;
+  let Y9 = Y2.y + max(t.y * 8 - 4, 0);
   let uy = (f32(Y9) + 0.5) * 0.125 - 0.5;
   let Y4 = floor(uy);
   let y0 = clamp(i32(Y4), 0, sz.y - 1); let y1 = clamp(i32(Y4) + 1, 0, sz.y - 1);
@@ -931,8 +1080,157 @@ fn p6(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3
   let D1 = vec2f(dot(z5, vec2f(a10.z, a11.z)), dot(z5, vec2f(a12.z, a13.z)));
   let E1 = vec2f(dot(z5, vec2f(b10.y, b11.y)), dot(z5, vec2f(b12.y, b13.y)));
   let W1 = vec2f(dot(z5, vec2f(a10.w, a11.w)), dot(z5, vec2f(a12.w, a13.w)));
+  if (all(Y2 + vec2i(15, 119) < u.Y13)) {
+    let q0 = (Y9 + 0) * u.Y13.x + Y2.x + t.x; let r0: vec2f = vec2f(Y18[q0], Y18[wh + q0]);
+    let q1 = (Y9 + 1) * u.Y13.x + Y2.x + t.x; let r1: vec2f = vec2f(Y18[q1], Y18[wh + q1]);
+    let q2 = (Y9 + 2) * u.Y13.x + Y2.x + t.x; let r2: vec2f = vec2f(Y18[q2], Y18[wh + q2]);
+    let q3 = (Y9 + 3) * u.Y13.x + Y2.x + t.x; let r3: vec2f = vec2f(Y18[q3], Y18[wh + q3]);
+    { let p = vec2i(Y2.x + t.x, Y9 + 0); let i = q0; let z33 = r0;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: vec2f;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33[0];
+      o[0] = z33[0] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    { let z19 = dot(z6, W1);
+      let d = dot(z6, C1 + D1 * dy + E1 * Y8) / max(z19, 1e-9) - z33[1];
+      o[1] = z33[1] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o.x; Y19[wh + i] = o.y;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 1); let i = q1; let z33 = r1;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: vec2f;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33[0];
+      o[0] = z33[0] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    { let z19 = dot(z6, W1);
+      let d = dot(z6, C1 + D1 * dy + E1 * Y8) / max(z19, 1e-9) - z33[1];
+      o[1] = z33[1] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o.x; Y19[wh + i] = o.y;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 2); let i = q2; let z33 = r2;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: vec2f;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33[0];
+      o[0] = z33[0] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    { let z19 = dot(z6, W1);
+      let d = dot(z6, C1 + D1 * dy + E1 * Y8) / max(z19, 1e-9) - z33[1];
+      o[1] = z33[1] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o.x; Y19[wh + i] = o.y;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 3); let i = q3; let z33 = r3;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: vec2f;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33[0];
+      o[0] = z33[0] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    { let z19 = dot(z6, W1);
+      let d = dot(z6, C1 + D1 * dy + E1 * Y8) / max(z19, 1e-9) - z33[1];
+      o[1] = z33[1] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o.x; Y19[wh + i] = o.y;
+    }
+    if (t.y > 0 && t.y < 15) {
+    let q4 = (Y9 + 4 + 0) * u.Y13.x + Y2.x + t.x; let r4: vec2f = vec2f(Y18[q4], Y18[wh + q4]);
+    let q5 = (Y9 + 4 + 1) * u.Y13.x + Y2.x + t.x; let r5: vec2f = vec2f(Y18[q5], Y18[wh + q5]);
+    let q6 = (Y9 + 4 + 2) * u.Y13.x + Y2.x + t.x; let r6: vec2f = vec2f(Y18[q6], Y18[wh + q6]);
+    let q7 = (Y9 + 4 + 3) * u.Y13.x + Y2.x + t.x; let r7: vec2f = vec2f(Y18[q7], Y18[wh + q7]);
+    { let p = vec2i(Y2.x + t.x, Y9 + 4 + 0); let i = q4; let z33 = r4;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: vec2f;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33[0];
+      o[0] = z33[0] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    { let z19 = dot(z6, W1);
+      let d = dot(z6, C1 + D1 * dy + E1 * Y8) / max(z19, 1e-9) - z33[1];
+      o[1] = z33[1] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o.x; Y19[wh + i] = o.y;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 4 + 1); let i = q5; let z33 = r5;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: vec2f;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33[0];
+      o[0] = z33[0] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    { let z19 = dot(z6, W1);
+      let d = dot(z6, C1 + D1 * dy + E1 * Y8) / max(z19, 1e-9) - z33[1];
+      o[1] = z33[1] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o.x; Y19[wh + i] = o.y;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 4 + 2); let i = q6; let z33 = r6;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: vec2f;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33[0];
+      o[0] = z33[0] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    { let z19 = dot(z6, W1);
+      let d = dot(z6, C1 + D1 * dy + E1 * Y8) / max(z19, 1e-9) - z33[1];
+      o[1] = z33[1] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o.x; Y19[wh + i] = o.y;
+    }
+    { let p = vec2i(Y2.x + t.x, Y9 + 4 + 3); let i = q7; let z33 = r7;
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: vec2f;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33[0];
+      o[0] = z33[0] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    { let z19 = dot(z6, W1);
+      let d = dot(z6, C1 + D1 * dy + E1 * Y8) / max(z19, 1e-9) - z33[1];
+      o[1] = z33[1] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o.x; Y19[wh + i] = o.y;
+    }
+    }
+    return;
+  }
   for (var j = 0; j < 4; j++) {
-    let p = Y2 + vec2i(t.x, t.y * 4 + j);
+    let p = vec2i(Y2.x + t.x, Y9 + j);
     if (any(p >= u.Y13)) { continue; }
     let i = p.y * u.Y13.x + p.x;
     let z33: vec2f = vec2f(Y18[i], Y18[wh + i]);
@@ -952,9 +1250,33 @@ fn p6(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3
       o[1] = z33[1] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
     Y19[i] = o.x; Y19[wh + i] = o.y;
   }
+  if (t.y > 0 && t.y < 15) {
+  for (var j = 0; j < 4; j++) {
+    let p = vec2i(Y2.x + t.x, Y9 + 4 + j);
+    if (any(p >= u.Y13)) { continue; }
+    let i = p.y * u.Y13.x + p.x;
+    let z33: vec2f = vec2f(Y18[i], Y18[wh + i]);
+    let vy = (f32(p.y) + 0.5) * 0.125 - 0.5;
+    var Y6 = vy - floor(vy);
+    if (vy < 0.0) { Y6 = 0.0; } else if (vy > f32(sz.y - 1)) { Y6 = 1.0; }
+    let z6 = vec2f(1.0 - Y6, Y6);
+    let dy = vec2f(vy - f32(y0), vy - f32(y1));
+    let ey = vy - clamp(vy, 0.0, f32(sz.y - 1));
+    let Y8 = Y6 * (1.0 - Y6) + ey * ey;
+    var o: vec2f;
+    { let z19 = dot(z6, W0);
+      let d = dot(z6, C0 + D0 * dy + E0 * Y8) / max(z19, 1e-9) - z33[0];
+      o[0] = z33[0] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    { let z19 = dot(z6, W1);
+      let d = dot(z6, C1 + D1 * dy + E1 * Y8) / max(z19, 1e-9) - z33[1];
+      o[1] = z33[1] + z19 * clamp(d, -u.k9, u.k9) * h9(abs(d), u.k8); }
+    Y19[i] = o.x; Y19[wh + i] = o.y;
+  }
+  }
 }
 `;
   const Y42 = 8, Y43 = 3, Y44 = 4;
+  const Y48 = [[16, 120], [16, 120]];
   const PRESETS = {"quality-8": [0.12, 0.25, 0.6, 0.9, 0.3, 0.6, 1.5, 3.0, 1.25, 1.5], "quality-10": [0.12, 0.25, 0.6, 0.9, 0.3, 0.6, 1.5, 3.0, 1.25, 1.5], "quality-12": [0.12, 0.25, 0.6, 0.9, 0.3, 0.6, 1.5, 3.0, 1.25, 1.5], "compressed-8": [0.2, 0.4, 0.75, 1.1, 0.3, 0.6, 1.5, 3.0, 1.25, 1.5], "compressed-10": [0.8, 1.6, 1.5, 2.2, 0.3, 0.6, 3.0, 6.0, 2.5, 3.0], "compressed-12": [3.2, 6.4, 3.0, 4.4, 0.3, 0.6, 6.0, 12.0, 5.0, 6.0]};
   function Y20(w, h) {
     const s = 1 << Y42, wp = Math.ceil(w / s) * s, hp = Math.ceil(h / s) * s;
@@ -978,7 +1300,7 @@ fn p6(@builtin(workgroup_id) Y10: vec3u, @builtin(local_invocation_id) Y11: vec3
       ['p1', g.wp / 256 * k0, g.hp / 256],
       ['p2', Math.ceil(k4(Y44)[0] / 16) * k0, Math.ceil(k4(Y44)[1] / 16)],
       ['p3', Math.ceil(k4(Y43)[0] / 8) * k0, Math.ceil(k4(Y43)[1] / 8)],
-      [k0 === 1 ? 'p5' : 'p6', Math.ceil(g.w / 32), Math.ceil(g.h / 32)],
+      [k0 === 1 ? 'p5' : 'p6', Math.ceil(g.w / Y48[k0 - 1][0]), Math.ceil(g.h / Y48[k0 - 1][1])],
     ];
   }
   const Y41 = ['p0', 'p1', 'p2', 'p3', 'p5', 'p6'];
