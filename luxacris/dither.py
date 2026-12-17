@@ -159,14 +159,21 @@ TEMPORAL_OPTION = 'dither_temporal=yes'      # libplacebo's temporal blue noise 
 
 def properties(method, bits=None, depth=None):
     """mpv properties for a planned method (the error-diffusion shader is added
-    to glsl-shaders separately, last, so it sees the final picture). `depth`: the
+    to glsl-shaders separately, last, so it sees the final picture; the temporal
+    blue noise is Dither's part of libplacebo-opts, placebo_options). `depth`: the
     depth libplacebo's dither quantises to (output_depth), where mpv's
     dither-depth=auto would take another (Vulkan: the display's, not capped by
     the swapchain's); None: auto."""
     if method == 'ed':
-        return {'dither': 'no', 'dither-depth': bits, 'libplacebo-opts': ''}
-    return {'dither': 'fruit', 'dither-depth': depth or 'auto',
-            'libplacebo-opts': TEMPORAL_OPTION if method == 'temporal' else ''}
+        return {'dither': 'no', 'dither-depth': bits}
+    return {'dither': 'fruit', 'dither-depth': depth or 'auto'}
+
+
+def placebo_options(method):
+    """Dither's options in libplacebo-opts (config.with_libplacebo): the temporal blue noise for 'temporal', else
+    none (mpv's own temporal-dither then sets it again)."""
+    name, _, value = TEMPORAL_OPTION.partition('=')
+    return {name: value if method == 'temporal' else None}
 
 
 # The calibration is stored in the format of the picture it corrects: four components, as the hooked

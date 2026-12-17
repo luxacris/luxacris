@@ -300,3 +300,47 @@ def test_a_switch_naming_a_missing_program_stops_and_names_the_switch(tmp_path, 
     backend.start(0)
     assert backend.failed and len(errors) == 1 and errors[0].startswith('LUXACRIS_MPV names ')
     assert backend.process.processId() == 0
+
+
+def test_libplacebo_opts_is_made_of_what_each_owner_sets_whatever_their_order():
+    """mpv keeps libplacebo-opts whole: each owner sets its own options in it (with_libplacebo), alone or with the
+    others in any order, and none takes away another's; an owner's option set to None leaves the value."""
+    from itertools import permutations
+    from luxacris.config import (with_hook_formats, with_output_float32, with_peak_on_gpu, with_subtitles_as_on_sdr,
+                                 with_surround)
+    owners = {'dither': (lambda p: with_dither(p, 'temporal'), {'dither_temporal=yes'}),
+              'stages': (lambda p: with_output_float32(p, True), {'output_fbos_float32=yes'}),
+              'hooks': (lambda p: with_hook_formats(p, True), {'compact_hook_fbos=yes'}),
+              'peak': (lambda p: with_peak_on_gpu(p, True), {'peak_gpu_smoothing=yes'}),
+              'subtitles': (lambda p: with_subtitles_as_on_sdr(p, False), {'overlays_sdr_blend=no'}),
+              'room': (lambda p: with_surround(p, 0.9, 1000), {'surround_power=0.9', 'surround_peak=1000'})}
+    for name, (owner, options) in owners.items():
+        assert set(owner(picture_properties())['libplacebo-opts'].split(',')) == options, name
+    every = set().union(*(options for _, options in owners.values()))
+    for order in permutations(owners):
+        props = picture_properties()
+        for name in order:
+            props = owners[name][0](props)
+        assert set(props['libplacebo-opts'].split(',')) == every, order
+    props = with_surround(with_dither(picture_properties(), 'temporal'), 0.9, 1000)
+    assert with_dither(props, 'static')['libplacebo-opts'] == 'surround_power=0.9,surround_peak=1000'
+
+
+def test_an_option_for_mpvs_arguments_takes_its_place_in_the_last_libplacebo_opts():
+    """mpv keeps the last --libplacebo-opts whole: an option given for the arguments replaces its own value there, in
+    its place, and the others stay as they are (with_libplacebo_option_arguments)."""
+    from luxacris.config import with_libplacebo_option_arguments
+    args = ['--libplacebo-opts=peak_gpu_smoothing=no,dither_temporal=yes', '--x']
+    assert with_libplacebo_option_arguments(args, 'peak_gpu_smoothing=yes') == [
+        '--libplacebo-opts=peak_gpu_smoothing=yes,dither_temporal=yes', '--x']
+
+
+def test_rooms_part_is_its_power_and_peak_and_power_0_where_it_does_not_run_in_the_colour_mapping():
+    """Room's options in libplacebo-opts: its power and the peak where it runs in the colour mapping; power 0 where
+    it does not, sent (libplacebo keeps a value left out); none on a build without them."""
+    from luxacris.config import with_surround
+    on = with_surround({'libplacebo-opts': 'dither_temporal=yes'}, 0.8918, 1000)
+    assert on['libplacebo-opts'] == 'dither_temporal=yes,surround_power=0.8918,surround_peak=1000'
+    assert with_surround(on, 0)['libplacebo-opts'] == 'dither_temporal=yes,surround_power=0'
+    assert with_surround(on, None)['libplacebo-opts'] == 'dither_temporal=yes'
+    assert with_surround({}, None) == {}

@@ -13,7 +13,7 @@ from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, Qt, QTi
 from . import dither, doubler, matrix_cores, motion_rate, picture_status, quality_tiers
 from .display_output import OVERLAY_PROPERTIES
 from .player_passes import SCALER_KINDS, STAGE_KINDS
-from .config import DOUBLER, GPU_FIT, with_output_float32
+from .config import DOUBLER, GPU_FIT, with_libplacebo, with_output_float32
 from .player_motion import MOTION_NAMES, MOTION_WAITING, STEPPED, motion_offered
 
 
@@ -1320,9 +1320,7 @@ class FitMixin:
         if unstepped_dither is not None:
             # its mpv options as without the step: libplacebo's dither off, the depth, no temporal blue noise, and
             # the 32-bit stages as that picture sends them (with_output_float32, as _with_dither does)
-            opts = options.get("libplacebo-opts", "").split(",")
-            options["libplacebo-opts"] = ",".join(o for o in opts if o != dither.TEMPORAL_OPTION)
-            options = with_output_float32(options, unstepped_dither[1])
+            options = with_output_float32(with_libplacebo(options, **dither.placebo_options("ed")), unstepped_dither[1])
             options.update({"dither": "no", "dither-depth": "10"})
         # At Compare's end the display restores these properties after this picture has been built.
         if display is None:

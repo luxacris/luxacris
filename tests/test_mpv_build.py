@@ -139,7 +139,8 @@ def test_the_build_layout_and_its_reasons(tmp_path):
                                        "Dolby Vision's offsets and trims, as options and Dolby Vision's scene black, "
                                        "source gamut and static light levels, as options and each HDR10 scene's peak "
                                        "and average measured ahead of playback, as an option and the renderer's "
-                                       "picture written to a file, as a video output")
+                                       "picture written to a file, as a video output and a picture change's options "
+                                       "set together, all or nothing, and reaching the renderer in one update")
     assert changes['libplacebo'].startswith("the HDR frame average weighted by picture area and the video's black "
                                             "kept on a PQ output and ")
 

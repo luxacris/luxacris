@@ -49,6 +49,14 @@ upstream's on one that does not (a stock mpv, .tools\\mpv, or an earlier build),
 - libplacebo 0021 and 0022, mpv 0011: the frames after the image a hook at the output stage binds are rendered
   through the stages before it (hooks included, a `//!PERSIST` pass's kept outputs and the plane stages' own
   frames ahead too): the picture mpv renders for that frame.
+- libplacebo 0028: with surround_power and surround_peak, Room's correction in the image's colour mapping gives
+  the picture of Room's shader after it, also where the image needs no other mapping, and leaves subtitles, an
+  SDR output and power 0 as they are.
+- mpv 0020: the renderer takes its options only at the update the core sends after a command (and the core waits
+  for it), never at a draw: a command's options reach it together, and a value one command sets and then changes
+  never reaches it. set-options sets the renderer options of a map all or nothing (a refused pair leaves every one as
+  it was, and the answer names it); the player's picture changes go to mpv as one, each value as it was set
+  (backend.MpvBackend.picture).
 mpv renders off-screen and muted (luxacris.mpv_probe)."""
 import json
 import os
@@ -123,6 +131,13 @@ def test_the_patches_say_what_the_tests_below_measure():
     added, _ = patch_text('libplacebo-0017-')
     assert '            pass_hook(&inter_pass, &inter_pass.img, PL_HOOK_CONVERTED);' in added
     assert '    pass_hook(&pass, &pass.img, PL_HOOK_CONVERTED);' in added
+    # the draw no longer reads the options; the core's update, the screenshot and the start do; set-options is a
+    # command of the core's
+    added, removed = patch_text('0020-')
+    assert removed.count('    update_options(vo);') == 2 and '        update_options(vo);' in removed
+    assert '    update_options(vo, false);' in added and '        update_options(vo, false);' in added
+    assert '    update_options(vo, true);' in added
+    assert '    { "set-options", cmd_set_options,' in added
 
 
 def test_mpv_0007_gives_the_enhancement_layer_the_base_layers_positions():
@@ -1877,3 +1892,238 @@ def test_denoise_restore_and_deband_before_the_grain_give_their_picture_and_keep
     assert green['after'] < 0.9 * green['none'], green
     if patched:
         assert green['before'] > 0.95 * green['none'], green
+
+
+# libplacebo 0028: Room in the image's colour mapping
+
+SURROUND = 'surround_power={power!r},surround_peak={peak}'
+
+
+def ramp_pictures(tmp_path, api, target, forms, name='ramp'):
+    """{form: (pixels, the frame's pass names, mpv's log)} of the PQ ramp (0.1 to 300 nits) with Room bright at
+    1000 nits in each form: 'off', 'shader' (Room's shader after the mapping) or 'mapped' (the surround)."""
+    from luxacris import room
+    from test_local_display_options_mpv import SHOT, read_png
+    ramp = write_ramp(tmp_path / 'ramp.y4m')
+    power, peak = room.exponent('bright'), 1000
+    found = {}
+    for form in forms:
+        shot, log = tmp_path / f'{name}-{form}.png', tmp_path / f'{name}-{form}.txt'
+        extra = {'off': [], 'shader': [f'--glsl-shaders={room.shader_file("bright", peak, tmp_path)}'],
+                 'mapped': [f'--libplacebo-opts={SURROUND.format(power=power, peak=peak)}'],
+                 'mapped-off': [f'--libplacebo-opts={SURROUND.format(power=0, peak=peak)}']}[form]
+        result = probe([f'--gpu-api={api}', PQ_TAG, *target, '--hdr-compute-peak=no', '--tone-mapping=clip',
+                        '--dither=no', '--deband=no', *extra, *SHOT, '--msg-level=all=warn'], clip=ramp, shot=shot,
+                       log=log)
+        passes = result.get('vo-passes') or {}
+        names = [p.get('desc') or '' for kind in ('fresh', 'redraw') for p in passes.get(kind) or []]
+        width, height, pixel = read_png(shot)
+        found[form] = ([pixel(x, height // 2) for x in range(width)], names,
+                       log.read_text(encoding='utf-8', errors='replace'))
+    return found
+
+
+def worst(a, b):
+    """The largest difference of two pictures' values, in 10-bit codes."""
+    return max(abs(x - y) for p, q in zip(a, b) for x, y in zip(p, q)) * 1023
+
+
+PQ_OUT = ['--target-colorspace-hint=no', '--target-trc=pq', '--target-prim=bt.2020', '--target-peak=1000']
+CODE = 1.5      # one code of a 10-bit picture: Direct3D 11's screenshots are 10-bit (measured 1.01 apart at most)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+def test_room_in_the_colour_mapping_gives_the_picture_of_its_shader_after_it(tmp_path, api):
+    """libplacebo 0028: a PQ ramp of 0.1 to 300 nits on a 1000-nit PQ output with Room bright: the surround in the
+    colour mapping gives the picture Room's shader gives after it, within one 10-bit code, and lifts the ramp
+    (the control); the frame names the surround's pass, and Room's shader then runs no pass of its own. Upstream
+    does not know the options and says so."""
+    found = ramp_pictures(tmp_path, api, PQ_OUT, ('off', 'shader', 'mapped'))
+    off, shader, mapped = (found[f] for f in ('off', 'shader', 'mapped'))
+    if not carries('libplacebo-0028-'):
+        assert "option 'surround_power'" in mapped[2]
+        return
+    assert worst(shader[0], off[0]) > 20
+    assert worst(mapped[0], shader[0]) <= CODE, worst(mapped[0], shader[0])
+    assert [n for n in mapped[1] if 'surround (power 0.892, 1000 nits)' in n]
+    assert not [n for n in mapped[1] if 'luxacris room' in n]
+    assert not [n for n in off[1] + shader[1] if 'surround' in n]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+def test_room_in_the_colour_mapping_holds_on_a_limited_range_pq_output(tmp_path, api):
+    """libplacebo 0028 on a limited-range PQ output: the surround works on the light before the output's coding, so
+    its picture is the one Room's shader gives before that coding too (at CONVERTED), within one 10-bit code, and
+    lifts the ramp (the control): the player keeps Room in the mapping there (display_output.room_plan)."""
+    from luxacris import room
+    from test_local_display_options_mpv import SHOT, read_png
+    ramp = write_ramp(tmp_path / 'ramp.y4m')
+    power, peak = room.exponent('bright'), 1000
+    forms = {'off': [], 'converted': [f'--glsl-shaders={room.shader_file("bright", peak, tmp_path, "CONVERTED")}'],
+             'mapped': [f'--libplacebo-opts={SURROUND.format(power=power, peak=peak)}']}
+    pictures = {}
+    for form, extra in forms.items():
+        shot, log = tmp_path / f'limited-{form}.png', tmp_path / f'limited-{form}.txt'
+        result = probe([f'--gpu-api={api}', PQ_TAG, *PQ_OUT, '--video-output-levels=limited', '--hdr-compute-peak=no',
+                        '--tone-mapping=clip', '--dither=no', '--deband=no', *extra, *SHOT, '--msg-level=all=warn'],
+                       clip=ramp, shot=shot, log=log)
+        if form == 'mapped' and not carries('libplacebo-0028-'):
+            assert "option 'surround_power'" in log.read_text(encoding='utf-8', errors='replace')
+            return
+        assert (result.get('video-target-params') or {}).get('colorlevels') == 'limited', result
+        width, height, pixel = read_png(shot)
+        pictures[form] = [pixel(x, height // 2) for x in range(width)]
+    assert worst(pictures['converted'], pictures['off']) > 20
+    assert worst(pictures['mapped'], pictures['converted']) <= CODE, worst(pictures['mapped'], pictures['converted'])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+def test_room_in_the_colour_mapping_runs_where_the_picture_needs_no_other_mapping(tmp_path, api):
+    """libplacebo 0028: a PQ BT.2020 output with no peak given, the video's own colour space, where libplacebo maps
+    nothing (no tone or gamut map): the surround still runs, in the pass that decodes the video, and gives the
+    picture of Room's shader."""
+    source = ['--target-colorspace-hint=no', '--target-trc=pq', '--target-prim=bt.2020']
+    found = ramp_pictures(tmp_path, api, source, ('off', 'shader', 'mapped'), name='source')
+    off, shader, mapped = (found[f] for f in ('off', 'shader', 'mapped'))
+    if not carries('libplacebo-0028-'):
+        assert "option 'surround_power'" in mapped[2]
+        return
+    assert not [n for n in off[1] if 'tone map' in n or 'gamut map' in n], off[1]
+    assert worst(shader[0], off[0]) > 20
+    assert worst(mapped[0], shader[0]) <= CODE, worst(mapped[0], shader[0])
+    assert [n for n in mapped[1] if 'surround' in n], mapped[1]
+
+
+@pytest.mark.integration
+def test_room_in_the_colour_mapping_is_off_at_power_0_and_on_an_sdr_output(tmp_path):
+    """libplacebo 0028: power 0 (what the player sends for no Room) gives the picture without the options and no
+    pass; on an SDR output the options change nothing either."""
+    if not carries('libplacebo-0028-'):
+        pytest.skip('a build without libplacebo 0028')
+    found = ramp_pictures(tmp_path, 'vulkan', PQ_OUT, ('off', 'mapped-off'))
+    assert found['mapped-off'][0] == found['off'][0]
+    assert not [n for n in found['mapped-off'][1] if 'surround' in n]
+    sdr = ramp_pictures(tmp_path, 'vulkan', ['--target-colorspace-hint=no', '--target-trc=srgb'],
+                        ('off', 'mapped'), name='sdr')
+    assert sdr['mapped'][0] == sdr['off'][0]
+    assert not [n for n in sdr['mapped'][1] if 'surround' in n]
+
+
+@pytest.mark.integration
+def test_room_in_the_colour_mapping_leaves_subtitles_as_they_are(tmp_path):
+    """libplacebo 0028: an opaque white subtitle box (203 nits) over a flat 5-nit picture on a 1000-nit PQ output:
+    with the surround the picture is lifted (about 8.9 nits: 5 x (5/1000)^(0.892 - 1)) and the box keeps its
+    white; subtitles are blended after the mapping, not through it."""
+    from luxacris import room
+    from test_local_display_options_mpv import SHOT, read_png, pq_nits
+    if not carries('libplacebo-0028-'):
+        pytest.skip('a build without libplacebo 0028')
+    clip, subs = write_flat_pq(tmp_path / 'flat.y4m', 5), tmp_path / 'boxes.ass'
+    subs.write_text(SEE_THROUGH_ASS, encoding='utf-8')
+    args = ['--gpu-api=d3d11', PQ_TAG, '--target-colorspace-hint=yes', '--target-trc=pq', '--target-prim=bt.2020',
+            '--target-gamut=bt.2020', '--target-peak=1000', '--hdr-compute-peak=no', '--tone-mapping=clip',
+            '--dither=no', '--deband=no', f'--sub-file={subs}', '--sub-visibility=yes', '--sub-hdr-peak=203',
+            *SHOT, '--msg-level=all=warn']
+    found = {}
+    surround = f'--libplacebo-opts={SURROUND.format(power=room.exponent("bright"), peak=1000)}'
+    for form, opts in (('off', []), ('mapped', [surround])):
+        shot = tmp_path / f'subs-{form}.png'
+        probe([*args, *opts], clip=clip, shot=shot)
+        width, height, pixel = read_png(shot)
+
+        def nits(x, y):
+            r, g, b = (pq_nits(c) for c in pixel(int(x * width / 320), int(y * height / 180)))
+            return 0.2627 * r + 0.6780 * g + 0.0593 * b
+        found[form] = (nits(230, 70), nits(160, 150))
+    lifted = 5 * (5 / 1000) ** (room.exponent('bright') - 1)
+    assert found['off'][1] == pytest.approx(5, rel=0.05), found
+    assert found['mapped'][1] == pytest.approx(lifted, rel=0.05), found
+    assert found['mapped'][0] == pytest.approx(found['off'][0], rel=0.005), found
+
+
+REJECTED = """//!HOOK MAIN
+//!BIND HOOKED
+//!NOT_A_DIRECTIVE
+vec4 hook() { return HOOKED_tex(HOOKED_pos); }
+"""
+FILLER = 20000          # options between the two values: a command that lasts several refreshes
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+def test_a_draw_never_takes_a_value_its_command_changed_again(player, tmp_path, api):
+    """mpv 0020: one load-config-file sets the shader list to a shader libplacebo rejects, then FILLER other options,
+    then the shader list back to none, sent as a frame of a 2.5 frames a second clip starts under display sync: the
+    renderer draws the frame again at every refresh (mpv's display sync takes frames up to half a second), also
+    while the core is in the command. With the patch it takes the command's options at the core's update after it
+    (its debug line) and never loads the rejected shader; without it a draw in the middle of the command takes the
+    list as it stood then."""
+    w, h = 320, 180
+    clip = tmp_path / 'slow.y4m'
+    with clip.open('wb') as out:
+        out.write(f'YUV4MPEG2 W{w} H{h} F5:2 Ip A1:1 C420jpeg\n'.encode())
+        for _ in range(6):
+            out.write(b'FRAME\n' + bytes([16]) * (w * h) + bytes([128]) * (w * h // 2))
+    rejected = tmp_path / 'rejected.glsl'
+    rejected.write_text(REJECTED, encoding='utf-8')
+    conf = tmp_path / 'one command.conf'
+    conf.write_text(f'glsl-shaders=%{len(str(rejected).encode())}%{rejected}\n' + 'brightness=0\n' * FILLER
+                    + 'glsl-shaders=\n', encoding='utf-8')
+    log = tmp_path / f'{api}.log'
+    player.start(clip, [f'--gpu-api={api}', '--video-sync=display-resample', '--loop-file=inf',
+                            f'--log-file={log}', '--msg-level=all=warn,vo/gpu-next=debug'])
+    player.settle(1.0)
+    assert player.query('video-sync') == 'display-resample' and player.query('display-fps') > 30
+    frame = player.query('estimated-frame-number')
+    player.wait(lambda: player.query('estimated-frame-number') != frame)
+    assert player.reply('load-config-file', str(conf)).get('error') == 'success'
+    player.settle(0.5)
+    text = log.read_text(encoding='utf-8', errors='replace')
+    if carries('0020-'):
+        assert "Options taken together at the core's update." in text and 'NOT_A_DIRECTIVE' not in text
+    else:
+        assert 'NOT_A_DIRECTIVE' in text
+
+
+@pytest.mark.integration
+def test_the_players_one_command_keeps_every_value(player, sdr_clip, tmp_path):
+    """mpv 0020's player side: a picture change's options go to mpv as one set-options (on another build one by one),
+    and mpv reads back each value as it was set: shader paths with spaces, '#', an apostrophe, ';', '%' and non-ASCII
+    letters, and libplacebo-opts' keys and values."""
+    folder = tmp_path / "Grüße #1 'a';b %3%"
+    folder.mkdir()
+    shaders = [str(hook_file(folder, name, 'return HOOKED_texOff(0);')) for name in ('one two', 'three')]
+    player.start(sdr_clip, ['--loop-file=inf'])
+    sent = []
+    player.backend.command = lambda *args, send=player.backend.command: sent.append(args) or send(*args)
+    with player.backend.picture():
+        player.backend.set('glsl-shaders', shaders)
+        player.backend.set('libplacebo-opts', {'dither_temporal': 'yes', 'peak_gpu_smoothing': 'no'})
+    assert [args[0] for args in sent] == (['set-options'] if carries('0020-') else ['set_property'] * 2)
+    player.wait(lambda: player.query('glsl-shaders') == shaders)
+    assert player.query('libplacebo-opts') == {'dither_temporal': 'yes', 'peak_gpu_smoothing': 'no'}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+def test_set_options_sets_every_option_or_none(player, sdr_clip, tmp_path, api):
+    """mpv 0020: set-options sets the renderer options of its map together; one it refuses (a value the option does
+    not take, an option not of the renderer) leaves every option as it was, and the answer names it. A build without
+    the patch has no such command: it sets nothing."""
+    shader = str(hook_file(tmp_path, 'unchanged', 'return HOOKED_texOff(0);'))
+    player.start(sdr_clip, [f'--gpu-api={api}', '--loop-file=inf', '--pause=yes', '--scale=bilinear',
+                         '--dscale=mitchell'])
+    reply = player.reply('set-options', {'glsl-shaders': [shader], 'dscale': 'bilinear'})
+    if not carries('0020-'):
+        assert reply.get('error') != 'success' and player.query('glsl-shaders') == []
+        return
+    assert reply.get('error') == 'success'
+    assert (player.query('glsl-shaders'), player.query('dscale')) == ([shader], 'bilinear')
+    for refused, value in (('dscale', 'no-such-scaler'), ('pause', False)):
+        reply = player.reply('set-options', {'glsl-shaders': [], 'scale': 'lanczos', refused: value})
+        assert reply.get('error') != 'success' and reply.get('data', {}).get('refused') == refused, reply
+        assert (player.query('glsl-shaders'), player.query('scale'), player.query('dscale'),
+                player.query('pause')) == ([shader], 'bilinear', 'bilinear', True)

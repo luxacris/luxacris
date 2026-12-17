@@ -894,8 +894,9 @@ class Screenshots:
         display = getattr(self.window, 'display', None)
         sent = (getattr(display, 'sent', None) or {}) if display is not None else {}
         props = set(self.target_set if props is None else props)
-        for prop in sorted(props):
-            self.backend.set(prop, sent.get(prop, 'auto'))
+        with self.backend.picture():
+            for prop in sorted(props):
+                self.backend.set(prop, sent.get(prop, 'auto'))
         self.target_set -= props
 
     def _shoot(self, path, flags, high_bit, tag=True, kind=''):
@@ -915,10 +916,11 @@ class Screenshots:
         # target set before the command (no shot is out: _busy), and one the shot before set that this one does not
         # want put back; once no shot is out or asked, all put back (_next).
         target = self._wanted_target(kind, path.suffix)
-        if self.target_set - set(target):
-            self._target_back(self.target_set - set(target))
-        for prop, value in target.items():
-            backend.set(prop, value)
+        with backend.picture():         # the shot's target: one command
+            if self.target_set - set(target):
+                self._target_back(self.target_set - set(target))
+            for prop, value in target.items():
+                backend.set(prop, value)
         self.target_set |= set(target)
         return backend.command_async('screenshot', flags)
 

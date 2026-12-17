@@ -431,6 +431,12 @@ class PictureMixin:
         self._watch_hooks()
 
     def apply_picture(self, *_):
+        """Make the picture and send it: the renderer's options it sets, the display's too, go to mpv as one command
+        (backend.picture); Deinterlacing, mpv's filter chain and no option of the renderer, after them."""
+        with self.backend.picture():
+            self._apply_picture()
+
+    def _apply_picture(self):
         if self._picture_batch:
             return
         self.output_built = (self.stage_trc(), self.output_trc())    # the output's signal the chain is made for
@@ -562,7 +568,10 @@ class PictureMixin:
         self._track_cost(chain.paths_of("double"))
         self._send_levels_opts()        # before the shader list, so the levels' first frame has them
         for key, value in props.items():
-            self.backend.set(key, value)
+            if key != "deinterlace":
+                self.backend.set(key, value)
+        if "deinterlace" in props:      # no option of the renderer: after them, so they go as one command
+            self.backend.set("deinterlace", props["deinterlace"])
         self._send_film()       # film in 3:2 pulldown: its filter with deinterlace=no, or out of mpv's chain
         if self._tier_note_budget is not None:
             budget, self._tier_note_budget = self._tier_note_budget, None

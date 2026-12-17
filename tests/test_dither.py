@@ -78,7 +78,7 @@ def test_auto_at_10_bits_follows_the_renders_a_second():
 def test_the_32_bit_output_stages_option_joins_libplacebo_opts():
     from luxacris.config import (OUTPUT_FLOAT32_OPTION, with_output_float32, with_output_float32_arguments)
     assert OUTPUT_FLOAT32_OPTION == "output_fbos_float32=yes"
-    props = dither.properties("temporal")
+    props = with_dither(picture_properties(), "temporal")
     assert with_output_float32(props, True)["libplacebo-opts"] == "dither_temporal=yes,output_fbos_float32=yes"
     assert with_output_float32({"libplacebo-opts": ""}, True)["libplacebo-opts"] == "output_fbos_float32=yes"
     once = with_output_float32(props, True)
@@ -110,10 +110,11 @@ def test_auto_leaves_fast_video_to_temporal_blue_noise():
 
 
 def test_properties_per_method():
-    assert dither.properties("ed", 8) == {"dither": "no", "dither-depth": 8, "libplacebo-opts": ""}
-    assert dither.properties("temporal") == {"dither": "fruit", "dither-depth": "auto",
-                                             "libplacebo-opts": "dither_temporal=yes"}
-    assert dither.properties("static") == {"dither": "fruit", "dither-depth": "auto", "libplacebo-opts": ""}
+    """mpv's options, and Dither's part of libplacebo-opts (the temporal blue noise), which it shares with others."""
+    assert dither.properties("ed", 8) == {"dither": "no", "dither-depth": 8}
+    assert dither.properties("temporal") == dither.properties("static") == {"dither": "fruit", "dither-depth": "auto"}
+    assert dither.placebo_options("temporal") == {"dither_temporal": "yes"}
+    assert dither.placebo_options("ed") == dither.placebo_options("static") == {"dither_temporal": None}
 
 
 def test_libplacebos_dither_takes_a_given_depth():
@@ -134,7 +135,7 @@ def test_with_dither_puts_error_diffusion_last_and_never_substitutes(tmp_path):
     with pytest.raises(ValueError):   # the plan says what runs instead (player_shaders._with_dither)
         with_dither(picture_properties(), "ed", 8, None)
     compare = with_dither(picture_properties(bypass=True), "static")
-    assert compare["glsl-shaders"] == [] and compare["libplacebo-opts"] == ""
+    assert compare["glsl-shaders"] == [] and compare.get("libplacebo-opts", "") == ""
 
 
 def test_mask_is_a_128x128_rank_mask():

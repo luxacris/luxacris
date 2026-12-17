@@ -26,7 +26,7 @@ from .config import (CHROMA_PLUGIN, CHROMA_CSCALE, DEBANDERS, DITHERS, DOUBLER_M
                      with_image_subs_scale, NEXT_FRAME_AHEAD_PATCH, with_next_frame_ahead,
                      with_hook_formats_arguments, with_hook_formats, with_output_float32, with_peak_on_gpu,
                      with_peak_on_gpu_arguments,
-                     with_subtitles_as_on_sdr, denoise_mode, with_room, ShaderChain)
+                     with_subtitles_as_on_sdr, denoise_mode, with_room, with_surround, SURROUND_PATCH, ShaderChain)
 from .display_output import display_arguments
 from .player_motion import FASTER_SLOW, MOTION_NAMES, MOTION_WAITING, WAITING, faster_shown
 from .picture_status import Reason
@@ -277,23 +277,29 @@ class ShadersMixin:
         # why Room is off for the session, '' while it is not: its shader "failed on this GPU" (libplacebo
         # keeps a failed shader off as long as the mpv runs) or "its shader could not be written"
         self.room_failed = ""
-        self.room_active = None     # (room, peak) of the shader in glsl-shaders, None without one
+        self.room_active = None     # (room, peak) of the Room that runs (in the colour mapping or its shader), None
 
-    def _room_wanted(self):
-        """(room, peak) of the Room shader the picture should run now, None for none
-        (display_output.room_plan says why; none after its shader failed, nor before the window has its
-        display settings)."""
+    def _room_wanted(self, chain=None):
+        """(room, peak) of the Room the picture should run now with the shaders `chain` (None: the ones sent last),
+        None for none (display_output.room_plan says why, in Room's place: room_mapped; none after its shader failed,
+        nor before the window has its display settings)."""
         display = getattr(self, "display", None)
-        plan = display.room_plan() if display is not None else None
+        plan = display.room_plan(self.room_mapped(chain)) if display is not None else None
         return (plan.room, plan.peak) if plan is not None and plan.active and not self.room_failed else None
 
     def _with_room(self, props):
-        """Room (the HDR page): its shader, the last before Dither, at its stage (_room_stage). Compare shows the
-        picture without it (DisplayIntegration.effective)."""
-        wanted, self.room_active = self._room_wanted(), None
+        """Room (the HDR page) where _room_stage puts it: in the renderer's colour mapping, Room's part of
+        libplacebo-opts (config.with_surround); else its shader, the last before Dither, at its hook stage, and its
+        power 0 in libplacebo-opts (sent wherever it is not in the mapping, on a build that has the options). Compare
+        shows the picture without it (DisplayIntegration.effective)."""
+        wanted, self.room_active = self._room_wanted(props["glsl-shaders"]), None
+        stage = self._room_stage(props["glsl-shaders"]) if wanted is not None else None
+        if stage == room.MAPPING:
+            self.room_active = wanted
+            return with_surround(props, room.exponent(wanted[0]), wanted[1])
+        props = with_surround(props, 0 if self._surround_carried() else None)
         if wanted is None:
             return props
-        stage = self._room_stage(props["glsl-shaders"])
         try:
             shader = self._cached(("room", *wanted, stage), lambda: room.shader_file(*wanted, SHADER_CACHE, stage))
         except (OSError, ValueError) as error:
@@ -304,12 +310,29 @@ class ShadersMixin:
         return with_room(props, shader)
 
     def _room_stage(self, chain):
-        """Room's hook stage (room.STAGES): the frame's (_frame_stage), once per frame, unless Motion's pictures or
-        your shaders at Output are in `chain`: Room comes after them (before them its picture differs visibly), at
-        OUTPUT."""
-        if any(kind in ("motion", "custom_output") for kind in chain.stages):
-            return "OUTPUT"
-        return self._frame_stage()
+        """Where Room runs, the one rule for it: in the renderer's colour mapping (room.MAPPING: no pass of its own,
+        once per frame, before Sharpen) where this mpv's build has it (config.SURROUND_PATCH) and sets a picture
+        change's options together (config.TOGETHER_PATCH: the backend's options_together), and none of Motion's
+        pictures, your shaders at Output and the levels are in `chain`; else its shader at a hook stage (room.STAGES),
+        the frame's (_frame_stage), once per frame, unless Motion's pictures or your shaders at Output are in `chain`:
+        Room comes after them (before them its picture differs visibly), at OUTPUT. The levels are made for the
+        picture without Room: after them it is a pass of its own."""
+        after = any(kind in ("motion", "custom_output") for kind in chain.stages)
+        if (not after and "levels" not in chain.stages and self._surround_carried()
+                and getattr(self.backend, "options_together", False)):
+            return room.MAPPING
+        return "OUTPUT" if after else self._frame_stage()
+
+    def room_mapped(self, chain=None):
+        """Whether Room's place is the renderer's colour mapping with the shaders `chain` (_room_stage; None: the
+        ones sent last), which decides before the output does (display_output.room_plan)."""
+        if chain is None:
+            chain = self._tier_applied[0] if self._tier_applied is not None else ShaderChain()
+        return self._room_stage(chain) == room.MAPPING
+
+    def _surround_carried(self):
+        from . import mpv_build
+        return mpv_build.carries(getattr(self.backend, "mpv_path", None), SURROUND_PATCH)
 
     def _room_follows(self):
         """Set the picture again where Room's shader is no longer the one it should run: its choice, the
@@ -322,25 +345,15 @@ class ShadersMixin:
         elif self.loaded:
             self.apply_picture()    # (not loaded: no video, or one whose picture start-file set)
 
-    def _room_leaves(self):
-        """Take Room's shader out before a change that leaves it none is sent (the output's signal or
-        range): the commands are separate, and mpv may draw a frame between them. Also while a file is
-        being opened: the outgoing video still plays, and the output's options reach it."""
-        if self.room_active is None or self._closing or self._room_wanted() is not None:
-            return
-        if self._room_leaving():
-            self._room_swap()
-        else:
-            self.apply_picture()
-
     def _room_leaving(self):
         display = getattr(self, "display", None)
         return display is not None and display.leaving()
 
     def _room_swap(self):
-        """While a file is being opened (until its start-file) the picture is the outgoing video's: only Room's
-        shader changes in the chain last sent, and nothing of the incoming video's picture is built or sent
-        before its start-file (apply_picture then). Each swap starts from the picture apply_picture sent."""
+        """While a file is being opened (until its start-file) the picture is the outgoing video's: only Room
+        changes in the picture last sent (its shader in the chain, its part of libplacebo-opts), and nothing of the
+        incoming video's picture is built or sent before its start-file (apply_picture then). Each swap starts from
+        the picture apply_picture sent."""
         if self._tier_applied is None:
             return      # nothing sent, or Compare's picture (no Room in it)
         chain, props = self._tier_applied
@@ -350,6 +363,8 @@ class ShadersMixin:
         chain = props["glsl-shaders"]
         self._chain_known(chain)
         self.backend.set("glsl-shaders", chain)
+        if self._surround_carried():
+            self.backend.set("libplacebo-opts", props["libplacebo-opts"])
 
     def _output_float32_carried(self):
         from . import mpv_build

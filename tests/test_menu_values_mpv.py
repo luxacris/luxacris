@@ -132,7 +132,7 @@ def test_peak_detection_with_dolby_vision_is_pinned_by_the_source(player, tmp_pa
                                               'v7.360.0-149-g1d089c363', 'v7.360.0-150-g8e4b8476f',
                                               'v7.360.0-151-g12434dc6b', 'v7.360.0-152-g823612552',
                                               'v7.360.0-154-gd001cd0d3', 'v7.360.0-157-gc15e48163',
-                                              'v7.360.0-159-gb592bef61')), \
+                                              'v7.360.0-159-gb592bef61', 'v7.360.0-160-g93e022c0b')), \
         f'libplacebo {version}: re-read hdr_update_peak for Dolby Vision'
 
 

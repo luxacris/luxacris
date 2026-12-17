@@ -1068,9 +1068,10 @@ def window(tmp_path, monkeypatch):
 
 
 def render_packets(window, fake, monkeypatch):
-    # Keep mpv's public command and admission path; only the transport is fake.
+    # Keep mpv's public command and admission path; only the transport is fake (the player's build: set-options).
     backend = window.backend
     backend.request_id = fake.request
+    backend.options_together = True
     monkeypatch.setattr(backend, 'command', type(backend).command.__get__(backend))
     def write(request, command, packet):
         args = tuple(json.loads(packet)['command'])
@@ -2792,7 +2793,9 @@ def test_a_stalled_renderer_in_another_process_releases_playback_at_the_limit(wi
             browser.backend.command(*cmd)
             assert session.wait.isActive() and cmd not in window.fake.calls
             assert wait(qapp(), lambda: cmd in window.fake.calls, 5)
-            assert time.monotonic() - started >= session.RENDERER_STOP_MS / 1000
+            # reckoned as the session reckons its deadline: the clock's 15.6 ms ticks can give the deadline itself,
+            # where `now - started` falls a rounding under the limit
+            assert time.monotonic() >= started + session.RENDERER_STOP_MS / 1000
             assert window.fake.calls.count(cmd) == 1 and not session.wait.isActive()
             assert notes == ['Player: GPU preparation did not stop in time. Playback is starting.']
         finally:
@@ -2839,7 +2842,12 @@ def test_a_close_then_open_during_a_handoff_still_waits_for_the_renderer(browser
     try:
         browser.backend.command('loadfile', 'first')
         browser.backend.set('volume', 47)
+        with browser.backend.picture():         # a picture change: one set-options, kept as a setting is
+            browser.backend.set('deband', True)
+            browser.backend.set('dither-depth', 10)
+        loads = [cmd[0] for cmd in window.fake.calls].count('set-options')
         browser.backend.command('stop')
+        assert [cmd[0] for cmd in window.fake.calls].count('set-options') == loads + 1
         browser.backend.command('loadfile', 'second')
         idle.pop()()
         assert not any(command[0] == 'loadfile' for command in window.fake.calls)
@@ -2848,6 +2856,47 @@ def test_a_close_then_open_during_a_handoff_still_waits_for_the_renderer(browser
     browser._playback.grant()
     assert [cmd for cmd in window.fake.calls if cmd[0] == 'loadfile'] == [('loadfile', 'second')]
     assert ('set_property', 'volume', 47) in window.fake.calls
+
+
+@pytest.mark.parametrize('trigger', ['seek', 'loadfile'])
+@pytest.mark.parametrize('end', [None, 'eof', 'error', 'stop', 'quit'])
+def test_settings_held_for_a_preparation_survive_every_cancel_but_quit(browser, window, monkeypatch, trigger, end):
+    """While a preparation holds the renderer the viewer's commands wait, a picture change's and a property's too.
+    Those settings are the picture's state, not the file's: they reach mpv when the file ends meanwhile (eof, error,
+    stop) as when it does not, and only quit drops them; pause is the file's, dropped with it; nothing waits behind
+    them, the next change goes at once."""
+    peer = gpu_prepare.Playback(browser.rca_warmup.cache)
+    assert peer.start_renderer()
+    idle = []
+    monkeypatch.setattr(browser.backend, 'when_idle', idle.append)
+    browser.loaded = True
+    try:
+        browser.backend.command(*(('seek', 600, 'absolute') if trigger == 'seek' else ('loadfile', 'first')))
+        assert browser._playback.wait.isActive()
+        start = len(window.fake.calls)
+        with browser.backend.picture():
+            browser.backend.set('deband', True)
+            browser.backend.set('dither-depth', 10)
+        browser.backend.set('volume', 47)
+        browser.backend.set('pause', True)
+        assert window.fake.calls[start:] == []      # held
+        if end in ('stop', 'quit'):
+            browser.backend.command(end)
+        elif end:
+            browser._event({'event': 'end-file', 'reason': end})
+    finally:
+        peer.end()
+    browser._playback.grant()
+    while idle:
+        idle.pop()()
+    held = [('set-options', {'deband': True, 'dither-depth': 10}), ('set_property', 'volume', 47)]
+    assert [call for call in window.fake.calls[start:] if call in held] == ([] if end == 'quit' else held)
+    assert (('set_property', 'pause', True) in window.fake.calls[start:]) == (end is None)
+    before = len(window.fake.calls)
+    with browser.backend.picture():
+        browser.backend.set('deband', False)
+        browser.backend.set('dither-depth', 8)
+    assert window.fake.calls[before:] == [('set-options', {'deband': False, 'dither-depth': 8})]
 
 
 def test_a_paused_native_release_leaves_no_playback_announcement(window, browser):

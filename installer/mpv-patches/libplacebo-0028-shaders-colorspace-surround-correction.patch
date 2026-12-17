@@ -1,0 +1,126 @@
+diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer.h
+index 0ec633443..bbe61c864 100644
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -410,6 +410,18 @@ struct pl_render_params {
+     // leaving a `pl_queue`), call `pl_renderer_issue_next`. Defaults to false.
+     bool next_ahead;
+     int next_calls_left;
++
++    // The picture for a viewing surround brighter than the one it was graded
++    // for (BT.2390's surround correction): in the image's color mapping to a
++    // PQ target, after tone and gamut mapping, in linear light, each pixel's
++    // luminance relative to `surround_peak` (in nits) raised to
++    // `surround_power`, with the three channels scaled alike and none beyond
++    // the peak. The peak, and black, stay as they are. Also where the image
++    // needs no other mapping (source and target the same). Not on overlays.
++    // Off (the default) unless the power is between 0 and 1 and the peak
++    // above 0; both are values of the pass, so a change compiles nothing.
++    float surround_power;
++    float surround_peak;
+ };
+ 
+ // `pl_render_params.next_ahead` exists
+diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
+index 91fc4ccf1..94ca1041c 100644
+--- a/src/include/libplacebo/shaders/colorspace.h
++++ b/src/include/libplacebo/shaders/colorspace.h
+@@ -428,6 +428,11 @@ struct pl_color_map_args {
+     // `pl_shader_extract_features`. Optional. No effect if
+     // `params->contrast_recovery` is disabled.
+     pl_tex feature_map;
++
++    // The surround correction after the mapping, on a PQ `dst` (as
++    // `pl_render_params.surround_power` and `surround_peak`). Optional.
++    float surround_power;
++    float surround_peak;
+ };
+ 
+ #define pl_color_map_args(...) (&(struct pl_color_map_args) { __VA_ARGS__ })
+diff --git a/src/options.c b/src/options.c
+index 265cb58ca..adba81007 100644
+--- a/src/options.c
++++ b/src/options.c
+@@ -1171,6 +1171,8 @@ const struct pl_opt_t pl_option_list[] = {
+     OPT_BOOL("compact_hook_fbos", "Hook outputs with their declared components", params.compact_hook_fbos),
+     OPT_BOOL("output_fbos_float32", "Output stages in 32-bit float", params.output_fbos_float32),
+     OPT_BOOL("overlays_sdr_blend", "Target overlays blended as on an SDR output", params.overlays_sdr_blend),
++    OPT_FLOAT("surround_power", "Surround correction: the power on the luminance", params.surround_power, .max = 1.0),
++    OPT_FLOAT("surround_peak", "Surround correction: the peak, nits", params.surround_peak, .max = 10000.0),
+     OPT_BOOL("dynamic_constants", "Dynamic constants", params.dynamic_constants),
+     {0},
+ };
+diff --git a/src/renderer.c b/src/renderer.c
+index a219daec9..952865e47 100644
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -2839,6 +2839,8 @@ static void pass_convert_colors(struct pass_state *pass)
+             .prelinearized = prelinearized,
+             .state         = &rr->tone_map_state,
+             .feature_map   = feature_map,
++            .surround_power = params->surround_power,
++            .surround_peak  = params->surround_peak,
+         ));
+ 
+         if (target->icc)
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+index 0bbcd63d7..a6e941bd4 100644
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -2448,6 +2448,29 @@ static struct pl_raw_primaries source_gamut(const struct pl_hdr_metadata *hdr)
+     return *p;
+ }
+ 
++// The surround correction (`pl_color_map_args.surround_power`) on `color`, in
++// linear light in `dst`'s primaries: Y relative to the peak raised to the
++// power, the channels scaled alike and none beyond the peak
++static void surround_map(pl_shader sh, const struct pl_color_map_args *args,
++                         const struct pl_color_space *dst)
++{
++    const pl_matrix3x3 rgb2xyz =
++        pl_get_rgb2xyz_matrix(pl_raw_primaries_get(dst->primaries));
++    ident_t peak = SH_FLOAT_DYN(args->surround_peak / PL_COLOR_SDR_WHITE);
++    sh_describef(sh, "surround (power %.3f, %.0f nits)",
++                 args->surround_power, args->surround_peak);
++    GLSL("{                                                              \n"
++         "vec3 sur_rgb = max(color.rgb, 0.0);                            \n"
++         "float sur_y = dot(vec3("$", "$", "$"), sur_rgb);               \n"
++         "float sur_top = max(max(sur_rgb.r, sur_rgb.g), sur_rgb.b);     \n"
++         "if (sur_y > 0.0)                                               \n"
++         "    color.rgb *= max(min(pow(sur_y / "$", "$"), "$" / sur_top), 1.0); \n"
++         "}                                                              \n",
++         SH_FLOAT(rgb2xyz.m[1][0]), SH_FLOAT(rgb2xyz.m[1][1]),
++         SH_FLOAT(rgb2xyz.m[1][2]), peak,
++         SH_FLOAT_DYN(args->surround_power - 1.0f), peak);
++}
++
+ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *params,
+                             const struct pl_color_map_args *args)
+ {
+@@ -2476,8 +2499,16 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+     }
+ 
+     pl_color_space_infer_map(&src, &dst);
++    const bool surround = args->surround_power > 0.0f &&
++                          args->surround_power < 1.0f &&
++                          args->surround_peak > 0.0f &&
++                          dst.transfer == PL_COLOR_TRC_PQ;
+     if (!gpu_peak && pl_color_space_equal(&src, &dst)) {
+-        if (args->prelinearized)
++        if (surround && !args->prelinearized)
++            pl_shader_linearize(sh, &src);
++        if (surround)
++            surround_map(sh, args, &dst);
++        if (surround || args->prelinearized)
+             pl_shader_delinearize(sh, &dst);
+         return;
+     }
+@@ -2973,6 +3004,8 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+     }
+ 
+ done:
++    if (surround)
++        surround_map(sh, args, &dst);
+     pl_shader_delinearize(sh, &dst);
+     GLSL("}\n");
+ }

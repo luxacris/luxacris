@@ -53,7 +53,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # installer/mpv-patches/build-mpv.sh into .tools/mpv-patched (INSTALLER.md, "The player's mpv build"). It
 # ships as .tools/mpv. Its files are pinned by installer/mpv-patches/SHA256SUMS (every file of the folder),
 # whose own SHA-256 is the digest its luxacris-install.json records.
-MPV_RELEASE, MPV_COMMIT = '20261215', 'e470f8986e'
+MPV_RELEASE, MPV_COMMIT = '20261219', 'e470f8986e'
 MPV_PATCHES = ROOT / 'installer/mpv-patches'
 # The Python, Qt and QtAwesome the licence texts below are pinned for: a build with others stops
 # (check_licensed_versions). Update these, LICENSES and QTAWESOME_FONTS together.
@@ -253,6 +253,9 @@ MPV_SOURCE = {
     '0019-vo_gpu_next-encoding-output.patch': (
         'installer/mpv-patches/0019-vo_gpu_next-encoding-output.patch',
         '7f47d5ba703c185b9af59ebd03a0c1de864ceccdb6b4e4b837db3dbdbe530c90'),
+    '0020-player-set-options-in-one-renderer-update.patch': (
+        'installer/mpv-patches/0020-player-set-options-in-one-renderer-update.patch',
+        '978522bc67eaf9501017ec3619e9f8aeb27ad9a1031046cf34fb3d807d19f1f5'),
     'libplacebo-c42968d8616a1d1c8ad5f4f1a8d6f5a9cb396e56.tar.gz': (
         str(MPV_SOURCE_ARCHIVE / 'libplacebo-c42968d8616a1d1c8ad5f4f1a8d6f5a9cb396e56.tar.gz'),
         '0b4bb07babd488eff24ec07c7e3714134fbc125c6212a38e4400e4a6aa9ed671'),
@@ -337,6 +340,9 @@ MPV_SOURCE = {
     'libplacebo-0027-shaders-colorspace-trim-names-its-trims.patch': (
         'installer/mpv-patches/libplacebo-0027-shaders-colorspace-trim-names-its-trims.patch',
         '5366cfe5b79e6bf37fbb4e15bcec313d4c6d6ad4d29d515bd2c25e07692c27a5'),
+    'libplacebo-0028-shaders-colorspace-surround-correction.patch': (
+        'installer/mpv-patches/libplacebo-0028-shaders-colorspace-surround-correction.patch',
+        'a8e2d19a55a9137946dade2ec3dcd4b980bc4fc62d1cdb5b35d820a4b78504c4'),
     'ffmpeg-939c2c733b770fe68bfa955d05edf2834b0551f4.tar.gz': (
         str(MPV_SOURCE_ARCHIVE / 'ffmpeg-939c2c733b770fe68bfa955d05edf2834b0551f4.tar.gz'),
         '10350d85a8e1719cbc3db5ad50c3fef2aaae7f85af70a23f3326ab333f2b5716'),

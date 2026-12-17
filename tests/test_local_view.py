@@ -1257,8 +1257,8 @@ def test_screenshots_go_async_into_the_folder(tmp_path, monkeypatch, media):
 def test_a_shot_of_the_hdr_signal_at_auto_is_rendered_to_mpvs_own_target(tmp_path, monkeypatch, media):
     """Design 11.29: mpv renders a screenshot to its target options, which the output format at Auto leaves to
     mpv, so a shot of the HDR signal came out in sRGB on a real Windows HDR desktop. The shot sets them to mpv's
-    own target (video-target-params) before its command and puts the plan's values back once no shot is out or
-    waiting (the values the plan holds then); an option the plan sets (a peak, an HDR output format's transfer
+    own target (video-target-params), in one command, before its own and puts the plan's values back once no shot
+    is out or waiting (the values the plan holds then); an option the plan sets (a peak, an HDR output format's transfer
     and primaries) and an SDR copy are left alone, and a new mpv waits for no shot of the one before."""
     folder, files = media
     window, fake, view, shots = view_window(tmp_path, monkeypatch)
@@ -1281,6 +1281,7 @@ def test_a_shot_of_the_hdr_signal_at_auto_is_rendered_to_mpvs_own_target(tmp_pat
         target = [('set_property', 'target-trc', 'pq'), ('set_property', 'target-prim', 'bt.2020'),
                   ('set_property', 'target-peak', 1500)]
         assert sent() == [*target, ('async', 'screenshot', 'scaled+subtitles')]
+        assert fake.together('target-trc', 'target-prim', 'target-peak')    # one command: the picture shown, too
         fake.clear()
         assert view.screenshot(False) is None and sent() == []      # a second shot waits for the first's answer
         done(first)
@@ -1313,6 +1314,7 @@ def test_a_shot_of_the_hdr_signal_at_auto_is_rendered_to_mpvs_own_target(tmp_pat
         fake.clear()
         assert view.screenshot() is None
         assert sent() == [*target, *back]
+        assert fake.named('set-options')[-1][1] == {prop: value for _, prop, value in back}   # one command
         window.backend.command_async = shots
         # A peak the plan sets stays (and is not put back); the transfer and primaries follow mpv's target.
         window.set_display_setup(peak=1000)

@@ -257,29 +257,29 @@ class DisplayMixin:
             self.save_display(self.shared_display_keys(changes))
         if new == old:
             return
-        self._room_leaves()                 # before the output's signal or range changes under it
-        if new.mode != old_mode and self.loaded:
-            self.display.switching()
-        # Auto artifact removal steps aside before mpv compiles for the new
-        # output target or input range (the filter's colorlevels). Tone mapping
-        # runs in libplacebo's output pass after the hooks: a curve change never
-        # changes what RCA's programs are compiled for.
-        def target(setup):
-            return self.display.rca_target(self.display.properties(setup), self.display.kind(),
-                                           self.display.plugin_white(setup))
-        if target(new) != target(old):
-            self.rca_job_changing()
-        elif new.input_range != old.input_range:
-            self.rca_job_changing(target=False)
-        with self.display.collect_fit_changes():
-            self.display.apply(rca=False, settle=True)
-            self._output_follows()              # the output the plan names
-            self._room_follows()                # Room's choice, or the peak its shader is made for
-            self._room_target_read()            # the Dolby Vision setting may have turned the frames HDR
-            if {"scene_ahead", "tone_peak_detect"} & set(changes):
-                self.display.ahead_watch.start()    # how Measure scenes ahead stands now
-            if {"enhancement_layer", "dolby_vision"} & set(changes) and self.video_params:
-                self._video_format_changed()    # Chroma and Denoise follow the enhancement layer
+        with self.backend.picture():        # the output's options and the picture made for them: one command
+            if new.mode != old_mode and self.loaded:
+                self.display.switching()
+            # Auto artifact removal steps aside before mpv compiles for the new
+            # output target or input range (the filter's colorlevels). Tone mapping
+            # runs in libplacebo's output pass after the hooks: a curve change never
+            # changes what RCA's programs are compiled for.
+            def target(setup):
+                return self.display.rca_target(self.display.properties(setup), self.display.kind(),
+                                               self.display.plugin_white(setup))
+            if target(new) != target(old):
+                self.rca_job_changing()
+            elif new.input_range != old.input_range:
+                self.rca_job_changing(target=False)
+            with self.display.collect_fit_changes():
+                self.display.apply(rca=False, settle=True)
+                self._output_follows()              # the output the plan names
+                self._room_follows()                # Room's choice, or the peak its shader is made for
+                self._room_target_read()            # the Dolby Vision setting may have turned the frames HDR
+                if {"scene_ahead", "tone_peak_detect"} & set(changes):
+                    self.display.ahead_watch.start()    # how Measure scenes ahead stands now
+                if {"enhancement_layer", "dolby_vision"} & set(changes) and self.video_params:
+                    self._video_format_changed()    # Chroma and Denoise follow the enhancement layer
         mode = OUTPUT_MODES.get(new.mode, "")
         if osd and "mode" in changes and self.loaded:
             self.show_text(f"HDR output: {mode}")
@@ -317,16 +317,17 @@ class DisplayMixin:
         if not device:
             self.display.reprobe()      # the lookup failed: no known new monitor, read it again only
         elif device != self.display.device:
-            if self.loaded:
-                self.display.switching()
-            # Another monitor is another output target for RCA's programs; mpv may
-            # already be rendering there, so this is best effort.
-            self.rca_job_changing()
-            with self.display.collect_fit_changes():
-                self.display.apply(probe=True, rca=False)
-                self._output_follows()      # another monitor's output
-                self._room_follows()        # another monitor's peak
-                self.display_changed()
+            with self.backend.picture():    # the output's options and the picture for them: one change
+                if self.loaded:
+                    self.display.switching()
+                # Another monitor is another output target for RCA's programs; mpv may
+                # already be rendering there, so this is best effort.
+                self.rca_job_changing()
+                with self.display.collect_fit_changes():
+                    self.display.apply(probe=True, rca=False)
+                    self._output_follows()      # another monitor's output
+                    self._room_follows()        # another monitor's peak
+                    self.display_changed()
 
     # Windows sends WM_DISPLAYCHANGE to every top-level window when a display's mode changes
     # (DisplayChangeFilter); the monitor is read again once the burst of them has settled

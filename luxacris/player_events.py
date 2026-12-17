@@ -219,6 +219,12 @@ class EventsMixin:
         self.presets.file_changed()
 
     def _event(self, message):
+        """An mpv message, handled as one change of the picture: the renderer's options its handling sets go to mpv
+        together (backend.picture)."""
+        with self.backend.picture():
+            self._mpv_message(message)
+
+    def _mpv_message(self, message):
         if self.youtube_resume and self.youtube_resume.pending_seek is not None:
             self.youtube_resume.seek_event(message)
         request = message.get("request_id")

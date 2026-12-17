@@ -301,12 +301,14 @@ class RoomPlan:
     reason: str = ''
 
 
-def room_plan(setup, display=None, source=None, target=None) -> RoomPlan:
+def room_plan(setup, display=None, source=None, target=None, mapped=False) -> RoomPlan:
     """Room for `source` ('sdr', 'hdr'; None: no video, or its kind not known yet) on mpv's output `target`
-    (video-target-params; None or empty before mpv reports it). Off means off: it runs for HDR video on a
-    full-range PQ BT.2020 output whose peak is known, `reason` says why not otherwise, and nothing stands in.
-    An output chosen as SDR or as limited range decides before mpv's report does: mpv reports a target only
-    once a frame was rendered with it, and the shader reads the output's codes as full-range PQ.
+    (video-target-params; None or empty before mpv reports it), in its place: `mapped`, the renderer's colour
+    mapping (PlayerWindow._room_stage), else a pass of its own. Off means off: it runs for HDR video on a PQ output
+    whose peak is known, `reason` says why not otherwise, and nothing stands in. As a pass the output must also be
+    full-range BT.2020: its shader reads the output's codes as full-range PQ in BT.2020, where the mapping works on
+    the light before the output's coding. An output chosen as SDR or as limited range decides before mpv's report
+    does: mpv reports a target only once a frame was rendered with it.
     The peak is the one HDR video is fitted to: the chosen Peak brightness; else, while the player tone-maps,
     the output's as mpv reports it (before it does, the display's); while the display tone-maps, the display's
     (the output's peak is then the video's, which may change with every scene)."""
@@ -324,9 +326,9 @@ def room_plan(setup, display=None, source=None, target=None) -> RoomPlan:
             return RoomPlan(room, reason='PQ output only' if gamma in ROOM_HDR_OTHER else 'SDR output')
     elif not hdr_output(setup, display):
         return RoomPlan(room, reason='display not known' if hdr_output(setup, display) is None else 'SDR output')
-    if target.get('primaries') not in (None, 'bt.2020'):
+    if not mapped and target.get('primaries') not in (None, 'bt.2020'):
         return RoomPlan(room, reason='BT.2020 output only')
-    if setup.output_range == 'limited' or target.get('colorlevels') == 'limited':
+    if not mapped and (setup.output_range == 'limited' or target.get('colorlevels') == 'limited'):
         return RoomPlan(room, reason='full-range output only')
     peak = setup.peak
     if not peak:

@@ -58,17 +58,27 @@ def no_display_probe(monkeypatch):
 
 
 class Fake:
-    """Records mpv commands; get_property replies are answered by the test."""
+    """Records mpv commands; get_property replies are answered by the test. With ``backend`` (an MpvBackend on the
+    player's build, which sets a picture change's options together: options_together) a picture change's options
+    go as one command, set-options, recorded with them and after it each as it was set; what a change wrote before
+    a command goes before it (MpvBackend._send)."""
 
-    def __init__(self):
+    def __init__(self, backend=None):
         self.calls = []
         self.request = 0
         self.by_id = {}
+        self.backend = backend
+        if backend is not None:
+            backend.options_together = True
 
     def command(self, *args):
+        if self.backend is not None:
+            self.backend._send_picture()    # as MpvBackend._send: what a picture change wrote before this
         self.request += 1
         self.calls.append(args)
         self.by_id[self.request] = args
+        if args[0] == 'set-options':
+            self.calls.extend(('set_property', name, value) for name, value in args[1].items())
         return self.request
 
     def queries(self, prop):
@@ -83,6 +93,10 @@ class Fake:
 
     def sets(self):
         return [(a[1], a[2]) for a in self.calls if a[0] == 'set_property']
+
+    def together(self, *names):
+        """Whether one command carried every option of `names` (mpv takes them in one update)."""
+        return any(call[0] == 'set-options' and set(names) <= set(call[1]) for call in self.calls)
 
     def named(self, name):
         return [a for a in self.calls if a[0] == name]
@@ -108,12 +122,12 @@ def make_window(tmp_path, monkeypatch, settings=None, library=None, connect=True
     require_isolated('test_local_player.make_window')
     qapp()
     monkeypatch.setattr(MpvBackend, 'start', lambda *a, **k: None)
-    fake = Fake()
     values = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
     for key, value in (settings or {}).items():
         values.setValue(key, value)
     library = library or Library(tmp_path / 'library.json')
     window = LocalPlayerWindow(settings=values, library=library)
+    fake = Fake(window.backend)
     monkeypatch.setattr(window.backend, 'command', fake.command)
     monkeypatch.setattr(window.backend, 'command_now', fake.command)
     monkeypatch.setattr(local_app.LocalPlayerWindow, '_bring_to_front', lambda self: None)
@@ -1217,7 +1231,7 @@ def test_display_output_arguments_runtime_changes_and_pages(tmp_path, monkeypatc
     settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
     settings.setValue('display/mode', 'hdr10')
     window = LocalPlayerWindow(settings=settings, library=Library(tmp_path / 'lib.json'))
-    fake = Fake()
+    fake = Fake(window.backend)
     monkeypatch.setattr(window.backend, 'command', fake.command)
     monkeypatch.setattr(window.backend, 'command_now', fake.command)
     try:
@@ -2025,6 +2039,23 @@ def test_clear_history_is_offered_for_files_that_are_gone(tmp_path, monkeypatch,
         assert 'Clear viewing history…' in [a.text() for a in menu.actions()]
         window.home.clear()
         assert 'Clear viewing history…' not in [a.text() for a in window.home.context_menu().actions()]
+    finally:
+        window.close()
+
+
+def test_a_deinterlacing_change_goes_after_the_renderers_options_and_leaves_them_one_command(tmp_path, monkeypatch,
+                                                                                               media):
+    """Deinterlacing is mpv's filter chain, no option of the renderer: a picture change that sets it sends it after
+    the renderer's options, which go as one command (MpvBackend.picture)."""
+    folder, files = media
+    window, fake = make_window(tmp_path, monkeypatch)
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        fake.clear()
+        window.set_picture({'deinterlace': 'Off'})
+        sent = [call for call in fake.calls if call[0] != 'set_property' or call[1] == 'deinterlace']
+        assert [call[0] for call in sent] == ['set-options', 'set_property']
+        assert {'scale', 'glsl-shaders'} <= set(sent[0][1]) and sent[1] == ('set_property', 'deinterlace', 'no')
     finally:
         window.close()
 

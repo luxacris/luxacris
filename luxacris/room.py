@@ -21,8 +21,15 @@ The surrounds the two choices stand for are assumed, not measured (SURROUND).
 
 Its stage (STAGES): OUTPUT, the displayed signal, runs at every picture mpv renders, so under display sync at
 every refresh of a film frame. CONVERTED (libplacebo-0017) is the same signal before frame mixing and the frame's
-subtitles, and libplacebo's frame mixer keeps its result with the frame: it runs once per frame. Room needs a
-full-range output (display_output.room_plan), where the two give the same picture.
+subtitles, and libplacebo's frame mixer keeps its result with the frame: it runs once per frame. As a pass Room
+needs a full-range BT.2020 output (display_output.room_plan), where the two give the same picture.
+
+In the renderer's own colour mapping (MAPPING; the player's mpv build, libplacebo-opts' surround_power and
+surround_peak) the same power runs on the mapped picture's linear light, after the tone and gamut mapping and
+before the output's encoding: no pass of its own, once per frame, not on the subtitles and only on a PQ output
+(in its primaries, of either range). Its picture equals the shader's within the floor: about a code of a 10-bit
+output apart, as much as two sessions of one of them differ.
+Where it runs: PlayerWindow._room_stage.
 """
 import hashlib
 import math
@@ -43,6 +50,7 @@ M1, M2 = 2610 / 16384, 2523 / 4096 * 128
 C1, C2, C3 = 3424 / 4096, 2413 / 4096 * 32, 2392 / 4096 * 32
 LUMA = (0.2627, 0.6780, 0.0593)             # BT.2020: the HDR output's primaries
 STAGES = ('OUTPUT', 'CONVERTED')            # the hook stages it runs at (module docstring)
+MAPPING = 'mapping'                         # in the renderer's colour mapping: no shader (module docstring)
 
 
 def exponent(room):
