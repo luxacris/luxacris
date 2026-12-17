@@ -160,6 +160,17 @@ def test_the_file_is_written_once_and_named_as_the_player_knows_its_shader(tmp_p
         assert [kind for kind, pattern in SHADER_NAMES.items() if pattern.search(line)] == ['room'], line
 
 
+def test_the_shader_hooks_either_stage_with_the_same_pass(tmp_path):
+    """OUTPUT (every render) or CONVERTED (once per frame): only the hook line differs, and the file says which."""
+    output, converted = (room.generate('bright', 1000, stage) for stage in room.STAGES)
+    assert converted == output.replace('//!HOOK OUTPUT\n', '//!HOOK CONVERTED\n') != output
+    assert room.generate('bright', 1000) == output
+    path = room.shader_file('bright', 1000, tmp_path, stage='CONVERTED')
+    assert path.read_text(encoding='utf-8') == converted
+    assert path.name.startswith('room-bright-1000nits-converted-') and room.shader_file('bright', 1000, tmp_path) != path
+    assert [kind for kind, pattern in SHADER_NAMES.items() if pattern.search(str(path))] == ['room']
+
+
 def test_room_is_the_last_stage_before_dither(tmp_path):
     assert PIPELINE[-2:] == ('room', 'dither')
     props = picture_properties()
@@ -283,6 +294,65 @@ def test_the_player_runs_it_for_hdr_video_on_an_hdr_output_only(tmp_path, monkey
         assert window.room_active == ('bright', 1000)
         event(window, 'video-params', SDR_VIDEO)
         assert window.room_active is None and room_shaders(window) == []
+    finally:
+        window.close()
+
+
+def test_it_runs_once_per_frame_unless_motion_or_your_shaders_at_output_come_before_it(
+        tmp_path, monkeypatch, media):
+    """At CONVERTED, once per frame, where the build has that stage (the frame's stage, as Sharpen's), beside
+    Dither whatever it runs (error diffusion as Auto plans it on a 10-bit output, an output hook after Room, or Fit
+    to this GPU's first step to blue noise in its place); beside Motion's pictures and your shaders at Output at
+    OUTPUT, after them."""
+    from luxacris import mpv_build
+    from luxacris.config import CONVERTED_PATCH, OUTPUT_FLOAT32_PATCH
+    from luxacris.player_motion import MotionPlan
+    folder, files = media
+    window, fake = hdr_window(tmp_path, monkeypatch, settings={'display/room': 'bright', 'display/refresh_sync': 'audio'})
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        event(window, 'container-fps', 24.0)
+        event(window, 'video-params', PQ_VIDEO)
+        event(window, 'video-target-params', PQ)
+        output = room.shader_file('bright', 1000, tmp_path).name
+        assert room_shaders(window) == [output]             # this mpv has no CONVERTED stage
+        monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix in (CONVERTED_PATCH, OUTPUT_FLOAT32_PATCH))
+        window._stages_state = 'exact'                      # its 32-bit output stages checked
+        event(window, 'video-target-params/pixelformat', 'rgb10a2')     # a 10-bit output
+        converted = room.shader_file('bright', 1000, tmp_path, stage='CONVERTED').name
+        assert window.output_depth == 10 and window._dither_planned[1][:2] == ('ed', 10)
+        assert last_chain(fake).stages[-2:] == ['room', 'dither'] and room_shaders(window) == [converted]
+        assert window.room_active == ('bright', 1000)
+        # Fit to this GPU's first step: blue noise in place of the error diffusion
+        candidate = window._tier_apply_candidate
+        monkeypatch.setattr(window, '_tier_apply_candidate', lambda step: step == 'dither10')
+        window.apply_picture()
+        assert window.dither_stepped and 'dither' not in last_chain(fake).stages
+        assert room_shaders(window) == [converted]
+        monkeypatch.setattr(window, '_tier_apply_candidate', candidate)
+        # beside Motion (a form that reads only the frame: Sharpen goes to CONVERTED, before it), after it
+        motion_setting = window._motion_setting
+
+        def moving(bypass=False):
+            window.motion_runs = MotionPlan('smooth')
+            return str(tmp_path / 'motion-x.glsl'), 'On'
+        monkeypatch.setattr(window, '_motion_setting', moving)
+        window.apply_picture()
+        assert window._frame_stage() == 'CONVERTED' and room_shaders(window) == [output]
+        chain = last_chain(fake)
+        assert chain.stages.index('motion') < chain.stages.index('room')
+        monkeypatch.setattr(window, '_motion_setting', motion_setting)
+        window.apply_picture()
+        assert room_shaders(window) == [converted]
+        # your shaders at Output
+        yours = tmp_path / 'yours.glsl'
+        yours.write_text('//!HOOK OUTPUT\n//!BIND HOOKED\nvec4 hook() { return HOOKED_texOff(0); }\n',
+                         encoding='utf-8')
+        original = window.your_shaders.with_shaders
+        monkeypatch.setattr(window.your_shaders, 'with_shaders',
+                            lambda props, bypass: with_stage(original(props, bypass), 'custom_output', str(yours)))
+        window.apply_picture()
+        assert room_shaders(window) == [output]
     finally:
         window.close()
 
@@ -866,19 +936,26 @@ def last_chain(fake):
     return [value for key, value in fake.sets() if key == 'glsl-shaders'][-1]
 
 
-def test_while_the_next_file_is_opened_only_rooms_shader_changes(tmp_path, monkeypatch, media):
+@pytest.mark.parametrize('stage', room.STAGES)
+def test_while_the_next_file_is_opened_only_rooms_shader_changes(tmp_path, monkeypatch, media, stage):
     """A change while a file is being opened (the room chosen, the outgoing frames' peak, the output) reaches the
-    outgoing video's picture with Room's shader alone: the rest of the chain is the one sent, nothing of the
-    incoming video's picture is built before its start-file, and the row and the Processing line say the Room
-    that runs."""
+    outgoing video's picture with Room's shader alone, at the stage it runs at: the rest of the chain is the one
+    sent, nothing of the incoming video's picture is built before its start-file, and the row and the Processing
+    line say the Room that runs."""
+    from luxacris import mpv_build
+    from luxacris.config import CONVERTED_PATCH
     folder, files = media
     window, fake = hdr_window(tmp_path, monkeypatch, settings={'display/room': 'bright'})
     try:
+        if stage == 'CONVERTED':                        # a build with the frame's stage
+            monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix == CONVERTED_PATCH)
+        window.set_picture({'dither': 'Error diffusion'})      # for every video: an output hook after Room's
         load(window, fake, files['Ep 1.mkv'])
         event(window, 'video-params', PQ_VIDEO)
         event(window, 'video-target-params', PQ)
         assert window.room_active == ('bright', 1000)
         sent = window._tier_applied[0]
+        assert sent.stages[-2:] == ['room', 'dither']
         others = [path for path, stage in zip(sent, sent.stages) if stage != 'room']
         assert len(others) < len(sent)
         monkeypatch.setattr(window, '_colour_within', lambda probe, wait: None)    # the next one: no header
@@ -897,7 +974,8 @@ def test_while_the_next_file_is_opened_only_rooms_shader_changes(tmp_path, monke
         assert window.display.room_value() == 'Dim'
         assert window.display.room_line() == 'Room: Dim · dark and middle tones raised, up to the 1000 nits peak'
         event(window, 'video-target-params', {**PQ, 'max-luma': 900.0})     # the outgoing frames on another peak
-        assert window.room_active == ('dim', 900) and room_shaders(window)[0].startswith('room-dim-900nits')
+        assert window.room_active == ('dim', 900)
+        assert room_shaders(window) == [room.shader_file('dim', 900, tmp_path, stage=stage).name]
         assert window.display.room_line() == 'Room: Dim · dark and middle tones raised, up to the 900 nits peak'
         fake.clear()
         window.set_display_setup(mode='sdr')

@@ -19,7 +19,7 @@ refreshes per frame where the frame is shorter than that lead (1.5 at 40 fps on
 60 Hz; one where each frame is shown at one refresh; design 11.20). Only the
 player's own Sharpen counts in that step: a shader of yours named like its
 passes counts in the frame, never in `Sharpen off`. Where the player's own mpv build has the
-`CONVERTED` stage (`libplacebo-0017-*`, `config.SHARPEN_CONVERTED_PATCH`),
+`CONVERTED` stage (`libplacebo-0017-*`, `config.CONVERTED_PATCH`),
 Motion runs no form for frames faster than the refreshes and the output is not limited range, Sharpen hooks `CONVERTED`
 instead: the picture before libplacebo's frame mixer, which keeps the result
 with the frame, so it runs once per video frame. Measured on full-range SDR and

@@ -13,7 +13,7 @@ from PySide6.QtGui import QGuiApplication
 
 from . import (doubler, gpu_api, gpu_prepare, matrix_check, matrix_cores, mpv_build, pmp_deband,
                prepare_screen, quality_tiers, release_check, shader_warmup)
-from .config import (DEBANDERS, DOUBLER_MODELS, RESCALE_SCALER, SHARPEN_CONVERTED_PATCH,
+from .config import (DEBANDERS, DOUBLER_MODELS, RESCALE_SCALER, CONVERTED_PATCH,
                      SHARPENERS, picture_properties)
 from .display_output import display_arguments, hdr_ahead
 from .player_passes import STAGE_KINDS
@@ -419,7 +419,7 @@ class PrepareMixin:
             self.artifacts.isChecked(), chosen, presets, self._denoise_mode() if self.denoise.isChecked() else "",
             bool(self._chroma_chosen()), "" if sharpen == "auto" else sharpen,
             self._motion_prepared(), self.rescale.isChecked(),
-            mpv_build.carries(getattr(self.backend, "mpv_path", None), SHARPEN_CONVERTED_PATCH)
+            mpv_build.carries(getattr(self.backend, "mpv_path", None), CONVERTED_PATCH)
             and self.display_setup().output_range != "limited", plain)
 
     def _prepare_decide(self):

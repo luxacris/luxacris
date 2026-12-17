@@ -63,7 +63,7 @@ class DisplayMixin:
         motion_changes = self._motion_target_matters(before, params) and not self.compare.isChecked()
         if sharpener.limited_output(before) != sharpener.limited_output(params) and self.sharpen.isChecked() \
                 and not self.compare.isChecked():
-            self.apply_picture()        # Sharpen's stage follows the output's range (_sharpen_stage)
+            self.apply_picture()        # Sharpen's stage follows the output's range (_frame_stage)
         elif not self._output_follows(motion_changes) and motion_changes:
             self.apply_picture()        # the frames faster than the refreshes follow the output's colours
         self._room_follows()            # Room is made for the output's signal and its peak

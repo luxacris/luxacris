@@ -657,7 +657,9 @@ def _executable(name: str) -> str | None:
 #              Motion runs no form for frames faster than the refreshes
 #   custom_output  Your shaders placed at Output (PREOUTPUT, OUTPUT): after Motion and Sharpen
 #              on the displayed picture, before Dither, which must see the final values
-#   room       Room (luxacris.room), OUTPUT: the finished picture for the room it is watched in, before Dither
+#   room       Room (luxacris.room), OUTPUT: the finished picture for the room it is watched in, before Dither;
+#              at CONVERTED, the same signal once per frame, where the stage is the frame's (as for Sharpen) and
+#              neither Motion nor your shaders at Output are in the chain (Room comes after them)
 #   dither     Dither (error diffusion), OUTPUT, always last
 PIPELINE = ("denoise", "restore", "deband", "custom", "chroma", "double", "custom_double", "upscale", "downscale",
             "custom_scaled", "levels", "motion", "sharpen", "custom_output", "room", "dither")
@@ -811,7 +813,7 @@ def with_levels(props: dict, shader) -> dict:
 
 def with_sharpener(props: dict, shader) -> dict:
     """Add the sharpener (luxacris/sharpen.py). It hooks OUTPUT, the displayed signal
-    after every scaler (or CONVERTED, the same signal before it: SHARPEN_CONVERTED_PATCH),
+    after every scaler (or CONVERTED, the same signal before it: CONVERTED_PATCH),
     so it goes after the source-size shaders and the downscaler; the error-diffusion
     dither (with_dither, also OUTPUT) must come after it. None adds nothing: sharpening
     off is mpv's picture, bit for bit."""
@@ -841,8 +843,9 @@ def with_dither(props: dict, method: str, bits=None, shader=None, depth=None) ->
 
 
 # The player's mpv build's libplacebo patch with the CONVERTED hook stage: the displayed signal before frame
-# mixing, kept with the frame, so Sharpen there runs once per frame (sharpen.STAGES), not at every refresh.
-SHARPEN_CONVERTED_PATCH = "libplacebo-0017-"
+# mixing, kept with the frame, so Sharpen and Room there run once per frame (sharpen.STAGES, room.STAGES), not at
+# every refresh.
+CONVERTED_PATCH = "libplacebo-0017-"
 
 # The player's mpv build's libplacebo patch with the plane stages before the film grain (LUMA_PREGRAIN,
 # CHROMA_PREGRAIN): where the build has them, Denoise, Restore and Deband hook them (shader_forms.before_grain),
