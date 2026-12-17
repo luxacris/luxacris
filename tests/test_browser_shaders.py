@@ -556,7 +556,9 @@ def test_page_auto_presets_and_labels_match_the_players_stream_choices():
 
 def test_the_pages_steps_down_are_the_players_in_their_order():
     """The page's Fit to this GPU (logic.js STEPS) takes the players' steps as shipped (quality_tiers.LADDER, on as
-    shipped) that its stages have, in the players' order, and says Restore luma only in the players' words."""
+    shipped) that its stages have, in the players' order, and says Restore luma only in the players' words. Its own
+    Downscale step (the browser shrinks in Downscale's place) follows Upscale in place of Double: the players have
+    none, as Mitchell in Downscale's place saved them nothing."""
     from luxacris import player_shaders, quality_tiers
 
     logic = (ROOT / 'edge-extension' / 'processing' / 'logic.js').read_text(encoding='utf-8')
@@ -565,8 +567,10 @@ def test_the_pages_steps_down_are_the_players_in_their_order():
     # Steps of those stages the page has no form for: Denoise's Temporal does not run there; Double Max and Double
     # Stream are not there (it runs Double Movie alone).
     absent = {'denoise_temporal', 'max', 'stream'}
-    assert steps == [s for s in quality_tiers.LADDER if s in quality_tiers.ON_AS_SHIPPED and s not in absent
-                     and set(quality_tiers.STEP_STAGES[s]) <= page]
+    players = [s for s in quality_tiers.LADDER if s in quality_tiers.ON_AS_SHIPPED and s not in absent
+               and set(quality_tiers.STEP_STAGES[s]) <= page]
+    after = players.index('double') + 1
+    assert steps == players[:after] + ['downscale'] + players[after:]
     assert f"'On · {player_shaders.RESTORE_LUMA_ONLY}'" in logic
 
 

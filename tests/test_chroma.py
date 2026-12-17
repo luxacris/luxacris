@@ -496,14 +496,7 @@ OFF = {
     'unwritable': (lambda w, _, mp: _unwritable(w, mp), lambda w: 'shader could not be written', '4:2:0'),
     'gpu failure': (lambda w, *_: _gpu_failure(w), lambda w: 'failed on this GPU', '4:2:0'),
     'did not run': (lambda w, *_: _idle(w), lambda w: w._hook_idle_reason(), '4:2:0'),
-    'fit to this gpu': (lambda w, *_: _too_slow(w), lambda w: 'too slow on this GPU', '4:2:0'),
 }
-
-
-def _too_slow(window):
-    """Fit to this GPU's step: Spline36 in place of Chroma (quality_tiers 'chroma')."""
-    window.tier_steps = ('chroma',)
-    window.apply_picture()
 
 
 @pytest.mark.parametrize('case', OFF)

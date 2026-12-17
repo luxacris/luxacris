@@ -57,29 +57,6 @@ def test_chromas_cost_is_all_of_its_passes():
         assert read.chroma == pytest.approx(0.1 * sum(range(1, len(names) + 1))), double
 
 
-def test_chromas_loss_is_the_midpoint_of_the_range_its_page_states():
-    """LOSS_DB['chroma'] is the midpoint of the gain over Spline36 that docs/plugins/chroma.md states
-    ("Measured against"); design 11.20's first step, the Fit page's step and the step's note give that range."""
-    import re
-    from luxacris import preset_menu
-    docs = Path(qt.__file__).resolve().parents[1] / 'docs'
-    page = (docs / 'plugins' / 'chroma.md').read_text(encoding='utf-8')
-    low, high = re.search(r'On the chroma planes about \+([\d.]+) to \+([\d.]+) dB on natural video', page).groups()
-    assert qt.LOSS_DB['chroma'] == pytest.approx((float(low) + float(high)) / 2, abs=0.005)
-    assert qt.loss('chroma') == qt.LOSS_DB['chroma']
-    said = f'about +{low} to +{high} dB on'
-    design = (docs / 'local-player-design.md').read_text(encoding='utf-8')
-    step = design[design.index('1. **Spline36 in place of Chroma** gives up'):].split('\n', 1)[0]
-    assert said in step and f'midpoint {qt.LOSS_DB["chroma"]:.2f}' in step
-    step2 = design[design.index('2. **Denoise without Temporal**'):].split('\n', 1)[0]
-    assert f'({qt.LOSS_DB["denoise_temporal"]:.2f} against {qt.LOSS_DB["chroma"]:.2f};' in step2
-    flow = (docs / 'dev' / 'fit-to-gpu-flow.html').read_text(encoding='utf-8')
-    loss, text = re.search(r"name:'Spline36 in place of Chroma'.*?loss:\(\)=>([\d.]+), lossText:'([^']*)'", flow,
-                           re.S).groups()
-    assert float(loss) == qt.LOSS_DB['chroma'] and said in text and f'{float(loss):.2f} = midpoint' in text
-    assert f'about {float(low):.1f} to {float(high):.1f} dB on natural video' in preset_menu.STEP_NOTES['chroma']
-
-
 def test_denoise_points_in_the_flow_page_use_measured_times_for_each_setting():
     import re
     docs = Path(qt.__file__).resolve().parents[1] / 'docs'
@@ -108,42 +85,6 @@ def test_denoise_points_in_the_flow_page_use_measured_times_for_each_setting():
         for api, size, ms, span in rows:
             assert span == measurements[api, size][i]
             assert ms == span.split('–')[1]
-
-
-def test_chromas_note_and_estimates_match_its_measured_cost():
-    """Rebuild the six player readings from Cost. Compare only the part above colour conversion.
-    Noise in Double changes the whole frame even if the chroma passes take the same time.
-    """
-    from luxacris import preset_menu
-    page = (Path(qt.__file__).resolve().parents[1] / 'docs' / 'plugins' / 'chroma.md').read_text(encoding='utf-8')
-    cost = page.split('\n## Cost\n', 1)[1].split('\n## ', 1)[0].splitlines()
-    header, _, *rows = [ln for ln in cost if ln.startswith('|')]
-    assert header == ('| Case | Renderer | Chroma, ms | Colour conversion, ms | Spline36 extra, ms | '
-                      'Frame over Spline36, ms |')
-    expected = {(case, api) for case in ('1080p', '2160p', '1080p → 2160p with Double')
-                for api in ('Vulkan', 'Direct3D 11')}
-    slower = set()
-    for line in rows:
-        case, api, *cells = [part.strip() for part in line.strip('|').split('|')]
-        expected.remove((case, api))
-        own, decoder, extra, frame_over = map(float, cells)
-        assert own > 0 and decoder > 0 and extra > 0
-        name = 'color decoding, reshaping' if case == '2160p' else 'color decoding'
-        passes = [('luxacris chroma 1', own), (name, decoder)]
-        if case.endswith('with Double'):
-            passes += [('DBL first', 3)]
-        reading = qt.costs({'fresh': [{'desc': d, 'avg': v * 1e6} for d, v in passes]})
-        assert reading.chroma_back + 0.00005 >= extra     # cells rounded to five places
-        assert qt.saving('chroma', reading) <= max(0, own - extra) + 0.00005
-        if extra > own:
-            assert qt.saving('chroma', reading) == 0
-            if frame_over < 0:
-                slower.add(api)
-    assert not expected and slower
-    note = preset_menu.STEP_NOTES['chroma']
-    assert 'Spline36 can take longer on the reference GPU.' in note
-    assert "Fit estimates the saving from this video's timings." in note
-    assert 'Saves about' not in note
 
 
 def test_costs_are_read_per_plugin_from_the_pass_names():
@@ -203,12 +144,10 @@ def test_the_budget_is_a_video_frame_or_a_slower_displays_refresh():
     (qt.Costs(11.5, 2.0, 2.5, 1.0), ('restore_chroma', 'restore', 'double'), True),   # then Restore off too
     (qt.Costs(13.5, 2.0, 2.5, 1.0), (), False),                                # no step makes it fit: none taken
     (qt.Costs(9.5, 0.0, 2.0, 0.0), ('restore',), True),                        # 4:2:2, no Double: Restore off
-    # Spline36 in place of Chroma: it saves Chroma's time less Spline36's
-    (qt.Costs(8.6, 3.0, 1.0, 0.4, chroma=1.5), ('chroma',), True),             # first: the least fidelity lost
-    (qt.Costs(8.9, 3.0, 1.0, 0.4, chroma=0.8), ('restore_chroma', 'chroma'), True),   # then with Restore luma only
-    (qt.Costs(9.5, 3.0, 1.0, 0.4, chroma=1.0), ('restore_chroma', 'restore', 'chroma'), True),
+    # Chroma's time buys no step: Restore luma only first
+    (qt.Costs(8.6, 3.0, 1.0, 0.4, chroma=1.5), ('restore_chroma',), True),
     (qt.Costs(10.0, 7.0, 0.0, 0.0, chroma=2.0), ('double',), True),            # a large overrun: Double alone
-    (qt.Costs(8.9, 3.0, 0.0, 0.0, chroma=0.0), ('double',), True),             # Chroma not running: nothing to save
+    (qt.Costs(8.9, 3.0, 0.0, 0.0, chroma=0.0), ('double',), True),             # no Restore to give up: Double
 ])
 def test_the_decision_takes_the_first_ranked_combination_that_fits(cost, steps, fits):
     decision = qt.decide(cost, 1000 / 120, UP2)
@@ -288,10 +227,6 @@ def _decide_reading_everything(cost, budget_ms, scale, taken, whole, plan, motio
         return any(step in qt.IMPLIES.get(other, ()) for other in combination if other in allowed)
 
     def contributes(step, combination):
-        if step == 'chroma' and cost.chroma and not cost.spline36 and 'bilinear' in combination:
-            # Neither change can be made alone. Compare complete frames with and without the pair.
-            other = tuple(s for s in combination if s not in ('chroma', 'bilinear'))
-            return qt.predict(cost, combination, scale) < qt.predict(cost, other, scale)
         return qt.saving(step, cost, scale, combination) > 0
 
     def usable(combination):
@@ -419,23 +354,24 @@ def test_only_current_measurements_of_dither_under_motion_are_used(tmp_path):
 
 def test_in_order_counts_the_steps_taken_only_in_a_whole_frame_and_prunes_to_the_budget():
     """In order: a frame read before the steps taken (whole off) counts only the new step's saving (Restore off:
-    10 - 2 = 8, not less Spline36's taken saving too), and stops at a frame exactly on the budget (Restore off:
-    9.0 of 9.0, no Downscale after it). Then drop steps no longer needed gives back an earlier step when the frame
-    lands exactly on the budget (Restore off alone: 9.0 of 9.0)."""
-    cost = qt.Costs(10.0, restore=2.0, chroma=2.0)
-    assert qt.decide(cost, 9.0, UP2, taken=('chroma',), plan=qt.Plan(mode='cumulative')) == \
+    10 - 2 = 8, not less Denoise without Temporal's taken saving too), and stops at a frame exactly on the budget
+    (Restore off: 9.0 of 9.0, no Upscale in Double's place after it). Then drop steps no longer needed gives back an earlier step
+    when the frame lands exactly on the budget (Restore off alone: 9.0 of 9.0, Denoise without Temporal given
+    back)."""
+    cost = qt.Costs(10.0, restore=2.0, temporal=2.0)
+    assert qt.decide(cost, 9.0, UP2, taken=('denoise_temporal',), plan=qt.Plan(mode='cumulative')) == \
         qt.Decision(('restore',), True, 8.0)
-    assert qt.decide(qt.Costs(10.0, restore=1.0, downscale=2.0), 9.0, UP2, plan=qt.Plan(mode='cumulative')) == \
+    assert qt.decide(qt.Costs(10.0, 2.0, restore=1.0), 9.0, UP2, plan=qt.Plan(mode='cumulative')) == \
         qt.Decision(('restore',), True, 9.0)
-    plan = qt.Plan(allowed=frozenset({'restore', 'chroma'}), mode='prune')
-    assert qt.decide(qt.Costs(10.0, restore=1.0, chroma=2.0), 9.0, UP2, plan=plan) == \
+    plan = qt.Plan(allowed=frozenset({'restore', 'denoise_temporal'}), mode='prune')
+    assert qt.decide(qt.Costs(10.0, restore=1.0, temporal=0.5), 9.0, UP2, plan=plan) == \
         qt.Decision(('restore',), True, 9.0)
 
 
 def test_least_judges_each_set_that_holds_what_its_steps_hold_once():
     """The least-loss mode judges each non-empty set of the free steps that holds what its steps hold (IMPLIES),
     once, in the order of the free steps' mask (the first step of the ladder its lowest bit), with the steps taken;
-    5759 of the 16383 sets with the whole ladder on (7 steps alone, 2 ** 7, times Restore off's, Denoise off's and
+    1439 of the 4095 sets with the whole ladder on (5 steps alone, 2 ** 5, times Restore off's, Denoise off's and
     Upscale's groups, 3, 3 and 5 sets each, less the empty one)."""
     def closed_sets(free, taken):
         out = []
@@ -446,14 +382,14 @@ def test_least_judges_each_set_that_holds_what_its_steps_hold_once():
         return out
     allowed = frozenset(qt.LADDER) - {'dither10', 'dither', 'sharpen', 'deband'}
     plan = qt.Plan(allowed=allowed, mode='least')
-    for taken in ((), ('double',), ('restore_chroma', 'chroma')):
+    for taken in ((), ('double',), ('restore_chroma', 'bilinear')):
         free = [s for s in plan.order if s in allowed and s not in taken]
         judged = qt._judged(plan, allowed, taken, False)
         expected = closed_sets(free, taken)
         assert [open_ for _, open_ in judged] == [tuple(s for s in c if s not in taken) for c in expected]
         assert [reads for reads, _ in judged] == [qt.SAVING_READS.intersection(c) for c in expected]
     whole = frozenset(qt.LADDER)
-    assert len(qt._judged(qt.Plan(allowed=whole, mode='least'), whole, (), False)) == 2 ** 7 * 3 * 3 * 5 - 1
+    assert len(qt._judged(qt.Plan(allowed=whole, mode='least'), whole, (), False)) == 2 ** 5 * 3 * 3 * 5 - 1
 
 
 def test_saving_reads_only_the_steps_it_names():
@@ -481,36 +417,31 @@ def test_decide_reads_each_saving_once_per_set_it_reads(monkeypatch):
     assert len(calls) <= len(qt.ALL_STEPS) * 2 ** len(qt.SAVING_READS) + len(qt.ALL_STEPS)
 
 
-def test_fit_uses_the_measured_colour_decode_to_estimate_spline36():
-    """The reading times the separate decoder. Switching combines it with Spline36's work."""
-    def measure(desc, amount, own=0.1):
-        fresh = [{'desc': 'luxacris chroma 1', 'avg': own * 1e6}, {'desc': desc, 'avg': amount * 1e6}]
-        return qt.costs({'fresh': fresh})
-    plain = measure('color decoding', 0.018)
-    assert plain.chroma_back == pytest.approx(0.0828)
-    assert plain.chroma_decode == pytest.approx(0.018)
-    assert qt._costs(plain._asdict()) == plain
-    old = qt._costs({'frame': 1.2, 'chroma': 0.1})
-    assert old.chroma_back == old.chroma_decode == 0.0
-    assert qt.saving('chroma', plain) == pytest.approx(0.0172)
-    # When each step is useful, the pair still pays for Bilinear once.
-    assert qt.predict(plain, ('chroma', 'bilinear')) == pytest.approx((0.018 + 0.0828) * 0.36)
-    assert qt.saving('chroma', plain._replace(double=1.0)) == pytest.approx(0.0172)
-    assert qt.saving('chroma', measure('color decoding', 0.009)) == pytest.approx(0.026)
-    assert qt.saving('chroma', measure('color decoding, reshaping', 0.048)) == pytest.approx(0.0088)
-    assert qt.saving('chroma', measure('color decoding, reshaping', 0.10)) == 0.0
-    assert measure('color decoding, color encoding', 0.02).chroma_back == pytest.approx(0.084)
-    assert measure('overlay, color decoding, color encoding', 0.02).chroma_back == 0.0
-    assert measure('other', 10).chroma_back == 0.0
-    assert measure('color decoding', 0.1, 0).chroma_back == 0.0
-    assert measure('color decoding, color encoding', 0.02).chroma_decode == 0.02
-    assert measure('overlay, color decoding', 0.1).chroma_decode == 0.0
-    assert measure('color decoding', 0.1, 0).chroma_decode == 0.0
+def test_bilinear_saves_all_but_its_share_of_spline36s_passes_and_nothing_of_chromas():
+    """Bilinear in place of Spline36 saves all but BILINEAR_SHARE (0.36, as design 11.20 says) of Spline36's passes,
+    where Spline36 scales the chroma (also a Dolby Vision enhancement layer beside Chroma); Chroma's passes are not Spline36's: where only
+    Chroma runs it saves nothing, so it never takes Chroma's place."""
+    def reading(*passes):
+        work = [('other passes', 6.0), *passes]
+        return qt.costs({'fresh': [{'desc': desc, 'avg': ms * 1e6} for desc, ms in work]})
+
+    chroma = reading(('luxacris chroma 1', 0.3), ('luxacris chroma 2', 0.1), ('color decoding', 0.2))
+    assert (chroma.chroma, chroma.spline36) == pytest.approx((0.4, 0.0))
+    assert qt.saving('bilinear', chroma) == 0.0
+    spline = reading(('ortho (vert) upscaling (spline36)', 0.1),
+                     ('ortho (horiz) upscaling (spline36), color decoding', 0.4))
+    assert (spline.chroma, spline.spline36) == pytest.approx((0.0, 0.5))
+    assert qt.saving('bilinear', spline) == pytest.approx(0.5 * (1 - 0.36))
+    both = reading(('luxacris chroma 1', 0.4), ('ortho (vert) upscaling (spline36)', 0.5))
+    assert qt.saving('bilinear', both) == pytest.approx(0.5 * (1 - qt.BILINEAR_SHARE))
+    assert qt.saving('bilinear', reading(('color decoding', 0.2))) == 0.0
 
 
 @pytest.mark.parametrize('mode', ['cumulative', 'prune', 'least', 'ranked'])
-def test_fit_prices_the_same_bilinear_frame_from_chroma_and_spline36(mode):
-    # Direct3D 11 2160p rates. Give Spline36 exactly the time Fit estimates, including conversion.
+def test_bilinear_takes_spline36s_place_and_never_chromas(mode):
+    """On Direct3D 11 2160p readings, each mode takes Bilinear in place of Spline36 where Spline36 runs and that makes
+    the frame fit, and predicts the frame less what it saves; where the plan does not allow it, or where Chroma
+    runs, nothing is given up."""
     def reading(*passes):
         work = [('color mapping', 8.14), *passes]
         return qt.costs({'fresh': [{'desc': desc, 'avg': round(ms * 1e6)} for desc, ms in work]})
@@ -518,86 +449,38 @@ def test_fit_prices_the_same_bilinear_frame_from_chroma_and_spline36(mode):
     chroma = reading(('luxacris chroma 1', 0.18530), ('color decoding, reshaping', 0.14971))
     spline = reading(('ortho (vert) upscaling (spline36)', 0.111),
                      ('ortho (horiz) upscaling (spline36), color decoding, reshaping', 0.323159))
-    budget = qt.budget(60, 120, speed=2.0, api='d3d11')
-    pair = ('chroma', 'bilinear')
-    plan = qt.Plan(order=pair, allowed=frozenset(pair), mode=mode)
-    for cost, steps in [(chroma, pair), (spline, ('bilinear',))]:
-        pick = qt.decide(cost, budget, plan=plan)
-        assert pick.fits and pick.steps == steps
-        assert pick.frame == pytest.approx(8.14 + 0.36 * (0.111 + 0.323159))
-    for step in pair:
-        one = plan._replace(allowed=frozenset([step]))
-        assert not qt.decide(chroma, budget, plan=one).steps
+    plan = qt.Plan(order=('bilinear',), allowed=frozenset({'bilinear'}), mode=mode)
+    after = spline.frame - qt.saving('bilinear', spline)
+    assert after < spline.frame
+    pick = qt.decide(spline, after, plan=plan)           # a budget Bilinear meets exactly
+    assert pick.steps == ('bilinear',) and pick.fits and pick.frame == pytest.approx(after)
+    assert qt.decide(spline, after, plan=plan._replace(allowed=frozenset())) == qt.Decision((), False, spline.frame)
+    assert qt.decide(chroma, chroma.frame - 0.01, plan=plan) == qt.Decision((), False, chroma.frame)
 
 
-@pytest.mark.parametrize('mode', ['cumulative', 'prune', 'least', 'ranked'])
-def test_fast_chroma_stays_on_unless_both_steps_are_allowed_and_help(mode):
-    # Spline36 would cost 0.20 ms. Bilinear would cost 0.072, saving 0.028 from Chroma's 0.1.
-    cost = qt.Costs(10, chroma=0.1, chroma_back=0.2)
-    both = ('chroma', 'bilinear')
-    def plan(allowed):
-        return qt.Plan(order=both, allowed=frozenset(allowed), mode=mode)
-    assert qt.saving('chroma', cost) == 0
-    assert qt.saving('bilinear', cost) == 0
-    assert qt.predict(cost, both) == pytest.approx(9.972)
-    for allowed in [('chroma',), ('bilinear',)]:
-        assert qt.decide(cost, 9.99, plan=plan(allowed)) == qt.Decision((), False, 10)
-    pick = qt.decide(cost, 9.99, plan=plan(both))
-    assert pick.steps == both and pick.fits and pick.frame == pytest.approx(9.972)
-    assert qt.decide(cost, 9.96, plan=plan(both)) == qt.Decision((), False, 10)
-    unhelpful = cost._replace(chroma_back=0.4)
-    assert qt.predict(unhelpful, both) == unhelpful.frame
-    for fallback in ('nothing', 'most'):
-        assert qt.decide(unhelpful, 9.99, plan=plan(both)._replace(nothing=fallback)) == qt.Decision((), False, 10)
-    # Once Spline36 actually runs only the measured Spline36 time remains.
-    stepped = cost._replace(chroma=0, chroma_back=0, spline36=0.2)
-    pick = qt.decide(stepped, 9.9, plan=plan(both), taken=('chroma',))
-    assert pick.steps == ('bilinear',) and pick.fits and pick.frame == pytest.approx(9.872)
-
-
-@pytest.mark.parametrize('mode', ['cumulative', 'prune'])
-@pytest.mark.parametrize('order', [('chroma', 'bilinear'), ('bilinear', 'chroma')])
-def test_fast_chroma_pair_respects_the_ladder(mode, order):
-    cost = qt.Costs(10, chroma=0.1, chroma_back=0.2, sharpen=0.1)
-
-    def choose(steps):
-        plan = qt.Plan(order=steps, allowed=frozenset(steps), mode=mode)
-        return qt.decide(cost, 9.99, plan=plan).steps
-
-    assert choose((*order, 'sharpen')) == ('chroma', 'bilinear')
-    assert choose((order[0], 'sharpen', order[1])) == ('sharpen',)
-    # Once the cheaper choice is Spline36 itself, keep its extra detail over Bilinear.
-    cost = cost._replace(chroma_back=0.08)
-    assert choose((*order, 'sharpen')) == ('chroma',)
-
-
-def test_spline36_in_place_of_chroma_saves_its_time_less_spline36s():
-    """Without a separate colour conversion timer, use the earlier shares as estimates.
-    Where Upscale replaces Double, use the share at the picture's size."""
-    cost = qt.Costs(8.6, 0.0, 1.0, 0.4, chroma=1.5)
-    assert qt.SPLINE36_SHARE == 0.74 and qt.saving('chroma', cost) == pytest.approx(1.5 * 0.26)
-    doubled = cost._replace(double=3.0)
-    assert qt.SPLINE36_DOUBLED_SHARE == 0.42 and qt.saving('chroma', doubled) == pytest.approx(1.5 * 0.58)
-    assert qt.saving('chroma', doubled, UP2, ('chroma', 'double')) == pytest.approx(1.5 * 0.26)
-    assert qt.saving('chroma', qt.Costs(8.6)) == 0.0
-    assert qt.STEPS == ('denoise_temporal', 'restore_chroma', 'restore', 'chroma', 'max', 'stream', 'double', 'downscale',
-                        'dither10')
+def test_the_shipped_steps_rank_every_combination_once_with_the_10_bit_step_first():
+    """The shipped steps in pipeline order; RANKED holds every combination of them once, Dither's error diffusion
+    at 10 bits first (each combination without it, then with it), the lighter steps before the same with Double's
+    steps."""
+    assert qt.STEPS == ('denoise_temporal', 'restore_chroma', 'restore', 'max', 'stream', 'double', 'dither10')
     # Dither's error diffusion at 10 bits first, then each combination without it and with it
-    assert qt.RANKED[:6] == ((), ('dither10',), ('chroma',), ('chroma', 'dither10'), ('denoise_temporal',),
-                             ('denoise_temporal', 'dither10'))
-    assert qt.RANKED[-1] == ('chroma', 'denoise_temporal', 'restore_chroma', 'restore', 'max', 'stream', 'double',
-                             'downscale', 'dither10')
-    # every combination once, each lighter one (Chroma, Denoise's Temporal, Restore's chroma, Restore) before the
-    # same with Double Movie for Double Max, then with Double Stream for Double Movie (only with Restore running: 8
-    # lighter ones), then with Upscale for Double, then each of those with Mitchell for Downscale; each without and
-    # with the 10-bit step
-    assert len(set(qt.RANKED)) == len(qt.RANKED) == 2 * 2 * (12 + 12 + 8 + 8 + 12) == 208
-    assert qt.STEP_NAMES['chroma'] == 'Spline36 in place of Chroma'
-    assert qt.line(True, ('chroma',), False) == 'Spline36 in place of Chroma'
-    assert qt.ordered(('double', 'chroma', 'restore_chroma')) == ('restore_chroma', 'chroma', 'double')
-    # a cache entry written before the step existed reads as Chroma not measured (0)
-    assert qt._costs({k: v for k, v in cost._asdict().items() if k != 'chroma'}) == cost._replace(chroma=0.0)
-    assert qt._costs(cost._asdict()) == cost
+    assert qt.RANKED[:6] == ((), ('dither10',), ('denoise_temporal',), ('denoise_temporal', 'dither10'),
+                             ('restore_chroma',), ('restore_chroma', 'dither10'))
+    assert qt.RANKED[-1] == ('denoise_temporal', 'restore_chroma', 'restore', 'max', 'stream', 'double', 'dither10')
+    # every combination once, each lighter one (Denoise's Temporal, Restore's chroma, Restore) before the same with
+    # Double Movie for Double Max, then with Double Stream for Double Movie (only with Restore running: 4 lighter
+    # ones), then with Upscale for Double; each without and with the 10-bit step
+    assert len(set(qt.RANKED)) == len(qt.RANKED) == 2 * (6 + 6 + 4 + 4 + 6) == 52
+    assert qt.STEP_NAMES['bilinear'] == 'Bilinear in place of Spline36'
+    assert qt.line(True, ('bilinear',), False) == 'Bilinear in place of Spline36'
+    assert qt.ordered(('double', 'bilinear', 'restore_chroma')) == ('restore_chroma', 'bilinear', 'double')
+
+
+def test_a_cache_entry_written_with_figures_since_removed_reads_without_them():
+    """An entry written while the cache kept Mitchell's estimate in Downscale's place and Spline36's in Chroma's
+    reads without them, with Downscale's time (what Upscale in Double's place saves of it after Double)."""
+    cost = qt.Costs(9.2, 3.0, 0.7, 0.2, downscale=1.0)
+    assert qt._costs({**cost._asdict(), 'mitchell': 0.8, 'chroma_back': 0.15, 'chroma_decode': 0.1}) == cost
 
 
 def test_status_texts():
@@ -657,7 +540,7 @@ def test_a_stepped_chain_has_its_own_key_and_its_entry_expires(tmp_path, monkeyp
     assert k != qt.key(parts)                                                   # never read as the whole chain
     assert k == qt.stepped_key(parts, ('stream',), running[::-1])               # the order of the shaders
     assert k != qt.stepped_key(parts, ('stream',), ['double:double-streamed-new.glsl', running[1]])   # a new file
-    assert k != qt.stepped_key(parts, ('stream', 'chroma'), running)            # other steps
+    assert k != qt.stepped_key(parts, ('stream', 'restore_chroma'), running)    # other steps
     assert k != qt.stepped_key({**parts, 'api': 'vulkan'}, ('stream',), running)    # the whole chain's parts
     path = tmp_path / 'gpu-fit.json'
     cache = qt.Cache(path, GPU)
@@ -1098,10 +981,15 @@ def test_fit_follows_a_ladder_change_while_sharpen_runs_alone(player):
     assert player.tier_drops
     player.presets.command({'op': 'step', 'id': 'sharpen', 'on': False})
     read(player, passes(rest=18))
-    assert player.tier_cost is None and not player._cost_timer.isActive()
-    assert not player.tier_drops and player.gpu_fit_line() == ''
+    read(player, passes(rest=18))
+    assert player._cost_timer.isActive() and player.tier_drops and not player.tier_steps
+    assert player.gpu_fit_line().startswith('Frames drop · 18.0 of 16.7 ms per frame at 60 fps · no lighter step')
     player.presets.command({'op': 'step', 'id': 'sharpen', 'on': True})
-    assert player._cost_timer.isActive()
+    slow = passes(rest=15)
+    slow['fresh'].append({'desc': 'luxacris sharpen (medium)', 'avg': 3e6})
+    read(player, slow)
+    read(player, slow)
+    assert player.tier_steps == ('sharpen',)
 
 
 def without_stream(window):
@@ -1176,6 +1064,31 @@ def test_running_stage_reports_drops_with_the_ladder_off(player, stage, shown, a
     assert player._cost_timer.isActive() and player.tier_drops and not player.tier_steps
 
 
+@pytest.mark.parametrize('ladder', ['shipped', 'off'])
+@pytest.mark.parametrize(('shown', 'scaler'), [((1920, 1080), 'downscale'), ((3840, 2160), None)],
+                         ids=['with-downscale', 'chroma-alone'])
+def test_a_slow_chain_of_chroma_and_downscale_alone_is_measured_and_says_frames_drop(player, ladder, shown, scaler):
+    """A 4K 4:2:0 film with Rescale's Chroma, and Downscale on a 1080p screen, and nothing else, which no step acts
+    on: its frame, 21 ms of a 16.7 ms budget, is measured, and the row and the Fit line say frames drop with no
+    lighter step to take, whatever the ladder allows."""
+    play(player, fps=60, params=UHD, shown=shown)
+    player.output_depth = 8
+    player.set_picture({'rescale': True, 'artifacts': False, 'deband': False, 'denoise': False,
+                        'sharpen': False, 'dither': 'Blue noise · static'})
+    if ladder == 'off':
+        only_ladder_steps(player)
+    assert 'chroma' in player.active_shaders
+    assert [kind for kind in ('double', 'upscale', 'downscale') if player._scaler_expected(kind)] == [scaler][:bool(scaler)]
+    assert not player.active_shaders & {'rca', 'double', 'pmp', 'denoise', 'sharpen', 'dither'}
+    slow = passes(best=6.0, down=3.0 if scaler else 0.0, rest=12.0 if scaler else 15.0)
+    read(player, slow)
+    read(player, slow)
+    assert player.tier_drops and not player.tier_steps and player._cost_timer.isActive()
+    assert player.picture_values()['gpuFit'] == 'Auto · frames drop'
+    assert player.gpu_fit_line() == ('Frames drop · 21.0 of 16.7 ms per frame at 60 fps · no lighter step makes the '
+                                     'frame fit, so nothing is given up')
+
+
 def test_compare_keeps_the_last_verdict_and_resumes_probes(player):
     single_stage(player, sharpen=True, sharpener='Medium')
     read(player, passes(rest=24))
@@ -1193,24 +1106,28 @@ def test_compare_keeps_the_last_verdict_and_resumes_probes(player):
     assert not player.tier_drops and player.tier_cost.frame == 3
 
 
-@pytest.mark.parametrize(('choices', 'pixel', 'step'), [
-    ({'rescale': True, 'chroma': 'spline36'}, 'yuv444p', 'bilinear'),
-    ({'rescale': True, 'chroma': 'bilinear'}, 'yuv420p', 'bilinear'),
-    ({'denoise': True, 'denoiseTemporal': False}, 'yuv420p', 'denoise_temporal'),
-    ({'deband': True, 'debander': 'Deband · detail-preserving'}, 'yuv420p', 'deband'),
-    ({'dither': 'Error diffusion'}, 'yuv420p', 'dither10'),
-    ({'rescale': True, 'chroma': 'bilinear'}, 'yuv420p', 'double'),
-    ({'rescale': True, 'chroma': 'bilinear'}, 'yuv420p', 'downscale'),
+@pytest.mark.parametrize(('choices', 'pixel', 'step', 'ours'), [
+    ({'rescale': True, 'chroma': 'spline36'}, 'yuv444p', 'bilinear', False),
+    ({'rescale': True, 'chroma': 'bilinear'}, 'yuv420p', 'bilinear', False),
+    ({'denoise': True, 'denoiseTemporal': False}, 'yuv420p', 'denoise_temporal', True),
+    ({'deband': True, 'debander': 'Deband · detail-preserving'}, 'yuv420p', 'deband', True),
+    ({'dither': 'Error diffusion'}, 'yuv420p', 'dither10', True),
+    ({'rescale': True, 'chroma': 'bilinear'}, 'yuv420p', 'double', False),
 ], ids=['full chroma', 'other scaler', 'Temporal off', 'Deband without a saving', 'other depth',
-        'Double at native size', 'Downscale at native size'])
-def test_fit_skips_a_step_that_cannot_change_the_picture(player, choices, pixel, step):
+        'Double at native size'])
+def test_fit_skips_a_step_that_cannot_change_the_picture(player, choices, pixel, step, ours):
+    """A step that cannot change this picture is never taken; the chain is measured, and says frames drop, only
+    where a stage of ours runs in it (`ours`)."""
     single_stage(player)
     player.video_params['pixelformat'] = pixel
     player._video_format_changed(force=True)
     only_ladder_steps(player, step)
     player.set_picture(choices)
     read(player, passes(rest=22))
-    assert not player._cost_timer.isActive() and player.tier_cost is None
+    read(player, passes(rest=22))
+    assert not player.tier_steps
+    assert player._cost_timer.isActive() is ours and (player.tier_cost is not None) is ours
+    assert player.tier_drops is ours
 
 
 def test_compare_suspends_readings_after_fit_takes_a_step(player):
@@ -1313,11 +1230,11 @@ def test_a_dither_step_stays_with_its_output_depth(player, monkeypatch, bits, ot
 
 
 @pytest.mark.parametrize('first, second', [(8, 10), (10, 8)])
-@pytest.mark.parametrize('with_chroma', [False, True], ids=['Dither', 'Dither and Chroma'])
-def test_giving_back_the_other_depth_keeps_the_cached_dither_choice(player, monkeypatch, first, second, with_chroma):
-    single_stage(player, rescale=True, chroma='chroma', dither='Error diffusion')
+@pytest.mark.parametrize('with_restore', [False, True], ids=['Dither', 'Dither and Restore luma only'])
+def test_giving_back_the_other_depth_keeps_the_cached_dither_choice(player, monkeypatch, first, second, with_restore):
+    single_stage(player, artifacts=True, dither='Error diffusion')
     monkeypatch.setattr(player, 'display_bits', lambda: 10)
-    only_ladder_steps(player, 'dither', 'dither10', 'chroma')
+    only_ladder_steps(player, 'dither', 'dither10', 'restore_chroma')
     formats = {8: 'rgba8', 10: 'rgb10a2'}
     steps = {8: 'dither', 10: 'dither10'}
     player._swapchain(formats[first])
@@ -1328,26 +1245,27 @@ def test_giving_back_the_other_depth_keeps_the_cached_dither_choice(player, monk
     assert player.tier_steps == (steps[first],) and not player.tier_cached
 
     player._swapchain(formats[second])
-    costs = {steps[second]: 7, 'chroma': 20 if with_chroma else 0}
-    frame = (30 if second == 10 else 26) if with_chroma else 22
+    restore = 5 if with_restore else 0
+    costs = {steps[second]: 7, 'restore': restore, 'restore_chroma': restore}
+    frame = (30 if second == 10 else 26) if with_restore else 22
     assert qt.cache().put(player._tier_key, qt.Costs(frame, **costs))
     player._swapchain(formats[first])
     player._swapchain(formats[second])
-    added = {steps[second], 'chroma'} if with_chroma else {steps[second]}
+    added = {steps[second], 'restore_chroma'} if with_restore else {steps[second]}
     assert set(player._tier_in_effect()) == added and player.tier_cached
     picture = player._tier_applied
     player.presets.command({'op': 'step', 'id': steps[first], 'on': False})
     assert player._tier_applied == picture and set(player.tier_steps) == added
     assert 'measured before on this GPU' in player.gpu_fit_line()
     player._swapchain(formats[first])
-    assert player.tier_cached is with_chroma
+    assert player.tier_cached is with_restore
 
 
 @pytest.mark.parametrize('both_inherited', [False, True], ids=['own depth given back', 'both depths inherited'])
-def test_giving_back_a_depth_drops_the_chroma_label_unless_the_choice_added_the_other_depth(player, both_inherited):
+def test_giving_back_a_depth_drops_the_cached_label_unless_the_choice_added_the_other_depth(player, both_inherited):
     play(player, fps=60)
-    player.set_picture({'chroma': 'chroma', 'dither': 'Error diffusion'})
-    only_ladder_steps(player, 'chroma', 'dither', 'dither10')
+    player.set_picture({'dither': 'Error diffusion'})
+    only_ladder_steps(player, 'restore_chroma', 'dither', 'dither10')
     player._swapchain('rgba8')
     player._tier_take(('dither',), 16, 22, cached=False)
     player.apply_picture()
@@ -1355,12 +1273,12 @@ def test_giving_back_a_depth_drops_the_chroma_label_unless_the_choice_added_the_
     if both_inherited:
         player._tier_take(('dither10',), 16, 22, cached=False)
         player.apply_picture()
-    player._tier_take(('chroma',) if both_inherited else ('chroma', 'dither10'), 16, 22, cached=True)
+    player._tier_take(('restore_chroma',) if both_inherited else ('restore_chroma', 'dither10'), 16, 22, cached=True)
     player.apply_picture()
     assert player.tier_cached
     lost = 'dither' if both_inherited else 'dither10'
     player.presets.command({'op': 'step', 'id': lost, 'on': False})
-    assert 'chroma' in player._tier_in_effect() and not player.tier_cached
+    assert 'restore_chroma' in player._tier_in_effect() and not player.tier_cached
 
 
 def test_the_fit_line_waits_for_the_rate_with_a_dither_step_at_another_depth(player, monkeypatch):
@@ -1609,6 +1527,46 @@ def test_chroma_names_the_scaler_in_use_after_a_bilinear_step(player):
     assert player._chroma_scaler() == 'chroma' and 'too slow' not in player._chroma_line()
 
 
+def _full_enhancement_layer(player, chroma):
+    from test_chroma import _dolby_vision
+    single_stage(player, rescale=True, chroma=chroma)
+    player.set_display_setup(enhancement_layer=True)
+    _dolby_vision(player, residual=True)
+
+
+def test_bilinear_leaves_the_enhancement_layer_alone_once_chroma_runs(player):
+    """Bilinear acts where Spline36 is the chain's chroma scaler. Once Chroma runs on Dolby Vision's base layer,
+    Spline36 still scales the enhancement layer beside it, but the step taken before changes nothing there and is
+    not reported; with Spline36 chosen again it acts again."""
+    _full_enhancement_layer(player, 'spline36')
+    player._tier_take(('bilinear',), 1000 / 60, 18, cached=False)
+    player.apply_picture()
+    assert player.props['cscale'] == 'bilinear' and player._tier_in_effect() == ('bilinear',)
+    player.set_picture({'chroma': 'chroma'})
+    assert 'chroma' in player.active_shaders and player.chroma_base_layer
+    assert player.props['cscale'] == 'spline36' and not player._tier_in_effect()
+    assert 'too slow' not in player._chroma_line()
+    player.set_picture({'chroma': 'spline36'})
+    assert player.props['cscale'] == 'bilinear' and player._tier_in_effect() == ('bilinear',)
+
+
+@pytest.mark.parametrize(('rest', 'best'), [(16.1, 0.2), (14.3, 2.0)], ids=['Chroma light', 'Chroma dear'])
+def test_the_enhancement_layers_spline36_beside_chroma_is_not_bilinears_saving(player, rest, best):
+    """Spline36's passes on the enhancement layer beside a running Chroma would fit the frame if Bilinear took them:
+    they are not its to take, so Fit counts no saving, sends no Bilinear and says frames drop."""
+    _full_enhancement_layer(player, 'chroma')
+    only_ladder_steps(player, 'bilinear')
+    assert 'chroma' in player.active_shaders and not player._tier_step_runs('bilinear')
+    reply = passes(rest=rest, best=best)
+    reply['fresh'] += [{'desc': 'ortho (vert) upscaling (spline36)', 'avg': 0.137e6},
+                       {'desc': 'color decoding, reshaping, ortho (horiz) upscaling (spline36), enhancement layer',
+                        'avg': 0.395e6}]
+    read(player, reply)
+    read(player, reply)
+    assert not player.tier_steps and player.props['cscale'] == 'spline36'
+    assert player.gpu_fit_line().startswith('Frames drop · 16.8 of 16.7 ms')
+
+
 def test_temporal_shows_its_memory_requirement_after_a_fit_step(player, monkeypatch):
     single_stage(player, denoise=True, denoiseTemporal=True)
     player._tier_take(('denoise_temporal',), 1000 / 60, 18, cached=False)
@@ -1701,14 +1659,17 @@ def test_deband_estimates_follow_the_source_and_release_the_step_on_a_larger_tra
     assert player.deband_active == 'builtin' and not player._tier_in_effect()
 
 
-def test_vulkan_does_not_time_a_4k_deband_as_a_possible_last_step(player):
+def test_vulkan_measures_a_4k_deband_but_never_takes_its_step(player):
+    """On Vulkan at 4K mpv's built-in deband saves nothing in Deband's place: Fit measures the chain (Deband is ours)
+    and says frames drop, and never takes the step."""
     single_stage(player, deband=True, debander='Deband · compressed video')
     player.gpu_context = 'winvk'
     player.video_params = dict(HD, w=3840, h=2160, dw=3840, dh=2160)
     player._video_format_changed(force=True)
     assert 'pmp' in player.active_shaders
     read(player, passes(rest=18))
-    assert player.tier_cost is None and not player._cost_timer.isActive()
+    read(player, passes(rest=18))
+    assert player.tier_cost is not None and player.tier_drops and not player.tier_steps
 
 
 def test_fit_does_not_count_the_old_forty_percent_when_mpvs_deband_cannot_close_the_gap(player):
@@ -1937,7 +1898,7 @@ def test_the_dither_step_uses_only_costs_for_its_output_precision(player, monkey
 
     read_over_budget_dither10(player)
     if precision_in_key:
-        assert player.tier_steps == ('chroma', 'dither10') and player.tier_cached
+        assert player.tier_steps == ('restore_chroma', 'dither10') and player.tier_cached
     else:
         assert player.tier_steps == ('dither10',)
         current = passes(dbl=3.0, ry=0.6, rc=0.4, best=1.5, rest=budget - 0.02 - 5.5)
@@ -2294,39 +2255,6 @@ def test_the_info_overlays_gpu_time_and_the_rescale_rows_whole_frame_are_fits(pl
     assert player._redraw_live is None and player._tier_outcomes == {'with the repeated renders not known yet': 1}
     assert player.info_gpu_ms == pytest.approx(5.0 + 1.5 * 0.31)    # what they showed
     assert player.doubler_cost.frame == pytest.approx(5.0 + 1.5 * 0.31)
-
-
-@needs_double
-def test_spline36_takes_chromas_place_when_it_is_enough_and_says_so(player):
-    """Chroma is the default: a small overrun gives up its gain first. Its file stays
-    in the chain's key (the chain without the steps), and the cache keeps Chroma's part of the frame."""
-    play(player)
-    assert 'chroma' in player.active_shaders and player._tier_key is not None
-    key = player._tier_key
-    # 8.6 ms at 120 fps (8.3 ms): Spline36 in Chroma's place saves 0.39 ms (1.5 ms × 0.26) and fits
-    slow = passes(dbl=3.0, ry=0.6, rc=0.4, best=1.5, rest=3.1)
-    read(player, slow)
-    read(player, slow)
-    assert player.tier_steps == ('chroma',) and player._tier_key == key
-    assert 'chroma' not in player.active_shaders and {'double', 'rca'} <= player.active_shaders
-    assert player.chroma_off == 'too slow on this GPU' and player.props['cscale'] == 'spline36'
-    assert player.picture_values()['chroma'] == 'Spline36 · Chroma off'
-    assert player.picture_values()['gpuFit'] == 'Auto · 1 step down'
-    assert player.gpu_fit_line() == 'Spline36 in place of Chroma · 8.6 of 8.3 ms per frame at 120 fps'
-    assert 'Chroma upscaling: 4:2:0 → 4:4:4 · Spline36 · Chroma off: too slow on this GPU' in player.processing_lines()
-    assert 'Player: Chroma off: too slow on this GPU; Spline36 scales the chroma' in player.notes
-    assert any(n.startswith('Player: Fit to this GPU: Spline36 in place of Chroma (measured: ') for n in player.notes)
-    assert qt.cache().get(key)._replace(passes=None) == pytest.approx(qt.Costs(8.6, 3.0, 1.0, 0.4, chroma=1.5, passes=None))
-    # a larger overrun of the same chain, cached: decided before the first frame of the next file
-    qt.cache().put(key, qt.Costs(10.5, 3.0, 1.0, 0.4, chroma=9.0))
-    player._event({'event': 'start-file'})
-    play(player)
-    assert player._tier_key == key and player.tier_steps == ('chroma',) and player.tier_cached
-    assert 'chroma' not in player.active_shaders
-    assert player.gpu_fit_line().startswith('Spline36 in place of Chroma (measured before on this GPU)')
-    # Keep my choices undoes it at once
-    player.set_picture({'gpuFit': 'Keep my choices'})
-    assert player.tier_steps == () and 'chroma' in player.active_shaders and player.chroma_off == ''
 
 
 @needs_double
@@ -2869,24 +2797,17 @@ def test_double_movie_takes_double_maxs_place_before_upscale():
     assert qt.line(True, ('max',), False) == 'Double Movie in place of Double Max'
 
 
-def test_mitchell_takes_downscales_place_last():
-    """Mitchell in place of Downscale comes after every other step (its error is 1.7-2.5 times
-    Downscale's); it saves Downscale's time less Mitchell's (MITCHELL_SHARE, the largest measured)."""
-    assert qt.MITCHELL_SHARE == 0.80
-    down = Scaling((3840, 2160), (2560, 1440))
+def test_upscale_in_doubles_place_saves_downscales_time_where_downscale_shrinks_the_doubled_picture():
+    """Downscale's passes are read apart (Costs.downscale). After Double, where Downscale shrinks the doubled
+    picture, Upscale in Double's place enlarges to the window directly and saves Downscale's time with Double's;
+    where the window is smaller than the source, Downscale shrinks the source and Double's step leaves it."""
     cost = qt.costs(passes(ry=0.5, rc=0.2, down=1.0, rest=7.5))
     assert cost._replace(passes=None) == pytest.approx(qt.Costs(9.2, 0.0, 0.7, 0.2, downscale=1.0, passes=None))
-    assert qt.saving('downscale', cost, down) == pytest.approx(0.2)
-    assert qt.decide(cost, 1000 / 120, down).steps == ('restore_chroma', 'restore', 'downscale')
-    assert qt.decide(cost._replace(frame=8.8), 1000 / 120, down).steps == ('restore_chroma', 'restore')
-    # after Double, Downscale shrinks the doubled picture: Upscale in Double's place takes both away
     doubled = qt.Costs(9.0, 3.0, downscale=0.5)
     up = Scaling((1920, 1080), (3456, 1944))
     assert qt.saving('double', doubled, up) == pytest.approx(3.5 - qt.upscale_estimate(3.0, up))
-    assert qt.saving('downscale', doubled, up, ('double', 'downscale')) == 0.0
-    assert qt.saving('downscale', doubled, up) == pytest.approx(0.1)
-    assert qt.STEP_NAMES['downscale'] == 'Mitchell in place of Downscale'
-    assert qt.ordered(('downscale', 'double', 'max', 'chroma')) == ('chroma', 'max', 'double', 'downscale')
+    down = Scaling((3840, 2160), (2560, 1440))
+    assert qt.saving('double', doubled, down) == pytest.approx(3.0 - qt.upscale_estimate(3.0, down))
     assert qt._costs({'frame': 1.0}) == qt.Costs(1.0)        # entries from before read as 0
 
 
@@ -3033,11 +2954,11 @@ def test_the_fit_line_says_only_what_runs():
 @needs_double
 def test_undoing_a_later_step_keeps_the_cached_ones_said(player):
     play(player, fps=60.0)
-    player._tier_take(('chroma',), 15.0, 17.0, cached=True)
+    player._tier_take(('restore_chroma',), 15.0, 17.0, cached=True)
     player._tier_take(('double',), 8.0, 12.0, cached=False)
-    assert player.tier_steps == ('chroma', 'double') and not player.tier_cached
+    assert player.tier_steps == ('restore_chroma', 'double') and not player.tier_cached
     assert player._tier_undo(16.667)                   # 12 ms + 20 % fits 16.7 ms; 17 ms does not
-    assert player.tier_steps == ('chroma',) and player.tier_cached
+    assert player.tier_steps == ('restore_chroma',) and player.tier_cached
 
 
 @needs_double
@@ -3200,49 +3121,6 @@ def test_a_cache_entry_from_before_double_movies_step_still_takes_it(player):
     player.gpu_context = 'winvk'
     player.apply_picture()
     assert player.tier_steps == ('max',) and player.doubler_model == 'clean', player.notes[-2:]
-
-
-@needs_double
-def test_mitchell_takes_downscales_place_and_says_so(player):
-    play(player, params=UHD, shown=(2560, 1440))
-    assert 'downscale' in player.active_shaders and 'double' not in player.active_shaders
-    assert player._tier_tracked()
-    said = []
-    player._diagnostic = said.append
-    key = player._tier_key
-    slow = passes(ry=0.5, rc=0.2, down=1.0, rest=7.5)          # 9.2 ms at 120 fps
-    read(player, slow)
-    read(player, slow)
-    assert player.tier_steps == ('restore_chroma', 'restore', 'downscale') and player._tier_key == key
-    assert 'downscale' not in player.active_shaders
-    assert player.picture_values()['rescale'] == 'On · Mitchell (Downscale too slow on this GPU)'
-    assert player.gpu_fit_line().startswith('Restore off · Mitchell in place of Downscale · ')
-    assert any(line.startswith('Downscaling: 3840×2160 → 2560×1440 · Mitchell · Downscale too slow on this GPU')
-               for line in player.processing_lines())
-    assert any(n.startswith('Player: Fit to this GPU: Restore luma only, Restore off, Mitchell in place of Downscale')
-               for n in player.notes)
-    assert any('Player: Downscale too slow on this GPU (1.00 ms per frame' in n for n in player.notes)
-
-
-def test_on_vulkan_mitchell_saves_nothing_measurable_and_is_not_a_step(player):
-    """Measured by the whole frame in the player: on Vulkan, Mitchell in Downscale's place
-    saved 0.00-0.03 ms (MITCHELL_SHARE_VULKAN 1.0), on Direct3D 11 0.05-0.20 ms (MITCHELL_SHARE). The
-    estimate follows the API mpv renders with, and is never written to the cache."""
-    assert qt.MITCHELL_SHARE_VULKAN == 1.0
-    assert qt.mitchell_estimate(1.0, 'vulkan') == 1.0 and qt.mitchell_estimate(1.0, 'd3d11') == pytest.approx(0.8)
-    assert qt.mitchell_estimate(1.0, None) == pytest.approx(0.8) and qt.mitchell_estimate(0.0, 'vulkan') == 0.0
-    down = Scaling((3840, 2160), (2560, 1440))
-    cost = qt.Costs(9.2, 0.0, 0.7, 0.2, downscale=1.0)
-    assert qt.saving('downscale', cost._replace(mitchell=1.0), down) == 0.0
-    assert qt.saving('downscale', cost, down) == pytest.approx(0.2)        # no estimate: Direct3D 11's share
-    play(player, params=UHD, shown=(2560, 1440))
-    player.gpu_context = 'winvk'
-    key = player._tier_key
-    slow = passes(ry=0.5, rc=0.2, down=1.0, rest=7.5)          # 9.2 ms at 120 fps: only Mitchell would fit
-    read(player, slow)
-    read(player, slow)
-    assert player.tier_steps == () and player.tier_drops and 'downscale' in player.active_shaders
-    assert qt.cache().get(key)._replace(passes=None) == pytest.approx(cost._replace(passes=None))          # without the estimate
 
 
 # ---------------------------------------------------------------- Double Stream as a step
@@ -3767,7 +3645,7 @@ def test_a_double_stream_step_written_too_late_never_says_double_is_unavailable(
 @needs_double
 @needs_stream
 def test_estimates_are_never_cached_and_an_old_entrys_are_made_again(player, monkeypatch):
-    """luma_back, movie, stream and mitchell are estimates of the chain as it is: never written to the cache,
+    """luma_back, movie and stream are estimates of the chain as it is: never written to the cache,
     and an entry written with them (an older share) is estimated again when it decides."""
     from luxacris import config
     decided = []
@@ -3901,7 +3779,7 @@ def test_the_measured_chains_take_double_streams_step_only_on_a_slower_gpu():
     then the first Upscale decision. The measured Double Stream chain fits throughout its band.
     A full-load measurement is available on Direct3D 11. Vulkan uses the recorded film-rate share.
     """
-    bands = {'d3d11': (277, 500, 544, (2.85, 4.0, 4.95)),
+    bands = {'d3d11': (274, 500, 530, (2.85, 4.0, 4.95)),
              'vulkan-plain': (475, 1030, 1098, (4.95, 7.5, 10.2)),
              'vulkan': (972, 1284, 1353, (10.5, 11.6, 12.8))}
     for api, (first, last, upscale, inside) in bands.items():
@@ -4251,6 +4129,19 @@ def test_a_repeated_frame_without_the_frame_ahead_keeps_the_lead(player, monkeyp
     assert player.frame_budget() == pytest.approx(1000 / 60)
     assert player.tier_cost.frame == pytest.approx(12.1)
     assert 'rendered ahead' not in player.gpu_fit_line()
+
+
+def test_under_motion_the_fit_line_names_the_frame_ahead_s_budget_it_shows(player, monkeypatch):
+    """With Motion asked and the next frame rendered ahead, the budget shown is the frame ahead's, and the line says
+    so: the line and the budget read it from one place (_tier_ahead_for)."""
+    ahead_player(player, monkeypatch)
+    monkeypatch.setattr(player, '_motion_asked', lambda: True)
+    player._tier_between = (1.29, 1.51)
+    player._tier_ahead = True
+    player._tier_passes = (13.18 / 32,) * 32
+    player.tier_cost = qt.Costs(13.18, between=1.29, arrival=1.51, passes=player._tier_passes)
+    assert player._tier_ahead_counts() and player.frame_budget() > 15.2
+    assert 'rendered ahead' in player.gpu_fit_line()
 
 
 @pytest.mark.parametrize(('fresh', 'expected'), [(25, ()), (26, ('restore_chroma',))])
@@ -5476,19 +5367,19 @@ def test_fit_includes_output_work_removed_with_error_diffusion():
 
 
 def test_dithers_10_bit_error_diffusion_is_the_first_step_and_saves_its_passes_with_the_32_bit_stages():
-    """Dither's error diffusion at 10 bits goes first (before Chroma). Its passes are read where they run: the
-    fresh list with the audio clock, the redraw list under display sync (the output stages' renders a new frame
-    pays, which the frame counts whole). It saves them with the 32-bit stages, less libplacebo's blue noise in
-    their place. At 8 bits the candidate step also saves the work around error diffusion."""
+    """Dither's error diffusion at 10 bits goes first (before Denoise without Temporal). Its passes are read where
+    they run: the fresh list with the audio clock, the redraw list under display sync (the output stages' renders a
+    new frame pays, which the frame counts whole). It saves them with the 32-bit stages, less libplacebo's blue noise
+    in their place. At 8 bits the candidate step also saves the work around error diffusion."""
     assert qt.LADDER[0] == 'dither10' and 'dither10' in qt.SHIPPED
     assert qt.STEP_NAMES['dither10'] == 'Blue noise in place of error diffusion at 10 bits'
-    cost = qt.Costs(9.0, chroma=1.0, dither10=1.5)
+    cost = qt.Costs(9.0, temporal=1.0, dither10=1.5)
     assert qt.saving('dither10', cost) == pytest.approx(1.5 * 1.35)
     assert qt.saving('dither10', qt.Costs(9.0, dither=0.8)) == 0.0          # 8 bits: the candidate's
-    # a small overrun: the 10-bit diffusion first, Chroma kept
+    # a small overrun: the 10-bit diffusion first, Denoise's Temporal kept
     assert qt.decide(cost, 1000 / 120, UP2).steps == ('dither10',)
-    # a larger one: Chroma too
-    assert qt.decide(cost._replace(frame=10.5), 1000 / 120, UP2).steps == ('chroma', 'dither10')
+    # a larger one: Denoise without Temporal too
+    assert qt.decide(cost._replace(frame=10.5), 1000 / 120, UP2).steps == ('denoise_temporal', 'dither10')
 
     def passes(*rows):
         return [{'desc': d, 'avg': ms * 1e6, 'samples': [ms * 1e6] * 40} for d, ms in rows]
@@ -5705,16 +5596,16 @@ def test_an_integrated_gpu_counts_its_shared_memory(monkeypatch):
 
 
 # ---------------------------------------------------------------- Denoise
-def test_denoise_without_temporal_ships_after_chroma_and_before_restores_chroma():
+def test_denoise_without_temporal_ships_after_dither10_and_before_restores_chroma():
     """Denoise without Temporal is a shipped step (design 11.20), ranked by Temporal's measured gain (midpoints
-    0.32-0.50 dB) after Spline36 in place of Chroma (0.38) and before Restore luma only (0.56); it saves only where
-    Temporal runs (cost.temporal, temporal_estimate)."""
+    0.32-0.50 dB) first after Dither's error diffusion at 10 bits (0) and before Restore luma only (0.56); it saves
+    only where Temporal runs (cost.temporal, temporal_estimate)."""
     rank = qt.RANKED.index
-    assert rank(('chroma',)) < rank(('denoise_temporal',)) < rank(('restore_chroma',))
+    assert rank(('dither10',)) < rank(('denoise_temporal',)) < rank(('restore_chroma',))
     assert 'denoise_temporal' in qt.SHIPPED and 'denoise_temporal' not in qt.CANDIDATES
-    assert qt.LADDER[:4] == ('dither10', 'chroma', 'denoise_temporal', 'restore_chroma')
-    assert qt.LOSS_DB['chroma'] < qt.LOSS_DB['denoise_temporal'] < qt.LOSS_DB['restore_chroma']
-    # 8.9 ms at 120 fps: Spline36 in Chroma's place saves 0.13 ms, not enough; Temporal's 0.8 ms is
+    assert qt.LADDER[:3] == ('dither10', 'denoise_temporal', 'restore_chroma')
+    assert qt.LOSS_DB['dither10'] < qt.LOSS_DB['denoise_temporal'] < qt.LOSS_DB['restore_chroma']
+    # 8.9 ms at 120 fps: Temporal's 0.8 ms is enough, before Restore's chroma (0.9 ms)
     cost = qt.Costs(8.9, restore=1.0, restore_chroma=0.9, chroma=0.5, denoise=6.0, temporal=0.8)
     assert qt.decide(cost, 1000 / 120, UP2) == qt.Decision(('denoise_temporal',), True, pytest.approx(8.1))
     # Temporal not running: Restore's chroma
@@ -6048,10 +5939,10 @@ def test_a_cached_picture_with_dither_stepped_uses_its_own_motion_budget(player,
 @pytest.mark.parametrize('stepped', [False, True], ids=['whole', 'stepped'])
 def test_cached_restore_steps_remember_the_ladder_entry(player, stepped):
     play(player, fps=60)
-    player.set_picture({'rescaleDouble': 'double-stream', 'artifacts': True, 'chroma': 'chroma'})
-    only_ladder_steps(player, 'chroma', 'restore')
+    player.set_picture({'rescaleDouble': 'double-stream', 'artifacts': True})
+    only_ladder_steps(player, 'double', 'restore')
     if stepped:
-        player._tier_take(('chroma',), 1000 / 60, 20, cached=False)
+        player._tier_take(('double',), 1000 / 60, 24, cached=False)
         player.apply_picture()
     key = player._tier_step_key if stepped else player._tier_key
     assert key and qt.cache().put(key, qt.Costs(22, restore=6, restore_chroma=6))
@@ -6326,17 +6217,17 @@ def test_a_waiting_denoise_shader_only_shows_its_temporal_step_when_ready(player
 @pytest.mark.parametrize('keep_chroma_step', [False, True])
 def test_the_fit_line_names_the_source_of_the_steps_left_after_an_undo(player, undo, keep_chroma_step):
     play(player, fps=60)
-    player.set_picture({'artifacts': True, 'chroma': 'best'})
-    only_ladder_steps(player, 'chroma', 'restore_chroma', 'restore')
+    player.set_picture({'artifacts': True, 'denoise': True, 'denoiseTemporal': True})
+    only_ladder_steps(player, 'denoise_temporal', 'restore_chroma', 'restore')
 
     def measure(reply):
         read(player, reply)
         read(player, reply)
 
-    # The first play measures the picture with Spline36, including Restore's chroma passes.
-    whole = passes(dbl=4, ry=3, rc=.5, best=6, rest=6.5)
+    # The first play measures the picture without Temporal, including Restore's chroma passes.
+    whole = denoise_passes(passes(dbl=4, ry=3, rc=.5, rest=.5), 9)
     measure(whole)
-    assert player.tier_steps == ('chroma',)
+    assert player.tier_steps == ('denoise_temporal',)
     key = player._tier_step_key
     measure(passes(dbl=4, ry=2, rc=7, rest=9))
     assert qt.cache().get(key).frame == 22
@@ -6345,15 +6236,15 @@ def test_the_fit_line_names_the_source_of_the_steps_left_after_an_undo(player, u
     player.apply_picture()
     assert not player.tier_steps
     measure(whole)
-    assert set(player.tier_steps) == {'chroma', 'restore_chroma'} and player.tier_cached
+    assert set(player.tier_steps) == {'denoise_temporal', 'restore_chroma'} and player.tier_cached
     if undo == 'motion':
         player._tier_motion_taken.append((None, 60, len(player._tier_taken)))
     measure(passes(dbl=7, ry=4, rest=7.9))
     assert 'restore' in player.tier_steps and not player.tier_cached
     if undo == 'motion':
-        # A rebuild at the same speed can consult the entry for Spline36 again.
+        # A rebuild at the same speed can consult the entry for Denoise without Temporal again.
         # Give that chain room so a second decision cannot take Restore luma only straight back.
-        assert qt.cache().put(key, qt.Costs(12), steps=('chroma',))
+        assert qt.cache().put(key, qt.Costs(12), steps=('denoise_temporal',))
     if not keep_chroma_step:
         player.presets.command({'op': 'step', 'id': 'restore_chroma', 'on': False})
     if undo == 'speed':
@@ -6362,7 +6253,8 @@ def test_the_fit_line_names_the_source_of_the_steps_left_after_an_undo(player, u
     else:
         player.motion_fit = (3840, 2160, 'partial', 120, 60, 120)
         player.apply_picture()
-    assert set(player.tier_steps) == ({'chroma', 'restore_chroma'} if keep_chroma_step else {'chroma'})
+    assert set(player.tier_steps) == ({'denoise_temporal', 'restore_chroma'} if keep_chroma_step
+                                      else {'denoise_temporal'})
     assert ('measured before on this GPU' in player.gpu_fit_line()) is keep_chroma_step
 
 
@@ -6386,14 +6278,13 @@ def test_part_of_a_cached_decision_keeps_the_same_label_after_another_step_is_gi
 @pytest.mark.parametrize('first_cached', [True, False])
 def test_losing_double_stream_keeps_the_source_of_the_remaining_step(player, first_cached):
     play(player, fps=60)
-    player.set_picture({'chroma': 'chroma'})
-    player._tier_take(('chroma',), 16, 22, cached=first_cached)
+    player._tier_take(('restore_chroma',), 16, 22, cached=first_cached)
     player._tier_take(('stream',), 16, 19, cached=not first_cached)
     player.apply_picture()
     assert player._stream_stepped
     player._tier_stream_lose('failed on this GPU')
     player.apply_picture()
-    assert player.tier_steps == ('chroma',)
+    assert player.tier_steps == ('restore_chroma',)
     assert ('measured before on this GPU' in player.gpu_fit_line()) is first_cached
 
 
@@ -6530,28 +6421,28 @@ def test_losing_a_hidden_double_stream_step_keeps_upscales_cached_label(player):
     assert 'Double Stream failed on this GPU' in player.gpu_fit_line()
 
 
-def test_a_hidden_live_step_leaves_the_cached_chroma_choice_labelled(player):
+def test_a_hidden_live_step_leaves_the_cached_choice_labelled(player):
     play(player, fps=60)
-    player.set_picture({'chroma': 'chroma', 'sharpen': False, 'sharpener': 'Medium'})
-    player._tier_take(('chroma',), 16, 22, cached=True)
+    player.set_picture({'sharpen': False, 'sharpener': 'Medium'})
+    player._tier_take(('restore_chroma',), 16, 22, cached=True)
     player.apply_picture()
     player._tier_take(('sharpen',), 16, 20, cached=False)
     player.apply_picture()
-    assert player._tier_in_effect() == ('chroma',) and 'measured before on this GPU' in player.gpu_fit_line()
+    assert player._tier_in_effect() == ('restore_chroma',) and 'measured before on this GPU' in player.gpu_fit_line()
     player.set_picture({'sharpen': True})
-    assert player._tier_in_effect() == ('chroma', 'sharpen') and 'measured before' not in player.gpu_fit_line()
+    assert player._tier_in_effect() == ('restore_chroma', 'sharpen') and 'measured before' not in player.gpu_fit_line()
     player.set_picture({'sharpen': False})
     assert 'measured before on this GPU' in player.gpu_fit_line()
 
 
-def test_cached_chroma_keeps_its_label_when_the_viewer_turns_sharpen_off(player):
+def test_a_cached_choice_keeps_its_label_when_the_viewer_turns_sharpen_off(player):
     play(player, fps=60)
-    player.set_picture({'chroma': 'chroma', 'sharpen': True, 'sharpener': 'Medium'})
-    player._tier_take(('chroma', 'sharpen'), 16, 22, cached=True)
+    player.set_picture({'sharpen': True, 'sharpener': 'Medium'})
+    player._tier_take(('restore_chroma', 'sharpen'), 16, 22, cached=True)
     player.apply_picture()
-    assert player._tier_in_effect() == ('chroma', 'sharpen') and player.tier_cached
+    assert player._tier_in_effect() == ('restore_chroma', 'sharpen') and player.tier_cached
     player.set_picture({'sharpen': False})
-    assert player._tier_in_effect() == ('chroma',) and 'measured before on this GPU' in player.gpu_fit_line()
+    assert player._tier_in_effect() == ('restore_chroma',) and 'measured before on this GPU' in player.gpu_fit_line()
     player.set_picture({'sharpen': True})
     assert 'measured before on this GPU' in player.gpu_fit_line()
 
@@ -6559,25 +6450,25 @@ def test_cached_chroma_keeps_its_label_when_the_viewer_turns_sharpen_off(player)
 @pytest.mark.parametrize('first,second', [(True, False), (False, True), (True, True)])
 def test_undoing_the_later_choice_restores_the_first_choices_label(player, first, second):
     play(player, fps=30)
-    player.set_picture({'chroma': 'chroma', 'sharpen': True, 'sharpener': 'Medium'})
-    player._tier_take(('chroma',), 33, 40, cached=first)
+    player.set_picture({'sharpen': True, 'sharpener': 'Medium'})
+    player._tier_take(('restore_chroma',), 33, 40, cached=first)
     player.apply_picture()
     player._tier_take(('sharpen',), 16, 21, cached=second)
     player.apply_picture()
     assert ('measured before on this GPU' in player.gpu_fit_line()) is second
     assert player._tier_undo(33)
     player.apply_picture()
-    assert player.tier_steps == ('chroma',) and ('measured before on this GPU' in player.gpu_fit_line()) is first
+    assert player.tier_steps == ('restore_chroma',) and ('measured before on this GPU' in player.gpu_fit_line()) is first
 
 
 def test_giving_back_the_first_of_two_cached_choices_removes_the_label(player):
     play(player, fps=60)
-    player.set_picture({'chroma': 'chroma', 'sharpen': True, 'sharpener': 'Medium'})
-    for step in ('chroma', 'sharpen'):
+    player.set_picture({'sharpen': True, 'sharpener': 'Medium'})
+    for step in ('restore_chroma', 'sharpen'):
         player._tier_take((step,), 16, 22, cached=True)
         player.apply_picture()
         assert player.tier_cached
-    player.presets.command({'op': 'step', 'id': 'chroma', 'on': False})
+    player.presets.command({'op': 'step', 'id': 'restore_chroma', 'on': False})
     assert player._tier_in_effect() == ('sharpen',) and 'measured before' not in player.gpu_fit_line()
 
 
@@ -6601,46 +6492,45 @@ def test_keep_my_choices_clears_the_label_before_restore_steps_down_live(player)
 
 def test_slowing_playback_cannot_bring_a_failed_double_stream_back(player):
     play(player, fps=30)
-    player.set_picture({'chroma': 'chroma'})
     player._tier_take(('stream',), 1000 / 30, 40, cached=False)
     player.apply_picture()
     assert player._stream_stepped
     player.speed.setValue(2)
-    player._tier_take(('chroma',), 1000 / 60, 22, cached=False)
+    player._tier_take(('restore_chroma',), 1000 / 60, 22, cached=False)
     player.apply_picture()
     player._tier_stream_lose('failed on this GPU')
     player.apply_picture()
-    assert player.tier_steps == ('chroma',)
+    assert player.tier_steps == ('restore_chroma',)
     player.speed.setValue(1)
     player._tier_rate_changed()
-    # Chroma's stored time was measured with Double Stream.
-    assert player.tier_steps == ('chroma',) and player.doubler_model == 'clean'
+    # Restore luma only's stored time was measured with Double Stream.
+    assert player.tier_steps == ('restore_chroma',) and player.doubler_model == 'clean'
 
 
 def test_giving_back_hidden_sharpen_drops_the_label_for_a_cached_pair(player):
     play(player, fps=60)
-    player.set_picture({'chroma': 'chroma', 'sharpen': False, 'sharpener': 'Medium'})
-    only_ladder_steps(player, 'chroma', 'sharpen')
-    player._tier_take(('chroma', 'sharpen'), 16, 22, cached=True)
+    player.set_picture({'sharpen': False, 'sharpener': 'Medium'})
+    only_ladder_steps(player, 'restore_chroma', 'sharpen')
+    player._tier_take(('restore_chroma', 'sharpen'), 16, 22, cached=True)
     player.apply_picture()
-    assert player._tier_in_effect() == ('chroma',) and 'measured before on this GPU' in player.gpu_fit_line()
+    assert player._tier_in_effect() == ('restore_chroma',) and 'measured before on this GPU' in player.gpu_fit_line()
     player.set_picture({'sharpen': True})
     assert player.tier_cached
     player.set_picture({'sharpen': False})
     player.presets.command({'op': 'step', 'id': 'sharpen', 'on': False})
-    assert player.tier_steps == ('chroma',) and 'measured before' not in player.gpu_fit_line()
+    assert player.tier_steps == ('restore_chroma',) and 'measured before' not in player.gpu_fit_line()
 
 
 def test_the_cached_sharpen_choice_is_labelled_only_while_it_changes_the_picture(player):
     play(player, fps=60)
-    player.set_picture({'chroma': 'chroma', 'sharpen': False, 'sharpener': 'Medium'})
-    player._tier_take(('chroma',), 16, 22, cached=False)
+    player.set_picture({'sharpen': False, 'sharpener': 'Medium'})
+    player._tier_take(('restore_chroma',), 16, 22, cached=False)
     player.apply_picture()
     player._tier_take(('sharpen',), 12, 18, cached=True)
     player.apply_picture()
-    assert player._tier_in_effect() == ('chroma',) and 'measured before' not in player.gpu_fit_line()
+    assert player._tier_in_effect() == ('restore_chroma',) and 'measured before' not in player.gpu_fit_line()
     player.set_picture({'sharpen': True})
-    assert player._tier_in_effect() == ('chroma', 'sharpen') and 'measured before on this GPU' in player.gpu_fit_line()
+    assert player._tier_in_effect() == ('restore_chroma', 'sharpen') and 'measured before on this GPU' in player.gpu_fit_line()
 
 
 @needs_double
@@ -7420,13 +7310,13 @@ def test_the_power_watcher_waits_for_compare_to_end_before_checking_double_max(p
 
 
 def test_unchanged_auto_resumes_without_another_mode_note_or_cache_decision(player, monkeypatch):
-    saved_chroma_picture(player)
+    saved_upscale_picture(player)
     read(player, passes(rc=6, rest=16))
     assert player._tier_misses == 1
     judged, notes = player._tier_judged, len(player.notes)
     player.toggle_compare()
     resume_picture(player, monkeypatch)
-    assert player.tier_steps == ('chroma',) and player._tier_judged == judged
+    assert player.tier_steps == ('double',) and player._tier_judged == judged
     assert not player.notes[notes:] and player._tier_misses == 1 and player.tier_cost.frame == 22
 
 
@@ -7458,65 +7348,66 @@ def test_a_step_allowed_during_compare_rechecks_the_same_pictures_saved_reading(
     assert player.tier_steps == ('sharpen',) and player.tier_cached
 
 
-def saved_chroma_picture(window):
+def saved_upscale_picture(window):
     play(window, fps=60)
-    window.set_picture({'chroma': 'chroma', 'rescaleDouble': 'double-stream', 'artifacts': True,
+    window.set_picture({'rescaleDouble': 'double-stream', 'artifacts': True,
                         'sharpen': False, 'deband': False, 'denoise': False})
-    only_ladder_steps(window, 'chroma', 'restore')
-    window._tier_take(('chroma',), 1000 / 60, 20, cached=False)
+    only_ladder_steps(window, 'double', 'restore')
+    window._tier_take(('double',), 1000 / 60, 20, cached=False)
     window.apply_picture()
-    assert qt.cache().put(window._tier_step_key, qt.Costs(12, restore=6, restore_chroma=6), steps=('chroma',))
+    assert 'double' not in window.active_shaders
+    assert qt.cache().put(window._tier_step_key, qt.Costs(12, restore=6, restore_chroma=6), steps=('double',))
     window._tier_rate_changed()
-    assert window.tier_steps == ('chroma',)
+    assert window.tier_steps == ('double',)
 
 
 @pytest.mark.parametrize('final_speed', [2, 1.5])
 def test_compare_judges_the_stepped_picture_once_at_the_final_speed(player, monkeypatch, final_speed):
-    saved_chroma_picture(player)
+    saved_upscale_picture(player)
     player.toggle_compare()
     notes = len(player.notes)
     for speed in (2, final_speed):
         player.speed.setValue(speed)
         player._tier_rate_changed()
-        assert player.tier_steps == ('chroma',)
+        assert player.tier_steps == ('double',)
     assert not any('measured before on this GPU' in n for n in player.notes[notes:])
     resume_picture(player, monkeypatch)
     if final_speed == 2:
-        assert set(player.tier_steps) == {'chroma', 'restore_chroma'} and player.tier_cached
+        assert set(player.tier_steps) == {'double', 'restore_chroma'} and player.tier_cached
         assert any('Restore luma only' in n and 'measured before' in n for n in player.notes[notes:])
     else:
-        assert player.tier_steps == ('chroma',) and not player.tier_cached
+        assert player.tier_steps == ('double',) and not player.tier_cached
 
 
 def test_compare_gives_back_the_faster_speeds_step_on_the_first_processed_picture(player, monkeypatch):
-    saved_chroma_picture(player)
+    saved_upscale_picture(player)
     player.speed.setValue(2)
     player._tier_rate_changed()
     first = player.tier_steps
-    assert set(first) == {'restore_chroma', 'chroma'}
+    assert set(first) == {'restore_chroma', 'double'}
     player.toggle_compare()
     notes = len(player.notes)
     player.speed.setValue(1)
     player._tier_rate_changed()
     assert player.tier_steps == first and not any('undone' in n for n in player.notes[notes:])
     resume_picture(player, monkeypatch)
-    assert player.tier_steps == ('chroma',) and any('undone' in n for n in player.notes[notes:])
+    assert player.tier_steps == ('double',) and any('undone' in n for n in player.notes[notes:])
 
 
 @pytest.mark.parametrize('edit', ['ladder', 'lock', 'Keep my choices'])
 def test_compare_applies_the_final_plan_before_the_processed_picture(player, monkeypatch, edit):
-    saved_chroma_picture(player)
+    saved_upscale_picture(player)
     player.toggle_compare()
     if edit == 'ladder':
-        player.presets.command({'op': 'step', 'id': 'chroma', 'on': False})
+        player.presets.command({'op': 'step', 'id': 'double', 'on': False})
     elif edit == 'lock':
-        player.presets.command({'op': 'lock', 'stage': 'chroma', 'on': True})
+        player.presets.command({'op': 'lock', 'stage': 'double', 'on': True})
     else:
         player.gpu_fit.setCurrentText(edit)
         assert player._gpu_fit_value() == f"{edit} · held while Compare original is on"
-    assert player.tier_steps == ('chroma',)
+    assert player.tier_steps == ('double',)
     resume_picture(player, monkeypatch)
-    assert not player.tier_steps and 'chroma' in player.active_shaders
+    assert not player.tier_steps and 'double' in player.active_shaders
 
 
 @pytest.mark.parametrize('compare', [False, True], ids=['processed', 'Compare'])
@@ -7585,19 +7476,19 @@ def test_compare_waits_to_choose_double_max_from_its_saved_reading(player, monke
 def faster_speeds_during_compare(player, ranked):
     play(player, fps=30)
     player.output_depth = 8
-    player.set_picture({'rescale': True, 'rescaleDoubleFrom': None if ranked else 1.6, 'artifacts': True, 'chroma': 'chroma',
+    player.set_picture({'rescale': True, 'rescaleDoubleFrom': None if ranked else 1.6, 'artifacts': True,
                         'sharpen': True, 'sharpener': 'Medium', 'deband': False,
                         'denoise': False, 'dither': 'Blue noise · static'})
     if ranked:
-        reply = passes(ry=1, rc=4, best=8, rest=10.5)
+        reply = passes(ry=3, rc=4, rest=16.5)
         sharpen, faster = 6.5, 1.9
     else:
-        only_ladder_steps(player, 'restore_chroma', 'chroma', 'sharpen')
+        only_ladder_steps(player, 'restore_chroma', 'restore', 'sharpen')
         player.presets.command({'op': 'mode', 'mode': 'cumulative'})
         order = player.presets.plan().order
-        for _ in range(order.index('sharpen') - order.index('chroma')):
-            player.presets.command({'op': 'move', 'id': 'chroma', 'by': 1})
-        reply = passes(dbl=7, ry=.6, rc=5, best=8, rest=4.4)
+        for _ in range(order.index('sharpen') - order.index('restore')):
+            player.presets.command({'op': 'move', 'id': 'restore', 'by': 1})
+        reply = passes(dbl=7, ry=4.6, rc=5, rest=8.4)
         sharpen, faster = 5, 2.1
     reply['fresh'].append({'desc': 'luxacris sharpen (medium)', 'avg': sharpen * 1e6})
     read(player, reply)
@@ -7618,7 +7509,7 @@ def faster_speeds_during_compare(player, ranked):
 def test_only_the_final_speed_adds_a_cached_choice_after_compare(player, ranked):
     faster_speeds_during_compare(player, ranked)
     player.toggle_compare()
-    assert set(player.tier_steps) == {'chroma', 'restore_chroma', 'sharpen'}
+    assert set(player.tier_steps) == {'restore_chroma', 'restore', 'sharpen'}
     assert len(player._tier_taken) == 1 and player.tier_cached
 
 
@@ -7641,30 +7532,30 @@ def test_giving_back_sharpen_drops_the_cached_temporal_label(player, monkeypatch
     assert 'measured before' not in player.gpu_fit_line()
 
 
-def test_giving_back_a_cached_hidden_step_leaves_live_chroma_unlabelled(player):
+def test_giving_back_a_cached_hidden_step_leaves_the_live_step_unlabelled(player):
     play(player, fps=60)
-    player.set_picture({'chroma': 'chroma', 'sharpen': False, 'sharpener': 'Medium'})
-    only_ladder_steps(player, 'chroma', 'sharpen')
-    player._tier_take(('chroma',), 16, 22, cached=False)
+    player.set_picture({'sharpen': False, 'sharpener': 'Medium'})
+    only_ladder_steps(player, 'restore_chroma', 'sharpen')
+    player._tier_take(('restore_chroma',), 16, 22, cached=False)
     player.apply_picture()
     player._tier_take(('sharpen',), 16, 20, cached=True)
     player.apply_picture()
-    assert player._tier_in_effect() == ('chroma',) and not player.tier_cached
+    assert player._tier_in_effect() == ('restore_chroma',) and not player.tier_cached
     player.presets.command({'op': 'step', 'id': 'sharpen', 'on': False})
-    assert player.tier_steps == ('chroma',)
+    assert player.tier_steps == ('restore_chroma',)
     assert 'measured before' not in player.gpu_fit_line()
 
 
 def test_a_cached_choice_includes_sharpen_taken_earlier_while_hidden(player):
     play(player, fps=60)
-    player.set_picture({'chroma': 'chroma', 'sharpen': False, 'sharpener': 'Medium'})
+    player.set_picture({'sharpen': False, 'sharpener': 'Medium'})
     player._tier_take(('sharpen',), 16, 22, cached=False)
     player.apply_picture()
-    player._tier_take(('chroma',), 16, 20, cached=True)
+    player._tier_take(('restore_chroma',), 16, 20, cached=True)
     player.apply_picture()
-    assert player._tier_in_effect() == ('chroma',) and player.tier_cached
+    assert player._tier_in_effect() == ('restore_chroma',) and player.tier_cached
     player.set_picture({'sharpen': True})
-    assert player._tier_in_effect() == ('chroma', 'sharpen') and player.tier_cached
+    assert player._tier_in_effect() == ('restore_chroma', 'sharpen') and player.tier_cached
 
 
 def test_a_step_covered_by_cached_upscale_leaves_its_label_alone(player):
@@ -7679,12 +7570,12 @@ def test_a_step_covered_by_cached_upscale_leaves_its_label_alone(player):
 
 def test_a_cached_choice_with_an_extra_visible_step_cannot_label_this_picture(player):
     play(player, fps=60)
-    player._tier_take(('chroma', 'restore_chroma'), 16, 24, cached=True)
+    player._tier_take(('restore_chroma', 'double'), 16, 24, cached=True)
     player.apply_picture()
     assert player.tier_cached
     # Compare the two pictures directly: the earlier one also changed Restore.
-    player.tier_steps = ('chroma',)
-    assert not player.tier_cached
+    player.tier_steps = ('double',)
+    assert player._tier_in_effect() == ('double',) and not player.tier_cached
 
 
 @pytest.mark.parametrize('step', ['restore_chroma', 'restore'])
@@ -7722,25 +7613,21 @@ def check_fit_stage_switch(player, off, on, cached=True):
 
 
 @pytest.mark.parametrize('step, on, off', [
-    ('chroma', {'chroma': 'chroma'}, {'chroma': 'bilinear'}),
-    ('chroma', {'rescale': True, 'chroma': 'chroma'}, {'rescale': False}),
-    ('bilinear', {'chroma': 'chroma'}, {'chroma': 'bilinear'}),
+    ('bilinear', {'chroma': 'spline36'}, {'chroma': 'bilinear'}),
+    ('bilinear', {'rescale': True, 'chroma': 'spline36'}, {'rescale': False}),
     ('max', {'rescaleDouble': 'double-max'}, {'rescaleDouble': 'double-movie'}),
     ('max', {'rescaleDouble': 'double-max', 'rescale': True}, {'rescale': False}),
     ('stream', {'rescaleDouble': 'double-movie'}, {'rescaleDouble': 'double-stream'}),
     ('double', {'rescale': True}, {'rescale': False}),
     ('double', {'rescaleDoubleFrom': 1.6}, {'rescaleDoubleFrom': None}),
-    ('downscale', {'rescaleDoubleFrom': 2.0, 'rescaleShrink': 'downscale'}, {'rescaleShrink': 'plain'}),
-    ('downscale', {'rescale': True}, {'rescale': False}),
-], ids=['Chroma choice', 'Chroma off', 'Bilinear', 'Double Max choice', 'Double Max off', 'Double Stream',
-        'Double off', 'no Double band', 'Downscale choice', 'Downscale off'])
+], ids=['Bilinear', 'Bilinear, Rescale off', 'Double Max choice', 'Double Max off', 'Double Stream',
+        'Double off', 'no Double band'])
 def test_fit_changes_follow_the_viewers_rescale_choices(player, step, on, off):
-    play(player, fps=60, shown=(1280, 720) if step == 'downscale' else (3840, 2160))
+    play(player, fps=60)
     if step == 'max':
         player.gpu_context = 'winvk'
     player.set_picture(on)
-    taken = ('chroma', 'bilinear') if step == 'bilinear' else (step,)
-    player._tier_take(taken, 16, 22, cached=True)
+    player._tier_take((step,), 16, 22, cached=True)
     player.apply_picture()
     check_fit_stage_switch(player, off, on)
 
@@ -7795,14 +7682,16 @@ def test_hidden_restore_leaves_room_to_try_double_max(player):
 
 
 def test_bilinear_keeps_replacing_spline36_when_the_viewer_selects_it_directly(player):
+    """Bilinear in place of Spline36, taken (cached) while Chroma is chosen and runs, leaves Chroma running: it is not
+    in effect. When the viewer then selects Spline36, Bilinear takes its place, with its label."""
     play(player, fps=60)
     player.set_picture({'chroma': 'chroma'})
-    player._tier_take(('chroma', 'bilinear'), 16, 22, cached=True)
+    player._tier_take(('bilinear',), 16, 22, cached=True)
     player.apply_picture()
-    assert player._tier_in_effect() == ('chroma', 'bilinear')
+    assert 'chroma' in player.active_shaders and player._tier_in_effect() == () and player.chroma_off == ''
     player.set_picture({'chroma': 'spline36'})
     assert player._tier_in_effect() == ('bilinear',) and player.tier_cached
-    assert player._chroma_scaler() == 'bilinear'
+    assert player._chroma_scaler() == 'bilinear' == player.props['cscale']
 
 
 def assert_fit_context(player, taken, step=None):
@@ -7867,28 +7756,6 @@ def test_restore_off_counts_the_luma_pass_only_where_double_stream_leaves_it_run
     assert_fit_context(player, ('restore',))
 
 
-def test_fit_hides_chroma_while_a_source_shader_replaces_it(player, tmp_path):
-    from conftest import use_your_shaders
-    play(player, fps=60)
-    player.set_picture({'chroma': 'chroma'})
-    player._tier_take(('chroma',), 16, 22, cached=True)
-    player.apply_picture()
-    assert_fit_context(player, ('chroma',), 'chroma')
-    key = player._tier_step_key
-    path = tmp_path / 'my-chroma.glsl'
-    path.write_text('//!HOOK CHROMA\n//!BIND HOOKED\nvec4 hook() { return HOOKED_tex(HOOKED_pos); }\n', encoding='utf-8')
-    use_your_shaders(player, path, placement='source')
-    assert player._custom_on_chroma()
-    assert_fit_context(player, ('chroma',))
-    player.compare.setChecked(True)
-    player.apply_picture()
-    assert not player._tier_in_effect()
-    player.compare.setChecked(False)
-    use_your_shaders(player)
-    assert_fit_context(player, ('chroma',), 'chroma')
-    assert player._tier_step_key == key
-
-
 @pytest.mark.parametrize('step, smaller', [(s, size) for s in ('double', 'max', 'stream')
                                            for size in ((1920, 1080), (2560, 1440))])
 def test_fit_counts_double_only_where_the_picture_doubles(player, step, smaller):
@@ -7904,23 +7771,6 @@ def test_fit_counts_double_only_where_the_picture_doubles(player, step, smaller)
     resize(player, 3840, 2160)
     assert_fit_context(player, (step,), step)
     assert player._tier_step_key == key
-
-
-@pytest.mark.parametrize('larger', [(2560, 1440), (3840, 2160)])
-def test_fit_counts_mitchell_only_where_the_picture_shrinks(player, larger):
-    play(player, fps=60, shown=(1280, 720))
-    player._tier_take(('downscale',), 16, 22, cached=True)
-    player.apply_picture()
-    key = player._tier_step_key
-    assert_fit_context(player, ('downscale',), 'downscale')
-    resize(player, *larger)
-    assert_fit_context(player, ('downscale',))
-    resize(player, 1280, 720)
-    assert_fit_context(player, ('downscale',), 'downscale')
-    assert player._tier_step_key == key
-    # Between Double's gate and exactly 2×, the doubled picture still needs shrinking.
-    resize(player, 3456, 1944)
-    assert_fit_context(player, ('downscale',), 'downscale')
 
 
 @needs_max
@@ -7992,8 +7842,8 @@ def test_the_fit_menu_shows_the_hold_until_the_cached_picture_returns(player, st
     ('deband', {'deband': True, 'debander': 'Deband · detail-preserving'}),
     ('denoise', {'denoise': True}), ('denoise_temporal', {'denoise': True, 'denoiseTemporal': True}),
     ('dither', {'dither': 'Error diffusion'}), ('dither10', {'dither': 'Error diffusion'}),
-    ('bilinear', {'chroma': 'spline36'}), ('bilinear', {'chroma': 'chroma'}),
-], ids=['Sharpen', 'Deband', 'Denoise', 'Temporal', '8-bit Dither', '10-bit Dither', 'Spline36', 'Chroma'])
+    ('bilinear', {'chroma': 'spline36'}),
+], ids=['Sharpen', 'Deband', 'Denoise', 'Temporal', '8-bit Dither', '10-bit Dither', 'Spline36'])
 def test_compare_holds_changes_inside_a_stage_alone_and_beside_upscale(player, step, picture, beside_double):
     play(player, fps=60)
     if step == 'deband':
@@ -8001,8 +7851,6 @@ def test_compare_holds_changes_inside_a_stage_alone_and_beside_upscale(player, s
     player.set_picture(picture)
     player._swapchain('rgb10a2' if step == 'dither10' else 'rgba8')
     steps = [step]
-    if picture.get('chroma') == 'chroma':
-        steps.append('chroma')
     if beside_double:
         steps.append('double')
     only_ladder_steps(player, *steps)
@@ -8065,43 +7913,12 @@ def test_fit_counts_the_step_again_after_its_shader_can_be_written(player, monke
     assert_fit_context(player, (step,), step)
 
 
-def test_mitchell_stops_counting_when_upscale_enlarges_the_picture(player):
-    play(player, fps=60, shown=(3456, 1944))
-    player._tier_take(('downscale',), 16, 22, cached=True)
-    player.apply_picture()
-    assert_fit_context(player, ('downscale',), 'downscale')
-    player._tier_take(('double',), 16, 22, cached=True)
-    player.apply_picture()
-    assert 'downscale' in player.tier_steps and 'downscale' not in player._tier_in_effect()
-
-
 def test_restore_off_counts_when_upscale_leaves_the_luma_to_restore(player):
     play(player, fps=60, params={**HD, 'pixelformat': 'yuv422p'})
     player.set_picture({'rescaleDouble': 'double-stream'})
     player._tier_take(('restore', 'double'), 16, 22, cached=True)
     player.apply_picture()
     assert 'restore' in player._tier_in_effect() and player.rca_tier == 'off'
-
-
-def test_mitchell_counts_only_for_a_transfer_downscale_can_use(player):
-    play(player, fps=60, shown=(1280, 720))
-    player._tier_take(('downscale',), 16, 22, cached=True)
-    player.apply_picture()
-    assert_fit_context(player, ('downscale',), 'downscale')
-    player._event({'event': 'property-change', 'name': 'video-params', 'data': {**HD, 'gamma': 'unknown'}})
-    assert_fit_context(player, ('downscale',))
-
-
-def test_mitchell_counts_the_picture_enlarged_by_your_doubler(player, tmp_path):
-    from conftest import use_your_shaders
-    play(player, fps=60, shown=(3456, 1944))
-    shader = tmp_path / 'double.glsl'
-    shader.write_text('//!HOOK LUMA\n//!BIND HOOKED\n//!WIDTH HOOKED.w 2 *\n//!HEIGHT HOOKED.h 2 *\n'
-                      'vec4 hook() { return HOOKED_tex(HOOKED_pos); }\n', encoding='utf-8')
-    use_your_shaders(player, shader, placement='doubler')
-    player._tier_take(('downscale',), 16, 22, cached=True)
-    player.apply_picture()
-    assert player.your_shaders.doubler() and player._tier_in_effect() == ('downscale',)
 
 
 def test_double_movie_stops_counting_when_double_fails(player):
@@ -8114,28 +7931,6 @@ def test_double_movie_stops_counting_when_double_fails(player):
     player.apply_picture()
     assert player.doubler_model is None
     assert_fit_context(player, ('max',))
-
-
-@pytest.mark.parametrize('state', ['failed', 'waiting'])
-def test_an_unavailable_source_shader_leaves_chroma_available_to_fit(player, tmp_path, monkeypatch, state):
-    from conftest import use_your_shaders
-    play(player, fps=60)
-    player.set_picture({'chroma': 'chroma'})
-    shader = tmp_path / 'chroma.glsl'
-    shader.write_text('//!HOOK CHROMA\n//!BIND HOOKED\nvec4 hook() { return HOOKED_tex(HOOKED_pos); }\n', encoding='utf-8')
-    use_your_shaders(player, shader, placement='source')
-    player._tier_take(('chroma',), 16, 22, cached=True)
-    player.apply_picture()
-    assert_fit_context(player, ('chroma',))
-    if state == 'failed':
-        player.your_shaders.fail('yours:' + player.your_shaders.entries[0].path)
-    else:
-        monkeypatch.setattr(player.your_shaders, '_schedule_checks', lambda: None)
-        player.your_shaders.verdicts.clear()
-    player.apply_picture()
-    source, = player.your_shaders.states
-    assert not source.runs and source.waiting is (state == 'waiting')
-    assert player._tier_in_effect() == ('chroma',) and player.tier_cached
 
 
 def test_restore_luma_only_stops_counting_when_restore_does_no_work(player):
@@ -8427,38 +8222,38 @@ def test_disallowing_inherited_sharpen_drops_the_label_even_if_the_viewer_had_sw
 
 
 @pytest.mark.parametrize('preparing', [True, False], ids=['preparing', 'ready'])
-def test_giving_back_temporal_clears_the_chroma_label_whether_denoise_was_preparing_or_ready(player, monkeypatch, preparing):
-    single_stage(player, rescale=True, denoise=True, denoiseTemporal=True, chroma='chroma')
-    only_ladder_steps(player, 'denoise_temporal', 'chroma')
+def test_giving_back_temporal_clears_the_label_of_restore_luma_only_whether_denoise_was_preparing_or_ready(player, monkeypatch, preparing):
+    single_stage(player, artifacts=True, denoise=True, denoiseTemporal=True)
+    only_ladder_steps(player, 'denoise_temporal', 'restore_chroma')
     monkeypatch.setattr(player, '_denoise_waits', lambda shader: preparing and 'denoise_temporal' in player.tier_steps)
     player._tier_take(('denoise_temporal',), 16, 22, cached=True)
     player.apply_picture()
-    player._tier_take(('chroma',), 14, 19, cached=True)
+    player._tier_take(('restore_chroma',), 14, 19, cached=True)
     player.apply_picture()
     assert ('denoise_temporal' in player._tier_in_effect()) is not preparing
     assert player.tier_cached
     player.presets.command({'op': 'step', 'id': 'denoise_temporal', 'on': False})
     monkeypatch.setattr(player, '_denoise_waits', lambda shader: False)
     player.apply_picture()
-    assert player._tier_in_effect() == ('chroma',)
+    assert player._tier_in_effect() == ('restore_chroma',)
     assert 'measured before on this GPU' not in player.gpu_fit_line()
 
 
-def test_only_the_cached_sharpen_choice_labels_live_chroma_at_a_faster_speed(player):
+def test_only_the_cached_sharpen_choice_labels_the_live_step_at_a_faster_speed(player):
     play(player, fps=30)
     player.output_depth = 8
-    player.set_picture({'rescale': True, 'rescaleDoubleFrom': None, 'artifacts': False, 'chroma': 'chroma',
+    player.set_picture({'rescale': True, 'rescaleDoubleFrom': None, 'artifacts': True,
                         'sharpen': True, 'sharpener': 'Medium', 'denoise': False, 'deband': False, 'dither': 'Blue noise · static'})
-    slow = passes(best=8, rest=19)
+    slow = passes(rc=2, rest=25)
     slow['fresh'].append({'desc': 'luxacris sharpen (medium)', 'avg': 8e6})
     read(player, slow)
     read(player, slow)
-    assert player.tier_steps == ('chroma',) and not player.tier_cached
+    assert player.tier_steps == ('restore_chroma',) and not player.tier_cached
     player.speed.setValue(1.3)
     player._tier_rate_changed()
-    assert player._tier_in_effect() == ('chroma', 'sharpen') and player.tier_cached
+    assert player._tier_in_effect() == ('restore_chroma', 'sharpen') and player.tier_cached
     player.set_picture({'sharpen': False})
-    assert player._tier_in_effect() == ('chroma',) and 'measured before' not in player.gpu_fit_line()
+    assert player._tier_in_effect() == ('restore_chroma',) and 'measured before' not in player.gpu_fit_line()
     player.set_picture({'sharpen': True})
     assert 'measured before on this GPU' in player.gpu_fit_line()
 
@@ -8466,35 +8261,34 @@ def test_only_the_cached_sharpen_choice_labels_live_chroma_at_a_faster_speed(pla
 def test_a_later_restore_off_cannot_keep_the_label_when_restore_is_locked(player):
     play(player, fps=60)
     player.output_depth = 8
-    player.set_picture({'chroma': 'chroma', 'sharpen': False, 'denoise': False, 'deband': False,
+    player.set_picture({'sharpen': False, 'denoise': False, 'deband': False,
                         'dither': 'Blue noise · static'})
-    only_ladder_steps(player, 'restore_chroma', 'restore', 'chroma')
+    only_ladder_steps(player, 'restore_chroma', 'restore', 'double')
     slow = passes(dbl=2, ry=3, rc=8, rest=11)
     read(player, slow)
     read(player, slow)
     assert player.tier_steps == ('restore_chroma',) and not player.tier_cached
-    cost = qt.Costs(24, double=2, restore=3, chroma=15)
+    cost = qt.Costs(23, double=10, restore=3)
     assert qt.cache().put(player._tier_step_key, cost, steps=player.tier_steps)
     player._tier_step_judged = None
     player.apply_picture()
-    assert player.tier_steps == ('restore_chroma', 'chroma') and player.tier_cached
-    slow = passes(dbl=4, ry=7, rest=11)
+    assert player.tier_steps == ('restore_chroma', 'double') and player.tier_cached
+    slow = passes(ry=7, rest=15)
     read(player, slow)
     read(player, slow)
-    assert qt.shown(player._tier_in_effect()) == ('restore', 'chroma') and not player.tier_cached
+    assert qt.shown(player._tier_in_effect()) == ('restore', 'double') and not player.tier_cached
     player.presets.command({'op': 'lock', 'stage': 'restore', 'on': True})
-    assert player._tier_in_effect() == ('chroma',)
+    assert player._tier_in_effect() == ('double',)
     assert 'measured before on this GPU' not in player.gpu_fit_line()
 
 
 @pytest.mark.parametrize('cached,failed', [(False, True), (True, True), (False, False)],
                          ids=['live Stream fails', 'cached Stream fails', 'Stream disallowed'])
-def test_losing_double_stream_clears_the_label_of_chroma_chosen_with_it(player, cached, failed):
+def test_losing_double_stream_clears_the_label_of_the_step_chosen_with_it(player, cached, failed):
     play(player, fps=60)
-    player.set_picture({'chroma': 'chroma'})
     player._tier_take(('stream',), 16, 22, cached=cached)
     player.apply_picture()
-    player._tier_take(('chroma',), 16, 19, cached=True)
+    player._tier_take(('restore_chroma',), 16, 19, cached=True)
     player.apply_picture()
     assert player._stream_stepped and player.tier_cached
     if failed:
@@ -8502,7 +8296,7 @@ def test_losing_double_stream_clears_the_label_of_chroma_chosen_with_it(player, 
         player.apply_picture()
     else:
         player.presets.command({'op': 'step', 'id': 'stream', 'on': False})
-    assert player.tier_steps == ('chroma',)
+    assert player.tier_steps == ('restore_chroma',)
     assert 'measured before on this GPU' not in player.gpu_fit_line()
 
 
@@ -10881,7 +10675,7 @@ def test_a_reading_without_motion_cannot_give_restore_back_while_motion_needs_it
 def test_the_audio_clock_timing_names_no_display_lead(player, monkeypatch):
     repeated_frames(player, monkeypatch, ahead=False)
     monkeypatch.setattr(player, 'display_sync_said_off', lambda: True)
-    timing = player._tier_timing(20, player.frame_budget(), ahead=False)
+    timing = player._tier_timing(20, player.frame_budget())
     assert timing == '20.0 of 41.7 ms per frame at 24 fps'
 
 

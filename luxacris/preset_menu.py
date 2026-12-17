@@ -47,16 +47,12 @@ MOTION_ROW = Reason(f'Motion steps first: fewer pictures a second, down to {qual
                     'own rule: Remove judder, then off.', 'Steps first, no lock')  # 11.17
 NOT_RANKED = 'Not ranked by itself: no measured quality cost to rank it by.'
 # What each step gives up and saves, shown on its page: plain words, no metric names, dates or GPU models
-# (docs/dev/names.md). The figures and their sources: design 11.20 (the shipped steps' table, and "Presets" for
-# the candidates, measured in the player).
+# (docs/dev/names.md). The figures and their sources: design 11.20 (the shipped steps' tables, and "Presets" for
+# the candidates, measured in the player), Denoise's from docs/plugins/denoise.md (Cost).
 STEP_NOTES = {
     'dither10': 'Taken first. On fine HDR texture at 24 fps, switching to blue noise added about a hundredth '
                 'of a just-noticeable difference. Fit estimates the saving from the measured time for error diffusion '
                 'at 10 bits on this GPU.',
-    # Chroma's measured costs are in docs/plugins/chroma.md.
-    'chroma': 'Gives up Chroma\'s extra colour detail over Spline36, about 0.2 to 0.6 dB on natural video '
-              'without compression and far less on compressed video. Spline36 can take longer on the reference GPU. '
-              "Fit estimates the saving from this video's timings.",
     'restore_chroma': 'Gives up Restore\'s cleanup of the colour: 0.3 to 0.8 dB on the colour. Saves about '
                       '0.2-0.3 ms at 2160p with Double, on the reference GPU.',
     'restore': 'Gives up Restore\'s cleanup of the brightness as well: 0.15 to 0.4 dB. Saves about 0.5-1 ms '
@@ -68,8 +64,6 @@ STEP_NOTES = {
               '1.5-9.5 ms at 1080p → 2160p, on the reference GPU. Taken before Upscale.',
     'double': 'Gives up Double\'s lead over Upscale: about 1.4 dB at 2×. Saves about 3.5-13.5 ms at 1080p → '
               '2160p, on the reference GPU.',
-    'downscale': 'Mitchell\'s error is 1.7 to 2.5 times Downscale\'s, on a measure of its own (not in dB). '
-                 'Saves about 0.16 ms on Direct3D 11 and nothing measurable on Vulkan, where it is not taken.',
     'deband': "Last by default. Fit tries mpv's built-in at Mild or Balanced only on Vulkan with up to "
               "1920×1080 source pixels. At 4K it can take more GPU time than Deband.",
     'bilinear': 'Bilinear\'s loss against Spline36 has no figure measured here. Saves about two thirds of '
@@ -77,10 +71,10 @@ STEP_NOTES = {
     'dither': 'At 8 bits, blue noise can leave more error in fine texture. Fit estimates the saving from the '
               'time error diffusion takes on this GPU.',
     'denoise_temporal': 'Only where Temporal is on. Gives up Temporal\'s gain over the level alone: about 0.1 to 0.9 dB '
-                        'on noisy test material. Saves a tenth to a quarter of Denoise\'s time (Denoise: 2-8 ms at '
-                        '2160p, on the reference GPU).',
-    'denoise': 'What Denoise gives depends on the video\'s noise. Saves its time: 2-8 ms at 2160p, on the '
-               'reference GPU.',
+                        'on noisy test material. Saves a tenth to a quarter of Denoise\'s time (Denoise: about '
+                        '3-4.5 ms at 2160p, on the reference GPU).',
+    'denoise': 'What Denoise gives depends on the video\'s noise. Saves its time: about 3-4.5 ms at 2160p, on '
+               'the reference GPU.',
     'sharpen': 'Last but one in the players\' order, before Deband\'s. What Sharpen gives depends on the video: '
                'its Auto sharpens compressed sources, at a strength that adds no more codec artifacts than '
                'streams get, and a high-quality SDR one enlarged about 2× where Double does not run. Least total '

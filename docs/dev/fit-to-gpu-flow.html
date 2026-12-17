@@ -163,8 +163,8 @@ details summary{cursor:pointer;color:var(--ink2)}
   its pictures a second step first, down to 36 fps, and past them it keeps its own rule (11.17); while it runs
   Double's steps come before the others (design 11.20, "Motion's rate first"). The players import this page's export (Preset ▸ Import presets from a file…).
   The steps marked <span class="pill info">ships</span> keep their shipped order: Blue noise in place of error
-  diffusion at 10 bits, Spline36 in place of Chroma, Denoise without Temporal (where Temporal is on), Restore luma only, Restore off, Double Movie in place of Double Max, Double Stream in place of Double Movie (only
-  where Restore runs), Upscale in place of Double, Mitchell in place of Downscale. The two marked
+  diffusion at 10 bits, Denoise without Temporal (where Temporal is on), Restore luma only, Restore off, Double Movie in place of Double Max, Double Stream in place of Double Movie (only
+  where Restore runs), Upscale in place of Double. The two marked
   <span class="pill info">on as shipped</span>, Sharpen off and then mpv built-in in place of Deband, are on until
   turned off and, in the players' order, come after every other step. This page sums single
   measurements; the players read the whole frame.</div>
@@ -303,20 +303,18 @@ const COST = {
     {api:DX, src:P1080, ms:1.43, range:'1.25–1.43', ref:'docs/plugins/denoise.md (Cost), removes grain with Temporal'},
     {api:DX, src:P720, ms:0.58, range:'0.51–0.58', ref:'docs/plugins/denoise.md (Cost), removes grain with Temporal'}]},
   motion_new: { basis:'out', pts:[
-    {api:VK, out:P1080, ms:3.3, ref:'docs/plugins/motion.md (Cost), 120 Hz'},
-    {api:VK, out:P2160, ms:4.1, ref:'docs/plugins/motion.md (Cost)'},
-    {api:DX, out:P1080, ms:5.2, ref:'docs/plugins/motion.md (Cost)'},
-    {api:DX, out:P2160, ms:6.0, ref:'docs/plugins/motion.md (Cost)'}]},
+    {api:VK, out:P1080, ms:0.30, ref:'docs/plugins/motion.md (Motion timings): Motion\'s passes a refresh, the mean of every render, 1080p 10-bit, 60 pictures a second', note:'The render with a new frame is not given apart: the mean of every render'},
+    {api:VK, out:P2160, ms:0.61, ref:'docs/plugins/motion.md (Motion timings): Motion\'s passes a refresh, the mean of every render, 2160p PQ, Smooth at 120', note:'The render with a new frame is not given apart: the mean of every render'},
+    {api:DX, out:P1080, ms:0.53, ref:'docs/plugins/motion.md (Motion timings): Motion\'s passes a refresh, the mean of every render, 1080p 8-bit, 120 pictures a second', note:'The render with a new frame is not given apart: the mean of every render'},
+    {api:DX, out:P2160, ms:0.81, ref:'docs/plugins/motion.md (Motion timings): Motion\'s passes a refresh, the mean of every render, 2160p PQ, 120 pictures a second', note:'The render with a new frame is not given apart: the mean of every render'}]},
   motion_between: { basis:'out', pts:[
-    {api:VK, out:P1080, ms:0.76, ref:'docs/plugins/motion.md (Cost)'},
-    {api:VK, out:P2160, ms:2.5, ref:'docs/plugins/motion.md (Cost)'},
-    {api:DX, out:P1080, ms:0.85, ref:'docs/plugins/motion.md (Cost)'},
-    {api:DX, out:P2160, ms:3.1, ref:'docs/plugins/motion.md (Cost)'}]},
+    {api:VK, out:P1080, ms:0.30, ref:'docs/plugins/motion.md (Motion timings): Motion\'s passes a refresh, the mean of every render, 1080p 10-bit, 60 pictures a second'},
+    {api:VK, out:P2160, ms:0.61, ref:'docs/plugins/motion.md (Motion timings): Motion\'s passes a refresh, the mean of every render, 2160p PQ, Smooth at 120'},
+    {api:DX, out:P1080, ms:0.53, ref:'docs/plugins/motion.md (Motion timings): Motion\'s passes a refresh, the mean of every render, 1080p 8-bit, 120 pictures a second'},
+    {api:DX, out:P2160, ms:0.81, ref:'docs/plugins/motion.md (Motion timings): Motion\'s passes a refresh, the mean of every render, 2160p PQ, 120 pictures a second'}]},
   motion_between_even: { basis:'out', pts:[
-    {api:VK, out:P1080, ms:0.23, ref:'docs/plugins/motion.md (Cost)'},
-    {api:VK, out:P2160, ms:0.45, ref:'docs/plugins/motion.md (Cost)'},
-    {api:DX, out:P1080, ms:0.13, ref:'docs/plugins/motion.md (Cost)'},
-    {api:DX, out:P2160, ms:0.37, ref:'docs/plugins/motion.md (Cost)'}]},
+    {api:VK, out:P2160, ms:0.79, ref:'docs/plugins/motion.md (Motion timings): Motion\'s passes a refresh, the mean of every render, Remove judder, 60 fps at 1.5× to 2160p 10-bit'},
+    {api:DX, out:P2160, ms:0.88, ref:'docs/plugins/motion.md (Motion timings): Motion\'s passes a refresh, the mean of every render, Remove judder, 90 fps to 2160p 10-bit SDR'}]},
   sharpen: { basis:'out', pts:[
     {api:VK, out:P2160, ms:0.18, ref:'docs/plugins/sharpen.md (Cost; pass + output intermediate)'},
     {api:DX, out:P2160, ms:0.29, ref:'docs/plugins/sharpen.md (Cost)'}]},
@@ -332,21 +330,27 @@ const COST = {
   peak: { basis:'out', pts:[
     {api:VK, out:P2160, ms:0.10, ref:'player measurement (dynamic peak detection)'}]},
   chroma_plugin: { basis:'src', pts:[
-    {api:VKMC, src:P1080, ms:0.05, ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20): the whole frame saved by Spline36 in Chroma\'s place', note:'shown at 1080p and 1440p'},
-    {api:VKP, src:P1080, ms:0.10, ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
-    {api:DX, src:P1080, ms:0.11, range:'0.03–0.11', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
-    {api:VKMC, src:P2160, ms:0.18, range:'0.12–0.18', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)', note:'HDR10 and HLG'},
-    {api:DX, src:P2160, ms:0.24, range:'0.12–0.24', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)', note:'HDR10 and HLG'}]},
+    {api:VK, src:P1080, ms:0.049, ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): Chroma\'s over Bilinear\'s, 1080p SDR'},
+    {api:DX, src:P1080, ms:0.068, ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): Chroma\'s over Bilinear\'s, 1080p SDR'},
+    {api:VK, src:P2160, ms:0.181, range:'0.146–0.181', ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): 2160p HDR10 and Dolby Vision profile 8', note:'A full enhancement layer (FEL) not counted: mpv scales it with Spline36 beside Chroma'},
+    {api:DX, src:P2160, ms:0.202, range:'0.196–0.202', ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): 2160p HDR10 and Dolby Vision profile 8', note:'A full enhancement layer (FEL) not counted: mpv scales it with Spline36 beside Chroma'}]},
   chroma_plugin_doubled: { basis:'src', pts:[
-    {api:VKMC, src:P1080, ms:0.44, range:'0.43–0.44', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20): with Double, 1080p → 2160p'},
-    {api:VKP, src:P1080, ms:0.42, ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
-    {api:DX, src:P1080, ms:0.58, range:'0.48–0.58', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
-    {api:VKMC, src:P720, ms:0.20, range:'0.19–0.20', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'},
-    {api:DX, src:P720, ms:0.34, range:'0.28–0.34', ref:'measured in the player with version 1 of Chroma\'s shader (whole frames, 23.976 fps; docs/local-player-design.md 11.20)'}]},
-  chroma_spline_extra: { basis:'src', pts:[
-    {api:VK, src:P2160, ms:0.19, ref:'derived: Spline36 −0.45 and Bilinear −0.64 ms against the old default, 4K HDR10 4:2:0'}]}
+    {api:VK, src:P1080, ms:0.152, ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): with Double, 1080p → 3840×2160'},
+    {api:DX, src:P1080, ms:0.244, ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): with Double, 1080p → 3840×2160'},
+    {api:VK, src:P2160, ms:0.901, range:'0.731–0.901', ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): with Double, 2160p → 7680×4320'},
+    {api:DX, src:P2160, ms:0.949, range:'0.650–0.949', ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): with Double, 2160p → 7680×4320'}]},
+  chroma_spline: { basis:'src', pts:[
+    {api:VK, src:P1080, ms:0.061, ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): Spline36\'s over Bilinear\'s, 1080p SDR'},
+    {api:DX, src:P1080, ms:0.091, ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): Spline36\'s over Bilinear\'s, 1080p SDR'},
+    {api:VK, src:P2160, ms:0.222, range:'0.165–0.222', ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): 2160p HDR10 and Dolby Vision profile 8'},
+    {api:DX, src:P2160, ms:0.348, range:'0.277–0.348', ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): 2160p HDR10 and Dolby Vision profile 8'}]},
+  chroma_spline_doubled: { basis:'src', pts:[
+    {api:VK, src:P1080, ms:0.181, ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): with Double, 1080p → 3840×2160'},
+    {api:DX, src:P1080, ms:0.272, ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): with Double, 1080p → 3840×2160'},
+    {api:VK, src:P2160, ms:0.669, range:'0.577–0.669', ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): with Double, 2160p → 7680×4320'},
+    {api:DX, src:P2160, ms:0.604, range:'0.349–0.604', ref:'measured in the player, 16 December 2026, by the passes (not published; docs/plugins/chroma.md, Cost): with Double, 2160p → 7680×4320'}]}
 };
-const DERIVED = new Set(['chroma_spline_extra']);
+const DERIVED = new Set();
 /* Quality losses (dB) used by the least-loss mode; each is labelled with its source. */
 const UPSCALE_LEAD = [[1.333,0.439],[1.5,0.875],[1.875,1.182],[2,1.403],[2.25,1.260],[3,1.012],[3.75,0.879],[4.5,0.792]];
 function upscaleLead(r){ // Double's chain over Upscale version 1, mean PSNR-Y
@@ -431,12 +435,9 @@ const STEPS = {
   dither_bn10:{name:'Blue noise in place of error diffusion at 10 bits', stage:'dither', ships:true,
     applies:(g)=>g.dither.mode==='ed' && g.dither.bits===10, apply:(g)=>{g.dither.mode='bnt'; g.dither.bits=null; g.dither.why='Blue noise · temporal (too slow on this GPU)';},
     loss:()=>0, lossText:'taken first: the error diffusion at 10 bits halves blue noise’s error on fine HDR texture, about a hundredth of a just-noticeable difference (ΔE_ITP 0.0224 against 0.0116 at 24 fps; docs/plugins/dither.md); not in dB'},
-  chroma_plugin:{name:'Spline36 in place of Chroma', stage:'chroma', ships:true,
-    applies:(g)=>g.chroma.applies && g.chroma.mode==='chroma', apply:(g)=>{g.chroma.mode='spline36'; g.chroma.why='Chroma off: too slow on this GPU';},
-    loss:()=>0.38, lossText:'Chroma leads Spline36 by about +0.19 to +0.57 dB on the chroma planes of natural video without compression, little on UHD HDR (design 11.20); 0.38 = midpoint'},
   denoise_temporal_off:{name:'Denoise without Temporal', stage:'denoise', ships:true,
     applies:(g)=>g.denoise.on && g.denoise.temporal, apply:(g)=>{g.denoise.temporal=false; g.denoise.why='temporal too slow';},
-    loss:()=>0.48, lossText:'Temporal adds +0.08 to +0.55 dB luma at the level that keeps grain, +0.13 to +0.87 at the other, on the evaluation set (docs/plugins/denoise.md). Its midpoint ranks after Chroma and before Restore’s chroma gain. Fit estimates the fraction saved from the renderer and level.'},
+    loss:()=>0.48, lossText:'Temporal adds +0.08 to +0.55 dB luma at the level that keeps grain, +0.13 to +0.87 at the other, on the evaluation set (docs/plugins/denoise.md). Its midpoint ranks before Restore’s chroma gain. Fit estimates the fraction saved from the renderer and level.'},
   restore_luma:{name:'Restore luma only', stage:'restore', ships:true,
     applies:(g)=>g.restore.on && !g.restore.luma && g.restore.hasChroma,
     apply:(g)=>{g.restore.luma=true; g.restore.why='luma only · too slow on this GPU';},
@@ -453,11 +454,8 @@ const STEPS = {
   double_upscale:{name:'Upscale in place of Double', stage:'double', ships:true,
     applies:(g)=>g.scale.double, apply:(g)=>{g.scale.double=false; g.scale.after=g.scale.aboveChoice; g.scale.why='Upscale (Double too slow on this GPU)';},
     loss:(c)=>upscaleLead(c.ratio), lossText:'Double’s chain led an earlier Upscale by +0.44 dB (1.33×), +0.88 (1.5×), +1.18 (1.875×), +1.40 (2×), +1.01 (3×), +0.79 (4.5×) mean PSNR-Y; the shipped Upscale is not measured against it'},
-  downscale_mitchell:{name:'Mitchell in place of Downscale', stage:'downscale', ships:true,
-    applies:(g)=>g.scale.on && g.scale.after==='below' && g.scale.below==='downscale', apply:(g)=>{g.scale.below='mitchell'; g.scale.belowStepped=true;},
-    loss:()=>null, lossText:'csf60 0.207 vs 0.528 (SDR), 1.33 vs 3.13 (HDR10), lower is better; not in dB'},
   chroma_bilinear:{name:'Bilinear chroma in place of Spline36', stage:'chroma',
-    applies:(g)=>g.chroma.applies && g.chroma.mode==='spline36', apply:(g)=>{g.chroma.mode='bilinear';},
+    applies:(g)=>g.chroma.applies && g.chroma.mode==='spline36', apply:(g)=>{g.chroma.why='Spline36 too slow on this GPU'; g.chroma.mode='bilinear';},
     loss:()=>null, lossText:'Bilinear 0.5–1.2 dB behind Spline36, not ranked (not measured here); Bilinear takes 0.23–0.36 of Spline36’s passes (the whole frame saved 0.15–0.36 ms at 3840×2160, RX 9070 XT)'},
   dither_bn:{name:'Blue noise in place of error diffusion', stage:'dither',
     applies:(g)=>g.dither.mode==='ed', apply:(g)=>{g.dither.mode='bnt'; g.dither.why='Blue noise · temporal (too slow on this GPU)';},
@@ -691,10 +689,10 @@ function costOf(g, s, c){
     add('double','Double', {max:'Double Max', stream:'Double Stream'}[sc.model]||'Double Movie', lookup(k,api,q), {why:sc.why||sc.band, stepped:/in place of/.test(sc.why)}); }
   else add('double','Double', sc.why || (sc.on? (c.ratio>1?'not in this band':'—') : 'Rescale off'), null, {off:true, stepped:/too slow/.test(sc.why)});
   // Chroma
-  if (g.chroma.applies){ if (g.chroma.mode==='chroma'){ const sp = lookup('chroma_spline_extra',api,q), b = lookup(sc.double?'chroma_plugin_doubled':'chroma_plugin',api,q);
-      add('chroma','Chroma','Chroma · detail', {...b, ms:sp.ms+b.ms, kind:'D', how:'Spline36 (relative to Bilinear) + Chroma relative to Spline36 ('+b.how+')'}, {why:sc.double?'Chroma measured with Double':''}); }
-    else if (g.chroma.mode==='spline36') add('chroma','Chroma','Spline36 · neutral'+(g.chroma.why?' · '+g.chroma.why:''), lookup('chroma_spline_extra',api,q), {why:'relative to Bilinear; absolute cost not measured', stepped:!!g.chroma.why});
-    else add('chroma','Chroma','Bilinear', {ms:0, kind:'D', how:'counted as 0 (Spline36 is counted as its difference)', ref:''}); }
+  if (g.chroma.applies){ const d = sc.double ? '_doubled' : '', why = sc.double ? 'relative to Bilinear, measured with Double' : 'relative to Bilinear';
+    if (g.chroma.mode==='chroma') add('chroma','Chroma','Chroma · detail', lookup('chroma_plugin'+d,api,q), {why});
+    else if (g.chroma.mode==='spline36') add('chroma','Chroma','Spline36 · neutral', lookup('chroma_spline'+d,api,q), {why});
+    else add('chroma','Chroma','Bilinear'+(g.chroma.why?' · '+g.chroma.why:''), {ms:0, kind:'D', how:'counted as 0 (Chroma and Spline36 are counted as their difference to it)', ref:''}, {stepped:!!g.chroma.why}); }
   else add('chroma','Chroma', s.chroma==='444'?'none (4:4:4)':'bilinear (Rescale off)', null, {off:true});
   // Enlarge / shrink after Double or alone
   let enl = null;
@@ -708,7 +706,7 @@ function costOf(g, s, c){
       enl = ['downscale', useM?"Mitchell · mpv's scaler":'Downscale', lookup(useM?'mitchell':'downscale',api,qq)];
     }
   }
-  if (enl){ const isDown = enl[0]==='downscale'; add(isDown?'downscale':'upscale', isDown?'Downscale':'Upscale', enl[1], enl[2], {why: sc.why || (sc.double?('after Double'):sc.band), stepped: /too slow/.test(sc.why)||(isDown&&!!sc.belowStepped)}); }
+  if (enl){ const isDown = enl[0]==='downscale'; add(isDown?'downscale':'upscale', isDown?'Downscale':'Upscale', enl[1], enl[2], {why: sc.why || (sc.double?('after Double'):sc.band), stepped: /too slow/.test(sc.why)}); }
   else add('upscale','Upscale / Downscale', sc.on ? (sc.double&&near(c.ratio,2)?'none (Double alone at 2×)':sc.band||'—') : 'bilinear / Mitchell (Rescale off)', null, {off:true});
   // Tone mapping
   if (g.peak) add('peak','Tone mapping','dynamic peak detection', lookup('peak',api,{out:c.shownPx}), {why:'HDR source'});
@@ -1059,9 +1057,9 @@ function viewData(){
     'The players read the whole chain on the GPU (Fit to this GPU); this page still sums single measurements.',
     'Measured: the shipped steps in the player: 720p, 1080p 8- and 10-bit SDR, animation, 1440p SDR, 2160p HDR10 and HLG, shown at 1080p, 1440p and 2160p, on Vulkan matrix cores, plain Vulkan and Direct3D 11. Double runs only on the 720p and 1080p sources there.',
     'Double Movie on Direct3D 11: 13.20 ms in the player at 23.976 fps against 7.05 ms in a standalone mpv run at 120 fps (1080p → 2160p), 9.66 ms at 60 fps in the integration test: likely the clock state at a low frame rate; Double Stream agrees (4.53 against 4.57).',
-    'Upscale in place of Double: the whole frame saves more than Double\'s passes (the players\' estimate is on the safe side); its quality after Double is measured for Upscale version 1 only.',
-    'Mitchell in place of Downscale: the whole frame saved 0.00-0.03 ms on Vulkan matrix cores and 0.05-0.20 ms on Direct3D 11 (2160p and 1440p sources shown at 1080p and 1440p).',
-    'Chroma upscaler: Chroma and Spline36 in the player; Bilinear (a candidate): its time measured in the player, its quality outside it.',
+    'Upscale in place of Double: the players estimate what Upscale adds to the whole frame as 0.11 of Double\'s passes; measured again in December 2026 at 1.5×, 2× and 3×, the whole frame saved more than that predicts bar 2× on Vulkan matrix cores, 0.06 ms less, within its visits\' differences (design 11.20); its quality after Double is measured for Upscale version 1 only.',
+    'Mitchell in place of Downscale is no step: in the player its whole frame saved nothing beyond the visits\' differences on either renderer (docs/plugins/downscale.md, Cost).',
+    'Chroma upscaler: Chroma, Spline36 and Bilinear measured in the player by their passes (1080p SDR, 2160p HDR10 and Dolby Vision, alone and with Double); Bilinear\'s quality measured outside it.',
     'Deband uses the upper time across both presets with the other filters on. The direct mpv built-in choice uses Balanced timings.',
     'Denoise uses the high end of each measured range at 720p, 1080p and 2160p, with and without Temporal (docs/plugins/denoise.md, Cost).',
     'Motion: measured only at 120 Hz; per-level quality not measured; not measured together with Sharpen and Dither per refresh.',

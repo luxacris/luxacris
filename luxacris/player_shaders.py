@@ -96,6 +96,10 @@ class ShadersMixin:
         self.chroma_failed = False
         self.chroma_off = ''
         self.chroma_base_layer = False  # Chroma runs on the Dolby Vision base layer (chroma.on_base_layer)
+        # Spline36 is the chain's chroma scaler: Rescale asks for it (chosen, or under Chroma where Chroma does
+        # not run) and no Chroma shader is in the chain (_chroma_shader decides it once a picture). The one fact
+        # Fit to this GPU's Bilinear step reads: its saving (_tier_costs), the cscale sent, the row and line.
+        self.spline36_chroma = False
         self._chroma_said = ''
         self._chroma_warm_jobs = ()     # the warm-up jobs last asked for (shader_warmup.ChromaClass)
 
@@ -110,14 +114,9 @@ class ShadersMixin:
         return "bilinear" if self._bilinear_stepped() else self.rescale_policy.chroma
 
     def _bilinear_stepped(self):
-        """Fit to this GPU's candidate step Bilinear in place of Spline36 is taken, and Spline36 is the cscale
-        Rescale asks for (chosen, or under Chroma: where Chroma does not run, Spline36 scales the chroma)."""
-        return self._tier_candidate("bilinear") and self._spline36_requested()
-
-    def _spline36_requested(self):
-        return (self.rescale.isChecked()
-                and picture_status.pixel_layout(self._pixelformat())[1] not in (None, "4:4:4")
-                and CHROMA_CSCALE.get(self.rescale_policy.chroma, self.rescale_policy.chroma) == "spline36")
+        """Fit to this GPU's candidate step Bilinear in place of Spline36 is taken, and Spline36 is the chain's
+        chroma scaler (spline36_chroma)."""
+        return self._tier_candidate("bilinear") and self.spline36_chroma
 
     def _chroma_chosen(self):
         """Rescale's chroma choice Chroma · detail applies: Rescale on, Compare off."""
@@ -129,9 +128,12 @@ class ShadersMixin:
         the Playback log, the chroma line and the pipeline editor), mpv's cscale under it scales the
         chroma (config.CHROMA_CSCALE). `double`: the doubler's shader in this chain (the Chroma file
         made to run with it is loaded). Video with full-resolution chroma (4:4:4, RGB) has
-        none to upscale: nothing is off and nothing is said. Fit to this GPU's step (quality_tiers
-        'chroma') turns it off as too slow on this GPU."""
+        none to upscale: nothing is off and nothing is said. Sets spline36_chroma."""
         self.chroma_off = ''
+        asked = self.rescale_policy.chroma
+        self.spline36_chroma = (not bypass and self.rescale.isChecked()
+                                and picture_status.pixel_layout(self._pixelformat())[1] not in (None, "4:4:4")
+                                and CHROMA_CSCALE.get(asked, asked) == "spline36")
         if bypass or not self._chroma_chosen():
             return None
         where, why = self.chroma_siting
@@ -153,8 +155,6 @@ class ShadersMixin:
             if key not in self._shader_files:
                 self._shader_files[key] = chroma.shader_path(where, SHADER_CACHE, wanted, api=api).name
             self._tier_wants["chroma"] = self._shader_files[key]
-            if "chroma" in self.tier_steps:
-                why = "too slow on this GPU"
         if not why:
             run = variant(double)
             try:
@@ -164,6 +164,8 @@ class ShadersMixin:
                 self._player_note(f"Chroma shader could not be written: {_reason(error)}")
                 why = "shader could not be written"
             else:
+                self.spline36_chroma = False     # Chroma scales the chroma (on Dolby Vision's base layer: the
+                # enhancement layer's Spline36 passes beside it are not Bilinear's to take)
                 self._chroma_warm(where, bool(run))
                 if self.chroma_base_layer and self._chroma_said != chroma.BASE_LAYER:
                     self._chroma_said = chroma.BASE_LAYER
@@ -1118,11 +1120,7 @@ class ShadersMixin:
         try:
             shader = self._cached(('downscale', self.downscale_trc),
                                   lambda: downscale.shader_file(self.downscale_trc, SHADER_CACHE))
-            self._tier_wants["downscale"] = Path(shader).name      # in the chain's key, stepped or not
-            if "downscale" in self.tier_steps:
-                # Fit to this GPU (design 11.20): Mitchell in Downscale's place, said
-                self.downscale_error = "Downscale too slow on this GPU"
-                return None
+            self._tier_wants["downscale"] = Path(shader).name      # in the chain's key
             return shader
         except (OSError, ValueError) as error:
             self._player_note(f"Downscale unavailable, using mpv's dscale: {_reason(error)}")

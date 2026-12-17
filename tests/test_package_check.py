@@ -62,9 +62,9 @@ def test_a_stage_mpv_lacks_fails():
 
 
 def test_downscale_off_with_the_players_reason_passes_and_is_reported():
-    p = player(KINDS - {'downscale'}, downscale_error='Downscale too slow on this GPU')
+    p = player(KINDS - {'downscale'}, downscale_error='Downscale shader could not be written')
     names, off = pc.check_chain(p, lambda: CHAIN[:4] + CHAIN[5:], lambda: None)
-    assert off == {'downscale': 'Downscale too slow on this GPU'}
+    assert off == {'downscale': 'Downscale shader could not be written'}
 
 
 def test_downscale_off_without_a_reason_fails():
@@ -85,15 +85,15 @@ def test_a_reapply_during_the_query_is_read_again():
     replies = []
 
     def effects():
-        if not replies:      # Fit to this GPU steps Downscale while the reply is on its way
+        if not replies:      # the picture is set again without Downscale while the reply is on its way
             p.active_shaders.discard('downscale')
-            p.downscale_error = 'Downscale too slow on this GPU'
+            p.downscale_error = 'Downscale shader could not be written'
             replies.append(1)
             return list(CHAIN)
         return CHAIN[:4] + CHAIN[5:]
     settled = []
     names, off = pc.check_chain(p, effects, lambda: settled.append(1))
-    assert names == CHAIN[:4] + CHAIN[5:] and off == {'downscale': 'Downscale too slow on this GPU'}
+    assert names == CHAIN[:4] + CHAIN[5:] and off == {'downscale': 'Downscale shader could not be written'}
     assert settled == [1]
 
 

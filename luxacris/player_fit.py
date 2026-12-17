@@ -12,8 +12,8 @@ from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, Qt, QTi
 
 from . import dither, doubler, matrix_cores, motion_rate, picture_status, quality_tiers
 from .display_output import OVERLAY_PROPERTIES
-from .player_passes import STAGE_KINDS
-from .config import CHROMA_PLUGIN, DOUBLER, GPU_FIT, with_output_float32
+from .player_passes import SCALER_KINDS, STAGE_KINDS
+from .config import DOUBLER, GPU_FIT, with_output_float32
 from .player_motion import MOTION_NAMES, MOTION_WAITING, STEPPED, motion_offered
 
 
@@ -55,10 +55,8 @@ class FitMixin:
         """Fit to this GPU's state on a new window (PlayerWindow.__init__)."""
         # Fit to this GPU (luxacris.quality_tiers, design 11.20): the steps taken for this file, in
         # quality_tiers.STEPS order ('restore_chroma': Restore luma only; 'restore': Restore off;
-        # 'chroma': Spline36 in place of Chroma, "too slow on this GPU"; 'max': Double Movie in
-        # Double Max's place; 'stream': Double Stream in Double Movie's place where Restore runs beside it;
-        # 'double': Rescale's Double bands use Upscale, "Double too slow on this GPU";
-        # 'downscale': Mitchell in place of Downscale, "Downscale too slow on this GPU"). tier_drops:
+        # 'max': Double Movie in Double Max's place; 'stream': Double Stream in Double Movie's place where Restore runs beside it;
+        # 'double': Rescale's Double bands use Upscale, "Double too slow on this GPU"). tier_drops:
         # frames drop and no step not taken would make them fit (or Keep my choices): the chain
         # stays, and the rows say "frames drop".
         self.tier_steps = ()
@@ -172,11 +170,8 @@ class FitMixin:
 
     def _tier_built_on(self, step):
         """The steps taken step `step` acted on here (quality_tiers.BUILDS_ON): Double Stream on Double Max's
-        Double Movie only where Double Max is the model asked for, Bilinear on Chroma's Spline36 only where Chroma
-        is the chroma choice (a chosen Spline36 or Double Movie needs no other step)."""
+        Double Movie only where Double Max is the model asked for (a chosen Double Movie needs no other step)."""
         if step == "stream" and self.doubler_asked != "max":
-            return ()
-        if step == "bilinear" and self.rescale_policy.chroma != CHROMA_PLUGIN:
             return ()
         return quality_tiers.BUILDS_ON.get(step, ())
 
@@ -489,16 +484,25 @@ class FitMixin:
                 bool(self._tier_ahead_passes()), float(fps) * (speed or 1.0) if fps else None, display, sync,
                 self.audio_clock_pending())
 
-    def _tier_timing(self, frame, budget, between=None, ahead=None):
-        """The timing for the Fit line and the Playback log: 'x of y ms per frame at z fps', and while Motion's
-        rule applies '… per new frame at z fps · Motion b of r ms a refresh at h Hz' (`between`: the refreshes'
-        pictures read with this frame, else _tier_between)."""
+    def _tier_timing(self, frame, budget, between=None, cost=None):
+        """The timing for the Playback log: 'x of y ms per frame at z fps', and while Motion's rule applies
+        '… per new frame at z fps · Motion b of r ms a refresh at h Hz' (`between`: the refreshes' pictures read
+        with this frame, else _tier_between; `cost`: the reading `budget` was judged with, _tier_ahead_for)."""
         between = between if between and between[0] else self._tier_between
         rate = self._tier_motion_rate(between)
+        ahead = self._tier_ahead_for(cost)
+        judged = cost is not None and cost.frame_with_output
         return quality_tiers.timing(frame, budget, round(rate, 3) if rate else self.frame_rate(),
                                     between[0] if rate else None, self.display_fps if rate else None,
-                                    synced=not rate and (self._sync_lead_binds() if ahead is None else not ahead and self._display_synced()),
-                                    ahead=self._tier_ahead_counts() if ahead is None else ahead)
+                                    synced=not rate and (not ahead and self._display_synced() if judged
+                                                         else self._sync_lead_binds()),
+                                    ahead=ahead)
+
+    def _tier_ahead_for(self, cost):
+        """The budget a reading is shown against is the frame ahead's: where the limit was chosen with the
+        reading (_judged_frame) the reading says, else the player's budget (_tier_ahead_counts). The Fit line and
+        the Playback log read it here."""
+        return cost.output_budgeted if cost is not None and cost.frame_with_output else self._tier_ahead_counts()
 
     def _reading_estimates(self, reading, rca):
         """A reading of the chain as it runs (live, or a stepped chain's from the cache) with the estimates of
@@ -527,9 +531,10 @@ class FitMixin:
         sync the output stages' renders a new frame pays (_output_renders_per_frame); while Motion runs, the
         refreshes' pictures over the same time (one a refresh), and the share of them where a new frame arrives
         (the frames' rate over the display's). Sharpen's part only where the chain runs the built-in Sharpen
-        (_tier_wants). None while the output stages' renders are due and it is not known yet whether mpv renews
-        the redraw list (_redraw_unknown): a reading of the new frame alone would be judged short. A reading taken
-        while their count is not known (_output_renders_unknown) is of none of them, Costs.renders 0, never stored
+        (_tier_wants), Spline36's only where it is the chain's chroma scaler (spline36_chroma). None while the
+        output stages' renders are due and it is not known yet whether mpv renews the redraw list
+        (_redraw_unknown): a reading of the new frame alone would be judged short. A reading taken while their
+        count is not known (_output_renders_unknown) is of none of them, Costs.renders 0, never stored
         (_tier_charged_now)."""
         newest = self._tier_newest(asked, self._tier_counted_at) if newest is None else newest
         rate = self._motion_reading_rate()
@@ -545,6 +550,10 @@ class FitMixin:
         if cost is not None and not self._tier_wants.get("sharpen"):
             # a shader of the user's named as Sharpen's passes is not the built-in Sharpen: no step turns it off
             cost = cost._replace(sharpen=0.0)
+        if cost is not None and not self.spline36_chroma:
+            # Spline36's passes where it is not the chain's chroma scaler (the enhancement layer's beside Chroma):
+            # Bilinear does not take them
+            cost = cost._replace(spline36=0.0)
         return cost
 
     def _tier_output_cost(self, passes, newest=None):
@@ -1060,18 +1069,6 @@ class FitMixin:
                 return True
             # Without a chroma net, Restore off saves only the luma that Double Stream would not handle.
             return step == "restore" and (self.doubler_slow or self._fit_double_model() != "streamed")
-        if step == "chroma":
-            return (self.rescale.isChecked() and self.rescale_policy.chroma == CHROMA_PLUGIN
-                    and not self._chroma_problem())
-        if step == "downscale":
-            scale = self.scale_state
-            if not (scale and self.rescale.isChecked() and self.rescale_policy.downscales
-                    and self._downscale_problem() is None):
-                return False
-            model = self._fit_double_model()
-            if model == "custom" or (model is not None and not self.doubler_slow):
-                scale = picture_status.doubled(scale)
-            return scale.downscale_range
         model = self._fit_double_model()
         if model in (None, "custom"):
             return False
@@ -1134,9 +1131,7 @@ class FitMixin:
     def _with_estimates(self, cost, whole=False):
         """cost with the estimates that depend on this chain as it is now, never what the cache held: Double
         Stream's time in Double Movie's place (quality_tiers.stream_estimate) where the step can be taken
-        here, else 0; Mitchell's in Downscale's place on the API mpv renders with (mitchell_estimate).
-        `whole`: cost is of the whole chain, without steps (the cache's)."""
-        cost = cost._replace(mitchell=quality_tiers.mitchell_estimate(cost.downscale, self.render_api()))
+        here, else 0. `whole`: cost is of the whole chain, without steps (the cache's)."""
         # Denoise's Temporal part where it runs (the step Denoise without Temporal saves it: a reading taken with
         # the step has none, the whole chain has it); not after the Dolby Vision enhancement layer, nor on a GPU
         # with too little video memory, where it does not run
@@ -1176,16 +1171,16 @@ class FitMixin:
                           f"{model} doubles again")
 
     def _tier_tracked(self):
-        """Keep reporting the running stages' frame time even when the preset holds every step.
-        Also read a chain for a candidate the ladder allows, and check the picture after a step."""
+        """Read and report every chain one of our stages runs in (Rescale's scalers where they scale at this
+        size), whether or not a step could act on it, even when the preset holds every step. Also read a chain
+        for a candidate the ladder allows, and check the picture after a step."""
         if self.compare.isChecked():
             return False
         active = self.active_shaders
         if (self.tier_steps or self._user_doubling() or self.motion_faster_key() is not None
                 or self.motion_fit is not None or self._tier_motion_lower() is not None):
             return True
-        if ({"rca", "chroma"} & active or self._scaler_expected("double") or self._scaler_expected("downscale")
-                or ("dither" in active and self._dither_fit_step() == "dither10")):
+        if active - SCALER_KINDS.keys() or any(self._scaler_expected(kind) for kind in SCALER_KINDS):
             return True
         candidates = self.presets.plan().allowed.intersection((*quality_tiers.CANDIDATES, "denoise_temporal"))
         return any(self._tier_step_runs(step) for step in candidates)
@@ -1193,8 +1188,7 @@ class FitMixin:
     def _tier_step_runs(self, step):
         """Does this candidate (or Denoise without Temporal) change the running picture?"""
         if step == "bilinear":
-            return (self._chroma_scaler() == "spline36"
-                    and picture_status.pixel_layout(self._pixelformat())[1] not in (None, "4:4:4"))
+            return self.spline36_chroma
         if not all(STAGE_KINDS[stage] in self.active_shaders for stage in quality_tiers.STEP_STAGES[step]):
             return False
         if step == "denoise_temporal":
@@ -1787,8 +1781,7 @@ class FitMixin:
         self._tier_up_store(pair, again=True)
         if self._tier_up_key is not None:
             self._tier_up_tried.add(self._tier_up_key)
-        when = self._tier_timing(pair.frame, budget, (pair.between, pair.arrival),
-                                    pair.output_budgeted if pair.frame_with_output else None)
+        when = self._tier_timing(pair.frame, budget, (pair.between, pair.arrival), pair)
         self._tier_up_end(f"measured: whole frame {when} leaves no room")
         self.apply_picture()
         return True
@@ -1804,7 +1797,7 @@ class FitMixin:
         if not self._tier_charged_now(cost):
             return
         self._tier_said.add(("stored", key))
-        quality_tiers.cache().put(key, cost._replace(luma_back=0.0, movie=0.0, stream=0.0, mitchell=0.0,
+        quality_tiers.cache().put(key, cost._replace(luma_back=0.0, movie=0.0, stream=0.0,
                                                      temporal=0.0, builtin=0.0),
                                   f"{self._tier_what()} · {quality_tiers.UP_NAME}", quality_tiers.UP_STEPS,
                                   play=self._tier_play)
@@ -2055,8 +2048,7 @@ class FitMixin:
             return False        # (the ladder's 'most': every step that saves is taken, frames still drop)
         self._tier_take(decision.steps, budget, pair.frame, cached=False, cause=None if drops else cause,
                         parents=parents, reading=pair)
-        when = self._tier_timing(pair.frame, budget, (pair.between, pair.arrival),
-                                    pair.output_budgeted if pair.frame_with_output else None)
+        when = self._tier_timing(pair.frame, budget, (pair.between, pair.arrival), pair)
         self._player_note(f"Fit to this GPU: {', '.join(quality_tiers.STEP_NAMES[s] for s in decision.steps)} "
                           f"(measured: whole frame {when}; {decision.frame:.1f} ms expected)")
         if "double" in decision.steps:
@@ -2069,9 +2061,6 @@ class FitMixin:
         elif "max" in decision.steps:
             self._player_note(f"Double Max too slow on this GPU ({pair.double:.1f} ms per frame, whole frame {when}): "
                              "Double Movie doubles for this file")
-        if "downscale" in decision.steps:
-            self._player_note(f"Downscale too slow on this GPU ({pair.downscale:.2f} ms per frame, whole frame "
-                             f"{when}): Mitchell shrinks for this file")
         for step in decision.steps:
             if step in quality_tiers.CANDIDATES:
                 self._player_note(f"Fit to this GPU's candidate step for this file (whole frame {when}): "
@@ -2094,8 +2083,7 @@ class FitMixin:
         self.tier_drops = drops
         if drops and "drops" not in self._tier_said:
             self._tier_said.add("drops")
-            when = self._tier_timing(cost.frame, budget, (cost.between, cost.arrival),
-                                    cost.output_budgeted if cost.frame_with_output else None)
+            when = self._tier_timing(cost.frame, budget, (cost.between, cost.arrival), cost)
             if not self.gpu_fit_auto():
                 self._player_note(f"Frames drop ({when}): Fit to this GPU keeps your choices")
             elif cost.double and (held := self.presets.held("double")):
@@ -2131,7 +2119,7 @@ class FitMixin:
         if steps:
             what += f" · {', '.join(quality_tiers.STEP_NAMES[s] for s in steps)}"
         # the estimates are of the chain as it is now (_with_estimates), never written
-        quality_tiers.cache().put(key, cost._replace(luma_back=0.0, movie=0.0, stream=0.0, mitchell=0.0,
+        quality_tiers.cache().put(key, cost._replace(luma_back=0.0, movie=0.0, stream=0.0,
                                                      temporal=0.0, builtin=0.0), what, steps,
                                   over=again, play=self._tier_play)
 
@@ -2166,7 +2154,7 @@ class FitMixin:
                                   budget, self.frame_rate(),
                                   self._tier_up_cached if self.doubler_up else self.tier_cached, measuring, preparing,
                                   stream_off=off or '', motion=motion, denoise=self._tier_denoise_cause(),
-                                  up=self.doubler_up, ahead=bool(cost and cost.output_budgeted))
+                                  up=self.doubler_up, ahead=cost is not None and self._tier_ahead_for(cost))
         # Fit to this GPU never steps a shader of the user's: it says their share of the frame
         mine = self.your_shaders.cost_ms if self.your_shaders.running() else None
         return f"{line} · your shaders {mine:.1f} ms of it" if line and mine else line

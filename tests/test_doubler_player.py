@@ -319,11 +319,11 @@ def test_real_time_status_says_when_frames_drop_and_upscale_takes_over(youtube):
     assert ps.keeps_up(ps.RenderCost(3.0, 4.0), 60)[0] is True
     assert ps.keeps_up(ps.RenderCost(7.3, 9.0), 120)[0] is False and ps.keeps_up(None, 120) == (None, '')
     youtube.set_picture({'rescale': True})
+    youtube.loaded = True                       # the file is loaded before its size arrives
     show(youtube, HD, 3840, 2160)
     assert youtube._cost_timer.isActive()
     requests = []
     youtube.backend.command = lambda *args: requests.append(args) or 77
-    youtube.loaded = True
     youtube._query_cost()
     assert requests == [('get_property', 'vo-passes')]
     youtube.video_fps = 120.0
@@ -924,9 +924,9 @@ def test_the_cost_is_read_only_while_it_matters(youtube, monkeypatch):
     screen, otherwise every 4 s (inside mpv 0013's 5 s copy window), and never right after a seek."""
     import time
     youtube.set_picture({'rescale': True})
+    youtube.loaded = True                       # the file is loaded before its size arrives
     show(youtube, HD, 3840, 2160)
     assert 'double' in youtube.active_shaders and youtube._cost_timer.isActive()
-    youtube.loaded = True
     sent = []
     monkeypatch.setattr(youtube.backend, 'command', lambda *args: sent.append(args) or len(sent))
     passes = {'fresh': [{'desc': 'DBL Double 1', 'avg': 2_000_000}, {'desc': 'scale', 'avg': 1_000_000}]}
@@ -1099,6 +1099,7 @@ def test_a_user_shader_named_like_the_doubler_is_not_its_cost_shader(youtube, tm
     custom.write_text('//!HOOK MAIN\n')
     use_your_shaders(youtube, custom, apply=False)
     youtube.set_picture({'rescale': True})
+    youtube.loaded = True                       # the file is loaded before its size arrives
     show(youtube, HD, 3840, 2160)
     shaders = youtube.props['glsl-shaders']
     copy = next(s for s in shaders if Path(s).name.startswith('yours-'))     # mpv gets a copy, by its text

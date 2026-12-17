@@ -51,7 +51,6 @@ for sRGB, the gammas, linear, PQ and HLG are pinned byte for byte (`tests/test_d
 | shader failed | `On · Mitchell (Downscale failed on this GPU)` | `<scale> · Mitchell · Downscale failed on this GPU` |
 | file not writable | `On · Mitchell (Downscale shader could not be written)` | `<scale> · Mitchell · Downscale shader could not be written` |
 | its passes did not run where it shrinks | `On · Mitchell (Downscale did not run)` | `<scale> · Mitchell · Downscale did not run` |
-| Fit to this GPU's last shipped step (before Sharpen off and mpv built-in in place of Deband): the frame does not fit this GPU | `On · Mitchell (Downscale too slow on this GPU)` | `<scale> · Mitchell · Downscale too slow on this GPU` |
 | Rescale off | `Off` | `<scale> · Mitchell` |
 
 **Off means off, with mpv's baseline.** In each of these cases mpv's
@@ -62,11 +61,6 @@ for sRGB, the gammas, linear, PQ and HLG are pinned byte for byte (`tests/test_d
 * the video's transfer is not known, or a name it does not know (`player_stages.downscale_off`);
 * the GPU failed to compile the shader (`downscale_failed`, reset per file);
 * the file could not be written (`downscale_error`);
-* Fit to this GPU's step `Mitchell in place of Downscale`, the last of the shipped steps (Sharpen off and mpv
-  built-in in place of Deband come after it), where the measured frame does not fit even with every shipped
-  step before it that helps (for the rest of the file; undone when the frame's
-  budget grows, as at a slower speed;
-  [design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers));
 * its passes did not run where it shrinks the picture (or the doubled one) into its range: checked at
   run time as Restore is, in two `vo-passes` reads of newly rendered frames, and again at each new
   picture size (`PlayerWindow._scaler_expected`, `tests/test_scaler_hooks.py`); not where Double did not run
@@ -186,11 +180,26 @@ in the slow-clock state. Compare within one API, not across them:
 In the player, on 4K films shown at 1080p and 1440p (an HDR10 film tone-mapped to the SDR desktop, an
 SDR film), Downscale's own passes take 0.17–0.33 ms on Vulkan and 0.33–0.56 ms on Direct3D 11. On
 Vulkan the whole frame costs the same with Downscale as with Mitchell (within 0.02 ms on the SDR film,
-within the clock's swing on the HDR10 one); on Direct3D 11 Downscale costs 0.01–0.24 ms more a frame. So
-Fit to this GPU estimates Mitchell's time in Downscale's place per API
-([design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)): on Direct3D 11
-as `quality_tiers.MITCHELL_SHARE` (0.80) of Downscale's, on Vulkan as Downscale's own time
-(`MITCHELL_SHARE_VULKAN` 1.0), so on Vulkan that step saves nothing and is never taken.
+within the clock's swing on the HDR10 one); on Direct3D 11 Downscale cost 0.01–0.24 ms more a frame then.
+
+**Against Mitchell, whole frames, 16 December 2026** (the same card and build as the tables above, in the
+player off-screen on an SDR output at 23.976 fps, Downscale and Mitchell each visited three times in
+alternation): what Mitchell in Downscale's place saved per frame, and in brackets the largest difference
+between the visits of one setting (Downscale's / Mitchell's). A negative figure: Mitchell's frame took longer.
+
+| Source | Shown at | Vulkan | Direct3D 11 |
+|---|---|---:|---:|
+| 3840×2160 Dolby Vision, tone-mapped | 2560×1440 | +0.033 (0.041 / 0.063) | −0.012 (0.014 / 0.070) |
+| 3840×2160 Dolby Vision, tone-mapped | 1920×1080 | +0.054 (0.026 / 0.077) | −0.027 (0.018 / 0.078) |
+| 3840×2160 Dolby Vision, tone-mapped | 1280×720 | +0.046 (0.014 / 0.061) | −0.018 (0.048 / 0.034) |
+| 3840×1600 SDR | 2560×1066 | +0.001 (0.012 / 0.011) | −0.039 (0.022 / 0.039) |
+| 3840×1600 SDR | 1920×800 | −0.042 (0.002 / 0.004) | −0.026 (0.005 / 0.103) |
+| 3840×1600 SDR | 1280×533 | −0.016 (0.003 / 0.010) | −0.003 (0.060 / 0.046) |
+
+Mitchell's whole frame saved nothing beyond the visits'
+differences in any case, on either renderer, at 1.5×, 2× and 3× down. So Fit to this GPU has no step that
+runs Mitchell in Downscale's place
+([design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)).
 
 On the Vulkan HDR output (Windows HDR on, a real display), the whole frame with Downscale is within
 0.1 ms of Mitchell's, on a 4K HDR10 film and a 4K anime series shown at 1080p and 1440p

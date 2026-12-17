@@ -259,26 +259,29 @@ def test_double_stream_as_a_step_is_said_and_an_unwritable_one_is_undone(player,
     assert 'Double Stream' not in player.picture_values()['rescale']
 
 
-def test_downscale_too_slow_turns_to_mitchell_visibly(player):
-    """Fit to this GPU's last shipped step: Mitchell in Downscale's place, said on the Rescale row, the
-    Downscaling line, the Fit to this GPU line and the log."""
-    notes = []
-    player._diagnostic = notes.append
-    player.video_params = dict(UHD, pixelformat='yuv444p10')      # no chroma to upscale: Downscale alone
+def test_a_slow_chain_with_no_step_left_says_frames_drop(player, monkeypatch):
+    """Downscale alone (no chroma to upscale, nothing else of ours running) too slow at 120 fps: no step acts on it,
+    so nothing is given up, and the Fit to this GPU row, its line and the log say frames drop, never silent."""
+    said = []
+    monkeypatch.setattr(player.backend, 'note', said.append)
+    player.set_picture({'rescale': True, 'artifacts': False, 'deband': False, 'denoise': False, 'sharpen': False,
+                        'dither': 'Blue noise · static'})
+    player.video_params = dict(UHD, pixelformat='yuv444p10')
     player._video_format_changed()
     player.scale_state = picture_status.Scaling((3840, 2160), (2560, 1440))
     player.apply_picture()
-    assert 'downscale' in player.active_shaders and player.picture_values()['rescale'] == 'On · Downscale'
+    assert player.active_shaders - {'upscale'} == {'downscale'} and not player._scaler_expected('upscale')
+    assert player.picture_values()['rescale'] == 'On · Downscale'
     player.video_fps = 120.0
     slow = {'fresh': [{'desc': 'luxacris downscale 1', 'avg': 2.0e6}, {'desc': 'color decoding', 'avg': 6.6e6}]}
     player._cost_from(slow)
-    assert 'downscale' in player.active_shaders and not notes
     player._cost_from(slow)
-    assert 'downscale' not in player.active_shaders
-    assert player.picture_values()['rescale'] == 'On · Mitchell (Downscale too slow on this GPU)'
-    assert any('· Mitchell · Downscale too slow on this GPU' in line for line in player.processing_lines())
-    assert player.gpu_fit_line().startswith('Mitchell in place of Downscale · ')
-    assert notes and notes[-1].startswith('Player: Downscale too slow on this GPU (')
+    assert player.tier_drops and not player.tier_steps and 'downscale' in player.active_shaders
+    assert player.picture_values()['gpuFit'] == 'Auto · frames drop'
+    assert player.gpu_fit_line() == ('Frames drop · 8.6 of 8.3 ms per frame at 120 fps · no lighter step makes the '
+                                     'frame fit, so nothing is given up')
+    assert 'Player: Frames drop (8.6 of 8.3 ms per frame at 120 fps): no lighter step makes the frame fit, so ' \
+           'nothing is given up' in said
 
 
 @pytest.mark.parametrize('restorer', ['Restore · detail-preserving', 'Auto'])

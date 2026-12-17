@@ -442,8 +442,7 @@ class PictureMixin:
         self._tier_wants = {}       # by _doubler_shader, _rca_shader, _chroma_shader (Fit to this GPU's cache key)
         props = picture_properties(self.deband.isChecked(), self.deband_strength.currentText(),
                                    RESCALE_SCALER if self.rescale.isChecked() else None, bypass,
-                                   "bilinear" if self._bilinear_stepped() else self.rescale_policy.chroma,
-                                   self._deinterlace_mode())
+                                   self.rescale_policy.chroma, self._deinterlace_mode())
         # Setting deinterlace rebuilds mpv's filter chain (a visible hitch): only a change is sent.
         sent_deinterlace = self._sent_deinterlace     # as mpv has it, should this pass start over
         deinterlace = props["deinterlace"]
@@ -461,6 +460,9 @@ class PictureMixin:
         double = self._doubler_shader(bypass)
         props = with_doubler(props, double)
         props = with_chroma(props, self._chroma_shader(bypass, double))
+        if self._bilinear_stepped():     # read once Chroma's shader is decided (spline36_chroma)
+            props["cscale"] = "bilinear"
+            self._tier_candidates_used.add("bilinear")
         props = with_upscaler(props, None if bypass else self._upscale_shader())
         if not bypass and self.rescale.isChecked() and self.rescale_policy.downscales:
             props = with_downscaler(props, self._downscale_shader())
@@ -539,8 +541,6 @@ class PictureMixin:
         # Ours by the stage each shader was added at, never by file name: a user shader named
         # rca-*.glsl or double-*.glsl is "custom" and is never taken for Restore or Double.
         chain = props["glsl-shaders"]
-        if self._bilinear_stepped() and "chroma" not in chain.stages:
-            self._tier_candidates_used.add("bilinear")
         # a shader that reads frames ahead at the output stage (Motion's faster forms, a user's): mpv then renders
         # no next frame ahead, silently (Fit's budget, _tier_ahead_passes; before the cache judges it)
         self._tier_output_ahead = any(reads_output_ahead(path) for path in chain)

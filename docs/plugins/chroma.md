@@ -47,7 +47,6 @@ the chroma.`).
 | the shader file cannot be written | `shader could not be written` |
 | a GPU failure of its shader, named by the failure or by libplacebo's compile log just before it | `failed on this GPU` (for the rest of the file) |
 | its passes did not run (two `vo-passes` reads of newly rendered frames, as for Restore) | `did not run on the decoded frames (decoder …)` |
-| Fit to this GPU's step Spline36 in place of Chroma, where the frame does not fit | `too slow on this GPU` ([design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)) |
 
 Video with full-resolution chroma (4:4:4, RGB) has none to upscale: the line says `Not needed`, and
 nothing is off or logged. A failure that names no shader is blamed on it only after the larger
@@ -99,16 +98,48 @@ faster with Chroma. Double Movie's own time can move between visits.
 | 1080p → 2160p with Double | Vulkan | 0.1370 | 0.07877 | 0.16215 | -0.0115 |
 | 1080p → 2160p with Double | Direct3D 11 | 0.2479 | 0.08604 | 0.26990 | -0.0865 |
 
-[Fit to this GPU](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers) uses the
-video's colour conversion time to estimate Spline36's extra time. In the Vulkan and Direct3D 11 tests
-through 13 December 2026 on this card, the largest ratios were 4.540 for conversion alone,
-1.862 with reshaping and 4.127 with encoding.
-The last comes from the separate mpv runs. Fit rounds up to tenths and keeps the earlier estimates
-as lower bounds. Where Spline36 would take as long or longer, Fit keeps Chroma unless the viewer
-has also allowed Bilinear and the two steps together would save time. Fit prices Bilinear at
-36% of both Spline36 passes together, including colour conversion, whether it starts from
-Chroma or Spline36. The estimates can differ on another GPU. Fit measures the chain again
-after a step.
+**Against Spline36 and Bilinear, by source** (16 December 2026, the same card, in the player
+off-screen on an SDR output at 23.976 fps): each setting visited twice in each order, whole frame per
+new frame in ms, and in brackets the largest difference between the visits of one setting. The 2160p
+sources with Double are doubled to 7680×4320. Profile 8 has reshaping; profile 7 has a full enhancement
+layer (FEL), which mpv scales with Spline36 under Chroma and Spline36 and with Bilinear under Bilinear. Double
+is off with that
+layer ([double.md](double.md)), so its second rows are enlarged to 7680×4320 without it. The 1080p
+rows on Vulkan add a second run with Bilinear: Chroma and Spline36 there are six visits each.
+
+| Source | Renderer | Chroma | Spline36 | Bilinear |
+|---|---|---:|---:|---:|
+| 1080p SDR | Vulkan | 0.236 (0.007) | 0.249 (0.013) | 0.183 (0.003) |
+| 1080p SDR | Direct3D 11 | 0.316 (0.075) | 0.356 (0.005) | 0.253 (0.003) |
+| 1080p SDR, Double to 2160p | Vulkan | 3.668 (0.041) | 3.698 (0.072) | 3.551 (0.014) |
+| 1080p SDR, Double to 2160p | Direct3D 11 | 10.811 (0.050) | 10.865 (0.050) | 10.650 (0.132) |
+| 2160p HDR10, peak detection | Vulkan | 2.774 (0.377) | 2.868 (0.255) | 2.450 (0.024) |
+| 2160p HDR10, peak detection | Direct3D 11 | 3.962 (0.462) | 4.098 (0.362) | 3.510 (0.007) |
+| 2160p HDR10, Double | Vulkan | 16.471 (0.447) | 16.882 (1.228) | 15.343 (0.063) |
+| 2160p HDR10, Double | Direct3D 11 | 30.752 (1.213) | 30.229 (1.125) | 29.216 (0.076) |
+| 2160p Dolby Vision profile 8 | Vulkan | 0.520 (0.004) | 0.503 (0.002) | 0.339 (0.018) |
+| 2160p Dolby Vision profile 8 | Direct3D 11 | 0.658 (0.004) | 0.740 (0.017) | 0.456 (0.002) |
+| 2160p Dolby Vision profile 8, Double | Vulkan | 13.804 (0.118) | 13.771 (0.195) | 13.228 (0.040) |
+| 2160p Dolby Vision profile 8, Double | Direct3D 11 | 27.808 (0.178) | 27.800 (0.039) | 27.818 (0.036) |
+| 2160p Dolby Vision profile 7 FEL | Vulkan | 0.938 (0.012) | 1.133 (0.002) | 0.364 (0.002) |
+| 2160p Dolby Vision profile 7 FEL | Direct3D 11 | 2.890 (2.976) | 1.453 (0.015) | 1.006 (0.993) |
+| 2160p Dolby Vision profile 7 FEL, shown at 4320p | Vulkan | 3.413 (0.005) | 3.453 (0.167) | 2.760 (0.004) |
+| 2160p Dolby Vision profile 7 FEL, shown at 4320p | Direct3D 11 | 4.719 (0.104) | 4.906 (0.000) | 8.319 (8.797) |
+
+With each Chroma visit read against the Spline36 visit next to it in time (so a drift over the run
+cancels), Spline36 in Chroma's place made the frame lighter in both pairs in 2 of the 16 cases: profile 8
+alone on Vulkan, by 0.014 and 0.020 ms, and HDR10 doubled to 4320p on Direct3D 11, by 0.479 and 0.567 ms
+of a 30 ms frame. Chroma was lighter in both pairs in 10 cases, and the two pairs disagree in the other 4.
+The large differences on profile 7 with Direct3D 11 are one slow visit each (Chroma alone, Bilinear at
+4320p); their other visits and the passes agree with the rest. So [Fit to this GPU](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)
+has no step that runs Spline36 in Chroma's place. On a slower GPU this is not measured.
+
+Bilinear in place of Spline36 (a candidate step, off unless allowed) acts only where Spline36 is the
+chain's chroma scaler: chosen, or under Chroma where Chroma is off for the video. It never acts where
+Chroma runs: neither in Chroma's place nor on the Spline36 passes that enlarge Dolby Vision's full
+enhancement layer beside it, which Fit counts as no saving of Bilinear's. Fit counts it to save 64 % of
+Spline36's passes, colour conversion included (`BILINEAR_SHARE` 0.36); this share can differ on another
+GPU. Fit measures the chain again after a step.
 
 Vulkan and OpenGL use the same Chroma file in the player and the shader pack.
 Direct3D 11 uses the other file. OpenGL still uses Double's Direct3D 11 file.
