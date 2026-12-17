@@ -659,7 +659,8 @@ def _executable(name: str) -> str | None:
 #              on the displayed picture, before Dither, which must see the final values
 #   room       Room (luxacris.room), OUTPUT: the finished picture for the room it is watched in, before Dither;
 #              at CONVERTED, the same signal once per frame, where the stage is the frame's (as for Sharpen) and
-#              neither Motion nor your shaders at Output are in the chain (Room comes after them)
+#              neither Motion nor your shaders at Output are in the chain (Room comes after them); no shader
+#              where it runs in the renderer's colour mapping (SURROUND_PATCH, PlayerWindow._room_stage)
 #   dither     Dither (error diffusion), OUTPUT, always last
 PIPELINE = ("denoise", "restore", "deband", "custom", "chroma", "double", "custom_double", "upscale", "downscale",
             "custom_scaled", "levels", "motion", "sharpen", "custom_output", "room", "dither")
@@ -827,16 +828,27 @@ def with_room(props: dict, shader=None) -> dict:
     return with_stage(props, "room", shader) if shader else props
 
 
+def with_surround(props: dict, power, peak=None) -> dict:
+    """Room's part of libplacebo-opts on a build with SURROUND_PATCH (with_libplacebo): its power (room.exponent) and
+    the output peak in nits where it runs in the colour mapping; power 0 where it does not (off, or a pass of its own),
+    sent: libplacebo keeps a value left out. None: a build without the options, which gets none."""
+    if power is None:
+        return with_libplacebo(props, surround_power=None, surround_peak=None)
+    if not power:
+        return with_libplacebo(props, surround_power="0", surround_peak=None)
+    return with_libplacebo(props, surround_power=repr(power), surround_peak=str(peak))
+
+
 def with_dither(props: dict, method: str, bits=None, shader=None, depth=None) -> dict:
     """Output dithering for a method planned by luxacris.dither.plan. The
     error-diffusion shader hooks the final picture, so it goes last. Error
     diffusion without its shader is the caller's error: the plan decides (and
     says) what runs instead, never this function. `depth`: libplacebo's dither's
     (luxacris.dither.properties)."""
-    from .dither import properties
+    from .dither import placebo_options, properties
     if method == "ed" and not shader:
         raise ValueError("error diffusion planned without its shader")
-    props = {**props, **properties(method, bits, depth)}
+    props = with_libplacebo({**props, **properties(method, bits, depth)}, **placebo_options(method))
     if method == "ed":
         props = with_stage(props, "dither", shader)
     return props
@@ -846,6 +858,16 @@ def with_dither(props: dict, method: str, bits=None, shader=None, depth=None) ->
 # mixing, kept with the frame, so Sharpen and Room there run once per frame (sharpen.STAGES, room.STAGES), not at
 # every refresh.
 CONVERTED_PATCH = "libplacebo-0017-"
+
+# The player's mpv build's libplacebo patch that applies Room's correction (luxacris.room) in the renderer's own
+# colour mapping, after the tone and gamut mapping and before the output's encoding, with no pass of its own
+# (libplacebo-opts' surround_power and surround_peak: with_surround).
+SURROUND_PATCH = "libplacebo-0028-"
+
+# The player's mpv build's patch with set-options: the renderer's options of a picture change set in one command, all
+# or none of them, and taken by the renderer in one update (MpvBackend.picture). Room runs in the colour mapping only
+# with it (PlayerWindow._room_stage: its part of libplacebo-opts and the shader chain change in the same update).
+TOGETHER_PATCH = "0020-"
 
 # The player's mpv build's libplacebo patch with the plane stages before the film grain (LUMA_PREGRAIN,
 # CHROMA_PREGRAIN): where the build has them, Denoise, Restore and Deband hook them (shader_forms.before_grain),
@@ -871,24 +893,39 @@ def hook_formats_on(carried: bool, yours=False) -> bool:
     return bool(carried) and not yours
 
 
-def _with_libplacebo_switch(props, enabled, on):
-    """Set a supported switch explicitly in either direction. mpv keeps some omitted options until the
-    output is recreated. None means this build does not have the option."""
-    name = enabled.partition("=")[0]
-    pending = None if on is None else (enabled if on else name + "=no")
-    original = props.get("libplacebo-opts") or ""
-    options = []
-    for option in original.split(","):
-        if option.partition("=")[0] == name:
-            if pending:
-                options.append(pending)
-                pending = None
+def libplacebo_value(value: str, options: dict) -> str:
+    """libplacebo-opts' value `value` with `options` ({name: value, or None to leave it out}) in it: each in its place,
+    a new one after the rest, every other option as it is (libplacebo_value's callers: with_libplacebo and
+    with_libplacebo_option_arguments)."""
+    pending = dict(options)
+    out = []
+    for option in (value or "").split(","):
+        name = option.partition("=")[0]
+        if name in pending:
+            if pending[name] is not None:
+                out.append(f"{name}={pending[name]}")
+            pending[name] = None
         elif option:
-            options.append(option)
-    if pending:
-        options.append(pending)
-    updated = ",".join(options)
+            out.append(option)
+    return ",".join(out + [f"{name}={v}" for name, v in pending.items() if v is not None])
+
+
+def with_libplacebo(props: dict, **options) -> dict:
+    """props with libplacebo-opts, the one value mpv keeps of it, made from what its owners set: each owner sets its
+    own options here (`options`: libplacebo's name, a value or None to leave it out) and every other owner's stay,
+    so no owner's step depends on another's coming before or after it. An option left out keeps libplacebo's last
+    value until the output is made anew (but those mpv's own options set again): an owner that must turn one off
+    sends it off."""
+    original = props.get("libplacebo-opts") or ""
+    updated = libplacebo_value(original, options)
     return props if updated == original else {**props, "libplacebo-opts": updated}
+
+
+def _with_libplacebo_switch(props, enabled, on):
+    """Set a supported switch explicitly in either direction (with_libplacebo). None means this build does not
+    have the option."""
+    name, _, value = enabled.partition("=")
+    return with_libplacebo(props, **{name: None if on is None else (value if on else "no")})
 
 
 def with_hook_formats(props: dict, carried: bool) -> dict:
@@ -912,11 +949,11 @@ def with_libplacebo_option_arguments(args, option: str) -> list:
     or a libplacebo-opts of its own where there is none."""
     args = list(args)
     prefix = "--libplacebo-opts="
+    name, _, value = option.partition("=")
     last = max((i for i, arg in enumerate(args) if arg.startswith(prefix)), default=None)
     if last is None:
         return args + [prefix + option]
-    opts = args[last][len(prefix):]
-    args[last] = prefix + ",".join(o for o in (opts, option) if o)
+    args[last] = prefix + libplacebo_value(args[last][len(prefix):], {name: value})
     return args
 
 
@@ -930,10 +967,7 @@ def with_peak_on_gpu(props: dict, carried: bool) -> dict:
     """The player's picture properties with PEAK_ON_GPU_OPTION in libplacebo-opts on a build that carries
     PEAK_ON_GPU_PATCH: the same picture (within rounding), and on Direct3D 11 no frame dropped for the
     measurement's read-back at 4K 120 Hz (local-player design 8). Another mpv has no such option."""
-    opts = props.get("libplacebo-opts") or ""
-    if not carried or PEAK_ON_GPU_OPTION in opts.split(","):
-        return props
-    return {**props, "libplacebo-opts": ",".join(o for o in (opts, PEAK_ON_GPU_OPTION) if o)}
+    return _with_libplacebo_switch(props, PEAK_ON_GPU_OPTION, True) if carried else props
 
 
 def with_peak_on_gpu_arguments(args, carried: bool) -> list:

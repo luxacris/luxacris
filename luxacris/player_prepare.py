@@ -72,7 +72,7 @@ class PlaybackSession(gpu_prepare.Playback):
             send()
             return
         if name in ('stop', 'quit'):
-            self.cancel_commands(keep_settings=name == 'stop')
+            self.cancel_commands(keep_settings=name != 'quit')
             self.phase = 'stopping'
             send()
             if name == 'stop':
@@ -117,10 +117,13 @@ class PlaybackSession(gpu_prepare.Playback):
         self.frame_request = None
         self.awaiting_file = False
 
-    def cancel_commands(self, *, keep_settings=False):
+    def cancel_commands(self, *, keep_settings=True):
+        """The commands held for a preparation (and the seeks waiting for a frame) dropped. The settings among them
+        (a property but pause, a picture change's options) are the picture's state, not the file's: sent, but at
+        quit (`keep_settings` False)."""
         self.wait.stop()
         for request, args, send in self.commands:
-            if keep_settings and args[0] == 'set_property' and args[1] != 'pause':
+            if keep_settings and (args[0] == 'set-options' or args[0] == 'set_property' and args[1] != 'pause'):
                 send()
             else:
                 self._forget(request)

@@ -2413,9 +2413,9 @@ class LocalPlayerWindow(PlayerWindow):
         for record in (held[3] if held else None, self.asked_open):
             self._fail(record, message)
 
-    def _event(self, message):
+    def _mpv_message(self, message):
         if message.get("request_id") in self._requests:
-            super()._event(message)     # a query() reply: the base hands it to its callback
+            super()._mpv_message(message)     # a query() reply: the base hands it to its callback
             return
         event = message.get("event")
         opened = self.opened or self._calibration is not None     # a calibration clip has no path of its own
@@ -2432,7 +2432,7 @@ class LocalPlayerWindow(PlayerWindow):
         if page is not None and page.entry_failure(message):
             # An entry of a page's playlist failed and the next in play order opens (design 11.31): the page said
             # why, and the window stays on the video
-            super()._event({**message, "reason": "entry-error"})
+            super()._mpv_message({**message, "reason": "entry-error"})
             for feature in self.features:
                 feature.event(message)
             return
@@ -2446,7 +2446,7 @@ class LocalPlayerWindow(PlayerWindow):
             if not self.audio_state.get("current-ao"):
                 self.audio_state.pop("current-ao", None)  # absence must be confirmed for this file
             self._start_clock_wait()
-        super()._event(message)
+        super()._mpv_message(message)
         if event == "start-file":
             self._frame_back = False
             self.unpause_waiting = False  # a new file drops any deferred unpause

@@ -173,6 +173,115 @@ def test_web_extraction_result_belongs_to_the_loaded_file(monkeypatch):
         assert backend.ytdl_extracted is expected
 
 
+def picture_backend(monkeypatch, together=True):
+    """A backend that writes to a list (each command and its request id), on the player's build (`together`: it
+    sets a picture change's options in one command, set-options) or another; the test answers for mpv (answer)."""
+    from luxacris.backend import MpvBackend
+    app()
+    monkeypatch.setattr(MpvBackend, 'connected', property(lambda self: True))
+    backend = MpvBackend()
+    backend.options_together = together
+    written = []
+    monkeypatch.setattr(backend.socket, 'write', lambda data: written.append(json.loads(bytes(data))))
+    return backend, written
+
+
+def answer(backend, message, error='success', data=None):
+    backend.lines.append(json.dumps({'request_id': message['request_id'], 'error': error, 'data': data}).encode())
+    backend._dispatch()
+
+
+def test_a_picture_change_sends_the_renderers_options_written_together_as_one_command(monkeypatch):
+    """The renderer's options a picture change writes with nothing else between them (a change made inside it joins
+    it) go as one set-options at its end, each value as set_property takes it; one alone goes as set_property, and
+    other properties at once."""
+    backend, written = picture_backend(monkeypatch)
+    try:
+        shaders = ['C:/a b/#1 "x".glsl', 'C:/Grüße;2.glsl']
+        with backend.picture():
+            backend.set('glsl-shaders', shaders)
+            with backend.picture():
+                backend.set('libplacebo-opts', {'surround_power': '0.5'})
+                backend.set('deband', True)
+            assert written == []
+        assert [m['command'] for m in written] == [
+            ['set-options', {'glsl-shaders': shaders, 'libplacebo-opts': {'surround_power': '0.5'}, 'deband': True}]]
+        backend.set('scale', 'lanczos')
+        backend.set('sid', 2)
+        assert [m['command'] for m in written[1:]] == [['set_property', 'scale', 'lanczos'], ['set_property', 'sid', 2]]
+    finally:
+        backend.deleteLater()
+
+
+def test_what_a_picture_change_writes_reaches_mpv_in_the_order_written(monkeypatch):
+    """A change owns the order of what it writes: a property, a command or a renderer output's re-creation (vo)
+    written after renderer options goes after them, and the options written after it at the change's end."""
+    backend, written = picture_backend(monkeypatch)
+    try:
+        with backend.picture():
+            backend.set('target-trc', 'pq')
+            backend.set('target-peak', 600)
+            backend.set('vo', 'gpu-next')
+            backend.set('glsl-shaders', [])
+            backend.command('vf', 'remove', '@levels')
+            backend.set('dscale', 'mitchell')
+            backend.set('pause', False)
+        assert [m['command'] for m in written] == [
+            ['set-options', {'target-trc': 'pq', 'target-peak': 600}], ['set_property', 'vo', 'gpu-next'],
+            ['set_property', 'glsl-shaders', []], ['vf', 'remove', '@levels'], ['set_property', 'dscale', 'mitchell'],
+            ['set_property', 'pause', False]]
+    finally:
+        backend.deleteLater()
+
+
+def test_a_build_without_set_options_gets_each_option_as_it_is_written(monkeypatch):
+    """Another mpv build has no set-options: a picture change's options go one by one, as they are written."""
+    backend, written = picture_backend(monkeypatch, together=False)
+    try:
+        with backend.picture():
+            backend.set('scale', 'lanczos')
+            backend.set('dscale', 'mitchell')
+            assert len(written) == 2
+        assert [m['command'] for m in written] == [['set_property', 'scale', 'lanczos'],
+                                                   ['set_property', 'dscale', 'mitchell']]
+    finally:
+        backend.deleteLater()
+
+
+def test_a_refused_picture_change_is_said_once_naming_the_option(monkeypatch):
+    """mpv refuses a change as a whole (all or nothing) and names the option: the error banner and the Playback log
+    say it once (command_error), as a refused set_property; the next change goes as it is."""
+    backend, written = picture_backend(monkeypatch)
+    errors = []
+    backend.command_error.connect(errors.append)
+    try:
+        with backend.picture():
+            backend.set('scale', 'lanczos')
+            backend.set('dscale', 'no-such-scaler')
+        answer(backend, written[0], 'error running command', {'refused': 'dscale', 'reason': 'invalid parameter'})
+        assert errors == ["mpv: error running command (('set-options', 'dscale'))"]
+        with backend.picture():
+            backend.set('dscale', 'mitchell')
+            backend.set('cscale', 'bilinear')
+        assert written[-1]['command'] == ['set-options', {'dscale': 'mitchell', 'cscale': 'bilinear'}]
+    finally:
+        backend.deleteLater()
+
+
+def test_nothing_of_a_picture_change_goes_while_closing(monkeypatch):
+    """Closing (quit asked): the options of a change still open are not sent, before quit or after it."""
+    backend, written = picture_backend(monkeypatch)
+    try:
+        with backend.picture():
+            backend.set('scale', 'lanczos')
+            backend.closing = True
+            backend.command('quit')
+            backend.set('dscale', 'mitchell')
+        assert [m['command'] for m in written] == [['quit']]
+    finally:
+        backend.deleteLater()
+
+
 def test_the_backend_puts_its_mpv_in_the_job(tmp_path, monkeypatch):
     """Every mpv the backend starts goes in child_jobs.MPV, so it ends with the player (a crash
     included). A Python that refuses mpv's options stands in for mpv."""
@@ -186,6 +295,30 @@ def test_the_backend_puts_its_mpv_in_the_job(tmp_path, monkeypatch):
     backend.start(0, web=False)
     try:
         assert contained and contained[0] == backend.process.processId() != 0
+    finally:
+        backend.closing = True
+        backend.retry.stop()
+        if backend.process.state() != QProcess.ProcessState.NotRunning:
+            backend.process.kill()
+            backend.process.waitForFinished(3000)
+
+
+@pytest.mark.parametrize('carried', [True, False])
+def test_the_backend_reads_from_its_mpv_whether_it_sets_options_together(tmp_path, monkeypatch, carried):
+    """Whether a picture change goes as one set-options is the started mpv's mark (config.TOGETHER_PATCH), read at
+    each start. A Python that refuses mpv's options stands in for mpv."""
+    from luxacris import backend as backend_module, mpv_build
+    from luxacris.config import TOGETHER_PATCH
+    from PySide6.QtCore import QProcess
+    asked = []
+    monkeypatch.setattr(mpv_build, 'carries', lambda path, patch: asked.append((path, patch)) or carried)
+    monkeypatch.setattr(backend_module, 'executable', lambda name: sys._base_executable)
+    app()
+    backend = backend_module.MpvBackend()
+    backend.options_together = not carried
+    backend.start(0, web=False)
+    try:
+        assert backend.options_together is carried and (sys._base_executable, TOGETHER_PATCH) in asked
     finally:
         backend.closing = True
         backend.retry.stop()

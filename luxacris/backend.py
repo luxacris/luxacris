@@ -10,11 +10,13 @@ import tempfile
 import time
 import uuid
 from collections import deque
+from contextlib import contextmanager
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 from PySide6.QtNetwork import QLocalSocket
 
-from .config import GPU_SHADER_CACHE, MissingOverride, executable, renderer_arguments, ytdl_raw_options
+from .config import (GPU_SHADER_CACHE, TOGETHER_PATCH, MissingOverride, executable, renderer_arguments,
+                     ytdl_raw_options)
 from .display_output import OVERLAY_PROPERTIES
 
 
@@ -154,6 +156,31 @@ OBSERVED = ("video-sync", "time-pos", "duration", "pause", "sid", "media-title",
 # Commands that move playback: a player keeps mpv's core free around them (vo-passes reads).
 SEEKS = ('seek', 'frame-step', 'frame-back-step', 'revert-seek', 'sub-seek')
 
+# The options of mpv's renderer: vo_gpu_next's two option groups (the deband and ICC options inside the first) and the
+# video equalizer. The player's build (TOGETHER_PATCH) sets several in one command and its renderer takes them in one
+# update, so the ones a picture change writes together go as one command (MpvBackend.picture).
+RENDERER_OPTIONS = frozenset("""
+    gpu-dumb-mode gamma-factor gamma-auto target-prim target-trc target-peak hdr-reference-white sdr-adjust-gamma
+    treat-srgb-as-power22 target-contrast target-gamut tone-mapping tone-mapping-param inverse-tone-mapping
+    tone-mapping-max-boost tone-mapping-visualize gamut-mapping-mode hdr-compute-peak hdr-peak-percentile
+    hdr-peak-decay-rate hdr-scene-threshold-low hdr-scene-threshold-high hdr-contrast-recovery hdr-contrast-smoothness
+    hdr-offsets hdr-trims hdr-scene-black hdr-source-gamut hdr-static-levels hdr-scene-ahead hdr-scene-ahead-time
+    opengl-pbo scaler-resizes-only correct-downscaling linear-downscaling linear-upscaling sigmoid-upscaling
+    sigmoid-center sigmoid-slope fbo-format dither-depth dither dither-size-fruit temporal-dither temporal-dither-period
+    error-diffusion background opengl-rectangle-textures background-color background-tile-color-0
+    background-tile-color-1 background-tile-size interpolation interpolation-threshold blend-subtitles glsl-shaders
+    glsl-shader-opts deband deband-iterations deband-threshold deband-range deband-grain sharpen gpu-tex-pad-x
+    gpu-tex-pad-y use-embedded-icc-profile icc-profile icc-profile-auto icc-cache icc-cache-dir icc-intent
+    icc-force-contrast icc-3dlut-size icc-use-luma gpu-shader-cache gpu-shader-cache-dir gpu-hwdec-interop sub-hdr-peak
+    sub-ass-color-space image-subs-hdr-peak image-subs-scale image-subs-scale-antiring allow-delayed-peak-detect
+    border-background background-blur-radius corner-rounding interpolation-preserve next-frame-ahead lut lut-type
+    image-lut image-lut-type target-lut target-colorspace-hint target-colorspace-hint-mode
+    target-colorspace-hint-strict libplacebo-opts brightness saturation contrast hue gamma video-output-levels
+""".split()) | {f"{scaler}{part}" for scaler in ("scale", "dscale", "cscale", "tscale")
+                for part in ("", "-param1", "-param2", "-blur", "-taper", "-wparam", "-wtaper", "-clamp", "-radius",
+                             "-antiring", "-window")}
+
+
 # mpv's output when its GPU device is gone: a display-driver reset (TDR) or a removed GPU.
 # libplacebo marks the device failed and mpv keeps running without a picture; it cannot
 # create a new device itself. Lower case.
@@ -216,6 +243,10 @@ class MpvBackend(QObject):
         self.dispatch.timeout.connect(self._dispatch)
         self.pending = {}
         self.request_id = 0
+        # The renderer's options of the picture change being made (picture, set) and how deep its changes nest; whether
+        # this mpv sets them together (TOGETHER_PATCH: set-options), read at start
+        self._picture_wanted, self._picture_depth = {}, 0
+        self.options_together = False
         self.ytdl_extracted = False      # None while the current web file's extraction result is outstanding
         self.first_track_request = None   # the list requested at file-loaded for the current file
         self.last_seek = 0.0     # time.monotonic() of the last seek or frame step sent to mpv
@@ -321,6 +352,8 @@ class MpvBackend(QObject):
             self.note(f"Player: {self.mpv_text}")
         self.mpv_path = mpv
         self._framed = self._update_failed = False
+        from . import mpv_build
+        self.options_together = mpv_build.carries(mpv, TOGETHER_PATCH)
         self.web = web
         self.observed = tuple(dict.fromkeys((*OBSERVED, *observe)))
         self._start_args = (window_id, tuple(extra), web, tuple(observe), ytdl, ytdl_path)
@@ -504,6 +537,8 @@ class MpvBackend(QObject):
     def _send(self, args, extra=None, *, during_load=False, now=False):
         if not self.connected:
             return None
+        if self._picture_wanted:
+            self._send_picture()        # what a picture change wrote before this reaches mpv before it
         if args[0] == "request_log_messages":
             self.ipc_level = args[1]
         if args[0] == "loadfile" and self.privacy and self.privacy.private_video and self.ipc_level == "warn":
@@ -565,7 +600,39 @@ class MpvBackend(QObject):
                 self._write_command(request, command, packet)
 
     def set(self, prop, value):
-        return self.command("set_property", prop, value)
+        """Set a property. One of the renderer's options (RENDERER_OPTIONS) goes with the ones written next to it in
+        the picture change it is set in (picture); else, or on a build without set-options (options_together), at
+        once."""
+        if prop not in RENDERER_OPTIONS or not self.options_together:
+            return self.command("set_property", prop, value)
+        self._picture_wanted[prop] = value
+        if not self._picture_depth:
+            self._send_picture()
+        return None
+
+    @contextmanager
+    def picture(self):
+        """A picture change: what it writes, in the changes it makes (nested ones join it), reaches mpv in the order
+        written, and the renderer's options it writes with nothing else between them go as one command (_send_picture),
+        so the renderer never draws part of them."""
+        self._picture_depth += 1
+        try:
+            yield
+        finally:
+            self._picture_depth -= 1
+            if not self._picture_depth:
+                self._send_picture()
+
+    def _send_picture(self):
+        """The renderer's options collected (set) as one command: one alone as set_property; several as set-options,
+        which mpv sets all or none of and its renderer takes in one update. Nothing goes while closing."""
+        options, self._picture_wanted = self._picture_wanted, {}
+        if not options or self.closing:
+            return
+        if len(options) == 1:
+            self.command("set_property", *next(iter(options.items())))
+        else:
+            self.command("set-options", options)
 
     def _read(self):
         if self.closing:
@@ -687,6 +754,9 @@ class MpvBackend(QObject):
             # is unavailable until frames are timed; the player asks again later.
             if message.get("error", "success") != "success" and args != ("get_property", "estimated-vf-fps"):
                 command = args[:1] if private_request else args[:2] if args else 'command'
+                if args and args[0] == "set-options":
+                    # a picture change mpv refused as a whole (none of it set): the option it named
+                    command = (args[0], (message.get("data") or {}).get("refused"))
                 if args and args[0] in ('af', 'vf') and len(args) > 2 and str(args[2]).startswith('@'):
                     # a filter of ours, named by its label (no address in it): its owner takes a refusal
                     # (PlayerWindow._error, Feature.filter_refused)

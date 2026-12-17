@@ -552,12 +552,13 @@ class SourceMixin:
                     self._video_format_changed()
             return
         self.display.expect(colour)
-        if self.display.source() is None:
-            self.display.apply()
-            self._room_follows()            # a header that says HDR, once the file is loaded: Room
+        with self.backend.picture():        # its output, Room and the picture for it: one change
+            if self.display.source() is None:
+                self.display.apply()
+                self._room_follows()        # a header that says HDR, once the file is loaded: Room
                                             # before the first frame
-        if self.video_params:
-            self._video_format_changed()    # the enhancement layer its RPU names (Chroma, Denoise)
+            if self.video_params:
+                self._video_format_changed()    # the enhancement layer its RPU names (Chroma, Denoise)
 
     def load_options(self, position, paused):
         """Per-file loadfile options. The file's audio track is the format choice's (audio_language): mpv takes

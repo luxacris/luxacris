@@ -158,8 +158,8 @@ class DisplayIntegration:
     def reprobe(self):
         """The display changed by itself (a refresh-rate switch toggled HDR): when
         the probe differs, follow it like a monitor change (switching status, RCA
-        steps aside, new target to mpv). True when it did."""
-        with self.collect_fit_changes():
+        steps aside, new target to mpv), as one change of the picture (backend.picture). True when it did."""
+        with self.window.backend.picture(), self.collect_fit_changes():
             before = self.info
             self.probe()
             if self.info == before:
@@ -255,7 +255,12 @@ class DisplayIntegration:
     def apply(self, probe=False, rca=True, settle=False):
         """Send what changed; True when anything was sent. With `rca`, a change
         of what RCA's programs are compiled for (per file: target-peak, hint
-        mode) lets Auto RCA step aside first; callers that already did pass False."""
+        mode) lets Auto RCA step aside first; callers that already did pass False.
+        The output's options and a picture made again for them go as one command (backend.picture)."""
+        with self.window.backend.picture():
+            return self._apply(probe, rca, settle)
+
+    def _apply(self, probe, rca, settle):
         backend = self.window.backend
         if probe:
             self.probe()
@@ -855,13 +860,20 @@ class DisplayIntegration:
             return target
         return {}
 
-    def room_plan(self):
-        """Room for the open video on the output as it is (display_output.room_plan)."""
-        return room_plan(self.effective(), self.info, self.room_kind(), self.room_target())
+    def room_plan(self, mapped=None):
+        """Room for the open video on the output as it is (display_output.room_plan), in its place: the renderer's
+        colour mapping where `mapped`; None: the window's place for the shaders it sent last (room_mapped)."""
+        return room_plan(self.effective(), self.info, self.room_kind(), self.room_target(), self._room_mapped(mapped))
+
+    def _room_mapped(self, mapped=None):
+        if mapped is None:
+            place = getattr(self.window, "room_mapped", None)
+            mapped = place is not None and place()
+        return mapped
 
     def room_value(self):
         """The Room row's value: the chosen room, and where it does nothing now, why."""
-        plan = room_plan(self.setup, self.info, self.room_kind(), self.room_target())
+        plan = room_plan(self.setup, self.info, self.room_kind(), self.room_target(), self._room_mapped())
         name = ROOMS[plan.room]
         if plan.room == "dark":
             return name
@@ -1065,8 +1077,9 @@ class DisplayIntegration:
         before = self.info
         self.probe()
         if self.info != before:
-            self.apply()
-            self._probed()
+            with self.window.backend.picture():     # the output's options and Room's for it: one change
+                self.apply()
+                self._probed()
             self.window.display_changed()
             # mpv has switched by itself; its target shows once it is rendered.
             QTimer.singleShot(int(self.PENDING_SECONDS * 1000) + 100, self.window, self.window.target_settled)

@@ -964,16 +964,16 @@ class PlayerWindow(ControlsMixin, NextMixin, InfoMixin, SubtitlesMixin, SourceMi
         if self.browser_refresh is not None and not self._closing and self._match_feature():
             self.browser_refresh.window_state(self.isFullScreen() and self.isVisible(), self.isMinimized())
 
-    def _event(self, message):
+    def _mpv_message(self, message):
         if self._playback is not None:
             self._playback.observe(message)
         page = page_playlist_of(self)
         if self.browser_refresh is not None and page is not None and page.entry_failure(message):
             # An entry of a page's playlist failed and the next one opens (design 11.31): the page said why, and the
-            # window stays on the video (the local window asks its page itself: LocalPlayerWindow._event)
+            # window stays on the video (the local window asks its page itself: LocalPlayerWindow._mpv_message)
             message = {**message, 'reason': 'entry-error'}
         event = message.get('event')
-        super()._event(message)
+        super()._mpv_message(message)
         if self.browser_preview is not None and message.get('name') in ('storyboard', 'duration'):
             self.browser_preview.refresh()
         if self.browser_refresh is not None:       # the YouTube window's features (the local window hands out its own)

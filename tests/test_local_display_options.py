@@ -254,6 +254,16 @@ def test_the_profile_file_is_read_only_when_chosen_started_or_applied(window, mo
     assert reads == [str(good)] * 2
 
 
+def test_the_outputs_options_go_to_mpv_as_one_command(window):
+    """Another output (here Windows HDR found on): the renderer's options it changes reach mpv as one command, which
+    mpv's renderer takes in one update."""
+    load(window, window.fake, window.files['Ep 1.mkv'])
+    window.display.info = HDR
+    window.fake.clear()
+    window.display.apply()
+    assert window.fake.together('hdr-reference-white', 'sub-hdr-peak')
+
+
 # ------------------------------------------------------------------ ranges on the Video page
 def test_input_and_output_range_are_on_the_video_page(window):
     menu = window.settings_menu

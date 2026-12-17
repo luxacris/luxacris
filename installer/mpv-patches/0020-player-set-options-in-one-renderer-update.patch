@@ -1,0 +1,255 @@
+diff --git a/DOCS/man/input.rst b/DOCS/man/input.rst
+index 8aec01f881..fdc80185fc 100644
+--- a/DOCS/man/input.rst
++++ b/DOCS/man/input.rst
+@@ -875,6 +875,15 @@ Configuration Commands
+     was already included, its previous options are not reset before it is
+     reparsed.
+ 
++``set-options <map>``
++    Set options of the renderer (``vo_gpu_next``'s and the video equalizer's),
++    given as one map of option names and values, all or nothing: every pair is
++    checked first, and if one is refused (not such an option, or a value it
++    does not take), no option changes and the command fails; a JSON IPC
++    reply's ``data`` then names the option (``refused``) and why
++    (``reason``). The options set reach the renderer together, in one update.
++    The map is a node: only through the client API or JSON IPC.
++
+ ``write-watch-later-config``
+     Write the resume config file that the ``quit-watch-later`` command writes,
+     but continue playback normally.
+diff --git a/input/cmd.h b/input/cmd.h
+index 04bf0cac94..b2dba7085a 100644
+--- a/input/cmd.h
++++ b/input/cmd.h
+@@ -21,6 +21,7 @@
+ #include <stdbool.h>
+ 
+ #include "misc/bstr.h"
++#include "mpv/client.h"
+ #include "options/m_option.h"
+ 
+ #define MP_CMD_DEF_MAX_ARGS 15
+@@ -95,6 +96,7 @@ struct mp_cmd_arg {
+         double d;
+         char *s;
+         char **str_list;
++        struct mpv_node node;
+         void *p;
+     } v;
+ };
+diff --git a/input/ipc.c b/input/ipc.c
+index 1d28f12537..f9dcb7c658 100644
+--- a/input/ipc.c
++++ b/input/ipc.c
+@@ -351,8 +351,10 @@ static char *json_execute_command(struct mpv_handle *client, void *ta_parent,
+             if (rc >= 0)
+                 send_reply = false;
+         } else {
+-            rc = mpv_command_node(client, cmd_node, &result_node);
+-            if (rc >= 0)
++            // A refusal's details (set-options names the option) are the
++            // error reply's data.
++            rc = mp_client_command_node(client, cmd_node, &result_node);
++            if (rc >= 0 || result_node.format != MPV_FORMAT_NONE)
+                 mpv_node_map_add(ta_parent, &reply_node, "data", &result_node);
+         }
+ 
+diff --git a/player/client.c b/player/client.c
+index 61c998dbb8..70bf79f9b5 100644
+--- a/player/client.c
++++ b/player/client.c
+@@ -1154,15 +1154,25 @@ int mpv_command_node(mpv_handle *ctx, mpv_node *args, mpv_node *result)
+     int r = run_client_command(ctx, mp_input_parse_cmd_node(ctx->log, args), result ? &rn : NULL);
+     if (result && r >= 0)
+         *result = rn;
++    else
++        mpv_free_node_contents(&rn);
+     return r;
+ }
+ 
++int mp_client_command_node(mpv_handle *ctx, mpv_node *args, mpv_node *result)
++{
++    *result = (struct mpv_node){.format = MPV_FORMAT_NONE};
++    return run_client_command(ctx, mp_input_parse_cmd_node(ctx->log, args), result);
++}
++
+ int mpv_command_ret(mpv_handle *ctx, const char **args, mpv_node *result)
+ {
+     struct mpv_node rn = {.format = MPV_FORMAT_NONE};
+     int r = run_client_command(ctx, mp_input_parse_cmd_strv(ctx->log, args), result ? &rn : NULL);
+     if (result && r >= 0)
+         *result = rn;
++    else
++        mpv_free_node_contents(&rn);
+     return r;
+ }
+ 
+diff --git a/player/client.h b/player/client.h
+index eed1a1cc8a..b38d93fbee 100644
+--- a/player/client.h
++++ b/player/client.h
+@@ -35,6 +35,10 @@ struct mpv_handle *mp_new_client(struct mp_client_api *clients, const char *name
+ void mp_client_set_weak(struct mpv_handle *ctx);
+ struct mp_log *mp_client_get_log(struct mpv_handle *ctx);
+ struct mpv_global *mp_client_get_global(struct mpv_handle *ctx);
++// mpv_command_node(), whose result is set on an error too (a refusal's details,
++// for a command that gives them; MPV_FORMAT_NONE otherwise)
++int mp_client_command_node(struct mpv_handle *ctx, struct mpv_node *args,
++                           struct mpv_node *result);
+ 
+ void mp_client_broadcast_event_external(struct mp_client_api *api, int event,
+                                         void *data);
+diff --git a/player/command.c b/player/command.c
+index 173ff59499..048e32d56a 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -5880,8 +5880,8 @@ const struct mp_cmd_def mp_cmd_list = { "list", cmd_list, .exec_async = true };
+ void mp_cmd_ctx_complete(struct mp_cmd_ctx *cmd)
+ {
+     cmd->completed = true;
+-    if (!cmd->success)
+-        mpv_free_node_contents(&cmd->result);
++    // A failed command's result reaches on_completion too: set-options names
++    // the option it refused there. mpv_command_node() still returns none.
+     if (cmd->on_completion)
+         cmd->on_completion(cmd);
+     if (cmd->abort)
+@@ -7368,6 +7368,64 @@ static void cmd_load_config_file(void *p)
+     mp_notify_property(mpctx, "profile-list");
+ }
+ 
++// Sets options of the renderer (vo_gpu_next's and the video equalizer's), given
++// as one map of names and values, all or nothing: every pair is checked first
++// (an option of the renderer, a value it takes), and a refused pair leaves every
++// option as it was; the answer then names it. The options set reach the
++// renderer together, in the one update the core sends after the command (their
++// callbacks coalesced, as a config file's are).
++static void cmd_set_options(void *p)
++{
++    struct mp_cmd_ctx *cmd = p;
++    struct MPContext *mpctx = cmd->mpctx;
++    struct m_config *config = mpctx->mconfig;
++    struct mpv_node *map = &cmd->args[0].v.node;
++
++    if (map->format != MPV_FORMAT_NODE_MAP) {
++        MP_ERR(mpctx, "set-options: wants a map of option names and values.\n");
++        cmd->success = false;
++        return;
++    }
++    struct mpv_node_list *list = map->u.list;
++    void *ta = talloc_new(NULL);
++    struct m_config_option **cos = talloc_zero_array(ta, struct m_config_option *, list->num);
++    union m_option_value *values = talloc_zero_array(ta, union m_option_value, list->num);
++    int parsed = 0;
++    for (int n = 0; n < list->num; n++) {
++        const char *name = list->keys[n];
++        struct m_config_option *co = m_config_get_co(config, bstr0(name));
++        const char *reason = "not an option of the renderer";
++        if (co && co->data &&
++            (m_config_cache_get_option_change_mask(config->cache, co->opt_id) & UPDATE_VIDEO))
++        {
++            int r = m_option_set_node_or_string(mpctx->log, co->opt, bstr0(name),
++                                                &values[n], &list->values[n]);
++            reason = r < 0 ? m_option_strerror(r) : NULL;
++        }
++        if (reason) {
++            MP_ERR(mpctx, "set-options: %s refused (%s): nothing set.\n", name, reason);
++            node_init(&cmd->result, MPV_FORMAT_NODE_MAP, NULL);
++            node_map_add_string(&cmd->result, "refused", name);
++            node_map_add_string(&cmd->result, "reason", reason);
++            cmd->success = false;
++            goto done;
++        }
++        cos[n] = co;
++        parsed = n + 1;
++    }
++    for (int n = 0; n < list->num; n++) {
++        bool coalesce = cos[n]->coalesce;
++        cos[n]->coalesce = true;
++        m_config_set_option_raw(config, cos[n], &values[n], 0);
++        cos[n]->coalesce = coalesce;
++    }
++    MP_VERBOSE(mpctx, "set-options: %d options taken together, all or nothing.\n", list->num);
++done:
++    for (int n = 0; n < parsed; n++)
++        m_option_free(cos[n]->opt, &values[n]);
++    talloc_free(ta);
++}
++
+ static void cmd_load_input_conf(void *p)
+ {
+     struct mp_cmd_ctx *cmd = p;
+@@ -8089,6 +8147,9 @@ const struct mp_cmd_def mp_cmds[] = {
+ 
+     { "load-config-file", cmd_load_config_file, {{"filename", OPT_STRING(v.s)}} },
+ 
++    { "set-options", cmd_set_options,
++        {{"options", OPT_TYPED_FIELD(m_option_type_node, struct mpv_node, v.node)}} },
++
+     { "load-input-conf", cmd_load_input_conf, {{"filename", OPT_STRING(v.s)}} },
+ 
+     { "load-script", cmd_load_script, {{"filename", OPT_STRING(v.s)}} },
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+index e324594c99..188e016aee 100644
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -1591,13 +1591,22 @@ static void info_callback(void *priv, const struct pl_render_info *info)
+     pl_dispatch_info_move(&frame->info[info->index], info->pass);
+ }
+ 
+-static void update_options(struct vo *vo)
++// The renderer takes its options (its two groups and the equalizer) here only:
++// at the start, at the update the core sends after a command that set one of
++// them (VOCTRL_UPDATE_RENDER_OPTS) and at a screenshot. The core waits for
++// each (vo_control), so the values are always those of whole commands, and a
++// command that sets several options (set-options, load-config-file) reaches
++// the renderer in one update. A draw does not read them: it may run while the
++// core is between one command's writes.
++static void update_options(struct vo *vo, bool start)
+ {
+     struct priv *p = vo->priv;
+     pl_options pars = p->pars;
+     bool changed = m_config_cache_update(p->opts_cache);
+     changed = m_config_cache_update(p->next_opts_cache) || changed;
+     if (changed)
++        MP_DBG(vo, "Options taken together at the core's update.\n");
++    if (changed || start)
+         update_render_options(vo);
+ 
+     update_lut(p, &p->next_opts->lut);
+@@ -1931,7 +1940,6 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+     struct priv *p = vo->priv;
+     pl_options pars = p->pars;
+     pl_gpu gpu = p->gpu;
+-    update_options(vo);
+     mppl_log_update_level(p->pllog);
+ 
+     struct pl_render_params params = pars->params;
+@@ -2863,7 +2871,7 @@ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+     pl_tex fbo = NULL;
+     args->res = NULL;
+ 
+-    update_options(vo);
++    update_options(vo, false);
+     struct pl_render_params params = pars->params;
+     params.info_callback = NULL;
+     params.skip_caching_single_frame = true;
+@@ -3171,7 +3179,7 @@ static int control(struct vo *vo, uint32_t request, void *data)
+ 
+         // Special case for --image-lut which requires a full reset.
+         int old_type = p->next_opts->image_lut.type;
+-        update_options(vo);
++        update_options(vo, false);
+         struct user_lut image_lut = p->next_opts->image_lut;
+         p->want_reset |= image_lut.opt && ((!image_lut.path && image_lut.opt) ||
+                          (image_lut.path && strcmp(image_lut.path, image_lut.opt)) ||
+@@ -3642,7 +3650,7 @@ static int preinit(struct vo *vo)
+     p->osd_sync = 1;
+ 
+     p->pars = pl_options_alloc(p->pllog);
+-    update_render_options(vo);
++    update_options(vo, true);
+     return 0;
+ 
+ err_out:
