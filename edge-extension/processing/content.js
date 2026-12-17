@@ -8,6 +8,9 @@
   const L = LuxAcrisLogic, Chain = LuxAcrisChain;
   const origin = location.origin;
   const browser = (/(Edg|Chrome|Firefox)\/([\d.]+)/.exec(navigator.userAgent) || []).slice(1).join(' ');
+  // The processing code a reading is made with (L.gateKey): a digest of the scripts the page runs for processing,
+  // written by `python -m luxacris.browser_shaders`.
+  const scripts = '3fe8455622e942e7';
   // Started by the extension (not a test page): its runtime goes away when the extension is
   // disabled, removed or reloaded, and this copy of the script must then stop.
   const extension = !!globalThis.chrome?.runtime?.id;
@@ -177,23 +180,22 @@
     return list.map(s => s === 'levels' || scales(s) ? s : s + ':' + L.preset(settings, L.form(s)[0], info.width, info.height));
   }
 
-  // The visible target (the canvas drawn), followed by the whole picture when a scaler draws it.
+  // The visible target (the canvas drawn), followed by the whole picture when a scaler draws it. A chain with a
+  // scaler is timed at the size drawn only: a scaler's cost is not ordered by the size it draws.
   function targetSize(list, info, screenSized = false) {
-    const scaler = list.find(scales);
-    if (!screenSized || scaler === 'downscale') return scaler ? [...info.visible, ...info.shown] : info.visible;
+    if (list.some(scales)) return [...info.visible, ...info.shown];
+    if (!screenSized) return info.visible;
     const screenSize = [screen.width, screen.height].map(n => Math.min(limit(), Math.round(n * devicePixelRatio)));
-    const full = info.shown.map((n, i) => Math.max(n, screenSize[i]));
-    const visible = info.visible.map((n, i) => Math.max(n, Math.min(full[i], screenSize[i])));
-    return scaler ? [...visible, ...full] : visible;
+    return info.visible.map((n, i) => Math.max(n, screenSize[i]));
   }
   function timingKey(list, info, size) {
-    const base = L.gateKey(gpu.info, browser, info.width, info.height, label(list, info));
+    const base = L.gateKey(gpu.info, browser, scripts, info.width, info.height, label(list, info));
     return size.length ? base + '@' + size.join('x') : base;
   }
   // Where a stage that could not be made here, in a chain drawn at `size`, is kept: apart from every
   // timing, by its stage and preset (a failure applies only to the size it was made at).
   function failKey(name, info, size) {
-    return L.gateKey(gpu.info, browser, info.width, info.height, label([L.form(name)[0]], info)) + '|failed@' +
+    return L.gateKey(gpu.info, browser, scripts, info.width, info.height, label([L.form(name)[0]], info)) + '|failed@' +
       size.join('x');
   }
   // Where a chain that could not be made here (its own buffers: no stage named) is kept, beside its timing.
@@ -210,7 +212,7 @@
     const size = targetSize(list, info), key = timingKey(list, info, size), now = Date.now();
     const exact = L.gateEntry(gates[key], now, ms);
     if (exact !== undefined) return {time: exact, at: size};
-    if (list.includes('downscale')) return undefined;
+    if (list.some(scales)) return undefined;
     const prefix = timingKey(list, info, []) + '@';
     for (const [other, entry] of Object.entries(gates)) {
       if (!other.startsWith(prefix)) continue;

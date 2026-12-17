@@ -409,10 +409,11 @@ globalThis.LuxAcrisLogic = (() => {
     if (v.reason === 'slow') return slowText(v.ms);
     return OFF[v.reason] || 'Off';
   }
-  // The gate's cache key: a new GPU, driver-visible adapter or browser version measures again.
-  function gateKey(adapter, browser, width, height, stages) {
+  // The gate's cache key: what a reading is of. A new GPU, driver-visible adapter, browser version or processing
+  // code (`scripts`: the identity of the scripts that made the reading, content.js) measures again.
+  function gateKey(adapter, browser, scripts, width, height, stages) {
     const a = adapter || {};
-    return [a.vendor, a.architecture, a.device, a.description, browser, `${width}x${height}`, stages.join('+')]
+    return [a.vendor, a.architecture, a.device, a.description, browser, scripts, `${width}x${height}`, stages.join('+')]
       .map(v => String(v ?? '')).join('|');
   }
 

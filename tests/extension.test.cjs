@@ -6690,10 +6690,12 @@ test('the per-machine gate runs the whole chain where it fits the frame interval
   assert.equal(L.verdictText(L.gate(['double'], () => ({reason: 'not-loaded', stage: 'double'}), null).verdicts.double),
     'Off · could not be loaded; reload the page to try again');
   assert.equal(L.slowText(4.25), 'Off · too slow on this GPU (4.3 ms per frame)');
-  assert.notEqual(L.gateKey({vendor: 'amd'}, 'Chrome 154', 1920, 1080, ['deband:quality']),
-    L.gateKey({vendor: 'amd'}, 'Chrome 155', 1920, 1080, ['deband:quality']));
-  assert.notEqual(L.gateKey({vendor: 'amd'}, 'Chrome 154', 1920, 1080, ['deband:quality']),
-    L.gateKey({vendor: 'nvidia'}, 'Chrome 154', 1920, 1080, ['deband:quality']));
+  assert.notEqual(L.gateKey({vendor: 'amd'}, 'Chrome 154', '1.1.0', 1920, 1080, ['deband:quality']),
+    L.gateKey({vendor: 'amd'}, 'Chrome 155', '1.1.0', 1920, 1080, ['deband:quality']));
+  assert.notEqual(L.gateKey({vendor: 'amd'}, 'Chrome 154', '1.1.0', 1920, 1080, ['deband:quality']),
+    L.gateKey({vendor: 'nvidia'}, 'Chrome 154', '1.1.0', 1920, 1080, ['deband:quality']));
+  assert.notEqual(L.gateKey({vendor: 'amd'}, 'Chrome 154', '1.1.0', 1920, 1080, ['deband:quality']),
+    L.gateKey({vendor: 'amd'}, 'Chrome 154', '1.1.1', 1920, 1080, ['deband:quality']));
 });
 
 test("the gate gives stages up in the order of the players' Fit to this GPU, Noise reduction last", () => {
@@ -7218,7 +7220,7 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   mediaKeys = null, cost = {deband: 3, levels: 0.5, restore: 6, double: 9, sharpen: 2, denoise: 4}, square = true, gates = {},
   size = [1920, 1080], rect = [640, 360], double = false, oom = [], slowTime = 0, slowCreate = 0, runtime = null,
   stages = ['deband', 'restore'], canvasFormats = null, screen = null, textureMost = 8192, slowAbove = null,
-  bindingMost = undefined, windows = WINDOWS_THEME, fetch = null} = {}) {
+  bindingMost = undefined, windows = WINDOWS_THEME, fetch = null, scripts = null} = {}) {
   const dom = new JSDOM('<html><body><div id="box" style="position:relative"><video></video></div></body></html>',
     {url: `${origin}/watch`, runScripts: 'outside-only'});
   const w = dom.window, video = w.document.querySelector('video');
@@ -7408,7 +7410,8 @@ function processingPage({origin = 'https://video.example', site = {on: true, deb
   if (double) w.LuxAcrisDouble = {create: async () => ({doubles: true, encode() {}, destroy() {}}),
     activate: 1.6, available: () => null};
   w.eval(read('processing/logic.js'));
-  w.eval(read('processing/content.js'));
+  const content = read('processing/content.js');
+  w.eval(scripts === null ? content : content.replace(/const scripts = '[0-9a-f]*'/, `const scripts = '${scripts}'`));
   async function changeSites(sites) {
     local.sites = sites;
     for (const fn of changed) fn({sites: {newValue: sites}}, 'local');
@@ -7997,6 +8000,81 @@ test('processing reuses stored gate timings and measures again for another GPU',
   for (const [k, v] of Object.entries(gates)) moved[k.replace('test|', 'other|')] = v;
   const other = processingPage({gates: moved});
   try { await flush(); assert.equal(other.counts.timed.length, 1); } finally { other.dom.window.close(); }
+});
+
+test('a stored timing or failure is for the processing code that made it: other code times again', async () => {
+  // The identity content.js holds (python -m luxacris.browser_shaders writes it), not the manifest's version: an
+  // update that changes no processing script keeps the readings, and other scripts of one version read none.
+  const build = /const scripts = '([0-9a-f]{16})'/.exec(read('processing/content.js'))[1];
+  const runtime = version => ({sendMessage: async () => ({ok: false}), getManifest: () => ({version})});
+  const first = processingPage({runtime: runtime('1.1.0')});
+  let gates;
+  try { await flush(); gates = {...first.local.gates}; } finally { first.dom.window.close(); }
+  const [key] = Object.keys(gates);
+  assert.ok(key.includes(`|${build}|1920x1080|deband:quality@`), key);
+  assert.equal(Object.keys(gates).length, 1);
+  const same = processingPage({runtime: runtime('1.1.1'), gates});
+  try { await flush(); assert.equal(same.counts.timed.length, 0); } finally { same.dom.window.close(); }
+  // The same code reads its record that Deband could not be made, or that its chain could not be: Deband stays
+  // off, untimed.
+  const failed = {[key.replace('@', '|failed@')]: {fail: 'gpu-memory', at: Date.now()}};
+  const chainFailed = {[key + '|failed']: {fail: 'gpu-memory', at: Date.now()}};
+  for (const kept of [failed, chainFailed]) {
+    const off = processingPage({runtime: runtime('1.1.1'), gates: kept});
+    try {
+      await flush();
+      assert.equal(off.counts.timed.length, 0);
+      assert.equal(off.report().video.stages.deband, 'Off · not enough GPU memory');
+    } finally { off.dom.window.close(); }
+  }
+  // Other processing code (of the same version too): none of the earlier code's readings is read.
+  const other = 'f'.repeat(16);
+  for (const kept of [gates, failed, chainFailed]) {
+    const updated = processingPage({runtime: runtime('1.1.0'), gates: kept, scripts: other});
+    try {
+      await flush();
+      assert.equal(updated.counts.timed.length, 1);
+      assert.ok(updated.canvas());
+      assert.ok(Object.keys(updated.local.gates).some(k => k.includes(`|${other}|1920x1080|deband:quality@`)));
+    } finally { updated.dom.window.close(); }
+  }
+});
+
+test('a chain with a scaler is timed at the size drawn: a reading at another size, larger or smaller, decides nothing', async () => {
+  // A scaler's cost is not ordered by the size it draws: here the larger picture is the faster one (a 60 fps video,
+  // 16.7 ms a frame).
+  const cost = {2880: 15, 2560: 19};
+  const run = async (rect, gates) => {
+    const p = processingPage({site: {on: true, double: 'on'}, stages: ['upscale'], size: [1920, 1080], rect,
+      screen: [2880, 1620, 1], gates});
+    const time = p.w.LuxAcrisChain.time;
+    p.w.LuxAcrisChain.time = async (device, chain, format, options) => {
+      await time(device, chain, format, options);
+      return cost[options.fullSize[0]];
+    };
+    try {
+      await flush();
+      for (let i = 0; i < 5; i++) await p.frame(i / 60);
+      await flush();
+      return {gates: {...p.local.gates}, timed: p.counts.timeOptions.map(o => o.fullSize.join('x')),
+        running: [...p.report().video.running]};
+    } finally { p.dom.window.close(); }
+  };
+  // In a 2560x1440 player on a 2880x1620 screen: timed at the size drawn only, too slow there.
+  const smaller = await run([2560, 1440], {});
+  assert.deepEqual(smaller.timed, ['2560x1440']);
+  assert.deepEqual(smaller.running, []);
+  // The screen's size: its own timing, which fits; the smaller picture's slow reading does not rule it out.
+  const larger = await run([2880, 1620], smaller.gates);
+  assert.deepEqual(larger.timed, ['2880x1620']);
+  assert.deepEqual(larger.running, ['upscale']);
+  // The larger picture's passing reading does not cover the smaller one: its own, slow reading decides.
+  const again = await run([2560, 1440], larger.gates);
+  assert.deepEqual(again.timed, []);
+  assert.deepEqual(again.running, []);
+  const only = await run([2560, 1440], Object.fromEntries(Object.entries(larger.gates).filter(([k]) => k.endsWith('x2880x1620'))));
+  assert.deepEqual(only.timed, ['2560x1440']);
+  assert.deepEqual(only.running, []);
 });
 
 for (const [name, options, reason] of [
@@ -11796,7 +11874,8 @@ test('Rescale follows the fitted picture and the Double that fits this GPU', asy
     const before = p.counts.timed.length;
     p.state.rect = [880, 495];
     await p.event('resize');
-    assert.equal(p.counts.timed.length, before);
+    assert.equal(p.counts.timed.length, before + 1);
+    assert.deepEqual([...p.counts.timeOptions.at(-1).fullSize], [880, 495]);
     assert.deepEqual([...p.counts.views.at(-1).fullSize], [880, 495]);
   } finally { p.dom.window.close(); }
 });
@@ -11894,6 +11973,144 @@ test('Rescale tries the source scaler when the complete Double chain exceeds the
       assert.equal(p.report().video.stages.double, 'On · Upscale (Double too slow on this GPU)');
     } finally { p.dom.window.close(); }
   }
+});
+
+function scalerScript(name, text = read(`processing/${name}.js`)) {
+  const page = vm.createContext({GPUShaderStage: {COMPUTE: 4}, GPUBufferUsage: {UNIFORM: 64, COPY_DST: 8},
+    GPUTextureUsage: {TEXTURE_BINDING: 4, STORAGE_BINDING: 8, COPY_DST: 2}});
+  vm.runInContext(text, page);
+  return name === 'upscale' ? page.LuxAcrisUpscale : page.LuxAcrisDownscale;
+}
+// A device that records the textures a scaler makes, what it writes, and makes the rest as given.
+function scalerDevice() {
+  const made = {textures: [], tableWrites: [], uniforms: []};
+  made.device = {
+    createTexture: d => {
+      const t = {size: [...d.size], format: d.format, dimension: d.dimension, destroyed: false,
+        createView: () => ({of: t}), destroy() { t.destroyed = true; }};
+      made.textures.push(t);
+      return t;
+    },
+    queue: {writeTexture: (dst, bytes) => made.tableWrites.push([dst.texture, bytes]),
+      writeBuffer: (b, at, data) => made.uniforms.push([...data])},
+    createBindGroupLayout: d => d, createPipelineLayout: d => d, createShaderModule: d => d,
+    createComputePipelineAsync: async d => ({label: d.compute.module.label, layout: d.layout.bindGroupLayouts[0]}),
+    createBuffer: d => ({uniform: true, destroy() {}}), createSampler: () => ({sampler: true}), createBindGroup: d => d,
+  };
+  return made;
+}
+const scalerReads = g => Array.from(g.entries, e => e.resource.of || e.resource);
+function recordingPass(log) {
+  return {setPipeline: p => log.push(p.label), setBindGroup: (i, g) => log.push(g), dispatchWorkgroups: (...n) => log.push(n)};
+}
+
+test('Upscale and Downscale run the passes the player picks for each size and end at the size shown', () => {
+  const L = processingLogic();
+  const up = scalerScript('upscale'), down = scalerScript('downscale');
+  assert.equal(up.available(), null);
+  assert.equal(down.available(), null);
+  const passes = (s, ...size) => Array.from(s.plan(...size).steps, t => [t.pass, ...t.size]);
+  // The passes the player's shader runs at each size, in its order: [pass, width, height].
+  assert.deepEqual(passes(up, 1920, 1080, 2880, 1620), [[0, 2880, 1080], [1, 2880, 1620]]);
+  assert.deepEqual(passes(up, 1920, 1080, 3840, 2160), [[0, 3840, 1080], [2, 3840, 2160]]);
+  assert.deepEqual(passes(up, 1920, 1080, 2560, 1440), [[0, 2560, 1080], [3, 2560, 1440]]);
+  assert.deepEqual(passes(up, 1281, 721, 1921, 1081), [[0, 1921, 721], [3, 1921, 1081]]);
+  assert.deepEqual(passes(up, 1920, 1080, 2560, 1080), [[4, 2560, 1080]]);
+  assert.deepEqual(passes(up, 1920, 1080, 1920, 1440), [[5, 1920, 1440]]);
+  assert.deepEqual(passes(up, 1920, 1080, 1920, 1080), []);
+  assert.deepEqual(passes(down, 3840, 2160, 2560, 1440), [[0, 2560, 2160], [3, 2560, 1440]]);
+  assert.deepEqual(passes(down, 3840, 2160, 1280, 720), [[1, 1280, 2160], [4, 1280, 720]]);
+  assert.deepEqual(passes(down, 3840, 2160, 640, 360), [[2, 640, 2160], [5, 640, 360]]);
+  assert.deepEqual(passes(down, 3840, 2160, 2560, 720), [[0, 2560, 2160], [4, 2560, 720]]);
+  // Every size the page gives a scaler (logic.rescale; Downscale above its minimum, as the page asks) ends at
+  // the size shown.
+  const factors = [1, 1.001, 1.25, 4 / 3, 1.5, 1.5004, 2, 2.5, 3, 4, 0.99, 0.75, 2 / 3, 0.5, 0.4999, 0.3, 0.25, 0.2499,
+    0.2, 0.15, 0.143, 0.1429, 0.1428];
+  let checked = 0;
+  for (const [w, h] of [[640, 360], [1920, 1080], [1279, 719], [3840, 2160], [7, 5]]) {
+    for (const fx of factors) for (const fy of factors) {
+      const x = Math.max(1, Math.round(w * fx)), y = Math.max(1, Math.round(h * fy));
+      const kind = L.rescale([w, h], [x, y], false);
+      if (kind === 'downscale' && (x <= w * down.minimum || y <= h * down.minimum)) continue;
+      if (kind !== 'upscale' && kind !== 'downscale') continue;
+      assert.deepEqual([...(kind === 'upscale' ? up : down).plan(w, h, x, y).size], [x, y], `${w}x${h} -> ${x}x${y}`);
+      checked++;
+    }
+  }
+  assert.ok(checked > 300);
+  for (const w of [7, 100, 1920, 3840, 7777, 10000, 20000]) {
+    for (let x = Math.floor(w * down.minimum) - 3; x <= Math.floor(w * down.minimum) + 3; x++) {
+      const size = down.plan(w, w, x, x).size;
+      assert.equal(size[0] === x && size[1] === x, !(x <= w * down.minimum), `${w} -> ${x}`);
+    }
+  }
+});
+
+test('a scaler encodes the passes into textures of their sizes, each reading the picture, what the pass before saved and the tables', async () => {
+  const {device, textures, tableWrites, uniforms} = scalerDevice();
+  const scaler = await scalerScript('upscale').create(device);
+  assert.equal(scaler.resizes, true);
+  // The table: one texture of the player's values, written once.
+  const [table] = textures;
+  assert.deepEqual([table.size, table.format, table.dimension], [[1028], 'rgba32float', '1d']);
+  assert.equal(tableWrites.length, 1);
+  const hex = /"data":"([0-9a-f]+)"/.exec(read('processing/upscale.js'))[1];
+  assert.equal(hex.length, 1028 * 16 * 2);
+  assert.ok(Buffer.from(tableWrites[0][1]).equals(Buffer.from(hex, 'hex')));
+  const log = [], pass = recordingPass(log);
+  const src = {picture: true};
+  const out = scaler.encode(pass, src, 1920, 1080, 3840, 2160);
+  const [across, down] = textures.slice(1);
+  assert.deepEqual([across.size, down.size], [[3840, 1080], [3840, 2160]]);
+  assert.deepEqual(uniforms, [[3840, 2160]]);
+  assert.equal(out.of, down);
+  const reads = scalerReads;
+  assert.equal(log[0], 'upscale 1');
+  assert.deepEqual(reads(log[1]).slice(1), [across, {sampler: true}, src, table.createView().of]);
+  assert.deepEqual(log[2], [480, 135]);
+  assert.equal(log[3], 'upscale 3');
+  assert.deepEqual(reads(log[4]).slice(1), [down, {sampler: true}, src, across]);
+  assert.deepEqual(log[5], [240, Math.ceil(2160 / 7)]);
+  assert.equal(log.length, 6);
+  // The same sizes again make nothing new; another picture is read where the first was; another size replaces the
+  // textures; the end of the scaler, the rest.
+  scaler.encode(pass, src, 1920, 1080, 3840, 2160);
+  assert.equal(textures.length, 3);
+  const other = {picture: 2};
+  scaler.encode(pass, other, 1920, 1080, 3840, 2160);
+  assert.equal(reads(log.at(-5))[3], other);
+  assert.equal(reads(log.at(-2))[3], other);
+  scaler.encode(pass, src, 1920, 1080, 2560, 1080);
+  assert.deepEqual(textures.slice(3).map(t => t.size), [[2560, 1080]]);
+  assert.ok(across.destroyed && down.destroyed);
+  assert.equal(log.at(-3), 'upscale 5');
+  scaler.destroy();
+  assert.ok(textures[3].destroyed);
+  assert.ok(!table.destroyed);
+});
+
+test('a scaler gives the next pass the picture a pass leaves, and stops at a read of what no pass made or at another end size', async () => {
+  const pass = o => ({code: '', when: ['1'], width: ['HOOKED.w'], height: ['HOOKED.h'], block: [8, 8], bind: ['HOOKED'],
+    save: null, ...o});
+  const host = passes => scalerScript('upscale', read('processing/upscale.js')
+    .replace(/const PASSES = \[.*?\], TABLES = \{.*?\}, /s, `const PASSES = ${JSON.stringify(passes)}, TABLES = {}, `));
+  // A pass that saves nothing gives the next its picture (HOOKED) and size: the second's condition no longer holds.
+  const chain = host([pass({width: ['OUTPUT.w']}), pass({when: ['OUTPUT.w', 'HOOKED.w', '>']}), pass({height: ['OUTPUT.h']})]);
+  assert.deepEqual(Array.from(chain.plan(100, 50, 200, 100).steps, s => [s.pass, ...s.size]), [[0, 200, 50], [2, 200, 100]]);
+  const {device, textures} = scalerDevice();
+  const log = [], src = {picture: true};
+  const out = (await chain.create(device)).encode(recordingPass(log), src, 100, 50, 200, 100);
+  assert.deepEqual(scalerReads(log[1]).slice(1), [textures[0], {sampler: true}, src]);
+  assert.deepEqual(scalerReads(log[4]).slice(1), [textures[1], {sampler: true}, textures[0]]);
+  assert.equal(out.of, textures[1]);
+  // Conditions and sizes are read as the player's renderer reads them: in single precision (1/3 is not above the
+  // single-precision 0.3333333333), = within its relative tolerance, a size rounded to the nearest.
+  const sizes = host([pass({when: ['1', '3', '/', '0.3333333333', '>']}),
+    pass({when: ['OUTPUT.w', '1000000.5', '='], width: ['OUTPUT.w', '0.6', '+']})]);
+  assert.deepEqual(Array.from(sizes.plan(100, 50, 1000000, 50).steps, s => [s.pass, ...s.size]), [[1, 1000001, 50]]);
+  assert.throws(() => host([pass({bind: ['HOOKED', 'X1']})]).plan(100, 50, 200, 100), /pass 1 reads X1, which no pass before it made/);
+  const short = await host([pass({width: ['OUTPUT.w']})]).create(scalerDevice().device);
+  assert.throws(() => short.encode(recordingPass([]), src, 100, 50, 200, 100), /the passes end at 200x50, not 200x100/);
 });
 
 test('Rescale follows each fitted axis, its minimum and the device limit', async () => {
@@ -12078,8 +12295,7 @@ test('Downscale times the drawn target even when a larger target passed', async 
 });
 
 test('a slower smaller target rules out a larger one at the same frame interval', async () => {
-  const p = processingPage({size:[640,360], rect:[800,450], site:{on:true,double:'on'}, stages:['upscale'],
-    cost:{upscale:60}});
+  const p = processingPage({size:[640,360], rect:[800,450], stages:['deband'], cost:{deband:60}});
   try {
     await flush();
     for (let i=0; i<5; i++) await p.frame(i/30);
@@ -12093,18 +12309,18 @@ test('a slower smaller target rules out a larger one at the same frame interval'
 });
 
 test('a failed screen estimate leaves the drawn size to be measured', async () => {
-  const opts = {size:[640,360], rect:[800,450], screen:[960,540,1], site:{on:true,double:'on'},
-    stages:['upscale'], cost:{upscale:1}};
+  const opts = {size:[640,360], rect:[800,450], screen:[960,540,1], stages:['deband'], cost:{deband:1}};
   const first = processingPage(opts);
   try {
     await flush();
     const [key] = Object.keys(first.local.gates);
-    // Upscale could not be made at the screen's size: timed at the size drawn, where it may fit.
+    assert.ok(key.endsWith('@960x540'), key);
+    // Deband could not be made at the screen's size: timed at the size drawn, where it may fit.
     const p = processingPage({...opts, gates:{[key.replace('@', '|failed@')]:{fail:'gpu-memory', at:Date.now()}}});
     try {
       await flush();
-      assert.deepEqual([...p.counts.timeOptions[0].fullSize], [800,450]);
-      assert.deepEqual([...p.report().video.running], ['upscale']);
+      assert.deepEqual([...p.counts.timeOptions[0].size], [800,450]);
+      assert.deepEqual([...p.report().video.running], ['deband']);
     } finally { p.dom.window.close(); }
   } finally { first.dom.window.close(); }
 });

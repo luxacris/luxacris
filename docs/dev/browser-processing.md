@@ -433,19 +433,22 @@ Each plugin's browser script is generated from the player's own generator, found
 | `processing/deband.js` | `luxacris/web_deband.py` | GPL-3.0-only | Deband, both presets, 8/10/12-bit |
 | `processing/restore.js` | `luxacris/web_restore.py` | Apache-2.0 | Restore, plain path, luma and chroma, translated pass by pass from the player's GLSL, or its luma passes alone (Restore luma only, the gate's step); its own size limit: its feature maps must fit one storage buffer binding of the device (else Off · this video is too large for Restore on this GPU) |
 | `processing/double.js` | `luxacris/web_double.py` | Apache-2.0 | Double, the clean model's plain path, translated pass by pass from the player's GLSL |
-| `processing/upscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Upscale for enlargement |
-| `processing/downscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Downscale for reduction |
+| `processing/upscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Upscale for enlargement: the player's passes as it writes them for Vulkan, translated pass by pass from its GLSL |
+| `processing/downscale.js` | `luxacris/web_rescale.py` | GPL-3.0-only | Downscale for reduction: the player's passes for an sRGB picture, translated pass by pass from its GLSL |
 | `processing/sharpen.js` | `luxacris/web_sharpen.py` | Apache-2.0 | Sharpen, the player's OUTPUT pass for an SDR output, one module per strength, translated from the player's GLSL |
 
-**Restore, Double and Sharpen are translations.** Each pass the player's generator writes for mpv
-(`luxacris.rca.glsl.plan`, `luxacris.doubler.shader.plan`, `luxacris.sharpen.generate`: the text the
-player's shader file holds) is translated to one WGSL compute module by `luxacris/web_glsl.py`
+**Restore, Double, Sharpen, Upscale and Downscale are translations.** Each pass the player's generator writes
+for mpv (`luxacris.rca.glsl.plan`, `luxacris.doubler.shader.plan`, `luxacris.sharpen.generate`,
+`luxacris.upscale.generate`, `luxacris.downscale.generate`: the text the player's shader file holds) is translated to one WGSL compute module by `luxacris/web_glsl.py`
 (Apache-2.0). It maps the small GLSL subset the generators emit (object-like and function-like
-`#define`s, one-line helpers, shared tiles, declarations, constructors, `?:` as `select`, swizzle
-updates one component at a time, fp16 packing, bit casts, barriers, `for`/`if`/`else` with a block
-or one simple statement; tables of literals go to module scope) and raises `Untranslatable` on: another
-preprocessor line or block construct (`while`, `switch`, `struct`); a one-statement body that is itself
-`if`, `for`, `else` or a loop (WGSL needs its braces, and a dangling `else` would change its `if`); a macro called with the wrong
+`#define`s, `#if`/`#elif`/`#else`/`#endif` on whether a macro equals a number, one-line helpers, shared
+tiles, declarations, constructors (a vector's scalars converted to its type, as GLSL converts them), `?:`
+and `mix` by a vector relation as `select`, a number given to `clamp`, `min` or `max` for a vector as that
+vector, swizzle updates one component at a time, fp16 packing, bit casts, barriers, `for`/`if`/`else` with
+a block or one simple statement, a `for` or `else` whose body is a `for` with a block; tables of literals go
+to module scope) and raises `Untranslatable` on: another preprocessor line or condition, or block construct
+(`while`, `switch`, `struct`); a one-statement body that is itself `if`, `else`, another loop or a `for`
+without its block (WGSL needs its braces, and a dangling `else` would change its `if`); a macro called with the wrong
 number of arguments or one that expands without end; GLSL left over after the mapping (a GLSL
 type, `gl_*` other than the invocation IDs, a texture access); a call to a function that is
 not a WGSL builtin with the GLSL meaning (`round` is not one: WGSL rounds halves to even), a type, a
@@ -467,7 +470,18 @@ refuses a pass with a directive other than `HOOK`, `BIND`, `DESC` and `COMPUTE` 
 included, as mpv reads them), a hook other than `OUTPUT` alone, another bound texture, a block other
 than one thread per pixel, a read of anything but the hooked texture or of another level than 0, an
 image access other than its store, or not exactly one `void hook()`, each read with the pass's
-macros expanded. `web_restore` also refuses a plan entry with keys other than `name`, `src` and `groups`
+macros expanded. Upscale's and Downscale's glue is mpv's for a user shader on `MAIN`: each pass reads the
+picture (`HOOKED`), what a pass before it saved and the shader's tables (as textures), and runs when, at the
+size and in the blocks mpv gives it (`WHEN`, `WIDTH`, `HEIGHT` and `COMPUTE` computed as mpv computes them, in
+32-bit float, sizes rounded); a pass mpv draws (no `COMPUTE`) runs one thread per output pixel in blocks of
+8×8. GLSL's `precise` has no WGSL form: those operations compile as any other. `web_rescale` refuses another
+directive or texture setting, another hook, code before the first pass, a size or condition that reads
+anything but the picture's and the output's width and height, and a read of a texture no pass before it
+saves; the scaler is then Off · not available in the browser in this version. At run time a pass that reads
+what no pass before it made, or passes that end at another size than the one shown, stop the scaler with an
+error. Downscale's passes use up to 25,536 bytes of workgroup memory, more than WebGPU's default; the device
+asks for the adapter's limit (below, Denoise), and on an adapter with less Downscale is Off · the GPU could
+not run it. `web_restore` also refuses a plan entry with keys other than `name`, `src` and `groups`
 (another workgroup shape, weights in buffers) or a grid other than the browser's dispatch
 (⌈⌈n / r⌉ / 8⌉ workgroups of 8×8 per plane side). The arithmetic is the player's, in 32-bit float;
 the planes stay 32-bit float, where mpv stores each hook's output as 16-bit float (decided for
@@ -491,6 +505,15 @@ rounding, the plane sizes, the strength, the chroma guide `RCA_GUIDE`), the `RCA
 copy of the luma after the luma net, before the chroma net) and each hook's grid and workgroup
 size. A failure there says "review the browser glue": the prelude and `GLUE` in
 `luxacris/web_restore.py` are written for that text and are reviewed by hand.
+
+What the routine tests detect when the player's Upscale or Downscale changes: a pass's text, its directives
+or a table (the checked-in script is stale); a directive, texture setting, size or read the browser does not
+run (the scaler off with the reason, so stale too). Their glue, the part written for the page in
+`luxacris/web_rescale.py` (the names a bound texture's reads take, the store, gathers, a pass without `COMPUTE`
+run at each pixel's centre, the form of the player's shader the page takes and the directive values it holds), is
+pinned in `tests/test_browser_shaders.py`; a failure there says "review the browser glue", which is reviewed by
+hand against what mpv gives a user shader. `tests/extension.test.cjs` runs their conditions and sizes over the
+player's own passes as mpv runs them.
 
 `python -m luxacris.browser_shaders` rewrites them (`--check` reports stale ones);
 `tests/test_browser_shaders.py` fails when a checked-in script differs from its generator or
@@ -559,8 +582,8 @@ decides what runs:
   fits; then each step before the last one added is left out again, from the last back, where the
   chain still fits without it. So the steps taken are the first combination in the players' order
   whose chain fits, where no step adds time. The whole chain is timed at the screen's size first
-  (and again at the size drawn where that reading does not fit); a step's chain only at the size
-  drawn, which decides; each step that changes the chain costs at most two timings, and a shortfall
+  (and again at the size drawn where that reading does not fit; a chain with Upscale or Downscale only at
+  the size drawn); a step's chain only at the size drawn, which decides; each step that changes the chain costs at most two timings, and a shortfall
   Restore luma only covers costs one timing after the whole chain's. A step that changes nothing on
   this chain is passed over. Not on the page: the players' steps for
   Dither and Chroma (no such stages), for Denoise's Temporal (it does not run here), Double Max's
@@ -576,11 +599,17 @@ GPU value (`quality_tiers.value`): `Auto`, `Auto · measuring…`, `Auto · N st
 taken for time), `Keep my choices`, `Keep my choices · frames drop`, and `Auto · held while
 Compare original is on` or `Keep my choices · held while Compare original is on`.
 
-The key records the adapter, browser version, source dimensions, stages and presets, and the
-dimensions the timing covers: the visible target (the canvas drawn), for plane stages and the
-levels alone too; scalers also the whole fitted dimensions. Chains containing Downscale
-are timed at the drawn dimensions and reuse a reading only for those dimensions. For the other
-chains the gate can time a larger target up to the screen dimensions. A passing reading covers sizes no larger on any axis,
+The key records the adapter, browser version, the identity of the processing code (`scripts` in
+`content.js`: a digest of the scripts `shared.js` loads for processing, its content scripts and stages, written
+by `python -m luxacris.browser_shaders` and held by its `--check`), source dimensions, stages and presets, and
+the dimensions the timing covers. So no timing or failure made with other processing code is read: each chain
+is timed and made anew after an update that changes a processing script, and keeps its readings after one that
+does not; the older entries go once they are 30 days old or not among the 200 kept (below). The dimensions the
+timing covers are the visible target (the canvas drawn), for plane stages and the levels alone too; scalers also
+the whole fitted dimensions. Chains containing Upscale or Downscale are timed at the drawn dimensions and reuse
+a reading only for those dimensions: a scaler's cost does not follow the size it draws, so a reading at one
+size says nothing of another. For the other chains the gate can time a larger target up to the screen
+dimensions. A passing reading covers sizes no larger on any axis,
 and a slow reading covers sizes no smaller on any axis, at the current frame interval. A larger
 target that fails or is too slow cannot disable a smaller picture: the chain is then timed at the
 size drawn. An uncovered layout gets its own reading. An entry is `{ms, at}` (`at`: when, in ms
@@ -670,13 +699,16 @@ against the players' own functions).
 ## Tests
 
 - `node --test tests/extension.test.cjs`: the decisions (settings, fit, colours, the gate and its steps in the
-  players' order and their timings, Keep my choices, the Fit to this GPU row, Restore luma only and its row, the
+  players' order and their timings, kept for the processing code that made them (timings, a stage's failure and a
+  chain's), a chain with a scaler timed at the size it draws only, Keep my choices, the Fit to this GPU row, Restore luma only and its row, the
   chroma after a stage that writes the luma alone, a timing of the rounded clock, a stage that cannot be made named
   and kept apart, a chain whose own buffers cannot be made kept with that chain, a late chain stopped at once (also
   where its replacement was timed before), a step's chain timed at the size drawn, Compare original holding the
   decision),
   the content script over fake WebGPU (each guard case, the gate and its re-timing, error
-  scopes and GPU errors, one build at a time, Double's enlargement rule, the measured sizes of Sharpen and Rescale, the controls, transform and
+  scopes and GPU errors, one build at a time, Double's enlargement rule, the measured sizes of Sharpen and Rescale, Upscale's and Downscale's passes (those the player runs at each
+  size, each reading the picture, what a pass before it saved and the tables, ending at the size shown), the
+  controls, transform and
   picture-in-picture cases, Compare original and its return to the same chain, layout changes, unloading, turning off;
   the browser's subtitles: the tracks drawn, a cue's box (right-to-left text at its start or end too), its direction,
   the line steps (a crafted line number at once) and the free place against the browser's measured places, the
@@ -731,7 +763,12 @@ against the players' own functions).
   parameters or thresholds makes it stale; glue or directives it was not written for keep it off
   with the reason. Denoise's names are neutral, its levels are the players', and its script is pinned with the
   player's passes. The gate's steps are the players' in their order, Restore luma only's row is the players' words,
-  and Fit to this GPU's choices are the players'.
+  and Fit to this GPU's choices are the players'. Upscale's and Downscale's scripts are the player's passes
+  translated, each pass's code that of the player's own text, with their directives, blocks and tables; a change
+  to a pass or a table makes them stale; a directive, directive value, setting, size or read the page does not
+  run keeps the scaler off with the reason; their glue is pinned (above). The identity of the processing code in
+  `content.js` is current, changes with each processing script and not with another file or its own value, and
+  is written again with the file's line endings kept.
 - `tests/test_web_glsl.py` (routine): each construct of the translation, and a refusal for the
   others, for unknown and reserved names and for a shadowed table of literals.
 - `tests/test_no_silent_fallbacks.py` (routine): a Restore or Sharpen pass that cannot be translated
@@ -756,7 +793,7 @@ against the players' own functions).
   be made giving up Deband in that chain only (Deband alone still runs), and, in Chrome and Edge without their developer features (the clock rounded),
   the levels alone timed 40 times, never as no time, Denoise's two levels on noisy planes (through the device the chain opens) and first
   on a video before Restore, a plane stage that changes nothing leaving the picture as shown on an H.264 and a VP9
-  clip, the levels on the page and the players' shader in our mpv against their
+  clip (also through Upscale and Downscale at sizes that together run every pass of each), the levels on the page and the players' shader in our mpv against their
   definition and each other on the same frame, on an SDR output and a PQ one, the guard cases (Clear Key media keys, a second origin without
   CORS, a PQ-tagged clip, no WebGPU), and the browser's subtitles: the page's cues on two tracks over the canvas against
   the browser's own boxes (read over DevTools) at ten times, the same to the layout unit, in a 16:9 and a taller box,
@@ -808,17 +845,28 @@ against the players' own functions).
   Measured once by hand in Firefox 159.0.1 (2026-11-05, RX 9070 XT) before that rule: the chain and
   its stages (Restore, Deband, the levels, Double) ran on the 8-bit canvas (12 frames at 30 fps,
   letterbox kept), a BT.2020 SDR clip's colour space was empty too, and `adapter.info` was empty, so
-  Firefox's gate entries would be told apart only by the browser and its version, not by the GPU.
+  Firefox's gate entries would be told apart only by the browser and its version, not by the GPU. Firefox 162
+  there (2026-12-17, as `tests/test_firefox_extension.py` starts it) gives a device 32,768 bytes of workgroup
+  memory, enough for every pass of Denoise and Downscale.
 - Cross-origin iframes run their own copy and are processed only when the user turned on
   that frame's own site ("The popup's site"). A frame is listed by its `src`: one that went on to
   another site is listed under the first, whose access does not reach it, and stays off.
 - The whole path was measured on 8-bit video; the stages alone also on 10-bit planes. 12-bit
   video uses the same code with scaled code units, not measured.
-- On the test GPU (RX 9070 XT, Chrome) the chain costs 0.17–0.28 ms with Deband at 1920×1080, and
-  12.5 ms with Double from 1920×1080; with Restore 0.41–0.46 ms at 1280×720 and
-  0.87–0.92 ms at 1920×1080, computing in 32-bit float as the player's passes do. Sharpen adds
-  0.12 ms drawn at 1920×1080 and 0.18 ms at 3840×2160 (a 1080p video; the chain without stages
-  0.014 and 0.063 ms, with Sharpen 0.13 and 0.24 ms; median of five gate timings, 2026-11-07).
+- On the test GPU (RX 9070 XT, Chrome) the chain costs 12.5 ms with Double from 1920×1080; with Restore
+  0.41–0.46 ms at 1280×720 and 0.87–0.92 ms at 1920×1080, computing in 32-bit float as the player's passes
+  do. With Deband 0.23 ms at 1920×1080 (Quality) and 0.64 ms at 3840×2160 (either preset). Sharpen adds 0.08 ms
+  drawn at 1920×1080 and 0.26 ms at 3840×2160 (a 1080p video; the chain without stages 0.024 and 0.076 ms, with
+  Sharpen 0.107 and 0.333 ms). Median of five gate timings, Chrome and Edge 159 within 0.02 ms of each other,
+  2026-12-16 (on 2026-11-07 Sharpen added 0.12 and 0.18 ms).
+- Upscale and Downscale on the same GPU, the gate's bench: the whole chain drawn at the target (Chrome and Edge
+  159, the median of six rounds of 60 frames, 2026-12-17; in brackets the scripts before; the chain with no
+  scaler 0.01–0.08 ms from 1920×1080 and 0.01–0.28 ms from 3840×2160). Upscale from 1920×1080 to 1.5× 0.22–0.23
+  ms (0.43), to 2× 0.34 (0.50), to 4/3× 0.29 (0.36), to 2560×1080 or 1920×1440 0.14 (0.17–0.19); from 3840×2160
+  to 1.5× 1.13 (1.37), to 2× 1.82 (2.26), to 4/3× 0.97 (1.16). Downscale from 1920×1080 to ½ 0.13 (0.23–0.24), to
+  ⅓ 0.14 (0.28), to ⅔ 0.15 (0.23); from 3840×2160 to ½ 0.50 (0.63), to ⅓ 0.49–0.50 (0.72), to ⅔ 0.52–0.53
+  (0.64), to 768×432 0.48 (2.12–2.13), to 640×360 0.52–0.53 (2.40). Each change, 16–78 % of the chain, is beyond
+  that of a run with the same scripts on both sides at the same size (0.1–32 %).
 - Restore above 1080p, on the same GPU in Chrome and Edge 158 (either strength, three timings of the gate's
   bench each, 2026-12-06): the chain costs 0.92–0.96 ms at 1920×1080, 1.61–1.65 ms at 2560×1440 and
   3.71–3.80 ms at 3840×2160 (without stages 0.026–0.048, 0.0447–0.0451 and 0.0979–0.0994 ms). Its two
@@ -828,6 +876,18 @@ against the players' own functions).
   default, which the page does not raise): a wider or taller picture is refused by the GPU (Off · the GPU
   could not run it).
 - Sharpen has no HDR amount on the page. HDR video stays off.
+- Upscale and Downscale in the browser against the player's passes in our mpv on the same frames (a
+  live-action and an animation frame, 8-bit; Upscale from 640×360 to 1.5×, 1.6×, 2×, 853×360 and 640×480, from
+  642×362 to 963×543 and from 1920×1080 to 2561×1441; Downscale from 1920×1080 to ½, ⅓, ⅔ and 961×539 and from
+  3840×2160 to ¼, 768×432, 640×360 and 549×309; Chrome with sRGB video, Edge with BT.709 video; 2026-12-17).
+  The page's float picture (rgba16float) is compared with the player's 16-bit one; the floor is the rounding of
+  the player's picture (0.001 codes), as both sides' repeats were exact. On the same RGB input the page differs
+  from the player by 0.007–0.010 codes mean (at most 0.39) in Chrome and 0.009–0.011 (at most 0.39) in Edge,
+  where the browser's own scaling differs by 0.12–1.03 and 0.15–1.05. The scripts before, run on the same frames,
+  differ from the player as much, within the floor, at each size but 853×360 (the width alone), where they
+  differed by 0.54 codes mean and up to 43 in Chrome and 0.62 and up to 40 in Edge. On decoded video, where the
+  two players' decoders give the scalers different pictures, the page differs by 0.14–0.35 codes in Chrome and
+  0.72–1.08 in Edge, as with the scripts before but at 853×360.
 - Sharpen's pass in the browser against the player's pass computed on the CPU (rings, a checker and
   fine noise, 203×117, each strength): max 0.00049, mean 0.00008, under one fp16 step at 1.0; a
   5 % larger amount would differ by 0.005–0.007. Its input is the picture as the browser shows it
