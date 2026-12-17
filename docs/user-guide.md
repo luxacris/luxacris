@@ -1409,13 +1409,15 @@ You can change each setting for the site.
   **Denoise · removes grain**. How much colour noise it takes out depends on how the browser
   hands the video to the page. In tests with Chrome and Edge on one PC, H.264 video always came
   with its colour already smoothed by the browser, and Denoise took out much less colour noise
-  than the players. VP9 and AV1 video came as decoded when the graphics card decoded it, and on
-  the VP9 test videos Denoise took out as much as the players; when the browser decoded VP9 or
-  AV1 itself, its colour came smoothed too. The site's player may name the format in its
-  statistics (H.264 as avc1, VP9 as vp09, AV1 as av01), and the browser's page `chrome://gpu`
-  (`edge://gpu` in Edge) lists under Video Acceleration Information the formats the graphics card
-  decodes. Temporal does not run on other sites: it reads the next frame, and the page has only
-  the frame on screen. Choose it in the desktop player or for YouTube.
+  than the players. On 2026-12-06, VP9 and AV1 video came as decoded with the browser's hardware
+  decoding on, and on the VP9 test videos Denoise took out as much as the players; with it off,
+  their colour came smoothed too. On 2026-12-16, in Chrome and Edge 159, every test video came
+  with its colour smoothed, VP9 and AV1 included, with hardware decoding on or off. The site's
+  player may name the format in its statistics (H.264 as avc1, VP9 as vp09, AV1 as av01), and the
+  browser's page `chrome://gpu` (`edge://gpu` in Edge) lists under Video Acceleration Information
+  the formats the graphics card decodes. Temporal does not run on other sites: it reads the next
+  frame, and the page has only the frame on screen. Choose it in the desktop player or for
+  YouTube.
 - **Artifact removal**: Restore. The page cannot read a video's bitrate, so **Auto** goes by its size,
   as the players answer usual web video of that size: it restores video up to 1080p, wider 1080-line
   video and 1920×1200 included, and leaves video of 2560×1440 and more (1440p, 4K) alone, usually a

@@ -10,7 +10,7 @@
   const browser = (/(Edg|Chrome|Firefox)\/([\d.]+)/.exec(navigator.userAgent) || []).slice(1).join(' ');
   // The processing code a reading is made with (L.gateKey): a digest of the scripts the page runs for processing,
   // written by `python -m luxacris.browser_shaders`.
-  const scripts = '3fe8455622e942e7';
+  const scripts = '118bc4ba92a8e8bb';
   // Started by the extension (not a test page): its runtime goes away when the extension is
   // disabled, removed or reloaded, and this copy of the script must then stop.
   const extension = !!globalThis.chrome?.runtime?.id;

@@ -385,6 +385,8 @@ The last column shows the existing figures used in the memory check (Limits).
   invocations per workgroup in a 16×32 group. To match the player's selection for a Vulkan
   device meeting both limits, set `vulkan=True` and use `large=True` only with Temporal off.
   Direct3D 11 uses `large=True` at all four settings. The player chooses automatically.
+* `luxacris/web_denoise.py`: the page's script on other sites (`edge-extension/processing/denoise.js`), from this
+  generator in its large, default and small programs; the page runs the first the device's limits hold.
 * `luxacris/config.py`: `DENOISERS`, `DEFAULT_DENOISER`, `DEFAULT_DENOISE_TEMPORAL`, `denoise_mode`,
   `with_denoiser`, `PIPELINE`.
 * `luxacris/player_stages.py`: `_denoise_mode`, `_denoise_label`, `_denoise_value`;
@@ -404,6 +406,6 @@ results) come from a separate measurement.
 | `tests/test_config.py`, `tests/test_picture_status.py`, `tests/test_shared_hooks.py` | pipeline order, menu values and pages | routine |
 | `tests/test_denoise_warmup.py` | the background preparation; playback during preparation and the active passes of all four settings on Direct3D 11 | routine and `LUXACRIS_INTEGRATION=1` |
 | `tests/test_golden_frames.py` (`denoise`, `denoise-strong`, `denoise-medium-temporal`, `denoise-strong-temporal`, `denoise-after`, `denoise-strong-after`, `chain-odd`) | Denoise's pixels against reference frames, Vulkan and Direct3D 11 ([dev/testing.md](../dev/testing.md#golden-frames)) | `LUXACRIS_INTEGRATION=1` |
-| `tests/test_browser_shaders.py`, `tests/test_browser_processing_gpu.py` | the page's Denoise on other sites: its script pinned with the player's passes, both levels on the real GPU | routine; the second `LUXACRIS_INTEGRATION=1` |
+| `tests/test_browser_shaders.py`, `tests/test_browser_processing_gpu.py` | the page's Denoise on other sites: its script pinned with the player's passes in each program it runs, whose workgroup and workgroup memory are the player's; both levels on the real GPU in each program, their outputs the same bit for bit | routine; the second `LUXACRIS_INTEGRATION=1` |
 | `tests/test_dv_enhancement_layer_mpv.py` | real mpv, Dolby Vision profile 7 samples: MEL runs the planes' form, FEL composed the form after the layer | `LUXACRIS_INTEGRATION=1` |
 | `tests/test_denoise_player.py` | real mpv: Denoise runs first, all its passes run, Temporal on matching pictures with different next frames, paused redraws and toggles mid-playback and at the end, history after playing to the last frame and after stepping forward, fresh starts after a seek or step back, Compare, failure, padded planes, with Upscale and Double; a GPU decoder's p010 and p012 against software decoding at the same frame (both renderers, all four settings) | `LUXACRIS_INTEGRATION=1` |

@@ -525,11 +525,13 @@ cores are not available to WebGPU, so Restore and Double run their plain paths.
 
 **Denoise** runs both levels as the player's passes do, without Temporal, at the source size, on the planes the
 page unpacks. Temporal does not run in the page: it reads the next frame, and the page has only the frame being
-presented (the user guide says so). The constants and the levels come from the player's generator; a change to
-the player's passes or to the page's script fails `tests/test_browser_shaders.py` (its pin of both texts) until
-the two are compared again on the same frames (Limits). Denoise needs more workgroup memory than WebGPU's
-default, so the device also asks for the adapter's `maxComputeWorkgroupStorageSize`; on an adapter with less,
-Denoise is Off · the GPU could not run it.
+presented (the user guide says so). The constants, the levels and the programs come from the player's
+generator. The page holds the player's large, default and small programs, the one with the most threads first,
+and runs the first that the device's workgroup memory and threads hold; the device asks for the adapter's
+`maxComputeWorkgroupStorageSize` and `maxComputeInvocationsPerWorkgroup`. The small program fits WebGPU's default
+workgroup limits (16 KiB, 256 threads); where a device cannot make it, Denoise is Off · the GPU could not run it. A
+change to the player's passes or to the page's script fails `tests/test_browser_shaders.py` (its pin of both texts,
+in each program) until the two are compared again on the same frames (Limits).
 
 With **Rescale** on, the popup names the chain running on the video. Upscale enlarges through
 1.6× inclusive. Above that on both axes, Double runs first where its timing fits. Downscale
@@ -739,7 +741,8 @@ against the players' own functions).
   canvas); Windows' caption style asked when processing starts and
   again on the scan after no answer, a late answer to an earlier ask not taken; the worker's `processing-captions` for
   an allowed site only, one request at a time, no answer apart from the host's, kept and renewed once a worker run;
-  Denoise's settings, its order and its grid and scales per size and bit depth; Restore's size check against the
+  Denoise's settings, its order, its grid and scales per size and bit depth and the program the device's limits hold,
+  the limits the chain asks the adapter for; Restore's size check against the
   feature maps it makes and the device's limit, its bindings and passes per plane, Auto by the video's size
   and the Auto choice's label in the popup, a change between choices that run the same), the real chain over a fake
   WebGPU device that records its passes (an output stage's pictures, the copy to the canvas, where
@@ -761,9 +764,10 @@ against the players' own functions).
   code scale, workgroup shape or grid, or a missing guide hook each fails. Sharpen's script is the
   pass the player writes for an SDR output, translated, one per strength; a change to its pass,
   parameters or thresholds makes it stale; glue or directives it was not written for keep it off
-  with the reason. Denoise's names are neutral, its levels are the players', and its script is pinned with the
-  player's passes. The gate's steps are the players' in their order, Restore luma only's row is the players' words,
-  and Fit to this GPU's choices are the players'. Upscale's and Downscale's scripts are the player's passes
+  with the reason. Denoise's names are neutral, its levels are the players', its script is pinned with the
+  player's passes in each program it runs, and each program's workgroup and workgroup memory are the player's.
+  The gate's steps are the players' in their order, Restore luma only's row is the players' words, and Fit to
+  this GPU's choices are the players'. Upscale's and Downscale's scripts are the player's passes
   translated, each pass's code that of the player's own text, with their directives, blocks and tables; a change
   to a pass or a table makes them stale; a directive, directive value, setting, size or read the page does not
   run keeps the scaler off with the reason; their glue is pinned (above). The identity of the processing code in
@@ -791,7 +795,9 @@ against the players' own functions).
   held over the measured time, so the gate steps down as on a slower GPU), a step's chain timed at the size drawn
   only, a Restore that the GPU cannot make named and off with its reason, a chain of Restore and Deband that cannot
   be made giving up Deband in that chain only (Deband alone still runs), and, in Chrome and Edge without their developer features (the clock rounded),
-  the levels alone timed 40 times, never as no time, Denoise's two levels on noisy planes (through the device the chain opens) and first
+  the levels alone timed 40 times, never as no time, Denoise's two levels on noisy planes (through the device the chain opens, each
+  colour channel's noise lowered) and on a flat picture beside detail (each program on a device that holds it, their outputs the same
+  bit for bit there and on two more flat pictures) and first
   on a video before Restore, a plane stage that changes nothing leaving the picture as shown on an H.264 and a VP9
   clip (also through Upscale and Downscale at sizes that together run every pass of each), the levels on the page and the players' shader in our mpv against their
   definition and each other on the same frame, on an SDR output and a PQ one, the guard cases (Clear Key media keys, a second origin without
@@ -900,23 +906,28 @@ against the players' own functions).
 - Denoise in the browser against the player's Denoise on the same planes, the page given the samples the player's
   planes hold and the player's output planes read back as the player holds them (six 1920×1080 and 1440×1080
   frames of film grain and low-light digital video, 8-bit, two of them also at 10 bits; both levels; RX 9070 XT,
-  Chrome, 2026-12-06): the page's output equals the player's, both as stored, on 98.5-100 % of the luma samples and
+  Chrome, 2026-12-06, and again on 2026-12-16 with the page in the player's large program, every plane figure the
+  same): the page's output equals the player's, both as stored, on 98.5-100 % of the luma samples and
   99.3-100 % of the colour samples, at 8 and 10 bits; the rest are one stored step apart, rarely two, at most
   0.0005 codes on average. Each side gave the same output twice. Wherever the player changes a plane, the page
   makes the same change, but for a handful of colour samples on one frame. No video element reached the 10-bit
-  path in these browsers. On decoded video the page's planes come from the browser, in one of two ways. VP9 and
-  AV1 that the graphics card decodes reach the page as decoded (within 0.0002 codes RMS of the file's planes;
-  Chrome and Edge alike): there, on VP9 files whose colour is marked centre-sited, the page's change differs from
+  path in these browsers. On decoded video the page's planes come from the browser, in one of two ways. On
+  2026-12-06, VP9 and AV1 with the browser's hardware decoding on reached the page as decoded (within 0.0002 codes
+  RMS of the file's planes; Chrome and Edge alike): there, on VP9 files whose colour is marked centre-sited, the
+  page's change differs from
   the player's by 0.007-0.032 codes mean on luma and 0.009-0.018 on the colour of colour frames (AV1 was not
-  compared with the player). H.264, and VP9 or AV1 the browser decodes itself, reach it converted to RGB (luma
+  compared with the player). H.264, and VP9 or AV1 with hardware decoding off, reached it converted to RGB (luma
   0.19-0.33 codes RMS from the file's, colour 0.26-0.56 on colour frames): there, with the level that removes grain,
   the luma change differs from the player's by 0.10-0.14 codes mean, and the colour change on colour noise is
-  smaller than the player's (0.03-0.14 against 0.10-0.25 codes). On both, at the picture's size, enlarged or
+  smaller than the player's (0.03-0.14 against 0.10-0.25 codes). On 2026-12-16 (Chrome 159, Edge 159) every file
+  reached the page converted, with hardware decoding on or off, alike before and after the page took the player's
+  programs. On both paths, at the picture's size, enlarged or
   reduced by the browser or by Rescale, and after Double, a plane stage that changes nothing leaves the picture as
   it is shown: unchanged where the browser's sampling shows it, within one half-float step where Rescale reads
   it.
-  Cost, either level: 0.64 ms at 1280×720, 1.3 ms at 1920×1080, 4.9 ms at 3840×2160
-  (the chain without stages 0.013-0.094 ms; three gate timings each, the same card and day).
+  Cost, either level, in the player's large program: 0.52-0.55 ms at 1280×720, 1.08-1.10 ms at 1920×1080,
+  3.84-3.93 ms at 3840×2160 (Chrome and Edge, the chain without stages 0.008-0.082 ms; three gate timings each,
+  RX 9070 XT, 2026-12-16); 0.66-0.70, 1.29-1.30 and 4.66-4.76 ms before the page took the player's programs.
 - Deband in the browser matches the player's Deband on 10-bit planes at 640×360 and 1920×1080
   (coded and clean bands, and a scene of ramps and rings): mean ≤ 0.024, p99 ≤ 0.062, max ≤ 0.069
   8-bit codes, which is the player's 16-bit float output plane.

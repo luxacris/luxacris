@@ -654,70 +654,70 @@ globalThis.LuxAcrisDenoise = (() => {
     let wt = 1.0 / nz;
     w3[c][wi] = wt;
     let sc = wt * 4096.0;
-    if (u32(ox + 0) < T && u32(oy + 0) < T) { atomicAdd(&w2[c][(oy + 0) * T + ox + 0], i32(round(p00 * sc))); }
-    if (u32(ox + 1) < T && u32(oy + 0) < T) { atomicAdd(&w2[c][(oy + 0) * T + ox + 1], i32(round(p01 * sc))); }
-    if (u32(ox + 2) < T && u32(oy + 0) < T) { atomicAdd(&w2[c][(oy + 0) * T + ox + 2], i32(round(p02 * sc))); }
-    if (u32(ox + 3) < T && u32(oy + 0) < T) { atomicAdd(&w2[c][(oy + 0) * T + ox + 3], i32(round(p03 * sc))); }
-    if (u32(ox + 4) < T && u32(oy + 0) < T) { atomicAdd(&w2[c][(oy + 0) * T + ox + 4], i32(round(p04 * sc))); }
-    if (u32(ox + 5) < T && u32(oy + 0) < T) { atomicAdd(&w2[c][(oy + 0) * T + ox + 5], i32(round(p05 * sc))); }
-    if (u32(ox + 6) < T && u32(oy + 0) < T) { atomicAdd(&w2[c][(oy + 0) * T + ox + 6], i32(round(p06 * sc))); }
-    if (u32(ox + 7) < T && u32(oy + 0) < T) { atomicAdd(&w2[c][(oy + 0) * T + ox + 7], i32(round(p07 * sc))); }
-    if (u32(ox + 0) < T && u32(oy + 1) < T) { atomicAdd(&w2[c][(oy + 1) * T + ox + 0], i32(round(p10 * sc))); }
-    if (u32(ox + 1) < T && u32(oy + 1) < T) { atomicAdd(&w2[c][(oy + 1) * T + ox + 1], i32(round(p11 * sc))); }
-    if (u32(ox + 2) < T && u32(oy + 1) < T) { atomicAdd(&w2[c][(oy + 1) * T + ox + 2], i32(round(p12 * sc))); }
-    if (u32(ox + 3) < T && u32(oy + 1) < T) { atomicAdd(&w2[c][(oy + 1) * T + ox + 3], i32(round(p13 * sc))); }
-    if (u32(ox + 4) < T && u32(oy + 1) < T) { atomicAdd(&w2[c][(oy + 1) * T + ox + 4], i32(round(p14 * sc))); }
-    if (u32(ox + 5) < T && u32(oy + 1) < T) { atomicAdd(&w2[c][(oy + 1) * T + ox + 5], i32(round(p15 * sc))); }
-    if (u32(ox + 6) < T && u32(oy + 1) < T) { atomicAdd(&w2[c][(oy + 1) * T + ox + 6], i32(round(p16 * sc))); }
-    if (u32(ox + 7) < T && u32(oy + 1) < T) { atomicAdd(&w2[c][(oy + 1) * T + ox + 7], i32(round(p17 * sc))); }
-    if (u32(ox + 0) < T && u32(oy + 2) < T) { atomicAdd(&w2[c][(oy + 2) * T + ox + 0], i32(round(p20 * sc))); }
-    if (u32(ox + 1) < T && u32(oy + 2) < T) { atomicAdd(&w2[c][(oy + 2) * T + ox + 1], i32(round(p21 * sc))); }
-    if (u32(ox + 2) < T && u32(oy + 2) < T) { atomicAdd(&w2[c][(oy + 2) * T + ox + 2], i32(round(p22 * sc))); }
-    if (u32(ox + 3) < T && u32(oy + 2) < T) { atomicAdd(&w2[c][(oy + 2) * T + ox + 3], i32(round(p23 * sc))); }
-    if (u32(ox + 4) < T && u32(oy + 2) < T) { atomicAdd(&w2[c][(oy + 2) * T + ox + 4], i32(round(p24 * sc))); }
-    if (u32(ox + 5) < T && u32(oy + 2) < T) { atomicAdd(&w2[c][(oy + 2) * T + ox + 5], i32(round(p25 * sc))); }
-    if (u32(ox + 6) < T && u32(oy + 2) < T) { atomicAdd(&w2[c][(oy + 2) * T + ox + 6], i32(round(p26 * sc))); }
-    if (u32(ox + 7) < T && u32(oy + 2) < T) { atomicAdd(&w2[c][(oy + 2) * T + ox + 7], i32(round(p27 * sc))); }
-    if (u32(ox + 0) < T && u32(oy + 3) < T) { atomicAdd(&w2[c][(oy + 3) * T + ox + 0], i32(round(p30 * sc))); }
-    if (u32(ox + 1) < T && u32(oy + 3) < T) { atomicAdd(&w2[c][(oy + 3) * T + ox + 1], i32(round(p31 * sc))); }
-    if (u32(ox + 2) < T && u32(oy + 3) < T) { atomicAdd(&w2[c][(oy + 3) * T + ox + 2], i32(round(p32 * sc))); }
-    if (u32(ox + 3) < T && u32(oy + 3) < T) { atomicAdd(&w2[c][(oy + 3) * T + ox + 3], i32(round(p33 * sc))); }
-    if (u32(ox + 4) < T && u32(oy + 3) < T) { atomicAdd(&w2[c][(oy + 3) * T + ox + 4], i32(round(p34 * sc))); }
-    if (u32(ox + 5) < T && u32(oy + 3) < T) { atomicAdd(&w2[c][(oy + 3) * T + ox + 5], i32(round(p35 * sc))); }
-    if (u32(ox + 6) < T && u32(oy + 3) < T) { atomicAdd(&w2[c][(oy + 3) * T + ox + 6], i32(round(p36 * sc))); }
-    if (u32(ox + 7) < T && u32(oy + 3) < T) { atomicAdd(&w2[c][(oy + 3) * T + ox + 7], i32(round(p37 * sc))); }
-    if (u32(ox + 0) < T && u32(oy + 4) < T) { atomicAdd(&w2[c][(oy + 4) * T + ox + 0], i32(round(p40 * sc))); }
-    if (u32(ox + 1) < T && u32(oy + 4) < T) { atomicAdd(&w2[c][(oy + 4) * T + ox + 1], i32(round(p41 * sc))); }
-    if (u32(ox + 2) < T && u32(oy + 4) < T) { atomicAdd(&w2[c][(oy + 4) * T + ox + 2], i32(round(p42 * sc))); }
-    if (u32(ox + 3) < T && u32(oy + 4) < T) { atomicAdd(&w2[c][(oy + 4) * T + ox + 3], i32(round(p43 * sc))); }
-    if (u32(ox + 4) < T && u32(oy + 4) < T) { atomicAdd(&w2[c][(oy + 4) * T + ox + 4], i32(round(p44 * sc))); }
-    if (u32(ox + 5) < T && u32(oy + 4) < T) { atomicAdd(&w2[c][(oy + 4) * T + ox + 5], i32(round(p45 * sc))); }
-    if (u32(ox + 6) < T && u32(oy + 4) < T) { atomicAdd(&w2[c][(oy + 4) * T + ox + 6], i32(round(p46 * sc))); }
-    if (u32(ox + 7) < T && u32(oy + 4) < T) { atomicAdd(&w2[c][(oy + 4) * T + ox + 7], i32(round(p47 * sc))); }
-    if (u32(ox + 0) < T && u32(oy + 5) < T) { atomicAdd(&w2[c][(oy + 5) * T + ox + 0], i32(round(p50 * sc))); }
-    if (u32(ox + 1) < T && u32(oy + 5) < T) { atomicAdd(&w2[c][(oy + 5) * T + ox + 1], i32(round(p51 * sc))); }
-    if (u32(ox + 2) < T && u32(oy + 5) < T) { atomicAdd(&w2[c][(oy + 5) * T + ox + 2], i32(round(p52 * sc))); }
-    if (u32(ox + 3) < T && u32(oy + 5) < T) { atomicAdd(&w2[c][(oy + 5) * T + ox + 3], i32(round(p53 * sc))); }
-    if (u32(ox + 4) < T && u32(oy + 5) < T) { atomicAdd(&w2[c][(oy + 5) * T + ox + 4], i32(round(p54 * sc))); }
-    if (u32(ox + 5) < T && u32(oy + 5) < T) { atomicAdd(&w2[c][(oy + 5) * T + ox + 5], i32(round(p55 * sc))); }
-    if (u32(ox + 6) < T && u32(oy + 5) < T) { atomicAdd(&w2[c][(oy + 5) * T + ox + 6], i32(round(p56 * sc))); }
-    if (u32(ox + 7) < T && u32(oy + 5) < T) { atomicAdd(&w2[c][(oy + 5) * T + ox + 7], i32(round(p57 * sc))); }
-    if (u32(ox + 0) < T && u32(oy + 6) < T) { atomicAdd(&w2[c][(oy + 6) * T + ox + 0], i32(round(p60 * sc))); }
-    if (u32(ox + 1) < T && u32(oy + 6) < T) { atomicAdd(&w2[c][(oy + 6) * T + ox + 1], i32(round(p61 * sc))); }
-    if (u32(ox + 2) < T && u32(oy + 6) < T) { atomicAdd(&w2[c][(oy + 6) * T + ox + 2], i32(round(p62 * sc))); }
-    if (u32(ox + 3) < T && u32(oy + 6) < T) { atomicAdd(&w2[c][(oy + 6) * T + ox + 3], i32(round(p63 * sc))); }
-    if (u32(ox + 4) < T && u32(oy + 6) < T) { atomicAdd(&w2[c][(oy + 6) * T + ox + 4], i32(round(p64 * sc))); }
-    if (u32(ox + 5) < T && u32(oy + 6) < T) { atomicAdd(&w2[c][(oy + 6) * T + ox + 5], i32(round(p65 * sc))); }
-    if (u32(ox + 6) < T && u32(oy + 6) < T) { atomicAdd(&w2[c][(oy + 6) * T + ox + 6], i32(round(p66 * sc))); }
-    if (u32(ox + 7) < T && u32(oy + 6) < T) { atomicAdd(&w2[c][(oy + 6) * T + ox + 7], i32(round(p67 * sc))); }
-    if (u32(ox + 0) < T && u32(oy + 7) < T) { atomicAdd(&w2[c][(oy + 7) * T + ox + 0], i32(round(p70 * sc))); }
-    if (u32(ox + 1) < T && u32(oy + 7) < T) { atomicAdd(&w2[c][(oy + 7) * T + ox + 1], i32(round(p71 * sc))); }
-    if (u32(ox + 2) < T && u32(oy + 7) < T) { atomicAdd(&w2[c][(oy + 7) * T + ox + 2], i32(round(p72 * sc))); }
-    if (u32(ox + 3) < T && u32(oy + 7) < T) { atomicAdd(&w2[c][(oy + 7) * T + ox + 3], i32(round(p73 * sc))); }
-    if (u32(ox + 4) < T && u32(oy + 7) < T) { atomicAdd(&w2[c][(oy + 7) * T + ox + 4], i32(round(p74 * sc))); }
-    if (u32(ox + 5) < T && u32(oy + 7) < T) { atomicAdd(&w2[c][(oy + 7) * T + ox + 5], i32(round(p75 * sc))); }
-    if (u32(ox + 6) < T && u32(oy + 7) < T) { atomicAdd(&w2[c][(oy + 7) * T + ox + 6], i32(round(p76 * sc))); }
-    if (u32(ox + 7) < T && u32(oy + 7) < T) { atomicAdd(&w2[c][(oy + 7) * T + ox + 7], i32(round(p77 * sc))); }
+    atomicAdd(&w2[c][wi + 0 * TW + 0], i32(round(p00 * sc)));
+    atomicAdd(&w2[c][wi + 0 * TW + 1], i32(round(p01 * sc)));
+    atomicAdd(&w2[c][wi + 0 * TW + 2], i32(round(p02 * sc)));
+    atomicAdd(&w2[c][wi + 0 * TW + 3], i32(round(p03 * sc)));
+    atomicAdd(&w2[c][wi + 0 * TW + 4], i32(round(p04 * sc)));
+    atomicAdd(&w2[c][wi + 0 * TW + 5], i32(round(p05 * sc)));
+    atomicAdd(&w2[c][wi + 0 * TW + 6], i32(round(p06 * sc)));
+    atomicAdd(&w2[c][wi + 0 * TW + 7], i32(round(p07 * sc)));
+    atomicAdd(&w2[c][wi + 1 * TW + 0], i32(round(p10 * sc)));
+    atomicAdd(&w2[c][wi + 1 * TW + 1], i32(round(p11 * sc)));
+    atomicAdd(&w2[c][wi + 1 * TW + 2], i32(round(p12 * sc)));
+    atomicAdd(&w2[c][wi + 1 * TW + 3], i32(round(p13 * sc)));
+    atomicAdd(&w2[c][wi + 1 * TW + 4], i32(round(p14 * sc)));
+    atomicAdd(&w2[c][wi + 1 * TW + 5], i32(round(p15 * sc)));
+    atomicAdd(&w2[c][wi + 1 * TW + 6], i32(round(p16 * sc)));
+    atomicAdd(&w2[c][wi + 1 * TW + 7], i32(round(p17 * sc)));
+    atomicAdd(&w2[c][wi + 2 * TW + 0], i32(round(p20 * sc)));
+    atomicAdd(&w2[c][wi + 2 * TW + 1], i32(round(p21 * sc)));
+    atomicAdd(&w2[c][wi + 2 * TW + 2], i32(round(p22 * sc)));
+    atomicAdd(&w2[c][wi + 2 * TW + 3], i32(round(p23 * sc)));
+    atomicAdd(&w2[c][wi + 2 * TW + 4], i32(round(p24 * sc)));
+    atomicAdd(&w2[c][wi + 2 * TW + 5], i32(round(p25 * sc)));
+    atomicAdd(&w2[c][wi + 2 * TW + 6], i32(round(p26 * sc)));
+    atomicAdd(&w2[c][wi + 2 * TW + 7], i32(round(p27 * sc)));
+    atomicAdd(&w2[c][wi + 3 * TW + 0], i32(round(p30 * sc)));
+    atomicAdd(&w2[c][wi + 3 * TW + 1], i32(round(p31 * sc)));
+    atomicAdd(&w2[c][wi + 3 * TW + 2], i32(round(p32 * sc)));
+    atomicAdd(&w2[c][wi + 3 * TW + 3], i32(round(p33 * sc)));
+    atomicAdd(&w2[c][wi + 3 * TW + 4], i32(round(p34 * sc)));
+    atomicAdd(&w2[c][wi + 3 * TW + 5], i32(round(p35 * sc)));
+    atomicAdd(&w2[c][wi + 3 * TW + 6], i32(round(p36 * sc)));
+    atomicAdd(&w2[c][wi + 3 * TW + 7], i32(round(p37 * sc)));
+    atomicAdd(&w2[c][wi + 4 * TW + 0], i32(round(p40 * sc)));
+    atomicAdd(&w2[c][wi + 4 * TW + 1], i32(round(p41 * sc)));
+    atomicAdd(&w2[c][wi + 4 * TW + 2], i32(round(p42 * sc)));
+    atomicAdd(&w2[c][wi + 4 * TW + 3], i32(round(p43 * sc)));
+    atomicAdd(&w2[c][wi + 4 * TW + 4], i32(round(p44 * sc)));
+    atomicAdd(&w2[c][wi + 4 * TW + 5], i32(round(p45 * sc)));
+    atomicAdd(&w2[c][wi + 4 * TW + 6], i32(round(p46 * sc)));
+    atomicAdd(&w2[c][wi + 4 * TW + 7], i32(round(p47 * sc)));
+    atomicAdd(&w2[c][wi + 5 * TW + 0], i32(round(p50 * sc)));
+    atomicAdd(&w2[c][wi + 5 * TW + 1], i32(round(p51 * sc)));
+    atomicAdd(&w2[c][wi + 5 * TW + 2], i32(round(p52 * sc)));
+    atomicAdd(&w2[c][wi + 5 * TW + 3], i32(round(p53 * sc)));
+    atomicAdd(&w2[c][wi + 5 * TW + 4], i32(round(p54 * sc)));
+    atomicAdd(&w2[c][wi + 5 * TW + 5], i32(round(p55 * sc)));
+    atomicAdd(&w2[c][wi + 5 * TW + 6], i32(round(p56 * sc)));
+    atomicAdd(&w2[c][wi + 5 * TW + 7], i32(round(p57 * sc)));
+    atomicAdd(&w2[c][wi + 6 * TW + 0], i32(round(p60 * sc)));
+    atomicAdd(&w2[c][wi + 6 * TW + 1], i32(round(p61 * sc)));
+    atomicAdd(&w2[c][wi + 6 * TW + 2], i32(round(p62 * sc)));
+    atomicAdd(&w2[c][wi + 6 * TW + 3], i32(round(p63 * sc)));
+    atomicAdd(&w2[c][wi + 6 * TW + 4], i32(round(p64 * sc)));
+    atomicAdd(&w2[c][wi + 6 * TW + 5], i32(round(p65 * sc)));
+    atomicAdd(&w2[c][wi + 6 * TW + 6], i32(round(p66 * sc)));
+    atomicAdd(&w2[c][wi + 6 * TW + 7], i32(round(p67 * sc)));
+    atomicAdd(&w2[c][wi + 7 * TW + 0], i32(round(p70 * sc)));
+    atomicAdd(&w2[c][wi + 7 * TW + 1], i32(round(p71 * sc)));
+    atomicAdd(&w2[c][wi + 7 * TW + 2], i32(round(p72 * sc)));
+    atomicAdd(&w2[c][wi + 7 * TW + 3], i32(round(p73 * sc)));
+    atomicAdd(&w2[c][wi + 7 * TW + 4], i32(round(p74 * sc)));
+    atomicAdd(&w2[c][wi + 7 * TW + 5], i32(round(p75 * sc)));
+    atomicAdd(&w2[c][wi + 7 * TW + 6], i32(round(p76 * sc)));
+    atomicAdd(&w2[c][wi + 7 * TW + 7], i32(round(p77 * sc)));
 `;
   const P = {Y: [`@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
 @group(0) @binding(2) var<storage, read_write> b0: array<u32>;
@@ -854,21 +854,31 @@ fn g1(o9: vec2i, t: u32) {
 }
 fn g3(e: f32, m: f32) -> bool { return e >= 0.1525 || (m > 20.0 && m < 233.0); }
 fn g4(e: f32) -> f32 { return (log2(max(e, 1e-12) / 61.0) - (-6.0)) / 0.125; }
-var<workgroup> s9: array<u32, 1>;
+var<workgroup> h0: array<u32, 16>;
 fn g5(b7: u32) -> f32 {
   var n7 = 0u;
-  for (var i = 0u; i < 128u; i++) { n7 += a0[b7 + i]; }
+  let b6 = b7 / 8u;
+  for (var i = 0u; i < 16u; i++) { n7 += h0[b6 + i]; }
   let y7 = 0.02 * f32(n7);
   var m7 = 0u;
-  for (var i = 0u; i < 128u; i++) {
-    let n = a0[b7 + i];
-    if (n7 > 0u && f32(m7 + n) >= y7) { return f32(i) + (y7 - f32(m7)) / f32(max(n, 1u)); }
-    m7 += n;
+  for (var j = 0u; j < 16u; j++) {
+    let p = h0[b6 + j];
+    if (n7 > 0u && f32(m7 + p) >= y7) {
+      for (var i = j * 8u; i < (j + 1u) * 8u; i++) {
+        let n = a0[b7 + i];
+        if (f32(m7 + n) >= y7) { return f32(i) + (y7 - f32(m7)) / f32(max(n, 1u)); }
+        m7 += n;
+      }
+      return -1.0;
+    }
+    m7 += p;
   }
   return -1.0;
 }
+var<workgroup> s9: array<u32, 1>;
 @compute @workgroup_size(8, 8) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
   let g = vec2i(z9.xy);
+  if (t < 16u) { h0[t] = a0[t * 8u + 0u] + a0[t * 8u + 1u] + a0[t * 8u + 2u] + a0[t * 8u + 3u] + a0[t * 8u + 4u] + a0[t * 8u + 5u] + a0[t * 8u + 6u] + a0[t * 8u + 7u]; }
   g1(g * u.s, t);
   if (t < 1u) {
     let e = r9[t][3];
@@ -882,181 +892,7 @@ fn g5(b7: u32) -> f32 {
   }
   if (t < 1u && s9[t] != 0u) { atomicAdd(&c0[t], 1u); }
 }
-`, {medium: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
-@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
-@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
-@group(0) @binding(4) var<storage, read> x0: array<f32>;
-fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
-@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
-fn l1(p: vec2i, c: i32, v: f32) {
-  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
-}
-const T = 32;
-const TI = 46;
-var<workgroup> w0: array<f32, 64>;
-var<workgroup> w1: array<array<f32, 2116>, 1>;
-var<workgroup> w2: array<array<atomic<i32>, 1024>, 1>;
-var<workgroup> w3: array<array<f32, 1521>, 1>;
-fn m9(q0: vec2i) -> vec2i {
-  let q = abs(q0);
-  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
-}
-fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
-  var ws = 0.0;
-  for (var a = 0; a < 8; a++) {
-    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * 39 + lp.x + 7 - b]; }
-  }
-  let u9 = f32(atomicLoad(&w2[c][k])) / (4096.0 * ws);
-  let v = w1[c][(lp.y + 7) * 46 + lp.x + 7];
-  return (u9 + 0.25 * (v - u9)) / u.k;
-}
-@compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
-  let t0 = vec2i(z9.xy) * 32;
-  for (var i = t; i < 64u; i += 256u) {
-    let c = i / 64u;
-    let uv = i % 64u;
-    let n = f32(c0[c]);
-    let s = sqrt(f32(b0[i]) / (u.f * max(n, 1.0)));
-    w0[i] = s / select(1.0, 0.780614, (uv >> 3u) + (uv & 7u) >= 2u);
-  }
-  for (var i = t; i < 2116u; i += 256u) {
-    let q = m9(t0 - 7 + vec2i(i32(i % 46u), i32(i / 46u)));
-    for (var c = 0; c < 1; c++) { w1[c][i] = l0(q, c); }
-  }
-  for (var i = t; i < 1024u; i += 256u) {
-    for (var c = 0; c < 1; c++) { atomicStore(&w2[c][i], 0); }
-  }
-  workgroupBarrier();
-  if (t < 1u) {
-    let o = t * 64u;
-    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
-    w0[o + 1u] = s;
-    w0[o + 8u] = s;
-    w0[o] = 0.0;
-  }
-  workgroupBarrier();
-  for (var i = t; i < 64u; i += 256u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
-  workgroupBarrier();
-  for (var jb = t; jb < 1521u; jb += 256u) {
-    let c = i32(jb / 1521u);
-    let wi = i32(jb % 1521u);
-    let ox = wi % 39 - 7;
-    let oy = wi / 39 - 7;
-    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
-      w3[c][wi] = 0.0;
-      continue;
-    }
-    let ib = (oy + 7) * 46 + ox + 7;
-@BD@  }
-  workgroupBarrier();
-  for (var i = t; i < 1024u; i += 256u) {
-    let k = i32(i);
-    let lp = vec2i(k % 32, k / 32);
-    let p = t0 + lp;
-    if (any(p >= u.z)) { continue; }
-    l1(p, 0, f9(0, k, lp));
-  }
-}
-`, strong: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
-@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
-@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
-@group(0) @binding(4) var<storage, read> x0: array<f32>;
-fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
-@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
-fn l1(p: vec2i, c: i32, v: f32) {
-  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
-}
-const W5 = array<f32, 64>(0.014473, 0.100336, 0.191244, 0.265081, 0.323689, 0.370932, 0.409811, 0.442429, 0.470258, 0.49434, 0.515434, 0.534104, 0.550777, 0.565781, 0.579377, 0.591771, 0.603129, 0.613588, 0.623259, 0.632237, 0.640601, 0.648417, 0.655743, 0.662628, 0.669114, 0.675239, 0.681034, 0.686529, 0.691748, 0.696714, 0.701446, 0.705963, 0.71028, 0.714411, 0.71837, 0.722168, 0.725816, 0.729323, 0.732699, 0.73595, 0.739085, 0.742111, 0.745034, 0.747859, 0.750591, 0.753237, 0.755799, 0.758283, 0.760693, 0.763031, 0.765302, 0.767509, 0.769654, 0.771741, 0.773772, 0.775749, 0.777675, 0.779552, 0.781383, 0.783168, 0.78491, 0.78661, 0.788271, 0.789894);
-var<workgroup> w4: array<f32, 1>;
-const T = 32;
-const TI = 46;
-var<workgroup> w0: array<f32, 64>;
-var<workgroup> w1: array<array<f32, 2116>, 1>;
-var<workgroup> w2: array<array<atomic<i32>, 1024>, 1>;
-var<workgroup> w3: array<array<f32, 1521>, 1>;
-fn m9(q0: vec2i) -> vec2i {
-  let q = abs(q0);
-  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
-}
-fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
-  var ws = 0.0;
-  for (var a = 0; a < 8; a++) {
-    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * 39 + lp.x + 7 - b]; }
-  }
-  let u9 = f32(atomicLoad(&w2[c][k])) / (4096.0 * ws);
-  let v = w1[c][(lp.y + 7) * 46 + lp.x + 7];
-  return (u9 + 0.0 * (v - u9)) / u.k;
-}
-@compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
-  let t0 = vec2i(z9.xy) * 32;
-  for (var i = t; i < 64u; i += 256u) {
-    let c = i / 64u;
-    w0[i] = f32(b0[i]) / (u.f * max(f32(c0[c]), 1.0));
-  }
-  workgroupBarrier();
-  if (t < 1u) {
-    var a = 0.0;
-    var b = 0.0;
-    for (var uv = 0u; uv < 64u; uv++) {
-      if ((uv >> 3u) + (uv & 7u) >= 2u) {
-        let x = w0[t * 64u + uv];
-        a += x;
-        b += x * x;
-      }
-    }
-    let m = clamp(a * a / max(b, 1e-30), 1.0, 64.0);
-    let j = min(i32(m), 63);
-    w4[t] = W5[j - 1] + (m - f32(j)) * (W5[j] - W5[j - 1]);
-  }
-  workgroupBarrier();
-  for (var i = t; i < 64u; i += 256u) {
-    let c = i / 64u;
-    let uv = i % 64u;
-    w0[i] = sqrt(w0[i]) / select(1.0, w4[c], (uv >> 3u) + (uv & 7u) >= 2u);
-  }
-  for (var i = t; i < 2116u; i += 256u) {
-    let q = m9(t0 - 7 + vec2i(i32(i % 46u), i32(i / 46u)));
-    for (var c = 0; c < 1; c++) { w1[c][i] = l0(q, c); }
-  }
-  for (var i = t; i < 1024u; i += 256u) {
-    for (var c = 0; c < 1; c++) { atomicStore(&w2[c][i], 0); }
-  }
-  workgroupBarrier();
-  if (t < 1u) {
-    let o = t * 64u;
-    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
-    w0[o + 1u] = s;
-    w0[o + 8u] = s;
-    w0[o] = 0.0;
-  }
-  workgroupBarrier();
-  for (var i = t; i < 64u; i += 256u) { w0[i] = 3.0 * select(max(sqrt(max(w0[i] * w0[i] - u.l, 0.0)), 0.9), 0.0, i % 64u == 0u); }
-  workgroupBarrier();
-  for (var jb = t; jb < 1521u; jb += 256u) {
-    let c = i32(jb / 1521u);
-    let wi = i32(jb % 1521u);
-    let ox = wi % 39 - 7;
-    let oy = wi / 39 - 7;
-    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
-      w3[c][wi] = 0.0;
-      continue;
-    }
-    let ib = (oy + 7) * 46 + ox + 7;
-@BD@  }
-  workgroupBarrier();
-  for (var i = t; i < 1024u; i += 256u) {
-    let k = i32(i);
-    let lp = vec2i(k % 32, k / 32);
-    let p = t0 + lp;
-    if (any(p >= u.z)) { continue; }
-    l1(p, 0, f9(0, k, lp));
-  }
-}
-`}], C: [`@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+`], C: [`@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
 @group(0) @binding(2) var<storage, read_write> b0: array<u32>;
 @group(0) @binding(3) var<storage, read_write> c0: array<u32>;
 @compute @workgroup_size(256) fn p0(@builtin(local_invocation_index) t: u32) {
@@ -1191,21 +1027,31 @@ fn g1(o9: vec2i, t: u32) {
 }
 fn g3(e: f32, m: f32) -> bool { return e >= 0.1525; }
 fn g4(e: f32) -> f32 { return (log2(max(e, 1e-12) / 61.0) - (-6.0)) / 0.125; }
-var<workgroup> s9: array<u32, 2>;
+var<workgroup> h0: array<u32, 32>;
 fn g5(b7: u32) -> f32 {
   var n7 = 0u;
-  for (var i = 0u; i < 128u; i++) { n7 += a0[b7 + i]; }
+  let b6 = b7 / 8u;
+  for (var i = 0u; i < 16u; i++) { n7 += h0[b6 + i]; }
   let y7 = 0.02 * f32(n7);
   var m7 = 0u;
-  for (var i = 0u; i < 128u; i++) {
-    let n = a0[b7 + i];
-    if (n7 > 0u && f32(m7 + n) >= y7) { return f32(i) + (y7 - f32(m7)) / f32(max(n, 1u)); }
-    m7 += n;
+  for (var j = 0u; j < 16u; j++) {
+    let p = h0[b6 + j];
+    if (n7 > 0u && f32(m7 + p) >= y7) {
+      for (var i = j * 8u; i < (j + 1u) * 8u; i++) {
+        let n = a0[b7 + i];
+        if (f32(m7 + n) >= y7) { return f32(i) + (y7 - f32(m7)) / f32(max(n, 1u)); }
+        m7 += n;
+      }
+      return -1.0;
+    }
+    m7 += p;
   }
   return -1.0;
 }
+var<workgroup> s9: array<u32, 2>;
 @compute @workgroup_size(8, 8) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
   let g = vec2i(z9.xy);
+  if (t < 32u) { h0[t] = a0[t * 8u + 0u] + a0[t * 8u + 1u] + a0[t * 8u + 2u] + a0[t * 8u + 3u] + a0[t * 8u + 4u] + a0[t * 8u + 5u] + a0[t * 8u + 6u] + a0[t * 8u + 7u]; }
   g1(g * u.s, t);
   if (t < 2u) {
     let e = r9[t][3];
@@ -1219,7 +1065,8 @@ fn g5(b7: u32) -> f32 {
   }
   if (t < 2u && s9[t] != 0u) { atomicAdd(&c0[t], 1u); }
 }
-`, {medium: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+`]};
+  const Q = [{Y: {medium: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read_write> a0: array<u32>;
 @group(0) @binding(2) var<storage, read_write> b0: array<u32>;
@@ -1230,39 +1077,245 @@ fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x
 fn l1(p: vec2i, c: i32, v: f32) {
   x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
 }
-const T = 16;
-const TI = 30;
-var<workgroup> w0: array<f32, 128>;
-var<workgroup> w1: array<array<f32, 900>, 2>;
-var<workgroup> w2: array<array<atomic<i32>, 256>, 2>;
-var<workgroup> w3: array<array<f32, 529>, 2>;
+const T = 41;
+const TI = 55;
+const TW = 48;
+var<workgroup> w0: array<f32, 64>;
+var<workgroup> w1: array<array<f32, 3025>, 1>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 1>;
+var<workgroup> w2: array<array<atomic<i32>, 2647>, 1>;
+var<workgroup> w3: array<array<f32, 2304>, 1>;
 fn m9(q0: vec2i) -> vec2i {
   let q = abs(q0);
   return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
 }
-fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
+fn f9(c: i32, lp: vec2i) -> f32 {
   var ws = 0.0;
   for (var a = 0; a < 8; a++) {
-    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * 23 + lp.x + 7 - b]; }
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
   }
-  let u9 = f32(atomicLoad(&w2[c][k])) / (4096.0 * ws);
-  let v = w1[c][(lp.y + 7) * 30 + lp.x + 7];
-  return (u9 + 0.5 * (v - u9)) / u.k;
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.25 * (v - u9)) / u.k;
 }
-@compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
-  let t0 = vec2i(z9.xy) * 16;
-  for (var i = t; i < 128u; i += 256u) {
+@compute @workgroup_size(16, 32) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 64u; i += 512u) {
     let c = i / 64u;
     let uv = i % 64u;
     let n = f32(c0[c]);
     let s = sqrt(f32(b0[i]) / (u.f * max(n, 1.0)));
     w0[i] = s / select(1.0, 0.780614, (uv >> 3u) + (uv & 7u) >= 2u);
   }
-  for (var i = t; i < 900u; i += 256u) {
-    let q = m9(t0 - 7 + vec2i(i32(i % 30u), i32(i / 30u)));
+  for (var i = t; i < 3025u; i += 512u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 55u), i32(i / 55u)));
+    for (var c = 0; c < 1; c++) { w1[c][i] = l0(q, c); }
+  }
+  for (var i = t; i < 2647u; i += 512u) {
+    for (var c = 0; c < 1; c++) { atomicStore(&w2[c][i], 0); }
+  }
+  workgroupBarrier();
+  if (t < 1u) {
+    let o = t * 64u;
+    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
+    w0[o + 1u] = s;
+    w0[o + 8u] = s;
+    w0[o] = 0.0;
+  }
+  workgroupBarrier();
+  for (var i = t; i < 64u; i += 512u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
+  workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < 3025u; i += 512u) {
+    for (var c = 0; c < 1; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 2304u; jb += 512u) {
+    let c = i32(jb / 2304u);
+    let wi = i32(jb % 2304u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
+    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
+      w3[c][wi] = 0.0;
+      continue;
+    }
+    let ib = (oy + 7) * TI + ox + 7;
+@BD@  }
+  workgroupBarrier();
+  if (m4 && t < 1u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 1681u; i += 512u) {
+    let k = i32(i);
+    let lp = vec2i(k % T, k / T);
+    let p = t0 + lp;
+    if (any(p >= u.z)) { continue; }
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+  }
+}
+`, strong: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
+@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
+@group(0) @binding(4) var<storage, read> x0: array<f32>;
+fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
+@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
+fn l1(p: vec2i, c: i32, v: f32) {
+  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
+}
+const W5 = array<f32, 64>(0.014473, 0.100336, 0.191244, 0.265081, 0.323689, 0.370932, 0.409811, 0.442429, 0.470258, 0.49434, 0.515434, 0.534104, 0.550777, 0.565781, 0.579377, 0.591771, 0.603129, 0.613588, 0.623259, 0.632237, 0.640601, 0.648417, 0.655743, 0.662628, 0.669114, 0.675239, 0.681034, 0.686529, 0.691748, 0.696714, 0.701446, 0.705963, 0.71028, 0.714411, 0.71837, 0.722168, 0.725816, 0.729323, 0.732699, 0.73595, 0.739085, 0.742111, 0.745034, 0.747859, 0.750591, 0.753237, 0.755799, 0.758283, 0.760693, 0.763031, 0.765302, 0.767509, 0.769654, 0.771741, 0.773772, 0.775749, 0.777675, 0.779552, 0.781383, 0.783168, 0.78491, 0.78661, 0.788271, 0.789894);
+var<workgroup> w4: array<f32, 1>;
+const T = 41;
+const TI = 55;
+const TW = 48;
+var<workgroup> w0: array<f32, 64>;
+var<workgroup> w1: array<array<f32, 3025>, 1>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 1>;
+var<workgroup> w2: array<array<atomic<i32>, 2647>, 1>;
+var<workgroup> w3: array<array<f32, 2304>, 1>;
+fn m9(q0: vec2i) -> vec2i {
+  let q = abs(q0);
+  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
+}
+fn f9(c: i32, lp: vec2i) -> f32 {
+  var ws = 0.0;
+  for (var a = 0; a < 8; a++) {
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
+  }
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.0 * (v - u9)) / u.k;
+}
+@compute @workgroup_size(16, 32) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 64u; i += 512u) {
+    let c = i / 64u;
+    w0[i] = f32(b0[i]) / (u.f * max(f32(c0[c]), 1.0));
+  }
+  workgroupBarrier();
+  if (t < 1u) {
+    var a = 0.0;
+    var b = 0.0;
+    for (var uv = 0u; uv < 64u; uv++) {
+      if ((uv >> 3u) + (uv & 7u) >= 2u) {
+        let x = w0[t * 64u + uv];
+        a += x;
+        b += x * x;
+      }
+    }
+    let m = clamp(a * a / max(b, 1e-30), 1.0, 64.0);
+    let j = min(i32(m), 63);
+    w4[t] = W5[j - 1] + (m - f32(j)) * (W5[j] - W5[j - 1]);
+  }
+  workgroupBarrier();
+  for (var i = t; i < 64u; i += 512u) {
+    let c = i / 64u;
+    let uv = i % 64u;
+    w0[i] = sqrt(w0[i]) / select(1.0, w4[c], (uv >> 3u) + (uv & 7u) >= 2u);
+  }
+  for (var i = t; i < 3025u; i += 512u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 55u), i32(i / 55u)));
+    for (var c = 0; c < 1; c++) { w1[c][i] = l0(q, c); }
+  }
+  for (var i = t; i < 2647u; i += 512u) {
+    for (var c = 0; c < 1; c++) { atomicStore(&w2[c][i], 0); }
+  }
+  workgroupBarrier();
+  if (t < 1u) {
+    let o = t * 64u;
+    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
+    w0[o + 1u] = s;
+    w0[o + 8u] = s;
+    w0[o] = 0.0;
+  }
+  workgroupBarrier();
+  for (var i = t; i < 64u; i += 512u) { w0[i] = 3.0 * select(max(sqrt(max(w0[i] * w0[i] - u.l, 0.0)), 0.9), 0.0, i % 64u == 0u); }
+  workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < 3025u; i += 512u) {
+    for (var c = 0; c < 1; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 2304u; jb += 512u) {
+    let c = i32(jb / 2304u);
+    let wi = i32(jb % 2304u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
+    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
+      w3[c][wi] = 0.0;
+      continue;
+    }
+    let ib = (oy + 7) * TI + ox + 7;
+@BD@  }
+  workgroupBarrier();
+  if (m4 && t < 1u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 1681u; i += 512u) {
+    let k = i32(i);
+    let lp = vec2i(k % T, k / T);
+    let p = t0 + lp;
+    if (any(p >= u.z)) { continue; }
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+  }
+}
+`}, C: {medium: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
+@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
+@group(0) @binding(4) var<storage, read> x0: array<f32>;
+fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
+@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
+fn l1(p: vec2i, c: i32, v: f32) {
+  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
+}
+const T = 25;
+const TI = 39;
+const TW = 32;
+var<workgroup> w0: array<f32, 128>;
+var<workgroup> w1: array<array<f32, 1521>, 2>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 2>;
+var<workgroup> w2: array<array<atomic<i32>, 1255>, 2>;
+var<workgroup> w3: array<array<f32, 1024>, 2>;
+fn m9(q0: vec2i) -> vec2i {
+  let q = abs(q0);
+  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
+}
+fn f9(c: i32, lp: vec2i) -> f32 {
+  var ws = 0.0;
+  for (var a = 0; a < 8; a++) {
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
+  }
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.5 * (v - u9)) / u.k;
+}
+@compute @workgroup_size(16, 32) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 128u; i += 512u) {
+    let c = i / 64u;
+    let uv = i % 64u;
+    let n = f32(c0[c]);
+    let s = sqrt(f32(b0[i]) / (u.f * max(n, 1.0)));
+    w0[i] = s / select(1.0, 0.780614, (uv >> 3u) + (uv & 7u) >= 2u);
+  }
+  for (var i = t; i < 1521u; i += 512u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 39u), i32(i / 39u)));
     for (var c = 0; c < 2; c++) { w1[c][i] = l0(q, c); }
   }
-  for (var i = t; i < 256u; i += 256u) {
+  for (var i = t; i < 1255u; i += 512u) {
     for (var c = 0; c < 2; c++) { atomicStore(&w2[c][i], 0); }
   }
   workgroupBarrier();
@@ -1274,27 +1327,37 @@ fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
     w0[o] = 0.0;
   }
   workgroupBarrier();
-  for (var i = t; i < 128u; i += 256u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
+  for (var i = t; i < 128u; i += 512u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
   workgroupBarrier();
-  for (var jb = t; jb < 1058u; jb += 256u) {
-    let c = i32(jb / 529u);
-    let wi = i32(jb % 529u);
-    let ox = wi % 23 - 7;
-    let oy = wi / 23 - 7;
+  var d6 = 0u;
+  for (var i = t; i < 1521u; i += 512u) {
+    for (var c = 0; c < 2; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 2048u; jb += 512u) {
+    let c = i32(jb / 1024u);
+    let wi = i32(jb % 1024u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
     if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
       w3[c][wi] = 0.0;
       continue;
     }
-    let ib = (oy + 7) * 30 + ox + 7;
+    let ib = (oy + 7) * TI + ox + 7;
 @BD@  }
   workgroupBarrier();
-  for (var i = t; i < 256u; i += 256u) {
+  if (m4 && t < 2u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 625u; i += 512u) {
     let k = i32(i);
-    let lp = vec2i(k % 16, k / 16);
+    let lp = vec2i(k % T, k / T);
     let p = t0 + lp;
     if (any(p >= u.z)) { continue; }
-    l1(p, 0, f9(0, k, lp));
-    l1(p, 1, f9(1, k, lp));
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+    if (m4) { l1(p, 1, m1[1]); } else { l1(p, 1, f9(1, lp)); }
   }
 }
 `, strong: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
@@ -1310,27 +1373,437 @@ fn l1(p: vec2i, c: i32, v: f32) {
 }
 const W5 = array<f32, 64>(0.014473, 0.100336, 0.191244, 0.265081, 0.323689, 0.370932, 0.409811, 0.442429, 0.470258, 0.49434, 0.515434, 0.534104, 0.550777, 0.565781, 0.579377, 0.591771, 0.603129, 0.613588, 0.623259, 0.632237, 0.640601, 0.648417, 0.655743, 0.662628, 0.669114, 0.675239, 0.681034, 0.686529, 0.691748, 0.696714, 0.701446, 0.705963, 0.71028, 0.714411, 0.71837, 0.722168, 0.725816, 0.729323, 0.732699, 0.73595, 0.739085, 0.742111, 0.745034, 0.747859, 0.750591, 0.753237, 0.755799, 0.758283, 0.760693, 0.763031, 0.765302, 0.767509, 0.769654, 0.771741, 0.773772, 0.775749, 0.777675, 0.779552, 0.781383, 0.783168, 0.78491, 0.78661, 0.788271, 0.789894);
 var<workgroup> w4: array<f32, 2>;
-const T = 16;
-const TI = 30;
+const T = 25;
+const TI = 39;
+const TW = 32;
 var<workgroup> w0: array<f32, 128>;
-var<workgroup> w1: array<array<f32, 900>, 2>;
-var<workgroup> w2: array<array<atomic<i32>, 256>, 2>;
-var<workgroup> w3: array<array<f32, 529>, 2>;
+var<workgroup> w1: array<array<f32, 1521>, 2>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 2>;
+var<workgroup> w2: array<array<atomic<i32>, 1255>, 2>;
+var<workgroup> w3: array<array<f32, 1024>, 2>;
 fn m9(q0: vec2i) -> vec2i {
   let q = abs(q0);
   return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
 }
-fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
+fn f9(c: i32, lp: vec2i) -> f32 {
   var ws = 0.0;
   for (var a = 0; a < 8; a++) {
-    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * 23 + lp.x + 7 - b]; }
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
   }
-  let u9 = f32(atomicLoad(&w2[c][k])) / (4096.0 * ws);
-  let v = w1[c][(lp.y + 7) * 30 + lp.x + 7];
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.0 * (v - u9)) / u.k;
+}
+@compute @workgroup_size(16, 32) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 128u; i += 512u) {
+    let c = i / 64u;
+    w0[i] = f32(b0[i]) / (u.f * max(f32(c0[c]), 1.0));
+  }
+  workgroupBarrier();
+  if (t < 2u) {
+    var a = 0.0;
+    var b = 0.0;
+    for (var uv = 0u; uv < 64u; uv++) {
+      if ((uv >> 3u) + (uv & 7u) >= 2u) {
+        let x = w0[t * 64u + uv];
+        a += x;
+        b += x * x;
+      }
+    }
+    let m = clamp(a * a / max(b, 1e-30), 1.0, 64.0);
+    let j = min(i32(m), 63);
+    w4[t] = W5[j - 1] + (m - f32(j)) * (W5[j] - W5[j - 1]);
+  }
+  workgroupBarrier();
+  for (var i = t; i < 128u; i += 512u) {
+    let c = i / 64u;
+    let uv = i % 64u;
+    w0[i] = sqrt(w0[i]) / select(1.0, w4[c], (uv >> 3u) + (uv & 7u) >= 2u);
+  }
+  for (var i = t; i < 1521u; i += 512u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 39u), i32(i / 39u)));
+    for (var c = 0; c < 2; c++) { w1[c][i] = l0(q, c); }
+  }
+  for (var i = t; i < 1255u; i += 512u) {
+    for (var c = 0; c < 2; c++) { atomicStore(&w2[c][i], 0); }
+  }
+  workgroupBarrier();
+  if (t < 2u) {
+    let o = t * 64u;
+    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
+    w0[o + 1u] = s;
+    w0[o + 8u] = s;
+    w0[o] = 0.0;
+  }
+  workgroupBarrier();
+  for (var i = t; i < 128u; i += 512u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
+  workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < 1521u; i += 512u) {
+    for (var c = 0; c < 2; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 2048u; jb += 512u) {
+    let c = i32(jb / 1024u);
+    let wi = i32(jb % 1024u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
+    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
+      w3[c][wi] = 0.0;
+      continue;
+    }
+    let ib = (oy + 7) * TI + ox + 7;
+@BD@  }
+  workgroupBarrier();
+  if (m4 && t < 2u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 625u; i += 512u) {
+    let k = i32(i);
+    let lp = vec2i(k % T, k / T);
+    let p = t0 + lp;
+    if (any(p >= u.z)) { continue; }
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+    if (m4) { l1(p, 1, m1[1]); } else { l1(p, 1, f9(1, lp)); }
+  }
+}
+`}}, {Y: {medium: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
+@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
+@group(0) @binding(4) var<storage, read> x0: array<f32>;
+fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
+@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
+fn l1(p: vec2i, c: i32, v: f32) {
+  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
+}
+const T = 41;
+const TI = 55;
+const TW = 48;
+var<workgroup> w0: array<f32, 64>;
+var<workgroup> w1: array<array<f32, 3025>, 1>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 1>;
+var<workgroup> w2: array<array<atomic<i32>, 2647>, 1>;
+var<workgroup> w3: array<array<f32, 2304>, 1>;
+fn m9(q0: vec2i) -> vec2i {
+  let q = abs(q0);
+  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
+}
+fn f9(c: i32, lp: vec2i) -> f32 {
+  var ws = 0.0;
+  for (var a = 0; a < 8; a++) {
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
+  }
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.25 * (v - u9)) / u.k;
+}
+@compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 64u; i += 256u) {
+    let c = i / 64u;
+    let uv = i % 64u;
+    let n = f32(c0[c]);
+    let s = sqrt(f32(b0[i]) / (u.f * max(n, 1.0)));
+    w0[i] = s / select(1.0, 0.780614, (uv >> 3u) + (uv & 7u) >= 2u);
+  }
+  for (var i = t; i < 3025u; i += 256u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 55u), i32(i / 55u)));
+    for (var c = 0; c < 1; c++) { w1[c][i] = l0(q, c); }
+  }
+  for (var i = t; i < 2647u; i += 256u) {
+    for (var c = 0; c < 1; c++) { atomicStore(&w2[c][i], 0); }
+  }
+  workgroupBarrier();
+  if (t < 1u) {
+    let o = t * 64u;
+    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
+    w0[o + 1u] = s;
+    w0[o + 8u] = s;
+    w0[o] = 0.0;
+  }
+  workgroupBarrier();
+  for (var i = t; i < 64u; i += 256u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
+  workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < 3025u; i += 256u) {
+    for (var c = 0; c < 1; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 2304u; jb += 256u) {
+    let c = i32(jb / 2304u);
+    let wi = i32(jb % 2304u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
+    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
+      w3[c][wi] = 0.0;
+      continue;
+    }
+    let ib = (oy + 7) * TI + ox + 7;
+@BD@  }
+  workgroupBarrier();
+  if (m4 && t < 1u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 1681u; i += 256u) {
+    let k = i32(i);
+    let lp = vec2i(k % T, k / T);
+    let p = t0 + lp;
+    if (any(p >= u.z)) { continue; }
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+  }
+}
+`, strong: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
+@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
+@group(0) @binding(4) var<storage, read> x0: array<f32>;
+fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
+@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
+fn l1(p: vec2i, c: i32, v: f32) {
+  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
+}
+const W5 = array<f32, 64>(0.014473, 0.100336, 0.191244, 0.265081, 0.323689, 0.370932, 0.409811, 0.442429, 0.470258, 0.49434, 0.515434, 0.534104, 0.550777, 0.565781, 0.579377, 0.591771, 0.603129, 0.613588, 0.623259, 0.632237, 0.640601, 0.648417, 0.655743, 0.662628, 0.669114, 0.675239, 0.681034, 0.686529, 0.691748, 0.696714, 0.701446, 0.705963, 0.71028, 0.714411, 0.71837, 0.722168, 0.725816, 0.729323, 0.732699, 0.73595, 0.739085, 0.742111, 0.745034, 0.747859, 0.750591, 0.753237, 0.755799, 0.758283, 0.760693, 0.763031, 0.765302, 0.767509, 0.769654, 0.771741, 0.773772, 0.775749, 0.777675, 0.779552, 0.781383, 0.783168, 0.78491, 0.78661, 0.788271, 0.789894);
+var<workgroup> w4: array<f32, 1>;
+const T = 41;
+const TI = 55;
+const TW = 48;
+var<workgroup> w0: array<f32, 64>;
+var<workgroup> w1: array<array<f32, 3025>, 1>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 1>;
+var<workgroup> w2: array<array<atomic<i32>, 2647>, 1>;
+var<workgroup> w3: array<array<f32, 2304>, 1>;
+fn m9(q0: vec2i) -> vec2i {
+  let q = abs(q0);
+  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
+}
+fn f9(c: i32, lp: vec2i) -> f32 {
+  var ws = 0.0;
+  for (var a = 0; a < 8; a++) {
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
+  }
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
   return (u9 + 0.0 * (v - u9)) / u.k;
 }
 @compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
-  let t0 = vec2i(z9.xy) * 16;
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 64u; i += 256u) {
+    let c = i / 64u;
+    w0[i] = f32(b0[i]) / (u.f * max(f32(c0[c]), 1.0));
+  }
+  workgroupBarrier();
+  if (t < 1u) {
+    var a = 0.0;
+    var b = 0.0;
+    for (var uv = 0u; uv < 64u; uv++) {
+      if ((uv >> 3u) + (uv & 7u) >= 2u) {
+        let x = w0[t * 64u + uv];
+        a += x;
+        b += x * x;
+      }
+    }
+    let m = clamp(a * a / max(b, 1e-30), 1.0, 64.0);
+    let j = min(i32(m), 63);
+    w4[t] = W5[j - 1] + (m - f32(j)) * (W5[j] - W5[j - 1]);
+  }
+  workgroupBarrier();
+  for (var i = t; i < 64u; i += 256u) {
+    let c = i / 64u;
+    let uv = i % 64u;
+    w0[i] = sqrt(w0[i]) / select(1.0, w4[c], (uv >> 3u) + (uv & 7u) >= 2u);
+  }
+  for (var i = t; i < 3025u; i += 256u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 55u), i32(i / 55u)));
+    for (var c = 0; c < 1; c++) { w1[c][i] = l0(q, c); }
+  }
+  for (var i = t; i < 2647u; i += 256u) {
+    for (var c = 0; c < 1; c++) { atomicStore(&w2[c][i], 0); }
+  }
+  workgroupBarrier();
+  if (t < 1u) {
+    let o = t * 64u;
+    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
+    w0[o + 1u] = s;
+    w0[o + 8u] = s;
+    w0[o] = 0.0;
+  }
+  workgroupBarrier();
+  for (var i = t; i < 64u; i += 256u) { w0[i] = 3.0 * select(max(sqrt(max(w0[i] * w0[i] - u.l, 0.0)), 0.9), 0.0, i % 64u == 0u); }
+  workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < 3025u; i += 256u) {
+    for (var c = 0; c < 1; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 2304u; jb += 256u) {
+    let c = i32(jb / 2304u);
+    let wi = i32(jb % 2304u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
+    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
+      w3[c][wi] = 0.0;
+      continue;
+    }
+    let ib = (oy + 7) * TI + ox + 7;
+@BD@  }
+  workgroupBarrier();
+  if (m4 && t < 1u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 1681u; i += 256u) {
+    let k = i32(i);
+    let lp = vec2i(k % T, k / T);
+    let p = t0 + lp;
+    if (any(p >= u.z)) { continue; }
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+  }
+}
+`}, C: {medium: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
+@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
+@group(0) @binding(4) var<storage, read> x0: array<f32>;
+fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
+@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
+fn l1(p: vec2i, c: i32, v: f32) {
+  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
+}
+const T = 25;
+const TI = 39;
+const TW = 32;
+var<workgroup> w0: array<f32, 128>;
+var<workgroup> w1: array<array<f32, 1521>, 2>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 2>;
+var<workgroup> w2: array<array<atomic<i32>, 1255>, 2>;
+var<workgroup> w3: array<array<f32, 1024>, 2>;
+fn m9(q0: vec2i) -> vec2i {
+  let q = abs(q0);
+  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
+}
+fn f9(c: i32, lp: vec2i) -> f32 {
+  var ws = 0.0;
+  for (var a = 0; a < 8; a++) {
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
+  }
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.5 * (v - u9)) / u.k;
+}
+@compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 128u; i += 256u) {
+    let c = i / 64u;
+    let uv = i % 64u;
+    let n = f32(c0[c]);
+    let s = sqrt(f32(b0[i]) / (u.f * max(n, 1.0)));
+    w0[i] = s / select(1.0, 0.780614, (uv >> 3u) + (uv & 7u) >= 2u);
+  }
+  for (var i = t; i < 1521u; i += 256u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 39u), i32(i / 39u)));
+    for (var c = 0; c < 2; c++) { w1[c][i] = l0(q, c); }
+  }
+  for (var i = t; i < 1255u; i += 256u) {
+    for (var c = 0; c < 2; c++) { atomicStore(&w2[c][i], 0); }
+  }
+  workgroupBarrier();
+  if (t < 2u) {
+    let o = t * 64u;
+    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
+    w0[o + 1u] = s;
+    w0[o + 8u] = s;
+    w0[o] = 0.0;
+  }
+  workgroupBarrier();
+  for (var i = t; i < 128u; i += 256u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
+  workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < 1521u; i += 256u) {
+    for (var c = 0; c < 2; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 2048u; jb += 256u) {
+    let c = i32(jb / 1024u);
+    let wi = i32(jb % 1024u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
+    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
+      w3[c][wi] = 0.0;
+      continue;
+    }
+    let ib = (oy + 7) * TI + ox + 7;
+@BD@  }
+  workgroupBarrier();
+  if (m4 && t < 2u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 625u; i += 256u) {
+    let k = i32(i);
+    let lp = vec2i(k % T, k / T);
+    let p = t0 + lp;
+    if (any(p >= u.z)) { continue; }
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+    if (m4) { l1(p, 1, m1[1]); } else { l1(p, 1, f9(1, lp)); }
+  }
+}
+`, strong: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
+@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
+@group(0) @binding(4) var<storage, read> x0: array<f32>;
+fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
+@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
+fn l1(p: vec2i, c: i32, v: f32) {
+  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
+}
+const W5 = array<f32, 64>(0.014473, 0.100336, 0.191244, 0.265081, 0.323689, 0.370932, 0.409811, 0.442429, 0.470258, 0.49434, 0.515434, 0.534104, 0.550777, 0.565781, 0.579377, 0.591771, 0.603129, 0.613588, 0.623259, 0.632237, 0.640601, 0.648417, 0.655743, 0.662628, 0.669114, 0.675239, 0.681034, 0.686529, 0.691748, 0.696714, 0.701446, 0.705963, 0.71028, 0.714411, 0.71837, 0.722168, 0.725816, 0.729323, 0.732699, 0.73595, 0.739085, 0.742111, 0.745034, 0.747859, 0.750591, 0.753237, 0.755799, 0.758283, 0.760693, 0.763031, 0.765302, 0.767509, 0.769654, 0.771741, 0.773772, 0.775749, 0.777675, 0.779552, 0.781383, 0.783168, 0.78491, 0.78661, 0.788271, 0.789894);
+var<workgroup> w4: array<f32, 2>;
+const T = 25;
+const TI = 39;
+const TW = 32;
+var<workgroup> w0: array<f32, 128>;
+var<workgroup> w1: array<array<f32, 1521>, 2>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 2>;
+var<workgroup> w2: array<array<atomic<i32>, 1255>, 2>;
+var<workgroup> w3: array<array<f32, 1024>, 2>;
+fn m9(q0: vec2i) -> vec2i {
+  let q = abs(q0);
+  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
+}
+fn f9(c: i32, lp: vec2i) -> f32 {
+  var ws = 0.0;
+  for (var a = 0; a < 8; a++) {
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
+  }
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.0 * (v - u9)) / u.k;
+}
+@compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
   for (var i = t; i < 128u; i += 256u) {
     let c = i / 64u;
     w0[i] = f32(b0[i]) / (u.f * max(f32(c0[c]), 1.0));
@@ -1356,11 +1829,11 @@ fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
     let uv = i % 64u;
     w0[i] = sqrt(w0[i]) / select(1.0, w4[c], (uv >> 3u) + (uv & 7u) >= 2u);
   }
-  for (var i = t; i < 900u; i += 256u) {
-    let q = m9(t0 - 7 + vec2i(i32(i % 30u), i32(i / 30u)));
+  for (var i = t; i < 1521u; i += 256u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 39u), i32(i / 39u)));
     for (var c = 0; c < 2; c++) { w1[c][i] = l0(q, c); }
   }
-  for (var i = t; i < 256u; i += 256u) {
+  for (var i = t; i < 1255u; i += 256u) {
     for (var c = 0; c < 2; c++) { atomicStore(&w2[c][i], 0); }
   }
   workgroupBarrier();
@@ -1374,63 +1847,485 @@ fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
   workgroupBarrier();
   for (var i = t; i < 128u; i += 256u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
   workgroupBarrier();
-  for (var jb = t; jb < 1058u; jb += 256u) {
-    let c = i32(jb / 529u);
-    let wi = i32(jb % 529u);
-    let ox = wi % 23 - 7;
-    let oy = wi / 23 - 7;
+  var d6 = 0u;
+  for (var i = t; i < 1521u; i += 256u) {
+    for (var c = 0; c < 2; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 2048u; jb += 256u) {
+    let c = i32(jb / 1024u);
+    let wi = i32(jb % 1024u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
     if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
       w3[c][wi] = 0.0;
       continue;
     }
-    let ib = (oy + 7) * 30 + ox + 7;
+    let ib = (oy + 7) * TI + ox + 7;
 @BD@  }
   workgroupBarrier();
-  for (var i = t; i < 256u; i += 256u) {
+  if (m4 && t < 2u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 625u; i += 256u) {
     let k = i32(i);
-    let lp = vec2i(k % 16, k / 16);
+    let lp = vec2i(k % T, k / T);
     let p = t0 + lp;
     if (any(p >= u.z)) { continue; }
-    l1(p, 0, f9(0, k, lp));
-    l1(p, 1, f9(1, k, lp));
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+    if (m4) { l1(p, 1, m1[1]); } else { l1(p, 1, f9(1, lp)); }
   }
 }
-`}]};
-  const G = {"Y": [1, 32], "C": [2, 16]};
+`}}, {Y: {medium: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
+@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
+@group(0) @binding(4) var<storage, read> x0: array<f32>;
+fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
+@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
+fn l1(p: vec2i, c: i32, v: f32) {
+  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
+}
+const T = 25;
+const TI = 39;
+const TW = 32;
+var<workgroup> w0: array<f32, 64>;
+var<workgroup> w1: array<array<f32, 1521>, 1>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 1>;
+var<workgroup> w2: array<array<atomic<i32>, 1255>, 1>;
+var<workgroup> w3: array<array<f32, 1024>, 1>;
+fn m9(q0: vec2i) -> vec2i {
+  let q = abs(q0);
+  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
+}
+fn f9(c: i32, lp: vec2i) -> f32 {
+  var ws = 0.0;
+  for (var a = 0; a < 8; a++) {
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
+  }
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.25 * (v - u9)) / u.k;
+}
+@compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 64u; i += 256u) {
+    let c = i / 64u;
+    let uv = i % 64u;
+    let n = f32(c0[c]);
+    let s = sqrt(f32(b0[i]) / (u.f * max(n, 1.0)));
+    w0[i] = s / select(1.0, 0.780614, (uv >> 3u) + (uv & 7u) >= 2u);
+  }
+  for (var i = t; i < 1521u; i += 256u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 39u), i32(i / 39u)));
+    for (var c = 0; c < 1; c++) { w1[c][i] = l0(q, c); }
+  }
+  for (var i = t; i < 1255u; i += 256u) {
+    for (var c = 0; c < 1; c++) { atomicStore(&w2[c][i], 0); }
+  }
+  workgroupBarrier();
+  if (t < 1u) {
+    let o = t * 64u;
+    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
+    w0[o + 1u] = s;
+    w0[o + 8u] = s;
+    w0[o] = 0.0;
+  }
+  workgroupBarrier();
+  for (var i = t; i < 64u; i += 256u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
+  workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < 1521u; i += 256u) {
+    for (var c = 0; c < 1; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 1024u; jb += 256u) {
+    let c = i32(jb / 1024u);
+    let wi = i32(jb % 1024u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
+    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
+      w3[c][wi] = 0.0;
+      continue;
+    }
+    let ib = (oy + 7) * TI + ox + 7;
+@BD@  }
+  workgroupBarrier();
+  if (m4 && t < 1u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 625u; i += 256u) {
+    let k = i32(i);
+    let lp = vec2i(k % T, k / T);
+    let p = t0 + lp;
+    if (any(p >= u.z)) { continue; }
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+  }
+}
+`, strong: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
+@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
+@group(0) @binding(4) var<storage, read> x0: array<f32>;
+fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
+@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
+fn l1(p: vec2i, c: i32, v: f32) {
+  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
+}
+const W5 = array<f32, 64>(0.014473, 0.100336, 0.191244, 0.265081, 0.323689, 0.370932, 0.409811, 0.442429, 0.470258, 0.49434, 0.515434, 0.534104, 0.550777, 0.565781, 0.579377, 0.591771, 0.603129, 0.613588, 0.623259, 0.632237, 0.640601, 0.648417, 0.655743, 0.662628, 0.669114, 0.675239, 0.681034, 0.686529, 0.691748, 0.696714, 0.701446, 0.705963, 0.71028, 0.714411, 0.71837, 0.722168, 0.725816, 0.729323, 0.732699, 0.73595, 0.739085, 0.742111, 0.745034, 0.747859, 0.750591, 0.753237, 0.755799, 0.758283, 0.760693, 0.763031, 0.765302, 0.767509, 0.769654, 0.771741, 0.773772, 0.775749, 0.777675, 0.779552, 0.781383, 0.783168, 0.78491, 0.78661, 0.788271, 0.789894);
+var<workgroup> w4: array<f32, 1>;
+const T = 25;
+const TI = 39;
+const TW = 32;
+var<workgroup> w0: array<f32, 64>;
+var<workgroup> w1: array<array<f32, 1521>, 1>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 1>;
+var<workgroup> w2: array<array<atomic<i32>, 1255>, 1>;
+var<workgroup> w3: array<array<f32, 1024>, 1>;
+fn m9(q0: vec2i) -> vec2i {
+  let q = abs(q0);
+  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
+}
+fn f9(c: i32, lp: vec2i) -> f32 {
+  var ws = 0.0;
+  for (var a = 0; a < 8; a++) {
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
+  }
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.0 * (v - u9)) / u.k;
+}
+@compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 64u; i += 256u) {
+    let c = i / 64u;
+    w0[i] = f32(b0[i]) / (u.f * max(f32(c0[c]), 1.0));
+  }
+  workgroupBarrier();
+  if (t < 1u) {
+    var a = 0.0;
+    var b = 0.0;
+    for (var uv = 0u; uv < 64u; uv++) {
+      if ((uv >> 3u) + (uv & 7u) >= 2u) {
+        let x = w0[t * 64u + uv];
+        a += x;
+        b += x * x;
+      }
+    }
+    let m = clamp(a * a / max(b, 1e-30), 1.0, 64.0);
+    let j = min(i32(m), 63);
+    w4[t] = W5[j - 1] + (m - f32(j)) * (W5[j] - W5[j - 1]);
+  }
+  workgroupBarrier();
+  for (var i = t; i < 64u; i += 256u) {
+    let c = i / 64u;
+    let uv = i % 64u;
+    w0[i] = sqrt(w0[i]) / select(1.0, w4[c], (uv >> 3u) + (uv & 7u) >= 2u);
+  }
+  for (var i = t; i < 1521u; i += 256u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 39u), i32(i / 39u)));
+    for (var c = 0; c < 1; c++) { w1[c][i] = l0(q, c); }
+  }
+  for (var i = t; i < 1255u; i += 256u) {
+    for (var c = 0; c < 1; c++) { atomicStore(&w2[c][i], 0); }
+  }
+  workgroupBarrier();
+  if (t < 1u) {
+    let o = t * 64u;
+    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
+    w0[o + 1u] = s;
+    w0[o + 8u] = s;
+    w0[o] = 0.0;
+  }
+  workgroupBarrier();
+  for (var i = t; i < 64u; i += 256u) { w0[i] = 3.0 * select(max(sqrt(max(w0[i] * w0[i] - u.l, 0.0)), 0.9), 0.0, i % 64u == 0u); }
+  workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < 1521u; i += 256u) {
+    for (var c = 0; c < 1; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 1024u; jb += 256u) {
+    let c = i32(jb / 1024u);
+    let wi = i32(jb % 1024u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
+    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
+      w3[c][wi] = 0.0;
+      continue;
+    }
+    let ib = (oy + 7) * TI + ox + 7;
+@BD@  }
+  workgroupBarrier();
+  if (m4 && t < 1u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 625u; i += 256u) {
+    let k = i32(i);
+    let lp = vec2i(k % T, k / T);
+    let p = t0 + lp;
+    if (any(p >= u.z)) { continue; }
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+  }
+}
+`}, C: {medium: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
+@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
+@group(0) @binding(4) var<storage, read> x0: array<f32>;
+fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
+@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
+fn l1(p: vec2i, c: i32, v: f32) {
+  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
+}
+const T = 15;
+const TI = 29;
+const TW = 22;
+var<workgroup> w0: array<f32, 128>;
+var<workgroup> w1: array<array<f32, 841>, 2>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 2>;
+var<workgroup> w2: array<array<atomic<i32>, 645>, 2>;
+var<workgroup> w3: array<array<f32, 484>, 2>;
+fn m9(q0: vec2i) -> vec2i {
+  let q = abs(q0);
+  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
+}
+fn f9(c: i32, lp: vec2i) -> f32 {
+  var ws = 0.0;
+  for (var a = 0; a < 8; a++) {
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
+  }
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.5 * (v - u9)) / u.k;
+}
+@compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 128u; i += 256u) {
+    let c = i / 64u;
+    let uv = i % 64u;
+    let n = f32(c0[c]);
+    let s = sqrt(f32(b0[i]) / (u.f * max(n, 1.0)));
+    w0[i] = s / select(1.0, 0.780614, (uv >> 3u) + (uv & 7u) >= 2u);
+  }
+  for (var i = t; i < 841u; i += 256u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 29u), i32(i / 29u)));
+    for (var c = 0; c < 2; c++) { w1[c][i] = l0(q, c); }
+  }
+  for (var i = t; i < 645u; i += 256u) {
+    for (var c = 0; c < 2; c++) { atomicStore(&w2[c][i], 0); }
+  }
+  workgroupBarrier();
+  if (t < 2u) {
+    let o = t * 64u;
+    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
+    w0[o + 1u] = s;
+    w0[o + 8u] = s;
+    w0[o] = 0.0;
+  }
+  workgroupBarrier();
+  for (var i = t; i < 128u; i += 256u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
+  workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < 841u; i += 256u) {
+    for (var c = 0; c < 2; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 968u; jb += 256u) {
+    let c = i32(jb / 484u);
+    let wi = i32(jb % 484u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
+    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
+      w3[c][wi] = 0.0;
+      continue;
+    }
+    let ib = (oy + 7) * TI + ox + 7;
+@BD@  }
+  workgroupBarrier();
+  if (m4 && t < 2u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 225u; i += 256u) {
+    let k = i32(i);
+    let lp = vec2i(k % T, k / T);
+    let p = t0 + lp;
+    if (any(p >= u.z)) { continue; }
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+    if (m4) { l1(p, 1, m1[1]); } else { l1(p, 1, f9(1, lp)); }
+  }
+}
+`, strong: `struct U { z: vec2i, s: i32, f: f32, l: f32, k: f32, m: f32 }
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> a0: array<u32>;
+@group(0) @binding(2) var<storage, read_write> b0: array<u32>;
+@group(0) @binding(3) var<storage, read_write> c0: array<u32>;
+@group(0) @binding(4) var<storage, read> x0: array<f32>;
+fn l0(q: vec2i, c: i32) -> f32 { return x0[c * u.z.x * u.z.y + q.y * u.z.x + q.x] / u.m; }
+@group(0) @binding(5) var<storage, read_write> x1: array<f32>;
+fn l1(p: vec2i, c: i32, v: f32) {
+  x1[c * u.z.x * u.z.y + p.y * u.z.x + p.x] = bitcast<f32>((bitcast<u32>(v) + 0x1000u) & 0xFFFFE000u) * u.k * u.m;
+}
+const W5 = array<f32, 64>(0.014473, 0.100336, 0.191244, 0.265081, 0.323689, 0.370932, 0.409811, 0.442429, 0.470258, 0.49434, 0.515434, 0.534104, 0.550777, 0.565781, 0.579377, 0.591771, 0.603129, 0.613588, 0.623259, 0.632237, 0.640601, 0.648417, 0.655743, 0.662628, 0.669114, 0.675239, 0.681034, 0.686529, 0.691748, 0.696714, 0.701446, 0.705963, 0.71028, 0.714411, 0.71837, 0.722168, 0.725816, 0.729323, 0.732699, 0.73595, 0.739085, 0.742111, 0.745034, 0.747859, 0.750591, 0.753237, 0.755799, 0.758283, 0.760693, 0.763031, 0.765302, 0.767509, 0.769654, 0.771741, 0.773772, 0.775749, 0.777675, 0.779552, 0.781383, 0.783168, 0.78491, 0.78661, 0.788271, 0.789894);
+var<workgroup> w4: array<f32, 2>;
+const T = 15;
+const TI = 29;
+const TW = 22;
+var<workgroup> w0: array<f32, 128>;
+var<workgroup> w1: array<array<f32, 841>, 2>;
+var<workgroup> m0: array<atomic<u32>, 8>;
+var<workgroup> m1: array<f32, 2>;
+var<workgroup> w2: array<array<atomic<i32>, 645>, 2>;
+var<workgroup> w3: array<array<f32, 484>, 2>;
+fn m9(q0: vec2i) -> vec2i {
+  let q = abs(q0);
+  return max(min(q, 2 * (u.z - 1) - q), vec2i(0));
+}
+fn f9(c: i32, lp: vec2i) -> f32 {
+  var ws = 0.0;
+  for (var a = 0; a < 8; a++) {
+    for (var b = 0; b < 8; b++) { ws += w3[c][(lp.y + 7 - a) * TW + lp.x + 7 - b]; }
+  }
+  let u9 = f32(atomicLoad(&w2[c][(lp.y + 7) * TW + lp.x + 7])) / (4096.0 * ws);
+  let v = w1[c][(lp.y + 7) * TI + lp.x + 7];
+  return (u9 + 0.0 * (v - u9)) / u.k;
+}
+@compute @workgroup_size(16, 16) fn p0(@builtin(workgroup_id) z9: vec3u, @builtin(local_invocation_index) t: u32) {
+  if (t < 8u) { atomicStore(&m0[t], 0u); }
+  let t0 = vec2i(z9.xy) * T;
+  for (var i = t; i < 128u; i += 256u) {
+    let c = i / 64u;
+    w0[i] = f32(b0[i]) / (u.f * max(f32(c0[c]), 1.0));
+  }
+  workgroupBarrier();
+  if (t < 2u) {
+    var a = 0.0;
+    var b = 0.0;
+    for (var uv = 0u; uv < 64u; uv++) {
+      if ((uv >> 3u) + (uv & 7u) >= 2u) {
+        let x = w0[t * 64u + uv];
+        a += x;
+        b += x * x;
+      }
+    }
+    let m = clamp(a * a / max(b, 1e-30), 1.0, 64.0);
+    let j = min(i32(m), 63);
+    w4[t] = W5[j - 1] + (m - f32(j)) * (W5[j] - W5[j - 1]);
+  }
+  workgroupBarrier();
+  for (var i = t; i < 128u; i += 256u) {
+    let c = i / 64u;
+    let uv = i % 64u;
+    w0[i] = sqrt(w0[i]) / select(1.0, w4[c], (uv >> 3u) + (uv & 7u) >= 2u);
+  }
+  for (var i = t; i < 841u; i += 256u) {
+    let q = m9(t0 - 7 + vec2i(i32(i % 29u), i32(i / 29u)));
+    for (var c = 0; c < 2; c++) { w1[c][i] = l0(q, c); }
+  }
+  for (var i = t; i < 645u; i += 256u) {
+    for (var c = 0; c < 2; c++) { atomicStore(&w2[c][i], 0); }
+  }
+  workgroupBarrier();
+  if (t < 2u) {
+    let o = t * 64u;
+    let s = 0.5 * (w0[o + 9u] + 0.5 * (w0[o + 2u] + w0[o + 16u]));
+    w0[o + 1u] = s;
+    w0[o + 8u] = s;
+    w0[o] = 0.0;
+  }
+  workgroupBarrier();
+  for (var i = t; i < 128u; i += 256u) { w0[i] = 3.0 * sqrt(max(w0[i] * w0[i] - u.l, 0.0)); }
+  workgroupBarrier();
+  var d6 = 0u;
+  for (var i = t; i < 841u; i += 256u) {
+    for (var c = 0; c < 2; c++) { d6 |= bitcast<u32>(w1[c][i]) ^ bitcast<u32>(w1[c][0]); }
+  }
+  if (d6 != 0u) { atomicOr(&m0[t % 8u], 1u); }
+  workgroupBarrier();
+  let m4 = (atomicLoad(&m0[0]) | atomicLoad(&m0[1]) | atomicLoad(&m0[2]) | atomicLoad(&m0[3]) | atomicLoad(&m0[4]) | atomicLoad(&m0[5]) | atomicLoad(&m0[6]) | atomicLoad(&m0[7])) == 0u;
+  for (var jb = t; jb < 968u; jb += 256u) {
+    let c = i32(jb / 484u);
+    let wi = i32(jb % 484u);
+    let ox = wi % TW - 7;
+    let oy = wi / TW - 7;
+    if (m4 && max(ox, oy) > 0) { continue; }
+    if (t0.x + ox >= u.z.x || t0.y + oy >= u.z.y) {
+      w3[c][wi] = 0.0;
+      continue;
+    }
+    let ib = (oy + 7) * TI + ox + 7;
+@BD@  }
+  workgroupBarrier();
+  if (m4 && t < 2u) { m1[t] = f9(i32(t), vec2i(0)); }
+  workgroupBarrier();
+  for (var i = t; i < 225u; i += 256u) {
+    let k = i32(i);
+    let lp = vec2i(k % T, k / T);
+    let p = t0 + lp;
+    if (any(p >= u.z)) { continue; }
+    if (m4) { l1(p, 0, m1[0]); } else { l1(p, 0, f9(0, lp)); }
+    if (m4) { l1(p, 1, m1[1]); } else { l1(p, 1, f9(1, lp)); }
+  }
+}
+`}}];
+  const G = [[32240, 512, {"Y": [1, 41], "C": [2, 25]}], [32240, 256, {"Y": [1, 41], "C": [2, 25]}], [16352, 256, {"Y": [1, 25], "C": [2, 15]}]];
   const K = {"8": 255.0, "10": 255.75, "12": 255.9375}, L = {"8": 1.08333333, "10": 1.00520833, "12": 1.00032552};
   const B = 8, M0 = 40000, F1 = 4096.0, C0 = 256.0, H0 = 128, Z = [16, 16];
   const Y23 = new WeakMap();
-  function Y0(device) {
+  function Y0(device, k) {
     let p = Y23.get(device);
-    if (p) return p;
-    const buffer = type => ({buffer: {type}});
-    const layout = device.createBindGroupLayout({entries: ['uniform', 'storage', 'storage', 'storage',
-      'read-only-storage', 'storage'].map((type, binding) => ({binding, visibility: GPUShaderStage.COMPUTE,
-      ...buffer(type)}))});
-    const pipelineLayout = device.createPipelineLayout({bindGroupLayouts: [layout]});
-    const Y6 = code => device.createComputePipelineAsync({layout: pipelineLayout,
-      compute: {module: device.createShaderModule({code: code.replace('@BD@', D)}), entryPoint: 'p0'}});
-    const Y1 = Object.entries(P).flatMap(([n, [a, b, c, d]]) =>
-      [[n, 0, a], [n, 1, b], [n, 2, c], ...Object.entries(d).map(([e, f]) => [n, e, f])]);
-    p = {layout, Y8: Promise.all(Y1.map(([, , code]) => Y6(code))).then(Y2 => {
-      const Y7 = {};
-      Y1.forEach(([n, k], i) => { (Y7[n] ||= {})[k] = Y2[i]; });
-      return Y7;
-    })};
-    Y23.set(device, p);
+    if (!p) {
+      const buffer = type => ({buffer: {type}});
+      const layout = device.createBindGroupLayout({entries: ['uniform', 'storage', 'storage', 'storage',
+        'read-only-storage', 'storage'].map((type, binding) => ({binding, visibility: GPUShaderStage.COMPUTE,
+        ...buffer(type)}))});
+      p = {layout, pipelineLayout: device.createPipelineLayout({bindGroupLayouts: [layout]}), Y8: []};
+      Y23.set(device, p);
+    }
+    if (!p.Y8[k]) {
+      const Y6 = code => device.createComputePipelineAsync({layout: p.pipelineLayout,
+        compute: {module: device.createShaderModule({code: code.replace('@BD@', D)}), entryPoint: 'p0'}});
+      const Y1 = Object.entries(P).flatMap(([n, [a, b, c]]) =>
+        [[n, 0, a], [n, 1, b], [n, 2, c], ...Object.entries(Q[k][n]).map(([e, f]) => [n, e, f])]);
+      p.Y8[k] = Promise.all(Y1.map(([, , code]) => Y6(code))).then(Y2 => {
+        const Y7 = {};
+        Y1.forEach(([n, e], i) => { (Y7[n] ||= {})[e] = Y2[i]; });
+        return Y7;
+      });
+    }
     return p;
   }
   function available(gpu, video) {
     return video.width < Z[0] || video.height < Z[1] ? 'too-small' : null;
   }
   async function create(device, Y46, preset, bits) {
-    if (!(preset in P.Y[3]) || !(bits in K)) throw Object.assign(new Error('unsupported'), {reason: 'unsupported'});
-    const Y25 = Y0(device);
-    const Y26 = await Y25.Y8;
+    if (!(preset in Q[0].Y) || !(bits in K)) throw Object.assign(new Error('unsupported'), {reason: 'unsupported'});
+    const k = G.findIndex(([s, n]) => s <= device.limits.maxComputeWorkgroupStorageSize &&
+      n <= device.limits.maxComputeInvocationsPerWorkgroup);
+    if (k < 0) throw Object.assign(new Error('gpu-error'), {reason: 'gpu-error'});
+    const Y25 = Y0(device, k);
+    const Y26 = await Y25.Y8[k];
     const storage = GPUBufferUsage.STORAGE;
     const Y28 = [];
     const Y27 = Y46.map(Y45 => {
-      const n = Y45.components === 1 ? 'Y' : 'C', [nc, T] = G[n];
+      const n = Y45.components === 1 ? 'Y' : 'C', [nc, T] = G[k][2][n];
       const w = Y45.width, h = Y45.height, bw = Math.floor(w / B), bh = Math.floor(h / B);
       let s = 1;
       while (Math.ceil(bw / s) * Math.ceil(bh / s) > M0) s++;
@@ -1442,7 +2337,7 @@ fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
       uf.set([f, L[bits], K[bits], 2 ** (bits - 8)], 3);
       const uniform = device.createBuffer({size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
       device.queue.writeBuffer(uniform, 0, ub);
-      const Y3 = [nc * H0, nc * 64, Math.max(nc, 2)].map(k => device.createBuffer({size: 4 * k, usage: storage}));
+      const Y3 = [nc * H0, nc * 64, Math.max(nc, 2)].map(e => device.createBuffer({size: 4 * e, usage: storage}));
       Y28.push(uniform, ...Y3);
       return {Y45, Y3, uniform, Y4: [Y26[n][0], Y26[n][1], Y26[n][2], Y26[n][preset]],
         Y5: [[1, 1], [gx, gy], [gx, gy], [Math.ceil(w / T), Math.ceil(h / T)]]};
@@ -1462,11 +2357,11 @@ fn f9(c: i32, k: i32, lp: vec2i) -> f32 {
       encode(pass, Y36, Y37) {
         for (const r of Y27) {
           pass.setBindGroup(0, Y47(r, Y36[r.Y45.index], Y37[r.Y45.index]));
-          r.Y4.forEach((Y39, k) => { pass.setPipeline(Y39); pass.dispatchWorkgroups(...r.Y5[k]); });
+          r.Y4.forEach((Y39, e) => { pass.setPipeline(Y39); pass.dispatchWorkgroups(...r.Y5[e]); });
         }
       },
       destroy() { Y28.forEach(b => b.destroy()); Y29.clear(); },
     };
   }
-  return {create, available, presets: Object.keys(P.Y[3])};
+  return {create, available, presets: Object.keys(Q[0].Y)};
 })();

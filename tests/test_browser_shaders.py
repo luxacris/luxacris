@@ -7,6 +7,7 @@ import ast
 import hashlib
 import io
 import json
+import math
 from pathlib import Path
 import re
 import tokenize
@@ -16,7 +17,7 @@ import types
 
 import pytest
 
-from luxacris import browser_shaders, plugin_shaders, web_glsl
+from luxacris import browser_shaders, plugin_shaders, web_denoise, web_glsl
 from luxacris.shader_write import SPDX_TAG
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -237,34 +238,36 @@ def test_the_closed_plane_stage_modules_import_nothing_but_json(module):
 def test_denoise_pins_the_page_and_player_shader_texts():
     """A change to the player's Denoise passes or to the page's script fails this test until the two are compared
     again on the same frames (docs/dev/browser-processing.md, Limits): both levels at 8 bits and 640x360, at an odd
-    size, and at 10 bits and 3840x2160, where the player's text takes other values for the size."""
+    size, and at 10 bits and 3840x2160, where the player's text takes other values for the size, in each of the
+    player's layouts the page runs."""
     gen = plugin_shaders.module('denoise')
     page = browser_shaders.script('denoise')
     found = []
     for w, h, bits in ((640, 360, 8), (641, 361, 8), (3840, 2160, 10)):
         for strength in ('medium', 'strong'):
-            player = gen.generate(w, h, bits, (2, 2), strength)
-            found.append(hashlib.sha256((player[player.index('//!'):] + page).encode()).hexdigest()[:16])
-    assert found == ['ed2573f0dda4a95a', '32910d86281a856d', '24c63bc00d91304f', 'e6e01085e5958f82',
-                     '8682b34844505964', 'c04f81a113af5fea'], \
+            player = [gen.generate(w, h, bits, (2, 2), strength, small=s5, large=l5) for s5, l5 in web_denoise.L9]
+            found.append(hashlib.sha256((''.join(p[p.index('//!'):] for p in player) + page).encode()).hexdigest()[:16])
+    assert found == ['3494f055b951697f', '2903f4a08302f30d', '4edc3de2a6c1225f', 'cbba1388db21aa64',
+                     '41d5e54fef6c5afe', '00f6c879c988c083'], \
         'Compare Denoise with the player again'
 
 
-def _player_passes(gen, level, bits=8, size=(640, 360)):
-    """{(plane, pass): text} of the player's passes for a picture of `size`."""
-    text = gen.generate(*size, bits, (2, 2), level)
+def _player_passes(gen, level, bits=8, size=(640, 360), s5=False, l5=False):
+    """{(plane, pass): text} of the player's passes for a picture of `size`, in its layout for a small (`s5`) or a
+    large (`l5`) workgroup."""
+    text = gen.generate(*size, bits, (2, 2), level, small=s5, large=l5)
     return {tuple(re.search(r'//!DESC luxacris denoise (\w) (\d+)', p).groups()): p
             for p in re.split(r'(?=//!HOOK )', text)[1:]}
 
 
-def _page_passes(script):
-    """{(plane, pass, level or None): text} of the page's modules."""
+def _page_passes(script, k=0):
+    """{(plane, pass, level or None): text} of the page's modules, pass 4 in its layout `k`."""
     out = {}
     for plane in ('Y', 'C'):
-        found = re.search(plane + r': \[`([^`]*)`, `([^`]*)`, `([^`]*)`, \{medium: `([^`]*)`, strong: `([^`]*)`\}\]',
-                          script).groups()
+        found = re.search(plane + r': \[`([^`]*)`, `([^`]*)`, `([^`]*)`\]', script).groups()
+        fourth = re.findall(plane + r': \{medium: `([^`]*)`, strong: `([^`]*)`\}', script)[k]
         out.update({(plane, '1', None): found[0], (plane, '2', None): found[1], (plane, '3', None): found[2],
-                    (plane, '4', 'medium'): found[3], (plane, '4', 'strong'): found[4]})
+                    (plane, '4', 'medium'): fourth[0], (plane, '4', 'strong'): fourth[1]})
     return out
 
 
@@ -313,50 +316,57 @@ def _g2(text):
                                           r'.*?return \(\((0x[0-9a-f]+)u >>', text, re.S).groups()]
 
 
+def _p3(text):
+    """The unsigned integers of pass 3's g5, of its h0 fill with the fill's condition and of its call of g5, in their
+    order."""
+    body = re.search(r'g5\([^)]*\)[^{]*\{(.*?)^\}', text, re.M | re.S).group(1)
+    fill = re.search(r'if \(t < \d+u\)\s*\{?\s*h0\[t\] = [^;]*;', text).group(0)
+    return [re.findall(r'\b(\d+)u\b', part) for part in (body, fill, re.search(r'g5\(t \* \d+u\)', text).group(0))]
+
+
 def test_each_plane_and_level_of_the_page_carries_the_players_values():
     """What the pin holds whole, held part by part, so that a change compared and pinned again cannot leave one
-    plane, level or depth behind: for each plane, level and depth, each pass of the page carries the values of the
-    player's corresponding pass, signed and in the same order, the page's per-picture values written in as the page
-    gives them at that depth and size; and the page's passes follow the player's part by part."""
+    plane, level, depth or layout behind: for each plane, level, depth and layout, each pass of the page carries the
+    values of the player's corresponding pass, signed and in the same order, the page's per-picture values written in
+    as the page gives them at that depth and size; and the page's passes follow the player's part by part on each
+    plane, the integers of pass 3's g5, its h0 fill and its call of g5 included."""
     gen = plugin_shaders.module('denoise')
     script = browser_shaders.script('denoise')
-    page = _page_passes(script)
     shared = re.search(r'const D = `([^`]*)`', script).group(1)
     scale, term = (json.loads(t) for t in re.search(r'const K = (\{[^}]*\}), L = (\{[^}]*\});', script).groups())
     f1 = float(re.search(r'F1 = ([\d.]+)', script).group(1))
-    for bits in (8, 10, 12):
-        for size in ((640, 360), (641, 361)):              # small enough for the page's f to be F1
-            for level in ('medium', 'strong'):
-                player = _player_passes(gen, level, bits, size)
-                for (plane, n), theirs in player.items():
-                    ours = page[plane, n, level if n == '4' else None].replace('@BD@', shared)
-                    given = {'u.f': f1, 'u.l': term[str(bits)]}
-                    expected = _values(ours, given)
-                    if n == '3':
-                        # Both exits from the player's g5 return the page's one value.
-                        assert ours.count('return -1.0;') == 1 and theirs.count('return -1.0;') == 2
-                        assert expected.count(-1.0) == 1
-                        expected.insert(expected.index(-1.0), -1.0)
-                    assert _values(theirs) == expected, (bits, size, level, plane, n)
-                    assert float(re.search(r'#define S8 (\S+)', theirs).group(1)) == scale[str(bits)]
-                assert _g2(player['Y', '2']) == _g2(page['Y', '2', None]) and _g2(player['C', '2']) == _g2(page['C', '2', None])
-    num = r'(-?\d[\d.e+-]*)'
-    for level in ('medium', 'strong'):
-        player = _player_passes(gen, level)
-        for plane in ('Y', 'C'):
-            ours, theirs = page[plane, '4', level], player[plane, '4']
-            assert re.findall(r'\(u9 \+ ' + num + r' \* \(v - u9\)\) / u\.k', ours) == \
-                re.findall(r'\(u9 \+ ' + num + r' \* \(v - u9\)\) / S8', theirs), (plane, level)
-            assert re.findall(r'0\.0\)\), ' + num + r'\), 0\.0, i % 64u == 0u\)', ours) == \
-                re.findall(r'0\.0\)\), ' + num + r'\)\);', theirs), (plane, level)
-            assert 'w0[i] * w0[i] - u.l, 0.0)' in ours and 'l1(p, 0, f9(0, k, lp));' in ours, (plane, level)
-            assert re.search(r'let q = abs\(q0\);\s*return max\(min\(q, 2 \* \(u\.z - 1\) - q\), vec2i\(0\)\);', ours)
-            assert re.search(r'q = abs\(q\);\s*return max\(min\(q, 2 \* \(Z0 - 1\) - q\), ivec2\(0\)\);', theirs)
-            for n in ('2', '3'):
-                assert re.findall(r'\|\| \(m > ' + num + ' && m < ' + num + r'\)', page[plane, n, None]) == \
-                    re.findall(r'\|\| \(m > ' + num + ' && m < ' + num + r'\)', player[plane, n])[:1], (plane, n)
-            assert re.findall(r'let y7 = ' + num + r' \* f32\(n7\)', page[plane, '3', None]) == \
-                re.findall(r'float y7 = ' + num + r' \* float\(n7\)', player[plane, '3']), plane
+    for k, (s5, l5) in enumerate(web_denoise.L9):
+        page = _page_passes(script, k)
+        for bits in (8, 10, 12):
+            for size in ((640, 360), (641, 361)):              # small enough for the page's f to be F1
+                for level in ('medium', 'strong'):
+                    player = _player_passes(gen, level, bits, size, s5, l5)
+                    for (plane, n), theirs in player.items():
+                        ours = page[plane, n, level if n == '4' else None].replace('@BD@', shared)
+                        expected = _values(ours, {'u.f': f1, 'u.l': term[str(bits)]})
+                        assert _values(theirs) == expected, (k, bits, size, level, plane, n)
+                        assert float(re.search(r'#define S8 (\S+)', theirs).group(1)) == scale[str(bits)]
+                    assert _g2(player['Y', '2']) == _g2(page['Y', '2', None])
+                    assert _g2(player['C', '2']) == _g2(page['C', '2', None])
+        num = r'(-?\d[\d.e+-]*)'
+        for level in ('medium', 'strong'):
+            player = _player_passes(gen, level, s5=s5, l5=l5)
+            for plane in ('Y', 'C'):
+                ours, theirs = page[plane, '4', level], player[plane, '4']
+                assert re.findall(r'\(u9 \+ ' + num + r' \* \(v - u9\)\) / u\.k', ours) == \
+                    re.findall(r'\(u9 \+ ' + num + r' \* \(v - u9\)\) / S8', theirs), (plane, level)
+                assert re.findall(r'0\.0\)\), ' + num + r'\), 0\.0, i % 64u == 0u\)', ours) == \
+                    re.findall(r'0\.0\)\), ' + num + r'\)\);', theirs), (plane, level)
+                assert 'w0[i] * w0[i] - u.l, 0.0)' in ours and 'l1(p, 0, f9(0, lp));' in ours, (plane, level)
+                assert re.search(r'let q = abs\(q0\);\s*return max\(min\(q, 2 \* \(u\.z - 1\) - q\), vec2i\(0\)\);',
+                                 ours)
+                assert re.search(r'q = abs\(q\);\s*return max\(min\(q, 2 \* \(Z0 - 1\) - q\), ivec2\(0\)\);', theirs)
+                for n in ('2', '3'):
+                    assert re.findall(r'\|\| \(m > ' + num + ' && m < ' + num + r'\)', page[plane, n, None]) == \
+                        re.findall(r'\|\| \(m > ' + num + ' && m < ' + num + r'\)', player[plane, n])[:1], (plane, n)
+                assert re.findall(r'let y7 = ' + num + r' \* f32\(n7\)', page[plane, '3', None]) == \
+                    re.findall(r'float y7 = ' + num + r' \* float\(n7\)', player[plane, '3']), plane
+                assert _p3(page[plane, '3', None]) == _p3(player[plane, '3']), plane
     stores = re.findall(r'#define F16\(v\) uintBitsToFloat\(\(floatBitsToUint\(v\) \+ (\w+)\) & (\w+)\)',
                         gen.generate(640, 360, 8, (2, 2), 'medium'))
     assert set(stores) == set(re.findall(r'bitcast<f32>\(\(bitcast<u32>\(v\) \+ (\w+)\) & (\w+)\) \* u\.k \* u\.m',
@@ -365,6 +375,53 @@ def test_each_plane_and_level_of_the_page_carries_the_players_values():
     for bits in (8, 10, 12):
         term = re.search(r'w0\[i\] \* w0\[i\] - ' + num + r', 0\.0\)', _player_passes(gen, 'medium', bits)['Y', '4'])
         assert depths[str(bits)] == float(term.group(1)), bits
+
+
+def _offsets(text):
+    """The constant indices pass 4 puts on w1 and w2 and the row lengths it multiplies by, in order, with the page's
+    TI and TW written in."""
+    rows = dict(re.findall(r'const (TI|TW) = (\d+);', text))
+    text = re.sub(r'\b(TI|TW)\b(?! =)', lambda m: rows[m.group(1)], text)
+    reads = [int(i or 0) * int(n or 0) + int(j) for i, n, j in
+             re.findall(r'= w1\[\w+\]\[(?:c \* \d+ \+ \()?ib \+ (?:(\d+) \* (\d+) \+ )?(\d+)\)?\]', text)]
+    adds = [int(i or 0) * int(n or 0) + int(j) for i, n, j in
+            re.findall(r'atomicAdd\(&?w2\[c\]\[wi \+ (?:(\d+) \* (\d+) \+ )?(\d+)\]', text)]
+    steps = [int(a or b or c) for a, b, c in
+             re.findall(r'(?:lp\.y \+ 7(?: - a)?\)|oy \+ 7\)) \* (\d+) \+|wi [%/] (\d+) - 7|i [%/] (\d+)u\)', text)]
+    return reads, adds, steps
+
+
+def test_the_pages_denoise_layouts_are_the_players():
+    """Each layout the page runs is the player's (luxacris/denoise.py, read from its text: pass 4's T, its workgroup,
+    the sizes of its shared arrays and the constant indices on them), its loops step by its threads, the page knows
+    the workgroup memory each needs by WebGPU's rule (16-byte multiples per array) and its threads, and the last of
+    them fits WebGPU's default limits (16 KiB, 256 threads)."""
+    gen = plugin_shaders.module('denoise')
+    script = browser_shaders.script('denoise')
+    shared = re.search(r'const D = `([^`]*)`', script).group(1)
+    layouts = json.loads(re.search(r'const G = (\[.*\]);\n', script).group(1))
+    assert len(layouts) == len(web_denoise.L9)
+    for k, (s5, l5) in enumerate(web_denoise.L9):
+        need, threads, sides = layouts[k]
+        page = _page_passes(script, k)
+        found = []
+        for plane, nc in (('Y', 1), ('C', 2)):
+            theirs = _player_passes(gen, 'strong', s5=s5, l5=l5)[plane, '4']
+            side, ny = (int(v) for v in re.search(r'//!COMPUTE (\d+) \1 16 (\d+)', theirs).groups())
+            sizes = {n: int(a) * int(b) for n, a, b in re.findall(r'shared \w+ (w[123])\[(\d+)\]\[(\d+)\];', theirs)}
+            ours = page[plane, '4', 'strong']
+            arrays = {n: math.prod(int(v) for v in re.findall(r', (\d+)>', t))
+                      for n, t in re.findall(r'var<workgroup> (\w+): (.*);', ours)}
+            assert sides[plane] == [nc, side] and f'const T = {side};' in ours, (k, plane)
+            assert f'@workgroup_size(16, {ny})' in ours, (k, plane)
+            assert set(re.findall(r'\+= (\d+)u\)', ours)) == {str(16 * ny)}, (k, plane)
+            reads, adds, steps = _offsets(ours.replace('@BD@', shared))
+            assert (reads, adds, steps) == _offsets(theirs) and len(reads) == len(adds) == 64 and len(steps) == 8, \
+                (k, plane)
+            assert {n: arrays[n] for n in sizes} == sizes, (k, plane)
+            found.append((sum(-(-4 * v // 16) * 16 for v in arrays.values()), 16 * ny))
+        assert [need, threads] == [max(v) for v in zip(*found)], k
+    assert layouts[-1][0] <= 16384 and layouts[-1][1] <= 256
 
 
 def test_the_page_offers_the_players_noise_reduction_levels():
@@ -376,8 +433,8 @@ def test_the_page_offers_the_players_noise_reduction_levels():
     assert f"denoise: {{off: 'Off', {levels}}}," in logic
     script = browser_shaders.path('denoise').read_text(encoding='utf-8')
     for plane in ('Y', 'C'):
-        found = re.search(plane + r': \[`[^`]*`, `[^`]*`, `[^`]*`, \{(\w+): `[^`]*`, (\w+): `[^`]*`\}\]', script)
-        assert list(found.groups()) == list(config.DENOISERS.values()), plane
+        found = re.findall(plane + r': \{(\w+): `[^`]*`, (\w+): `[^`]*`\}', script)
+        assert found == [tuple(config.DENOISERS.values())] * len(web_denoise.L9), plane
 
 
 def _presets(plugin):
@@ -785,8 +842,9 @@ _GENERATOR_WORDS = set('''
 # Denoise's own words besides the short tokens: WGSL, JavaScript and Python names, its interface (its reason and
 # levels) and the player generator's names its generator reads.
 _DENOISE_SCRIPT_WORDS = _SCRIPT_WORDS | set('''
-    atomic atomicAdd atomicLoad atomicStore bitcast bool round Error assign flatMap null replace throw while
-    LuxAcrisDenoise available gpu video reason unsupported too small medium strong
+    atomic atomicAdd atomicLoad atomicOr atomicStore bitcast bool round Error assign findIndex flatMap null replace
+    throw while limits maxComputeInvocationsPerWorkgroup maxComputeWorkgroupStorageSize
+    LuxAcrisDenoise available gpu video reason unsupported error too small medium strong
 '''.split())
 _DENOISE_GENERATOR_WORDS = _GENERATOR_WORDS | set('''
     ValueError bool code_scale dict enumerate get hex isinstance items list max next sum supported video_format zip
