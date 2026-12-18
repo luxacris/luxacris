@@ -1,6 +1,30 @@
+diff --git a/docs/options.md b/docs/options.md
+index ba8a9d635..b7bcd9364 100644
+--- a/docs/options.md
++++ b/docs/options.md
+@@ -331,6 +331,17 @@ Allows the peak detection result to be delayed by up to a single frame, which
+ can sometimes improve thoughput, at the cost of introducing the possibility of
+ 1-frame flickers on transitions. Defaults to `no`.
+ 
++### `peak_gpu_smoothing=<yes|no>`
++
++Keeps the detected peak on the GPU: the smoothing and scene change logic run
++in a compute pass after the detection, and the color mapping reads the result
++there, so no frame waits for the detection to be read back. The tone curve is
++blended from curves made for a grid of peaks, and matches the one made from
++the read-back peak to within rounding. The peak reported back (for example in
++the pass description and `pl_get_detected_hdr_metadata`) is then that of a
++frame the GPU has finished, a frame or more behind. Has no effect with
++`allow_delayed_peak`. Defaults to `no`.
++
+ ## Color mapping
+ 
+ These options affect the way colors are transformed between color spaces,
+diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
+index 81236997a..960f32b37 100644
 --- a/src/include/libplacebo/shaders/colorspace.h
 +++ b/src/include/libplacebo/shaders/colorspace.h
-@@ -170,6 +170,17 @@
+@@ -170,6 +170,17 @@ struct pl_peak_detect_params {
  
      // --- Deprecated / removed fields
      PL_DEPRECATED_IN(v6.313) float minimum_peak;
@@ -18,9 +42,11 @@
  };
  
  #define PL_PEAK_DETECT_DEFAULTS         \
+diff --git a/src/options.c b/src/options.c
+index 1a3d00a9e..505128a1a 100644
 --- a/src/options.c
 +++ b/src/options.c
-@@ -963,6 +963,7 @@
+@@ -963,6 +963,7 @@ const struct pl_opt_t pl_option_list[] = {
      OPT_FLOAT("peak_percentile", "Peak detection percentile", peak_detect_params.percentile, .max = 100.0),
      OPT_FLOAT("black_cutoff", "Peak detection black cutoff", peak_detect_params.black_cutoff, .max = 100.0),
      OPT_BOOL("allow_delayed_peak", "Allow delayed peak detection", peak_detect_params.allow_delayed),
@@ -28,35 +54,84 @@
  
      // Color mapping
      OPT_ENABLE_PARAMS("color_map", "Enable color mapping", color_map_params),
+diff --git a/src/renderer.c b/src/renderer.c
+index 52ed003a2..44e808d9a 100644
 --- a/src/renderer.c
 +++ b/src/renderer.c
-@@ -2468,6 +2468,26 @@
+@@ -1323,6 +1323,47 @@ cleanup:
+     pl_reset_detected_peak(rr->tone_map_state);
+ }
+ 
++// The color space the image's color mapping maps to
++static struct pl_color_space map_target_csp(const struct pass_state *pass)
++{
++    struct pl_color_space csp = pass->target.color;
++    if (pass->target.icc)
++        csp.transfer = PL_COLOR_TRC_LINEAR;
++    return csp;
++}
++
++// Called once the image is in a texture of its own: if its shader held this
++// frame's peak detection (`need_peak_fbo`), the detection has run. With the
++// peak kept on the GPU, its result is smoothed into this frame's tone curve
++// here, wherever the detection ran (before the main scaler when the image is
++// enlarged, else before the color mapping), so the color mapping reads it
++static void pass_peak_detected(struct pass_state *pass)
++{
++    const struct pl_render_params *params = pass->params;
++    pl_renderer rr = pass->rr;
++    if (!pass->need_peak_fbo)
++        return;
++    pass->need_peak_fbo = false;
++    if (!pl_detect_peak_on_gpu(rr->tone_map_state))
++        return;
++
++    pl_shader psh = pl_dispatch_begin(rr->dp);
++    bool ok = pl_shader_detect_peak_update(psh, &rr->tone_map_state,
++                                           params->color_map_params,
++                                           pass->image.color, map_target_csp(pass));
++    ok = ok && pl_dispatch_compute(rr->dp, pl_dispatch_compute_params(
++        .shader = &psh,
++        .dispatch_size = {1, 1, 1},
++    ));
++    if (!ok) {
++        pl_dispatch_abort(rr->dp, &psh);
++        PL_WARN(rr, "Failed smoothing the detected peak on the GPU.. "
++                "disabling peak detection");
++        pl_reset_detected_peak(rr->tone_map_state);
++        rr->errors |= PL_RENDER_ERR_PEAK_DETECT;
++    }
++}
++
+ bool pl_renderer_get_hdr_metadata(pl_renderer rr,
+                                   struct pl_hdr_metadata *metadata)
+ {
+@@ -2278,7 +2319,7 @@ static bool pass_scale_main(struct pass_state *pass)
+     src.tex = img_tex(pass, img);
+     if (!src.tex)
+         return false;
+-    pass->need_peak_fbo = false;
++    pass_peak_detected(pass);
+ 
+     pl_shader sh = pl_dispatch_begin_ex(rr->dp, true);
+     dispatch_sampler(pass, sh, &rr->sampler_main, SAMPLER_MAIN, NULL, &src);
+@@ -2461,12 +2502,11 @@ static void pass_convert_colors(struct pass_state *pass)
+     }
+ 
+     if (need_conversion) {
+-        struct pl_color_space target_csp = target->color;
+-        if (target->icc)
+-            target_csp.transfer = PL_COLOR_TRC_LINEAR;
++        struct pl_color_space target_csp = map_target_csp(pass);
+ 
          if (pass->need_peak_fbo && !img_tex(pass, img))
              return;
++        pass_peak_detected(pass);
  
-+        // Peak detection kept on the GPU: smooth this frame's result and make
-+        // its tone curve, before the colour mapping reads them
-+        if (pass->need_peak_fbo && pl_detect_peak_on_gpu(rr->tone_map_state)) {
-+            pl_shader psh = pl_dispatch_begin(rr->dp);
-+            bool ok = pl_shader_detect_peak_update(psh, &rr->tone_map_state,
-+                                                   params->color_map_params,
-+                                                   image->color, target_csp);
-+            ok = ok && pl_dispatch_compute(rr->dp, pl_dispatch_compute_params(
-+                .shader = &psh,
-+                .dispatch_size = {1, 1, 1},
-+            ));
-+            if (!ok) {
-+                pl_dispatch_abort(rr->dp, &psh);
-+                PL_WARN(rr, "Failed smoothing the detected peak on the GPU.. "
-+                        "disabling peak detection");
-+                pl_reset_detected_peak(rr->tone_map_state);
-+                rr->errors |= PL_RENDER_ERR_PEAK_DETECT;
-+            }
-+        }
-+
          // generate HDR feature map if required
          pl_tex feature_map = get_feature_map(pass);
-         sh = img_sh(pass, img); // `get_feature_map` dispatches previous shader
+diff --git a/src/shaders.h b/src/shaders.h
+index 9c912f598..d39b41904 100644
 --- a/src/shaders.h
 +++ b/src/shaders.h
 @@ -26,6 +26,7 @@
@@ -67,7 +142,7 @@
  
  // This represents an identifier (e.g. name of function, uniform etc.) for
  // a shader resource. Not human-readable.
-@@ -227,6 +228,17 @@
+@@ -227,6 +228,17 @@ size_t sh_buf_desc_size(const struct pl_shader_desc *buf_desc);
  #define GLSL(...)  sh_append(sh, SH_BUF_BODY, __VA_ARGS__)
  #define GLSLF(...) sh_append(sh, SH_BUF_FOOTER, __VA_ARGS__)
  
@@ -85,6 +160,8 @@
  // Attach a description to a shader
  void sh_describef(pl_shader sh, const char *fmt, ...)
      PL_PRINTF(2, 3);
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+index 48df92c26..de860ad21 100644
 --- a/src/shaders/colorspace.c
 +++ b/src/shaders/colorspace.c
 @@ -19,6 +19,7 @@
@@ -95,7 +172,7 @@
  #include "shaders.h"
  
  #include <libplacebo/shaders/colorspace.h>
-@@ -1050,6 +1051,76 @@
+@@ -1050,6 +1051,76 @@ static const struct pl_buffer_var peak_buf_vars[] = {
  #undef VAR
  };
  
@@ -172,7 +249,7 @@
  struct sh_color_map_obj {
      // Tone map state
      struct {
-@@ -1069,6 +1140,7 @@
+@@ -1069,6 +1140,7 @@ struct sh_color_map_obj {
          pl_buf readback;                        // readback buffer (fallback)
          float avg_pq;                           // current (smoothed) values
          float max_pq;
@@ -180,7 +257,7 @@
      } peak;
  };
  
-@@ -1092,6 +1164,11 @@
+@@ -1092,6 +1164,11 @@ static void sh_color_map_uninit(pl_gpu gpu, void *ptr)
      pl_shader_obj_destroy(&obj->gamut.lut);
      pl_buf_destroy(gpu, &obj->peak.buf);
      pl_buf_destroy(gpu, &obj->peak.readback);
@@ -192,7 +269,7 @@
      memset(obj, 0, sizeof(*obj));
  }
  
-@@ -1276,6 +1353,29 @@
+@@ -1276,6 +1353,29 @@ bool pl_shader_detect_peak(pl_shader sh, struct pl_color_space csp,
      if (!obj)
          return false;
  
@@ -222,7 +299,7 @@
      if (peak_detect_params_eq(&obj->peak.params, params)) {
          update_peak_buf(gpu, obj, true); // prevent over-writing previous frame
      } else {
-@@ -1283,7 +1383,6 @@
+@@ -1283,7 +1383,6 @@ bool pl_shader_detect_peak(pl_shader sh, struct pl_color_space csp,
      }
  
      pl_assert(!obj->peak.buf);
@@ -230,7 +307,7 @@
  
  retry_ssbo:
      if (obj->peak.readback) {
-@@ -1320,13 +1419,14 @@
+@@ -1320,13 +1419,14 @@ retry_ssbo:
  
      obj->peak.params = *params;
  
@@ -246,7 +323,7 @@
          .buffer_vars     = (struct pl_buffer_var *) peak_buf_vars,
          .num_buffer_vars = PL_ARRAY_SIZE(peak_buf_vars),
      });
-@@ -1454,6 +1554,16 @@
+@@ -1454,6 +1554,16 @@ bool pl_get_detected_hdr_metadata(const pl_shader_obj state,
          return false;
  
      struct sh_color_map_obj *obj = state->priv;
@@ -263,7 +340,7 @@
      update_peak_buf(state->gpu, obj, false);
      if (!obj->peak.avg_pq)
          return false;
-@@ -1471,8 +1581,540 @@
+@@ -1471,8 +1581,540 @@ void pl_reset_detected_peak(pl_shader_obj state)
      struct sh_color_map_obj *obj = state->priv;
      pl_buf readback = obj->peak.readback;
      pl_buf_destroy(state->gpu, &obj->peak.buf);
@@ -804,7 +881,7 @@
  }
  
  void pl_shader_extract_features(pl_shader sh, struct pl_color_space csp)
-@@ -1712,8 +2354,14 @@
+@@ -1712,8 +2354,14 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
  
      struct pl_color_space src = args->src, dst = args->dst;
      struct sh_color_map_obj *obj = NULL;
@@ -820,7 +897,7 @@
          obj = SH_OBJ(sh, args->state, PL_SHADER_OBJ_COLOR_MAP, struct sh_color_map_obj,
                       sh_color_map_uninit);
          if (!obj)
-@@ -1721,7 +2369,7 @@
+@@ -1721,7 +2369,7 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
      }
  
      pl_color_space_infer_map(&src, &dst);
@@ -829,7 +906,7 @@
          if (args->prelinearized)
              pl_shader_delinearize(sh, &dst);
          return;
-@@ -1731,93 +2379,33 @@
+@@ -1731,93 +2379,33 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
      GLSL("// pl_shader_color_map \n"
           "{                      \n");
  
@@ -949,7 +1026,7 @@
      }
  
      const int *lut3d_size_def = pl_color_map_default_params.lut3d_size;
-@@ -1903,7 +2491,7 @@
+@@ -1903,7 +2491,7 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
          can_fast = true;
      }
  
@@ -958,7 +1035,7 @@
      bool need_gamut_map = !pl_gamut_map_params_noop(&gamut);
  
      if (!args->prelinearized)
-@@ -1933,6 +2521,19 @@
+@@ -1933,6 +2521,19 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
          goto done;
      }
  
@@ -978,7 +1055,7 @@
      // Full path: convert input from normalized RGB to IPT
      GLSL("vec3 lms = "$" * color.rgb;               \n"
           "vec3 lmspq = %f * lms;                    \n"
-@@ -1962,11 +2563,58 @@
+@@ -1962,11 +2563,58 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
  
      if (need_tone_map) {
          const struct pl_tone_map_function *fun = tone.function;
@@ -1041,7 +1118,7 @@
  
              GLSL("#define tone_map(x) clamp((x), "$", "$") \n",
                   SH_FLOAT(tone.input_min),
-@@ -2021,8 +2669,14 @@
+@@ -2021,8 +2669,14 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
  
          }
  
@@ -1057,7 +1134,7 @@
              ident_t pos, pt;
              ident_t lowres = sh_bind(sh, args->feature_map, PL_TEX_ADDRESS_CLAMP,
                                       PL_TEX_SAMPLE_LINEAR, "feature_map",
-@@ -2058,11 +2712,12 @@
+@@ -2058,11 +2712,12 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
                   "float detail = highres - lowres;                  \n"
                   "float base = tone_map(highres);                   \n"
                   "float sharp = tone_map(lowres) + detail;          \n"
@@ -1072,7 +1149,7 @@
  
          } else {
  
-@@ -2075,6 +2730,8 @@
+@@ -2075,6 +2730,8 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
          GLSL("vec2 hull = vec2(i_orig, ipt.x);                  \n"
               "hull = ((hull - 6.0) * hull + 9.0) * hull;        \n"
               "ipt.yz *= min(i_orig / ipt.x, hull.y / hull.x);   \n");
@@ -1081,7 +1158,7 @@
      }
  
      if (need_gamut_map) {
-@@ -2155,6 +2812,9 @@
+@@ -2155,6 +2812,9 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
               "}                                                             \n");
      }
  
@@ -1091,23 +1168,3 @@
      if (need_tone_map) {
          if (params->visualize_lut) {
              float alpha = need_gamut_map ? powf(cosf(params->visualize_theta), 5.0f) : 1.0f;
---- a/docs/options.md
-+++ b/docs/options.md
-@@ -331,6 +331,17 @@
- can sometimes improve thoughput, at the cost of introducing the possibility of
- 1-frame flickers on transitions. Defaults to `no`.
- 
-+### `peak_gpu_smoothing=<yes|no>`
-+
-+Keeps the detected peak on the GPU: the smoothing and scene change logic run
-+in a compute pass after the detection, and the color mapping reads the result
-+there, so no frame waits for the detection to be read back. The tone curve is
-+blended from curves made for a grid of peaks, and matches the one made from
-+the read-back peak to within rounding. The peak reported back (for example in
-+the pass description and `pl_get_detected_hdr_metadata`) is then that of a
-+frame the GPU has finished, a frame or more behind. Has no effect with
-+`allow_delayed_peak`. Defaults to `no`.
-+
- ## Color mapping
- 
- These options affect the way colors are transformed between color spaces,
