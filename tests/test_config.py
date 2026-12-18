@@ -215,7 +215,7 @@ def test_pipeline_order_is_pinned_and_independent_of_the_call_order():
     # After scaling after Downscale, Output after Sharpen and before Dither. Room (the HDR page) works on the
     # finished picture: after them all, before Dither only (tests/test_room.py).
     assert PIPELINE == ("denoise", "restore", "deband", "custom", "chroma", "double", "custom_double", "upscale",
-                        "downscale", "custom_scaled", "levels", "motion", "sharpen", "custom_output", "room", "dither")
+                        "downscale", "custom_scaled", "motion", "sharpen", "custom_output", "room", "dither")
     steps = [lambda p: with_dither(p, "ed", 8, "ed.glsl"),
              lambda p: with_sharpener(p, "sharpen.glsl"),
              lambda p: with_motion(p, "motion.glsl"),

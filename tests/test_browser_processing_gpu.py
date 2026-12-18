@@ -1329,8 +1329,8 @@ def page_shot(browser, site):
 
 
 def mpv_shot(clip, folder, name, output, levels_opts=None, form='direct'):
-    """The QImage of our mpv's picture of `clip`'s frame at 0.5 s for an `output` (its options), the players' levels
-    shader in its `form` with `levels_opts` (None: none)."""
+    """The QImage of our mpv's picture of `clip`'s frame at 0.5 s for an `output` (its options), the levels'
+    reference shader (levels.generate) in its `form` with `levels_opts` (None: none)."""
     from PySide6.QtGui import QImage
     from luxacris import levels, mpv_probe
     args = ['--vo=gpu-next', '--gpu-api=vulkan', '--hwdec=no', '--ytdl=no', '--start=0.5', *gf.PLAIN, *output]
@@ -1354,10 +1354,10 @@ PQ_TARGET = ('--target-trc=pq', '--target-prim=bt.2020', '--target-peak=1000', '
 
 def test_the_levels_change_the_frame_alike_on_the_page_and_in_the_players(browser, colours, tmp_path):
     """Brightness, Contrast and Saturation are one definition (luxacris.levels.apply, the page's as it shipped): on
-    the same frame a site's saved levels give the definition's picture on the page, and the players' shader in our
+    the same frame a site's saved levels give the definition's picture on the page, and its reference shader in our
     mpv gives the same: each within the rounding of its 8-bit frame of the definition on its own unchanged frame, and
     the two changes within a code of each other (measured on the RX 9070 XT, Vulkan, Chrome and Edge: the page 0.6,
-    the players 1.2, the changes 1; repeats 0)."""
+    our mpv 1.2, the changes 1; repeats 0)."""
     from luxacris import levels
     chosen = {'brightness': 6, 'contrast': 130, 'saturation': 60}
     shown = {}

@@ -19,13 +19,18 @@ mpv shows it at; HDR video in BT.2020, its container, with BT.2020's weights, re
 reference white), with its headroom above white kept. The page gets SDR video's own R'G'B', so on every output the
 players change the picture as the page does.
 
-The players run it as one shader at libplacebo's CONVERTED stage (`generate`): after the scalers and the tone
-mapping, before Sharpen, as the page runs it after Rescale, before Sharpen. There the picture is in the output's
-colours (FORMS, `form`): on an SDR output in the video's own colours, the commonest case, that signal is the working
-one and the definition applies to it as it is ('direct'); elsewhere the shader decodes the output's transfer (an SDR
-output's gamma 2.4, PQ) to light relative to the SDR white, takes it into the working primaries, codes it with
-gamma 2.4, applies the definition, and goes back ('sdr', 'pq'). Its values, weights and transforms are options of
-the shader (glsl-shader-opts, `shader_opts`), so a change compiles nothing. HLG and linear outputs get none.
+The players run it after the scalers and the tone mapping, before Sharpen, as the page runs it after Rescale,
+before Sharpen, on the picture in the output's colours (FORMS, `form`): on an SDR output in the video's own colours,
+the commonest case, that signal is the working one and the definition applies to it as it is ('direct'); elsewhere
+the output's transfer (an SDR output's gamma 2.4, PQ) is decoded to light relative to the SDR white, taken into the
+working primaries, coded with gamma 2.4, the definition applied, and back ('sdr', 'pq'). HLG and linear outputs get
+none. Where the player's mpv build has them in its renderer's conversion to the output (libplacebo's `levels`:
+config.LEVELS_PATCH), they run there, in no pass of their own: on an SDR output on the signal the conversion ends
+with, which the CONVERTED stage gets; on a PQ output in the colour mapping's linear light, before Room's
+correction. Their values are libplacebo options (`placebo_options`), so a change of a value compiles nothing.
+Without that build the players run none and say why (player_shaders.LEVELS_UNCARRIED). `generate` writes the same
+definition as one shader at libplacebo's CONVERTED stage, its values options of the shader (`shader_opts`): the
+reference the renderer's is compared with.
 """
 import hashlib
 from pathlib import Path
@@ -245,6 +250,26 @@ def shader_opts(brightness, contrast, saturation, weights=BT709, into=None, whit
                 opts[f'levels_{name}{row}{column}'] = repr(float(matrix[row][column]))
     if white is not None:
         opts['levels_white'] = repr(float(white))
+    return opts
+
+
+# libplacebo's options for the levels' values in the renderer's conversion (placebo_options); the switch is `levels`
+PLACEBO_VALUES = ('levels_brightness', 'levels_contrast', 'levels_saturation', 'levels_kr', 'levels_kb',
+                  'levels_white', *(f'levels_m{row}{column}' for row in range(3) for column in range(3)))
+PLACEBO_OFF = {'levels': 'no', **dict.fromkeys(PLACEBO_VALUES)}     # with_libplacebo: off, the values left out
+
+
+def placebo_options(brightness, contrast, saturation, weights=BT709, into=IDENTITY, white=None):
+    """libplacebo-opts for the levels in the renderer's conversion to the output (a build with config.LEVELS_PATCH),
+    for the menus' values, the luma weights (kr, kb), the matrix taking the output's linear light into the working
+    primaries (`into`, rows: the identity for the direct form, where the signal is the working one; libplacebo
+    takes its inverse back) and, on a PQ output, the SDR white in nits (None: WHITE; unused on an SDR output)."""
+    opts = {'levels': 'yes', 'levels_brightness': repr(brightness / 100), 'levels_contrast': repr(contrast / 100),
+            'levels_saturation': repr(saturation / 100), 'levels_kr': repr(float(weights[0])),
+            'levels_kb': repr(float(weights[1])), 'levels_white': repr(float(WHITE if white is None else white))}
+    for row in range(3):
+        for column in range(3):
+            opts[f'levels_m{row}{column}'] = repr(float(into[row][column]))
     return opts
 
 

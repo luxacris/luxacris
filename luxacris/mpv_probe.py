@@ -12,7 +12,8 @@ there is no audio output at all (`--ao=null`), and the display's sleep is left t
 A small Lua script (`SCRIPT`) does the timing inside mpv, so no IPC is needed:
 - paused (golden frames): wait until libplacebo's passes (`vo-passes`) name every wanted pass,
   step `steps` frames forward (`frame-step`, each shown and given `settle` seconds) and then save
-  the window's picture (`screenshot-to-file … window`; `shots` of them in a row, each a render of its own);
+  a picture (`screenshot-to-file` in the run's `mode`: the window's picture by default, or the video's at its
+  own size; `shots` of them in a row, each a render of its own);
 - playing (the test pack): play for `play` seconds or to the end (`--keep-open`), then save the
   last picture;
 and in both cases write mpv's properties (`PROPERTIES`, `vo-passes`) as JSON and quit.
@@ -58,6 +59,16 @@ local function seen(list)
   return true
 end
 
+-- a picture in the screenshot mode `cfg.mode`, rendered with `options` of its own where given
+local function shoot(path, options)
+  if options then
+    local _, err = mp.command_native({name = 'screenshot-to-file', filename = path, flags = cfg.mode,
+                                      options = options})
+    return err == nil, err
+  end
+  return mp.commandv('screenshot-to-file', path, cfg.mode)
+end
+
 local function finish(reason)
   if done then return end
   done = true
@@ -66,12 +77,12 @@ local function finish(reason)
   r['vo-passes'] = mp.get_property_native('vo-passes')
   r['passes-seen'] = seen(descs())
   if cfg.shot ~= '' and reason ~= 'timeout' and reason ~= 'error' then
-    local ok, err = mp.commandv('screenshot-to-file', cfg.shot, 'window')
+    local ok, err = shoot(cfg.shot, cfg.options)
     r.shot = ok and true or false
     r['shot-error'] = err
     local saved, errors = ok and 1 or 0, {}
     for i = 2, cfg.shots do
-      local more_ok, more_err = mp.commandv('screenshot-to-file', cfg.more .. i .. '.png', 'window')
+      local more_ok, more_err = shoot(cfg.more .. i .. '.png')
       if more_ok then saved = saved + 1 else errors[#errors + 1] = tostring(more_err) end
     end
     r['shots-saved'] = saved
@@ -188,22 +199,28 @@ def script_text(config):
 
 
 def run(mpv, source, args=(), size=(640, 360), passes=(), shot=None, paused=True, play=2.0, timeout=60.0,
-        log_file=None, properties=PROPERTIES, priority=0, steps=0, settle=0.3, shots=1, cancel=None):
+        log_file=None, properties=PROPERTIES, priority=0, steps=0, settle=0.3, shots=1, cancel=None,
+        shot_options=None, mode='window'):
     """Play `source` once with `args` in a hidden window of `size` and return mpv's properties
     as a dict, plus 'exit' (mpv's exit code), 'reason' ('passes', 'played', 'end', 'timeout',
     'error', 'no result', or 'failed' with 'failed': why, when the window or mpv could not be
     created: an OSError never escapes), 'passes-seen' and 'first-frame' (seconds from start to the first
-    shown frame, shader compilation included: `--no-config` means no shader cache). `shot`: where to save the window's picture (PNG).
+    shown frame, shader compilation included: `--no-config` means no shader cache). `shot`: where to save the picture (PNG);
+    `mode`: the screenshot's mode (screenshot-to-file's flags): 'window', the window's picture, or 'video', the
+    video at its own size; mpv's answer says where it takes none ('shot-error').
     `priority`: a Windows priority class for mpv (0: the caller's). `steps` (paused): frames to step
     forward after the first one before the picture is saved, `settle` seconds after each is shown.
     `shots`: pictures saved one after another (`shot`, then shot_paths' others), each rendered again: what
     a shader that changes with every render (Dither's pattern) gives from one render to the next; the result's
     'shots-saved' counts those saved, 'shots-errors' lists mpv's errors for the ones after the first.
+    `shot_options`: {mpv option: value} the first picture is rendered with, of its own (screenshot-to-file's
+    `options`: our build's, in either mode); the window's options stay, and the other pictures (`shots`) render with them.
     `cancel`: a threading.Event; once set, mpv is killed and the result's reason is 'cancelled'."""
     config = {'out': '', 'shot': str(shot) if shot else '', 'passes': list(passes), 'paused': bool(paused),
               'shots': int(shots), 'more': str(Path(shot).with_suffix('')) + '-' if shot else '',
               'play': float(play), 'timeout': float(timeout), 'properties': list(properties),
-              'steps': int(steps), 'settle': float(settle)}
+              'steps': int(steps), 'settle': float(settle), 'options': dict(shot_options) if shot_options else None,
+              'mode': str(mode)}
     try:
         return _run(mpv, source, args, size, config, timeout, log_file, priority, cancel)
     except OSError as error:

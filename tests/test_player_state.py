@@ -14,7 +14,6 @@ _frame_out pulldown_copy pulldown_off _film_loading _film_last _film_strikes _fi
 _frame_read _frame_restart _held_failure _hook_paths _hook_request _hook_seen _hook_unverified _layer_said _motion_forms
 _motion_over _parse_log _passes_first _picture_rate_said chroma_base_layer chroma_failed chroma_siting deband_choice
 deband_failed deint_copy deint_failed deinterlace_active film_copy denoise_failed denoise_format doubler_failed doubler_format
-levels_failed
 downscale_failed downscale_trc dv_profile field_unchecked field_verdict file_size hook_idle motion_failed motion_slow
 motion_sync_active rca_failed rca_format scale_state sharpen_failed sharpen_source stream_bitrate upscale_failed
 video_format video_fps video_fps_estimated video_out_gamma video_params""".split())
@@ -402,7 +401,7 @@ def test_each_part_sets_up_its_own_state(player, monkeypatch):
         '_picture_signature': None, '_sigmoid_inputs': (PLAIN_SCALER, PLAIN_SCALER, (), False),
         '_picture_batch': False, '_chain_kinds': {}, 'active_shaders': set(),
         '_sent_deinterlace': None, '_drag': None, 'output_built': None, 'levels_status': '',
-        'levels_failed': False, 'levels_shader': None,
+        'levels_mapped': None,
         '_shader_opts': {}, '_shader_opts_sent': None}
     from luxacris import subtitle_size, subtitle_text
     from luxacris.player_subtitles import SubtitlesMixin

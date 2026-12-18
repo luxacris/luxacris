@@ -126,6 +126,11 @@ def screenshot_folder(tmp_path, monkeypatch):
 
 
 def view_window(tmp_path, monkeypatch, settings=None, **kwargs):
+    """A window whose mpv renders a shot's own options (config.SHOT_OPTIONS_PATCH, the player's build), its
+    screenshots' commands recorded."""
+    from luxacris import mpv_build
+    from luxacris.config import SHOT_OPTIONS_PATCH
+    monkeypatch.setattr(mpv_build, 'carries', lambda _, prefix: prefix == SHOT_OPTIONS_PATCH)
     folder = screenshot_folder(tmp_path, monkeypatch)
     window, fake = make_window(tmp_path, monkeypatch, settings={'screenshot/folder': str(folder),
                                                                 **(settings or {})}, **kwargs)
@@ -143,6 +148,15 @@ def press(window, key, modifiers=M.NoModifier):
 
 def texts(fake):
     return [a[1] for a in fake.named('show-text')]
+
+
+def shots_sent(fake):
+    """The screenshots asked of mpv, each (its flags, the target options it renders to, of its own), and any of the
+    window's target options set (a shot sets none)."""
+    return [(call[2], {key: value for key, value in (call[4] if len(call) > 4 else {}).items()
+                       if key.startswith('target-')}) if call[0] == 'async' else call
+            for call in fake.calls
+            if call[:2] == ('async', 'screenshot') or (call[0] == 'set_property' and call[1].startswith('target-'))]
 
 
 def params(window, data=UHD):
@@ -1175,6 +1189,15 @@ def test_screenshots_go_async_into_the_folder(tmp_path, monkeypatch, media):
         window._event({'request_id': fake.request, 'error': 'error running command', 'data': None})
         assert texts(fake)[-1] == 'Screenshot failed · Error writing screenshot!'
         assert window.backend.last_log.endswith('Player: Screenshot failed · Error writing screenshot!')
+        # A shot mpv does not take answers why (a shot with options of its own: an option refused, or the render
+        # that failed): that reason, not mpv's generic line after it.
+        for data, said in (({'refused': 'image-lut', 'reason': "not an option of the screenshot's render"},
+                            "image-lut refused (not an option of the screenshot's render)"),
+                           ({'reason': 'no frame to render'}, 'no frame to render')):
+            press(window, K.Key_S, M.ControlModifier)
+            window.backend._log(b'[screenshot] Taking screenshot failed.')
+            window._event({'request_id': fake.request, 'error': 'error running command', 'data': data})
+            assert texts(fake)[-1] == f'Screenshot failed · {said}'
         # The next failure with no new line from mpv: never the last one's reason, nor the player's own line.
         press(window, K.Key_S, M.ControlModifier)
         window.backend.note('Player: screenshot folder checked')
@@ -1256,134 +1279,184 @@ def test_screenshots_go_async_into_the_folder(tmp_path, monkeypatch, media):
 
 def test_a_shot_of_the_hdr_signal_at_auto_is_rendered_to_mpvs_own_target(tmp_path, monkeypatch, media):
     """Design 11.29: mpv renders a screenshot to its target options, which the output format at Auto leaves to
-    mpv, so a shot of the HDR signal came out in sRGB on a real Windows HDR desktop. The shot sets them to mpv's
-    own target (video-target-params), in one command, before its own and puts the plan's values back once no shot
-    is out or waiting (the values the plan holds then); an option the plan sets (a peak, an HDR output format's transfer
-    and primaries) and an SDR copy are left alone, and a new mpv waits for no shot of the one before."""
+    mpv, so a shot of the HDR signal came out in sRGB on a real Windows HDR desktop. The shot carries mpv's own
+    target (video-target-params) in its command and the window's options never change; an option the plan sets (a
+    peak, an HDR output format's transfer and primaries) is the window's already, and an SDR copy carries none. A
+    second shot waits for the first's answer; a new mpv waits for no shot of the one before."""
     folder, files = media
     window, fake, view, shots = view_window(tmp_path, monkeypatch)
-
-    def sent():
-        return [a for a in fake.calls if a[0] == 'async' or (a[0] == 'set_property' and a[1].startswith('target-'))]
 
     def done(*requests):
         for request in requests:
             window._event({'request_id': request, 'error': 'success', 'data': {}})
+
+    def target_params(gamma='pq', primaries='bt.2020', luma=1499.7):
+        window._event({'event': 'property-change', 'name': 'video-target-params',
+                       'data': {'gamma': gamma, 'primaries': primaries, 'max-luma': luma}})
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        params(window, {**UHD, 'gamma': 'pq', 'primaries': 'bt.2020'})
+        target_params()
+        assert window.display.setup.mode == 'auto' and view.hdr_output()
+        target = {'target-trc': 'pq', 'target-prim': 'bt.2020', 'target-peak': 1500}
+        fake.clear()
+        view.screenshot()
+        first = fake.request
+        assert shots_sent(fake) == [('scaled+subtitles', target)]
+        fake.clear()
+        assert view.screenshot(False) is None and shots_sent(fake) == []    # it waits for the first's answer
+        done(first)
+        second = fake.request
+        assert shots_sent(fake) == [('scaled', target)]          # then is taken, at the same target
+        fake.clear()
+        done(second)
+        assert shots_sent(fake) == []                            # nothing to put back
+        # A failed shot is done too; the pair: both shots of the HDR signal, the second after the first's answer.
+        view.screenshot()
+        window._event({'request_id': fake.request, 'error': 'error running command', 'data': None})
+        fake.clear()
+        assert view.screenshot_pair() is not None
+        (first,) = view.shots
+        assert shots_sent(fake) == [('scaled', target)]
+        fake.clear()
+        done(first)
+        (second,) = view.shots
+        assert shots_sent(fake) == [('scaled', target)]
+        fake.clear()
+        done(second)
+        assert shots_sent(fake) == []
+        # A peak the plan sets is the window's: the transfer and primaries follow mpv's target.
+        window.set_display_setup(peak=1000)
+        assert window.display.sent.get('target-peak') == 1000
+        fake.clear()
+        view.screenshot()
+        assert shots_sent(fake) == [('scaled+subtitles', {'target-trc': 'pq', 'target-prim': 'bt.2020'})]
+        done(fake.request)
+        # An HDR output format sets the transfer and primaries itself; with Peak brightness at auto the shot
+        # takes mpv's own peak, as the window shows it, kept within 10 to 10000 nits.
+        window.set_display_setup(peak=0, mode='hdr10')
+        for luma, peak in ((1499.7, 1500), (5, 10), (20000, 10000)):
+            target_params(luma=luma)
+            fake.clear()
+            view.screenshot()
+            assert shots_sent(fake) == [('scaled+subtitles', {'target-peak': peak})]
+            done(fake.request)
+        # A window that got no HDR format: mpv's own target is SDR, the plan's transfer PQ. The shot takes
+        # mpv's peak, tone-mapped to the white the window shows, not a render for a 10000-nit display.
+        target_params('gamma2.2', 'bt.709', 203.0)
+        fake.clear()
+        view.screenshot()
+        assert shots_sent(fake) == [('scaled+subtitles', {'target-peak': 203})]
+        # A new mpv: a shot asked of the one before is not waited for.
+        assert view.shots
+        view.arguments()
+        assert not view.shots
+        fake.clear()
+        view.screenshot()
+        assert shots_sent(fake) == [('scaled+subtitles', {'target-peak': 203})]
+        done(fake.request)
+        # An SDR copy is rendered in sRGB: no target options.
+        window.set_display_setup(mode='auto')
+        target_params()
+        assert view.hdr_output()
+        view.set_screenshot_options(hdr_output='sdr')
+        fake.clear()
+        view.screenshot()
+        assert shots_sent(fake) == [('subtitles', {})]
+    finally:
+        window.close()
+
+
+def test_a_shot_with_options_of_its_own_sends_only_its_own(tmp_path, monkeypatch, media):
+    """A shot with render options of its own sends those alone (its target here): mpv renders it with the window's
+    options as they are at its render, so none of the picture last sent is in its command; a shot that needs none
+    of its own sends none: the window's picture as shown."""
+    folder, files = media
+    window, fake, view, shots = view_window(tmp_path, monkeypatch)
     try:
         load(window, fake, files['Ep 1.mkv'])
         params(window, {**UHD, 'gamma': 'pq', 'primaries': 'bt.2020'})
         window._event({'event': 'property-change', 'name': 'video-target-params',
                        'data': {'gamma': 'pq', 'primaries': 'bt.2020', 'max-luma': 1499.7}})
-        assert window.display.setup.mode == 'auto' and view.hdr_output()
+        window._sent_deinterlace = None             # as for a new mpv: the picture sets deinterlace too
+        window.apply_picture()
         fake.clear()
         view.screenshot()
-        first = fake.request
-        target = [('set_property', 'target-trc', 'pq'), ('set_property', 'target-prim', 'bt.2020'),
-                  ('set_property', 'target-peak', 1500)]
-        assert sent() == [*target, ('async', 'screenshot', 'scaled+subtitles')]
-        assert fake.together('target-trc', 'target-prim', 'target-peak')    # one command: the picture shown, too
-        fake.clear()
-        assert view.screenshot(False) is None and sent() == []      # a second shot waits for the first's answer
-        done(first)
-        second = fake.request
-        assert sent() == [*target, ('async', 'screenshot', 'scaled')]          # then is taken, at the same target
-        fake.clear()
-        done(second)
-        back = [('set_property', 'target-peak', 'auto'), ('set_property', 'target-prim', 'auto'),
-                ('set_property', 'target-trc', 'auto')]
-        assert sent() == back
-        # A failed shot is done too.
+        assert {'glsl-shaders', 'scale'} <= set(window.picture_sent()[1])
+        target = {'target-trc': 'pq', 'target-prim': 'bt.2020', 'target-peak': 1500}
+        assert fake.calls[-1] == ('async', 'screenshot', 'scaled+subtitles', 'unused', target)
+        window._event({'request_id': fake.request, 'error': 'success', 'data': {}})
+        params(window, UHD)                                 # SDR video: an SDR copy, nothing of its own
         fake.clear()
         view.screenshot()
-        window._event({'request_id': fake.request, 'error': 'error running command', 'data': None})
-        assert sent() == [*target, ('async', 'screenshot', 'scaled+subtitles'), *back]
-        # The pair: both shots of the HDR signal, the second after the first's answer, the options back after it.
-        fake.clear()
-        assert view.screenshot_pair() is not None
-        (first,) = view.shots
-        assert sent() == [*target, ('async', 'screenshot', 'scaled')]
-        fake.clear()
-        done(first)
-        (second,) = view.shots
-        assert sent() == [*target, ('async', 'screenshot', 'scaled')]
-        fake.clear()
-        done(second)
-        assert sent() == back
-        # mpv not running: nothing waits, the options go back at once.
-        window.backend.command_async = lambda *args: None
-        fake.clear()
-        assert view.screenshot() is None
-        assert sent() == [*target, *back]
-        assert fake.named('set-options')[-1][1] == {prop: value for _, prop, value in back}   # one command
-        window.backend.command_async = shots
-        # A peak the plan sets stays (and is not put back); the transfer and primaries follow mpv's target.
-        window.set_display_setup(peak=1000)
-        assert window.display.sent.get('target-peak') == 1000
+        assert fake.calls[-1] == ('async', 'screenshot', 'subtitles')
+    finally:
+        window.close()
+
+
+def test_a_native_hdr_png_takes_the_levels_for_the_videos_own_signal_or_says_why_not(tmp_path, monkeypatch, media):
+    """HDR video on an SDR output with HDR PNG (design 11.29): the shot renders in the video's own transfer and
+    primaries, with the levels in their plan for that signal (PQ BT.2020: the video's own colours), not the window's
+    SDR form; HLG video has no form for them, so the shot leaves them out and its saved message says why."""
+    from luxacris import levels, mpv_build
+    from luxacris.config import LEVELS_PATCH, SHOT_OPTIONS_PATCH
+    folder, files = media
+    window, fake, view, shots = view_window(tmp_path, monkeypatch)
+    monkeypatch.setattr(mpv_build, 'carries', lambda _, prefix: prefix in (SHOT_OPTIONS_PATCH, LEVELS_PATCH))
+
+    def shot(video):
+        params(window, video)
         fake.clear()
         view.screenshot()
-        assert sent() == [*target[:2], ('async', 'screenshot', 'scaled+subtitles')]
-        fake.clear()
-        done(fake.request)
-        assert sent() == back[1:]
-        # The plan changed while a shot waits: the values it holds then are put back, not 'auto'.
-        window.set_display_setup(peak=0)
-        fake.clear()
-        view.screenshot()
-        request = fake.request
-        assert sent() == [*target, ('async', 'screenshot', 'scaled+subtitles')]
-        window.set_display_setup(mode='hdr10')
-        fake.clear()
-        done(request)
-        hdr10 = [('set_property', 'target-prim', 'bt.2020'), ('set_property', 'target-trc', 'pq')]
-        assert sent() == [back[0], *hdr10]
-        # An HDR output format sets the transfer and primaries itself; with Peak brightness at auto the shot
-        # takes mpv's own peak, as the window shows it.
-        fake.clear()
-        view.screenshot()
-        request = fake.request
-        assert sent() == [target[2], ('async', 'screenshot', 'scaled+subtitles')]
-        fake.clear()
-        done(request)
-        assert sent() == [back[0]]
-        # mpv's peak is kept within 10 to 10000 nits.
-        for luma, peak in ((5, 10), (20000, 10000)):
-            window._event({'event': 'property-change', 'name': 'video-target-params',
-                           'data': {'gamma': 'pq', 'primaries': 'bt.2020', 'max-luma': luma}})
+        command = fake.calls[-1]
+        window._event({'request_id': fake.request, 'error': 'success', 'data': {}})
+        value = command[4].get('libplacebo-opts', '') if len(command) > 4 else ''
+        return {k: v for k, _, v in (o.partition('=') for o in value.split(',')) if k.startswith('levels')}
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        view.set_screenshot_options(hdr='png', format='png')
+        hdr = {**UHD, 'gamma': 'pq', 'primaries': 'bt.2020', 'colormatrix': 'bt.2020-ncl'}
+        params(window, hdr)
+        window._event({'event': 'property-change', 'name': 'video-target-params',
+                       'data': {'gamma': 'bt.1886', 'primaries': 'bt.709', 'colorlevels': 'full'}})
+        window.set_picture({'brightness': 10})
+        assert window.levels_mapped == levels.placebo_options(10, 100, 100, levels.BT2020,
+                                                              levels.transform('bt.709', 'bt.2020'))
+        assert view.shot_plan()[4] == 'native_hdr'
+        assert shot(hdr) == levels.placebo_options(10, 100, 100, levels.BT2020, levels.IDENTITY)
+        assert texts(fake)[-1].endswith('.png')
+        assert shot({**hdr, 'gamma': 'hlg'}) == {'levels': 'no'}
+        assert texts(fake)[-1].endswith('.png · Brightness and colour off · not on an HLG output')
+    finally:
+        window.close()
+
+
+def test_a_native_hdr_png_of_compares_original_carries_none_of_the_processed_picture(tmp_path, monkeypatch, media):
+    """HDR video on an SDR output with HDR PNG (design 11.29), Brightness at 10: the shot of the processed picture
+    carries the levels planned for the video's own signal; the shot of Compare's original carries none of the
+    processed picture (no levels, no shader list): the original is the video with no effect."""
+    from luxacris import mpv_build
+    from luxacris.config import LEVELS_PATCH, SHOT_OPTIONS_PATCH
+    folder, files = media
+    window, fake, view, shots = view_window(tmp_path, monkeypatch)
+    monkeypatch.setattr(mpv_build, 'carries', lambda _, prefix: prefix in (SHOT_OPTIONS_PATCH, LEVELS_PATCH))
+    try:
+        load(window, fake, files['Ep 1.mkv'])
+        view.set_screenshot_options(hdr='png', format='png')
+        params(window, {**UHD, 'gamma': 'pq', 'primaries': 'bt.2020', 'colormatrix': 'bt.2020-ncl'})
+        window._event({'event': 'property-change', 'name': 'video-target-params',
+                       'data': {'gamma': 'bt.1886', 'primaries': 'bt.709', 'colorlevels': 'full'}})
+        window.set_picture({'brightness': 10})
+        own = {}
+        for compare in (False, True):
+            window.compare.setChecked(compare)
             fake.clear()
             view.screenshot()
-            assert ('set_property', 'target-peak', peak) in sent()
-            done(fake.request)
-        # A window that got no HDR format: mpv's own target is SDR, the plan's transfer PQ. The shot takes
-        # mpv's peak, tone-mapped to the white the window shows, not a render for a 10000-nit display.
-        window._event({'event': 'property-change', 'name': 'video-target-params',
-                       'data': {'gamma': 'gamma2.2', 'primaries': 'bt.709', 'max-luma': 203.0}})
-        fake.clear()
-        view.screenshot()
-        request = fake.request
-        assert sent() == [('set_property', 'target-peak', 203), ('async', 'screenshot', 'scaled+subtitles')]
-        fake.clear()
-        done(request)
-        assert sent() == [back[0]]
-        # A new mpv starts from the plan's options: a shot asked of the one before is not waited for.
-        fake.clear()
-        view.screenshot()
-        assert view.shots and view.target_set
-        view.arguments()
-        assert not view.shots and not view.target_set
-        view.screenshot()
-        request = fake.request
-        fake.clear()
-        done(request)
-        assert sent() == [back[0]]
-        # An SDR copy is rendered in sRGB: no target options.
-        window.set_display_setup(mode='auto')
-        window._event({'event': 'property-change', 'name': 'video-target-params',
-                       'data': {'gamma': 'pq', 'primaries': 'bt.2020', 'max-luma': 1499.7}})
-        assert view.hdr_output()
-        view.set_screenshot_options(hdr_output='sdr')
-        fake.clear()
-        view.screenshot()
-        assert [a for a in sent() if a[0] == 'set_property'] == []
+            command = fake.calls[-1]
+            window._event({'request_id': fake.request, 'error': 'success', 'data': {}})
+            own[compare] = command[4] if len(command) > 4 else {}
+        assert 'levels=yes' in own[False].get('libplacebo-opts', ''), own[False]
+        assert not {'libplacebo-opts', 'glsl-shaders'} & set(own[True]), own[True]
     finally:
         window.close()
 
@@ -1421,8 +1494,8 @@ def until_converted(view, seconds=10):
 def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(tmp_path, monkeypatch, media):
     """Design 11.29: on an SDR output at Auto mpv rendered the shot of HDR video as shown in sRGB, while the window
     shows mpv's own SDR transfer (gamma 2.2 on a Windows SDR desktop): darker in the shadows than the screen. A
-    shot as shown (a JPEG, a PNG, a pair always) sets the transfer and primaries to mpv's own target and puts them
-    back after it; the peak stays mpv's SDR white. mpv's JPEG writer converts a picture in another transfer to
+    shot as shown (a JPEG, a PNG, a pair always) carries the transfer and primaries of mpv's own target in its
+    command; the peak stays mpv's SDR white. mpv's JPEG writer converts a picture in another transfer to
     BT.1886, so a JPEG is rendered as a PNG in the temp folder and the player makes the JPEG from it: the same
     values, no colour space said, the PNG removed. SDR video and the HDR PNG at the video's size are left alone."""
     folder, files = media
@@ -1436,7 +1509,7 @@ def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(
     window, fake, view, shots = view_window(tmp_path, monkeypatch)
 
     def sent():
-        return [a for a in fake.calls if a[0] == 'async' or (a[0] == 'set_property' and a[1].startswith('target-'))]
+        return shots_sent(fake)
 
     def done(*requests, error='success'):
         for request in requests:
@@ -1449,8 +1522,7 @@ def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(
                        'data': {'gamma': 'gamma2.2', 'primaries': 'bt.709', 'max-luma': 203.0}})
     logged = []         # the Playback log's lines (a file opened starts last_log again)
     window.backend.diagnostic.connect(logged.append)
-    target = [('set_property', 'target-trc', 'gamma2.2'), ('set_property', 'target-prim', 'bt.709')]
-    back = [('set_property', 'target-prim', 'auto'), ('set_property', 'target-trc', 'auto')]
+    target = {'target-trc': 'gamma2.2', 'target-prim': 'bt.709'}
     existing = screenshot_workers()
     made = threading.Event()
     try:
@@ -1460,7 +1532,7 @@ def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(
         fake.clear()
         jpeg = view.screenshot()
         request = fake.request
-        assert sent() == [*target, ('async', 'screenshot', 'scaled+subtitles')]
+        assert sent() == [('scaled+subtitles', target)]
         render = view.shots[request].render
         assert jpeg.suffix == '.jpg' and jpeg.parent == tmp_path / 'shots'
         assert render.suffix == '.png' and render.parent == renders
@@ -1469,7 +1541,7 @@ def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(
         picture(render)
         fake.clear()
         done(request)
-        assert sent() == back
+        assert sent() == []
         until_converted(view)
         assert view.last_shot == jpeg and f'Screenshot saved · {jpeg.name}' in texts(fake)
         assert not render.exists() and b'ICC_PROFILE' not in jpeg.read_bytes()
@@ -1539,26 +1611,25 @@ def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(
         fake.clear()
         view.screenshot()
         request = fake.request
-        assert sent() == [*target, ('async', 'screenshot', 'scaled+subtitles')] and view.shots[request].render is None
+        assert sent() == [('scaled+subtitles', target)] and view.shots[request].render is None
         fake.clear()
         done(request)
-        assert sent() == back
+        assert sent() == []
         # The pair (always PNG, whatever the format): both shots as shown, the second asked once mpv has answered
-        # for the first, the options back after the second.
+        # for the first.
         view.set_screenshot_options(format='jpg')
         fake.clear()
         assert view.screenshot_pair() is not None
         (first,) = view.shots
-        assert sent() == [*target, ('async', 'screenshot', 'scaled')]
+        assert sent() == [('scaled', target)]
         fake.clear()
         done(first)
         (second,) = view.shots
-        assert sent() == [*target, ('async', 'screenshot', 'scaled')]
+        assert sent() == [('scaled', target)]
         fake.clear()
         done(second)
-        assert sent() == back
-        # A JPEG asked while the pair is out waits for it, then is taken at its own target; the options back after
-        # it.
+        assert sent() == []
+        # A JPEG asked while the pair is out waits for it, then is taken at its own target.
         fake.clear()
         assert view.screenshot_pair() is not None
         (first,) = view.shots
@@ -1569,15 +1640,14 @@ def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(
         fake.clear()
         done(second)
         request = fake.request
-        assert sent() == [*target, ('async', 'screenshot', 'scaled+subtitles')] and not view.queued
+        assert sent() == [('scaled+subtitles', target)] and not view.queued
         picture(view.shots[request].render)
         fake.clear()
         done(request)
-        assert sent() == back
+        assert sent() == []
         until_converted(view)
         # With HDR PNG at the video's size, a shot asked while the pair is out waits for the pair, then is the
-        # video's own (with or without subtitles, as asked), once, the pair's target options put back before it;
-        # a new mpv drops a waiting shot with the shots it waited for; another video or the video closing drops it
+        # video's own (with or without subtitles, as asked), once, with no target of its own; a new mpv drops a waiting shot with the shots it waited for; another video or the video closing drops it
         # and says so; the same file loaded again keeps it.
         view.set_screenshot_options(hdr='png')
         for end in ('saved', 'no subtitles', 'reloaded', 'restart', 'closed', 'opened'):
@@ -1602,7 +1672,7 @@ def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(
                 assert f'Player: Screenshot failed · {why}' in logged and view.queued == []
                 fake.clear()
                 done(first)
-                assert [a for a in sent() if a[0] == 'async'] == [] and not view.shots
+                assert sent() == [] and not view.shots
                 if end == 'closed':
                     hdr_video_on_sdr()
                 continue
@@ -1615,7 +1685,7 @@ def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(
             (second,) = view.shots
             fake.clear()
             done(second)
-            assert sent() == [*back, ('async', 'screenshot', NATIVE[subtitles])]
+            assert sent() == [(NATIVE[subtitles], {})]
             (native, shot), = view.shots.items()
             assert shot.path.suffix == '.png' and shot.render is None and view.queued == []
             done(native)
@@ -1626,12 +1696,12 @@ def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(
             (second,) = view.shots
             fake.clear()
             done(second)
-            assert sent() == back and not view.shots
-        # HDR PNG at the video's size: the signal itself, no target set.
+            assert sent() == [] and not view.shots
+        # HDR PNG at the video's size: the signal itself, no target of its own.
         view.set_screenshot_options(format='png')
         fake.clear()
         view.screenshot()
-        assert [a for a in sent() if a[0] == 'set_property'] == []
+        assert sent() == [(NATIVE[True], {})]
         done(fake.request)
         view.set_screenshot_options(hdr='sdr', format='jpg')
         # SDR video: mpv already renders the shot as the window shows it, a JPEG too.
@@ -1640,7 +1710,7 @@ def test_hdr_video_as_shown_on_an_sdr_output_is_rendered_to_mpvs_own_sdr_target(
                        'data': {'gamma': 'bt.1886', 'primaries': 'bt.709', 'max-luma': 203.0}})
         fake.clear()
         path = view.screenshot()
-        assert [a for a in sent() if a[0] == 'set_property'] == [] and view.shots[fake.request].render is None
+        assert sent() == [(SHOWN[True], {})] and view.shots[fake.request].render is None
         assert ('set_property', 'screenshot-format', 'jpg') in fake.calls and path.suffix == '.jpg'
     finally:
         finish_jpegs(made, existing)

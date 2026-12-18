@@ -230,7 +230,8 @@ git -C "$ROOT/src/libplacebo" submodule update -q --init --depth=1
 # rendered in the refreshes before it is shown, an option; 0025: Dolby Vision's offsets and trims, options;
 # 0026: Dolby Vision's scene black, source gamut, static light levels and L8 trims, options; 0027: the trim's
 # pass names the trims it comes from; 0028: the surround correction (Room) in the image's colour mapping, an
-# option)
+# option; 0029: brightness, contrast and saturation in the image's conversion to the target, options; 0030: a
+# render that needs no peak detection, such as a screenshot, leaves the detected peak as it is, a render parameter)
 commit_patches libplacebo "${PLACEBO_PATCHES[@]}"
 rm -rf "$ROOT/build/libplacebo"
 meson setup "$ROOT/build/libplacebo" "$ROOT/src/libplacebo" --prefix="$PREFIX" --libdir="$PREFIX/lib" \

@@ -45,8 +45,9 @@ from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QColorSpace, QDesktopServices, QImage, QImageWriter
 from PySide6.QtWidgets import QFileDialog
 
-from . import crop_check, subtitle_size, subtitle_text
+from . import crop_check, mpv_build, subtitle_size, subtitle_text
 from . import design_tokens as T
+from .config import SHOT_OPTIONS_PATCH
 from .display_output import HDR_MODES
 from .local_disc import playing_edition, variant_of
 from .local_features import Action, Feature
@@ -69,12 +70,15 @@ HDR_OUTPUT_SHOTS = {'png': 'HDR PNG', 'sdr': 'SDR copy'}
 PAIR_WAIT_S = 10.0
 # mpv renders a screenshot to its target options, not to the swapchain it shows (vo_gpu_next's
 # video_screenshot): an option left at 'auto' (all three at the output format Auto, the peak at an HDR output
-# format with Peak brightness at auto) renders the shot in sRGB or for a 10000-nit display. For a shot of the
-# HDR signal those are set to mpv's own target (video-target-params) until it is done, and for HDR video as
-# shown on an SDR output in a PNG (a JPEG's render too: screenshot) the transfer and primaries (_shot_target):
+# format with Peak brightness at auto) renders the shot in sRGB or for a 10000-nit display. A shot of the HDR
+# signal carries mpv's own target (video-target-params) in its own options, and one of HDR video as shown on an SDR
+# output in a PNG (a JPEG's render too: screenshot) its transfer and primaries (_shot_target):
 # option -> video-target-params key.
 SHOT_TARGET = (('target-trc', 'gamma'), ('target-prim', 'primaries'), ('target-peak', 'max-luma'))
 FORMAT_SHORT = {'jpg': 'JPEG', 'png': 'PNG'}
+# Why a shot that renders apart from the window (Screenshots._shot_options) is not taken by an mpv without its own
+# render options (config.SHOT_OPTIONS_PATCH)
+SHOT_UNCARRIED = 'this mpv cannot render it apart from the window'
 # mpv's screenshot flags: as shown (the window's picture, every effect, no OSD), or the
 # video's own size (HDR PNG).
 SHOWN = {True: 'scaled+subtitles', False: 'scaled'}
@@ -128,12 +132,15 @@ def pictures_folder():
 class Shot:
     """A screenshot mpv is writing: its file, and for a pair its kind and both shots; ``since``:
     the count of log lines before it was asked for (its failure reason is read after it); ``render``:
-    the PNG mpv writes for a JPEG the player makes from it (to_jpeg), else None."""
+    the PNG mpv writes for a JPEG the player makes from it (to_jpeg), else None; ``options``: the renderer's
+    options it renders with, of its own ({}: the window's picture as shown), and ``off``: what its picture leaves
+    out and why, said with it ('': nothing; Screenshots._shot_options)."""
 
     def __init__(self, path, kind='', pair=None, since=0, kind_of='', render=None):
         # kind: a pair's 'original' / 'processed'; kind_of: shot_plan's kind ('sdr_copy', …)
         self.path, self.kind, self.pair, self.since, self.kind_of = path, kind, pair, since, kind_of
         self.render = render
+        self.options, self.off = {}, ''
         self.done, self.error = False, None
         self.then = None    # a pair's next step, run once mpv has answered for this shot (event)
 
@@ -607,7 +614,6 @@ class Screenshots:
 
     def _init_shots(self):
         self.shots = {}      # screenshot request id -> Shot: asked of mpv, not answered yet (one at a time: _busy)
-        self.target_set = set()         # the target options set for the shot (_shot_target), put back after it
         self.queued = []                # shots and pairs asked while one is out (_busy), taken in order (_next)
         self.resume = False             # a pair's pause ends once the shots asked meanwhile are taken (_next)
         self.last_shot = None
@@ -649,10 +655,9 @@ class Screenshots:
         return str(self.settings.value('screenshot/folder', '') or '')
 
     def end_shots(self):
-        """A new mpv (arguments): it starts from the output plan's own options, and a shot asked of the one before
-        never answers, so none is waited for (nor a pair's second shot) and nothing is put back (_shoot)."""
+        """A new mpv (arguments): a shot asked of the one before never answers, so none is waited for (nor a pair's
+        second shot)."""
         self.shots = {}
-        self.target_set = set()
         self.queued = []
         self.resume = False
         if self.pair_wait is not None:
@@ -695,7 +700,7 @@ class Screenshots:
         if request not in self.shots:
             return
         shot = self.shots.pop(request)
-        shot.error = None if message.get('error') == 'success' else self._failure(message.get('error'), shot.since)
+        shot.error = None if message.get('error') == 'success' else self._failure(message, shot.since)
         shot.done = True
         if shot.pair is None:
             if shot.render is not None and shot.error is None:
@@ -767,10 +772,15 @@ class Screenshots:
             self.log_count += 1
             self.log_lines.append((self.log_count, line.strip()))
 
-    def _failure(self, error, since=0):
-        """Why mpv did not save a shot: its last screenshot line logged since the shot was asked
-        for (warnings and errors reach the log; never the player's own lines), else the command's
-        error."""
+    def _failure(self, message, since=0):
+        """Why mpv did not save a shot: the reason its answer gives (a shot with options of its own: an option
+        refused, or the render that failed), else its last screenshot line logged since the shot was asked for
+        (warnings and errors reach the log; never the player's own lines), else the command's error."""
+        data = message.get('data') if isinstance(message.get('data'), dict) else {}
+        if data.get('reason'):
+            refused = data.get('refused')
+            return osd_literal(f"{refused} refused ({data['reason']})" if refused else str(data['reason']))
+        error = message.get('error')
         lines = [line for number, line in self.log_lines if number > since and 'screenshot' in line.lower()
                  and not line.startswith('Player:')]
         reason = lines[-1] if lines else ''
@@ -786,12 +796,13 @@ class Screenshots:
     @staticmethod
     def _described(shot):
         """' · HDR (PQ)' for a PNG that holds the HDR signal (its cICP tag), ' · SDR copy' for an
-        SDR copy on an HDR output (shot_plan), else ''."""
+        SDR copy on an HDR output (shot_plan), else ''; then what its picture leaves out and why (Shot.off)."""
+        off = f' · {shot.off}' if shot.off else ''
         if shot.kind_of == 'sdr_copy':
-            return ' · SDR copy'
+            return ' · SDR copy' + off
         path = shot.path
         transfer = png_transfer(path) if path.suffix.lower() == '.png' else ''
-        return f' · HDR ({transfer})' if transfer else ''
+        return (f' · HDR ({transfer})' if transfer else '') + off
 
     def _shot_folder(self):
         """The screenshot folder, made if missing; None where no video is open to shoot (shot_source: unready), or
@@ -827,9 +838,7 @@ class Screenshots:
         says them: cICP), the peak stays mpv's SDR white; empty for SDR video (its shot already is the window's
         picture) and when mpv's target is PQ, HLG or not known. A JPEG says no transfer, and mpv's writer converts a
         picture in another one to BT.1886, brighter than the screen: mpv renders a JPEG's picture as this PNG
-        and the player makes the JPEG from it (screenshot, to_jpeg). The options
-        also feed mpv's swapchain hint; set to mpv's own target they leave the window as it is (the peak rounded
-        to whole nits)."""
+        and the player makes the JPEG from it (screenshot, to_jpeg). The peak is rounded to whole nits."""
         display = getattr(self.window, 'display', None)
         if display is None:
             return {}
@@ -854,28 +863,26 @@ class Screenshots:
         return wanted
 
     def _wanted_target(self, kind, suffix):
-        """The target options a shot sets (_shot_target): the HDR signal's, and HDR video as shown on an SDR
+        """The target options a shot renders to (_shot_target): the HDR signal's, and HDR video as shown on an SDR
         output in a PNG (a JPEG's too: mpv renders it as a PNG, screenshot); none for any other shot."""
         return self._shot_target(kind) if kind == 'hdr' or (kind == 'shown' and suffix == '.png') else {}
 
     def _busy(self):
         """A shot mpv has not answered for, or a pair until it is said: mpv runs `screenshot` on
-        a thread of its own (spawn_thread), which reads the shot's options (its file name, format and target, and
-        the picture's own, such as Compare's) when it gets to the shot, and a set sent behind the command can come
-        first (two shots sent back to back took one file name, the second failing: File exists!). So the next
-        shot, and a pair's Compare and pause, wait for mpv's answer (event)."""
+        a thread of its own (spawn_thread), which reads the shot's writer options (its file name and format) and
+        the picture's own, such as Compare's, when it gets to the shot, and a set sent behind the command can come first (two shots sent back to back took one file
+        name, the second failing: File exists!). So the next shot, and a pair's Compare and pause, wait for mpv's
+        answer (event)."""
         return bool(self.shots) or self.pair_wait is not None
 
     def _next(self):
         """Nothing out (_busy): the shots and pairs asked meanwhile, in order, until one is out (while the same file
-        loads again, once it has: file_loaded); none left: the target options set for the last shot back
-        (_target_back), and playback resumed after a pair (resume: the shots asked during it are of its frame)."""
+        loads again, once it has: file_loaded); none left: playback resumed after a pair (resume: the shots asked
+        during it are of its frame)."""
         while self.queued and not self._busy() and self.window.loaded:
             self.queued.pop(0)()
         if self._busy() or self.queued:
             return
-        if self.target_set:
-            self._target_back()
         if self.resume:
             self.resume = False
             self.backend.set('pause', False)
@@ -888,23 +895,20 @@ class Screenshots:
             self.queued = []
             self._failed(f'Screenshot failed · {reason}')
 
-    def _target_back(self, props=None):
-        """The target options set for shots (_shot_target), or ``props`` of them, back to what the output plan
-        last sent."""
-        display = getattr(self.window, 'display', None)
-        sent = (getattr(display, 'sent', None) or {}) if display is not None else {}
-        props = set(self.target_set if props is None else props)
-        with self.backend.picture():
-            for prop in sorted(props):
-                self.backend.set(prop, sent.get(prop, 'auto'))
-        self.target_set -= props
-
-    def _shoot(self, path, flags, high_bit, tag=True, kind=''):
-        """mpv renders ``path``'s shot with ``flags`` (SHOWN, NATIVE) through `screenshot`, whose
-        template names the file (screenshot-to-file takes one flag only); async, so playback
-        never waits for the encoder. ``tag``: the file says its colour space (cICP); off for an
-        SDR copy, which mpv then renders in sRGB."""
+    def _shoot(self, shot, flags, high_bit, tag=True):
+        """mpv renders ``shot`` (to its render PNG where it has one) with ``flags`` (SHOWN, NATIVE) through
+        `screenshot`, whose template names the file (screenshot-to-file takes one flag only); async, so playback
+        never waits for the encoder. ``tag``: the file says its colour space (cICP); off for an SDR copy, which mpv
+        then renders in sRGB. A shot with render options of its own (_shot_options) carries them in its command,
+        rendered from a render state of its own: nothing of the window changes. None where it is not asked for: the
+        renderer not running, or (shot.error) an mpv without a shot's own render options, where such a shot is not
+        taken."""
         backend = self.backend
+        shot.options, shot.off = self._shot_options(shot)
+        if shot.options and not mpv_build.carries(getattr(backend, 'mpv_path', None), SHOT_OPTIONS_PATCH):
+            shot.error = SHOT_UNCARRIED
+            return None
+        path = shot.render or shot.path
         backend.set('screenshot-sw', False)
         # 16-bit only where it carries HDR; an SDR PNG at 8 bits is a quarter of the size.
         backend.set('screenshot-high-bit-depth', high_bit)
@@ -912,17 +916,22 @@ class Screenshots:
         backend.set('screenshot-format', path.suffix[1:])
         # An absolute template ignores screenshot-dir; % is the template's own escape.
         backend.set('screenshot-template', str(path.with_suffix('')).replace('%', '%%'))
-        # The HDR signal, and HDR video as shown on an SDR output in a PNG (a JPEG's render: screenshot): mpv's own
-        # target set before the command (no shot is out: _busy), and one the shot before set that this one does not
-        # want put back; once no shot is out or asked, all put back (_next).
-        target = self._wanted_target(kind, path.suffix)
-        with backend.picture():         # the shot's target: one command
-            if self.target_set - set(target):
-                self._target_back(self.target_set - set(target))
-            for prop, value in target.items():
-                backend.set(prop, value)
-        self.target_set |= set(target)
-        return backend.command_async('screenshot', flags)
+        # the second argument, before the options: mpv's old form's, unused
+        return backend.command_async('screenshot', flags, *(('unused', shot.options) if shot.options else ()))
+
+    def _shot_options(self, shot):
+        """(the renderer's options ``shot`` renders with, of its own; what its picture leaves out and why). Its own:
+        its target (_wanted_target) and, rendered to another output than the window's (an SDR copy in sRGB, a native
+        HDR PNG in the video's own colours), its picture for that output (PlayerWindow.shot_picture), Compare's
+        original given as such (a pair's original, or a shot while Compare shows it). mpv renders it with the
+        window's options as they are at its render, these over them; with none, the window's picture as shown ({})."""
+        window, kind = self.window, shot.kind_of
+        original = shot.kind == 'original' or (not shot.kind and window.compare.isChecked())
+        params = window.video_params or {}
+        signal = {'sdr_copy': ('sdr', 'bt.709'),
+                  'native_hdr': (params.get('gamma'), params.get('primaries'))}.get(kind)
+        picture, off = window.shot_picture(signal, original) if signal is not None else ({}, '')
+        return {**self._wanted_target(kind, (shot.render or shot.path).suffix), **picture}, off
 
     def shot_plan(self, subtitles=True, pair=False):
         """(extension, mpv flags, 16-bit, tag the colour space, kind) of a shot of the open video
@@ -969,14 +978,13 @@ class Screenshots:
         path = screenshot_path(folder, source, window.position, extension, taken=self._taken(), name=name)
         if path is None:
             return self._folder_too_long(folder)
-        since = self.log_count
-        render = render_path() if render else None
-        request = self._shoot(render or path, flags, high_bit, tag, kind)
+        shot = Shot(path, since=self.log_count, kind_of=kind, render=render_path() if render else None)
+        request = self._shoot(shot, flags, high_bit, tag)
         if request is None:
-            self._failed('Screenshot failed · the video renderer is not running')
+            self._failed(f'Screenshot failed · {shot.error or "the video renderer is not running"}')
             self._next()
             return None
-        self.shots[request] = Shot(path, since=since, kind_of=kind, render=render)
+        self.shots[request] = shot
         return path
 
     def screenshot_pair(self):
@@ -1013,11 +1021,11 @@ class Screenshots:
         deadline = 0.0
 
         def shoot(shot):
-            request = self._shoot(shot.path, flags, high_bit, tag, kind)
+            request = self._shoot(shot, flags, high_bit, tag)
             if request is not None:
                 self.shots[request] = shot
             else:
-                shot.done, shot.error = True, 'the video renderer is not running'
+                shot.done, shot.error = True, shot.error or 'the video renderer is not running'
             return request is not None
 
         def finish():

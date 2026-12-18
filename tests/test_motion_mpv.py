@@ -125,14 +125,14 @@ def make_dissolve_clip(steps=12):
 
 
 def stepped_pictures(api, tmp_path, clip, phases, frames, extra=(), screens=None, stepped_shader=False, step=1,
-                     faster=0, fps=24.0, shot_target=(), size=(W, H)):
+                     faster=0, fps=24.0, shot_options=None, size=(W, H)):
     """The pictures Motion shows at each forced phase, frame by frame from the first, with no
     foreground change: {phase: [picture per frame]}, from mpv's window screenshots (each a render of the
     frame shown, after the screen's). `extra`: more mpv options; `screens`, a dict: filled the same way
     with the window's own pictures (PrintWindow), what the screen shows. `stepped_shader`: the shader for
     fewer pictures a second (`stepped`), at `step`. `faster`: the form for frames faster than the
-    refreshes, for a clip at `fps` on 120 Hz. `shot_target`: (option, value) pairs set before each screenshot
-    and back at 'auto' after it, as the player's PNG as shown does. `size`: output dimensions."""
+    refreshes, for a clip at `fps` on 120 Hz. `shot_options`: {option: value} each screenshot renders with, of
+    its own (mpv 0023), as the player's shots carry them. `size`: output dimensions."""
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication, QWidget
     from luxacris.backend import MpvBackend
@@ -178,11 +178,8 @@ def stepped_pictures(api, tmp_path, clip, phases, frames, extra=(), screens=None
 
     def shot(name):
         path = tmp_path / name
-        for option, value in shot_target:
-            reply('set_property', option, value)
-        reply('screenshot-to-file', str(path), 'window')
-        for option, _ in shot_target:
-            reply('set_property', option, 'auto')
+        answer = reply('screenshot-to-file', str(path), 'window', *((shot_options,) if shot_options else ()))
+        assert answer.get('error') == 'success', answer
         image = QImage(str(path)).convertToFormat(QImage.Format.Format_Grayscale8)
         assert (image.width(), image.height()) == (width, height)
         line = image.bytesPerLine()
@@ -369,13 +366,29 @@ def test_hdr_video_on_an_sdr_output(api, tmp_path):
 @pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
 def test_hdr_video_shot_for_the_screens_own_target(api, tmp_path):
     """HDR (PQ) video on the SDR output, its screenshot rendered for the screen's own target (mpv's SDR target on
-    a Windows SDR desktop, gamma 2.2 and BT.709, set around each shot as the player's PNG as shown does): the shot
-    is the screen's picture, the picture between frames included."""
+    a Windows SDR desktop, gamma 2.2 and BT.709, the shot's own options as the player's PNG as shown carries them):
+    the shot is the screen's picture, the picture between frames included."""
     clip = make_clip()[0]
     screens = {}
     shots = stepped_pictures(api, tmp_path, clip, (1.0, 0.5), FRAMES,
                              extra=('--vf=format=gamma=pq:primaries=bt.2020',), screens=screens,
-                             shot_target=(('target-trc', 'gamma2.2'), ('target-prim', 'bt.709')))
+                             shot_options={'target-trc': 'gamma2.2', 'target-prim': 'bt.709'})
+    for phase in (1.0, 0.5):
+        for k in range(FRAMES):
+            assert psnr(shots[phase][k], screens[phase][k]) > 50, (phase, k)
+    for k in range(1, FRAMES):
+        assert psnr(shots[0.5][k], shots[1.0][k]) < 40, k          # not the frame itself
+
+
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+def test_a_shot_with_options_of_its_own_is_the_screens_picture(api, tmp_path):
+    """A screenshot with options of its own whose shader list is the window's (mpv 0023, as the player's shots
+    carry their list) shows what the screen shows, the picture between frames included, frame by frame."""
+    clip = make_clip()[0]
+    screens = {}
+    shader = motion.shader_file(W, H, 'sdr', tmp_path)
+    shots = stepped_pictures(api, tmp_path, clip, (1.0, 0.5), FRAMES, screens=screens,
+                             shot_options={'glsl-shaders': [str(shader)]})
     for phase in (1.0, 0.5):
         for k in range(FRAMES):
             assert psnr(shots[phase][k], screens[phase][k]) > 50, (phase, k)

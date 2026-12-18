@@ -376,12 +376,12 @@ def mapped(name, peak):
     return [f'surround_power={room.exponent(name)!r}', f'surround_peak={peak}']
 
 
-def test_where_the_build_has_it_room_runs_in_the_colour_mapping_unless_motion_your_output_shaders_or_the_levels_come_first(
+def test_where_the_build_has_it_room_runs_in_the_colour_mapping_unless_motion_or_your_output_shaders_come_first(
         tmp_path, monkeypatch, media):
     """On a build with Room's options in the renderer's colour mapping (SURROUND_PATCH) that sets a picture change's
     options together (TOGETHER_PATCH) Room runs there: no shader,
     its power and peak in libplacebo-opts. Motion's pictures and your shaders at Output take it to its shader at
-    OUTPUT, after them; the levels to its shader at the frame's stage, after them; each gone, it is back in the
+    OUTPUT, after them; each gone, it is back in the
     mapping. Wherever its shader runs, its power 0 is sent; a build without the options gets none of them."""
     from luxacris import mpv_build
     from luxacris.config import CONVERTED_PATCH, SURROUND_PATCH
@@ -419,12 +419,6 @@ def test_where_the_build_has_it_room_runs_in_the_colour_mapping_unless_motion_yo
         assert (room_shaders(window), last_opts(fake)) == ([output], off)
         monkeypatch.setattr(window.your_shaders, 'with_shaders', original)
         window.apply_picture()
-        assert (room_shaders(window), last_opts(fake)) == inside
-        window.set_picture({'brightness': 10})
-        chain = last_chain(fake)
-        assert (room_shaders(window), last_opts(fake)) == ([converted], off)
-        assert chain.stages.index('levels') < chain.stages.index('room')
-        window.set_picture({'brightness': 0})
         assert (room_shaders(window), last_opts(fake)) == inside
         window.backend.options_together = False      # a build without set-options: Room is its pass there
         window.apply_picture()
@@ -563,49 +557,43 @@ def test_compare_shows_the_picture_without_it(tmp_path, monkeypatch, media):
         window.close()
 
 
-@pytest.mark.parametrize('output', ['limited', 'p3'])
-def test_levels_turned_on_after_the_output_take_room_out_of_the_mapping(tmp_path, monkeypatch, media, output):
-    """Room in the colour mapping on a limited-range or Display P3 PQ output, then the levels: beside them Room is a
-    pass, which such an output does not take, so the picture being built decides it: off, and the row says why; the
-    levels back at neutral, Room is in the mapping again."""
+def test_beside_the_levels_in_the_conversion_room_keeps_its_place_in_the_colour_mapping(tmp_path, monkeypatch, media):
+    """A build with the levels in the renderer's conversion (LEVELS_PATCH): they come before Room's part of the
+    mapping there, so with them on Room stays in the mapping, no shader for either, on a limited-range output too
+    (both work on the light before the output's coding)."""
     from luxacris import mpv_build
-    from luxacris.config import SURROUND_PATCH
+    from luxacris.config import CONVERTED_PATCH, LEVELS_PATCH, SURROUND_PATCH
     folder, files = media
     window, fake = hdr_window(tmp_path, monkeypatch, settings={'display/room': 'bright', 'display/peak': '1000'})
     try:
-        monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix == SURROUND_PATCH)
+        monkeypatch.setattr(mpv_build, 'carries',
+                            lambda mpv, prefix: prefix in (CONVERTED_PATCH, SURROUND_PATCH, LEVELS_PATCH))
         load(window, fake, files['Ep 1.mkv'])
         event(window, 'video-params', PQ_VIDEO)
         event(window, 'video-target-params', PQ)
-        if output == 'limited':
-            window.set_display_setup(output_range='limited')
-            target, reason = {**PQ, 'colorlevels': 'limited'}, 'full-range output only'
-        else:
-            target, reason = {**PQ, 'primaries': 'display-p3'}, 'BT.2020 output only'
-        event(window, 'video-target-params', target)
+        window.set_picture({'brightness': 10})
+        sent = [value for key, value in fake.sets() if key == 'libplacebo-opts'][-1]
+        assert 'levels=yes' in sent.split(',') and not {'levels', 'room'} & set(last_chain(fake).stages)
+        assert window.room_active == ('bright', 1000) and (room_shaders(window), last_opts(fake)) == (
+            [], mapped('bright', 1000))
+        window.set_display_setup(output_range='limited')
+        event(window, 'video-target-params', {**PQ, 'colorlevels': 'limited'})
         assert window.room_active == ('bright', 1000) and last_opts(fake) == mapped('bright', 1000)
-        window.set_picture({'saturation': 120})
-        assert 'levels' in last_chain(fake).stages
-        assert window.room_active is None and not room_shaders(window)
-        assert last_opts(fake) == ['surround_power=0']
-        assert window.display.room_value() == f'Bright · {reason}'
-        window.set_picture({'saturation': 100})
-        assert window.room_active == ('bright', 1000) and last_opts(fake) == mapped('bright', 1000)
-        assert window.display.room_value() == 'Bright'
+        assert window.levels_running()
     finally:
         window.close()
 
 
 @pytest.mark.parametrize('form', ['mapped', 'pass'])
-def test_an_sdr_copy_leaves_the_live_shader_list_as_it_is(tmp_path, monkeypatch, media, form):
-    """A shot never changes the live picture's shader list (the renderer has no options of a shot's own): an SDR
-    copy (a screenshot on an HDR output, rendered in sRGB) writes nothing to glsl-shaders, before the shot or at its
-    answer. With Room as a pass the copy carries the pass; in the colour mapping, which runs on a PQ output only,
-    it has none."""
+def test_an_sdr_copy_needing_a_picture_of_its_own_is_not_taken_by_an_mpv_without_it(tmp_path, monkeypatch, media,
+                                                                                     form):
+    """An mpv without a shot's own render options (SHOT_OPTIONS_PATCH): an SDR copy (a screenshot on an HDR output,
+    rendered in sRGB) that needs Room's pass left out is not taken and says why; with Room in the colour mapping,
+    which runs on a PQ output only, it needs nothing of its own and is taken. The live picture is never changed."""
     from luxacris import mpv_build
     from luxacris.config import CONVERTED_PATCH, SURROUND_PATCH
-    from luxacris.local_view import ViewFeature
-    from test_local_view import Async, screenshot_folder
+    from luxacris.local_view import SHOT_UNCARRIED, ViewFeature
+    from test_local_view import Async, screenshot_folder, texts
     folder, files = media
     shots = screenshot_folder(tmp_path, monkeypatch)
     window, fake = hdr_window(tmp_path, monkeypatch, settings={'display/room': 'bright',
@@ -623,7 +611,45 @@ def test_an_sdr_copy_leaves_the_live_shader_list_as_it_is(tmp_path, monkeypatch,
         view.set_screenshot_options(hdr_output='sdr')
         fake.clear()
         view.screenshot()
-        assert fake.calls[-1][:2] == ('async', 'screenshot')
+        shot = [call for call in fake.calls if call[:2] == ('async', 'screenshot')]
+        if form == 'pass':
+            assert shot == [] and texts(fake)[-1] == f'Screenshot failed · {SHOT_UNCARRIED}'
+        else:
+            assert shot == [('async', 'screenshot', 'subtitles')]
+            window._event({'request_id': fake.request, 'error': 'success', 'data': {}})
+        assert [key for key, value in fake.sets() if key in ('glsl-shaders', 'libplacebo-opts')] == []
+    finally:
+        window.close()
+
+
+def test_an_sdr_copy_with_its_own_render_options_has_no_room(tmp_path, monkeypatch, media):
+    """A build with a shot's own render options (SHOT_OPTIONS_PATCH): an SDR copy runs the window's shaders but
+    Room's (it adapts the window's HDR picture to the room), named in its command: the window's list without Room's
+    shader, in its order and naming no other (mpv refuses a shot's shader the window does not run); the live list
+    stays as it is."""
+    from luxacris import mpv_build
+    from luxacris.config import CONVERTED_PATCH, SHOT_OPTIONS_PATCH
+    from luxacris.local_view import ViewFeature
+    from test_local_view import Async, screenshot_folder
+    folder, files = media
+    shots = screenshot_folder(tmp_path, monkeypatch)
+    window, fake = hdr_window(tmp_path, monkeypatch, settings={'display/room': 'bright',
+                                                               'screenshot/folder': str(shots)})
+    try:
+        monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix in (CONVERTED_PATCH, SHOT_OPTIONS_PATCH))
+        monkeypatch.setattr(window.backend, 'command_async', Async(fake))
+        view = next(f for f in window.features if isinstance(f, ViewFeature))
+        load(window, fake, files['Ep 1.mkv'])
+        event(window, 'video-params', PQ_VIDEO)
+        event(window, 'video-target-params', PQ)
+        chain = last_chain(fake)
+        assert 'room' in chain.stages
+        view.set_screenshot_options(hdr_output='sdr')
+        fake.clear()
+        view.screenshot()
+        command = fake.calls[-1]
+        assert command[:4] == ('async', 'screenshot', 'subtitles', 'unused')
+        assert command[4]['glsl-shaders'] == [str(p) for p in chain if p not in chain.paths_of('room')]
         window._event({'request_id': fake.request, 'error': 'success', 'data': {}})
         assert [value for key, value in fake.sets() if key == 'glsl-shaders'] == []
     finally:
@@ -754,12 +780,12 @@ def test_a_video_whose_kind_is_not_known_yet_gets_none(tmp_path, monkeypatch, me
         window.close()
 
 
-@pytest.mark.parametrize('place', ['mapping', 'another build', 'beside the levels'])
+@pytest.mark.parametrize('place', ['mapping', 'another build'])
 def test_on_a_limited_range_pq_output_it_runs_where_its_place_is_the_colour_mapping(tmp_path, monkeypatch, media,
                                                                                      place):
     """Output range Limited (the HDR page's row): on the player's build Room stays in the renderer's colour mapping,
-    which works on the light before the output's coding; as its pass (another build, or beside the levels in the
-    shaders the picture runs) it needs full-range codes, so it is off and the row says why."""
+    which works on the light before the output's coding; as its pass (another build) it needs full-range codes, so
+    it is off and the row says why."""
     from luxacris import mpv_build
     from luxacris.config import SURROUND_PATCH
     from luxacris.display_menu import display_rows
@@ -771,8 +797,6 @@ def test_on_a_limited_range_pq_output_it_runs_where_its_place_is_the_colour_mapp
         load(window, fake, files['Ep 1.mkv'])
         event(window, 'video-params', PQ_VIDEO)
         event(window, 'video-target-params', PQ)
-        if place == 'beside the levels':
-            window.set_picture({'saturation': 120})
         assert window.room_active == ('bright', 1000)
         limited = next(row['change'] for row in display_rows(window, 'output_range')
                        if row.get('change') == {'output_range': 'limited'})

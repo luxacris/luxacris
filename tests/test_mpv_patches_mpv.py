@@ -57,6 +57,16 @@ upstream's on one that does not (a stock mpv, .tools\\mpv, or an earlier build),
   never reaches it. set-options sets the renderer options of a map all or nothing (a refused pair leaves every one as
   it was, and the answer names it); the player's picture changes go to mpv as one, each value as it was set
   (backend.MpvBackend.picture).
+- libplacebo 0029: with `levels` and its values, Brightness, Contrast and Saturation in the renderer's conversion
+  to the output give the picture of their shader at CONVERTED (on an SDR output's signal, on a PQ one in the
+  mapping before Room's part, also where the image needs no other mapping), with no pass of their own; off at
+  `levels=no`; subtitles as they are.
+- mpv 0023: a screenshot with options of its own renders the picture the window renders with them, through the
+  window's colour profile and the window's loaded shaders as they are, and the window keeps its own; an option it
+  cannot take is refused, and where its render is not made (or the video output renders none with options) no
+  screenshot is taken from elsewhere: the command's answer says why. `each-frame` toggles whatever the options.
+- libplacebo 0030 (asked for by mpv 0023 for every screenshot): a render that needs no peak detection, such as an
+  HDR picture at the video's own signal, leaves the window's detected peak as it is.
 mpv renders off-screen and muted (luxacris.mpv_probe)."""
 import json
 import os
@@ -2042,6 +2052,479 @@ def test_room_in_the_colour_mapping_leaves_subtitles_as_they_are(tmp_path):
     assert found['off'][1] == pytest.approx(5, rel=0.05), found
     assert found['mapped'][1] == pytest.approx(lifted, rel=0.05), found
     assert found['mapped'][0] == pytest.approx(found['off'][0], rel=0.005), found
+
+
+# libplacebo 0029: the levels in the renderer's conversion to the output
+
+LEVELS = (10, 120, 140)         # brightness, contrast, saturation: each moves the picture
+SDR_709 = '--vf=format=colormatrix=bt.709:colorlevels=limited:primaries=bt.709:gamma=bt.1886'
+SDR_601 = '--vf=format=colormatrix=bt.601:colorlevels=limited:primaries=bt.601-525:gamma=bt.1886'
+
+
+def colour_ramp(path, bits=8, width=320, height=180):
+    """A Y4M of 24 frames: a luma ramp over a coloured chroma (a reddish purple), 8-bit, or 10-bit with PQ_TAG's
+    0.1 to 300 nits ramp (write_ramp)."""
+    if bits == 8:
+        row = bytes(16 + (219 * x) // (width - 1) for x in range(width))
+        chroma, head = bytes([150]) * (width * height // 4) + bytes([170]) * (width * height // 4), 'C420jpeg'
+    else:
+        from test_hdr_black_mpv import pq_code
+        row = b''.join((64 + round(876 * pq_code(0.1 * 3000 ** (x / (width - 1))))).to_bytes(2, 'little')
+                       for x in range(width))
+        chroma = ((560).to_bytes(2, 'little') * (width * height // 4)
+                  + (620).to_bytes(2, 'little') * (width * height // 4))
+        head = 'C420p10 XYSCSS=420P10'
+    with path.open('wb') as out:
+        out.write(f'YUV4MPEG2 W{width} H{height} F24:1 Ip A1:1 {head}\n'.encode())
+        for _ in range(24):
+            out.write(b'FRAME\n' + row * height + chroma)
+    return path
+
+
+# case: (clip bits, mpv options, the levels' form, luma weights, transform into the working primaries, Room)
+LEVEL_CASES = {
+    'sdr': (8, [SDR_709, '--target-trc=bt.1886', '--target-prim=bt.709'], 'direct', 'bt.709', None, False),
+    'sdr-other-primaries': (8, [SDR_601, '--target-trc=bt.1886', '--target-prim=bt.709'], 'sdr', 'bt.601',
+                            ('bt.709', 'bt.601-525'), False),
+    'pq': (10, [PQ_TAG, *PQ_OUT], 'pq', 'bt.2020-ncl', None, False),
+    'pq-tone-mapped': (10, [PQ_TAG, *PQ_OUT[:3], '--target-peak=200'], 'pq', 'bt.2020-ncl', None, False),
+    'pq-nothing-mapped': (10, [PQ_TAG, '--target-colorspace-hint=no', '--target-trc=pq', '--target-prim=bt.2020'],
+                          'pq', 'bt.2020-ncl', None, False),
+    'pq-room': (10, [PQ_TAG, *PQ_OUT], 'pq', 'bt.2020-ncl', None, True),
+    'sdr-on-pq': (8, [SDR_709, *PQ_OUT, '--hdr-reference-white=100'], 'pq', 'bt.709', ('bt.2020', 'bt.709'), False),
+    'hdr-to-sdr': (10, [PQ_TAG, '--target-trc=gamma2.2', '--target-prim=bt.709'], 'sdr', 'bt.2020-ncl',
+                   ('bt.709', 'bt.2020'), False),
+}
+# The shaders' picture rounded to the 16-bit float stage after each of their passes: beside Room (two passes) and
+# for SDR video on a PQ output, Direct3D 11's 10-bit screenshots were two codes apart (2.0; Vulkan's 16-bit ones
+# within one), so those renders take 32-bit stages, where the arithmetic alone is compared
+F32 = {'pq-room', 'sdr-on-pq'}
+WHITES = {'sdr-on-pq': 100.0}   # the SDR white the video is shown at (mpv's hdr-reference-white); else HDR video's
+
+
+def level_pictures(tmp_path, api, case, forms=('off', 'shader', 'mapped'), placebo=None, mapping=None):
+    """{form: (the middle row's pixels, the frame's pass names, mpv's log)} of LEVEL_CASES[case] with LEVELS: 'off',
+    'shader' (their shader at CONVERTED and its options; Room's shader after it) or 'mapped' (libplacebo-opts:
+    `placebo`, else the levels' and Room's part of the mapping). `mapping`: mpv's peak detection and tone mapping
+    options (else none and clip)."""
+    from luxacris import levels, room
+    from test_local_display_options_mpv import SHOT, read_png
+    bits, args, form, matrix, transform, with_room = LEVEL_CASES[case]
+    clip = colour_ramp(tmp_path / f'ramp{bits}.y4m', bits)
+    weights = levels.MATRICES[matrix]
+    into = levels.transform(*transform) if transform else levels.IDENTITY
+    white = WHITES.get(case, levels.WHITE)
+    opts = levels.shader_opts(*LEVELS, weights=weights, into=None if form == 'direct' else into,
+                              white=white if form == 'pq' else None)
+    room_power = [f"surround_power={room.exponent('bright')!r}", 'surround_peak=1000'] if with_room else []
+    stages = ['output_fbos_float32=yes'] if case in F32 else []
+    placebo = placebo or [*(f'{k}={v}' for k, v in levels.placebo_options(*LEVELS, weights=weights, into=into,
+                                                                           white=white).items()),
+                          *room_power, *stages]
+    extra = {'off': [f'--libplacebo-opts={o}' for o in stages],
+             'shader': [*(f'--libplacebo-opts={o}' for o in stages),
+                        f'--glsl-shaders-append={levels.shader_file(form, tmp_path)}',
+                        '--glsl-shader-opts=' + ','.join(f'{k}={v}' for k, v in opts.items()),
+                        *([f'--glsl-shaders-append={room.shader_file("bright", 1000, tmp_path, "CONVERTED")}']
+                          if with_room else [])],
+             'mapped': ['--libplacebo-opts=' + ','.join(placebo)]}
+    found = {}
+    for name in forms:
+        shot, log = tmp_path / f'{case}-{name}.png', tmp_path / f'{case}-{name}.txt'
+        result = probe([f'--gpu-api={api}', *args, *(mapping or ['--hdr-compute-peak=no', '--tone-mapping=clip']),
+                        '--dither=no', '--deband=no', *extra[name], *SHOT, '--msg-level=all=warn'],
+                       clip=clip, shot=shot, log=log)
+        passes = result.get('vo-passes') or {}
+        names = [p.get('desc') or '' for kind in ('fresh', 'redraw') for p in passes.get(kind) or []]
+        width, height, pixel = read_png(shot)
+        found[name] = ([pixel(x, height // 2) for x in range(width)], names,
+                       log.read_text(encoding='utf-8', errors='replace'))
+    return found
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+@pytest.mark.parametrize('case', LEVEL_CASES)
+def test_the_levels_in_the_conversion_give_the_picture_of_their_shader(tmp_path, api, case):
+    """libplacebo 0029: a coloured ramp with LEVELS on each output form (an SDR output in the video's own colours,
+    in others, a PQ output, one below the ramp's peak, one where nothing else is mapped, beside Room, SDR video on it, HDR video mapped to SDR):
+    the levels in the conversion give their shader's picture within one 10-bit code and move the ramp (the control);
+    the frame names them and runs no shader of theirs. SDR video on a PQ output works relative to the white it is
+    shown at. Upstream does not know the options and says so."""
+    found = level_pictures(tmp_path, api, case)
+    off, shader, mapped = (found[f] for f in ('off', 'shader', 'mapped'))
+    if not carries('libplacebo-0029-'):
+        assert "option 'levels'" in mapped[2]
+        return
+    assert worst(shader[0], off[0]) > 20
+    assert worst(mapped[0], shader[0]) <= CODE, worst(mapped[0], shader[0])
+    assert [n for n in mapped[1] if 'levels' in n and 'luxacris' not in n], mapped[1]
+    assert not [n for n in mapped[1] if 'luxacris' in n], mapped[1]
+    assert not [n for n in off[1] if 'levels' in n], off[1]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+@pytest.mark.parametrize('curve', ['spline', 'bt.2390'])
+def test_the_levels_in_the_conversion_give_their_shaders_picture_under_peak_detection_and_another_curve(
+        tmp_path, api, curve):
+    """libplacebo 0029: the PQ ramp on a 200-nit PQ output, peak detection on (the player's default), mapped with
+    the spline and bt.2390 curves: the levels in the conversion give their shader's picture within one 10-bit code;
+    the curve maps the ramp (the control: without the levels, the picture is not clip's), and the peak detection
+    runs in both renders (the control: with it off, no such pass)."""
+    if not carries('libplacebo-0029-'):
+        pytest.skip('a build without libplacebo 0029')
+    found = level_pictures(tmp_path, api, 'pq-tone-mapped',
+                           mapping=['--hdr-compute-peak=yes', f'--tone-mapping={curve}'])
+    off = tmp_path / 'undetected'
+    off.mkdir()
+    undetected = level_pictures(off, api, 'pq-tone-mapped', ('mapped',),
+                                mapping=['--hdr-compute-peak=no', f'--tone-mapping={curve}'])['mapped'][1]
+    assert not [n for n in undetected if 'peak detection' in n], undetected
+    for form in ('shader', 'mapped'):
+        assert [n for n in found[form][1] if 'peak detection' in n], (form, found[form][1])
+    clipped = tmp_path / 'clip'
+    clipped.mkdir()
+    clip = level_pictures(clipped, api, 'pq-tone-mapped', ('off',),
+                          mapping=['--hdr-compute-peak=yes', '--tone-mapping=clip'])
+    assert worst(found['off'][0], clip['off'][0]) > 20
+    assert worst(found['shader'][0], found['off'][0]) > 20
+    assert worst(found['mapped'][0], found['shader'][0]) <= CODE, worst(found['mapped'][0], found['shader'][0])
+
+
+@pytest.mark.integration
+def test_the_levels_in_the_conversion_are_off_at_no(tmp_path):
+    """libplacebo 0029: `levels=no` with values (what the player sends where they do not run) gives the picture
+    without the options and no pass of theirs."""
+    from luxacris import levels
+    if not carries('libplacebo-0029-'):
+        pytest.skip('a build without libplacebo 0029')
+    placebo = [f'{k}={v}' for k, v in levels.placebo_options(*LEVELS, weights=levels.BT2020).items()]
+    for case in ('sdr', 'pq'):
+        found = level_pictures(tmp_path, 'vulkan', case, ('off', 'mapped'), ['levels=no', *placebo[1:]])
+        assert found['mapped'][0] == found['off'][0], case
+        assert not [n for n in found['mapped'][1] if 'levels' in n], found['mapped'][1]
+
+
+@pytest.mark.integration
+def test_the_levels_in_the_conversion_leave_subtitles_as_they_are(tmp_path):
+    """libplacebo 0029: an opaque white subtitle box over the SDR ramp, Brightness -20: the picture beside it is
+    darker, the box keeps its white (subtitles are blended after the conversion, not through it)."""
+    from luxacris import levels
+    from test_local_display_options_mpv import SHOT, read_png
+    if not carries('libplacebo-0029-'):
+        pytest.skip('a build without libplacebo 0029')
+    clip, subs = colour_ramp(tmp_path / 'ramp.y4m'), tmp_path / 'boxes.ass'
+    subs.write_text(SEE_THROUGH_ASS, encoding='utf-8')
+    placebo = ','.join(f'{k}={v}' for k, v in levels.placebo_options(-20, 100, 100).items())
+    found = {}
+    for form, opts in (('off', []), ('mapped', [f'--libplacebo-opts={placebo}'])):
+        shot = tmp_path / f'subs-{form}.png'
+        probe(['--gpu-api=vulkan', SDR_709, '--target-trc=bt.1886', '--target-prim=bt.709', '--dither=no',
+               '--deband=no', f'--sub-file={subs}', '--sub-visibility=yes', *opts, *SHOT], clip=clip, shot=shot)
+        width, height, pixel = read_png(shot)
+        found[form] = (pixel(int(230 * width / 320), int(70 * height / 180)),
+                       pixel(int(160 * width / 320), int(150 * height / 180)))
+    assert found['mapped'][0] == found['off'][0], found
+    assert sum(found['mapped'][1]) < sum(found['off'][1]) - 0.3, found
+
+
+# mpv 0023: a screenshot with options of its own
+
+INVERT = """//!HOOK OUTPUT
+//!BIND HOOKED
+//!DESC invert
+vec4 hook() { vec4 c = HOOKED_texOff(0); return vec4(1.0 - c.rgb, c.a); }
+"""
+TINT = """//!HOOK OUTPUT
+//!BIND HOOKED
+//!DESC tint
+vec4 hook() { vec4 c = HOOKED_texOff(0); return vec4(c.r, 0.5 * c.g, c.b, c.a); }
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+def test_a_screenshot_with_options_of_its_own_renders_with_them_and_the_window_keeps_its_own(tmp_path, api):
+    """mpv 0023: a shot of the SDR ramp with a PQ target and a shader list of its own (the window's without its
+    tint) is the picture the window renders with them as options (within one 10-bit code); the window's next shot is
+    its own picture again, its tint included, the same as with no such shot before it. Upstream refuses the
+    argument: no shot."""
+    from test_local_display_options_mpv import SHOT, read_png
+    clip = colour_ramp(tmp_path / 'ramp.y4m')
+    shader, tint = tmp_path / 'invert.glsl', tmp_path / 'tint.glsl'
+    shader.write_text(INVERT, encoding='utf-8')
+    tint.write_text(TINT, encoding='utf-8')
+    own = {'target-trc': 'pq', 'target-prim': 'bt.2020', 'target-peak': 1000, 'glsl-shaders': [str(shader)]}
+    base = [f'--gpu-api={api}', SDR_709, '--target-trc=bt.1886', '--target-prim=bt.709', '--dither=no',
+            '--deband=no', *SHOT]
+    window = [*base, f'--glsl-shaders={tint}{os.pathsep}{shader}']
+
+    def row(path):
+        width, height, pixel = read_png(path)
+        return [pixel(x, height // 2) for x in range(width)]
+    shot, log = tmp_path / 'own.png', tmp_path / 'own.txt'
+    result = probe(window, clip=clip, shot=shot, log=log, shots=2, shot_options=own)
+    if not carries('0023-'):
+        assert not result.get('shot')
+        return
+    assert result.get('shot') and result.get('shots-saved') == 2, result
+    assert 'Screenshot with 4 options of its own' in log.read_text(encoding='utf-8', errors='replace')
+    live = tmp_path / 'live.png'
+    probe([*base, '--target-trc=pq', '--target-prim=bt.2020', '--target-peak=1000', f'--glsl-shaders={shader}'],
+          clip=clip, shot=live)
+    plain = tmp_path / 'plain.png'
+    probe(window, clip=clip, shot=plain)
+    assert worst(row(shot), row(plain)) > 100
+    assert worst(row(shot), row(live)) <= CODE, worst(row(shot), row(live))
+    assert worst(row(tmp_path / 'own-2.png'), row(plain)) <= CODE
+
+
+@pytest.mark.integration
+def test_a_screenshot_option_it_cannot_take_is_refused_and_no_shot_is_taken(tmp_path):
+    """mpv 0023: an option that is not the renderer's (volume), those of the renderer the screenshot's render has
+    no place for (the video equalizer's brightness; the colour profile, the image LUT and the shaders' options,
+    which stay the window's), and a shader list naming one the window does not run (a shot selects among the
+    window's shaders: test_a_screenshot_of_its_own_renders_the_windows_shaders_as_they_are takes one whose list the
+    window runs), each refuse the shot, the log says which."""
+    if not carries('0023-'):
+        pytest.skip('a build without mpv 0023')
+    clip = colour_ramp(tmp_path / 'ramp.y4m')
+    own = "refused (not an option of the screenshot's render): no screenshot"
+    only = hook_file(tmp_path, 'n only the shot', 'return HOOKED_tex(HOOKED_pos);', hook='OUTPUT')
+    for options, said in (({'volume': 50}, 'volume refused (not an option of the renderer): no screenshot'),
+                          ({'brightness': 10}, f'brightness {own}'),
+                          ({'icc-profile-auto': True}, f'icc-profile-auto {own}'),
+                          ({'image-lut': str(tmp_path / 'none.cube')}, f'image-lut {own}'),
+                          ({'glsl-shader-opts': {'gain': '2'}}, f'glsl-shader-opts {own}'),
+                          ({'glsl-shaders': [str(only)]},
+                           'glsl-shaders refused (a shader the window does not run): no screenshot')):
+        shot, log = tmp_path / 'refused.png', tmp_path / 'refused.txt'
+        result = probe(['--gpu-api=vulkan'], clip=clip, shot=shot, log=log, shot_options=options)
+        assert not result.get('shot') and not shot.is_file(), options
+        assert said in log.read_text(encoding='utf-8', errors='replace'), options
+
+
+@pytest.mark.integration
+def test_a_screenshot_of_its_own_has_one_source_and_its_answer_says_why_none_was_taken(player, sdr_clip, tmp_path):
+    """mpv 0023, sent as the player sends it (async): a shot with an option its render has no place for fails, the
+    answer's data naming it and why; with the software capture chosen, which renders no options, a shot with
+    options of its own is not taken from it, the answer saying why, where the same capture without options saves a
+    picture (the control)."""
+    if not carries('0023-'):
+        pytest.skip('a build without mpv 0023')
+    shots = tmp_path / 'shots'
+    shots.mkdir()
+    player.start(sdr_clip, ['--pause=yes', f'--screenshot-dir={shots}', '--screenshot-format=png'])
+    player.backend.command = player.backend.command_async
+    for refused, value in (('image-lut', str(tmp_path / 'none.cube')), ('icc-profile-auto', True)):
+        reply = player.reply('screenshot', 'video', 'unused', {refused: value})
+        assert reply.get('error') != 'success', reply
+        assert reply.get('data') == {'refused': refused, 'reason': "not an option of the screenshot's render"}
+    assert player.reply('set_property', 'screenshot-sw', True).get('error') == 'success'
+    reply = player.reply('screenshot', 'video', 'unused', {'target-trc': 'pq'})
+    assert reply.get('error') != 'success', reply
+    assert reply.get('data') == {'reason': 'the video output renders no screenshot with options of its own'}
+    assert not list(shots.iterdir())
+    assert player.reply('screenshot', 'video').get('error') == 'success'
+    player.wait(lambda: len(list(shots.iterdir())) == 1)
+
+
+@pytest.mark.integration
+def test_a_screenshot_of_its_own_is_taken_only_by_a_video_output_that_renders_it(tmp_path):
+    """mpv 0023: under --vo=gpu, whose screenshot is the window's render, a shot with options of its own is not
+    taken, the log saying why; the same shot without options is (the control)."""
+    if not carries('0023-'):
+        pytest.skip('a build without mpv 0023')
+    clip = colour_ramp(tmp_path / 'ramp.y4m')
+    logs = {}
+    for options in ({'target-trc': 'pq'}, None):
+        shot, log = tmp_path / f'gpu-{bool(options)}.png', tmp_path / f'gpu-{bool(options)}.txt'
+        result = probe(['--vo=gpu', '--gpu-api=vulkan'], clip=clip, shot=shot, log=log, shot_options=options)
+        assert shot.is_file() != bool(options), (options, result)
+        logs[bool(options)] = log.read_text(encoding='utf-8', errors='replace')
+    assert 'No screenshot: the video output renders no screenshot with options of its own' in logs[True]
+
+
+FRAME_PTS = """//!PARAM frame_paused
+//!TYPE DYNAMIC int
+7
+
+//!PARAM PTS
+//!TYPE DYNAMIC float
+7.25
+
+//!HOOK OUTPUT
+//!BIND HOOKED
+//!DESC n frame pts
+vec4 hook() { return vec4(float(frame_paused) / 8.0, fract(PTS), 0.0, 1.0); }
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+def test_a_screenshot_of_its_own_renders_the_windows_shaders_as_they_are(sdr_clip, tmp_path, api):
+    """mpv 0023: a shot with options of its own, its shader list the window's, renders the window's loaded
+    shader itself: a shader whose picture is two of its per-frame parameters (mpv 0004's paused, mpv's PTS: set
+    at each picture the window draws), paused on the first frame, gives the window's own shot's picture (1/8
+    red; PTS 0, no green), not their declared values (7/8; 0.25)."""
+    from test_local_display_options_mpv import SHOT, read_png
+    if not carries('0023-'):
+        pytest.skip('a build without mpv 0023')
+    shader = tmp_path / 'frame-pts.glsl'
+    shader.write_text(FRAME_PTS, encoding='ascii')
+    shot = tmp_path / 'own.png'
+    result = probe([f'--gpu-api={api}', SDR_709, '--target-trc=bt.1886', '--target-prim=bt.709', '--dither=no',
+                    f'--glsl-shaders={shader}', *SHOT], clip=sdr_clip, shot=shot, shots=2,
+                   shot_options={'target-prim': 'bt.709', 'glsl-shaders': [str(shader)]}, passes=('n frame pts',))
+    assert result.get('shots-saved') == 2, result
+
+    def middle(path):
+        width, height, pixel = read_png(path)
+        return pixel(width // 2, height // 2)
+    shown = middle(tmp_path / 'own-2.png')
+    assert shown[:2] == (pytest.approx(1 / 8, abs=1 / 255), pytest.approx(0, abs=1 / 255)), shown
+    assert middle(shot) == shown
+
+
+@pytest.mark.integration
+def test_the_each_frame_toggle_does_not_read_the_screenshot_options(player, sdr_clip, tmp_path):
+    """mpv 0023: with shots of each frame running (with options of their own), a toggle whose options would be
+    refused stops them: the toggle reads no options, only the shots do."""
+    if not carries('0023-'):
+        pytest.skip('a build without mpv 0023')
+    shots = tmp_path / 'shots'
+    shots.mkdir()
+    player.start(sdr_clip, [f'--screenshot-dir={shots}', '--screenshot-format=png', '--screenshot-png-compression=0'])
+    player.backend.command = player.backend.command_async
+    count = lambda: len(list(shots.iterdir()))  # noqa: E731
+    assert player.reply('screenshot', 'video+each-frame', 'unused', {'deband': False}).get('error') == 'success'
+    player.wait(lambda: count() >= 3)
+    player.reply('screenshot', 'video+each-frame', 'unused', {'volume': 50})
+    player.settle(0.3)
+    stopped = count()
+    player.settle(1.0)
+    assert count() == stopped
+
+
+@pytest.mark.integration
+def test_an_each_frame_toggle_with_options_refused_leaves_it_off(player, sdr_clip, tmp_path):
+    """mpv 0023: a toggle turning shots of each frame on with an option refused (not the renderer's) fails and
+    leaves them off: no shot follows, and the next toggle, its options taken, turns them on (one left on by the
+    refused toggle would be turned off)."""
+    if not carries('0023-'):
+        pytest.skip('a build without mpv 0023')
+    shots = tmp_path / 'shots'
+    shots.mkdir()
+    player.start(sdr_clip, [f'--screenshot-dir={shots}', '--screenshot-format=png', '--screenshot-png-compression=0'])
+    player.backend.command = player.backend.command_async
+    count = lambda: len(list(shots.iterdir()))  # noqa: E731
+    assert player.reply('screenshot', 'video+each-frame', 'unused', {'volume': 50}).get('error') != 'success'
+    player.settle(0.5)
+    assert count() == 0
+    assert player.reply('screenshot', 'video+each-frame', 'unused', {'deband': False}).get('error') == 'success'
+    player.wait(lambda: count() >= 3)
+
+
+def write_brightening(path, width=960, height=540, frames=32):
+    """A 10-bit PQ Y4M: on 0.5-nit black, a 150-nit patch around (width / 4, height / 2) and a box brightening from
+    200 to 2000 nits over the frames."""
+    from test_hdr_black_mpv import pq_code
+
+    def code(nits):
+        return (64 + round(876 * pq_code(nits))).to_bytes(2, 'little')
+    sixth, third = width // 6, height // 3
+    black = code(0.5)
+    with path.open('wb') as out:
+        out.write(f'YUV4MPEG2 W{width} H{height} F24:1 Ip A1:1 C420p10 XYSCSS=420P10\n'.encode())
+        for f in range(frames):
+            box = code(200 * 10 ** (f / (frames - 1)))
+            row = black * sixth + code(150) * sixth + black * 2 * sixth + box * sixth + black * (width - 5 * sixth)
+            luma = black * width * third + row * third + black * width * (height - 2 * third)
+            out.write(b'FRAME\n' + luma + (512).to_bytes(2, 'little') * (width * height // 2))
+    return path
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+def test_a_screenshot_needing_no_peak_detection_leaves_the_windows_peak_as_it_is(player, tmp_path, api):
+    """libplacebo 0030, asked for by mpv 0023: an HDR picture of a PQ video at its own signal needs no peak
+    detection and leaves the window's detected peak as it is. Paused and stepped on an SDR output with peak
+    detection (libplacebo's smoothing, read back), a box brightening frame by frame beside a 150-nit patch: after
+    such a picture at frame 20 the window's frame 21 is the one with no picture taken (within half a code). The
+    controls: a picture of the window's own at frame 20 measures the frame once more, and its frame 21 is another;
+    with detection off the patch is another again."""
+    from test_local_display_options_mpv import read_png
+    if not carries('libplacebo-0030-'):
+        pytest.skip('a build without libplacebo 0030')
+    clip = write_brightening(tmp_path / 'brightening.y4m')
+    player.start(clip, [f'--gpu-api={api}', '--hwdec=no', '--pause=yes', '--osd-level=0', '--dither=no',
+                        '--deband=no', PQ_TAG, '--target-trc=gamma2.2', '--target-prim=bt.709',
+                        '--hdr-compute-peak=auto', f'--hdr-peak-percentile={PEAK_PERCENTILE}',
+                        '--screenshot-format=png', '--screenshot-high-bit-depth=yes', '--screenshot-tag-colorspace=yes',
+                        '--screenshot-png-compression=1', '--screenshot-png-filter=0'])
+
+    def step_to(frame):
+        while (n := player.query('estimated-frame-number')) < frame:
+            player.backend.command('frame-step')
+            player.wait(lambda: (player.query('estimated-frame-number') or 0) > n, timeout=10)
+            player.settle(0.08)
+
+    def patch(path, mode='window'):
+        assert player.reply('screenshot-to-file', str(path), mode).get('error') == 'success'
+        width, height, pixel = read_png(path)
+        return pixel(width // 4, height // 2)[1]
+    seen = {}
+    for shot in ('none', 'window', 'video'):
+        player.reply('seek', 0, 'absolute+exact')     # a seek starts the renderer's frames and its peak afresh
+        player.wait(lambda: player.query('estimated-frame-number') == 0)
+        player.settle(0.3)
+        step_to(20)
+        if shot != 'none':
+            patch(tmp_path / f'{shot}-20.png', shot)
+        step_to(21)
+        seen[shot] = patch(tmp_path / f'{shot}-21.png')
+    from test_hdr_black_mpv import pq_code
+    assert abs(read_png(tmp_path / 'video-20.png')[2](0, 0)[1] - pq_code(0.5)) < 0.002   # the PQ signal
+    player.reply('set_property', 'hdr-compute-peak', 'no')
+    player.settle(0.3)
+    assert abs(patch(tmp_path / 'undetected.png') - seen['none']) > 10 / 255, seen
+    assert abs(seen['window'] - seen['none']) > 1 / 255, seen
+    assert abs(seen['video'] - seen['none']) <= 0.5 / 255, seen
+
+
+def profile_rows(tmp_path, api, profile, options=None):
+    """The middle rows of the window's picture of the SDR ramp saved twice ('window': through the window's colour
+    profile, `profile` its icc-profile-auto), the first with render options of its own where given."""
+    from test_local_display_options_mpv import SHOT, read_png
+    clip, shot = colour_ramp(tmp_path / 'ramp.y4m'), tmp_path / f'{profile}-{bool(options)}.png'
+    result = probe([f'--gpu-api={api}', SDR_709, '--dither=no', '--deband=no', f'--icc-profile-auto={profile}',
+                    *SHOT], clip=clip, shot=shot, shots=2, shot_options=options)
+    assert result.get('shots-saved') == 2, (result.get('shot-error'), result.get('shots-errors'))
+    rows = []
+    for path in (shot, shot.with_name(f'{shot.stem}-2.png')):
+        width, height, pixel = read_png(path)
+        rows.append([pixel(x, height // 2) for x in range(width)])
+    return rows
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+def test_a_screenshot_of_its_own_renders_with_the_windows_colour_profile_and_leaves_it(tmp_path, api):
+    """mpv 0023, Colour profile on Auto: a shot with one option of its own (the window's own target-prim) is the
+    window's picture through the window's profile, and the window's next shot keeps the profile (each within one
+    16-bit unit of the shots with no options of their own). The control: without the profile the pictures differ;
+    a display with no profile has nothing to keep."""
+    if not carries('0023-'):
+        pytest.skip('a build without mpv 0023')
+    plain = profile_rows(tmp_path, api, 'yes')
+    own = profile_rows(tmp_path, api, 'yes', {'target-prim': 'bt.709'})
+    none = profile_rows(tmp_path, api, 'no')
+    unit = 1023 / 65535                 # one 16-bit unit, in 10-bit codes
+    if worst(plain[1], none[1]) <= 64 * unit:
+        pytest.skip('this display has no colour profile: nothing to keep')
+    assert worst(own[0], plain[0]) <= unit, worst(own[0], plain[0])
+    assert worst(own[1], plain[1]) <= unit, worst(own[1], plain[1])
 
 
 REJECTED = """//!HOOK MAIN

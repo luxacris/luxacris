@@ -1316,6 +1316,7 @@ class FitMixin:
         vulkan = matrix_cores.device() if api == "vulkan" else None
         renderer = None if vulkan is matrix_cores.PENDING else quality_tiers.rendering_adapter(api, vulkan)
         options = {k: str(v) for k, v in props.items() if k not in ("glsl-shaders", "deinterlace")}
+        options = self._without_level_values(options)        # the same chain for each of their values
         options["deinterlace"] = str(self._sent_deinterlace)     # sent only when it changes
         if unstepped_dither is not None:
             # its mpv options as without the step: libplacebo's dither off, the depth, no temporal blue noise, and

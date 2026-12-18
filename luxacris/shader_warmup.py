@@ -71,7 +71,7 @@ from PySide6.QtWidgets import QWidget
 
 from . import backend as mpv_backend
 from . import denoise as dnz
-from . import (atomic_file, chroma, dither, doubler, gpu_api, levels, matrix_cores, motion, downscale, pmp_deband,
+from . import (atomic_file, chroma, dither, doubler, gpu_api, matrix_cores, motion, downscale, pmp_deband,
                rca, sharpen, upscale)
 from .config import GRAIN_AFTER_PATCH, SHADER_CACHE, SHADER_FAILURE, executable
 from .shader_forms import before_grain_file, before_grain_path
@@ -279,7 +279,7 @@ def chroma_prewarm(api='vulkan'):
 
 # The later stages' prefixes in vo-passes (docs/dev/names.md, "Shader pass names"); '' is no shader
 # at all: libplacebo's own passes, which every frame runs.
-PLUGIN_PASSES = {'sharpen': 'luxacris sharpen', 'levels': 'luxacris levels', 'dither': 'luxacris dither',
+PLUGIN_PASSES = {'sharpen': 'luxacris sharpen', 'dither': 'luxacris dither',
                  'downscale': 'luxacris downscale',
                  'upscale': upscale.PREFIX, 'motion': motion.PREFIX, '': ''}
 SMALL = (16, 16)        # the warm-up window, in device pixels
@@ -294,10 +294,9 @@ ABOVE_PEAK_LUMA = 235
 
 @dataclass(frozen=True)
 class PluginClass:
-    """A job for a shader of the later stages (Sharpen, the levels, Dither, Downscale, Upscale, Motion), or for
+    """A job for a shader of the later stages (Sharpen, Dither, Downscale, Upscale, Motion), or for
     no shader at all (plugin ''): libplacebo's own passes for a source kind. `variant` is the
-    generator's arguments (sharpen: strength, transfer, HDR amount and, where present, the hook stage; levels:
-    the output's form;
+    generator's arguments (sharpen: strength, transfer, HDR amount and, where present, the hook stage;
     dither: bits; downscale:
     transfer; upscale: GPU API; motion: output width, height, transfer and, where present, whether it is
     the shader for fewer pictures a second and the form for frames faster than the refreshes, motion.FULL,
@@ -326,8 +325,6 @@ class PluginClass:
         if self.plugin == 'sharpen':
             return sharpen.shader_file(v[0], v[1], folder, hdr=bool(v[2]) if len(v) > 2 else False,
                                        stage=v[3] if len(v) > 3 else 'OUTPUT')
-        if self.plugin == 'levels':
-            return levels.shader_file(v[0], folder)
         if self.plugin == 'dither':
             return dither.shader_file(int(v[0]), folder)
         if self.plugin == 'downscale':

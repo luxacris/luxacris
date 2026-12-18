@@ -1,0 +1,279 @@
+diff --git a/src/include/libplacebo/renderer.h b/src/include/libplacebo/renderer.h
+index bbe61c864..bb76a77ef 100644
+--- a/src/include/libplacebo/renderer.h
++++ b/src/include/libplacebo/renderer.h
+@@ -422,6 +422,17 @@ struct pl_render_params {
+     // above 0; both are values of the pass, so a change compiles nothing.
+     float surround_power;
+     float surround_peak;
++
++    // A viewer's brightness, contrast and saturation (`pl_levels_params`), in
++    // the image's conversion to an SDR or a PQ target: on an SDR target, on
++    // the signal the conversion ends with (after an ICC profile or a target
++    // LUT; what `PL_HOOK_CONVERTED` gets); on a PQ target, in the color
++    // mapping after tone and gamut mapping and before the surround correction,
++    // also where the image needs no other mapping. Not on overlays, nor on
++    // other targets. Off (the default) unless `levels` is set; its values are
++    // values of the pass, so a change compiles nothing.
++    bool levels;
++    struct pl_levels_params levels_params;
+ };
+ 
+ // `pl_render_params.next_ahead` exists
+@@ -435,7 +446,8 @@ struct pl_render_params {
+     .tile_colors        = {{0.93, 0.93, 0.93},          \
+                            {0.87, 0.87, 0.87}},         \
+     .tile_size          = 32,                           \
+-    .blur_radius        = 16.0,
++    .blur_radius        = 16.0,                         \
++    .levels_params      = { PL_LEVELS_DEFAULTS },
+ 
+ #define pl_render_params(...) (&(struct pl_render_params) { PL_RENDER_DEFAULTS __VA_ARGS__ })
+ PL_API extern const struct pl_render_params pl_render_fast_params;
+diff --git a/src/include/libplacebo/shaders/colorspace.h b/src/include/libplacebo/shaders/colorspace.h
+index 94ca1041c..6424a85c3 100644
+--- a/src/include/libplacebo/shaders/colorspace.h
++++ b/src/include/libplacebo/shaders/colorspace.h
+@@ -405,6 +405,46 @@ struct pl_color_map_params {
+ PL_API extern const struct pl_color_map_params pl_color_map_default_params;
+ PL_API extern const struct pl_color_map_params pl_color_map_high_quality_params;
+ 
++// A viewer's brightness, contrast and saturation: on R'G'B' of the light
++// relative to the SDR white coded with a pure power of 2.4, in the primaries
++// `matrix` takes the target's linear light to (by rows; its inverse takes
++// them back), as Y'CbCr of the luma weights `kr` and `kb`:
++//
++//     Y' = (Y' - 1/2) * contrast + 1/2 + brightness    Cb, Cr *= saturation
++//
++// with what falls below black cut at black. Every value is a value of the
++// pass, so a change compiles nothing (but the matrix turning into the
++// identity, or out of it).
++struct pl_levels_params {
++    float brightness;
++    float contrast;
++    float saturation;
++    float kr, kb;
++
++    // On a PQ target: the white, in nits, the light is relative to.
++    float white;
++
++    pl_matrix3x3 matrix;
++};
++
++#define PL_LEVELS_DEFAULTS                                  \
++    .contrast   = 1.0f,                                     \
++    .saturation = 1.0f,                                     \
++    .kr         = 0.2126f,                                  \
++    .kb         = 0.0722f,                                  \
++    .white      = PL_COLOR_SDR_WHITE,                       \
++    .matrix     = {{{1.0f, 0.0f, 0.0f},                     \
++                    {0.0f, 1.0f, 0.0f},                     \
++                    {0.0f, 0.0f, 1.0f}}},
++
++#define pl_levels_params(...) (&(struct pl_levels_params) { PL_LEVELS_DEFAULTS __VA_ARGS__ })
++PL_API extern const struct pl_levels_params pl_levels_default_params;
++
++// The levels on `vec4 color`, an SDR signal: taken as the R'G'B' where
++// `params->matrix` is the identity, else decoded with the power, taken into
++// the working primaries and coded again, and back after.
++PL_API void pl_shader_levels(pl_shader sh, const struct pl_levels_params *params);
++
+ // Execution arguments for the `pl_shader_color_map_ex` call. Distinct from
+ // `pl_color_map_params` because it is filled by internally-provided execution
+ // metadata, instead of user-tunable aesthetic parameters.
+@@ -433,6 +473,11 @@ struct pl_color_map_args {
+     // `pl_render_params.surround_power` and `surround_peak`). Optional.
+     float surround_power;
+     float surround_peak;
++
++    // The levels on a PQ `dst`, after the mapping and before the surround
++    // correction, in linear light relative to `levels->white` nits (as
++    // `pl_render_params.levels`). Optional.
++    const struct pl_levels_params *levels;
+ };
+ 
+ #define pl_color_map_args(...) (&(struct pl_color_map_args) { __VA_ARGS__ })
+diff --git a/src/options.c b/src/options.c
+index adba81007..4e4fbebbb 100644
+--- a/src/options.c
++++ b/src/options.c
+@@ -1173,6 +1173,20 @@ const struct pl_opt_t pl_option_list[] = {
+     OPT_BOOL("overlays_sdr_blend", "Target overlays blended as on an SDR output", params.overlays_sdr_blend),
+     OPT_FLOAT("surround_power", "Surround correction: the power on the luminance", params.surround_power, .max = 1.0),
+     OPT_FLOAT("surround_peak", "Surround correction: the peak, nits", params.surround_peak, .max = 10000.0),
++    OPT_BOOL("levels", "Brightness, contrast and saturation", params.levels),
++    OPT_FLOAT("levels_brightness", "Levels: brightness", params.levels_params.brightness, .min = -1.0, .max = 1.0),
++    OPT_FLOAT("levels_contrast", "Levels: contrast", params.levels_params.contrast, .max = 4.0),
++    OPT_FLOAT("levels_saturation", "Levels: saturation", params.levels_params.saturation, .max = 4.0),
++    OPT_FLOAT("levels_kr", "Levels: luma weight of red", params.levels_params.kr, .max = 1.0),
++    OPT_FLOAT("levels_kb", "Levels: luma weight of blue", params.levels_params.kb, .max = 1.0),
++    OPT_FLOAT("levels_white", "Levels: the white on a PQ target, nits", params.levels_params.white, .min = 1.0, .max = 10000.0),
++#define OPT_LEVELS_MATRIX(I, J)                                                 \
++    OPT_FLOAT("levels_m" #I #J, "Levels: the target's light into the working primaries, row " #I ", column " #J, \
++              params.levels_params.matrix.m[I][J])
++    OPT_LEVELS_MATRIX(0, 0), OPT_LEVELS_MATRIX(0, 1), OPT_LEVELS_MATRIX(0, 2),
++    OPT_LEVELS_MATRIX(1, 0), OPT_LEVELS_MATRIX(1, 1), OPT_LEVELS_MATRIX(1, 2),
++    OPT_LEVELS_MATRIX(2, 0), OPT_LEVELS_MATRIX(2, 1), OPT_LEVELS_MATRIX(2, 2),
++#undef OPT_LEVELS_MATRIX
+     OPT_BOOL("dynamic_constants", "Dynamic constants", params.dynamic_constants),
+     {0},
+ };
+diff --git a/src/renderer.c b/src/renderer.c
+index 952865e47..b5926064b 100644
+--- a/src/renderer.c
++++ b/src/renderer.c
+@@ -2841,6 +2841,7 @@ static void pass_convert_colors(struct pass_state *pass)
+             .feature_map   = feature_map,
+             .surround_power = params->surround_power,
+             .surround_peak  = params->surround_peak,
++            .levels         = params->levels ? &params->levels_params : NULL,
+         ));
+ 
+         if (target->icc)
+@@ -2851,6 +2852,11 @@ static void pass_convert_colors(struct pass_state *pass)
+     if (lut_type == PL_LUT_NORMALIZED || lut_type == PL_LUT_CONVERSION)
+         pl_shader_custom_lut(sh, target->lut, &rr->lut_state[LUT_TARGET]);
+ 
++    // The levels on an SDR target's signal (on a PQ target: in the mapping)
++    if (params->levels && !pl_color_transfer_is_hdr(target->color.transfer) &&
++        target->color.transfer != PL_COLOR_TRC_LINEAR)
++        pl_shader_levels(sh, &params->levels_params);
++
+     img->color = target->color;
+ }
+ 
+diff --git a/src/shaders/colorspace.c b/src/shaders/colorspace.c
+index a6e941bd4..122da0be3 100644
+--- a/src/shaders/colorspace.c
++++ b/src/shaders/colorspace.c
+@@ -2471,6 +2471,101 @@ static void surround_map(pl_shader sh, const struct pl_color_map_args *args,
+          SH_FLOAT_DYN(args->surround_power - 1.0f), peak);
+ }
+ 
++const struct pl_levels_params pl_levels_default_params = { PL_LEVELS_DEFAULTS };
++
++static bool levels_identity(const struct pl_levels_params *params)
++{
++    for (int i = 0; i < 3; i++) {
++        for (int j = 0; j < 3; j++) {
++            if (params->matrix.m[i][j] != (i == j ? 1.0f : 0.0f))
++                return false;
++        }
++    }
++    return true;
++}
++
++// The levels (`pl_levels_params`) on `vec3 lv_v`, the working R'G'B'
++static void levels_rgb(pl_shader sh, const struct pl_levels_params *params)
++{
++    GLSL("{                                                             \n"
++         "float lv_kr = "$", lv_kb = "$", lv_kg = 1.0 - lv_kr - lv_kb;  \n"
++         "float lv_y = dot(vec3(lv_kr, lv_kg, lv_kb), lv_v);            \n"
++         "float lv_cb = (lv_v.b - lv_y) / (2.0 * (1.0 - lv_kb)) * "$";  \n"
++         "float lv_cr = (lv_v.r - lv_y) / (2.0 * (1.0 - lv_kr)) * "$";  \n"
++         "lv_y = (lv_y - 0.5) * "$" + 0.5 + "$";                        \n"
++         "lv_v.r = lv_y + 2.0 * (1.0 - lv_kr) * lv_cr;                  \n"
++         "lv_v.b = lv_y + 2.0 * (1.0 - lv_kb) * lv_cb;                  \n"
++         "lv_v.g = (lv_y - lv_kr * lv_v.r - lv_kb * lv_v.b) / lv_kg;    \n"
++         "lv_v = max(lv_v, 0.0);                                        \n"
++         "}                                                             \n",
++         SH_FLOAT_DYN(params->kr), SH_FLOAT_DYN(params->kb),
++         SH_FLOAT_DYN(params->saturation), SH_FLOAT_DYN(params->saturation),
++         SH_FLOAT_DYN(params->contrast), SH_FLOAT_DYN(params->brightness));
++}
++
++// `vec3 lv_light`, linear light in the target's primaries, into the working
++// ones (`into`) or back (and coded with the power 1/2.4 into `lv_v`, or from
++// it): the matrix where it is not the identity
++static void levels_matrix(pl_shader sh, const struct pl_levels_params *params,
++                          bool into)
++{
++    if (levels_identity(params))
++        return;
++    pl_matrix3x3 m = params->matrix;
++    if (!into)
++        pl_matrix3x3_invert(&m);
++    GLSL("lv_light = "$" * lv_light; \n", sh_var(sh, (struct pl_shader_var) {
++        .var = pl_var_mat3(into ? "levels_into" : "levels_back"),
++        .data = PL_TRANSPOSE_3X3(m.m),
++        .dynamic = true,
++    }));
++}
++
++void pl_shader_levels(pl_shader sh, const struct pl_levels_params *params)
++{
++    if (!sh_require(sh, PL_SHADER_SIG_COLOR, 0, 0))
++        return;
++    params = PL_DEF(params, &pl_levels_default_params);
++    sh_describe(sh, "levels");
++    GLSL("// pl_shader_levels                     \n"
++         "{                                       \n");
++    if (levels_identity(params)) {
++        GLSL("vec3 lv_v = color.rgb; \n");
++        levels_rgb(sh, params);
++        GLSL("color.rgb = lv_v; \n");
++    } else {
++        // signs kept: what lies below black on the way in passes through
++        GLSL("vec3 lv_light = sign(color.rgb) * pow(abs(color.rgb), vec3(2.4));   \n");
++        levels_matrix(sh, params, true);
++        GLSL("vec3 lv_v = sign(lv_light) * pow(abs(lv_light), vec3(1.0/2.4));     \n");
++        levels_rgb(sh, params);
++        GLSL("lv_light = pow(lv_v, vec3(2.4));                                    \n");
++        levels_matrix(sh, params, false);
++        GLSL("color.rgb = sign(lv_light) * pow(abs(lv_light), vec3(1.0/2.4));     \n");
++    }
++    GLSL("}\n");
++}
++
++// The levels (`pl_color_map_args.levels`) on `color`, linear light in a PQ
++// target's primaries (1.0 the SDR white of 203 nits), as the light relative
++// to the levels' white: within the range PQ codes
++static void levels_map(pl_shader sh, const struct pl_levels_params *params)
++{
++    sh_describe(sh, "levels");
++    GLSL("{                                                                \n"
++         "vec3 lv_light = clamp(color.rgb, 0.0, "$") * "$";                \n",
++         SH_FLOAT(10000.0f / PL_COLOR_SDR_WHITE),
++         SH_FLOAT_DYN(PL_COLOR_SDR_WHITE / params->white));
++    levels_matrix(sh, params, true);
++    GLSL("vec3 lv_v = sign(lv_light) * pow(abs(lv_light), vec3(1.0/2.4));  \n");
++    levels_rgb(sh, params);
++    GLSL("lv_light = pow(lv_v, vec3(2.4));                                 \n");
++    levels_matrix(sh, params, false);
++    GLSL("color.rgb = lv_light * "$";                                      \n"
++         "}                                                                \n",
++         SH_FLOAT_DYN(params->white / PL_COLOR_SDR_WHITE));
++}
++
+ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *params,
+                             const struct pl_color_map_args *args)
+ {
+@@ -2503,12 +2598,17 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+                           args->surround_power < 1.0f &&
+                           args->surround_peak > 0.0f &&
+                           dst.transfer == PL_COLOR_TRC_PQ;
++    const bool levels = args->levels && args->levels->white > 0.0f &&
++                        dst.transfer == PL_COLOR_TRC_PQ;
+     if (!gpu_peak && pl_color_space_equal(&src, &dst)) {
+-        if (surround && !args->prelinearized)
++        const bool linear = surround || levels;
++        if (linear && !args->prelinearized)
+             pl_shader_linearize(sh, &src);
++        if (levels)
++            levels_map(sh, args->levels);
+         if (surround)
+             surround_map(sh, args, &dst);
+-        if (surround || args->prelinearized)
++        if (linear || args->prelinearized)
+             pl_shader_delinearize(sh, &dst);
+         return;
+     }
+@@ -3004,6 +3104,8 @@ void pl_shader_color_map_ex(pl_shader sh, const struct pl_color_map_params *para
+     }
+ 
+ done:
++    if (levels)
++        levels_map(sh, args->levels);
+     if (surround)
+         surround_map(sh, args, &dst);
+     pl_shader_delinearize(sh, &dst);
