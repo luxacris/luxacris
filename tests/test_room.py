@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from luxacris import room, shader_write
+from luxacris import motion, room, shader_write
 from luxacris.browser_protocol import validate_display
 from luxacris.config import PIPELINE, picture_properties, with_dither, with_room, with_stage
 from luxacris.display_menu import display_rows
@@ -307,53 +307,39 @@ def test_the_player_runs_it_for_hdr_video_on_an_hdr_output_only(tmp_path, monkey
         window.close()
 
 
-def test_it_runs_once_per_frame_unless_motion_or_your_shaders_at_output_come_before_it(
-        tmp_path, monkeypatch, media):
-    """At CONVERTED, once per frame, where the build has that stage (the frame's stage, as Sharpen's), beside
-    Dither whatever it runs (error diffusion as Auto plans it on a 10-bit output, an output hook after Room, or Fit
-    to this GPU's first step to blue noise in its place); beside Motion's pictures and your shaders at Output at
-    OUTPUT, after them."""
+def test_its_pass_runs_at_output_the_last_before_dither(tmp_path, monkeypatch, media):
+    """Its pass (a build without the colour mapping's Room, here one with the frame's stage CONVERTED) runs at
+    OUTPUT, the last before Dither whatever Dither runs (error diffusion as Auto plans it on a 10-bit output, an
+    output hook after Room, or Fit to this GPU's first step to blue noise in its place), after Motion's pictures
+    and after your shaders at Output."""
     from luxacris import mpv_build
     from luxacris.config import CONVERTED_PATCH, OUTPUT_FLOAT32_PATCH
     from luxacris.player_motion import MotionPlan
     folder, files = media
     window, fake = hdr_window(tmp_path, monkeypatch, settings={'display/room': 'bright', 'display/refresh_sync': 'audio'})
     try:
+        monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix in (CONVERTED_PATCH, OUTPUT_FLOAT32_PATCH))
         load(window, fake, files['Ep 1.mkv'])
         event(window, 'container-fps', 24.0)
         event(window, 'video-params', PQ_VIDEO)
         event(window, 'video-target-params', PQ)
         output = room.shader_file('bright', 1000, tmp_path).name
-        assert room_shaders(window) == [output]             # this mpv has no CONVERTED stage
-        monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix in (CONVERTED_PATCH, OUTPUT_FLOAT32_PATCH))
         window._stages_state = 'exact'                      # its 32-bit output stages checked
         event(window, 'video-target-params/pixelformat', 'rgb10a2')     # a 10-bit output
-        converted = room.shader_file('bright', 1000, tmp_path, stage='CONVERTED').name
         assert window.output_depth == 10 and window._dither_planned[1][:2] == ('ed', 10)
-        assert last_chain(fake).stages[-2:] == ['room', 'dither'] and room_shaders(window) == [converted]
+        assert last_chain(fake).stages[-2:] == ['room', 'dither'] and room_shaders(window) == [output]
         assert window.room_active == ('bright', 1000)
         # Fit to this GPU's first step: blue noise in place of the error diffusion
         candidate = window._tier_apply_candidate
         monkeypatch.setattr(window, '_tier_apply_candidate', lambda step: step == 'dither10')
         window.apply_picture()
-        assert window.dither_stepped and 'dither' not in last_chain(fake).stages
-        assert room_shaders(window) == [converted]
+        assert window.dither_stepped and last_chain(fake).stages[-1] == 'room' and room_shaders(window) == [output]
         monkeypatch.setattr(window, '_tier_apply_candidate', candidate)
-        # beside Motion (a form that reads only the frame: Sharpen goes to CONVERTED, before it), after it
-        motion_setting = window._motion_setting
 
         def moving(bypass=False):
             window.motion_runs = MotionPlan('smooth')
             return str(tmp_path / 'motion-x.glsl'), 'On'
         monkeypatch.setattr(window, '_motion_setting', moving)
-        window.apply_picture()
-        assert window._frame_stage() == 'CONVERTED' and room_shaders(window) == [output]
-        chain = last_chain(fake)
-        assert chain.stages.index('motion') < chain.stages.index('room')
-        monkeypatch.setattr(window, '_motion_setting', motion_setting)
-        window.apply_picture()
-        assert room_shaders(window) == [converted]
-        # your shaders at Output
         yours = tmp_path / 'yours.glsl'
         yours.write_text('//!HOOK OUTPUT\n//!BIND HOOKED\nvec4 hook() { return HOOKED_texOff(0); }\n',
                          encoding='utf-8')
@@ -361,6 +347,8 @@ def test_it_runs_once_per_frame_unless_motion_or_your_shaders_at_output_come_bef
         monkeypatch.setattr(window.your_shaders, 'with_shaders',
                             lambda props, bypass: with_stage(original(props, bypass), 'custom_output', str(yours)))
         window.apply_picture()
+        stages = last_chain(fake).stages
+        assert stages.index('motion') < stages.index('custom_output') < stages.index('room') == len(stages) - 2
         assert room_shaders(window) == [output]
     finally:
         window.close()
@@ -376,16 +364,15 @@ def mapped(name, peak):
     return [f'surround_power={room.exponent(name)!r}', f'surround_peak={peak}']
 
 
-def test_where_the_build_has_it_room_runs_in_the_colour_mapping_unless_motion_or_your_output_shaders_come_first(
+def test_where_the_build_has_it_room_runs_in_the_colour_mapping_unless_your_output_shaders_come_first(
         tmp_path, monkeypatch, media):
     """On a build with Room's options in the renderer's colour mapping (SURROUND_PATCH) that sets a picture change's
-    options together (TOGETHER_PATCH) Room runs there: no shader,
-    its power and peak in libplacebo-opts. Motion's pictures and your shaders at Output take it to its shader at
-    OUTPUT, after them; each gone, it is back in the
-    mapping. Wherever its shader runs, its power 0 is sent; a build without the options gets none of them."""
+    options together (TOGETHER_PATCH) Room runs there: no shader, its power and peak in libplacebo-opts. Your
+    shaders at Output take it to its shader at OUTPUT, after them; gone, it is back in the mapping. A build without
+    set-options or without the options runs its shader at OUTPUT; wherever its shader runs, its power 0 is sent,
+    and a build without the options gets none of them."""
     from luxacris import mpv_build
     from luxacris.config import CONVERTED_PATCH, SURROUND_PATCH
-    from luxacris.player_motion import MotionPlan
     folder, files = media
     window, fake = hdr_window(tmp_path, monkeypatch, settings={'display/room': 'bright'})
     try:
@@ -394,21 +381,9 @@ def test_where_the_build_has_it_room_runs_in_the_colour_mapping_unless_motion_or
         event(window, 'video-params', PQ_VIDEO)
         event(window, 'video-target-params', PQ)
         output = room.shader_file('bright', 1000, tmp_path).name
-        converted = room.shader_file('bright', 1000, tmp_path, stage='CONVERTED').name
         inside, off = ([], mapped('bright', 1000)), ['surround_power=0']
         assert window.room_active == ('bright', 1000) and (room_shaders(window), last_opts(fake)) == inside
         assert 'room' not in last_chain(fake).stages
-        motion_setting = window._motion_setting
-
-        def moving(bypass=False):
-            window.motion_runs = MotionPlan('smooth')
-            return str(tmp_path / 'motion-x.glsl'), 'On'
-        monkeypatch.setattr(window, '_motion_setting', moving)
-        window.apply_picture()
-        assert (room_shaders(window), last_opts(fake)) == ([output], off)
-        monkeypatch.setattr(window, '_motion_setting', motion_setting)
-        window.apply_picture()
-        assert (room_shaders(window), last_opts(fake)) == inside
         yours = tmp_path / 'yours.glsl'
         yours.write_text('//!HOOK OUTPUT\n//!BIND HOOKED\nvec4 hook() { return HOOKED_texOff(0); }\n',
                          encoding='utf-8')
@@ -422,12 +397,54 @@ def test_where_the_build_has_it_room_runs_in_the_colour_mapping_unless_motion_or
         assert (room_shaders(window), last_opts(fake)) == inside
         window.backend.options_together = False      # a build without set-options: Room is its pass there
         window.apply_picture()
-        assert (room_shaders(window), last_opts(fake)) == ([converted], off)
+        assert (room_shaders(window), last_opts(fake)) == ([output], off)
         window.backend.options_together = True
         monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix == CONVERTED_PATCH)
         window.apply_picture()
-        assert (room_shaders(window), last_opts(fake)) == ([converted], [])
+        assert (room_shaders(window), last_opts(fake)) == ([output], [])
         assert window.room_active == ('bright', 1000)
+    finally:
+        window.close()
+
+
+MOTION_FORMS = {'regular': 0, 'full': motion.FULL, 'lighter': motion.LIGHTER, 'over2': motion.OVER2,
+                'over3': motion.OVER3}
+MAPPED_OUTPUTS = {'bt2020': ({}, PQ), 'limited': ({'output_range': 'limited'}, {**PQ, 'colorlevels': 'limited'}),
+                  'p3': ({}, {**PQ, 'primaries': 'display-p3'})}
+
+
+@pytest.mark.parametrize('output', MAPPED_OUTPUTS)
+@pytest.mark.parametrize('form', MOTION_FORMS)
+def test_beside_each_form_of_motion_room_stays_in_the_colour_mapping_on_every_pq_output(
+        tmp_path, monkeypatch, media, form, output):
+    """Beside Motion in each of its forms (the regular one and those for frames faster than the refreshes) Room stays
+    in the colour mapping on each PQ output it takes there (full-range BT.2020, limited range, other primaries: its
+    pass takes neither of the last two), at the peak chosen: no shader of its own, its power and peak in
+    libplacebo-opts, and the row and the Processing line say the Room that runs; another room is its options."""
+    from luxacris import mpv_build
+    from luxacris.config import CONVERTED_PATCH, SURROUND_PATCH
+    from luxacris.player_motion import MotionPlan
+    folder, files = media
+    setup, target = MAPPED_OUTPUTS[output]
+    window, fake = hdr_window(tmp_path, monkeypatch, settings={'display/room': 'bright'})
+    try:
+        monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix in (CONVERTED_PATCH, SURROUND_PATCH))
+        load(window, fake, files['Ep 1.mkv'])
+        event(window, 'video-params', PQ_VIDEO)
+        event(window, 'video-target-params', target)
+        window.set_display_setup(peak=600, **setup)
+
+        def moving(bypass=False):
+            window.motion_runs = MotionPlan('smooth', faster=MOTION_FORMS[form])
+            return str(tmp_path / 'motion-x.glsl'), 'On'
+        monkeypatch.setattr(window, '_motion_setting', moving)
+        window.apply_picture()
+        assert window.motion_runs.faster == MOTION_FORMS[form] and 'motion' in last_chain(fake).stages
+        assert (room_shaders(window), last_opts(fake)) == ([], mapped('bright', 600))
+        assert window.room_active == ('bright', 600) and window.display.room_value() == 'Bright'
+        assert 'Room: Bright · dark and middle tones raised, up to the 600 nits peak' in window.processing_lines()
+        window.set_display_setup(room='dim')
+        assert (room_shaders(window), last_opts(fake)) == ([], mapped('dim', 600))
     finally:
         window.close()
 
@@ -675,6 +692,51 @@ def test_a_shader_that_fails_on_this_gpu_is_off_and_says_so(tmp_path, monkeypatc
         assert window.room_active is None and window.display.room_value() == 'Dim · failed on this GPU'
         window.set_display_setup(room='dark')
         assert window.display.room_value() == 'Dark'                            # Dark is no failure
+    finally:
+        window.close()
+
+
+def test_a_failure_of_its_pass_is_the_passs_alone(tmp_path, monkeypatch, media):
+    """A failure of Room's pass (mpv disabled its shader) is the pass's: beside Motion with your shaders at Output
+    Room is its pass, which fails and stays off for the session, and the row says so; with them gone Room's place is
+    the colour mapping, where it runs and the row and the Processing line say nothing of the failure; back with
+    them, the pass is off again."""
+    from luxacris import mpv_build
+    from luxacris.config import SURROUND_PATCH
+    from luxacris.player_motion import MotionPlan
+    folder, files = media
+    window, fake = hdr_window(tmp_path, monkeypatch, settings={'display/room': 'bright'})
+    try:
+        monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix == SURROUND_PATCH)
+        load(window, fake, files['Ep 1.mkv'])
+        event(window, 'video-params', PQ_VIDEO)
+        event(window, 'video-target-params', PQ)
+        assert last_opts(fake) == mapped('bright', 1000)
+
+        def moving(bypass=False):
+            window.motion_runs = MotionPlan('smooth')
+            return str(tmp_path / 'motion-x.glsl'), 'On'
+        monkeypatch.setattr(window, '_motion_setting', moving)
+        yours = tmp_path / 'yours.glsl'
+        yours.write_text('//!HOOK OUTPUT\n//!BIND HOOKED\nvec4 hook() { return HOOKED_texOff(0); }\n',
+                         encoding='utf-8')
+        original = window.your_shaders.with_shaders
+        with_yours = lambda props, bypass: with_stage(original(props, bypass), 'custom_output', str(yours))  # noqa: E731
+        monkeypatch.setattr(window.your_shaders, 'with_shaders', with_yours)
+        window.apply_picture()
+        failed, = last_chain(fake).paths_of('room')
+        window._disabled_reply([failed], 'Failed executing hook, disabling')
+        assert window.room_active is None and window.display.room_value() == 'Bright · failed on this GPU'
+        monkeypatch.setattr(window.your_shaders, 'with_shaders', original)
+        window.apply_picture()
+        assert 'motion' in last_chain(fake).stages and window.room_mapped()
+        assert (room_shaders(window), last_opts(fake)) == ([], mapped('bright', 1000))
+        assert window.room_active == ('bright', 1000) and window.display.room_value() == 'Bright'
+        assert 'Room: Bright · dark and middle tones raised, up to the 1000 nits peak' in window.processing_lines()
+        monkeypatch.setattr(window.your_shaders, 'with_shaders', with_yours)
+        window.apply_picture()
+        assert window.room_active is None and room_shaders(window) == []
+        assert window.display.room_value() == 'Bright · failed on this GPU'
     finally:
         window.close()
 
@@ -1244,19 +1306,13 @@ def last_chain(fake):
     return [value for key, value in fake.sets() if key == 'glsl-shaders'][-1]
 
 
-@pytest.mark.parametrize('stage', room.STAGES)
-def test_while_the_next_file_is_opened_only_rooms_shader_changes(tmp_path, monkeypatch, media, stage):
+def test_while_the_next_file_is_opened_only_rooms_shader_changes(tmp_path, monkeypatch, media):
     """A change while a file is being opened (the room chosen, the outgoing frames' peak, the output) reaches the
-    outgoing video's picture with Room's shader alone, at the stage it runs at: the rest of the chain is the one
-    sent, nothing of the incoming video's picture is built before its start-file, and the row and the Processing
-    line say the Room that runs."""
-    from luxacris import mpv_build
-    from luxacris.config import CONVERTED_PATCH
+    outgoing video's picture with Room's shader alone: the rest of the chain is the one sent, nothing of the incoming
+    video's picture is built before its start-file, and the row and the Processing line say the Room that runs."""
     folder, files = media
     window, fake = hdr_window(tmp_path, monkeypatch, settings={'display/room': 'bright'})
     try:
-        if stage == 'CONVERTED':                        # a build with the frame's stage
-            monkeypatch.setattr(mpv_build, 'carries', lambda mpv, prefix: prefix == CONVERTED_PATCH)
         window.set_picture({'dither': 'Error diffusion'})      # for every video: an output hook after Room's
         load(window, fake, files['Ep 1.mkv'])
         event(window, 'video-params', PQ_VIDEO)
@@ -1283,7 +1339,7 @@ def test_while_the_next_file_is_opened_only_rooms_shader_changes(tmp_path, monke
         assert window.display.room_line() == 'Room: Dim · dark and middle tones raised, up to the 1000 nits peak'
         event(window, 'video-target-params', {**PQ, 'max-luma': 900.0})     # the outgoing frames on another peak
         assert window.room_active == ('dim', 900)
-        assert room_shaders(window) == [room.shader_file('dim', 900, tmp_path, stage=stage).name]
+        assert room_shaders(window) == [room.shader_file('dim', 900, tmp_path).name]
         assert window.display.room_line() == 'Room: Dim · dark and middle tones raised, up to the 900 nits peak'
         fake.clear()
         window.set_display_setup(mode='sdr')

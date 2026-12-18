@@ -871,13 +871,19 @@ class DisplayIntegration:
             mapped = place is not None and place()
         return mapped
 
+    def _room_failed(self, mapped):
+        """Why Room's pass is off for the session, where the pass is Room's place (not `mapped`); '' elsewhere:
+        the failure is the pass's (the window's room_failed)."""
+        return "" if mapped else getattr(self.window, "room_failed", "")
+
     def room_value(self):
         """The Room row's value: the chosen room, and where it does nothing now, why."""
-        plan = room_plan(self.setup, self.info, self.room_kind(), self.room_target(), self._room_mapped())
+        mapped = self._room_mapped()
+        plan = room_plan(self.setup, self.info, self.room_kind(), self.room_target(), mapped)
         name = ROOMS[plan.room]
         if plan.room == "dark":
             return name
-        failed = getattr(self.window, "room_failed", "")
+        failed = self._room_failed(mapped)
         if failed:
             return f"{name} · {failed}"
         if plan.reason:
@@ -893,12 +899,13 @@ class DisplayIntegration:
 
     def room_line(self):
         """'Room: Bright · dark and middle tones raised, up to the 1000 nits peak' for the Processing
-        section; 'Room: off · failed on this GPU' where its shader failed (or could not be written); ''
-        while it does not run for another reason (the row says which)."""
-        plan = self.room_plan()
+        section; 'Room: off · failed on this GPU' where its pass is its place and failed (or could not be written);
+        '' while it does not run for another reason (the row says which)."""
+        mapped = self._room_mapped()
+        plan = self.room_plan(mapped)
         if not plan.active:
             return ""
-        failed = getattr(self.window, "room_failed", "")
+        failed = self._room_failed(mapped)
         if failed:
             return f"Room: off · {failed}"
         return f"Room: {ROOMS[plan.room]} · dark and middle tones raised, up to the {plan.peak} nits peak"
