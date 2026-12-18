@@ -934,7 +934,7 @@ def single_stage(player, **choices):
     play(player, fps=60, shown=(1920, 1080))
     player.output_depth = 8
     player.set_picture({'rescale': False, 'artifacts': False, 'deband': False, 'denoise': False,
-                        'sharpen': False, 'dither': 'Blue noise · static', **choices})
+                        'sharpen': False, 'dither': 'Blue noise', **choices})
 
 
 @pytest.mark.parametrize(('step', 'choices', 'desc', 'rest'), [
@@ -1021,7 +1021,7 @@ def test_double_still_reports_the_frame_with_steps_held(player, fit, restriction
     from conftest import use_your_shaders
     play(player, fps=60)
     player.set_picture({'gpuFit': fit, 'artifacts': restriction == 'all locked', 'chroma': 'bilinear',
-                        'deband': False, 'sharpen': False, 'dither': 'Blue noise · static'})
+                        'deband': False, 'sharpen': False, 'dither': 'Blue noise'})
     if restriction == 'ladder off':
         only_ladder_steps(player)
     elif restriction == 'condition':
@@ -1074,7 +1074,7 @@ def test_a_slow_chain_of_chroma_and_downscale_alone_is_measured_and_says_frames_
     play(player, fps=60, params=UHD, shown=shown)
     player.output_depth = 8
     player.set_picture({'rescale': True, 'artifacts': False, 'deband': False, 'denoise': False,
-                        'sharpen': False, 'dither': 'Blue noise · static'})
+                        'sharpen': False, 'dither': 'Blue noise'})
     if ladder == 'off':
         only_ladder_steps(player)
     assert 'chroma' in player.active_shaders
@@ -1492,7 +1492,7 @@ def test_denoise_reports_the_format_after_a_video_track_change(player):
 
 def test_static_dither_keeps_each_output_depths_reading(player):
     play(player, fps=60)
-    player.set_picture({'dither': 'Blue noise · static'})
+    player.set_picture({'dither': 'Blue noise'})
     keys = []
     for depth in (8, 10):
         player.output_depth = depth
@@ -4974,7 +4974,7 @@ def test_fit_lowers_motions_rate_first_down_to_36_fps_then_steps_the_chain(playe
 def test_motion_alone_lowers_its_rate_and_keeps_measuring_at_its_lowest(player, monkeypatch):
     stepped_motion(player, monkeypatch)
     player.set_picture({'rescale': False, 'artifacts': False, 'sharpen': False, 'deband': False,
-                        'dither': 'Blue noise · static'})
+                        'dither': 'Blue noise'})
     slow = with_pictures(passes(rest=21), 2.2, 4.1, 0.2)
     for rate in (60, 40):
         read(player, slow)
@@ -6541,7 +6541,7 @@ def test_cached_double_stream_keeps_its_label_as_restore_becomes_ready(player, m
     play(player, fps=30)
     player.output_depth = 8
     player.set_picture({'artifacts': True, 'chroma': 'bilinear', 'sharpen': True, 'sharpener': 'Medium',
-                        'deband': False, 'denoise': False, 'dither': 'Blue noise · static'})
+                        'deband': False, 'denoise': False, 'dither': 'Blue noise'})
     assert player.presets.plan().mode == 'ranked' and player.presets.plan().allowed == qt.ON_AS_SHIPPED
     reply = passes(dbl=10, ry=.6, rc=1.4, rest=12)
     reply['fresh'].append({'desc': 'luxacris sharpen (medium)', 'avg': 4.5e6})
@@ -6618,7 +6618,7 @@ def display_picture(player, monkeypatch):
         signal = {'gamma': 'pq', 'primaries': 'bt.2020', 'sig-peak': 10.0} if hdr_video else {'primaries': 'bt.709'}
         play(player, fps=fps, params={**HD, **signal})
         player.set_picture({'rescale': False, 'artifacts': restore, 'deband': False, 'denoise': False,
-                            'sharpen': not restore, 'sharpener': 'Medium', 'dither': 'Blue noise · static'})
+                            'sharpen': not restore, 'sharpener': 'Medium', 'dither': 'Blue noise'})
         player.target_params = dict(PQ if hdr_output else SDR_OUT)
         player.display.info = HDR if hdr_output else SDR
         player.display.setup = replace(player.display.setup, mode='hdr10' if hdr_output else 'sdr')
@@ -7414,7 +7414,7 @@ def test_compare_applies_the_final_plan_before_the_processed_picture(player, mon
 def test_the_new_presets_own_reading_keeps_sharpen_at_double_speed(player, compare):
     play(player, fps=30)
     player.set_picture({'chroma': 'bilinear', 'denoise': False, 'deband': False, 'artifacts': False,
-                        'sharpen': True, 'sharpener': 'Medium', 'dither': 'Blue noise · static'})
+                        'sharpen': True, 'sharpener': 'Medium', 'dither': 'Blue noise'})
     large = player.presets.new_preset(player.presets.working(), 'Double and Sharpen')
     player.set_picture({'rescale': False})
     small = player.presets.new_preset(player.presets.working(), 'Sharpen alone')
@@ -7437,7 +7437,7 @@ def test_a_rate_change_reads_the_picture_without_the_viewers_shader(player, tmp_
     from conftest import use_your_shaders
     play(player, fps=30)
     player.set_picture({'chroma': 'bilinear', 'deband': False, 'denoise': False, 'sharpen': False,
-                        'dither': 'Blue noise · static'})
+                        'dither': 'Blue noise'})
     player._tier_take(('restore_chroma',), 20, 30, cached=False)
     player.apply_picture()
     clean = player._tier_step_key
@@ -7478,7 +7478,7 @@ def faster_speeds_during_compare(player, ranked):
     player.output_depth = 8
     player.set_picture({'rescale': True, 'rescaleDoubleFrom': None if ranked else 1.6, 'artifacts': True,
                         'sharpen': True, 'sharpener': 'Medium', 'deband': False,
-                        'denoise': False, 'dither': 'Blue noise · static'})
+                        'denoise': False, 'dither': 'Blue noise'})
     if ranked:
         reply = passes(ry=3, rc=4, rest=16.5)
         sharpen, faster = 6.5, 1.9
@@ -7802,7 +7802,7 @@ def test_the_fit_menu_shows_the_hold_until_the_cached_picture_returns(player, st
 
     play(player, fps=30)
     player.output_depth = 8
-    player.set_picture({'chroma': 'bilinear', 'dither': 'Blue noise · static', 'sharpen': bool(sharpen), 'sharpener': 'Medium',
+    player.set_picture({'chroma': 'bilinear', 'dither': 'Blue noise', 'sharpen': bool(sharpen), 'sharpener': 'Medium',
                         'rescale': bool(double), 'artifacts': not sharpen,
                         'denoise': False, 'deband': False})
     timing = passes(dbl=double, ry=0 if sharpen else .6, rc=0 if sharpen else .4, rest=rest)
@@ -7948,8 +7948,8 @@ def test_restore_luma_only_stops_counting_when_restore_does_no_work(player):
     ('deband', {'deband': True, 'debander': 'Deband · detail-preserving'}, {'deband': False}),
     ('denoise', {'denoise': True}, {'denoise': False}),
     ('denoise_temporal', {'denoise': True, 'denoiseTemporal': True}, {'denoiseTemporal': False}),
-    ('dither', {'dither': 'Error diffusion'}, {'dither': 'Blue noise · static'}),
-    ('dither10', {'dither': 'Error diffusion'}, {'dither': 'Blue noise · static'}),
+    ('dither', {'dither': 'Error diffusion'}, {'dither': 'Blue noise'}),
+    ('dither10', {'dither': 'Error diffusion'}, {'dither': 'Blue noise'}),
     ('bilinear', {'rescale': True, 'chroma': 'spline36'}, {'rescale': False}),
 ])
 @pytest.mark.parametrize('change', ['option', 'preset', 'size', 'depth', 'track'])
@@ -8007,7 +8007,7 @@ def test_opening_a_file_in_compare_holds_fit_for_that_file(player):
 def test_compare_holds_the_selected_presets_count_for_upscale_and_sharpen(player):
     play(player, fps=30)
     settings = {'sharpen': True, 'sharpener': 'Medium', 'rescale': True, 'chroma': 'bilinear',
-                'denoise': False, 'artifacts': False, 'deband': False, 'dither': 'Blue noise · static'}
+                'denoise': False, 'artifacts': False, 'deband': False, 'dither': 'Blue noise'}
     player.set_picture({**settings, 'rescale': False, 'sharpen': False})
     off = player.presets.new_preset(player.presets.working(), 'Original size')
     player.set_picture(settings)
@@ -8150,7 +8150,7 @@ def test_locking_denoise_clears_the_label_of_restore_chosen_without_temporal(pla
     play(player, fps=60)
     player.output_depth = 8
     player.set_picture({'chroma': 'bilinear', 'denoise': True, 'denoiseTemporal': True, 'sharpen': False,
-                        'deband': False, 'dither': 'Blue noise · static'})
+                        'deband': False, 'dither': 'Blue noise'})
     only_ladder_steps(player, 'denoise_temporal', 'denoise', 'restore_chroma')
     slow = passes(dbl=3, ry=.7, rc=.2, rest=4.8)
     slow['fresh'].append({'desc': 'luxacris denoise 1', 'avg': 9e6})
@@ -8179,7 +8179,7 @@ def cached_restore_after_live_sharpen(player):
     play(player, fps=30)
     player.output_depth = 8
     player.set_picture({'chroma': 'bilinear', 'sharpen': False, 'denoise': False, 'deband': False,
-                        'dither': 'Blue noise · static'})
+                        'dither': 'Blue noise'})
     assert player.presets.plan().mode == 'ranked' and player.presets.plan().allowed == qt.ON_AS_SHIPPED
     key = player._tier_key
     slow = passes(dbl=4, ry=2, rc=8, rest=10)
@@ -8243,7 +8243,7 @@ def test_only_the_cached_sharpen_choice_labels_the_live_step_at_a_faster_speed(p
     play(player, fps=30)
     player.output_depth = 8
     player.set_picture({'rescale': True, 'rescaleDoubleFrom': None, 'artifacts': True,
-                        'sharpen': True, 'sharpener': 'Medium', 'denoise': False, 'deband': False, 'dither': 'Blue noise · static'})
+                        'sharpen': True, 'sharpener': 'Medium', 'denoise': False, 'deband': False, 'dither': 'Blue noise'})
     slow = passes(rc=2, rest=25)
     slow['fresh'].append({'desc': 'luxacris sharpen (medium)', 'avg': 8e6})
     read(player, slow)
@@ -8262,7 +8262,7 @@ def test_a_later_restore_off_cannot_keep_the_label_when_restore_is_locked(player
     play(player, fps=60)
     player.output_depth = 8
     player.set_picture({'sharpen': False, 'denoise': False, 'deband': False,
-                        'dither': 'Blue noise · static'})
+                        'dither': 'Blue noise'})
     only_ladder_steps(player, 'restore_chroma', 'restore', 'double')
     slow = passes(dbl=2, ry=3, rc=8, rest=11)
     read(player, slow)
@@ -8312,7 +8312,7 @@ def step_up(window):
 def test_a_fitting_frame_recovers_the_step_up_with_steps_held(player, only_fast):
     play_vulkan(player)
     player.set_picture({'artifacts': False, 'chroma': 'bilinear', 'sharpen': False, 'deband': False,
-                        'dither': 'Blue noise · static'})
+                        'dither': 'Blue noise'})
     if only_fast:
         for step in player.presets.plan().allowed:
             player.presets.command({'op': 'when', 'id': step, 'condition': 'hfr'})
@@ -8333,7 +8333,7 @@ def test_a_fitting_frame_recovers_the_step_up_with_steps_held(player, only_fast)
 def test_double_movie_is_measured_after_the_step_back_with_all_steps_off(player):
     play_vulkan(player)
     player.set_picture({'artifacts': False, 'chroma': 'bilinear', 'deband': False, 'sharpen': False,
-                        'dither': 'Blue noise · static'})
+                        'dither': 'Blue noise'})
     only_ladder_steps(player)
     step_up(player)
     assert player.doubler_up

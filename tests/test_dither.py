@@ -371,7 +371,7 @@ def test_the_stages_are_asked_for_only_where_the_10_bit_diffusion_may_run(player
     assert player.dither_status.startswith("Error diffusion · 8-bit") and not stages_on(player.props)
     checked(player)
     assert player.dither_method == "ed" and stages_on(player.props)
-    player.set_picture({"dither": "Blue noise · temporal"})
+    player.set_picture({"dither": "Blue noise"})
     assert not stages_on(player.props)
     player.set_picture({"dither": "Auto"})
     player._event({"event": "property-change", "name": "container-fps", "data": 59.94})

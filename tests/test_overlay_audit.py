@@ -554,7 +554,7 @@ def test_output_names_transfer_before_primaries_for_every_source():
 
 # ---------------------------------------------------------------- the same words everywhere
 
-def test_static_dither_says_static_as_the_menu_does():
+def test_compares_dither_says_static_blue_noise():
     assert dither.plan('static', 10)[2] == 'libplacebo static blue noise'
 
 

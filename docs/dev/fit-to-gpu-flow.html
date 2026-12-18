@@ -322,11 +322,11 @@ const COST = {
     {api:VK, out:P2160, ms:0.4113, ref:'docs/plugins/dither.md (Cost, 8 bits over dithering off, SDR at 120 Hz)'},
     {api:DX, out:P2160, ms:0.4856, ref:'docs/plugins/dither.md (Cost, 8 bits over dithering off, SDR at 120 Hz)'}]},
   dither_bn: { basis:'out', pts:[
-    {api:VK, out:P2160, ms:0.0188, ref:'docs/plugins/dither.md (Cost, temporal at 8 bits over dithering off)', note:'Estimated the same for static and 10 bits'},
-    {api:DX, out:P2160, ms:0.0364, ref:'docs/plugins/dither.md (Cost, temporal at 8 bits over dithering off)', note:'Estimated the same for static and 10 bits'}]},
+    {api:VK, out:P2160, ms:0.0029, ref:"docs/plugins/dither.md (Cost, blue noise in the player's build, 8 bits over dithering off)", note:'0.0009 ms at 10 bits'},
+    {api:DX, out:P2160, ms:0.0058, ref:"docs/plugins/dither.md (Cost, blue noise in the player's build, 8 bits over dithering off)", note:'The same at 10 bits'}]},
   dither_ed10: { basis:'out', pts:[
-    {api:VK, out:P2160, ms:0.8355, ref:'docs/plugins/dither.md (Cost, 10 bits over blue noise, SDR at 120 Hz)', note:'Includes the estimated blue noise baseline'},
-    {api:DX, out:P2160, ms:0.9810, ref:'docs/plugins/dither.md (Cost, 10 bits over blue noise, SDR at 120 Hz)', note:'Includes the estimated blue noise baseline'}]},
+    {api:VK, out:P2160, ms:0.8355, ref:'docs/plugins/dither.md (Cost, 10 bits over blue noise, SDR at 120 Hz)', note:'Includes blue noise as measured with it, 0.0188 ms at 8 bits'},
+    {api:DX, out:P2160, ms:0.9810, ref:'docs/plugins/dither.md (Cost, 10 bits over blue noise, SDR at 120 Hz)', note:'Includes blue noise as measured with it, 0.0364 ms at 8 bits'}]},
   peak: { basis:'out', pts:[
     {api:VK, out:P2160, ms:0.10, ref:'player measurement (dynamic peak detection)'}]},
   chroma_plugin: { basis:'src', pts:[
@@ -384,9 +384,12 @@ const STAGE_OPTS = {
   chroma:{label:'Chroma upscaler', opts:{chroma:'Chroma · detail (default)', spline36:'Spline36 · neutral', bilinear:'Bilinear'}},
   motion:{label:'Motion', opts:{off:'Off', even:'Remove judder', partial:'Partial', smooth:'Smooth'}},
   sharpen:{label:'Sharpening (Sharpen)', opts:{auto:'Auto', off:'Off', low:'Low', medium:'Medium', high:'High'}},
-  dither:{label:'Dithering (Dither)', opts:{auto:'Auto', ed:'Error diffusion', bnt:'Blue noise · temporal', bns:'Blue noise · static'}},
+  dither:{label:'Dithering (Dither)', opts:{auto:'Auto', ed:'Error diffusion', bnt:'Blue noise'}},
   fit:{label:'Fit to this GPU', opts:{auto:'Auto', keep:'Keep my choices'}}
 };
+// a preset's choice the page no longer offers, read as the one the players read it as (config.FOLDED_CHOICES):
+// bns, static blue noise, is Blue noise
+const FOLDED = {dither:{bns:'bnt'}};
 const LOCKABLE = ['denoise','restore','deband','double','downscale','chroma','sharpen','dither'];
 const LOCK_NAMES = {denoise:'Denoise', restore:'Restore', deband:'Deband', double:'Double', downscale:'Downscale', chroma:'Chroma', motion:'Motion', sharpen:'Sharpen', dither:'Dither'};
 
@@ -433,7 +436,7 @@ const LADDER_VERSION = 3;
 const PROMOTED = {2: ['denoise_temporal_off'], 3: ['sharpen_off', 'deband_builtin']};
 const STEPS = {
   dither_bn10:{name:'Blue noise in place of error diffusion at 10 bits', stage:'dither', ships:true,
-    applies:(g)=>g.dither.mode==='ed' && g.dither.bits===10, apply:(g)=>{g.dither.mode='bnt'; g.dither.bits=null; g.dither.why='Blue noise · temporal (too slow on this GPU)';},
+    applies:(g)=>g.dither.mode==='ed' && g.dither.bits===10, apply:(g)=>{g.dither.mode='bnt'; g.dither.bits=null; g.dither.why='Blue noise (too slow on this GPU)';},
     loss:()=>0, lossText:'taken first: the error diffusion at 10 bits halves blue noise’s error on fine HDR texture, about a hundredth of a just-noticeable difference (ΔE_ITP 0.0224 against 0.0116 at 24 fps; docs/plugins/dither.md); not in dB'},
   denoise_temporal_off:{name:'Denoise without Temporal', stage:'denoise', ships:true,
     applies:(g)=>g.denoise.on && g.denoise.temporal, apply:(g)=>{g.denoise.temporal=false; g.denoise.why='temporal too slow';},
@@ -458,7 +461,7 @@ const STEPS = {
     applies:(g)=>g.chroma.applies && g.chroma.mode==='spline36', apply:(g)=>{g.chroma.why='Spline36 too slow on this GPU'; g.chroma.mode='bilinear';},
     loss:()=>null, lossText:'Bilinear 0.5–1.2 dB behind Spline36, not ranked (not measured here); Bilinear takes 0.23–0.36 of Spline36’s passes (the whole frame saved 0.15–0.36 ms at 3840×2160, RX 9070 XT)'},
   dither_bn:{name:'Blue noise in place of error diffusion', stage:'dither',
-    applies:(g)=>g.dither.mode==='ed', apply:(g)=>{g.dither.mode='bnt'; g.dither.why='Blue noise · temporal (too slow on this GPU)';},
+    applies:(g)=>g.dither.mode==='ed', apply:(g)=>{g.dither.mode='bnt'; g.dither.why='Blue noise (too slow on this GPU)';},
     loss:()=>null, lossText:'Dither uses its own error measure. Fit estimates the saving from the measured cost of error diffusion.'},
   denoise_off:{name:'Denoise off', stage:'denoise',
     applies:(g)=>g.denoise.on, apply:(g)=>{g.denoise.on=false; g.denoise.why='Off · too slow on this GPU';},
@@ -505,6 +508,7 @@ function load(){ try{ const t=localStorage.getItem(KEY); if(t){ const o=JSON.par
    are, and texts through esc(). */
 const isObj = v => !!v && typeof v==='object' && !Array.isArray(v);
 const pick = (v, map, d) => Object.prototype.hasOwnProperty.call(map, String(v)) ? String(v) : d;
+const folded = (v, map={}) => Object.prototype.hasOwnProperty.call(map, String(v)) ? map[String(v)] : v;
 const num = (v, d, ok=()=>true) => { const n = typeof v==='number' ? v : (typeof v==='string' && v.trim()!=='' ? Number(v) : NaN); return Number.isFinite(n) && ok(n) ? n : d; };
 const text = v => typeof v==='string' ? v : '';
 const clauses = w => (Array.isArray(w) ? w : []).filter(isObj).map(c=>({field:text(c.field), op:text(c.op), value:text(String(c.value??''))}));
@@ -524,7 +528,7 @@ function upgrade(o){ const d=defaultState(); o = isObj(o) ? o : {};
   o.notes = Object.fromEntries(Object.entries(isObj(o.notes) ? o.notes : {}).filter(([,v])=>typeof v==='string'));
   o.presets = (Array.isArray(o.presets) && o.presets.some(isObj) ? o.presets : d.presets).filter(isObj).map(p=>{
     const q = {id:text(String(p.id??'')), name:text(p.name), note:text(p.note), mine:p.mine===true, locks:{}};
-    for (const k in STAGE_OPTS) q[k] = pick(p[k], STAGE_OPTS[k].opts, PLAYER_DEFAULTS[k]);
+    for (const k in STAGE_OPTS) q[k] = pick(folded(p[k], FOLDED[k]), STAGE_OPTS[k].opts, PLAYER_DEFAULTS[k]);
     if (isObj(p.locks)) for (const k of LOCKABLE) if (p.locks[k]===true) q.locks[k] = true;
     return q; });
   o.rules = (Array.isArray(o.rules) ? o.rules : d.rules).filter(isObj).map(r=>({id:text(String(r.id??'')), enabled:r.enabled===true,
@@ -647,7 +651,7 @@ function resolve(p, s, c){
   if (dm==='auto'){
     if (c.outDepth===8 && c.vf<=30.5){ dm='ed'; dtw='Auto · error diffusion (8-bit output, film rate)'; }
     else if (c.outDepth===10 && c.vf<=30.5 && renders<=60*1.01){ dm='ed'; dtw='Auto · error diffusion (10-bit output, film rate, up to 60 renders a second)'; }
-    else { dm='bnt'; dtw='Auto · blue noise · temporal'; } }
+    else { dm='bnt'; dtw='Auto · blue noise'; } }
   g.dither = {mode:dm, bits: dm==='ed' ? c.outDepth : null, why:dtw};
   g.peak = c.hdr; // tone mapping with dynamic peak detection (player default)
   return g;

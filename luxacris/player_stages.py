@@ -15,7 +15,7 @@ PREPARING = "Preparing for this GPU…"
 
 
 # What an Auto dithering choice picked (dither.plan methods), as menu values say it.
-DITHER_PICKS = {"ed": "error diffusion", "temporal": "blue noise", "static": "static blue noise"}
+DITHER_PICKS = {"ed": "error diffusion", "temporal": "blue noise"}
 # Denoise's row and status where Temporal is on but Denoise runs after the Dolby Vision enhancement layer, and
 # where the GPU has too little video memory for it
 DENOISE_NO_TEMPORAL = " · temporal not with the enhancement layer"
