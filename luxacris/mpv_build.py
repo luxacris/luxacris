@@ -129,6 +129,8 @@ MARKS = (
          "Brightness, Contrast and Saturation in the renderer's own conversion to the output, as options", None),
     Mark('libplacebo', 'the detected peak kept', 'libplacebo-0030-renderer-keep-detected-peak.patch',
          "a screenshot that needs no peak detection leaving the picture's detected HDR peak as it is", None),
+    Mark('libplacebo', 'frag_coord', 'libplacebo-0031-dispatch-fragment-coordinate-for-dithering.patch',
+         "libplacebo's dither at a lower cost, its picture the same", None),
     Mark('mpv.exe', 'rendered through the shaders before it', '0011-vo_gpu_next-frames-ahead-of-the-frames-ahead.patch',
          'the frames after the frames ahead mapped for shaders that read them', None),
     Mark('mpv.exe', 'not uploaded again', '0012-vo_gpu_next-overlays-uploaded-only-when-they-change.patch',

@@ -1358,7 +1358,7 @@ def test_fit_to_this_gpu_says_their_share_and_a_doubler_too_slow_alone_is_off_fo
 
 def test_a_user_doubler_alone_starts_the_frame_readings(window):
     window.set_picture({'rescale': True, 'chroma': 'bilinear', 'artifacts': False, 'deband': False,
-                        'sharpen': False, 'dither': 'Blue noise · static'})
+                        'sharpen': False, 'dither': 'Blue noise'})
     show(window)
     use_your_shaders(window, FIXTURES / 'double.glsl')
     assert 'double' not in window.active_shaders and window._user_doubling()

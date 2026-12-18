@@ -698,7 +698,8 @@ class Presets:
         def pipeline_of(gate, model, above, below, chroma):
             return flow_pipeline(self.defaults.values.get('pipeline') or {}, gate, model, above, below, chroma)
         presets, rules, ladder, problems = ps.import_flow(data, self.defaults.values, quality_tiers.LADDER,
-                                                         quality_tiers.ON_AS_SHIPPED, pipeline_of, self.ladder())
+                                                         quality_tiers.ON_AS_SHIPPED, pipeline_of, self.ladder(),
+                                                         shown=config.shown_post)
         names = {p.name for p in self.all()}
         library = self.library
         ids = {}

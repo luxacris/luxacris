@@ -133,7 +133,8 @@ def test_peak_detection_with_dolby_vision_is_pinned_by_the_source(player, tmp_pa
                                               'v7.360.0-151-g12434dc6b', 'v7.360.0-152-g823612552',
                                               'v7.360.0-154-gd001cd0d3', 'v7.360.0-157-gc15e48163',
                                               'v7.360.0-159-gb592bef61', 'v7.360.0-160-g93e022c0b',
-                                              'v7.360.0-162-g1a79612ea')), \
+                                              'v7.360.0-162-g1a79612ea', 'v7.360.0-162-g3863f18ca',
+                                              'v7.360.0-163-g6dd29b6fd')), \
         f'libplacebo {version}: re-read hdr_update_peak for Dolby Vision'
 
 
@@ -159,6 +160,51 @@ def test_tone_metadata_follows_libplacebo_on_a_tagged_clip(player, tmp_path):
     assert player.reply('set_property', 'hdr-compute-peak', 'no').get('error') == 'success'
     assert tone_metadata_now(player, 'spline', peak_detect=False, **out) == 'no HDR metadata · assumes 10000 nits'
     assert tone_pass(passes(player)).source == 10000
+
+
+def test_on_enlarged_video_the_measured_peak_the_status_names_drives_the_mapping(tmp_path):
+    """The player's window, its own options (the peak kept on the GPU where the build carries libplacebo 0010), an
+    SDR output, Measure scenes ahead off, Lanczos chosen from 1x in the Rescale pipeline editor (Double off): mpv's
+    scaler enlarges the 320x180 clip in a pass of its own, and libplacebo measures the peak before that pass. The
+    tone line the player shows and libplacebo's tone pass, read from one pass list: the line says "measured peak"
+    and the curve maps a flat 300-nit HDR10 clip (MaxCLL 1000) from its measured peak. Build 20261224 said
+    "measured peak" there and mapped from 1000."""
+    import json
+    from PySide6.QtCore import QSettings
+    from conftest import styled_app
+    from luxacris.picture_status import tone_pass
+    from test_display_output_mpv import make_hdr10
+    from test_local_integration import Player
+    from test_mpv_patches_mpv import write_flat_pq
+    clip = make_hdr10(write_flat_pq(tmp_path / 'flat.y4m', 300), tmp_path / 'flat.mkv')
+    if clip is None:
+        pytest.skip('libx265 could not encode the clip')
+    settings = QSettings(str(tmp_path / 'local.ini'), QSettings.Format.IniFormat)
+    for key, value in {'rescale': True, 'display/mode': 'sdr', 'display/scene_ahead': False,
+                       'rescalePolicy': json.dumps({'bands': [{'below': 1.0, 'chain': ['downscale']},
+                                                              {'upto': None, 'chain': []}]})}.items():
+        settings.setValue(key, value)
+    settings.sync()
+    del settings
+    player = Player(styled_app(), tmp_path, clip)
+    window = player.window
+    try:
+        player.loaded()
+        window.backend.set('loop-file', 'inf')
+        window.set_info(True)       # the I overlay reads libplacebo's passes while it shows
+        # The GPU path's pass names the peak of a frame the GPU has finished: where none has since the start or
+        # the 1-second clip's loop, it names the static one for a frame or two. A curve from the measured peak
+        # within 20 s; 20261224's stays at 1000.
+        try:
+            player.wait(lambda: (t := tone_pass(window.display.passes or ())) is not None and t.source < 350, 20)
+        except AssertionError:
+            pass        # the assertion below says what was read
+        passes = list(window.display.passes or ())   # one snapshot: the line and the curve from one pass list
+        line, tone = window.display.tone_line(), tone_pass(passes)
+        assert any('upscaling' in p for p in passes), passes        # mpv's scaler, a pass of its own
+        assert tone and 'measured peak' in line and tone.dynamic and 250 < tone.source < 350, (line, passes)
+    finally:
+        player.close()
 
 
 @pytest.mark.parametrize('name, rpu_on, rpu_off, menu_off', [

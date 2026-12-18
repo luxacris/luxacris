@@ -246,6 +246,8 @@ def test_two_players_edits_are_merged_never_undone():
 
 
 def test_the_flow_pages_export_imports_as_presets_rules_and_a_ladder():
+    from luxacris import config
+
     def pipeline_of(gate, model, above, below, chroma):
         return {'gate': gate, 'model': model, 'chroma': chroma}
     data = {'kind': 'luxacris-fit-flow', 'version': 1,
@@ -262,7 +264,7 @@ def test_the_flow_pages_export_imports_as_presets_rules_and_a_ladder():
                        {'id': 'motion_off', 'enabled': False, 'when': []}],
             'settings': {'mode': 'prune', 'noneFits': 'keep', 'margin': 5}}
     presets, rules, ladder, problems = ps.import_flow(data, {'post': {'deband': True}, 'pipeline': {}},
-                                                      qt.LADDER, qt.SHIPPED, pipeline_of)
+                                                      qt.LADDER, qt.SHIPPED, pipeline_of, shown=config.shown_post)
     assert [p.name for p in presets] == ['Player defaults', 'Motion on fast displays']
     motion = presets[1]
     assert motion.values['post']['motion'] == 'Smooth' and motion.values['post']['denoiser'] == 'Denoise · keeps grain'
@@ -309,6 +311,16 @@ def test_the_imports_names_are_the_players_row_titles():
         assert ps.FLOW_NAMES[key] == NAMES[setting], key
 
 
+def test_the_pages_choices_read_as_choices_the_players_offer():
+    """The page's choices are the players' saved ones: read as those are (config.shown_post), each is a choice the
+    players offer (bns, the page's static blue noise from before it left the menus, too)."""
+    from luxacris import config
+    for key, table in ps.FLOW_POST.items():
+        for value, post in table.items():
+            for setting, shown in config.shown_post(post).items():
+                assert isinstance(shown, bool) or shown in config.STORED_CHOICES[setting], (key, value, shown)
+
+
 @pytest.mark.parametrize('broken', [
     {'presets': 'abc'}, {'presets': [{'id': 'a', 'locks': ['double', 3, 'bogus']}]},
     {'presets': [{'id': 'a', 'locks': 'all'}]}, {'presets': [{'id': ['x'], 'deband': ['auto'], 'name': 7}]},
@@ -348,11 +360,13 @@ def test_an_import_keeps_the_players_rules_and_ladder_where_the_file_has_none_an
             path.write_text(json.dumps({'kind': 'luxacris-fit-flow', 'version': 1, **fields}), encoding='utf-8')
             window.preset_dialog('import')
             return shown[-1]
-        one = {'presets': [{'id': 'a', 'name': 'Calm', 'motion': 'off'}]}
+        one = {'presets': [{'id': 'a', 'name': 'Calm', 'motion': 'off', 'dither': 'bns'}]}
         rule = {'enabled': True, 'when': [{'field': 'srcH', 'op': '>=', 'value': '2160'}], 'preset': 'a'}
         said = load(**one, rules=[rule], ladder=[{'id': 'denoise_temporal_off', 'enabled': True, 'when': []}],
                     settings={'mode': 'prune', 'noneFits': 'keep'})
         assert said == 'Imported 1 preset · rules and step-down ladder replaced'
+        # a choice the page no longer offers reads as the players read it saved, unsaid: static blue noise (bns)
+        assert window.presets.library.presets[0].values['post']['dither'] == 'Blue noise'
         rules, ladder = window.presets.library.rules, window.presets.ladder()
         assert len(rules) == 1 and ladder.mode == 'prune' and ladder.order[:2] == ('dither10', 'denoise_temporal')
         # a file of presets alone keeps the user's rules and ladder, and says nothing replaced
@@ -534,14 +548,14 @@ def test_a_new_wording_of_a_menu_label_keeps_the_saved_choice(tmp_path, monkeypa
     from luxacris import config, preset_player
     window = youtube(tmp_path, monkeypatch)
     try:
-        window.set_picture({'restorer': 'Restore · compressed video', 'dither': 'Blue noise · static'})
+        window.set_picture({'restorer': 'Restore · compressed video', 'dither': 'Blue noise'})
         window.presets.save_values(preset_player.window_values(window))       # Save to preset (Defaults)
     finally:
         window.close()
     settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
     assert not settings.contains('restorer') and not settings.contains('dither')
     defaults = json.loads(settings.value('presets/defaults'))['values']['post']
-    assert defaults['restorer'] == 'compressed' and defaults['dither'] == 'static'
+    assert defaults['restorer'] == 'compressed' and defaults['dither'] == 'temporal'
     monkeypatch.delitem(config.RESTORERS, 'Restore · compressed video')
     monkeypatch.setitem(config.RESTORERS, 'Restore · for compressed video', 'compressed')
     from luxacris.browser_protocol import PICTURE
@@ -550,7 +564,7 @@ def test_a_new_wording_of_a_menu_label_keeps_the_saved_choice(tmp_path, monkeypa
     try:
         assert again.restorer.currentText() == 'Restore · for compressed video'
         assert again.presets.defaults.values['post']['restorer'] == 'Restore · for compressed video'
-        assert again.dither.currentText() == 'Blue noise · static'
+        assert again.dither.currentText() == 'Blue noise'
     finally:
         again.close()
     settings.setValue('dither', 'retired')
@@ -561,6 +575,33 @@ def test_a_new_wording_of_a_menu_label_keeps_the_saved_choice(tmp_path, monkeypa
         assert 'Player: Dithering: the saved choice retired is not offered, Auto runs' in third.backend.last_log
     finally:
         third.close()
+
+
+def test_a_saved_static_blue_noise_reads_as_blue_noise(tmp_path, monkeypatch):
+    """Static blue noise is no longer a choice: a setting and a preset's value saved as it read as Blue noise, its
+    family, and nothing is said."""
+    from PySide6.QtCore import QSettings
+    from luxacris import preset_player
+    window = youtube(tmp_path, monkeypatch)
+    try:
+        window.set_picture({'dither': 'Blue noise'})
+        window.presets.save_values(preset_player.window_values(window))       # Save to preset (Defaults)
+    finally:
+        window.close()
+    settings = QSettings(str(tmp_path / 'player.ini'), QSettings.Format.IniFormat)
+    saved = json.loads(settings.value('presets/defaults'))
+    assert saved['values']['post']['dither'] == 'temporal'
+    saved['values']['post']['dither'] = 'static'
+    settings.setValue('presets/defaults', json.dumps(saved))
+    settings.setValue('dither', 'static')
+    settings.sync()
+    again = youtube(tmp_path, monkeypatch)
+    try:
+        assert again.presets.defaults.values['post']['dither'] == 'Blue noise'
+        assert again.dither.currentText() == 'Blue noise'
+        assert again.backend.last_log == ''     # mpv does not start here: the log holds all the player says
+    finally:
+        again.close()
 
 
 @pytest.mark.parametrize('player', ['youtube', 'local'])

@@ -495,27 +495,26 @@ def rule_for(rules, condition):
 # docs/dev/fit-to-gpu-flow.html "Export presets" ({kind: 'luxacris-fit-flow', version 1}): its presets, rules and
 # ladder in the player's terms. What the page models that the players do not offer is left out and said.
 FLOW_KIND = 'luxacris-fit-flow'
+# The page's Post-processing keys -> the players' choices as saved (config.STORED_CHOICES), read as saved choices
+# are (import_flow's `shown`): bns, the page's static blue noise before it left the menus, is the saved static.
 FLOW_POST = {
-    'denoise': {'off': {'denoise': False}, 'medium': {'denoise': True, 'denoiser': 'Denoise · keeps grain'},
-                'strong': {'denoise': True, 'denoiser': 'Denoise · removes grain'}},
+    'denoise': {'off': {'denoise': False}, 'medium': {'denoise': True, 'denoiser': 'medium'},
+                'strong': {'denoise': True, 'denoiser': 'strong'}},
     'denoiseT': {'off': {'denoiseTemporal': False}, 'on': {'denoiseTemporal': True}},
-    'restore': {'auto': {'artifacts': True, 'restorer': 'Auto'},
-                'detail': {'artifacts': True, 'restorer': 'Restore · detail-preserving'},
-                'compressed': {'artifacts': True, 'restorer': 'Restore · compressed video'},
-                'off': {'artifacts': False}},
-    'deband': {'auto': {'deband': True, 'debander': 'Auto'},
-               'detail': {'deband': True, 'debander': 'Deband · detail-preserving'},
-               'compressed': {'deband': True, 'debander': 'Deband · compressed video'},
-               'builtin': {'deband': True, 'debander': 'mpv built-in'}, 'off': {'deband': False}},
+    'restore': {'auto': {'artifacts': True, 'restorer': 'auto'}, 'detail': {'artifacts': True, 'restorer': 'detail'},
+                'compressed': {'artifacts': True, 'restorer': 'compressed'}, 'off': {'artifacts': False}},
+    'deband': {'auto': {'deband': True, 'debander': 'auto'}, 'detail': {'deband': True, 'debander': 'quality'},
+               'compressed': {'deband': True, 'debander': 'compressed'},
+               'builtin': {'deband': True, 'debander': 'builtin'}, 'off': {'deband': False}},
     'rescale': {'on': {'rescale': True}, 'off': {'rescale': False}},
-    'motion': {'off': {'motion': 'Off'}, 'even': {'motion': 'Remove judder'}, 'partial': {'motion': 'Partial'},
-               'smooth': {'motion': 'Smooth'}},
-    'sharpen': {'auto': {'sharpen': True, 'sharpener': 'Auto'}, 'off': {'sharpen': False},
-                'low': {'sharpen': True, 'sharpener': 'Low'}, 'medium': {'sharpen': True, 'sharpener': 'Medium'},
-                'high': {'sharpen': True, 'sharpener': 'High'}},
-    'dither': {'auto': {'dither': 'Auto'}, 'ed': {'dither': 'Error diffusion'},
-               'bnt': {'dither': 'Blue noise · temporal'}, 'bns': {'dither': 'Blue noise · static'}},
-    'fit': {'auto': {'gpuFit': 'Auto'}, 'keep': {'gpuFit': 'Keep my choices'}},
+    'motion': {'off': {'motion': 'off'}, 'even': {'motion': 'even'}, 'partial': {'motion': 'partial'},
+               'smooth': {'motion': 'smooth'}},
+    'sharpen': {'auto': {'sharpen': True, 'sharpener': 'auto'}, 'off': {'sharpen': False},
+                'low': {'sharpen': True, 'sharpener': 'low'}, 'medium': {'sharpen': True, 'sharpener': 'medium'},
+                'high': {'sharpen': True, 'sharpener': 'high'}},
+    'dither': {'auto': {'dither': 'auto'}, 'ed': {'dither': 'ed'}, 'bnt': {'dither': 'temporal'},
+               'bns': {'dither': 'static'}},
+    'fit': {'auto': {'gpuFit': 'auto'}, 'keep': {'gpuFit': 'keep'}},
 }
 # What the players call each of the page's Post-processing keys (the row title of the setting it sets,
 # preset_player.NAMES), for the import's problems.
@@ -549,9 +548,10 @@ def said_value(value):
         return str(value)
 
 
-def import_flow(data, defaults, ladder_order, shipped, pipeline_of, current=None):
+def import_flow(data, defaults, ladder_order, shipped, pipeline_of, current=None, shown=None):
     """(presets, rules, ladder, problems) from the flow page's export: its presets over `defaults` (the
-    importing player's Defaults values), named as on the page; its rules for them, in order, without the
+    importing player's Defaults values), named as on the page, their choices read by `shown` (config.shown_post)
+    as the players read saved choices; its rules for them, in order, without the
     catch-all (the menu's chosen preset is that); its ladder. `pipeline_of` reads its Rescale fields.
     rules is None when the file has no list of rules, and ladder None when it has no list of steps and
     no step-down settings (mode, noneFits): the player keeps its own. Step-down settings without a list of
@@ -565,7 +565,7 @@ def import_flow(data, defaults, ladder_order, shipped, pipeline_of, current=None
         if not isinstance(item, dict):
             problems.append(f'preset {n + 1} is not a preset: left out')
             continue
-        post = dict((defaults.get('post') or {}))
+        post, chosen = dict((defaults.get('post') or {})), {}
         for key, table in FLOW_POST.items():
             value = item.get(key)
             if value is None or (key, value) == ('restore', 'luma'):    # luma: said below, Auto used
@@ -575,11 +575,12 @@ def import_flow(data, defaults, ladder_order, shipped, pipeline_of, current=None
                 problems.append(f'{said_value(item.get("name") or f"preset {n + 1}")}: {name} {said_value(value)} is not a choice '
                                 'of the players')
                 continue
-            post.update(table[value])
+            chosen.update(table[value])
         if item.get('restore') == 'luma':
             problems.append(f'{said_value(item.get("name") or f"preset {n + 1}")}: Restore luma only is a step of Fit to this GPU, not a choice; '
                             'Auto is used')
-            post.update({'artifacts': True, 'restorer': 'Auto'})
+            chosen.update(FLOW_POST['restore']['auto'])
+        post.update(shown(chosen) if shown is not None else chosen)
         try:
             pipeline = _flow_pipeline(item, pipeline_of)
         except (ValueError, TypeError, KeyError) as error:

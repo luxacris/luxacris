@@ -2,7 +2,7 @@
 # Copyright 2026 The Lux Acris authors
 """Output dithering for mpv/libplacebo (gpu-next).
 
-Modes (config.DITHERS):
+Modes (config.DITHERS; `static` is Compare's):
   auto      our error diffusion for video up to 30 fps on an 8-bit output (the
             swapchain's depth capped by the display's: output_depth), and on a
             10-bit one where the output stages are in 32-bit float, except above
@@ -12,8 +12,8 @@ Modes (config.DITHERS):
             output depth
   ed        our error diffusion at the output depth (8 if unknown; libplacebo's
             temporal blue noise, said, at a depth other than 8 or 10)
-  temporal  libplacebo blue noise with a new pattern every frame
-  static    libplacebo blue noise, mpv's default (and Compare's)
+  temporal  libplacebo blue noise with a new pattern every frame (Blue noise)
+  static    libplacebo blue noise, mpv's default: what Compare shows
 
 The error diffusion is a compute OUTPUT hook: tile-parallel Floyd-Steinberg
 with a blue-noise-modulated threshold, a vector quantizer that picks one

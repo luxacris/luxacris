@@ -53,7 +53,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # installer/mpv-patches/build-mpv.sh into .tools/mpv-patched (INSTALLER.md, "The player's mpv build"). It
 # ships as .tools/mpv. Its files are pinned by installer/mpv-patches/SHA256SUMS (every file of the folder),
 # whose own SHA-256 is the digest its luxacris-install.json records.
-MPV_RELEASE, MPV_COMMIT = '20261224', 'e470f8986e'
+MPV_RELEASE, MPV_COMMIT = '20261227', 'e470f8986e'
 MPV_PATCHES = ROOT / 'installer/mpv-patches'
 # The Python, Qt and QtAwesome the licence texts below are pinned for: a build with others stops
 # (check_licensed_versions). Update these, LICENSES and QTAWESOME_FONTS together.
@@ -291,7 +291,7 @@ MPV_SOURCE = {
         '9d40b167b7a488a9af4fe23b4dd66efc20a5c75c20aec2fcec6909bfe5d8cc01'),
     'libplacebo-0010-shaders-colorspace-peak-smoothing-on-the-gpu.patch': (
         'installer/mpv-patches/libplacebo-0010-shaders-colorspace-peak-smoothing-on-the-gpu.patch',
-        'ec4b354a858f1c9d0f6917ee8584308c55de89e7eb0f3bf86ddf2d9e4f436212'),
+        '34f4bf27a4b8ef52ec08b39ef927bbca88c71d9fa9623b9733ac91d1788f0354'),
     'libplacebo-0011-d3d11-buffer-poll.patch': (
         'installer/mpv-patches/libplacebo-0011-d3d11-buffer-poll.patch',
         '1028884e98480ca27f4eb58d7f22ea7d2ee46760418314d2eceda9f9a9beecb3'),
@@ -352,6 +352,9 @@ MPV_SOURCE = {
     'libplacebo-0030-renderer-keep-detected-peak.patch': (
         'installer/mpv-patches/libplacebo-0030-renderer-keep-detected-peak.patch',
         '9b974b1ea5f6422dcf47589ce0a746040890ba8cde85b3e05b542487a2f4ee0d'),
+    'libplacebo-0031-dispatch-fragment-coordinate-for-dithering.patch': (
+        'installer/mpv-patches/libplacebo-0031-dispatch-fragment-coordinate-for-dithering.patch',
+        '3a514eaeeea12caa049c22009015d81a01046ca51723f64330b0910cbe4a0f03'),
     'ffmpeg-939c2c733b770fe68bfa955d05edf2834b0551f4.tar.gz': (
         str(MPV_SOURCE_ARCHIVE / 'ffmpeg-939c2c733b770fe68bfa955d05edf2834b0551f4.tar.gz'),
         '10350d85a8e1719cbc3db5ad50c3fef2aaae7f85af70a23f3326ab333f2b5716'),

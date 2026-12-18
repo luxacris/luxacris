@@ -25,12 +25,21 @@ diffusion is the `dither` stage of `config.PIPELINE`, always last
 |---|---|---|
 | Auto (default) | `auto` | error diffusion for video up to 30 fps on 8-bit output, and on 10-bit output where mpv's output stages are 32-bit float; libplacebo temporal blue noise otherwise |
 | Error diffusion | `ed` | error diffusion at the output depth, 8 bits if unknown |
-| Blue noise · temporal | `temporal` | libplacebo blue noise, a new pattern every frame (`libplacebo-opts=dither_temporal=yes`) |
-| Blue noise · static | `static` | libplacebo blue noise: mpv's default, and what Compare shows |
+| Blue noise | `temporal` | libplacebo blue noise, a new pattern every frame (`libplacebo-opts=dither_temporal=yes`) |
+
+Static blue noise (`static`, mpv's default) is no choice of the menu: it is what Compare's plain side shows. A
+setting, a preset or a video's own choice saved as `static`, and a preset of a file from the Fit to this GPU flow page
+that names it (`bns`), read as Blue noise (`config.FOLDED_CHOICES`), with no message; the page reads its own saved
+and imported presets the same way.
+
+**Blue noise in the player's build.** libplacebo 0031 has the dither read its matrix at a window coordinate
+the draw passes over the rectangle it draws, where upstream reads `gl_FragCoord`: the same coordinate, so the
+same pixels, at a lower cost ([Cost](#cost)). A compute pass reads `gl_FragCoord` as before. An mpv without the
+patch dithers as upstream does.
 
 **Rule** (`dither.plan`, `luxacris/dither.py`), in order:
 
-1. `static` gives static blue noise.
+1. `static` (Compare's plain side) gives static blue noise.
 2. `temporal`, or a session where the error-diffusion shader has failed, gives
    temporal blue noise.
 3. A floating-point output (`rgba16hf`, `rgba32f`) gives temporal blue noise,
@@ -135,7 +144,7 @@ Vulkan `dither-depth=<bits>` of the output depth (above); Compare (B) keeps
 | float output | `libplacebo temporal blue noise · floating-point output` |
 | shader failed | `libplacebo temporal blue noise · error diffusion failed on this GPU` |
 | file not writable | `libplacebo temporal blue noise · error diffusion unavailable: …` (`luxacris/player_shaders.py`) |
-| static | `libplacebo static blue noise` |
+| Compare's plain side | `libplacebo static blue noise` |
 | Fit to this GPU's first step `Blue noise in place of error diffusion at 10 bits`, and its candidate step `Blue noise in place of error diffusion` at 8 bits (off as shipped; [design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers)) | `libplacebo temporal blue noise · error diffusion too slow on this GPU`; the row reads `Blue noise · too slow on this GPU` |
 
 **Fallbacks.** There is no undithered output: libplacebo's dither is mpv's
@@ -197,6 +206,28 @@ are means over four runs of each setting.
 | 1080p SDR | Vulkan | 0.0673 ms | 0.8840 ms | +0.8167 ms |
 | 2160p PQ | Direct3D 11 | 0.0845 ms | 0.9356 ms | +0.8511 ms |
 | 2160p PQ | Vulkan | 0.0642 ms | 0.8265 ms | +0.7623 ms |
+
+**Blue noise in the player's build.** Measured on 18 December 2026 on the same RX 9070 XT at 3840 × 2160, on
+redraws at 120 Hz under display sync with the player's picture settings: the 8-bit clip doubled from 1080p SDR, the
+10-bit one 2160p PQ, both on 16-bit output stages. The time is the extra over dithering off: each run's median of
+six rounds of visits in both orders, the mean of two runs on mpv build 20261224 and two on build 20261225
+(libplacebo 0031), run in the order 20261224, 20261225, 20261225, 20261224. The range covers every round of both
+runs.
+
+| Output | API | Blue noise, build 20261224 | Blue noise, build 20261225 | Range, 20261224 | Range, 20261225 |
+|---|---|---:|---:|---:|---:|
+| 8 bits | Direct3D 11 | 0.0414 ms | 0.0058 ms | 0.0373–0.0456 ms | 0.0055–0.0062 ms |
+| 8 bits | Vulkan | 0.0208 ms | 0.0029 ms | 0.0204–0.0216 ms | 0.0022–0.0033 ms |
+| 10 bits | Direct3D 11 | 0.0447 ms | 0.0058 ms | 0.0446–0.0452 ms | 0.0056–0.0061 ms |
+| 10 bits | Vulkan | 0.0123 ms | 0.0009 ms | 0.0119–0.0129 ms | 0.0004–0.0011 ms |
+
+Static blue noise, which Compare shows, went from 0.0119–0.0438 ms to 0.0007–0.0034 ms in the same runs. Both
+builds wrote the same pixels: off-screen shots of still and turning blue noise at 8 and 10 bits on both APIs, the
+picture in the window's corner, at an odd offset, letterboxed and scaled, turned 90 degrees, and enlarged by a polar
+scaler (whose output pass is a compute pass), with flat, ramp and film pictures, were equal in 60 of 60 cases.
+The player's build is 20261227, which carries 0031 as measured here and the measured HDR peak's smoothing on enlarged
+video (`libplacebo-0010-*`, [design 8](../local-player-design.md#8-hdr--dolby-vision-display-output)); its shots equal
+20261224's in the same 60 cases.
 
 Auto still uses blue noise above 60 renders a second at 10 bits. Fit to
 this GPU still gives up 10-bit error diffusion first if the frame
@@ -330,7 +361,8 @@ display's peak).
   video, so Auto's 10-bit rule applies to SDR video too.
 * **OpenGL** reports no depth. Error diffusion can be chosen explicitly there,
   and then assumes 8 bits.
-* **Cost and precision.** The timings cover Direct3D 11 and Vulkan on one GPU.
+* **Cost and precision.** The timings cover Direct3D 11 and Vulkan on one GPU; blue noise's lower cost
+  in the player's build is not measured on a second GPU.
   Floating-point evaluation at a rounding boundary can differ across drivers.
   The error then affects later pixels in the same tile.
 * **Fit to this GPU** ([design 11.20](../local-player-design.md#1120-fit-to-this-gpu-automatic-quality-tiers))
@@ -392,6 +424,7 @@ display's peak).
 | `tests/test_dither.py` | depth parsing and the display cap, Auto rules (10 bits: the output stages, SDR, PQ and HLG outputs alike, the renders a second under display sync and at a playback speed, the margin), float output, mpv properties, the 32-bit stages asked for only where the 10-bit error diffusion may run and checked on frames rendered after they were asked for, a refusal, Fit's first step, a build without them, last place in the chain, mask, generated shader text, content-hashed file | routine |
 | `tests/test_mpv_patches_mpv.py` (`test_dither_at_10_bits_reads_the_exact_picture_on_32_bit_output_stages`) | real mpv: the 10-bit error diffusion reads the exact picture with the 32-bit stages and a rounded one without them, Vulkan and Direct3D 11; a build without the option refuses it | `LUXACRIS_INTEGRATION=1` |
 | `tests/test_no_silent_fallbacks.py` | an unwritable error-diffusion shader says so | routine |
+| `tests/test_presets.py` (`test_a_saved_static_blue_noise_reads_as_blue_noise`, `test_an_import_keeps_the_players_rules_and_ladder_where_the_file_has_none_and_says_what_it_replaced`), `tests/test_local_film.py` (`test_a_videos_own_text_choice_is_kept_by_its_key`), `tests/test_fit_flow_page.py` | a setting, a preset, a video's own choice and a flow page file saved as static blue noise read as Blue noise, with no message; the flow page reads it so too | routine |
 | `tests/test_dither_player.py` | real mpv: dithering follows the swapchain and runs on the GPU (at 10 bits, Auto's error diffusion on the 32-bit stages where the build has them); a simulated 8-bit display (DXGI BitsPerColor 8) gives error diffusion at 8 bits and an Output line naming 8-bit, on Vulkan and Direct3D 11 | `LUXACRIS_INTEGRATION=1` |
 | `tests/test_picture_status.py`, `tests/test_tone_mapping.py` | the Output line's depth in both players, and after a monitor re-probe | routine |
 | `tests/test_output_sizes_mpv.py` | error diffusion at wide, ultrawide and odd output sizes with the whole chain (two sizes per API; all 30 cases with `LUXACRIS_RELEASE_TESTS=1`) | `LUXACRIS_INTEGRATION=1` |

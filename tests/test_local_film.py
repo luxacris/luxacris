@@ -124,17 +124,22 @@ def test_motion_page_names_the_way_back_to_a_greyed_preset_mode(tmp_path, monkey
 
 def test_a_videos_own_text_choice_is_kept_by_its_key(tmp_path, monkeypatch, media):
     """A video's own choice is kept in its entry by the choice's key, not its menu label (a later wording
-    of the label still finds it), and comes back as the label."""
+    of the label still finds it), and comes back as the label; one no longer offered as the choice it folded into
+    (config.FOLDED_CHOICES), unsaid."""
     folder, files = media
     one, two = files['Ep 1.mkv'], files['Ep 2.mkv']
     window, fake, film = film_window(tmp_path, monkeypatch)
     try:
         load(window, fake, one)
-        window.set_picture({'dither': 'Blue noise · static'})
+        window.set_picture({'dither': 'Blue noise'})
         load(window, fake, two)
-        assert window.library.entry(one).extras['picture'] == {'post': {'dither': 'static'}}
+        assert window.library.entry(one).extras['picture'] == {'post': {'dither': 'temporal'}}
         load(window, fake, one)
-        assert window.dither.currentText() == 'Blue noise · static'
+        assert window.dither.currentText() == 'Blue noise'
+        window.close_file()
+        window.library.record(one, 0.0, 1000.0, extras={'picture': {'post': {'dither': 'static'}}})   # an older build's
+        load(window, fake, one)
+        assert window.dither.currentText() == 'Blue noise' and not film.problems
     finally:
         window.close()
 

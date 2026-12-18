@@ -294,9 +294,9 @@ MOTION_MODE_SETTING = "motionMode"
 MOTION_RATE_SETTING = "motionRate"
 # Dithering choice -> luxacris.dither mode. Auto: Dither (error diffusion) on an 8-bit
 # swapchain, libplacebo's temporal blue noise otherwise. Each choice is named by its
-# method: "Dither" next to "Blue noise" would read as if blue noise were not dithering.
-DITHERS = {"Auto": "auto", "Error diffusion": "ed", "Blue noise · temporal": "temporal",
-           "Blue noise · static": "static"}
+# method: "Dither" next to "Blue noise" would read as if blue noise were not dithering. Blue noise is
+# libplacebo's with a new pattern every frame; its static form is only Compare's (luxacris.dither).
+DITHERS = {"Auto": "auto", "Error diffusion": "ed", "Blue noise": "temporal"}
 DEFAULT_DITHER = "Auto"
 # Fit to this GPU (luxacris.quality_tiers, design 11.20): Auto steps down, in a measured order and
 # visibly, when the frame would not fit on this GPU; Keep my choices never steps down (frames may
@@ -345,6 +345,9 @@ def level_text(key, value):
 STORED_CHOICES = {'deinterlace': DEINTERLACERS, 'denoiser': DENOISERS, 'restorer': RESTORERS,
                   'debander': DEBANDERS, 'debandStrength': {name: name.lower() for name in DEBAND_STRENGTHS},
                   'motion': MOTION_CHOICES, 'sharpener': SHARPENERS, 'dither': DITHERS, 'gpuFit': GPU_FIT}
+# Stored keys of choices folded into another, by set_picture key: read as that choice (a saved static blue noise
+# is Blue noise, its family).
+FOLDED_CHOICES = {'dither': {'static': 'temporal'}}
 
 
 def stored_choice(key, value):
@@ -355,11 +358,12 @@ def stored_choice(key, value):
 
 
 def shown_choice(key, value):
-    """The label a saved text choice stands for; a value this build does not offer is returned as it is
-    (its reader says it cannot run and runs the default)."""
+    """The label a saved text choice stands for (a folded one's: FOLDED_CHOICES); a value this build does not
+    offer is returned as it is (its reader says it cannot run and runs the default)."""
     table = STORED_CHOICES.get(key)
     if table is None:
         return value
+    value = next((new for old, new in FOLDED_CHOICES.get(key, {}).items() if old == value), value)
     return next((label for label, stored in table.items() if stored == value), value)
 
 

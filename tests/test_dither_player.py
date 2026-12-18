@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication
 
-from luxacris import dither
+from luxacris import dither, shader_warmup
 from luxacris.app import PlayerWindow
 from luxacris.config import DITHERS, shown_choice
 from conftest import gpu_rejects
@@ -59,7 +59,8 @@ def test_dithering_follows_the_swapchain_and_runs_on_the_gpu(tmp_path, sync_off)
         return [p["desc"] for kind in (("fresh",) if sync_off else ("fresh", "redraw")) for p in found.get(kind, [])]
 
     try:
-        wait(lambda: window.loaded and window.position > 0.3 or bool(errors))
+        # mpv's start to the first frames, the first compile among them: the limit the player gives one
+        wait(lambda: window.loaded and window.position > 0.3 or bool(errors), shader_warmup.TIMEOUT)
         assert window.loaded, errors
         # mpv reports the output format (video-target-params) once the first frame is rendered.
         wait(lambda: bool(window.swapchain_format), 10)
@@ -101,17 +102,16 @@ def test_dithering_follows_the_swapchain_and_runs_on_the_gpu(tmp_path, sync_off)
         assert not window.dither_failed and window.dither_status.startswith("Error diffusion")
         assert not any(m in window.backend.last_log.lower() for m in ("failed compiling", "failed executing hook"))
 
-        # libplacebo's fused dither, temporal and static.
-        window.set_picture({"dither": "Blue noise · temporal"})
+        # libplacebo's fused dither, a new pattern every frame.
+        window.set_picture({"dither": "Blue noise"})
         assert ours(query("glsl-shaders")) == [] and query("dither") == "fruit"
         assert "dither_temporal" in str(query("libplacebo-opts"))
-        window.set_picture({"dither": "Blue noise · static"})
-        assert "dither_temporal" not in str(query("libplacebo-opts")) and query("dither") == "fruit"
 
-        # Compare shows mpv's default dither, then restores error diffusion.
+        # Compare shows mpv's default dither (static blue noise), then restores error diffusion.
         window.set_picture({"dither": "Error diffusion"})
         window.compare.click()
         assert ours(query("glsl-shaders")) == [] and query("dither") == "fruit"
+        assert "dither_temporal" not in str(query("libplacebo-opts"))
         window.compare.click()
         assert len(ours(query("glsl-shaders"))) == 1
 
@@ -174,7 +174,7 @@ def test_an_8_bit_desktop_is_named_and_dithered_to_8_bits(tmp_path, monkeypatch,
         return responses[request].get("data")
 
     try:
-        wait(lambda: window.loaded and window.position > 0.3 or bool(errors))
+        wait(lambda: window.loaded and window.position > 0.3 or bool(errors), shader_warmup.TIMEOUT)   # as above
         assert window.loaded, errors
         assert window.display_bits() == 8      # probed when mpv starts (DisplayIntegration.arguments)
         wait(lambda: bool(window.swapchain_format) and bool(window.target_params), 10)

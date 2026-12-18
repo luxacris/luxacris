@@ -29,6 +29,14 @@ def test_the_flow_page_puts_no_imported_markup_into_the_page():
     # a version-2 ladder's Sharpen off and mpv built-in in place of Deband: last, in that order, on (version 3)
     assert result['lastSteps'] == {'order': True, 'ids': ['sharpen_off', 'deband_builtin'], 'on': True,
                                    'version': 3}, result['lastSteps']
+    # a preset saved with static blue noise (bns) reads as the players import it (presets.import_flow): Blue noise
+    from luxacris import config, presets
+
+    def imported(dither):
+        data = {'kind': presets.FLOW_KIND, 'version': 1, 'presets': [{'id': 'p', 'dither': dither, 'locks': {}}]}
+        post = presets.import_flow(data, {'post': {}, 'pipeline': {}}, (), (), lambda *a: {}, shown=config.shown_post)
+        return post[0][0].values['post']['dither']
+    assert imported(result['folded']) == imported('bns') == 'Blue noise', result['folded']
     from luxacris import quality_tiers
     assert len(result['deband']) == 60
     for api, pixels, mode, applies, before, after, stepped in result['deband']:

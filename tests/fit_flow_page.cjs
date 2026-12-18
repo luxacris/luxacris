@@ -116,6 +116,10 @@ async function main() {
   const last = window.upgrade(JSON.parse(JSON.stringify(v2)));
   result.lastSteps = {order: JSON.stringify(last.ladder.map(e => e.id)) === JSON.stringify(first.ladder.map(e => e.id)),
     ids: last.ladder.slice(-2).map(e => e.id), on: last.ladder.slice(-2).every(e => e.enabled), version: last.ladderVersion};
+  // a preset saved with static blue noise (bns), no longer a choice of the page
+  const still = JSON.parse(JSON.stringify(first));
+  still.presets[0].dither = 'bns';
+  result.folded = window.upgrade(still).presets[0].dither;
   const check = (name, dom, errors) => {
     const shown = tabs(dom);
     if (shown.length) result.injected[name] = shown;

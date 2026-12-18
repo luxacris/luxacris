@@ -161,7 +161,7 @@ def test_direct3d_11_follows_windows_hdr_without_a_new_output(app, clips, tmp_pa
         # On a slower display Auto may keep 10-bit error diffusion. Exercise the same change to
         # blue noise there as Auto makes when the display renders too often for it.
         if window.output_float32_on:
-            window.set_picture({'dither': 'Blue noise · temporal'})
+            window.set_picture({'dither': 'Blue noise'})
         end = time.monotonic() + 30     # Auto Restore turns on about 10 s in: its programs first
         while time.monotonic() < end and not any('rca-' in s for s in query('glsl-shaders') or []):
             app.processEvents()
@@ -197,7 +197,10 @@ def test_direct3d_11_follows_windows_hdr_without_a_new_output(app, clips, tmp_pa
         # a reference allocation either way: the same size and site must already be at half
         # precision in the old context after the player stops asking for 32-bit stages.
         checking = first.index('output_fbos_float32=yes')
-        off = re.search(r'Set property: libplacebo-opts="(?![^"]*output_fbos_float32=yes)', first[checking:])
+        # the renderer's options reach mpv as a property of their own or among the options of a picture change
+        # sent together (set-options, its JSON quoted in the log)
+        off = re.search(r'(?:Set property: libplacebo-opts="|\\"libplacebo-opts\\":\\")(?![^"\\]*output_fbos_float32=yes)',
+                        first[checking:])
         assert off
         ordinary = first[checking + off.end():]
         def textures(log_slice, fmt):

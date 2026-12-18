@@ -23,6 +23,7 @@ import ctypes
 import functools
 import math
 import os
+import re
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -323,7 +324,7 @@ def test_compare_restores_sharpen_at_the_first_picture_after_its_step_is_disallo
     app, window, wait, get, errors = player_on(tmp_path, monkeypatch, 'vulkan', clip)
     try:
         window.set_picture({'rescale': False, 'artifacts': False, 'deband': False, 'denoise': False,
-                            'motion': 'Off', 'dither': 'Blue noise · static', 'sharpen': True, 'sharpener': 'Medium'})
+                            'motion': 'Off', 'dither': 'Blue noise', 'sharpen': True, 'sharpener': 'Medium'})
         wait(lambda: window._tier_key and window.sharpen_strength == 'medium', 30, 'Sharpen')
         original = get('glsl-shaders')
         assert original and qt.cache().put(window._tier_key, qt.Costs(45, sharpen=30))
@@ -347,7 +348,7 @@ def test_a_display_change_uses_its_saved_sharpen_choice_in_mpv(tmp_path, monkeyp
     app, window, wait, get, errors = player_on(tmp_path, monkeypatch, 'vulkan', clip)
     try:
         window.set_picture({'rescale': False, 'artifacts': False, 'deband': False, 'denoise': False,
-                            'motion': 'Off', 'dither': 'Blue noise · static', 'sharpen': True, 'sharpener': 'Medium'})
+                            'motion': 'Off', 'dither': 'Blue noise', 'sharpen': True, 'sharpener': 'Medium'})
         wait(lambda: window._tier_key and window.sharpen_strength == 'medium', 30, 'Sharpen')
         original = get('glsl-shaders')
         previous = window.display.setup.tone_curve
@@ -374,7 +375,7 @@ def test_real_player_measures_sharpen_running_alone(tmp_path, monkeypatch):
     app, window, wait, _, errors = player_on(tmp_path, monkeypatch, 'vulkan', clip)
     try:
         window.set_picture({'rescale': False, 'artifacts': False, 'deband': False, 'denoise': False,
-                            'dither': 'Blue noise · static', 'sharpen': True, 'sharpener': 'Medium'})
+                            'dither': 'Blue noise', 'sharpen': True, 'sharpener': 'Medium'})
         wait(lambda: window.tier_cost is not None and window.tier_cost.sharpen > 0, 60,
              lambda: f"Sharpen's reading ({window.active_shaders}, {window.gpu_fit_line()})")
         assert window.tier_cost.frame >= window.tier_cost.sharpen and not errors
@@ -526,7 +527,13 @@ def test_with_motion_the_new_frame_has_the_film_frames_time(tmp_path, monkeypatc
         ahead = window._tier_ahead_passes() or ()
         assert budget == pytest.approx(qt.motion_budget(24, hz, mean, arrival, ahead), rel=1e-6)
         assert window.frame_rate() == pytest.approx(24)
-        assert ' ms per new frame at 24 fps · Motion ' in window.gpu_fit_line()
+        # the Fit line says both in quality_tiers.timing's words (with the reading's numbers), ', rendered ahead'
+        # where the budget is the frame ahead's: more than without the ahead passes
+        rendered_ahead = budget > qt.motion_budget(24, hz, mean, arrival) * (1 + 1e-6)
+        words = re.escape(qt.timing(111.0, 222.0, 24, 333.0, hz, ahead=rendered_ahead))
+        for number in ('111.0', '222.0', '333.0'):
+            words = words.replace(re.escape(number), r'\d+\.\d')
+        assert re.search(words, window.gpu_fit_line()), (rendered_ahead, window.gpu_fit_line())
         cached = qt.cache().get(window._tier_key)
         assert cached is not None and cached.between > 0 and cached.arrival >= cached.between
         assert not errors

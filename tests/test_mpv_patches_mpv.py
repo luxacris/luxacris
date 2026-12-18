@@ -22,7 +22,7 @@ upstream's on one that does not (a stock mpv, .tools\\mpv, or an earlier build),
 - mpv 0004 and libplacebo 0009: hooks get the frame's parameters (frame_paused, frame_duration, ...) and its
   signature (frame_signature);
 - libplacebo 0010: with peak_gpu_smoothing the HDR peak detection's smoothing stays on the GPU and the picture is
-  the same within a 10-bit code;
+  the same within a 10-bit code, also where mpv's scaler enlarges the video (measured before its pass);
 - libplacebo 0011: Direct3D 11 has a buffer poll, so that with 0010's option mpv's read of the peak waits for no
   frame (fewer dropped frames than the read-back, which it drops as many as without the poll);
 - libplacebo 0012: a `//!PERSIST` pass binds its own output for the frame before; a screenshot at another size
@@ -995,6 +995,51 @@ def test_a_percentile_lets_a_small_highlight_clip_on_both_peak_paths(tmp_path, a
         else:
             assert tone[''] == [], tone
             assert 'spline tone map off' in tone['peak_gpu_smoothing=yes'][1], tone
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('api', ['d3d11', 'vulkan'])
+@pytest.mark.parametrize('scale', ['lanczos', 'bilinear'])
+def test_on_enlarged_video_the_peak_smoothed_on_the_gpu_drives_the_mapping(tmp_path, api, scale):
+    """Video smaller than the window, the peak detection as the player sets it (the peak kept on the GPU where the
+    build carries 0010, config.with_peak_on_gpu_arguments): the curve maps from the measured peak as at the video's
+    own size. The first test's clip in a window four times its size, 6 frames after its 4000-nit highlight appears:
+    one tone pass, from the measured peak (with 0010 its pass "peak smoothing" runs), not the stream's nominal 10000
+    nits. Lanczos enlarges in a pass of its own: libplacebo measures before it, and the mapping shares that pass (an
+    intermediate between them would cost a full-size pass a frame); the picture is libplacebo's own path's (the peak
+    read back to the CPU) within the first test's bound. Bilinear is sampled free, with no scaler pass: the
+    detection hands over at the colour mapping. Build 20261224 smoothed only where the detection was still in the
+    image's shader at the colour mapping, which Lanczos's never is: it mapped from 10000 nits there."""
+    from luxacris import mpv_probe
+    from luxacris.config import PEAK_ON_GPU_PATCH, with_peak_on_gpu_arguments
+    from test_local_display_options_mpv import SHOT, read_png
+    clip = write_highlights(tmp_path / 'highlights.y4m')
+    args = [f'--gpu-api={api}', PQ_TAG, '--target-colorspace-hint=no', '--target-trc=pq', '--target-prim=bt.2020',
+            '--target-gamut=bt.2020', '--target-peak=1000', '--target-contrast=inf', '--hdr-compute-peak=yes',
+            '--tone-mapping=spline', f'--hdr-peak-percentile={PEAK_PERCENTILE}', '--dither=no', '--deband=no',
+            f'--scale={scale}', *SHOT]
+    gpu = carries(PEAK_ON_GPU_PATCH)
+    shots, tone = {}, {}
+    for path, path_args in (('player', with_peak_on_gpu_arguments(args, gpu)), ('read back', args)):
+        shot = tmp_path / f'{path}.png'
+        result = probe(path_args, clip=clip, shot=shot, size=(1280, 720), steps=30, settle=0.05)
+        passes = [d for _, d, *_ in mpv_probe.pass_times(result.get('vo-passes'))]
+        tone[path] = [d for d in passes if 'tone map' in d or 'peak smoothing' in d]
+        shots[path] = read_png(shot)
+    for path in tone:   # the GPU path names the peak of a frame a little behind
+        maps = [d for d in tone[path] if 'tone map' in d]
+        found = [re.search(r'spline tone map \((\d+) -> 1000\)$', d) for d in maps]
+        assert len(found) == 1 and found[0] and 1000 < int(found[0][1]) < 4100, tone
+        assert ('upscaling' in maps[0]) == (scale == 'lanczos'), tone     # the mapping in the scaler's pass
+    assert ('peak smoothing' in tone['player']) == gpu, tone
+    if scale == 'bilinear':
+        return          # the hand-over at the colour mapping: the own-size tests' pictures
+    width, height, player = shots['player']
+    assert (width, height) == (1280, 720)
+    back = shots['read back'][2]
+    worst = max(abs(player(x, y)[c] - back(x, y)[c]) for y in range(0, height, 4) for x in range(0, width, 4)
+                for c in range(3))
+    assert round(worst * 65535) <= (4 if api == 'vulkan' else 65), worst * 65535     # in 16-bit codes
 
 
 @pytest.mark.integration

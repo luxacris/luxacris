@@ -1,0 +1,98 @@
+diff --git a/src/dispatch.c b/src/dispatch.c
+index 82d534099..07ac26c52 100644
+--- a/src/dispatch.c
++++ b/src/dispatch.c
+@@ -1276,6 +1276,8 @@ bool pl_dispatch_finish(pl_dispatch dp, const struct pl_dispatch_params *params)
+     if (pl_shader_is_compute(sh)) {
+         // Translate the compute shader to simulate vertices etc.
+         translate_compute_shader(dp, sh, &rc, params);
++        if (sh->frag_coord)
++            GLSLP("#define "$" (gl_FragCoord.xy) \n", sh->frag_coord);
+     } else {
+         // Add the vertex information encoding the position
+         pl_rect2df vert_rect = {
+@@ -1297,6 +1299,17 @@ bool pl_dispatch_finish(pl_dispatch dp, const struct pl_dispatch_params *params)
+ 
+         sh_attr_vec2(sh, "position", &vert_rect);
+         vert_idx = sh->vas.num - 1;
++
++        // `sh_frag_coord`: the target rectangle over the position's corners,
++        // transposed as the position is, which is gl_FragCoord.xy
++        if (sh->frag_coord) {
++            pl_rect2df frc = { rc.x0, rc.y0, rc.x1, rc.y1 };
++            if (sh->transpose)
++                frc = (pl_rect2df) { rc.y0, rc.x0, rc.y1, rc.x1 };
++            ident_t fc = sh_attr_vec2(sh, "frag_coord", &frc);
++            GLSLP("#define "$" ("$".%s) \n", sh->frag_coord, fc,
++                  sh->transpose ? "yx" : "xy");
++        }
+     }
+ 
+     // We need to set pl_pass_params.load_target when either blending is
+@@ -1512,6 +1525,9 @@ bool pl_dispatch_vertex(pl_dispatch dp, const struct pl_dispatch_vertex_params *
+         goto error;
+     }
+ 
++    if (sh->frag_coord)
++        GLSLP("#define "$" (gl_FragCoord.xy) \n", sh->frag_coord);
++
+     if (sh->vas.num) {
+         PL_ERR(dp, "Trying to dispatch a custom vertex shader with already "
+                "attached vertex attributes.");
+diff --git a/src/shaders.c b/src/shaders.c
+index d0f2111eb..4afd34fb8 100644
+--- a/src/shaders.c
++++ b/src/shaders.c
+@@ -309,6 +309,13 @@ ident_t sh_fresh(pl_shader sh, const char *name)
+     return sh_mkident(id, name);
+ }
+ 
++ident_t sh_frag_coord(pl_shader sh)
++{
++    if (!sh->frag_coord)
++        sh->frag_coord = sh_fresh(sh, "frag_coord");
++    return sh->frag_coord;
++}
++
+ static inline ident_t sh_fresh_name(pl_shader sh, const char **pname)
+ {
+     ident_t id = sh_fresh(sh, *pname);
+diff --git a/src/shaders.h b/src/shaders.h
+index d39b41904..159cca25d 100644
+--- a/src/shaders.h
++++ b/src/shaders.h
+@@ -105,6 +105,7 @@ struct pl_shader_t {
+     char sampler_prefix;
+     unsigned short prefix; // pre-processed version of res.params.id
+     unsigned short fresh;
++    ident_t frag_coord; // `sh_frag_coord`, defined by the dispatch
+ 
+     // Note: internally, these `pl_shader_va` etc. use raw ident_t fields
+     // instead of `const char *` wherever a name is required! These are
+@@ -305,6 +306,12 @@ void *sh_alloc_obj(pl_gpu gpu, pl_shader_obj *ptr,
+ // If `temporal` is set, the PRNG will vary across frames.
+ ident_t sh_prng(pl_shader sh, bool temporal, ident_t *state);
+ 
++// The fragment's window coordinate, gl_FragCoord.xy, defined when the shader
++// is dispatched: in a raster pass a vertex attribute over the dispatched
++// rectangle (transposed as the position is), in a compute pass gl_FragCoord.
++// Only `pl_dispatch_finish` and `pl_dispatch_vertex` define it.
++ident_t sh_frag_coord(pl_shader sh);
++
+ // Backing memory type
+ enum sh_lut_type {
+     SH_LUT_AUTO = 0, // pick whatever makes the most sense
+diff --git a/src/shaders/dithering.c b/src/shaders/dithering.c
+index 9252d7818..ab54d3eb7 100644
+--- a/src/shaders/dithering.c
++++ b/src/shaders/dithering.c
+@@ -180,7 +180,8 @@ done: ;
+ 
+     if (size) {
+         // Transform the screen position to the cyclic range [0,1)
+-        GLSL("vec2 pos = fract(gl_FragCoord.xy * 1.0/"$"); \n", SH_FLOAT(size));
++        GLSL("vec2 pos = fract("$" * 1.0/"$"); \n", sh_frag_coord(sh),
++             SH_FLOAT(size));
+ 
+         if (params->temporal) {
+             int phase = SH_PARAMS(sh).index % 8;

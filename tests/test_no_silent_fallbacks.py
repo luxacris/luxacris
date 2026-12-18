@@ -265,7 +265,7 @@ def test_a_slow_chain_with_no_step_left_says_frames_drop(player, monkeypatch):
     said = []
     monkeypatch.setattr(player.backend, 'note', said.append)
     player.set_picture({'rescale': True, 'artifacts': False, 'deband': False, 'denoise': False, 'sharpen': False,
-                        'dither': 'Blue noise · static'})
+                        'dither': 'Blue noise'})
     player.video_params = dict(UHD, pixelformat='yuv444p10')
     player._video_format_changed()
     player.scale_state = picture_status.Scaling((3840, 2160), (2560, 1440))

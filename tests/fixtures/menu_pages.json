@@ -1520,17 +1520,9 @@
    },
    {
     "kind": "choice",
-    "title": "Blue noise · temporal",
+    "title": "Blue noise",
     "change": {
-     "dither": "Blue noise · temporal"
-    },
-    "stay": true
-   },
-   {
-    "kind": "choice",
-    "title": "Blue noise · static",
-    "change": {
-     "dither": "Blue noise · static"
+     "dither": "Blue noise"
     },
     "stay": true
    },
