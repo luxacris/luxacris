@@ -431,7 +431,7 @@ The player's own build has plane stages before the film grain a stream asks for 
 | 5b | `motion`: Motion | the displayed picture at the output size | After every scaler, before Dither; after Sharpen where Sharpen is at CONVERTED, else before it ([plugins/motion.md](plugins/motion.md)) |
 | 6 | `sharpen`: Sharpen | OUTPUT; CONVERTED where the build has it, Motion runs no form for frames faster than the refreshes and the output is full range | On the displayed picture after every scaler. At CONVERTED (the same picture, before the frame mixer, which keeps the result with the frame) it runs once per video frame, not at every refresh under display sync; there it runs before Motion, and beside Motion's forms for frames faster than the refreshes it stays at OUTPUT, after them ([plugins/sharpen.md](plugins/sharpen.md)). Measured: before a 2× upscale each preset gives 1.9–2.6× the halo and 0.9–2.7 dB lower PSNR. At matched sharpness OUTPUT still wins with Lanczos and for 0.5× downscaling, and ties with Double. Its strength does not depend on the scale factor |
 | 6b | `custom_output`: Your shaders at Output (11.32) | PREOUTPUT, OUTPUT | On the displayed signal, after Sharpen; before Dither, so the dither still sees the final values |
-| 6c | `room`: Room (11.37) | For HDR video on an HDR10 output: on the player's mpv build, inside the renderer's colour mapping of the video to the output, with no pass of its own, where neither Motion nor your shaders at Output are in the chain; else a pass: CONVERTED where Sharpen's rule gives it and neither Motion nor your shaders at Output are in the chain, else OUTPUT | In the colour mapping: after the tone and gamut mapping and Brightness and colour there, before Sharpen at CONVERTED, once per video frame. As a pass: after Your shaders at Output; before Dither. At CONVERTED (the same picture, before the frame mixer, which keeps the result with the frame) it runs once per video frame, after Sharpen there; beside Motion and your shaders at Output it stays at OUTPUT, after them (11.37) |
+| 6c | `room`: Room (11.37) | For HDR video on an HDR10 output: on the player's mpv build, inside the renderer's colour mapping of the video to the output, with no pass of its own, beside Motion too, where your shaders at Output are not in the chain; else a pass at OUTPUT (beside your shaders at Output, and on a build without the mapping) | In the colour mapping: after the tone and gamut mapping and Brightness and colour there, before Sharpen at CONVERTED and before Motion's pictures, once per video frame. As a pass: after everything else, Your shaders at Output and Motion's pictures included; before Dither (11.37) |
 | 7 | `dither`: Error diffusion (the Dither shader) | OUTPUT | Always last. It must see the final values to quantise them |
 | 8 | Subtitles and the OSD | drawn by libplacebo on the output, after every hook (`blend-subtitles=no`, mpv's default) | Measured: the choice does not change their brightness; `video` (blended at the video's size, then scaled with it) widens a subtitle edge from 0.82–0.83 to 1.72–1.88 output pixels at 2× and `yes` gives the same picture as `no`. On that stimulus (one large, hard-edged, high-contrast box) Sharpen High changed no subtitle edge in any mode; thin anti-aliased text was not measured. Text subtitles' white over HDR video on an HDR output is Subtitles ▸ Brightness in HDR (`DisplaySetup.sub_white` → `sub-hdr-peak`, read back): 203 nits by default (BT.2408), 100–300, or the Windows SDR white sent as its probed number; an SDR output keeps mpv's `auto`. Measured: the box reads exactly the value. Measured (RX 9070 XT, Direct3D 11, HDR10 output, off-screen): over HDR10 and HLG video the text white is exactly the choice (100.0, 202.99, 300.01 nits; 80.0 for the Windows white of 80), greys follow the sRGB curve (128/255 → 0.2159 of the white) and colours sit at the BT.709 primaries; over SDR video the subtitles follow the SDR video's white and its 2.4 power (128/255 → 0.1912), whatever this choice. There mpv's VSFilter compatibility moves the colours of styled subtitles without a `YCbCr Matrix` header (and of `TV.601` ones) away from the BT.709 primaries; the player turns it off for files without the header on every output, so they sit at the video's own primaries, while `TV.601` files are still moved; with the player's own mpv build their greys over SDR video on an HDR output follow the sRGB curve as over HDR video (11.13, *Styled subtitles over SDR video*). Image subtitles (PGS) keep mpv's `image-subs-hdr-peak`: mpv reads their colours as the video's (PQ over HDR10), and the option only sets the peak they are tone-mapped from, so they show as authored. Image subtitles drawn larger than authored (a 1080p disc's on a 4K output, a DVD's anywhere) are enlarged with Lanczos and full anti-ringing where the player's own mpv build runs (`config.IMAGE_SUBS_SCALE`, the build's `image-subs-scale`; `0010-*.patch`), where mpv samples them once, bilinear, as it draws them. Measured (Direct3D 11 and Vulkan, the same): a 960x540 display set drawn twice its size, a white stripe beside a red one, steps across their edge from 0.80 to 0.25 in two pixels (bilinear 0.76 to 0.29), its outer edge fading over two pixels as the filter shapes it, 0.21 and 0.79 (bilinear, cut at the bitmap: 0.75), with no ringing beside either; at twice the size the gain is that small (larger enlargements not measured); drawn smaller, the picture is mpv's own. Another mpv keeps its bilinear tap (`tests/test_image_subs_scale.py`, `tests/test_mpv_patches_mpv.py`) |
 
@@ -1269,9 +1269,10 @@ runs), **Dim** or **Bright**.
   gamma in a surround brighter than the reference 5 cd/m2, `0.98 ** log2(surround / 5)`. Dim stands for a surround
   of 50 cd/m2 (p 0.935), Bright for 250 cd/m2 (p 0.892): both assumed, not measured in anyone's room. At a
   1000 nits peak Bright shows 1 nit at 2.1, 10 at 16, 100 at 128 and 500 at 539.
-- **Where it runs** (`display_output.room_plan`): for HDR video (HDR10, HDR10+, HLG, Dolby Vision) on a
-  full-range PQ BT.2020 output whose peak is known (the shader reads the output's codes as full-range PQ: on a
-  limited-range output it stays off). The video's kind is the decoded frames', before them the header's
+- **Where it runs** (`display_output.room_plan`): for HDR video (HDR10, HDR10+, HLG, Dolby Vision) on a PQ
+  output whose peak is known; where Room is a pass (In the chain, below) the output must also be full-range
+  BT.2020 (its shader reads the output's codes as full-range PQ in BT.2020: elsewhere the pass stays off), where
+  in the colour mapping it takes either range and any primaries. The video's kind is the decoded frames', before them the header's
   prediction, never the last file's (`DisplayIntegration.room_kind`): a video whose kind is not known yet gets
   none, so an HDR stream without a prediction has Room from its first `video-params` on (the first decoded
   frame's; its first frames are shown without it: measured, Room was back 52 to 76 ms after the first in 6
@@ -1292,7 +1293,7 @@ runs), **Dim** or **Bright**.
   first frame). Setting it at the file's start in mpv
   itself would make a second writer of the shader list besides the player: not done. With no video
   open nothing runs (a closed file's header is still kept; a file closed while the next is being opened
-  ends the opening). An output chosen as SDR or as limited range
+  ends the opening). An output chosen as SDR, or as limited range where Room is a pass,
   decides at once, before mpv reports its new target. Where a change leaves it none, its shader goes in the
   same command as the output's options (3, the picture), also while the next file is being opened. The peak is
   the one the video is fitted
@@ -1318,37 +1319,30 @@ runs), **Dim** or **Bright**.
   `· the output's peak is not known`, `· the peak is under 100 nits`, `· the peak is over 10000 nits`): nothing stands in. SDR video and SDR output are not adjusted.
 - **In the chain** (`ShadersMixin._room_stage` decides it, alone, each time the picture is set): on the player's
   mpv build (`config.SURROUND_PATCH`) Room runs inside the renderer's colour mapping of the video to the output,
-  with no pass of its own (`libplacebo-opts`: `surround_power`, `surround_peak`), where neither Motion's pictures nor
-  your shaders at Output are in the chain (Brightness and colour run in the same mapping, before it:
+  with no pass of its own (`libplacebo-opts`: `surround_power`, `surround_peak`), beside Motion in each of its forms
+  too, where your shaders at Output are not in the chain (Brightness and colour run in the same mapping, before it:
   `config.LEVELS_PATCH`): after the tone and gamut
-  mapping, in linear light, before the output's PQ coding, once per video frame, never on subtitles or the OSD and
-  only on a PQ output, of any primaries and either range (it works in the output's primaries, before the renderer
-  codes the range); Sharpen at CONVERTED comes after it. Beside Motion's pictures and your shaders at Output it
-  comes after them: one pass, the last before Dither (`config.PIPELINE` stage `room`), so that Dither still sees the final
-  values, at CONVERTED, the same signal before the frame mixer, which keeps the result with the frame, so Room runs
-  once per video frame and not at every refresh under display sync, where Sharpen's rule gives that stage
-  (`_frame_stage`: the build has it, Motion runs no form for frames faster than the refreshes) and neither
-  Motion's pictures nor your shaders at Output are in the chain; beside those at OUTPUT, after them: before them
-  the picture differs visibly. On another build Room is that pass, by the same rule. `libplacebo-opts` holds what
+  mapping, in linear light, before the output's PQ coding, once per video frame, never on subtitles or the OSD (it
+  works in the output's primaries, before the renderer codes the range); Sharpen at CONVERTED and Motion's
+  pictures come after it. Beside your shaders at Output, and on a build without the mapping or set-options, Room
+  is a pass at OUTPUT, the last before Dither (`config.PIPELINE` stage `room`), after everything else, so that
+  Dither still sees the final values: before your shaders at Output the picture differs visibly. While Motion
+  plays, a change of Room, Brightness or the peak may, once it shows, put the picture back at the old level or
+  between the two for about one source frame (5 refreshes at 24p on 120 Hz, 42 ms); then the new level holds.
+  `libplacebo-opts` holds what
   each owner sets in it (Dither's temporal blue noise and the 32-bit output stages, the hook formats, the peak kept
   on the GPU, subtitles as on SDR, Room's), joined into one value whatever order they are set in
   (`config.with_libplacebo`); where Room is a pass or off, the player's build is sent Room's power 0, so no value
   sent before runs it in the colour mapping. Measured as a pass (RX 9070 XT, mpv
-  build 20261215, 2026-12-16 and 2026-12-17; a 3840x2160 PQ film on a 1000-nit PQ output, Bright): at CONVERTED
-  the picture is the one at OUTPUT bit for bit in screenshots of still frames (16-bit and 32-bit output stages,
-  Direct3D 11 and Vulkan) and in 2 s of a moving shot played at 120 Hz through the frame mixer and written without
-  loss (241 pictures, 16-bit stages, Vulkan). 24p under display sync at 120 Hz takes, in ms of GPU time a second,
-  with Dither on blue noise 42.7 to 44.5 with Room at CONVERTED, 69.6 to 70.5 at OUTPUT and 34.1 to 38.9 without
-  Room (Direct3D 11; Vulkan 22.2, 48.3 and 17.3), with Dither on error diffusion 131 to 135, 163 to 169 and 123 to
-  124 (Vulkan 116 to 118, 139 to 140 and 105 to 106). The price: where each frame is rendered once (the audio clock,
-  a matched rate) beside error diffusion, which has the output stage rendered to a texture anyway, CONVERTED is one
-  texture more: Room adds 0.27 to 0.34 ms a frame at OUTPUT and 0.60 to 0.71 at CONVERTED (Direct3D 11), and
-  CONVERTED is the cheaper from about 1.6 refreshes a frame (Vulkan 2); with blue noise the two are equal at one
-  render a frame. Before Motion, on a moving shot, the 99th percentile of ΔE_ITP against Room applied to Motion's
-  picture is 4.9 to 6.6 (after it 0.4 to 1.05: the screenshot's rounding); before a pointwise shader of yours at
-  Output the mean is 1.6 to 1.7. The shader is made for the room, the peak and the stage
-  (`room-<room>-<peak>nits-<hash>.glsl`, `-converted-` before the hash at CONVERTED) and made again when the room or
-  the peak changes (`ShadersMixin._room_follows`: at a change of the video, the output's target, the display's
+  build 20261215, 2026-12-16 and 2026-12-17; a 3840x2160 PQ film on a 1000-nit PQ output, Bright): 24p under
+  display sync at 120 Hz takes, in ms of GPU time a second, with Dither on blue noise 69.6 to 70.5 with Room's pass
+  and 34.1 to 38.9 without (Direct3D 11; Vulkan 48.3 and 17.3), with Dither on error diffusion 163 to 169 and 123
+  to 124 (Vulkan 139 to 140 and 105 to 106). Before Motion, on a moving shot, the 99th percentile of ΔE_ITP
+  against Room applied to Motion's picture is 4.9 to 6.6 (after it 0.4 to 1.05: the screenshot's rounding);
+  against a reference over whole films, the two orders' averages stay within 0.03 of each other, far under the
+  floor, so Room comes before Motion's pictures. Before a pointwise shader of yours at Output the mean is 1.6 to
+  1.7. The shader is made for the room and the peak (`room-<room>-<peak>nits-<hash>.glsl`) and made again when
+  the room or the peak changes (`ShadersMixin._room_follows`: at a change of the video, the output's target, the display's
   settings, and after a probe that gave another display, whose peak mpv's target does not show while the display
   tone-maps). It is part of the chain Fit to this GPU measures and of its cache key (11.20).
   Measured in the colour mapping (Bright, HDR PNG screenshots of a 400-nit output, each setting made through the HDR
@@ -1360,11 +1354,22 @@ runs), **Dim** or **Bright**.
   to 0.50, 99th percentile 0.95 to 1.01), as much as two sessions of one of them differ (the dither's phase: mean
   0.43 to 0.47, 99th percentile 0.95 to 1.00). It adds 0.006 to 0.027 ms to a new frame's render of a 2160p film
   with Dither on error diffusion and 0.062 ms on blue noise (differences of whole-frame medians, not a timer on
-  Room), and nothing to a refresh (the pass at CONVERTED 0.28 to 0.77 ms a frame); in Fit's readings it is part of
+  Room), and nothing to a refresh; in Fit's readings it is part of
   the colour mapping's pass. Under display sync it runs with the mapping in the new frame's render only, also for a
   4:4:4 source at the window's size (24p at 120 Hz, Direct3D 11 and Vulkan).
-  A change that moves Room between the colour mapping and a pass (Motion on or off, your shaders at Output added or
-  removed) changes two of mpv's options, which go as one
+  Beside Motion (mpv build 20261224, 2026-12-18; Smooth, 24p at 120 Hz, Dim and Bright, HDR10, Dolby Vision
+  profiles 8.1 and 7 with its enhancement layer, and HLG on a PQ output; Direct3D 11 and Vulkan), against Room's
+  pass after Motion's pictures: the video's own frames are the same within the floor (ΔE_ITP 99th percentile 0.19
+  to 0.98); the pictures Motion makes between two frames change slightly (mean 0.12 to 0.64, 99th percentile 0.92
+  to 5.2, most on the profile 8.1 clip, and as much on its base layer alone: the clip's motion, not the format), a
+  difference between the two orders' pictures, not a distance to a reference. It is also the cheaper (2160p, 24p
+  at 120 Hz, Partial and Smooth, visits in pairs in both orders): Room's pass at each refresh goes, and the whole
+  render takes 24 to 25 ms of GPU time a second less on Direct3D 11 (off-screen; about 10 %) and about 15 less on
+  Vulkan (on screen; a refresh 0.14 ms shorter). A new frame's render grows by 0.12 ms on Direct3D 11, of which
+  the mapping's own part is 0.027 (the rest, in mpv's mapping of the decoded frame, is not explained and does not
+  show on Vulkan, where a new frame grows by 0.015).
+  A change that moves Room between the colour mapping and a pass (your shaders at Output added or removed) changes
+  two of mpv's options, which go as one
   command (3, the picture): on the player's mpv build no picture shows Room twice or not at all (build 20261219: the
   player on Direct3D 11, 2000 moves each way of each; mpv alone, 4000 each way at 120 Hz, Direct3D 11 and Vulkan;
   sent as two commands instead, every move shows Room twice or not at all). Nor does a change of the room, the

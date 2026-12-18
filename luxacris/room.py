@@ -19,10 +19,10 @@ black stay where they are; everything between is brighter, the dark tones most.
 
 The surrounds the two choices stand for are assumed, not measured (SURROUND).
 
-Its stage (STAGES): OUTPUT, the displayed signal, runs at every picture mpv renders, so under display sync at
-every refresh of a film frame. CONVERTED (libplacebo-0017) is the same signal before frame mixing and the frame's
-subtitles, and libplacebo's frame mixer keeps its result with the frame: it runs once per frame. As a pass Room
-needs a full-range BT.2020 output (display_output.room_plan), where the two give the same picture.
+As a pass the player hooks it at OUTPUT, the displayed signal, the last before Dither: it runs at every picture mpv
+renders, so under display sync at every refresh of a film frame, and needs a full-range BT.2020 output
+(display_output.room_plan). The generator also hooks CONVERTED (STAGES; libplacebo-0017), the same signal before
+frame mixing and the frame's subtitles, kept with the frame by libplacebo's frame mixer: the same picture.
 
 In the renderer's own colour mapping (MAPPING; the player's mpv build, libplacebo-opts' surround_power and
 surround_peak) the same power runs on the mapped picture's linear light, after the tone and gamut mapping and

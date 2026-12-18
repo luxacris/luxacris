@@ -655,10 +655,9 @@ def _executable(name: str) -> str | None:
 #              Motion runs no form for frames faster than the refreshes
 #   custom_output  Your shaders placed at Output (PREOUTPUT, OUTPUT): after Motion and Sharpen
 #              on the displayed picture, before Dither, which must see the final values
-#   room       Room (luxacris.room), OUTPUT: the finished picture for the room it is watched in, before Dither;
-#              at CONVERTED, the same signal once per frame, where the stage is the frame's (as for Sharpen) and
-#              neither Motion nor your shaders at Output are in the chain (Room comes after them); no shader
-#              where it runs in the renderer's colour mapping (SURROUND_PATCH, PlayerWindow._room_stage)
+#   room       Room (luxacris.room): no shader where it runs in the renderer's colour mapping (SURROUND_PATCH,
+#              PlayerWindow._room_stage), before Sharpen and Motion; else its shader at OUTPUT, the last before
+#              Dither: after your shaders at Output, and on a build without the mapping
 #   dither     Dither (error diffusion), OUTPUT, always last
 PIPELINE = ("denoise", "restore", "deband", "custom", "chroma", "double", "custom_double", "upscale", "downscale",
             "custom_scaled", "motion", "sharpen", "custom_output", "room", "dither")
@@ -845,8 +844,7 @@ def with_dither(props: dict, method: str, bits=None, shader=None, depth=None) ->
 
 
 # The player's mpv build's libplacebo patch with the CONVERTED hook stage: the displayed signal before frame
-# mixing, kept with the frame, so Sharpen and Room there run once per frame (sharpen.STAGES, room.STAGES), not at
-# every refresh.
+# mixing, kept with the frame, so Sharpen there runs once per frame (sharpen.STAGES), not at every refresh.
 CONVERTED_PATCH = "libplacebo-0017-"
 
 # The player's mpv build's libplacebo patch that applies Room's correction (luxacris.room) in the renderer's own

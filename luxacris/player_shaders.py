@@ -277,34 +277,36 @@ class ShadersMixin:
 
     def _init_room(self):
         """Room's state on a new window (PlayerWindow.__init__)."""
-        # why Room is off for the session, '' while it is not: its shader "failed on this GPU" (libplacebo
-        # keeps a failed shader off as long as the mpv runs) or "its shader could not be written"
+        # why Room's pass is off for the session, '' while it is not: its shader "failed on this GPU" (libplacebo
+        # keeps a failed shader off as long as the mpv runs) or "its shader could not be written". The failure is the
+        # pass's: where Room's place is the colour mapping it runs (_room_wanted) and the row says nothing of it.
         self.room_failed = ""
         self.room_active = None     # (room, peak) of the Room that runs (in the colour mapping or its shader), None
 
     def _room_wanted(self, chain=None):
         """(room, peak) of the Room the picture should run now with the shaders `chain` (None: the ones sent last),
-        None for none (display_output.room_plan says why, in Room's place: room_mapped; none after its shader failed,
-        nor before the window has its display settings)."""
+        None for none (display_output.room_plan says why, in Room's place: room_mapped; none where its place is the
+        pass and the pass failed, nor before the window has its display settings)."""
         display = getattr(self, "display", None)
-        plan = display.room_plan(self.room_mapped(chain)) if display is not None else None
-        return (plan.room, plan.peak) if plan is not None and plan.active and not self.room_failed else None
+        mapped = self.room_mapped(chain)
+        plan = display.room_plan(mapped) if display is not None else None
+        failed = self.room_failed and not mapped
+        return (plan.room, plan.peak) if plan is not None and plan.active and not failed else None
 
     def _with_room(self, props):
         """Room (the HDR page) where _room_stage puts it: in the renderer's colour mapping, Room's part of
-        libplacebo-opts (config.with_surround); else its shader, the last before Dither, at its hook stage, and its
-        power 0 in libplacebo-opts (sent wherever it is not in the mapping, on a build that has the options). Compare
-        shows the picture without it (DisplayIntegration.effective)."""
+        libplacebo-opts (config.with_surround); else its shader, the last before Dither, at OUTPUT, and its power 0 in
+        libplacebo-opts (sent wherever it is not in the mapping, on a build that has the options). Compare shows the
+        picture without it (DisplayIntegration.effective)."""
         wanted, self.room_active = self._room_wanted(props["glsl-shaders"]), None
-        stage = self._room_stage(props["glsl-shaders"]) if wanted is not None else None
-        if stage == room.MAPPING:
+        if wanted is not None and self.room_mapped(props["glsl-shaders"]):
             self.room_active = wanted
             return with_surround(props, room.exponent(wanted[0]), wanted[1])
         props = with_surround(props, 0 if self._surround_carried() else None)
         if wanted is None:
             return props
         try:
-            shader = self._cached(("room", *wanted, stage), lambda: room.shader_file(*wanted, SHADER_CACHE, stage))
+            shader = self._cached(("room", *wanted), lambda: room.shader_file(*wanted, SHADER_CACHE))
         except (OSError, ValueError) as error:
             self.room_failed = "its shader could not be written"
             self._player_note(f"Room is off: its shader could not be written: {_reason(error)}")
@@ -314,17 +316,15 @@ class ShadersMixin:
 
     def _room_stage(self, chain):
         """Where Room runs, the one rule for it: in the renderer's colour mapping (room.MAPPING: no pass of its own,
-        once per frame, before Sharpen) where this mpv's build has it (config.SURROUND_PATCH) and sets a picture
-        change's options together (config.TOGETHER_PATCH: the backend's options_together), and neither Motion's
-        pictures nor your shaders at Output are in `chain`; else its shader at a hook stage (room.STAGES), the
-        frame's (_frame_stage), once per frame, unless Motion's pictures or your shaders at Output are in `chain`:
-        Room comes after them (before them its picture differs visibly), at OUTPUT. The levels, made for the picture
-        without Room, come before Room's part in the conversion."""
-        after = any(kind in ("motion", "custom_output") for kind in chain.stages)
-        if (not after and self._surround_carried()
-                and getattr(self.backend, "options_together", False)):
+        once per frame, before Sharpen and Motion's pictures) where this mpv's build has it (config.SURROUND_PATCH)
+        and sets a picture change's options together (config.TOGETHER_PATCH: the backend's options_together, so a
+        move to or from its shader is one update), unless your shaders at Output are in `chain` (before them its
+        picture differs visibly); else its shader at OUTPUT, the last before Dither, after everything else. The
+        levels, made for the picture without Room, come before Room's part in the conversion."""
+        if "custom_output" not in chain.stages and self._surround_carried() \
+                and getattr(self.backend, "options_together", False):
             return room.MAPPING
-        return "OUTPUT" if after else self._frame_stage()
+        return "OUTPUT"
 
     def room_mapped(self, chain=None):
         """Whether Room's place is the renderer's colour mapping with the shaders `chain` (_room_stage; None: the
@@ -815,9 +815,9 @@ class ShadersMixin:
         return now != self.sharpen_chosen
 
     def _frame_stage(self):
-        """The stage of what depends only on the frame (Sharpen's, sharpen.STAGES; Room's, _room_stage):
+        """The stage of what depends only on the frame (Sharpen's, sharpen.STAGES):
         CONVERTED, once per frame, where the build has it, Motion does not run a form for frames faster than the
-        refreshes (beside those they stay at OUTPUT, after them; beside the other forms Motion moves the frames
+        refreshes (beside those it stays at OUTPUT, after them; beside the other forms Motion moves the frames
         changed there) and the output is not limited range (OUTPUT reads the signal encoded in its codes,
         CONVERTED before: Sharpen's thresholds would act differently; until mpv reports its output, the range the
         player asks for); else OUTPUT."""
