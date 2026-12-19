@@ -328,9 +328,9 @@ def chromium_surface(renderers):
 
 
 def test_where_the_page_s_report_and_the_window_disagree_the_page_s_area_is_its_renderer_as_it_is_now():
-    """Edge and Chrome: the one renderer of the report's size is the viewport and the page's renderer. Where none has
-    that size (full screen, a resize) or two have it, there is no viewport, and the page's area is its renderer as it is
-    now: none where that renderer is gone or no report has fitted one yet."""
+    """Edge and Chrome: the one renderer of the report's size is the viewport and the page's renderer, the last that
+    fitted. Where none has that size (full screen, a resize) or two have it, there is no viewport, and the page's area is
+    its renderer as it is now: none where that renderer is gone or no report has fitted one yet."""
     renderers, full = {9: (10, 100, 1510, 1150)}, {**frame(), 'width': 2560, 'height': 1440}
     surface = chromium_surface(renderers)
     assert surface.browser_viewport(5, full) == (5, None, None)
@@ -343,30 +343,38 @@ def test_where_the_page_s_report_and_the_window_disagree_the_page_s_area_is_its_
     assert surface.browser_viewport(5, full) == (5, None, (0, 0, 3840, 2160))
     renderers[9], renderers[10] = (10, 100, 1510, 1150), (0, 0, 100, 100)  # out of full screen
     assert surface.browser_viewport(5, full) == (5, None, (10, 100, 1500, 1050))
-    del renderers[9]
+    renderers[9], renderers[10] = (0, 0, 100, 100), (10, 100, 1510, 1150)  # another renderer becomes the page's
+    assert surface.browser_viewport(5, frame()) == (5, (10, 100, 1500, 1050))
+    assert surface.browser_viewport(5, full) == (5, None, (10, 100, 1500, 1050))
+    del renderers[10]
     assert surface.browser_viewport(5, full) == (5, None, None)
 
 
-def test_the_picture_lies_within_the_page_s_area_only_where_each_of_its_edges_does():
-    """inside: the surface's rectangle within the page's area (left, top, width, height), edge by edge; no area holds
-    nothing. A window maximized over its whole monitor reaches past it, but its page's area is below its toolbars: a
-    picture of the monitor's size does not lie within it."""
-    from luxacris.attached_overlay import WindowsSurface
-    surface = WindowsSurface.__new__(WindowsSurface)
-    rects = {}
-    surface.window_rect = rects.get
-    for area, cases in [((0, 0, 3840, 2160), [((0, 0, 3840, 2160), True), ((10, 100, 1510, 1150), True),
-                                              ((-1, 0, 100, 100), False), ((0, -1, 100, 100), False),
-                                              ((0, 0, 3841, 100), False), ((0, 0, 100, 2161), False), (None, False)]),
-                        ((10, 100, 1500, 1050), [((10, 100, 1510, 1150), True), ((10, 100, 1511, 1150), False),
-                                                 ((10, 100, 1510, 1151), False), ((9, 100, 1510, 1150), False),
-                                                 ((10, 99, 1510, 1150), False)]),
-                        ((0, 150, 3840, 2010), [((0, 0, 3840, 2160), False)]),
-                        (None, [((0, 0, 10, 10), False)])]:
-        for mine, within in cases:
-            rects[2] = mine
-            assert surface.inside(2, area) is within, (area, mine)
-    assert surface.inside(2) is False
+def test_the_shown_part_of_a_place_lies_within_the_page_s_area_only_where_each_of_its_edges_does():
+    """shown_within: the place's geometry cut by its clip lies within the page's area (left, top, width, height), edge by
+    edge; the window beyond its clip and its cutouts do not count; no area holds nothing."""
+    from luxacris.attached_overlay import shown_within
+    area = (10, 100, 1500, 1050)
+    place = lambda *clip: ((0, 50, 2000, 1500), clip, [(0, 0, 2000, 1500)])
+    assert shown_within(place(10, 50, 1510, 1100), area)                  # the shown part: (10, 100) to (1510, 1150)
+    for outside in (place(9, 50, 1510, 1100), place(10, 49, 1510, 1100), place(10, 50, 1511, 1100),
+                    place(10, 50, 1510, 1101)):
+        assert not shown_within(outside, area), outside
+    assert not shown_within(place(10, 50, 1510, 1100)) and not shown_within(place(10, 50, 1510, 1100), None)
+
+
+@pytest.mark.parametrize('scroll', [0, 100, 300])
+def test_a_scrolled_page_s_picture_lies_within_the_page_s_area_by_its_shown_part(scroll):
+    """Edge maximized on a 3840x2160 monitor at 150 %, its renderer below the toolbars; the watch page's player 80 CSS px
+    from the page's top, the page scrolled by `scroll` CSS px: from 100 on the picture's window reaches above the
+    renderer, and its shown part lies within the renderer and within the full screen's."""
+    from luxacris.attached_overlay import layout, shown_within
+    windowed, full = (0, 130, 3840, 2030), (0, 0, 3840, 2160)
+    report = {**frame(), 'width': 2560, 'height': 1353, 'holes': [],
+              'rect': dict(x=24, y=80-scroll, width=1706, height=960)}
+    place = layout(report, windowed)
+    assert (place[0][1] < windowed[1]) == (scroll > 80)
+    assert shown_within(place, windowed) and shown_within(place, full)
 
 
 def test_the_page_reads_its_place_again_only_for_the_report_the_player_did_not_take(player):
@@ -506,8 +514,6 @@ class Surface:
     def hide(self, hwnd): self.hidden = True
     def viewport(self, value): return self.found
     def place(self, hwnd, *args): self.hidden = False; self.placements.append(args)
-    within = True             # the picture lies within the page's area, where one is known
-    def inside(self, hwnd, area=None): return area is not None and self.within
     stale = None              # Firefox: the report the surface did not take (WindowsSurface.stale)
 
 
@@ -553,15 +559,18 @@ def test_overlay_hides_on_focus_loss_hidden_page_and_expired_heartbeat(player):
 
 def test_a_shown_picture_stays_above_the_browser_while_the_page_s_report_and_the_window_disagree(player):
     """Edge and Chrome: where the page's last report and the window disagree (full screen, a resize), a shown picture
-    stays where it is, placed above the browser again, while it lies within the page's area and for STAY_S from the
-    first disagreement at most; then it hides. It hides at once where it lies outside, where it was hidden, where the
-    player loads, and where the page's area is not known (Firefox). A paused picture stays as a playing one."""
+    stays where it is, placed above the browser again, while its shown part lies within the page's area and for STAY_S
+    from the first disagreement at most; then it hides, and plays on in its own window 3 s from that first disagreement.
+    It hides at once where it lies outside, where it was hidden, where the player loads, and where the page's area is
+    not known (Firefox). A paused picture stays as a playing one."""
     from luxacris.attached_overlay import STAY_S
     clock = [0]
     surface = Surface()
     overlay = AttachedOverlay(player, surface, lambda: clock[0])
     player.attached_overlay = overlay
     overlay.attach(); player.loaded = True
+    unplaced = []
+    overlay.unplace = lambda: unplaced.append(clock[0])
 
     def at(when, found):
         clock[0] = when; surface.found = found; overlay.update(frame())
@@ -573,15 +582,17 @@ def test_a_shown_picture_stays_above_the_browser_while_the_page_s_report_and_the
     assert surface.placements[placed:] == [shown, shown]           # where it was, above the browser again
     assert not at(STAY_S+.01, disagrees) and surface.hidden
     assert not at(STAY_S+.02, disagrees)                           # hidden: nothing to keep
+    assert not at(3, disagrees) and not unplaced and not at(3.01, disagrees) and unplaced == [3.01]
     assert at(10, fits) and at(10.1, disagrees) and at(10.2, fits)
     assert at(10.5, disagrees) and at(10.5+STAY_S, disagrees)      # each disagreement from its own start
-    for change in (dict(within=False), dict(found=(7, None)), dict(loaded=False), dict(hidden=True)):
+    beyond = (7, None, (0, 0, 1000, 700))                         # the shown part, (30, 0) to (1230, 675), reaches past it
+    for change in (dict(found=beyond), dict(found=(7, None)), dict(loaded=False), dict(hidden=True)):
         assert at(20, fits)
-        surface.within = change.get('within', True); player.loaded = change.get('loaded', True)
+        player.loaded = change.get('loaded', True)
         if change.get('hidden'):
             overlay.update({'visible': False})                    # the page hid it
         assert not at(20.1, change.get('found', disagrees)), change
-        surface.within, player.loaded = True, True
+        player.loaded = True
     assert at(30, fits)
     player.paused = True
     assert at(30.1, disagrees)

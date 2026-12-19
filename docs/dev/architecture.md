@@ -183,8 +183,9 @@ size, format and options.
   in Firefox, which draws all its tabs in one window, with the place on the screen the page gives
   (`overlay.js`, `mozInnerScreenX/Y`), checked against that window and kept relative to it. In Edge and Chrome,
   while the page's last report fits no renderer or more than one (the window going full screen, a resize), a shown
-  picture stays where it is, placed above the browser again, while it lies within the page's renderer and for half
-  a second at most (`STAY_S`); then, and in Firefox, it hides until the page's report of the window as it is.
+  picture stays where it is, placed above the browser again, while the part of it that shows lies within the
+  page's renderer and for half a second at most (`STAY_S`); then, and in Firefox, it hides until the page's report of
+  the window as it is.
 - `signin.py`: the opt-in YouTube sign-in.
 - `storyboards.py`, `chapters.py`, `subtitles.py`.
 - The extension itself is in `edge-extension/`; its picture processing on other sites is in

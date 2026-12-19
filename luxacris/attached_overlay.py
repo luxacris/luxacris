@@ -63,6 +63,14 @@ def layout(frame, viewport):
     return (x+left, y+top, w, h), clip, holes
 
 
+def shown_within(place, area=None):
+    """Whether the shown part of a place (layout's geometry cut by its clip) lies within the page's area (left, top,
+    width, height; browser_viewport)."""
+    (x, y, _, _), (left, top, right, bottom), _ = place
+    return bool(area) and area[0] <= x+left and area[1] <= y+top and x+right <= area[0]+area[2] \
+        and y+bottom <= area[1]+area[3]
+
+
 def page_place(frame):
     """Firefox: the page's viewport in physical pixels (left, top, width, height), from its own place on the screen
     (frame['screen'], CSS pixels) and its size, snapped as layout snaps."""
@@ -402,12 +410,6 @@ class WindowsSurface:
                 self.g.DeleteObject(region)
         self.regions[hwnd] = shape
 
-    def inside(self, hwnd, area=None):
-        """Whether this surface lies within the page's area (left, top, width, height; browser_viewport)."""
-        mine = self.window_rect(hwnd)
-        return bool(mine and area) and area[0] <= mine[0] and area[1] <= mine[1] and mine[2] <= area[0]+area[2] \
-            and mine[3] <= area[1]+area[3]
-
     def window_rect(self, hwnd):
         r = W.RECT()
         return (r.left, r.top, r.right, r.bottom) if self.u.GetWindowRect(hwnd, C.byref(r)) else None
@@ -634,10 +636,10 @@ class AttachedOverlay(QObject):
             if self.missing_since is None:
                 self.missing_since = now
             # Edge and Chrome: the page's report and the window disagree (a resize, full screen; the page's report of
-            # the window as it is comes within a round trip). A shown picture stays where it is while it lies within the
-            # page's area, for STAY_S at most, placed above the browser again: its going full screen leaves the picture
-            # under its own window. Then, and where the page's area is not known (Firefox), it hides.
-            if not (self.visible and now-self.missing_since <= STAY_S and self.surface.inside(self.hwnd, *area)):
+            # the window as it is comes within a round trip). A shown picture stays where it is while its shown part
+            # lies within the page's area, for STAY_S at most, placed above the browser again: its going full screen
+            # leaves the picture under its own window. Then, and where the page's area is not known (Firefox), it hides.
+            if not (self.visible and now-self.missing_since <= STAY_S and shown_within(self.shown, *area)):
                 self.hide('hidden: ambiguous renderer window')
                 if now-self.missing_since > 3:
                     self.unplace()
