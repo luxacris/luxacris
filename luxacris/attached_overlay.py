@@ -5,8 +5,8 @@
 Only our own HWND is modified. In Edge and Chrome the tab's visible renderer HWND supplies the
 physical viewport origin (including vertical tabs, zoom, DPI and browser chrome). Firefox draws
 every tab in its one window, so there the page supplies it (its own place on the screen), kept
-relative to that window and checked against it. An ambiguous/missing viewport is a reason to hide,
-never to guess coordinates.
+relative to that window and checked against it. An ambiguous/missing viewport is a reason to hide
+(in Edge and Chrome after a shown picture stayed where it was for a moment), never to guess coordinates.
 """
 import ctypes as C
 from ctypes import wintypes as W
@@ -42,6 +42,9 @@ UNPLACED = 'The video could not be placed over this page, so it plays in a detac
 CHROMIUM = ('msedge.exe', 'chrome.exe')
 FIREFOX = ('firefox.exe',)
 BROWSERS = {'Chrome_WidgetWin_1': CHROMIUM, 'MozillaWindowClass': FIREFOX}
+# Edge and Chrome: how long at most a shown picture stays where it is while the page's last report and the browser's
+# window disagree (a resize, full screen), for the page's report of the window as it is (AttachedOverlay.track).
+STAY_S = 0.5
 
 
 def layout(frame, viewport):
@@ -58,6 +61,14 @@ def layout(frame, viewport):
     holes = [(px(a['x'])-left, px(a['y'])-top, px(a['x']+a['width'])-left,
               px(a['y']+a['height'])-top) for a in frame['holes']]
     return (x+left, y+top, w, h), clip, holes
+
+
+def shown_within(place, area=None):
+    """Whether the shown part of a place (layout's geometry cut by its clip) lies within the page's area (left, top,
+    width, height; browser_viewport)."""
+    (x, y, _, _), (left, top, right, bottom), _ = place
+    return bool(area) and area[0] <= x+left and area[1] <= y+top and x+right <= area[0]+area[2] \
+        and y+bottom <= area[1]+area[3]
 
 
 def page_place(frame):
@@ -99,6 +110,8 @@ class WindowsSurface:
         self.page_report = self.page_window = None
         self.page_moves = self.page_mark = 0
         self.page_offset = None
+        # Edge and Chrome: the page's renderer, the one the page's report fitted last (browser_viewport).
+        self.renderer = None
         self.stale = None
         self.binding = None
         self.binding_token = None
@@ -237,18 +250,24 @@ class WindowsSurface:
             return None
         if browser is FIREFOX:
             return self.page_viewport(hwnd, frame)
-        candidates = []
+        candidates, renderers = [], {}
         @self.callback
         def visit(child, _):
             if self.u.IsWindowVisible(child) and self.text(child, 'GetClassNameW') == 'Chrome_RenderWidgetHostHWND':
                 r = W.RECT()
                 if self.u.GetWindowRect(child, C.byref(r)):
                     width, height = r.right-r.left, r.bottom-r.top
+                    renderers[child] = r.left, r.top, width, height
                     if abs(width-frame['width']*frame['dpr']) <= 4 and abs(height-frame['height']*frame['dpr']) <= 4:
-                        candidates.append((hwnd, (r.left, r.top, width, height)))
+                        candidates.append(child)
             return True
         self.u.EnumChildWindows(hwnd, visit, 0)
-        return candidates[0] if len(candidates) == 1 else (hwnd, None)
+        if len(candidates) == 1:
+            self.renderer = candidates[0]
+            return hwnd, renderers[self.renderer]
+        # The page's report and the window disagree (no renderer of the report's size, or more than one): no viewport,
+        # and the page's area as it is now (its renderer's), where a shown picture may stay (AttachedOverlay.track).
+        return hwnd, None, renderers.get(self.renderer)
 
     def page_viewport(self, hwnd, frame):
         """Firefox, as browser_viewport: (hwnd, the page's viewport) where its place fits the window now,
@@ -420,6 +439,7 @@ class AttachedOverlay(QObject):
         self.frame = None
         self.error = ''
         self.visible = False
+        self.shown = None           # the place the picture was shown at last: geometry, clip, holes
         # Placed over the page since the attach or the last new source: until then the window sits where the
         # detached one was, maybe on another display (PlayerWindow.picture_placed)
         self.placed = False
@@ -611,19 +631,25 @@ class AttachedOverlay(QObject):
             # Switching applications is normal. Only a browser-focused heartbeat
             # continually unable to locate a viewport warrants recovery.
             return
-        browser_hwnd, viewport = found
+        browser_hwnd, viewport, *area = found
         if viewport is None:
-            self.hide('hidden: ambiguous renderer window')
             if self.missing_since is None:
                 self.missing_since = now
-            elif now-self.missing_since > 3:
-                self.unplace()
-            return
-        self.missing_since = None
+            # Edge and Chrome: the page's report and the window disagree (a resize, full screen; the page's report of
+            # the window as it is comes within a round trip). A shown picture stays where it is while its shown part
+            # lies within the page's area, for STAY_S at most, placed above the browser again: its going full screen
+            # leaves the picture under its own window. Then, and where the page's area is not known (Firefox), it hides.
+            if not (self.visible and now-self.missing_since <= STAY_S and shown_within(self.shown, *area)):
+                self.hide('hidden: ambiguous renderer window')
+                if now-self.missing_since > 3:
+                    self.unplace()
+                return
+        else:
+            self.missing_since = None
         if not self.player.loaded:
             self.hide('hidden: player loading')
             return
-        geometry, clip, holes = layout(self.frame, viewport)
+        geometry, clip, holes = layout(self.frame, viewport) if viewport else self.shown
         if geometry[2] < 2 or geometry[3] < 2 or clip[2] <= clip[0] or clip[3] <= clip[1]:
             self.hide('hidden: clipped away')
             return
@@ -634,6 +660,7 @@ class AttachedOverlay(QObject):
                 banner.hide()
         try:
             self.surface.place(self.hwnd, geometry, clip, holes, browser_hwnd)
+            self.shown = geometry, clip, holes
             moving = self.visible
             if not self.visible:
                 # shown again: Fit to this GPU counts the frames rendered from now (design 11.20)
@@ -641,7 +668,8 @@ class AttachedOverlay(QObject):
                 if again is not None:
                     again()
             self.visible = True
-            self.trace(f'shown {geometry} clip={clip} holes={holes}', moving=moving)
+            self.trace(f'shown {geometry} clip={clip} holes={holes}' if viewport else
+                       'stays: the page and the window disagree', moving=moving)
             if not self.placed:
                 self.placed = True
                 self.player._screen_changed()   # the picture is on this display now (local_hdr's switch reads it)

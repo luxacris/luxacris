@@ -112,6 +112,17 @@ globalThis.LuxAcris = {
     return folder === loaded && below(loaded, player) ? {behind: 'player', version: player, step: this.OLDER_REPLACE} : null;
   },
   OLDER_THAN: {player: 'the desktop player', folder: 'the version in its folder'},
+  // A request the worker does not know: the page runs the extension's folder and the worker an earlier version's
+  // code. Edge and Chrome keep running a worker's code through an update of its folder and a restart of the browser,
+  // until the extension is reloaded, while its pages and its manifest are the folder's. A worker of 1.1.0 or before
+  // said it in words of its own (UNKNOWN_BEFORE), which the page reads as the same.
+  get WORKER_OLDER() { return this.olderLine({behind: 'folder', step: this.OLDER_RELOAD}); },
+  UNKNOWN_BEFORE: 'Unknown extension request.',
+  // The page's controls the worker hands to the player as they are (background.js): one list for the page and the
+  // worker; the player takes each (browser_protocol.validate).
+  CONTROLS: ['pause', 'seek', 'seekBy', 'speed', 'picture', 'preview', 'quality', 'subtitle', 'audio', 'volume', 'mute',
+    'compare', 'fullscreen', 'mode', 'subtitleDelay', 'subtitleStyle', 'subtitleText', 'secondSubtitles', 'subtitleMode',
+    'info', 'display', 'key', 'preset', 'page', 'view'],
   OLDER_RELOAD: "click Reload on its card in the browser's extensions page, then refresh YouTube.",
   OLDER_REPLACE: "replace its folder with the new version's, then click Reload on its card in the browser's extensions " +
     'page and refresh YouTube.',

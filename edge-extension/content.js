@@ -214,18 +214,26 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     return active && !suspended && loaded(state) && !siteAd() &&
       (desktopTransport() || !LuxAcris.videoId(location.href) || navigating && !!pageSession);
   }
-  let representative=null, pageSession='', lastTransport='';
-  function mediaSeek(position) {
-    if(ownsPlayback() && Number.isFinite(position))
-      control('mediaSeek',Math.max(0,Math.min(state.duration || 604800,604800,position)));
+  // The media buttons the page last asked of the player for its playback ([playId, buttons]), and as the player's
+  // status last said it holds them.
+  let representative=null, pageSession='', lastTransport='', heldTransport='';
+  // A media key's seek (the browser's or the system's) where the page shows the player is the page's own, through its
+  // one seek queue: a time (seekto) or a step the player adds to where the viewer is going (seekbackward,
+  // seekforward). Elsewhere (another page of the site, a navigation) it goes as the media request, for the playback
+  // the page holds.
+  function mediaSeek(value,step=false) {
+    if(!ownsPlayback() || !Number.isFinite(value)) return;
+    if(pageView().state) step ? ui.seekBy(value) : ui.seekTo(value);
+    else if(step) control('mediaSeekBy',value);
+    else control('mediaSeek',Math.max(0,Math.min(state.duration || 604800,604800,value)));
   }
   const mediaActions={
     play:()=>{if(ownsPlayback()) control('mediaPause',false);},
     pause:()=>{if(ownsPlayback()) control('mediaPause',true);},
     stop:()=>{if(ownsPlayback()) control('mediaPause',true);},
     seekto:({seekTime})=>mediaSeek(seekTime),
-    seekbackward:({seekOffset})=>mediaSeek(LuxAcris.livePosition(state)-(seekOffset ?? 5)),
-    seekforward:({seekOffset})=>mediaSeek(LuxAcris.livePosition(state)+(seekOffset ?? 5))
+    seekbackward:({seekOffset})=>mediaSeek(-(seekOffset ?? 5),true),
+    seekforward:({seekOffset})=>mediaSeek(seekOffset ?? 5,true)
   };
   // Chromium ignores Pause on a suspended audio-focus session even when the page
   // declares itself playing. Represent the desktop stream in the tab's one session.
@@ -364,8 +372,11 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(!reply?.ok) render(reply?.error || 'Player disconnected.',null,false,asked);
   }
   async function send(message) {
-    try { return await chrome.runtime.sendMessage(message); }
+    let reply;
+    try { reply=await chrome.runtime.sendMessage(message); }
     catch { return {ok: false, error: "Extension reloaded. Refresh this YouTube tab."}; }
+    // A worker of an earlier version (shared.js, WORKER_OLDER) refused a request it does not know in its own words.
+    return reply?.error===LuxAcris.UNKNOWN_BEFORE ? {...reply,error:LuxAcris.WORKER_OLDER} : reply;
   }
   const META=['storyboard','chapters','subtitleMenu'];
   function withMeta(response, known) {
@@ -836,8 +847,11 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     state = response;
     inPageOff = response.inPageOff || null;
     ui.received(response);
-    // A replacement native port has its own watcher. Reassert the page's claim if it expired.
-    if('mediaButtons' in state && JSON.stringify([state.playId,state.mediaButtons])!==lastTransport) lastTransport='';
+    // A replacement native port has its own watcher. Reassert the page's claim where the player dropped it since the
+    // last status; one it never took (a worker that refused it) is not asked again at each status.
+    const claim=JSON.stringify([state.playId,state.mediaButtons]);
+    if('mediaButtons' in state && claim!==heldTransport && claim!==lastTransport) lastTransport='';
+    heldTransport=claim;
     confirmLoad(response);
     // The player restarted its renderer (a display-driver reset or an mpv crash): say so once.
     const notice = state.notice && state.notice.id !== lastNotice ? state.notice.text : undefined;
@@ -871,8 +885,13 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   // `byKey`: the value a key left, changed or not (YouTube's own Up, Down and M, the page's < and >): the player says
   // it on the picture, as its own key's (BrowserBridge); one the mouse set it does not.
   async function control(type, value, shows, byKey=false) {
-    const request=type, mediaKey=type==='mediaPause' || type==='mediaSeek';
-    if(mediaKey) type=type==='mediaPause' ? 'pause' : 'seek';
+    // A step goes as a step only where the worker says the way to the player takes steps (`carriesSteps`, from the
+    // player's own word); under an earlier worker or player, which take only times, as a time from the page's clock.
+    if((type==='seekBy' || type==='mediaSeekBy') && !state.carriesSteps)
+      [type,value]=[type==='seekBy' ? 'seek' : 'mediaSeek',
+        Math.max(0,Math.min(state.duration || 604800,604800,LuxAcris.livePosition(state)+value))];
+    const request=type, mediaKey=['mediaPause','mediaSeek','mediaSeekBy'].includes(type);
+    if(mediaKey) type={mediaPause:'pause',mediaSeek:'seek',mediaSeekBy:'seekBy'}[type];
     const video=mediaKey ? state.video : LuxAcris.videoId(location.href);
     const view=pageView();
     if(type==='mute' && view.siteAd) {pageEnd.adMute=value;return;}
@@ -892,7 +911,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     const operation=revision, change=++controlRevision;
     // An HDR output change and a forwarded key ('display', 'key') have no optimistic view: the
     // reply says what they did.
-    const optimistic=!['display','key','preset','page','signin','preview'].includes(type);
+    const optimistic=!['display','key','seekBy','preset','page','signin','preview'].includes(type);
     const property=({pause:'paused',seek:'position',mute:'muted'})[type] || type;
     const previous=state[property];
     // The clock continues from where it shows now (LuxAcris.livePosition), not from the last status.
@@ -926,6 +945,8 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
       // before a seek's frame); the next status brings the rest.
       for(const key of ['muted','compare','subtitle','subtitleDelay','info','picture','pictureSummary','menuRows'])
         if(key in response) state[key]=response[key];
+      // A step's: where the viewer is going, the player's target.
+      if(type==='seekBy' && 'position' in response) Object.assign(state,{position:response.position,seeking:response.seeking,receivedAt:Date.now()});
       if('menu' in response) for(const key of MENU) state[key]=response[key];
       render();
     }
@@ -949,7 +970,7 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
     if(!stamp || !/^(?:\d+(?:\.\d+)?|(?=\d)(?:\d+h)?(?:\d+m)?(?:\d+s)?)$/.test(stamp)) return;
     event.preventDefault();event.stopImmediatePropagation();
     ui.close();
-    control('seek',Math.min(state.duration || 604800,LuxAcris.timestamp(url.href)));
+    ui.seekTo(Math.min(state.duration || 604800,LuxAcris.timestamp(url.href)));
   },true);
   // Geometry is sent when it changes, plus a heartbeat well inside the native
   // side's 2 s staleness limit. A single in-flight update bounds queue growth

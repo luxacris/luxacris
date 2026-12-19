@@ -160,8 +160,8 @@ def validate(message):
                 raise ValueError("Expected a browser process id.")
             opened["browser"] = browser
         return {**opened, **identity(message, 'signer'), **identity(message, 'playId')}
-    if action not in ("pause", "seek", "speed", "picture", "preview", "quality", "signin", "subtitle", "audio", "volume",
-                      "mute", "compare",
+    if action not in ("pause", "seek", "seekBy", "speed", "picture", "preview", "quality", "signin", "subtitle", "audio",
+                      "volume", "mute", "compare",
                       "fullscreen", "release", "mode", "overlay", "subtitleDelay", "subtitleStyle", "subtitleText",
                       "secondSubtitles", "subtitleMode", "info", "display",
                       "key", "preset",
@@ -242,7 +242,9 @@ def validate(message):
                 raise ValueError("Expected a subtitle track ID.")
             value = int(value)
     else:
-        bounds = {"seek": (0, 604800), "speed": (0.25, 4), "volume": (0, 100), "subtitleDelay": (-60, 60)}
+        # seekBy: a step, in seconds (signed), the player adds to where the viewer is going (seek_relative)
+        bounds = {"seek": (0, 604800), "seekBy": (-604800, 604800), "speed": (0.25, 4), "volume": (0, 100),
+                  "subtitleDelay": (-60, 60)}
         value = number(value, *bounds[action])
     # The volume, mute or speed a key left in the page, changed or not (YouTube's own Up, Down and M, the page's < and
     # >): the player says it on the picture as its own key's (BrowserBridge); one set with the mouse it does not.

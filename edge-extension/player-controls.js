@@ -242,10 +242,13 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   infoButton.appendChild(asset('information-outline'));
   infoButton.onclick=event=>{event.stopPropagation();if(trusted(event) && current()) control('info',!getState().state?.info);};
   const preview=LuxAcrisSeekPreview(getState);
-  let player = null, page = 'main', dragging = false, noteTimer, menuPhase, menuRevision=0;
+  let player = null, page = 'main', noteTimer, menuPhase, menuRevision=0;
   // Subtitle delay steps sent and not answered yet: their replies must not undo a newer step.
   let delaysInFlight=0;
-  let idleTimer, lastPointer=null, lastPlaybackKey='', lastSeek=null, lastSubtitle=null;
+  // scrub: a press on the seek bar until it ends (null: none), {id: the pointer that pressed it, video and playId: the
+  // playback it was pressed in, time: the time under it}: the bar and the time show it, and the player seeks there
+  // once, at the release, not at each move.
+  let idleTimer, lastPointer=null, lastPlaybackKey='', scrub=null, lastSubtitle=null;
   const queued=new Map(), sending=new Set();
   // Original YouTube attributes, restored as soon as the player no longer owns a control.
   const originals=new WeakMap();
@@ -664,7 +667,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       } else if(page==='chapters') {
         for(const chapter of state.chapters || []) {
           const option=row(chapter.title,LuxAcris.clock(chapter.start),()=>{
-            control('seek',chapter.start);close();chapterButton.focus();
+            seekTo(chapter.start);close();chapterButton.focus();
           });
           option.dataset.chapter=String(chapter.start);option.title=chapter.title;
           option.setAttribute('aria-current',String(LuxAcris.chapterAt(state.chapters,state.position)===chapter));
@@ -760,7 +763,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     player?.classList.remove('luxacris-controls-idle');
     clearTimeout(idleTimer);
     if(loaded() && getState().mode==='attached' && inFullscreen()) idleTimer=setTimeout(()=>{
-      if(!menu.hidden || !preview.element.hidden || dragging || getState().state?.paused || !loaded()) return;
+      if(!menu.hidden || !preview.element.hidden || scrub || getState().state?.paused || !loaded()) return;
       player?.classList.add('luxacris-controls-idle');
       document.dispatchEvent(new Event('luxacris-layout'));
     },2500);
@@ -779,28 +782,28 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     event.preventDefault();event.stopImmediatePropagation();
     if(current()) action();else notify(switchingNote,'opening');
   }
-  function seek(event) {
-    const bar = timeline;
-    if (!canSeek()) return;
-    const rect = bar.getBoundingClientRect();
-    if(!rect.width) return;
-    const position=Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)) * getState().state.duration;
-    // pointerdown and pointerup at the same spot are one seek, not two stream re-buffers.
-    if(lastSeek===position) return;
-    lastSeek=position;latest('seek',position);
+  // The time under the pointer on the seek bar, or the one held before where the bar has no width or the page no
+  // playback (a navigation).
+  function barTime(event) {
+    const rect=timeline.getBoundingClientRect(), duration=getState().state?.duration;
+    return rect.width && Number.isFinite(duration) ? Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)) * duration
+      : scrub?.time ?? null;
   }
   // Send only the newest pending value of a rapidly repeated control (drag,
-  // key repeat, volume slider). One request per control is in flight at a time. `byKey` goes with its value
-  // (content.js, control).
-  async function latest(type,value,byKey=false) {
-    queued.set(type,{video:getState().state?.video,value,byKey});
+  // key repeat, volume slider). One request per control is in flight at a time; what waits (`queued`) is its newest
+  // value, or with `after` one more after those waiting (a seek's steps, in order). `byKey` goes with its value
+  // (content.js, control); `as`, the request it is sent as (a seek's step: 'seekBy').
+  async function latest(type,value,byKey=false,as=type,after=false) {
+    const entry={video:getState().state?.video,value,byKey,as};
+    queued.set(type,after ? [...queued.get(type),entry] : [entry]);
     if(sending.has(type)) return;
     sending.add(type);
     try {
       while(queued.has(type)) {
-        const target=queued.get(type);queued.delete(type);
-        if(!current() || target.video!==getState().state.video) break;
-        await control(type,target.value,undefined,target.byKey);
+        const waiting=queued.get(type),target=waiting.shift();
+        if(!waiting.length) queued.delete(type);
+        if(!current() || target.video!==getState().state.video) {queued.delete(type);break;}
+        await control(target.as,target.value,undefined,target.byKey);
       }
     } finally {sending.delete(type);}
   }
@@ -824,7 +827,16 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       }
     } finally {keyWaiting.delete(key);}
   }
-  function seekBy(delta) {seekTo((queued.get('seek')?.value ?? LuxAcris.livePosition(getState().state))+delta);}
+  // A step (seconds, signed: the arrows, J, L, the media keys) goes as a step: the player adds it to where the viewer
+  // is going, which a key it ran (Home, a chapter, a frame step) may have moved since the page's last status. In the
+  // seeks' queue it adds to a time waiting there (the page's own), or to the last step waiting if that goes the same
+  // way; a step the other way waits as its own, so the player bounds each at the video's ends in order.
+  function seekBy(delta) {
+    const waiting=queued.get('seek')?.at(-1);
+    if(waiting?.as==='seek') seekTo(waiting.value+delta);
+    else if(Math.sign(waiting?.value)===Math.sign(delta)) waiting.value+=delta;
+    else latest('seek',delta,false,'seekBy',!!waiting);
+  }
   function stepSpeed(direction) {
     const speeds=[.25,.5,.75,1,1.25,1.5,1.75,2,2.5,3,4],speed=getState().state.speed || 1;
     const next=direction>0 ? speeds.find(v=>v>speed+1e-6) : speeds.findLast(v=>v<speed-1e-6);
@@ -855,17 +867,38 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
       control('fullscreen',!getState().state.fullscreen);
     }
   },true);
+  // A press of the primary button on the seek bar belongs to the pointer that made it (scrub; the bar captures that
+  // pointer): the thumb and the time follow it, and its release seeks once. Another pointer's press on the bar
+  // meanwhile does nothing. A press the browser took back, the capture lost (another window took the mouse), the
+  // window's blur, Escape, a move with no button held or another playback (render) ends it with no seek: the bar
+  // shows the player's time again.
+  const scrubbing=event=>scrub?.id===event.pointerId && trusted(event);
+  function endScrub() {if(scrub) {scrub=null;clock();preview.hide();}}
   document.addEventListener('pointerdown', event=>{
     if (trusted(event) && canSeek() && event.target.closest('.luxacris-timeline')) {
-      dragging=true;lastSeek=null;event.preventDefault();event.stopImmediatePropagation();seek(event);
+      event.preventDefault();event.stopImmediatePropagation();
+      if(scrub || event.button!==0) return;
+      const {video,playId}=getState().state;
+      scrub={id:event.pointerId,video,playId,time:null};scrub.time=barTime(event);
+      timeline.setPointerCapture?.(event.pointerId);clock();
     }
   },true);
   // The capture handler hides drag moves from the bar, so it also drives the preview.
-  document.addEventListener('pointermove',event=>{if(dragging && trusted(event)){event.preventDefault();event.stopImmediatePropagation();seek(event);preview.show(event);}},true);
-  document.addEventListener('pointercancel',()=>{if(dragging){dragging=false;preview.hide();}wakeControls();},true);
+  document.addEventListener('pointermove',event=>{
+    if(!scrubbing(event)) return;
+    if(!event.buttons) {endScrub();return;}
+    event.preventDefault();event.stopImmediatePropagation();scrub.time=barTime(event);clock();preview.show(event);
+  },true);
+  document.addEventListener('pointercancel',event=>{if(scrubbing(event)) endScrub();wakeControls();},true);
+  document.addEventListener('lostpointercapture',event=>{if(scrubbing(event)) endScrub();},true);
+  window.addEventListener('blur',endScrub);
+  document.addEventListener('keydown',event=>{if(event.key==='Escape') endScrub();},true);
   document.addEventListener('pointerup', event=>{
-    if(!dragging || !trusted(event)) return;
-    dragging=false;event.preventDefault();event.stopImmediatePropagation();seek(event);
+    if(!scrubbing(event)) return;
+    event.preventDefault();event.stopImmediatePropagation();
+    const target=barTime(event);scrub=null;
+    if(canSeek() && target!==null) latest('seek',target);
+    clock();
     if(!event.target.closest?.('.luxacris-timeline')) preview.hide();
   },true);
   // YouTube uses legacy mouse handlers as well as pointer handlers.
@@ -1085,13 +1118,13 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
         if(!level) youtube({level:before.level});
       }
       if(getState().siteAd) control('mute',now.muted);
-      else if(current() && (mutePress || now.muted!==(queued.get('mute')?.value ?? current().muted)))
+      else if(current() && (mutePress || now.muted!==(queued.get('mute')?.[0].value ?? current().muted)))
         latest('mute',now.muted,mutePress);
       if(!level) return;
     }
     if(ownSound) ownSound={...ownSound,level:now.level};
     const volume=LuxAcris.playerVolume(now.level/100);
-    if(current() && (byKey || volume!==(queued.get('volume')?.value ?? current().volume))) latest('volume',volume,byKey);
+    if(current() && (byKey || volume!==(queued.get('volume')?.[0].value ?? current().volume))) latest('volume',volume,byKey);
   }
   const volumeChanges=new MutationObserver(observe), muteChanges=new MutationObserver(observe);
   function mount() {
@@ -1158,6 +1191,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     const {active,switching,phase,state}=getState();
     const playbackKey=[phase,getState().mode,state?.paused,inFullscreen()].join(':');
     if(playbackKey!==lastPlaybackKey) {lastPlaybackKey=playbackKey;wakeControls();}
+    if(scrub && (state?.video!==scrub.video || state?.playId!==scrub.playId)) endScrub();
     if(phase!=='loaded' || state.paused || !inFullscreen()) player?.classList.remove('luxacris-controls-idle');
     const chapters=loaded() ? state.chapters || [] : [];
     const chapter=LuxAcris.chapterAt(chapters,state?.position || 0);
@@ -1245,7 +1279,7 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
     if(!loaded()) return;
     const state=getState().state;
     const duration=Number.isFinite(state.duration)?state.duration:0;
-    const position=LuxAcris.livePosition(state);
+    const position=scrub?.time ?? LuxAcris.livePosition(state);
     const ratio=duration?Math.max(0,Math.min(1,position/duration)):0;
     const chapter=LuxAcris.chapterAt(state.chapters || [],position);
     setText(timeDisplay,`${LuxAcris.clock(position)} / ${LuxAcris.clock(duration)}`);
@@ -1280,5 +1314,5 @@ globalThis.LuxAcrisControls = function ({getState, connect, disconnect, control,
   }
   // YouTube's sound as its player holds it, {level, muted}, or null (a handoff takes it).
   const youtubeSound=()=>youtube();
-  return {mount,render,close,youtubeSound,muteLabel,clock,shown,received,showSound,putBackSound};
+  return {mount,render,close,youtubeSound,muteLabel,clock,shown,received,showSound,putBackSound,seekTo,seekBy};
 };

@@ -295,9 +295,15 @@ def test_every_page_of_the_in_page_menu_comes_alone(tmp_path, monkeypatch):
 def test_every_action_of_the_in_page_menu_goes_to_the_player(tmp_path, monkeypatch):
     """The in-page menu sends a row's change with its page's action ('picture' where the page names none:
     player-controls.js renderModel) or the row's own: the extension's worker forwards each to the player
-    (background.js, its list of the page's requests it passes on as they are)."""
-    background = (Path(__file__).resolve().parents[1] / 'edge-extension' / 'background.js').read_text(encoding='utf-8')
-    listed = re.search(r'\[((?:\s*"\w+",?)+)\s*\]\.includes\(message\.type\)', background).group(1)
+    (shared.js, CONTROLS: one list for the page and the worker), and the player takes each of that list."""
+    from luxacris.browser_protocol import validate
+    shared = (Path(__file__).resolve().parents[1] / 'edge-extension' / 'shared.js').read_text(encoding='utf-8')
+    listed = set(re.findall(r"'(\w+)'", re.search(r'CONTROLS: \[([^\]]*)\]', shared).group(1)))
+    for action in listed:
+        try:
+            validate({'action': action, 'video': 'aqz-KE-bpKQ', 'value': None})
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            assert str(exc) != 'Unsupported browser action.', action
     window = make_youtube(tmp_path, monkeypatch)
     try:
         actions = {action for model in menu_pages(window).values()
@@ -306,7 +312,7 @@ def test_every_action_of_the_in_page_menu_goes_to_the_player(tmp_path, monkeypat
     finally:
         window.close()
     assert {'picture', 'display', 'preset', 'audio', 'speed', 'view', 'key'} <= actions
-    assert actions <= set(re.findall(r'"(\w+)"', listed))
+    assert actions <= listed, actions - listed
 
 
 def fixture_menu(tmp_path, monkeypatch):

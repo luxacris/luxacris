@@ -279,13 +279,14 @@ def test_each_browser_s_window_is_followed_only_with_its_own_program_its_page_s_
     surface.gui_info = type('Info', (ctypes.Structure,), {'_fields_': [('cbSize', ctypes.c_ulong),
                                                                       ('flags', ctypes.c_ulong)]})
     surface.page_viewport = lambda hwnd, value: (hwnd, (1, 2, 3, 4))
+    surface.renderer = None
     title = ['Video - YouTube — Mozilla Firefox']
     cases = [('MozillaWindowClass', 'firefox.exe', (5, (1, 2, 3, 4))),
              ('MozillaWindowClass', 'chrome.exe', None),
              ('MozillaWindowClass', 'librewolf.exe', None),
              ('Chrome_WidgetWin_1', 'firefox.exe', None),
-             ('Chrome_WidgetWin_1', 'msedge.exe', (5, None)),     # no renderer here
-             ('Chrome_WidgetWin_1', 'chrome.exe', (5, None)),
+             ('Chrome_WidgetWin_1', 'msedge.exe', (5, None, None)),     # no renderer here
+             ('Chrome_WidgetWin_1', 'chrome.exe', (5, None, None)),
              ('MozillaDropShadowWindowClass', 'firefox.exe', None)]
     for kind, program, found in cases:
         surface.browsers = {}
@@ -302,6 +303,78 @@ def test_each_browser_s_window_is_followed_only_with_its_own_program_its_page_s_
     assert surface.browser_viewport(5, frame(screen=dict(x=8, y=86))) is None
     flags[0] = 0
     assert surface.browser_viewport(5, frame(screen=dict(x=8, y=86))) == (5, (1, 2, 3, 4))
+
+
+def chromium_surface(renderers):
+    """A WindowsSurface over an Edge window and its renderers (child hwnd: its rectangle as GetWindowRect gives it)."""
+    import ctypes
+    from luxacris.attached_overlay import WindowsSurface
+    surface = WindowsSurface.__new__(WindowsSurface)
+    surface.gui_info = type('Info', (ctypes.Structure,), {'_fields_': [('cbSize', ctypes.c_ulong)]})
+
+    def renderer_rect(hwnd, out):
+        out._obj.left, out._obj.top, out._obj.right, out._obj.bottom = renderers[hwnd]
+        return 1
+    surface.u = types.SimpleNamespace(IsIconic=lambda h: 0, IsWindowVisible=lambda h: 1, GetForegroundWindow=lambda: 0,
+                                      GetWindowThreadProcessId=lambda h, pid: 1, GetWindowRect=renderer_rect,
+                                      EnumChildWindows=lambda hwnd, visit, _: all(visit(c, 0) for c in list(renderers)))
+    surface.callback = lambda fn: fn
+    surface.text = lambda hwnd, name='GetWindowTextW': (
+        ('Chrome_RenderWidgetHostHWND' if hwnd in renderers else 'Chrome_WidgetWin_1') if name == 'GetClassNameW'
+        else 'Video - YouTube - Edge')
+    surface.program = lambda pid: 'msedge.exe'
+    surface.browsers, surface.renderer = {}, None
+    return surface
+
+
+def test_where_the_page_s_report_and_the_window_disagree_the_page_s_area_is_its_renderer_as_it_is_now():
+    """Edge and Chrome: the one renderer of the report's size is the viewport and the page's renderer, the last that
+    fitted. Where none has that size (full screen, a resize) or two have it, there is no viewport, and the page's area is
+    its renderer as it is now: none where that renderer is gone or no report has fitted one yet."""
+    renderers, full = {9: (10, 100, 1510, 1150)}, {**frame(), 'width': 2560, 'height': 1440}
+    surface = chromium_surface(renderers)
+    assert surface.browser_viewport(5, full) == (5, None, None)
+    surface = chromium_surface(renderers)
+    assert surface.browser_viewport(5, frame()) == (5, (10, 100, 1500, 1050))
+    renderers[9] = (0, 0, 3840, 2160)                                      # full screen
+    assert surface.browser_viewport(5, frame()) == (5, None, (0, 0, 3840, 2160))
+    assert surface.browser_viewport(5, full) == (5, (0, 0, 3840, 2160))
+    renderers[10] = (0, 0, 3840, 2160)                                     # a second renderer of the report's size
+    assert surface.browser_viewport(5, full) == (5, None, (0, 0, 3840, 2160))
+    renderers[9], renderers[10] = (10, 100, 1510, 1150), (0, 0, 100, 100)  # out of full screen
+    assert surface.browser_viewport(5, full) == (5, None, (10, 100, 1500, 1050))
+    renderers[9], renderers[10] = (0, 0, 100, 100), (10, 100, 1510, 1150)  # another renderer becomes the page's
+    assert surface.browser_viewport(5, frame()) == (5, (10, 100, 1500, 1050))
+    assert surface.browser_viewport(5, full) == (5, None, (10, 100, 1500, 1050))
+    del renderers[10]
+    assert surface.browser_viewport(5, full) == (5, None, None)
+
+
+def test_the_shown_part_of_a_place_lies_within_the_page_s_area_only_where_each_of_its_edges_does():
+    """shown_within: the place's geometry cut by its clip lies within the page's area (left, top, width, height), edge by
+    edge; the window beyond its clip and its cutouts do not count; no area holds nothing."""
+    from luxacris.attached_overlay import shown_within
+    area = (10, 100, 1500, 1050)
+    place = lambda *clip: ((0, 50, 2000, 1500), clip, [(0, 0, 2000, 1500)])
+    assert shown_within(place(10, 50, 1510, 1100), area)                  # the shown part: (10, 100) to (1510, 1150)
+    for outside in (place(9, 50, 1510, 1100), place(10, 49, 1510, 1100), place(10, 50, 1511, 1100),
+                    place(10, 50, 1510, 1101)):
+        assert not shown_within(outside, area), outside
+    assert not shown_within(place(10, 50, 1510, 1100)) and not shown_within(place(10, 50, 1510, 1100), None)
+
+
+@pytest.mark.parametrize('scroll', [0, 100, 300])
+def test_a_scrolled_page_s_picture_lies_within_the_page_s_area_by_its_shown_part(scroll):
+    """Edge maximized on a 3840x2160 monitor at 150 %, its renderer below the toolbars; the watch page's player 80 CSS px
+    from the page's top, the page scrolled by `scroll` CSS px: from 100 on the picture's window reaches above the
+    renderer, and its shown part lies within the renderer and within the full screen's."""
+    from luxacris.attached_overlay import layout, shown_within
+    windowed, full = (0, 130, 3840, 2030), (0, 0, 3840, 2160)
+    report = {**frame(), 'width': 2560, 'height': 1353, 'holes': [],
+              'rect': dict(x=24, y=80-scroll, width=1706, height=960)}
+    place = layout(report, windowed)
+    assert (place[0][1] < windowed[1]) == (scroll > 80)
+    assert shown_within(place, windowed) and shown_within(place, full)
 
 
 def test_the_page_reads_its_place_again_only_for_the_report_the_player_did_not_take(player):
@@ -482,6 +555,48 @@ def test_overlay_hides_on_focus_loss_hidden_page_and_expired_heartbeat(player):
     overlay.detach(False)
     assert overlay.mode == 'detached' and player.minimumSize() == original
     assert player.settings_banner.isHidden()        # settings saved: no Warning to show again
+
+
+def test_a_shown_picture_stays_above_the_browser_while_the_page_s_report_and_the_window_disagree(player):
+    """Edge and Chrome: where the page's last report and the window disagree (full screen, a resize), a shown picture
+    stays where it is, placed above the browser again, while its shown part lies within the page's area and for STAY_S
+    from the first disagreement at most; then it hides, and plays on in its own window 3 s from that first disagreement.
+    It hides at once where it lies outside, where it was hidden, where the player loads, and where the page's area is
+    not known (Firefox). A paused picture stays as a playing one."""
+    from luxacris.attached_overlay import STAY_S
+    clock = [0]
+    surface = Surface()
+    overlay = AttachedOverlay(player, surface, lambda: clock[0])
+    player.attached_overlay = overlay
+    overlay.attach(); player.loaded = True
+    unplaced = []
+    overlay.unplace = lambda: unplaced.append(clock[0])
+
+    def at(when, found):
+        clock[0] = when; surface.found = found; overlay.update(frame())
+        return overlay.visible
+    fits, disagrees = (7, (0, 0, 1500, 1050)), (7, None, (0, 0, 3840, 2160))
+    assert at(0, fits)
+    shown, placed = surface.placements[-1], len(surface.placements)
+    assert at(0, disagrees) and at(STAY_S, disagrees) and not surface.hidden
+    assert surface.placements[placed:] == [shown, shown]           # where it was, above the browser again
+    assert not at(STAY_S+.01, disagrees) and surface.hidden
+    assert not at(STAY_S+.02, disagrees)                           # hidden: nothing to keep
+    assert not at(3, disagrees) and not unplaced and not at(3.01, disagrees) and unplaced == [3.01]
+    assert at(10, fits) and at(10.1, disagrees) and at(10.2, fits)
+    assert at(10.5, disagrees) and at(10.5+STAY_S, disagrees)      # each disagreement from its own start
+    beyond = (7, None, (0, 0, 1000, 700))                         # the shown part, (30, 0) to (1230, 675), reaches past it
+    for change in (dict(found=beyond), dict(found=(7, None)), dict(loaded=False), dict(hidden=True)):
+        assert at(20, fits)
+        player.loaded = change.get('loaded', True)
+        if change.get('hidden'):
+            overlay.update({'visible': False})                    # the page hid it
+        assert not at(20.1, change.get('found', disagrees)), change
+        player.loaded = True
+    assert at(30, fits)
+    player.paused = True
+    assert at(30.1, disagrees)
+    overlay.detach(False)
 
 
 def test_the_state_log_of_a_test_never_reaches_the_users_log(player, monkeypatch, tmp_path):

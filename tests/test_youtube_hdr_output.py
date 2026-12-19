@@ -281,8 +281,8 @@ def test_the_extension_forwards_exactly_the_keys_the_host_accepts():
     listed = re.search(r"const forwardedKeys=\[([^\]]*)\]", js).group(1)
     assert tuple(re.findall(r"'([a-z_0-9]+)'", listed)) == PAGE_KEY_ACTIONS
     assert set(PAGE_KEY_ACTIONS) <= set(YOUTUBE_ACTIONS)
-    background = (ROOT / 'edge-extension' / 'background.js').read_text(encoding='utf-8')
-    assert '"display", "key"' in background
+    shared = (ROOT / 'edge-extension' / 'shared.js').read_text(encoding='utf-8')
+    assert "'display', 'key'" in shared        # the controls the extension's worker passes on (CONTROLS)
 
 
 def test_only_the_youtube_player_repeats_the_signal_lines_on_post_processing(tmp_path, monkeypatch):
