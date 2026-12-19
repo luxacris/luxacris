@@ -540,8 +540,9 @@ class BrowserBridge(QObject):
                 "videoHeight": w.playing_height(), "signedIn": w.signin_file is not None,
                 # This player keeps whose sign-in it holds: a request's `signer` reads its own (_handle).
                 "signers": True,
-                # It adds a step ('seekBy') to where the viewer is going: the page sends its steps as steps only to a
-                # player that says so; to an earlier one, which takes only times, as times. Additive, as above.
+                # It adds a step ('seekBy') to where the viewer is going. The extension's worker reads this and tells
+                # the page whether its steps can go as steps; to an earlier player, which takes only times, they go as
+                # times. Additive, as above.
                 "steps": True,
                 "signinError": self.signin_error,
                 "subtitle": w.subtitles.currentData(),

@@ -271,6 +271,9 @@ function tabAudibleFor(tab,video) {
   return !!tab.audible && !!video && LuxAcris.videoId(tab.url)===video;
 }
 function mediaView(reply,tab) {
+  // This worker takes the page's steps (seekBy, mediaSeekBy) to a player that adds them (its `steps`): the page sends
+  // steps only where this says so. An earlier worker never says it, under any player.
+  reply.carriesSteps=reply.steps===true;
   if(reply.mediaControls) {
     reply.tabMedia=!tab.mutedInfo?.muted;
     if(LuxAcris.browser==='firefox')

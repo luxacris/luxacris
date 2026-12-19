@@ -5054,15 +5054,15 @@ test('keyboard seeks coalesce, respect live/unknown duration and focused widgets
 });
 
 // Home, then Right 100 ms later, before the next status: 5 s, not the page's old 40 s plus 5. A key the player runs
-// moves its target where the page cannot see it; to a player that takes steps (`steps` in its status) a step goes as
-// a step and the reply says where the viewer is going.
+// moves its target where the page cannot see it; where the way to the player takes steps (the worker's
+// `carriesSteps`) a step goes as a step and the reply says where the viewer is going.
 test('a step after a key the player ran goes as a step, and its reply moves the bar',async()=>{
   const p=page();await settle();
   const now=Date.now();p.w.Date.now=()=>now;
   const keys={ArrowLeft:'back_5',ArrowRight:'forward_5',Home:'start_over',PageDown:'next_chapter',1:'seek_percent',
     5:'seek_percent'};
-  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:true,speed:1,keys,steps:true,
-    chapters:[{start:0,end:60,title:'One'},{start:60,end:100,title:'Two'}]};
+  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:true,speed:1,keys,
+    carriesSteps:true,chapters:[{start:0,end:60,title:'One'},{start:60,end:100,title:'Two'}]};
   try {
     p.setResponse(host);p.el('connect').click();await settle();
     const doc=p.w.document,bar=doc.querySelector('.luxacris-timeline'),thumb=bar.querySelector('.luxacris-timeline-thumb');
@@ -5106,7 +5106,7 @@ test('a step after a key the player ran goes as a step, and its reply moves the 
 test('while the video plays a step\'s reply sets the page\'s clock: from its time, held while the player seeks',async()=>{
   const p=page();await settle();
   let now=Date.now();p.w.Date.now=()=>now;
-  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:false,speed:1,steps:true};
+  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:false,speed:1,carriesSteps:true};
   try {
     p.setResponse(host);p.el('connect').click();await settle();
     const bar=p.w.document.querySelector('.luxacris-timeline'),shown=()=>Number(bar.getAttribute('aria-valuenow'));
@@ -5138,7 +5138,7 @@ test('a media key\'s step after a key the player ran goes as a step',async t=>{
   t.after(()=>p.w.close());
   const now=Date.now();p.w.Date.now=()=>now;
   const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),mediaControls:true,tabMedia:true,
-    position:40,duration:100,paused:true,speed:1,keys:{Home:'start_over'},steps:true};
+    position:40,duration:100,paused:true,speed:1,keys:{Home:'start_over'},carriesSteps:true};
   p.setResponse(host);
   await settle();p.el('connect').click();await settle();await settle();
   const bar=p.w.document.querySelector('.luxacris-timeline'),start=p.calls.length;
@@ -5154,6 +5154,98 @@ test('a media key\'s step after a key the player ran goes as a step',async t=>{
   handlers.get('seekforward')({});handlers.get('seekforward')({});handlers.get('seekto')({seekTime:30});
   finish({...host});await settle();
   assert.deepEqual(sent(before),[['seekBy',5],['seek',30]]);
+});
+
+// The page's steps go as steps only where the worker says the way to the player takes them (`carriesSteps`): this
+// worker says so for a player whose status says `steps`. The 1.1.0 worker passes the player's status on as it came
+// and refuses a step, and the 1.1.0 player refuses one too: under either the page sends its own time, on the video's
+// page (a key) and off it (a media key). A page of 1.1.0, which sends only times, reaches a player that takes steps
+// as before.
+test('the page\'s steps go as steps only where the worker and the player both take them',async t=>{
+  // The 1.1.0 worker, as the page meets it: the player's status as it came (no word of its own), a step unknown.
+  const released=reply=>async msg=>{
+    if(['seekBy','mediaSeekBy'].includes(msg.type)) return {ok:false,error:'Unknown extension request.'};
+    const {carriesSteps:_said,...status}=await reply(msg);return status;
+  };
+  for(const [path,worker,steps] of [['this worker, a player that takes steps',null,true],
+    ['this worker, the 1.1.0 player',null,false],['the 1.1.0 worker, a player that takes steps',released,true],
+    ['the 1.1.0 worker, the 1.1.0 player',released,false]]) await t.test(path,async t=>{
+    const b=background(),handlers=new Map();
+    const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',playId:'a'.repeat(32),mode:'attached',mediaControls:true,
+      position:40,duration:100,paused:true,speed:1,...(steps ? {steps} : {})};
+    b.setResponse(msg=>{
+      if(msg.action==='seek') host.position=msg.value;
+      if(msg.action==='seekBy') host.position+=msg.value;
+      return {...host};
+    });
+    let now=10000;
+    const p=page(URL_A,{before:w=>{
+      w.Date.now=()=>now;
+      Object.defineProperty(w.navigator,'mediaSession',{value:{setActionHandler(name,handler){handlers.set(name,handler);}}});
+      w.URL.createObjectURL=()=>'blob:local';w.URL.revokeObjectURL=()=>{};
+      w.Audio=class {async play(){this.paused=false;}pause(){this.paused=true;}remove(){}removeAttribute(){}load(){}};
+    }});
+    t.after(()=>p.w.close());
+    const send=msg=>b.send(msg,1,p.w.location.href,0,{url:p.w.location.href});
+    p.setHook(worker ? worker(send) : send);
+    await settle();p.el('connect').click();await settle();await settle();
+    const bar=p.w.document.querySelector('.luxacris-timeline');
+    bar.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));await settle();
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-start'));
+    const home='https://www.youtube.com/';
+    p.w.history.pushState({},'',home);b.tabUpdated(1,{url:home},{id:1,url:home});
+    now+=1200;await p.tick();await settle();
+    p.w.document.dispatchEvent(new p.w.Event('yt-navigate-finish'));await settle();
+    handlers.get('seekforward')({});await settle();
+    assert.deepEqual(p.calls.filter(m=>/^(seek|mediaSeek)/.test(m.type)).map(m=>[m.type,m.value]),
+      steps && !worker ? [['seekBy',5],['mediaSeekBy',5]] : [['seek',45],['mediaSeek',50]]);
+    assert.deepEqual(b.messages.filter(m=>/^seek/.test(m.action)).map(m=>[m.action,m.value]),
+      steps && !worker ? [['seekBy',5],['seekBy',5]] : [['seek',45],['seek',50]]);
+    if(!steps || worker) return;
+    const before=b.messages.length;
+    assert.equal((await b.send({type:'seek',video:host.video,value:20},1,URL_A,0,{url:URL_A})).ok,true);
+    assert.equal((await send({type:'mediaSeek',video:host.video,playId:host.playId,value:30})).ok,true);
+    assert.deepEqual(b.messages.slice(before).filter(m=>/^seek/.test(m.action)).map(m=>[m.action,m.value]),
+      [['seek',20],['seek',30]]);
+  });
+});
+
+// Under an earlier worker or player a step goes as the page's clock plus the step: while the video plays the clock
+// runs on from the last status, and the time stays within the video.
+test('a step to a player that takes only times is the page\'s clock plus the step, within the video',async()=>{
+  const p=page();await settle();
+  let now=Date.now();p.w.Date.now=()=>now;
+  const host={ok:true,loaded:true,video:'aqz-KE-bpKQ',position:40,duration:100,paused:false,speed:1};
+  try {
+    p.setResponse(host);p.el('connect').click();await settle();
+    const bar=p.w.document.querySelector('.luxacris-timeline');
+    const key=k=>bar.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
+    const status=async values=>{p.setResponse({...host,...values});now+=1200;await p.tick();await settle();};
+    now+=1500;key('ArrowRight');await settle();      // no status meanwhile: the clock alone, 41.5 s
+    await status({position:2,paused:true});key('ArrowLeft');await settle();
+    await status({position:98,paused:true});key('ArrowRight');await settle();
+    assert.deepEqual(p.calls.filter(m=>/^seek/.test(m.type)).map(m=>[m.type,m.value]),
+      [['seek',46.5],['seek',0],['seek',100]]);
+  } finally {p.dom.window.close();}
+});
+
+// Each hand-over brings its own word on steps: a player that takes them, then one that does not.
+test('each hand-over\'s first step goes as its own player takes it',async t=>{
+  const p=page();t.after(()=>p.w.close());
+  const now=Date.now();p.w.Date.now=()=>now;
+  await settle();
+  let host;
+  p.setHook(msg=>msg.type==='session' ? {ok:true,active:false} : {...host});
+  for(const [n,carriesSteps] of [false,true,false].entries()) {
+    host={ok:true,loaded:true,video:'aqz-KE-bpKQ',playId:String(n+1).repeat(32),mode:'attached',position:40,
+      duration:100,paused:true,speed:1,carriesSteps};
+    p.el('connect').click();await settle();
+    p.w.document.querySelector('.luxacris-timeline').dispatchEvent(
+      new p.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));await settle();
+    const step=p.calls.filter(m=>/^seek/.test(m.type)).at(-1);
+    assert.deepEqual([step.type,step.value],carriesSteps ? ['seekBy',5] : ['seek',45],String(n));
+    p.el('back').click();await settle();
+  }
 });
 
 test('volume forwarding ignores muting and preview players and coalesces slider drags',async()=>{

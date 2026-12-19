@@ -1233,7 +1233,7 @@ def test_a_page_step_adds_to_where_the_viewer_is_going(bridge, monkeypatch):
     bridge.handle({'action': 'key', 'video': 'aqz-KE-bpKQ', 'value': 'start_over'})
     reply = bridge.handle({'action': 'seekBy', 'video': 'aqz-KE-bpKQ', 'value': 5})
     assert reply['position'] == 5.0 and reply['seeking'] is True and w.shown_position() == 5.0
-    assert reply['steps'] is True       # the page sends steps as steps only to a player that says so
+    assert reply['steps'] is True       # the worker lets the page send steps only to a player that says so
     assert bridge.handle({'action': 'seekBy', 'video': 'aqz-KE-bpKQ', 'value': 5})['position'] == 10.0
     assert bridge.handle({'action': 'seekBy', 'video': 'aqz-KE-bpKQ', 'value': -20})['position'] == 0.0
     assert [args for args in sent if args[0] == 'seek'] == [('seek', 0.0, 'absolute+exact')]

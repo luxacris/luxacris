@@ -885,9 +885,9 @@ function installYoutubePlayer(mainVideo,otherTimeline,currentVisit,pageTime,medi
   // `byKey`: the value a key left, changed or not (YouTube's own Up, Down and M, the page's < and >): the player says
   // it on the picture, as its own key's (BrowserBridge); one the mouse set it does not.
   async function control(type, value, shows, byKey=false) {
-    // A step goes as a step only to a player that says it adds steps to where the viewer is going (`steps` in its
-    // status); to an earlier one, which takes only times, as a time from the page's clock.
-    if((type==='seekBy' || type==='mediaSeekBy') && !state.steps)
+    // A step goes as a step only where the worker says the way to the player takes steps (`carriesSteps`, from the
+    // player's own word); under an earlier worker or player, which take only times, as a time from the page's clock.
+    if((type==='seekBy' || type==='mediaSeekBy') && !state.carriesSteps)
       [type,value]=[type==='seekBy' ? 'seek' : 'mediaSeek',
         Math.max(0,Math.min(state.duration || 604800,604800,LuxAcris.livePosition(state)+value))];
     const request=type, mediaKey=['mediaPause','mediaSeek','mediaSeekBy'].includes(type);
