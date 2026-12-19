@@ -19,7 +19,7 @@ The players use the network only for five things:
 5. **YouTube's seek-bar previews.** In its own window, the browser player loads YouTube's thumbnails of
    the video playing when you point at the seek bar.
 
-This page describes version 1.1.0. The details follow.
+This page describes version 1.2.0. The details follow.
 
 ## When the network is used
 

@@ -24,8 +24,10 @@ the extension there: Details on its card, then Allow in InPrivate (Edge)
 or Allow in Incognito (Chrome).
 
 To update, replace the extension folder with the newer version's, then
-click Reload on the extension's card in edge://extensions or
-chrome://extensions and refresh YouTube. An extension added through
+open edge://extensions or chrome://extensions, turn on Developer mode
+if it is off, click Reload on the extension's card and refresh each
+YouTube tab that was open: a tab from before the reload keeps the old
+page, which no longer reaches the extension. An extension added through
 Developer mode does not update by itself. Once the player is newer
 than this extension, the extension's menu (its button in the toolbar)
 says so and what to do.
